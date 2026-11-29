@@ -1,6 +1,12 @@
 import { AUTH_STATE_CHANNEL } from "@jarvis/wire";
 import { describe, expect, it } from "vitest";
-import { REFRESH_TOKEN_KEY, createAuthSession } from "./auth-session";
+import {
+  CALL_LOCK_SUSPEND_MAX_MS,
+  CALL_RESYNC_HOLD_MS,
+  CALL_TOUCH_MS,
+  REFRESH_TOKEN_KEY,
+  createAuthSession,
+} from "./auth-session";
 import type { AuthBroadcast, AuthChannel, DeviceAuth, RefreshLock } from "./auth-session";
 import { createFakeClock } from "./clock";
 import { createWebDeviceAuth } from "./web-device-auth";
@@ -404,6 +410,119 @@ describe("auth-session: idle lock", () => {
     await flush();
     expect(double.rpc.state()).toBe("locked");
     expect(session.get().lockCause).toBe("idle");
+  });
+
+  /** The call screen confirms the call (heartbeat replies) every 10 s while it is live. */
+  function confirmFor(
+    clock: { advance(ms: number): void },
+    session: { callConfirmed(): void },
+    ms: number,
+  ): void {
+    for (let t = 0; t < ms; t += 10_000) {
+      clock.advance(10_000);
+      session.callConfirmed();
+    }
+  }
+
+  it("a confirmed call suspends the idle lock; the window runs from the last confirmation", async () => {
+    const { clock, double, session } = setup();
+    await session.unlockWithPassword("pw");
+    session.setCallActive(true);
+    confirmFor(clock, session, IDLE * 3);
+    await flush();
+    expect(double.rpc.state()).toBe("open");
+    clock.advance(5_000);
+    // Ending the call is not activity: the window started at the last confirmation.
+    session.setCallActive(false);
+    clock.advance(IDLE - 6_000);
+    await flush();
+    expect(double.rpc.state()).toBe("open");
+    clock.advance(1_000);
+    await flush();
+    expect(double.rpc.state()).toBe("locked");
+    expect(session.get().lockCause).toBe("idle");
+  });
+
+  it("a call nobody confirms does not hold the lock open", async () => {
+    const { clock, double, session } = setup();
+    await session.unlockWithPassword("pw");
+    session.setCallActive(true);
+    clock.advance(IDLE + CALL_TOUCH_MS);
+    await flush();
+    expect(double.rpc.state()).toBe("locked");
+    expect(session.get().lockCause).toBe("idle");
+  });
+
+  it("the call-time suspension is capped at 3 h", async () => {
+    const { clock, double, session } = setup();
+    await session.unlockWithPassword("pw");
+    session.setCallActive(true);
+    confirmFor(clock, session, CALL_LOCK_SUSPEND_MAX_MS + IDLE - 60_000);
+    await flush();
+    expect(double.rpc.state()).toBe("open");
+    confirmFor(clock, session, 2 * CALL_TOUCH_MS + 60_000);
+    await flush();
+    expect(double.rpc.state()).toBe("locked");
+    expect(session.get().lockCause).toBe("idle");
+  });
+
+  it("resume after hours: the re-sync confirms the call, so the phone stays unlocked", async () => {
+    const { clock, double, session } = setup();
+    await session.unlockWithPassword("pw");
+    session.setCallActive(true);
+    // Android pauses JS timers in the background: time moves, nothing fires.
+    session.setAppActive(false);
+    (clock as unknown as { now: () => number }).now = () => IDLE * 8;
+    session.setAppActive(true);
+    await flush();
+    // Held until the call screen's re-sync answers.
+    expect(double.rpc.state()).toBe("open");
+    session.callConfirmed();
+    await flush();
+    expect(double.rpc.state()).toBe("open");
+    expect(session.get().lockedLocally).toBe(false);
+  });
+
+  it("resume after hours: the re-sync drops the call, so the phone locks", async () => {
+    const { clock, double, session } = setup();
+    await session.unlockWithPassword("pw");
+    session.setCallActive(true);
+    session.setAppActive(false);
+    (clock as unknown as { now: () => number }).now = () => IDLE * 8;
+    session.setAppActive(true);
+    await flush();
+    expect(double.rpc.state()).toBe("open");
+    // The call ended while the phone was away: idleness is judged from its last confirmation.
+    session.setCallActive(false);
+    await flush();
+    expect(double.rpc.state()).toBe("locked");
+    expect(session.get().lockCause).toBe("idle");
+  });
+
+  it("resume after hours with no re-sync answer: the hold ends and the phone locks", async () => {
+    const { clock, double, session } = setup();
+    await session.unlockWithPassword("pw");
+    session.setCallActive(true);
+    session.setAppActive(false);
+    const base = IDLE * 8;
+    let offset = 0;
+    (clock as unknown as { now: () => number }).now = () => base + offset;
+    session.setAppActive(true);
+    offset = CALL_RESYNC_HOLD_MS;
+    clock.advance(CALL_RESYNC_HOLD_MS);
+    await flush();
+    expect(double.rpc.state()).toBe("locked");
+    expect(session.get().lockCause).toBe("idle");
+  });
+
+  it("before-lock hooks run while the connection is still open", async () => {
+    const { double, session } = setup();
+    await session.unlockWithPassword("pw");
+    const seen: string[] = [];
+    const off = session.onBeforeLock(() => seen.push(double.rpc.state()));
+    await session.logout();
+    expect(seen).toEqual(["open"]);
+    off();
   });
 
   it("setIdleMs changes the window", async () => {

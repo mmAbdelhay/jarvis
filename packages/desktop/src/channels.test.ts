@@ -44,6 +44,7 @@ describe("the channel table", () => {
 
   it("covers every push channel the renderer can listen to", () => {
     expect(Object.values(PUSH_CHANNELS).sort()).toEqual([
+      "call:event",
       "chat:update",
       "collab:update",
       "docker:log",

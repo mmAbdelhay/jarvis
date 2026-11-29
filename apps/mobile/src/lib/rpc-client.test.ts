@@ -2381,3 +2381,51 @@ describe("createRpcClient: security", () => {
     }
   });
 });
+
+describe("createRpcClient: pinSubscription (B2 fix round 2)", () => {
+  const frames = (socket: FakeSocket, from: number) =>
+    socket.sent.slice(from).map((text) => JSON.parse(text) as Record<string, unknown>);
+
+  it("a pinned target stays on the wire while suspended; resume re-adds only the others", () => {
+    const { client, transport } = createClientForTest();
+    client.connect(ENDPOINT, CREDENTIAL);
+    const socket = completeHandshake(transport, ["metrics:update", "call:event"]);
+    client.subscribe("metrics:update");
+    client.subscribe("call:event");
+    client.pinSubscription?.("call:event", true);
+    let n = socket.sent.length;
+    client.setAppActive(false);
+    expect(frames(socket, n)).toEqual([{ t: "sub", drop: ["metrics:update"] }]);
+    n = socket.sent.length;
+    client.setAppActive(true);
+    expect(frames(socket, n)).toEqual([{ t: "sub", add: ["metrics:update"] }]);
+  });
+
+  it("pinning or unpinning while suspended adds or drops that target; a reconnect re-adds pins", () => {
+    const { client, transport, clock } = createClientForTest();
+    client.connect(ENDPOINT, CREDENTIAL);
+    let socket = completeHandshake(transport, ["call:event"]);
+    client.subscribe("call:event");
+    client.setAppActive(false);
+    let n = socket.sent.length;
+    client.pinSubscription?.("call:event", true);
+    expect(frames(socket, n)).toEqual([{ t: "sub", add: ["call:event"] }]);
+    // A reconnect while suspended re-subscribes the pinned target only.
+    socket.emit({ kind: "close", code: 1006, reason: "drop" });
+    clock.advance(1_000);
+    socket = completeHandshake(transport, ["call:event"]);
+    expect(frames(socket, 0).filter((f) => f.t === "sub")).toEqual([
+      { t: "sub", add: ["call:event"] },
+    ]);
+    n = socket.sent.length;
+    client.pinSubscription?.("call:event", false);
+    expect(frames(socket, n)).toEqual([{ t: "sub", drop: ["call:event"] }]);
+    // Unsubscribing a pinned target while suspended drops it and forgets the pin.
+    client.pinSubscription?.("call:event", true);
+    n = socket.sent.length;
+    client.unsubscribe("call:event");
+    expect(frames(socket, n)).toEqual([{ t: "sub", drop: ["call:event"] }]);
+    client.subscribe("call:event");
+    expect(socket.sent.length).toBe(n + 1);
+  });
+});

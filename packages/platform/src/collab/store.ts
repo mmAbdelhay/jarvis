@@ -5,7 +5,7 @@ import { type Contact, type ContactState, normalizeLogin, type Role } from "@jar
 
 // Bumped whenever a table shape changes; each bump adds a migration branch
 // in migrate() instead of dropping tables.
-const SCHEMA_VERSION = 8;
+const SCHEMA_VERSION = 9;
 
 export type IssuedInvite = {
   nonce: string;
@@ -81,6 +81,24 @@ export type RoomBindingRow = { roomId: string; title: string; createdAt: number 
 
 /** Messages kept per room in the cache. */
 export const ROOM_MESSAGE_CACHE_MAX = 1000;
+
+/** One finished call (schema v9). `peer` is the caller for an incoming call, else the first
+ *  callee; `members` is every participant's login, comma-separated. */
+export type CallHistoryRow = {
+  call: string;
+  /** Who started the call; with `call` the key, so a contact reusing an id cannot overwrite. */
+  caller: string;
+  direction: "in" | "out";
+  peer: string;
+  members: string;
+  kind: "audio" | "video";
+  outcome: string;
+  startedAt: number;
+  endedAt: number;
+};
+
+/** Calls kept in the history. */
+export const CALL_HISTORY_MAX = 200;
 
 /** A chat conversation (schema v7). A direct one has two members and no creator-signed record. */
 export type ConversationRow = {
@@ -238,6 +256,13 @@ export type CollabStore = {
       updatedAt: number;
     },
   ): void;
+  /** Finished calls, newest first (schema v9). */
+  callHistory(limit: number): CallHistoryRow[];
+  /** Upserts by call id, then keeps only the newest CALL_HISTORY_MAX. */
+  putCallHistory(row: CallHistoryRow): void;
+  /** A call preference (schema v9), e.g. "dnd". */
+  callPref(key: string): string | undefined;
+  setCallPref(key: string, value: string): void;
   close(): void;
 };
 
@@ -310,11 +335,77 @@ function repairColumns(db: DatabaseSync): void {
   }
 }
 
+function hasTable(db: DatabaseSync, name: string): boolean {
+  return (
+    db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !==
+    undefined
+  );
+}
+
+const CALL_HISTORY_DDL = `
+  CREATE TABLE IF NOT EXISTS call_history (
+    call TEXT NOT NULL,
+    caller TEXT NOT NULL,
+    direction TEXT NOT NULL,
+    peer TEXT NOT NULL,
+    members TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    outcome TEXT NOT NULL,
+    startedAt INTEGER NOT NULL,
+    endedAt INTEGER NOT NULL,
+    PRIMARY KEY (call, caller)
+  );
+  CREATE INDEX IF NOT EXISTS call_history_ended ON call_history (endedAt);
+`;
+
+/**
+ * An early call_history was keyed by `call` alone and may lack `caller`. Anything but the
+ * current (call, caller) key is rebuilt: the rows are copied into the new table, `caller`
+ * filled for incoming calls (the caller is the peer; outgoing rows were our own, kept as "").
+ * A no-op on the current shape.
+ */
+function guardCallHistoryColumns(db: DatabaseSync): void {
+  const columns = db.prepare("PRAGMA table_info(call_history)").all() as {
+    name: string;
+    pk: number;
+  }[];
+  const key = columns
+    .filter((c) => c.pk > 0)
+    .sort((a, b) => a.pk - b.pk)
+    .map((c) => c.name)
+    .join(",");
+  if (key === "call,caller") return;
+  const caller = columns.some((c) => c.name === "caller")
+    ? "caller"
+    : "CASE WHEN direction = 'in' THEN peer ELSE '' END";
+  db.exec(`
+    ALTER TABLE call_history RENAME TO call_history_early;
+    DROP INDEX IF EXISTS call_history_ended;
+    DROP INDEX IF EXISTS call_history_key;
+    ${CALL_HISTORY_DDL}
+    INSERT OR IGNORE INTO call_history
+      (call, caller, direction, peer, members, kind, outcome, startedAt, endedAt)
+      SELECT call, ${caller}, direction, peer, members, kind, outcome, startedAt, endedAt
+      FROM call_history_early;
+    DROP TABLE call_history_early;
+  `);
+}
+
 function migrate(db: DatabaseSync): void {
   const row = db.prepare("PRAGMA user_version").get() as { user_version: number } | undefined;
   const version = row?.user_version ?? 0;
   if (version >= SCHEMA_VERSION) {
     repairColumns(db);
+    // An early build at this version may have keyed call_history by `call` alone.
+    if (!hasTable(db, "call_history")) return;
+    db.exec("BEGIN");
+    try {
+      guardCallHistoryColumns(db);
+      db.exec("COMMIT");
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
     return;
   }
   db.exec("BEGIN");
@@ -505,6 +596,17 @@ function migrate(db: DatabaseSync): void {
         CREATE INDEX IF NOT EXISTS messages_by_time ON messages (conv, at, id);
         CREATE INDEX IF NOT EXISTS messages_by_seq ON messages (conv, seq);
       `);
+    }
+    // v9: calls (B2) — call history and call preferences.
+    if (version < 9) {
+      db.exec(`
+        ${CALL_HISTORY_DDL}
+        CREATE TABLE IF NOT EXISTS call_prefs (
+          key TEXT PRIMARY KEY,
+          value TEXT NOT NULL
+        );
+      `);
+      guardCallHistoryColumns(db);
     }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     db.exec("COMMIT");
@@ -1053,6 +1155,56 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
         patch.updatedAt,
         xfer,
       );
+    },
+    callHistory(limit) {
+      return db
+        .prepare(
+          `SELECT call, caller, direction, peer, members, kind, outcome, startedAt, endedAt
+           FROM call_history ORDER BY endedAt DESC, call DESC LIMIT ?`,
+        )
+        .all(limit) as CallHistoryRow[];
+    },
+    putCallHistory(r) {
+      db.exec("BEGIN");
+      try {
+        db.prepare(
+          `INSERT INTO call_history
+             (call, caller, direction, peer, members, kind, outcome, startedAt, endedAt)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(call, caller) DO UPDATE SET direction = excluded.direction, peer = excluded.peer,
+             members = excluded.members, kind = excluded.kind, outcome = excluded.outcome,
+             startedAt = excluded.startedAt, endedAt = excluded.endedAt`,
+        ).run(
+          r.call,
+          r.caller,
+          r.direction,
+          r.peer,
+          r.members,
+          r.kind,
+          r.outcome,
+          r.startedAt,
+          r.endedAt,
+        );
+        db.prepare(
+          `DELETE FROM call_history WHERE rowid NOT IN (
+             SELECT rowid FROM call_history ORDER BY endedAt DESC, call DESC LIMIT ?)`,
+        ).run(CALL_HISTORY_MAX);
+        db.exec("COMMIT");
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
+    },
+    callPref(key) {
+      const row = db.prepare("SELECT value FROM call_prefs WHERE key = ?").get(key) as
+        | { value: string }
+        | undefined;
+      return row?.value;
+    },
+    setCallPref(key, value) {
+      db.prepare(
+        "INSERT INTO call_prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+      ).run(key, value);
     },
     close() {
       db.close();

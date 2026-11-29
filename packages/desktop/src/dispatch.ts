@@ -16,7 +16,12 @@
 // process.platform (platform-convention.test.ts). Whatever needs either is
 // built in main.ts and handed in through DispatchDeps.
 import {
+  isCallId,
   isSessionState,
+  parseDeviceSignal,
+  parseMediaState,
+  parseRepairList,
+  parseStartRequest,
   ROLES,
   type HandleOptions,
   type Role,
@@ -27,6 +32,7 @@ import {
   type Turn,
 } from "@jarvis/core";
 import type { DockerConfig } from "@jarvis/platform";
+import type { CollabCalls } from "./core/collab-calls.js";
 import type { ChatService } from "./core/collab-chat.js";
 import type { FilesService } from "./core/collab-files.js";
 import type { CollabService } from "./core/collab-service.js";
@@ -189,7 +195,11 @@ export type ElectronBoundChannel =
   | "background:status"
   | "background:setEnabled"
   | "background:restart"
-  | "background:stopNow";
+  | "background:stopNow"
+  // B2: the camera/microphone arm and the screen picker (call-media.ts).
+  | "call:armMedia"
+  | "call:screenSources"
+  | "call:pickScreen";
 
 export type TableChannel = Exclude<InvokeChannel, ElectronBoundChannel>;
 
@@ -337,6 +347,8 @@ export type DispatchDeps = {
   rooms: RoomsRemote;
   // collab-work.ts: B3 cards, approvals, replies, edits and shares.
   work: WorkService;
+  /** Calls (B2): the daemon's signaling relay. */
+  calls: CollabCalls;
   // collab-chat.ts / collab-files.ts: people chat and file transfer (B1).
   peopleChat: ChatService;
   peopleFiles: FilesService;
@@ -361,6 +373,20 @@ function collabString(input: unknown, field: string): string {
   const value = (input as Record<string, unknown> | null | undefined)?.[field];
   if (typeof value !== "string" || value === "") throw new Error(`${field} must be a string`);
   return value;
+}
+
+/** The call origin of a paired phone (collab-calls keys call ownership by it). */
+export const remoteCallOrigin = (deviceId: string): string => `remote:${deviceId}`;
+
+/** The device a call request came from; collab-calls lets only that device signal. */
+function callOrigin(origin: Origin): string {
+  return origin.kind === "remote" ? remoteCallOrigin(origin.deviceId) : "desktop";
+}
+
+function callId(input: unknown): string {
+  const id = (input as Record<string, unknown> | null | undefined)?.["call"];
+  if (!isCallId(id)) throw new Error("call must be a call id");
+  return id;
 }
 
 /** An optional string field of a chat:/files: payload: absent, or a non-empty string. */
@@ -1091,6 +1117,42 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
     "work:shareStop": ([input]) => deps.work.shareStop(input),
     "work:viewing": ([input]) => deps.work.viewing(input),
     "work:body": ([input]) => deps.work.body(input),
+    "call:start": async ([input], origin) => {
+      const req = parseStartRequest(input);
+      if (!req) throw new Error("Invalid call");
+      // v1: a phone calls one person; group calls start on the desktop.
+      if (origin.kind === "remote" && req.logins.length > 1) {
+        throw new Error("Group calls start on the desktop");
+      }
+      return deps.calls.start(callOrigin(origin), req);
+    },
+    "call:accept": async ([input], origin) => deps.calls.accept(callOrigin(origin), callId(input)),
+    "call:decline": async ([input], origin) =>
+      deps.calls.decline(callOrigin(origin), callId(input)),
+    "call:hangup": async ([input], origin) => deps.calls.hangup(callOrigin(origin), callId(input)),
+    "call:signal": async ([input], origin) => {
+      const sess = (input as Record<string, unknown> | null | undefined)?.["sess"];
+      const payload = parseDeviceSignal((input as Record<string, unknown> | null)?.["payload"]);
+      if (!isCallId(sess) || !payload) throw new Error("Invalid signal");
+      return deps.calls.signal(callOrigin(origin), callId(input), sess, payload);
+    },
+    "call:state": async ([input], origin) => {
+      const o = (input ?? {}) as Record<string, unknown>;
+      const media = parseMediaState({ mic: o["mic"], cam: o["cam"], screen: o["screen"] });
+      // Optional `repair`: the members whose pair this device missed (see CollabCalls.state).
+      const repair = o["repair"] === undefined ? undefined : parseRepairList(o["repair"]);
+      const keys = Object.keys(o).length - (o["repair"] === undefined ? 0 : 1);
+      if (!media || keys !== 4 || (o["repair"] !== undefined && !repair)) {
+        throw new Error("Invalid state");
+      }
+      return deps.calls.state(callOrigin(origin), callId(input), media, repair);
+    },
+    "call:status": () => deps.calls.status(),
+    "call:setDnd": async ([input]) => {
+      const on = (input as Record<string, unknown> | null | undefined)?.["on"];
+      if (typeof on !== "boolean") throw new Error("on must be a boolean");
+      return deps.calls.setDnd(on);
+    },
     "chat:list": () => deps.peopleChat.list(),
     "chat:messages": async ([input]) => {
       const limit = (input as Record<string, unknown> | null | undefined)?.["limit"];

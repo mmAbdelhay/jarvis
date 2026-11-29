@@ -160,3 +160,40 @@ describe("app.config.ts: web target (Task 12)", () => {
     expect(packageJson.dependencies?.["react-native-web"]).toBe("0.21.3");
   });
 });
+
+// B2 Task 3: react-native-webrtc (calls). Its config plugin writes
+// NSCameraUsageDescription/NSMicrophoneUsageDescription from its own options,
+// overriding whatever ran before it — so both options must be the exact same
+// bilingual text the app already uses, and that text must now cover calls.
+describe("app.config.ts: calls (B2 Task 3)", () => {
+  test("a react-native-webrtc plugin entry carries the app's own camera and microphone text", () => {
+    const entry = findPlugin("@config-plugins/react-native-webrtc");
+    expect(entry).toBeDefined();
+    expect(entry?.[1].cameraPermission).toBe(config.ios?.infoPlist?.NSCameraUsageDescription);
+    expect(entry?.[1].microphonePermission).toBe(
+      findPlugin("expo-audio")?.[1].microphonePermission,
+    );
+  });
+
+  test("the camera and microphone text mention calls in both languages", () => {
+    for (const text of [
+      config.ios?.infoPlist?.NSCameraUsageDescription as string,
+      findPlugin("expo-audio")?.[1].microphonePermission as string,
+    ]) {
+      expect(text).toMatch(/call/i);
+      expect(text).toContain("مكالم");
+    }
+  });
+
+  // Fix round 1 (I2): Android screen share needs the media-projection service.
+  test("the Android screen-share plugin is listed, after react-native-webrtc's", () => {
+    const names = (config.plugins ?? []).map((p) => (Array.isArray(p) ? p[0] : p));
+    const own = names.indexOf("./plugins/android-screen-share.cjs");
+    expect(own).toBeGreaterThan(names.indexOf("@config-plugins/react-native-webrtc"));
+  });
+
+  // The plugin also asks for "draw over other apps", which calls never use.
+  test("SYSTEM_ALERT_WINDOW is blocked", () => {
+    expect(config.android?.blockedPermissions).toContain("android.permission.SYSTEM_ALERT_WINDOW");
+  });
+});

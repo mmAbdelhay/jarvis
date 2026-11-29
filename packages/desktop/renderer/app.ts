@@ -28,8 +28,10 @@ import {
   renderPrayer,
   setPrayerSnapshot,
 } from "./prayer.js";
+import { createCallWindow } from "./call-window.js";
+import { renderCallSettings } from "./call-settings.js";
 import { renderChatPanel } from "./chat-panel.js";
-import { renderCollabSettings } from "./collab-settings.js";
+import { type CallStarter, renderCollabSettings } from "./collab-settings.js";
 import { renderWorkPanel } from "./work-panel.js";
 import { renderRoomsPanel } from "./rooms-panel.js";
 import { initRemoteStatus } from "./remote-status.js";
@@ -450,9 +452,24 @@ function wireNav(): void {
   } catch {
     // The topbar indicator's own markup is absent in this harness.
   }
+  // B2: the call toast and overlay live in their own root above everything.
+  let calls: CallStarter | undefined;
+  try {
+    const callRoot = document.createElement("div");
+    callRoot.id = "call-root";
+    document.body.append(callRoot);
+    calls = createCallWindow(callRoot, {
+      api: window.jarvis,
+      devices: navigator.mediaDevices,
+      createPeer: (config) => new RTCPeerConnection(config),
+      host: window,
+    });
+  } catch {
+    // No WebRTC or no call channels in a minimal test harness.
+  }
   try {
     const collabRoot = document.getElementById("settings-section-collab");
-    if (collabRoot !== null) renderCollabSettings(collabRoot, window.jarvis);
+    if (collabRoot !== null) renderCollabSettings(collabRoot, window.jarvis, calls);
   } catch {
     // The Collaboration section is absent from a minimal test harness.
   }
@@ -461,6 +478,12 @@ function wireNav(): void {
     if (workRoot !== null) renderWorkPanel(workRoot, window.jarvis);
   } catch {
     // The Working together section is absent from a minimal test harness.
+  }
+  try {
+    const callsRoot = document.getElementById("settings-section-calls");
+    if (callsRoot !== null) renderCallSettings(callsRoot, window.jarvis);
+  } catch {
+    // The Calls section is absent from a minimal test harness.
   }
   try {
     const chatRoot = document.getElementById("settings-section-chat");

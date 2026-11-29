@@ -252,6 +252,20 @@ export const CHANNEL_POLICY = {
   "work:viewing": "remote",
   // I7: a card's bodies, fetched when it is opened.
   "work:body": "remote",
+  // Calls (B2): the phone signals through its own laptop (ruling R-B2-1). call:start to more
+  // than one person is refused for a phone in dispatch (v1: group calls start on the desktop).
+  "call:start": "remote",
+  "call:accept": "remote",
+  "call:decline": "remote",
+  "call:hangup": "remote",
+  "call:signal": "remote",
+  "call:state": "remote",
+  "call:status": "remote",
+  "call:setDnd": "remote",
+  // The Electron host's own media gate and screen picker: never a phone's.
+  "call:armMedia": "desktop-only",
+  "call:screenSources": "desktop-only",
+  "call:pickScreen": "desktop-only",
   // People chat (B1): a phone may read, send, mark read and answer file offers. Creating a group
   // and offering a file (a laptop path) stay on the laptop in v1.
   "chat:list": "remote",
@@ -452,6 +466,16 @@ export const REMOTE_EFFECT = {
   "work:shareStop": "mutate",
   "work:viewing": "read",
   "work:body": "read",
+  // Calls (B2): placing, answering and ending a call are audited; SDP/ICE and mute state are
+  // the call's own chatter (capped per session in collab-calls.ts), so they count as input.
+  "call:start": "mutate",
+  "call:accept": "mutate",
+  "call:decline": "mutate",
+  "call:hangup": "mutate",
+  "call:setDnd": "mutate",
+  "call:signal": "input",
+  "call:state": "input",
+  "call:status": "read",
   "chat:list": "read",
   "chat:messages": "read",
   "chat:send": "mutate",

@@ -208,6 +208,29 @@ describe("remote policy", () => {
     expect(isRemoteAllowed("work:proposeEdit")).toBe(false);
   });
 
+  // Calls (B2): the phone may use every call channel (R-B2-1); dispatch refuses a phone's
+  // call:start to more than one person.
+  it("makes every call channel remote", () => {
+    const calls = Object.entries(CHANNEL_POLICY)
+      .filter(([c, a]) => c.startsWith("call:") && a === "remote")
+      .map(([c]) => c);
+    expect(calls.sort()).toEqual([
+      "call:accept",
+      "call:decline",
+      "call:hangup",
+      "call:setDnd",
+      "call:signal",
+      "call:start",
+      "call:state",
+      "call:status",
+    ]);
+    for (const c of calls) expect(isRemoteAllowed(c)).toBe(true);
+    // The Electron host's media arm and screen picker never are.
+    for (const c of ["call:armMedia", "call:screenSources", "call:pickScreen"]) {
+      expect(isRemoteAllowed(c)).toBe(false);
+    }
+  });
+
   // People chat (B1): the phone reads, sends, marks read and answers offers; it never creates a
   // group or offers a laptop file.
   it("makes exactly the listed chat and files channels remote", () => {
@@ -265,6 +288,14 @@ describe("remote policy", () => {
     ["collab:approve", "always"],
     ["collab:decline", "always"],
     ["collab:acceptInvite", "always"],
+    ["call:status", "never"],
+    ["call:start", "always"],
+    ["call:accept", "always"],
+    ["call:decline", "always"],
+    ["call:hangup", "always"],
+    ["call:setDnd", "always"],
+    ["call:signal", "first-per-key"],
+    ["call:state", "first-per-key"],
   ])("audits %s as %s", (channel, expected) => {
     expect(auditPolicyFor(channel, () => false)).toBe(expected);
   });

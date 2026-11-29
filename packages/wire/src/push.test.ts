@@ -90,6 +90,10 @@ describe("parsePushData", () => {
     expect(parsePushData({ kind: "reply" })).toEqual({ kind: "reply" });
   });
 
+  it("round-trips a kind-only call (B2: an incoming call)", () => {
+    expect(parsePushData({ kind: "call" })).toEqual({ kind: "call" });
+  });
+
   it("drops an extra key", () => {
     const result = parsePushData({ kind: "reply", url: "http://evil" });
     expect(result).toEqual({ kind: "reply" });

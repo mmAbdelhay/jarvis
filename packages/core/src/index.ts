@@ -30,3 +30,4 @@ export * from "./collab/project-key.js";
 export * from "./collab/handshake.js";
 export * from "./collab/chat.js";
 export * from "./collab/work.js";
+export * from "./collab/call.js";

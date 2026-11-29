@@ -122,6 +122,9 @@ export const REMOTE_PUSH_POLICY: {
   "work:update": { kind: "latest" },
   // I7: the light viewing list; only the newest matters.
   "work:viewingUpdate": { kind: "latest" },
+  // Calls (B2): ring, pair, SDP/ICE relay and the end. Every one must arrive in order; a
+  // "latest" slot would drop an ICE candidate or an offer.
+  "call:event": { kind: "reliable" },
   // People chat (B1): `{conv}` or `{list:true}`, a refetch hint; every one must arrive.
   "chat:update": { kind: "reliable" },
   // Keyed, unlike the five reliable channels above: a phone that only cares
