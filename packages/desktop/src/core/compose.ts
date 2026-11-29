@@ -36,6 +36,7 @@ import { createHostLink, type DesktopHost } from "./host-link.js";
 import { faviconIntake, type FaviconIntake } from "./favicon-intake.js";
 import { createDispatchTable, type DispatchTable } from "../dispatch.js";
 import { type ChatService, createChatService } from "./collab-chat.js";
+import { createFilesService, type FilesService } from "./collab-files.js";
 import { createCollabService, randomInviteNonce } from "./collab-service.js";
 import { createRoomsAgents, type RoomsAgents } from "./rooms-agents.js";
 import { createRoomsHost, loadPartylineBundle } from "./rooms-host.js";
@@ -2156,11 +2157,13 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   // People chat (B1): created right after collab (it uses collab's key and outbox); links
   // announced before that have no chat yet, and none are announced before collab.start().
   let peopleChat: ChatService | undefined;
+  let peopleFiles: FilesService | undefined;
   const collab = createCollabService({
     rooms: roomsHost,
     onLink: (link) => {
       roomsTunnelHost.attach(link);
       peopleChat?.attach(link);
+      peopleFiles?.attach(link);
     },
     roomsCtl: {
       join: (contact, project) => roomsHost.handleJoin(contact, project),
@@ -2210,6 +2213,19 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     notify: (login) => notifyCollab(`@${login} sent you a message`),
     log: (line) => console.error(`[collab] ${line}`),
   });
+  peopleFiles = createFilesService({
+    store: collabStore,
+    self: () => collab.selfLogin(),
+    now: () => Date.now(),
+    link: (contact) => collab.link(contact.mbox),
+    // R-B1-3: received files land in ~/Downloads/Jarvis/<login>/, after the user accepts.
+    downloadsRoot: () => join(homedir(), "Downloads", "Jarvis"),
+    push: (update) => broadcast.send("chat:update", update),
+    // Never the file name: it is the sender's text.
+    notify: (login) => notifyCollab(`@${login} wants to send you a file`),
+    log: (line) => console.error(`[collab] ${line}`),
+  });
+  peopleChat.setFiles(peopleFiles);
   roomsMemberLink = (mbox) => collab.link(mbox);
   roomsMemberOnline = (link) => collab.isOnline(link);
   const agentsForRemote = roomsAgents;
@@ -2589,6 +2605,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       // The store ignores any write that lands after this.
       sessionStore.close?.();
       // In-flight collab work finishes (bounded) before its database closes.
+      await peopleFiles?.close();
       await collab.stop();
       roomsAgents?.close();
       roomsRemoteRef.close();
