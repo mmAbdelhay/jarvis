@@ -12,7 +12,17 @@ import {
 } from "../git/messages.js";
 import type { ProviderStatus } from "../providers/types.js";
 import { providerReportText } from "../providers/messages.js";
-import type { Brain, BrainContext, BrainReply, ToolSpec, Turn } from "./types.js";
+import { decide } from "../collab/roles.js";
+import type {
+  Brain,
+  BrainContext,
+  BrainReply,
+  BrainRoom,
+  BrainRooms,
+  BrainRoomsProject,
+  ToolSpec,
+  Turn,
+} from "./types.js";
 
 const TOOLS = [
   {
@@ -72,6 +82,40 @@ const TOOLS = [
         '(optional) "yes" to take a fresh reading first — this costs a real API query per account, so only pass it when the user explicitly asks for an up-to-date number',
     },
   },
+  {
+    name: "room.create",
+    description: "Create a new collaboration room on one of the user's projects",
+    inputSchema: {
+      project: "Name of the project, from the list of known projects",
+      title: "a short title for the room, in the user's language",
+    },
+  },
+  {
+    name: "room.invite",
+    description:
+      "Let one of the user's contacts join a project's rooms with their agent (grants the agent-chat role, never more)",
+    inputSchema: {
+      project: "Name of the project, from the list of known projects",
+      login: "the contact's GitHub login",
+    },
+  },
+  {
+    name: "room.post",
+    description: "Post a message, as the user, into one of a project's rooms",
+    inputSchema: {
+      project: "Name of the project, from the list of known projects",
+      room: "(optional) the room's title; leave it out when the project has only one open room",
+      text: "the message to post, in the user's own words",
+    },
+  },
+  {
+    name: "room.status",
+    description:
+      "Summarise the user's rooms: the ones they host and their contacts' rooms they joined",
+    inputSchema: {
+      project: "(optional) Name of one project to narrow the summary to",
+    },
+  },
 ] as const satisfies readonly ToolSpec[];
 
 export type ToolName = (typeof TOOLS)[number]["name"];
@@ -116,6 +160,94 @@ const MESSAGES = {
     language === "ar" ? `حدث خطأ: ${message}` : `Something went wrong: ${message}`,
 };
 
+// `@login` is wrapped in Unicode isolates in Arabic so it keeps its direction inside RTL text.
+const at = (login: string, language: "ar" | "en"): string =>
+  language === "ar" ? `\u2066@${login}\u2069` : `@${login}`;
+
+const ROOM_MESSAGES = {
+  unavailable: (language: "ar" | "en"): string =>
+    language === "ar" ? "الغرف غير متاحة الآن." : "Rooms aren't available right now.",
+  noKey: (project: string, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `المشروع ${project} ليس له مستودع git بعنوان بعيد، لذا لا يمكن أن تكون له غرف.`
+      : `${project} has no git remote, so it can't have rooms.`,
+  created: (title: string, project: string, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `أنشأت الغرفة "${title}" للمشروع ${project}.`
+      : `Created the room "${title}" for ${project}.`,
+  createFailed: (message: string, language: "ar" | "en"): string =>
+    language === "ar" ? `تعذر إنشاء الغرفة: ${message}` : `I couldn't create that room: ${message}`,
+  notContact: (login: string, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `${at(login, language)} ليس من جهات اتصالك، لذا لم أدعُه.`
+      : `${at(login, language)} isn't one of your contacts, so I didn't invite them.`,
+  notActive: (login: string, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `${at(login, language)} ليس جهة اتصال نشطة بعد، لذا لم أدعُه.`
+      : `${at(login, language)} isn't an active contact yet, so I didn't invite them.`,
+  invited: (login: string, project: string, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `أصبح بإمكان ${at(login, language)} الانضمام إلى غرف ${project} مع وكيله (دور: محادثة الوكيل).`
+      : `${at(login, language)} can now join ${project}'s rooms with their agent (role: agent-chat).`,
+  alreadyInvited: (login: string, project: string, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `${at(login, language)} يستطيع بالفعل الانضمام إلى غرف ${project}؛ لم أغيّر شيئًا.`
+      : `${at(login, language)} can already join ${project}'s rooms; I changed nothing.`,
+  inviteFailed: (message: string, language: "ar" | "en"): string =>
+    language === "ar" ? `تعذرت الدعوة: ${message}` : `I couldn't invite them: ${message}`,
+  noRooms: (project: string, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `لا توجد غرف مفتوحة في ${project} بعد. اطلب مني إنشاء غرفة، أو اطلب من جهة اتصال أن تدعوك إلى غرفها.`
+      : `${project} has no open rooms yet. Ask me to create one, or ask a contact to invite you to theirs.`,
+  noSuchRoom: (room: string, names: string, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `لا أجد غرفة باسم "${room}". الغرف المفتوحة: ${names}.`
+      : `I can't find a room called "${room}". Open rooms: ${names}.`,
+  whichRoom: (names: string, language: "ar" | "en"): string =>
+    language === "ar" ? `أي غرفة؟ الغرف المفتوحة: ${names}.` : `Which room? Open rooms: ${names}.`,
+  emptyPost: (language: "ar" | "en"): string =>
+    language === "ar" ? "ماذا أكتب في الغرفة؟" : "What should I post?",
+  posted: (title: string, language: "ar" | "en"): string =>
+    language === "ar" ? `نشرت الرسالة في "${title}".` : `Posted to "${title}".`,
+  postFailed: (message: string, language: "ar" | "en"): string =>
+    language === "ar" ? `تعذر النشر: ${message}` : `I couldn't post that: ${message}`,
+  none: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "لا توجد غرف بعد. اطلب مني إنشاء واحدة لأحد مشاريعك."
+      : "No rooms yet. Ask me to create one for a project.",
+  hosted: (project: string, open: number, members: number, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `${project}: غرف مفتوحة تستضيفها: ${open} (الأعضاء: ${members}).`
+      : open === 0
+        ? `${project}: you host no open rooms (${members} members).`
+        : `${project}: you host ${open} open room${open === 1 ? "" : "s"} (${members} members).`,
+  remote: (
+    host: string,
+    open: number,
+    status: "ready" | "host-offline" | "not-allowed",
+    language: "ar" | "en",
+  ): string => {
+    const state =
+      status === "ready"
+        ? ""
+        : language === "ar"
+          ? status === "host-offline"
+            ? "، المضيف غير متصل"
+            : "، لم يعد مسموحًا لك"
+          : status === "host-offline"
+            ? ", host offline"
+            : ", no longer allowed";
+    return language === "ar"
+      ? `غرف ${at(host, language)}: المفتوحة ${open}${state}.`
+      : `${at(host, language)}'s rooms: ${open} open${state}.`;
+  },
+  projectNone: (project: string, language: "ar" | "en"): string =>
+    language === "ar" ? `${project}: لا توجد غرف.` : `${project}: no rooms.`,
+};
+
+const LOGIN = /^[a-z0-9](?:[a-z0-9-]{0,38})$/;
+const MAX_ROOM_NAMES = 5;
+
 function stringInput(input: Record<string, unknown>, key: string): string {
   const value = input[key];
   return typeof value === "string" ? value : "";
@@ -142,6 +274,8 @@ export type OrchestratorOptions = {
     snapshot(): ProviderStatus[];
     refresh(): Promise<void>;
   };
+  /** Rooms (A2): absent when collaboration is off; every room tool then says so. */
+  rooms?: BrainRooms;
 };
 
 // Per-turn options (ruling 5): a flag set around a remote turn and cleared
@@ -234,6 +368,10 @@ export class Orchestrator {
       "git.diff": (call, language) => this.#gitDiff(call, language),
       "git.commit": (call, language) => this.#gitCommit(call, language),
       "providers.status": (call, language) => this.#providerStatus(call, language),
+      "room.create": (call, language) => this.#roomCreate(call, language),
+      "room.invite": (call, language) => this.#roomInvite(call, language),
+      "room.post": (call, language) => this.#roomPost(call, language),
+      "room.status": (call, language) => this.#roomStatus(call, language),
     };
   }
 
@@ -433,6 +571,162 @@ export class Orchestrator {
       context: {},
       error: providerReportText(this.#options.providers.snapshot(), language),
     };
+  }
+
+  // The project name comes from the model, so it is resolved against the configured projects
+  // (never used as a path or key directly), then to its collab key by the desktop.
+  async #roomProject(
+    call: ToolCall,
+    language: "ar" | "en",
+  ): Promise<{ rooms: BrainRooms; project: string; key: string } | { error: string }> {
+    const rooms = this.#options.rooms;
+    if (rooms === undefined) return { error: ROOM_MESSAGES.unavailable(language) };
+    const project = stringInput(call.input, "project");
+    if (!Object.hasOwn(this.#options.projects, project)) {
+      return { error: MESSAGES.unknownProject(project, language) };
+    }
+    const key = await rooms.projectKey(project).catch(() => undefined);
+    if (key === undefined) return { error: ROOM_MESSAGES.noKey(project, language) };
+    return { rooms, project, key };
+  }
+
+  async #roomCreate(call: ToolCall, language: "ar" | "en"): Promise<ToolResult> {
+    const target = await this.#roomProject(call, language);
+    if ("error" in target) return { context: {}, error: target.error };
+    const title = stringInput(call.input, "title").trim();
+    try {
+      await target.rooms.create({ projectKey: target.key, title });
+    } catch (error) {
+      return { context: {}, error: ROOM_MESSAGES.createFailed(errorMessage(error), language) };
+    }
+    return { context: {}, error: ROOM_MESSAGES.created(title, target.project, language) };
+  }
+
+  // R-A2-3: only an existing, active contact; only ever `agent-chat`; a role that already lets
+  // them join is left alone (neither lowered nor raised). A refusal writes nothing.
+  async #roomInvite(call: ToolCall, language: "ar" | "en"): Promise<ToolResult> {
+    const target = await this.#roomProject(call, language);
+    if ("error" in target) return { context: {}, error: target.error };
+    const raw = stringInput(call.input, "login").trim().replace(/^@/, "");
+    const login = raw.toLowerCase();
+    const shown = raw.slice(0, 39);
+    const contact = LOGIN.test(login) ? target.rooms.contact(login) : undefined;
+    if (contact === undefined) {
+      return { context: {}, error: ROOM_MESSAGES.notContact(shown, language) };
+    }
+    const name = contact.displayLogin;
+    if (contact.state !== "active") {
+      return { context: {}, error: ROOM_MESSAGES.notActive(name, language) };
+    }
+    const current = Object.hasOwn(contact.roles, target.key)
+      ? contact.roles[target.key]
+      : undefined;
+    if (decide(current, "join-room") === "allow") {
+      return { context: {}, error: ROOM_MESSAGES.alreadyInvited(name, target.project, language) };
+    }
+    try {
+      await target.rooms.grantAgentChat({ login, projectKey: target.key });
+    } catch (error) {
+      return { context: {}, error: ROOM_MESSAGES.inviteFailed(errorMessage(error), language) };
+    }
+    return { context: {}, error: ROOM_MESSAGES.invited(name, target.project, language) };
+  }
+
+  async #roomPost(call: ToolCall, language: "ar" | "en"): Promise<ToolResult> {
+    const target = await this.#roomProject(call, language);
+    if ("error" in target) return { context: {}, error: target.error };
+    const text = stringInput(call.input, "text");
+    if (text.trim() === "") return { context: {}, error: ROOM_MESSAGES.emptyPost(language) };
+    let list: BrainRoomsProject[];
+    try {
+      list = await target.rooms.list();
+    } catch (error) {
+      return { context: {}, error: ROOM_MESSAGES.postFailed(errorMessage(error), language) };
+    }
+    const entry = list.find((p) => p.key === target.key);
+    const open: { room: BrainRoom; host?: string }[] = [
+      ...(entry?.hosted?.rooms ?? []).filter((r) => !r.closed).map((room) => ({ room })),
+      ...(entry?.remote ?? []).flatMap((g) =>
+        g.status === "not-allowed"
+          ? []
+          : g.rooms.filter((r) => !r.closed).map((room) => ({ room, host: g.host })),
+      ),
+    ];
+    if (open.length === 0)
+      return { context: {}, error: ROOM_MESSAGES.noRooms(target.project, language) };
+    const names = open
+      .slice(0, MAX_ROOM_NAMES)
+      .map((o) =>
+        o.host === undefined ? `"${o.room.title}"` : `"${o.room.title}" (${at(o.host, language)})`,
+      )
+      .join(", ");
+    const asked = stringInput(call.input, "room").trim();
+    const wanted = asked.toLowerCase();
+    let pick: { room: BrainRoom; host?: string } | undefined;
+    if (wanted === "") {
+      if (open.length > 1) return { context: {}, error: ROOM_MESSAGES.whichRoom(names, language) };
+      pick = open[0];
+    } else {
+      const matches = open.filter((o) => o.room.title.toLowerCase() === wanted);
+      if (matches.length > 1)
+        return { context: {}, error: ROOM_MESSAGES.whichRoom(names, language) };
+      pick = matches[0];
+      if (pick === undefined) {
+        return {
+          context: {},
+          error: ROOM_MESSAGES.noSuchRoom(asked.slice(0, 80), names, language),
+        };
+      }
+    }
+    if (pick === undefined)
+      return { context: {}, error: ROOM_MESSAGES.noRooms(target.project, language) };
+    try {
+      await target.rooms.post({
+        projectKey: target.key,
+        ...(pick.host === undefined ? {} : { host: pick.host }),
+        roomId: pick.room.id,
+        text,
+      });
+    } catch (error) {
+      return { context: {}, error: ROOM_MESSAGES.postFailed(errorMessage(error), language) };
+    }
+    return { context: {}, error: ROOM_MESSAGES.posted(pick.room.title, language) };
+  }
+
+  async #roomStatus(call: ToolCall, language: "ar" | "en"): Promise<ToolResult> {
+    const rooms = this.#options.rooms;
+    if (rooms === undefined) return { context: {}, error: ROOM_MESSAGES.unavailable(language) };
+    const only = stringInput(call.input, "project");
+    let list: BrainRoomsProject[];
+    try {
+      list = await rooms.list();
+    } catch {
+      return { context: {}, error: ROOM_MESSAGES.unavailable(language) };
+    }
+    const shown = list.filter(
+      (p) => (only === "" || p.project === only) && (p.hosted !== undefined || p.remote.length > 0),
+    );
+    if (shown.length === 0) {
+      return {
+        context: {},
+        error:
+          only === "" ? ROOM_MESSAGES.none(language) : ROOM_MESSAGES.projectNone(only, language),
+      };
+    }
+    const lines: string[] = [];
+    for (const p of shown) {
+      if (p.hosted !== undefined) {
+        const open = p.hosted.rooms.filter((r) => !r.closed).length;
+        lines.push(ROOM_MESSAGES.hosted(p.project, open, p.hosted.members, language));
+      } else {
+        lines.push(`${p.project}:`);
+      }
+      for (const g of p.remote) {
+        const open = g.rooms.filter((r) => !r.closed).length;
+        lines.push(ROOM_MESSAGES.remote(g.host, open, g.status, language));
+      }
+    }
+    return { context: {}, error: lines.join(" ") };
   }
 
   async #answer(

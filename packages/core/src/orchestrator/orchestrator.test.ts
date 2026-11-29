@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Orchestrator, TOOL_NAMES } from "./orchestrator.js";
-import type { Brain, BrainReply } from "./types.js";
+import type { Brain, BrainReply, BrainRooms, BrainRoomsProject } from "./types.js";
 import { AgentRegistry } from "../registry/registry.js";
 import { SessionManager } from "../session/manager.js";
 import type { ProcessHandle, Session } from "../session/types.js";
@@ -1321,5 +1321,257 @@ describe("git tools", () => {
       const turn = await orchestrator.handle("أي حساب أقدر أستخدم؟", "ar");
       expect(turn.text).toContain("المتبقي 38%");
     });
+  });
+});
+
+describe("room tools", () => {
+  const KEY = "github.com/me/acme";
+  const ROOM_A = "a".repeat(32);
+  const ROOM_B = "b".repeat(32);
+
+  const CONTACTS: Record<string, ReturnType<BrainRooms["contact"]>> = {
+    gaber: { displayLogin: "Gaber", state: "active", roles: {} },
+    sara: { displayLogin: "sara", state: "pending-outgoing", roles: {} },
+    boss: { displayLogin: "boss", state: "active", roles: { [KEY]: "live-edit" } },
+  };
+
+  function fakeRooms(overrides: Partial<BrainRooms> = {}, list: BrainRoomsProject[] = []) {
+    const rooms = {
+      list: vi.fn(async () => list),
+      projectKey: vi.fn(async (project: string) => (project === "acme" ? KEY : undefined)),
+      create: vi.fn(async () => ({ roomId: ROOM_A })),
+      contact: vi.fn<BrainRooms["contact"]>((login: string) => CONTACTS[login]),
+      grantAgentChat: vi.fn(async () => {}),
+      post: vi.fn(async () => {}),
+      ...overrides,
+    };
+    return rooms;
+  }
+
+  function orchestratorWith(
+    rooms: BrainRooms | undefined,
+    call: { name: string; input: Record<string, unknown> },
+  ) {
+    return new Orchestrator({
+      brain: brainReturning({ text: "", toolCalls: [call] }),
+      registry,
+      sessions: new SessionManager(() => fakeProcess()),
+      git: fakeGitProvider(),
+      changes: () => [],
+      speak: async () => {},
+      projects: { acme: "/Users/x/projects/acme", beta: "/Users/x/projects/beta" },
+      providers: { snapshot: () => [], refresh: async () => {} },
+      ...(rooms === undefined ? {} : { rooms }),
+    });
+  }
+
+  const ACME_ROOMS: BrainRoomsProject[] = [
+    {
+      project: "acme",
+      key: KEY,
+      hosted: { members: 3, rooms: [{ id: ROOM_A, title: "Design review", closed: false }] },
+      remote: [
+        {
+          host: "gaber",
+          status: "host-offline",
+          rooms: [
+            { id: ROOM_B, title: "Release", closed: false },
+            { id: "c".repeat(32), title: "Old", closed: true },
+          ],
+        },
+      ],
+    },
+  ];
+
+  it("room.create creates a titled room on the project and says so", async () => {
+    const rooms = fakeRooms();
+    const turn = await orchestratorWith(rooms, {
+      name: "room.create",
+      input: { project: "acme", title: "Design review" },
+    }).handle("make a room", "en");
+    expect(rooms.create).toHaveBeenCalledWith({ projectKey: KEY, title: "Design review" });
+    expect(turn.text).toContain('Created the room "Design review" for acme');
+  });
+
+  it("room.create refuses an unknown project and a project with no git remote", async () => {
+    const rooms = fakeRooms();
+    const t1 = await orchestratorWith(rooms, {
+      name: "room.create",
+      input: { project: "nope", title: "x" },
+    }).handle("x", "en");
+    expect(t1.text).toContain('I don\'t know a project called "nope"');
+    const t2 = await orchestratorWith(rooms, {
+      name: "room.create",
+      input: { project: "beta", title: "x" },
+    }).handle("x", "ar");
+    expect(t2.text).toContain("beta");
+    expect(rooms.create).not.toHaveBeenCalled();
+  });
+
+  it("room.create relays a failure", async () => {
+    const rooms = fakeRooms({
+      create: vi.fn(async () => {
+        throw new Error("Rooms are not running");
+      }),
+    });
+    const turn = await orchestratorWith(rooms, {
+      name: "room.create",
+      input: { project: "acme", title: "x" },
+    }).handle("x", "en");
+    expect(turn.text).toContain("I couldn't create that room: Rooms are not running");
+  });
+
+  it("room.invite grants exactly agent-chat to an active contact", async () => {
+    const rooms = fakeRooms();
+    const turn = await orchestratorWith(rooms, {
+      name: "room.invite",
+      input: { project: "acme", login: "@Gaber" },
+    }).handle("invite gaber", "en");
+    expect(rooms.grantAgentChat).toHaveBeenCalledWith({ login: "gaber", projectKey: KEY });
+    expect(turn.text).toContain("@Gaber can now join acme's rooms");
+  });
+
+  it("room.invite refuses a non-contact and a contact that isn't active, writing no role", async () => {
+    const rooms = fakeRooms();
+    const t1 = await orchestratorWith(rooms, {
+      name: "room.invite",
+      input: { project: "acme", login: "stranger" },
+    }).handle("x", "en");
+    expect(t1.text).toContain("@stranger isn't one of your contacts");
+    const t2 = await orchestratorWith(rooms, {
+      name: "room.invite",
+      input: { project: "acme", login: "sara" },
+    }).handle("x", "ar");
+    expect(t2.text).toContain("sara");
+    const t3 = await orchestratorWith(rooms, {
+      name: "room.invite",
+      input: { project: "acme", login: "not a login!" },
+    }).handle("x", "en");
+    expect(t3.text).toContain("isn't one of your contacts");
+    expect(rooms.grantAgentChat).not.toHaveBeenCalled();
+  });
+
+  it("room.invite never lowers or raises a role that already lets them join", async () => {
+    const rooms = fakeRooms();
+    const turn = await orchestratorWith(rooms, {
+      name: "room.invite",
+      input: { project: "acme", login: "boss" },
+    }).handle("x", "en");
+    expect(rooms.grantAgentChat).not.toHaveBeenCalled();
+    expect(turn.text).toContain("@boss can already join acme's rooms");
+  });
+
+  it("room.post posts to the only open room of the project", async () => {
+    const rooms = fakeRooms({}, [
+      {
+        project: "acme",
+        key: KEY,
+        hosted: { members: 1, rooms: [{ id: ROOM_A, title: "Only", closed: false }] },
+        remote: [],
+      },
+    ]);
+    const turn = await orchestratorWith(rooms, {
+      name: "room.post",
+      input: { project: "acme", text: "hello all" },
+    }).handle("x", "en");
+    expect(rooms.post).toHaveBeenCalledWith({ projectKey: KEY, roomId: ROOM_A, text: "hello all" });
+    expect(turn.text).toContain('Posted to "Only"');
+  });
+
+  it("room.post picks a room by title, including a contact's room", async () => {
+    const rooms = fakeRooms({}, ACME_ROOMS);
+    await orchestratorWith(rooms, {
+      name: "room.post",
+      input: { project: "acme", room: "release", text: "ship it" },
+    }).handle("x", "en");
+    expect(rooms.post).toHaveBeenCalledWith({
+      projectKey: KEY,
+      host: "gaber",
+      roomId: ROOM_B,
+      text: "ship it",
+    });
+  });
+
+  it("room.post asks which room when several are open", async () => {
+    const rooms = fakeRooms({}, ACME_ROOMS);
+    const turn = await orchestratorWith(rooms, {
+      name: "room.post",
+      input: { project: "acme", text: "hi" },
+    }).handle("x", "en");
+    expect(rooms.post).not.toHaveBeenCalled();
+    expect(turn.text).toContain("Which room?");
+    expect(turn.text).toContain("Design review");
+    expect(turn.text).toContain("Release");
+    expect(turn.text).not.toContain("Old");
+  });
+
+  it("room.post with no rooms gives a helpful message", async () => {
+    const rooms = fakeRooms({}, []);
+    const en = await orchestratorWith(rooms, {
+      name: "room.post",
+      input: { project: "acme", text: "hi" },
+    }).handle("x", "en");
+    expect(en.text).toContain("acme has no open rooms yet");
+    expect(en.text).toContain("create one");
+    const ar = await orchestratorWith(rooms, {
+      name: "room.post",
+      input: { project: "acme", text: "hi" },
+    }).handle("x", "ar");
+    expect(ar.text).toContain("لا توجد غرف مفتوحة");
+    expect(rooms.post).not.toHaveBeenCalled();
+  });
+
+  it("room.post relays a failed post (nothing queued)", async () => {
+    const rooms = fakeRooms(
+      {
+        post: vi.fn(async () => {
+          throw new Error("The host is offline: the message was not sent");
+        }),
+      },
+      ACME_ROOMS,
+    );
+    const turn = await orchestratorWith(rooms, {
+      name: "room.post",
+      input: { project: "acme", room: "Release", text: "hi" },
+    }).handle("x", "en");
+    expect(turn.text).toContain("I couldn't post that: The host is offline");
+  });
+
+  it("room.status summarises the list", async () => {
+    const rooms = fakeRooms({}, ACME_ROOMS);
+    const en = await orchestratorWith(rooms, { name: "room.status", input: {} }).handle("x", "en");
+    expect(en.text).toContain("acme: you host 1 open room (3 members)");
+    expect(en.text).toContain("@gaber's rooms: 1 open, host offline");
+    const ar = await orchestratorWith(rooms, { name: "room.status", input: {} }).handle("x", "ar");
+    expect(ar.text).toContain("acme");
+    expect(ar.text).toContain("\u2066@gaber\u2069");
+    const none = await orchestratorWith(fakeRooms({}, []), {
+      name: "room.status",
+      input: {},
+    }).handle("x", "en");
+    expect(none.text).toContain("No rooms yet");
+  });
+
+  it("room.status can be narrowed to one project", async () => {
+    const rooms = fakeRooms({}, [
+      ...ACME_ROOMS,
+      { project: "beta", key: "k2", hosted: { members: 1, rooms: [] }, remote: [] },
+    ]);
+    const turn = await orchestratorWith(rooms, {
+      name: "room.status",
+      input: { project: "beta" },
+    }).handle("x", "en");
+    expect(turn.text).not.toContain("acme");
+    expect(turn.text).toContain("beta: you host no open rooms");
+  });
+
+  it("every room tool says rooms are unavailable when there is no rooms service", async () => {
+    for (const name of ["room.create", "room.invite", "room.post", "room.status"]) {
+      const turn = await orchestratorWith(undefined, { name, input: { project: "acme" } }).handle(
+        "x",
+        "en",
+      );
+      expect(turn.text).toContain("Rooms aren't available");
+    }
   });
 });

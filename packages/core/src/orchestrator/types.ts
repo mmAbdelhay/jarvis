@@ -1,4 +1,5 @@
 import type { SessionChanges } from "../git/tracker.js";
+import type { ContactState, Role } from "../collab/types.js";
 
 export type Turn = {
   role: "user" | "assistant";
@@ -66,4 +67,31 @@ export type Brain = {
     tools: readonly ToolSpec[];
     context: BrainContext;
   }): Promise<BrainReply>;
+};
+
+// The rooms the brain may act on (A2 Task 4). The desktop wires this to its rooms service and
+// contact store; core only decides. `grantAgentChat` is the one role write the brain has, so a
+// voice "invite" can never grant more than `agent-chat` (R-A2-3).
+export type BrainRoom = { id: string; title: string; closed: boolean };
+export type BrainRoomsProject = {
+  project: string;
+  key: string;
+  hosted?: { members: number; rooms: BrainRoom[] };
+  remote: {
+    host: string;
+    status: "ready" | "host-offline" | "not-allowed";
+    rooms: BrainRoom[];
+  }[];
+};
+export type BrainRooms = {
+  list(): Promise<BrainRoomsProject[]>;
+  /** The collab key (git origin) of a known project, undefined when it has none. */
+  projectKey(project: string): Promise<string | undefined>;
+  create(input: { projectKey: string; title: string }): Promise<{ roomId: string }>;
+  contact(
+    login: string,
+  ): { displayLogin: string; state: ContactState; roles: Record<string, Role> } | undefined;
+  grantAgentChat(input: { login: string; projectKey: string }): Promise<void>;
+  /** Posts as the person; throws when the message was not taken (nothing is queued). */
+  post(input: { projectKey: string; host?: string; roomId: string; text: string }): Promise<void>;
 };
