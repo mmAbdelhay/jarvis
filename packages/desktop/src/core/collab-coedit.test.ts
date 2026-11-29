@@ -1556,8 +1556,8 @@ describe("coedit: fix round 3", () => {
     ed.getText("t").insert(0, "b");
     const acks = () => e.got.filter((f) => f.t === "ack");
     expect(acks()).toEqual([
-      { t: "ack", sid, doc: "src/a.ts", rev: expect.any(Number), ok: true },
-      { t: "ack", sid, doc: "src/a.ts", rev: expect.any(Number), ok: true },
+      { t: "ack", sid, doc: "src/a.ts", rev: expect.any(Number), ok: true, g: 0 },
+      { t: "ack", sid, doc: "src/a.ts", rev: expect.any(Number), ok: true, g: 0 },
     ]);
     expect((acks()[1]?.rev as number) > (acks()[0]?.rev as number)).toBe(true);
     // A compaction retires this binding's client id: its next update is answered "stale".
@@ -1566,7 +1566,7 @@ describe("coedit: fix round 3", () => {
     const n = acks().length;
     ed.getText("t").insert(0, "late");
     expect(acks().slice(n)).toEqual([
-      { t: "ack", sid, doc: "src/a.ts", rev: expect.any(Number), ok: false },
+      { t: "ack", sid, doc: "src/a.ts", rev: expect.any(Number), ok: false, g: 0 },
     ]);
     const again = editor(c);
     const d2 = again.bind(sid, "src/a.ts");
@@ -1618,7 +1618,7 @@ describe("coedit: fix round 3", () => {
     expect(up).toMatchObject({ q: 1, e: 0 });
     fromAlice.deliver({ t: "ack", sid, doc: "src/a.ts", q: 1, ok: true });
     expect(e.got.filter((f) => f.t === "ack")).toEqual([
-      { t: "ack", sid, doc: "src/a.ts", rev: expect.any(Number), ok: true },
+      { t: "ack", sid, doc: "src/a.ts", rev: expect.any(Number), ok: true, g: 0 },
     ]);
     const h = sha256("xhello\n");
     fromAlice.deliver({ t: "reset", sid, doc: "src/a.ts", h });
@@ -1725,7 +1725,7 @@ describe("coedit: fix round 4", () => {
     e.pump();
     e.send({ t: "up", sid, doc: "src/a.ts", d: gapped(Y.encodeStateAsUpdate(ed)) });
     expect(e.got.filter((f) => f.t === "ack")).toEqual([
-      { t: "ack", sid, doc: "src/a.ts", rev: expect.any(Number), ok: false },
+      { t: "ack", sid, doc: "src/a.ts", rev: expect.any(Number), ok: false, g: 0 },
     ]);
     expect(e.got.filter((f) => f.t === "error")).toEqual([]);
     expect(c.status().owned[0]?.problems).toEqual([]);
@@ -1761,7 +1761,7 @@ describe("coedit: fix round 4", () => {
     e.pump();
     e.send({ t: "up", sid, doc: "src/a.ts", d: gapped(Y.encodeStateAsUpdate(a)) });
     expect(e.got.filter((f) => f.t === "ack")).toEqual([
-      { t: "ack", sid, doc: "src/a.ts", rev: expect.any(Number), ok: false },
+      { t: "ack", sid, doc: "src/a.ts", rev: expect.any(Number), ok: false, g: 0 },
     ]);
   });
 
@@ -1920,6 +1920,7 @@ describe("coedit: fix round 5 (two daemons, latency, real editor)", () => {
     docs: { uri: { scheme: string; fsPath: string }; getText(): string }[];
     disk: Map<string, Uint8Array>;
     open(path: string, text: string): { getText(): string };
+    close(doc: unknown): void;
     type(doc: unknown, start: number, end: number, text: string): void;
   };
   const ext = "../../../coedit-extension/src/";
@@ -1947,7 +1948,9 @@ describe("coedit: fix round 5 (two daemons, latency, real editor)", () => {
   const HEADER = /^----- Your text of .+, not shared \(.+\) -----\n/m;
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-  async function run(latencyMs: number, seed: number) {
+  /** `reopen`: every third round Bob closes the file and opens it again, typing 20 ms later,
+   *  while his earlier keys may still wait on Alice (fix round 6). */
+  async function run(latencyMs: number, seed: number, reopen = false) {
     const { createController, fakeVscode } = await load();
     let rs = seed;
     const rnd = (n: number) => {
@@ -2011,7 +2014,7 @@ describe("coedit: fix round 5 (two daemons, latency, real editor)", () => {
       });
       ctl.connected();
       // Bound once the shared text replaced what the buffer held.
-      const buf = vs.open(join(bRoot, "src/a.ts"), "local\n");
+      let buf = vs.open(join(bRoot, "src/a.ts"), "local\n");
       await vi.waitFor(() => expect(buf.getText()).toBe("hello world\n"));
 
       // The owner's editor: churns (no visible change) to make the doc worth compacting.
@@ -2047,15 +2050,27 @@ describe("coedit: fix round 5 (two daemons, latency, real editor)", () => {
       const resets = () => got.filter((f) => f.t === "reset").length;
 
       const typed: string[] = [];
+      let reopened = 0;
       for (let round = 0; round < 100; round++) {
         const start = Date.now();
+        const typeSome = (n: number) => {
+          for (let k = 0; k < n; k++) {
+            const tok = tokenOf(typed.length);
+            typed.push(tok);
+            const at = boundaries(buf.getText());
+            const i = at[rnd(at.length)] as number;
+            vs.type(buf, i, i, tok);
+          }
+        };
         // ~5 keys a second: a token, sometimes two, typed into Bob's buffer.
-        for (let k = 0; k < 1 + rnd(2); k++) {
-          const tok = tokenOf(typed.length);
-          typed.push(tok);
-          const at = boundaries(buf.getText());
-          const i = at[rnd(at.length)] as number;
-          vs.type(buf, i, i, tok);
+        typeSome(1 + rnd(2));
+        if (reopen && round % 3 === 2) {
+          // Closed and opened again while those keys are still on the link.
+          vs.close(buf);
+          buf = vs.open(join(bRoot, "src/a.ts"), "hello world\n");
+          reopened++;
+          await sleep(20);
+          typeSome(1);
         }
         // The compaction lands while the key, or its answer, is still on the link.
         await sleep(rnd(2 * latencyMs + 10));
@@ -2095,6 +2110,7 @@ describe("coedit: fix round 5 (two daemons, latency, real editor)", () => {
           for (const tok of typed) expect(count(part, tok)).toBeLessThanOrEqual(1);
       expect(resets()).toBeGreaterThanOrEqual(100);
       expect(alice.status().owned[0]?.participants.map((p) => p.login)).toEqual(["bob"]);
+      if (reopen) expect(reopened).toBeGreaterThanOrEqual(33);
       return { typed: typed.length, kept: kept.length };
     } finally {
       await alice.close();
@@ -2115,4 +2131,239 @@ describe("coedit: fix round 5 (two daemons, latency, real editor)", () => {
     },
     120_000,
   );
+
+  // The reviewer's close/reopen probe: keys still waiting on Alice when Bob closes the file are
+  // answered to the binding that sent them (by generation), and what Alice drops of them comes
+  // back as text (`lost`) to the new binding or an unsynced changes editor.
+  it.concurrent.each([
+    [30, 5005],
+    [80, 6006],
+    [150, 7007],
+    [80, 8008],
+    [150, 9009],
+  ])(
+    "close/reopen while keys are in flight, %i ms latency (seed %i): none lost, none twice",
+    async (latencyMs, seed) => {
+      await run(latencyMs, seed, true);
+    },
+    120_000,
+  );
+});
+
+describe("coedit: fix round 6 (binding generations, lost text)", () => {
+  const DOC = "src/a.ts";
+  async function bobJoined(over: Partial<CoeditDeps> = {}) {
+    const sid = "s".repeat(22);
+    const bob = make({
+      self: () => "bob",
+      projects: async () => [{ name: "m", path: root, key: KEY }],
+      ...over,
+    });
+    contacts = [contact("alice", AM, { [KEY]: "chat" })];
+    const fromAlice = rawLink({ login: "alice", mbox: AM }, BM);
+    bob.attach(fromAlice.link);
+    fromAlice.deliver({ t: "invite", sid, project: KEY, files: [DOC] });
+    const joining = bob.join({ sid });
+    await vi.waitFor(() => expect(fromAlice.of("join")).toHaveLength(1));
+    fromAlice.deliver({ t: "joined", sid, files: [DOC], color: 1, peers: [] });
+    expect(await joining).toEqual({ ok: true });
+    const a = new Y.Doc();
+    a.getText("t").insert(0, "hello\n");
+    fromAlice.deliver({ t: "up", sid, doc: DOC, d: toB64(Y.encodeStateAsUpdate(a)) });
+    return { sid, bob, fromAlice, a };
+  }
+  /** An editor speaking raw frames with binding generations. */
+  function raw(c: Coedit, sid: string) {
+    const e = editor(c);
+    const clone = (base: Y.Doc) => {
+      const d = new Y.Doc();
+      Y.applyUpdate(d, Y.encodeStateAsUpdate(base));
+      return d;
+    };
+    return {
+      ...e,
+      clone,
+      sv: (g: number) => e.send({ t: "sv", sid, doc: DOC, g, d: toB64(new Uint8Array([0])) }),
+      up: (g: number, d: string) => e.send({ t: "up", sid, doc: DOC, g, d }),
+      unbind: (g: number) => e.send({ t: "unbind", sid, doc: DOC, g }),
+      of: (t: string) => e.got.filter((f) => f.t === t),
+    };
+  }
+
+  it("answers carry the binding's generation; other generations are dropped", async () => {
+    const { sid, bob, fromAlice, a } = await bobJoined();
+    const e = raw(bob, sid);
+    e.sv(1);
+    expect(e.of("up")).toHaveLength(1);
+    const d = e.clone(a);
+    e.up(
+      1,
+      edit(d, (t) => t.insert(0, "x")),
+    );
+    expect(fromAlice.of("up")).toHaveLength(1);
+    fromAlice.deliver({ t: "ack", sid, doc: DOC, q: 1, ok: true });
+    expect(e.of("ack")).toEqual([
+      { t: "ack", sid, doc: DOC, rev: expect.any(Number), ok: true, g: 1 },
+    ]);
+    // Not this binding's generation: neither taken nor answered.
+    e.up(
+      2,
+      edit(d, (t) => t.insert(0, "y")),
+    );
+    expect(fromAlice.of("up")).toHaveLength(1);
+    // A generation is never reused: a second `sv` with it is ignored.
+    e.sv(1);
+    expect(e.of("up")).toHaveLength(1);
+    e.unbind(1);
+    e.up(
+      1,
+      edit(d, (t) => t.insert(0, "z")),
+    );
+    expect(fromAlice.of("up")).toHaveLength(1);
+    expect(e.of("ack")).toHaveLength(1);
+  });
+
+  it("an update the owner drops after its binding ended comes back as text, before the reset", async () => {
+    const { sid, bob, fromAlice, a } = await bobJoined();
+    const e = raw(bob, sid);
+    e.sv(1);
+    e.up(
+      1,
+      edit(e.clone(a), (t) => t.insert(0, "x")),
+    );
+    e.unbind(1);
+    e.sv(2);
+    fromAlice.deliver({ t: "reset", sid, doc: DOC, h: "0".repeat(64) });
+    const order = e.got.filter((f) => ["ack", "lost", "reset"].includes(f.t));
+    expect(order).toEqual([
+      { t: "lost", sid, doc: DOC, g: 1, before: "hello\n", after: "xhello\n" },
+      { t: "reset", sid, doc: DOC, h: "0".repeat(64) },
+    ]);
+    expect(bob.status().joined[0]?.problems).toEqual([]);
+  });
+
+  it("one the owner takes after its binding ended is not sent back", async () => {
+    const { sid, bob, fromAlice, a } = await bobJoined();
+    const e = raw(bob, sid);
+    e.sv(1);
+    e.up(
+      1,
+      edit(e.clone(a), (t) => t.insert(0, "x")),
+    );
+    e.unbind(1);
+    e.sv(2);
+    fromAlice.deliver({ t: "ack", sid, doc: DOC, q: 1, ok: true });
+    fromAlice.deliver({ t: "reset", sid, doc: DOC, h: "0".repeat(64) });
+    expect(e.of("lost")).toEqual([]);
+    expect(e.of("ack")).toEqual([]);
+  });
+
+  it("with its editor gone, lost text goes to another editor of the doc", async () => {
+    const { sid, bob, fromAlice, a } = await bobJoined();
+    const e1 = raw(bob, sid);
+    const e2 = raw(bob, sid);
+    e1.sv(1);
+    e2.sv(4);
+    const d = e1.clone(a);
+    e1.up(
+      1,
+      edit(d, (t) => t.insert(6, "!")),
+    );
+    e1.up(
+      1,
+      edit(d, (t) => t.insert(0, ">")),
+    );
+    e1.closed();
+    fromAlice.deliver({ t: "reset", sid, doc: DOC });
+    expect(e2.of("lost")).toEqual([
+      { t: "lost", sid, doc: DOC, g: 0, before: "hello\n", after: "hello\n!" },
+      { t: "lost", sid, doc: DOC, g: 0, before: "hello\n!", after: ">hello\n!" },
+    ]);
+  });
+
+  it("with no editor at all, it is held as a problem and given to the next binding first", async () => {
+    const { sid, bob, fromAlice, a } = await bobJoined();
+    const e1 = raw(bob, sid);
+    e1.sv(1);
+    e1.up(
+      1,
+      edit(e1.clone(a), (t) => t.insert(0, "x")),
+    );
+    e1.closed();
+    fromAlice.deliver({ t: "reset", sid, doc: DOC });
+    expect(bob.status().joined[0]?.problems).toEqual([{ file: DOC, reason: "unsynced" }]);
+    const b = new Y.Doc();
+    b.getText("t").insert(0, "hello\n");
+    fromAlice.deliver({ t: "up", sid, doc: DOC, d: toB64(Y.encodeStateAsUpdate(b)) });
+    const e2 = raw(bob, sid);
+    e2.sv(1);
+    expect(e2.got.map((f) => f.t).filter((t) => t !== "sessions")).toEqual(["lost", "up"]);
+    expect(e2.of("lost")[0]).toMatchObject({ g: 0, before: "hello\n", after: "xhello\n" });
+    expect(bob.status().joined[0]?.problems).toEqual([]);
+  });
+
+  it("held text still undelivered when the session ends is reported", async () => {
+    const { sid, bob, fromAlice, a } = await bobJoined();
+    const e1 = raw(bob, sid);
+    e1.sv(1);
+    e1.up(
+      1,
+      edit(e1.clone(a), (t) => t.insert(0, "x")),
+    );
+    e1.closed();
+    fromAlice.deliver({ t: "end", sid });
+    expect(notes.some((n) => /Edits to src\/a\.ts .* were not taken/.test(n))).toBe(true);
+  });
+
+  it("queue cap: past it the editor is told to wait and nothing is taken or dropped", async () => {
+    const { sid, bob, fromAlice, a } = await bobJoined({ inFlightCap: 2 });
+    const e = raw(bob, sid);
+    e.sv(1);
+    const d = e.clone(a);
+    e.up(
+      1,
+      edit(d, (t) => t.insert(0, "1")),
+    );
+    e.up(
+      1,
+      edit(d, (t) => t.insert(0, "2")),
+    );
+    e.up(
+      1,
+      edit(d, (t) => t.insert(0, "3")),
+    );
+    expect(fromAlice.of("up")).toHaveLength(2);
+    expect(e.of("busy")).toEqual([{ t: "busy", sid, doc: DOC, g: 1 }]);
+    expect(bob.status().joined[0]?.problems).toEqual([{ file: DOC, reason: "waiting" }]);
+    fromAlice.deliver({ t: "ack", sid, doc: DOC, q: 1, ok: true });
+    fromAlice.deliver({ t: "ack", sid, doc: DOC, q: 2, ok: true });
+    expect(e.of("ack").map((f) => f.ok)).toEqual([true, true]);
+    expect(bob.status().joined[0]?.problems).toEqual([]);
+  });
+
+  it("a local update that breaks the doc is answered 'not taken' before the resync", async () => {
+    const { sid, bob, a } = await bobJoined();
+    const e = raw(bob, sid);
+    e.sv(1);
+    const u = edit(e.clone(a), (t) => t.insert(0, "x"));
+    yjsFault.apply = true;
+    e.up(1, u);
+    const order = e.got.filter((f) => f.t === "ack" || f.t === "reset").map((f) => [f.t, f.ok]);
+    expect(order).toEqual([
+      ["ack", false],
+      ["reset", undefined],
+    ]);
+    expect(e.isClosed()).toBe(true);
+  });
+
+  it("owner: garbage stamped with an old reset count is refused (kicked), not answered stale", async () => {
+    const { c, bob, sid } = await started();
+    expect(await c.invite({ sid, login: "bob" })).toEqual({ ok: true });
+    bob.deliver({ t: "join", sid });
+    await vi.waitFor(() => expect(bob.of("joined")).toHaveLength(1));
+    const junk = toB64(new Uint8Array([9, 9, 9, 9, 9, 9, 9, 9]));
+    bob.deliver({ t: "up", sid, doc: DOC, d: junk, q: 1, e: 7 });
+    expect(bob.of("kicked")).toHaveLength(1);
+    expect(bob.of("ack")).toEqual([]);
+  });
 });

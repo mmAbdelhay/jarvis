@@ -77,10 +77,16 @@ export const COLORS = ["#e5534b", "#3b82f6", "#16a34a", "#d97706"];
 type Edit = { start: number; end: number; text: string };
 type RemoteCursor = { color: number; sel: { a: Y.RelativePosition; h: Y.RelativePosition }[] };
 
+/** A change this editor made in an earlier binding of the file, which the owner dropped (it
+ *  never became shared): the daemon's text just before and just after it. */
+type Lost = { before: string; after: string; kept?: boolean };
+
 type Binding = {
   session: EditorSession;
   rel: string;
   doc: TextDocument;
+  /** This binding's generation: every `sv`/`up` carries it and every answer echoes it. */
+  g: number;
   ydoc: Y.Doc;
   edoc: Y.Doc;
   /** The first full state arrived from the daemon. */
@@ -112,6 +118,13 @@ type Binding = {
   /** A reset arrived while an edit to the buffer was in flight. That edit may still land, so
    *  the rebind waits for it (else its text would look like the user's own change). */
   resetting?: { hash: string | undefined };
+  /** Changes of earlier bindings the daemon reported lost since this one was bound: the first
+   *  state may hold them as agreed text; the rebind after the reset takes them back out. */
+  lost: Lost[];
+  /** Lost changes to put into the shared text at the first sync, each exactly or not at all. */
+  fold: Lost[];
+  /** The daemon stopped taking edits (too many waiting on the owner): this text was kept aside. */
+  busyKept?: string;
 };
 
 /** The one "unsynced changes" editor of a shared file, and the queue of snapshots for it. */
@@ -183,6 +196,7 @@ export function createController(vscode: VscodeApi, deps: ControllerDeps): Contr
   const reasm = createReassembler();
   const unsynced = new Map<string, Unsynced>();
   let lastFileTs = 0;
+  const gens = new Map<string, number>();
   let clientId = newClientId();
   let live = false;
   let disposed = false;
@@ -256,13 +270,24 @@ export function createController(vscode: VscodeApi, deps: ControllerDeps): Contr
 
   // ---- binding ----
 
-  function bind(session: EditorSession, rel: string, doc: TextDocument, rebase?: Rebase): void {
+  function bind(
+    session: EditorSession,
+    rel: string,
+    doc: TextDocument,
+    rebase?: Rebase,
+    fold: Lost[] = [],
+  ): void {
     const k = keyOf(session.sid, rel);
     if (bindings.has(k) || byPath.has(doc.uri.fsPath)) return;
+    const g = (gens.get(k) ?? 0) + 1;
+    gens.set(k, g);
     const b: Binding = {
       session,
       rel,
       doc,
+      g,
+      lost: [],
+      fold,
       ydoc: new Y.Doc(),
       edoc: new Y.Doc(),
       adoc: new Y.Doc(),
@@ -282,21 +307,25 @@ export function createController(vscode: VscodeApi, deps: ControllerDeps): Contr
     b.ydoc.on("update", (u: Uint8Array, origin: unknown) => {
       if (origin === REMOTE || b.dead) return;
       b.unacked.push(u);
-      for (const c of chunkUpdate(u)) send({ t: "up", sid: session.sid, doc: rel, ...c });
+      for (const c of chunkUpdate(u)) send({ t: "up", sid: session.sid, doc: rel, g, ...c });
     });
     b.edoc.on("update", (u: Uint8Array, origin: unknown) => {
       if (origin === LOCAL && !b.dead) Y.applyUpdate(b.ydoc, u, LOCAL);
     });
     bindings.set(k, b);
     byPath.set(doc.uri.fsPath, b);
-    send({ t: "sv", sid: session.sid, doc: rel, d: toB64(Y.encodeStateVector(b.ydoc)) });
+    send({ t: "sv", sid: session.sid, doc: rel, g, d: toB64(Y.encodeStateVector(b.ydoc)) });
   }
 
   function unbind(b: Binding, tell: boolean): void {
     if (b.dead) return;
     b.dead = true;
+    // Lost changes not put back yet go aside: never dropped with the binding.
+    for (const l of [...b.fold, ...b.lost]) if (!l.kept) keepUnsynced(b, l.after);
     clearTimeout(b.cursorTimer);
     if (tell && b.sentCursor) send({ t: "cur", sid: b.session.sid, doc: b.rel, sel: [] });
+    // The daemon reports what the owner later drops of this binding's edits as `lost`.
+    send({ t: "unbind", sid: b.session.sid, doc: b.rel, g: b.g });
     b.cursors.clear();
     render(b);
     bindings.delete(keyOf(b.session.sid, b.rel));
@@ -390,14 +419,17 @@ export function createController(vscode: VscodeApi, deps: ControllerDeps): Contr
     const current = b.doc.getText();
     // What the buffer should show: on a first bind the shared text, except that the owner's open
     // buffer (maybe unsaved) is what they see, so it becomes the shared text.
-    const plan =
+    const plan = foldLost(
+      b,
       b.rebase !== undefined
         ? rebasePlan(b, b.rebase, current, target)
         : current === target || b.session.role === "owner"
           ? current
-          : target;
+          : target,
+    );
     if (plan === current) {
       b.rebase = undefined;
+      b.fold = [];
       b.synced = true;
       if (target !== current) replaceLocal(b, current);
       render(b);
@@ -412,12 +444,50 @@ export function createController(vscode: VscodeApi, deps: ControllerDeps): Contr
   function rebind(b: Binding): void {
     if (b.dead || b.resetting === undefined) return;
     const hash = b.resetting.hash;
-    // Not synced yet: the buffer still has the earlier round's base (or none on a first bind).
-    const prior = b.synced
-      ? { agreed: b.adoc.getText(TEXT).toString(), known: knownText(b) }
-      : b.rebase;
+    const fold = [...b.fold];
+    // Not synced yet: the buffer still has the earlier round's base (or none on a first bind),
+    // and lost changes are not in it: they are put into the new doc's text at the first sync.
+    let prior: Rebase | undefined = b.rebase;
+    if (b.synced) {
+      let agreed = b.adoc.getText(TEXT).toString();
+      let known = knownText(b);
+      // This binding's first state may have held lost changes as agreed: taken back out, they
+      // are part of the user's unconfirmed changes again. One that cannot be taken out exactly
+      // stays agreed and is put back into the new doc at the first sync instead.
+      const back: Lost[] = [];
+      for (const l of [...b.lost].reverse()) {
+        const a = rebaseText(l.after, l.before, agreed);
+        const k = a === undefined ? undefined : rebaseText(l.after, l.before, known);
+        if (a !== undefined && k !== undefined) {
+          agreed = a;
+          known = k;
+        } else back.unshift(l);
+      }
+      fold.push(...back);
+      prior = { agreed, known };
+    } else fold.push(...b.lost);
+    if (b.busyKept !== undefined)
+      prior = { ...(prior ?? { agreed: "", known: "" }), kept: b.busyKept };
+    b.fold = [];
+    b.lost = [];
     unbind(b, false);
-    bind(b.session, b.rel, b.doc, prior === undefined ? undefined : { ...prior, hash });
+    bind(b.session, b.rel, b.doc, prior === undefined ? undefined : { ...prior, hash }, fold);
+  }
+
+  /** Puts lost changes into `text`: each exactly (its edit does not touch any other change since
+   *  its own base) or, if not, into the "unsynced changes" editor (once). No side effect besides
+   *  that, so a retried first sync folds the same. */
+  function foldLost(b: Binding, text: string): string {
+    let t = text;
+    for (const l of b.fold) {
+      const m = rebaseText(l.before, l.after, t);
+      if (m !== undefined) t = m;
+      else if (!l.kept) {
+        l.kept = true;
+        keepUnsynced(b, l.after);
+      }
+    }
+    return t;
   }
 
   /** After a reset. The user's unconfirmed changes are `current` against `agreed`; the new doc's
@@ -451,14 +521,17 @@ export function createController(vscode: VscodeApi, deps: ControllerDeps): Contr
    *  queued, in order, and appended to that file's single "unsynced changes" editor, each under
    *  a header with its time; never lost: when the editor cannot take it, it goes to a file. */
   function keepUnsynced(b: Binding, text: string): void {
-    const k = keyOf(b.session.sid, b.rel);
+    keepUnsyncedAt(b.session.sid, b.rel, text);
+  }
+
+  function keepUnsyncedAt(sid: string, rel: string, text: string): void {
+    const k = keyOf(sid, rel);
     let u = unsynced.get(k);
     if (u === undefined) {
       u = { chain: Promise.resolve() };
       unsynced.set(k, u);
     }
     const entry = u;
-    const rel = b.rel;
     const snapshot = `----- Your text of ${rel}, not shared (${new Date().toISOString()}) -----\n${text}`;
     entry.chain = entry.chain.then(
       () => saveUnsynced(entry, rel, snapshot),
@@ -674,6 +747,7 @@ export function createController(vscode: VscodeApi, deps: ControllerDeps): Contr
     }
     b.synced = true;
     b.rebase = undefined;
+    b.fold = [];
     if (b.resetting) {
       // The edit landed: what it showed is now agreed, and the reset proceeds from there.
       rebind(b);
@@ -843,10 +917,11 @@ export function createController(vscode: VscodeApi, deps: ControllerDeps): Contr
         return;
       }
       case "ack": {
-        // Answers in order to this binding's updates. Before the first state arrives a binding
-        // has sent none: an answer then is for an earlier binding of the same file.
+        // Answers in order to this binding's updates. An answer for another generation is for
+        // an earlier binding of the same file (answers wait on the owner, so they may arrive
+        // after this binding's first state): ignored; the daemon reports what it lost as `lost`.
         const b = bindings.get(keyOf(f.sid, f.doc));
-        if (b === undefined || !b.ready) return;
+        if (b === undefined || f.g !== b.g) return;
         const u = b.unacked.shift();
         if (u === undefined) return;
         if (f.ok) {
@@ -854,6 +929,40 @@ export function createController(vscode: VscodeApi, deps: ControllerDeps): Contr
           Y.applyUpdate(b.adoc, u, PULL);
         }
         // A stale update stays out of adoc: it is part of the buffer's unconfirmed changes.
+        return;
+      }
+      case "lost": {
+        // An earlier binding's change the owner dropped. With a binding of the file it is put
+        // back at the coming rebind (or first sync); without one it goes aside.
+        const b = bindings.get(keyOf(f.sid, f.doc));
+        if (b === undefined || b.g === f.g) {
+          keepUnsyncedAt(f.sid, f.doc, f.after);
+          return;
+        }
+        // No state yet: the one coming is the rebuilt doc's, without the change: put it in at
+        // the first sync. Else the state held it (as agreed): taken out at the rebind.
+        if (b.ready) b.lost.push({ before: f.before, after: f.after });
+        else b.fold.push({ before: f.before, after: f.after });
+        return;
+      }
+      case "busy": {
+        // The daemon is not taking this file's edits: too many wait on the owner. The user's
+        // text goes aside and the buffer binds again to the shared text.
+        const b = bindings.get(keyOf(f.sid, f.doc));
+        if (b === undefined || b.g !== f.g || b.resetting) return;
+        const owner = b.session.peers.find((p) => p.color === 0)?.login;
+        const who = owner === undefined ? "the session owner" : `@${owner}`;
+        vscode.window.setStatusBarMessage?.(`Waiting for ${who}…`, 10_000);
+        void vscode.window.showWarningMessage(
+          `Waiting for ${who}… Jarvis is not taking more edits to ${f.doc} until earlier ones ` +
+            "are confirmed. Your text is kept in an unsynced changes editor.",
+          { modal: false },
+        );
+        const text = b.doc.getText();
+        b.busyKept = text;
+        keepUnsynced(b, text);
+        b.resetting = { hash: undefined };
+        if (b.inFlight === undefined) rebind(b);
         return;
       }
       case "cur": {

@@ -4,6 +4,7 @@ import {
   COEDIT_CHUNK_BYTES,
   COEDIT_MAX_CHUNKS,
   COEDIT_MAX_FILES,
+  COEDIT_MAX_GENERATION,
   COEDIT_MAX_PEOPLE,
   COEDIT_MAX_SYNC_BYTES,
   type CoeditFrame,
@@ -27,9 +28,15 @@ export type FromDaemon =
   | Extract<CoeditFrame, { t: "up" | "cur" | "end" | "reset" }>
   /** The daemon did not take this editor's edit to `doc` (it stays unshared). */
   | { t: "error"; sid: string; doc: string; reason: EditRefusal }
-  /** The daemon's answer to each complete `up` from this editor, in order: taken (`ok`, the
-   *  doc's revision after it) or dropped as stale (made against a doc since rebuilt). */
-  | { t: "ack"; sid: string; doc: string; rev: number; ok: boolean };
+  /** The daemon's answer to each complete `up` from this editor, in order per binding
+   *  generation `g`: taken (`ok`, the doc's revision after it) or dropped as stale (made
+   *  against a doc since rebuilt). */
+  | { t: "ack"; sid: string; doc: string; rev: number; ok: boolean; g: number }
+  /** An edit of binding `g` (an earlier, closed binding of the file; 0: another connection's)
+   *  the owner dropped: the daemon's text just before and after it. */
+  | { t: "lost"; sid: string; doc: string; g: number; before: string; after: string }
+  /** Too many of binding `g`'s edits wait on the owner: its next ones are not taken. */
+  | { t: "busy"; sid: string; doc: string; g: number };
 
 export type EditRefusal = "too-large" | "claims" | "refused" | "error";
 const REFUSALS: readonly string[] = ["too-large", "claims", "refused", "error"];
@@ -41,6 +48,16 @@ const LOGIN = /^[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){0,38}$/;
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
+const keysAre = (o: Record<string, unknown>, keys: string[]): boolean =>
+  Object.keys(o).sort().join(",") === [...keys].sort().join(",");
+const sidDoc = (o: Record<string, unknown>): boolean =>
+  typeof o.sid === "string" && SID.test(o.sid) && validateSharedPath(o.doc).ok;
+const isCount = (v: unknown): v is number =>
+  typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
+const isGen = (v: unknown): v is number => isCount(v) && v <= COEDIT_MAX_GENERATION;
+/** A lost edit's text: a shared file's, so within the doc sanity cap. */
+const isText = (v: unknown): v is string =>
+  typeof v === "string" && v.length <= COEDIT_MAX_SYNC_BYTES;
 
 function peer(v: unknown): CoeditPeer | undefined {
   if (!isObject(v) || typeof v.login !== "string" || !LOGIN.test(v.login)) return undefined;
@@ -101,14 +118,25 @@ export function parseFromDaemon(text: string): FromDaemon | undefined {
     return { t: "error", sid: o.sid, doc: o.doc as string, reason: o.reason as EditRefusal };
   }
   if (o.t === "ack") {
-    const keys = Object.keys(o);
-    if (keys.length !== 5 || !["t", "sid", "doc", "rev", "ok"].every((k) => k in o))
-      return undefined;
-    if (typeof o.sid !== "string" || !SID.test(o.sid) || !validateSharedPath(o.doc).ok)
-      return undefined;
-    if (typeof o.rev !== "number" || !Number.isSafeInteger(o.rev) || o.rev < 0) return undefined;
-    if (typeof o.ok !== "boolean") return undefined;
-    return { t: "ack", sid: o.sid, doc: o.doc as string, rev: o.rev, ok: o.ok };
+    if (!keysAre(o, ["t", "sid", "doc", "rev", "ok", "g"]) || !sidDoc(o)) return undefined;
+    if (!isCount(o.rev) || !isGen(o.g) || typeof o.ok !== "boolean") return undefined;
+    return { t: "ack", sid: o.sid as string, doc: o.doc as string, rev: o.rev, ok: o.ok, g: o.g };
+  }
+  if (o.t === "lost") {
+    if (!keysAre(o, ["t", "sid", "doc", "g", "before", "after"]) || !sidDoc(o)) return undefined;
+    if (!isGen(o.g) || !isText(o.before) || !isText(o.after)) return undefined;
+    return {
+      t: "lost",
+      sid: o.sid as string,
+      doc: o.doc as string,
+      g: o.g,
+      before: o.before,
+      after: o.after,
+    };
+  }
+  if (o.t === "busy") {
+    if (!keysAre(o, ["t", "sid", "doc", "g"]) || !sidDoc(o) || !isGen(o.g)) return undefined;
+    return { t: "busy", sid: o.sid as string, doc: o.doc as string, g: o.g };
   }
   const f = parseCoeditFrame(text);
   return f !== undefined && (f.t === "up" || f.t === "cur" || f.t === "end" || f.t === "reset")

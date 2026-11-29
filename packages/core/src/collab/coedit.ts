@@ -238,15 +238,50 @@ function selections(v: unknown): Selection[] | undefined {
   return out;
 }
 
-/** One frame from the `coedit` label, or undefined for anything malformed or oversized. */
-export function parseCoeditFrame(text: string): CoeditFrame | undefined {
+function parseJson(text: string): unknown {
   if (text.length > COEDIT_MAX_FRAME_BYTES) return undefined;
-  let o: unknown;
   try {
-    o = JSON.parse(text);
+    return JSON.parse(text);
   } catch {
     return undefined;
   }
+}
+
+/** One frame from the `coedit` label, or undefined for anything malformed or oversized. */
+export function parseCoeditFrame(text: string): CoeditFrame | undefined {
+  return frameOf(parseJson(text));
+}
+
+/** Largest binding generation an editor may use (one per bind; 2^31 is decades of binds). */
+export const COEDIT_MAX_GENERATION = 2 ** 31;
+
+/** What the local editor extension sends: a coedit frame (where `sv` and `up` may carry the
+ *  binding generation `g`, which bind of the file on that connection sent it; absent: 0), or
+ *  `unbind` when that binding ends. */
+export type EditorFrame =
+  | { f: CoeditFrame; g: number }
+  | { t: "unbind"; sid: string; doc: string; g: number };
+
+export function parseEditorFrame(text: string): EditorFrame | undefined {
+  const o = parseJson(text);
+  if (!isObject(o)) return undefined;
+  if (o.t === "unbind") {
+    if (!keysAre(o, ["t", "sid", "doc", "g"]) || !isSid(o.sid) || !isDoc(o.doc)) return undefined;
+    if (!isSeq(o.g) || o.g > COEDIT_MAX_GENERATION) return undefined;
+    return { t: "unbind", sid: o.sid, doc: o.doc, g: o.g };
+  }
+  let g = 0;
+  if ("g" in o) {
+    if (o.t !== "sv" && o.t !== "up") return undefined;
+    if (!isSeq(o.g) || o.g < 1 || o.g > COEDIT_MAX_GENERATION) return undefined;
+    g = o.g;
+    delete o.g;
+  }
+  const f = frameOf(o);
+  return f === undefined ? undefined : { f, g };
+}
+
+function frameOf(o: unknown): CoeditFrame | undefined {
   if (!isObject(o) || !isSid(o.sid)) return undefined;
   const sid = o.sid;
   switch (o.t) {

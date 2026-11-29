@@ -73,6 +73,11 @@ const JOIN_COPY: Record<string, string> = {
   unknown: "The owner refused.",
 };
 
+const JOINED_PROBLEM_COPY: Record<string, string> = {
+  unsynced: "not taken by the owner; reopen the file to get your text back",
+  waiting: "waiting for the owner",
+};
+
 const PROBLEM_COPY: Record<string, string> = {
   "too-large": "too large",
   claims: "too many editor connections",
@@ -289,6 +294,18 @@ export function renderCoeditPanel(root: HTMLElement, api: Api): () => void {
     const others = j.peers.filter((p) => p.login !== j.owner).map((p) => who(p.login));
     if (others.length > 0)
       box.append(el("div", "settings-note", `Also here: ${others.join(", ")}`));
+    const problems = j.problems ?? [];
+    if (problems.length > 0)
+      box.append(
+        el(
+          "div",
+          "settings-note settings-note--warning",
+          `Edits waiting: ${problems
+            .slice(0, MAX_LISTED_FILES)
+            .map((p) => `${path(p.file)} (${JOINED_PROBLEM_COPY[p.reason] ?? "waiting"})`)
+            .join(", ")}`,
+        ),
+      );
     return box;
   };
 

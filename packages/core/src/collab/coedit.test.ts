@@ -2,10 +2,12 @@ import { describe, expect, it } from "vitest";
 import {
   COEDIT_MAX_FILE_BYTES,
   COEDIT_MAX_FRAME_BYTES,
+  COEDIT_MAX_GENERATION,
   COEDIT_MAX_PEOPLE,
   createCoeditRateLimiter,
   createCoeditSession,
   parseCoeditFrame,
+  parseEditorFrame,
   textFileRejection,
   validateSharedPath,
 } from "./coedit.js";
@@ -265,5 +267,37 @@ describe("createCoeditRateLimiter", () => {
     let more = 0;
     for (let i = 0; i < 300; i++) if (rl.take(1500)) more++;
     expect(more).toBe(99);
+  });
+});
+
+describe("parseEditorFrame", () => {
+  const sid = "s".repeat(22);
+  const p = (o: object) => parseEditorFrame(JSON.stringify(o));
+  it("takes a binding generation on sv and up only", () => {
+    expect(p({ t: "sv", sid, doc: "a.ts", d: "AA==", g: 3 })).toEqual({
+      f: { t: "sv", sid, doc: "a.ts", d: "AA==" },
+      g: 3,
+    });
+    expect(p({ t: "up", sid, doc: "a.ts", d: "AA==" })).toEqual({
+      f: { t: "up", sid, doc: "a.ts", d: "AA==" },
+      g: 0,
+    });
+    expect(p({ t: "cur", sid, doc: "a.ts", sel: [], g: 1 })).toBeUndefined();
+    for (const g of [0, -1, 1.5, "1", COEDIT_MAX_GENERATION + 1])
+      expect(p({ t: "sv", sid, doc: "a.ts", d: "AA==", g })).toBeUndefined();
+    expect(p({ t: "sv", sid, doc: "a.ts", d: "AA==", g: COEDIT_MAX_GENERATION })).toBeDefined();
+  });
+
+  it("parses unbind strictly", () => {
+    expect(p({ t: "unbind", sid, doc: "a.ts", g: 2 })).toEqual({
+      t: "unbind",
+      sid,
+      doc: "a.ts",
+      g: 2,
+    });
+    expect(p({ t: "unbind", sid, doc: "a.ts" })).toBeUndefined();
+    expect(p({ t: "unbind", sid, doc: "../a.ts", g: 2 })).toBeUndefined();
+    expect(p({ t: "unbind", sid, doc: "a.ts", g: 2, x: 1 })).toBeUndefined();
+    expect(p({ t: "unbind", sid: "bad", doc: "a.ts", g: 2 })).toBeUndefined();
   });
 });

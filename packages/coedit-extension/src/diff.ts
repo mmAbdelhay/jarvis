@@ -93,7 +93,9 @@ export function diffText(a: string, b: string): TextEdit[] {
   return out;
 }
 
-/** The code points of `text`; a lone surrogate counts as one (it is kept as it is). */
+/** The code points of `text`. A lone surrogate is one unit of its own: the diff never pairs it
+ *  with a neighbour or splits around it, but it is not valid UTF-16, so the shared text (Yjs
+ *  encodes UTF-8) may hold it as U+FFFD. */
 function codePoints(text: string): Uint32Array {
   const out = new Uint32Array(text.length);
   let n = 0;

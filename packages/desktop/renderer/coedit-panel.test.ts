@@ -207,11 +207,13 @@ describe("Live session panel", () => {
           color: 1,
           peers: [{ login: "alice", color: 0 }],
           ready: true,
+          problems: [{ file: "a.ts", reason: "unsynced" }],
         },
       ],
       invitations: [],
     });
     expect(root.textContent).toContain("Editing with @alice");
+    expect(root.textContent).toContain("Edits waiting: a.ts (not taken by the owner");
     buttonNamed("Leave").click();
     await flush();
     expect(api.coeditLeave).toHaveBeenCalledWith({ sid: "s9" });

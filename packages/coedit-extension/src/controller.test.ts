@@ -76,7 +76,14 @@ function daemon() {
               relay(rel, took, conn);
             }
           }
-          conn.deliver({ t: "ack", sid: SID, doc: rel, rev: revs.get(rel) ?? 0, ok: !stale });
+          conn.deliver({
+            t: "ack",
+            sid: SID,
+            doc: rel,
+            rev: revs.get(rel) ?? 0,
+            ok: !stale,
+            g: f.g,
+          });
         }
       },
       cursorDelayMs: 0,
@@ -153,7 +160,7 @@ function daemon() {
       if (held !== undefined) held.push(f);
       else queueMicrotask(() => ctl.message(JSON.stringify(f)));
     };
-    type Pending = { rel: string; ok: boolean; waits: Set<number> };
+    type Pending = { rel: string; ok: boolean; waits: Set<number>; g: number };
     const uplink: { rel: string; u: Uint8Array; q: number; e: number }[] = [];
     const downlink: object[] = [];
     const mirrors = new Map<string, Y.Doc>();
@@ -191,7 +198,7 @@ function daemon() {
       const q = queues.get(rel) ?? [];
       while (q.length > 0 && (q[0] as Pending).waits.size === 0) {
         const a = q.shift() as Pending;
-        toEditor({ t: "ack", sid: SID, doc: rel, rev: mrevs.get(rel) ?? 0, ok: a.ok });
+        toEditor({ t: "ack", sid: SID, doc: rel, rev: mrevs.get(rel) ?? 0, ok: a.ok, g: a.g });
       }
     };
     const settle = (rel: string) => {
@@ -220,7 +227,7 @@ function daemon() {
         }
         if (f.t === "up") {
           const u = fromB64(String(f.d));
-          const a: Pending = { rel, ok: true, waits: new Set() };
+          const a: Pending = { rel, ok: true, waits: new Set(), g: f.g as number };
           const q = queues.get(rel) ?? [];
           queues.set(rel, q);
           q.push(a);
@@ -1217,6 +1224,122 @@ async function fuzzRound(cfg: FuzzCase, rnd: (n: number) => number): Promise<voi
     expect(found, `${tok} lost: shared ${shared}, kept ${JSON.stringify(kept)}`).toBe(true);
   }
 }
+
+describe("controller (binding generations, fix round 6)", () => {
+  const send = (h: { ctl: { message(t: string): void } }, f: object) =>
+    h.ctl.message(JSON.stringify({ sid: SID, doc: "a.ts", ...f }));
+
+  it("numbers each binding of a file and ends it with its own number", async () => {
+    const { h, doc } = await ownerOn("x\n");
+    h.vs.type(doc, 0, 0, "a");
+    h.vs.close(doc);
+    const again = h.vs.open("/p/a.ts", "ax\n");
+    await tick();
+    h.vs.type(again, 0, 0, "b");
+    await tick();
+    expect(h.sent.filter((f) => f.t === "sv").map((f) => f.g)).toEqual([1, 2]);
+    expect(h.sent.filter((f) => f.t === "up").map((f) => f.g)).toEqual([1, 2]);
+    expect(h.sent.filter((f) => f.t === "unbind")).toEqual([
+      { t: "unbind", sid: SID, doc: "a.ts", g: 1 },
+    ]);
+    expect(h.text("a.ts")).toBe("bax\n");
+  });
+
+  it("ignores an answer for an earlier binding: it is not taken as this binding's", async () => {
+    const { h, doc } = await ownerOn("hello");
+    h.vs.close(doc);
+    const again = h.vs.open("/p/a.ts", "hello");
+    await tick();
+    h.vs.type(again, 0, 0, "y");
+    await tick();
+    expect(h.text("a.ts")).toBe("yhello");
+    const gate = h.hold();
+    // An old binding's late "taken" arrives first, then the rebuild; the new key is stale.
+    h.deliver({ t: "ack", sid: SID, doc: "a.ts", rev: 9, ok: true, g: 1 });
+    h.rebuild("a.ts");
+    h.vs.type(again, 0, 0, "S");
+    gate();
+    await tick(12);
+    expect(again.getText()).toBe("Syhello");
+    expect(h.text("a.ts")).toBe("Syhello");
+    expect(untitled(h)).toHaveLength(0);
+  });
+
+  it("without a binding, lost text goes to the unsynced changes editor", async () => {
+    const { h, doc } = await ownerOn("hello");
+    h.vs.close(doc);
+    await tick();
+    send(h, { t: "lost", g: 1, before: "hello", after: "hello there" });
+    await tick();
+    const kept = untitled(h);
+    expect(kept).toHaveLength(1);
+    expect(snapshots(kept[0]?.getText() ?? "")).toEqual(["hello there"]);
+  });
+
+  it("lost text the bound state holds is taken out at the reset and put back once", async () => {
+    const { h, doc } = await ownerOn("hello");
+    // The daemon's doc held another binding's Z; the owner dropped it and rebuilt without it.
+    h.remote("a.ts", (t) => t.insert(4, "Z"));
+    await tick();
+    expect(doc.getText()).toBe("hellZo");
+    const gate = h.hold();
+    h.deliver({ t: "lost", sid: SID, doc: "a.ts", g: 0, before: "hello", after: "hellZo" });
+    h.rebuild("a.ts", { text: "hello" });
+    // The user types in the window too: with Z taken out, the rebuilt text is what it knew.
+    h.vs.type(doc, 6, 6, "!");
+    gate();
+    await tick(12);
+    expect(doc.getText()).toBe("hellZo!");
+    expect(h.text("a.ts")).toBe("hellZo!");
+    expect(untitled(h)).toHaveLength(0);
+  });
+
+  it("lost text arriving before the first state is put into it", async () => {
+    const h = harness();
+    h.share("a.ts", "hello");
+    h.sessions("owner", "/p", ["a.ts"]);
+    await tick();
+    const gate = h.hold();
+    const doc = h.vs.open("/p/a.ts", "hello");
+    send(h, { t: "lost", g: 0, before: "hello", after: "Qhello" });
+    gate();
+    await tick(12);
+    expect(doc.getText()).toBe("Qhello");
+    expect(h.text("a.ts")).toBe("Qhello");
+    expect(untitled(h)).toHaveLength(0);
+  });
+
+  it("lost text that no longer fits goes aside, never merged by guess", async () => {
+    const h = harness();
+    h.share("a.ts", "hello");
+    h.sessions("owner", "/p", ["a.ts"]);
+    await tick();
+    const gate = h.hold();
+    const doc = h.vs.open("/p/a.ts", "hello");
+    send(h, { t: "lost", g: 0, before: "bye", after: "bye now" });
+    gate();
+    await tick(12);
+    expect(doc.getText()).toBe("hello");
+    expect(snapshots(untitled(h)[0]?.getText() ?? "")).toEqual(["bye now"]);
+  });
+
+  it("busy: the user's text goes aside, a warning says who it waits for, and it binds again", async () => {
+    const { h, doc } = await ownerOn("hello");
+    h.vs.type(doc, 5, 5, "!");
+    await tick();
+    send(h, { t: "busy", g: 1 });
+    await tick(12);
+    expect(h.vs.messages.some((m) => m.level === "warning" && /Waiting for/.test(m.text))).toBe(
+      true,
+    );
+    expect(snapshots(untitled(h)[0]?.getText() ?? "")).toEqual(["hello!"]);
+    expect(h.sent.filter((f) => f.t === "sv").map((f) => f.g)).toEqual([1, 2]);
+    // A busy for another binding is ignored.
+    send(h, { t: "busy", g: 1 });
+    await tick(12);
+    expect(h.sent.filter((f) => f.t === "sv")).toHaveLength(2);
+  });
+});
 
 describe("controller (fuzz, fix round 4)", () => {
   const cases: [string, FuzzCase, number][] = [

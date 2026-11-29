@@ -221,7 +221,20 @@ Jarvis's editor with up to three contacts whose role on that project's key is
   latest reset) and the participant's daemon answers its editor only after
   that (a reset or a lost link answers the waiting ones "not taken"), so a
   keystroke in flight at a compaction is re-applied or kept aside, never lost.
-  The answers are counted in the participant's per-session frame limit. Frames
+  Each bind of a file in the editor has its own generation number: the
+  editor's `sv` and `up` carry it, answers echo it and the editor ignores
+  answers for another one, and `unbind` ends it (an `up` of an ended or other
+  generation is dropped; a generation is never reused). When the owner drops an
+  update whose binding has ended, the participant's daemon sends the text it
+  changed (`lost`: before and after) to that editor, another editor with the
+  file, or any editor; the editor puts it back exactly or keeps it in the
+  unsynced changes editor. With no editor connected the text is held, shown in
+  the Live session panel and given to the next binding of the file (a
+  notification names the files if the session ends first). At most 4096 updates
+  per editor and file may wait on the owner; past that the daemon takes no more
+  and tells the editor (`busy`, "Waiting for @owner…"), which keeps the user's
+  text aside. An update's bytes are checked before it is answered stale, so
+  garbage still gets its sender removed. The answers are counted in the participant's per-session frame limit. Frames
   are capped at 256 KiB and rate-limited (200 per second per contact; over it,
   a kick); cursors are relayed at most 20 per second per person, and state
   vectors answered at most once a second per person and file (a participant's
