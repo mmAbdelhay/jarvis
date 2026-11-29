@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { parseUnifiedDiff } from "@jarvis/core";
 import { simpleGit } from "simple-git";
 import { afterEach, describe, expect, it } from "vitest";
-import { createGitProvider, DEFAULT_GIT_TIMEOUT_MS, gitOriginUrl } from "./git.js";
+import { createGitProvider, DEFAULT_GIT_TIMEOUT_MS, gitIsIgnored, gitOriginUrl } from "./git.js";
 
 /**
  * Whether this process may create symlinks. On macOS and Linux always; on
@@ -936,5 +936,18 @@ describe("gitOriginUrl", () => {
     expect(await gitOriginUrl(dir)).toBeUndefined();
     await git.addRemote("origin", "git@github.com:o/r.git");
     expect(await gitOriginUrl(dir)).toBe("git@github.com:o/r.git");
+  });
+});
+
+describe("gitIsIgnored", () => {
+  it("follows .gitignore, and fails closed outside a repo", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "jarvis-ignored-"));
+    cleanups.push(() => rm(dir, { recursive: true, force: true }));
+    expect(await gitIsIgnored(dir, "a.ts")).toBe(true);
+    await simpleGit(dir).init();
+    await writeFile(join(dir, ".gitignore"), "secret.env\nbuild/\n");
+    expect(await gitIsIgnored(dir, "a.ts")).toBe(false);
+    expect(await gitIsIgnored(dir, "secret.env")).toBe(true);
+    expect(await gitIsIgnored(dir, "build/out.js")).toBe(true);
   });
 });

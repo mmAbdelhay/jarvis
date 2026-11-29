@@ -41,6 +41,7 @@ import { createRoomsHost, loadPartylineBundle } from "./rooms-host.js";
 import { createRoomsMember } from "./rooms-member.js";
 import { createRoomsRemote, type RoomsRemote } from "./rooms-remote.js";
 import { createRoomsTunnelHost } from "./rooms-tunnel-host.js";
+import { createCoedit } from "./collab-coedit.js";
 import { TabHost } from "./tab-host.js";
 import { handleUtterance, type UtteranceDeps } from "../voice-turn.js";
 import { createBlobTable } from "../remote-blob.js";
@@ -101,7 +102,9 @@ import {
   createFaviconStore,
   createFsImportDeps,
   createGitProvider,
+  gitIsIgnored,
   gitOriginUrl,
+  startCoeditSocket,
   createHeadlampManager,
   defaultHeadlampBinary,
   defaultHistoryPath,
@@ -2154,9 +2157,44 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     void prepareExisting(false);
     roomsHost.onRevoked(() => void prepareExisting(true));
   }
+  // Live co-editing (B4): Yjs sessions relayed over coedit-labelled PeerLinks, edited in
+  // Jarvis's code-server through the jarvis-coedit extension and its loopback socket.
+  let selfLogin: string | undefined;
+  const coedit = createCoedit({
+    store: collabStore,
+    self: () => selfLogin,
+    projects: () =>
+      Promise.all(
+        Object.entries(config.projects).map(async ([name, path]) => {
+          const key = await projectKeyOf(path);
+          return key === undefined ? { name, path } : { name, path, key };
+        }),
+      ),
+    link: (mbox) => collab.link(mbox),
+    isIgnored: (root, rel) => gitIsIgnored(root, rel),
+    notify: (body) => notifyCollab(body),
+    // The "coedit:update" push channel (renderer + phones) arrives with the Live session UI.
+    push: () => undefined,
+    log: (line) => console.error(`[coedit] ${line}`),
+  });
+  const coeditSocket = startCoeditSocket({
+    endpointFile: join(
+      codeServerRoot,
+      "user-data/User/globalStorage/jarvis.jarvis-coedit/endpoint.json",
+    ),
+    onClient: (client) => coedit.editor(client),
+    log: (line) => console.error(`[coedit] ${line}`),
+  });
+  coeditSocket.catch((error: unknown) => {
+    console.error(`[coedit] editor socket failed: ${errorMessage(error)}`);
+  });
   const collab = createCollabService({
     rooms: roomsHost,
-    onLink: (link) => roomsTunnelHost.attach(link),
+    onLink: (link) => {
+      roomsTunnelHost.attach(link);
+      coedit.attach(link);
+    },
+    onRoleChanged: (login, projectId) => coedit.roleChanged(login, projectId),
     roomsCtl: {
       join: (contact, project) => roomsHost.handleJoin(contact, project),
       list: (contact, project) => roomsHost.roomsFor(contact, project),
@@ -2175,6 +2213,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     // To the renderer and paired phones; the remote sink strips the GitHub
     // device-flow code from a signing-in status (remotePushPayload).
     push: (update) => {
+      if ("state" in update) selfLogin = update.state === "signed-in" ? update.login : undefined;
       // A removed or blocked host contact must not keep a room proxy open.
       if ("contacts" in update) {
         void roomsMember.reconcile().catch(() => undefined);
@@ -2197,6 +2236,12 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   });
   roomsMemberLink = (mbox) => collab.link(mbox);
   roomsMemberOnline = (link) => collab.isOnline(link);
+  void collab
+    .status()
+    .then((status) => {
+      if (status.state === "signed-in") selfLogin ??= status.login;
+    })
+    .catch(() => undefined);
   const agentsForRemote = roomsAgents;
   roomsRemote = createRoomsRemote({
     store: collabStore,
@@ -2586,6 +2631,9 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       // Last: sessions killed above still persist their ended rows first.
       // The store ignores any write that lands after this.
       sessionStore.close?.();
+      // Live sessions end (participants told, last edits flushed) before their links close.
+      await coedit.close();
+      await coeditSocket.then((socket) => socket.close()).catch(() => undefined);
       // In-flight collab work finishes (bounded) before its database closes.
       await collab.stop();
       roomsAgents?.close();

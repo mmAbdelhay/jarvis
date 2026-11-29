@@ -563,3 +563,291 @@ describe("coedit host: end", () => {
     expect(c.status().owned).toEqual([]);
   });
 });
+
+/** Two PeerLink ends joined in memory: alice (AM) <-> bob (BM). */
+function linkPair() {
+  const handlers = [new Map<string, (t: string) => void>(), new Map<string, (t: string) => void>()];
+  const backlog: [Map<string, string[]>, Map<string, string[]>] = [new Map(), new Map()];
+  const closeCbs: [(() => void)[], (() => void)[]] = [[], []];
+  let closed = false;
+  const mk = (i: 0 | 1, remote: { login: string; mbox: string }, localMbox: string) => {
+    const end: PeerLink = {
+      remote: { ...remote, fp: "f" },
+      localMbox,
+      channel(label): Channel {
+        return {
+          send(text) {
+            if (closed) return;
+            queueMicrotask(() => {
+              const h = handlers[1 - i]?.get(label);
+              if (h) h(text);
+              else {
+                const q = backlog[1 - i] as Map<string, string[]>;
+                q.set(label, [...(q.get(label) ?? []), text]);
+              }
+            });
+          },
+          onMessage(cb) {
+            handlers[i]?.set(label, cb);
+            for (const t of backlog[i].get(label) ?? []) cb(t);
+            backlog[i].delete(label);
+          },
+        };
+      },
+      onClose(cb) {
+        closeCbs[i].push(cb);
+      },
+      close() {
+        if (closed) return;
+        closed = true;
+        for (const c of [...closeCbs[0], ...closeCbs[1]]) c();
+      },
+    };
+    return end;
+  };
+  return {
+    toBob: mk(0, { login: "bob", mbox: BM }, AM),
+    toAlice: mk(1, { login: "alice", mbox: AM }, BM),
+  };
+}
+
+describe("coedit participant", () => {
+  let bobRoot: string;
+  let bobContacts: Contact[];
+  let bobNotes: string[];
+  let clock: number;
+
+  beforeEach(() => {
+    bobRoot = mkdtempSync(join(tmpdir(), "coedit-bob-"));
+    mkdirSync(join(bobRoot, "src"));
+    writeFileSync(join(bobRoot, "src/a.ts"), "stale\n");
+    bobContacts = [contact("alice", AM, {})];
+    bobNotes = [];
+    clock = 1_000_000;
+  });
+
+  async function pair(bobOver: Partial<CoeditDeps> = {}) {
+    const links = linkPair();
+    const alice = make({ link: async () => links.toBob });
+    const bob = make({
+      store: {
+        contacts: () => bobContacts,
+        contact: (login: string) => bobContacts.find((c) => c.login === login.toLowerCase()),
+      },
+      self: () => "bob",
+      projects: async () => [{ name: "mine", path: bobRoot, key: KEY }],
+      link: async () => links.toAlice,
+      notify: (b) => bobNotes.push(b),
+      now: () => clock,
+      ...bobOver,
+    });
+    alice.attach(links.toBob);
+    bob.attach(links.toAlice);
+    const r = await alice.start({ project: "repo", files: ["src/a.ts"] });
+    if (!r.ok) throw new Error("start failed");
+    expect(await alice.invite({ sid: r.sid, login: "bob" })).toEqual({ ok: true });
+    await vi.waitFor(() => expect(bob.status().invitations).toHaveLength(1));
+    return { alice, bob, sid: r.sid, links };
+  }
+
+  it("shows an invitation and notifies", async () => {
+    const { bob, sid } = await pair();
+    expect(bob.status().invitations[0]).toMatchObject({
+      sid,
+      owner: "alice",
+      projectKey: KEY,
+      files: ["src/a.ts"],
+    });
+    expect(bobNotes.some((n) => n.includes("@alice") && n.includes(KEY))).toBe(true);
+  });
+
+  it("joins, mirrors the docs for its editor, and edits land on the owner's disk only", async () => {
+    const { alice, bob, sid } = await pair();
+    expect(await bob.join({ sid })).toEqual({ ok: true });
+    await vi.waitFor(() => expect(bob.status().joined[0]?.ready).toBe(true));
+    expect(bob.status().invitations).toEqual([]);
+    expect(bob.status().joined[0]).toMatchObject({ owner: "alice", color: 1 });
+    const be = editor(bob);
+    const session = (be.got.find((f) => f.t === "sessions")?.sessions as Frame[] | undefined)?.[0];
+    expect(session).toMatchObject({
+      sid,
+      root: bobRoot,
+      files: ["src/a.ts"],
+      role: "participant",
+      me: { login: "bob", color: 1 },
+    });
+    const bd = be.bind(sid, "src/a.ts");
+    be.pump();
+    expect(bd.getText("t").toString()).toBe("hello\n");
+    const ae = editor(alice);
+    const ad = ae.bind(sid, "src/a.ts");
+    ae.pump();
+    bd.getText("t").insert(0, "bob: ");
+    await vi.waitFor(() => {
+      ae.pump();
+      expect(ad.getText("t").toString()).toBe("bob: hello\n");
+    });
+    ad.getText("t").insert(ad.getText("t").length, "alice\n");
+    await vi.waitFor(() => {
+      be.pump();
+      expect(bd.getText("t").toString()).toBe("bob: hello\nalice\n");
+    });
+    await vi.waitFor(() => expect(disk("src/a.ts")).toBe("bob: hello\nalice\n"));
+    expect(readFileSync(join(bobRoot, "src/a.ts"), "utf8")).toBe("stale\n");
+  });
+
+  it("relays cursors stamped by the owner", async () => {
+    const { alice, bob, sid } = await pair();
+    await bob.join({ sid });
+    await vi.waitFor(() => expect(bob.status().joined[0]?.ready).toBe(true));
+    const be = editor(bob);
+    be.bind(sid, "src/a.ts");
+    const ae = editor(alice);
+    ae.bind(sid, "src/a.ts");
+    ae.pump();
+    be.send({ t: "cur", sid, doc: "src/a.ts", sel: [{ a: "AAAA", h: "AAAA" }] });
+    await vi.waitFor(() => {
+      ae.pump();
+      expect(ae.seen.find((f) => f.t === "cur")).toMatchObject({ who: "bob", color: 1 });
+    });
+    ae.send({ t: "cur", sid, doc: "src/a.ts", sel: [{ a: "AAAA", h: "AAAA" }] });
+    await vi.waitFor(() => {
+      be.pump();
+      expect(be.seen.find((f) => f.t === "cur")).toMatchObject({ who: "alice", color: 0 });
+    });
+  });
+
+  it("needs a local checkout of the project", async () => {
+    const { bob, sid } = await pair({ projects: async () => [] });
+    expect(await bob.join({ sid })).toEqual({ ok: false, reason: "no-local-project" });
+  });
+
+  it("forgets an invitation after ten minutes", async () => {
+    const { bob, sid } = await pair();
+    clock += 10 * 60_000 + 1;
+    expect(bob.status().invitations).toEqual([]);
+    expect(await bob.join({ sid })).toEqual({ ok: false, reason: "no-invitation" });
+  });
+
+  it("reports the owner's denial", async () => {
+    const { bob, sid } = await pair();
+    contacts = [contact("bob", BM, { [KEY]: "propose-edits" })];
+    expect(await bob.join({ sid })).toEqual({ ok: false, reason: "no-role" });
+    expect(bob.status().joined).toEqual([]);
+  });
+
+  it("a kick withdraws the invitation", async () => {
+    const { alice, bob, sid } = await pair();
+    await alice.kick({ sid, login: "bob" });
+    await vi.waitFor(() => expect(bob.status().invitations).toEqual([]));
+    // Even with a forged invitation the owner says no.
+    expect(await bob.join({ sid })).toEqual({ ok: false, reason: "no-invitation" });
+  });
+
+  it("stops and tells its editors when kicked or when the session ends", async () => {
+    const { alice, bob, sid } = await pair();
+    await bob.join({ sid });
+    await vi.waitFor(() => expect(bob.status().joined[0]?.ready).toBe(true));
+    const be = editor(bob);
+    be.bind(sid, "src/a.ts");
+    await alice.end({ sid });
+    await vi.waitFor(() => {
+      be.pump();
+      expect(be.seen.some((f) => f.t === "end" && f.sid === sid)).toBe(true);
+    });
+    expect(bob.status().joined).toEqual([]);
+    expect(bobNotes.some((n) => /ended/i.test(n))).toBe(true);
+  });
+
+  it("is told when its role is withdrawn", async () => {
+    const { alice, bob, sid } = await pair();
+    await bob.join({ sid });
+    await vi.waitFor(() => expect(bob.status().joined[0]?.ready).toBe(true));
+    contacts = [contact("bob", BM, {})];
+    alice.roleChanged("bob");
+    await vi.waitFor(() => expect(bob.status().joined).toEqual([]));
+    expect(alice.status().owned[0]?.participants).toEqual([]);
+  });
+
+  it("leaves on request", async () => {
+    const { alice, bob, sid } = await pair();
+    await bob.join({ sid });
+    await vi.waitFor(() => expect(alice.status().owned[0]?.participants).toHaveLength(1));
+    expect(await bob.leave({ sid })).toEqual({ ok: true });
+    await vi.waitFor(() => expect(alice.status().owned[0]?.participants).toEqual([]));
+    expect(bob.status().joined).toEqual([]);
+  });
+
+  it("leaves when the owner's Jarvis stops being an active contact", async () => {
+    const { bob, sid } = await pair();
+    await bob.join({ sid });
+    await vi.waitFor(() => expect(bob.status().joined[0]?.ready).toBe(true));
+    bobContacts = [{ ...contact("alice", AM, {}), state: "blocked" }];
+    bob.roleChanged("alice");
+    expect(bob.status().joined).toEqual([]);
+  });
+});
+
+describe("coedit participant: untrusted invitations", () => {
+  it("ignores invites from non-contacts and keeps at most eight", async () => {
+    const bob = make({ self: () => "bob", projects: async () => [], now: () => 1 });
+    contacts = [contact("alice", AM, {})];
+    const fromEve = rawLink({ login: "eve", mbox: "e".repeat(32) }, BM);
+    bob.attach(fromEve.link);
+    const sid = (i: number) => `${String(i).padStart(2, "0")}${"x".repeat(20)}`;
+    fromEve.deliver({ t: "invite", sid: sid(0), project: KEY, files: ["a.ts"] });
+    expect(bob.status().invitations).toEqual([]);
+    const fromAlice = rawLink({ login: "alice", mbox: AM }, BM);
+    bob.attach(fromAlice.link);
+    for (let i = 0; i < 12; i++) {
+      fromAlice.deliver({ t: "invite", sid: sid(i), project: KEY, files: ["a.ts"] });
+    }
+    expect(bob.status().invitations).toHaveLength(8);
+    expect(bob.status().invitations[7]?.sid).toBe(sid(11));
+  });
+
+  it("drops frames for a joined session that do not come from its owner", async () => {
+    const bob = make({
+      self: () => "bob",
+      projects: async () => [{ name: "m", path: root, key: KEY }],
+    });
+    contacts = [contact("alice", AM, {}), contact("carol", CM, {})];
+    const fromAlice = rawLink({ login: "alice", mbox: AM }, BM);
+    const fromCarol = rawLink({ login: "carol", mbox: CM }, BM);
+    bob.attach(fromAlice.link);
+    bob.attach(fromCarol.link);
+    const sid = "s".repeat(22);
+    fromAlice.deliver({ t: "invite", sid, project: KEY, files: ["src/a.ts"] });
+    const joining = bob.join({ sid });
+    await vi.waitFor(() => expect(fromAlice.of("join")).toHaveLength(1));
+    fromCarol.deliver({ t: "joined", sid, files: ["src/a.ts"], color: 1, peers: [] });
+    fromAlice.deliver({ t: "joined", sid, files: ["src/a.ts"], color: 2, peers: [] });
+    expect(await joining).toEqual({ ok: true });
+    expect(bob.status().joined[0]?.color).toBe(2);
+    fromCarol.deliver({ t: "end", sid });
+    expect(bob.status().joined).toHaveLength(1);
+  });
+
+  it("leaves when the owner floods it", async () => {
+    let t = 1;
+    const bob = make({
+      self: () => "bob",
+      projects: async () => [{ name: "m", path: root, key: KEY }],
+      now: () => t,
+    });
+    contacts = [contact("alice", AM, {})];
+    const fromAlice = rawLink({ login: "alice", mbox: AM }, BM);
+    bob.attach(fromAlice.link);
+    const sid = "s".repeat(22);
+    fromAlice.deliver({ t: "invite", sid, project: KEY, files: ["src/a.ts"] });
+    const joining = bob.join({ sid });
+    await vi.waitFor(() => expect(fromAlice.of("join")).toHaveLength(1));
+    fromAlice.deliver({ t: "joined", sid, files: ["src/a.ts"], color: 1, peers: [] });
+    await joining;
+    t = 2;
+    for (let i = 0; i < 900; i++)
+      fromAlice.deliver({ t: "cur", sid, doc: "src/a.ts", sel: [], who: "alice", color: 0 });
+    expect(bob.status().joined).toEqual([]);
+    expect(fromAlice.of("leave")).toHaveLength(1);
+  });
+});

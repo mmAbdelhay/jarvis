@@ -19,6 +19,7 @@ import {
   COEDIT_MAX_FILES,
   COEDIT_MAX_FRAME_BYTES,
   COEDIT_MAX_FRAMES_PER_SEC,
+  COEDIT_MAX_PEOPLE,
   COEDIT_WRITE_DEBOUNCE_MS,
   type CoeditFrame,
   type CoeditParticipant,
@@ -59,6 +60,11 @@ const MAX_CLAIMS_PER_PERSON = 64;
 const MAX_SESSION_BYTES = 16 * 1024 * 1024;
 const MAX_OPEN_PATHS = 256;
 const MAX_OPEN_PATH_CHARS = 4096;
+const INVITE_TTL_MS = 10 * 60_000;
+const MAX_INVITATIONS = 8;
+const JOIN_TIMEOUT_MS = 20_000;
+/** The owner relays for up to four people, so its frames may come four times as fast. */
+const OWNER_FRAMES_PER_SEC = COEDIT_MAX_FRAMES_PER_SEC * COEDIT_MAX_PEOPLE;
 
 export type CoeditFs = {
   realpath(p: string): Promise<string>;
@@ -149,6 +155,19 @@ export type InviteReason =
   | "self"
   | "already";
 
+export type JoinReason =
+  | "no-invitation"
+  | "signed-out"
+  | "no-local-project"
+  | "already"
+  | "offline"
+  | "timeout"
+  | "ended"
+  | "not-invited"
+  | "no-role"
+  | "full"
+  | "unknown";
+
 /** One local editor connection (already authenticated by the socket). */
 export type EditorPeer = { send(text: string): void; close(): void };
 export type EditorHandle = { message(text: string): void; closed(): void };
@@ -165,6 +184,9 @@ export type Coedit = {
   }): Promise<{ ok: true } | { ok: false; reason: InviteReason }>;
   kick(input: { sid: string; login: string }): Promise<{ ok: boolean }>;
   end(input: { sid: string }): Promise<{ ok: boolean }>;
+  /** Participant: joins a session we were invited to (needs a local checkout of the project). */
+  join(input: { sid: string }): Promise<{ ok: true } | { ok: false; reason: JoinReason }>;
+  leave(input: { sid: string }): Promise<{ ok: boolean }>;
   status(): CoeditStatus;
   editor(peer: EditorPeer): EditorHandle;
   close(): Promise<void>;
@@ -213,7 +235,40 @@ type Owned = {
   ended: boolean;
 };
 
+type Invitation = {
+  sid: string;
+  owner: string;
+  ownerDisplay: string;
+  ownerMbox: string;
+  projectKey: string;
+  files: string[];
+  expiresAt: number;
+};
+
+/** A session we joined as a participant: docs mirrored from the owner, never written to disk. */
+type Joined = {
+  sid: string;
+  owner: string;
+  ownerDisplay: string;
+  ownerMbox: string;
+  projectKey: string;
+  root: string;
+  me: string;
+  files: string[];
+  color: number;
+  peers: CoeditPeer[];
+  docs: Map<string, Y.Doc>;
+  /** Docs whose initial state has arrived. */
+  ready: Set<string>;
+  reasm: ReturnType<typeof createReassembler>;
+  limiter: CoeditRateLimiter;
+  state: "joining" | "joined" | "gone";
+  settle?: (r: { ok: true } | { ok: false; reason: JoinReason }) => void;
+  timer?: ReturnType<typeof setTimeout>;
+};
+
 const LOAD = Symbol("load");
+const FROM_OWNER = Symbol("owner");
 const DISK = Symbol("disk");
 const key = (sid: string, doc: string): string => `${sid}\0${doc}`;
 const errCode = (e: unknown): string | undefined =>
@@ -241,6 +296,8 @@ export function createCoedit(deps: CoeditDeps): Coedit {
   const log = (line: string): void => deps.log?.(`coedit: ${line}`);
 
   const owned = new Map<string, Owned>();
+  const invitations = new Map<string, Invitation>();
+  const joinedSessions = new Map<string, Joined>();
   const editors = new Set<EditorConn>();
   const links = new Map<string, PeerLink>();
   const attached = new WeakSet<PeerLink>();
@@ -327,8 +384,21 @@ export function createCoedit(deps: CoeditDeps): Coedit {
         peers: ownedPeers(o),
       });
     }
+    for (const j of joinedSessions.values()) {
+      if (!isReady(j)) continue;
+      out.push({
+        sid: j.sid,
+        root: j.root,
+        files: [...j.files],
+        role: "participant",
+        me: { login: j.me, color: j.color },
+        peers: j.peers,
+      });
+    }
     return out;
   }
+
+  const isReady = (j: Joined): boolean => j.state === "joined" && j.ready.size === j.docs.size;
 
   function sessionsChanged(): void {
     const frame = { t: "sessions", sessions: editorSessions() };
@@ -672,7 +742,191 @@ export function createCoedit(deps: CoeditDeps): Coedit {
         return;
       }
       handleOwned(o, link, c, f);
+      return;
     }
+    const j = joinedSessions.get(f.sid);
+    if (j !== undefined && j.ownerMbox === link.remote.mbox) {
+      handleJoined(j, f);
+      return;
+    }
+    if (f.t === "invite") {
+      if (limiterFor(inbound, link.remote.mbox, COEDIT_MAX_FRAMES_PER_SEC).take(now())) {
+        onInvite(c, f);
+      }
+      return;
+    }
+    const inv = invitations.get(f.sid);
+    if (inv?.ownerMbox === link.remote.mbox && (f.t === "kicked" || f.t === "end")) {
+      invitations.delete(f.sid);
+      changed();
+    }
+  }
+
+  // ---- participant ----
+
+  function pruneInvitations(): void {
+    const t = now();
+    for (const [sid, inv] of invitations) if (inv.expiresAt <= t) invitations.delete(sid);
+  }
+
+  function onInvite(c: Contact, f: CoeditFrame & { t: "invite" }): void {
+    if (joinedSessions.has(f.sid)) return;
+    pruneInvitations();
+    invitations.delete(f.sid);
+    invitations.set(f.sid, {
+      sid: f.sid,
+      owner: c.login,
+      ownerDisplay: c.displayLogin,
+      ownerMbox: c.mbox,
+      projectKey: f.project,
+      files: f.files,
+      expiresAt: now() + INVITE_TTL_MS,
+    });
+    while (invitations.size > MAX_INVITATIONS) {
+      const oldest = invitations.keys().next().value;
+      if (oldest === undefined) break;
+      invitations.delete(oldest);
+    }
+    deps.notify(`@${c.displayLogin} invited you to a live session on ${f.project}`);
+    changed();
+  }
+
+  function teardownJoined(j: Joined, note?: string): void {
+    if (j.state === "gone") return;
+    const wasJoining = j.state === "joining";
+    j.state = "gone";
+    clearTimeout(j.timer);
+    joinedSessions.delete(j.sid);
+    for (const d of j.docs.values()) d.destroy();
+    j.reasm.clear();
+    for (const conn of editors) {
+      sendEditor(conn, { t: "end", sid: j.sid });
+      for (const k of [...conn.subs]) if (k.startsWith(`${j.sid}\0`)) conn.subs.delete(k);
+      for (const k of [...conn.cursors]) if (k.startsWith(`${j.sid}\0`)) conn.cursors.delete(k);
+    }
+    if (wasJoining) j.settle?.({ ok: false, reason: "ended" });
+    if (note !== undefined) deps.notify(note);
+    sessionsChanged();
+    changed();
+  }
+
+  function onJoinedUpdate(j: Joined, rel: string, update: Uint8Array, origin: unknown): void {
+    if (j.state !== "joined") return;
+    const k = key(j.sid, rel);
+    const frames = upFrames(j.sid, rel, update);
+    for (const conn of editors) {
+      if (conn !== origin && conn.subs.has(k)) for (const f of frames) sendEditor(conn, f);
+    }
+    if (origin !== FROM_OWNER) for (const f of frames) sendLink(j.ownerMbox, f);
+  }
+
+  function handleJoined(j: Joined, f: CoeditFrame): void {
+    if (!j.limiter.take(now())) {
+      sendLink(j.ownerMbox, { t: "leave", sid: j.sid });
+      teardownJoined(j, `Left @${j.ownerDisplay}'s live session: too many messages`);
+      return;
+    }
+    switch (f.t) {
+      case "joined": {
+        if (j.state !== "joining") return;
+        j.state = "joined";
+        clearTimeout(j.timer);
+        j.files = f.files;
+        j.color = f.color;
+        j.peers = f.peers;
+        for (const rel of f.files) {
+          const doc = new Y.Doc();
+          doc.on("update", (u: Uint8Array, origin: unknown) => onJoinedUpdate(j, rel, u, origin));
+          j.docs.set(rel, doc);
+        }
+        j.settle?.({ ok: true });
+        if (isReady(j)) sessionsChanged();
+        changed();
+        return;
+      }
+      case "denied":
+        if (j.state !== "joining") return;
+        j.state = "gone";
+        clearTimeout(j.timer);
+        joinedSessions.delete(j.sid);
+        j.settle?.({ ok: false, reason: f.reason });
+        changed();
+        return;
+      case "kicked":
+        teardownJoined(j, `You were removed from @${j.ownerDisplay}'s live session`);
+        return;
+      case "end":
+        teardownJoined(j, `@${j.ownerDisplay} ended the live session`);
+        return;
+      case "peers":
+        if (j.state !== "joined") return;
+        j.peers = f.peers;
+        sessionsChanged();
+        changed();
+        return;
+      case "up": {
+        if (j.state !== "joined") return;
+        const doc = j.docs.get(f.doc);
+        if (doc === undefined) return;
+        const bytes = j.reasm.push(f.doc, f);
+        if (bytes === undefined) return;
+        const check = bytes === "bad" ? undefined : checkUpdate(bytes);
+        if (bytes === "bad" || !check?.ok || !fitsDocCap(doc, check.inserted, bytes.byteLength)) {
+          log("refused an update from the owner");
+          return;
+        }
+        applyChecked(doc, bytes, FROM_OWNER);
+        const before = isReady(j);
+        j.ready.add(f.doc);
+        if (!before && isReady(j)) {
+          sessionsChanged();
+          changed();
+        }
+        return;
+      }
+      case "cur": {
+        if (j.state !== "joined" || f.who === undefined || !j.docs.has(f.doc)) return;
+        const k = key(j.sid, f.doc);
+        for (const conn of editors) if (conn.subs.has(k)) sendEditor(conn, f);
+        return;
+      }
+      default:
+        return;
+    }
+  }
+
+  function editorJoined(j: Joined, conn: EditorConn, f: CoeditFrame): void {
+    if (j.state !== "joined") return;
+    if (f.t !== "sv" && f.t !== "up" && f.t !== "cur") return;
+    const doc = j.docs.get(f.doc);
+    if (doc === undefined) return;
+    const k = key(j.sid, f.doc);
+    if (f.t === "sv") {
+      conn.subs.add(k);
+      let diff: Uint8Array;
+      try {
+        diff = Y.encodeStateAsUpdate(doc, fromB64(f.d));
+      } catch {
+        return;
+      }
+      for (const fr of upFrames(j.sid, f.doc, diff)) sendEditor(conn, fr);
+      return;
+    }
+    if (f.t === "up") {
+      const bytes = conn.reasm.push(k, f);
+      if (bytes === undefined) return;
+      const check = bytes === "bad" ? undefined : checkUpdate(bytes);
+      if (bytes === "bad" || !check?.ok || !fitsDocCap(doc, check.inserted, bytes.byteLength)) {
+        log("refused an update from the local editor");
+        return;
+      }
+      applyChecked(doc, bytes, conn);
+      return;
+    }
+    if (f.who !== undefined || f.color !== undefined) return;
+    if (f.sel.length > 0) conn.cursors.add(k);
+    else conn.cursors.delete(k);
+    sendLink(j.ownerMbox, { t: "cur", sid: j.sid, doc: f.doc, sel: f.sel });
   }
 
   function linkClosed(link: PeerLink): void {
@@ -682,6 +936,11 @@ export function createCoedit(deps: CoeditDeps): Coedit {
     inbound.delete(mbox);
     for (const o of owned.values()) {
       for (const p of [...o.people.values()]) if (p.mbox === mbox) dropSeat(o, p.login);
+    }
+    for (const j of [...joinedSessions.values()]) {
+      if (j.ownerMbox === mbox) {
+        teardownJoined(j, `Lost the connection to @${j.ownerDisplay}'s live session`);
+      }
     }
   }
 
@@ -778,6 +1037,7 @@ export function createCoedit(deps: CoeditDeps): Coedit {
   }
 
   function status(): CoeditStatus {
+    pruneInvitations();
     return {
       owned: [...owned.values()]
         .filter((o) => !o.ended)
@@ -789,8 +1049,24 @@ export function createCoedit(deps: CoeditDeps): Coedit {
           participants: o.session.participants(),
           conflicts: [...o.conflicts],
         })),
-      joined: [],
-      invitations: [],
+      joined: [...joinedSessions.values()]
+        .filter((j) => j.state === "joined")
+        .map((j) => ({
+          sid: j.sid,
+          owner: j.owner,
+          projectKey: j.projectKey,
+          files: [...j.files],
+          color: j.color,
+          peers: j.peers.map((p) => ({ ...p })),
+          ready: isReady(j),
+        })),
+      invitations: [...invitations.values()].map((i) => ({
+        sid: i.sid,
+        owner: i.owner,
+        projectKey: i.projectKey,
+        files: [...i.files],
+        expiresAt: i.expiresAt,
+      })),
     };
   }
 
@@ -821,6 +1097,15 @@ export function createCoedit(deps: CoeditDeps): Coedit {
           decide(roleFor(c, o.session.projectKey), "live-edit") === "allow";
         if (!ok) dropSeat(o, who, "no-role");
       }
+      // Participant side: an owner who is no longer an active contact takes its session along.
+      if (c?.state === "active") return;
+      for (const j of [...joinedSessions.values()]) {
+        if (j.owner !== who) continue;
+        sendLink(j.ownerMbox, { t: "leave", sid: j.sid });
+        teardownJoined(j);
+      }
+      for (const [sid, inv] of invitations) if (inv.owner === who) invitations.delete(sid);
+      changed();
     },
 
     async start({ project, files }) {
@@ -967,6 +1252,77 @@ export function createCoedit(deps: CoeditDeps): Coedit {
       return { ok: true };
     },
 
+    async join({ sid }) {
+      pruneInvitations();
+      const inv = invitations.get(sid);
+      if (inv === undefined) return { ok: false, reason: "no-invitation" };
+      if (joinedSessions.has(sid)) return { ok: false, reason: "already" };
+      const me = deps.self();
+      if (me === undefined) return { ok: false, reason: "signed-out" };
+      let projects: CoeditProject[];
+      try {
+        projects = await deps.projects();
+      } catch {
+        projects = [];
+      }
+      const local = projects.find((p) => p.key === inv.projectKey);
+      if (local === undefined) return { ok: false, reason: "no-local-project" };
+      let link = links.get(inv.ownerMbox);
+      if (link === undefined) {
+        try {
+          link = await deps.link(inv.ownerMbox);
+        } catch {
+          return { ok: false, reason: "offline" };
+        }
+        api.attach(link);
+        links.set(inv.ownerMbox, link);
+      }
+      if (closed || invitations.get(sid) !== inv || joinedSessions.has(sid)) {
+        return { ok: false, reason: "no-invitation" };
+      }
+      invitations.delete(sid);
+      const j: Joined = {
+        sid,
+        owner: inv.owner,
+        ownerDisplay: inv.ownerDisplay,
+        ownerMbox: inv.ownerMbox,
+        projectKey: inv.projectKey,
+        root: local.path,
+        me: normalizeLogin(me),
+        files: inv.files,
+        color: 0,
+        peers: [],
+        docs: new Map(),
+        ready: new Set(),
+        reasm: createReassembler(),
+        limiter: createCoeditRateLimiter({ perSec: OWNER_FRAMES_PER_SEC }),
+        state: "joining",
+      };
+      joinedSessions.set(sid, j);
+      const result = new Promise<{ ok: true } | { ok: false; reason: JoinReason }>((resolve) => {
+        j.settle = resolve;
+      });
+      j.timer = setTimeout(() => {
+        if (j.state !== "joining") return;
+        sendLink(j.ownerMbox, { t: "leave", sid });
+        j.state = "gone";
+        joinedSessions.delete(sid);
+        j.settle?.({ ok: false, reason: "timeout" });
+      }, deps.timing?.joinTimeoutMs ?? JOIN_TIMEOUT_MS);
+      j.timer.unref?.();
+      sendLink(j.ownerMbox, { t: "join", sid });
+      changed();
+      return result;
+    },
+
+    async leave({ sid }) {
+      const j = joinedSessions.get(sid);
+      if (j === undefined) return { ok: false };
+      sendLink(j.ownerMbox, { t: "leave", sid });
+      teardownJoined(j);
+      return { ok: true };
+    },
+
     status,
 
     editor(peer) {
@@ -990,7 +1346,12 @@ export function createCoedit(deps: CoeditDeps): Coedit {
           const f = parseCoeditFrame(text);
           if (f === undefined) return;
           const o = owned.get(f.sid);
-          if (o !== undefined && !o.ended) editorOwned(o, conn, f);
+          if (o !== undefined && !o.ended) {
+            editorOwned(o, conn, f);
+            return;
+          }
+          const j = joinedSessions.get(f.sid);
+          if (j !== undefined) editorJoined(j, conn, f);
         },
         closed() {
           if (!editors.delete(conn)) return;
@@ -1008,6 +1369,8 @@ export function createCoedit(deps: CoeditDeps): Coedit {
               };
               relayCursor(o, cur, conn);
             }
+            const j = joinedSessions.get(sid);
+            if (j?.state === "joined") sendLink(j.ownerMbox, { t: "cur", sid, doc, sel: [] });
           }
         },
       };
@@ -1016,6 +1379,10 @@ export function createCoedit(deps: CoeditDeps): Coedit {
     async close() {
       if (closed) return;
       await Promise.all([...owned.values()].map((o) => endOwned(o)));
+      for (const j of [...joinedSessions.values()]) {
+        sendLink(j.ownerMbox, { t: "leave", sid: j.sid });
+        teardownJoined(j);
+      }
       closed = true;
       for (const conn of editors) conn.peer.close();
       editors.clear();

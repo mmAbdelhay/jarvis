@@ -398,3 +398,21 @@ export async function gitOriginUrl(
     return undefined;
   }
 }
+
+/**
+ * True when git ignores `rel` (relative to `repoPath`). Fails closed: an error, a timeout or a
+ * directory that is not a repo all count as ignored (live co-editing refuses such files).
+ */
+export async function gitIsIgnored(
+  repoPath: string,
+  rel: string,
+  timeoutMs: number = DEFAULT_GIT_TIMEOUT_MS,
+): Promise<boolean> {
+  try {
+    const git = simpleGit(repoPath, { timeout: { block: timeoutMs } });
+    await git.revparse(["--is-inside-work-tree"]);
+    return (await git.checkIgnore([rel])).length > 0;
+  } catch {
+    return true;
+  }
+}

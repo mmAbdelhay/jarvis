@@ -108,6 +108,9 @@ export type CollabServiceDeps = {
   };
   /** A non-stranger PeerLink appeared (registered or promoted). */
   onLink?(link: PeerLink): void;
+  /** A contact's role changed (on `projectId`), or it was blocked or removed (no project):
+   *  live co-editing re-checks that contact's seats at once. */
+  onRoleChanged?(login: string, projectId?: string): void;
   /** The ctl room join exchange; see CollabPeerDeps.rooms. */
   roomsCtl?: CollabPeerDeps["rooms"];
   log?(line: string): void;
@@ -525,6 +528,7 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
         const c = deps.store.contact(login);
         if (c) peer.cancelRoomDenied(c.mbox, projectId);
       }
+      deps.onRoleChanged?.(normalizeLogin(login), projectId);
       pushContacts();
     },
 
@@ -532,6 +536,7 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
       const existing = deps.store.contact(login);
       deps.store.removeContact(login);
       await deps.rooms?.revoke(login);
+      deps.onRoleChanged?.(normalizeLogin(login));
       peer.forget(login, existing?.mbox);
       pushContacts();
     },
@@ -542,6 +547,7 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
       const outcome = transition(existing.state, "block");
       if (outcome === "blocked") deps.store.upsertContact({ ...existing, state: "blocked" });
       await deps.rooms?.revoke(login);
+      deps.onRoleChanged?.(normalizeLogin(login));
       peer.forget(login, existing.mbox);
       pushContacts();
     },
