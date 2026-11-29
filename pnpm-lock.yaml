@@ -209,6 +209,9 @@ importers:
       '@jarvis/core':
         specifier: workspace:*
         version: link:../core
+      '@jarvis/wire':
+        specifier: workspace:*
+        version: link:../wire
       '@usebruno/lang':
         specifier: 0.38.0
         version: 0.38.0

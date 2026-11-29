@@ -11,7 +11,7 @@ imports):
 | `@jarvis/wire` | none | the shared wire protocol — no Node, no other package |
 | `@jarvis/core` | none | pure logic — no Node, no Electron, no filesystem |
 | `@jarvis/remote` | `@jarvis/wire` | the remote bridge's transport |
-| `@jarvis/platform` | `@jarvis/core` | the machine: processes, ptys, sqlite, git, http, files |
+| `@jarvis/platform` | `@jarvis/core`, `@jarvis/wire` | the machine: processes, ptys, sqlite, git, http, files; it imports `wire` because the collab invite codec is shared with the phone |
 | `@jarvis/desktop` | `@jarvis/core`, `@jarvis/platform`, `@jarvis/remote` | Electron: main process + preload + renderer |
 | `apps/mobile` | `@jarvis/wire` (values + types), `@jarvis/core` (type-only) | Expo Router + React Native — never `remote`, `platform` or `desktop` |
 

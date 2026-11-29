@@ -49,3 +49,5 @@ export * from "./dbgate.js";
 export * from "./docker.js";
 export * from "./chat.js";
 export * from "./workflows.js";
+export * from "./collab/device-key.js";
+export * from "./collab/private-file.js";
