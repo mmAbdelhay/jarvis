@@ -33,7 +33,8 @@ import type { InvitePreview } from "@jarvis/platform";
 import type { IncomingRequest, Presence } from "./core/collab-peer.js";
 import type { AcceptResult, CollabStatus, CollabUpdate } from "./core/collab-service.js";
 import type { JoinOutcome, RoomMessagesResult, RoomsUpdate } from "./core/rooms-remote.js";
-import type { ChatUpdate } from "./core/collab-chat.js";
+import type { ChatMessageView, ChatSummary, ChatUpdate } from "./core/collab-chat.js";
+import type { TransferView } from "./core/collab-files.js";
 import type { BindChoice, OwnerStatus, RemoteStatus, SetOwnerPasswordResult } from "@jarvis/remote";
 import type { PushRegisterResult, PushRegistration, TerminalPaneInfo } from "@jarvis/wire";
 import {
@@ -879,6 +880,22 @@ export type RendererApi = {
     since?: number;
   }): Promise<RoomMessagesResult>;
   onRooms(cb: (update: RoomsUpdate) => void): void;
+  /** People chat (B1). Message text is a contact's untrusted text: render with textContent only.
+   *  createGroup and filesOffer are desktop-only; the rest are readable/usable by a paired phone. */
+  chatList(): Promise<ChatSummary[]>;
+  chatMessages(input: { conv: string; limit?: number }): Promise<ChatMessageView[]>;
+  chatSend(input: {
+    conv?: string;
+    to?: string;
+    text: string;
+  }): Promise<{ conv: string; id: string }>;
+  chatMarkRead(input: { conv: string }): Promise<void>;
+  chatCreateGroup(input: { members: string[]; title?: string }): Promise<{ conv: string }>;
+  /** Offers a local file (absolute path, from pickFiles) to the conversation's members. */
+  filesOffer(input: { conv: string; path: string }): Promise<{ xfers: string[] }>;
+  filesAccept(input: { xfer: string }): Promise<void>;
+  filesDecline(input: { xfer: string }): Promise<void>;
+  filesList(input?: { conv?: string }): Promise<TransferView[]>;
   onChat(cb: (update: ChatUpdate) => void): void;
   /** Registers this device's Expo push token — remote-legal, and acts only
    *  on the calling device: the laptop never learns any device id but the

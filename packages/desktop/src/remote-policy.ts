@@ -234,6 +234,17 @@ export const CHANNEL_POLICY = {
   "rooms:join": "desktop-only",
   "rooms:leave": "desktop-only",
   "rooms:messages": "remote",
+  // People chat (B1): a phone may read, send, mark read and answer file offers. Creating a group
+  // and offering a file (a laptop path) stay on the laptop in v1.
+  "chat:list": "remote",
+  "chat:messages": "remote",
+  "chat:send": "remote",
+  "chat:markRead": "remote",
+  "chat:createGroup": "desktop-only",
+  "files:offer": "desktop-only",
+  "files:accept": "remote",
+  "files:decline": "remote",
+  "files:list": "remote",
   "remote:status": "desktop-only",
   "remote:pair": "desktop-only",
   "remote:cancelPair": "desktop-only",
@@ -409,6 +420,13 @@ export const REMOTE_EFFECT = {
   "collab:acceptInvite": "mutate",
   "rooms:list": "read",
   "rooms:messages": "read",
+  "chat:list": "read",
+  "chat:messages": "read",
+  "chat:send": "mutate",
+  "chat:markRead": "mutate",
+  "files:accept": "mutate",
+  "files:decline": "mutate",
+  "files:list": "read",
 } as const satisfies Record<RemoteChannel, "read" | "mutate" | "input">;
 
 /** M12 Task 3: how often `channel`'s outcome gets a `remote-call` audit

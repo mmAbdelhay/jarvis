@@ -27,6 +27,8 @@ import {
   type Turn,
 } from "@jarvis/core";
 import type { DockerConfig } from "@jarvis/platform";
+import type { ChatService } from "./core/collab-chat.js";
+import type { FilesService } from "./core/collab-files.js";
 import type { CollabService } from "./core/collab-service.js";
 import type { RoomsRemote } from "./core/rooms-remote.js";
 import {
@@ -327,6 +329,9 @@ export type DispatchDeps = {
   collabProjects(): Promise<CollabProject[]>;
   // rooms-remote.ts: room status, join/leave and messages (A1 Task 6).
   rooms: RoomsRemote;
+  // collab-chat.ts / collab-files.ts: people chat and file transfer (B1).
+  peopleChat: ChatService;
+  peopleFiles: FilesService;
 };
 
 /** A terminal/session pty resize dimension: a plain positive integer, no
@@ -345,6 +350,14 @@ export const TURNS_LIST_MAX = 50;
 /** A required string field of a collab:* payload. */
 function collabString(input: unknown, field: string): string {
   const value = (input as Record<string, unknown> | null | undefined)?.[field];
+  if (typeof value !== "string" || value === "") throw new Error(`${field} must be a string`);
+  return value;
+}
+
+/** An optional string field of a chat:/files: payload: absent, or a non-empty string. */
+function optionalString(input: unknown, field: string): string | undefined {
+  const value = (input as Record<string, unknown> | null | undefined)?.[field];
+  if (value === undefined) return undefined;
   if (typeof value !== "string" || value === "") throw new Error(`${field} must be a string`);
   return value;
 }
@@ -1019,6 +1032,65 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
         ...(host === undefined ? {} : { host }),
         ...(since === undefined ? {} : { since }),
       });
+    },
+    "chat:list": () => deps.peopleChat.list(),
+    "chat:messages": async ([input]) => {
+      const limit = (input as Record<string, unknown> | null | undefined)?.["limit"];
+      if (
+        limit !== undefined &&
+        (typeof limit !== "number" || !Number.isSafeInteger(limit) || limit < 1)
+      ) {
+        throw new Error("limit must be a positive integer");
+      }
+      return deps.peopleChat.messages({
+        conv: collabString(input, "conv"),
+        ...(limit === undefined ? {} : { limit }),
+      });
+    },
+    "chat:send": async ([input]) => {
+      const conv = optionalString(input, "conv");
+      const to = optionalString(input, "to");
+      if ((conv === undefined) === (to === undefined)) throw new Error("conv or to is required");
+      const text = (input as Record<string, unknown>)["text"];
+      if (typeof text !== "string") throw new Error("text must be a string");
+      return deps.peopleChat.send({
+        ...(conv === undefined ? {} : { conv }),
+        ...(to === undefined ? {} : { to }),
+        text,
+      });
+    },
+    "chat:markRead": async ([input]) =>
+      deps.peopleChat.markRead({ conv: collabString(input, "conv") }),
+    "chat:createGroup": async ([input]) => {
+      const o = (input ?? {}) as Record<string, unknown>;
+      const members = o["members"];
+      if (
+        !Array.isArray(members) ||
+        members.length > 4 ||
+        !members.every((m) => typeof m === "string" && m !== "")
+      ) {
+        throw new Error("members must be a list of logins");
+      }
+      const title = o["title"];
+      if (title !== undefined && typeof title !== "string")
+        throw new Error("title must be a string");
+      return deps.peopleChat.createGroup({
+        members: members as string[],
+        ...(title === undefined ? {} : { title }),
+      });
+    },
+    "files:offer": async ([input]) =>
+      deps.peopleFiles.offer({
+        conv: collabString(input, "conv"),
+        path: collabString(input, "path"),
+      }),
+    "files:accept": async ([input]) =>
+      deps.peopleFiles.accept({ xfer: collabString(input, "xfer") }),
+    "files:decline": async ([input]) =>
+      deps.peopleFiles.decline({ xfer: collabString(input, "xfer") }),
+    "files:list": async ([input]) => {
+      const conv = optionalString(input, "conv");
+      return deps.peopleFiles.list(conv === undefined ? {} : { conv });
     },
     "remote:status": () => deps.remote.status(),
     "remote:pair": async () => {

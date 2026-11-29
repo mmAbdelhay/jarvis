@@ -28,6 +28,7 @@ import {
   renderPrayer,
   setPrayerSnapshot,
 } from "./prayer.js";
+import { renderChatPanel } from "./chat-panel.js";
 import { renderCollabSettings } from "./collab-settings.js";
 import { initRemoteStatus } from "./remote-status.js";
 import {
@@ -451,6 +452,12 @@ function wireNav(): void {
     if (collabRoot !== null) renderCollabSettings(collabRoot, window.jarvis);
   } catch {
     // The Collaboration section is absent from a minimal test harness.
+  }
+  try {
+    const chatRoot = document.getElementById("settings-section-chat");
+    if (chatRoot !== null) renderChatPanel(chatRoot, window.jarvis);
+  } catch {
+    // The Chat section is absent from a minimal test harness.
   }
 
   window.jarvis.onWorkspace((state) => renderWorkspace(state));

@@ -2274,6 +2274,8 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     collab,
     collabProjects,
     rooms: roomsRemoteRef,
+    peopleChat,
+    peopleFiles,
     setup,
     orchestrator,
     sessionStore,

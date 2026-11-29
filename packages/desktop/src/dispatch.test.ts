@@ -1264,6 +1264,104 @@ describe("dispatch table: collab", () => {
     ]);
   });
 
+  describe("people chat and file channels (B1)", () => {
+    const chat = () => ({
+      attach: vi.fn(),
+      list: vi.fn(() => []),
+      messages: vi.fn(() => []),
+      send: vi.fn(async () => ({ conv: "c", id: "i" })),
+      markRead: vi.fn(),
+      createGroup: vi.fn(async () => ({ conv: "g" })),
+      setFiles: vi.fn(),
+    });
+    const files = () => ({
+      onFrame: vi.fn(),
+      attach: vi.fn(),
+      offer: vi.fn(async () => ({ xfers: ["x"] })),
+      accept: vi.fn(async () => undefined),
+      decline: vi.fn(async () => undefined),
+      list: vi.fn(() => []),
+      close: vi.fn(async () => undefined),
+    });
+
+    it("chat:send needs exactly one of conv/to and a string text", async () => {
+      const c = chat();
+      const table = createDispatchTable(fakeDeps({ peopleChat: c }));
+      await call(table, "chat:send", { conv: "c", text: "hi" });
+      expect(c.send).toHaveBeenLastCalledWith({ conv: "c", text: "hi" });
+      await call(table, "chat:send", { to: "bob", text: "hi" });
+      expect(c.send).toHaveBeenLastCalledWith({ to: "bob", text: "hi" });
+      for (const bad of [
+        { text: "hi" },
+        { conv: "c", to: "bob", text: "hi" },
+        { conv: "c" },
+        { conv: "c", text: 3 },
+        { conv: 3, text: "hi" },
+        null,
+      ]) {
+        await expect(call(table, "chat:send", bad)).rejects.toThrow();
+      }
+      expect(c.send).toHaveBeenCalledTimes(2);
+    });
+
+    it("chat:messages validates limit; list and markRead reach the service", async () => {
+      const c = chat();
+      const table = createDispatchTable(fakeDeps({ peopleChat: c }));
+      await call(table, "chat:list");
+      expect(c.list).toHaveBeenCalled();
+      await call(table, "chat:messages", { conv: "c" });
+      expect(c.messages).toHaveBeenLastCalledWith({ conv: "c" });
+      await call(table, "chat:messages", { conv: "c", limit: 50 });
+      expect(c.messages).toHaveBeenLastCalledWith({ conv: "c", limit: 50 });
+      for (const bad of [
+        { conv: "c", limit: 0 },
+        { conv: "c", limit: 1.5 },
+        { conv: "c", limit: "9" },
+        {},
+      ]) {
+        await expect(call(table, "chat:messages", bad)).rejects.toThrow();
+      }
+      await call(table, "chat:markRead", { conv: "c" });
+      expect(c.markRead).toHaveBeenCalledWith({ conv: "c" });
+      await expect(call(table, "chat:markRead", {})).rejects.toThrow();
+    });
+
+    it("chat:createGroup takes up to 4 logins and an optional string title", async () => {
+      const c = chat();
+      const table = createDispatchTable(fakeDeps({ peopleChat: c }));
+      await call(table, "chat:createGroup", { members: ["a", "b"], title: "t" });
+      expect(c.createGroup).toHaveBeenLastCalledWith({ members: ["a", "b"], title: "t" });
+      for (const bad of [
+        { members: "a" },
+        { members: ["a", ""] },
+        { members: ["a", 3] },
+        { members: ["a", "b", "c", "d", "e"] },
+        { members: ["a"], title: 5 },
+      ]) {
+        await expect(call(table, "chat:createGroup", bad)).rejects.toThrow();
+      }
+    });
+
+    it("files channels need their string ids", async () => {
+      const f = files();
+      const table = createDispatchTable(fakeDeps({ peopleFiles: f }));
+      await call(table, "files:offer", { conv: "c", path: "/tmp/a" });
+      expect(f.offer).toHaveBeenCalledWith({ conv: "c", path: "/tmp/a" });
+      await call(table, "files:accept", { xfer: "x" });
+      expect(f.accept).toHaveBeenCalledWith({ xfer: "x" });
+      await call(table, "files:decline", { xfer: "x" });
+      expect(f.decline).toHaveBeenCalledWith({ xfer: "x" });
+      await call(table, "files:list");
+      expect(f.list).toHaveBeenLastCalledWith({});
+      await call(table, "files:list", { conv: "c" });
+      expect(f.list).toHaveBeenLastCalledWith({ conv: "c" });
+      await expect(call(table, "files:offer", { conv: "c" })).rejects.toThrow();
+      await expect(call(table, "files:accept", {})).rejects.toThrow();
+      await expect(call(table, "files:decline", { xfer: 1 })).rejects.toThrow();
+      await expect(call(table, "files:list", { conv: "" })).rejects.toThrow();
+    });
+  });
+
   describe("rooms channels", () => {
     const rooms = () => ({
       list: vi.fn(async () => ({ rooms: [] })),

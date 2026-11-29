@@ -617,6 +617,7 @@
         <a class="settings-nav-link" href="#settings-section-whisper">Whisper</a>
         <a id="settings-nav-remote" class="settings-nav-link" href="#settings-section-remote">Remote access</a>
         <a id="settings-nav-collab" class="settings-nav-link" href="#settings-section-collab">Collaboration</a>
+        <a id="settings-nav-chat" class="settings-nav-link" href="#settings-section-chat">Chat</a>
       </nav>
       <div class="spacer"></div>
       <div class="settings-head-actions">
@@ -979,6 +980,10 @@
            (renderCollabSettings) — nothing in it is markup, because logins
            and names in it come from other people's invites. -->
       <section class="settings-section" id="settings-section-collab"></section>
+
+      <!-- People chat (B1): built entirely by chat-panel.ts (renderChatPanel) —
+           message text, logins and file names in it are contacts' untrusted text. -->
+      <section class="settings-section" id="settings-section-chat"></section>
 
       </div>
     </div>

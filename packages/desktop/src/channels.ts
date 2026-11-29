@@ -260,6 +260,16 @@ export const INVOKE_CHANNELS = {
   roomsJoin: "rooms:join",
   roomsLeave: "rooms:leave",
   roomsMessages: "rooms:messages",
+  // B1: people chat and file transfer. createGroup and filesOffer are desktop-only (remote-policy).
+  chatList: "chat:list",
+  chatMessages: "chat:messages",
+  chatSend: "chat:send",
+  chatMarkRead: "chat:markRead",
+  chatCreateGroup: "chat:createGroup",
+  filesOffer: "files:offer",
+  filesAccept: "files:accept",
+  filesDecline: "files:decline",
+  filesList: "files:list",
 } as const satisfies Record<InvokeKey, string>;
 
 /** Method → channel, for every push. */

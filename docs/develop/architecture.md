@@ -131,6 +131,8 @@ src/main.ts              the Electron host: owns the window, holds one CoreClien
 src/core/compose.ts      createCore — the whole core, with no window (below)
 src/core/core-client.ts  the CoreClient seam and its in-process adapter
 src/core/tab-host.ts     TabHost: the Workspace's tab state, Electron-free
+src/core/collab-chat.ts  people chat over a contact's PeerLink `chat` label: signed messages, receipts, groups ≤ 4
+src/core/collab-files.ts file transfer over the `file` label: offer, accept, 48 KiB chunks, sha256 check
 src/ipc.ts               handler bodies, as pure functions over injected deps
 src/dispatch.ts          the one table of handlers, keyed by channel, any transport
 src/desktop-only.ts      the few handlers that need a window, a dialog or a view
