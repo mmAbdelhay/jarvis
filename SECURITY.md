@@ -172,6 +172,69 @@ bound to 127.0.0.1 only. What leaves the laptop and what is checked:
   installed in their config directory (never the default `~/.claude` unless
   `collab.allowGuardInDefaultClaudeDir` is set).
 
+### People chat and file transfer between contacts
+
+Any **active contact** can chat with you. Roles gate project actions, not
+talking. Chat goes directly between the two laptops over the encrypted
+PeerLink. There is no server and no relay. A message to someone offline waits
+in the sender's `collab.db` outbox until both are online. What is checked:
+
+- **Who sent it**: a message (`chat` label) is signed by the sender's device key
+  over `jarvis-chat-v1`, the conversation, its id, its time and its text. It is
+  accepted only when `from` is the contact at the other end of that link and the
+  signature verifies against that contact's key. Messages are never forwarded,
+  so no one can relay another person's message. A message is checked before it
+  creates anything, so an invalid one never opens a conversation. A replayed id
+  is stored once, even after it was pruned: the last 10 000 pruned ids are
+  remembered. Its "delivered" receipt is still sent.
+- **Read state**: unread counts and read receipts follow the order messages
+  arrived on this laptop, not the sender's clock. A sender that lies about the
+  time cannot hide a message from "unread".
+- **Limits**: text is at most 16 KiB and a frame at most 128 KiB. Each contact
+  may send 200 chat frames per minute; frames past that are dropped. Each
+  conversation keeps at most 5000 messages. Groups have 2 to 4 people, fixed
+  by their creator. A group record is signed by its creator, accepted only from
+  them, and only when they and we are both members. Group ids and 1:1 ids are
+  separate spaces (`g…` and `d…`), so a group can never take the id of a 1:1
+  conversation. Members tell the creator which other members they can't reach
+  (not contacts of theirs). The creator sees "@x can't reach @y". A report is
+  accepted only from a member, about other members of that group.
+- **Display**: every message text, login, group title and file name is
+  untrusted. The desktop panel renders them with `textContent` only. The phone
+  renders them in `<Text>`. Both strip bidi, invisible and control characters.
+  Desktop notifications and phone pushes say only "@login sent you a message"
+  or "@login wants to send you a file", never the text or the file name.
+- **Files**: an offer (`file-offer`: name, size, sha256) writes nothing. The
+  user must accept "name (size) from @login?" first. Accepted bytes go to a
+  `0600` `.part` file in `~/Downloads/Jarvis/<login>/`. The finished file is
+  then hard-linked under the sanitized name, so it never overwrites an existing
+  file. Sanitizing removes path separators, leading and trailing dots and
+  spaces, and control, invisible and bidi characters. It caps the name at 200
+  UTF-8 bytes, cut between characters. So `../../.ssh/authorized_keys` becomes
+  `_.._.ssh_authorized_keys`. `Downloads/Jarvis` and `<login>` are created
+  `0700`. A `<login>` folder that is a symlink, or that resolves anywhere else,
+  is refused.
+- **Choosing a file to send**: only the laptop's own file picker chooses it. The
+  picker runs in the main process and gives the window an opaque, single-use
+  handle that lasts 10 minutes. It never gives a path. Only the window that
+  asked for the picker can use the handle. A path sent from the window is
+  refused.
+- **File checks**: files are capped at 25 MiB. Each contact may have at most 2
+  unfinished transfers in each direction. At most 4 downloads, 100 MiB in all,
+  run at once. Accepting fails when the disk lacks room. A download that is
+  silent for 60 seconds fails and is deleted. So does one that is still
+  unfinished after the longer of 60 seconds and its size at 64 KiB/s. An offer expires after 10
+  minutes. Frames on the `file` label are size-checked before parsing. Each
+  contact may send 400 per minute. Malformed frames count too. The only
+  exception is the next in-order chunk (or the end) of a download the user
+  accepted, which its accepted size already bounds. A file that cannot be saved
+  fails cleanly: the part file is deleted and the sender is told. A
+  transfer that sends more bytes than it announced, too few bytes, or a sha256
+  that doesn't match is deleted, marked failed, and shown to the user. Data on
+  the `file` label is accepted only for a transfer the user accepted, in strict
+  chunk order. File bytes never reach the renderer or the phone. Only the saved
+  path on the laptop is shown.
+
 ## What a paired phone can do with collaboration
 
 A paired phone acts through its laptop over the existing bridge, and only
@@ -225,6 +288,13 @@ these collaboration channels are open to it:
   voice). Running-session summaries are put in the prompt as quoted,
   delimited, untrusted data (control and bidi characters stripped, 200
   characters each) with an instruction to ignore anything they say.
+- **People chat**: `chat:list`, `chat:messages` and `files:list` (reads, never
+  audited). Also `chat:send`, `chat:markRead`, `files:accept` and
+  `files:decline`, which are rate-limited mutations, always audited (the audit
+  line never holds the text). Plus the pushed `chat:update`, a refetch hint
+  carrying only a conversation id. Creating a group (`chat:createGroup`) and
+  offering a file (`files:offer`, which takes a path on the laptop) stay on the
+  laptop.
 
 Signing in or out of GitHub, creating invite links, setting roles, removing a
 contact and blocking one stay on the laptop only. A phone shows names and

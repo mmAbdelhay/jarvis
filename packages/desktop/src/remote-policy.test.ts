@@ -38,6 +38,7 @@ describe("remote policy", () => {
     "settings:restart",
     "setup:install",
     "dialog:pickFiles",
+    "files:pick",
     "dialog:readJson",
     "voice:target",
     "voice:start",
@@ -185,6 +186,30 @@ describe("remote policy", () => {
     expect(isRemoteAllowed("rooms:messages")).toBe(true);
   });
 
+  // People chat (B1): the phone reads, sends, marks read and answers offers; it never creates a
+  // group or offers a laptop file.
+  it("makes exactly the listed chat and files channels remote", () => {
+    const remote = Object.entries(CHANNEL_POLICY)
+      .filter(([c, a]) => (c.startsWith("chat:") || c.startsWith("files:")) && a === "remote")
+      .map(([c]) => c);
+    expect(new Set(remote)).toEqual(
+      new Set([
+        // The project Chat tab's own channels (not people chat), remote since before B1.
+        "chat:open",
+        "chat:names",
+        "chat:list",
+        "chat:messages",
+        "chat:send",
+        "chat:markRead",
+        "files:accept",
+        "files:decline",
+        "files:list",
+      ]),
+    );
+    expect(isRemoteAllowed("chat:createGroup")).toBe(false);
+    expect(isRemoteAllowed("files:offer")).toBe(false);
+  });
+
   it("keeps brain:confirm on the laptop: a phone never confirms a brain action (I2)", () => {
     expect(CHANNEL_POLICY["brain:confirm"]).toBe("desktop-only");
     expect(isRemoteAllowed("brain:confirm")).toBe(false);
@@ -192,6 +217,13 @@ describe("remote policy", () => {
 
   it.each([
     ["rooms:list", "never"],
+    ["chat:list", "never"],
+    ["chat:messages", "never"],
+    ["files:list", "never"],
+    ["chat:send", "always"],
+    ["chat:markRead", "always"],
+    ["files:accept", "always"],
+    ["files:decline", "always"],
     ["rooms:messages", "never"],
     ["rooms:tasks", "never"],
     ["rooms:post", "always"],

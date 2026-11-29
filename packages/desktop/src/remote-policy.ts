@@ -237,6 +237,18 @@ export const CHANNEL_POLICY = {
   "rooms:join": "desktop-only",
   "rooms:leave": "desktop-only",
   "rooms:messages": "remote",
+  // People chat (B1): a phone may read, send, mark read and answer file offers. Creating a group
+  // and offering a file (a laptop path) stay on the laptop in v1.
+  "chat:list": "remote",
+  "chat:messages": "remote",
+  "chat:send": "remote",
+  "chat:markRead": "remote",
+  "chat:createGroup": "desktop-only",
+  "files:pick": "desktop-only",
+  "files:offer": "desktop-only",
+  "files:accept": "remote",
+  "files:decline": "remote",
+  "files:list": "remote",
   // A2 (R-A2-2): a phone may post as the person and read the task board; creating stays here.
   "rooms:create": "desktop-only",
   "rooms:post": "remote",
@@ -416,6 +428,13 @@ export const REMOTE_EFFECT = {
   "collab:acceptInvite": "mutate",
   "rooms:list": "read",
   "rooms:messages": "read",
+  "chat:list": "read",
+  "chat:messages": "read",
+  "chat:send": "mutate",
+  "chat:markRead": "mutate",
+  "files:accept": "mutate",
+  "files:decline": "mutate",
+  "files:list": "read",
   "rooms:tasks": "read",
   // A post writes to a room as the person: audited every time.
   "rooms:post": "mutate",

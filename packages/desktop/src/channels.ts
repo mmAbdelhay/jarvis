@@ -262,6 +262,17 @@ export const INVOKE_CHANNELS = {
   roomsJoin: "rooms:join",
   roomsLeave: "rooms:leave",
   roomsMessages: "rooms:messages",
+  // B1: people chat and file transfer. createGroup and filesOffer are desktop-only (remote-policy).
+  chatList: "chat:list",
+  chatMessages: "chat:messages",
+  chatSend: "chat:send",
+  chatMarkRead: "chat:markRead",
+  chatCreateGroup: "chat:createGroup",
+  filesPick: "files:pick",
+  filesOffer: "files:offer",
+  filesAccept: "files:accept",
+  filesDecline: "files:decline",
+  filesList: "files:list",
   // A2: create is desktop-only; post and the task board are phone-visible too (R-A2-2).
   roomsCreate: "rooms:create",
   roomsPost: "rooms:post",
@@ -291,6 +302,7 @@ export const PUSH_CHANNELS = {
   onTabRename: "workspace:tabRename",
   onCollab: "collab:update",
   onRooms: "rooms:update",
+  onChat: "chat:update",
 } as const satisfies Record<PushKey, string>;
 
 /**

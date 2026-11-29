@@ -118,6 +118,8 @@ export const REMOTE_PUSH_POLICY: {
   "collab:update": { kind: "reliable" },
   // Rooms (A1 Task 6): the whole list each time, with host status; every change must arrive.
   "rooms:update": { kind: "reliable" },
+  // People chat (B1): `{conv}` or `{list:true}`, a refetch hint; every one must arrive.
+  "chat:update": { kind: "reliable" },
   // Keyed, unlike the five reliable channels above: a phone that only cares
   // about one pane subscribes to that pane's exit, not every pane's.
   "terminal:exit": { kind: "reliable", keyOf: (payload) => stringField(payload, "paneKey") },

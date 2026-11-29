@@ -13,6 +13,7 @@ import {
 } from "@jarvis/platform";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createPartyline } from "@jarvis/partyline-host";
+import { type ChatService, type ChatUpdate, createChatService } from "./collab-chat.js";
 import { parseCtl, type RoomReply } from "./collab-peer.js";
 import { type CollabService, createCollabService, randomInviteNonce } from "./collab-service.js";
 import { createRoomsHost } from "./rooms-host.js";
@@ -1798,5 +1799,88 @@ describe("room join end to end over real ctl and the tunnel", () => {
       tunnel.close();
       await host.close();
     }
+  });
+});
+
+describe("collab-peer: chat outbox", () => {
+  const withChat = async (net: Net, name: string) => {
+    let chat: ChatService | undefined;
+    const s = await mk(net, name, { onLink: (l) => chat?.attach(l) });
+    const got: ChatUpdate[] = [];
+    chat = createChatService({
+      store: s.store,
+      self: () => s.svc.selfLogin(),
+      key: () => s.svc.deviceKey(),
+      now: () => clock.t,
+      push: (u) => got.push(u),
+      notify: () => undefined,
+      contactKey: (c) => s.svc.contactKey(c),
+      outbox: {
+        enqueue: s.svc.enqueueChat,
+        drop: s.svc.dropChat,
+        release: s.svc.releaseChat,
+      },
+    });
+    await s.svc.status(); // loads the profile (selfLogin)
+    return { ...s, chat, got };
+  };
+
+  it("holds chat for an offline contact and delivers it, in order, once a link opens", async () => {
+    const net = new Net();
+    const a = await withChat(net, "alice");
+    const b = await withChat(net, "bob");
+    await b.svc.acceptInvite({ uri: await inviteFrom(a) });
+    await vi.waitFor(async () => expect(await a.svc.requests()).toHaveLength(1));
+    await a.svc.approve({ login: "bob" });
+    await vi.waitFor(() => expect(stateOf(b, "alice")).toBe("active"));
+    // The handshake link goes idle and closes; bob goes offline.
+    clock.t += 6 * 60_000;
+    a.timers.fire(5_000);
+    b.timers.fire(5_000);
+    b.node().online = false;
+    await settle();
+
+    const { conv } = await a.chat.send({ to: "bob", text: "first" });
+    await a.chat.send({ to: "bob", text: "second" });
+    await settle();
+    expect(a.store.outbox().map((e) => e.kind)).toEqual(["chat:msg", "chat:msg"]);
+    expect(b.chat.messages({ conv })).toEqual([]);
+
+    // bob is back: his rendezvous turns ready and he offers alice a link, which releases
+    // her queue at once (no waiting out the back-off).
+    b.node().online = true;
+    for (const cb of b.node().rvCbs) cb("ready");
+    await vi.waitFor(() =>
+      expect(b.chat.messages({ conv }).map((m) => m.text)).toEqual(["first", "second"]),
+    );
+    await vi.waitFor(() => expect(a.store.outbox()).toEqual([]));
+    expect(a.chat.messages({ conv }).map((m) => m.delivered)).toEqual([["bob"], ["bob"]]);
+
+    // A read receipt is sent once and never queued for retry.
+    b.chat.markRead({ conv });
+    await vi.waitFor(() => expect(a.chat.messages({ conv })[1]?.read).toEqual(["bob"]));
+    expect(b.store.outbox()).toEqual([]);
+  });
+
+  it("drops queued chat for someone who is no longer an active contact", async () => {
+    const net = new Net();
+    const a = await withChat(net, "alice");
+    const b = await withChat(net, "bob");
+    await b.svc.acceptInvite({ uri: await inviteFrom(a) });
+    await vi.waitFor(async () => expect(await a.svc.requests()).toHaveLength(1));
+    await a.svc.approve({ login: "bob" });
+    await vi.waitFor(() => expect(stateOf(b, "alice")).toBe("active"));
+    b.node().online = false;
+    clock.t += 6 * 60_000;
+    a.timers.fire(5_000);
+    await settle();
+    await a.chat.send({ to: "bob", text: "x" });
+    await settle();
+    expect(a.store.outbox()).toHaveLength(1);
+    await a.svc.block({ login: "bob" });
+    clock.t += 31 * 60_000;
+    a.timers.fire(60_000);
+    await settle();
+    expect(a.store.outbox()).toEqual([]);
   });
 });

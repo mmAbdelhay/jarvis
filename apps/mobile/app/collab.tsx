@@ -1,4 +1,4 @@
-import { useFocusEffect } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useMemo, useState } from "react";
 import {
   AppState,
@@ -53,6 +53,7 @@ function CollabScreen() {
   const [view, setView] = useState<CollabState>(store.get());
   const [refreshing, setRefreshing] = useState(false);
   const [draft, setDraft] = useState("");
+  const router = useRouter();
 
   // Opening (and every 60 s while focused) asks for presence, which is what
   // makes the laptop dial contacts on demand; closing stops it.
@@ -135,6 +136,14 @@ function CollabScreen() {
           {t(language, view.requestError)}
         </Text>
       )}
+
+      <TouchableOpacity
+        style={styles.button}
+        onPress={() => router.push("/chat")}
+        accessibilityRole="button"
+      >
+        <Text style={styles.buttonText}>{t(language, "chat.open")}</Text>
+      </TouchableOpacity>
 
       <Text style={styles.sectionTitle}>{t(language, "collab.contacts")}</Text>
       {view.contacts.map((c) => {
