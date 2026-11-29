@@ -1639,6 +1639,15 @@ describe("parseConfig collab", () => {
     expect(bad.collab).toEqual({ githubClientId: "cid" });
   });
 
+  it("parses allowGuardInDefaultClaudeDir only when exactly true", () => {
+    expect(
+      parseConfig({ ...valid, collab: { allowGuardInDefaultClaudeDir: true } }).collab,
+    ).toEqual({ allowGuardInDefaultClaudeDir: true });
+    expect(
+      parseConfig({ ...valid, collab: { allowGuardInDefaultClaudeDir: "yes" } }).collab,
+    ).toBeUndefined();
+  });
+
   it("normalizes rendezvousUrl: http(s) becomes ws(s), junk is ignored", () => {
     const cfg = (rendezvousUrl: unknown) =>
       parseConfig({ ...valid, collab: { githubClientId: "cid", rendezvousUrl } }).collab;

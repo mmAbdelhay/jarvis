@@ -258,6 +258,8 @@ export type JarvisConfig = {
     rendezvousUrl?: string;
     /** Test-only (SECURITY.md): gather WebRTC candidates on 127.0.0.1 only. */
     iceLoopbackOnly?: boolean;
+    /** Opt in to installing the room guard into the default ~/.claude (global hooks). */
+    allowGuardInDefaultClaudeDir?: boolean;
   };
   // Beside jarvis.yaml itself, not user-configurable — see the note on
   // defaultSessionsDbPath().
@@ -465,7 +467,8 @@ function rendezvousWsUrl(raw: unknown): string | undefined {
 
 function parseCollab(raw: unknown): {
   collab?: {
-    githubClientId: string;
+    githubClientId?: string;
+    allowGuardInDefaultClaudeDir?: boolean;
     githubApiBase?: string;
     githubLoginBase?: string;
     rendezvousUrl?: string;
@@ -474,15 +477,18 @@ function parseCollab(raw: unknown): {
 } {
   if (typeof raw !== "object" || raw === null) return {};
   const section = raw as Record<string, unknown>;
-  const id = section["githubClientId"];
-  if (typeof id !== "string" || id.trim() === "") return {};
+  const rawId = section["githubClientId"];
+  const id = typeof rawId === "string" && rawId.trim() !== "" ? rawId.trim() : undefined;
+  const allowGuard = section["allowGuardInDefaultClaudeDir"] === true;
+  if (id === undefined && !allowGuard) return {};
   // The bases exist for tests (see SECURITY.md); an invalid one is ignored.
   const api = httpUrl(section["githubApiBase"]);
   const login = httpUrl(section["githubLoginBase"]);
   const rendezvous = rendezvousWsUrl(section["rendezvousUrl"]);
   return {
     collab: {
-      githubClientId: id.trim(),
+      ...(id === undefined ? {} : { githubClientId: id }),
+      ...(allowGuard ? { allowGuardInDefaultClaudeDir: true } : {}),
       ...(rendezvous === undefined ? {} : { rendezvousUrl: rendezvous }),
       ...(section["iceLoopbackOnly"] === true ? { iceLoopbackOnly: true } : {}),
       ...(api === undefined ? {} : { githubApiBase: api }),
