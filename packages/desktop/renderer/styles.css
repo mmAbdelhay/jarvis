@@ -4624,6 +4624,35 @@
 .settings-add--danger:hover { border-color: var(--bad); }
 
 
+/* B2: calls. The toast and the overlay sit above every route. */
+#call-root { position: fixed; inset: auto var(--s4) var(--s4) auto; z-index: 1000; display: flex; flex-direction: column; align-items: flex-end; gap: var(--s2); pointer-events: none; }
+#call-root > * { pointer-events: auto; }
+.call-toast, .call-overlay, .call-error, .call-banner { background: var(--surface-raised); color: var(--text); border: 1px solid var(--border); border-radius: var(--r-panel); padding: var(--s3); font-family: var(--font-ui); }
+.call-toast { min-width: 260px; display: flex; flex-direction: column; gap: var(--s2); }
+.call-toast-title, .call-title { font-weight: 700; }
+.call-note { color: var(--text-secondary); font-size: 12px; }
+.call-overlay { width: min(720px, calc(100vw - 2 * var(--s4))); display: flex; flex-direction: column; gap: var(--s3); }
+.call-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: var(--s2); }
+.call-tile { position: relative; background: var(--surface-sunken); border-radius: var(--r-control); overflow: hidden; display: flex; flex-direction: column; }
+.call-video { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; background: var(--surface-sunken); }
+.call-video--self { transform: scaleX(-1); }
+.call-tile-label { padding: var(--s1) var(--s2); font-size: 12px; }
+.call-tile .call-note { padding: 0 var(--s2) var(--s1); }
+.call-member { color: var(--text-secondary); padding: var(--s2); }
+.call-actions { display: flex; gap: var(--s2); flex-wrap: wrap; }
+.call-btn { background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: var(--r-control); padding: var(--s1) var(--s3); cursor: pointer; }
+.call-btn:hover { border-color: var(--accent); }
+.call-btn:disabled { opacity: 0.5; cursor: default; }
+.call-btn--danger { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 35%, transparent); }
+.call-btn--danger:hover { border-color: var(--bad); }
+.call-picker { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: var(--s2); }
+.call-picker .lbl { grid-column: 1 / -1; }
+.call-source { display: flex; flex-direction: column; gap: var(--s1); background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: var(--r-control); padding: var(--s1); cursor: pointer; text-align: start; overflow-wrap: anywhere; }
+.call-source:hover { border-color: var(--accent); }
+.call-source img { width: 100%; aspect-ratio: 16 / 9; object-fit: contain; }
+.call-error { color: var(--bad); max-width: 360px; }
+.call-banner { color: var(--text-secondary); }
+
 /* Rooms panel (A2): list rows stay one line; message bodies wrap and keep their newlines. */
 .rooms-room { cursor: pointer; min-width: 0; }
 .rooms-room--on { background: var(--surface); }

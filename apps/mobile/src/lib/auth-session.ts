@@ -32,6 +32,13 @@ import type { SecureStore } from "./secure-store";
 export const REFRESH_TOKEN_KEY = "jarvis.refresh";
 /** Refresh once this fraction of the access token's lifetime has passed. */
 export const REFRESH_AT_FRACTION = 0.8;
+/** While a call is live, the touch clock is refreshed this often. */
+export const CALL_TOUCH_MS = 30_000;
+/** A call holds the idle lock open for at most this long after it started. */
+export const CALL_LOCK_SUSPEND_MAX_MS = 3 * 60 * 60_000;
+/** On a return to the foreground mid-call, the idle verdict waits this long at most for
+ *  the call screen's re-sync to confirm (or drop) the call. */
+export const CALL_RESYNC_HOLD_MS = 15_000;
 /** An access token this close to expiry is not worth resuming with. */
 const RESUME_MARGIN_MS = 5_000;
 /** Clamp for the lifetime read off `accessExpiresAt` (laptop clock): a
@@ -157,6 +164,18 @@ export type AuthSession = {
   forget(): Promise<void>;
   /** A user interaction: restarts the idle window. */
   touch(): void;
+  /** B2: a call is live on this phone (true) or ended (false). While live the
+   *  idle lock is suspended (for at most CALL_LOCK_SUSPEND_MAX_MS): the call's
+   *  last confirmation (`callConfirmed`) counts as activity, refreshed every
+   *  CALL_TOUCH_MS. An end does not count as activity: the idle window runs
+   *  from the last confirmation. */
+  setCallActive(active: boolean): void;
+  /** B2: the laptop just confirmed the live call (a heartbeat reply, a call
+   *  event, a re-sync that still found it). Also releases a resume's hold. */
+  callConfirmed(): void;
+  /** B2: runs right before any local lock while the connection is still open
+   *  (the call screen hangs up so the laptop hears it). Returns unsubscribe. */
+  onBeforeLock(fn: () => void): () => void;
   setAppActive(active: boolean): void;
   setIdleMs(ms: number): void;
   dispose(): void;
@@ -231,6 +250,13 @@ export function createAuthSession(deps: AuthSessionDeps): AuthSession {
   let refreshTimer: unknown;
   let idleTimer: unknown;
   let lastActivityAt = deps.clock.now();
+  let callActive = false;
+  let callTimer: unknown;
+  let callStartedAt = 0;
+  let callConfirmedAt = 0;
+  // A return to the foreground mid-call: the idle verdict waits for the re-sync.
+  let resyncHold: unknown;
+  const beforeLock = new Set<() => void>();
   let refreshing: Promise<UnlockOutcome> | undefined;
   let disposed = false;
   // Bumped whenever the session is dropped (idle lock, logout, a revoked
@@ -272,6 +298,8 @@ export function createAuthSession(deps: AuthSessionDeps): AuthSession {
     idleTimer = deps.clock.setTimeout(
       () => {
         idleTimer = undefined;
+        if (resyncHold !== undefined) return;
+        callTouch();
         if (deps.clock.now() - lastActivityAt >= idleMs) idleLock();
         else armIdleTimer();
       },
@@ -333,6 +361,15 @@ export function createAuthSession(deps: AuthSessionDeps): AuthSession {
   }
 
   function lockLocally(cause: AuthLockCause): void {
+    // While the connection is still open: a live call's hang-up reaches the laptop.
+    for (const fn of [...beforeLock]) {
+      try {
+        fn();
+      } catch {
+        deps.log("auth: a before-lock hook threw");
+      }
+    }
+    stopResyncHold();
     launchSignInAvailable = false;
     dropSession();
     setView({ lockedLocally: true, lockCause: cause, autoPrompt: false });
@@ -676,17 +713,94 @@ export function createAuthSession(deps: AuthSessionDeps): AuthSession {
     lastActivityAt = deps.clock.now();
   }
 
+  /** The call's last confirmation (capped) counts as activity — never "now" by itself:
+   *  a call flag gone stale while suspended must not keep the phone unlocked. */
+  function callTouch(): void {
+    if (!callActive) return;
+    const at = Math.min(callConfirmedAt, callStartedAt + CALL_LOCK_SUSPEND_MAX_MS);
+    if (at > lastActivityAt) lastActivityAt = at;
+  }
+
+  function armCallTouch(): void {
+    callTimer = deps.clock.setTimeout(() => {
+      callTimer = undefined;
+      if (!callActive || disposed) return;
+      callTouch();
+      armCallTouch();
+    }, CALL_TOUCH_MS);
+  }
+
+  function stopResyncHold(): void {
+    if (resyncHold !== undefined) deps.clock.clearTimeout(resyncHold);
+    resyncHold = undefined;
+  }
+
+  /** Judges idleness now (a released hold, a call's end): lock, or re-arm the window. */
+  function judgeIdle(): void {
+    callTouch();
+    if (access !== undefined && deps.clock.now() - lastActivityAt >= idleMs) idleLock();
+    else armIdleTimer();
+  }
+
+  function setCallActive(active: boolean): void {
+    if (active === callActive) return;
+    if (callTimer !== undefined) deps.clock.clearTimeout(callTimer);
+    callTimer = undefined;
+    if (active) {
+      callActive = true;
+      callStartedAt = deps.clock.now();
+      callConfirmedAt = callStartedAt;
+      touch();
+      if (!disposed) armCallTouch();
+      armIdleTimer();
+      return;
+    }
+    // The end is not activity: the window runs from the call's last confirmation.
+    callTouch();
+    callActive = false;
+    stopResyncHold();
+    judgeIdle();
+  }
+
+  function callConfirmed(): void {
+    if (!callActive || disposed) return;
+    callConfirmedAt = deps.clock.now();
+    if (resyncHold === undefined) return;
+    // The re-sync found the call alive: the return to the foreground counts as usual.
+    stopResyncHold();
+    if (access === undefined) return;
+    touch();
+    armIdleTimer();
+  }
+
   function setAppActive(active: boolean): void {
     if (!active) return;
+    // Mid-call, the call flag may be stale (the call ended while suspended): the idle verdict
+    // waits for the call screen's re-sync — callConfirmed or setCallActive(false) — or a cap.
+    if (callActive && access !== undefined && !disposed) {
+      cancelIdleTimer();
+      stopResyncHold();
+      resyncHold = deps.clock.setTimeout(() => {
+        resyncHold = undefined;
+        judgeIdle();
+      }, CALL_RESYNC_HOLD_MS);
+    }
     // Timers may not have run while suspended: check both deadlines now.
-    if (access !== undefined && deps.clock.now() - lastActivityAt >= idleMs) idleLock();
+    if (
+      resyncHold === undefined &&
+      access !== undefined &&
+      deps.clock.now() - lastActivityAt >= idleMs
+    )
+      idleLock();
     // A return to the foreground may raise the device-owner check itself
     // (also after the idle lock just above) — never in the browser, where
     // only the page load signs in automatically.
     if (!view.autoPrompt && deps.storedUnlockAtLaunchOnly !== true) setView({ autoPrompt: true });
     if (access === undefined) return;
-    touch();
-    armIdleTimer();
+    if (resyncHold === undefined) {
+      touch();
+      armIdleTimer();
+    }
     if (refreshDueAt !== undefined && deps.clock.now() >= refreshDueAt) {
       cancelRefreshTimer();
       void scheduledRefresh();
@@ -700,6 +814,10 @@ export function createAuthSession(deps: AuthSessionDeps): AuthSession {
 
   function dispose(): void {
     disposed = true;
+    if (callTimer !== undefined) deps.clock.clearTimeout(callTimer);
+    callTimer = undefined;
+    stopResyncHold();
+    beforeLock.clear();
     dropSession();
     unsubscribeState();
     unsubscribePush();
@@ -722,6 +840,14 @@ export function createAuthSession(deps: AuthSessionDeps): AuthSession {
     logout,
     forget,
     touch,
+    setCallActive,
+    callConfirmed,
+    onBeforeLock(fn) {
+      beforeLock.add(fn);
+      return () => {
+        beforeLock.delete(fn);
+      };
+    },
     setAppActive,
     setIdleMs,
     dispose,

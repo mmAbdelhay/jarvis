@@ -8,6 +8,7 @@ import {
   CHAT_MESSAGES_MAX,
   type NewChatMessage,
   type ConversationRow,
+  CALL_HISTORY_MAX,
   createSqliteCollabStore,
   ROOM_MESSAGE_CACHE_MAX,
   type TransferRow,
@@ -462,6 +463,46 @@ describe("collab sqlite store", () => {
     s.close();
   });
 
+  it("keeps the newest call history rows and upserts by (call, caller)", () => {
+    const s = createSqliteCollabStore(":memory:");
+    const row = (i: number) => ({
+      call: String(i).padStart(22, "0"),
+      caller: "me",
+      direction: "out" as const,
+      peer: "gaber",
+      members: "me,gaber",
+      kind: "video" as const,
+      outcome: "completed",
+      startedAt: i,
+      endedAt: i,
+    });
+    for (let i = 0; i < CALL_HISTORY_MAX + 5; i++) s.putCallHistory(row(i));
+    const all = s.callHistory(1000);
+    expect(all).toHaveLength(CALL_HISTORY_MAX);
+    expect(all[0]?.endedAt).toBe(CALL_HISTORY_MAX + 4);
+    s.putCallHistory({ ...row(CALL_HISTORY_MAX + 4), outcome: "failed" });
+    expect(s.callHistory(1)[0]?.outcome).toBe("failed");
+    // Another caller reusing the same call id gets its own row, not an overwrite of ours.
+    s.putCallHistory({
+      ...row(CALL_HISTORY_MAX + 4),
+      caller: "mallory",
+      direction: "in",
+      peer: "mallory",
+      endedAt: CALL_HISTORY_MAX + 9,
+    });
+    const top = s.callHistory(2);
+    expect(top.map((r) => [r.caller, r.outcome])).toEqual([
+      ["mallory", "completed"],
+      ["me", "failed"],
+    ]);
+    expect(s.callHistory(1000)).toHaveLength(CALL_HISTORY_MAX);
+    expect(s.callPref("dnd")).toBeUndefined();
+    s.setCallPref("dnd", "1");
+    s.setCallPref("dnd", "0");
+    expect(s.callPref("dnd")).toBe("0");
+    s.close();
+  });
+
   describe("migration to v4 (contacts.publicSsh, outbox.nextAttemptAt)", () => {
     const V1 = `
       CREATE TABLE contacts (login TEXT PRIMARY KEY, displayLogin TEXT NOT NULL, name TEXT,
@@ -530,8 +571,19 @@ describe("collab sqlite store", () => {
           ALTER TABLE remote_rooms ADD COLUMN role TEXT NOT NULL DEFAULT 'agent';
         `);
       }
-      raw.exec(`PRAGMA user_version = ${version}`);
+      raw.exec(`PRAGMA user_version = ${Math.min(version, 7)}`);
       raw.close();
+      if (version >= 8) {
+        // v8 (B1 chat): what the current store builds from v7, minus the v9 call tables.
+        createSqliteCollabStore(file).close();
+        const v8 = new DatabaseSync(file);
+        v8.exec(`
+          DROP TABLE call_history;
+          DROP TABLE call_prefs;
+          PRAGMA user_version = 8;
+        `);
+        v8.close();
+      }
       return file;
     };
 
@@ -544,6 +596,7 @@ describe("collab sqlite store", () => {
       [6, false],
       [6, true],
       [7, true],
+      [8, true],
     ] as const) {
       it(`migrates v${version}${v6Status ? " (with remote_rooms.status)" : ""} without losing rows`, () => {
         const file = make(version, v6Status);
@@ -609,9 +662,24 @@ describe("collab sqlite store", () => {
           createdAt: 9,
         });
         expect(s.roomBindings("github.com/a/b").map((b) => b.title)).toContain("sync");
+        // v9: call history and call preferences.
+        s.putCallHistory({
+          call: "c".repeat(22),
+          caller: "gaber",
+          direction: "in",
+          peer: "gaber",
+          members: "gaber,me",
+          kind: "audio",
+          outcome: "missed",
+          startedAt: 1,
+          endedAt: 2,
+        });
+        expect(s.callHistory(10)).toHaveLength(1);
+        s.setCallPref("dnd", "1");
+        expect(s.callPref("dnd")).toBe("1");
         s.close();
         const again = new DatabaseSync(file);
-        expect(again.prepare("PRAGMA user_version").get()).toEqual({ user_version: 8 });
+        expect(again.prepare("PRAGMA user_version").get()).toEqual({ user_version: 9 });
         again.close();
       });
     }
@@ -678,6 +746,80 @@ describe("collab sqlite store", () => {
       s.close();
     });
 
+    it("repairs a call_history from an early calls build (at v7) that lacks caller", () => {
+      const file = make(6);
+      const raw = new DatabaseSync(file);
+      raw.exec(`
+        CREATE TABLE call_history (call TEXT PRIMARY KEY, direction TEXT NOT NULL,
+          peer TEXT NOT NULL, members TEXT NOT NULL, kind TEXT NOT NULL, outcome TEXT NOT NULL,
+          startedAt INTEGER NOT NULL, endedAt INTEGER NOT NULL);
+        CREATE TABLE call_prefs (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+        INSERT INTO call_history VALUES ('${"a".repeat(22)}','in','gaber','gaber,me','audio','missed',1,2);
+        INSERT INTO call_history VALUES ('${"b".repeat(22)}','out','gaber','gaber,me','video','completed',3,4);
+        PRAGMA user_version = 7;
+      `);
+      raw.close();
+      const s = createSqliteCollabStore(file);
+      expect(s.callHistory(10).map((r) => [r.call[0], r.caller])).toEqual([
+        ["b", ""],
+        ["a", "gaber"],
+      ]);
+      // The upsert's conflict target works on the repaired table.
+      const row = {
+        call: "c".repeat(22),
+        caller: "gaber",
+        direction: "in" as const,
+        peer: "gaber",
+        members: "gaber,me",
+        kind: "audio" as const,
+        outcome: "missed" as const,
+        startedAt: 5,
+        endedAt: 6,
+      };
+      s.putCallHistory(row);
+      s.putCallHistory({ ...row, outcome: "completed" });
+      expect(s.callHistory(10)).toHaveLength(3);
+      expect(s.callHistory(10)[0]?.outcome).toBe("completed");
+      // Rebuilt on (call, caller): the same call id from another caller is its own row.
+      s.putCallHistory({ ...row, call: "a".repeat(22), caller: "zed", startedAt: 7, endedAt: 8 });
+      expect(s.callHistory(10)).toHaveLength(4);
+      s.close();
+      // Reopening is a no-op.
+      const again = createSqliteCollabStore(file);
+      expect(again.callHistory(10)).toHaveLength(4);
+      again.close();
+    });
+
+    it("rebuilds, at the current version, a call_history keyed by call alone", () => {
+      const file = make(8, true);
+      createSqliteCollabStore(file).close();
+      const raw = new DatabaseSync(file);
+      raw.exec(`
+        DROP TABLE call_history;
+        CREATE TABLE call_history (call TEXT PRIMARY KEY, caller TEXT NOT NULL,
+          direction TEXT NOT NULL, peer TEXT NOT NULL, members TEXT NOT NULL,
+          kind TEXT NOT NULL, outcome TEXT NOT NULL,
+          startedAt INTEGER NOT NULL, endedAt INTEGER NOT NULL);
+        CREATE INDEX call_history_ended ON call_history (endedAt);
+        INSERT INTO call_history VALUES ('${"a".repeat(22)}','gaber','in','gaber','gaber,me','audio','missed',1,2);
+      `);
+      raw.close();
+      const s = createSqliteCollabStore(file);
+      s.putCallHistory({
+        call: "a".repeat(22),
+        caller: "zed",
+        direction: "in",
+        peer: "zed",
+        members: "zed,me",
+        kind: "audio",
+        outcome: "missed",
+        startedAt: 3,
+        endedAt: 4,
+      });
+      expect(s.callHistory(10).map((r) => r.caller)).toEqual(["zed", "gaber"]);
+      s.close();
+    });
+
     it("adds seq and readSeq to chat tables an early build created without them", () => {
       const file = make(7, true);
       const raw = new DatabaseSync(file);
@@ -696,7 +838,7 @@ describe("collab sqlite store", () => {
       expect(s.unreadCount(CONV, "alice")).toBe(1);
       s.close();
       const again = new DatabaseSync(file);
-      expect(again.prepare("PRAGMA user_version").get()).toEqual({ user_version: 8 });
+      expect(again.prepare("PRAGMA user_version").get()).toEqual({ user_version: 9 });
       again.close();
     });
   });

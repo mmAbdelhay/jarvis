@@ -34,7 +34,8 @@ import { basename, dirname, join, resolve } from "node:path";
 import { createBroadcaster, type Broadcaster, type PushSink } from "../broadcast.js";
 import { createHostLink, type DesktopHost } from "./host-link.js";
 import { faviconIntake, type FaviconIntake } from "./favicon-intake.js";
-import { createDispatchTable, type DispatchTable } from "../dispatch.js";
+import { createDispatchTable, type DispatchTable, remoteCallOrigin } from "../dispatch.js";
+import { createCollabCalls } from "./collab-calls.js";
 import { type ChatService, createChatService } from "./collab-chat.js";
 import { createFilesService, type FilesService } from "./collab-files.js";
 import { createCollabService, randomInviteNonce } from "./collab-service.js";
@@ -1506,6 +1507,12 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     // are (remote-access.ts's own per-device cleanup).
     onDeviceDisconnected: (deviceId) => {
       followers.unfollowOwnedBy(deviceId);
+      // B2: a silent phone that was sharing its screen is only kept alive by its bridge socket.
+      calls.ownerDisconnected(remoteCallOrigin(deviceId));
+    },
+    // B2: a locked connection no longer vouches for a silent screen-sharing phone.
+    onDeviceLocked: (deviceId) => {
+      calls.ownerLocked(remoteCallOrigin(deviceId));
     },
     // M9 Task 3: a revoked device's staged files and quota reservation
     // are reclaimed here — never on a plain disconnect, which leaves them
@@ -2065,15 +2072,17 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
         : undefined;
   // The desktop notification, and an Expo push to paired phones when push is on.
   // `pushBody` defaults to the desktop text; the approval notice passes one without the action.
-  const notifyCollab = (body: string, pushBody: string = body): void => {
+  // `kind` lets a tap route somewhere (B2: "call" opens the phone's call screen).
+  const notifyCollab = (body: string, pushBody: string = body, kind?: "call"): void => {
     host.showNotification("Jarvis", body);
     if (!remoteAccess.pushSettings().enabled) return;
+    const data: Record<string, string> = kind === undefined ? {} : { kind };
     remoteAccess.sendPush(
       remoteAccess.pushTargets().map((target) => ({
         to: target.token,
         title: MESSAGES.pushTitle(target.language),
         body: pushBody,
-        data: {},
+        data,
         sound: "default" as const,
         priority: "high" as const,
         channelId: "jarvis",
@@ -2161,6 +2170,23 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     void prepareExisting(false);
     roomsHost.onRevoked(() => void prepareExisting(true));
   }
+  // Calls (B2): the `call` label on every contact link; `collab` is assigned just below.
+  let collabRef: ReturnType<typeof createCollabService> | undefined;
+  const calls = createCollabCalls({
+    store: collabStore,
+    identity: async () => collabRef?.identity(),
+    link: (mbox) => collabRef?.link(mbox) ?? Promise.reject(new Error("collab-not-ready")),
+    iceServers: () => collabRef?.iceServers() ?? [],
+    push: (event) => broadcast.send("call:event", event),
+    // The push text is "@login is calling" and nothing more (no call id or call kind); the
+    // payload's push kind "call" only makes a tap open the phone's call screen.
+    notify: (body) => notifyCollab(body, body, "call"),
+    now: () => Date.now(),
+    // Only the device behind the origin, owner-unlocked; the desktop origin never matches.
+    ownerConnected: (origin) =>
+      origin.startsWith("remote:") && remoteAccess.isDeviceUnlocked(origin.slice("remote:".length)),
+    log: (line) => console.error(`[collab] ${line}`),
+  });
   // People chat (B1): created right after collab (it uses collab's key and outbox); links
   // announced before that have no chat yet, and none are announced before collab.start().
   let peopleChat: ChatService | undefined;
@@ -2169,6 +2195,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     rooms: roomsHost,
     onLink: (link) => {
       roomsTunnelHost.attach(link);
+      calls.attach(link);
       peopleChat?.attach(link);
       peopleFiles?.attach(link);
     },
@@ -2196,6 +2223,8 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
         // A removed or blocked host takes its rows, servers and cached history with it.
         void roomsRemote?.reconcile().catch(() => undefined);
       }
+      // A contact blocked or removed mid-call: end the call with them.
+      if ("contacts" in update) calls.reconcile();
       // Host status in the room list follows presence and contacts.
       if ("contacts" in update || "presence" in update) roomsRemote?.refresh();
       broadcast.send("collab:update", update);
@@ -2210,6 +2239,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     // the app) and the text is the only thing that leaves the laptop.
     notifyRequest: (login) => notifyCollab(`@${login} wants to connect`),
   });
+  collabRef = collab;
   peopleChat = createChatService({
     store: collabStore,
     self: () => collab.selfLogin(),
@@ -2307,6 +2337,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     collab,
     collabProjects,
     rooms: roomsRemoteRef,
+    calls,
     peopleChat,
     peopleFiles,
     setup,
@@ -2639,6 +2670,8 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       // Last: sessions killed above still persist their ended rows first.
       // The store ignores any write that lands after this.
       sessionStore.close?.();
+      // Live calls hang up (best effort) while their links are still open.
+      calls.close();
       // In-flight collab work finishes (bounded) before its database closes.
       await peopleFiles?.close();
       await collab.stop();

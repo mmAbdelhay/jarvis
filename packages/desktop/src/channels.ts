@@ -262,6 +262,21 @@ export const INVOKE_CHANNELS = {
   roomsJoin: "rooms:join",
   roomsLeave: "rooms:leave",
   roomsMessages: "rooms:messages",
+  // B2: calls. Signaling only (media is peer to peer); every one is phone-legal, except that
+  // dispatch refuses a phone's call:start to more than one person.
+  callStart: "call:start",
+  callAccept: "call:accept",
+  callDecline: "call:decline",
+  callHangup: "call:hangup",
+  callSignal: "call:signal",
+  callState: "call:state",
+  callStatus: "call:status",
+  callSetDnd: "call:setDnd",
+  // The Electron host's half (call-media.ts): arming the camera/microphone
+  // from a click, and the screen-share picker. Desktop-only.
+  callArmMedia: "call:armMedia",
+  callScreenSources: "call:screenSources",
+  callPickScreen: "call:pickScreen",
   // B1: people chat and file transfer. createGroup and filesOffer are desktop-only (remote-policy).
   chatList: "chat:list",
   chatMessages: "chat:messages",
@@ -302,6 +317,7 @@ export const PUSH_CHANNELS = {
   onTabRename: "workspace:tabRename",
   onCollab: "collab:update",
   onRooms: "rooms:update",
+  onCall: "call:event",
   onChat: "chat:update",
 } as const satisfies Record<PushKey, string>;
 

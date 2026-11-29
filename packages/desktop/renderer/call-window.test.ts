@@ -1,0 +1,770 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { CallKind } from "@jarvis/core";
+import type { CallEvent, CallView } from "../src/core/collab-calls.js";
+import { createCallWindow, VIDEO_HD, VIDEO_LOW, type CallWindowDeps } from "./call-window.js";
+
+const CALL = "c".repeat(22);
+const SESS = "s".repeat(22);
+const OWNER = "o".repeat(22);
+const ICE = [{ urls: "stun:stun.example:3478" }];
+
+class FakeTrack {
+  enabled = true;
+  stopped = false;
+  readonly applyConstraints = vi.fn(async (_c: unknown) => {});
+  private readonly ended: (() => void)[] = [];
+  constructor(readonly kind: "audio" | "video") {}
+  stop(): void {
+    this.stopped = true;
+  }
+  addEventListener(type: string, fn: () => void): void {
+    if (type === "ended") this.ended.push(fn);
+  }
+  /** The browser's own "Stop sharing" bar. */
+  end(): void {
+    this.stopped = true;
+    for (const fn of this.ended) fn();
+  }
+}
+
+class FakeStream {
+  constructor(readonly tracks: FakeTrack[]) {}
+  getTracks() {
+    return [...this.tracks];
+  }
+  getAudioTracks() {
+    return this.tracks.filter((t) => t.kind === "audio");
+  }
+  getVideoTracks() {
+    return this.tracks.filter((t) => t.kind === "video");
+  }
+  addTrack(t: FakeTrack) {
+    this.tracks.push(t);
+  }
+  removeTrack(t: FakeTrack) {
+    this.tracks.splice(this.tracks.indexOf(t), 1);
+  }
+}
+
+type FakeSender = {
+  track: FakeTrack | null;
+  replaceTrack: ReturnType<typeof vi.fn>;
+  setStreams: ReturnType<typeof vi.fn>;
+};
+type FakeTransceiver = {
+  direction: string;
+  sender: FakeSender;
+  receiver: { track: { kind: string } };
+};
+
+class FakePeer {
+  readonly transceivers: FakeTransceiver[] = [];
+  remoteDescription: { type: string; sdp: string } | null = null;
+  localDescription: { type: string; sdp: string } | null = null;
+  connectionState = "new";
+  closed = false;
+  onicecandidate: ((ev: { candidate: unknown }) => void) | null = null;
+  ontrack: ((ev: { track: FakeTrack; streams: FakeStream[] }) => void) | null = null;
+  onconnectionstatechange: (() => void) | null = null;
+  readonly addIceCandidate = vi.fn(async (_c: unknown) => {});
+  constructor(readonly config: { iceServers?: unknown }) {}
+  private transceiver(kind: string, track: FakeTrack | null): FakeTransceiver {
+    const sender: FakeSender = {
+      track,
+      replaceTrack: vi.fn(async (t: FakeTrack | null) => {
+        sender.track = t;
+      }),
+      setStreams: vi.fn(),
+    };
+    const tr = { direction: "recvonly", sender, receiver: { track: { kind } } };
+    this.transceivers.push(tr);
+    return tr;
+  }
+  addTransceiver(trackOrKind: FakeTrack | string, init: { direction: string }) {
+    const tr =
+      typeof trackOrKind === "string"
+        ? this.transceiver(trackOrKind, null)
+        : this.transceiver(trackOrKind.kind, trackOrKind);
+    tr.direction = init.direction;
+    return tr;
+  }
+  getTransceivers() {
+    return this.transceivers;
+  }
+  async createOffer() {
+    return { type: "offer", sdp: "offer-sdp" };
+  }
+  async createAnswer() {
+    return { type: "answer", sdp: "answer-sdp" };
+  }
+  async setLocalDescription(d: { type: string; sdp: string }) {
+    this.localDescription = d;
+  }
+  async setRemoteDescription(d: { type: string; sdp: string }) {
+    this.remoteDescription = d;
+    if (d.type === "offer" && this.transceivers.length === 0) {
+      this.transceiver("audio", null);
+      this.transceiver("video", null);
+    }
+  }
+  close() {
+    this.closed = true;
+  }
+  videoSender(): FakeSender {
+    return this.transceivers.find((t) => t.receiver.track.kind === "video")!.sender;
+  }
+}
+
+function view(over: Partial<CallView> = {}): CallView {
+  return {
+    call: CALL,
+    kind: "video",
+    direction: "in",
+    self: "me",
+    caller: "alice",
+    members: ["alice", "me"],
+    status: { alice: "joined", me: "ringing" },
+    phase: "ringing",
+    startedAt: 1,
+    media: {},
+    ...over,
+  };
+}
+
+function setup() {
+  return setupWith({ dnd: false, calls: [], history: [] });
+}
+
+function setupWith(status: { dnd: boolean; calls: CallView[]; history: [] }) {
+  let push: ((e: CallEvent) => void) | undefined;
+  const api = {
+    callStart: vi.fn(async (_i: { logins: string[]; kind: CallKind }) => ({
+      ok: true as const,
+      call: CALL,
+      owner: OWNER,
+    })),
+    callAccept: vi.fn(async (_i: { call: string }) => ({
+      ok: true as const,
+      call: CALL,
+      owner: OWNER,
+    })),
+    callDecline: vi.fn(async () => ({ ok: true as const })),
+    callHangup: vi.fn(async () => ({ ok: true as const })),
+    callSignal: vi.fn(async () => ({ ok: true as const })),
+    callState: vi.fn(async () => ({ ok: true as const })),
+    callArmMedia: vi.fn(async () => true),
+    callScreenSources: vi.fn(async () => [
+      { id: "screen:1", name: "Entire screen", thumbnail: "data:image/png;base64,AA" },
+      { id: "window:2", name: "<b>Editor</b>", thumbnail: "" },
+    ]),
+    callPickScreen: vi.fn(async () => true),
+    callStatus: vi.fn(async () => status),
+    onCall: vi.fn((cb: (e: CallEvent) => void) => {
+      push = cb;
+    }),
+  };
+  const tracks: FakeTrack[] = [];
+  const devices = {
+    getUserMedia: vi.fn(async (c: { audio?: unknown; video?: unknown }) => {
+      const list: FakeTrack[] = [];
+      if (c.audio) list.push(new FakeTrack("audio"));
+      if (c.video) list.push(new FakeTrack("video"));
+      tracks.push(...list);
+      return new FakeStream(list);
+    }),
+    getDisplayMedia: vi.fn(async () => {
+      const t = new FakeTrack("video");
+      tracks.push(t);
+      return new FakeStream([t]);
+    }),
+  };
+  const peers: FakePeer[] = [];
+  const host = new EventTarget();
+  const root = document.createElement("div");
+  document.body.append(root);
+  const deps = {
+    api,
+    devices,
+    createPeer: (config: { iceServers?: unknown }) => {
+      const p = new FakePeer(config);
+      peers.push(p);
+      return p;
+    },
+    host,
+  } as unknown as CallWindowDeps;
+  const win = createCallWindow(root, deps);
+  const emit = (e: CallEvent) => push!(e);
+  const click = (label: string) => {
+    const b = [...root.querySelectorAll("button")].find((x) => x.textContent === label);
+    if (b === undefined) throw new Error(`no "${label}" button in: ${root.textContent}`);
+    b.click();
+  };
+  return { api, devices, tracks, peers, host, root, win, emit, click };
+}
+
+const flush = async () => {
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+};
+
+/** Rings, accepts, and returns once the accept resolved. */
+async function accepted(kind: CallKind = "video") {
+  const t = setup();
+  t.emit({ type: "update", call: view({ kind }) });
+  t.click("Accept");
+  await flush();
+  return t;
+}
+
+function pair(peers: number, withLogin = "alice", offerer = true): CallEvent {
+  return {
+    type: "pair",
+    call: CALL,
+    owner: OWNER,
+    with: withLogin,
+    offerer,
+    ...(offerer ? { sess: SESS } : {}),
+    iceServers: ICE,
+    peers,
+  };
+}
+
+beforeEach(() => {
+  document.body.replaceChildren();
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("incoming call toast", () => {
+  it("shows the caller and never touches media until a click", async () => {
+    const t = setup();
+    t.emit({ type: "update", call: view() });
+    expect(t.root.textContent).toContain("@alice is calling");
+    expect(t.root.textContent).toContain("Video call");
+    expect(t.api.callArmMedia).not.toHaveBeenCalled();
+    expect(t.devices.getUserMedia).not.toHaveBeenCalled();
+    // Pairing events for someone else's device are no reason to open media either.
+    t.emit(pair(1));
+    await flush();
+    expect(t.devices.getUserMedia).not.toHaveBeenCalled();
+    expect(t.peers).toHaveLength(0);
+  });
+
+  it("declines without opening media", async () => {
+    const t = setup();
+    t.emit({ type: "update", call: view() });
+    t.click("Decline");
+    await flush();
+    expect(t.api.callDecline).toHaveBeenCalledWith({ call: CALL });
+    expect(t.devices.getUserMedia).not.toHaveBeenCalled();
+  });
+
+  it("hides once another of my devices answered", () => {
+    const t = setup();
+    t.emit({ type: "update", call: view() });
+    t.emit({ type: "update", call: view({ owner: "x".repeat(22) }) });
+    expect(t.root.textContent).not.toContain("is calling");
+  });
+
+  it("renders a group's members as text", () => {
+    const t = setup();
+    t.emit({
+      type: "update",
+      call: view({ members: ["alice", "bob", "me"], kind: "audio" }),
+    });
+    expect(t.root.textContent).toContain("Voice call with @bob");
+    expect(t.root.querySelector("b")).toBeNull();
+  });
+});
+
+describe("accepting", () => {
+  it("arms, then opens 720p/30 media, then accepts", async () => {
+    const t = await accepted();
+    expect(t.api.callArmMedia).toHaveBeenCalledWith({ audio: true, video: true });
+    expect(t.devices.getUserMedia).toHaveBeenCalledWith({ audio: true, video: VIDEO_HD });
+    expect(t.api.callAccept).toHaveBeenCalledWith({ call: CALL });
+    const order = [
+      t.api.callArmMedia.mock.invocationCallOrder[0]!,
+      t.devices.getUserMedia.mock.invocationCallOrder[0]!,
+      t.api.callAccept.mock.invocationCallOrder[0]!,
+    ];
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    expect(t.root.querySelector(".call-overlay")).not.toBeNull();
+  });
+
+  it("asks for the microphone only on a voice call", async () => {
+    const t = await accepted("audio");
+    expect(t.api.callArmMedia).toHaveBeenCalledWith({ audio: true, video: false });
+    expect(t.devices.getUserMedia).toHaveBeenCalledWith({ audio: true, video: false });
+  });
+
+  it("shows an error, keeps ringing and does not accept when permission is refused", async () => {
+    const t = setup();
+    t.api.callArmMedia.mockResolvedValueOnce(false);
+    t.emit({ type: "update", call: view() });
+    t.click("Accept");
+    await flush();
+    expect(t.devices.getUserMedia).not.toHaveBeenCalled();
+    expect(t.api.callAccept).not.toHaveBeenCalled();
+    expect(t.root.textContent).toContain("can't use the camera or microphone");
+    expect(t.root.textContent).toContain("@alice is calling");
+  });
+
+  it("survives getUserMedia rejecting", async () => {
+    const t = setup();
+    t.devices.getUserMedia.mockRejectedValueOnce(new Error("NotAllowedError"));
+    t.emit({ type: "update", call: view() });
+    t.click("Accept");
+    await flush();
+    expect(t.api.callAccept).not.toHaveBeenCalled();
+    expect(t.root.textContent).toContain("can't use the camera or microphone");
+  });
+
+  it("stops the tracks when the accept itself fails", async () => {
+    const t = setup();
+    t.api.callAccept.mockResolvedValueOnce({ ok: false, error: "bad-state" } as never);
+    t.emit({ type: "update", call: view() });
+    t.click("Accept");
+    await flush();
+    expect(t.tracks.every((x) => x.stopped)).toBe(true);
+    expect(t.root.querySelector(".call-overlay")).toBeNull();
+  });
+
+  it("replays pairing that arrived before the accept resolved", async () => {
+    const t = setup();
+    let resolve!: (v: { ok: true; call: string; owner: string }) => void;
+    t.api.callAccept.mockImplementationOnce(
+      () =>
+        new Promise((r) => {
+          resolve = r;
+        }),
+    );
+    t.emit({ type: "update", call: view() });
+    t.click("Accept");
+    await flush();
+    t.emit(pair(1));
+    expect(t.peers).toHaveLength(0);
+    resolve({ ok: true, call: CALL, owner: OWNER });
+    await flush();
+    expect(t.peers).toHaveLength(1);
+  });
+});
+
+describe("peer connections", () => {
+  it("shows a peer's stream, and gathers stream-less tracks (a phone's) into one", async () => {
+    vi.stubGlobal("MediaStream", FakeStream);
+    try {
+      const t = await accepted();
+      t.emit(pair(1));
+      await flush();
+      const pc = t.peers[0]!;
+      const remote = () =>
+        [...t.root.querySelectorAll("video")].map(
+          (v) => (v as unknown as { srcObject: FakeStream | null }).srcObject,
+        );
+      const audio = new FakeTrack("audio");
+      const video = new FakeTrack("video");
+      pc.ontrack!({ track: audio, streams: [] });
+      pc.ontrack!({ track: video, streams: [] });
+      const gathered = remote().find((s) => s?.tracks.includes(audio));
+      expect(gathered?.tracks).toEqual([audio, video]);
+      const own = new FakeStream([new FakeTrack("video")]);
+      pc.ontrack!({ track: own.tracks[0]!, streams: [own] });
+      expect(remote()).toContain(own);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("as offerer sends a signed-by-daemon offer and relays ICE", async () => {
+    const t = await accepted();
+    t.emit(pair(1));
+    await flush();
+    const pc = t.peers[0]!;
+    expect(pc.config.iceServers).toEqual(ICE);
+    expect(pc.transceivers.map((x) => x.receiver.track.kind)).toEqual(["audio", "video"]);
+    expect(t.api.callSignal).toHaveBeenCalledWith({
+      call: CALL,
+      sess: SESS,
+      payload: { type: "offer", sdp: "offer-sdp" },
+    });
+    pc.onicecandidate!({
+      candidate: {
+        candidate: "candidate:1 1 udp 1 1.2.3.4 5 typ host",
+        sdpMid: "0",
+        sdpMLineIndex: 0,
+      },
+    });
+    expect(t.api.callSignal).toHaveBeenLastCalledWith({
+      call: CALL,
+      sess: SESS,
+      payload: {
+        type: "ice",
+        candidate: {
+          candidate: "candidate:1 1 udp 1 1.2.3.4 5 typ host",
+          sdpMid: "0",
+          sdpMLineIndex: 0,
+        },
+      },
+    });
+    // ICE that arrives before the answer waits for it.
+    const cand = { candidate: "candidate:2", sdpMid: "0", sdpMLineIndex: 0 };
+    t.emit({
+      type: "signal",
+      call: CALL,
+      owner: OWNER,
+      sess: SESS,
+      from: "alice",
+      signal: { type: "ice", candidate: cand },
+    });
+    await flush();
+    expect(pc.addIceCandidate).not.toHaveBeenCalled();
+    t.emit({
+      type: "signal",
+      call: CALL,
+      owner: OWNER,
+      sess: SESS,
+      from: "alice",
+      signal: { type: "answer", sdp: "answer-sdp" },
+    });
+    await flush();
+    expect(pc.remoteDescription).toEqual({ type: "answer", sdp: "answer-sdp" });
+    expect(pc.addIceCandidate).toHaveBeenCalledWith(cand);
+  });
+
+  it("as answerer answers the offer under its session", async () => {
+    const t = await accepted();
+    t.emit(pair(1, "alice", false));
+    await flush();
+    expect(t.api.callSignal).not.toHaveBeenCalled();
+    t.emit({
+      type: "signal",
+      call: CALL,
+      owner: OWNER,
+      sess: SESS,
+      from: "alice",
+      signal: { type: "offer", sdp: "offer-sdp" },
+    });
+    await flush();
+    const pc = t.peers[0]!;
+    expect(pc.transceivers.every((x) => x.direction === "sendrecv")).toBe(true);
+    expect(pc.videoSender().track?.kind).toBe("video");
+    expect(t.api.callSignal).toHaveBeenCalledWith({
+      call: CALL,
+      sess: SESS,
+      payload: { type: "answer", sdp: "answer-sdp" },
+    });
+  });
+
+  it("ignores another device's pairing and signals", async () => {
+    const t = await accepted();
+    t.emit({ ...pair(1), owner: "z".repeat(22) } as CallEvent);
+    await flush();
+    expect(t.peers).toHaveLength(0);
+  });
+
+  it("drops to 360p once the call has three people (two remote peers)", async () => {
+    const t = await accepted();
+    const cam = t.tracks.find((x) => x.kind === "video")!;
+    t.emit(pair(1, "alice"));
+    await flush();
+    expect(cam.applyConstraints).not.toHaveBeenCalled();
+    t.emit(pair(2, "bob"));
+    await flush();
+    expect(cam.applyConstraints).toHaveBeenCalledWith(VIDEO_LOW);
+  });
+
+  it("reports a failed or closed connection to the daemon, but not one it closed itself", async () => {
+    const t = await accepted();
+    t.emit(pair(2, "alice"));
+    t.emit(pair(2, "bob", false));
+    await flush();
+    const [a, b] = t.peers;
+    a!.connectionState = "failed";
+    a!.onconnectionstatechange!();
+    expect(t.api.callSignal).toHaveBeenLastCalledWith({
+      call: CALL,
+      sess: SESS,
+      payload: { type: "state", state: "failed" },
+    });
+    expect(t.root.textContent).toContain("connection failed");
+    t.api.callSignal.mockClear();
+    t.emit({ type: "unpair", call: CALL, owner: OWNER, with: "alice" });
+    a!.connectionState = "closed";
+    a!.onconnectionstatechange!();
+    // bob's answerer session id is not known yet: nothing to report under.
+    b!.connectionState = "closed";
+    b!.onconnectionstatechange!();
+    expect(t.api.callSignal).not.toHaveBeenCalled();
+  });
+
+  it("keeps the others going when one peer leaves", async () => {
+    const t = await accepted();
+    t.emit(pair(3, "alice"));
+    t.emit(pair(3, "bob"));
+    t.emit(pair(3, "carol"));
+    await flush();
+    t.emit({ type: "unpair", call: CALL, owner: OWNER, with: "bob" });
+    await flush();
+    expect(t.peers.map((p) => p.closed)).toEqual([false, true, false]);
+    expect(t.tracks.some((x) => x.stopped)).toBe(false);
+  });
+});
+
+describe("controls", () => {
+  it("mutes the microphone and reports it", async () => {
+    const t = await accepted();
+    t.click("Mute");
+    await flush();
+    expect(t.tracks.find((x) => x.kind === "audio")!.enabled).toBe(false);
+    expect(t.api.callState).toHaveBeenLastCalledWith({
+      call: CALL,
+      mic: false,
+      cam: true,
+      screen: false,
+    });
+  });
+
+  it("turns the camera off and back on only through a click-armed request", async () => {
+    const t = await accepted();
+    t.emit(pair(1));
+    await flush();
+    t.click("Camera off");
+    await flush();
+    const first = t.tracks.find((x) => x.kind === "video")!;
+    expect(first.stopped).toBe(true);
+    expect(t.peers[0]!.videoSender().track).toBeNull();
+    t.click("Camera on");
+    await flush();
+    expect(t.api.callArmMedia).toHaveBeenLastCalledWith({ audio: false, video: true });
+    expect(t.peers[0]!.videoSender().track?.stopped).toBe(false);
+  });
+
+  it("hang up stops every track and closes every connection", async () => {
+    const t = await accepted();
+    t.emit(pair(2, "alice"));
+    t.emit(pair(2, "bob"));
+    await flush();
+    t.click("Hang up");
+    await flush();
+    expect(t.api.callHangup).toHaveBeenCalledWith({ call: CALL });
+    expect(t.tracks.length).toBeGreaterThan(0);
+    expect(t.tracks.every((x) => x.stopped)).toBe(true);
+    expect(t.peers.every((p) => p.closed)).toBe(true);
+    expect(t.root.querySelector(".call-overlay")).toBeNull();
+  });
+
+  it("closing the window stops every track and hangs up", async () => {
+    const t = await accepted();
+    t.host.dispatchEvent(new Event("pagehide"));
+    await flush();
+    expect(t.tracks.every((x) => x.stopped)).toBe(true);
+    expect(t.api.callHangup).toHaveBeenCalledWith({ call: CALL });
+  });
+
+  it("an ended call stops the tracks and says why", async () => {
+    vi.useFakeTimers();
+    const t = await accepted();
+    t.emit({ type: "ended", call: CALL, reason: "failed" });
+    expect(t.tracks.every((x) => x.stopped)).toBe(true);
+    expect(t.root.textContent).toContain("Call failed — couldn't be verified");
+    vi.advanceTimersByTime(10_000);
+    expect(t.root.textContent).not.toContain("Call failed");
+  });
+
+  it("sends a heartbeat every 10 s while it holds a call", async () => {
+    vi.useFakeTimers();
+    const t = await accepted();
+    const n = t.api.callState.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(t.api.callState.mock.calls.length - n).toBe(3);
+    t.click("Hang up");
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(t.api.callState.mock.calls.length - n).toBe(3);
+  });
+
+  it("drops media and connections when the daemon stops answering", async () => {
+    vi.useFakeTimers();
+    const t = await accepted();
+    t.emit(pair(1));
+    await flush();
+    t.api.callState.mockRejectedValueOnce(new Error("disconnected"));
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(t.tracks.every((x) => x.stopped)).toBe(true);
+    expect(t.peers.every((p) => p.closed)).toBe(true);
+    expect(t.root.querySelector(".call-overlay")).toBeNull();
+    expect(t.root.textContent).toContain("lost the connection");
+  });
+
+  it("drops media when the daemon no longer knows the call", async () => {
+    vi.useFakeTimers();
+    const t = await accepted();
+    t.api.callState.mockResolvedValueOnce({ ok: false, error: "unknown-call" } as never);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(t.tracks.every((x) => x.stopped)).toBe(true);
+  });
+});
+
+describe("calls held elsewhere", () => {
+  it("offers to hang up a call another device holds", async () => {
+    const t = setup();
+    const live = view({
+      owner: "x".repeat(22),
+      phase: "connected",
+      status: { alice: "joined", me: "joined" },
+    });
+    t.emit({ type: "update", call: live });
+    expect(t.root.textContent).toContain("In a call on another device");
+    expect(t.root.textContent).toContain("@alice");
+    t.click("Hang up");
+    await flush();
+    expect(t.api.callHangup).toHaveBeenCalledWith({ call: CALL });
+    t.emit({ type: "ended", call: CALL, reason: "completed" });
+    expect(t.root.textContent).not.toContain("another device");
+  });
+
+  it("shows a call that was live before the window opened", async () => {
+    document.body.replaceChildren();
+    const live = view({
+      owner: "x".repeat(22),
+      phase: "connected",
+      status: { alice: "joined", me: "joined" },
+    });
+    const t = setupWith({ dnd: false, calls: [live], history: [] });
+    await flush();
+    expect(t.api.callStatus).toHaveBeenCalledOnce();
+    expect(t.root.textContent).toContain("In a call on another device");
+  });
+});
+
+describe("screen share", () => {
+  it("lists sources only after a click, then shares the picked one", async () => {
+    const t = await accepted();
+    t.emit(pair(1));
+    await flush();
+    expect(t.api.callScreenSources).not.toHaveBeenCalled();
+    t.click("Share screen");
+    await flush();
+    expect(t.api.callScreenSources).toHaveBeenCalledOnce();
+    // A window title is text, never markup.
+    expect(t.root.querySelector(".call-picker b")).toBeNull();
+    expect(t.root.textContent).toContain("<b>Editor</b>");
+    expect(t.devices.getDisplayMedia).not.toHaveBeenCalled();
+    t.click("Entire screen");
+    await flush();
+    expect(t.api.callPickScreen).toHaveBeenCalledWith({ id: "screen:1" });
+    expect(t.devices.getDisplayMedia).toHaveBeenCalledOnce();
+    const screen = t.tracks.at(-1)!;
+    expect(t.peers[0]!.videoSender().track).toBe(screen);
+    expect(t.api.callState).toHaveBeenLastCalledWith({
+      call: CALL,
+      mic: true,
+      cam: true,
+      screen: true,
+    });
+    // The system "Stop sharing" bar puts the camera back.
+    screen.end();
+    await flush();
+    expect(t.peers[0]!.videoSender().track?.kind).toBe("video");
+    expect(t.peers[0]!.videoSender().track).not.toBe(screen);
+  });
+
+  it("cancelling the picker shares nothing", async () => {
+    const t = await accepted();
+    t.click("Share screen");
+    await flush();
+    t.click("Cancel");
+    await flush();
+    expect(t.api.callPickScreen).not.toHaveBeenCalled();
+    expect(t.devices.getDisplayMedia).not.toHaveBeenCalled();
+  });
+
+  it("says the call host was unreachable when the share claim timed out", async () => {
+    const t = await accepted();
+    t.api.callState.mockResolvedValueOnce({ ok: false, error: "share-unreachable" } as never);
+    t.click("Share screen");
+    await flush();
+    t.click("Entire screen");
+    await flush();
+    expect(t.tracks.at(-1)!.stopped).toBe(true);
+    expect(t.root.textContent).toContain("Couldn't reach the call host to start sharing");
+    expect(t.root.textContent).not.toContain("Someone else is sharing");
+  });
+
+  it("stops the screen when someone else is already sharing", async () => {
+    const t = await accepted();
+    t.api.callState.mockResolvedValueOnce({ ok: false, error: "screen-busy" } as never);
+    t.click("Share screen");
+    await flush();
+    t.click("Entire screen");
+    await flush();
+    expect(t.tracks.at(-1)!.stopped).toBe(true);
+    expect(t.root.textContent).toContain("Someone else is sharing");
+  });
+});
+
+describe("placing a call", () => {
+  it("starts the call, then arms and opens media (arming needs a live call)", async () => {
+    const t = setup();
+    await t.win.start(["alice"], "audio");
+    expect(t.api.callArmMedia).toHaveBeenCalledWith({ audio: true, video: false });
+    expect(t.api.callStart).toHaveBeenCalledWith({ logins: ["alice"], kind: "audio" });
+    expect(t.api.callStart.mock.invocationCallOrder[0]!).toBeLessThan(
+      t.api.callArmMedia.mock.invocationCallOrder[0]!,
+    );
+    t.emit({
+      type: "update",
+      call: view({
+        direction: "out",
+        caller: "me",
+        kind: "audio",
+        status: { me: "joined", alice: "ringing" },
+      }),
+    });
+    expect(t.root.textContent).toContain("@alice");
+    expect(t.root.textContent).toContain("ringing");
+  });
+
+  it("beats for the new call while the camera prompt is still open", async () => {
+    vi.useFakeTimers();
+    const t = setup();
+    let grant: (s: FakeStream) => void = () => {};
+    t.devices.getUserMedia.mockImplementationOnce(
+      () => new Promise<FakeStream>((resolve) => (grant = resolve)),
+    );
+    const starting = t.win.start(["alice"], "audio");
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(
+      (t.api.callState.mock.calls as unknown as [{ call: string }][]).map((c) => c[0].call),
+    ).toEqual([CALL, CALL]);
+    grant(new FakeStream([new FakeTrack("audio")]));
+    await starting;
+  });
+
+  it("stops beating when the camera is refused and the new call is hung up", async () => {
+    vi.useFakeTimers();
+    const t = setup();
+    t.api.callArmMedia.mockResolvedValueOnce(false);
+    await t.win.start(["alice"], "video");
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(t.api.callState).not.toHaveBeenCalled();
+  });
+
+  it("opens no media and explains a refused start", async () => {
+    const t = setup();
+    t.api.callStart.mockResolvedValueOnce({ ok: false, error: "not-a-contact" } as never);
+    await t.win.start(["alice"], "video");
+    expect(t.devices.getUserMedia).not.toHaveBeenCalled();
+    expect(t.root.textContent).toContain("not an active contact");
+  });
+
+  it("hangs the new call up when the camera or microphone is refused", async () => {
+    const t = setup();
+    t.api.callArmMedia.mockResolvedValueOnce(false);
+    await t.win.start(["alice"], "video");
+    expect(t.api.callHangup).toHaveBeenCalledWith({ call: CALL });
+    expect(t.root.textContent).toContain("can't use the camera or microphone");
+    expect(t.root.querySelector(".call-overlay")).toBeNull();
+  });
+});

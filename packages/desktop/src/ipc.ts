@@ -23,14 +23,18 @@ import {
 import { basename, isAbsolute, join, resolve, sep } from "node:path";
 import type {
   Brain,
+  CallKind,
   CollabProject,
   Contact,
+  DeviceSignal,
   Role,
   WorkspaceState,
   WorkspaceTab,
 } from "@jarvis/core";
 import type { InvitePreview } from "@jarvis/platform";
 import type { IncomingRequest, Presence } from "./core/collab-peer.js";
+import type { CallEvent, CallOk, CallResult, CallStatus } from "./core/collab-calls.js";
+import type { MediaKinds, ScreenSource } from "./call-media.js";
 import type { AcceptResult, CollabStatus, CollabUpdate } from "./core/collab-service.js";
 import type {
   JoinOutcome,
@@ -120,6 +124,8 @@ export type IpcChannels = {
   "collab:update": CollabUpdate;
   // Rooms (A1): the room list with per-host status. Forwarded to phones (reliable); never a token.
   "rooms:update": RoomsUpdate;
+  // Calls (B2): to the renderer and paired phones (reliable). Media events name the owning device.
+  "call:event": CallEvent;
   // People chat (B1): which conversation (or the list) changed; clients refetch. Forwarded to
   // phones (reliable). Never message text.
   "chat:update": ChatUpdate;
@@ -901,6 +907,23 @@ export type RendererApi = {
     roomId: string;
   }): Promise<RoomTasksResult>;
   onRooms(cb: (update: RoomsUpdate) => void): void;
+  /** Calls (B2): signaling with this laptop's daemon; media stays in the renderer. */
+  callStart(input: { logins: string[]; kind: CallKind }): Promise<CallResult>;
+  callAccept(input: { call: string }): Promise<CallResult>;
+  callDecline(input: { call: string }): Promise<CallOk>;
+  callHangup(input: { call: string }): Promise<CallOk>;
+  callSignal(input: { call: string; sess: string; payload: DeviceSignal }): Promise<CallOk>;
+  callState(input: { call: string; mic: boolean; cam: boolean; screen: boolean }): Promise<CallOk>;
+  callStatus(): Promise<CallStatus>;
+  callSetDnd(input: { on: boolean }): Promise<CallStatus>;
+  /** Desktop-only: arms the camera/microphone for getUserMedia; called from a
+   *  click. False when the OS refused access. */
+  callArmMedia(kinds: MediaKinds): Promise<boolean>;
+  /** Desktop-only: the screens and windows the picker shows. */
+  callScreenSources(): Promise<ScreenSource[]>;
+  /** Desktop-only: the user's pick, which the next getDisplayMedia shares. */
+  callPickScreen(input: { id: string }): Promise<boolean>;
+  onCall(cb: (event: CallEvent) => void): void;
   /** People chat (B1). Message text is a contact's untrusted text: render with textContent only.
    *  createGroup and filesOffer are desktop-only; the rest are readable/usable by a paired phone. */
   chatList(): Promise<ChatSummary[]>;

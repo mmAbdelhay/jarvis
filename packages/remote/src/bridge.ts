@@ -281,6 +281,9 @@ export type BridgeDeps = {
   log(line: string): void;
   onStatus(status: RemoteStatus): void;
   onDeviceDisconnected(deviceId: string): void;
+  /** B2: one of the device's connections just locked (logout, expiry, sign-out
+   *  everywhere) — its socket may stay open. Optional; defaults to a no-op. */
+  onDeviceLocked?(deviceId: string): void;
   /**
    * Controller ruling (M12 Task 1): optional so the desktop build stays
    * green until Task 2 wires the real handler in. Called once, after the
@@ -323,6 +326,8 @@ export type Bridge = {
       };
   push(channel: string, payload: unknown): void;
   hasSubscriber(channel: string): boolean;
+  /** Whether the device has an open, owner-logged-in (unlocked) connection right now. */
+  hasUnlockedConnection(deviceId: string): boolean;
   /** Stores this device's Expo push registration beside its record. Answers
    *  "write-failed" (sets `problem = "devices-write-failed"`, the `revoke`
    *  pattern) on a persist failure — never the token, in the return value or
@@ -999,6 +1004,7 @@ export async function createBridge(deps: BridgeDeps): Promise<Bridge> {
     ownerAuth,
     onLock(deviceId) {
       teardownDeviceSidecars(deviceId);
+      deps.onDeviceLocked?.(deviceId);
     },
     touch(id) {
       devices
@@ -1388,6 +1394,10 @@ export async function createBridge(deps: BridgeDeps): Promise<Bridge> {
     return listening !== undefined && hub.hasSubscriber(channel);
   }
 
+  function hasUnlockedConnection(deviceId: string): boolean {
+    return listening !== undefined && hub.hasUnlockedConnection(deviceId);
+  }
+
   /**
    * The one place every owner-credential invalidation (spec rule 8)
    * converges: a password change, a passkey delete, "Sign out everywhere".
@@ -1528,6 +1538,7 @@ export async function createBridge(deps: BridgeDeps): Promise<Bridge> {
     publishSidecar,
     push,
     hasSubscriber,
+    hasUnlockedConnection,
     setPushToken,
     clearPushToken,
     pushTargets,
