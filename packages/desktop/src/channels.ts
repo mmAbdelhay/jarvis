@@ -272,6 +272,7 @@ export const INVOKE_CHANNELS = {
   workShareStart: "work:shareStart",
   workShareStop: "work:shareStop",
   workViewing: "work:viewing",
+  workBody: "work:body",
   // B1: people chat and file transfer. createGroup and filesOffer are desktop-only (remote-policy).
   chatList: "chat:list",
   chatMessages: "chat:messages",
@@ -313,6 +314,7 @@ export const PUSH_CHANNELS = {
   onCollab: "collab:update",
   onRooms: "rooms:update",
   onWork: "work:update",
+  onWorkViewing: "work:viewingUpdate",
   onChat: "chat:update",
 } as const satisfies Record<PushKey, string>;
 

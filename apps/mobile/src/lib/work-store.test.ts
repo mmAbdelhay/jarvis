@@ -10,7 +10,15 @@ import { t } from "./i18n";
 import type { Credential, Endpoint } from "./rpc-client";
 import { createRpcClient } from "./rpc-client";
 import { diffLines, MAX_DIFF_LINES } from "./work-diff";
-import { cleanBlock, createWorkStore, parseCard, parseSnapshot, reasonKey } from "./work-store";
+import {
+  cleanBlock,
+  createWorkStore,
+  parseBody,
+  parseCard,
+  parseSnapshot,
+  reasonKey,
+  revealInvisible,
+} from "./work-store";
 
 const ENDPOINT: Endpoint = { host: "192.168.1.5", port: 4317, fingerprint: "a".repeat(64) };
 const CREDENTIAL: Credential = { deviceId: "d".repeat(32), token: "T".repeat(43) };
@@ -30,7 +38,11 @@ function createEnv() {
   socket.emit({ kind: "open" });
   socket.emit({
     kind: "message",
-    text: encodeMessage({ t: "welcome", v: PROTOCOL_VERSION, capabilities: ["work:update"] }),
+    text: encodeMessage({
+      t: "welcome",
+      v: PROTOCOL_VERSION,
+      capabilities: ["work:update", "work:viewingUpdate"],
+    }),
   });
   return { client, socket };
 }
@@ -56,11 +68,11 @@ async function answer(socket: FakeSocket, ch: string, value: unknown, nth = 0): 
 }
 
 let seq = 0;
-async function push(socket: FakeSocket, payload: unknown): Promise<void> {
+async function push(socket: FakeSocket, payload: unknown, ch = "work:update"): Promise<void> {
   seq += 1;
   socket.emit({
     kind: "message",
-    text: encodeMessage({ t: "psh", ch: "work:update", seq, p: payload }),
+    text: encodeMessage({ t: "psh", ch, seq, p: payload }),
   });
   await flush();
 }
@@ -73,8 +85,8 @@ const CARD = {
   projectName: "app",
   state: "pending",
   at: 1,
-  text: "hi\u202Eevil\u0007\nline two",
 };
+const TEXT = "hi\u202Eevil\u0007\nline two";
 const SNAP = { cards: [CARD], outgoing: [], shares: [], viewing: [] };
 const VIEW = {
   id: "v1",
@@ -95,8 +107,24 @@ function openStore() {
 
 describe("work-store parsing", () => {
   it("cleans a contact's text but keeps its lines", () => {
-    expect(parseCard(CARD)?.text).toBe("hievil\nline two");
+    expect(parseBody({ id: "c1", text: TEXT }, "c1")?.text).toBe("hievil\nline two");
+    expect(parseBody({ id: "c2", text: TEXT }, "c1")).toBeUndefined();
     expect(cleanBlock("a\tb\r\n", 10)).toBe("a\tb\n");
+  });
+
+  it("strips every invisible character the laptop strips", () => {
+    const sneaky = "a\u00AD\u034F\u180E\u3164\u200B\u2066\u206A\uFE0F\u{E0041}\u{E0100}\uE000b";
+    expect(cleanBlock(sneaky, 100)).toBe("ab");
+    expect(revealInvisible("x\u202Ey\tz")).toBe("x⟨U+202E⟩y\tz");
+  });
+
+  it("keeps a card light: no bodies on it, sensitive paths kept", () => {
+    const card = parseCard({ ...CARD, text: TEXT, diff: "d", sensitive: ["package.json"] });
+    expect(card).not.toHaveProperty("text");
+    expect(card).not.toHaveProperty("diff");
+    expect(card?.sensitive).toEqual(["package.json"]);
+    expect(parseCard({ ...CARD, state: "waiting-idle" })?.state).toBe("waiting-idle");
+    expect(parseCard({ ...CARD, state: "ended" })?.state).toBe("ended");
   });
 
   it("drops a malformed card and refuses a malformed snapshot", () => {
@@ -109,6 +137,9 @@ describe("work-store parsing", () => {
   it("maps refusal codes to translated text", () => {
     expect(t("en", reasonKey("no-role"))).toContain("role");
     expect(t("ar", reasonKey("symlink"))).toBe(t("ar", "work.fail.refused"));
+    expect(reasonKey("invisible")).toBe("work.fail.refused");
+    expect(t("en", reasonKey("not-claude"))).toContain("Claude Code");
+    expect(t("ar", "work.decline")).toBe("رفض");
     expect(reasonKey("<b>")).toBe("work.fail.generic");
   });
 
@@ -119,6 +150,12 @@ describe("work-store parsing", () => {
     expect(lines[1]?.kind).toBe("hunk");
     expect(lines[2]?.kind).toBe("add");
     expect(more).toBe(7);
+    expect(diffLines("+a\n").truncated).toBe(false);
+    expect(diffLines(`+${"x".repeat(500)}\n`).truncated).toBe(true);
+  });
+
+  it("shows invisible characters in a diff visibly", () => {
+    expect(diffLines(" a\u202Eb\n").lines[0]?.text).toBe(" a⟨U+202E⟩b");
   });
 });
 
@@ -129,10 +166,38 @@ describe("createWorkStore", () => {
     expect(store.get().phase).toBe("ready");
     expect(store.get().cards[0]?.id).toBe("c1");
     expect(socket.sent.some((s) => s.includes('"sub"') && s.includes("work:update"))).toBe(true);
-    await push(socket, { ...SNAP, cards: [{ ...CARD, state: "reply-ready", reply: "ok" }] });
-    expect(store.get().cards[0]?.reply).toBe("ok");
+    await push(socket, { ...SNAP, cards: [{ ...CARD, state: "reply-ready", hasReply: true }] });
+    expect(store.get().cards[0]?.state).toBe("reply-ready");
     await push(socket, { garbage: true });
     expect(store.get().cards).toHaveLength(1);
+  });
+
+  it("fetches a card's body once per state, cleaned", async () => {
+    const { socket, store } = openStore();
+    await answer(socket, "work:cards", SNAP);
+    expect(reqs(socket, "work:body")[0]?.a).toEqual([{ id: "c1" }]);
+    await answer(socket, "work:body", { id: "c1", text: TEXT });
+    expect(store.get().bodies.c1?.text).toBe("hievil\nline two");
+    await push(socket, SNAP);
+    expect(reqs(socket, "work:body")).toHaveLength(1);
+    await push(socket, { ...SNAP, cards: [{ ...CARD, state: "reply-ready", hasReply: true }] });
+    expect(reqs(socket, "work:body")).toHaveLength(2);
+    await answer(socket, "work:body", { id: "c1", text: "q", reply: "ok\u200B" }, 1);
+    expect(store.get().bodies.c1?.reply).toBe("ok");
+    await push(socket, { ...SNAP, cards: [] });
+    expect(store.get().bodies).toEqual({});
+  });
+
+  it("follows work:viewingUpdate pushes for the shares it receives", async () => {
+    const { socket, store } = openStore();
+    await answer(socket, "work:cards", SNAP);
+    expect(socket.sent.some((s) => s.includes('"sub"') && s.includes("work:viewingUpdate"))).toBe(
+      true,
+    );
+    await push(socket, { viewing: [VIEW] }, "work:viewingUpdate");
+    expect(store.get().viewing.map((v) => v.id)).toEqual(["v1"]);
+    await push(socket, { viewing: "nope" }, "work:viewingUpdate");
+    expect(store.get().viewing).toHaveLength(1);
   });
 
   it("approves without an edited diff and reports a refusal", async () => {

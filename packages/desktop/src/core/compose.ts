@@ -44,6 +44,7 @@ import { createRoomsMember } from "./rooms-member.js";
 import { createRoomsRemote, type RoomsRemote } from "./rooms-remote.js";
 import { applyContactDiff } from "./collab-apply.js";
 import { createWorkService } from "./collab-work.js";
+import { claudeProjectsDir, isClaudeAgent, readSessionTurns } from "./collab-work-transcript.js";
 import { createRoomsTunnelHost } from "./rooms-tunnel-host.js";
 import { TabHost } from "./tab-host.js";
 import { handleUtterance, type UtteranceDeps } from "../voice-turn.js";
@@ -2178,13 +2179,26 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
         }),
       ),
     sessions: {
-      list: () => sessions.list(),
+      // I4: only Claude Code agents ever receive a contact's text; a plain shell never does.
+      list: () => {
+        const agents = new Map(registry.list().map((agent) => [agent.id, agent]));
+        return sessions.list().map((s) => ({ ...s, claude: isClaudeAgent(agents.get(s.agentId)) }));
+      },
       write: (id, data) => sessions.write(id, data),
       // The same resolution the brain's session.start uses: the project's routed agent.
       start: (project) => {
         const projectPath = config.projects[project];
         if (projectPath === undefined) throw new Error("unknown project");
-        return sessions.start({ project, projectPath, agent: registry.resolve({ project }) });
+        const agent = registry.resolve({ project });
+        if (!isClaudeAgent(agent)) throw new Error("not-claude");
+        return sessions.start({ project, projectPath, agent });
+      },
+      // I5: the session's own transcript turns (what `session:transcript` parses).
+      transcript: async (id) => {
+        const session = sessions.list().find((s) => s.id === id);
+        const agent = registry.list().find((a) => a.id === session?.agentId);
+        if (session === undefined || agent === undefined || !isClaudeAgent(agent)) return [];
+        return readSessionTurns(claudeProjectsDir(agent, homedir()), id);
       },
       onOutput: (listener) =>
         sessions.onOutput((o) => listener({ sessionId: o.sessionId, chunk: o.chunk })),
@@ -2206,6 +2220,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     applyDiff: (projectPath, diff) => applyContactDiff(projectPath, diff),
     notify: (body) => notifyCollab(body),
     push: (snapshot) => broadcast.send("work:update", snapshot),
+    pushViewing: (viewing) => broadcast.send("work:viewingUpdate", { viewing }),
     now: () => Date.now(),
     timers: {
       setTimeout: (fn, ms) => {

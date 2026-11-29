@@ -41,6 +41,8 @@ describe("REMOTE_PUSH_POLICY", () => {
   it("forwards work:update to a phone as latest-only", () => {
     expect(REMOTE_PUSH_POLICY["work:update"]).toEqual({ kind: "latest" });
     expect(remotePushPolicies().has("work:update")).toBe(true);
+    expect(REMOTE_PUSH_POLICY["work:viewingUpdate"]).toEqual({ kind: "latest" });
+    expect(remotePushPolicies().has("work:viewingUpdate")).toBe(true);
   });
 
   it("forwards chat:update to a phone, reliably", () => {

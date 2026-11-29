@@ -3,7 +3,13 @@ import { chmod, mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { startNodeRendezvous } from "@jarvis/rendezvous/node";
 import { afterEach, describe, expect, it } from "vitest";
-import type { WorkCard, WorkOutgoing, WorkSnapshot, WorkViewingText } from "../core/collab-work.js";
+import type {
+  WorkBody,
+  WorkCard,
+  WorkOutgoing,
+  WorkSnapshot,
+  WorkViewingText,
+} from "../core/collab-work.js";
 import type { TableChannel } from "../dispatch.js";
 import {
   addCleanup,
@@ -28,7 +34,12 @@ afterEach(runCleanups);
 const NAMES = { alice: "Alice", bob: "Bob" };
 const KEY = "github.com/test/repo";
 
-/** A stand-in agent: logs every input line and answers once a contact's message ends. */
+/**
+ * A stand-in Claude Code agent (vendor anthropic, so Jarvis passes it
+ * `--session-id`): logs every input line and, once a contact's message ends,
+ * writes the turn and its reply to its transcript the way Claude Code does
+ * (`$HOME/.claude/projects/<dir>/<id>.jsonl`) and prints the reply.
+ */
 async function fakeAgent(home: string): Promise<{ command: string; input: string }> {
   const command = join(home, "fake-agent.sh");
   const input = join(home, "agent-input.log");
@@ -36,11 +47,20 @@ async function fakeAgent(home: string): Promise<{ command: string; input: string
     command,
     [
       "#!/bin/sh",
+      "sid=",
+      'while [ $# -gt 0 ]; do case "$1" in --session-id) sid="$2"; shift ;; esac; shift; done',
+      'dir="$HOME/.claude/projects/-repo"',
+      'mkdir -p "$dir"',
       "stty -echo 2>/dev/null",
       "printf 'fake agent ready\\n'",
       "while IFS= read -r line; do",
       `  printf '%s\\n' "$line" >> ${JSON.stringify(input)}`,
-      '  case "$line" in *"[End of message"*) printf \'FAKE-REPLY all good\\n\' ;; esac',
+      '  case "$line" in *"[End of message #"*)',
+      "    nonce=$(printf '%s' \"$line\" | sed -n 's/.*\\[End of message #\\([0-9a-f]*\\)\\].*/\\1/p')",
+      `    printf '{"type":"user","message":{"content":"[End of message #%s]"}}\\n' "$nonce" >> "$dir/$sid.jsonl"`,
+      `    printf '{"type":"assistant","message":{"content":[{"type":"text","text":"FAKE-REPLY all good"}]}}\\n' >> "$dir/$sid.jsonl"`,
+      "    printf 'FAKE-REPLY all good\\n' ;;",
+      "  esac",
       "done",
       "",
     ].join("\n"),
@@ -115,7 +135,7 @@ describe.skipIf(WINDOWS)("working together B3, daemons over a real rendezvous an
         github.forLogin(login),
         { url: rendezvous.url },
         {
-          agents: { fake: `{ command: ${JSON.stringify(agent.command)} }` },
+          agents: { fake: `{ command: ${JSON.stringify(agent.command)}, vendor: anthropic }` },
           projects: { repo },
           routing: { repo: "fake" },
         },
@@ -140,6 +160,8 @@ describe.skipIf(WINDOWS)("working together B3, daemons over a real rendezvous an
       return found;
     };
     const seen = new Set<string>();
+    const body = (login: string, id: string) =>
+      invoke<WorkBody | undefined>(login, "work:body", { id });
 
     // 1. Contacts; Alice gives Bob propose-edits on the project key.
     for (const login of Object.keys(NAMES)) await invoke(login, "collab:signIn");
@@ -174,21 +196,24 @@ describe.skipIf(WINDOWS)("working together B3, daemons over a real rendezvous an
     });
     expect(sent).toMatchObject({ ok: true });
     const msg = await newCard("agent-msg", seen);
-    expect(msg).toMatchObject({ login: "bob", state: "pending", text: "What does hello.txt say?" });
+    expect(msg).toMatchObject({ login: "bob", state: "pending" });
+    expect(msg).not.toHaveProperty("text");
+    expect((await body("alice", msg.id))?.text).toBe("What does hello.txt say?");
     await new Promise((r) => setTimeout(r, 1_000));
     await expect(readFile(agentInput, "utf8")).rejects.toThrow();
 
-    // Approve: the routed (fake) agent starts and receives the envelope; its reply waits for review.
+    // Approve: the routed (fake) Claude agent starts and, once idle, receives the envelope; its
+    // reply, read from its transcript, waits for review.
     expect(await invoke("alice", "work:approve", { id: msg.id })).toMatchObject({ ok: true });
-    const ready = await until(card(msg.id), (c) => c?.state === "reply-ready", 45_000);
-    expect(ready?.reply).toContain("FAKE-REPLY all good");
+    await until(card(msg.id), (c) => c?.state === "reply-ready", 45_000);
+    expect((await body("alice", msg.id))?.reply).toBe("FAKE-REPLY all good");
     const injected = await readFile(agentInput, "utf8");
-    expect(injected).toContain("[Message from @bob via Jarvis");
+    expect(injected).toMatch(/\[Message from @bob via Jarvis #[0-9a-f]{16} /);
     expect(injected).toContain("What does hello.txt say?");
     expect((await until(outgoing(sent.id), (o) => o !== undefined))?.state).toBe("sent");
     expect(await invoke("alice", "work:sendReply", { id: msg.id })).toMatchObject({ ok: true });
-    const replied = await until(outgoing(sent.id), (o) => o?.state === "replied");
-    expect(replied?.reply).toContain("FAKE-REPLY all good");
+    await until(outgoing(sent.id), (o) => o?.state === "replied");
+    expect((await body("bob", sent.id))?.reply).toBe("FAKE-REPLY all good");
 
     // 3. Bob proposes an edit; Alice applies it. Git applies it to the working tree only.
     const edit = await invoke<{ ok: boolean; id: string }>("bob", "work:proposeEdit", {

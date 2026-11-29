@@ -79,3 +79,23 @@ export function looksLikePrompt(tail: string): boolean {
     return LOWER_PROMPT_MARKERS.some((marker) => lowerLine.includes(marker));
   });
 }
+
+// What Claude Code shows while it is working (beside its spinner); absent at
+// its idle input prompt.
+const BUSY_MARKERS: readonly string[] = ["esc to interrupt"];
+
+/**
+ * True iff a session's output tail shows the agent still working: the last
+ * 20 non-empty lines (ANSI stripped) carry a busy marker. Used with a quiet
+ * period and {@link looksLikePrompt} to decide that an agent sits idle at its
+ * own input prompt, the only moment another person's message may be typed in.
+ */
+export function looksBusy(tail: string): boolean {
+  const scanned = tail.length > PROMPT_TAIL_CHARS ? tail.slice(-PROMPT_TAIL_CHARS) : tail;
+  return stripAnsi(scanned)
+    .split("\n")
+    .map((line) => line.trim().toLowerCase())
+    .filter((line) => line.length > 0)
+    .slice(-20)
+    .some((line) => BUSY_MARKERS.some((marker) => line.includes(marker)));
+}

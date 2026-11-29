@@ -1089,6 +1089,7 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
     "work:shareStart": ([input]) => deps.work.shareStart(input),
     "work:shareStop": ([input]) => deps.work.shareStop(input),
     "work:viewing": ([input]) => deps.work.viewing(input),
+    "work:body": ([input]) => deps.work.body(input),
     "chat:list": () => deps.peopleChat.list(),
     "chat:messages": async ([input]) => {
       const limit = (input as Record<string, unknown> | null | undefined)?.["limit"];

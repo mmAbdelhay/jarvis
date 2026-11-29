@@ -1485,6 +1485,7 @@ describe("dispatch table: collab", () => {
       shareStart: vi.fn(async () => ({ ok: true as const })),
       shareStop: vi.fn(async () => ({ ok: true as const })),
       viewing: vi.fn(() => []),
+      body: vi.fn(() => ({ id: "card-0001", text: "hi" })),
     });
 
     it("forwards each work channel's input to the work service", async () => {
@@ -1500,8 +1501,8 @@ describe("dispatch table: collab", () => {
       expect(w.approve).toHaveBeenCalledWith({ id: "card-0001", editedDiff: "x" });
       await callAs(table, REMOTE_ORIGIN, "work:reject", { id: "card-0001" });
       expect(w.reject).toHaveBeenCalledWith({ id: "card-0001" });
-      await callAs(table, REMOTE_ORIGIN, "work:sendReply", { id: "card-0001", autoSend: true });
-      expect(w.sendReply).toHaveBeenCalledWith({ id: "card-0001", autoSend: true });
+      await callAs(table, REMOTE_ORIGIN, "work:sendReply", { id: "card-0001" });
+      expect(w.sendReply).toHaveBeenCalledWith({ id: "card-0001" });
       await call(table, "work:sendMessage", { login: "bob", project: "p", text: "hi" });
       expect(w.sendMessage).toHaveBeenCalledWith({ login: "bob", project: "p", text: "hi" });
       await call(table, "work:proposeEdit", { login: "bob", project: "p", title: "t", diff: "d" });
@@ -1517,6 +1518,11 @@ describe("dispatch table: collab", () => {
       expect(w.shareStop).toHaveBeenCalledWith({ id: "share-001" });
       expect(await callAs(table, REMOTE_ORIGIN, "work:viewing", { id: "share-001" })).toEqual([]);
       expect(w.viewing).toHaveBeenCalledWith({ id: "share-001" });
+      expect(await callAs(table, REMOTE_ORIGIN, "work:body", { id: "card-0001" })).toEqual({
+        id: "card-0001",
+        text: "hi",
+      });
+      expect(w.body).toHaveBeenCalledWith({ id: "card-0001" });
     });
 
     // [bite-proof: let a phone edit the diff it approves]

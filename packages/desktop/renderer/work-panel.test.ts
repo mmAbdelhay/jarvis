@@ -1,7 +1,13 @@
 // @vitest-environment jsdom
 import type { Contact } from "@jarvis/core";
 import { describe, expect, it, vi } from "vitest";
-import type { WorkCard, WorkSnapshot, WorkViewingText } from "../src/core/collab-work.js";
+import type {
+  WorkBody,
+  WorkCard,
+  WorkSnapshot,
+  WorkViewing,
+  WorkViewingText,
+} from "../src/core/collab-work.js";
 import { renderWorkPanel } from "./work-panel.js";
 
 const XSS = '<img src=x onerror="alert(1)">';
@@ -24,14 +30,18 @@ const card = (over: Partial<WorkCard>): WorkCard => ({
   projectName: "app",
   state: "pending",
   at: 1,
-  text: XSS,
   ...over,
 });
 
 const DIFF = "diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1 +1 @@\n-old\n+new\n";
 
-function fakeApi(initial: Partial<WorkSnapshot> = {}, viewing: WorkViewingText[] = []) {
+function fakeApi(
+  initial: Partial<WorkSnapshot> = {},
+  viewing: WorkViewingText[] = [],
+  bodies: Record<string, Omit<WorkBody, "id">> = {},
+) {
   let listener: (s: WorkSnapshot) => void = () => {};
+  let viewingListener: (u: { viewing: WorkViewing[] }) => void = () => {};
   const snap: WorkSnapshot = { cards: [], outgoing: [], shares: [], viewing: [], ...initial };
   const ok = async () => ({ ok: true as const });
   const api = {
@@ -44,8 +54,12 @@ function fakeApi(initial: Partial<WorkSnapshot> = {}, viewing: WorkViewingText[]
     workShareStart: vi.fn(ok),
     workShareStop: vi.fn(ok),
     workViewing: vi.fn(async () => viewing),
+    workBody: vi.fn(async ({ id }: { id: string }) => ({ id, ...bodies[id] })),
     onWork: vi.fn((cb: (s: WorkSnapshot) => void) => {
       listener = cb;
+    }),
+    onWorkViewing: vi.fn((cb: (u: { viewing: WorkViewing[] }) => void) => {
+      viewingListener = cb;
     }),
     collabContacts: vi.fn(async () => [bob]),
     collabProjects: vi.fn(async () => [{ name: "app", key: "github.com/acme/app" }]),
@@ -58,20 +72,27 @@ function fakeApi(initial: Partial<WorkSnapshot> = {}, viewing: WorkViewingText[]
       activeTabId: undefined,
     })),
   };
-  return { api, push: (s: WorkSnapshot) => listener(s) };
+  return {
+    api,
+    push: (s: WorkSnapshot) => listener(s),
+    pushViewing: (v: WorkViewing[]) => viewingListener({ viewing: v }),
+  };
 }
 
 const settle = () => new Promise((r) => setTimeout(r, 0));
 const buttonNamed = (root: HTMLElement, name: string) =>
   [...root.querySelectorAll("button")].find((b) => b.textContent === name);
 
-async function mount(initial: Partial<WorkSnapshot> = {}, viewing: WorkViewingText[] = []) {
+async function mount(
+  initial: Partial<WorkSnapshot> = {},
+  viewing: WorkViewingText[] = [],
+  bodies: Record<string, Omit<WorkBody, "id">> = { "card-1": { text: XSS } },
+) {
   const root = document.createElement("section");
-  const { api, push } = fakeApi(initial, viewing);
+  const { api, push, pushViewing } = fakeApi(initial, viewing, bodies);
   renderWorkPanel(root, api as never);
-  await settle();
-  await settle();
-  return { root, api, push };
+  for (let i = 0; i < 4; i++) await settle();
+  return { root, api, push, pushViewing };
 }
 
 describe("renderWorkPanel", () => {
@@ -86,19 +107,48 @@ describe("renderWorkPanel", () => {
     expect(api.workReject).toHaveBeenCalledWith({ id: "card-1" });
   });
 
-  it("shows the reply for review, then sends it, with or without auto-send", async () => {
-    const { root, api } = await mount({ cards: [card({ state: "reply-ready", reply: XSS })] });
+  it("lets the owner pick the target session, the most recent by default", async () => {
+    const targets = [
+      { id: "s-new", label: "recent work" },
+      { id: "s-old", label: "older" },
+    ];
+    const { root, api } = await mount({ cards: [card({ targets })] });
+    const pick = root.querySelector(".work-card select") as HTMLSelectElement;
+    expect(pick.value).toBe("s-new");
+    buttonNamed(root, "Approve")?.click();
+    expect(api.workApprove).toHaveBeenCalledWith({ id: "card-1", sessionId: "s-new" });
+    await settle();
+    const again = root.querySelector(".work-card select") as HTMLSelectElement;
+    again.value = "s-old";
+    again.dispatchEvent(new Event("change"));
+    buttonNamed(root, "Approve")?.click();
+    expect(api.workApprove).toHaveBeenLastCalledWith({ id: "card-1", sessionId: "s-old" });
+  });
+
+  it("shows the held and ended states in words", async () => {
+    const { root } = await mount({
+      cards: [card({ state: "waiting-idle" }), card({ id: "card-2", state: "ended" })],
+    });
+    expect(root.textContent).toContain("Waiting for the agent to be idle");
+    expect(root.textContent).toContain("Agent session ended");
+  });
+
+  it("fetches the reply body, shows it for review and sends it; there is no auto-send", async () => {
+    const { root, api } = await mount(
+      { cards: [card({ state: "reply-ready", hasReply: true })] },
+      [],
+      { "card-1": { text: "q", reply: XSS } },
+    );
+    expect(api.workBody).toHaveBeenCalledWith({ id: "card-1" });
     expect(root.querySelector(".work-card-reply")?.textContent).toBe(XSS);
+    expect(root.textContent).not.toContain("auto-send");
     buttonNamed(root, "Send reply")?.click();
     expect(api.workSendReply).toHaveBeenCalledWith({ id: "card-1" });
-    await settle();
-    buttonNamed(root, "Send, and auto-send this conversation")?.click();
-    expect(api.workSendReply).toHaveBeenLastCalledWith({ id: "card-1", autoSend: true });
   });
 
   it("applies a proposed edit as is, or the owner's edited diff", async () => {
-    const edit = card({ kind: "edit", text: undefined, title: XSS, diff: DIFF, paths: ["a"] });
-    const { root, api } = await mount({ cards: [edit] });
+    const edit = card({ kind: "edit", title: XSS, paths: ["a"] });
+    const { root, api } = await mount({ cards: [edit] }, [], { "card-1": { diff: DIFF } });
     expect(root.querySelector("img")).toBeNull();
     expect(root.querySelectorAll(".work-diff-line").length).toBe(6);
     buttonNamed(root, "Apply")?.click();
@@ -114,6 +164,22 @@ describe("renderWorkPanel", () => {
       id: "card-1",
       editedDiff: DIFF.replace("+new", "+newer"),
     });
+  });
+
+  it("highlights sensitive paths and keeps Apply off while the diff is cut short", async () => {
+    const long = `${DIFF}${Array.from({ length: 2100 }, (_, i) => `+${i}`).join("\n")}\n`;
+    const edit = card({
+      kind: "edit",
+      title: "t",
+      paths: ["package.json"],
+      sensitive: ["package.json"],
+    });
+    const { root } = await mount({ cards: [edit] }, [], { "card-1": { diff: long } });
+    expect(root.querySelector(".work-sensitive")?.textContent).toContain("package.json");
+    expect(root.textContent).toContain("review the whole change");
+    expect(buttonNamed(root, "Apply")?.disabled).toBe(true);
+    buttonNamed(root, "Edit diff")?.click();
+    expect(buttonNamed(root, "Apply")?.disabled).toBe(false);
   });
 
   it("shows a refusal as a short reason", async () => {
@@ -177,9 +243,9 @@ describe("renderWorkPanel", () => {
       at: 1,
       text: XSS,
     };
-    const { root, push, api } = await mount({}, [v]);
+    const { root, pushViewing, api } = await mount({}, [v]);
     const { text: _t, ...meta } = v;
-    push({ cards: [], outgoing: [], shares: [], viewing: [meta] });
+    pushViewing([meta]);
     await settle();
     expect(root.querySelector(".work-viewer-text")?.textContent).toBe(XSS);
     expect(root.querySelector("img")).toBeNull();

@@ -120,6 +120,8 @@ export const REMOTE_PUSH_POLICY: {
   "rooms:update": { kind: "reliable" },
   // B3: the whole work snapshot each time, so only the newest matters.
   "work:update": { kind: "latest" },
+  // I7: the light viewing list; only the newest matters.
+  "work:viewingUpdate": { kind: "latest" },
   // People chat (B1): `{conv}` or `{list:true}`, a refetch hint; every one must arrive.
   "chat:update": { kind: "reliable" },
   // Keyed, unlike the five reliable channels above: a phone that only cares

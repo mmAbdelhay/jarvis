@@ -145,6 +145,70 @@ describe("applyContactDiff", () => {
     expect(await readdir(outside)).toEqual([]);
   });
 
+  describe("C1: the paths git edits, not only the validator's reading", () => {
+    async function withLink(): Promise<string> {
+      const dir = await repo();
+      await symlink("src/a.ts", join(dir, "link"));
+      git(dir, "add", "link");
+      git(dir, "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-qm", "link");
+      return dir;
+    }
+    const retarget = (old: string, neu: string, header: boolean) =>
+      [
+        ...(header ? ["diff --git a/link b/link"] : []),
+        old,
+        neu,
+        "@@ -1 +1 @@",
+        "-src/a.ts",
+        "\\ No newline at end of file",
+        "+/etc/passwd",
+        "\\ No newline at end of file",
+        "",
+      ].join("\n");
+
+    it("refuses the old-style timestamp trick that repoints a tracked symlink", async () => {
+      const dir = await withLink();
+      const stamp = " 2010-01-01 00:00:00 +0000";
+      const diff = retarget(`--- a/link${stamp}`, `+++ b/link${stamp}`, false);
+      // Proof the trick is real: git reads this as an edit of `link`.
+      await writeFile(join(dir, "..trick.patch"), diff);
+      expect(git(dir, "apply", "--numstat", "..trick.patch")).toContain("\tlink");
+      await rm(join(dir, "..trick.patch"));
+      expect(await applyContactDiff(dir, diff)).toMatchObject({ ok: false });
+      const headered = retarget(`--- a/link${stamp}`, `+++ b/link${stamp}`, true);
+      expect(await applyContactDiff(dir, headered)).toMatchObject({ ok: false });
+      expect(git(dir, "status", "--porcelain")).toBe("");
+    });
+
+    it("refuses a path tracked as a symlink even when the working tree holds a file", async () => {
+      const dir = await withLink();
+      await rm(join(dir, "link"));
+      await writeFile(join(dir, "link"), "src/a.ts");
+      const diff = retarget("--- a/link", "+++ b/link", true);
+      expect(await applyContactDiff(dir, diff)).toMatchObject({ ok: false, reason: "symlink" });
+      expect(await readFile(join(dir, "link"), "utf8")).toBe("src/a.ts");
+    });
+
+    it("refuses a symlinked parent of a path with a space in it", async () => {
+      const dir = await repo();
+      const outside = await mkdtemp(join(tmpdir(), "jarvis-apply-out-"));
+      dirs.push(outside);
+      await symlink(outside, join(dir, "my dir"));
+      expect(await applyContactDiff(dir, newFile("my dir/evil.txt"))).toMatchObject({
+        ok: false,
+        reason: "symlink",
+      });
+      expect(await readdir(outside)).toEqual([]);
+    });
+
+    it("still applies a plain new file whose name has a space", async () => {
+      const dir = await repo();
+      const diff = newFile("my file.txt").replace("+++ b/my file.txt", "+++ b/my file.txt\t");
+      expect(await applyContactDiff(dir, diff)).toEqual({ ok: true, paths: ["my file.txt"] });
+      expect(await readFile(join(dir, "my file.txt"), "utf8")).toBe("x\n");
+    });
+  });
+
   it("refuses a project that is not a repository root", async () => {
     const dir = await repo();
     expect(await applyContactDiff(join(dir, "src"), GOOD)).toMatchObject({

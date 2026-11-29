@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { looksLikePrompt, PROMPT_MARKERS, PROMPT_TAIL_CHARS, stripAnsi } from "./awaiting-input.js";
+import {
+  looksBusy,
+  looksLikePrompt,
+  PROMPT_MARKERS,
+  PROMPT_TAIL_CHARS,
+  stripAnsi,
+} from "./awaiting-input.js";
 
 describe("stripAnsi", () => {
   it("removes SGR (CSI) sequences", () => {
@@ -82,5 +88,13 @@ describe("looksLikePrompt", () => {
 describe("PROMPT_TAIL_CHARS", () => {
   it("is 2048", () => {
     expect(PROMPT_TAIL_CHARS).toBe(2_048);
+  });
+});
+
+describe("looksBusy", () => {
+  it("is true while the agent shows its interrupt hint, false at an idle prompt", () => {
+    expect(looksBusy("\u001b[2m✻ Thinking… (esc to interrupt)\u001b[0m\n")).toBe(true);
+    expect(looksBusy("Done.\n> \n? for shortcuts\n")).toBe(false);
+    expect(looksBusy("")).toBe(false);
   });
 });

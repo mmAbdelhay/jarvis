@@ -32,7 +32,13 @@ import type {
 import type { InvitePreview } from "@jarvis/platform";
 import type { IncomingRequest, Presence } from "./core/collab-peer.js";
 import type { AcceptResult, CollabStatus, CollabUpdate } from "./core/collab-service.js";
-import type { WorkResult, WorkSnapshot, WorkViewingText } from "./core/collab-work.js";
+import type {
+  WorkBody,
+  WorkResult,
+  WorkSnapshot,
+  WorkViewing,
+  WorkViewingText,
+} from "./core/collab-work.js";
 import type {
   JoinOutcome,
   RoomMessagesResult,
@@ -121,8 +127,11 @@ export type IpcChannels = {
   "collab:update": CollabUpdate;
   // Rooms (A1): the room list with per-host status. Forwarded to phones (reliable); never a token.
   "rooms:update": RoomsUpdate;
-  // B3: work cards (incoming), outgoing requests and shares; the whole snapshot each time.
+  // B3: work cards (incoming), outgoing requests and shares; a light snapshot each time
+  // (I7: no text, diff or reply bodies — those come from work:body per card).
   "work:update": WorkSnapshot;
+  // B3 (I7): incoming shares' list after new text arrived, at most twice a second; text via work:viewing.
+  "work:viewingUpdate": { viewing: WorkViewing[] };
   // People chat (B1): which conversation (or the list) changed; clients refetch. Forwarded to
   // phones (reliable). Never message text.
   "chat:update": ChatUpdate;
@@ -909,7 +918,7 @@ export type RendererApi = {
   workCards(): Promise<WorkSnapshot>;
   workApprove(input: { id: string; sessionId?: string; editedDiff?: string }): Promise<WorkResult>;
   workReject(input: { id: string }): Promise<WorkResult>;
-  workSendReply(input: { id: string; autoSend?: boolean }): Promise<WorkResult>;
+  workSendReply(input: { id: string }): Promise<WorkResult>;
   workSendMessage(input: { login: string; project: string; text: string }): Promise<WorkResult>;
   workProposeEdit(input: {
     login: string;
@@ -922,7 +931,10 @@ export type RendererApi = {
   ): Promise<WorkResult>;
   workShareStop(input: { id: string }): Promise<WorkResult>;
   workViewing(input?: { id?: string }): Promise<WorkViewingText[]>;
+  /** I7: one card's (or outgoing item's) text, reply and diff; undefined for an unknown id. */
+  workBody(input: { id: string }): Promise<WorkBody | undefined>;
   onWork(cb: (snapshot: WorkSnapshot) => void): void;
+  onWorkViewing(cb: (update: { viewing: WorkViewing[] }) => void): void;
   /** People chat (B1). Message text is a contact's untrusted text: render with textContent only.
    *  createGroup and filesOffer are desktop-only; the rest are readable/usable by a paired phone. */
   chatList(): Promise<ChatSummary[]>;

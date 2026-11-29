@@ -249,6 +249,8 @@ export const CHANNEL_POLICY = {
   "work:shareStart": "desktop-only",
   "work:shareStop": "remote",
   "work:viewing": "remote",
+  // I7: a card's bodies, fetched when it is opened.
+  "work:body": "remote",
   // People chat (B1): a phone may read, send, mark read and answer file offers. Creating a group
   // and offering a file (a laptop path) stay on the laptop in v1.
   "chat:list": "remote",
@@ -447,6 +449,7 @@ export const REMOTE_EFFECT = {
   "work:sendReply": "mutate",
   "work:shareStop": "mutate",
   "work:viewing": "read",
+  "work:body": "read",
   "chat:list": "read",
   "chat:messages": "read",
   "chat:send": "mutate",

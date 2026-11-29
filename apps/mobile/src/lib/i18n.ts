@@ -641,7 +641,15 @@ export const STRINGS = {
   "work.reject": { en: "Reject", ar: "رفض" },
   "work.apply": { en: "Apply", ar: "تطبيق" },
   "work.sendReply": { en: "Send reply", ar: "إرسال الرد" },
-  "work.decline": { en: "Decline", ar: "اعتذار" },
+  "work.decline": { en: "Decline", ar: "رفض" },
+  "work.truncated": {
+    en: "Open on the laptop to review the whole change.",
+    ar: "افتحه على الحاسوب لمراجعة التغيير كاملًا.",
+  },
+  "work.sensitive": {
+    en: "Can run code or change how the repository behaves:",
+    ar: "قد يشغّل شيفرة أو يغيّر سلوك المستودع:",
+  },
   "work.editOnLaptop": {
     en: "To change the diff before applying, use your laptop.",
     ar: "لتغيير الفرق قبل تطبيقه، استخدم حاسوبك.",
@@ -652,6 +660,11 @@ export const STRINGS = {
   "work.state.failed": { en: "Failed", ar: "فشل" },
   "work.state.expired": { en: "Expired", ar: "انتهت صلاحيته" },
   "work.state.applying": { en: "Applying…", ar: "جارٍ التطبيق…" },
+  "work.state.waitingIdle": {
+    en: "Waiting for the agent to be idle…",
+    ar: "بانتظار أن يتفرّغ الوكيل…",
+  },
+  "work.state.ended": { en: "Agent session ended", ar: "انتهت جلسة الوكيل" },
   "work.sharing": {
     en: "Sharing {title} with @{login}",
     ar: "تتم مشاركة {title} مع \u2066@{login}\u2069",
@@ -693,6 +706,10 @@ export const STRINGS = {
   "work.fail.offline": {
     en: "They are not reachable right now.",
     ar: "لا يمكن الوصول إليهم الآن.",
+  },
+  "work.fail.not-claude": {
+    en: "Messages only go to a Claude Code agent; this project's agent is not one.",
+    ar: "تُرسل الرسائل إلى وكيل Claude Code فقط، ووكيل هذا المشروع ليس كذلك.",
   },
   "work.fail.generic": { en: "That didn't work.", ar: "لم ينجح ذلك." },
   "collab.fail.malformed": {

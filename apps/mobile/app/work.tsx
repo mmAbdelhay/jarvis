@@ -16,7 +16,7 @@ import { useLanguage } from "@/lib/language-context";
 import { useRpcClient } from "@/lib/rpc-context";
 import { theme } from "@/lib/theme";
 import { diffLines } from "@/lib/work-diff";
-import { createWorkStore, type WorkCard, type WorkState } from "@/lib/work-store";
+import { createWorkStore, type WorkBody, type WorkCard, type WorkState } from "@/lib/work-store";
 
 // Wide layout: a root stack screen, so it draws the WideShell itself.
 export default function WorkRoute() {
@@ -37,6 +37,8 @@ const DONE_KEY: Partial<Record<WorkCard["state"], MessageKey>> = {
   failed: "work.state.failed",
   expired: "work.state.expired",
   applying: "work.state.applying",
+  "waiting-idle": "work.state.waitingIdle",
+  ended: "work.state.ended",
 };
 
 function Button(props: {
@@ -60,8 +62,7 @@ function Button(props: {
   );
 }
 
-function DiffView({ diff }: { diff: string }) {
-  const { lines, more } = diffLines(diff);
+function DiffView({ lines, more }: ReturnType<typeof diffLines>) {
   return (
     <ScrollView horizontal style={styles.diff}>
       <View>
@@ -88,13 +89,17 @@ function DiffView({ diff }: { diff: string }) {
 
 function CardView(props: {
   card: WorkCard;
+  body: WorkBody | undefined;
   busy: boolean;
   language: Language;
   store: ReturnType<typeof createWorkStore>;
 }) {
-  const { card, busy, language, store } = props;
+  const { card, body, busy, language, store } = props;
   const project = card.projectName;
   const done = DONE_KEY[card.state];
+  const diff = body?.diff === undefined ? undefined : diffLines(body.diff);
+  // I6: Apply only what the owner can see in full, once the body is here.
+  const applyBlocked = card.kind === "edit" && (diff === undefined || diff.truncated);
   return (
     <View style={styles.row}>
       <Text style={styles.rowTitle}>
@@ -102,15 +107,23 @@ function CardView(props: {
           ? t(language, "work.editFrom", { login: card.login, project, title: card.title ?? "" })
           : t(language, "work.msgFrom", { login: card.login, project })}
       </Text>
-      {card.kind === "agent-msg" && card.text !== undefined && (
+      {card.kind === "agent-msg" && body?.text !== undefined && (
         <Text selectable style={styles.mono}>
-          {card.text}
+          {body.text}
         </Text>
       )}
       {card.kind === "edit" && card.paths !== undefined && (
         <Text style={styles.meta}>{card.paths.join("\n")}</Text>
       )}
-      {card.kind === "edit" && card.diff !== undefined && <DiffView diff={card.diff} />}
+      {card.kind === "edit" && card.sensitive !== undefined && card.sensitive.length > 0 && (
+        <Text style={styles.error}>
+          {`${t(language, "work.sensitive")}\n${card.sensitive.join("\n")}`}
+        </Text>
+      )}
+      {card.kind === "edit" && diff !== undefined && <DiffView {...diff} />}
+      {card.kind === "edit" && card.state === "pending" && diff?.truncated === true && (
+        <Text style={styles.error}>{t(language, "work.truncated")}</Text>
+      )}
       {card.state === "waiting-reply" && (
         <Text style={styles.meta}>{t(language, "work.waiting")}</Text>
       )}
@@ -118,7 +131,7 @@ function CardView(props: {
         <>
           <Text style={styles.label}>{t(language, "work.agentReply")}</Text>
           <Text selectable style={styles.mono}>
-            {card.reply ?? ""}
+            {body?.reply ?? ""}
           </Text>
         </>
       )}
@@ -133,7 +146,7 @@ function CardView(props: {
           <>
             <Button
               label={t(language, card.kind === "edit" ? "work.apply" : "work.approve")}
-              disabled={busy}
+              disabled={busy || applyBlocked}
               onPress={() => void store.approve(card.id)}
             />
             <Button
@@ -151,7 +164,9 @@ function CardView(props: {
             onPress={() => void store.sendReply(card.id)}
           />
         )}
-        {(card.state === "reply-ready" || card.state === "waiting-reply") && (
+        {(card.state === "reply-ready" ||
+          card.state === "waiting-reply" ||
+          card.state === "waiting-idle") && (
           <Button
             label={t(language, "work.decline")}
             disabled={busy}
@@ -231,6 +246,7 @@ function WorkScreen() {
         <CardView
           key={card.id}
           card={card}
+          body={view.bodies[card.id]}
           busy={view.busy.includes(card.id)}
           language={language}
           store={store}

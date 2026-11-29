@@ -1,5 +1,11 @@
 import type { Contact } from "@jarvis/core";
-import type { WorkCard, WorkOutgoing, WorkSnapshot } from "../src/core/collab-work.js";
+import type {
+  WorkBody,
+  WorkCard,
+  WorkOutgoing,
+  WorkSnapshot,
+  WorkViewing,
+} from "../src/core/collab-work.js";
 import type { RendererApi } from "../src/ipc.js";
 import { renderWorkDiff } from "./work-diff.js";
 import { renderShareBanner, renderWorkViewer } from "./work-viewer.js";
@@ -12,6 +18,10 @@ import { renderShareBanner, renderWorkViewer } from "./work-viewer.js";
 //
 // No innerHTML anywhere: every word a contact sent (text, title, diff, reply,
 // share text) is assigned through textContent or a textarea's value.
+//
+// Fix round I7: the pushed snapshot is light; a card's text, diff and reply
+// are fetched with `work:body` when the card is shown or its state changes,
+// and the shares we receive update through `work:viewingUpdate`.
 
 type Api = Pick<
   RendererApi,
@@ -24,7 +34,9 @@ type Api = Pick<
   | "workShareStart"
   | "workShareStop"
   | "workViewing"
+  | "workBody"
   | "onWork"
+  | "onWorkViewing"
   | "collabContacts"
   | "collabProjects"
   | "listSessions"
@@ -72,7 +84,9 @@ const REASONS: Record<string, string> = {
   "git-dir": "The diff touches .git.",
   binary: "Binary patches are not accepted.",
   mode: "The diff changes a file mode that is not allowed.",
-  malformed: "That is not a unified diff.",
+  malformed: "That is not a unified diff with a diff --git header for every file.",
+  invisible: "The diff adds invisible or direction-changing characters.",
+  "not-claude": "Messages only go to a Claude Code agent; this project's agent is not one.",
   "too-large": "The diff is too large.",
   offline: "They are not reachable right now.",
   "not-a-contact": "Not one of your contacts.",
@@ -82,7 +96,13 @@ const REASONS: Record<string, string> = {
 };
 const reasonText = (reason: string): string => REASONS[reason] ?? "That didn't work.";
 
-const OPEN = new Set(["pending", "waiting-reply", "reply-ready", "applying"]);
+const OPEN = new Set(["pending", "waiting-idle", "waiting-reply", "reply-ready", "applying"]);
+
+const STATE_TEXT: Record<string, string> = {
+  "waiting-idle": "Waiting for the agent to be idle…",
+  "waiting-reply": "Waiting for your agent's reply…",
+  ended: "Agent session ended.",
+};
 
 export function renderWorkPanel(root: HTMLElement, api: Api): () => void {
   let disposed = false;
@@ -93,6 +113,28 @@ export function renderWorkPanel(root: HTMLElement, api: Api): () => void {
   const editing = new Map<string, string>();
   /** Card ids with a request in flight. */
   const busy = new Set<string>();
+  /** Fetched bodies, keyed by id, with the state they were fetched for. */
+  const bodies = new Map<string, { key: string; body: WorkBody | undefined }>();
+  const fetching = new Set<string>();
+  /** The session the owner picked for a pending message. */
+  const picked = new Map<string, string>();
+
+  /** The body for `id` as of `key` (its state); fetches it once and re-renders. */
+  const bodyOf = (id: string, key: string): WorkBody | undefined => {
+    const have = bodies.get(id);
+    if (have?.key !== key && !fetching.has(`${id}\n${key}`)) {
+      fetching.add(`${id}\n${key}`);
+      api
+        .workBody({ id })
+        .then((body) => {
+          bodies.set(id, { key, body });
+          if (!disposed) renderCards(true);
+        })
+        .catch(() => {})
+        .finally(() => fetching.delete(`${id}\n${key}`));
+    }
+    return have?.body;
+  };
   let contacts: Contact[] = [];
   let projectKeys: Array<{ name: string; key: string }> = [];
 
@@ -138,63 +180,97 @@ export function renderWorkPanel(root: HTMLElement, api: Api): () => void {
   function cardView(card: WorkCard): HTMLElement {
     const box = el("article", `work-card work-card--${card.state}`);
     const disabled = busy.has(card.id);
+    /** I6: Apply stays off until the owner can see the whole diff. */
+    let applyBlocked = false;
     const title =
       card.kind === "agent-msg"
         ? `@${card.login} → your agent in ${card.projectName}`
         : `@${card.login} proposes an edit to ${card.projectName}: ${card.title ?? ""}`;
     box.append(el("div", "work-card-title", title));
     const actions = el("div", "work-card-actions");
+    const body = bodyOf(card.id, `${card.state}:${card.hasReply === true}`);
     if (card.kind === "agent-msg") {
-      box.append(el("pre", "work-card-text", card.text ?? ""));
+      box.append(el("pre", "work-card-text", body?.text ?? ""));
       if (card.state === "pending") {
+        const targets = card.targets ?? [];
+        let target: HTMLSelectElement | undefined;
+        if (targets.length > 0) {
+          target = select(
+            targets.map((t) => [t.id, `Session: ${t.label}`]),
+            picked.get(card.id) ?? targets[0]?.id ?? "",
+          );
+          target.addEventListener("change", () => picked.set(card.id, target?.value ?? ""));
+          box.append(target);
+        } else {
+          box.append(el("div", "settings-note", "Approving starts this project's agent."));
+        }
         actions.append(
-          button("Approve", () => void act(card.id, () => api.workApprove({ id: card.id }))),
+          button("Approve", () => {
+            const sessionId = target?.value;
+            void act(card.id, () =>
+              api.workApprove(
+                sessionId === undefined || sessionId === ""
+                  ? { id: card.id }
+                  : { id: card.id, sessionId },
+              ),
+            );
+          }),
           button("Reject", () => void act(card.id, () => api.workReject({ id: card.id }))),
         );
-      } else if (card.state === "waiting-reply") {
-        box.append(el("div", "settings-note", "Waiting for your agent's reply…"));
+      } else if (card.state === "waiting-idle" || card.state === "waiting-reply") {
+        box.append(el("div", "settings-note", STATE_TEXT[card.state] ?? card.state));
         actions.append(
           button("Decline", () => void act(card.id, () => api.workReject({ id: card.id }))),
         );
       } else if (card.state === "reply-ready") {
         box.append(el("div", "settings-note", "Your agent's reply — review before sending:"));
-        box.append(el("pre", "work-card-reply", card.reply ?? ""));
+        box.append(el("pre", "work-card-reply", body?.reply ?? ""));
         actions.append(
           button("Send reply", () => void act(card.id, () => api.workSendReply({ id: card.id }))),
-          button(
-            "Send, and auto-send this conversation",
-            () => void act(card.id, () => api.workSendReply({ id: card.id, autoSend: true })),
-          ),
           button("Decline", () => void act(card.id, () => api.workReject({ id: card.id }))),
         );
       } else {
-        box.append(el("div", "settings-note", card.state));
+        box.append(el("div", "settings-note", STATE_TEXT[card.state] ?? card.state));
       }
     } else {
       if (card.paths !== undefined && card.paths.length > 0) {
         box.append(el("div", "settings-note", `Files: ${card.paths.join(", ")}`));
       }
+      if (card.sensitive !== undefined && card.sensitive.length > 0) {
+        box.append(
+          el(
+            "div",
+            "settings-note work-sensitive",
+            `Can run code or change how the repository behaves: ${card.sensitive.join(", ")}`,
+          ),
+        );
+      }
       const draft = editing.get(card.id);
-      const diff = renderWorkDiff(draft ?? card.diff ?? "", {
+      const diff = renderWorkDiff(draft ?? body?.diff ?? "", {
         editable: draft !== undefined && card.state === "pending",
       });
       const box2 = diff.element.querySelector("textarea");
       box2?.addEventListener("input", () => editing.set(card.id, box2.value));
       box.append(diff.element);
       if (card.state === "pending") {
+        if (diff.truncated) {
+          box.append(el("div", "settings-note", "Open Edit diff to review the whole change."));
+        }
+        applyBlocked = diff.truncated || body?.diff === undefined;
+        const applyButton = button("Apply", () => {
+          const edited = editing.get(card.id);
+          void act(card.id, () =>
+            api.workApprove(
+              edited === undefined ? { id: card.id } : { id: card.id, editedDiff: edited },
+            ),
+          ).then((ok) => {
+            if (ok) editing.delete(card.id);
+          });
+        });
         actions.append(
-          button("Apply", () => {
-            const edited = editing.get(card.id);
-            void act(card.id, () =>
-              api.workApprove(
-                edited === undefined ? { id: card.id } : { id: card.id, editedDiff: edited },
-              ),
-            ).then((ok) => {
-              if (ok) editing.delete(card.id);
-            });
-          }),
+          applyButton,
           button(draft === undefined ? "Edit diff" : "Discard edits", () => {
-            if (draft === undefined) editing.set(card.id, card.diff ?? "");
+            if (draft === undefined) editing.set(card.id, body?.diff ?? "");
             else editing.delete(card.id);
             renderCards(true);
           }),
@@ -206,18 +282,27 @@ export function renderWorkPanel(root: HTMLElement, api: Api): () => void {
       }
     }
     for (const b of actions.querySelectorAll("button")) b.disabled = disabled;
+    if (applyBlocked) {
+      for (const b of actions.querySelectorAll("button")) {
+        if (b.textContent === "Apply") b.disabled = true;
+      }
+    }
     if (actions.childElementCount > 0) box.append(actions);
     return box;
   }
 
   function outgoingView(item: WorkOutgoing): HTMLElement {
     const row = el("div", "work-outgoing-row");
+    const body =
+      item.kind === "agent-msg"
+        ? bodyOf(item.id, `${item.state}:${item.hasReply === true}`)
+        : undefined;
     const what =
       item.kind === "agent-msg"
-        ? `To @${item.login}'s agent: ${item.text ?? ""}`
+        ? `To @${item.login}'s agent: ${body?.text ?? ""}`
         : `Edit for @${item.login}: ${item.title ?? ""}`;
     row.append(el("div", undefined, what), el("div", "settings-note", item.state));
-    if (item.reply !== undefined) row.append(el("pre", "work-card-reply", item.reply));
+    if (body?.reply !== undefined) row.append(el("pre", "work-card-reply", body.reply));
     if (item.detail !== undefined) row.append(el("div", "settings-note", item.detail));
     return row;
   }
@@ -270,7 +355,16 @@ export function renderWorkPanel(root: HTMLElement, api: Api): () => void {
   const apply = (next: WorkSnapshot): void => {
     if (disposed) return;
     snapshot = next;
+    const live = new Set([...next.cards, ...next.outgoing].map((x) => x.id));
+    for (const id of bodies.keys()) if (!live.has(id)) bodies.delete(id);
+    for (const id of picked.keys()) if (!live.has(id)) picked.delete(id);
     renderCards();
+    void renderViewing();
+  };
+
+  const applyViewing = (viewing: WorkViewing[]): void => {
+    if (disposed) return;
+    snapshot = { ...snapshot, viewing };
     void renderViewing();
   };
 
@@ -403,6 +497,7 @@ export function renderWorkPanel(root: HTMLElement, api: Api): () => void {
   })();
 
   api.onWork(apply);
+  api.onWorkViewing((update) => applyViewing(update.viewing));
   api
     .workCards()
     .then(apply)

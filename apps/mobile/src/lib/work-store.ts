@@ -9,6 +9,10 @@
 // defensively field by field. Everything in a card is a contact's text or
 // their agent's output — attacker-controlled — so it is cleaned here, once,
 // at the parse boundary, and only ever rendered as <Text>.
+//
+// Fix round I7: the work:update snapshot is light; a card's text, reply and
+// diff come from `work:body`, fetched per card when it appears or changes
+// state, and the shares received update through `work:viewingUpdate`.
 
 import type { MessageKey } from "./i18n";
 import type { AppStateLike } from "./collab-store";
@@ -17,6 +21,7 @@ import type { RpcClient } from "./rpc-client";
 
 export type WorkCardState =
   | "pending"
+  | "waiting-idle"
   | "waiting-reply"
   | "reply-ready"
   | "applying"
@@ -24,7 +29,8 @@ export type WorkCardState =
   | "rejected"
   | "applied"
   | "failed"
-  | "expired";
+  | "expired"
+  | "ended";
 
 export type WorkCard = {
   id: string;
@@ -33,13 +39,15 @@ export type WorkCard = {
   projectName: string;
   state: WorkCardState;
   at: number;
-  text?: string;
-  reply?: string;
+  hasReply?: boolean;
   title?: string;
-  diff?: string;
   paths?: string[];
+  sensitive?: string[];
   detail?: string;
 };
+
+/** A card's bodies from `work:body`: text and reply cleaned; the diff as sent (capped), revealed when shown. */
+export type WorkBody = { text?: string; reply?: string; diff?: string };
 
 export type WorkShare = {
   id: string;
@@ -57,6 +65,8 @@ export type WorkState = {
   shares: WorkShare[];
   /** Shares contacts give this owner. */
   viewing: WorkViewing[];
+  /** Fetched card bodies by card id. */
+  bodies: Record<string, WorkBody>;
   /** The text of the share being watched (`watching`). */
   watching?: string;
   watchText: string;
@@ -87,15 +97,34 @@ const MAX_DIFF = 256 * 1024;
 const MAX_PATHS = 200;
 const MAX_VIEW_TEXT = 64 * 1024;
 
-const DROP_PATTERN = /[\u{061C}\u{200B}-\u{200F}\u{202A}-\u{202E}\u{2060}-\u{2069}\u{FEFF}]/gu;
-// biome-ignore lint/suspicious/noControlCharactersInRegex: deliberately matches control code points to strip them.
-const CONTROL_PATTERN = /[\x00-\x08\x0B-\x1F\x7F-\x9F]/g;
+// The laptop's invisible set (packages/core/src/collab/work.ts) spelled out
+// as ranges, since the phone's engine is not relied on for \\p{…}: format
+// characters (Cf), private use (Co), controls (Cc) other than newline and
+// tab, plus U+00AD, U+034F, Hangul fillers, Mongolian selectors, variation
+// selectors and Unicode tags.
+const INVISIBLE_SOURCE = [
+  "\\u{0000}-\\u{0008}\\u{000B}-\\u{001F}\\u{007F}-\\u{009F}",
+  "\\u{00AD}\\u{034F}\\u{0600}-\\u{0605}\\u{061C}\\u{06DD}\\u{070F}\\u{0890}\\u{0891}\\u{08E2}",
+  "\\u{115F}\\u{1160}\\u{180B}-\\u{180F}\\u{200B}-\\u{200F}\\u{202A}-\\u{202E}\\u{2060}-\\u{2064}",
+  "\\u{2066}-\\u{206F}\\u{3164}\\u{E000}-\\u{F8FF}\\u{FE00}-\\u{FE0F}\\u{FEFF}\\u{FFA0}\\u{FFF9}-\\u{FFFB}",
+  "\\u{110BD}\\u{110CD}\\u{13430}-\\u{1343F}\\u{1BCA0}-\\u{1BCA3}\\u{1D173}-\\u{1D17A}",
+  "\\u{E0000}-\\u{E007F}\\u{E0100}-\\u{E01EF}\\u{F0000}-\\u{FFFFD}\\u{100000}-\\u{10FFFD}",
+].join("");
+const INVISIBLE_PATTERN = new RegExp(`[${INVISIBLE_SOURCE}]`, "gu");
 
-/** Multi-line display text: bidi/invisible marks and control characters other
+/** Multi-line display text: invisible, bidi and control characters other
  *  than newline and tab dropped, capped (keeping the head). */
 export function cleanBlock(raw: string, max: number): string {
-  const text = raw.replace(DROP_PATTERN, "").replace(CONTROL_PATTERN, "");
+  const text = raw.replace(/\r\n/g, "\n").replace(INVISIBLE_PATTERN, "");
   return text.length > max ? text.slice(0, max) : text;
+}
+
+/** Each invisible character (tabs and newlines kept) shown as ⟨U+XXXX⟩. */
+export function revealInvisible(raw: string): string {
+  return raw.replace(
+    INVISIBLE_PATTERN,
+    (c) => `⟨U+${(c.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")}⟩`,
+  );
 }
 
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -104,6 +133,7 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 
 const CARD_STATES = new Set<string>([
   "pending",
+  "waiting-idle",
   "waiting-reply",
   "reply-ready",
   "applying",
@@ -112,6 +142,7 @@ const CARD_STATES = new Set<string>([
   "applied",
   "failed",
   "expired",
+  "ended",
 ]);
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 
@@ -137,22 +168,39 @@ export function parseCard(v: unknown): WorkCard | undefined {
     state: v.state as WorkCardState,
     at: typeof v.at === "number" ? v.at : 0,
   };
-  const text = optBlock(v.text, MAX_TEXT);
-  const reply = optBlock(v.reply, MAX_TEXT);
-  const diff = optBlock(v.diff, MAX_DIFF);
   const detail = optBlock(v.detail, 500);
-  if (text !== undefined) card.text = text;
-  if (reply !== undefined) card.reply = reply;
-  if (diff !== undefined) card.diff = diff;
   if (detail !== undefined) card.detail = detail;
+  if (v.hasReply === true) card.hasReply = true;
   if (typeof v.title === "string") card.title = clean(v.title, 120);
-  if (Array.isArray(v.paths))
-    card.paths = v.paths
-      .filter((p): p is string => typeof p === "string")
-      .slice(0, MAX_PATHS)
-      .map((p) => clean(p, 300));
+  const paths = pathList(v.paths);
+  if (paths !== undefined) card.paths = paths;
+  const sensitive = pathList(v.sensitive);
+  if (sensitive !== undefined) card.sensitive = sensitive;
   return card;
 }
+
+function pathList(v: unknown): string[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  return v
+    .filter((p): p is string => typeof p === "string")
+    .slice(0, MAX_PATHS)
+    .map((p) => clean(p, 300));
+}
+
+/** A `work:body` answer for card `id`, or undefined when it is not one. */
+export function parseBody(v: unknown, id: string): WorkBody | undefined {
+  if (!isRecord(v) || v.id !== id) return undefined;
+  const body: WorkBody = {};
+  const text = optBlock(v.text, MAX_TEXT);
+  const reply = optBlock(v.reply, MAX_TEXT);
+  if (text !== undefined) body.text = text;
+  if (reply !== undefined) body.reply = reply;
+  if (typeof v.diff === "string") body.diff = v.diff.slice(0, MAX_DIFF);
+  return body;
+}
+
+/** Cards whose body is worth fetching: the open ones the owner acts on. */
+const BODY_STATES = new Set(["pending", "waiting-idle", "waiting-reply", "reply-ready"]);
 
 function parseShare(v: unknown): WorkShare | undefined {
   if (
@@ -184,6 +232,10 @@ function list<T>(v: unknown, parse: (item: unknown) => T | undefined): T[] | und
   return out;
 }
 
+export function parseViewingList(v: unknown): WorkViewing[] | undefined {
+  return isRecord(v) ? list(v.viewing, parseViewing) : undefined;
+}
+
 export function parseSnapshot(
   v: unknown,
 ): Pick<WorkState, "cards" | "shares" | "viewing"> | undefined {
@@ -209,6 +261,8 @@ const REASON_KEY: Record<string, MessageKey> = {
   mode: "work.fail.refused",
   malformed: "work.fail.refused",
   "too-large": "work.fail.refused",
+  invisible: "work.fail.refused",
+  "not-claude": "work.fail.not-claude",
   offline: "work.fail.offline",
 };
 
@@ -224,15 +278,19 @@ export function createWorkStore(deps: { client: RpcClient; appState?: AppStateLi
     cards: [],
     shares: [],
     viewing: [],
+    bodies: {},
     watchText: "",
     busy: [],
   };
+  /** The state each body was fetched for, by card id. */
+  const bodyKeys = new Map<string, string>();
   let visible = false;
   let attached = false;
   let generation = 0;
   let watchedSeq = Number.NaN;
   let watchInFlight = false;
   let unsubscribePush: (() => void) | undefined;
+  let unsubscribeViewing: (() => void) | undefined;
   let unsubscribeState: (() => void) | undefined;
   let appStateSub: { remove(): void } | undefined;
 
@@ -241,16 +299,49 @@ export function createWorkStore(deps: { client: RpcClient; appState?: AppStateLi
     for (const listener of [...listeners]) listener(state);
   }
 
+  function applyViewing(viewing: WorkViewing[], rest: Partial<WorkState> = {}): void {
+    const watching =
+      state.watching !== undefined && viewing.some((v) => v.id === state.watching)
+        ? state.watching
+        : undefined;
+    setState({ ...rest, viewing, watching, ...(watching === undefined ? { watchText: "" } : {}) });
+    refreshWatch();
+  }
+
   function applySnapshot(value: unknown): boolean {
     const parsed = parseSnapshot(value);
     if (parsed === undefined) return false;
-    const watching =
-      state.watching !== undefined && parsed.viewing.some((v) => v.id === state.watching)
-        ? state.watching
-        : undefined;
-    setState({ ...parsed, watching, ...(watching === undefined ? { watchText: "" } : {}) });
-    refreshWatch();
+    const ids = new Set(parsed.cards.map((c) => c.id));
+    const bodies: Record<string, WorkBody> = {};
+    for (const [id, body] of Object.entries(state.bodies)) if (ids.has(id)) bodies[id] = body;
+    for (const id of [...bodyKeys.keys()]) if (!ids.has(id)) bodyKeys.delete(id);
+    applyViewing(parsed.viewing, { cards: parsed.cards, shares: parsed.shares, bodies });
+    fetchBodies();
     return true;
+  }
+
+  /** Fetches the body of each open card whose state moved since its last fetch. */
+  function fetchBodies(): void {
+    if (!attached) return;
+    const gen = generation;
+    for (const card of state.cards) {
+      if (!BODY_STATES.has(card.state)) continue;
+      const key = `${card.state}:${card.hasReply === true}`;
+      if (bodyKeys.get(card.id) === key) continue;
+      bodyKeys.set(card.id, key);
+      void deps.client
+        .call("work:body", [{ id: card.id }], { whenNotOpen: "reject" })
+        .then((result) => {
+          if (!attached || gen !== generation) return;
+          const body = result.ok ? parseBody(result.value, card.id) : undefined;
+          if (body === undefined) {
+            if (bodyKeys.get(card.id) === key) bodyKeys.delete(card.id);
+            return;
+          }
+          if (!state.cards.some((c) => c.id === card.id)) return;
+          setState({ bodies: { ...state.bodies, [card.id]: body } });
+        });
+    }
   }
 
   function attach(): void {
@@ -261,6 +352,12 @@ export function createWorkStore(deps: { client: RpcClient; appState?: AppStateLi
       if (attached) applySnapshot(payload);
     });
     deps.client.subscribe("work:update");
+    unsubscribeViewing = deps.client.onPush("work:viewingUpdate", (payload) => {
+      if (!attached) return;
+      const viewing = parseViewingList(payload);
+      if (viewing !== undefined) applyViewing(viewing);
+    });
+    deps.client.subscribe("work:viewingUpdate");
     unsubscribeState = deps.client.onState((s) => {
       if (s === "open") load();
     });
@@ -272,7 +369,12 @@ export function createWorkStore(deps: { client: RpcClient; appState?: AppStateLi
     attached = false;
     generation += 1;
     deps.client.unsubscribe("work:update");
+    deps.client.unsubscribe("work:viewingUpdate");
     unsubscribePush?.();
+    unsubscribeViewing?.();
+    unsubscribeViewing = undefined;
+    // A re-attach reads every body again.
+    bodyKeys.clear();
     unsubscribeState?.();
     unsubscribePush = undefined;
     unsubscribeState = undefined;

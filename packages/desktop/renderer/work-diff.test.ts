@@ -36,6 +36,17 @@ describe("renderWorkDiff", () => {
     const view = renderWorkDiff(long);
     expect(view.element.querySelectorAll(".work-diff-line")).toHaveLength(MAX_DIFF_LINES);
     expect(view.element.textContent).toContain("10 more lines");
+    expect(view.truncated).toBe(true);
+    expect(renderWorkDiff(DIFF).truncated).toBe(false);
+  });
+
+  it("shows bidi and invisible characters visibly, tabs kept", () => {
+    const diff = " a\u202eb\u200bc\u{e0041}\td\n-x\u00ady\n";
+    const lines = [...renderWorkDiff(diff).element.querySelectorAll(".work-diff-line")];
+    expect(lines.map((l) => l.textContent)).toEqual([
+      " a⟨U+202E⟩b⟨U+200B⟩c⟨U+E0041⟩\td",
+      "-x⟨U+00AD⟩y",
+    ]);
   });
 
   it("lets the owner edit the diff in a text box when editable", () => {

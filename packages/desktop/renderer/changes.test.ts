@@ -241,6 +241,8 @@ function stubJarvis(overrides: Partial<RendererApi>): RendererApi {
     workShareStop: vi.fn(async () => ({ ok: true as const })),
     workViewing: vi.fn(async () => []),
     onWork: vi.fn(),
+    onWorkViewing: vi.fn(),
+    workBody: vi.fn(async () => undefined),
     chatList: vi.fn(async () => []),
     chatMessages: vi.fn(async () => []),
     chatSend: vi.fn(async () => ({ conv: "c", id: "i" })),

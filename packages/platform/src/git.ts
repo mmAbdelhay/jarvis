@@ -419,6 +419,63 @@ export async function gitTopLevel(
  * tree are refused by git itself (no `--unsafe-paths`), and so is writing
  * beyond a symbolic link; the caller still validates the patch first.
  */
+/**
+ * The paths `git apply` itself would touch for `patchFile` in `repoPath`
+ * (`git apply --numstat -z --summary`), so a caller checks the paths git
+ * edits rather than its own reading of the patch. `undefined` when git
+ * cannot read the patch.
+ */
+export async function gitApplyPaths(
+  repoPath: string,
+  patchFile: string,
+  timeoutMs: number = DEFAULT_GIT_TIMEOUT_MS,
+): Promise<string[] | undefined> {
+  try {
+    const git = simpleGit(repoPath, { timeout: { block: timeoutMs } });
+    const out = await git.raw(["apply", "--numstat", "-z", "--summary", patchFile]);
+    const fields = out.split("\0");
+    // The --summary text follows the last NUL; it repeats what numstat lists.
+    fields.pop();
+    const paths: string[] = [];
+    for (let i = 0; i < fields.length; i++) {
+      const m = /^(?:\d+|-)\t(?:\d+|-)\t([\s\S]*)$/.exec(fields[i] ?? "");
+      if (m === null) return undefined;
+      if (m[1] !== "") {
+        paths.push(m[1] as string);
+        continue;
+      }
+      // A rename in -z form: an empty path, then the old and new paths.
+      const from = fields[i + 1];
+      const to = fields[i + 2];
+      if (from === undefined || to === undefined) return undefined;
+      paths.push(from, to);
+      i += 2;
+    }
+    return paths;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Index paths recorded as symlinks (mode 120000), from `git ls-files -s -z`. */
+export async function gitSymlinkPaths(
+  repoPath: string,
+  timeoutMs: number = DEFAULT_GIT_TIMEOUT_MS,
+): Promise<Set<string> | undefined> {
+  try {
+    const git = simpleGit(repoPath, { timeout: { block: timeoutMs } });
+    const out = await git.raw(["ls-files", "-s", "-z"]);
+    const links = new Set<string>();
+    for (const entry of out.split("\0")) {
+      const tab = entry.indexOf("\t");
+      if (tab > 0 && entry.startsWith("120000 ")) links.add(entry.slice(tab + 1));
+    }
+    return links;
+  } catch {
+    return undefined;
+  }
+}
+
 export async function gitApplyPatch(
   repoPath: string,
   patchFile: string,

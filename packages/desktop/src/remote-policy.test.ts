@@ -199,6 +199,7 @@ describe("remote policy", () => {
         "work:sendReply",
         "work:shareStop",
         "work:viewing",
+        "work:body",
       ]),
     );
     expect(isRemoteAllowed("work:sendMessage")).toBe(false);
@@ -242,6 +243,7 @@ describe("remote policy", () => {
     ["work:sendReply", "always"],
     ["work:shareStop", "always"],
     ["work:viewing", "never"],
+    ["work:body", "never"],
     ["rooms:list", "never"],
     ["chat:list", "never"],
     ["chat:messages", "never"],

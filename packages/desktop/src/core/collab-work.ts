@@ -16,7 +16,10 @@ import {
   createTerminalText,
   decide,
   EDIT_PROPOSE_PER_MINUTE,
+  envelopeNonce,
   isProjectKey,
+  looksBusy,
+  looksLikePrompt,
   MAX_AGENT_TEXT,
   MAX_DETAIL,
   MAX_DIFF_BYTES,
@@ -24,8 +27,10 @@ import {
   MAX_SHARE_CHUNK,
   MAX_TITLE,
   parseWorkFrame,
+  PROMPT_TAIL_CHARS,
   roleFor,
   SHARE_BYTES_PER_SECOND,
+  sensitivePaths,
   serializeWorkFrame,
   validateDiff,
   WORK_LABEL,
@@ -34,19 +39,26 @@ import {
 import type { PeerLink } from "@jarvis/platform";
 import type { ApplyResult } from "./collab-apply.js";
 
-/** How long a session's output must stay quiet before what it printed is offered as the reply. */
+/** How long a session's output must stay quiet before its transcript is read for the reply. */
 export const REPLY_QUIET_MS = 3000;
-/** A reply still being written after this long is offered as it stands. */
+/** A reply still being written after this long is offered as it stands, and capture ends. */
 export const REPLY_MAX_MS = 10 * 60_000;
-/** A session Jarvis just started gets this much quiet before the message is pasted in. */
-export const START_QUIET_MS = 800;
+/** I4: output quiet this long, with no busy or permission prompt showing, counts as idle. */
+export const IDLE_QUIET_MS = 1500;
+/** I4: a message waits at most this long for its agent to be idle, then expires. */
+export const HOLD_MAX_MS = 10 * 60_000;
+/** How often held messages and live captures are checked. */
+export const WORK_POLL_MS = 500;
+/** I7: viewing updates reach the renderer and phone at most twice a second. */
+export const VIEWING_PUSH_MS = 500;
+/** One share-offer notification per contact per this long. */
+export const SHARE_NOTIFY_MS = 30_000;
 /** Pending cards one contact may have at a time. */
 export const MAX_PENDING_PER_CONTACT = 20;
 /** Cards kept in total; the oldest finished ones go first. */
 export const MAX_CARDS = 100;
 /** Inbound work frames per link per 10 s; more are dropped. */
 const LINK_FRAMES_PER_10S = 200;
-const RAW_CAPTURE_CHARS = 64 * 1024;
 /** R-B3-4: one share-data per tick; 4 ticks a second keeps a share at 64 KiB/s. */
 export const SHARE_TICK_MS = 250;
 const SHARE_TICK_BYTES = Math.min(MAX_SHARE_CHUNK, (SHARE_BYTES_PER_SECOND * SHARE_TICK_MS) / 1000);
@@ -60,6 +72,8 @@ export const VIEWING_TEXT_CHARS = 32 * 1024;
 
 export type WorkCardState =
   | "pending"
+  /** I4: approved, held until the agent sits idle at its prompt. */
+  | "waiting-idle"
   | "waiting-reply"
   | "reply-ready"
   | "applying"
@@ -67,9 +81,17 @@ export type WorkCardState =
   | "rejected"
   | "applied"
   | "failed"
-  | "expired";
+  | "expired"
+  /** The agent session ended before a reply was ready. */
+  | "ended";
 
-/** An incoming request, as the owner's desktop and phone see it. */
+/** A live Claude Code session a pending message could go to, most recent first. */
+export type WorkTarget = { id: string; label: string };
+
+/**
+ * An incoming request, as the owner's desktop and phone see it. I7: light —
+ * the text, diff and reply bodies come from `work:body`, one card at a time.
+ */
 export type WorkCard = {
   id: string;
   kind: "agent-msg" | "edit";
@@ -78,21 +100,22 @@ export type WorkCard = {
   projectName: string;
   state: WorkCardState;
   at: number;
-  /** agent-msg: the contact's text, cleaned. */
-  text?: string;
   /** agent-msg: the session it went to, once approved. */
   sessionId?: string;
-  /** agent-msg: what the agent printed, for the owner to review before sending. */
-  reply?: string;
+  /** agent-msg, pending: the live Claude Code sessions the owner may pick, most recent first. */
+  targets?: WorkTarget[];
+  /** agent-msg: a reply is ready to review (its text is in the body). */
+  hasReply?: boolean;
   /** edit */
   title?: string;
-  diff?: string;
   paths?: string[];
+  /** edit: the paths that can run code or change repository behaviour. */
+  sensitive?: string[];
   /** edit: why it failed (git's own message; the owner's eyes only). */
   detail?: string;
 };
 
-/** Something we sent a contact, and what came back. */
+/** Something we sent a contact, and what came back. Light, like a card. */
 export type WorkOutgoing = {
   id: string;
   kind: "agent-msg" | "edit";
@@ -100,10 +123,20 @@ export type WorkOutgoing = {
   project: string;
   state: "sent" | "replied" | "declined" | "applied" | "rejected" | "failed";
   at: number;
-  text?: string;
   title?: string;
-  reply?: string;
+  hasReply?: boolean;
   detail?: string;
+};
+
+/** I7: a card's or an outgoing item's bodies, fetched on demand. */
+export type WorkBody = {
+  id: string;
+  /** agent-msg: the contact's text (or ours), cleaned. */
+  text?: string;
+  /** agent-msg: the reply (ours to review, or theirs). */
+  reply?: string;
+  /** edit: the proposed diff. */
+  diff?: string;
 };
 
 /** A view-only share this owner is giving a contact. */
@@ -146,7 +179,13 @@ export type WorkSession = {
   projectPath: string;
   state: string;
   lastActivityAt: number;
+  summary?: string;
+  /** I4: a Claude Code agent (vendor anthropic, or a command named claude*). Nothing else gets a message. */
+  claude: boolean;
 };
+
+/** One transcript turn, as `session:transcript` reads it. */
+export type WorkTurn = { role: "user" | "assistant"; text: string };
 
 export type WorkProject = { name: string; path: string; key?: string };
 
@@ -158,8 +197,10 @@ export type WorkDeps = {
   sessions: {
     list(): WorkSession[];
     write(id: string, data: string): void;
-    /** Starts the project's routed agent; throws when it cannot. */
+    /** Starts the project's routed agent; throws when it cannot (`not-claude` for any other agent). */
     start(projectName: string): { id: string };
+    /** I5: the session's transcript turns, the same source as `session:transcript`. */
+    transcript(id: string): Promise<WorkTurn[]>;
     onOutput(listener: (output: { sessionId: string; chunk: string }) => void): () => void;
     /** The session's retained output, for a new viewer. */
     backlog(id: string): string;
@@ -175,6 +216,8 @@ export type WorkDeps = {
   /** The desktop notification (and phone push). Never carries a contact's text. */
   notify(body: string): void;
   push(snapshot: WorkSnapshot): void;
+  /** I7: incoming shares changed (new text); throttled to VIEWING_PUSH_MS. */
+  pushViewing(viewing: WorkViewing[]): void;
   now(): number;
   timers: {
     setTimeout(fn: () => void, ms: number): unknown;
@@ -189,6 +232,8 @@ export type WorkService = {
   snapshot(): WorkSnapshot;
   cards(): WorkCard[];
   outgoing(): WorkOutgoing[];
+  /** I7: one card's or outgoing item's bodies; undefined for an unknown id. */
+  body(input: unknown): WorkBody | undefined;
   approve(input: unknown): Promise<WorkResult>;
   reject(input: unknown): Promise<WorkResult>;
   sendReply(input: unknown): Promise<WorkResult>;
@@ -207,20 +252,26 @@ export type WorkService = {
 
 type Capture = {
   sessionId: string;
-  envelope: string;
-  text: { push(chunk: string): string };
-  raw: string;
+  /** The envelope's marker nonce: the reply is the agent's turns after it. */
+  nonce: string;
   quiet: unknown;
   max: unknown;
+  /** Bumped per transcript read, so a late read cannot overwrite a newer one. */
+  reads: number;
 };
 
 type CardEntry = {
   card: WorkCard;
+  body: WorkBody;
   /** The id the contact chose; frames back to them carry it. */
   remoteId: string;
   mbox: string;
   capture?: Capture;
+  /** waiting-idle: when the hold started. */
+  heldAt?: number;
 };
+
+const BODY_KEYS = ["text", "reply", "diff"] as const;
 
 type ShareEntry = {
   share: WorkShare;
@@ -252,7 +303,12 @@ const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 const LIVE = (s: WorkSession): boolean => s.state !== "done" && s.state !== "dead";
 /** Card states that can still change; a lost role expires them. */
-const OPEN_STATES: readonly WorkCardState[] = ["pending", "waiting-reply", "reply-ready"];
+const OPEN_STATES: readonly WorkCardState[] = [
+  "pending",
+  "waiting-idle",
+  "waiting-reply",
+  "reply-ready",
+];
 type Action = "message-agent" | "propose-edit" | "apply-edit";
 
 export function createWorkService(deps: WorkDeps): WorkService {
@@ -262,8 +318,11 @@ export function createWorkService(deps: WorkDeps): WorkService {
   const attached = new WeakSet<PeerLink>();
   const agentRate = createRateWindow(AGENT_MSG_PER_MINUTE, 60_000, deps.now);
   const editRate = createRateWindow(EDIT_PROPOSE_PER_MINUTE, 60_000, deps.now);
-  /** login + session the owner turned "auto-send replies" on for. */
-  const autoSend = new Set<string>();
+  const outgoingBodies = new Map<string, WorkBody>();
+  /** When each session last printed anything, for the idle check. */
+  const lastOutput = new Map<string, number>();
+  /** Last share-offer notification per contact. */
+  const shareNotified = new Map<string, number>();
   const shares = new Map<string, ShareEntry>();
   const viewings = new Map<string, WorkViewingText>();
   let closed = false;
@@ -281,15 +340,33 @@ export function createWorkService(deps: WorkDeps): WorkService {
     return c === undefined ? "deny" : decide(roleFor(c, project), action);
   };
 
+  const targetsFor = (projectName: string): WorkTarget[] =>
+    liveSessionsFor(projectName).map((s) => ({
+      id: s.id,
+      label: cleanTitle(s.summary ?? "") || s.id.slice(0, 8),
+    }));
   const snapshot = (): WorkSnapshot => ({
-    cards: [...cards.values()].map((e) => ({ ...e.card })).sort((a, b) => b.at - a.at),
+    cards: [...cards.values()]
+      .map((e) => {
+        const card = { ...e.card };
+        if (card.kind === "agent-msg" && card.state === "pending") {
+          card.targets = targetsFor(card.projectName);
+        }
+        return card;
+      })
+      .sort((a, b) => b.at - a.at),
     outgoing: [...outgoing.values()].map((o) => ({ ...o })).sort((a, b) => b.at - a.at),
     shares: [...shares.values()].map((e) => ({ ...e.share })).sort((a, b) => b.at - a.at),
     viewing: [...viewings.values()].map(({ text: _text, ...v }) => v).sort((a, b) => b.at - a.at),
   });
   const push = (): void => {
-    if (!closed) deps.push(snapshot());
+    if (closed) return;
+    deps.push(snapshot());
+    schedulePoll();
   };
+
+  const viewingList = (): WorkViewing[] =>
+    [...viewings.values()].map(({ text: _text, ...v }) => v).sort((a, b) => b.at - a.at);
 
   function prune(): void {
     if (cards.size <= MAX_CARDS) return;
@@ -302,7 +379,10 @@ export function createWorkService(deps: WorkDeps): WorkService {
     }
     if (outgoing.size > MAX_CARDS) {
       const old = [...outgoing.values()].sort((a, b) => a.at - b.at);
-      for (const o of old.slice(0, outgoing.size - MAX_CARDS)) outgoing.delete(o.id);
+      for (const o of old.slice(0, outgoing.size - MAX_CARDS)) {
+        outgoing.delete(o.id);
+        outgoingBodies.delete(o.id);
+      }
     }
   }
 
@@ -336,108 +416,163 @@ export function createWorkService(deps: WorkDeps): WorkService {
     entry.capture = undefined;
   }
 
-  /** What the agent printed, minus the echo of the pasted envelope; the tail, capped. */
-  function replyText(capture: Capture): string {
-    const echoed = new Set(
-      capture.envelope
-        .split("\n")
-        .map((l) => l.trim())
-        .filter((l) => l !== ""),
-    );
-    const lines = capture.raw
-      .split("\n")
-      .map((l) => l.replace(/\s+$/, ""))
-      .filter((l) => !echoed.has(l.trim()))
-      .filter((l) => !/^\s*\[(?:Message from|End of message from) @/.test(l));
-    const text = lines
-      .join("\n")
+  /**
+   * I5: the reply is the agent's transcript turns after the user turn that
+   * carries this envelope's nonce, joined, cleaned and capped. Never the pty
+   * screen, which can show anything the session printed.
+   */
+  function replyFrom(turns: WorkTurn[], nonce: string): string {
+    const marker = `#${nonce}`;
+    let at = -1;
+    for (let i = turns.length - 1; i >= 0; i--) {
+      const t = turns[i];
+      if (t?.role === "user" && t.text.includes(marker)) {
+        at = i;
+        break;
+      }
+    }
+    if (at === -1) return "";
+    const said: string[] = [];
+    for (const t of turns.slice(at + 1)) {
+      if (t.role === "user") break;
+      if (t.text.trim() !== "") said.push(t.text.trim());
+    }
+    const text = cleanAgentText(said.join("\n\n"), Number.MAX_SAFE_INTEGER)
       .replace(/\n{3,}/g, "\n\n")
       .trim();
-    return cleanAgentText(text, Number.MAX_SAFE_INTEGER).slice(-MAX_REPLY_TEXT);
+    return text.length > MAX_REPLY_TEXT ? text.slice(0, MAX_REPLY_TEXT) : text;
   }
 
-  function settle(entry: CardEntry, final: boolean): void {
+  async function settle(entry: CardEntry, final: boolean): Promise<void> {
     const c = entry.capture;
     if (!c) return;
-    const text = replyText(c);
-    if (text === "" && !final) return;
-    const first = entry.card.state === "waiting-reply";
-    entry.card.reply = text;
-    entry.card.state = "reply-ready";
-    if (final) {
-      deps.timers.clearTimeout(c.quiet);
+    const read = ++c.reads;
+    let turns: WorkTurn[];
+    try {
+      turns = await deps.sessions.transcript(c.sessionId);
+    } catch {
+      turns = [];
     }
-    const conv = `${entry.card.login}\n${c.sessionId}`;
-    if (autoSend.has(conv) && text !== "") {
-      void sendReplyFor(entry);
+    // Sent, expired, ended or re-read while this one was in flight.
+    if (entry.capture !== c || c.reads !== read) return;
+    const text = replyFrom(turns, c.nonce);
+    if (final) stopCapture(entry);
+    if (text === "" || text === entry.body.reply) {
+      if (final && entry.card.state === "waiting-reply") push();
       return;
     }
+    const first = entry.card.state === "waiting-reply";
+    entry.body.reply = text;
+    entry.card.hasReply = true;
+    entry.card.state = "reply-ready";
     if (first) deps.notify(`Your agent replied to @${entry.card.login}: review before sending`);
     push();
   }
 
   function onSessionOutput(output: { sessionId: string; chunk: string }): void {
+    lastOutput.set(output.sessionId, deps.now());
     for (const entry of cards.values()) {
       const c = entry.capture;
       // Only the session the owner approved for this message (Review Focus 4).
       if (!c || c.sessionId !== output.sessionId) continue;
-      c.raw = (c.raw + c.text.push(output.chunk)).slice(-RAW_CAPTURE_CHARS);
       deps.timers.clearTimeout(c.quiet);
-      c.quiet = deps.timers.setTimeout(() => settle(entry, false), REPLY_QUIET_MS);
+      c.quiet = deps.timers.setTimeout(() => void settle(entry, false), REPLY_QUIET_MS);
     }
   }
   const offOutput = deps.sessions.onOutput(onSessionOutput);
 
-  function startCapture(entry: CardEntry, sessionId: string, envelope: string): void {
-    stopCapture(entry);
-    const capture: Capture = {
-      sessionId,
-      envelope,
-      text: createTerminalText(),
-      raw: "",
-      quiet: undefined,
-      max: undefined,
-    };
-    capture.max = deps.timers.setTimeout(() => settle(entry, true), REPLY_MAX_MS);
-    entry.capture = capture;
-  }
-
   /** R-B3-1: the message goes in as one bracketed paste, then Enter. */
   function inject(entry: CardEntry, sessionId: string): void {
-    const envelope = buildEnvelope(entry.card.login, entry.card.text ?? "");
-    startCapture(entry, sessionId, envelope);
+    const nonce = envelopeNonce();
+    const envelope = buildEnvelope(entry.card.login, entry.body.text ?? "", nonce);
+    stopCapture(entry);
+    const capture: Capture = { sessionId, nonce, quiet: undefined, max: undefined, reads: 0 };
+    capture.max = deps.timers.setTimeout(() => void settle(entry, true), REPLY_MAX_MS);
+    entry.capture = capture;
+    entry.heldAt = undefined;
     deps.sessions.write(sessionId, `\u001b[200~${envelope}\u001b[201~`);
     deps.timers.setTimeout(() => {
-      if (entry.capture?.sessionId === sessionId) deps.sessions.write(sessionId, "\r");
+      if (entry.capture === capture) deps.sessions.write(sessionId, "\r");
     }, 150);
     entry.card.sessionId = sessionId;
     entry.card.state = "waiting-reply";
   }
 
-  /** Waits for a just-started agent to finish drawing, then injects. */
-  function injectWhenReady(entry: CardEntry, sessionId: string): void {
-    let timer: unknown;
-    const arm = () => {
-      deps.timers.clearTimeout(timer);
-      timer = deps.timers.setTimeout(() => {
-        off();
-        if (entry.card.state !== "waiting-reply" || entry.card.sessionId !== sessionId) return;
-        inject(entry, sessionId);
-        push();
-      }, START_QUIET_MS);
-    };
-    const off = deps.sessions.onOutput((o) => {
-      if (o.sessionId === sessionId) arm();
-    });
-    entry.card.sessionId = sessionId;
-    entry.card.state = "waiting-reply";
-    arm();
+  /**
+   * I4: idle at its own prompt — a live Claude Code session whose output has
+   * been quiet for IDLE_QUIET_MS and whose screen shows neither its busy hint
+   * nor a permission prompt (typing there would answer the prompt).
+   */
+  function idle(session: WorkSession): boolean {
+    if (!LIVE(session) || !session.claude) return false;
+    const last = lastOutput.get(session.id);
+    if (last !== undefined && deps.now() - last < IDLE_QUIET_MS) return false;
+    let tail: string;
+    try {
+      tail = deps.sessions.backlog(session.id).slice(-PROMPT_TAIL_CHARS);
+    } catch {
+      return false;
+    }
+    // Nothing drawn yet (a session just started) is not a prompt.
+    if (tail.trim() === "") return false;
+    return !looksBusy(tail) && !looksLikePrompt(tail);
   }
 
-  function liveSessionsFor(project: WorkProject): WorkSession[] {
+  /** Approved: held until the session is idle, then injected. */
+  function deliver(entry: CardEntry, sessionId: string): void {
+    entry.card.sessionId = sessionId;
+    entry.card.state = "waiting-idle";
+    entry.heldAt = deps.now();
+    // A session that is already idle takes the message now.
+    check();
+  }
+
+  let pollTimer: unknown;
+  function schedulePoll(): void {
+    if (closed || pollTimer !== undefined) return;
+    const busy = [...cards.values()].some(
+      (e) => e.card.state === "waiting-idle" || e.capture !== undefined,
+    );
+    if (!busy) return;
+    pollTimer = deps.timers.setTimeout(() => {
+      pollTimer = undefined;
+      check();
+    }, WORK_POLL_MS);
+  }
+
+  /** Held messages go in once idle or expire; a capture ends with its session. */
+  function check(): void {
+    if (closed) return;
+    let changed = false;
+    const list = deps.sessions.list();
+    for (const entry of cards.values()) {
+      const held = entry.card.state === "waiting-idle";
+      if (!held && entry.capture === undefined) continue;
+      const id = held ? entry.card.sessionId : entry.capture?.sessionId;
+      const session = list.find((s) => s.id === id);
+      if (session === undefined || !LIVE(session) || !session.claude) {
+        stopCapture(entry);
+        if (held || entry.card.state === "waiting-reply") entry.card.state = "ended";
+        changed = true;
+        continue;
+      }
+      if (!held) continue;
+      if (deps.now() - (entry.heldAt ?? 0) >= HOLD_MAX_MS) {
+        expire(entry);
+        changed = true;
+      } else if (idle(session)) {
+        inject(entry, session.id);
+        changed = true;
+      }
+    }
+    if (changed) push();
+    schedulePoll();
+  }
+
+  function liveSessionsFor(projectName: string): WorkSession[] {
     return deps.sessions
       .list()
-      .filter((s) => LIVE(s) && s.project === project.name)
+      .filter((s) => LIVE(s) && s.claude && s.project === projectName)
       .sort((a, b) => b.lastActivityAt - a.lastActivityAt);
   }
 
@@ -455,29 +590,30 @@ export function createWorkService(deps: WorkDeps): WorkService {
     if (project === undefined) return;
     const text = cleanAgentText(frame.text).trim();
     if (text === "") return;
+    const id = newId();
     const entry: CardEntry = {
       remoteId: frame.id,
       mbox: contact.mbox,
+      body: { id, text },
       card: {
-        id: newId(),
+        id,
         kind: "agent-msg",
         login: contact.login,
         project: frame.project,
         projectName: project.name,
         state: "pending",
         at: deps.now(),
-        text,
       },
     };
     cards.set(entry.card.id, entry);
     prune();
-    // "allow" (live-edit) skips the card only when a live session is there to take it:
-    // starting an agent always needs the owner.
-    const live = liveSessionsFor(project);
+    // "allow" (live-edit) skips the approval only when a live Claude Code session is
+    // there to take it (still held until it is idle): starting an agent always needs the owner.
+    const live = liveSessionsFor(project.name);
     const target =
       frame.session === undefined ? live[0] : (live.find((s) => s.id === frame.session) ?? live[0]);
     if (decision === "allow" && target !== undefined) {
-      inject(entry, target.id);
+      deliver(entry, target.id);
       deps.notify(`@${contact.login} messaged your agent in ${project.name}`);
     } else {
       deps.notify(`@${contact.login} wants to message your agent in ${project.name}`);
@@ -495,7 +631,12 @@ export function createWorkService(deps: WorkDeps): WorkService {
     if (mine.state !== "sent" && mine.state !== "replied") return;
     const text = cleanAgentText(frame.text, MAX_REPLY_TEXT).trim();
     mine.state = text === "" ? "declined" : "replied";
-    if (text !== "") mine.reply = text;
+    if (text !== "") {
+      mine.hasReply = true;
+      const body = outgoingBodies.get(mine.id) ?? { id: mine.id };
+      body.reply = text;
+      outgoingBodies.set(mine.id, body);
+    }
     deps.notify(
       text === "" ? `@${contact.login} declined your message` : `@${contact.login}'s agent replied`,
     );
@@ -547,13 +688,14 @@ export function createWorkService(deps: WorkDeps): WorkService {
   const cleanTitle = (raw: string): string =>
     cleanAgentText(raw, MAX_TITLE).replace(/\s+/g, " ").trim();
 
+  // I7: share text changes push only the light viewing list, at most every VIEWING_PUSH_MS.
   let viewingPush: unknown;
   function pushViewingSoon(): void {
-    if (viewingPush !== undefined) return;
+    if (viewingPush !== undefined || closed) return;
     viewingPush = deps.timers.setTimeout(() => {
       viewingPush = undefined;
-      push();
-    }, SHARE_TICK_MS);
+      if (!closed) deps.pushViewing(viewingList());
+    }, VIEWING_PUSH_MS);
   }
 
   function onShareOffer(
@@ -581,7 +723,12 @@ export function createWorkService(deps: WorkDeps): WorkService {
       at: deps.now(),
       text: "",
     });
-    deps.notify(`@${contact.login} is sharing a view with you`);
+    // At most one notification per contact per SHARE_NOTIFY_MS: offers can be repeated.
+    const last = shareNotified.get(contact.login);
+    if (last === undefined || deps.now() - last >= SHARE_NOTIFY_MS) {
+      shareNotified.set(contact.login, deps.now());
+      deps.notify(`@${contact.login} is sharing a view with you`);
+    }
     push();
   }
 
@@ -637,11 +784,13 @@ export function createWorkService(deps: WorkDeps): WorkService {
       return;
     }
     const title = cleanAgentText(frame.title, MAX_TITLE).replace(/\s+/g, " ").trim();
+    const id = newId();
     const entry: CardEntry = {
       remoteId: frame.id,
       mbox: contact.mbox,
+      body: { id, diff: frame.diff },
       card: {
-        id: newId(),
+        id,
         kind: "edit",
         login: contact.login,
         project: frame.project,
@@ -649,8 +798,8 @@ export function createWorkService(deps: WorkDeps): WorkService {
         state: "pending",
         at: deps.now(),
         title: title === "" ? "(untitled)" : title,
-        diff: frame.diff,
         paths: check.paths,
+        sensitive: sensitivePaths(check.paths),
       },
     };
     cards.set(entry.card.id, entry);
@@ -682,7 +831,7 @@ export function createWorkService(deps: WorkDeps): WorkService {
     const card = entry.card;
     const edited = input["editedDiff"];
     if (edited !== undefined && typeof edited !== "string") return { ok: false, reason: "invalid" };
-    const diff = edited ?? card.diff ?? "";
+    const diff = edited ?? entry.body.diff ?? "";
     const check = validateDiff(diff);
     if (!check.ok) return { ok: false, reason: check.reason };
     const project = await projectFor(card.project);
@@ -713,8 +862,9 @@ export function createWorkService(deps: WorkDeps): WorkService {
     }
     if (result.ok) {
       card.state = "applied";
-      if (edited !== undefined) card.diff = diff;
+      if (edited !== undefined) entry.body.diff = diff;
       card.paths = result.paths;
+      card.sensitive = sensitivePaths(result.paths);
       push();
       await send(entry.mbox, {
         type: "edit-result",
@@ -766,7 +916,7 @@ export function createWorkService(deps: WorkDeps): WorkService {
 
   async function sendReplyFor(entry: CardEntry): Promise<WorkResult> {
     const card = entry.card;
-    if (card.kind !== "agent-msg" || card.state !== "reply-ready" || !entry.capture) {
+    if (card.kind !== "agent-msg" || card.state !== "reply-ready") {
       return { ok: false, reason: "not-ready" };
     }
     if (allowed(card.login, card.project, "message-agent") === "deny") {
@@ -774,7 +924,7 @@ export function createWorkService(deps: WorkDeps): WorkService {
       push();
       return { ok: false, reason: "no-role" };
     }
-    const reply = card.reply ?? "";
+    const reply = entry.body.reply ?? "";
     if (reply === "") return { ok: false, reason: "empty" };
     const sent = await send(entry.mbox, {
       type: "agent-reply",
@@ -791,6 +941,7 @@ export function createWorkService(deps: WorkDeps): WorkService {
 
   function expire(entry: CardEntry): void {
     stopCapture(entry);
+    entry.heldAt = undefined;
     entry.card.state = "expired";
   }
 
@@ -825,6 +976,16 @@ export function createWorkService(deps: WorkDeps): WorkService {
     cards: () => snapshot().cards,
     outgoing: () => snapshot().outgoing,
 
+    body(input) {
+      if (!isObject(input) || typeof input["id"] !== "string") return undefined;
+      const id = input["id"];
+      const source = cards.get(id)?.body ?? outgoingBodies.get(id);
+      if (source === undefined) return undefined;
+      const out: WorkBody = { id };
+      for (const key of BODY_KEYS) if (source[key] !== undefined) out[key] = source[key];
+      return out;
+    },
+
     async approve(input) {
       const entry = cardArg(input);
       if (!entry || !isObject(input)) return { ok: false, reason: "unknown-card" };
@@ -844,23 +1005,26 @@ export function createWorkService(deps: WorkDeps): WorkService {
       if (asked !== undefined && typeof asked !== "string") {
         return { ok: false, reason: "invalid" };
       }
-      const live = liveSessionsFor(project);
+      const live = liveSessionsFor(project.name);
       if (asked !== undefined) {
-        // Only a live session of this card's own project.
+        // Only a live Claude Code session of this card's own project.
         const chosen = live.find((s) => s.id === asked);
         if (chosen === undefined) return { ok: false, reason: "unknown-session" };
-        inject(entry, chosen.id);
+        deliver(entry, chosen.id);
       } else if (live[0] !== undefined) {
-        inject(entry, live[0].id);
+        deliver(entry, live[0].id);
       } else {
         let started: { id: string };
         try {
           started = deps.sessions.start(project.name);
         } catch (e) {
-          deps.log(`work: start failed: ${e instanceof Error ? e.message : "error"}`);
-          return { ok: false, reason: "start-failed" };
+          const message = e instanceof Error ? e.message : "error";
+          deps.log(`work: start failed: ${message}`);
+          return { ok: false, reason: message === "not-claude" ? "not-claude" : "start-failed" };
         }
-        injectWhenReady(entry, started.id);
+        // A new agent first draws its banner: quiet is measured from now.
+        lastOutput.set(started.id, deps.now());
+        deliver(entry, started.id);
       }
       push();
       return { ok: true };
@@ -872,6 +1036,7 @@ export function createWorkService(deps: WorkDeps): WorkService {
       const card = entry.card;
       if (!OPEN_STATES.includes(card.state)) return { ok: false, reason: "not-pending" };
       stopCapture(entry);
+      entry.heldAt = undefined;
       card.state = "rejected";
       push();
       if (card.kind === "agent-msg") {
@@ -889,14 +1054,9 @@ export function createWorkService(deps: WorkDeps): WorkService {
 
     async sendReply(input) {
       const entry = cardArg(input);
-      if (!entry || !isObject(input)) return { ok: false, reason: "unknown-card" };
-      const auto = input["autoSend"];
-      if (auto !== undefined && typeof auto !== "boolean") return { ok: false, reason: "invalid" };
-      const result = await sendReplyFor(entry);
-      if (result.ok && auto === true && entry.card.sessionId !== undefined) {
-        autoSend.add(`${entry.card.login}\n${entry.card.sessionId}`);
-      }
-      return result;
+      if (!entry) return { ok: false, reason: "unknown-card" };
+      // I5: no auto-send in v1; every reply is reviewed and sent by the owner.
+      return sendReplyFor(entry);
     },
 
     async sendMessage(input) {
@@ -912,15 +1072,8 @@ export function createWorkService(deps: WorkDeps): WorkService {
       const id = newId();
       const ok = await send(contact.mbox, { type: "agent-msg", id, project, text: clean });
       if (!ok) return { ok: false, reason: "offline" };
-      outgoing.set(id, {
-        id,
-        kind: "agent-msg",
-        login,
-        project,
-        state: "sent",
-        at: deps.now(),
-        text: clean,
-      });
+      outgoing.set(id, { id, kind: "agent-msg", login, project, state: "sent", at: deps.now() });
+      outgoingBodies.set(id, { id, text: clean });
       prune();
       push();
       return { ok: true, id };
@@ -955,6 +1108,7 @@ export function createWorkService(deps: WorkDeps): WorkService {
         at: deps.now(),
         title: cleanTitle,
       });
+      outgoingBodies.set(id, { id, diff });
       prune();
       push();
       return { ok: true, id };
@@ -1085,6 +1239,7 @@ export function createWorkService(deps: WorkDeps): WorkService {
     close() {
       for (const entry of [...shares.values()]) stopShare(entry, false);
       deps.timers.clearTimeout(viewingPush);
+      deps.timers.clearTimeout(pollTimer);
       closed = true;
       offOutput();
       for (const entry of cards.values()) stopCapture(entry);
