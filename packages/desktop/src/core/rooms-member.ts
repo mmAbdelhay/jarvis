@@ -6,6 +6,12 @@
 import { createServer, type Server, type Socket } from "node:net";
 import type { CollabStore, PeerLink, TunnelEnd, TunnelStream } from "@jarvis/platform";
 import { createTunnelEnd, pipeTcp } from "@jarvis/platform";
+import {
+  createRelabeler,
+  type Relabeler,
+  type RequestInfo,
+  rewriteRequestHead,
+} from "./rooms-relabel.js";
 import { tunnelLabel } from "./rooms-tunnel-host.js";
 
 export type RoomsMemberDeps = {
@@ -33,6 +39,7 @@ const reply = (status: string, json: string): string =>
   `Content-Length: ${Buffer.byteLength(body(json))}\r\nConnection: close\r\n\r\n${json}`;
 const OFFLINE = reply("503 Service Unavailable", JSON.stringify({ error: "room host offline" }));
 const REFUSED = reply("503 Service Unavailable", JSON.stringify({ error: "room host refused" }));
+const BAD_REQUEST = reply("400 Bad Request", JSON.stringify({ error: "bad request" }));
 const BAD_HOST = reply("403 Forbidden", JSON.stringify({ error: "bad host header" }));
 
 const MAX_HEAD = 16 * 1024;
@@ -115,6 +122,33 @@ export function createRoomsMember(deps: RoomsMemberDeps): RoomsMember {
     };
   }
 
+  /** I1: the host's replies, rebuilt by rooms-relabel before the agent sees a byte. */
+  function relabelled(stream: TunnelStream, info: RequestInfo, socket: Socket): TunnelStream {
+    let relabeler: Relabeler | undefined;
+    // Ending the socket (not resetting the stream) lets a 502 already written reach the agent;
+    // the socket's close then resets the stream (pipeTcp).
+    const kill = (): void => {
+      if (socket.destroyed) return;
+      socket.end();
+      const t = setTimeout(() => socket.destroy(), 2000);
+      t.unref();
+    };
+    return {
+      ...stream,
+      onData(cb) {
+        const r = createRelabeler(info, (b) => cb(b), kill);
+        relabeler = r;
+        stream.onData((b) => r.push(b));
+      },
+      onEnd(cb) {
+        stream.onEnd(() => {
+          relabeler?.end();
+          cb();
+        });
+      },
+    };
+  }
+
   async function onConnection(login: string, port: number, socket: Socket): Promise<void> {
     // Read the request head first: it names the Host the agent used.
     const chunks: Buffer[] = [];
@@ -156,10 +190,16 @@ export function createRoomsMember(deps: RoomsMemberDeps): RoomsMember {
     const link = await linkWithin(contact.mbox);
     if (socket.destroyed) return;
     if (link === undefined || deps.isOnline?.(link) === false) return finish(socket, OFFLINE);
+    const all = Buffer.concat(chunks);
+    const end = all.indexOf("\r\n\r\n");
+    const rewritten = rewriteRequestHead(all.subarray(0, end).toString("latin1"));
+    if (rewritten === undefined) return finish(socket, BAD_REQUEST);
     try {
       const stream = tunnelFor(link).open();
-      stream.write(Buffer.concat(chunks));
-      pipeTcp(guarded(stream, socket), socket);
+      stream.write(
+        Buffer.concat([Buffer.from(`${rewritten.head}\r\n\r\n`, "latin1"), all.subarray(end + 4)]),
+      );
+      pipeTcp(guarded(relabelled(stream, rewritten.info, socket), socket), socket);
       socket.resume();
     } catch {
       finish(socket, OFFLINE);
