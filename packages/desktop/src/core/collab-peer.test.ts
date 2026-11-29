@@ -43,6 +43,8 @@ class Net {
   keys = new Map<string, string[]>();
   gate: Promise<void> = Promise.resolve();
   closes = 0;
+  fresh = 0;
+  connects = 0;
   open?: () => void;
   hold(): void {
     this.gate = new Promise((r) => {
@@ -185,7 +187,10 @@ async function mk(
   const store = createSqliteCollabStore(dbPath);
   stores.push(store);
   const github = {
-    signingKeysOf: async (login: string) => net.keys.get(login.toLowerCase()) ?? [],
+    signingKeysOf: async (login: string, o?: { fresh?: boolean }) => {
+      if (o?.fresh) net.fresh++;
+      return net.keys.get(login.toLowerCase()) ?? [];
+    },
   } as unknown as GithubClient;
   const pushes: unknown[] = [];
   const notified: string[] = [];
@@ -230,6 +235,7 @@ async function mk(
         linksApi = {
           async connect(mbox, hint) {
             await net.gate;
+            net.connects++;
             const target = net.nodes.get(mbox);
             if (!target?.online || !me.online) throw new Error("offline");
             const mine =
@@ -528,6 +534,49 @@ describe("collab-peer: presence", () => {
   });
 });
 
+describe("collab-peer: dialing", () => {
+  const activePair = async (net: Net) => {
+    const a = await mk(net, "alice");
+    const b = await mk(net, "bob");
+    await b.svc.acceptInvite({ uri: await inviteFrom(a) });
+    await vi.waitFor(async () => expect(await a.svc.requests()).toHaveLength(1));
+    await a.svc.approve({ login: "bob" });
+    await vi.waitFor(() => expect(stateOf(b, "alice")).toBe("active"));
+    return { a, b };
+  };
+
+  it("never dials an offline contact on the ping timer; dials on demand once a minute", async () => {
+    const net = new Net();
+    const { a } = await activePair(net);
+    // Let the link go idle so alice must dial to reach bob again.
+    clock.t += 6 * 60_000; // idle > 5 min
+    a.timers.fire(5_000);
+    await settle();
+    const base = net.connects;
+    a.timers.fire(20_000);
+    a.timers.fire(20_000);
+    await settle();
+    expect(net.connects).toBe(base);
+    await a.svc.presence();
+    await settle();
+    expect(net.connects).toBe(base + 1);
+    await a.svc.presence();
+    await settle();
+    expect(net.connects).toBe(base + 1);
+    clock.t += 61_000;
+  });
+
+  it("closes a link idle for more than 5 minutes", async () => {
+    const net = new Net();
+    const { a } = await activePair(net);
+    const before = net.closes;
+    clock.t += 6 * 60_000;
+    a.timers.fire(5_000);
+    await settle();
+    expect(net.closes).toBeGreaterThan(before);
+  });
+});
+
 describe("collab-peer: untrusted input", () => {
   it("a stranger link may only carry a contact-request", async () => {
     const net = new Net();
@@ -583,20 +632,17 @@ describe("collab-peer: untrusted input", () => {
     const a = await mk(net, "alice");
     const c = await mk(net, "carol");
     const issued = randomInviteNonce();
-    a.store.recordIssuedInvite({
-      nonce: issued,
-      exp: clock.t + 1e6,
-      createdAt: clock.t,
-    });
-    const link = await c.links().connect(a.node().key.mbox, {
-      login: "alice",
-      fp: a.node().key.fp,
-      publicSshKeys: async () => [a.node().key.publicSsh],
-    });
-    const req = (inviteFp: string) =>
+    a.store.recordIssuedInvite({ nonce: issued, exp: clock.t + 1e6, createdAt: clock.t });
+    const open = () =>
+      c.links().connect(a.node().key.mbox, {
+        login: "alice",
+        fp: a.node().key.fp,
+        publicSshKeys: async () => [a.node().key.publicSsh],
+      });
+    const req = (inviteFp: string, nonce = issued) =>
       JSON.stringify({
         t: "contact-request",
-        nonce: issued,
+        nonce,
         inviteFp,
         requester: {
           login: "carol",
@@ -605,16 +651,87 @@ describe("collab-peer: untrusted input", () => {
           publicSsh: c.node().key.publicSsh,
         },
       });
-    link.channel("ctl").send(req(c.node().key.fp));
+    (await open()).channel("ctl").send(req(c.node().key.fp));
     await settle();
     expect(await a.svc.requests()).toEqual([]);
+
+    // A nonce we never issued, or a spent one, never reaches GitHub.
+    const before = net.fresh;
+    (await open()).channel("ctl").send(req(a.node().key.fp, randomInviteNonce()));
+    await settle();
+    expect(net.fresh).toBe(before);
+
+    const l2 = await open();
     net.keys.set("carol", []); // key no longer listed on GitHub
-    link.channel("ctl").send(req(a.node().key.fp));
+    for (let i = 0; i < 3; i++) l2.channel("ctl").send(req(a.node().key.fp));
     await settle();
     expect(await a.svc.requests()).toEqual([]);
+    expect(net.fresh).toBe(before + 1); // one lookup per link, however many requests
+
     net.keys.set("carol", [c.node().key.publicSsh]);
-    link.channel("ctl").send(req(a.node().key.fp));
+    (await open()).channel("ctl").send(req(a.node().key.fp));
     await vi.waitFor(async () => expect(await a.svc.requests()).toHaveLength(1));
+  });
+
+  it("caps cards per nonce at 3", async () => {
+    const net = new Net();
+    const a = await mk(net, "alice");
+    const issued = randomInviteNonce();
+    a.store.recordIssuedInvite({ nonce: issued, exp: clock.t + 1e6, createdAt: clock.t });
+    for (const name of ["u1", "u2", "u3", "u4"]) {
+      const u = await mk(net, name);
+      const link = await u.links().connect(a.node().key.mbox, {
+        login: "alice",
+        fp: a.node().key.fp,
+        publicSshKeys: async () => [a.node().key.publicSsh],
+      });
+      link.channel("ctl").send(
+        JSON.stringify({
+          t: "contact-request",
+          nonce: issued,
+          inviteFp: a.node().key.fp,
+          requester: {
+            login: name,
+            fp: u.node().key.fp,
+            mbox: u.node().key.mbox,
+            publicSsh: u.node().key.publicSsh,
+          },
+        }),
+      );
+      await settle();
+    }
+    expect((await a.svc.requests()).map((r) => r.login)).toEqual(["u1", "u2", "u3"]);
+  });
+
+  it("a card disappears once its invite has expired", async () => {
+    const net = new Net();
+    const a = await mk(net, "alice");
+    const b = await mk(net, "bob");
+    await b.svc.acceptInvite({ uri: (await a.svc.createInvite({ ttlDays: 1 })).uri });
+    await vi.waitFor(async () => expect(await a.svc.requests()).toHaveLength(1));
+    clock.t += 2 * 86_400_000;
+    try {
+      expect(await a.svc.requests()).toEqual([]);
+      expect(a.store.contact("bob")).toBeUndefined();
+    } finally {
+      clock.t -= 2 * 86_400_000;
+    }
+  });
+
+  it("a contact-accept that does not echo our request nonce is ignored", async () => {
+    const net = new Net();
+    const a = await mk(net, "alice");
+    const b = await mk(net, "bob");
+    await b.svc.acceptInvite({ uri: await inviteFrom(a) });
+    await vi.waitFor(async () => expect(await a.svc.requests()).toHaveLength(1));
+    const link = await a.links().connect(b.node().key.mbox, {
+      login: "bob",
+      fp: b.node().key.fp,
+      publicSshKeys: async () => [b.node().key.publicSsh],
+    });
+    link.channel("ctl").send(JSON.stringify({ t: "contact-accept", nonce: randomInviteNonce() }));
+    await settle();
+    expect(stateOf(b, "alice")).toBe("pending-outgoing");
   });
 
   it("a stranger link is closed 30 s after its request", async () => {
@@ -653,6 +770,21 @@ describe("parseCtl", () => {
     expect(parseCtl(JSON.stringify({ t: "ping", n: -1 }))).toBeUndefined();
     expect(parseCtl(JSON.stringify({ t: "ping", n: 1, extra: 1 }))).toBeUndefined();
     expect(parseCtl(JSON.stringify({ t: "nope" }))).toBeUndefined();
+    const named = parseCtl(
+      JSON.stringify({
+        t: "contact-request",
+        nonce,
+        inviteFp: `SHA256:${"A".repeat(43)}`,
+        requester: {
+          login: "bob",
+          name: "Bo\u202eb\u0007\u200f",
+          fp: `SHA256:${"A".repeat(43)}`,
+          mbox: "0".repeat(32),
+          publicSsh: "ssh-ed25519 AAAA",
+        },
+      }),
+    );
+    expect(named?.t === "contact-request" && named.requester.name).toBe("Bob");
     expect(parseCtl("[]")).toBeUndefined();
     expect(parseCtl("{")).toBeUndefined();
     expect(parseCtl(JSON.stringify({ t: "ping", n: 1, pad: "x".repeat(17_000) }))).toBeUndefined();

@@ -156,6 +156,17 @@ describe("collab sqlite store", () => {
     b.close();
   });
 
+  it("remembers the nonce of the request we sent", () => {
+    const s = createSqliteCollabStore(path);
+    s.setSentNonce("m1", "n1");
+    expect(s.sentNonce("m1")).toBe("n1");
+    s.setSentNonce("m1", "n2");
+    expect(s.sentNonce("m1")).toBe("n2");
+    s.deleteSentNonce("m1");
+    expect(s.sentNonce("m1")).toBeUndefined();
+    s.close();
+  });
+
   it("migrates a v1 database to v2 without losing rows", () => {
     const raw = new DatabaseSync(path.replace("nested/", ""));
     raw.exec(`

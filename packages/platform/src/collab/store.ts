@@ -5,7 +5,7 @@ import { type Contact, type ContactState, normalizeLogin, type Role } from "@jar
 
 // Bumped whenever a table shape changes; each bump adds a migration branch
 // in migrate() instead of dropping tables.
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 
 export type IssuedInvite = {
   nonce: string;
@@ -56,6 +56,10 @@ export type CollabStore = {
   pendingRequest(login: string): PendingRequest | undefined;
   putPendingRequest(r: PendingRequest): void;
   deletePendingRequest(login: string): void;
+  /** The invite nonce our contact-request to `mbox` carried (replies must echo it). */
+  setSentNonce(mbox: string, nonce: string): void;
+  sentNonce(mbox: string): string | undefined;
+  deleteSentNonce(mbox: string): void;
   close(): void;
 };
 
@@ -131,6 +135,14 @@ function migrate(db: DatabaseSync): void {
           publicSsh TEXT NOT NULL,
           nonce TEXT NOT NULL,
           receivedAt INTEGER NOT NULL
+        );
+      `);
+    }
+    if (version < 3) {
+      db.exec(`
+        CREATE TABLE sent_requests (
+          mbox TEXT PRIMARY KEY,
+          nonce TEXT NOT NULL
         );
       `);
     }
@@ -311,6 +323,20 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
     },
     deletePendingRequest(login) {
       db.prepare("DELETE FROM pending_requests WHERE login = ?").run(normalizeLogin(login));
+    },
+    setSentNonce(mbox, nonce) {
+      db.prepare(
+        "INSERT INTO sent_requests (mbox, nonce) VALUES (?, ?) ON CONFLICT(mbox) DO UPDATE SET nonce = excluded.nonce",
+      ).run(mbox, nonce);
+    },
+    sentNonce(mbox) {
+      const r = db.prepare("SELECT nonce FROM sent_requests WHERE mbox = ?").get(mbox) as
+        | { nonce: string }
+        | undefined;
+      return r?.nonce;
+    },
+    deleteSentNonce(mbox) {
+      db.prepare("DELETE FROM sent_requests WHERE mbox = ?").run(mbox);
     },
     close() {
       db.close();

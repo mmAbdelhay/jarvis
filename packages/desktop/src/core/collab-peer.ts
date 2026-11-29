@@ -98,6 +98,15 @@ const OUTBOX_MAX_AGE_MS = 7 * 86_400_000;
 const STRANGER_CLOSE_MS = 30_000;
 const RATE_WINDOW_MS = 10_000;
 const RATE_MAX = 60;
+const IDLE_CLOSE_MS = 5 * 60_000;
+const DIAL_PER_CONTACT_MS = 60_000;
+const DIAL_MAX_PER_MIN = 10;
+const MAX_CARDS = 20;
+const MAX_CARDS_PER_NONCE = 3;
+const VERIFY_CACHE_MS = 10 * 60_000;
+const VERIFY_CACHE_MAX = 200;
+const LOOKUPS_PER_LOGIN_MIN = 6;
+const LOOKUPS_GLOBAL_MIN = 30;
 
 type Requester = {
   login: string;
@@ -122,6 +131,11 @@ type Ctl =
   | { t: "ping"; n: number }
   | { t: "pong"; n: number };
 
+// C0/C1 controls and bidi/zero-width marks: never shown from a contact's name.
+const DISPLAY_CONTROLS =
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: deliberately matches control code points to strip them.
+  /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
+
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
@@ -130,12 +144,14 @@ function parseRequester(v: unknown): Requester | undefined {
   const { login, name, fp, mbox, publicSsh } = v;
   if (typeof login !== "string" || !GITHUB_LOGIN_PATTERN.test(login)) return undefined;
   if (name !== undefined && (typeof name !== "string" || name.length > 100)) return undefined;
+  const cleanName =
+    typeof name === "string" ? name.replace(DISPLAY_CONTROLS, "").trim() : undefined;
   if (typeof fp !== "string" || !SSH_FINGERPRINT_PATTERN.test(fp)) return undefined;
   if (typeof mbox !== "string" || !MAILBOX_PATTERN.test(mbox)) return undefined;
   if (typeof publicSsh !== "string" || publicSsh.length > 1024) return undefined;
   return {
     login,
-    ...(name === undefined ? {} : { name }),
+    ...(cleanName ? { name: cleanName } : {}),
     fp,
     mbox,
     publicSsh,
@@ -214,6 +230,14 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
   const strangerTimers = new Set<unknown>();
   /** Keys for a peer that is no longer a contact (a decline we still owe). */
   const hints = new Map<string, { login: string; fp: string; publicSsh: string }>();
+  const closedLinks = new WeakSet<PeerLink>();
+  const lastUse = new WeakMap<PeerLink, number>();
+  const verifiedLinks = new WeakSet<PeerLink>();
+  const verifyCache = new Map<string, number>();
+  const lookupTimes = new Map<string, number[]>();
+  let lookupAll: number[] = [];
+  const lastDial = new Map<string, number>();
+  let dials: number[] = [];
   let pingN = 0;
   let lastPresence = "{}";
   let serial: Promise<void> = Promise.resolve();
@@ -223,6 +247,29 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
   const contactByMbox = (mbox: string): Contact | undefined =>
     store.contacts().find((c) => c.mbox === mbox && c.state !== "blocked");
 
+  /** Keys we can dial with when the peer is not (or no longer) a resolvable contact. */
+  const hintFor = (mbox: string) => {
+    const h = hints.get(mbox);
+    if (h) return h;
+    const card = store.pendingRequests().find((r) => r.mbox === mbox);
+    return card ? { login: card.login, fp: card.fp, publicSsh: card.publicSsh } : undefined;
+  };
+
+  function expireCards(): void {
+    let changed = false;
+    for (const card of store.pendingRequests()) {
+      const issued = store.issuedInvite(card.nonce);
+      if (issued && issued.consumedAt === undefined && deps.now() < issued.exp) continue;
+      store.deletePendingRequest(card.login);
+      if (store.contact(card.login)?.state === "pending-incoming") store.removeContact(card.login);
+      changed = true;
+    }
+    if (changed) {
+      pushRequests();
+      pushContacts();
+    }
+  }
+
   const toCard = (r: PendingRequest): IncomingRequest => ({
     login: r.login,
     displayLogin: r.displayLogin,
@@ -230,11 +277,14 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
     fp: r.fp,
     receivedAt: r.receivedAt,
   });
-  const requests = (): IncomingRequest[] => store.pendingRequests().map(toCard);
+  const requests = (): IncomingRequest[] => {
+    expireCards();
+    return store.pendingRequests().map(toCard);
+  };
   const pushRequests = (): void => deps.push({ requests: requests() });
   const pushContacts = (): void => deps.push({ contacts: store.contacts() });
 
-  const presence = (): Presence => {
+  const presenceMap = (): Presence => {
     const out: Presence = {};
     const now = deps.now();
     for (const c of store.contacts()) {
@@ -245,7 +295,7 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
     return out;
   };
   const pushPresenceIfChanged = (): void => {
-    const p = presence();
+    const p = presenceMap();
     const s = JSON.stringify(p);
     if (s === lastPresence) return;
     lastPresence = s;
@@ -262,6 +312,19 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
     if (wired.has(link)) return;
     wired.add(link);
     if (!link.remote.stranger) live.set(link.remote.mbox, link);
+    lastUse.set(link, deps.now());
+    if (link.remote.stranger) {
+      // A stranger link is for one request: it never outlives 30 s.
+      const h = timers.setTimeout(() => {
+        strangerTimers.delete(h);
+        link.close();
+      }, STRANGER_CLOSE_MS);
+      strangerTimers.add(h);
+      link.onClose(() => {
+        timers.clearTimeout(h);
+        strangerTimers.delete(h);
+      });
+    }
     const channel = link.channel("ctl");
     let windowStart = deps.now();
     let count = 0;
@@ -280,6 +343,7 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
       void handle(link, msg).catch((e: unknown) => log(`collab ctl: ${String(e)}`));
     });
     link.onClose(() => {
+      closedLinks.add(link);
       if (live.get(link.remote.mbox) === link) live.delete(link.remote.mbox);
       const c = contactByMbox(link.remote.mbox);
       if (c && lastPong.delete(c.login)) pushPresenceIfChanged();
@@ -292,7 +356,7 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
     const pending = connecting.get(mbox);
     if (pending) return pending;
     if (!links) return Promise.reject(new Error("not-started"));
-    const hint = hints.get(mbox);
+    const hint = hintFor(mbox);
     const p = links
       .connect(
         mbox,
@@ -306,6 +370,7 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
       )
       .then((link) => {
         register(link);
+        lastUse.set(link, deps.now());
         return link;
       })
       .finally(() => connecting.delete(mbox));
@@ -325,7 +390,10 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
       if (failed.has(e.toMbox)) continue;
       try {
         const link = await getLink(e.toMbox);
+        // Only an open link counts as sent: a closed one buffers silently.
+        if (closedLinks.has(link)) throw new Error("closed");
         link.channel("ctl").send(e.payload);
+        lastUse.set(link, deps.now());
         store.removeOutbox(e.id);
         if (e.kind !== "contact-request") hints.delete(e.toMbox);
       } catch {
@@ -366,14 +434,52 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
 
   // ---- presence --------------------------------------------------------
 
+  /** Pings only links that are already up; it never dials. */
   function pingAll(): void {
-    if (rvState !== "ready") return;
     for (const c of store.contacts()) {
       if (c.state !== "active") continue;
+      const link = live.get(c.mbox);
+      if (!link || closedLinks.has(link)) continue;
+      try {
+        sendOn(link, { t: "ping", n: ++pingN });
+      } catch {
+        // the link is going away; its onClose handles presence
+      }
+    }
+  }
+
+  /** The panel (or a phone) asked for presence: keep live links warm and
+   *  dial the contacts that have none, at most once a minute each and 10/min. */
+  function presenceDemand(): void {
+    if (rvState !== "ready" || !links) return;
+    const now = deps.now();
+    dials = dials.filter((t) => now - t < 60_000);
+    for (const c of store.contacts()) {
+      if (c.state !== "active") continue;
+      const link = live.get(c.mbox);
+      if (link && !closedLinks.has(link)) {
+        lastUse.set(link, now);
+        continue;
+      }
+      const last = lastDial.get(c.mbox);
+      if (last !== undefined && now - last < DIAL_PER_CONTACT_MS) continue;
+      if (dials.length >= DIAL_MAX_PER_MIN) break;
+      lastDial.set(c.mbox, now);
+      dials.push(now);
       const n = ++pingN;
       void getLink(c.mbox)
-        .then((link) => sendOn(link, { t: "ping", n }))
+        .then((l) => sendOn(l, { t: "ping", n }))
         .catch(() => undefined);
+    }
+  }
+
+  function closeIdleLinks(): void {
+    const now = deps.now();
+    for (const [mbox, link] of [...live]) {
+      if (now - (lastUse.get(link) ?? 0) > IDLE_CLOSE_MS) {
+        live.delete(mbox);
+        link.close();
+      }
     }
   }
 
@@ -389,6 +495,10 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
       case "contact-decline": {
         const c = contactByMbox(link.remote.mbox);
         if (c?.state !== "pending-outgoing") return;
+        // The reply must echo the nonce of the request we sent.
+        if (msg.nonce !== store.sentNonce(c.mbox)) return;
+        lastUse.set(link, deps.now());
+        store.deleteSentNonce(c.mbox);
         if (msg.t === "contact-accept") {
           store.upsertContact({ ...c, state: "active" });
           store.removeOutboxFor(c.mbox, "contact-request");
@@ -421,36 +531,72 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
     return run;
   }
 
-  async function verifyRequester(link: PeerLink, req: Extract<Ctl, { t: "contact-request" }>) {
-    const r = req.requester;
-    if (r.mbox !== link.remote.mbox || r.fp !== link.remote.fp) return false;
-    if (normalizeLogin(r.login) !== normalizeLogin(link.remote.login)) return false;
-    if ((await deps.key()).fp !== req.inviteFp) return false;
+  function lookupAllowed(login: string): boolean {
+    const now = deps.now();
+    lookupAll = lookupAll.filter((t) => now - t < 60_000);
+    const mine = (lookupTimes.get(login) ?? []).filter((t) => now - t < 60_000);
+    if (lookupAll.length >= LOOKUPS_GLOBAL_MIN || mine.length >= LOOKUPS_PER_LOGIN_MIN)
+      return false;
+    lookupAll.push(now);
+    mine.push(now);
+    lookupTimes.set(login, mine);
+    if (lookupTimes.size > 500) lookupTimes.delete(lookupTimes.keys().next().value as string);
+    return true;
+  }
+
+  /** Is `publicSsh` listed on GitHub for `login`? Cached 10 min, rate limited,
+   *  and attempted at most once per link. */
+  async function keyListed(link: PeerLink, r: Requester): Promise<boolean> {
+    const now = deps.now();
+    const ck = `${normalizeLogin(r.login)}|${r.fp}|${r.publicSsh}`;
+    const until = verifyCache.get(ck);
+    if (until !== undefined && until > now) return true;
+    if (verifiedLinks.has(link)) return false;
+    verifiedLinks.add(link);
+    if (!lookupAllowed(normalizeLogin(r.login))) return false;
     try {
       if (sshFingerprint(r.publicSsh) !== r.fp || sshMailbox(r.publicSsh) !== r.mbox) return false;
       const listed = await deps.github.signingKeysOf(r.login, { fresh: true });
-      return listed.some((k) => keyCore(k) === keyCore(r.publicSsh));
+      if (!listed.some((k) => keyCore(k) === keyCore(r.publicSsh))) return false;
     } catch {
       return false;
     }
+    if (verifyCache.size >= VERIFY_CACHE_MAX) {
+      verifyCache.delete(verifyCache.keys().next().value as string);
+    }
+    verifyCache.set(ck, now + VERIFY_CACHE_MS);
+    return true;
   }
 
   async function onRequest(
     link: PeerLink,
     req: Extract<Ctl, { t: "contact-request" }>,
   ): Promise<void> {
-    if (link.remote.stranger) {
-      const h = timers.setTimeout(() => {
-        strangerTimers.delete(h);
-        link.close();
-      }, STRANGER_CLOSE_MS);
-      strangerTimers.add(h);
-    }
     const self = deps.self();
     if (!self) return;
     const r = req.requester;
-    if (store.contact(r.login)?.state === "blocked") return;
-    if (!(await verifyRequester(link, req))) return;
+    const known = store.contact(r.login);
+    if (known?.state === "blocked") return;
+    // Local checks first: nothing below reaches GitHub for a request we could not act on.
+    if (r.mbox !== link.remote.mbox || r.fp !== link.remote.fp) return;
+    if (normalizeLogin(r.login) !== normalizeLogin(link.remote.login)) return;
+    if ((await deps.key()).fp !== req.inviteFp) return;
+    const issued = store.issuedInvite(req.nonce);
+    const usable =
+      issued !== undefined && issued.consumedAt === undefined && deps.now() < issued.exp;
+    const knownContact = known?.state === "pending-outgoing" || known?.state === "active";
+    if (!usable && !knownContact) {
+      // A spent or expired invite of ours gets a reason; an invite we never issued, silence.
+      if (issued) {
+        sendOn(link, {
+          t: "contact-decline",
+          nonce: req.nonce,
+          reason: issued.consumedAt !== undefined ? "replay" : "expired",
+        });
+      }
+      return;
+    }
+    if (!(await keyListed(link, r))) return;
 
     const existing = store.contact(r.login);
     const decision = decideIncomingRequest({
@@ -485,14 +631,21 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
           if (next !== "active") return;
           store.upsertContact({ ...existing, state: "active" });
           store.removeOutboxFor(existing.mbox, "contact-request");
+          store.deleteSentNonce(existing.mbox);
+          // Their request spent one of our invites: it cannot be used again.
+          if (usable) store.consumeIssuedInvite(req.nonce, deps.now());
           pushContacts();
-          void pingSoon();
         }
         sendOn(link, { t: "contact-accept", nonce: req.nonce });
         return;
       }
       case "card": {
         const known = store.pendingRequest(r.login);
+        if (!known) {
+          const cards = store.pendingRequests();
+          if (cards.length >= MAX_CARDS) return;
+          if (cards.filter((c) => c.nonce === req.nonce).length >= MAX_CARDS_PER_NONCE) return;
+        }
         store.putPendingRequest({
           login: normalizeLogin(r.login),
           displayLogin: r.login,
@@ -522,10 +675,6 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
       }
     }
   }
-
-  const pingSoon = async (): Promise<void> => {
-    pingAll();
-  };
 
   async function decideOwed(
     req: PendingRequest,
@@ -564,9 +713,11 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
     lastPong.clear();
     rvState = deps.rendezvousUrl === undefined ? "unconfigured" : "offline";
     pushPresenceIfChanged();
+    deps.onRendezvousState?.();
   }
 
   async function startNow(gen: number): Promise<void> {
+    expireCards();
     const url = deps.rendezvousUrl;
     if (url === undefined || !deps.self()) return;
     const key = await deps.key();
@@ -580,8 +731,9 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
       self: () => deps.self(),
       rendezvous: client,
       resolveContact: (mbox) => {
+        // A pending-incoming asker stays a stranger: capped and closed at 30 s.
         const c = contactByMbox(mbox);
-        if (!c) return undefined;
+        if (!c || c.state === "pending-incoming") return undefined;
         return {
           login: c.login,
           fp: c.fp,
@@ -608,24 +760,38 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
         pingAll();
         pushPresenceIfChanged();
       }, PING_MS),
-      timers.setInterval(pushPresenceIfChanged, SWEEP_MS),
-      timers.setInterval(() => void flush(), OUTBOX_MS),
+      timers.setInterval(() => {
+        closeIdleLinks();
+        pushPresenceIfChanged();
+      }, SWEEP_MS),
+      timers.setInterval(() => {
+        expireCards();
+        void flush();
+      }, OUTBOX_MS),
     );
     apply(client.state().state);
   }
 
   return {
     start() {
-      startPromise ??= startNow(generation).catch((e: unknown) => {
-        startPromise = undefined;
-        log(`collab peer: start failed: ${String(e)}`);
-      });
+      startPromise ??= startNow(generation)
+        .then(() => {
+          // Signed out or unconfigured: nothing started, so a later start() may try again.
+          if (!rv) startPromise = undefined;
+        })
+        .catch((e: unknown) => {
+          startPromise = undefined;
+          log(`collab peer: start failed: ${String(e)}`);
+        });
       return startPromise;
     },
     stop,
     rendezvousStatus: () => rvState,
     requests,
-    presence,
+    presence() {
+      presenceDemand();
+      return presenceMap();
+    },
     idle: () => flushing ?? Promise.resolve(),
 
     async approve({ login }) {
@@ -671,6 +837,7 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
       const self = deps.self();
       if (!self) return;
       const key = await deps.key();
+      store.setSentNonce(inviter.mbox, invite.nonce);
       enqueue(inviter.mbox, {
         t: "contact-request",
         nonce: invite.nonce,
@@ -687,22 +854,32 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
 
     async queueAccept(contact, nonce) {
       const card = store.pendingRequest(contact.login);
-      if (card) {
-        // Accepting their invite is the approval of their request: spend our nonce.
-        store.consumeIssuedInvite(card.nonce, deps.now());
-        store.deletePendingRequest(card.login);
-        pushRequests();
+      if (!card) {
+        enqueue(contact.mbox, { t: "contact-accept", nonce });
+        return;
       }
-      enqueue(contact.mbox, {
-        t: "contact-accept",
-        nonce: card?.nonce ?? nonce,
-      });
+      // Accepting their invite is the approval of their request: spend our nonce.
+      const spent = store.consumeIssuedInvite(card.nonce, deps.now());
+      if (!spent) {
+        // The invite behind that card was already used or never ours: not an approval.
+        store.removeContact(contact.login);
+        await decideOwed(card, "replay");
+        return;
+      }
+      store.deletePendingRequest(card.login);
+      hints.set(card.mbox, { login: card.login, fp: card.fp, publicSsh: card.publicSsh });
+      enqueue(card.mbox, { t: "contact-accept", nonce: card.nonce });
+      if (contact.mbox !== card.mbox) {
+        enqueue(contact.mbox, { t: "contact-accept", nonce: card.nonce });
+      }
+      pushRequests();
     },
 
     forget(login, mbox) {
       store.deletePendingRequest(login);
       if (mbox !== undefined) {
         store.removeOutboxFor(mbox, "contact-request");
+        store.deleteSentNonce(mbox);
         live.get(mbox)?.close();
         live.delete(mbox);
       }

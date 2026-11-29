@@ -1646,8 +1646,8 @@ describe("parseConfig collab", () => {
       githubClientId: "cid",
       rendezvousUrl: "ws://127.0.0.1:9/v1/mailbox",
     });
-    expect(cfg("https://rdv.example.com")?.rendezvousUrl).toBe("wss://rdv.example.com/");
-    expect(cfg("http://localhost:8787")?.rendezvousUrl).toBe("ws://localhost:8787/");
+    expect(cfg("https://rdv.example.com")?.rendezvousUrl).toBe("wss://rdv.example.com/v1/mailbox");
+    expect(cfg("http://localhost:8787")?.rendezvousUrl).toBe("ws://localhost:8787/v1/mailbox");
     expect(cfg("ftp://x")).toEqual({ githubClientId: "cid" });
     expect(cfg(42)).toEqual({ githubClientId: "cid" });
   });

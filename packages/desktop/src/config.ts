@@ -444,7 +444,8 @@ function httpUrl(value: unknown): string | undefined {
   }
 }
 
-/** ws(s):// as is; http(s):// becomes ws(s)://; anything else is ignored. */
+/** ws(s):// as is; http(s):// becomes ws(s)://; anything else is ignored.
+ *  An empty path or "/" becomes the relay's mailbox path "/v1/mailbox". */
 function rendezvousWsUrl(raw: unknown): string | undefined {
   if (typeof raw !== "string") return undefined;
   let u: URL;
@@ -456,6 +457,7 @@ function rendezvousWsUrl(raw: unknown): string | undefined {
   if (u.protocol === "http:") u.protocol = "ws:";
   else if (u.protocol === "https:") u.protocol = "wss:";
   if (u.protocol !== "ws:" && u.protocol !== "wss:") return undefined;
+  if (u.pathname === "" || u.pathname === "/") u.pathname = "/v1/mailbox";
   return u.toString();
 }
 
