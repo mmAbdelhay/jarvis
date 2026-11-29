@@ -76,8 +76,8 @@ export type CollabService = {
   presence(): Promise<Presence>;
   /** Connects to the rendezvous when already signed in (daemon startup). */
   start(): Promise<void>;
-  /** Closes the rendezvous client and every PeerLink. */
-  stop(): void;
+  /** Closes the rendezvous client and every PeerLink, then waits (bounded) for in-flight work. */
+  stop(): Promise<void>;
   /** Resolves when no sign-in attempt is in flight. */
   settled(): Promise<void>;
 };
@@ -170,13 +170,25 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
     return profileLoaded;
   };
 
+  // Key lookups carry the signed-in user's token (authenticated quota). The
+  // token reaches GithubClient, which sends it only to its own API base.
+  const rawLookup: Pick<GithubClient, "signingKeysOf"> = deps.github ??
+    deps.lookup ?? { signingKeysOf: async () => [] };
+  const lookup: Pick<GithubClient, "signingKeysOf"> = {
+    signingKeysOf: (login, o) =>
+      rawLookup.signingKeysOf(login, {
+        ...o,
+        ...(profile?.token ? { token: profile.token } : {}),
+      }),
+  };
+
   let invites: Promise<InviteService> | undefined;
   const inviteService = (): Promise<InviteService> => {
     invites ??= key().then((k) =>
       createInviteService({
         key: k,
         store: deps.store,
-        github: deps.github ?? deps.lookup ?? { signingKeysOf: async () => [] },
+        github: lookup,
         self: () =>
           profile
             ? { login: profile.login, ...(profile.name ? { name: profile.name } : {}) }
@@ -206,7 +218,7 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
 
   const peer = createCollabPeer({
     store: deps.store,
-    github: deps.github ?? deps.lookup ?? { signingKeysOf: async () => [] },
+    github: lookup,
     key,
     self: () =>
       profile
@@ -422,6 +434,9 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
       // Re-verify: the preview the user saw is not trusted.
       const preview = await (await inviteService()).preview(uri, { fresh: true });
       if (!preview.ok) return preview;
+      // Signed out there is no identity to send a request as: a pending-outgoing
+      // contact would sit forever with nothing queued.
+      if (!profile) throw new Error("Sign in to GitHub before adding a contact");
       const outcome = transition(deps.store.contact(preview.login)?.state, "accept-invite");
       if (outcome !== "pending-outgoing" && outcome !== "active") {
         return { ok: false, reason: "already-contact" };
@@ -489,7 +504,10 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
       await ready();
       if (profile) await peer.start();
     },
-    stop: () => peer.stop(),
+    async stop() {
+      peer.stop();
+      await peer.drain();
+    },
 
     async settled() {
       while (attempt) await attempt.done;

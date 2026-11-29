@@ -14,7 +14,7 @@ import type { Contact } from "@jarvis/core";
 import type { MessageKey } from "./i18n";
 import type { RpcClient, RpcResult } from "./rpc-client";
 
-export type RendezvousStatus = "ready" | "connecting" | "offline" | "unconfigured";
+export type RendezvousStatus = "ready" | "connecting" | "offline" | "unconfigured" | "replaced";
 
 export type CollabStatus =
   | { state: "unconfigured"; error?: string }
@@ -107,6 +107,7 @@ export const RENDEZVOUS_KEY: Record<RendezvousStatus, MessageKey> = {
   connecting: "collab.rv.connecting",
   offline: "collab.rv.offline",
   unconfigured: "collab.rv.unconfigured",
+  replaced: "collab.rv.replaced",
 };
 
 const FAILURE_KEY: Record<string, MessageKey> = {
@@ -151,7 +152,7 @@ function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null;
 }
 
-const RENDEZVOUS = new Set<string>(["ready", "connecting", "offline", "unconfigured"]);
+const RENDEZVOUS = new Set<string>(["ready", "connecting", "offline", "unconfigured", "replaced"]);
 const CONTACT_STATES = new Set<string>([
   "pending-outgoing",
   "pending-incoming",
@@ -399,6 +400,29 @@ export function createCollabStore(deps: {
       busy: state.busy.filter((b) => b !== login),
       ...(result.ok ? {} : { requestError: "collab.err.request" }),
     });
+    // The laptop pushes nothing for a decision it just made: read both lists
+    // again so the card disappears and the new contact appears.
+    if (result.ok && attached) {
+      const gen = generation;
+      void Promise.all([
+        read(
+          "collab:requests",
+          (v) => applyList(parseRequests(v), (requests) => ({ requests })),
+          "collab.err.requests",
+          gen,
+        ),
+        read(
+          "collab:contacts",
+          (v) => applyList(parseContacts(v), (contacts) => ({ contacts })),
+          "collab.err.contacts",
+          gen,
+        ),
+      ]);
+    }
+  }
+  function applyList<T>(value: T | undefined, patch: (v: T) => Partial<CollabState>): boolean {
+    if (value !== undefined) setState(patch(value));
+    return value !== undefined;
   }
 
   return {

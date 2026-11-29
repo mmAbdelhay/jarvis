@@ -56,6 +56,8 @@ export type CollabStore = {
   removeOutbox(id: number): void;
   /** Removes every entry for `toMbox`, optionally only of one kind. */
   removeOutboxFor(toMbox: string, kind?: string): void;
+  /** Makes every entry due now (the rendezvous just reconnected). */
+  releaseOutbox(): void;
   /** Counts one more attempt and holds the entry back until `nextAttemptAt`. */
   scheduleOutboxRetry(id: number, nextAttemptAt: number): void;
   pendingRequests(): PendingRequest[];
@@ -308,6 +310,9 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
     removeOutboxFor(toMbox, kind) {
       if (kind === undefined) db.prepare("DELETE FROM outbox WHERE toMbox = ?").run(toMbox);
       else db.prepare("DELETE FROM outbox WHERE toMbox = ? AND kind = ?").run(toMbox, kind);
+    },
+    releaseOutbox() {
+      db.prepare("UPDATE outbox SET nextAttemptAt = 0").run();
     },
     scheduleOutboxRetry(id, nextAttemptAt) {
       db.prepare("UPDATE outbox SET attempts = attempts + 1, nextAttemptAt = ? WHERE id = ?").run(

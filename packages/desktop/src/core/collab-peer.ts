@@ -27,7 +27,8 @@ import {
   SSH_FINGERPRINT_PATTERN,
 } from "@jarvis/wire";
 
-export type RendezvousStatus = "ready" | "connecting" | "offline" | "unconfigured";
+/** "replaced": another Jarvis signed in with this identity took the mailbox. */
+export type RendezvousStatus = "ready" | "connecting" | "offline" | "unconfigured" | "replaced";
 export type IncomingRequest = {
   login: string;
   displayLogin: string;
@@ -76,6 +77,8 @@ export type CollabPeer = {
   start(): Promise<void>;
   /** Closes links and the rendezvous. Safe to call when not started. */
   stop(): void;
+  /** Resolves when in-flight ctl and outbox work has finished (bounded), after stop(). */
+  drain(): Promise<void>;
   rendezvousStatus(): RendezvousStatus;
   requests(): IncomingRequest[];
   approve(input: { login: string }): Promise<void>;
@@ -109,6 +112,12 @@ const VERIFY_CACHE_MS = 10 * 60_000;
 const VERIFY_CACHE_MAX = 200;
 const LOOKUPS_PER_LOGIN_MIN = 6;
 const LOOKUPS_GLOBAL_MIN = 30;
+const KEY_REFRESH_MS = 10 * 60_000;
+const OUTBOX_BACKOFF_MIN_MS = 60_000;
+const OUTBOX_BACKOFF_MAX_MS = 30 * 60_000;
+const HINTS_MAX = 1000;
+const DRAIN_MAX_MS = 3_000;
+const LOG_EVERY_MS = 60_000;
 
 type Requester = {
   login: string;
@@ -130,6 +139,7 @@ type Ctl =
       nonce: string;
       reason: "replay" | "expired" | "declined";
     }
+  | { t: "ack"; ref: "contact-accept" | "contact-decline"; nonce: string }
   | { t: "ping"; n: number }
   | { t: "pong"; n: number };
 
@@ -193,6 +203,13 @@ export function parseCtl(text: string): Ctl | undefined {
       if (reason !== "replay" && reason !== "expired" && reason !== "declined") return undefined;
       return { t: "contact-decline", nonce, reason };
     }
+    case "ack": {
+      if (keys !== "nonce,ref,t") return undefined;
+      const { nonce, ref } = j;
+      if (typeof nonce !== "string" || !INVITE_NONCE_PATTERN.test(nonce)) return undefined;
+      if (ref !== "contact-accept" && ref !== "contact-decline") return undefined;
+      return { t: "ack", ref, nonce };
+    }
     case "ping":
     case "pong": {
       if (keys !== "n,t") return undefined;
@@ -232,6 +249,33 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
   const strangerTimers = new Set<unknown>();
   /** Keys for a peer that is no longer a contact (a decline we still owe). */
   const hints = new Map<string, { login: string; fp: string; publicSsh: string }>();
+  const setHint = (mbox: string, h: { login: string; fp: string; publicSsh: string }): void => {
+    hints.delete(mbox);
+    hints.set(mbox, h);
+    // LRU: the oldest hint goes first.
+    if (hints.size > HINTS_MAX) hints.delete(hints.keys().next().value as string);
+  };
+  const inflight = new Set<Promise<unknown>>();
+  const track = <T>(p: Promise<T>): Promise<T> => {
+    inflight.add(p);
+    const done = (): void => {
+      inflight.delete(p);
+    };
+    p.then(done, done);
+    return p;
+  };
+  const keyChecked = new Map<string, number>();
+  const lastLog = new Map<string, number>();
+  const logLimited = (key: string, line: string): void => {
+    const t = deps.now();
+    const last = lastLog.get(key);
+    if (last !== undefined && t - last < LOG_EVERY_MS) return;
+    lastLog.delete(key);
+    lastLog.set(key, t);
+    if (lastLog.size > 100) lastLog.delete(lastLog.keys().next().value as string);
+    log(line);
+  };
+
   const closedLinks = new WeakSet<PeerLink>();
   const lastUse = new WeakMap<PeerLink, number>();
   const verifiedLinks = new WeakSet<PeerLink>();
@@ -303,6 +347,62 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
     link.channel("ctl").send(JSON.stringify(msg));
   };
 
+  // ---- contact keys ----------------------------------------------------
+
+  const keyMatches = (k: string, c: Contact): boolean => {
+    try {
+      return sshFingerprint(k) === c.fp && sshMailbox(k) === c.mbox;
+    } catch {
+      return false;
+    }
+  };
+
+  /** Re-reads the contact's keys from GitHub. A failed lookup (rate limit,
+   *  offline) says nothing about revocation: the stored key is kept. */
+  async function refreshKey(c: Contact): Promise<"listed" | "revoked" | "unknown"> {
+    keyChecked.set(c.login, deps.now());
+    let listed: string[];
+    try {
+      listed = await deps.github.signingKeysOf(c.login, { fresh: true });
+    } catch {
+      return "unknown";
+    }
+    const match = listed.find((k) => keyMatches(k, c));
+    if (!match) {
+      store.setContactKey(c.login, undefined);
+      return "revoked";
+    }
+    store.setContactKey(c.login, match);
+    return "listed";
+  }
+
+  /** Keys a contact's signaling may be verified against: the stored key, which
+   *  GitHub is asked about at most every 10 minutes. */
+  async function contactKeys(c: Contact): Promise<string[]> {
+    const stored = store.contactKey(c.login);
+    const checked = keyChecked.get(c.login);
+    if (stored && checked !== undefined && deps.now() - checked < KEY_REFRESH_MS) return [stored];
+    await refreshKey(c);
+    // GitHub unreachable on a first verification: nothing to verify against.
+    const key = store.contactKey(c.login);
+    return key ? [key] : [];
+  }
+
+  async function refreshLiveKeys(): Promise<void> {
+    for (const c of store.contacts()) {
+      if (c.state !== "active") continue;
+      const link = live.get(c.mbox);
+      if (!link || closedLinks.has(link)) continue;
+      if ((await refreshKey(c)) === "revoked") {
+        logLimited(
+          `revoked:${c.login}`,
+          `collab peer: ${c.login}'s key is no longer on GitHub; link closed`,
+        );
+        link.close();
+      }
+    }
+  }
+
   // ---- links -----------------------------------------------------------
 
   /** A link opened by someone who was a stranger at the time (their request
@@ -320,7 +420,9 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
   function register(link: PeerLink): void {
     if (wired.has(link)) return;
     wired.add(link);
-    if (!link.remote.stranger) live.set(link.remote.mbox, link);
+    if (!link.remote.stranger) {
+      live.set(link.remote.mbox, link);
+    }
     lastUse.set(link, deps.now());
     if (link.remote.stranger) {
       // A stranger link is for one request: it never outlives 30 s.
@@ -353,7 +455,7 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
       }
       const msg = parseCtl(text);
       if (!msg) return;
-      void handle(link, msg).catch((e: unknown) => log(`collab ctl: ${String(e)}`));
+      void track(handle(link, msg)).catch((e: unknown) => log(`collab ctl: ${String(e)}`));
     });
     link.onClose(() => {
       closedLinks.add(link);
@@ -396,24 +498,38 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
 
   // ---- outbox ----------------------------------------------------------
 
+  const retryDelay = (attempts: number): number =>
+    Math.min(OUTBOX_BACKOFF_MAX_MS, OUTBOX_BACKOFF_MIN_MS * 2 ** Math.min(attempts, 10));
+
   async function pass(): Promise<void> {
     const failed = new Set<string>();
     for (const e of store.outbox()) {
       if (deps.now() - e.createdAt > OUTBOX_MAX_AGE_MS) {
         store.removeOutbox(e.id);
+        // A request nobody answered in a week is given up: no contact left pending forever.
+        if (e.kind === "contact-request") {
+          const c = contactByMbox(e.toMbox);
+          if (c?.state === "pending-outgoing") {
+            store.removeContact(c.login);
+            store.deleteSentNonce(c.mbox);
+            pushContacts();
+          }
+        }
         continue;
       }
-      if (failed.has(e.toMbox)) continue;
+      if (e.nextAttemptAt > deps.now() || failed.has(e.toMbox)) continue;
+      // An entry stays until the peer answers (accept/decline) or acks: a link can
+      // look open while the peer has restarted, so "sent" is not "delivered".
+      const next = deps.now() + retryDelay(e.attempts);
       try {
         const link = await getLink(e.toMbox);
         // Only an open link counts as sent: a closed one buffers silently.
         if (closedLinks.has(link)) throw new Error("closed");
         link.channel("ctl").send(e.payload);
         lastUse.set(link, deps.now());
-        store.removeOutbox(e.id);
-        if (e.kind !== "contact-request") hints.delete(e.toMbox);
+        store.scheduleOutboxRetry(e.id, next);
       } catch {
-        store.bumpOutboxAttempts(e.id);
+        store.scheduleOutboxRetry(e.id, next);
         failed.add(e.toMbox);
       }
     }
@@ -425,12 +541,14 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
       again = true;
       return flushing;
     }
-    flushing = (async () => {
-      do {
-        again = false;
-        await pass();
-      } while (again && rvState === "ready");
-    })()
+    flushing = track(
+      (async () => {
+        do {
+          again = false;
+          await pass();
+        } while (again && rvState === "ready");
+      })(),
+    )
       .catch((e: unknown) => log(`collab outbox: ${String(e)}`))
       .finally(() => {
         flushing = undefined;
@@ -514,7 +632,12 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
       case "contact-accept":
       case "contact-decline": {
         const c = contactByMbox(link.remote.mbox);
-        if (c?.state !== "pending-outgoing") return;
+        if (!c) return;
+        if (c.state !== "pending-outgoing") {
+          // A repeat (our ack was lost): acknowledge again, change nothing.
+          ackTo(link, msg);
+          return;
+        }
         // The reply must echo the nonce of the request we sent. A contact written
         // before sent nonces were stored (schema v2) has none: its reply is accepted.
         const sent = store.sentNonce(c.mbox);
@@ -528,8 +651,20 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
           store.removeContact(c.login);
           store.removeOutboxFor(c.mbox);
         }
+        ackTo(link, msg);
         pushContacts();
         pushPresenceIfChanged();
+        return;
+      }
+      case "ack": {
+        // Ours was delivered and acted on: stop re-sending it.
+        for (const e of store.outbox()) {
+          if (e.toMbox !== link.remote.mbox || e.kind !== msg.ref) continue;
+          if (nonceOf(e.payload) === msg.nonce) store.removeOutbox(e.id);
+        }
+        if (!store.outbox().some((e) => e.toMbox === link.remote.mbox)) {
+          hints.delete(link.remote.mbox);
+        }
         return;
       }
       case "ping": {
@@ -544,6 +679,25 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
         pushPresenceIfChanged();
         return;
       }
+    }
+  }
+
+  function ackTo(
+    link: PeerLink,
+    msg: { t: "contact-accept" | "contact-decline"; nonce: string },
+  ): void {
+    try {
+      sendOn(link, { t: "ack", ref: msg.t, nonce: msg.nonce });
+    } catch {
+      // the link is going away; the sender will repeat and be acked next time
+    }
+  }
+  function nonceOf(payload: string): string | undefined {
+    try {
+      const n = (JSON.parse(payload) as { nonce?: unknown }).nonce;
+      return typeof n === "string" ? n : undefined;
+    } catch {
+      return undefined;
     }
   }
 
@@ -652,6 +806,7 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
           const next = transition(existing.state, "receive-request");
           if (next !== "active") return;
           store.upsertContact({ ...existing, state: "active" });
+          store.setContactKey(existing.login, r.publicSsh);
           store.removeOutboxFor(existing.mbox, "contact-request");
           store.deleteSentNonce(existing.mbox);
           pushContacts();
@@ -702,11 +857,7 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
     req: PendingRequest,
     reason: "replay" | "expired" | "declined",
   ): Promise<void> {
-    hints.set(req.mbox, {
-      login: req.login,
-      fp: req.fp,
-      publicSsh: req.publicSsh,
-    });
+    setHint(req.mbox, { login: req.login, fp: req.fp, publicSsh: req.publicSsh });
     store.deletePendingRequest(req.login);
     const c = store.contact(req.login);
     if (c?.state === "pending-incoming") store.removeContact(c.login);
@@ -733,6 +884,7 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
     live.clear();
     connecting.clear();
     lastPong.clear();
+    keyChecked.clear();
     rvState = deps.rendezvousUrl === undefined ? "unconfigured" : "offline";
     pushPresenceIfChanged();
     deps.onRendezvousState?.();
@@ -756,13 +908,22 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
         // A pending-incoming asker stays a stranger: capped and closed at 30 s.
         const c = contactByMbox(mbox);
         if (!c || c.state === "pending-incoming") return undefined;
+        const nonce = store.sentNonce(c.mbox);
         return {
           login: c.login,
           fp: c.fp,
-          publicSshKeys: () => deps.github.signingKeysOf(c.login),
+          // The invite we answered, presented in our offer (a non-contact's
+          // offer without a live nonce is dropped by the peer).
+          ...(nonce === undefined ? {} : { nonce }),
+          publicSshKeys: () => contactKeys(c),
         };
       },
       resolveStranger: (login) => deps.github.signingKeysOf(login, { fresh: false }),
+      strangerOfferAllowed: (nonce) => {
+        const issued = store.issuedInvite(nonce);
+        return issued !== undefined && issued.consumedAt === undefined && deps.now() < issued.exp;
+      },
+      log: (line) => log(line),
       now: deps.now,
       ...(deps.iceLoopbackOnly
         ? { rtcConfig: { iceUseIpv6: false, iceInterfaceAddresses: { udp4: "127.0.0.1" } } }
@@ -770,16 +931,22 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
     });
     links = peerLinks;
     peerLinks.onIncoming((link) => register(link));
-    const apply = (s: "connecting" | "ready" | "offline"): void => {
+    const apply = (s: "connecting" | "ready" | "offline", reason?: string): void => {
       if (gen !== generation) return;
-      rvState = s;
+      rvState = s === "offline" && reason === "replaced" ? "replaced" : s;
+      if (rvState === "replaced") {
+        log("collab: another Jarvis signed in with this identity took the rendezvous mailbox");
+      }
       deps.onRendezvousState?.();
       if (s === "ready") {
+        // The relay just came back: failures while it was down are not the
+        // peers' fault, so nothing owed waits out its back-off any longer.
+        store.releaseOutbox();
         void flush();
         pingAll();
       }
     };
-    client.onState((s) => apply(s));
+    client.onState((s, reason) => apply(s, reason));
     handles.push(
       timers.setInterval(() => {
         pingAll();
@@ -793,8 +960,13 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
         expireCards();
         void flush();
       }, OUTBOX_MS),
+      timers.setInterval(() => {
+        // Revocation on live links: a key gone from GitHub closes its link.
+        void track(refreshLiveKeys()).catch((e: unknown) => log(`collab keys: ${String(e)}`));
+      }, KEY_REFRESH_MS),
     );
-    apply(client.state().state);
+    const first = client.state();
+    apply(first.state, first.reason);
   }
 
   return {
@@ -811,6 +983,20 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
       return startPromise;
     },
     stop,
+    async drain() {
+      // Bounded: a hung GitHub lookup must not hold up the daemon's exit.
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([
+        (async () => {
+          while (inflight.size > 0) await Promise.allSettled([...inflight]);
+        })(),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, DRAIN_MAX_MS);
+          timer.unref?.();
+        }),
+      ]);
+      if (timer) clearTimeout(timer);
+    },
     rendezvousStatus: () => rvState,
     requests,
     presence() {
@@ -847,6 +1033,8 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
         addedAt: existing?.addedAt ?? deps.now(),
       });
       store.deletePendingRequest(req.login);
+      store.setContactKey(req.login, req.publicSsh);
+      keyChecked.set(normalizeLogin(req.login), deps.now());
       enqueue(req.mbox, { t: "contact-accept", nonce: req.nonce });
       pushRequests();
       pushContacts();
@@ -892,11 +1080,12 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
         return false;
       }
       store.deletePendingRequest(card.login);
-      hints.set(card.mbox, { login: card.login, fp: card.fp, publicSsh: card.publicSsh });
+      setHint(card.mbox, { login: card.login, fp: card.fp, publicSsh: card.publicSsh });
+      // One device only: the one that sent the card (the invite's device would
+      // answer a second accept it never asked for).
+      store.setContactKey(card.login, card.publicSsh);
+      keyChecked.set(card.login, deps.now());
       enqueue(card.mbox, { t: "contact-accept", nonce: card.nonce });
-      if (contact.mbox !== card.mbox) {
-        enqueue(contact.mbox, { t: "contact-accept", nonce: card.nonce });
-      }
       pushRequests();
       return true;
     },

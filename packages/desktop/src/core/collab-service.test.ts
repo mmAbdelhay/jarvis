@@ -40,6 +40,7 @@ type FakeGithub = GithubClient & {
   meGate?: Deferred<void>;
   meCalls: number;
   keyCalls: { login: string; fresh: boolean }[];
+  keyTokens: (string | undefined)[];
   publishResult: "published" | "already-published";
   onPublish?: () => void;
 };
@@ -51,6 +52,7 @@ function fakeGithub(): FakeGithub {
     keys: {},
     meCalls: 0,
     keyCalls: [],
+    keyTokens: [],
     publishResult: "published",
     async startDeviceFlow() {
       return DEVICE;
@@ -70,7 +72,8 @@ function fakeGithub(): FakeGithub {
       fake.onPublish?.();
       return fake.publishResult;
     },
-    async signingKeysOf(login: string, opts?: { fresh?: boolean }) {
+    async signingKeysOf(login: string, opts?: { fresh?: boolean; token?: string }) {
+      fake.keyTokens.push(opts?.token);
       fake.keyCalls.push({ login, fresh: opts?.fresh === true });
       return (
         fake.keys[login.toLowerCase()] ??
@@ -438,6 +441,48 @@ describe("collab service", () => {
       const svc = await signedIn(github);
       expect(await svc.previewInvite({ uri })).toMatchObject({ ok: true, login: "bob" });
       expect(store.contacts()).toHaveLength(0);
+    });
+
+    it("key lookups carry the OAuth token only once signed in", async () => {
+      const { uri, github } = await bobInvite();
+      const out = build(github);
+      await out.previewInvite({ uri });
+      expect(github.keyTokens).toEqual([undefined]);
+      const svc = await signedIn(github);
+      github.keyTokens.length = 0;
+      await svc.previewInvite({ uri });
+      expect(github.keyTokens).toEqual(["tok"]);
+    });
+
+    it("signed out: a valid invite is an error and leaves no pending contact", async () => {
+      const { uri, github } = await bobInvite();
+      const svc = build(github);
+      await expect(svc.acceptInvite({ uri })).rejects.toThrow(/Sign in/);
+      expect(store.contacts()).toEqual([]);
+      expect(store.outbox()).toEqual([]);
+    });
+
+    it("an invite whose key GitHub does not list is refused and stores nothing", async () => {
+      const { uri, github } = await bobInvite();
+      github.keys["bob"] = [];
+      const svc = await signedIn(github);
+      expect(await svc.acceptInvite({ uri })).toEqual({ ok: false, reason: "unknown-key" });
+      expect(store.contacts()).toEqual([]);
+    });
+
+    it("a blocked contact's invite is refused", async () => {
+      const { uri, github } = await bobInvite();
+      const svc = await signedIn(github);
+      store.upsertContact({
+        login: "bob",
+        displayLogin: "Bob",
+        fp: "SHA256:x",
+        mbox: "m",
+        state: "blocked",
+        roles: {},
+        addedAt: 1,
+      });
+      expect(await svc.acceptInvite({ uri })).toEqual({ ok: false, reason: "blocked" });
     });
 
     it("rejects malformed invites", async () => {

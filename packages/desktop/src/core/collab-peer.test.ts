@@ -35,7 +35,7 @@ type Node = {
   online: boolean;
   muted: boolean;
   rvState: Rv;
-  rvCbs: ((s: Rv) => void)[];
+  rvCbs: ((s: Rv, reason?: string) => void)[];
   /** Open links other nodes dialed to this one, by their mailbox. */
   inbound: Map<string, { end: End; link: PeerLink }>;
 };
@@ -47,6 +47,13 @@ class Net {
   closes = 0;
   fresh = 0;
   connects = 0;
+  /** GitHub lookups fail (rate limit, offline). */
+  githubDown = false;
+  /** Lookups of this login wait for the gate (a slow network). */
+  gateLogin: string | undefined;
+  githubGate: Promise<void> = Promise.resolve();
+  /** The token each lookup carried. */
+  tokens: (string | undefined)[] = [];
   /** Like the real PeerLinks: dialing a peer that already holds an open link to us reuses it. */
   reuse = false;
   open?: () => void;
@@ -192,7 +199,10 @@ async function mk(
   const store = createSqliteCollabStore(dbPath);
   stores.push(store);
   const github = {
-    signingKeysOf: async (login: string, o?: { fresh?: boolean }) => {
+    signingKeysOf: async (login: string, o?: { fresh?: boolean; token?: string }) => {
+      net.tokens.push(o?.token);
+      if (o?.fresh && net.gateLogin === login.toLowerCase()) await net.githubGate;
+      if (net.githubDown) throw new Error("HTTP 403");
       if (o?.fresh) net.fresh++;
       return net.keys.get(login.toLowerCase()) ?? [];
     },
@@ -256,6 +266,10 @@ async function mk(
                 mbox: me.key.mbox,
               };
             else {
+              // The real PeerLinks drops a stranger's offer without a live invite nonce.
+              const nonce = (mine as { nonce?: string }).nonce;
+              if (nonce === undefined || !target.deps.strangerOfferAllowed(nonce))
+                throw new Error("rejected");
               const login = me.deps.self()?.login ?? "";
               const keys = await target.deps.resolveStranger(login);
               if (!keys.some((k) => sshMailbox(k) === me.key.mbox)) throw new Error("rejected");
@@ -392,7 +406,7 @@ describe("collab-peer: contact handshake", () => {
     expect(await a.svc.requests()).toEqual([]);
   });
 
-  it("a replayed request is declined and creates no second card", async () => {
+  it("a replayed request creates no second card and costs alice no GitHub lookup", async () => {
     const net = new Net();
     const a = await mk(net, "alice");
     const b = await mk(net, "bob");
@@ -403,14 +417,21 @@ describe("collab-peer: contact handshake", () => {
     await a.svc.approve({ login: "bob" });
     await vi.waitFor(() => expect(stateOf(b, "alice")).toBe("active"));
 
+    // A spent invite no longer lets a stranger's offer through at all: dave's
+    // dial is dropped before alice looks anything up, so she creates no card
+    // and answers nothing. His request stays queued (and is given up after 7 days).
+    const lookups = net.fresh;
     await d.svc.acceptInvite({ uri });
-    await vi.waitFor(() => expect(d.store.contact("alice")).toBeUndefined());
+    await settle();
+    expect(net.fresh).toBe(lookups + 1); // dave's own preview of the link; alice made none
     expect(await a.svc.requests()).toEqual([]);
     expect(a.store.contact("dave")).toBeUndefined();
     expect(a.notified).toEqual(["bob"]);
+    expect(stateOf(d, "alice")).toBe("pending-outgoing");
+    expect(d.store.outbox()).toHaveLength(1);
   });
 
-  it("an expired invite is declined with reason expired", async () => {
+  it("a request over an expired invite is dropped before any lookup", async () => {
     const net = new Net();
     const a = await mk(net, "alice");
     const d = await mk(net, "dave");
@@ -421,9 +442,10 @@ describe("collab-peer: contact handshake", () => {
     clock.t += 2 * 86_400_000;
     net.release();
     await p;
-    await vi.waitFor(() => expect(d.store.contact("alice")).toBeUndefined());
+    await settle();
     expect(await a.svc.requests()).toEqual([]);
     expect(a.store.contact("dave")).toBeUndefined();
+    expect(stateOf(d, "alice")).toBe("pending-outgoing");
     clock.t -= 2 * 86_400_000;
   });
 
@@ -459,10 +481,15 @@ describe("collab-peer: contact handshake", () => {
     expect(await a.svc.requests()).toEqual([]);
 
     a.node().online = true;
-    // The next 60 s retry delivers it.
+    // The retry is held back 60 s; the next 60 s pass after that delivers it.
+    b.timers.fire(60_000);
+    await settle();
+    expect(await a.svc.requests()).toEqual([]);
+    clock.t += 61_000;
     b.timers.fire(60_000);
     await vi.waitFor(async () => expect(await a.svc.requests()).toHaveLength(1));
-    expect(b.store.outbox()).toEqual([]);
+    // Still queued: a request is only done once alice answers it.
+    expect(b.store.outbox()).toHaveLength(1);
   });
 
   it("the outbox also retries when the rendezvous reconnects, and drops after 7 days", async () => {
@@ -628,10 +655,13 @@ describe("collab-peer: untrusted input", () => {
     const net = new Net();
     const a = await mk(net, "alice");
     const c = await mk(net, "carol");
+    const invite = randomInviteNonce();
+    a.store.recordIssuedInvite({ nonce: invite, exp: clock.t + 1e6, createdAt: clock.t });
     const link = await c.links().connect(a.node().key.mbox, {
       login: "alice",
       fp: a.node().key.fp,
       publicSshKeys: async () => [a.node().key.publicSsh],
+      nonce: invite,
     });
     const got: string[] = [];
     link.channel("ctl").onMessage((t) => got.push(t));
@@ -640,8 +670,13 @@ describe("collab-peer: untrusted input", () => {
     ctl.send(JSON.stringify({ t: "contact-accept", nonce: "A".repeat(22) }));
     ctl.send("not json");
     await settle();
-    expect(got).toEqual([]);
+    expect(got).toEqual([]); // no pong, no ack, nothing back
     expect(a.store.contacts()).toEqual([]);
+    // And it does not outlive 30 s.
+    const before = net.closes;
+    a.timers.fireTimeout(30_000);
+    await settle();
+    expect(net.closes).toBeGreaterThan(before);
   });
 
   it("a request whose identity does not match the link is ignored", async () => {
@@ -650,10 +685,12 @@ describe("collab-peer: untrusted input", () => {
     const c = await mk(net, "carol");
     const m = await mk(net, "mallory");
     const nonce = randomInviteNonce();
+    a.store.recordIssuedInvite({ nonce, exp: clock.t + 1e6, createdAt: clock.t });
     const link = await c.links().connect(a.node().key.mbox, {
       login: "alice",
       fp: a.node().key.fp,
       publicSshKeys: async () => [a.node().key.publicSsh],
+      nonce,
     });
     // carol's link, but mallory's identity inside the request
     link.channel("ctl").send(
@@ -684,6 +721,7 @@ describe("collab-peer: untrusted input", () => {
         login: "alice",
         fp: a.node().key.fp,
         publicSshKeys: async () => [a.node().key.publicSsh],
+        nonce: issued,
       });
     const req = (inviteFp: string, nonce = issued) =>
       JSON.stringify({
@@ -730,6 +768,7 @@ describe("collab-peer: untrusted input", () => {
         login: "alice",
         fp: a.node().key.fp,
         publicSshKeys: async () => [a.node().key.publicSsh],
+        nonce: issued,
       });
       link.channel("ctl").send(
         JSON.stringify({
@@ -793,6 +832,290 @@ describe("collab-peer: untrusted input", () => {
     a.timers.fireTimeout(30_000);
     await settle();
     expect(net.closes).toBeGreaterThan(before);
+  });
+});
+
+describe("collab-peer: reliability", () => {
+  const activePair = async (net: Net) => {
+    const a = await mk(net, "alice");
+    const b = await mk(net, "bob");
+    await b.svc.acceptInvite({ uri: await inviteFrom(a) });
+    await vi.waitFor(async () => expect(await a.svc.requests()).toHaveLength(1));
+    await a.svc.approve({ login: "bob" });
+    await vi.waitFor(() => expect(stateOf(b, "alice")).toBe("active"));
+    return { a, b };
+  };
+  const advance = (ms: number): void => {
+    clock.t += ms;
+  };
+
+  it("an accept lost on a link that looked open is redelivered, then acked and dropped", async () => {
+    const net = new Net();
+    const a = await mk(net, "alice");
+    const b = await mk(net, "bob");
+    await b.svc.acceptInvite({ uri: await inviteFrom(a) });
+    await vi.waitFor(async () => expect(await a.svc.requests()).toHaveLength(1));
+    b.node().muted = true; // bob restarted: the link looks open but nothing arrives
+    await a.svc.approve({ login: "bob" });
+    await settle();
+    expect(stateOf(b, "alice")).toBe("pending-outgoing");
+    expect(a.store.outbox()).toHaveLength(1); // sent is not delivered: kept
+    b.node().muted = false;
+    advance(61_000);
+    a.timers.fire(60_000);
+    await vi.waitFor(() => expect(stateOf(b, "alice")).toBe("active"));
+    await vi.waitFor(() => expect(a.store.outbox()).toEqual([]));
+  });
+
+  it("a repeated accept is acked again without changing anything", async () => {
+    const net = new Net();
+    const a = await mk(net, "alice");
+    const b = await mk(net, "bob");
+    await b.svc.acceptInvite({ uri: await inviteFrom(a) });
+    await vi.waitFor(async () => expect(await a.svc.requests()).toHaveLength(1));
+    await a.svc.approve({ login: "bob" });
+    a.node().muted = true; // alice never hears bob's ack
+    await settle();
+    expect(stateOf(b, "alice")).toBe("active");
+    expect(a.store.outbox()).toHaveLength(1);
+    a.node().muted = false;
+    advance(61_000);
+    a.timers.fire(60_000);
+    await vi.waitFor(() => expect(a.store.outbox()).toEqual([]));
+    expect(stateOf(b, "alice")).toBe("active");
+  });
+
+  it("a contact-request stays queued until answered and re-sends with growing back-off", async () => {
+    const net = new Net();
+    const a = await mk(net, "alice");
+    const b = await mk(net, "bob");
+    a.node().muted = true; // the request is dropped on arrival
+    await b.svc.acceptInvite({ uri: await inviteFrom(a) });
+    await settle();
+    const [first] = b.store.outbox();
+    expect(first).toMatchObject({ kind: "contact-request", attempts: 1 });
+    expect(first?.nextAttemptAt).toBe(clock.t + 60_000);
+    advance(61_000);
+    b.timers.fire(60_000);
+    await settle();
+    expect(b.store.outbox()[0]).toMatchObject({ attempts: 2 });
+    expect(b.store.outbox()[0]?.nextAttemptAt).toBe(clock.t + 120_000);
+    // Not due yet: another pass sends nothing.
+    b.timers.fire(60_000);
+    await settle();
+    expect(b.store.outbox()[0]).toMatchObject({ attempts: 2 });
+    a.node().muted = false;
+    advance(121_000);
+    b.timers.fire(60_000);
+    await vi.waitFor(async () => expect(await a.svc.requests()).toHaveLength(1));
+    // Repeats of an answered-later request create one card, one notification.
+    advance(300_000);
+    b.timers.fire(60_000);
+    await settle();
+    expect(await a.svc.requests()).toHaveLength(1);
+    expect(a.notified).toEqual(["bob"]);
+  });
+
+  it("back-off never exceeds 30 minutes", async () => {
+    const net = new Net();
+    const a = await mk(net, "alice");
+    const b = await mk(net, "bob");
+    a.node().muted = true;
+    await b.svc.acceptInvite({ uri: await inviteFrom(a) });
+    for (let i = 0; i < 9; i++) {
+      advance(31 * 60_000);
+      b.timers.fire(60_000);
+      await settle();
+    }
+    const [e] = b.store.outbox();
+    expect((e?.nextAttemptAt ?? 0) - clock.t).toBeLessThanOrEqual(30 * 60_000);
+    expect((e?.nextAttemptAt ?? 0) - clock.t).toBeGreaterThan(29 * 60_000);
+  });
+
+  it("a rendezvous reconnect releases entries waiting out a back-off", async () => {
+    const net = new Net();
+    const a = await mk(net, "alice");
+    const b = await mk(net, "bob");
+    a.node().muted = true;
+    await b.svc.acceptInvite({ uri: await inviteFrom(a) });
+    await settle();
+    a.node().muted = false;
+    for (const cb of b.node().rvCbs) cb("ready");
+    await vi.waitFor(async () => expect(await a.svc.requests()).toHaveLength(1));
+  });
+
+  it("stores each contact's key when it becomes a contact and verifies from it", async () => {
+    const net = new Net();
+    const { a, b } = await activePair(net);
+    expect(a.store.contactKey("bob")).toBe(b.node().key.publicSsh);
+    // Bob's side learns alice's key on first use.
+    await b.node().deps.resolveContact(a.node().key.mbox)?.publicSshKeys();
+    expect(b.store.contactKey("alice")).toBe(a.node().key.publicSsh);
+  });
+
+  it("verifies from the stored key without asking GitHub again within 10 minutes", async () => {
+    const net = new Net();
+    const { a, b } = await activePair(net);
+    const ref = () => a.node().deps.resolveContact(b.node().key.mbox);
+    await ref()?.publicSshKeys();
+    const before = net.tokens.length;
+    for (let i = 0; i < 5; i++)
+      expect(await ref()?.publicSshKeys()).toEqual([b.node().key.publicSsh]);
+    expect(net.tokens.length).toBe(before);
+  });
+
+  it("keeps the stored key when GitHub fails or rate limits", async () => {
+    const net = new Net();
+    const { a, b } = await activePair(net);
+    advance(11 * 60_000);
+    net.githubDown = true;
+    const keys = await a.node().deps.resolveContact(b.node().key.mbox)?.publicSshKeys();
+    expect(keys).toEqual([b.node().key.publicSsh]);
+    expect(a.store.contactKey("bob")).toBe(b.node().key.publicSsh);
+  });
+
+  it("closes a live link when the contact's key disappears from GitHub (revocation)", async () => {
+    const net = new Net();
+    const { a } = await activePair(net);
+    await a.svc.presence();
+    await settle();
+    net.keys.set("bob", []); // bob removed the key from GitHub
+    advance(11 * 60_000);
+    const before = net.closes;
+    a.timers.fire(600_000);
+    await settle();
+    expect(net.closes).toBeGreaterThan(before);
+    expect(a.store.contactKey("bob")).toBeUndefined();
+    const bobMbox = [...net.nodes.values()].find((n) => n.name === "bob")?.key.mbox ?? "";
+    expect(await a.node().deps.resolveContact(bobMbox)?.publicSshKeys()).toEqual([]);
+  });
+
+  it("a GitHub failure at the refresh does not close the link", async () => {
+    const net = new Net();
+    const { a } = await activePair(net);
+    await a.svc.presence();
+    await settle();
+    net.githubDown = true;
+    advance(11 * 60_000);
+    const before = net.closes;
+    a.timers.fire(600_000);
+    await settle();
+    expect(net.closes).toBe(before);
+  });
+
+  it("sends the OAuth token on key lookups", async () => {
+    const net = new Net();
+    await activePair(net);
+    expect(net.tokens.length).toBeGreaterThan(0);
+    expect(net.tokens.every((t) => t === "t")).toBe(true);
+  });
+
+  it("reports a replaced rendezvous session as its own status", async () => {
+    const net = new Net();
+    const a = await mk(net, "alice");
+    for (const cb of a.node().rvCbs) cb("offline", "replaced");
+    await vi.waitFor(async () =>
+      expect(await a.svc.status()).toMatchObject({ rendezvous: "replaced" }),
+    );
+  });
+
+  it("stop() waits for in-flight request handling before the store may close", async () => {
+    const net = new Net();
+    const a = await mk(net, "alice");
+    const b = await mk(net, "bob");
+    let open!: () => void;
+    const uri = await inviteFrom(a);
+    // bob's own preview is fast; alice's verification of bob is slow.
+    net.gateLogin = "bob";
+    net.githubGate = new Promise<void>((r) => {
+      open = r;
+    });
+    void b.svc.acceptInvite({ uri }).catch(() => undefined);
+    await settle();
+    let stopped = false;
+    const stopping = a.svc.stop().then(() => {
+      stopped = true;
+    });
+    await settle();
+    expect(stopped).toBe(false);
+    open();
+    await stopping;
+    expect(stopped).toBe(true);
+  });
+
+  it("accepting a request answers only the device that sent the card", async () => {
+    const net = new Net();
+    const a = await mk(net, "alice");
+    const b = await mk(net, "bob");
+    const cardMbox = "c".repeat(32);
+    // bob's card came from another device (mailbox c...c); his invite names b's mailbox.
+    const issued = randomInviteNonce();
+    a.store.recordIssuedInvite({ nonce: issued, exp: clock.t + 1e6, createdAt: clock.t });
+    a.store.upsertContact({
+      login: "bob",
+      displayLogin: "bob",
+      fp: "SHA256:x",
+      mbox: cardMbox,
+      state: "pending-incoming",
+      roles: {},
+      addedAt: clock.t,
+    });
+    a.store.putPendingRequest({
+      login: "bob",
+      displayLogin: "bob",
+      fp: "SHA256:x",
+      mbox: cardMbox,
+      publicSsh: "ssh-ed25519 AAAA",
+      nonce: issued,
+      receivedAt: clock.t,
+    });
+    const r = await a.svc.acceptInvite({ uri: await inviteFrom(b) });
+    expect(r.ok).toBe(true);
+    const targets = a.store.outbox().map((e) => e.toMbox);
+    expect(targets).toEqual([cardMbox]);
+    expect(targets).not.toContain(b.node().key.mbox);
+  });
+
+  it("approving a request whose invite was spent meanwhile declines it as a replay", async () => {
+    const net = new Net();
+    const a = await mk(net, "alice");
+    const b = await mk(net, "bob");
+    await b.svc.acceptInvite({ uri: await inviteFrom(a) });
+    await vi.waitFor(async () => expect(await a.svc.requests()).toHaveLength(1));
+    const card = a.store.pendingRequest("bob");
+    a.store.consumeIssuedInvite(card?.nonce ?? "", clock.t); // spent by someone else
+    await a.svc.approve({ login: "bob" });
+    expect(stateOf(a, "bob")).toBeUndefined();
+    await vi.waitFor(() => expect(b.store.contact("alice")).toBeUndefined());
+  });
+
+  it("approving after the invite expired declines it as expired", async () => {
+    const net = new Net();
+    const a = await mk(net, "alice");
+    const b = await mk(net, "bob");
+    await b.svc.acceptInvite({ uri: (await a.svc.createInvite({ ttlDays: 1 })).uri });
+    await vi.waitFor(async () => expect(await a.svc.requests()).toHaveLength(1));
+    advance(2 * 86_400_000);
+    try {
+      await a.svc.approve({ login: "bob" });
+      expect(stateOf(a, "bob")).toBeUndefined();
+      await vi.waitFor(() => expect(b.store.contact("alice")).toBeUndefined());
+    } finally {
+      advance(-2 * 86_400_000);
+    }
+  });
+
+  it("accepting their invite fails (and removes the contact) when their request used a spent invite", async () => {
+    const net = new Net();
+    const a = await mk(net, "alice");
+    const b = await mk(net, "bob");
+    await b.svc.acceptInvite({ uri: await inviteFrom(a) });
+    await vi.waitFor(async () => expect(await a.svc.requests()).toHaveLength(1));
+    const card = a.store.pendingRequest("bob");
+    a.store.consumeIssuedInvite(card?.nonce ?? "", clock.t);
+    const r = await a.svc.acceptInvite({ uri: await inviteFrom(b) });
+    expect(r).toEqual({ ok: false, reason: "expired" });
+    expect(a.store.contact("bob")).toBeUndefined();
   });
 });
 

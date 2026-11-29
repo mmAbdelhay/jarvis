@@ -422,6 +422,7 @@ describe("renderCollabSettings requests, presence, rendezvous", () => {
     ["connecting", "Connecting…"],
     ["offline", "Offline — can't reach the rendezvous"],
     ["unconfigured", "No rendezvous configured"],
+    ["replaced", "Another Jarvis is using this identity on the rendezvous"],
   ] as const)("rendezvous %s reads %s", async (rendezvous, text) => {
     await mount({ ...signedIn, rendezvous } as CollabStatus);
     expect(root.textContent).toContain(text);

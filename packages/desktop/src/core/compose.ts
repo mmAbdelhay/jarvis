@@ -2398,7 +2398,8 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       // Last: sessions killed above still persist their ended rows first.
       // The store ignores any write that lands after this.
       sessionStore.close?.();
-      collab.stop();
+      // In-flight collab work finishes (bounded) before its database closes.
+      await collab.stop();
       collabStore.close();
     },
   };

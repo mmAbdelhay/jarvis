@@ -570,10 +570,13 @@ export const STRINGS = {
   "collab.placeholder": { en: "paste invite link…", ar: "الصق رابط الدعوة…" },
   "collab.online": { en: "online", ar: "متصل" },
   "collab.offline": { en: "offline", ar: "غير متصل" },
-  "collab.request": { en: "@{login} wants to connect", ar: "@{login} يريد التواصل معك" },
+  "collab.request": {
+    en: "@{login} wants to connect",
+    ar: "\u2066@{login}\u2069 يريد التواصل معك",
+  },
   "collab.verified": {
     en: "@{login} — verified on GitHub ✓",
-    ar: "@{login} — تم التحقق منه على GitHub ✓",
+    ar: "\u2066@{login}\u2069 — تم التحقق منه على GitHub ✓",
   },
   "collab.nameGiven": { en: "(name they gave: {name})", ar: "(الاسم الذي قدّمه: {name})" },
   "collab.status.unconfigured": {
@@ -597,6 +600,10 @@ export const STRINGS = {
   "collab.rv.unconfigured": {
     en: "No rendezvous configured",
     ar: "لم تُضبط نقطة لقاء",
+  },
+  "collab.rv.replaced": {
+    en: "Another Jarvis is using this identity on the rendezvous",
+    ar: "نسخة Jarvis أخرى تستخدم هذه الهوية على نقطة اللقاء",
   },
   "collab.state.pending-outgoing": {
     en: "pending — waiting for them",

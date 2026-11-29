@@ -84,6 +84,7 @@ const RENDEZVOUS_LABEL = {
   connecting: "Connecting…",
   offline: "Offline — can't reach the rendezvous",
   unconfigured: "No rendezvous configured",
+  replaced: "Another Jarvis is using this identity on the rendezvous",
 } as const;
 
 const PRESENCE_REFRESH_MS = 60_000;

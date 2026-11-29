@@ -718,6 +718,7 @@ describe("peer links", () => {
             : undefined;
         },
         resolveStranger: async () => [],
+        strangerOfferAllowed: () => false,
         now: Date.now,
         connectTimeoutMs: 20000,
         rtcConfig: { iceUseIpv6: false, iceInterfaceAddresses: { udp4: "127.0.0.1" } },
@@ -817,6 +818,7 @@ describe("peer links", () => {
         rendezvous: base,
         resolveContact: (m) => (m === other.mbox ? slow(other, ol) : undefined),
         resolveStranger: async () => [],
+        strangerOfferAllowed: () => false,
         now: Date.now,
         connectTimeoutMs: 8000,
         rtcConfig: { iceUseIpv6: false, iceInterfaceAddresses: { udp4: "127.0.0.1" } },

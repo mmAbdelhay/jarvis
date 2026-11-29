@@ -5,7 +5,7 @@ import { PROTOCOL_VERSION, encodeMessage } from "@jarvis/wire";
 import { describe, expect, it } from "vitest";
 import { createFakeClock } from "./clock";
 import { t } from "./i18n";
-import { createCollabStore, PRESENCE_REFRESH_MS } from "./collab-store";
+import { createCollabStore, parseStatus, PRESENCE_REFRESH_MS } from "./collab-store";
 import type { FakeSocket } from "./fake-transport";
 import { createFakeTransport } from "./fake-transport";
 import type { Credential, Endpoint } from "./rpc-client";
@@ -146,6 +146,52 @@ describe("createCollabStore", () => {
     await p;
     expect(store.get().busy).toEqual([]);
     expect(store.get().requestError).toBeUndefined();
+  });
+
+  it("after an approval it re-reads requests and contacts so the card moves to contacts", async () => {
+    const { store, socket } = await openLoaded();
+    const p = store.approve("sara");
+    await flush();
+    await answer(socket, "collab:approve", undefined);
+    await p;
+    expect(reqs(socket, "collab:requests")).toHaveLength(2);
+    expect(reqs(socket, "collab:contacts")).toHaveLength(2);
+    const sara = { ...CONTACT, login: "sara", displayLogin: "Sara" };
+    await answer(socket, "collab:requests", [], 1);
+    await answer(socket, "collab:contacts", [CONTACT, sara], 1);
+    expect(store.get().requests).toEqual([]);
+    expect(store.get().contacts.map((c) => c.login)).toEqual(["gaber", "sara"]);
+  });
+
+  it("a failed decision does not re-read the lists", async () => {
+    const { store, socket } = await openLoaded();
+    const p = store.decline("sara");
+    await flush();
+    socket.emit({
+      kind: "message",
+      text: encodeMessage({
+        t: "err",
+        id: reqs(socket, "collab:decline")[0]?.id as number,
+        code: "internal",
+        text: "boom",
+        language: "en",
+      } as never),
+    });
+    await p;
+    expect(reqs(socket, "collab:requests")).toHaveLength(1);
+  });
+
+  it("Arabic copy isolates the @login so it keeps its direction", () => {
+    const text = t("ar", "collab.request", { login: "sara" });
+    expect(text).toContain("\u2066@sara\u2069");
+  });
+
+  it("parseStatus rejects an unknown rendezvous value and accepts replaced", () => {
+    expect(parseStatus({ ...SIGNED_IN, rendezvous: "bogus" })).toBeUndefined();
+    expect(parseStatus({ ...SIGNED_IN, rendezvous: undefined })).toBeUndefined();
+    expect(parseStatus({ ...SIGNED_IN, rendezvous: "replaced" })).toMatchObject({
+      rendezvous: "replaced",
+    });
   });
 
   it("decline failure shows an inline error", async () => {
