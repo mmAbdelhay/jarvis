@@ -340,7 +340,8 @@ export type DispatchDeps = {
   // built from the bridge's own status.
   openExternal(url: string): Promise<void>;
   // collab-service.ts — the owner's GitHub identity, invites and contacts.
-  // Every collab:* channel is desktop-only by policy.
+  // Sign-in, invites, roles, remove and block are desktop-only by policy; status, contacts,
+  // requests, presence and invite preview/accept are also a paired phone's (remote-policy.ts).
   collab: CollabService;
   // Jarvis projects with their git-remote key (collab:projects).
   collabProjects(): Promise<CollabProject[]>;
