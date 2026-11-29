@@ -119,6 +119,8 @@ export type CollabPeer = {
   enqueueChat(toMbox: string, kind: ChatOutboxKind, payload: string): void;
   /** Drops queued chat frames of `kind` to `toMbox` that `match` selects. */
   dropChat(toMbox: string, kind: ChatOutboxKind, match: (payload: string) => boolean): void;
+  /** Makes `toMbox`'s queued chat frames due now (it can take them: it just acked a group). */
+  releaseChat(toMbox: string): void;
   /** A contact's device key to verify their signed chat with: the stored one, re-read from
    *  GitHub at most every 10 minutes. Undefined when there is none. */
   contactKey(contact: Contact): Promise<string | undefined>;
@@ -1186,6 +1188,10 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
       for (const e of store.outbox()) {
         if (e.toMbox === toMbox && e.kind === kind && match(e.payload)) store.removeOutbox(e.id);
       }
+    },
+    releaseChat(toMbox) {
+      store.releaseOutboxFor(toMbox, "chat:");
+      void flush();
     },
     async requestRoomJoin(mbox, project) {
       const link = await getLink(mbox);

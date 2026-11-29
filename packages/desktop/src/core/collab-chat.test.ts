@@ -73,6 +73,7 @@ type Person = {
   notified: string[];
   links: Map<string, End>;
   logs: string[];
+  released: string[];
 };
 
 const T0 = 1_700_000_000_000;
@@ -94,6 +95,7 @@ async function person(login: string): Promise<Person> {
     notified: [] as string[],
     links: new Map<string, End>(),
     logs: [] as string[],
+    released: [] as string[],
   } as Person;
   p.chat = createChatService({
     store,
@@ -110,6 +112,7 @@ async function person(login: string): Promise<Person> {
           (e) => !(e.toMbox === toMbox && e.kind === kind && match(e.payload)),
         );
       },
+      release: (toMbox) => p.released.push(toMbox),
     },
   });
   return p;
@@ -379,7 +382,7 @@ describe("collab-chat: groups", () => {
     await expect(a.chat.createGroup({ members: ["bob", "c", "d", "e"] })).rejects.toThrow(/size/);
     await expect(a.chat.createGroup({ members: ["bob", "dave"] })).rejects.toThrow(/not a contact/);
     // bob's group with someone alice does not know.
-    const conv = "G".repeat(22);
+    const conv = `g${"G".repeat(21)}`;
     const members = ["alice", "bob", "zed"];
     linkPair(a, b);
     a.links.get("bob")?.deliver(
@@ -403,7 +406,7 @@ describe("collab-chat: groups", () => {
     const c = await person("carol");
     befriend(a, b, c);
     linkPair(a, b);
-    const conv = "H".repeat(22);
+    const conv = `g${"H".repeat(21)}`;
     const members = ["alice", "bob", "carol"];
     const rec = (creator: string, sig: string) =>
       JSON.stringify({ t: "conv", conv, members, title: "", creator, sig });
@@ -416,5 +419,137 @@ describe("collab-chat: groups", () => {
       ?.deliver("chat", rec("bob", c.key.sign(convSigData(conv, members, "", "bob"))));
     await settle();
     expect(a.chat.list()).toEqual([]);
+  });
+});
+
+describe("collab-chat: review fixes", () => {
+  async function trio() {
+    const a = await person("alice");
+    const b = await person("bob");
+    const c = await person("carol");
+    befriend(a, b, c);
+    linkPair(a, b);
+    linkPair(a, c);
+    linkPair(b, c);
+    const { conv } = await a.chat.createGroup({ members: ["bob", "carol"] });
+    await flush(a, [b, c]);
+    return { a, b, c, conv };
+  }
+
+  it("unread follows local receive order: a late, older message is unread and read-receipted", async () => {
+    const { a, b, c, conv } = await trio();
+    // carol writes first (by her clock) but her message is held back.
+    await c.chat.send({ conv, text: "older" });
+    const held = c.outbox.filter((e) => e.toMbox === b.key.mbox);
+    c.outbox = c.outbox.filter((e) => e.toMbox !== b.key.mbox);
+    clock.t += 60_000;
+    await a.chat.send({ conv, text: "newer" });
+    await flush(a, [b, c]);
+    b.chat.markRead({ conv });
+    expect(b.chat.list()[0]?.unread).toBe(0);
+    await flush(b, [a, c]);
+    // Now carol's older message arrives.
+    c.outbox.push(...held);
+    await flush(c, [a, b]);
+    expect(b.chat.messages({ conv }).map((m) => m.text)).toEqual(["older", "newer"]);
+    expect(b.chat.list()[0]?.unread).toBe(1);
+    b.chat.markRead({ conv });
+    expect(b.chat.list()[0]?.unread).toBe(0);
+    const rcpts = b.outbox
+      .filter((e) => e.kind === "chat:rcpt")
+      .map((e) => [e.toMbox, JSON.parse(e.payload).kind]);
+    expect(rcpts).toEqual([[c.key.mbox, "read"]]);
+    await flush(b, [a, c]);
+    expect(c.chat.messages({ conv })[0]).toMatchObject({ text: "older", read: ["bob"] });
+  });
+
+  it("creates no 1:1 conversation for a message that fails validation or its signature", async () => {
+    const a = await person("alice");
+    const b = await person("bob");
+    befriend(a, b);
+    linkPair(a, b);
+    const conv = directConvId("alice", "bob");
+    const id = "i".repeat(22);
+    const inject = (over: Record<string, unknown>) =>
+      b.links
+        .get("alice")
+        ?.deliver(
+          "chat",
+          JSON.stringify({ t: "msg", id, conv, from: "alice", at: clock.t, text: "x", ...over }),
+        );
+    inject({ sig: "A".repeat(86) });
+    inject({ at: clock.t + 10 * 60_000, sig: a.key.sign(chatSigData(conv, id, clock.t, "x")) });
+    await settle();
+    expect(b.store.conversation(conv)).toBeUndefined();
+    expect(b.pushes).toEqual([]);
+  });
+
+  it("keeps 1:1 and group ids apart, and refuses a group id that is not one", async () => {
+    expect(directConvId("alice", "bob")).toMatch(/^d[A-Za-z0-9_-]{21}$/);
+    const a = await person("alice");
+    const b = await person("bob");
+    befriend(a, b);
+    linkPair(a, b);
+    const { conv } = await a.chat.createGroup({ members: ["bob"] });
+    expect(conv).toMatch(/^g[A-Za-z0-9_-]{21}$/);
+    // A creator-signed record whose id is a 1:1 id of someone else entirely.
+    const other = directConvId("bob", "mallory");
+    const members = ["alice", "bob"];
+    a.links.get("bob")?.deliver(
+      "chat",
+      JSON.stringify({
+        t: "conv",
+        conv: other,
+        members,
+        title: "",
+        creator: "bob",
+        sig: b.key.sign(convSigData(other, members, "", "bob")),
+      }),
+    );
+    await settle();
+    expect(a.store.conversation(other)).toBeUndefined();
+  });
+
+  it("a conv-ack releases what the creator queued for that member", async () => {
+    const a = await person("alice");
+    const b = await person("bob");
+    befriend(a, b);
+    linkPair(a, b);
+    await a.chat.createGroup({ members: ["bob"] });
+    expect(a.released).toEqual([]);
+    await flush(a, [b]);
+    expect(a.released).toEqual([b.key.mbox]);
+  });
+
+  it('members report who they cannot reach; the creator sees "@x can\'t reach @y"', async () => {
+    const a = await person("alice");
+    const b = await person("bob");
+    const c = await person("carol");
+    befriend(a, b);
+    befriend(a, c); // bob and carol do not know each other
+    linkPair(a, b);
+    linkPair(a, c);
+    const { conv } = await a.chat.createGroup({ members: ["bob", "carol"] });
+    await flush(a, [b, c]);
+    expect(a.chat.list()[0]?.cantReach).toEqual([
+      { from: "bob", to: "carol" },
+      { from: "carol", to: "bob" },
+    ]);
+    expect(b.chat.list()[0]).toMatchObject({ unreachable: ["carol"], cantReach: [] });
+    // A report must be about the group's other members, from a member, to the creator.
+    a.links
+      .get("bob")
+      ?.deliver("chat", JSON.stringify({ t: "conv-reach", conv, missing: ["mallory"] }));
+    b.links
+      .get("alice")
+      ?.deliver("chat", JSON.stringify({ t: "conv-reach", conv, missing: ["carol"] }));
+    await settle();
+    expect(a.chat.list()[0]?.cantReach).toHaveLength(2);
+    expect(b.store.convReach(conv)).toEqual([]);
+    // They become contacts; bob's next ack clears it.
+    befriend(b, c);
+    a.links.get("bob")?.deliver("chat", JSON.stringify({ t: "conv-reach", conv, missing: [] }));
+    await settle();
+    expect(a.chat.list()[0]?.cantReach).toEqual([{ from: "carol", to: "bob" }]);
   });
 });

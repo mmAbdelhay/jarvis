@@ -85,8 +85,9 @@ export type ConversationRow = {
   /** The creator's signature over the group record (groups only). */
   sig?: string;
   createdAt: number;
-  /** This side's read mark: messages from others at or before it are read. */
-  readAt: number;
+  /** This side's read mark, a local receive sequence: messages from others whose `seq` is at
+   *  or below it are read. The sender's clock (`at`) never decides what is unread. */
+  readSeq: number;
 };
 
 /** One chat message. `text` is untrusted contact input. */
@@ -98,7 +99,14 @@ export type ChatMessageRow = {
   text: string;
   sig: string;
   receivedAt: number;
+  /** Local, monotonic across all conversations: the order this side stored messages in. */
+  seq: number;
 };
+/** A message to store: the store hands out its `seq`. */
+export type NewChatMessage = Omit<ChatMessageRow, "seq">;
+
+/** A group member's report (to the creator) of the other members it cannot reach. */
+export type ConvReachRow = { conv: string; reporter: string; missing: string[]; at: number };
 
 export type ReceiptRow = {
   conv: string;
@@ -130,6 +138,8 @@ export type TransferRow = {
 
 /** Messages kept per conversation; the oldest go first. */
 export const CHAT_MESSAGES_MAX = 5000;
+/** Ids of pruned messages remembered, so a replay of one is not stored (and unread) again. */
+export const CHAT_PRUNED_IDS_MAX = 10_000;
 
 export type CollabStore = {
   contacts(): Contact[];
@@ -185,15 +195,22 @@ export type CollabStore = {
   /** False when a conversation with that id already exists (it is never redefined). */
   putConversation(c: ConversationRow): boolean;
   deleteConversation(id: string): void;
-  /** Moves the read mark forward only. */
-  setReadAt(conv: string, at: number): void;
-  /** False when (conv, id) is already stored. Keeps at most CHAT_MESSAGES_MAX per conversation. */
-  putChatMessage(m: ChatMessageRow): boolean;
+  /** Moves the read mark (a receive `seq`) forward only. */
+  setReadSeq(conv: string, seq: number): void;
+  /** False when (conv, id) is already stored, or was stored and pruned. Gives the message the
+   *  next receive `seq`. Keeps at most CHAT_MESSAGES_MAX per conversation; a pruned message's
+   *  receipts go with it. */
+  putChatMessage(m: NewChatMessage): boolean;
   chatMessage(conv: string, id: string): ChatMessageRow | undefined;
   /** The newest `limit` messages of `conv`, oldest first (by at, then id). */
   chatMessages(conv: string, limit: number): ChatMessageRow[];
-  /** Messages from others after the read mark. */
+  /** Messages from others received after the read mark. */
   unreadCount(conv: string, self: string): number;
+  /** Those messages, in receive order. */
+  unreadMessages(conv: string, self: string): ChatMessageRow[];
+  /** Replaces `reporter`'s report for `conv`. */
+  putConvReach(r: ConvReachRow): void;
+  convReach(conv: string): ConvReachRow[];
   /** False when that (message, login, kind) receipt is already stored. */
   putReceipt(r: ReceiptRow): boolean;
   receipts(conv: string): ReceiptRow[];
@@ -238,7 +255,7 @@ type ConversationDbRow = {
   creator: string;
   sig: string | null;
   createdAt: number;
-  readAt: number;
+  readSeq: number;
 };
 type TransferDbRow = Omit<TransferRow, "path" | "error" | "direction" | "state"> & {
   direction: string;
@@ -380,7 +397,7 @@ function migrate(db: DatabaseSync): void {
           creator TEXT NOT NULL,
           sig TEXT,
           createdAt INTEGER NOT NULL,
-          readAt INTEGER NOT NULL DEFAULT 0,
+          readSeq INTEGER NOT NULL DEFAULT 0,
           msgCount INTEGER NOT NULL DEFAULT 0
         );
         CREATE TABLE conv_members (
@@ -396,9 +413,29 @@ function migrate(db: DatabaseSync): void {
           text TEXT NOT NULL,
           sig TEXT NOT NULL,
           receivedAt INTEGER NOT NULL,
+          seq INTEGER NOT NULL,
           PRIMARY KEY (conv, id)
         );
         CREATE INDEX messages_by_time ON messages (conv, at, id);
+        CREATE INDEX messages_by_seq ON messages (conv, seq);
+        CREATE TABLE chat_counter (
+          k INTEGER PRIMARY KEY CHECK (k = 1),
+          seq INTEGER NOT NULL
+        );
+        INSERT INTO chat_counter (k, seq) VALUES (1, 0);
+        CREATE TABLE chat_pruned (
+          n INTEGER PRIMARY KEY AUTOINCREMENT,
+          conv TEXT NOT NULL,
+          id TEXT NOT NULL,
+          UNIQUE (conv, id)
+        );
+        CREATE TABLE conv_reach (
+          conv TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+          reporter TEXT NOT NULL,
+          missing TEXT NOT NULL,
+          at INTEGER NOT NULL,
+          PRIMARY KEY (conv, reporter)
+        );
         CREATE TABLE receipts (
           conv TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
           id TEXT NOT NULL,
@@ -758,10 +795,10 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
       try {
         const r = db
           .prepare(
-            `INSERT INTO conversations (id, kind, title, creator, sig, createdAt, readAt)
+            `INSERT INTO conversations (id, kind, title, creator, sig, createdAt, readSeq)
              VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING`,
           )
-          .run(c.id, c.kind, c.title ?? null, c.creator, c.sig ?? null, c.createdAt, c.readAt);
+          .run(c.id, c.kind, c.title ?? null, c.creator, c.sig ?? null, c.createdAt, c.readSeq);
         const added = Number(r.changes) === 1;
         if (added) {
           const put = db.prepare("INSERT INTO conv_members (conv, login) VALUES (?, ?)");
@@ -775,32 +812,56 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
       }
     },
     deleteConversation(id) {
-      db.prepare("DELETE FROM conversations WHERE id = ?").run(id);
+      db.exec("BEGIN");
+      try {
+        db.prepare("DELETE FROM conversations WHERE id = ?").run(id);
+        db.prepare("DELETE FROM chat_pruned WHERE conv = ?").run(id);
+        db.exec("COMMIT");
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
     },
-    setReadAt(conv, at) {
-      db.prepare("UPDATE conversations SET readAt = MAX(readAt, ?) WHERE id = ?").run(at, conv);
+    setReadSeq(conv, seq) {
+      db.prepare("UPDATE conversations SET readSeq = MAX(readSeq, ?) WHERE id = ?").run(seq, conv);
     },
     putChatMessage(m) {
       db.exec("BEGIN");
       try {
-        const r = db
-          .prepare(
-            `INSERT INTO messages (conv, id, sender, at, text, sig, receivedAt)
-             VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(conv, id) DO NOTHING`,
-          )
-          .run(m.conv, m.id, m.sender, m.at, m.text, m.sig, m.receivedAt);
-        const added = Number(r.changes) === 1;
+        const pruned = db
+          .prepare("SELECT 1 AS x FROM chat_pruned WHERE conv = ? AND id = ?")
+          .get(m.conv, m.id);
+        const exists = db
+          .prepare("SELECT 1 AS x FROM messages WHERE conv = ? AND id = ?")
+          .get(m.conv, m.id);
+        const added = pruned === undefined && exists === undefined;
         if (added) {
+          db.prepare("UPDATE chat_counter SET seq = seq + 1 WHERE k = 1").run();
+          const { seq } = db.prepare("SELECT seq FROM chat_counter WHERE k = 1").get() as {
+            seq: number;
+          };
+          db.prepare(
+            `INSERT INTO messages (conv, id, sender, at, text, sig, receivedAt, seq)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          ).run(m.conv, m.id, m.sender, m.at, m.text, m.sig, m.receivedAt, seq);
           // A running count keeps the cap O(log n) per insert: only the oldest one goes.
           db.prepare("UPDATE conversations SET msgCount = msgCount + 1 WHERE id = ?").run(m.conv);
           const n = db.prepare("SELECT msgCount FROM conversations WHERE id = ?").get(m.conv) as
             | { msgCount: number }
             | undefined;
           if (n !== undefined && n.msgCount > CHAT_MESSAGES_MAX) {
+            const oldest = db
+              .prepare("SELECT id FROM messages WHERE conv = ? ORDER BY at ASC, id ASC LIMIT 1")
+              .get(m.conv) as { id: string };
+            db.prepare("DELETE FROM messages WHERE conv = ? AND id = ?").run(m.conv, oldest.id);
+            db.prepare("DELETE FROM receipts WHERE conv = ? AND id = ?").run(m.conv, oldest.id);
+            db.prepare("INSERT OR IGNORE INTO chat_pruned (conv, id) VALUES (?, ?)").run(
+              m.conv,
+              oldest.id,
+            );
             db.prepare(
-              `DELETE FROM messages WHERE rowid = (
-                 SELECT rowid FROM messages WHERE conv = ? ORDER BY at ASC, id ASC LIMIT 1)`,
-            ).run(m.conv);
+              "DELETE FROM chat_pruned WHERE n <= (SELECT MAX(n) FROM chat_pruned) - ?",
+            ).run(CHAT_PRUNED_IDS_MAX);
             db.prepare("UPDATE conversations SET msgCount = msgCount - 1 WHERE id = ?").run(m.conv);
           }
         }
@@ -826,10 +887,32 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
       const r = db
         .prepare(
           `SELECT COUNT(*) AS n FROM messages m JOIN conversations c ON c.id = m.conv
-           WHERE m.conv = ? AND m.sender != ? AND m.at > c.readAt`,
+           WHERE m.conv = ? AND m.sender != ? AND m.seq > c.readSeq`,
         )
         .get(conv, self) as { n: number };
       return Number(r.n);
+    },
+    unreadMessages(conv, self) {
+      return db
+        .prepare(
+          `SELECT m.* FROM messages m JOIN conversations c ON c.id = m.conv
+           WHERE m.conv = ? AND m.sender != ? AND m.seq > c.readSeq ORDER BY m.seq ASC`,
+        )
+        .all(conv, self) as ChatMessageRow[];
+    },
+    putConvReach(r) {
+      db.prepare(
+        `INSERT INTO conv_reach (conv, reporter, missing, at) VALUES (?, ?, ?, ?)
+         ON CONFLICT(conv, reporter) DO UPDATE SET missing = excluded.missing, at = excluded.at`,
+      ).run(r.conv, r.reporter, JSON.stringify(r.missing), r.at);
+    },
+    convReach(conv) {
+      const rows = db
+        .prepare(
+          "SELECT conv, reporter, missing, at FROM conv_reach WHERE conv = ? ORDER BY reporter",
+        )
+        .all(conv) as { conv: string; reporter: string; missing: string; at: number }[];
+      return rows.map((r) => ({ ...r, missing: JSON.parse(r.missing) as string[] }));
     },
     putReceipt(r) {
       const res = db
@@ -917,7 +1000,7 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
       creator: r.creator,
       ...(r.sig === null ? {} : { sig: r.sig }),
       createdAt: r.createdAt,
-      readAt: r.readAt,
+      readSeq: r.readSeq,
     };
   }
 }

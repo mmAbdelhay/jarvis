@@ -222,6 +222,7 @@ function stubJarvis(overrides: Partial<RendererApi>): RendererApi {
     chatSend: vi.fn(async () => ({ conv: "c", id: "i" })),
     chatMarkRead: vi.fn(async () => {}),
     chatCreateGroup: vi.fn(async () => ({ conv: "g" })),
+    filesPick: vi.fn(async () => null),
     filesOffer: vi.fn(async () => ({ xfers: [] })),
     filesAccept: vi.fn(async () => {}),
     filesDecline: vi.fn(async () => {}),

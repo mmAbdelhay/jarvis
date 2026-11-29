@@ -266,6 +266,7 @@ export const INVOKE_CHANNELS = {
   chatSend: "chat:send",
   chatMarkRead: "chat:markRead",
   chatCreateGroup: "chat:createGroup",
+  filesPick: "files:pick",
   filesOffer: "files:offer",
   filesAccept: "files:accept",
   filesDecline: "files:decline",

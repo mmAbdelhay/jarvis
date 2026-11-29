@@ -7,6 +7,7 @@ import type { BrowserWindow, Dialog, MenuItemConstructorOptions, Screen } from "
 import { isDevToolsDock, type DevToolsDock } from "./browser-host.js";
 import type { ElectronBoundChannel } from "./dispatch.js";
 import type { ChangeResult, DaemonStatus } from "./daemon/mode.js";
+import type { FileHandles } from "./file-handles.js";
 import type { ReportedRect } from "./ipc.js";
 import { MESSAGES } from "./messages.js";
 import type { DesktopOnlyChannel } from "./remote-policy.js";
@@ -34,6 +35,7 @@ export const ELECTRON_BOUND_CHANNELS: readonly (ElectronBoundChannel & DesktopOn
   "workspace:hideAll",
   "workspace:pip",
   "dialog:pickFiles",
+  "files:pick",
   "background:status",
   "background:setEnabled",
   "background:restart",
@@ -75,6 +77,8 @@ export type DesktopOnlyDeps = {
   closeTab: (tabId: string) => void;
   startTabRename: (tabId: string) => void; // broadcast.local("workspace:tabRename", tabId)
   language: "ar" | "en";
+  /** B1: picked files to send, by opaque handle (main.ts swaps it back in files:offer). */
+  fileHandles: Pick<FileHandles, "remember">;
   /** Task 23: the background service (daemon/mode.ts, wired in main.ts). */
   background: {
     status(): Promise<DaemonStatus>;
@@ -179,6 +183,12 @@ export function registerDesktopOnly(deps: DesktopOnlyDeps): void {
       properties: multiple ? ["openFile", "multiSelections"] : ["openFile"],
     });
     return result.canceled ? [] : result.filePaths;
+  });
+  // B1: a file to send in a chat. The path stays in this process; the renderer gets a handle.
+  deps.handle("files:pick", async () => {
+    const result = await deps.dialog.showOpenDialog(deps.window, { properties: ["openFile"] });
+    const path = result.canceled ? undefined : result.filePaths[0];
+    return path === undefined ? null : deps.fileHandles.remember(path);
   });
   // Task 23: "Keep Jarvis running in the background". The toggle's value
   // crosses an untyped boundary, so anything but a real boolean is refused.

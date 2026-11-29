@@ -38,6 +38,7 @@ describe("remote policy", () => {
     "settings:restart",
     "setup:install",
     "dialog:pickFiles",
+    "files:pick",
     "dialog:readJson",
     "voice:target",
     "voice:start",

@@ -1549,7 +1549,11 @@ describe("collab-peer: chat outbox", () => {
       push: (u) => got.push(u),
       notify: () => undefined,
       contactKey: (c) => s.svc.contactKey(c),
-      outbox: { enqueue: s.svc.enqueueChat, drop: s.svc.dropChat },
+      outbox: {
+        enqueue: s.svc.enqueueChat,
+        drop: s.svc.dropChat,
+        release: s.svc.releaseChat,
+      },
     });
     await s.svc.status(); // loads the profile (selfLogin)
     return { ...s, chat, got };

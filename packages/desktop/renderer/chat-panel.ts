@@ -20,7 +20,7 @@ type Api = Pick<
   | "filesAccept"
   | "filesDecline"
   | "filesList"
-  | "pickFiles"
+  | "filesPick"
   | "onChat"
   | "collabStatus"
 >;
@@ -204,8 +204,8 @@ export function renderChatPanel(root: HTMLElement, api: Api): () => void {
     const conv = open;
     if (conv === undefined) return;
     run(async () => {
-      const paths = await api.pickFiles({ multiple: false });
-      for (const path of paths) await api.filesOffer({ conv, path });
+      const picked = await api.filesPick();
+      if (picked) await api.filesOffer({ conv, handle: picked.handle });
       await loadOpen();
     }, "Couldn't offer the file.");
   };
@@ -324,6 +324,16 @@ export function renderChatPanel(root: HTMLElement, api: Api): () => void {
           "div",
           "settings-note settings-note--warning",
           `@${cleanText(u, 39)} isn't your contact: you can't reach them.`,
+        ),
+      );
+    }
+    // Members report who they can't reach (best effort, shown to the group's creator).
+    for (const r of summary?.cantReach ?? []) {
+      box.append(
+        el(
+          "div",
+          "settings-note settings-note--warning",
+          `@${cleanText(r.from, 39)} can't reach @${cleanText(r.to, 39)}.`,
         ),
       );
     }

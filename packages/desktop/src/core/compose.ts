@@ -2206,6 +2206,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     outbox: {
       enqueue: (toMbox, kind, payload) => collab.enqueueChat(toMbox, kind, payload),
       drop: (toMbox, kind, match) => collab.dropChat(toMbox, kind, match),
+      release: (toMbox) => collab.releaseChat(toMbox),
     },
     now: () => Date.now(),
     push: (update) => broadcast.send("chat:update", update),

@@ -8,11 +8,25 @@
 // matches. A sender that sends more than it announced, or bytes that do not
 // hash to what it offered, gets its file deleted and the user is told.
 // Both sides must be online: offers are not queued (they expire after 10 min).
+// Receiving is bounded: per contact (2 at a time) and overall (4 at a time, 100 MiB in
+// flight), by free disk space, and by an inactivity timeout; frames on the `file` label
+// are size-checked before parsing and rate-limited per contact.
 import { createHash, type Hash, randomBytes } from "node:crypto";
 import { constants as fsc } from "node:fs";
-import { type FileHandle, link as fsLink, mkdir, open, stat, unlink } from "node:fs/promises";
+import {
+  chmod,
+  type FileHandle,
+  link as fsLink,
+  lstat,
+  mkdir,
+  open,
+  realpath,
+  stat,
+  statfs,
+  unlink,
+} from "node:fs/promises";
 import { basename, isAbsolute, join, resolve } from "node:path";
-import { type Contact, normalizeLogin } from "@jarvis/core";
+import { type Contact, normalizeLogin, UNSAFE_NAME_CHARS } from "@jarvis/core";
 import type { CollabStore, PeerLink, TransferRow } from "@jarvis/platform";
 import type { ChatFileHandler, ChatUpdate } from "./collab-chat.js";
 
@@ -21,7 +35,20 @@ export const FILE_CHUNK_BYTES = 48 * 1024;
 /** At most this many unfinished transfers per contact, each direction. */
 export const FILE_CONCURRENT_MAX = 2;
 export const FILE_OFFER_TTL_MS = 10 * 60_000;
-const FILE_NAME_MAX = 200;
+/** At most this many files downloading at once, from everyone together … */
+export const FILE_INBOUND_MAX = 4;
+/** … and at most this many bytes of them. */
+export const FILE_INBOUND_BYTES_MAX = 100 * 1024 * 1024;
+/** A download that receives nothing for this long fails. */
+export const FILE_INACTIVITY_MS = 60_000;
+/** Frames per minute per contact on the `file` label, besides a download's own frames (those
+ *  are bounded by the size the user accepted). */
+export const FILE_RATE_MAX = 400;
+const FILE_RATE_WINDOW_MS = 60_000;
+const PROGRESS_PUSH_MS = 1_000;
+/** In UTF-8 bytes: most file systems allow 255 per name; the " (n)" suffix needs room. */
+const FILE_NAME_MAX_BYTES = 200;
+const EXT_MAX_BYTES = 16;
 /** Chunks in flight before the sender waits for an ack. */
 const WINDOW = 16;
 const ACK_EVERY = 8;
@@ -33,8 +60,6 @@ const NAME_RAW_MAX = 1024;
 const ID_RE = /^[A-Za-z0-9_-]{22}$/;
 const SHA_RE = /^[0-9a-f]{64}$/;
 const B64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
-// biome-ignore lint/suspicious/noControlCharactersInRegex: stripping them is the point
-const NAME_STRIP = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g;
 
 export type TransferView = Omit<TransferRow, "path"> & {
   /** Saved files only (direction "in", state "done"): where it is. */
@@ -54,6 +79,10 @@ export type FilesDeps = {
   notify(displayLogin: string): void;
   log?(line: string): void;
   randomId?(): string;
+  /** Bytes free for an unprivileged user on the disk holding `dir` (default: statfs). */
+  freeSpace?(dir: string): Promise<number>;
+  /** Overrides FILE_INACTIVITY_MS (tests). */
+  inactivityMs?: number;
 };
 
 export type FilesService = ChatFileHandler & {
@@ -68,18 +97,32 @@ export type FilesService = ChatFileHandler & {
   close(): Promise<void>;
 };
 
-/** A file name that is safe as one path segment: no separators, no leading dots, no control
- *  characters, at most 200 characters (the extension kept when it can be). */
+const utf8 = (s: string): number => Buffer.byteLength(s, "utf8");
+/** The longest prefix of `s` within `max` UTF-8 bytes, cut between code points. */
+function capUtf8(s: string, max: number): string {
+  let out = "";
+  let bytes = 0;
+  for (const ch of s) {
+    const b = utf8(ch);
+    if (bytes + b > max) break;
+    out += ch;
+    bytes += b;
+  }
+  return out;
+}
+const trimName = (s: string): string => s.replace(/^[.\s]+/, "").replace(/[.\s]+$/, "");
+
+/** A file name that is safe as one path segment: no separators, no leading or trailing dots
+ *  or spaces, no control, invisible or bidi characters, at most 200 UTF-8 bytes cut between
+ *  code points (the extension kept when it can be). */
 export function sanitizeFileName(raw: string): string {
-  let name = raw
-    .replace(NAME_STRIP, "")
-    .replace(/[/\\:]/g, "_")
-    .trim();
-  name = name.replace(/^[.\s]+/, "");
-  if (name.length > FILE_NAME_MAX) {
+  let name = trimName(raw.replace(UNSAFE_NAME_CHARS, "").replace(/[/\\:]/g, "_"));
+  if (utf8(name) > FILE_NAME_MAX_BYTES) {
     const dot = name.lastIndexOf(".");
-    const ext = dot > 0 && name.length - dot <= 16 ? name.slice(dot) : "";
-    name = name.slice(0, FILE_NAME_MAX - ext.length) + ext;
+    const ext = dot > 0 && utf8(name.slice(dot)) <= EXT_MAX_BYTES ? name.slice(dot) : "";
+    const stem = ext === "" ? name : name.slice(0, dot);
+    name = trimName(capUtf8(stem, FILE_NAME_MAX_BYTES - utf8(ext))) + ext;
+    name = trimName(name);
   }
   return name === "" ? "file" : name;
 }
@@ -96,6 +139,8 @@ type Inbound = {
   received: number;
   chain: Promise<void>;
   ended: boolean;
+  size: number;
+  idle?: ReturnType<typeof setTimeout>;
 };
 type Outbound = {
   link: PeerLink;
@@ -111,6 +156,15 @@ export function createFilesService(deps: FilesDeps): FilesService {
   const attached = new WeakSet<PeerLink>();
   const inbound = new Map<string, Inbound>();
   const outbound = new Map<string, Outbound>();
+  const inactivityMs = deps.inactivityMs ?? FILE_INACTIVITY_MS;
+  const freeSpace =
+    deps.freeSpace ??
+    (async (dir: string) => {
+      const s = await statfs(dir);
+      return Number(s.bavail) * Number(s.bsize);
+    });
+  const fileRate = new Map<string, { start: number; count: number }>();
+  const lastProgress = new Map<string, number>();
 
   // A restart ends every transfer that was under way: its link and state are gone.
   for (const t of store.transfers()) {
@@ -152,22 +206,56 @@ export function createFilesService(deps: FilesDeps): FilesService {
 
   function update(t: TransferRow, patch: Parameters<CollabStore["updateTransfer"]>[1]): void {
     store.updateTransfer(t.xfer, patch);
+    lastProgress.delete(t.xfer);
+    deps.push({ conv: t.conv });
+  }
+  /** Progress: stored, but pushed to clients at most once a second per transfer. */
+  function progress(t: TransferRow, patch: Parameters<CollabStore["updateTransfer"]>[1]): void {
+    store.updateTransfer(t.xfer, patch);
+    const now = deps.now();
+    const last = lastProgress.get(t.xfer);
+    if (last !== undefined && now - last < PROGRESS_PUSH_MS) return;
+    lastProgress.set(t.xfer, now);
     deps.push({ conv: t.conv });
   }
 
-  async function failIn(xfer: string, error: string, tell?: PeerLink): Promise<void> {
-    const st = inbound.get(xfer);
-    inbound.delete(xfer);
-    if (st) {
-      st.ended = true;
-      await st.fh.close().catch(() => {});
-      await unlink(st.part).catch(() => {});
+  function rateOk(login: string): boolean {
+    const now = deps.now();
+    let r = fileRate.get(login);
+    if (!r || now - r.start >= FILE_RATE_WINDOW_MS) {
+      r = { start: now, count: 0 };
+      fileRate.set(login, r);
     }
-    const t = store.transfer(xfer);
-    if (t) update(t, { state: "failed", error, updatedAt: deps.now() });
-    const link = tell ?? st?.link;
-    if (link) sendOn(link, "file", { x: xfer, abort: true });
-    if (t) logLimited(`collab files: a file from ${t.peer} failed (${error})`);
+    r.count++;
+    return r.count <= FILE_RATE_MAX;
+  }
+
+  /** (Re)arms a download's inactivity timer. */
+  function touch(xfer: string, st: Inbound): void {
+    if (st.idle) clearTimeout(st.idle);
+    st.idle = setTimeout(() => void failIn(xfer, "timed out"), inactivityMs);
+    st.idle.unref?.();
+  }
+
+  /** Ends a download: its part file removed, its slot freed, the sender told. Never throws. */
+  async function failIn(xfer: string, error: string, tell?: PeerLink): Promise<void> {
+    try {
+      const st = inbound.get(xfer);
+      inbound.delete(xfer);
+      if (st) {
+        st.ended = true;
+        if (st.idle) clearTimeout(st.idle);
+        await st.fh.close().catch(() => {});
+        await unlink(st.part).catch(() => {});
+      }
+      const t = store.transfer(xfer);
+      if (t && t.state !== "done") update(t, { state: "failed", error, updatedAt: deps.now() });
+      const link = tell ?? st?.link;
+      if (link) sendOn(link, "file", { x: xfer, abort: true });
+      if (t) logLimited(`collab files: a file from ${t.peer} failed (${error})`);
+    } catch (e) {
+      logLimited(`collab files: ${e instanceof Error ? e.message : "error"}`);
+    }
   }
   const logged = new Map<string, number>();
   const logLimited = (line: string): void => {
@@ -190,6 +278,27 @@ export function createFilesService(deps: FilesDeps): FilesService {
     if (t && t.state !== "done" && t.state !== "failed") {
       update(t, { state: "failed", error, updatedAt: deps.now() });
     }
+  }
+
+  /** `<downloads>/<login>`, created 0700: a real directory (never a symlink) that resolves to
+   *  exactly that folder under the (resolved) downloads root. */
+  async function contactDir(login: string): Promise<string> {
+    const root = deps.downloadsRoot();
+    await mkdir(root, { recursive: true, mode: 0o700 });
+    await chmod(root, 0o700);
+    const dir = join(root, login);
+    await mkdir(dir, { mode: 0o700 }).catch((e: NodeJS.ErrnoException) => {
+      if (e.code !== "EEXIST") throw e;
+    });
+    const info = await lstat(dir);
+    if (info.isSymbolicLink() || !info.isDirectory()) {
+      throw new Error(`The Downloads/Jarvis/${login} folder is not a plain folder`);
+    }
+    if ((await realpath(dir)) !== join(await realpath(root), login)) {
+      throw new Error(`The Downloads/Jarvis/${login} folder is not a plain folder`);
+    }
+    await chmod(dir, 0o700);
+    return dir;
   }
 
   /** A unique final path in `dir` for `name`: "a.txt", then "a (1).txt", … Created atomically
@@ -257,8 +366,11 @@ export function createFilesService(deps: FilesDeps): FilesService {
       void failIn(xfer, "cancelled by the sender");
       return;
     }
+    touch(xfer, st);
     if (msg.done === true) {
-      st.chain = st.chain.then(() => finish(t, st));
+      st.chain = st.chain
+        .then(() => finish(t, st))
+        .catch(() => failIn(xfer, "could not save the file"));
       return;
     }
     const { n, d } = msg;
@@ -284,8 +396,7 @@ export function createFilesService(deps: FilesDeps): FilesService {
       await st.fh.write(bytes);
       if (n % ACK_EVERY === ACK_EVERY - 1) sendOn(link, "file", { x: xfer, ack: n });
       if (n % ACK_EVERY === 0) {
-        store.updateTransfer(xfer, { state: "streaming", received, updatedAt: deps.now() });
-        deps.push({ conv: t.conv });
+        progress(t, { state: "streaming", received, updatedAt: deps.now() });
       }
     });
     st.chain = st.chain.catch(() => failIn(xfer, "write failed"));
@@ -295,10 +406,17 @@ export function createFilesService(deps: FilesDeps): FilesService {
     if (st.ended) return;
     if (st.received !== t.size) return failIn(t.xfer, "smaller than announced");
     if (st.hash.digest("hex") !== t.sha256) return failIn(t.xfer, "checksum mismatch");
+    let final: string;
+    try {
+      await st.fh.close();
+      final = await publish(resolve(st.part, ".."), t.name, st.part);
+    } catch {
+      // A full disk, a vanished folder, no free name: the same clean failure as a bad file.
+      return failIn(t.xfer, "could not save the file");
+    }
     st.ended = true;
+    if (st.idle) clearTimeout(st.idle);
     inbound.delete(t.xfer);
-    await st.fh.close();
-    const final = await publish(resolve(st.part, ".."), t.name, st.part);
     update(t, { state: "done", received: st.received, path: final, updatedAt: deps.now() });
     sendOn(st.link, "file", { x: t.xfer, ok: true });
   }
@@ -340,10 +458,7 @@ export function createFilesService(deps: FilesDeps): FilesService {
         if (!sendOn(link, "file", { x: t.xfer, n, d: chunk.toString("base64") })) {
           throw new Error("link closed");
         }
-        if (n % ACK_EVERY === 0) {
-          store.updateTransfer(t.xfer, { received: sent, updatedAt: deps.now() });
-          deps.push({ conv: t.conv });
-        }
+        if (n % ACK_EVERY === 0) progress(t, { received: sent, updatedAt: deps.now() });
       }
       if (sent !== t.size || hash.digest("hex") !== t.sha256) throw new Error("the file changed");
       store.updateTransfer(t.xfer, { received: sent, updatedAt: deps.now() });
@@ -359,8 +474,13 @@ export function createFilesService(deps: FilesDeps): FilesService {
   }
 
   function onFileLabel(link: PeerLink, text: string): void {
+    if (text.length > FILE_FRAME_MAX) return;
     const from = activeByMbox(link.remote.mbox);
-    if (!from || text.length > FILE_FRAME_MAX) return;
+    if (!from) return;
+    // A download's own frames do not count (the accepted size bounds them); anything else does,
+    // checked before parsing when this link is downloading nothing.
+    const downloading = [...inbound.values()].some((st) => st.link === link && !st.ended);
+    if (!downloading && !rateOk(from.login)) return;
     let msg: unknown;
     try {
       msg = JSON.parse(text);
@@ -369,6 +489,7 @@ export function createFilesService(deps: FilesDeps): FilesService {
     }
     if (!isObject(msg) || typeof msg.x !== "string") return;
     const xfer = msg.x;
+    if (downloading && inbound.get(xfer)?.link !== link && !rateOk(from.login)) return;
     const out = outbound.get(xfer);
     const t = store.transfer(xfer);
     if (out && t?.direction === "out" && out.link === link && t.peer === from.login) {
@@ -503,13 +624,23 @@ export function createFilesService(deps: FilesDeps): FilesService {
       }
       const contact = store.contact(t.peer);
       if (contact?.state !== "active") throw new Error("Not a contact");
+      const inFlight = [...inbound.values()].reduce((n, st) => n + st.size, 0);
+      if (inbound.size >= FILE_INBOUND_MAX || inFlight + t.size > FILE_INBOUND_BYTES_MAX) {
+        throw new Error("Too many files are downloading; try again when one has finished");
+      }
+      const dir = await contactDir(contact.login);
+      if ((await freeSpace(dir)) < t.size + inFlight) throw new Error("Not enough disk space");
       const link = await deps.link(contact);
-      const dir = join(deps.downloadsRoot(), contact.login);
-      await mkdir(dir, { recursive: true, mode: 0o700 });
+      // The checks above awaited: the slot may have been taken meanwhile.
+      if (inbound.has(xfer) || store.transfer(xfer)?.state !== "offered") {
+        throw new Error("No such file offer");
+      }
+      if (inbound.size >= FILE_INBOUND_MAX) {
+        throw new Error("Too many files are downloading; try again when one has finished");
+      }
       const part = join(dir, `.${xfer}.part`);
-      if (resolve(part).slice(0, resolve(dir).length) !== resolve(dir)) throw new Error("bad path");
       const fh = await open(part, "wx", 0o600);
-      inbound.set(xfer, {
+      const st: Inbound = {
         link,
         fh,
         part,
@@ -518,7 +649,10 @@ export function createFilesService(deps: FilesDeps): FilesService {
         received: 0,
         chain: Promise.resolve(),
         ended: false,
-      });
+        size: t.size,
+      };
+      inbound.set(xfer, st);
+      touch(xfer, st);
       update(t, { state: "accepted", path: part, updatedAt: deps.now() });
       if (!sendOn(link, "chat", { t: "file-accept", xfer })) {
         await failIn(xfer, "offline");

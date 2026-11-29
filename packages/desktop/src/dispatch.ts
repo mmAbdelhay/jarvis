@@ -180,6 +180,8 @@ export type ElectronBoundChannel =
   | "workspace:hideAll"
   | "workspace:pip"
   | "dialog:pickFiles"
+  // B1: the native picker for a file to send; it hands the renderer a handle, not a path.
+  | "files:pick"
   // Task 23: where the core runs is the host's to decide — these start,
   // stop and replace the core itself (daemon/mode.ts).
   | "background:status"

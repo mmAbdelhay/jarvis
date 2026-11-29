@@ -14,6 +14,7 @@ function summary(over: Partial<ChatSummary> = {}): ChatSummary {
     creator: "alice",
     unread: 0,
     unreachable: [],
+    cantReach: [],
     ...over,
   };
 }
@@ -50,7 +51,7 @@ function makeApi(
     filesAccept: vi.fn(async () => {}),
     filesDecline: vi.fn(async () => {}),
     filesList: vi.fn(async () => transfers),
-    pickFiles: vi.fn(async () => ["/Users/alice/a.txt"]),
+    filesPick: vi.fn(async () => ({ handle: "h".repeat(22), name: "a.txt" })),
     collabStatus: vi.fn(async () => ({
       state: "signed-in" as const,
       login: "alice",
@@ -188,7 +189,7 @@ describe("chat panel", () => {
     buttonNamed(root, "Send file…").click();
     await settle();
     await settle();
-    expect(api.filesOffer).toHaveBeenCalledWith({ conv: CONV, path: "/Users/alice/a.txt" });
+    expect(api.filesOffer).toHaveBeenCalledWith({ conv: CONV, handle: "h".repeat(22) });
   });
 
   it("refetches the open conversation on its chat:update", async () => {
@@ -236,6 +237,21 @@ describe("chat panel", () => {
     renderChatPanel(root, api);
     await openFirst(root);
     expect(root.textContent).toContain("@zed isn't your contact");
+  });
+
+  it("shows members' reports of who they can't reach, as text", async () => {
+    const { api } = makeApi([
+      summary({
+        kind: "group",
+        members: ["alice", "bob", "carol"],
+        cantReach: [{ from: "bob", to: "carol\u202e<b>x</b>" }],
+      }),
+    ]);
+    const root = document.createElement("div");
+    renderChatPanel(root, api);
+    await openFirst(root);
+    expect(root.textContent).toContain("@bob can't reach @carol<b>x</b>.");
+    expect(root.querySelector("b")).toBeNull();
   });
 
   it("helpers", () => {

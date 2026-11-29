@@ -96,6 +96,7 @@ export type CollabService = {
   /** See CollabPeer.enqueueChat / dropChat. */
   enqueueChat(toMbox: string, kind: ChatOutboxKind, payload: string): void;
   dropChat(toMbox: string, kind: ChatOutboxKind, match: (payload: string) => boolean): void;
+  releaseChat(toMbox: string): void;
   contactKey(contact: Contact): Promise<string | undefined>;
 };
 
@@ -568,6 +569,7 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
     deviceKey: key,
     enqueueChat: (toMbox, kind, payload) => peer.enqueueChat(toMbox, kind, payload),
     dropChat: (toMbox, kind, match) => peer.dropChat(toMbox, kind, match),
+    releaseChat: (toMbox) => peer.releaseChat(toMbox),
     contactKey: (contact) => peer.contactKey(contact),
     async stop() {
       peer.stop();

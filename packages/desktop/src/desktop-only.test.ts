@@ -80,6 +80,29 @@ describe("desktop-only registrations", () => {
     });
   });
 
+  it("files:pick hands the renderer a handle, never the path; null on cancel", async () => {
+    const handle = vi.fn();
+    const remembered: string[] = [];
+    const dialog = {
+      showOpenDialog: vi.fn(async (..._args: unknown[]) => ({
+        canceled: false,
+        filePaths: ["/Users/me/secret/report.pdf"],
+      })),
+    };
+    const fileHandles = {
+      remember: (path: string) => {
+        remembered.push(path);
+        return { handle: "k".repeat(22), name: "report.pdf" };
+      },
+    };
+    registerDesktopOnly({ ...fakeDesktopDeps(), handle, dialog, fileHandles });
+    const listener = handle.mock.calls.find(([c]) => c === "files:pick")![1];
+    expect(await listener({})).toEqual({ handle: "k".repeat(22), name: "report.pdf" });
+    expect(remembered).toEqual(["/Users/me/secret/report.pdf"]);
+    dialog.showOpenDialog.mockResolvedValueOnce({ canceled: true, filePaths: [] });
+    expect(await listener({})).toBeNull();
+  });
+
   // The page controls moved here from the dispatch table when the tab state
   // moved into the core (Task 18): they act on a view, which only the
   // Electron host has.
@@ -247,5 +270,6 @@ function fakeDesktopDeps(): DesktopOnlyDeps {
       stopNow: vi.fn(async () => ({ ok: true as const })),
     },
     language: "en" as const,
+    fileHandles: { remember: (path: string) => ({ handle: "h".repeat(22), name: path }) },
   };
 }

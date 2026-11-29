@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -9,15 +9,30 @@ import {
   createSqliteCollabStore,
   type PeerLink,
 } from "@jarvis/platform";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { type ChatService, createChatService, directConvId } from "./collab-chat.js";
 import {
   createFilesService,
   FILE_CHUNK_BYTES,
+  FILE_INBOUND_MAX,
   FILE_MAX_BYTES,
+  FILE_RATE_MAX,
   type FilesService,
   sanitizeFileName,
 } from "./collab-files.js";
+
+// Lets a test make the final hard link (publishing a finished file) fail.
+const fsFail = vi.hoisted(() => ({ link: false }));
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const real = await importOriginal<typeof import("node:fs/promises")>();
+  return {
+    ...real,
+    link: (a: string, b: string) =>
+      fsFail.link ? Promise.reject(new Error("EIO: simulated")) : real.link(a, b),
+  };
+});
+
+type Opts = { freeSpace?: (dir: string) => Promise<number>; inactivityMs?: number };
 
 type Person = {
   login: string;
@@ -28,6 +43,7 @@ type Person = {
   links: Map<string, End>;
   downloads: string;
   notified: string[];
+  pushes: number;
 };
 type End = PeerLink & {
   closed: boolean;
@@ -61,7 +77,7 @@ const until = async (cond: () => boolean, ms = 5000): Promise<void> => {
 
 const clock = { t: 1_700_000_000_000 };
 
-async function person(login: string): Promise<Person> {
+async function person(login: string, opts: Opts = {}): Promise<Person> {
   const store = createSqliteCollabStore(":memory:");
   const p = {
     login,
@@ -70,6 +86,7 @@ async function person(login: string): Promise<Person> {
     links: new Map<string, End>(),
     downloads: await tmp(`dl-${login}-`),
     notified: [] as string[],
+    pushes: 0,
   } as Person;
   p.chat = createChatService({
     store,
@@ -80,7 +97,7 @@ async function person(login: string): Promise<Person> {
     now: () => clock.t,
     push: () => undefined,
     notify: () => undefined,
-    outbox: { enqueue: () => undefined, drop: () => undefined },
+    outbox: { enqueue: () => undefined, drop: () => undefined, release: () => undefined },
   });
   p.files = createFilesService({
     store,
@@ -92,8 +109,11 @@ async function person(login: string): Promise<Person> {
       return l;
     },
     downloadsRoot: () => p.downloads,
-    push: () => undefined,
+    push: () => {
+      p.pushes++;
+    },
     notify: (l) => p.notified.push(l),
+    ...opts,
   });
   p.chat.setFiles(p.files);
   return p;
@@ -178,16 +198,16 @@ function befriend(...people: Person[]): void {
           members: [p.login, q.login].sort(),
           creator: "",
           createdAt: 1,
-          readAt: 0,
+          readSeq: 0,
         });
       }
     }
   }
 }
 
-async function pair() {
+async function pair(opts: Opts = {}) {
   const a = await person("alice");
-  const b = await person("bob");
+  const b = await person("bob", opts);
   befriend(a, b);
   const [ab, ba] = connect(a, b);
   return { a, b, ab, ba, conv: directConvId("alice", "bob") };
@@ -317,6 +337,30 @@ describe("collab-files: decline and limits", () => {
     expect(sanitizeFileName(`${"x".repeat(300)}.pdf`)).toBe(`${"x".repeat(196)}.pdf`);
   });
 
+  it("strips invisible and bidi characters and trailing dots and spaces", () => {
+    const hidden = "\u200b\u200c\u200d\u200e\u200f\u061c\u2060\ufeff\u2066\u2069\u202a";
+    expect(sanitizeFileName(`in${hidden}voice.pdf. . `)).toBe("invoice.pdf");
+    expect(sanitizeFileName("\u202egpj.exe")).toBe("gpj.exe");
+  });
+
+  it("caps names at 200 UTF-8 bytes, cut between code points, extension kept", () => {
+    const enc = (s: string) => Buffer.byteLength(s, "utf8");
+    const whole = (s: string) => expect(Buffer.from(s, "utf8").toString("utf8")).toBe(s);
+    const arabic = `${"تقرير".repeat(40)}.pdf`; // 200 characters, 404 bytes
+    const a = sanitizeFileName(arabic);
+    expect(enc(a)).toBeLessThanOrEqual(200);
+    expect(a.endsWith(".pdf")).toBe(true);
+    expect(a.startsWith("تقرير")).toBe(true);
+    whole(a);
+    const cjk = "报告".repeat(100); // 200 characters, 600 bytes, no extension
+    const c = sanitizeFileName(cjk);
+    expect(enc(c)).toBeLessThanOrEqual(200);
+    expect(c).toBe("报告".repeat(33));
+    const emoji = "😀".repeat(200); // astral: never split a surrogate pair
+    const e = sanitizeFileName(emoji);
+    expect(e).toBe("😀".repeat(50));
+  });
+
   it("an offered ../../.ssh/authorized_keys lands inside the contact's folder", async () => {
     const { b, ab, conv } = await pair();
     const bytes = Buffer.from("ssh-ed25519 AAAA evil");
@@ -436,7 +480,7 @@ describe("collab-files: restart", () => {
       members: ["a", "b"],
       creator: "",
       createdAt: 1,
-      readAt: 0,
+      readSeq: 0,
     });
     store.putTransfer({
       xfer: "G".repeat(22),
@@ -463,5 +507,149 @@ describe("collab-files: restart", () => {
       notify: () => undefined,
     });
     expect(files.list()[0]).toMatchObject({ state: "failed", error: "interrupted" });
+  });
+});
+
+describe("collab-files: review fixes", () => {
+  const offerFrom = (ab: End, conv: string, xfer: string, bytes: Buffer, name = "x.bin") =>
+    ab.channel("chat").send(
+      JSON.stringify({
+        t: "file-offer",
+        xfer,
+        conv,
+        name,
+        size: bytes.length,
+        sha256: sha(bytes),
+      }),
+    );
+
+  it("a failure to publish the finished file fails cleanly: no part file, sender told", async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (e: unknown) => unhandled.push(e);
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      const { a, b, conv } = await pair();
+      const { xfers } = await a.files.offer({ conv, path: await fileOf(Buffer.from("hello")) });
+      await settle();
+      fsFail.link = true;
+      await b.files.accept({ xfer: xfers[0] as string });
+      await until(() => b.files.list()[0]?.state === "failed");
+      await until(() => a.files.list()[0]?.state === "failed");
+      expect(b.files.list()[0]).toMatchObject({ error: "could not save the file" });
+      expect(await readdir(join(b.downloads, "alice"))).toEqual([]);
+      fsFail.link = false;
+      // The slot is free again: a new file arrives.
+      const again = await a.files.offer({ conv, path: await fileOf(Buffer.from("again")) });
+      await settle();
+      await b.files.accept({ xfer: again.xfers[0] as string });
+      await until(() => b.files.list().some((t) => t.state === "done"));
+      await settle();
+      expect(unhandled).toEqual([]);
+    } finally {
+      fsFail.link = false;
+      process.off("unhandledRejection", onUnhandled);
+    }
+  });
+
+  it("a download that goes quiet times out and is cleaned up", async () => {
+    const { b, ab, ba, conv } = await pair({ inactivityMs: 50 });
+    const xfer = "F".repeat(22);
+    offerFrom(ab, conv, xfer, Buffer.from("abcdef"));
+    await settle();
+    await b.files.accept({ xfer });
+    ab.channel("file").send(
+      JSON.stringify({ x: xfer, n: 0, d: Buffer.from("abc").toString("base64") }),
+    );
+    await until(() => b.files.list()[0]?.state === "failed");
+    expect(b.files.list()[0]).toMatchObject({ error: "timed out" });
+    expect(await readdir(join(b.downloads, "alice"))).toEqual([]);
+    expect(ba.sent.some((f) => f.label === "file" && JSON.parse(f.text).abort === true)).toBe(true);
+  });
+
+  it("caps downloads at 4 at once and 100 MiB in flight, across contacts", async () => {
+    const b = await person("bob");
+    const others = await Promise.all(["c1", "c2", "c3"].map((l) => person(l)));
+    befriend(b, ...others);
+    const ends = others.map((o) => connect(o, b)[0]);
+    const offer = (i: number, xfer: string, size: number) =>
+      ends[i]?.channel("chat").send(
+        JSON.stringify({
+          t: "file-offer",
+          xfer,
+          conv: directConvId(others[i]?.login as string, "bob"),
+          name: "x",
+          size,
+          sha256: "0".repeat(64),
+        }),
+      );
+    for (let i = 0; i < FILE_INBOUND_MAX + 1; i++) offer(i % 3, `${i}`.repeat(22), 10);
+    await settle();
+    const ids = b.files.list().map((t) => t.xfer);
+    for (const xfer of ids.slice(0, FILE_INBOUND_MAX)) await b.files.accept({ xfer });
+    await expect(b.files.accept({ xfer: ids[FILE_INBOUND_MAX] as string })).rejects.toThrow(
+      /Too many/,
+    );
+  });
+
+  it("refuses to accept when the disk lacks room", async () => {
+    const { b, ab, conv } = await pair({ freeSpace: async () => 5 });
+    offerFrom(ab, conv, "G".repeat(22), Buffer.from("too big for the disk"));
+    await settle();
+    await expect(b.files.accept({ xfer: "G".repeat(22) })).rejects.toThrow(/disk space/);
+    expect(b.files.list()[0]?.state).toBe("offered");
+  });
+
+  it("refuses a contact folder that is a symlink", async () => {
+    const { b, ab, conv } = await pair();
+    const elsewhere = await tmp("elsewhere-");
+    await mkdir(b.downloads, { recursive: true });
+    await symlink(elsewhere, join(b.downloads, "alice"));
+    offerFrom(ab, conv, "H".repeat(22), Buffer.from("x"));
+    await settle();
+    await expect(b.files.accept({ xfer: "H".repeat(22) })).rejects.toThrow(/plain folder/);
+    expect(await readdir(elsewhere)).toEqual([]);
+  });
+
+  it("pushes download progress at most once a second", async () => {
+    const { a, b, conv } = await pair();
+    const { xfers } = await a.files.offer({
+      conv,
+      path: await fileOf(randomBytes(FILE_CHUNK_BYTES * 200)),
+    });
+    await settle();
+    const before = b.pushes;
+    await b.files.accept({ xfer: xfers[0] as string });
+    await until(() => b.files.list()[0]?.state === "done");
+    // The clock is frozen: accepted, one progress push, done.
+    expect(b.pushes - before).toBeLessThanOrEqual(3);
+  });
+
+  it("rate-limits stray file frames per contact (a download's own frames are exempt)", async () => {
+    const { b, ab, conv } = await pair();
+    const frames = Array.from({ length: FILE_RATE_MAX + 50 }, () =>
+      JSON.stringify({ x: "Z".repeat(22), abort: true }),
+    );
+    const parse = vi.spyOn(JSON, "parse");
+    try {
+      for (const f of frames) ab.channel("file").send(f);
+      await settle();
+      expect(parse.mock.calls.filter(([t]) => frames.includes(t as string))).toHaveLength(
+        FILE_RATE_MAX,
+      );
+    } finally {
+      parse.mockRestore();
+    }
+    // Frames past the limit are dropped before parsing; a real download still works.
+    const bytes = randomBytes(FILE_CHUNK_BYTES * 3);
+    const xfer = "J".repeat(22);
+    offerFrom(ab, conv, xfer, bytes);
+    await settle();
+    await b.files.accept({ xfer });
+    for (let n = 0; n < 3; n++) {
+      const d = bytes.subarray(n * FILE_CHUNK_BYTES, (n + 1) * FILE_CHUNK_BYTES).toString("base64");
+      ab.channel("file").send(JSON.stringify({ x: xfer, n, d }));
+    }
+    ab.channel("file").send(JSON.stringify({ x: xfer, done: true }));
+    await until(() => b.files.list()[0]?.state === "done");
   });
 });

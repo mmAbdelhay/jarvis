@@ -241,6 +241,7 @@ export const CHANNEL_POLICY = {
   "chat:send": "remote",
   "chat:markRead": "remote",
   "chat:createGroup": "desktop-only",
+  "files:pick": "desktop-only",
   "files:offer": "desktop-only",
   "files:accept": "remote",
   "files:decline": "remote",

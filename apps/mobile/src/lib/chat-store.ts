@@ -21,6 +21,8 @@ export type ChatSummary = {
   unread: number;
   last?: { from: string; at: number; text: string };
   unreachable: string[];
+  /** Members' own reports of other members they can't reach (best effort). */
+  cantReach: { from: string; to: string }[];
 };
 
 export type ChatMessage = {
@@ -118,6 +120,15 @@ export function parseConversations(v: unknown): ChatSummary[] | undefined {
       return undefined;
     const members = logins(c.members);
     const unreachable = logins(c.unreachable) ?? [];
+    const cantReach = Array.isArray(c.cantReach)
+      ? c.cantReach
+          .slice(0, 16)
+          .filter(
+            (r): r is { from: string; to: string } =>
+              isRecord(r) && isLogin(r.from) && isLogin(r.to),
+          )
+          .map((r) => ({ from: r.from, to: r.to }))
+      : [];
     if (members === undefined || !isCount(c.unread)) return undefined;
     const title = typeof c.title === "string" ? clean(c.title, 80) : "";
     const last = c.last;
@@ -131,6 +142,7 @@ export function parseConversations(v: unknown): ChatSummary[] | undefined {
         ? { last: { from: last.from, at: last.at, text: clean(last.text, 120) } }
         : {}),
       unreachable,
+      cantReach,
     });
   }
   return out;

@@ -1207,6 +1207,7 @@ describe("dispatch table: collab", () => {
     }),
     enqueueChat: vi.fn(),
     dropChat: vi.fn(),
+    releaseChat: vi.fn(),
     contactKey: vi.fn(async () => undefined),
   });
 

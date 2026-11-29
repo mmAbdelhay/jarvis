@@ -891,8 +891,11 @@ export type RendererApi = {
   }): Promise<{ conv: string; id: string }>;
   chatMarkRead(input: { conv: string }): Promise<void>;
   chatCreateGroup(input: { members: string[]; title?: string }): Promise<{ conv: string }>;
-  /** Offers a local file (absolute path, from pickFiles) to the conversation's members. */
-  filesOffer(input: { conv: string; path: string }): Promise<{ xfers: string[] }>;
+  /** The host's native picker for a file to send: an opaque, single-use handle (never a path)
+   *  and the file's name, or null when cancelled. */
+  filesPick(): Promise<{ handle: string; name: string } | null>;
+  /** Offers the picked file (its handle from filesPick) to the conversation's members. */
+  filesOffer(input: { conv: string; handle: string }): Promise<{ xfers: string[] }>;
   filesAccept(input: { xfer: string }): Promise<void>;
   filesDecline(input: { xfer: string }): Promise<void>;
   filesList(input?: { conv?: string }): Promise<TransferView[]>;

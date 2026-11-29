@@ -671,6 +671,10 @@ export const STRINGS = {
     en: "@{login} isn't your contact: you can't reach them.",
     ar: "\u2066@{login}\u2069 ليس من جهات اتصالك: لا يمكنك الوصول إليه.",
   },
+  "chat.cantReach": {
+    en: "@{from} can't reach @{to}.",
+    ar: "\u2066@{from}\u2069 لا يمكنه الوصول إلى \u2066@{to}\u2069.",
+  },
   "chat.groupDesktop": {
     en: "Groups and file sending are on the laptop.",
     ar: "إنشاء المجموعات وإرسال الملفات متاحان من الحاسوب.",

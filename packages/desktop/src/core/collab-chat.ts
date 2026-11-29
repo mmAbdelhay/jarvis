@@ -14,6 +14,7 @@ import {
   MAX_GROUP_MEMBERS,
   MAX_TEXT_BYTES,
   normalizeLogin,
+  UNSAFE_NAME_CHARS,
   validateGroup,
   validateIncomingMessage,
   validateIncomingReceipt,
@@ -34,6 +35,8 @@ export type ChatOutbox = {
   enqueue(toMbox: string, kind: ChatOutboxKind, payload: string): void;
   /** Drops queued frames of `kind` to `toMbox` that `match` selects (the peer has them). */
   drop(toMbox: string, kind: ChatOutboxKind, match: (payload: string) => boolean): void;
+  /** Makes the frames queued to `toMbox` due now. */
+  release(toMbox: string): void;
 };
 
 /** Clients refetch: the list for `{list:true}`, the list and that conversation for `{conv}`. */
@@ -49,6 +52,9 @@ export type ChatSummary = {
   last?: { from: string; at: number; text: string };
   /** Members (other than us) who are not our active contacts: we cannot reach them. */
   unreachable: string[];
+  /** Groups we created: members who reported they cannot reach another member ("@x can't
+   *  reach @y"). Best effort: as each member last reported it. */
+  cantReach: { from: string; to: string }[];
 };
 
 export type ChatMessageView = {
@@ -109,9 +115,9 @@ const MESSAGES_MAX = 1000;
 const LOG_EVERY_MS = 60_000;
 
 const ID_RE = /^[A-Za-z0-9_-]{22}$/;
-// Control characters (C0, DEL, C1) and bidi overrides never belong in a title.
-// biome-ignore lint/suspicious/noControlCharactersInRegex: stripping them is the point
-const TITLE_STRIP = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g;
+/** Ids live in two disjoint spaces: a 1:1 id starts with "d" (derived from the two logins), a
+ *  group id with "g" (random). A group can therefore never take over a 1:1 conversation's id. */
+const GROUP_ID_RE = /^g[A-Za-z0-9_-]{21}$/;
 
 export const chatSigData = (conv: string, id: string, at: number, text: string): string =>
   `jarvis-chat-v1\n${conv}\n${id}\n${at}\n${text}`;
@@ -125,14 +131,19 @@ export const convSigData = (
 /** The 1:1 conversation id of two logins: the same on both sides, no record to exchange. */
 export function directConvId(a: string, b: string): string {
   const pair = [normalizeLogin(a), normalizeLogin(b)].sort();
-  return createHash("sha256")
+  const hash = createHash("sha256")
     .update(`jarvis-dm-v1\n${pair.join("\n")}`)
-    .digest("base64url")
-    .slice(0, 22);
+    .digest("base64url");
+  return `d${hash.slice(0, 21)}`;
 }
 
+/** A fresh group id: "g" and 21 random base64url characters (126 bits). */
+export const newGroupId = (random: string): string => `g${random.slice(-21)}`;
+export const isGroupId = (id: string): boolean => GROUP_ID_RE.test(id);
+
+/** At most TITLE_MAX code points (never half a surrogate pair), no unsafe characters. */
 export const cleanTitle = (title: string): string =>
-  title.replace(TITLE_STRIP, "").trim().slice(0, TITLE_MAX);
+  [...title.replace(UNSAFE_NAME_CHARS, "").trim()].slice(0, TITLE_MAX).join("").trim();
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
@@ -196,7 +207,7 @@ export function createChatService(deps: ChatDeps): ChatService {
       members: [self, other].sort(),
       creator: "",
       createdAt: deps.now(),
-      readAt: 0,
+      readSeq: 0,
     });
     deps.push({ list: true });
     return store.conversation(id);
@@ -258,8 +269,13 @@ export function createChatService(deps: ChatDeps): ChatService {
         if (typeof msg.conv === "string" && ID_RE.test(msg.conv)) {
           const conv = msg.conv;
           deps.outbox.drop(from.mbox, "chat:conv", (p) => convOf(p) === conv);
+          // It has the group now: messages to it that it dropped before need not wait out
+          // their back-off.
+          deps.outbox.release(from.mbox);
         }
         return;
+      case "conv-reach":
+        return onConvReach(from, self, msg);
       default:
         if (typeof msg.t === "string" && msg.t.startsWith("file-")) files?.onFrame(link, from, msg);
     }
@@ -275,14 +291,21 @@ export function createChatService(deps: ChatDeps): ChatService {
     // From the link's own contact only: nobody speaks for someone else.
     if (typeof msg.from !== "string" || normalizeLogin(msg.from) !== from.login) return;
     if (typeof msg.conv !== "string" || !ID_RE.test(msg.conv)) return;
-    let conv = store.conversation(msg.conv);
-    if (!conv && msg.conv === directConvId(self, from.login)) conv = ensureDirect(self, from.login);
+    const stored = store.conversation(msg.conv);
+    const direct = directConvId(self, from.login);
+    // Our 1:1 with them may not exist yet: check against what it would be, and create it only
+    // once the message is valid and signed.
+    const target: Conversation | undefined = stored
+      ? toCore(stored)
+      : msg.conv === direct
+        ? { id: direct, members: [self, from.login].sort(), creator: "" }
+        : undefined;
     const checked = validateIncomingMessage(msg, {
       self,
-      ...(conv ? { conv: toCore(conv) } : {}),
+      ...(target ? { conv: target } : {}),
       now: deps.now(),
     });
-    if (!checked.ok || !conv) return;
+    if (!checked.ok) return;
     const m = checked.msg;
     if (
       typeof msg.sig !== "string" ||
@@ -295,6 +318,8 @@ export function createChatService(deps: ChatDeps): ChatService {
       );
       return;
     }
+    const conv = stored ?? ensureDirect(self, from.login);
+    if (!conv) return;
     const fresh = store.putChatMessage({
       conv: m.conv,
       id: m.id,
@@ -347,7 +372,8 @@ export function createChatService(deps: ChatDeps): ChatService {
     key: string | undefined,
   ): void {
     const { conv, members, title, creator, sig } = msg;
-    if (typeof conv !== "string" || !ID_RE.test(conv)) return;
+    // A group id is random and in its own id space: never a 1:1 id (ours or anyone's).
+    if (typeof conv !== "string" || !isGroupId(conv)) return;
     if (!Array.isArray(members) || members.length > MAX_GROUP_MEMBERS) return;
     if (!members.every((m): m is string => typeof m === "string")) return;
     if (typeof title !== "string" || title.length > TITLE_MAX * 4) return;
@@ -362,9 +388,6 @@ export function createChatService(deps: ChatDeps): ChatService {
       );
       return;
     }
-    // A group may not take over the id of a 1:1 conversation of ours.
-    const directs = new Set([...members, ...store.contacts().map((c) => c.login)]);
-    for (const l of directs) if (l !== self && directConvId(self, l) === conv) return;
     const sorted = [...members].sort();
     const clean = cleanTitle(title);
     const existing = store.conversation(conv);
@@ -375,7 +398,7 @@ export function createChatService(deps: ChatDeps): ChatService {
         (existing.title ?? "") === clean &&
         existing.members.length === sorted.length &&
         existing.members.every((m, i) => m === sorted[i]);
-      if (same) sendLive(link, { t: "conv-ack", conv });
+      if (same) ackGroup(link, existing);
       return;
     }
     store.putConversation({
@@ -386,10 +409,35 @@ export function createChatService(deps: ChatDeps): ChatService {
       creator,
       sig,
       createdAt: deps.now(),
-      readAt: 0,
+      readSeq: 0,
     });
-    sendLive(link, { t: "conv-ack", conv });
+    const row = store.conversation(conv);
+    if (row) ackGroup(link, row);
     deps.push({ list: true });
+  }
+
+  /** Tells the creator we have the group (it stops re-sending it and releases what it queued
+   *  for us), and which other members we cannot reach (they are not our contacts). */
+  function ackGroup(link: PeerLink, c: ConversationRow): void {
+    const self = selfLogin();
+    sendLive(link, { t: "conv-ack", conv: c.id });
+    const missing = c.members.filter((m) => m !== self && m !== c.creator && !activeContact(m));
+    sendLive(link, { t: "conv-reach", conv: c.id, missing });
+  }
+
+  function onConvReach(from: Contact, self: string, msg: Record<string, unknown>): void {
+    const { conv, missing } = msg;
+    if (typeof conv !== "string" || !isGroupId(conv)) return;
+    const c = store.conversation(conv);
+    // Only about a group we created, only from one of its members, only about the others.
+    if (c?.kind !== "group" || c.creator !== self || !c.members.includes(from.login)) return;
+    if (!Array.isArray(missing) || missing.length > MAX_GROUP_MEMBERS) return;
+    const others = c.members.filter((m) => m !== from.login && m !== self);
+    if (!missing.every((m): m is string => typeof m === "string" && others.includes(m))) return;
+    const clean = [...new Set(missing)].sort();
+    const before = store.convReach(conv).find((r) => r.reporter === from.login)?.missing ?? [];
+    store.putConvReach({ conv, reporter: from.login, missing: clean, at: deps.now() });
+    if (before.join(",") !== clean.join(",")) deps.push({ list: true });
   }
 
   const parseFrame = (payload: string): { conv?: unknown; id?: unknown } | undefined => {
@@ -402,9 +450,10 @@ export function createChatService(deps: ChatDeps): ChatService {
   };
   const convOf = (payload: string): unknown => parseFrame(payload)?.conv;
 
-  /** Who has our message `m`, and who has read it (a read receipt covers everything up to it). */
+  /** Who has our message `m`, and who has read it (a read receipt covers everything we sent up
+   *  to it, in our own order of sending: our local `seq`). */
   function receiptView(conv: string, rows: ChatMessageRow[]) {
-    const atOf = new Map(rows.map((r) => [r.id, r.at]));
+    const seqOf = new Map(rows.map((r) => [r.id, r.seq]));
     const delivered = new Map<string, Set<string>>();
     const readUpTo = new Map<string, number>();
     for (const r of store.receipts(conv)) {
@@ -413,12 +462,12 @@ export function createChatService(deps: ChatDeps): ChatService {
         s.add(r.login);
         delivered.set(r.id, s);
       } else {
-        const at = atOf.get(r.id) ?? store.chatMessage(conv, r.id)?.at;
-        if (at !== undefined) readUpTo.set(r.login, Math.max(readUpTo.get(r.login) ?? 0, at));
+        const seq = seqOf.get(r.id) ?? store.chatMessage(conv, r.id)?.seq;
+        if (seq !== undefined) readUpTo.set(r.login, Math.max(readUpTo.get(r.login) ?? 0, seq));
       }
     }
     return (m: ChatMessageRow): { delivered: string[]; read: string[] } => {
-      const read = [...readUpTo].filter(([, at]) => at >= m.at).map(([l]) => l);
+      const read = [...readUpTo].filter(([, seq]) => seq >= m.seq).map(([l]) => l);
       const has = new Set([...(delivered.get(m.id) ?? []), ...read]);
       return { delivered: [...has].sort(), read: read.sort() };
     };
@@ -475,6 +524,13 @@ export function createChatService(deps: ChatDeps): ChatService {
             ? { last: { from: last.sender, at: last.at, text: last.text.slice(0, PREVIEW_MAX) } }
             : {}),
           unreachable: c.members.filter((m) => m !== self && !activeContact(m)),
+          cantReach:
+            c.kind === "group" && c.creator === self
+              ? store
+                  .convReach(c.id)
+                  .filter((r) => c.members.includes(r.reporter))
+                  .flatMap((r) => r.missing.map((to) => ({ from: r.reporter, to })))
+              : [],
         };
       });
     },
@@ -536,12 +592,17 @@ export function createChatService(deps: ChatDeps): ChatService {
       const self = requireSelf();
       const c = store.conversation(conv);
       if (!c) throw new Error("No such conversation");
-      const unread = store
-        .chatMessages(conv, MESSAGES_MAX)
-        .filter((m) => m.sender !== self && m.at > c.readAt);
+      // What we received since the last markRead, whatever its senders' clocks say.
+      const unread = store.unreadMessages(conv, self);
       if (unread.length === 0) return;
+      // One read receipt per sender, for its newest message in its own order (its `at` is
+      // monotonic per conversation): the sender takes it as covering the ones before.
       const latest = new Map<string, ChatMessageRow>();
-      for (const m of unread) latest.set(m.sender, m);
+      for (const m of unread) {
+        const prev = latest.get(m.sender);
+        if (!prev || m.at > prev.at || (m.at === prev.at && m.id > prev.id))
+          latest.set(m.sender, m);
+      }
       for (const [sender, m] of latest) {
         const contact = activeContact(sender);
         if (!contact) continue;
@@ -551,7 +612,7 @@ export function createChatService(deps: ChatDeps): ChatService {
           JSON.stringify({ t: "rcpt", conv, id: m.id, kind: "read", at: deps.now() }),
         );
       }
-      store.setReadAt(conv, Math.max(...unread.map((m) => m.at)));
+      store.setReadSeq(conv, Math.max(...unread.map((m) => m.seq)));
       deps.push({ conv });
     },
 
@@ -566,8 +627,8 @@ export function createChatService(deps: ChatDeps): ChatService {
       }
       const clean = cleanTitle(typeof title === "string" ? title : "");
       const key = await deps.key();
-      let id = randomId();
-      while (store.conversation(id)) id = randomId();
+      let id = newGroupId(randomId());
+      while (store.conversation(id)) id = newGroupId(randomId());
       const sig = key.sign(convSigData(id, all, clean, self));
       const row: ConversationRow = {
         id,
@@ -577,7 +638,7 @@ export function createChatService(deps: ChatDeps): ChatService {
         creator: self,
         sig,
         createdAt: deps.now(),
-        readAt: 0,
+        readSeq: 0,
       };
       store.putConversation(row);
       fanOut(

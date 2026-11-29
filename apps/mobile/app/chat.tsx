@@ -204,6 +204,11 @@ function ChatScreen() {
               {t(language, "chat.unreachable", { login })}
             </Text>
           ))}
+          {(summary?.cantReach ?? []).map((r) => (
+            <Text key={`${r.from}>${r.to}`} style={styles.error}>
+              {t(language, "chat.cantReach", r)}
+            </Text>
+          ))}
           {view.messages.map((m) => (
             <View key={m.id} style={[styles.message, m.mine && styles.mine]}>
               <Text style={styles.meta}>{m.mine ? t(language, "chat.you") : `@${m.from}`}</Text>

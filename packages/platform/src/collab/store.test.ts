@@ -6,7 +6,7 @@ import type { Contact } from "@jarvis/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   CHAT_MESSAGES_MAX,
-  type ChatMessageRow,
+  type NewChatMessage,
   type ConversationRow,
   createSqliteCollabStore,
   ROOM_MESSAGE_CACHE_MAX,
@@ -34,10 +34,10 @@ const conv = (over: Partial<ConversationRow> = {}): ConversationRow => ({
   members: ["alice", "bob", "carol"],
   creator: "alice",
   createdAt: 1,
-  readAt: 0,
+  readSeq: 0,
   ...over,
 });
-const msg = (over: Partial<ChatMessageRow> = {}): ChatMessageRow => ({
+const msg = (over: Partial<NewChatMessage> = {}): NewChatMessage => ({
   conv: CONV,
   id: id22("a"),
   sender: "bob",
@@ -341,17 +341,57 @@ describe("collab sqlite store", () => {
       s.close();
     });
 
-    it("counts unread from others after the read mark", () => {
+    it("counts unread from others by local receive order, not the sender's clock", () => {
       const s = createSqliteCollabStore(path);
       s.putConversation(conv());
       s.putChatMessage(msg({ id: id22("1"), at: 10, sender: "bob" }));
       s.putChatMessage(msg({ id: id22("2"), at: 20, sender: "bob" }));
       s.putChatMessage(msg({ id: id22("3"), at: 30, sender: "alice" }));
       expect(s.unreadCount(CONV, "alice")).toBe(2);
-      s.setReadAt(CONV, 10);
+      const seqOf = (id: string): number => s.chatMessage(CONV, id22(id))?.seq as number;
+      expect([seqOf("1"), seqOf("2"), seqOf("3")]).toEqual([1, 2, 3]);
+      s.setReadSeq(CONV, seqOf("2"));
+      expect(s.unreadCount(CONV, "alice")).toBe(0);
+      // Older by carol's clock, but received after the read mark: unread.
+      s.putChatMessage(msg({ id: id22("4"), at: 5, sender: "carol" }));
       expect(s.unreadCount(CONV, "alice")).toBe(1);
-      s.setReadAt(CONV, 5); // never goes back
-      expect(s.conversation(CONV)?.readAt).toBe(10);
+      expect(s.unreadMessages(CONV, "alice").map((m) => m.id)).toEqual([id22("4")]);
+      s.setReadSeq(CONV, 1); // never goes back
+      expect(s.conversation(CONV)?.readSeq).toBe(2);
+      s.close();
+      // The counter survives a reopen: no seq is handed out twice.
+      const again = createSqliteCollabStore(path);
+      again.putChatMessage(msg({ id: id22("5"), at: 1 }));
+      expect(again.chatMessage(CONV, id22("5"))?.seq).toBe(5);
+      again.close();
+    });
+
+    it("remembers pruned ids so a replay is not stored again, and prunes their receipts", () => {
+      const s = createSqliteCollabStore(":memory:");
+      s.putConversation(conv());
+      s.putReceipt({ conv: CONV, id: id22("0"), login: "carol", kind: "read", at: 1 });
+      for (let i = 0; i < CHAT_MESSAGES_MAX + 1; i++) {
+        s.putChatMessage(msg({ id: id22(String(i)), at: i }));
+      }
+      expect(s.chatMessage(CONV, id22("0"))).toBeUndefined();
+      expect(s.receipts(CONV)).toEqual([]);
+      expect(s.putChatMessage(msg({ id: id22("0"), at: 0 }))).toBe(false);
+      expect(s.chatMessages(CONV, CHAT_MESSAGES_MAX + 10)).toHaveLength(CHAT_MESSAGES_MAX);
+      s.close();
+    });
+
+    it("keeps one reachability report per (conversation, reporter)", () => {
+      const s = createSqliteCollabStore(path);
+      s.putConversation(conv());
+      s.putConvReach({ conv: CONV, reporter: "bob", missing: ["carol"], at: 1 });
+      s.putConvReach({ conv: CONV, reporter: "bob", missing: [], at: 2 });
+      s.putConvReach({ conv: CONV, reporter: "carol", missing: ["bob"], at: 3 });
+      expect(s.convReach(CONV)).toEqual([
+        { conv: CONV, reporter: "bob", missing: [], at: 2 },
+        { conv: CONV, reporter: "carol", missing: ["bob"], at: 3 },
+      ]);
+      s.deleteConversation(CONV);
+      expect(s.convReach(CONV)).toEqual([]);
       s.close();
     });
 
