@@ -210,7 +210,7 @@ describe.skipIf(WINDOWS)("working together B3, daemons over a real rendezvous an
     expect(reviewed?.reply).toBe("FAKE-REPLY all good");
     expect(reviewed?.replyRev).toBe(1);
     const injected = await readFile(agentInput, "utf8");
-    expect(injected).toMatch(/\[Message from @bob via Jarvis #[0-9a-f]{16} /);
+    expect(injected).toMatch(/\[partyline relay: message from @bob via Jarvis #[0-9a-f]{16} /);
     expect(injected).toContain("What does hello.txt say?");
     expect((await until(outgoing(sent.id), (o) => o !== undefined))?.state).toBe("sent");
     // Without the reviewed revision the reply is refused as stale; with it, sent.

@@ -39,7 +39,14 @@ import { createCollabCalls } from "./collab-calls.js";
 import { type ChatService, createChatService } from "./collab-chat.js";
 import { createFilesService, type FilesService } from "./collab-files.js";
 import { createCollabService, randomInviteNonce } from "./collab-service.js";
-import { createRoomsAgents, type RoomsAgents } from "./rooms-agents.js";
+import {
+  agentConfigDir,
+  createRoomsAgents,
+  guardMarked,
+  guardPresent,
+  markGuardSession,
+  type RoomsAgents,
+} from "./rooms-agents.js";
 import { createRoomsHost, loadPartylineBundle } from "./rooms-host.js";
 import { createRoomsMember } from "./rooms-member.js";
 import { createRoomsRemote, type RoomsRemote } from "./rooms-remote.js";
@@ -2219,6 +2226,12 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   // the collab service built just below, so the link is bound once that exists.
   let workLink: (mbox: string) => ReturnType<typeof collab.link> = () =>
     Promise.reject(new Error("collab-not-ready"));
+  /** The config dir of a session's Claude Code agent, where its room guard would live. */
+  const workGuardDir = (sessionId: string): string | undefined => {
+    const session = sessions.list().find((s) => s.id === sessionId);
+    const agent = session === undefined ? undefined : registry.get(session.agentId);
+    return agent !== undefined && isClaudeAgent(agent) ? agentConfigDir(agent) : undefined;
+  };
   const work = createWorkService({
     contacts: () => collabStore.contacts(),
     link: (mbox) => workLink(mbox),
@@ -2267,6 +2280,22 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       backlog: (paneKey) => shells.snapshot(paneKey).text,
       onOutput: (listener) =>
         shells.onOutput((o) => listener({ paneKey: o.paneKey, chunk: o.chunk })),
+    },
+    // C1: the partyline room guard of a session's Claude Code agent, by Jarvis session id
+    // (which is Claude Code's own session id, pty.ts --session-id).
+    guard: {
+      installed: (id) => {
+        const dir = workGuardDir(id);
+        return dir !== undefined && guardPresent(dir);
+      },
+      marked: (id) => {
+        const dir = workGuardDir(id);
+        return dir !== undefined && guardPresent(dir) && guardMarked(dir, id);
+      },
+      mark: (id) => {
+        const dir = workGuardDir(id);
+        if (dir !== undefined) markGuardSession(dir, id);
+      },
     },
     applyDiff: (projectPath, diff) => applyContactDiff(projectPath, diff),
     notify: (body) => notifyCollab(body),

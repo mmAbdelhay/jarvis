@@ -211,6 +211,29 @@ describe("renderWorkPanel", () => {
     expect(buttonNamed(root, "Apply")?.disabled).toBe(false);
   });
 
+  it("I2: Apply of a sensitive diff asks for confirmation first and sends it along", async () => {
+    const edit = card({ kind: "edit", title: "t", paths: ["CLAUDE.md"], sensitive: ["CLAUDE.md"] });
+    const { root, api } = await mount({ cards: [edit] }, [], { "card-1": { diff: DIFF } });
+    expect(root.querySelector(".work-sensitive")?.textContent).toContain("Warning");
+    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false);
+    buttonNamed(root, "Apply")?.click();
+    expect(api.workApprove).not.toHaveBeenCalled();
+    confirm.mockReturnValueOnce(true);
+    buttonNamed(root, "Apply")?.click();
+    expect(api.workApprove).toHaveBeenCalledWith({ id: "card-1", confirmSensitive: true });
+    confirm.mockRestore();
+  });
+
+  it("C1: says when a room guard holds a message back, and which sessions a room instructs", async () => {
+    const targets = [
+      { id: "s-1", label: "guarded", roomGuard: true as const },
+      { id: "s-2", label: "free" },
+    ];
+    const { root } = await mount({ cards: [card({ guardBlocked: true, targets })] });
+    expect(root.textContent).toContain("This session is blocked by a room guard.");
+    expect(root.textContent).toContain("This session is blocked by a room guard: guarded");
+  });
+
   it("shows a refusal as a short reason", async () => {
     const { root, api } = await mount({ cards: [card({})] });
     api.workApprove.mockResolvedValueOnce({ ok: false, reason: "no-role" } as never);

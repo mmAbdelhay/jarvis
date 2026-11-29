@@ -1589,7 +1589,10 @@ describe("dispatch table: collab", () => {
         viewing: [],
       });
       await call(table, "work:approve", { id: "card-0001", editedDiff: "x" });
-      expect(w.approve).toHaveBeenCalledWith({ id: "card-0001", editedDiff: "x" });
+      expect(w.approve).toHaveBeenCalledWith(
+        { id: "card-0001", editedDiff: "x" },
+        { remote: false },
+      );
       await callAs(table, REMOTE_ORIGIN, "work:reject", { id: "card-0001" });
       expect(w.reject).toHaveBeenCalledWith({ id: "card-0001" });
       await callAs(table, REMOTE_ORIGIN, "work:sendReply", { id: "card-0001", rev: 2 });
@@ -1627,7 +1630,8 @@ describe("dispatch table: collab", () => {
       ).rejects.toThrow(/desktop-only/);
       expect(w.approve).not.toHaveBeenCalled();
       await callAs(table, REMOTE_ORIGIN, "work:approve", { id: "card-0001" });
-      expect(w.approve).toHaveBeenCalledWith({ id: "card-0001" });
+      // I2: the service knows a phone asked, so a sensitive diff is refused there.
+      expect(w.approve).toHaveBeenCalledWith({ id: "card-0001" }, { remote: true });
     });
   });
 

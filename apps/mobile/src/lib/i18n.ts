@@ -655,6 +655,14 @@ export const STRINGS = {
     en: "Can run code or change how the repository behaves:",
     ar: "قد يشغّل شيفرة أو يغيّر سلوك المستودع:",
   },
+  "work.sensitiveLaptop": {
+    en: "This diff touches files that can run code: apply it on your laptop.",
+    ar: "يمس هذا الفرق ملفات قد تشغّل شيفرة: طبّقه من حاسوبك.",
+  },
+  "work.guardBlocked": {
+    en: "This session is blocked by a room guard",
+    ar: "هذه الجلسة محجوبة بواسطة حارس الغرفة",
+  },
   "work.editOnLaptop": {
     en: "To change the diff before applying, use your laptop.",
     ar: "لتغيير الفرق قبل تطبيقه، استخدم حاسوبك.",

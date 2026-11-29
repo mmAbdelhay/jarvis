@@ -1137,7 +1137,7 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
       if (origin.kind === "remote" && edited !== undefined) {
         throw new Error("editing a diff is desktop-only");
       }
-      return deps.work.approve(input);
+      return deps.work.approve(input, { remote: origin.kind === "remote" });
     },
     "work:reject": ([input]) => deps.work.reject(input),
     "work:sendReply": ([input]) => deps.work.sendReply(input),

@@ -1,7 +1,7 @@
 // Agent wiring for rooms: which agents may carry the guard (R-A1-2), the guard install plus MCP
 // config for them, and the approval watcher that turns the guard's log into notifications.
 // No Electron imports; the platform arrives as a parameter.
-import { existsSync, type FSWatcher, statSync, watch } from "node:fs";
+import { existsSync, type FSWatcher, mkdirSync, statSync, watch, writeFileSync } from "node:fs";
 import { mkdir, open, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
@@ -97,6 +97,47 @@ export function safeActionText(raw: string, max = 120): string {
 
 const expandHome = (dir: string): string =>
   dir === "~" || dir.startsWith("~/") ? join(homedir(), dir.slice(1)) : dir;
+
+/** A Claude Code agent's resolved config dir: its configDir, or `<home>/.claude`. */
+export function agentConfigDir(agent: Pick<AgentConfig, "configDir">, home = homedir()): string {
+  return agent.configDir === undefined
+    ? resolve(home, ".claude")
+    : resolve(expandHome(agent.configDir));
+}
+
+/** Whether the partyline guard is installed in this config dir (its script is there). */
+export function guardPresent(configDir: string): boolean {
+  return existsSync(join(configDir, "partyline", "room-guard.mjs"));
+}
+
+/**
+ * The guard's per-session "instructed by a room" mark: the same path room-guard.mjs's
+ * markFile() uses (`<config>/partyline/instructed/<session id, [^A-Za-z0-9_-] → _>`).
+ */
+export function guardMarkFile(configDir: string, sessionId: string): string {
+  return join(configDir, "partyline", "instructed", sessionId.replace(/[^A-Za-z0-9_-]/g, "_"));
+}
+
+/** C1: the session's mark is set. Throws on anything but a missing mark (callers fail closed). */
+export function guardMarked(configDir: string, sessionId: string): boolean {
+  try {
+    statSync(guardMarkFile(configDir, sessionId));
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
+  }
+}
+
+/**
+ * C1: sets the mark the way the guard does (`{room, at}`), so the session is weighed as
+ * instructed by someone other than its operator until the operator speaks.
+ */
+export function markGuardSession(configDir: string, sessionId: string, at = new Date()): void {
+  const file = guardMarkFile(configDir, sessionId);
+  mkdirSync(join(file, ".."), { recursive: true, mode: 0o700 });
+  writeFileSync(file, JSON.stringify({ room: "jarvis-contact", at: at.toISOString() }));
+}
 
 export function createRoomsAgents(deps: RoomsAgentsDeps): RoomsAgents {
   const home = deps.homedir ?? homedir;

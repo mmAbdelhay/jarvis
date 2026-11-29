@@ -939,7 +939,13 @@ export type RendererApi = {
   /** B3, working together. Cards, approve/reject and sendReply reach a paired phone;
    *  sendMessage, editing a diff and starting a share are desktop-only. */
   workCards(): Promise<WorkSnapshot>;
-  workApprove(input: { id: string; sessionId?: string; editedDiff?: string }): Promise<WorkResult>;
+  workApprove(input: {
+    id: string;
+    sessionId?: string;
+    editedDiff?: string;
+    /** I2: the owner confirmed applying a diff that touches sensitive paths (desktop only). */
+    confirmSensitive?: boolean;
+  }): Promise<WorkResult>;
   workReject(input: { id: string }): Promise<WorkResult>;
   /** `rev`: the reply revision the owner reviewed; a newer one is refused as `stale`. */
   workSendReply(input: { id: string; rev: number }): Promise<WorkResult>;
