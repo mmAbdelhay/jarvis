@@ -2,7 +2,7 @@
 // config for them, and the approval watcher that turns the guard's log into notifications.
 // No Electron imports; the platform arrives as a parameter.
 import { existsSync, type FSWatcher, mkdirSync, statSync, watch, writeFileSync } from "node:fs";
-import { mkdir, open, stat } from "node:fs/promises";
+import { mkdir, open, readFile, rm, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import type { AgentConfig } from "@jarvis/core";
@@ -76,6 +76,9 @@ export type RoomsAgents = {
   revalidate(): Promise<void>;
   /** Starts tailing a configDir's guard log. Idempotent. */
   watchApprovals(agentId: string, configDir: string): ApprovalWatcher;
+  /** I4: after a config change, deletes the room MCP config of every (agent, project) whose
+   *  project or agent is gone, or whose agent no longer carries the guard in that dir. */
+  retain(projectPaths: readonly string[]): Promise<void>;
   close(): void;
 };
 
@@ -154,6 +157,8 @@ export function createRoomsAgents(deps: RoomsAgentsDeps): RoomsAgents {
       return undefined;
     }
   };
+  /** I4: the room MCP config written for each (agent, project), so it can be deleted again. */
+  const files = new Map<string, { configDir: string; file: string; key: string }>();
   /** Prepares that returned `agent-live`: run again once no session holds the config dir. */
   const deferred = new Map<string, { agentId: string; projectPath: string; configDir: string }>();
   let lastRevalidate = 0;
@@ -192,21 +197,52 @@ export function createRoomsAgents(deps: RoomsAgentsDeps): RoomsAgents {
     return run;
   }
 
+  /**
+   * I4: an (agent, project) that may not have room servers any more: its cached args go and its
+   * MCP config file is deleted (unless another prepared agent still uses that same file). `also`
+   * is a file to delete even when this run never wrote it (one left by an earlier run).
+   */
+  async function dropFile(ck: string, also?: string): Promise<void> {
+    cache.delete(ck);
+    cacheDirs.delete(ck);
+    fingerprints.delete(ck);
+    const known = files.get(ck);
+    files.delete(ck);
+    for (const file of new Set([known?.file, also])) {
+      if (file === undefined) continue;
+      if ([...files.values()].some((f) => f.file === file)) continue;
+      await rm(file, { force: true }).catch((error: unknown) => {
+        deps.log?.(`[rooms] could not delete ${basename(file)}: ${(error as Error).message}`);
+      });
+    }
+  }
+
+  /** The early exits of a prepare (I4): no room servers, so no MCP config left behind. */
+  async function refuse(ck: string, reason: string, also?: string): Promise<Prepared> {
+    await dropFile(ck, also);
+    return { args: [], reason };
+  }
+
   async function prepareAgent(
     agentId: string,
     projectPath: string,
     options: { ifChanged?: boolean } = {},
   ): Promise<Prepared> {
     if (closed) return { args: [], reason: "closed" };
+    const ck = cacheKey(agentId, projectPath);
     const agent = deps.agent(agentId);
-    if (agent === undefined) return { args: [], reason: "unknown-agent" };
+    if (agent === undefined) return refuse(ck, "unknown-agent");
     const verdict = eligibility(agent);
-    if (!verdict.eligible) return { args: [], reason: verdict.reason };
-    const cached = cache.get(cacheKey(agentId, projectPath));
+    if (!verdict.eligible) return refuse(ck, verdict.reason);
+    const cached = cache.get(ck);
     if (options.ifChanged && cached) return { args: cached };
     const key = await deps.projectKey(projectPath);
-    if (key === undefined) return { args: [], reason: "no-project-key" };
+    if (key === undefined) return refuse(ck, "no-project-key");
     const { configDir } = verdict;
+    const known = files.get(ck);
+    if (known !== undefined && (known.configDir !== configDir || known.key !== key)) {
+      await dropFile(ck);
+    }
     return serialized(configDir, () => prepareLocked(agentId, projectPath, key, configDir));
   }
 
@@ -219,20 +255,21 @@ export function createRoomsAgents(deps: RoomsAgentsDeps): RoomsAgents {
     if (closed) return { args: [], reason: "closed" };
     const team = await deps.rooms.ensureTeam(key);
     const token = await deps.rooms.localMember(key, agentId);
+    // One file per team: an agent in another project never sees this project's token.
+    const file = join(configDir, `jarvis-rooms.${team}.mcp.json`);
+    const ck = cacheKey(agentId, projectPath);
     const port = deps.rooms.port();
-    if (port === undefined) return { args: [], reason: "rooms-off" };
+    if (port === undefined) return refuse(ck, "rooms-off", file);
     if (closed) return { args: [], reason: "closed" };
 
     await mkdir(configDir, { recursive: true, mode: 0o700 });
-    const ck = cacheKey(agentId, projectPath);
     if (deps.isLive?.(configDir) === true) {
       // Hooks are read at start-up: rewriting them under a running agent is unsafe. Without the
       // guard already in place the agent must not get room servers; it is prepared again when its
       // session ends (retryDeferred).
       if (!(await guardIsInstalled(configDir))) {
-        cache.delete(ck);
         deferred.set(ck, { agentId, projectPath, configDir });
-        return { args: [], reason: "agent-live" };
+        return refuse(ck, "agent-live", file);
       }
     } else {
       await install({
@@ -257,9 +294,8 @@ export function createRoomsAgents(deps: RoomsAgentsDeps): RoomsAgents {
         headers: { Authorization: `Bearer ${s.token}` },
       };
     }
-    // One file per team: an agent in another project never sees this project's token.
-    const file = join(configDir, `jarvis-rooms.${team}.mcp.json`);
     await writePrivateFileAtomic(file, `${JSON.stringify({ mcpServers }, null, 2)}\n`);
+    files.set(ck, { configDir, file, key });
     if (closed) return { args: [], reason: "closed" };
 
     watchApprovals(agentId, configDir);
@@ -270,6 +306,8 @@ export function createRoomsAgents(deps: RoomsAgentsDeps): RoomsAgents {
     const guardFiles = ["room-guard.mjs", "run-guard.cmd"]
       .map((f) => join(configDir, "partyline", f))
       .filter((f) => existsSync(f));
+    // The MCP config too: deleted (I4), the cached args point at nothing.
+    guardFiles.push(file);
     fingerprints.set(ck, {
       files: guardFiles,
       settingsMtime: mtimeOf(join(configDir, "settings.json")),
@@ -325,7 +363,19 @@ export function createRoomsAgents(deps: RoomsAgentsDeps): RoomsAgents {
       servers.set(name, { url, token });
       extra.set(projectKey, servers);
     },
-    removeServer: (projectKey, name) => void extra.get(projectKey)?.delete(name),
+    removeServer(projectKey, name) {
+      extra.get(projectKey)?.delete(name);
+      // I4: the written configs lose the server now, whether or not a prepare follows (it may
+      // exit early, and then nothing would rewrite them).
+      const done = new Set<string>();
+      for (const f of files.values()) {
+        if (f.key !== projectKey || done.has(f.file)) continue;
+        done.add(f.file);
+        void serialized(f.configDir, () => withoutServer(f.file, name)).catch((error: unknown) =>
+          deps.log?.(`[rooms] could not rewrite ${basename(f.file)}: ${(error as Error).message}`),
+        );
+      }
+    },
     cachedArgs(agent, projectPath) {
       const ck = cacheKey(agent.id, projectPath);
       const hit = cache.get(ck);
@@ -357,12 +407,39 @@ export function createRoomsAgents(deps: RoomsAgentsDeps): RoomsAgents {
     retryDeferred,
     revalidate,
     watchApprovals,
+    async retain(projectPaths) {
+      const keep = new Set(projectPaths.map((p) => resolve(p)));
+      for (const [ck, f] of [...files]) {
+        const [agentId = "", projectPath = ""] = ck.split("\0");
+        const agent = deps.agent(agentId);
+        const verdict = agent === undefined ? undefined : eligibility(agent);
+        const still =
+          keep.has(resolve(projectPath)) &&
+          verdict?.eligible === true &&
+          verdict.configDir === f.configDir;
+        if (!still) await dropFile(ck);
+      }
+    },
     close() {
       closed = true;
       for (const w of watchers.values()) w.close();
       watchers.clear();
     },
   };
+}
+
+/** Rewrites a room MCP config without one server (I4); a file already gone stays gone. */
+async function withoutServer(file: string, name: string): Promise<void> {
+  let parsed: { mcpServers?: Record<string, unknown> };
+  try {
+    parsed = JSON.parse(await readFile(file, "utf8")) as typeof parsed;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+    throw error;
+  }
+  if (parsed.mcpServers === undefined || !Object.hasOwn(parsed.mcpServers, name)) return;
+  delete parsed.mcpServers[name];
+  await writePrivateFileAtomic(file, `${JSON.stringify(parsed, null, 2)}\n`);
 }
 
 const SEEN_LIMIT = 2000;

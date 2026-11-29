@@ -1471,6 +1471,11 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
         if (!providerAgentListsEqual(previousAgents, nextAgents)) {
           providers.replaceAgents(nextAgents);
         }
+        // I4: a removed project or agent (or one that no longer carries the guard) keeps no
+        // room MCP config with a member token in it.
+        void roomsAgents?.retain(Object.values(config.projects)).catch((error: unknown) => {
+          console.error(`[rooms] cleanup after save failed: ${errorMessage(error)}`);
+        });
         void applyFromDisk().catch((error: unknown) => {
           console.error(`remote bridge: apply after save failed: ${errorMessage(error)}`);
         });

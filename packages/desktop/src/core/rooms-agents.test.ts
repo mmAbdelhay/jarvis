@@ -163,6 +163,104 @@ describe("prepareAgent", () => {
     ra.close();
   });
 
+  describe("I4: no stale room MCP config", () => {
+    const fileOf = (configDir: string, k = "a") => join(configDir, `jarvis-rooms.j-${k}.mcp.json`);
+    const exists = (f: string) => {
+      try {
+        statSync(f);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+
+    it("deletes the file when the agent turns ineligible", async () => {
+      const { ra, agents, configDir } = setup();
+      await ra.prepareAgent("acme", "/p");
+      expect(exists(fileOf(configDir))).toBe(true);
+      agents["acme"] = { id: "acme", command: "copilot", vendor: "github", configDir };
+      expect((await ra.prepareAgent("acme", "/p")).reason).toBe("not-claude");
+      expect(exists(fileOf(configDir))).toBe(false);
+      ra.close();
+    });
+
+    it("deletes the file when the agent is gone", async () => {
+      const { ra, agents, configDir } = setup();
+      await ra.prepareAgent("acme", "/p");
+      delete agents["acme"];
+      expect((await ra.prepareAgent("acme", "/p")).reason).toBe("unknown-agent");
+      expect(exists(fileOf(configDir))).toBe(false);
+      ra.close();
+    });
+
+    it("deletes a file left by an earlier run when the guard is missing on a live agent", async () => {
+      const { ra, configDir } = setup({ live: true });
+      mkdirSync(configDir, { recursive: true });
+      writeFileSync(fileOf(configDir), "{}");
+      expect((await ra.prepareAgent("acme", "/p")).reason).toBe("agent-live");
+      expect(exists(fileOf(configDir))).toBe(false);
+    });
+
+    it("deletes the file when rooms are off", async () => {
+      const { ra, rooms, configDir } = setup();
+      await ra.prepareAgent("acme", "/p");
+      (rooms as { port: () => number | undefined }).port = () => undefined;
+      expect((await ra.prepareAgent("acme", "/p")).reason).toBe("rooms-off");
+      expect(exists(fileOf(configDir))).toBe(false);
+      ra.close();
+    });
+
+    it("keeps a file another agent still uses", async () => {
+      const { ra, agents, configDir } = setup();
+      await ra.prepareAgent("acme", "/p");
+      await ra.prepareAgent("anth", "/p");
+      delete agents["acme"];
+      await ra.prepareAgent("acme", "/p");
+      expect(exists(fileOf(configDir))).toBe(true);
+      delete agents["anth"];
+      await ra.prepareAgent("anth", "/p");
+      expect(exists(fileOf(configDir))).toBe(false);
+      ra.close();
+    });
+
+    it("removeServer rewrites the written file without that server", async () => {
+      const { ra, configDir } = setup();
+      ra.addServer("a", "rooms-remote", "http://x/mcp", "rtok");
+      await ra.prepareAgent("acme", "/p");
+      ra.removeServer("a", "rooms-remote");
+      await vi.waitFor(() => {
+        const servers = JSON.parse(readFileSync(fileOf(configDir), "utf8")).mcpServers;
+        expect(Object.keys(servers)).toEqual(["rooms-j-a"]);
+      });
+      expect(readFileSync(fileOf(configDir), "utf8")).not.toContain("rtok");
+      ra.close();
+    });
+
+    it("retain deletes the files of removed projects and agents only", async () => {
+      const { ra, agents, configDir } = setup();
+      await ra.prepareAgent("acme", "/p");
+      await ra.prepareAgent("acme", "/q");
+      await ra.retain(["/q"]);
+      expect(exists(fileOf(configDir))).toBe(false);
+      expect(exists(fileOf(configDir, "b"))).toBe(true);
+      expect(ra.cachedArgs(agents["acme"] as AgentConfig, "/p")).toEqual([]);
+      delete agents["acme"];
+      await ra.retain(["/q"]);
+      expect(exists(fileOf(configDir, "b"))).toBe(false);
+      ra.close();
+    });
+
+    it("cachedArgs drops a deleted file", async () => {
+      const { ra, agents, configDir } = setup();
+      await ra.prepareAgent("acme", "/p");
+      const acme = agents["acme"] as AgentConfig;
+      expect(ra.cachedArgs(acme, "/p")).toContain("--mcp-config");
+      rmSync(fileOf(configDir));
+      expect(ra.cachedArgs(acme, "/p")).toEqual([]);
+      ra.close();
+    });
+  });
+
   it("serializes prepares per configDir", async () => {
     const { ra, installGuard } = setup();
     let active = 0;
@@ -368,6 +466,21 @@ describe("approval watcher", () => {
     appendFileSync(logPath, line(approve));
     await w.scan();
     expect(notify).toHaveBeenCalledTimes(2);
+    w.close();
+  });
+
+  it("a room-instructed turn or guard error does not re-arm a seen action (M5)", async () => {
+    const { w, logPath, notify } = await make();
+    appendFileSync(
+      logPath,
+      line(approve) +
+        line({ session: "s1", event: "instructed", room: "r" }) +
+        line({ session: "s1", event: "guard-error", error: "x" }) +
+        line({ session: "s1", event: "weighed", weight: "free", action: "ls" }) +
+        line(approve),
+    );
+    await w.scan();
+    expect(notify).toHaveBeenCalledTimes(1);
     w.close();
   });
 
