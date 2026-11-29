@@ -1,13 +1,16 @@
-import { copyFile, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { randomBytes } from "node:crypto";
+import { lstat, mkdir, readFile, rename, rm, unlink, writeFile } from "node:fs/promises";
+import { basename, join } from "node:path";
 import { writePrivateFileAtomic } from "./private-file.js";
 
 export interface InstallGuardOptions {
   configDir: string;
-  /** Directory holding room-guard.mjs, weights.json and weights.default.json. */
+  /** Directory holding room-guard.mjs and weights.json (partyline's hooks/ dir). */
   guardSourceDir: string;
   /** Command prefix used to run the guard, e.g. ["/path/node"]. */
   nodeCommand: string[];
+  /** Platform the hook will run on; selects shell quoting and the runtime shape. */
+  platform: "darwin" | "linux" | "win32";
 }
 
 interface HookEntry {
@@ -17,27 +20,71 @@ interface HookEntry {
 type Settings = Record<string, unknown> & { hooks?: Record<string, HookEntry[]> };
 
 const GUARD_FILE = "room-guard.mjs";
+const WRAPPER_FILE = "run-guard.cmd";
 const HOOK_EVENTS: Array<{ event: string; matcher?: string }> = [
   { event: "PreToolUse", matcher: "*" },
   { event: "PostToolUse", matcher: "^mcp__.+__.+$" },
   { event: "UserPromptSubmit" },
 ];
+const ENV_ASSIGNMENT = /^[A-Z_]+=/;
 
-export function quoteShellArg(arg: string, platform: NodeJS.Platform): string {
-  if (/^[A-Za-z0-9_@%+=:,./-]+$/.test(arg)) return arg;
-  if (platform === "win32") return `"${arg.replace(/"/g, '\\"')}"`;
+export function quoteShellArg(
+  arg: string,
+  platform: NodeJS.Platform,
+  opts: { batch?: boolean } = {},
+): string {
+  if (/^[A-Za-z0-9_@+=:,./-]+$/.test(arg)) return arg;
+  if (platform === "win32") {
+    const escaped = arg.replace(/"/g, '\\"');
+    return `"${opts.batch ? escaped.replace(/%/g, "%%") : escaped}"`;
+  }
   return `'${arg.replace(/'/g, `'\\''`)}'`;
 }
 
-const exists = (path: string) =>
-  stat(path).then(
-    () => true,
-    () => false,
-  );
+async function lstatOrNull(path: string) {
+  try {
+    return await lstat(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+}
 
-// Our entries are the ones running a partyline/room-guard.mjs.
+async function exists(path: string): Promise<boolean> {
+  return (await lstatOrNull(path)) !== null;
+}
+
+async function refuseSymlinks(paths: string[]): Promise<void> {
+  for (const path of paths) {
+    if ((await lstatOrNull(path))?.isSymbolicLink()) {
+      throw new Error(`Refusing to touch ${path}: it is a symlink`);
+    }
+  }
+}
+
 function isOurs(entry: HookEntry): boolean {
-  return (entry.hooks ?? []).some((h) => /partyline[\\/]room-guard\.mjs/.test(h.command ?? ""));
+  return (
+    Array.isArray(entry.hooks) &&
+    entry.hooks.some((h) => /partyline[\\/](room-guard\.mjs|run-guard\.cmd)/.test(h?.command ?? ""))
+  );
+}
+
+function validateHooks(settings: Settings, path: string): void {
+  const { hooks } = settings;
+  if (hooks === undefined) return;
+  if (hooks === null || typeof hooks !== "object" || Array.isArray(hooks)) {
+    throw new Error(`Invalid ${path}: "hooks" must be an object`);
+  }
+  for (const { event } of HOOK_EVENTS) {
+    const list = hooks[event];
+    if (list === undefined) continue;
+    if (!Array.isArray(list)) throw new Error(`Invalid ${path}: hooks.${event} must be an array`);
+    for (const entry of list) {
+      if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
+        throw new Error(`Invalid ${path}: hooks.${event} contains a non-object entry`);
+      }
+    }
+  }
 }
 
 async function readSettings(
@@ -51,67 +98,111 @@ async function readSettings(
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return { settings: {}, raw: null };
     throw error;
   }
+  let settings: Settings;
   try {
     const parsed: unknown = raw.trim() === "" ? {} : JSON.parse(raw);
     if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
       throw new Error("not a JSON object");
     }
-    return { settings: parsed as Settings, raw };
+    settings = parsed as Settings;
   } catch (error) {
     throw new Error(`Cannot parse ${path}: ${(error as Error).message}`);
   }
+  validateHooks(settings, path);
+  return { settings, raw };
 }
 
-function countOurs(settings: Settings): number {
-  let n = 0;
-  for (const { event } of HOOK_EVENTS) {
-    for (const entry of settings.hooks?.[event] ?? []) if (isOurs(entry)) n++;
+/** Writes `data` to `dest` via a temp file in the same dir; returns whether it changed. */
+async function writeFileIfChanged(dest: string, data: Buffer | string): Promise<boolean> {
+  const next = typeof data === "string" ? Buffer.from(data) : data;
+  const current = await readFile(dest).catch(() => null);
+  if (current?.equals(next)) return false;
+  const tmp = `${dest}.${randomBytes(6).toString("hex")}.tmp`;
+  await writeFile(tmp, next, { mode: 0o600 });
+  try {
+    await rename(tmp, dest);
+  } catch (error) {
+    await unlink(tmp).catch(() => undefined);
+    throw error;
   }
-  return n;
+  return true;
 }
 
 export async function guardInstalled(configDir: string): Promise<boolean> {
   try {
     const { settings } = await readSettings(configDir);
-    return countOurs(settings) === HOOK_EVENTS.length;
+    const guardPath = join(configDir, "partyline", GUARD_FILE);
+    const wrapperPath = join(configDir, "partyline", WRAPPER_FILE);
+    let usesWrapper = false;
+    for (const { event, matcher } of HOOK_EVENTS) {
+      const ours = (settings.hooks?.[event] ?? []).filter(isOurs);
+      const entry = ours[0];
+      if (ours.length !== 1 || !entry || entry.matcher !== matcher) return false;
+      const commands = (entry.hooks ?? []).map((h) => h?.command ?? "");
+      if (commands.length !== 1) return false;
+      const command = commands[0] ?? "";
+      if (command.includes(wrapperPath)) usesWrapper = true;
+      else if (!command.includes(guardPath)) return false;
+    }
+    return (await exists(guardPath)) && (!usesWrapper || (await exists(wrapperPath)));
   } catch {
     return false;
   }
 }
 
-async function syncFile(src: string, dest: string): Promise<boolean> {
-  const next = await readFile(src);
-  const current = await readFile(dest).catch(() => null);
-  if (current?.equals(next)) return false;
-  await copyFile(src, dest);
-  return true;
-}
-
+/**
+ * Not safe against concurrent writers: there is no locking, so call this
+ * while the agent that owns `configDir` is not running.
+ */
 export async function installGuard(opts: InstallGuardOptions): Promise<{ changed: boolean }> {
-  const { configDir, guardSourceDir, nodeCommand } = opts;
-  // Parse first so a broken settings.json aborts before anything is written.
+  const { configDir, guardSourceDir, nodeCommand, platform } = opts;
+  const partylineDir = join(configDir, "partyline");
+  const settingsPath = join(configDir, "settings.json");
+  const backup = join(configDir, "settings.json.bak-jarvis");
+
+  // Everything that can fail runs before the first write.
+  const sources: Record<string, Buffer> = {};
+  for (const name of [GUARD_FILE, "weights.json"]) {
+    try {
+      sources[name] = await readFile(join(guardSourceDir, name));
+    } catch {
+      throw new Error(`Guard source file missing: ${join(guardSourceDir, name)}`);
+    }
+  }
+  await refuseSymlinks([settingsPath, backup, partylineDir]);
   const { settings, raw } = await readSettings(configDir);
 
-  const partylineDir = join(configDir, "partyline");
   const guardPath = join(partylineDir, GUARD_FILE);
-  // Windows-style config dirs get double-quoting; the path shape tells us.
-  const platform: NodeJS.Platform = /^[A-Za-z]:|\\/.test(configDir) ? "win32" : "linux";
-  const command = [...nodeCommand, guardPath].map((a) => quoteShellArg(a, platform)).join(" ");
+  const envAssignments = nodeCommand.filter((a) => ENV_ASSIGNMENT.test(a));
+  let command: string;
+  let wrapper: string | null = null;
+  if (platform === "win32" && envAssignments.length > 0) {
+    const exe = nodeCommand.filter(
+      (a) => !ENV_ASSIGNMENT.test(a) && !/^env(\.exe)?$/i.test(basename(a.replace(/\\/g, "/"))),
+    );
+    const q = (a: string) => quoteShellArg(a, platform, { batch: true });
+    wrapper = [
+      "@echo off",
+      ...envAssignments.map((a) => `@set ${q(a)}`),
+      `${[...exe, guardPath].map(q).join(" ")} %*`,
+      "",
+    ].join("\r\n");
+    command = quoteShellArg(join(partylineDir, WRAPPER_FILE), platform);
+  } else {
+    command = [...nodeCommand, guardPath].map((a) => quoteShellArg(a, platform)).join(" ");
+  }
 
   let changed = false;
   await mkdir(partylineDir, { recursive: true });
-  if (await syncFile(join(guardSourceDir, GUARD_FILE), guardPath)) changed = true;
-  if (
-    await syncFile(
-      join(guardSourceDir, "weights.default.json"),
-      join(partylineDir, "weights.default.json"),
-    )
-  ) {
-    changed = true;
-  }
+  if (await writeFileIfChanged(guardPath, sources[GUARD_FILE] as Buffer)) changed = true;
+  const defaults = join(partylineDir, "weights.default.json");
+  if (await writeFileIfChanged(defaults, sources["weights.json"] as Buffer)) changed = true;
   const weightsPath = join(partylineDir, "weights.json");
   if (!(await exists(weightsPath))) {
-    await copyFile(join(guardSourceDir, "weights.json"), weightsPath);
+    await writeFileIfChanged(weightsPath, sources["weights.json"] as Buffer);
+    changed = true;
+  }
+  if (wrapper !== null && (await writeFileIfChanged(join(partylineDir, WRAPPER_FILE), wrapper))) {
     changed = true;
   }
 
@@ -137,14 +228,10 @@ export async function installGuard(opts: InstallGuardOptions): Promise<{ changed
   }
 
   if (settingsChanged) {
-    const backup = join(configDir, "settings.json.bak-jarvis");
     if (raw !== null && !(await exists(backup))) {
       await writeFile(backup, raw, { mode: 0o600 });
     }
-    await writePrivateFileAtomic(
-      join(configDir, "settings.json"),
-      `${JSON.stringify(settings, null, 2)}\n`,
-    );
+    await writePrivateFileAtomic(settingsPath, `${JSON.stringify(settings, null, 2)}\n`);
     changed = true;
   }
   return { changed };
@@ -154,6 +241,8 @@ export async function uninstallGuard(
   configDir: string,
   opts: { removeFiles?: boolean } = {},
 ): Promise<{ changed: boolean }> {
+  const partylineDir = join(configDir, "partyline");
+  await refuseSymlinks([join(configDir, "settings.json"), partylineDir]);
   const { settings } = await readSettings(configDir);
   let changed = false;
   const hooks = settings.hooks;
@@ -176,8 +265,14 @@ export async function uninstallGuard(
     );
   }
   if (opts.removeFiles) {
-    await rm(join(configDir, "partyline"), { recursive: true, force: true });
-    changed = true;
+    // Only what we installed; weights.json and log.jsonl are the user's state.
+    for (const name of [GUARD_FILE, "weights.default.json", WRAPPER_FILE]) {
+      const file = join(partylineDir, name);
+      if (await exists(file)) {
+        await rm(file, { force: true });
+        changed = true;
+      }
+    }
   }
   return { changed };
 }
