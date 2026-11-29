@@ -242,9 +242,15 @@ export function validateDiff(diff: string): DiffCheck {
     }
     if (line.startsWith("diff --git ")) {
       files++;
-      for (const token of line.slice("diff --git ".length).split(" ")) {
+      const tokens = line.slice("diff --git ".length).split(" ");
+      for (const token of tokens) {
         const problem = pathProblem(token.replace(/^[ab]\//, ""));
         if (problem) return bad(problem);
+      }
+      // A mode-only change has no ---/+++ lines; its paths are here. Paths with spaces
+      // can't be split reliably, so only the plain two-token form is listed.
+      if (tokens.length === 2 && tokens.every((t) => /^[ab]\//.test(t))) {
+        for (const t of tokens) paths.add(t.slice(2));
       }
       continue;
     }

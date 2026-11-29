@@ -1036,6 +1036,7 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
     "work:reject": ([input]) => deps.work.reject(input),
     "work:sendReply": ([input]) => deps.work.sendReply(input),
     "work:sendMessage": ([input]) => deps.work.sendMessage(input),
+    "work:proposeEdit": ([input]) => deps.work.proposeEdit(input),
     "remote:status": () => deps.remote.status(),
     "remote:pair": async () => {
       const result = await deps.remote.openPairing();

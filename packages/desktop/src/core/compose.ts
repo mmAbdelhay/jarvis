@@ -40,6 +40,7 @@ import { createRoomsAgents, type RoomsAgents } from "./rooms-agents.js";
 import { createRoomsHost, loadPartylineBundle } from "./rooms-host.js";
 import { createRoomsMember } from "./rooms-member.js";
 import { createRoomsRemote, type RoomsRemote } from "./rooms-remote.js";
+import { applyContactDiff } from "./collab-apply.js";
 import { createWorkService } from "./collab-work.js";
 import { createRoomsTunnelHost } from "./rooms-tunnel-host.js";
 import { TabHost } from "./tab-host.js";
@@ -2181,6 +2182,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       onOutput: (listener) =>
         sessions.onOutput((o) => listener({ sessionId: o.sessionId, chunk: o.chunk })),
     },
+    applyDiff: (projectPath, diff) => applyContactDiff(projectPath, diff),
     notify: (body) => notifyCollab(body),
     push: (snapshot) => broadcast.send("work:update", snapshot),
     now: () => Date.now(),

@@ -55,7 +55,11 @@ function fakeLink(remote: Contact, opts: { stranger?: boolean } = {}) {
 }
 
 /** A harness with manual timers, fake sessions and one or more contacts. */
-function harness(init: { contacts: Contact[]; sessions?: WorkSession[] }) {
+function harness(init: {
+  contacts: Contact[];
+  sessions?: WorkSession[];
+  applyDiff?: WorkDeps["applyDiff"];
+}) {
   let now = 1_000;
   let timerSeq = 0;
   const timers = new Map<number, { at: number; fn: () => void }>();
@@ -67,6 +71,7 @@ function harness(init: { contacts: Contact[]; sessions?: WorkSession[] }) {
   const pushes: WorkSnapshot[] = [];
   const links = new Map<string, ReturnType<typeof fakeLink>>();
   const started: string[] = [];
+  const applied: Array<{ path: string; diff: string }> = [];
   let ids = 0;
   const deps: WorkDeps = {
     contacts: () => contacts,
@@ -104,6 +109,12 @@ function harness(init: { contacts: Contact[]; sessions?: WorkSession[] }) {
         return () => outputListeners.delete(listener);
       },
     },
+    applyDiff:
+      init.applyDiff ??
+      (async (path, diff) => {
+        applied.push({ path, diff });
+        return { ok: true, paths: ["src/a.ts"] };
+      }),
     notify: (body) => notes.push(body),
     push: (s) => pushes.push(s),
     now: () => now,
@@ -142,6 +153,7 @@ function harness(init: { contacts: Contact[]; sessions?: WorkSession[] }) {
     pushes,
     links,
     started,
+    applied,
     sessions,
     advance,
     output,
@@ -174,9 +186,17 @@ const msg = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
-async function setup(role: Role | undefined, sessions = [SESSION, OTHER_SESSION]) {
+async function setup(
+  role: Role | undefined,
+  sessions = [SESSION, OTHER_SESSION],
+  applyDiff?: WorkDeps["applyDiff"],
+) {
   const bob = contact("bob", role ? { [KEY]: role } : {});
-  const h = harness({ contacts: [bob], sessions: [...sessions] });
+  const h = harness({
+    contacts: [bob],
+    sessions: [...sessions],
+    ...(applyDiff ? { applyDiff } : {}),
+  });
   const inbound = fakeLink(bob);
   h.service.attach(inbound.link);
   // Replies go out over deps.link; reuse the same fake so `sent` is one list.
@@ -412,5 +432,238 @@ describe("work: sending a message to a contact's agent", () => {
       ok: false,
       reason: "invalid",
     });
+  });
+});
+
+const DIFF = [
+  "diff --git a/src/a.ts b/src/a.ts",
+  "--- a/src/a.ts",
+  "+++ b/src/a.ts",
+  "@@ -1,2 +1,2 @@",
+  " keep",
+  "-old",
+  "+new",
+  "",
+].join("\n");
+
+const propose = (over: Record<string, unknown> = {}) => ({
+  type: "edit-propose",
+  id: "remote-edit-01",
+  project: KEY,
+  title: "Fix the thing",
+  diff: DIFF,
+  ...over,
+});
+
+const sentFrames = (h: ReturnType<typeof harness>, login = "bob") =>
+  (h.linkOf(login)?.sent ?? []).map((x) => x.frame);
+
+describe("work: proposed edits", () => {
+  it("drops a proposal from a contact without propose-edit on the project", async () => {
+    for (const role of [undefined, "viewer", "chat", "agent-chat"] as const) {
+      const { h, inbound } = await setup(role);
+      inbound.deliver(propose());
+      await flush();
+      expect(h.service.cards()).toEqual([]);
+      expect(sentFrames(h)).toEqual([]);
+    }
+  });
+
+  it("makes a card with the title, diff and paths, and a notification without the content", async () => {
+    const { h, inbound } = await setup("propose-edits");
+    inbound.deliver(propose({ title: "Fix\u202e the thing" }));
+    await flush();
+    const [card] = h.service.cards();
+    expect(card).toMatchObject({
+      kind: "edit",
+      login: "bob",
+      state: "pending",
+      title: "Fix the thing",
+      diff: DIFF,
+      paths: ["src/a.ts"],
+      projectName: "app",
+    });
+    expect(h.notes.join("\n")).not.toContain("Fix");
+    expect(h.applied).toEqual([]);
+  });
+
+  it("refuses a malicious diff at once with the reason, and makes no card", async () => {
+    const { h, inbound } = await setup("propose-edits");
+    inbound.deliver(propose({ diff: DIFF.replaceAll("src/a.ts", ".git/hooks/pre-commit") }));
+    await flush();
+    expect(h.service.cards()).toEqual([]);
+    expect(sentFrames(h)).toEqual([
+      { type: "edit-result", id: "remote-edit-01", status: "failed", detail: "refused: git-dir" },
+    ]);
+    expect(h.applied).toEqual([]);
+  });
+
+  it("rate-limits proposals to 5 a minute per contact", async () => {
+    const { h, inbound } = await setup("propose-edits");
+    for (let i = 0; i < 7; i++) inbound.deliver(propose({ id: `remote-edit-${i}0` }));
+    await flush();
+    expect(h.service.cards()).toHaveLength(5);
+  });
+
+  it("applies on approve in the project's path and tells the contact", async () => {
+    const { h, inbound } = await setup("propose-edits");
+    inbound.deliver(propose());
+    await flush();
+    const id = h.service.cards()[0]?.id;
+    expect(await h.service.approve({ id })).toEqual({ ok: true });
+    expect(h.applied).toEqual([{ path: "/p/app", diff: DIFF }]);
+    expect(h.service.cards()[0]?.state).toBe("applied");
+    expect(sentFrames(h)).toEqual([
+      { type: "edit-result", id: "remote-edit-01", status: "applied", detail: "" },
+    ]);
+  });
+
+  it("applies the owner's edited diff, validated again", async () => {
+    const { h, inbound } = await setup("propose-edits");
+    inbound.deliver(propose());
+    await flush();
+    const id = h.service.cards()[0]?.id;
+    const bad = DIFF.replaceAll("src/a.ts", "../x");
+    expect(await h.service.approve({ id, editedDiff: bad })).toEqual({
+      ok: false,
+      reason: "path",
+    });
+    expect(h.applied).toEqual([]);
+    expect(h.service.cards()[0]?.state).toBe("pending");
+    const edited = DIFF.replace("+new", "+newer");
+    expect(await h.service.approve({ id, editedDiff: edited })).toEqual({ ok: true });
+    expect(h.applied).toEqual([{ path: "/p/app", diff: edited }]);
+  });
+
+  it("a failed apply marks the card failed and tells the contact without git's message", async () => {
+    const { h, inbound } = await setup("propose-edits", [], async () => ({
+      ok: false,
+      reason: "does-not-apply",
+      detail: "error: patch failed: /Users/me/secret/path:1",
+    }));
+    inbound.deliver(propose());
+    await flush();
+    const id = h.service.cards()[0]?.id;
+    expect(await h.service.approve({ id })).toEqual({ ok: false, reason: "does-not-apply" });
+    expect(h.service.cards()[0]).toMatchObject({
+      state: "failed",
+      detail: "error: patch failed: /Users/me/secret/path:1",
+    });
+    expect(sentFrames(h)).toEqual([
+      {
+        type: "edit-result",
+        id: "remote-edit-01",
+        status: "failed",
+        detail: "the diff does not apply",
+      },
+    ]);
+  });
+
+  it("rejecting tells the contact", async () => {
+    const { h, inbound } = await setup("propose-edits");
+    inbound.deliver(propose());
+    await flush();
+    await h.service.reject({ id: h.service.cards()[0]?.id });
+    expect(h.service.cards()[0]?.state).toBe("rejected");
+    expect(sentFrames(h)).toEqual([
+      { type: "edit-result", id: "remote-edit-01", status: "rejected", detail: "" },
+    ]);
+    expect(h.applied).toEqual([]);
+  });
+
+  it("a lowered role expires the card and approving then applies nothing", async () => {
+    const { h, inbound, bob } = await setup("propose-edits");
+    inbound.deliver(propose());
+    await flush();
+    const id = h.service.cards()[0]?.id;
+    bob.roles = { [KEY]: "agent-chat" };
+    h.service.reconcile();
+    expect(h.service.cards()[0]?.state).toBe("expired");
+    expect(await h.service.approve({ id })).toEqual({ ok: false, reason: "not-pending" });
+    expect(h.applied).toEqual([]);
+  });
+
+  it("re-checks the role at approve time even without a reconcile", async () => {
+    const { h, inbound, bob } = await setup("propose-edits");
+    inbound.deliver(propose());
+    await flush();
+    bob.roles = {};
+    expect(await h.service.approve({ id: h.service.cards()[0]?.id })).toEqual({
+      ok: false,
+      reason: "no-role",
+    });
+    expect(h.applied).toEqual([]);
+  });
+
+  it("a second approve while the first is applying does nothing", async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    let calls = 0;
+    const { h, inbound } = await setup("propose-edits", [], async () => {
+      calls++;
+      await gate;
+      return { ok: true, paths: ["src/a.ts"] };
+    });
+    inbound.deliver(propose());
+    await flush();
+    const id = h.service.cards()[0]?.id;
+    const first = h.service.approve({ id });
+    await flush();
+    expect(await h.service.approve({ id })).toEqual({ ok: false, reason: "not-pending" });
+    release();
+    expect(await first).toEqual({ ok: true });
+    expect(calls).toBe(1);
+  });
+});
+
+describe("work: proposing an edit to a contact", () => {
+  it("sends edit-propose and records the result only from that contact for that id", async () => {
+    const bob = contact("bob");
+    const carol = contact("carol");
+    const h = harness({ contacts: [bob, carol] });
+    const res = await h.service.proposeEdit({
+      login: "bob",
+      project: KEY,
+      title: "Fix",
+      diff: DIFF,
+    });
+    expect(res).toMatchObject({ ok: true });
+    const id = res.ok ? res.id : "";
+    const out = h.linkOf("bob");
+    expect(out?.sent[0]?.frame).toEqual({
+      type: "edit-propose",
+      id,
+      project: KEY,
+      title: "Fix",
+      diff: DIFF,
+    });
+    h.service.attach(out?.link as PeerLink);
+    const fromCarol = fakeLink(carol);
+    h.service.attach(fromCarol.link);
+    fromCarol.deliver({ type: "edit-result", id, status: "applied", detail: "" });
+    await flush();
+    expect(h.service.outgoing()[0]?.state).toBe("sent");
+    out?.deliver({ type: "edit-result", id, status: "failed", detail: "the diff does not apply" });
+    await flush();
+    expect(h.service.outgoing()[0]).toMatchObject({
+      kind: "edit",
+      state: "failed",
+      detail: "the diff does not apply",
+    });
+  });
+
+  it("refuses to send a diff the contact would refuse", async () => {
+    const h = harness({ contacts: [contact("bob")] });
+    expect(
+      await h.service.proposeEdit({
+        login: "bob",
+        project: KEY,
+        title: "x",
+        diff: DIFF.replaceAll("src/a.ts", "/etc/passwd"),
+      }),
+    ).toEqual({ ok: false, reason: "path" });
+    expect(h.linkOf("bob")).toBeUndefined();
   });
 });

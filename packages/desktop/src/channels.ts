@@ -266,6 +266,7 @@ export const INVOKE_CHANNELS = {
   workReject: "work:reject",
   workSendReply: "work:sendReply",
   workSendMessage: "work:sendMessage",
+  workProposeEdit: "work:proposeEdit",
 } as const satisfies Record<InvokeKey, string>;
 
 /** Method → channel, for every push. */

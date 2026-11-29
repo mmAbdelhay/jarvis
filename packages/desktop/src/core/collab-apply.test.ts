@@ -1,0 +1,158 @@
+import { execFileSync } from "node:child_process";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { applyContactDiff } from "./collab-apply.js";
+
+const dirs: string[] = [];
+afterEach(async () => {
+  for (const d of dirs.splice(0)) await rm(d, { recursive: true, force: true });
+});
+
+const git = (cwd: string, ...args: string[]): string =>
+  execFileSync("git", args, { cwd, encoding: "utf8" });
+
+async function repo(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), "jarvis-apply-"));
+  dirs.push(dir);
+  await mkdir(join(dir, "src"));
+  await writeFile(join(dir, "src/a.ts"), "keep\nold\n");
+  git(dir, "init", "-q", "--initial-branch=main");
+  git(dir, "add", ".");
+  git(dir, "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-qm", "initial");
+  return dir;
+}
+
+const GOOD = [
+  "diff --git a/src/a.ts b/src/a.ts",
+  "--- a/src/a.ts",
+  "+++ b/src/a.ts",
+  "@@ -1,2 +1,2 @@",
+  " keep",
+  "-old",
+  "+new",
+  "",
+].join("\n");
+
+const newFile = (path: string, line = "x") =>
+  [
+    `diff --git a/${path} b/${path}`,
+    "new file mode 100644",
+    "--- /dev/null",
+    `+++ b/${path}`,
+    "@@ -0,0 +1 @@",
+    `+${line}`,
+    "",
+  ].join("\n");
+
+/** Every file under the repo except .git, with its content: proof nothing was written. */
+async function tree(dir: string, base = dir): Promise<Record<string, string>> {
+  const out: Record<string, string> = {};
+  for (const e of await readdir(dir, { withFileTypes: true })) {
+    if (dir === base && e.name === ".git") continue;
+    const p = join(dir, e.name);
+    if (e.isDirectory()) Object.assign(out, await tree(p, base));
+    else out[p.slice(base.length + 1)] = e.isSymbolicLink() ? "<link>" : await readFile(p, "utf8");
+  }
+  return out;
+}
+
+describe("applyContactDiff", () => {
+  it("applies a clean diff to the working tree and never commits", async () => {
+    const dir = await repo();
+    expect(await applyContactDiff(dir, GOOD)).toEqual({ ok: true, paths: ["src/a.ts"] });
+    expect(await readFile(join(dir, "src/a.ts"), "utf8")).toBe("keep\nnew\n");
+    expect(git(dir, "rev-list", "--count", "HEAD").trim()).toBe("1");
+    expect(git(dir, "status", "--porcelain")).toBe(" M src/a.ts\n");
+  });
+
+  it("leaves no patch file behind in the repo", async () => {
+    const dir = await repo();
+    await applyContactDiff(dir, GOOD);
+    expect(Object.keys(await tree(dir)).sort()).toEqual(["src/a.ts"]);
+  });
+
+  it("refuses a diff that does not apply, and writes nothing", async () => {
+    const dir = await repo();
+    const before = await tree(dir);
+    const stale = GOOD.replace("-old", "-gone");
+    const r = await applyContactDiff(dir, stale);
+    expect(r).toMatchObject({ ok: false, reason: "does-not-apply" });
+    expect(await tree(dir)).toEqual(before);
+  });
+
+  it("is all or nothing: one bad file in a multi-file diff writes none", async () => {
+    const dir = await repo();
+    const before = await tree(dir);
+    const r = await applyContactDiff(dir, newFile("src/b.ts") + GOOD.replace("-old", "-gone"));
+    expect(r.ok).toBe(false);
+    expect(await tree(dir)).toEqual(before);
+  });
+
+  const refusals: Array<[string, string, string]> = [
+    ["a parent path", newFile("../escape.txt"), "path"],
+    ["a nested parent path", newFile("src/../../escape.txt"), "path"],
+    ["an absolute path", GOOD.replace("+++ b/src/a.ts", "+++ /tmp/jarvis-apply-abs.txt"), "path"],
+    ["a git hook", newFile(".git/hooks/pre-commit", "echo pwned"), "git-dir"],
+    [
+      "a rename into .git",
+      "diff --git a/src/a.ts b/.git/config\nsimilarity index 100%\nrename from src/a.ts\nrename to .git/config\n",
+      "git-dir",
+    ],
+    [
+      "a binary hunk",
+      "diff --git a/x.bin b/x.bin\nnew file mode 100644\nGIT binary patch\nliteral 3\nKcmZ?wwG\n\nliteral 0\nHcmV?d00001\n\n",
+      "binary",
+    ],
+    [
+      "a symlink mode",
+      "diff --git a/l b/l\nnew file mode 120000\n--- /dev/null\n+++ b/l\n@@ -0,0 +1 @@\n+/etc/passwd\n\\ No newline at end of file\n",
+      "mode",
+    ],
+    ["not a diff", "rm -rf /\n", "malformed"],
+  ];
+
+  it.each(refusals)("refuses %s with a reason and writes nothing", async (_n, diff, reason) => {
+    const dir = await repo();
+    const before = await tree(dir);
+    expect(await applyContactDiff(dir, diff)).toMatchObject({ ok: false, reason });
+    expect(await tree(dir)).toEqual(before);
+    await expect(stat(join(dir, "..", "escape.txt"))).rejects.toThrow();
+    await expect(stat("/tmp/jarvis-apply-abs.txt")).rejects.toThrow();
+  });
+
+  it("refuses to write through a symlinked file", async () => {
+    const dir = await repo();
+    const outside = await mkdtemp(join(tmpdir(), "jarvis-apply-out-"));
+    dirs.push(outside);
+    await writeFile(join(outside, "target.txt"), "keep\nold\n");
+    await rm(join(dir, "src/a.ts"));
+    await symlink(join(outside, "target.txt"), join(dir, "src/a.ts"));
+    expect(await applyContactDiff(dir, GOOD)).toMatchObject({ ok: false, reason: "symlink" });
+    expect(await readFile(join(outside, "target.txt"), "utf8")).toBe("keep\nold\n");
+  });
+
+  it("refuses to write under a symlinked directory", async () => {
+    const dir = await repo();
+    const outside = await mkdtemp(join(tmpdir(), "jarvis-apply-out-"));
+    dirs.push(outside);
+    await symlink(outside, join(dir, "linked"));
+    expect(await applyContactDiff(dir, newFile("linked/evil.txt"))).toMatchObject({
+      ok: false,
+      reason: "symlink",
+    });
+    expect(await readdir(outside)).toEqual([]);
+  });
+
+  it("refuses a project that is not a repository root", async () => {
+    const dir = await repo();
+    expect(await applyContactDiff(join(dir, "src"), GOOD)).toMatchObject({
+      ok: false,
+      reason: "not-a-repo",
+    });
+    const plain = await mkdtemp(join(tmpdir(), "jarvis-apply-plain-"));
+    dirs.push(plain);
+    expect(await applyContactDiff(plain, GOOD)).toMatchObject({ ok: false, reason: "not-a-repo" });
+  });
+});

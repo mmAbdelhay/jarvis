@@ -4607,3 +4607,12 @@
 .settings-add--danger { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 35%, transparent); }
 .settings-add--danger:hover { border-color: var(--bad); }
 
+
+/* B3: a proposed edit's diff on a work card. */
+.work-diff { margin: 0; max-height: 360px; overflow: auto; font: 12px/1.45 var(--font-mono); background: var(--surface); border: 1px solid var(--hairline); border-radius: 8px; padding: 8px; }
+.work-diff-line, .work-diff-more { display: block; white-space: pre; }
+.work-diff-add { color: var(--good); }
+.work-diff-del { color: var(--del); }
+.work-diff-hunk, .work-diff-more { color: var(--text-dim); }
+.work-diff-head { font-weight: 600; }
+.work-diff-edit { width: 100%; min-height: 240px; font: 12px/1.45 var(--font-mono); white-space: pre; }

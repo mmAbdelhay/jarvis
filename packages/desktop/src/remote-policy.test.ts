@@ -189,6 +189,7 @@ describe("remote policy", () => {
       new Set(["work:cards", "work:approve", "work:reject", "work:sendReply"]),
     );
     expect(isRemoteAllowed("work:sendMessage")).toBe(false);
+    expect(isRemoteAllowed("work:proposeEdit")).toBe(false);
   });
 
   it.each([

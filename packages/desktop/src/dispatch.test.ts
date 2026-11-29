@@ -1314,6 +1314,7 @@ describe("dispatch table: collab", () => {
       reject: vi.fn(async () => ({ ok: true as const })),
       sendReply: vi.fn(async () => ({ ok: true as const })),
       sendMessage: vi.fn(async () => ({ ok: true as const })),
+      proposeEdit: vi.fn(async () => ({ ok: true as const })),
     });
 
     it("forwards each work channel's input to the work service", async () => {
@@ -1328,6 +1329,13 @@ describe("dispatch table: collab", () => {
       expect(w.sendReply).toHaveBeenCalledWith({ id: "card-0001", autoSend: true });
       await call(table, "work:sendMessage", { login: "bob", project: "p", text: "hi" });
       expect(w.sendMessage).toHaveBeenCalledWith({ login: "bob", project: "p", text: "hi" });
+      await call(table, "work:proposeEdit", { login: "bob", project: "p", title: "t", diff: "d" });
+      expect(w.proposeEdit).toHaveBeenCalledWith({
+        login: "bob",
+        project: "p",
+        title: "t",
+        diff: "d",
+      });
     });
 
     // [bite-proof: let a phone edit the diff it approves]

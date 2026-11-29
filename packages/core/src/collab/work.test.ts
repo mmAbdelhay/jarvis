@@ -192,6 +192,13 @@ describe("validateDiff", () => {
     expect(validateDiff(diff)).toEqual({ ok: true, paths: ["d.sh", "n.txt"] });
   });
 
+  it("lists the path of a mode-only change, which has no ---/+++ lines", () => {
+    const diff = ["diff --git a/run.sh b/run.sh", "old mode 100644", "new mode 100755", ""].join(
+      "\n",
+    );
+    expect(validateDiff(diff)).toEqual({ ok: true, paths: ["run.sh"] });
+  });
+
   const refused: Array<[string, string, string]> = [
     ["parent path", ok.replaceAll("src/a.ts", "../a.ts"), "path"],
     ["nested parent path", ok.replaceAll("src/a.ts", "src/../../a.ts"), "path"],

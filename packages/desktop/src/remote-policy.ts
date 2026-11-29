@@ -241,6 +241,7 @@ export const CHANNEL_POLICY = {
   "work:reject": "remote",
   "work:sendReply": "remote",
   "work:sendMessage": "desktop-only",
+  "work:proposeEdit": "desktop-only",
   "remote:status": "desktop-only",
   "remote:pair": "desktop-only",
   "remote:cancelPair": "desktop-only",

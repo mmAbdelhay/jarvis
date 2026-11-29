@@ -885,6 +885,12 @@ export type RendererApi = {
   workReject(input: { id: string }): Promise<WorkResult>;
   workSendReply(input: { id: string; autoSend?: boolean }): Promise<WorkResult>;
   workSendMessage(input: { login: string; project: string; text: string }): Promise<WorkResult>;
+  workProposeEdit(input: {
+    login: string;
+    project: string;
+    title: string;
+    diff: string;
+  }): Promise<WorkResult>;
   onWork(cb: (snapshot: WorkSnapshot) => void): void;
   /** Registers this device's Expo push token — remote-legal, and acts only
    *  on the calling device: the laptop never learns any device id but the

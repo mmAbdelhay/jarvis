@@ -222,6 +222,7 @@ function stubJarvis(overrides: Partial<RendererApi>): RendererApi {
     workReject: vi.fn(async () => ({ ok: true as const })),
     workSendReply: vi.fn(async () => ({ ok: true as const })),
     workSendMessage: vi.fn(async () => ({ ok: true as const })),
+    workProposeEdit: vi.fn(async () => ({ ok: true as const })),
     onWork: vi.fn(),
     registerPush: vi.fn(async () => ({ registered: true as const, laptopEnabled: false })),
     unregisterPush: vi.fn(async () => {}),

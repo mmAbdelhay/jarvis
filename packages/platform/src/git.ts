@@ -398,3 +398,38 @@ export async function gitOriginUrl(
     return undefined;
   }
 }
+
+/** `git rev-parse --show-toplevel`; undefined outside a repo or on a timeout. */
+export async function gitTopLevel(
+  repoPath: string,
+  timeoutMs: number = DEFAULT_GIT_TIMEOUT_MS,
+): Promise<string | undefined> {
+  try {
+    const git = simpleGit(repoPath, { timeout: { block: timeoutMs } });
+    const top = (await git.revparse(["--show-toplevel"])).trim();
+    return top === "" ? undefined : top;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * B3: `git apply` of one patch file to the working tree of `repoPath` (never
+ * the index, never a commit). `check` runs `--check` only. Paths outside the
+ * tree are refused by git itself (no `--unsafe-paths`), and so is writing
+ * beyond a symbolic link; the caller still validates the patch first.
+ */
+export async function gitApplyPatch(
+  repoPath: string,
+  patchFile: string,
+  opts: { check: boolean },
+  timeoutMs: number = DEFAULT_GIT_TIMEOUT_MS,
+): Promise<{ ok: true } | { ok: false; detail: string }> {
+  try {
+    const git = simpleGit(repoPath, { timeout: { block: timeoutMs } });
+    await git.applyPatch(patchFile, opts.check ? ["--check"] : []);
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, detail: gitErrorDetail(error, timeoutMs) };
+  }
+}

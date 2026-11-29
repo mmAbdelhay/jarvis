@@ -15,16 +15,22 @@ import {
   createRateWindow,
   createTerminalText,
   decide,
+  EDIT_PROPOSE_PER_MINUTE,
   isProjectKey,
   MAX_AGENT_TEXT,
+  MAX_DETAIL,
+  MAX_DIFF_BYTES,
   MAX_REPLY_TEXT,
+  MAX_TITLE,
   parseWorkFrame,
   roleFor,
   serializeWorkFrame,
+  validateDiff,
   WORK_LABEL,
   type WorkFrame,
 } from "@jarvis/core";
 import type { PeerLink } from "@jarvis/platform";
+import type { ApplyResult } from "./collab-apply.js";
 
 /** How long a session's output must stay quiet before what it printed is offered as the reply. */
 export const REPLY_QUIET_MS = 3000;
@@ -44,6 +50,7 @@ export type WorkCardState =
   | "pending"
   | "waiting-reply"
   | "reply-ready"
+  | "applying"
   | "sent"
   | "rejected"
   | "applied"
@@ -69,7 +76,7 @@ export type WorkCard = {
   title?: string;
   diff?: string;
   paths?: string[];
-  /** edit: why it failed. */
+  /** edit: why it failed (git's own message; the owner's eyes only). */
   detail?: string;
 };
 
@@ -117,6 +124,8 @@ export type WorkDeps = {
     start(projectName: string): { id: string };
     onOutput(listener: (output: { sessionId: string; chunk: string }) => void): () => void;
   };
+  /** R-B3-3: validate again, confine, `git apply --check`, then `git apply`. Never commits. */
+  applyDiff(projectPath: string, diff: string): Promise<ApplyResult>;
   /** The desktop notification (and phone push). Never carries a contact's text. */
   notify(body: string): void;
   push(snapshot: WorkSnapshot): void;
@@ -138,6 +147,7 @@ export type WorkService = {
   reject(input: unknown): Promise<WorkResult>;
   sendReply(input: unknown): Promise<WorkResult>;
   sendMessage(input: unknown): Promise<WorkResult>;
+  proposeEdit(input: unknown): Promise<WorkResult>;
   /** Roles or contacts changed: pending cards that lost their role expire. */
   reconcile(): void;
   close(): void;
@@ -164,6 +174,9 @@ const LOGIN = /^[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){0,38}$/;
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 const LIVE = (s: WorkSession): boolean => s.state !== "done" && s.state !== "dead";
+/** Card states that can still change; a lost role expires them. */
+const OPEN_STATES: readonly WorkCardState[] = ["pending", "waiting-reply", "reply-ready"];
+type Action = "message-agent" | "propose-edit" | "apply-edit";
 
 export function createWorkService(deps: WorkDeps): WorkService {
   const newId = deps.newId ?? (() => randomBytes(16).toString("base64url"));
@@ -171,6 +184,7 @@ export function createWorkService(deps: WorkDeps): WorkService {
   const outgoing = new Map<string, WorkOutgoing>();
   const attached = new WeakSet<PeerLink>();
   const agentRate = createRateWindow(AGENT_MSG_PER_MINUTE, 60_000, deps.now);
+  const editRate = createRateWindow(EDIT_PROPOSE_PER_MINUTE, 60_000, deps.now);
   /** login + session the owner turned "auto-send replies" on for. */
   const autoSend = new Set<string>();
   let closed = false;
@@ -183,7 +197,7 @@ export function createWorkService(deps: WorkDeps): WorkService {
     const c = deps.contacts().find((x) => x.mbox === mbox);
     return c?.state === "active" ? c : undefined;
   };
-  const allowed = (login: string, project: string, action: "message-agent") => {
+  const allowed = (login: string, project: string, action: Action) => {
     const c = activeContact(login);
     return c === undefined ? "deny" : decide(roleFor(c, project), action);
   };
@@ -199,7 +213,7 @@ export function createWorkService(deps: WorkDeps): WorkService {
   function prune(): void {
     if (cards.size <= MAX_CARDS) return;
     const done = [...cards.entries()]
-      .filter(([, e]) => !["pending", "waiting-reply", "reply-ready"].includes(e.card.state))
+      .filter(([, e]) => !OPEN_STATES.includes(e.card.state) && e.card.state !== "applying")
       .sort(([, a], [, b]) => a.card.at - b.card.at);
     for (const [id] of done) {
       if (cards.size <= MAX_CARDS) break;
@@ -353,12 +367,7 @@ export function createWorkService(deps: WorkDeps): WorkService {
     frame: Extract<WorkFrame, { type: "agent-msg" }>,
   ): Promise<void> {
     if (!agentRate.allow(contact.login)) return;
-    if ([...cards.values()].some((e) => e.card.login === contact.login && e.remoteId === frame.id))
-      return;
-    const pending = [...cards.values()].filter(
-      (e) => e.card.login === contact.login && e.card.state === "pending",
-    ).length;
-    if (pending >= MAX_PENDING_PER_CONTACT) return;
+    if (!admissible(contact, frame.id)) return;
     const decision = decide(roleFor(contact, frame.project), "message-agent");
     if (decision === "deny") return;
     const project = await projectFor(frame.project);
@@ -412,6 +421,135 @@ export function createWorkService(deps: WorkDeps): WorkService {
     push();
   }
 
+  /** Dedupe and per-contact pending cap, shared by every inbound request. */
+  function admissible(contact: Contact, remoteId: string): boolean {
+    let pending = 0;
+    for (const e of cards.values()) {
+      if (e.card.login !== contact.login) continue;
+      if (e.remoteId === remoteId) return false;
+      if (e.card.state === "pending") pending++;
+    }
+    return pending < MAX_PENDING_PER_CONTACT;
+  }
+
+  async function onEditPropose(
+    contact: Contact,
+    frame: Extract<WorkFrame, { type: "edit-propose" }>,
+  ): Promise<void> {
+    if (!editRate.allow(contact.login)) return;
+    if (!admissible(contact, frame.id)) return;
+    if (decide(roleFor(contact, frame.project), "propose-edit") === "deny") return;
+    const project = await projectFor(frame.project);
+    if (project === undefined) return;
+    const check = validateDiff(frame.diff);
+    if (!check.ok) {
+      // Review Focus 2: refused with a clear reason; nothing reaches the owner's tree.
+      await send(contact.mbox, {
+        type: "edit-result",
+        id: frame.id,
+        status: "failed",
+        detail: `refused: ${check.reason}`,
+      });
+      return;
+    }
+    const title = cleanAgentText(frame.title, MAX_TITLE).replace(/\s+/g, " ").trim();
+    const entry: CardEntry = {
+      remoteId: frame.id,
+      mbox: contact.mbox,
+      card: {
+        id: newId(),
+        kind: "edit",
+        login: contact.login,
+        project: frame.project,
+        projectName: project.name,
+        state: "pending",
+        at: deps.now(),
+        title: title === "" ? "(untitled)" : title,
+        diff: frame.diff,
+        paths: check.paths,
+      },
+    };
+    cards.set(entry.card.id, entry);
+    prune();
+    deps.notify(`@${contact.login} proposed an edit to ${project.name}`);
+    push();
+  }
+
+  function onEditResult(
+    contact: Contact,
+    frame: Extract<WorkFrame, { type: "edit-result" }>,
+  ): void {
+    const mine = outgoing.get(frame.id);
+    if (mine === undefined || mine.kind !== "edit" || mine.login !== contact.login) return;
+    if (mine.state !== "sent") return;
+    mine.state = frame.status;
+    const detail = cleanAgentText(frame.detail, MAX_DETAIL).trim();
+    if (detail !== "") mine.detail = detail;
+    deps.notify(
+      `@${contact.login} ${frame.status === "applied" ? "applied" : frame.status === "rejected" ? "rejected" : "could not apply"} your edit`,
+    );
+    push();
+  }
+
+  async function approveEdit(
+    entry: CardEntry,
+    input: Record<string, unknown>,
+  ): Promise<WorkResult> {
+    const card = entry.card;
+    const edited = input["editedDiff"];
+    if (edited !== undefined && typeof edited !== "string") return { ok: false, reason: "invalid" };
+    const diff = edited ?? card.diff ?? "";
+    const check = validateDiff(diff);
+    if (!check.ok) return { ok: false, reason: check.reason };
+    const project = await projectFor(card.project);
+    if (project === undefined || project.name !== card.projectName) {
+      return { ok: false, reason: "unknown-project" };
+    }
+    // The role is checked last, right before anything is written.
+    if (
+      card.state !== "pending" ||
+      allowed(card.login, card.project, "propose-edit") === "deny" ||
+      allowed(card.login, card.project, "apply-edit") === "deny"
+    ) {
+      if (card.state === "pending") expire(entry);
+      push();
+      return { ok: false, reason: card.state === "expired" ? "no-role" : "not-pending" };
+    }
+    card.state = "applying";
+    push();
+    let result: ApplyResult;
+    try {
+      result = await deps.applyDiff(project.path, diff);
+    } catch (e) {
+      result = {
+        ok: false,
+        reason: "does-not-apply",
+        detail: e instanceof Error ? e.message : "error",
+      };
+    }
+    if (result.ok) {
+      card.state = "applied";
+      if (edited !== undefined) card.diff = diff;
+      card.paths = result.paths;
+      push();
+      await send(entry.mbox, {
+        type: "edit-result",
+        id: entry.remoteId,
+        status: "applied",
+        detail: "",
+      });
+      return { ok: true };
+    }
+    card.state = "failed";
+    card.detail = (result.detail ?? result.reason).slice(0, MAX_DETAIL);
+    push();
+    // git's message can name local paths; the contact gets only the reason.
+    const detail =
+      result.reason === "does-not-apply" ? "the diff does not apply" : `refused: ${result.reason}`;
+    await send(entry.mbox, { type: "edit-result", id: entry.remoteId, status: "failed", detail });
+    return { ok: false, reason: result.reason };
+  }
+
   async function onFrame(link: PeerLink, frame: WorkFrame): Promise<void> {
     const contact = contactByMbox(link.remote.mbox);
     if (contact === undefined || contact.login !== link.remote.login.toLowerCase()) return;
@@ -420,6 +558,10 @@ export function createWorkService(deps: WorkDeps): WorkService {
         return onAgentMsg(contact, frame);
       case "agent-reply":
         return onAgentReply(contact, frame);
+      case "edit-propose":
+        return onEditPropose(contact, frame);
+      case "edit-result":
+        return onEditResult(contact, frame);
       default:
         return;
     }
@@ -498,7 +640,7 @@ export function createWorkService(deps: WorkDeps): WorkService {
       if (!entry || !isObject(input)) return { ok: false, reason: "unknown-card" };
       const card = entry.card;
       if (card.state !== "pending") return { ok: false, reason: "not-pending" };
-      if (card.kind !== "agent-msg") return { ok: false, reason: "unsupported" };
+      if (card.kind === "edit") return approveEdit(entry, input);
       if (allowed(card.login, card.project, "message-agent") === "deny") {
         expire(entry);
         push();
@@ -538,14 +680,19 @@ export function createWorkService(deps: WorkDeps): WorkService {
       const entry = cardArg(input);
       if (!entry) return { ok: false, reason: "unknown-card" };
       const card = entry.card;
-      if (!["pending", "waiting-reply", "reply-ready"].includes(card.state)) {
-        return { ok: false, reason: "not-pending" };
-      }
+      if (!OPEN_STATES.includes(card.state)) return { ok: false, reason: "not-pending" };
       stopCapture(entry);
       card.state = "rejected";
       push();
       if (card.kind === "agent-msg") {
         await send(entry.mbox, { type: "agent-reply", id: entry.remoteId, text: "", final: true });
+      } else {
+        await send(entry.mbox, {
+          type: "edit-result",
+          id: entry.remoteId,
+          status: "rejected",
+          detail: "",
+        });
       }
       return { ok: true };
     },
@@ -589,11 +736,44 @@ export function createWorkService(deps: WorkDeps): WorkService {
       return { ok: true, id };
     },
 
+    async proposeEdit(input) {
+      if (!isObject(input)) return { ok: false, reason: "invalid" };
+      const { login, project, title, diff } = input;
+      if (typeof login !== "string" || !LOGIN.test(login)) return { ok: false, reason: "invalid" };
+      if (!isProjectKey(project)) return { ok: false, reason: "invalid" };
+      if (typeof title !== "string" || typeof diff !== "string") {
+        return { ok: false, reason: "invalid" };
+      }
+      if (diff.length > MAX_DIFF_BYTES) return { ok: false, reason: "too-large" };
+      const check = validateDiff(diff);
+      if (!check.ok) return { ok: false, reason: check.reason };
+      const cleanTitle = cleanAgentText(title, MAX_TITLE).replace(/\s+/g, " ").trim();
+      if (cleanTitle === "") return { ok: false, reason: "invalid" };
+      const contact = activeContact(login);
+      if (!contact) return { ok: false, reason: "not-a-contact" };
+      const id = newId();
+      const frame: WorkFrame = { type: "edit-propose", id, project, title: cleanTitle, diff };
+      if (serializeWorkFrame(frame) === undefined) return { ok: false, reason: "too-large" };
+      const ok = await send(contact.mbox, frame);
+      if (!ok) return { ok: false, reason: "offline" };
+      outgoing.set(id, {
+        id,
+        kind: "edit",
+        login,
+        project,
+        state: "sent",
+        at: deps.now(),
+        title: cleanTitle,
+      });
+      prune();
+      push();
+      return { ok: true, id };
+    },
+
     reconcile() {
       let changed = false;
       for (const entry of cards.values()) {
-        const live = ["pending", "waiting-reply", "reply-ready"].includes(entry.card.state);
-        if (!live) continue;
+        if (!OPEN_STATES.includes(entry.card.state)) continue;
         const action = entry.card.kind === "agent-msg" ? "message-agent" : "propose-edit";
         const c = activeContact(entry.card.login);
         const decision = c === undefined ? "deny" : decide(roleFor(c, entry.card.project), action);
