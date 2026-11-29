@@ -9,7 +9,7 @@ import {
   type CollabStore,
   type GithubClient,
 } from "@jarvis/platform";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type CollabUpdate, createCollabService } from "./collab-service.js";
 
 type Deferred<T> = { promise: Promise<T>; resolve(v: T): void; reject(e: unknown): void };
@@ -37,6 +37,9 @@ type FakeGithub = GithubClient & {
   keys: Record<string, string[]>;
   pollSignal?: AbortSignal;
   failMe?: boolean;
+  meGate?: Deferred<void>;
+  meCalls: number;
+  onPublish?: () => void;
 };
 
 function fakeGithub(): FakeGithub {
@@ -44,6 +47,7 @@ function fakeGithub(): FakeGithub {
     token: deferred<string>(),
     published: [],
     keys: {},
+    meCalls: 0,
     async startDeviceFlow() {
       return DEVICE;
     },
@@ -52,11 +56,14 @@ function fakeGithub(): FakeGithub {
       return fake.token.promise;
     },
     async me() {
+      fake.meCalls++;
+      await fake.meGate?.promise;
       if (fake.failMe) throw new GithubError("http", "boom");
       return { login: "Alice", name: "Alice A", avatarUrl: "https://a/x.png" };
     },
     async publishSigningKey(token: string, title: string, key: string) {
       fake.published.push({ token, title, key });
+      fake.onPublish?.();
       return "published" as const;
     },
     async signingKeysOf(login: string) {
@@ -204,6 +211,55 @@ describe("collab service", () => {
     await expect(stat(tokenPath())).rejects.toThrow();
     expect(pushes.at(-1)).toEqual({ state: "signed-out" });
     expect(await svc.status()).toEqual({ state: "signed-out" });
+  });
+
+  it("a cancelled attempt resuming late cannot delete a newer attempt's token", async () => {
+    const github = fakeGithub();
+    github.meGate = deferred<void>();
+    const gateA = github.meGate;
+    const svc = build(github);
+    await svc.signIn();
+    github.token.resolve("A");
+    await vi.waitFor(() => expect(github.meCalls).toBe(1));
+    await svc.cancelSignIn();
+
+    github.token = deferred<string>();
+    github.meGate = undefined;
+    await svc.signIn();
+    github.token.resolve("B");
+    await svc.settled();
+    expect(JSON.parse(await readFile(tokenPath(), "utf8")).token).toBe("B");
+
+    gateA.resolve();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(JSON.parse(await readFile(tokenPath(), "utf8")).token).toBe("B");
+    expect(await svc.status()).toMatchObject({ state: "signed-in" });
+  });
+
+  it("a cancel landing during the final profile write leaves no token and stays signed-out", async () => {
+    const github = fakeGithub();
+    const svc = build(github);
+    github.onPublish = () => {
+      setImmediate(() => void svc.cancelSignIn());
+    };
+    await svc.signIn();
+    github.token.resolve("tok");
+    await new Promise((r) => setTimeout(r, 100));
+    await expect(stat(tokenPath())).rejects.toThrow();
+    expect(pushes.at(-1)).toEqual({ state: "signed-out" });
+    expect(await svc.status()).toEqual({ state: "signed-out" });
+  });
+
+  it("cancel releases a second signIn waiting on a hung startDeviceFlow", async () => {
+    const github = fakeGithub();
+    github.startDeviceFlow = () => new Promise(() => undefined);
+    const svc = build(github);
+    void svc.signIn();
+    await new Promise((r) => setTimeout(r, 10));
+    const second = svc.signIn();
+    await new Promise((r) => setTimeout(r, 10));
+    await svc.cancelSignIn();
+    expect(await second).toEqual({ state: "signed-out" });
   });
 
   it("concurrent signIn calls start one device flow", async () => {

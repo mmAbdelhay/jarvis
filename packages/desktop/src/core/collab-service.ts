@@ -158,11 +158,15 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
     abort: AbortController;
     /** Set once startDeviceFlow has answered. */
     code?: { userCode: string; verificationUri: string };
-    /** Settles when startDeviceFlow has answered (or failed). */
+    /** Settles when startDeviceFlow has answered, failed, or the attempt was dropped. */
     started: Promise<void>;
+    begin(): void;
+    /** Ordinal of this attempt; a later one supersedes it. */
+    gen: number;
     done: Promise<void>;
   };
   let attempt: Attempt | undefined;
+  let generation = 0;
 
   const pushContacts = (): void => deps.push({ contacts: deps.store.contacts() });
 
@@ -194,7 +198,8 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
     // Only the attempt that still owns the token file may delete it: a
     // newer attempt's token must survive an older one's cleanup.
     const removeToken = async (): Promise<void> => {
-      if (attempt === mine || attempt === undefined) {
+      // Not once a later attempt has started: the file may now be its token.
+      if (generation === mine.gen) {
         await rm(tokenPath, { force: true }).catch(() => undefined);
       }
     };
@@ -258,6 +263,8 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
         started: new Promise<void>((resolve) => {
           begun = resolve;
         }),
+        begin: () => begun(),
+        gen: ++generation,
         done: Promise.resolve(),
       };
       attempt = mine;
@@ -302,11 +309,13 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
       if (!mine) return;
       mine.abort.abort();
       attempt = undefined;
+      mine.begin();
       deps.push({ state: "signed-out" });
     },
 
     async signOut() {
       attempt?.abort.abort();
+      attempt?.begin();
       attempt = undefined;
       await rm(tokenPath, { force: true });
       profile = undefined;
