@@ -649,9 +649,15 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
       track.stop();
       return;
     }
+    const a = active;
     const r = await api
-      .callState({ call: active.call, mic, cam, screen: true })
+      .callState({ call: a.call, mic, cam, screen: true })
       .catch(() => ({ ok: false as const, error: "bad-state" as const }));
+    // The call may have ended (or another begun) while the state was on its way.
+    if (active !== a) {
+      track.stop();
+      return;
+    }
     if (!r.ok) {
       track.stop();
       setError(ERROR_COPY[r.error]);
