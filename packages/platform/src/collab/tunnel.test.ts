@@ -1,5 +1,5 @@
 import { createServer as createHttp, request } from "node:http";
-import { type Server, type Socket, connect, createServer } from "node:net";
+import { type Server, Socket, connect, createServer } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
 import type { Channel } from "./peer-link.js";
@@ -234,26 +234,163 @@ describe("end-to-end over pipeTcp", () => {
     expect(reply).toBe("echo:hi");
   });
 
-  it("propagates reset to the TCP socket", async () => {
+  // Host side serves `handler` per connection; returns a connected member-side client socket.
+  async function viaTunnel(
+    handler: (sock: Socket) => void,
+  ): Promise<{ client: Socket; host: TunnelEnd; member: TunnelEnd; port: number }> {
+    const srv = createServer({ allowHalfOpen: true }, handler);
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+    cleanup.push(() => srv.close());
     const [a, b] = pair();
-    let hostStream: ReturnType<TunnelEnd["open"]> | undefined;
-    createTunnelEnd({
+    const host = createTunnelEnd({
       channel: b,
       role: "host",
       allowOpen: () => true,
-      onOpen(s) {
-        hostStream = s;
+      onOpen(stream) {
+        pipeTcp(
+          stream,
+          connect({
+            port: (srv.address() as { port: number }).port,
+            host: "127.0.0.1",
+            allowHalfOpen: true,
+          }),
+        );
       },
     });
-    const m = createTunnelEnd({ channel: a, role: "member" });
-    const s = m.open();
-    let reset = false;
-    s.onReset(() => {
-      reset = true;
+    const member = createTunnelEnd({ channel: a, role: "member" });
+    cleanup.push(() => member.close());
+    const port = await proxy(member);
+    const client = connect({ port, host: "127.0.0.1", allowHalfOpen: true });
+    client.on("error", () => {});
+    client.on("end", () => client.end());
+    await new Promise<void>((r) => client.on("connect", r));
+    return { client, host, member, port };
+  }
+  const closed = (s: Socket) => new Promise<void>((r) => s.on("close", () => r()));
+
+  it("host close() destroys the member's TCP socket; second close() is a no-op", async () => {
+    const { client, host } = await viaTunnel(() => {});
+    await new Promise((r) => setTimeout(r, 20));
+    const done = closed(client);
+    host.close();
+    await done;
+    expect(() => host.close()).not.toThrow();
+  });
+
+  it("propagates a stream reset to the TCP socket", async () => {
+    let hostSock: Socket | undefined;
+    const { client } = await viaTunnel((s) => {
+      hostSock = s;
+      s.on("error", () => {});
     });
-    await new Promise((r) => setTimeout(r, 5));
-    hostStream?.reset();
-    await new Promise((r) => setTimeout(r, 5));
-    expect(reset).toBe(true);
+    await new Promise((r) => setTimeout(r, 20));
+    const done = closed(client);
+    hostSock?.resetAndDestroy();
+    await done;
+  });
+
+  it("half-close: member ends while host keeps writing", async () => {
+    const { client } = await viaTunnel((s) => {
+      s.on("end", () => {
+        s.write("late");
+        s.end();
+      });
+      s.resume();
+    });
+    const chunks: Buffer[] = [];
+    client.on("data", (d) => chunks.push(d));
+    client.end("req");
+    await closed(client);
+    expect(Buffer.concat(chunks).toString()).toBe("late");
+  });
+
+  it("pipeTcp rejects sockets without allowHalfOpen", () => {
+    const s = createTunnelEnd({ channel: fake(), role: "member" }).open();
+    expect(() => pipeTcp(s, new Socket())).toThrow(/allowHalfOpen/);
+  });
+});
+
+describe("robustness", () => {
+  const rsts = (c: Fake) => frames(c).filter((f) => f.o === "rst");
+
+  it("close() sends rst for every open stream", () => {
+    const c = fake();
+    const m = createTunnelEnd({ channel: c, role: "member" });
+    const a = m.open();
+    const b = m.open();
+    m.close();
+    m.close();
+    expect(rsts(c).map((f) => f.s)).toEqual([a.id, b.id]);
+  });
+
+  it("a throwing onData resets that stream only", () => {
+    const c = fake();
+    createTunnelEnd({
+      channel: c,
+      role: "host",
+      allowOpen: () => true,
+      onOpen(s) {
+        if (s.id === 1)
+          s.onData(() => {
+            throw new Error("boom");
+          });
+        else s.onData(() => {});
+      },
+    });
+    c.push(JSON.stringify({ s: 1, o: "open" }));
+    c.push(JSON.stringify({ s: 2, o: "open" }));
+    expect(() => c.push(JSON.stringify({ s: 1, o: "data", d: "AA==" }))).not.toThrow();
+    c.push(JSON.stringify({ s: 2, o: "data", d: "AA==" }));
+    expect(rsts(c).map((f) => f.s)).toEqual([1]);
+  });
+
+  it("a throwing onOpen unregisters and rsts; a throwing allowOpen denies", () => {
+    const c = fake();
+    let n = 0;
+    createTunnelEnd({
+      channel: c,
+      role: "host",
+      allowOpen: () => {
+        if (n++ === 1) throw new Error("x");
+        return true;
+      },
+      onOpen(s) {
+        if (s.id === 1) throw new Error("boom");
+      },
+    });
+    c.push(JSON.stringify({ s: 1, o: "open" }));
+    c.push(JSON.stringify({ s: 2, o: "open" }));
+    expect(rsts(c).map((f) => f.s)).toEqual([1, 2]);
+    c.push(JSON.stringify({ s: 1, o: "data", d: "AA==" }));
+    expect(rsts(c).length).toBe(3);
+  });
+
+  it("rejects non-strict base64 and empty data", () => {
+    const c = fake();
+    createTunnelEnd({ channel: c, role: "host", allowOpen: () => true, onOpen() {} });
+    const bad = ["", "AA=", "A", "A A=", "AA==AA==", "@@@@", "AAAA=A=="];
+    bad.forEach((d, i) => {
+      c.push(JSON.stringify({ s: 10 + i, o: "open" }));
+      c.push(JSON.stringify({ s: 10 + i, o: "data", d }));
+    });
+    expect(rsts(c).length).toBe(bad.length);
+  });
+
+  it("after a peer rst, the id can be opened again", () => {
+    const c = fake();
+    let opened = 0;
+    createTunnelEnd({
+      channel: c,
+      role: "host",
+      allowOpen: () => true,
+      onOpen() {
+        opened++;
+      },
+    });
+    c.push(JSON.stringify({ s: 4, o: "open" }));
+    c.push(JSON.stringify({ s: 4, o: "rst" }));
+    c.push(JSON.stringify({ s: 4, o: "open" }));
+    expect(opened).toBe(2);
+    expect(rsts(c)).toEqual([]);
   });
 });

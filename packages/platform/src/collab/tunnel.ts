@@ -42,6 +42,7 @@ type Internal = {
   resetCbs: (() => void)[];
 };
 
+const B64 = /^(?=.)[A-Za-z0-9+/]*={0,2}$/;
 const isId = (n: unknown): n is number =>
   typeof n === "number" && Number.isInteger(n) && n >= 0 && n <= MAX_ID;
 
@@ -64,7 +65,12 @@ export function createTunnelEnd(opts: TunnelOptions): TunnelEnd {
     streams.delete(st.api.id);
     st.queue = [];
     st.queued = 0;
-    if (notify) for (const cb of st.resetCbs) cb();
+    if (notify)
+      for (const cb of st.resetCbs) {
+        try {
+          cb();
+        } catch {}
+      }
   };
 
   const finishIfDone = (st: Internal): void => {
@@ -75,6 +81,15 @@ export function createTunnelEnd(opts: TunnelOptions): TunnelEnd {
     if (st.dead) return;
     sendFrame(st.api.id, "rst");
     kill(st, true);
+  };
+
+  // A throwing user callback resets only its own stream.
+  const guard = (st: Internal, fn: () => void): void => {
+    try {
+      fn();
+    } catch {
+      reset(st);
+    }
   };
 
   const makeStream = (id: number): Internal => {
@@ -109,17 +124,21 @@ export function createTunnelEnd(opts: TunnelOptions): TunnelEnd {
           const q = st.queue;
           st.queue = [];
           st.queued = 0;
-          for (const b of q) cb(b);
-          if (st.queuedEnd) {
+          for (const b of q) {
+            if (st.dead) return;
+            guard(st, () => cb(b));
+          }
+          if (st.queuedEnd && !st.dead) {
             st.queuedEnd = false;
-            st.endCb?.();
+            const e = st.endCb;
+            if (e) guard(st, e);
           }
         },
         onEnd(cb) {
           st.endCb = cb;
           if (st.queuedEnd && st.queue.length === 0) {
             st.queuedEnd = false;
-            cb();
+            guard(st, cb);
           }
         },
         onReset(cb) {
@@ -132,7 +151,8 @@ export function createTunnelEnd(opts: TunnelOptions): TunnelEnd {
   };
 
   const deliverData = (st: Internal, bytes: Uint8Array): void => {
-    if (st.dataCb) st.dataCb(bytes);
+    const cb = st.dataCb;
+    if (cb) guard(st, () => cb(bytes));
     else {
       st.queue.push(bytes);
       st.queued += bytes.length;
@@ -142,12 +162,13 @@ export function createTunnelEnd(opts: TunnelOptions): TunnelEnd {
 
   const deliverEnd = (st: Internal): void => {
     st.remoteEnded = true;
-    if (st.endCb && st.queue.length === 0) st.endCb();
+    const cb = st.endCb;
+    if (cb && st.queue.length === 0) guard(st, cb);
     else st.queuedEnd = true;
     finishIfDone(st);
   };
 
-  channel.onMessage((text) => {
+  const handle = (text: string) => {
     if (closed) return;
     let f: { s?: unknown; o?: unknown; d?: unknown };
     try {
@@ -158,7 +179,7 @@ export function createTunnelEnd(opts: TunnelOptions): TunnelEnd {
     if (typeof f !== "object" || f === null) return;
     const s = f.s;
     if (!isId(s)) return;
-    const bad = (): void => {
+    const bad = () => {
       const st = streams.get(s);
       if (st) reset(st);
       else sendFrame(s, "rst");
@@ -167,14 +188,19 @@ export function createTunnelEnd(opts: TunnelOptions): TunnelEnd {
     switch (f.o) {
       case "open": {
         if (role !== "host" || st) return bad();
-        if (streams.size >= maxStreams || !opts.allowOpen?.()) return bad();
+        let allowed = false;
+        try {
+          allowed = streams.size < maxStreams && opts.allowOpen?.() === true;
+        } catch {}
+        if (!allowed) return bad();
         const created = makeStream(s);
-        opts.onOpen?.(created.api);
+        guard(created, () => opts.onOpen?.(created.api));
         return;
       }
       case "data": {
         if (!st || st.remoteEnded) return bad();
-        if (typeof f.d !== "string" || f.d.length > MAX_B64) return bad();
+        if (typeof f.d !== "string" || f.d.length > MAX_B64 || !B64.test(f.d) || f.d.length % 4)
+          return bad();
         const bytes = new Uint8Array(Buffer.from(f.d, "base64"));
         if (bytes.length > TUNNEL_CHUNK) return bad();
         deliverData(st, bytes);
@@ -192,6 +218,11 @@ export function createTunnelEnd(opts: TunnelOptions): TunnelEnd {
       default:
         bad();
     }
+  };
+  channel.onMessage((text) => {
+    try {
+      handle(text);
+    } catch {}
   });
 
   return {
@@ -208,18 +239,23 @@ export function createTunnelEnd(opts: TunnelOptions): TunnelEnd {
     },
     close() {
       if (closed) return;
-      for (const st of [...streams.values()]) kill(st, true);
+      for (const st of [...streams.values()]) reset(st);
       closed = true;
     },
   };
 }
 
-/** Pipes a tunnel stream and a TCP socket both ways, propagating end and reset. Sockets must use allowHalfOpen. */
+/**
+ * Pipes a tunnel stream and a TCP socket both ways, propagating end and reset.
+ * The socket MUST be created with allowHalfOpen: true, otherwise a peer ending its
+ * side would auto-end ours and cut off replies; this is asserted at runtime.
+ */
 export function pipeTcp(
   stream: TunnelStream,
   socket: Socket,
   opts: { maxBufferedBytes?: number } = {},
 ): void {
+  if (!socket.allowHalfOpen) throw new Error("pipeTcp-requires-allowHalfOpen");
   const cap = opts.maxBufferedBytes ?? 1024 * 1024;
   stream.onData((b) => {
     if (socket.destroyed) return;
