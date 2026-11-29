@@ -217,6 +217,7 @@ function stubJarvis(overrides: Partial<RendererApi>): RendererApi {
     roomsLeave: vi.fn(async () => undefined),
     roomsMessages: vi.fn(async () => ({ messages: [], stale: false, status: "ready" as const })),
     onRooms: vi.fn(),
+    onChat: vi.fn(),
     registerPush: vi.fn(async () => ({ registered: true as const, laptopEnabled: false })),
     unregisterPush: vi.fn(async () => {}),
     reportCommandFinished: vi.fn(async () => {}),

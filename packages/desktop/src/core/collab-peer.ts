@@ -114,7 +114,18 @@ export type CollabPeer = {
   isOnline(link: PeerLink): boolean;
   /** Sends `room-join` for `project` to the contact at `mbox`, dialling when needed. */
   requestRoomJoin(mbox: string, project: string): Promise<void>;
+  /** Queues a chat frame to an active contact, sent on the `chat` label. "chat:rcpt" is sent
+   *  once; the others stay until the chat service drops them (the peer answered). */
+  enqueueChat(toMbox: string, kind: ChatOutboxKind, payload: string): void;
+  /** Drops queued chat frames of `kind` to `toMbox` that `match` selects. */
+  dropChat(toMbox: string, kind: ChatOutboxKind, match: (payload: string) => boolean): void;
+  /** A contact's device key to verify their signed chat with: the stored one, re-read from
+   *  GitHub at most every 10 minutes. Undefined when there is none. */
+  contactKey(contact: Contact): Promise<string | undefined>;
 };
+
+export type ChatOutboxKind = "chat:msg" | "chat:conv" | "chat:rcpt";
+const isChatKind = (kind: string): boolean => kind.startsWith("chat:");
 
 const CTL_MAX_BYTES = 16 * 1024;
 const PING_MS = 20_000;
@@ -324,6 +335,7 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
   const live = new Map<string, PeerLink>();
   const connecting = new Map<string, Promise<PeerLink>>();
   const wired = new WeakSet<PeerLink>();
+  const released = new WeakSet<PeerLink>();
   const lastPong = new Map<string, number>();
   const strangerTimers = new Set<unknown>();
   /** Keys for a peer that is no longer a contact (a decline we still owe). */
@@ -500,6 +512,14 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
     notifyLink(link);
   }
   function notifyLink(link: PeerLink): void {
+    if (!released.has(link)) {
+      // A contact is reachable again: chat owed to it need not wait out its back-off.
+      released.add(link);
+      if (store.outbox().some((e) => e.toMbox === link.remote.mbox && isChatKind(e.kind))) {
+        store.releaseOutboxFor(link.remote.mbox, "chat:");
+        void flush();
+      }
+    }
     try {
       deps.onLink?.(link);
     } catch (e) {
@@ -609,6 +629,12 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
         }
         continue;
       }
+      const chat = isChatKind(e.kind);
+      // Chat goes to active contacts only; one removed or blocked since is owed nothing.
+      if (chat && contactByMbox(e.toMbox)?.state !== "active") {
+        store.removeOutbox(e.id);
+        continue;
+      }
       if (e.nextAttemptAt > deps.now() || failed.has(e.toMbox)) continue;
       // An entry stays until the peer answers (accept/decline) or acks: a link can
       // look open while the peer has restarted, so "sent" is not "delivered".
@@ -617,9 +643,10 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
         const link = await getLink(e.toMbox);
         // Only an open link counts as sent: a closed one buffers silently.
         if (closedLinks.has(link)) throw new Error("closed");
-        link.channel("ctl").send(e.payload);
+        link.channel(chat ? "chat" : "ctl").send(e.payload);
         lastUse.set(link, deps.now());
-        store.scheduleOutboxRetry(e.id, next);
+        if (e.kind === "chat:rcpt") store.removeOutbox(e.id);
+        else store.scheduleOutboxRetry(e.id, next);
       } catch {
         store.scheduleOutboxRetry(e.id, next);
         failed.add(e.toMbox);
@@ -1084,6 +1111,8 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
         store.releaseOutbox();
         void flush();
         pingAll();
+        // Contacts holding chat for us deliver it once a link exists: offer one.
+        presenceDemand();
       }
     };
     client.onState((s, reason) => apply(s, reason));
@@ -1145,6 +1174,19 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
     },
     idle: () => flushing ?? Promise.resolve(),
     link: (mbox) => getLink(mbox),
+    async contactKey(contact) {
+      const [k] = await contactKeys(contact);
+      return k;
+    },
+    enqueueChat(toMbox, kind, payload) {
+      store.enqueueOutbox({ toMbox, kind, payload, createdAt: deps.now() });
+      void flush();
+    },
+    dropChat(toMbox, kind, match) {
+      for (const e of store.outbox()) {
+        if (e.toMbox === toMbox && e.kind === kind && match(e.payload)) store.removeOutbox(e.id);
+      }
+    },
     async requestRoomJoin(mbox, project) {
       const link = await getLink(mbox);
       sendOn(link, { t: "room-join", project });

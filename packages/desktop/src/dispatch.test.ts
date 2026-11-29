@@ -1201,6 +1201,13 @@ describe("dispatch table: collab", () => {
     link: vi.fn(),
     isOnline: vi.fn(),
     requestRoomJoin: vi.fn(async () => undefined),
+    selfLogin: vi.fn(() => undefined),
+    deviceKey: vi.fn(async () => {
+      throw new Error("no key");
+    }),
+    enqueueChat: vi.fn(),
+    dropChat: vi.fn(),
+    contactKey: vi.fn(async () => undefined),
   });
 
   it("collab:status reads the service", async () => {

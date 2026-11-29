@@ -198,6 +198,22 @@ describe("collab sqlite store", () => {
     s.close();
   });
 
+  it("releases one mailbox's entries of one kind family", () => {
+    const s = createSqliteCollabStore(":memory:");
+    const e = (toMbox: string, kind: string) =>
+      s.scheduleOutboxRetry(s.enqueueOutbox({ toMbox, kind, payload: "{}", createdAt: 1 }), 900);
+    e("m1", "chat:msg");
+    e("m1", "contact-request");
+    e("m2", "chat:msg");
+    s.releaseOutboxFor("m1", "chat:");
+    expect(s.outbox().map((x) => [x.toMbox, x.kind, x.nextAttemptAt])).toEqual([
+      ["m1", "chat:msg", 0],
+      ["m1", "contact-request", 900],
+      ["m2", "chat:msg", 900],
+    ]);
+    s.close();
+  });
+
   it("keeps an outbox and pending requests across reopen", () => {
     const a = createSqliteCollabStore(path);
     const id = a.enqueueOutbox({

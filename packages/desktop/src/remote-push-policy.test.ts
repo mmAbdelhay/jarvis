@@ -38,6 +38,11 @@ describe("REMOTE_PUSH_POLICY", () => {
     }
   });
 
+  it("forwards chat:update to a phone, reliably", () => {
+    expect(REMOTE_PUSH_POLICY["chat:update"]).toEqual({ kind: "reliable" });
+    expect(remotePushPolicies().has("chat:update")).toBe(true);
+  });
+
   it("forwards rooms:update to a phone, reliably", () => {
     expect(REMOTE_PUSH_POLICY["rooms:update"]).toEqual({ kind: "reliable" });
     expect(remotePushPolicies().has("rooms:update")).toBe(true);

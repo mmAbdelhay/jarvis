@@ -285,6 +285,7 @@ export const PUSH_CHANNELS = {
   onTabRename: "workspace:tabRename",
   onCollab: "collab:update",
   onRooms: "rooms:update",
+  onChat: "chat:update",
 } as const satisfies Record<PushKey, string>;
 
 /**

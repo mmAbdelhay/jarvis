@@ -151,6 +151,8 @@ export type CollabStore = {
   removeOutboxFor(toMbox: string, kind?: string): void;
   /** Makes every entry due now (the rendezvous just reconnected). */
   releaseOutbox(): void;
+  /** Makes `toMbox`'s entries whose kind starts with `kindPrefix` due now (a link to it opened). */
+  releaseOutboxFor(toMbox: string, kindPrefix: string): void;
   /** Counts one more attempt and holds the entry back until `nextAttemptAt`. */
   scheduleOutboxRetry(id: number, nextAttemptAt: number): void;
   pendingRequests(): PendingRequest[];
@@ -586,6 +588,11 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
     },
     releaseOutbox() {
       db.prepare("UPDATE outbox SET nextAttemptAt = 0").run();
+    },
+    releaseOutboxFor(toMbox, kindPrefix) {
+      db.prepare(
+        "UPDATE outbox SET nextAttemptAt = 0 WHERE toMbox = ? AND substr(kind, 1, length(?)) = ?",
+      ).run(toMbox, kindPrefix, kindPrefix);
     },
     scheduleOutboxRetry(id, nextAttemptAt) {
       db.prepare("UPDATE outbox SET attempts = attempts + 1, nextAttemptAt = ? WHERE id = ?").run(

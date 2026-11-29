@@ -33,6 +33,7 @@ import type { InvitePreview } from "@jarvis/platform";
 import type { IncomingRequest, Presence } from "./core/collab-peer.js";
 import type { AcceptResult, CollabStatus, CollabUpdate } from "./core/collab-service.js";
 import type { JoinOutcome, RoomMessagesResult, RoomsUpdate } from "./core/rooms-remote.js";
+import type { ChatUpdate } from "./core/collab-chat.js";
 import type { BindChoice, OwnerStatus, RemoteStatus, SetOwnerPasswordResult } from "@jarvis/remote";
 import type { PushRegisterResult, PushRegistration, TerminalPaneInfo } from "@jarvis/wire";
 import {
@@ -113,6 +114,9 @@ export type IpcChannels = {
   "collab:update": CollabUpdate;
   // Rooms (A1): the room list with per-host status. Forwarded to phones (reliable); never a token.
   "rooms:update": RoomsUpdate;
+  // People chat (B1): which conversation (or the list) changed; clients refetch. Forwarded to
+  // phones (reliable). Never message text.
+  "chat:update": ChatUpdate;
   "turn:new": Turn;
   "voice:listening": boolean;
   "voice:speaking": boolean;
@@ -875,6 +879,7 @@ export type RendererApi = {
     since?: number;
   }): Promise<RoomMessagesResult>;
   onRooms(cb: (update: RoomsUpdate) => void): void;
+  onChat(cb: (update: ChatUpdate) => void): void;
   /** Registers this device's Expo push token — remote-legal, and acts only
    *  on the calling device: the laptop never learns any device id but the
    *  authenticated one, whatever this call's own arguments carry. */
