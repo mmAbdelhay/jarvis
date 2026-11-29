@@ -260,6 +260,12 @@ export const INVOKE_CHANNELS = {
   roomsJoin: "rooms:join",
   roomsLeave: "rooms:leave",
   roomsMessages: "rooms:messages",
+  // B3: working together. Cards and approvals reach a phone; sending stays on the laptop.
+  workCards: "work:cards",
+  workApprove: "work:approve",
+  workReject: "work:reject",
+  workSendReply: "work:sendReply",
+  workSendMessage: "work:sendMessage",
 } as const satisfies Record<InvokeKey, string>;
 
 /** Method → channel, for every push. */
@@ -285,6 +291,7 @@ export const PUSH_CHANNELS = {
   onTabRename: "workspace:tabRename",
   onCollab: "collab:update",
   onRooms: "rooms:update",
+  onWork: "work:update",
 } as const satisfies Record<PushKey, string>;
 
 /**

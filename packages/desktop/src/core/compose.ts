@@ -40,6 +40,7 @@ import { createRoomsAgents, type RoomsAgents } from "./rooms-agents.js";
 import { createRoomsHost, loadPartylineBundle } from "./rooms-host.js";
 import { createRoomsMember } from "./rooms-member.js";
 import { createRoomsRemote, type RoomsRemote } from "./rooms-remote.js";
+import { createWorkService } from "./collab-work.js";
 import { createRoomsTunnelHost } from "./rooms-tunnel-host.js";
 import { TabHost } from "./tab-host.js";
 import { handleUtterance, type UtteranceDeps } from "../voice-turn.js";
@@ -2154,9 +2155,51 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     void prepareExisting(false);
     roomsHost.onRevoked(() => void prepareExisting(true));
   }
+  // B3, working together: the `work` label on every contact link. It reaches contacts through
+  // the collab service built just below, so the link is bound once that exists.
+  let workLink: (mbox: string) => ReturnType<typeof collab.link> = () =>
+    Promise.reject(new Error("collab-not-ready"));
+  const work = createWorkService({
+    contacts: () => collabStore.contacts(),
+    link: (mbox) => workLink(mbox),
+    projects: async () =>
+      Promise.all(
+        Object.entries(config.projects).map(async ([name, path]) => {
+          const key = await projectKeyOf(path);
+          return key === undefined ? { name, path } : { name, path, key };
+        }),
+      ),
+    sessions: {
+      list: () => sessions.list(),
+      write: (id, data) => sessions.write(id, data),
+      // The same resolution the brain's session.start uses: the project's routed agent.
+      start: (project) => {
+        const projectPath = config.projects[project];
+        if (projectPath === undefined) throw new Error("unknown project");
+        return sessions.start({ project, projectPath, agent: registry.resolve({ project }) });
+      },
+      onOutput: (listener) =>
+        sessions.onOutput((o) => listener({ sessionId: o.sessionId, chunk: o.chunk })),
+    },
+    notify: (body) => notifyCollab(body),
+    push: (snapshot) => broadcast.send("work:update", snapshot),
+    now: () => Date.now(),
+    timers: {
+      setTimeout: (fn, ms) => {
+        const timer = setTimeout(fn, ms);
+        timer.unref();
+        return timer;
+      },
+      clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+    },
+    log: (line) => console.error(`[collab] ${line}`),
+  });
   const collab = createCollabService({
     rooms: roomsHost,
-    onLink: (link) => roomsTunnelHost.attach(link),
+    onLink: (link) => {
+      roomsTunnelHost.attach(link);
+      work.attach(link);
+    },
     roomsCtl: {
       join: (contact, project) => roomsHost.handleJoin(contact, project),
       list: (contact, project) => roomsHost.roomsFor(contact, project),
@@ -2177,6 +2220,8 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     push: (update) => {
       // A removed or blocked host contact must not keep a room proxy open.
       if ("contacts" in update) {
+        // A lowered role or a removed contact expires that contact's pending work cards.
+        work.reconcile();
         void roomsMember.reconcile().catch(() => undefined);
         // A removed or blocked host takes its rows, servers and cached history with it.
         void roomsRemote?.reconcile().catch(() => undefined);
@@ -2196,6 +2241,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     notifyRequest: (login) => notifyCollab(`@${login} wants to connect`),
   });
   roomsMemberLink = (mbox) => collab.link(mbox);
+  workLink = (mbox) => collab.link(mbox);
   roomsMemberOnline = (link) => collab.isOnline(link);
   const agentsForRemote = roomsAgents;
   roomsRemote = createRoomsRemote({
@@ -2256,6 +2302,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     collab,
     collabProjects,
     rooms: roomsRemoteRef,
+    work,
     setup,
     orchestrator,
     sessionStore,
@@ -2594,6 +2641,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
         console.error(`[rooms] member proxy close failed: ${errorMessage(error)}`);
       });
       roomsTunnelHost.close();
+      work.close();
       await roomsHost.close().catch((error: unknown) => {
         console.error(`[rooms] close failed: ${errorMessage(error)}`);
       });

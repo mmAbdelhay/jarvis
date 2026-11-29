@@ -234,6 +234,13 @@ export const CHANNEL_POLICY = {
   "rooms:join": "desktop-only",
   "rooms:leave": "desktop-only",
   "rooms:messages": "remote",
+  // B3: a phone may read cards and approve, reject or send a reviewed reply. Sending a message
+  // to a contact's agent is desktop-only.
+  "work:cards": "remote",
+  "work:approve": "remote",
+  "work:reject": "remote",
+  "work:sendReply": "remote",
+  "work:sendMessage": "desktop-only",
   "remote:status": "desktop-only",
   "remote:pair": "desktop-only",
   "remote:cancelPair": "desktop-only",
@@ -409,6 +416,11 @@ export const REMOTE_EFFECT = {
   "collab:acceptInvite": "mutate",
   "rooms:list": "read",
   "rooms:messages": "read",
+  // B3: approving injects into a session or applies a diff; each is audited.
+  "work:cards": "read",
+  "work:approve": "mutate",
+  "work:reject": "mutate",
+  "work:sendReply": "mutate",
 } as const satisfies Record<RemoteChannel, "read" | "mutate" | "input">;
 
 /** M12 Task 3: how often `channel`'s outcome gets a `remote-call` audit

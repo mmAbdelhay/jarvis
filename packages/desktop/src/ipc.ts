@@ -32,6 +32,7 @@ import type {
 import type { InvitePreview } from "@jarvis/platform";
 import type { IncomingRequest, Presence } from "./core/collab-peer.js";
 import type { AcceptResult, CollabStatus, CollabUpdate } from "./core/collab-service.js";
+import type { WorkResult, WorkSnapshot } from "./core/collab-work.js";
 import type { JoinOutcome, RoomMessagesResult, RoomsUpdate } from "./core/rooms-remote.js";
 import type { BindChoice, OwnerStatus, RemoteStatus, SetOwnerPasswordResult } from "@jarvis/remote";
 import type { PushRegisterResult, PushRegistration, TerminalPaneInfo } from "@jarvis/wire";
@@ -113,6 +114,8 @@ export type IpcChannels = {
   "collab:update": CollabUpdate;
   // Rooms (A1): the room list with per-host status. Forwarded to phones (reliable); never a token.
   "rooms:update": RoomsUpdate;
+  // B3: work cards (incoming), outgoing requests and shares; the whole snapshot each time.
+  "work:update": WorkSnapshot;
   "turn:new": Turn;
   "voice:listening": boolean;
   "voice:speaking": boolean;
@@ -875,6 +878,14 @@ export type RendererApi = {
     since?: number;
   }): Promise<RoomMessagesResult>;
   onRooms(cb: (update: RoomsUpdate) => void): void;
+  /** B3, working together. Cards, approve/reject and sendReply reach a paired phone;
+   *  sendMessage, editing a diff and starting a share are desktop-only. */
+  workCards(): Promise<WorkSnapshot>;
+  workApprove(input: { id: string; sessionId?: string; editedDiff?: string }): Promise<WorkResult>;
+  workReject(input: { id: string }): Promise<WorkResult>;
+  workSendReply(input: { id: string; autoSend?: boolean }): Promise<WorkResult>;
+  workSendMessage(input: { login: string; project: string; text: string }): Promise<WorkResult>;
+  onWork(cb: (snapshot: WorkSnapshot) => void): void;
   /** Registers this device's Expo push token — remote-legal, and acts only
    *  on the calling device: the laptop never learns any device id but the
    *  authenticated one, whatever this call's own arguments carry. */

@@ -28,6 +28,7 @@ import {
 } from "@jarvis/core";
 import type { DockerConfig } from "@jarvis/platform";
 import type { CollabService } from "./core/collab-service.js";
+import type { WorkService } from "./core/collab-work.js";
 import type { RoomsRemote } from "./core/rooms-remote.js";
 import {
   isFileId,
@@ -327,6 +328,8 @@ export type DispatchDeps = {
   collabProjects(): Promise<CollabProject[]>;
   // rooms-remote.ts: room status, join/leave and messages (A1 Task 6).
   rooms: RoomsRemote;
+  // collab-work.ts: B3 cards, approvals, replies, edits and shares.
+  work: WorkService;
 };
 
 /** A terminal/session pty resize dimension: a plain positive integer, no
@@ -1020,6 +1023,19 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
         ...(since === undefined ? {} : { since }),
       });
     },
+    // B3. The work service validates every field itself; the one rule that depends on who is
+    // calling is here: editing a diff before applying it is desktop-only.
+    "work:cards": () => deps.work.snapshot(),
+    "work:approve": async ([input], origin) => {
+      const edited = (input as Record<string, unknown> | null | undefined)?.["editedDiff"];
+      if (origin.kind === "remote" && edited !== undefined) {
+        throw new Error("editing a diff is desktop-only");
+      }
+      return deps.work.approve(input);
+    },
+    "work:reject": ([input]) => deps.work.reject(input),
+    "work:sendReply": ([input]) => deps.work.sendReply(input),
+    "work:sendMessage": ([input]) => deps.work.sendMessage(input),
     "remote:status": () => deps.remote.status(),
     "remote:pair": async () => {
       const result = await deps.remote.openPairing();

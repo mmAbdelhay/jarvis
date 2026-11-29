@@ -1307,6 +1307,42 @@ describe("dispatch table: collab", () => {
     });
   });
 
+  describe("work channels (B3)", () => {
+    const work = () => ({
+      snapshot: vi.fn(() => ({ cards: [], outgoing: [] })),
+      approve: vi.fn(async () => ({ ok: true as const })),
+      reject: vi.fn(async () => ({ ok: true as const })),
+      sendReply: vi.fn(async () => ({ ok: true as const })),
+      sendMessage: vi.fn(async () => ({ ok: true as const })),
+    });
+
+    it("forwards each work channel's input to the work service", async () => {
+      const w = work();
+      const table = createDispatchTable(fakeDeps({ work: w as never }));
+      expect(await call(table, "work:cards")).toEqual({ cards: [], outgoing: [] });
+      await call(table, "work:approve", { id: "card-0001", editedDiff: "x" });
+      expect(w.approve).toHaveBeenCalledWith({ id: "card-0001", editedDiff: "x" });
+      await callAs(table, REMOTE_ORIGIN, "work:reject", { id: "card-0001" });
+      expect(w.reject).toHaveBeenCalledWith({ id: "card-0001" });
+      await callAs(table, REMOTE_ORIGIN, "work:sendReply", { id: "card-0001", autoSend: true });
+      expect(w.sendReply).toHaveBeenCalledWith({ id: "card-0001", autoSend: true });
+      await call(table, "work:sendMessage", { login: "bob", project: "p", text: "hi" });
+      expect(w.sendMessage).toHaveBeenCalledWith({ login: "bob", project: "p", text: "hi" });
+    });
+
+    // [bite-proof: let a phone edit the diff it approves]
+    it("work:approve refuses an edited diff from a remote origin", async () => {
+      const w = work();
+      const table = createDispatchTable(fakeDeps({ work: w as never }));
+      await expect(
+        callAs(table, REMOTE_ORIGIN, "work:approve", { id: "card-0001", editedDiff: "x" }),
+      ).rejects.toThrow(/desktop-only/);
+      expect(w.approve).not.toHaveBeenCalled();
+      await callAs(table, REMOTE_ORIGIN, "work:approve", { id: "card-0001" });
+      expect(w.approve).toHaveBeenCalledWith({ id: "card-0001" });
+    });
+  });
+
   it("collab:createInvite forwards ttlDays and rejects a non-number", async () => {
     const c = collab();
     const table = createDispatchTable(fakeDeps({ collab: c }));

@@ -304,3 +304,38 @@ export function createRateWindow(limit: number, windowMs: number, now: () => num
     },
   };
 }
+
+const ANSI =
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: matching ESC and BEL literally is the point.
+  /\u001B(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001B]*(?:\u0007|\u001B\\)|[@-Z\\-_])/g;
+// An escape sequence cut off at the end of a chunk: held back for the next one.
+// biome-ignore lint/suspicious/noControlCharactersInRegex: matching ESC literally is the point.
+const PARTIAL_ANSI = /\u001B(?:\[[0-?]*[ -/]*|\][^\u0007\u001B]*)?$/;
+
+/**
+ * Terminal output as plain text, chunk by chunk: escape sequences stripped
+ * (including one split across two chunks), CR/CRLF read as line breaks, and
+ * every other control or bidi character dropped. What a share or a captured
+ * reply carries; it is rendered as text only on the far side.
+ */
+export function createTerminalText(): { push(chunk: string): string } {
+  let carry = "";
+  return {
+    push(chunk) {
+      let text = carry + chunk;
+      carry = "";
+      const partial = PARTIAL_ANSI.exec(text);
+      if (partial && partial[0].length < 256) {
+        carry = partial[0];
+        text = text.slice(0, partial.index);
+      }
+      return text
+        .replace(ANSI, "")
+        .replace(/\r\n?/g, "\n")
+        .replace(/\t/g, " ")
+        .split("\n")
+        .map((line) => line.replace(CONTROLS, ""))
+        .join("\n");
+    },
+  };
+}

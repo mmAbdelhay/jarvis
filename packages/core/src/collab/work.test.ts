@@ -3,6 +3,7 @@ import {
   buildEnvelope,
   cleanAgentText,
   createRateWindow,
+  createTerminalText,
   MAX_AGENT_TEXT,
   MAX_DIFF_BYTES,
   MAX_REPLY_TEXT,
@@ -271,5 +272,14 @@ describe("createRateWindow", () => {
     expect(rate.allow("carol")).toBe(true);
     now = 60_001;
     expect(rate.allow("bob")).toBe(true);
+  });
+});
+
+describe("createTerminalText", () => {
+  it("strips escapes, including one split across chunks, and keeps text", () => {
+    const t = createTerminalText();
+    expect(t.push("\u001b[1mbold\u001b[0m\r\nnext\u001b[3")).toBe("bold\nnext");
+    expect(t.push("1mred\u0007\u202e")).toBe("red");
+    expect(t.push("\u001b]0;title\u0007ok")).toBe("ok");
   });
 });
