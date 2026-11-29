@@ -69,6 +69,38 @@ describe("enableMediaProjection", () => {
     );
   });
 
+  test("an existing `= false` assignment is flipped to true, not skipped", () => {
+    const off = enableMediaProjection(KOTLIN, "kt").replace(
+      "enableMediaProjectionService = true",
+      "enableMediaProjectionService = false",
+    );
+    const out = enableMediaProjection(off, "kt");
+    expect(out).toBe(enableMediaProjection(KOTLIN, "kt"));
+    expect(out.match(/enableMediaProjectionService/g)).toHaveLength(1);
+  });
+
+  test("a `= false` line without the import gets the import too (Java)", () => {
+    const src = JAVA.replace(
+      "    super.onCreate();\n",
+      "    super.onCreate();\n    WebRTCModuleOptions.getInstance().enableMediaProjectionService = false;\n",
+    );
+    const out = enableMediaProjection(src, "java");
+    expect(out).toContain("enableMediaProjectionService = true;");
+    expect(out).not.toContain("= false");
+    expect(out).toContain("import com.oney.WebRTCModule.WebRTCModuleOptions;\n");
+  });
+
+  test("a mere mention of the name is not taken for the assignment", () => {
+    const src = KOTLIN.replace(
+      "    super.onCreate()\n",
+      "    super.onCreate()\n    // TODO enableMediaProjectionService\n",
+    );
+    const out = enableMediaProjection(src, "kt");
+    expect(out).toContain(
+      "    super.onCreate()\n    WebRTCModuleOptions.getInstance().enableMediaProjectionService = true\n",
+    );
+  });
+
   test("an unrecognised MainApplication is a build error, not a silent no-op", () => {
     expect(() => enableMediaProjection("class X {}", "kt")).toThrow(/package/);
     expect(() => enableMediaProjection("package a.b\nclass X {}", "kt")).toThrow(/onCreate/);

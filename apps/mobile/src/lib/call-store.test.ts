@@ -34,10 +34,11 @@ const SDP = "v=0\r\na=fingerprint:sha-256 AA\r\n";
 
 function createEnv() {
   const transport = createFakeTransport();
+  const clock = createFakeClock();
   const client = createRpcClient({
     transport,
     lockedAtWelcome: false,
-    clock: createFakeClock(),
+    clock,
     random: () => 0.5,
     client: "jarvis-mobile-test",
     log: () => {},
@@ -49,7 +50,20 @@ function createEnv() {
     kind: "message",
     text: encodeMessage({ t: "welcome", v: PROTOCOL_VERSION, capabilities: ["call:event"] }),
   });
-  return { client, socket };
+  return { client, socket, transport, clock };
+}
+
+/** Drops the bridge, lets the client back off, and completes a new handshake. */
+function reconnect(env: ReturnType<typeof createEnv>): FakeSocket {
+  env.socket.emit({ kind: "close", code: 1006, reason: "drop" });
+  env.clock.advance(1_000);
+  const socket = env.transport.sockets.at(-1) as FakeSocket;
+  socket.emit({ kind: "open" });
+  socket.emit({
+    kind: "message",
+    text: encodeMessage({ t: "welcome", v: PROTOCOL_VERSION, capabilities: ["call:event"] }),
+  });
+  return socket;
 }
 
 type Req = { t: string; id?: number; ch?: string; a?: unknown[] };
@@ -304,18 +318,27 @@ async function openLoaded(opts: Parameters<typeof fakeMedia>[0] = {}, status: un
   const fm = fakeMedia(opts);
   const appState = appStateFake();
   const timers: Array<() => void> = [];
+  const cleared = new Set<unknown>();
+  const callActive: boolean[] = [];
   const store = createCallStore({
     client: env.client,
     media: fm.media,
     appState,
-    setTimeout: (fn) => timers.push(fn),
-    clearTimeout: () => {},
+    setTimeout: (fn) => {
+      const t = () => {
+        if (!cleared.has(t)) fn();
+      };
+      timers.push(t);
+      return t;
+    },
+    clearTimeout: (h) => cleared.add(h),
+    onCallActive: (on) => callActive.push(on),
   });
   store.open();
   await flush();
   await answer(env.socket, "call:status", status);
   await answer(env.socket, "collab:contacts", [CONTACT]);
-  return { ...env, ...fm, store, appState, timers };
+  return { ...env, ...fm, store, appState, timers, callActive };
 }
 
 /** Rings, accepts, and answers call:accept with the owner token. */
@@ -634,14 +657,109 @@ describe("createCallStore", () => {
     expect(env.store.get().banner).toBe("call.end.lost");
   });
 
-  it("drops the media at once when the bridge to the laptop goes down", async () => {
+  it("a dropped bridge gets a 10 s grace before the media goes; a lost beat meanwhile is not the end", async () => {
     const env = await inCall();
     await push(env.socket, pair());
+    // A heartbeat in flight when the socket drops is rejected offline: the grace decides.
+    env.timers.at(-1)?.();
+    await flush();
     env.socket.emit({ kind: "close", code: 1006, reason: "drop" });
+    await flush();
+    expect(env.store.get().active).toBeDefined();
+    expect(env.peers[0]?.closed).toBe(false);
+    env.timers.at(-1)?.(); // the grace runs out
     await flush();
     expect(env.store.get().active).toBeUndefined();
     expect(env.peers[0]?.closed).toBe(true);
     expect(env.streams[0]?.tracks.every((t) => (t as FakeTrack).stopped)).toBe(true);
+    expect(env.store.get().banner).toBe("call.end.lost");
+  });
+
+  it("drops the media at once when the phone is unpaired", async () => {
+    const env = await inCall();
+    await push(env.socket, pair());
+    env.socket.emit({ kind: "close", code: 4401, reason: "revoked" });
+    await flush();
+    expect(env.client.state()).toBe("unpaired");
+    expect(env.store.get().active).toBeUndefined();
+    expect(env.peers[0]?.closed).toBe(true);
+  });
+
+  it("a locked connection is not a lost bridge: the call stays and resyncs on unlock", async () => {
+    const env = await inCall();
+    await push(env.socket, pair());
+    env.client.lock();
+    await flush();
+    expect(env.store.get().active).toBeDefined();
+    expect(env.timers.at(-1)).toBeDefined();
+    const n = reqs(env.socket, "call:status").length;
+    env.client.unlock();
+    await flush();
+    expect(reqs(env.socket, "call:status")).toHaveLength(n + 1);
+  });
+
+  it("back within the grace: the call stays, re-syncs, and asks for the pairs it missed", async () => {
+    const env = await inCall();
+    await push(env.socket, pair());
+    const grace = () => env.timers.at(-1);
+    const socket = reconnect(env);
+    const pending = grace();
+    await flush();
+    const joined = view({
+      members: ["carol", "gaber", "me"],
+      status: { carol: "joined", gaber: "joined", me: "joined" },
+      phase: "connected",
+      owner: OWNER,
+    });
+    await answer(socket, "call:status", { ...STATUS, calls: [joined] });
+    await answer(socket, "collab:contacts", [CONTACT]);
+    pending?.(); // cancelled by the reconnect
+    expect(env.store.get().active).toBeDefined();
+    const repair = reqs(socket, "call:state").map(argOf).at(-1);
+    expect(repair).toEqual({ call: CALL, mic: true, cam: true, screen: false, repair: ["carol"] });
+    // The re-pushed pair arrives; a repair for a peer we already have is ignored.
+    await push(socket, pair({ with: "carol", repair: true, peers: 2 }));
+    await push(socket, pair({ repair: true }));
+    expect(env.peers).toHaveLength(2);
+    expect(env.peers[0]?.closed).toBe(false);
+  });
+
+  it("a call that ended while the bridge was down is dropped on resync", async () => {
+    const env = await inCall();
+    await push(env.socket, pair());
+    const socket = reconnect(env);
+    await flush();
+    await answer(socket, "call:status", STATUS);
+    await answer(socket, "collab:contacts", [CONTACT]);
+    expect(env.store.get().active).toBeUndefined();
+    expect(env.peers[0]?.closed).toBe(true);
+    expect(env.store.get().banner).toBe("call.end.lost");
+  });
+
+  it("keeps call:event on the wire through a backgrounded screen share and resyncs on resume", async () => {
+    const env = await inCall({ screen: true });
+    await push(env.socket, pair());
+    expect(env.callActive).toEqual([true]);
+    const sharing = env.store.toggleScreen();
+    await flush();
+    await answer(env.socket, "call:state", { ok: true }, reqs(env.socket, "call:state").length - 1);
+    await sharing;
+    env.appState.fire("background");
+    env.client.setAppActive(false);
+    await flush();
+    expect(socketHas(env.socket, '"drop"')).toBe(false);
+    // Signals still arrive and heartbeats still go out.
+    await push(env.socket, { type: "unpair", call: CALL, owner: OWNER, with: "gaber" });
+    expect(env.peers[0]?.closed).toBe(true);
+    const n = reqs(env.socket, "call:status").length;
+    env.client.setAppActive(true);
+    env.appState.fire("active");
+    await flush();
+    expect(reqs(env.socket, "call:status")).toHaveLength(n + 1);
+    env.store.hangup();
+    expect(env.callActive).toEqual([true, false]);
+    env.client.setAppActive(false);
+    expect(socketHas(env.socket, '"drop"')).toBe(true);
   });
 
   it("reports a failed or closed peer connection, but not one it closed itself", async () => {
@@ -717,6 +835,17 @@ describe("createCallStore", () => {
     // The OS ending the capture restores the camera.
     env.ended.get(shared)?.();
     expect(video.track).toBe(env.streams[0]?.getVideoTracks()[0]);
+  });
+
+  it("a share request the call host never answered says so, not that someone else shares", async () => {
+    const env = await inCall({ screen: true });
+    await push(env.socket, pair());
+    const sharing = env.store.toggleScreen();
+    await flush();
+    const n = reqs(env.socket, "call:state").length;
+    await answer(env.socket, "call:state", { ok: false, error: "share-unreachable" }, n - 1);
+    await sharing;
+    expect(env.store.get().error).toBe("call.err.share-unreachable");
   });
 
   it("setDnd stores the laptop's answer", async () => {

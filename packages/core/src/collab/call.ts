@@ -90,6 +90,11 @@ function memberList(v: unknown, min: number, max: number): string[] | undefined 
   return out;
 }
 
+/** call:state `repair`: the (other) members a device asks its pairs re-pushed for. */
+export function parseRepairList(v: unknown): string[] | undefined {
+  return memberList(v, 1, MAX_CALL_MEMBERS - 1);
+}
+
 /** An SDP of the right size that looks like one ("v=0" first). */
 export function isSdp(v: unknown): v is string {
   return typeof v === "string" && v.startsWith("v=0") && utf8Bytes(v) <= MAX_SDP_BYTES;

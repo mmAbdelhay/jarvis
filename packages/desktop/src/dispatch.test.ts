@@ -1271,6 +1271,7 @@ describe("dispatch table: collab", () => {
       status: vi.fn(() => ({ dnd: false, calls: [], history: [] })),
       setDnd: vi.fn(() => ({ dnd: true, calls: [], history: [] })),
       reconcile: vi.fn(),
+      ownerDisconnected: vi.fn(),
       close: vi.fn(),
     });
     const id = "c".repeat(22);
@@ -1321,7 +1322,18 @@ describe("dispatch table: collab", () => {
       ).rejects.toThrow();
       await expect(call(table, "call:signal", { call: id, sess: "x", payload })).rejects.toThrow();
       await call(table, "call:state", { call: id, mic: true, cam: false, screen: false });
-      expect(c.state).toHaveBeenCalledWith("desktop", id, { mic: true, cam: false, screen: false });
+      expect(c.state).toHaveBeenCalledWith(
+        "desktop",
+        id,
+        { mic: true, cam: false, screen: false },
+        undefined,
+      );
+      const media = { mic: true, cam: false, screen: false };
+      await call(table, "call:state", { call: id, ...media, repair: ["Bob"] });
+      expect(c.state).toHaveBeenLastCalledWith("desktop", id, media, ["bob"]);
+      for (const repair of [[], ["a b"], ["bob", "bob"], ["a", "b", "c", "d"], "bob"]) {
+        await expect(call(table, "call:state", { call: id, ...media, repair })).rejects.toThrow();
+      }
       await expect(
         call(table, "call:state", { call: id, mic: 1, cam: false, screen: false }),
       ).rejects.toThrow();

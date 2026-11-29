@@ -649,6 +649,25 @@ describe("createRemoteAccess: hasSubscriber", () => {
   });
 });
 
+describe("createRemoteAccess: isDeviceConnected", () => {
+  it("is false before start, then reads the bridge's per-device connected flag", async () => {
+    const { remoteAccess, bridge } = harness();
+    expect(remoteAccess.isDeviceConnected("d1")).toBe(false);
+    await remoteAccess.start(REMOTE_CONFIG);
+    const device = { id: "d1", name: "Phone", pairedAt: 1, lastSeenAt: 1 };
+    (bridge.status as ReturnType<typeof vi.fn>).mockReturnValue({
+      ...CLOSED_STATUS,
+      devices: [
+        { ...device, connected: true },
+        { ...device, id: "d2", connected: false },
+      ],
+    });
+    expect(remoteAccess.isDeviceConnected("d1")).toBe(true);
+    expect(remoteAccess.isDeviceConnected("d2")).toBe(false);
+    expect(remoteAccess.isDeviceConnected("d3")).toBe(false);
+  });
+});
+
 describe("createRemoteAccess: revoke", () => {
   it("calls onDeviceRevoked only once the bridge itself reports the revoke ok", async () => {
     const onDeviceRevoked = vi.fn();

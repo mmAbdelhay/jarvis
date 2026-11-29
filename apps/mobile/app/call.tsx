@@ -33,7 +33,7 @@ import {
 import { type Language, t } from "@/lib/i18n";
 import { useLanguage } from "@/lib/language-context";
 import { createNativeCallMedia } from "@/lib/native-webrtc";
-import { useRpcClient } from "@/lib/rpc-context";
+import { useAuthSession, useRpcClient } from "@/lib/rpc-context";
 import { theme } from "@/lib/theme";
 
 // Declared locally, not imported from `@types/node` (as in native-speaker.ts).
@@ -73,6 +73,7 @@ export default function CallRoute() {
 function CallScreen() {
   const language = useLanguage();
   const client = useRpcClient();
+  const authSession = useAuthSession();
   const extra = Constants.expoConfig?.extra;
   // iOS screen share (build flag collab.iosScreenShare): the ReplayKit
   // broadcast is started from the system picker, opened through this view.
@@ -91,8 +92,14 @@ function CallScreen() {
       extra,
       ...(iosPicker ? { showBroadcastPicker } : {}),
     });
-    return createCallStore({ client, media, appState: AppState });
-  }, [client, extra, iosPicker]);
+    return createCallStore({
+      client,
+      media,
+      appState: AppState,
+      // The idle lock pauses while a call is live (it would drop the call's bridge).
+      onCallActive: (on) => authSession.setCallActive(on),
+    });
+  }, [client, authSession, extra, iosPicker]);
   const [view, setView] = useState<CallScreenState>(store.get());
   const [refreshing, setRefreshing] = useState(false);
 

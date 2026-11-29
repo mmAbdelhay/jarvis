@@ -17,6 +17,8 @@ import {
   type CollabCalls,
   createCollabCalls,
   RING_RATE_MAX,
+  SCREEN_BRIDGE_MAX_MS,
+  SHARE_GRANT_TIMEOUT_MS,
 } from "./collab-calls.js";
 
 // ---- a tiny in-memory network of daemons ---------------------------------
@@ -39,6 +41,8 @@ let clock = 0;
 let timers: Timer[] = [];
 let ids = 0;
 const nodes = new Map<string, Node>();
+/** Device origins whose authenticated bridge socket is up (the remote bridge's view). */
+const bridgeUp = new Set<string>();
 
 const flush = async (): Promise<void> => {
   for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
@@ -113,6 +117,7 @@ async function node(login: string): Promise<Node> {
     push: (e) => n.events.push(e),
     notify: (body) => n.notes.push(body),
     now: () => clock,
+    ownerConnected: (origin) => bridgeUp.has(origin),
     randomId: () => String(++ids).padStart(22, "0"),
     timers: {
       setTimeout: (fn, ms) => {
@@ -164,6 +169,7 @@ beforeEach(async () => {
   timers = [];
   ids = 0;
   nodes.clear();
+  bridgeUp.clear();
 });
 afterEach(async () => {
   for (const n of nodes.values()) {
@@ -248,6 +254,38 @@ describe("collab-calls", () => {
     ).toEqual({
       ok: false,
       error: "unknown-session",
+    });
+  });
+
+  it("re-pushes a missed pair and what was sent since when the device asks (repair)", async () => {
+    const { alice, bob, call } = await ringBob();
+    await bob.calls.accept("remote:phone1", call);
+    await flush();
+    const sess = of(alice, "pair")[0]?.sess as string;
+    await alice.calls.signal("desktop", call, sess, { type: "offer", sdp: sdp("a") });
+    await flush();
+    const before = bob.events.length;
+    // The phone missed bob's pair and alice's offer: it asks for alice to be re-pushed.
+    const media = { mic: true, cam: false, screen: false };
+    expect(await bob.calls.state("remote:phone1", call, media, ["alice"])).toEqual({ ok: true });
+    const again = bob.events.slice(before);
+    expect(again.map((e) => e.type)).toEqual(["pair", "signal"]);
+    expect(again[0]).toMatchObject({ with: "alice", offerer: false, repair: true });
+    expect(again[1]).toMatchObject({ sess, signal: { type: "offer" } });
+    // The offerer's re-push carries its own session id.
+    const n = alice.events.length;
+    await alice.calls.state("desktop", call, media, ["bob"]);
+    expect(alice.events.slice(n)[0]).toMatchObject({ type: "pair", sess, repair: true });
+    // Capped per session; unknown or non-joined members are ignored; other devices can't ask.
+    clock += 1_000;
+    await bob.calls.state("remote:phone1", call, media, ["alice", "carol"]);
+    const m = bob.events.length;
+    clock += 1_000;
+    await bob.calls.state("remote:phone1", call, media, ["alice"]);
+    expect(bob.events.slice(m).filter((e) => e.type === "pair")).toEqual([]);
+    expect(await bob.calls.state("desktop", call, media, ["alice"])).toEqual({
+      ok: false,
+      error: "not-owner",
     });
   });
 
@@ -563,6 +601,19 @@ describe("collab-calls", () => {
     expect(await other.calls.state("desktop", call, on)).toEqual({ ok: true });
   });
 
+  it("a share request the call host never answers fails as unreachable, not busy", async () => {
+    const { b, c, call } = await threeWay();
+    // alice (the host) drops off the network: her links swallow frames.
+    for (const n of [b, c]) {
+      const link = n.links.get("alice") as PeerLink;
+      link.channel = () => ({ send() {}, onMessage() {} });
+    }
+    const claim = b.calls.state("desktop", call, { mic: true, cam: true, screen: true });
+    await flush();
+    await advance(SHARE_GRANT_TIMEOUT_MS);
+    expect(await claim).toEqual({ ok: false, error: "share-unreachable" });
+  });
+
   it("only the arbiter's word on the sharer counts", async () => {
     const { b, c, call } = await threeWay();
     // carol is not the creator: her sharer frame is ignored.
@@ -595,6 +646,86 @@ describe("collab-calls", () => {
     expect(of(bob, "ended")[0]).toMatchObject({ call, reason: "completed" });
     expect(of(alice, "ended")[0]).toMatchObject({ call });
     expect(bob.calls.status().calls).toEqual([]);
+  });
+
+  it("a phone sharing its screen with its bridge up stays in the call without heartbeats, up to 2 h", async () => {
+    const { alice, bob, call } = await ringBob();
+    const phone = "remote:p1";
+    await bob.calls.accept(phone, call);
+    await flush();
+    bridgeUp.add(phone);
+    expect(await bob.calls.state(phone, call, { mic: true, cam: false, screen: true })).toEqual({
+      ok: true,
+    });
+    // Android pauses JS timers in the background: no more heartbeats from the phone.
+    for (let i = 0; i < 10; i++) {
+      await beatFor(alice, call, CALL_LIVENESS_MS);
+    }
+    expect(of(bob, "ended")).toEqual([]);
+    // ...but never past the cap.
+    while (of(bob, "ended").length === 0 && clock < 1_000_000 + SCREEN_BRIDGE_MAX_MS + 120_000) {
+      await beatFor(alice, call, CALL_LIVENESS_MS);
+    }
+    expect(of(bob, "ended")[0]).toMatchObject({ call });
+    expect(clock - 1_000_000).toBeGreaterThanOrEqual(SCREEN_BRIDGE_MAX_MS);
+  });
+
+  it("the bridge going down ends a silent screen-sharing call at once", async () => {
+    const { alice, bob, call } = await ringBob();
+    const phone = "remote:p1";
+    await bob.calls.accept(phone, call);
+    await flush();
+    bridgeUp.add(phone);
+    await bob.calls.state(phone, call, { mic: true, cam: false, screen: true });
+    await beatFor(alice, call, CALL_LIVENESS_MS * 3);
+    expect(of(bob, "ended")).toEqual([]);
+    // Another device dropping changes nothing.
+    bob.calls.ownerDisconnected("remote:other");
+    await flush();
+    expect(of(bob, "ended")).toEqual([]);
+    bridgeUp.delete(phone);
+    bob.calls.ownerDisconnected(phone);
+    await flush();
+    expect(of(bob, "ended")[0]).toMatchObject({ call });
+  });
+
+  it("the bridge alone does not keep a call alive without a screen share", async () => {
+    const { bob, call } = await ringBob();
+    const phone = "remote:p1";
+    await bob.calls.accept(phone, call);
+    await flush();
+    bridgeUp.add(phone);
+    await bob.calls.state(phone, call, { mic: true, cam: false, screen: true });
+    await bob.calls.state(phone, call, { mic: true, cam: false, screen: false });
+    await advance(CALL_LIVENESS_MS);
+    await advance(CALL_LIVENESS_MS);
+    expect(of(bob, "ended")[0]).toMatchObject({ call });
+  });
+
+  it("a fingerprint failure in a group drops only that member", async () => {
+    const { a, b, c, call } = await threeWay();
+    const sess = of(b, "pair").find((p) => p.with === "carol")?.sess as string;
+    const forged = sdp("evil");
+    const dtls = `sha-256 ${forged.match(/sha-256 (\S+)/)?.[1]?.toLowerCase()}`;
+    const sig = c.key.sign(
+      fingerprintSigningInput({
+        t: "offer",
+        call,
+        sess,
+        dtls: "sha-256 00",
+        from: "carol",
+        to: "bob",
+      }),
+    );
+    (c.links.get("bob") as PeerLink)
+      .channel("call")
+      .send(JSON.stringify({ t: "offer", call, sess, sdp: forged, dtls, sig }));
+    await flush();
+    expect(of(b, "ended")).toEqual([]);
+    expect(lastUpdate(b)?.status.carol).toBe("left");
+    expect(lastUpdate(b)?.phase).toBe("connected");
+    expect(of(b, "unpair").map((u) => u.with)).toEqual(["carol"]);
+    expect(lastUpdate(a)?.phase).toBe("connected");
   });
 
   it("a device reporting its peer connection failed unpairs that peer and ends a 1:1", async () => {
@@ -707,6 +838,14 @@ describe("collab-calls", () => {
     expect((c as Node).inbox.filter((m) => m.from === "bob")).toEqual([]);
   });
 });
+
+/** Advances the clock in 10 s steps with `n`'s desktop beating, as a live renderer does. */
+async function beatFor(n: Node, call: string, ms: number): Promise<void> {
+  for (let t = 0; t < ms; t += 10_000) {
+    await advance(10_000);
+    await n.calls.state("desktop", call, { mic: true, cam: true, screen: false });
+  }
+}
 
 async function threeWay() {
   const [a, b, c] = (await Promise.all(["alice", "bob", "carol"].map(node))) as [Node, Node, Node];

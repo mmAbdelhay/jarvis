@@ -745,6 +745,10 @@ export const STRINGS = {
     en: "Someone else is sharing their screen.",
     ar: "شخص آخر يشارك شاشته.",
   },
+  "call.err.share-unreachable": {
+    en: "Couldn't reach the call host to start sharing.",
+    ar: "تعذّر الوصول إلى مضيف المكالمة لبدء المشاركة.",
+  },
   "call.err.permission": {
     en: "Jarvis can't use the camera or microphone. Allow it in Settings and try again.",
     ar: "لا يستطيع Jarvis استخدام الكاميرا أو الميكروفون. اسمح بذلك من الإعدادات وحاول مرة أخرى.",

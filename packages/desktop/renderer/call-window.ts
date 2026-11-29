@@ -94,6 +94,7 @@ const ERROR_COPY: Record<CallError, string> = {
   "bad-sdp": "The connection couldn't be set up.",
   "ice-limit": "The connection couldn't be set up.",
   "screen-busy": "Someone else is sharing their screen.",
+  "share-unreachable": "Couldn't reach the call host to start sharing.",
   "rate-limited": "Too many changes at once; try again in a moment.",
 };
 const LOST_COPY = "Call ended — lost the connection to Jarvis";
@@ -225,17 +226,39 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
     render();
   }
 
+  /** The call this window owns, from the moment the daemon created it (media may follow). */
+  let beatCall: string | undefined;
+
+  function startHeartbeat(call: string): void {
+    if (beatCall === call && heartbeat !== undefined) return;
+    stopHeartbeat();
+    beatCall = call;
+    heartbeat = setInterval(beat, HEARTBEAT_MS);
+  }
+
+  function stopHeartbeat(): void {
+    if (heartbeat !== undefined) clearInterval(heartbeat);
+    heartbeat = undefined;
+    beatCall = undefined;
+  }
+
   function beat(): void {
+    const id = beatCall;
+    if (id === undefined) return;
     const a = active;
-    if (a === undefined) return;
     api
-      .callState({ call: a.call, mic, cam, screen: screenTrack !== undefined })
+      .callState({ call: id, mic, cam, screen: screenTrack !== undefined })
       .then((r) => {
-        if (active !== a) return;
-        if (!r.ok && (r.error === "unknown-call" || r.error === "not-owner")) lost();
+        if (beatCall !== id || active !== a) return;
+        if (!r.ok && (r.error === "unknown-call" || r.error === "not-owner")) {
+          if (a === undefined) stopHeartbeat();
+          else lost();
+        }
       })
       .catch(() => {
-        if (active === a) lost();
+        if (beatCall !== id || active !== a) return;
+        if (a === undefined) stopHeartbeat();
+        else lost();
       });
   }
 
@@ -249,8 +272,7 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
     const held = buffered;
     buffered = [];
     for (const e of held) onEvent(e);
-    if (heartbeat !== undefined) clearInterval(heartbeat);
-    heartbeat = setInterval(beat, HEARTBEAT_MS);
+    startHeartbeat(call);
     sendState();
   }
 
@@ -296,9 +318,13 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
         setError(ERROR_COPY[r.error]);
         return;
       }
+      // The call exists now: the daemon's liveness check starts once it connects, which may
+      // happen while the user is still in the camera/microphone prompt.
+      if (!disposed) startHeartbeat(r.call);
       const stream = disposed ? undefined : await openMedia(true, kind === "video");
       if (stream === undefined || disposed) {
         stopStream(stream);
+        stopHeartbeat();
         buffered = [];
         void api.callHangup({ call: r.call }).catch(noop);
         return;
@@ -312,8 +338,7 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
   }
 
   function teardown(): void {
-    if (heartbeat !== undefined) clearInterval(heartbeat);
-    heartbeat = undefined;
+    stopHeartbeat();
     for (const p of peers.values()) closePeer(p);
     peers.clear();
     stopStream(local);
@@ -819,7 +844,7 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
     dispose() {
       hangup();
       disposed = true;
-      if (heartbeat !== undefined) clearInterval(heartbeat);
+      stopHeartbeat();
       if (bannerTimer !== undefined) clearTimeout(bannerTimer);
       deps.host.removeEventListener("pagehide", onUnload);
       deps.host.removeEventListener("beforeunload", onUnload);

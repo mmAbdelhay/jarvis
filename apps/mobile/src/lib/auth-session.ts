@@ -32,6 +32,8 @@ import type { SecureStore } from "./secure-store";
 export const REFRESH_TOKEN_KEY = "jarvis.refresh";
 /** Refresh once this fraction of the access token's lifetime has passed. */
 export const REFRESH_AT_FRACTION = 0.8;
+/** While a call is live, the touch clock is refreshed this often. */
+export const CALL_TOUCH_MS = 30_000;
 /** An access token this close to expiry is not worth resuming with. */
 const RESUME_MARGIN_MS = 5_000;
 /** Clamp for the lifetime read off `accessExpiresAt` (laptop clock): a
@@ -157,6 +159,10 @@ export type AuthSession = {
   forget(): Promise<void>;
   /** A user interaction: restarts the idle window. */
   touch(): void;
+  /** B2: a call is live on this phone (true) or ended (false). While live the
+   *  idle lock is suspended: the call counts as activity, refreshed every
+   *  CALL_TOUCH_MS, and a return to the foreground never idle-locks. */
+  setCallActive(active: boolean): void;
   setAppActive(active: boolean): void;
   setIdleMs(ms: number): void;
   dispose(): void;
@@ -231,6 +237,8 @@ export function createAuthSession(deps: AuthSessionDeps): AuthSession {
   let refreshTimer: unknown;
   let idleTimer: unknown;
   let lastActivityAt = deps.clock.now();
+  let callActive = false;
+  let callTimer: unknown;
   let refreshing: Promise<UnlockOutcome> | undefined;
   let disposed = false;
   // Bumped whenever the session is dropped (idle lock, logout, a revoked
@@ -272,6 +280,7 @@ export function createAuthSession(deps: AuthSessionDeps): AuthSession {
     idleTimer = deps.clock.setTimeout(
       () => {
         idleTimer = undefined;
+        if (callActive) touch();
         if (deps.clock.now() - lastActivityAt >= idleMs) idleLock();
         else armIdleTimer();
       },
@@ -676,8 +685,30 @@ export function createAuthSession(deps: AuthSessionDeps): AuthSession {
     lastActivityAt = deps.clock.now();
   }
 
+  function armCallTouch(): void {
+    callTimer = deps.clock.setTimeout(() => {
+      callTimer = undefined;
+      if (!callActive || disposed) return;
+      touch();
+      armCallTouch();
+    }, CALL_TOUCH_MS);
+  }
+
+  function setCallActive(active: boolean): void {
+    if (active === callActive) return;
+    callActive = active;
+    if (callTimer !== undefined) deps.clock.clearTimeout(callTimer);
+    callTimer = undefined;
+    // Either way the idle window restarts now: at a call's end, the owner was just on it.
+    touch();
+    if (active && !disposed) armCallTouch();
+    armIdleTimer();
+  }
+
   function setAppActive(active: boolean): void {
     if (!active) return;
+    // A call kept running in the background (a screen share): that was activity.
+    if (callActive) touch();
     // Timers may not have run while suspended: check both deadlines now.
     if (access !== undefined && deps.clock.now() - lastActivityAt >= idleMs) idleLock();
     // A return to the foreground may raise the device-owner check itself
@@ -700,6 +731,8 @@ export function createAuthSession(deps: AuthSessionDeps): AuthSession {
 
   function dispose(): void {
     disposed = true;
+    if (callTimer !== undefined) deps.clock.clearTimeout(callTimer);
+    callTimer = undefined;
     dropSession();
     unsubscribeState();
     unsubscribePush();
@@ -722,6 +755,7 @@ export function createAuthSession(deps: AuthSessionDeps): AuthSession {
     logout,
     forget,
     touch,
+    setCallActive,
     setAppActive,
     setIdleMs,
     dispose,

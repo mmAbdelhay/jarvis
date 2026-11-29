@@ -329,6 +329,45 @@ describe("collab sqlite store", () => {
       return file;
     };
 
+    it("repairs an early v7 whose call_history lacks caller", () => {
+      const file = make(6);
+      const raw = new DatabaseSync(file);
+      raw.exec(`
+        CREATE TABLE call_history (call TEXT PRIMARY KEY, direction TEXT NOT NULL,
+          peer TEXT NOT NULL, members TEXT NOT NULL, kind TEXT NOT NULL, outcome TEXT NOT NULL,
+          startedAt INTEGER NOT NULL, endedAt INTEGER NOT NULL);
+        CREATE TABLE call_prefs (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+        INSERT INTO call_history VALUES ('${"a".repeat(22)}','in','gaber','gaber,me','audio','missed',1,2);
+        INSERT INTO call_history VALUES ('${"b".repeat(22)}','out','gaber','gaber,me','video','completed',3,4);
+        PRAGMA user_version = 7;
+      `);
+      raw.close();
+      const s = createSqliteCollabStore(file);
+      expect(s.callHistory(10).map((r) => [r.call[0], r.caller])).toEqual([
+        ["b", ""],
+        ["a", "gaber"],
+      ]);
+      // The upsert's conflict target works on the repaired table.
+      const row = {
+        call: "c".repeat(22),
+        caller: "gaber",
+        direction: "in" as const,
+        peer: "gaber",
+        members: "gaber,me",
+        kind: "audio" as const,
+        outcome: "missed" as const,
+        startedAt: 5,
+        endedAt: 6,
+      };
+      s.putCallHistory(row);
+      s.putCallHistory({ ...row, outcome: "completed" });
+      expect(s.callHistory(10)).toHaveLength(3);
+      expect(s.callHistory(10)[0]?.outcome).toBe("completed");
+      s.close();
+      // Reopening is a no-op.
+      createSqliteCollabStore(file).close();
+    });
+
     for (const version of [1, 2, 3, 4, 5, 6]) {
       it(`migrates v${version} without losing rows`, () => {
         const s = createSqliteCollabStore(make(version));

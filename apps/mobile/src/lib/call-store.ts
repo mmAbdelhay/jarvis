@@ -135,6 +135,8 @@ export type CallEvent =
       sess?: string;
       iceServers: IceServerConfig[];
       peers: number;
+      /** A re-push this device asked for: ignored if it already has this peer. */
+      repair?: true;
     }
   | { type: "unpair"; call: string; owner: string; with: string }
   | {
@@ -169,6 +171,7 @@ export type CallError =
   | "bad-sdp"
   | "ice-limit"
   | "screen-busy"
+  | "share-unreachable"
   | "rate-limited";
 
 /** R-B2-2: 720p/30 by default, 360p once the call has 3 or more people (2+ remote peers). */
@@ -185,6 +188,8 @@ export const VIDEO_LOW: VideoQuality = {
 const LOW_AT_PEERS = 2;
 /** The laptop ends a call whose owning device has been silent for 30 s. */
 export const HEARTBEAT_MS = 10_000;
+/** A dropped bridge gets this long to come back before the call's media is torn down. */
+export const RECONNECT_GRACE_MS = 10_000;
 /** The daemon's own caps; sending more would only be refused. */
 export const MAX_ICE = 64;
 const MAX_SDP_BYTES = 64 * 1024;
@@ -220,6 +225,7 @@ const CALL_ERRORS = new Set<string>([
   "bad-sdp",
   "ice-limit",
   "screen-busy",
+  "share-unreachable",
   "rate-limited",
 ]);
 
@@ -244,6 +250,7 @@ export const ERROR_KEY: Record<CallError, MessageKey> = {
   "bad-sdp": "call.err.setup",
   "ice-limit": "call.err.setup",
   "screen-busy": "call.err.screen-busy",
+  "share-unreachable": "call.err.share-unreachable",
   "rate-limited": "call.err.setup",
 };
 
@@ -399,6 +406,7 @@ export function parseCallEvent(v: unknown): CallEvent | undefined {
         ...(v.sess === undefined ? {} : { sess: v.sess }),
         iceServers,
         peers,
+        ...(v.repair === true ? { repair: true as const } : {}),
       };
     }
     case "unpair":
@@ -563,6 +571,8 @@ export function createCallStore(deps: {
   appState?: AppStateLike;
   setTimeout?: (fn: () => void, ms: number) => unknown;
   clearTimeout?: (handle: unknown) => void;
+  /** A call started (true) or ended (false) on this phone: the idle lock pauses meanwhile. */
+  onCallActive?: (active: boolean) => void;
 }): CallStore {
   const { client, media } = deps;
   const startTimer = deps.setTimeout ?? ((fn, ms) => setTimeout(fn, ms));
@@ -578,6 +588,7 @@ export function createCallStore(deps: {
   let banner: MessageKey | undefined;
   let bannerTimer: unknown;
   let heartbeat: unknown;
+  let grace: unknown;
   let active: Active | undefined;
   let pending = 0;
   let buffered: CallEvent[] = [];
@@ -696,12 +707,42 @@ export function createCallStore(deps: {
       if (e) onEvent(e);
     });
     client.subscribe("call:event");
+    if (active !== undefined) client.pinSubscription?.("call:event", true);
     unsubscribeState = client.onState((s) => {
-      if (s === "open") loadAll();
-      // The bridge is gone: the laptop can no longer relay for us, so drop the media now.
-      else lost();
+      if (s === "open") {
+        stopGrace();
+        // Back (a reconnect, or the app's return to the foreground): re-sync, re-pair.
+        loadAll(true);
+        return;
+      }
+      // A locked connection (the idle lock, paused during a call anyway, or the laptop's
+      // own) is still a connection: the call stays up and resyncs on unlock.
+      if (s === "locked") {
+        stopGrace();
+        return;
+      }
+      // A brief reconnect gets a grace period before the media goes.
+      if (s === "reconnecting" || s === "connecting" || s === "authenticating") {
+        armGrace();
+        return;
+      }
+      // Unpaired, incompatible, closed: the laptop can no longer relay for us.
+      lost();
     });
     loadAll();
+  }
+
+  function armGrace(): void {
+    if (active === undefined || grace !== undefined) return;
+    grace = startTimer(() => {
+      grace = undefined;
+      lost();
+    }, RECONNECT_GRACE_MS);
+  }
+
+  function stopGrace(): void {
+    if (grace !== undefined) stopTimer(grace);
+    grace = undefined;
   }
 
   function detach(): void {
@@ -715,8 +756,10 @@ export function createCallStore(deps: {
     unsubscribeState = undefined;
   }
 
-  function loadAll(): void {
+  function loadAll(resync = false): void {
     const gen = generation;
+    // Only a call we already had when the status was asked for can be judged by it.
+    const before = active;
     error = undefined;
     void Promise.all([
       call("call:status").then((r) => {
@@ -739,8 +782,38 @@ export function createCallStore(deps: {
     ]).then(() => {
       if (!attached || gen !== generation) return;
       phase = "ready";
+      if (resync && before !== undefined && active === before) resyncActive();
       emit();
     });
+  }
+
+  /** After a reconnect or resume: drop a call that ended meanwhile, close peers that left,
+   *  and ask the laptop to re-push the pairs we missed. */
+  function resyncActive(): void {
+    const a = active;
+    if (a === undefined || error !== undefined) return;
+    const v = views.get(a.call);
+    if (v === undefined || v.phase === "ended") {
+      lost();
+      return;
+    }
+    for (const p of [...peers.values()]) {
+      if (v.status[p.with] === "joined") continue;
+      closePeer(p);
+      peers.delete(p.with);
+    }
+    setQuality(peers.size);
+    const missing = v.members.filter(
+      (m) => m !== v.self && v.status[m] === "joined" && !peers.has(m),
+    );
+    if (missing.length === 0) return;
+    void call("call:state", {
+      call: a.call,
+      mic,
+      cam,
+      screen: screenTrack !== undefined,
+      repair: missing,
+    }).catch(noop);
   }
 
   function activeContacts(list: Contact[]): CallContact[] {
@@ -815,7 +888,9 @@ export function createCallStore(deps: {
     }).then((r) => {
       if (active !== a) return;
       if (!r.ok) {
-        if (r.error.kind === "offline" || r.error.kind === "timeout") lost();
+        // While reconnecting (or locked) the state handler's grace decides, not one lost beat.
+        if ((r.error.kind === "offline" || r.error.kind === "timeout") && client.state() === "open")
+          lost();
         return;
       }
       const v = r.value;
@@ -830,6 +905,9 @@ export function createCallStore(deps: {
     mic = stream.getAudioTracks().length > 0;
     cam = camTrack !== undefined;
     active = { call: callId, owner, kind };
+    // Hang-ups and signals still reach a backgrounded screen share.
+    client.pinSubscription?.("call:event", true);
+    deps.onCallActive?.(true);
     const held = buffered;
     buffered = [];
     for (const e of held) onEvent(e);
@@ -877,6 +955,11 @@ export function createCallStore(deps: {
   function teardown(): void {
     if (heartbeat !== undefined) stopTimer(heartbeat);
     heartbeat = undefined;
+    stopGrace();
+    if (active !== undefined) {
+      client.pinSubscription?.("call:event", false);
+      deps.onCallActive?.(false);
+    }
     for (const p of peers.values()) closePeer(p);
     peers.clear();
     stopStream(local);
@@ -933,6 +1016,8 @@ export function createCallStore(deps: {
 
   function onPair(e: Extract<CallEvent, { type: "pair" }>): void {
     const old = peers.get(e.with);
+    // A repair we asked for that crossed the original pair: keep the peer we have.
+    if (old !== undefined && e.repair === true) return;
     if (old !== undefined) closePeer(old);
     const pc = media.createPeer(e.iceServers);
     const p: Peer = {

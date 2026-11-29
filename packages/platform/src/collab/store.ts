@@ -169,10 +169,44 @@ function toRequest(r: Omit<PendingRequest, "name"> & { name: string | null }): P
   return name === null ? rest : { ...rest, name };
 }
 
+/**
+ * An early call_history (keyed by `call` alone) lacks `caller`: add it, fill it for incoming
+ * calls (the caller is the peer; outgoing rows were our own, kept as ""), and give the
+ * upsert's ON CONFLICT (call, caller) the unique index it needs. A no-op on the current shape.
+ */
+function hasTable(db: DatabaseSync, name: string): boolean {
+  return (
+    db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !==
+    undefined
+  );
+}
+
+function guardCallHistoryColumns(db: DatabaseSync): void {
+  const columns = db.prepare("PRAGMA table_info(call_history)").all() as { name: string }[];
+  if (columns.some((c) => c.name === "caller")) return;
+  db.exec(`
+    ALTER TABLE call_history ADD COLUMN caller TEXT NOT NULL DEFAULT '';
+    UPDATE call_history SET caller = peer WHERE direction = 'in';
+    CREATE UNIQUE INDEX IF NOT EXISTS call_history_key ON call_history (call, caller);
+  `);
+}
+
 function migrate(db: DatabaseSync): void {
   const row = db.prepare("PRAGMA user_version").get() as { user_version: number } | undefined;
   const version = row?.user_version ?? 0;
-  if (version >= SCHEMA_VERSION) return;
+  if (version > SCHEMA_VERSION) return;
+  if (version === SCHEMA_VERSION) {
+    if (!hasTable(db, "call_history")) return;
+    db.exec("BEGIN");
+    try {
+      guardCallHistoryColumns(db);
+      db.exec("COMMIT");
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+    return;
+  }
   db.exec("BEGIN");
   try {
     if (version < 1) {
@@ -302,6 +336,7 @@ function migrate(db: DatabaseSync): void {
           value TEXT NOT NULL
         );
       `);
+      guardCallHistoryColumns(db);
     }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     db.exec("COMMIT");

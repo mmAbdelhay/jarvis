@@ -63,12 +63,17 @@ media is peer-to-peer, the contacts you call learn your IP addresses.
   contacts and recent history. The phone calls one person at a time, voice
   first; turn the camera on during the call. Leaving the screen or sending the
   app to the background hangs up — except while you share your screen, when
-  the call keeps running in the background.
+  the call keeps running in the background and keeps receiving call events.
+  The phone's idle lock is paused while a call is live.
 - **A call on another device** (or left behind by a crash) shows as "In a call
   on another device" with a **Hang up** button. The device holding a call
   checks in with the daemon every 10 s; after 30 s without a check-in the
-  daemon ends the call, and a device that loses its daemon (or phone bridge)
-  drops the call's media at once.
+  daemon ends the call. A phone sharing its screen in the background (where
+  Android pauses its timers) counts as checked in while its bridge stays
+  connected, for up to 2 hours. A phone whose bridge drops gets 10 s to
+  reconnect before it drops the call's media; when it is back (or returns to
+  the foreground) it re-syncs and asks the daemon to re-send any peer
+  connection it missed. A desktop that loses its daemon drops the media at once.
 - **Do not disturb** (the Calls settings section on the desktop, the switch on
   the phone's Calls screen) declines every ring as "unavailable".
 - Screen share works on the desktop and on Android. On iOS it needs the
@@ -83,7 +88,8 @@ media is peer-to-peer, the contacts you call learn your IP addresses.
   notification; `plugins/android-screen-share.cjs` turns it on and adds the
   `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_MEDIA_PROJECTION` and
   `POST_NOTIFICATIONS` permissions). One person shares at a time; the daemon
-  of the person who started the call decides who.
+  of the person who started the call decides who. If that daemon can't be
+  reached, sharing fails with "Couldn't reach the call host to start sharing".
 - `react-native-webrtc` is native code: the phone needs a new development
   build or EAS build before calls work; Expo Go cannot run it. It is pinned to
   124.0.8; moving to 155.x (a new major) needs a native build test first.

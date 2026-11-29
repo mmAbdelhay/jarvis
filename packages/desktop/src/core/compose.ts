@@ -34,7 +34,7 @@ import { basename, dirname, join } from "node:path";
 import { createBroadcaster, type Broadcaster, type PushSink } from "../broadcast.js";
 import { createHostLink, type DesktopHost } from "./host-link.js";
 import { faviconIntake, type FaviconIntake } from "./favicon-intake.js";
-import { createDispatchTable, type DispatchTable } from "../dispatch.js";
+import { createDispatchTable, type DispatchTable, remoteCallOrigin } from "../dispatch.js";
 import { createCollabCalls } from "./collab-calls.js";
 import { createCollabService, randomInviteNonce } from "./collab-service.js";
 import { createRoomsAgents, type RoomsAgents } from "./rooms-agents.js";
@@ -1500,6 +1500,8 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     // are (remote-access.ts's own per-device cleanup).
     onDeviceDisconnected: (deviceId) => {
       followers.unfollowOwnedBy(deviceId);
+      // B2: a silent phone that was sharing its screen is only kept alive by its bridge socket.
+      calls.ownerDisconnected(remoteCallOrigin(deviceId));
     },
     // M9 Task 3: a revoked device's staged files and quota reservation
     // are reclaimed here — never on a plain disconnect, which leaves them
@@ -2167,6 +2169,10 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     // payload's push kind "call" only makes a tap open the phone's call screen.
     notify: (body) => notifyCollab(body, body, "call"),
     now: () => Date.now(),
+    // Only the authenticated device behind the origin; the desktop origin never matches.
+    ownerConnected: (origin) =>
+      origin.startsWith("remote:") &&
+      remoteAccess.isDeviceConnected(origin.slice("remote:".length)),
     log: (line) => console.error(`[collab] ${line}`),
   });
   const collab = createCollabService({

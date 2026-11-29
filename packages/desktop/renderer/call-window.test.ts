@@ -680,6 +680,18 @@ describe("screen share", () => {
     expect(t.devices.getDisplayMedia).not.toHaveBeenCalled();
   });
 
+  it("says the call host was unreachable when the share claim timed out", async () => {
+    const t = await accepted();
+    t.api.callState.mockResolvedValueOnce({ ok: false, error: "share-unreachable" } as never);
+    t.click("Share screen");
+    await flush();
+    t.click("Entire screen");
+    await flush();
+    expect(t.tracks.at(-1)!.stopped).toBe(true);
+    expect(t.root.textContent).toContain("Couldn't reach the call host to start sharing");
+    expect(t.root.textContent).not.toContain("Someone else is sharing");
+  });
+
   it("stops the screen when someone else is already sharing", async () => {
     const t = await accepted();
     t.api.callState.mockResolvedValueOnce({ ok: false, error: "screen-busy" } as never);
@@ -712,6 +724,31 @@ describe("placing a call", () => {
     });
     expect(t.root.textContent).toContain("@alice");
     expect(t.root.textContent).toContain("ringing");
+  });
+
+  it("beats for the new call while the camera prompt is still open", async () => {
+    vi.useFakeTimers();
+    const t = setup();
+    let grant: (s: FakeStream) => void = () => {};
+    t.devices.getUserMedia.mockImplementationOnce(
+      () => new Promise<FakeStream>((resolve) => (grant = resolve)),
+    );
+    const starting = t.win.start(["alice"], "audio");
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(
+      (t.api.callState.mock.calls as unknown as [{ call: string }][]).map((c) => c[0].call),
+    ).toEqual([CALL, CALL]);
+    grant(new FakeStream([new FakeTrack("audio")]));
+    await starting;
+  });
+
+  it("stops beating when the camera is refused and the new call is hung up", async () => {
+    vi.useFakeTimers();
+    const t = setup();
+    t.api.callArmMedia.mockResolvedValueOnce(false);
+    await t.win.start(["alice"], "video");
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(t.api.callState).not.toHaveBeenCalled();
   });
 
   it("opens no media and explains a refused start", async () => {

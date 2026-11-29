@@ -406,6 +406,36 @@ describe("auth-session: idle lock", () => {
     expect(session.get().lockCause).toBe("idle");
   });
 
+  it("a live call suspends the idle lock; the window restarts when it ends", async () => {
+    const { clock, double, session } = setup();
+    await session.unlockWithPassword("pw");
+    session.setCallActive(true);
+    clock.advance(IDLE * 3);
+    await flush();
+    expect(double.rpc.state()).toBe("open");
+    session.setCallActive(false);
+    clock.advance(IDLE - 1000);
+    await flush();
+    expect(double.rpc.state()).toBe("open");
+    clock.advance(1000);
+    await flush();
+    expect(double.rpc.state()).toBe("locked");
+    expect(session.get().lockCause).toBe("idle");
+  });
+
+  it("returning to the foreground from a call that ran in the background does not lock", async () => {
+    const { clock, double, session } = setup();
+    await session.unlockWithPassword("pw");
+    session.setCallActive(true);
+    // Android pauses JS timers in the background: time moves, nothing fires.
+    session.setAppActive(false);
+    (clock as unknown as { now: () => number }).now = () => IDLE * 4;
+    session.setAppActive(true);
+    await flush();
+    expect(double.rpc.state()).toBe("open");
+    expect(session.get().lockedLocally).toBe(false);
+  });
+
   it("setIdleMs changes the window", async () => {
     const { clock, double, session } = setup();
     await session.unlockWithPassword("pw");

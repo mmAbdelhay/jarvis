@@ -20,6 +20,7 @@ import {
   isSessionState,
   parseDeviceSignal,
   parseMediaState,
+  parseRepairList,
   parseStartRequest,
   ROLES,
   type HandleOptions,
@@ -361,8 +362,11 @@ function collabString(input: unknown, field: string): string {
 }
 
 /** The device a call request came from; collab-calls lets only that device signal. */
+/** The call origin of a paired phone (collab-calls keys call ownership by it). */
+export const remoteCallOrigin = (deviceId: string): string => `remote:${deviceId}`;
+
 function callOrigin(origin: Origin): string {
-  return origin.kind === "remote" ? `remote:${origin.deviceId}` : "desktop";
+  return origin.kind === "remote" ? remoteCallOrigin(origin.deviceId) : "desktop";
 }
 
 function callId(input: unknown): string {
@@ -1064,8 +1068,13 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
     "call:state": async ([input], origin) => {
       const o = (input ?? {}) as Record<string, unknown>;
       const media = parseMediaState({ mic: o["mic"], cam: o["cam"], screen: o["screen"] });
-      if (!media || Object.keys(o).length !== 4) throw new Error("Invalid state");
-      return deps.calls.state(callOrigin(origin), callId(input), media);
+      // Optional `repair`: the members whose pair this device missed (see CollabCalls.state).
+      const repair = o["repair"] === undefined ? undefined : parseRepairList(o["repair"]);
+      const keys = Object.keys(o).length - (o["repair"] === undefined ? 0 : 1);
+      if (!media || keys !== 4 || (o["repair"] !== undefined && !repair)) {
+        throw new Error("Invalid state");
+      }
+      return deps.calls.state(callOrigin(origin), callId(input), media, repair);
     },
     "call:status": () => deps.calls.status(),
     "call:setDnd": async ([input]) => {

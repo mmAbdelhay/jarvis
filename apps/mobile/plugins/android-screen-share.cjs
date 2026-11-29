@@ -20,11 +20,35 @@ const PERMISSIONS = [
 const IMPORT = "com.oney.WebRTCModule.WebRTCModuleOptions";
 const FLAG = "WebRTCModuleOptions.getInstance().enableMediaProjectionService = true";
 
-/** MainApplication source with the import and the flag added (idempotent). */
+// Only the exact assignment counts; a comment or another mention of the name does not.
+const ASSIGNMENT =
+  /(WebRTCModuleOptions\.getInstance\(\)\.enableMediaProjectionService[ \t]*=[ \t]*)(true|false)\b/;
+const IMPORT_LINE = /^import com\.oney\.WebRTCModule\.WebRTCModuleOptions;?[ \t]*$/m;
+
+/** Adds `import ${IMPORT}` after the package line unless it is already there. */
+function withImport(src, end) {
+  if (IMPORT_LINE.test(src)) return src;
+  const pkg = /^package [\w.]+;?[ \t]*$/m.exec(src);
+  if (pkg === null) throw new Error("android-screen-share: no package line in MainApplication");
+  const after = pkg.index + pkg[0].length;
+  return `${src.slice(0, after)}\n\nimport ${IMPORT}${end}${src.slice(after)}`;
+}
+
+/**
+ * MainApplication source with the import and the flag set (idempotent). An existing
+ * `= false` assignment is flipped to true rather than left in place.
+ */
 function enableMediaProjection(src, language) {
-  if (src.includes("enableMediaProjectionService")) return src;
   const java = language === "java";
   const end = java ? ";" : "";
+  const existing = ASSIGNMENT.exec(src);
+  if (existing !== null) {
+    const flipped =
+      existing[2] === "true"
+        ? src
+        : `${src.slice(0, existing.index)}${existing[1]}true${src.slice(existing.index + existing[0].length)}`;
+    return withImport(flipped, end);
+  }
   const pkg = /^package [\w.]+;?[ \t]*$/m.exec(src);
   if (pkg === null) throw new Error("android-screen-share: no package line in MainApplication");
   const call = java ? /super\.onCreate\(\);/ : /super\.onCreate\(\)/;
@@ -34,8 +58,7 @@ function enableMediaProjection(src, language) {
   const indent = /([ \t]*)$/.exec(src.slice(0, found.index))?.[1] ?? "    ";
   const at = found.index + found[0].length;
   const withFlag = `${src.slice(0, at)}\n${indent}${FLAG}${end}${src.slice(at)}`;
-  const after = pkg.index + pkg[0].length;
-  return `${withFlag.slice(0, after)}\n\nimport ${IMPORT}${end}${withFlag.slice(after)}`;
+  return withImport(withFlag, end);
 }
 
 function withAndroidScreenShare(config) {

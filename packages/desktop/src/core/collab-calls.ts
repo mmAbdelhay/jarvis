@@ -52,8 +52,17 @@ const RING_RATE_WINDOW_MS = 60_000;
 export const CALL_HEARTBEAT_MS = 10_000;
 /** ...and the call ends when it has been silent this long (a crashed or cut-off device). */
 export const CALL_LIVENESS_MS = 30_000;
+/**
+ * Android pauses JS timers in the background, so a phone sharing its screen stops beating.
+ * While that device's authenticated bridge socket stays up and its last state was
+ * screen:true, the call lives on — for at most this long after its last real heartbeat.
+ */
+export const SCREEN_BRIDGE_MAX_MS = 2 * 60 * 60_000;
 /** Offers and answers per session in each direction (no renegotiation: 1 is the norm). */
 export const SDP_PER_SESSION_MAX = 2;
+/** Re-pushes of one pair a device may ask for (call:state `repair`). */
+export const REPAIRS_PER_SESSION_MAX = 2;
+const INBOX_MAX = 2 * SDP_PER_SESSION_MAX + MAX_ICE_PER_SESSION;
 /** Media-state frames a second: per session inbound, per call outbound. */
 export const STATE_RATE_MAX = 5;
 const STATE_RATE_WINDOW_MS = 1_000;
@@ -94,6 +103,8 @@ export type CallEvent =
       iceServers: IceServer[];
       /** Peers this device will have once this one joins (the mesh downgrades at 3+). */
       peers: number;
+      /** A re-push the device asked for (call:state `repair`): ignored if it has this peer. */
+      repair?: true;
     }
   | { type: "unpair"; call: string; owner: string; with: string }
   | {
@@ -123,6 +134,8 @@ export type CallError =
   | "bad-sdp"
   | "ice-limit"
   | "screen-busy"
+  /** The call host's daemon did not answer a screen-share request in time. */
+  | "share-unreachable"
   | "rate-limited";
 export type CallOk = { ok: true } | { ok: false; error: CallError };
 
@@ -145,6 +158,9 @@ export type CallsDeps = {
   /** Desktop notification plus phone push; the text is "@login is calling", never more. */
   notify(body: string): void;
   now(): number;
+  /** Whether the device behind a call origin (`remote:<deviceId>`) has its authenticated
+   *  bridge socket connected right now. The desktop origin never counts. */
+  ownerConnected?(origin: string): boolean;
   verify?(publicSsh: string, data: string, sig: string): boolean;
   randomId?(): string;
   timers?: Timers;
@@ -159,11 +175,14 @@ export type CollabCalls = {
   decline(origin: string, call: string): Promise<CallOk>;
   hangup(origin: string, call: string): Promise<CallOk>;
   signal(origin: string, call: string, sess: string, signal: DeviceSignal): Promise<CallOk>;
-  state(origin: string, call: string, media: MediaState): Promise<CallOk>;
+  /** `repair`: joined members the device has no peer for (it missed their pair while away). */
+  state(origin: string, call: string, media: MediaState, repair?: string[]): Promise<CallOk>;
   status(): CallStatus;
   setDnd(on: boolean): CallStatus;
   /** Ends the part of every call with members who are no longer active contacts (block/remove). */
   reconcile(): void;
+  /** The bridge socket of the device behind `origin` closed: re-check its calls' liveness now. */
+  ownerDisconnected(origin: string): void;
   /** Hangs up every call and stops the timers (daemon shutdown). */
   close(): void;
 };
@@ -175,7 +194,12 @@ type Session = {
   sdpIn: { offer: number; answer: number };
   sdpOut: { offer: number; answer: number };
   stateIn: number[];
+  offerer: boolean;
+  /** The signals pushed to the device for this session, kept for a repair (capped). */
+  inbox: Extract<CallEvent, { type: "signal" }>[];
+  repairs: number;
 };
+type ShareVerdict = "granted" | "busy" | "unreachable";
 type Live = {
   call: Call;
   startedAt: number;
@@ -184,16 +208,21 @@ type Live = {
   /** Liveness: the owning device's last call:state, and the timer that checks it. */
   lastBeat: number;
   beatTimer?: unknown;
+  /** The owning device's last granted state had screen:true. */
+  ownerScreen: boolean;
   sessions: Map<string, Session>;
   media: Record<string, MediaState>;
   stateOut: number[];
   /** Who holds the call's one screen-share slot ("" nobody), as the arbiter last said. */
   sharer: string;
   /** Our pending request to the arbiter for the slot. */
-  shareWait?: { done(granted: boolean): void; promise: Promise<boolean>; timer: unknown };
+  shareWait?: { done(r: ShareVerdict): void; promise: Promise<ShareVerdict>; timer: unknown };
 };
 
-const newSession = (): Session => ({
+const newSession = (offerer: boolean): Session => ({
+  offerer,
+  inbox: [],
+  repairs: 0,
   iceIn: 0,
   iceOut: 0,
   sdpIn: { offer: 0, answer: 0 },
@@ -319,10 +348,47 @@ export function createCollabCalls(deps: CallsDeps): CollabCalls {
     const live = calls.get(id);
     if (live?.timer !== undefined) timers.clearTimeout(live.timer);
     if (live?.beatTimer !== undefined) timers.clearTimeout(live.beatTimer);
-    live?.shareWait?.done(false);
+    live?.shareWait?.done("unreachable");
     calls.delete(id);
     ended.push(id);
     if (ended.length > ENDED_MAX) ended.shift();
+  }
+
+  function pushPair(live: Live, peer: string, session: Session, repair: boolean): void {
+    if (!live.owner) return;
+    const c = live.call;
+    deps.push({
+      type: "pair",
+      call: c.id,
+      owner: live.owner.token,
+      with: peer,
+      offerer: session.offerer,
+      ...(session.sess && session.offerer ? { sess: session.sess } : {}),
+      iceServers: deps.iceServers(),
+      peers: c.members.filter((m) => m !== c.self && c.status[m] === "joined").length,
+      ...(repair ? { repair: true as const } : {}),
+    });
+  }
+
+  function pushSignal(session: Session, event: Extract<CallEvent, { type: "signal" }>): void {
+    if (session.inbox.length < INBOX_MAX) session.inbox.push(event);
+    deps.push(event);
+  }
+
+  /** Re-pushes the pairs a device missed (e.g. its bridge was down), then what it was sent since. */
+  function repairPairs(live: Live, logins: readonly string[]): void {
+    const c = live.call;
+    for (const login of new Set(logins)) {
+      const session = live.sessions.get(login);
+      if (!session || c.status[login] !== "joined") continue;
+      if (session.repairs >= REPAIRS_PER_SESSION_MAX) {
+        logOnce("repair-limit", "call: refused a pair repair (limit)");
+        continue;
+      }
+      session.repairs++;
+      pushPair(live, login, session, true);
+      for (const event of session.inbox) deps.push(event);
+    }
   }
 
   /** Runs one state-machine step and carries out its effects. */
@@ -342,21 +408,10 @@ export function createCollabCalls(deps: CallsDeps): CollabCalls {
           break;
         case "pair": {
           const offerer = isOfferer(c.self, e.with);
-          const session = newSession();
+          const session = newSession(offerer);
           if (offerer) session.sess = newId();
           live.sessions.set(e.with, session);
-          if (live.owner) {
-            deps.push({
-              type: "pair",
-              call: c.id,
-              owner: live.owner.token,
-              with: e.with,
-              offerer,
-              ...(session.sess ? { sess: session.sess } : {}),
-              iceServers: deps.iceServers(),
-              peers: c.members.filter((m) => m !== c.self && c.status[m] === "joined").length,
-            });
-          }
+          pushPair(live, e.with, session, false);
           break;
         }
         case "unpair":
@@ -402,6 +457,7 @@ export function createCollabCalls(deps: CallsDeps): CollabCalls {
         if (live.call.phase !== "connected") live.lastBeat = Math.max(live.lastBeat, now);
         const idle = now - live.lastBeat;
         if (idle >= CALL_LIVENESS_MS) {
+          if (bridgeKeepsAlive(live, now)) return check(CALL_LIVENESS_MS);
           deps.log?.("call: the device holding the call went silent; ending it");
           apply(live, { t: "local-hangup" });
           return;
@@ -411,6 +467,14 @@ export function createCollabCalls(deps: CallsDeps): CollabCalls {
     };
     if (live.beatTimer !== undefined) timers.clearTimeout(live.beatTimer);
     check(CALL_LIVENESS_MS);
+  }
+
+  /** A silent owner sharing its screen counts as alive while its bridge socket is up. */
+  function bridgeKeepsAlive(live: Live, now: number): boolean {
+    const origin = live.owner?.origin;
+    if (origin === undefined || !live.ownerScreen) return false;
+    if (now - live.lastBeat >= SCREEN_BRIDGE_MAX_MS) return false;
+    return deps.ownerConnected?.(origin) === true;
   }
 
   /** The member whose daemon grants the screen-share slot: the creator while in the call,
@@ -429,33 +493,33 @@ export function createCollabCalls(deps: CallsDeps): CollabCalls {
   }
 
   /** Asks for the share slot: granted at once by our own daemon when we are the arbiter. */
-  async function claimShare(live: Live): Promise<boolean> {
+  async function claimShare(live: Live): Promise<ShareVerdict> {
     const c = live.call;
-    if (live.sharer === c.self) return true;
-    if (live.sharer !== "" && c.status[live.sharer] === "joined") return false;
+    if (live.sharer === c.self) return "granted";
+    if (live.sharer !== "" && c.status[live.sharer] === "joined") return "busy";
     const arb = arbiter(c);
-    if (arb === undefined) return false;
+    if (arb === undefined) return "busy";
     if (arb === c.self) {
       live.sharer = c.self;
       broadcastSharer(live);
-      return true;
+      return "granted";
     }
     if (!live.shareWait) {
-      let done: (granted: boolean) => void = () => {};
-      const promise = new Promise<boolean>((resolve) => {
+      let done: (r: ShareVerdict) => void = () => {};
+      const promise = new Promise<ShareVerdict>((resolve) => {
         done = resolve;
       });
       const wait = {
         promise,
         timer: undefined as unknown,
-        done(granted: boolean) {
+        done(r: ShareVerdict) {
           if (live.shareWait !== wait) return;
           live.shareWait = undefined;
           timers.clearTimeout(wait.timer);
-          done(granted);
+          done(r);
         },
       };
-      wait.timer = timers.setTimeout(() => wait.done(false), SHARE_GRANT_TIMEOUT_MS);
+      wait.timer = timers.setTimeout(() => wait.done("unreachable"), SHARE_GRANT_TIMEOUT_MS);
       live.shareWait = wait;
       void sendTo(arb, { t: "share", call: c.id, on: true });
     }
@@ -491,6 +555,7 @@ export function createCollabCalls(deps: CallsDeps): CollabCalls {
       call,
       startedAt: deps.now(),
       lastBeat: deps.now(),
+      ownerScreen: false,
       sessions: new Map(),
       media: {},
       stateOut: [],
@@ -588,12 +653,19 @@ export function createCollabCalls(deps: CallsDeps): CollabCalls {
         if (session.sdpIn[frame.t] >= SDP_PER_SESSION_MAX) return logLimited("sdp-limit", from);
         session.sdpIn[frame.t]++;
         if (!verified(from, me.login, frame)) {
-          // A forged or swapped fingerprint: drop it and end the call (it tells everyone).
           logLimited("fingerprint", from);
+          const c = live.call;
+          const others = c.members.filter((m) => m !== c.self && c.status[m] === "joined");
+          if (others.length > 1) {
+            // A group: only that member is dropped; the rest of the call goes on.
+            void sendTo(from, { t: "hangup", call: c.id });
+            return apply(live, { t: "remote-hangup", from });
+          }
+          // A forged or swapped fingerprint in a 1:1 ends it as failed (it tells the peer).
           return apply(live, { t: "peer-failed", from });
         }
         session.sess = frame.sess;
-        deps.push({
+        pushSignal(session, {
           type: "signal",
           call: live.call.id,
           owner: live.owner.token,
@@ -610,7 +682,7 @@ export function createCollabCalls(deps: CallsDeps): CollabCalls {
         }
         if (session.iceIn >= MAX_ICE_PER_SESSION) return logLimited("ice-limit", from);
         session.iceIn++;
-        deps.push({
+        pushSignal(session, {
           type: "signal",
           call: live.call.id,
           owner: live.owner.token,
@@ -653,7 +725,7 @@ export function createCollabCalls(deps: CallsDeps): CollabCalls {
           return logLimited("sharer-member", from);
         }
         live.sharer = frame.login;
-        live.shareWait?.done(frame.login === c.self);
+        live.shareWait?.done(frame.login === c.self ? "granted" : "busy");
         return;
       }
     }
@@ -777,7 +849,7 @@ export function createCollabCalls(deps: CallsDeps): CollabCalls {
       return { ok: true };
     },
 
-    async state(origin, id, media) {
+    async state(origin, id, media, repair) {
       const live = owned(origin, id);
       if (typeof live === "string") return { ok: false, error: live };
       // Every call:state is the owning device's heartbeat, even one over the rate.
@@ -786,11 +858,16 @@ export function createCollabCalls(deps: CallsDeps): CollabCalls {
         logOnce("state-out", "call: dropped a media-state update from this device (rate)");
         return { ok: false, error: "rate-limited" };
       }
+      if (repair !== undefined) repairPairs(live, repair);
       // One screen share per call, granted by the arbiter so two can't claim it at once.
       if (media.screen) {
-        if (!(await claimShare(live))) return { ok: false, error: "screen-busy" };
+        const verdict = await claimShare(live);
         if (calls.get(id) !== live) return { ok: false, error: "unknown-call" };
+        if (verdict === "busy") return { ok: false, error: "screen-busy" };
+        if (verdict === "unreachable") return { ok: false, error: "share-unreachable" };
+        live.ownerScreen = true;
       } else {
+        live.ownerScreen = false;
         releaseShare(live);
       }
       const c = live.call;
@@ -816,6 +893,16 @@ export function createCollabCalls(deps: CallsDeps): CollabCalls {
           if (c.status[m] !== "joined" && c.status[m] !== "ringing") continue;
           if (calls.get(c.id) === live) apply(live, { t: "remote-hangup", from: m });
         }
+      }
+    },
+
+    ownerDisconnected(origin) {
+      for (const live of [...calls.values()]) {
+        if (live.owner?.origin !== origin || live.call.phase !== "connected") continue;
+        if (deps.now() - live.lastBeat < CALL_LIVENESS_MS) continue;
+        if (bridgeKeepsAlive(live, deps.now())) continue;
+        deps.log?.("call: the device holding the call went silent and offline; ending it");
+        apply(live, { t: "local-hangup" });
       }
     },
 

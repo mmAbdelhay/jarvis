@@ -184,6 +184,9 @@ export type RemoteAccess = RemoteControls & {
    *  has ever started (bridge is undefined — the same closed default every
    *  other control answers pre-start). */
   hasSubscriber(channel: string): boolean;
+  /** Whether `deviceId` has an authenticated bridge connection open right now (B2: a phone
+   *  sharing its screen in the background counts as alive while it does). False pre-start. */
+  isDeviceConnected(deviceId: string): boolean;
   /** dispatch.ts's SidecarPublisher — see publishSidecar's own comment,
    *  below, for what it does with the manager's loopback URL. */
   publishSidecar: SidecarPublisher["publish"];
@@ -438,6 +441,9 @@ export function createRemoteAccess(deps: RemoteAccessDeps): RemoteAccess {
     },
     hasSubscriber(channel: string): boolean {
       return bridge?.hasSubscriber(channel) ?? false;
+    },
+    isDeviceConnected(deviceId: string): boolean {
+      return bridge?.status().devices.some((d) => d.id === deviceId && d.connected) ?? false;
     },
     // Phase 0: plain pass-throughs to the bridge's owner store, with the
     // same closed defaults as every other control before the bridge exists.
