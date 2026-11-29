@@ -2074,9 +2074,13 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     collabProjects: () =>
       Promise.all(
         Object.entries(config.projects).map(async ([name, path]): Promise<CollabProject> => {
-          const remote = await gitOriginUrl(path);
-          const key = remote === undefined ? undefined : projectKeyFromRemote(remote);
-          return key === undefined ? { name } : { name, key };
+          try {
+            const remote = await gitOriginUrl(path);
+            const key = remote === undefined ? undefined : projectKeyFromRemote(remote);
+            return key === undefined ? { name } : { name, key };
+          } catch {
+            return { name };
+          }
         }),
       ),
     setup,

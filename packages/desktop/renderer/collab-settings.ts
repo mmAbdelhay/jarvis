@@ -414,19 +414,23 @@ export function renderCollabSettings(root: HTMLElement, api: Api): () => void {
     return box;
   };
 
-  const setProjectRole = (c: Contact, key: string, role: Role | null): void =>
-    run(async () => {
-      await api.collabSetRole({ login: c.login, projectId: key, role });
-      if (disposed) return;
-      contacts = contacts.map((x) => {
-        if (x.login !== c.login) return x;
-        const roles = { ...x.roles };
-        if (role === null) delete roles[key];
-        else roles[key] = role;
-        return { ...x, roles };
-      });
+  /** Role choices in flight, so a re-render keeps the select on the choice. */
+  const pendingRoles = new Map<string, string>();
+  const setProjectRole = (c: Contact, key: string, role: Role | null): void => {
+    const slot = `${c.login}\0${key}`;
+    pendingRoles.set(slot, role ?? "");
+    const clear = (): void => {
+      pendingRoles.delete(slot);
       render();
+    };
+    run(async () => {
+      try {
+        await api.collabSetRole({ login: c.login, projectId: key, role });
+      } finally {
+        clear();
+      }
     }, "Couldn't update that role.");
+  };
 
   const projectsBlock = (c: Contact): HTMLElement => {
     const box = el("div", "settings-rows");
@@ -440,8 +444,9 @@ export function renderCollabSettings(root: HTMLElement, api: Api): () => void {
         box.append(row);
         continue;
       }
-      const current = c.roles[key] ?? "";
+      const current = pendingRoles.get(`${c.login}\0${key}`) ?? c.roles[key] ?? "";
       const select = el("select");
+      select.setAttribute("aria-label", `Role for ${clean(p.name)}`);
       for (const [value, label] of ROLE_OPTIONS) {
         const option = el("option", undefined, label);
         option.value = value;
@@ -519,7 +524,7 @@ export function renderCollabSettings(root: HTMLElement, api: Api): () => void {
         );
       }
       box.append(row);
-      if (projectsFor === c.login) box.append(projectsBlock(c));
+      if (c.state === "active" && projectsFor === c.login) box.append(projectsBlock(c));
     }
     return box;
   };

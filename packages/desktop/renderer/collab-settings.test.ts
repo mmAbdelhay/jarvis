@@ -477,8 +477,9 @@ describe("renderCollabSettings per-project roles", () => {
       projectId: "github.com/o/app",
       role: "agent-chat",
     });
+    expect((root.querySelector("select") as HTMLSelectElement).value).toBe("agent-chat");
+    expect(root.querySelector("select")?.getAttribute("aria-label")).toBe("Role for app");
     await flush();
-    expect(root.textContent).toContain("Let @Gaber's agents join rooms for app");
     select.value = "";
     select.dispatchEvent(new Event("change"));
     expect(api.collabSetRole).toHaveBeenLastCalledWith({
@@ -486,6 +487,24 @@ describe("renderCollabSettings per-project roles", () => {
       projectId: "github.com/o/app",
       role: null,
     });
+  });
+
+  it("shows the hint once the pushed contact carries agent-chat", async () => {
+    const { api, push } = await mount(signedIn, [active]);
+    api.collabProjects.mockResolvedValue([{ name: "app", key: "github.com/o/app" }]);
+    button("Projects…").click();
+    await flush();
+    push({ contacts: [{ ...active, roles: { "github.com/o/app": "agent-chat" } }] });
+    expect(root.textContent).toContain("Let @Gaber's agents join rooms for app");
+  });
+
+  it("closes the projects block when the contact stops being active", async () => {
+    const { api, push } = await mount(signedIn, [active]);
+    api.collabProjects.mockResolvedValue([{ name: "app", key: "github.com/o/app" }]);
+    button("Projects…").click();
+    await flush();
+    push({ contacts: [{ ...active, state: "blocked" }] });
+    expect(root.querySelector("select")).toBeNull();
   });
 
   it("a project with no remote shows that rooms are unavailable and has no select", async () => {
