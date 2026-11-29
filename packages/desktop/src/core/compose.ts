@@ -2157,6 +2157,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     onLink: (link) => roomsTunnelHost.attach(link),
     roomsCtl: {
       join: (contact, project) => roomsHost.handleJoin(contact, project),
+      list: (contact, project) => roomsHost.roomIndex(contact, project),
       reply: (contact, msg) => roomsRemote?.onReply(contact, msg),
     },
     log: (line) => console.error(`[collab] ${line}`),
@@ -2207,10 +2208,12 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     agentList: () => registry.list(),
     isLive: isConfigDirLive,
     requestJoin: (mbox, project) => collab.requestRoomJoin(mbox, project),
+    requestList: (mbox, project) => collab.requestRoomList(mbox, project),
     online: async (login) => (await collab.presence())[login] === "online",
     local: {
       hosted: (key) => roomsHost.hosted(key),
       viewerToken: (key) => roomsHost.localMember(key, "jarvis-rooms-view"),
+      userToken: (key) => roomsHost.localUser(key),
       port: () => roomsHost.port(),
     },
     push: (update) => broadcast.send("rooms:update", update),

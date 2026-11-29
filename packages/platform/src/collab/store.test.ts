@@ -241,6 +241,26 @@ describe("collab sqlite store", () => {
     s.close();
   });
 
+  it("keeps titled room bindings and replaces a host's room index as a whole", () => {
+    const s = createSqliteCollabStore(join(dir, "idx.db"));
+    s.putRoomBinding({ projectKey: "k/a/b", roomId: "r1", title: "one", createdAt: 2 });
+    s.putRoomBinding({ projectKey: "k/a/b", roomId: "r2", title: "two", createdAt: 1 });
+    s.putRoomBinding({ projectKey: "k/a/b", roomId: "r1", title: "renamed", createdAt: 3 });
+    s.putRoomBinding({ projectKey: "k/x/y", roomId: "r3", title: "other", createdAt: 1 });
+    expect(s.roomBindings("k/a/b")).toEqual([
+      { roomId: "r2", title: "two", createdAt: 1 },
+      { roomId: "r1", title: "renamed", createdAt: 2 },
+    ]);
+    const row = { roomId: "r1", title: "t", lastActivity: "2026-11-29", lastSeq: 2, closed: true };
+    s.setRemoteRoomIndex("h", "k/a/b", [row, { ...row, roomId: "r2", closed: false }]);
+    s.setRemoteRoomIndex("other", "k/a/b", [row]);
+    expect(s.remoteRoomIndex("h", "k/a/b")).toEqual([row, { ...row, roomId: "r2", closed: false }]);
+    s.setRemoteRoomIndex("h", "k/a/b", [{ ...row, roomId: "r9" }]);
+    expect(s.remoteRoomIndex("h", "k/a/b").map((r) => r.roomId)).toEqual(["r9"]);
+    expect(s.remoteRoomIndex("other", "k/a/b")).toHaveLength(1);
+    s.close();
+  });
+
   describe("migration to v4 (contacts.publicSsh, outbox.nextAttemptAt)", () => {
     const V1 = `
       CREATE TABLE contacts (login TEXT PRIMARY KEY, displayLogin TEXT NOT NULL, name TEXT,
@@ -270,6 +290,10 @@ describe("collab sqlite store", () => {
       CREATE TABLE partyline_members (team TEXT NOT NULL, name TEXT NOT NULL, token TEXT NOT NULL, login TEXT, agentId TEXT NOT NULL, createdAt INTEGER NOT NULL, PRIMARY KEY (team, name));
       CREATE TABLE room_bindings (projectKey TEXT NOT NULL, roomId TEXT NOT NULL, createdAt INTEGER NOT NULL, PRIMARY KEY (projectKey, roomId));
     `;
+    const V6 = `
+      CREATE TABLE remote_rooms (hostLogin TEXT NOT NULL, projectKey TEXT NOT NULL, team TEXT NOT NULL, memberName TEXT NOT NULL, token TEXT NOT NULL, joinedAt INTEGER NOT NULL, PRIMARY KEY (hostLogin, projectKey, memberName));
+      CREATE TABLE room_messages (host TEXT NOT NULL, roomId TEXT NOT NULL, seq INTEGER NOT NULL, sender TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (host, roomId, seq));
+    `;
     const make = (version: number): string => {
       const file = join(dir, `v${version}.db`);
       const raw = new DatabaseSync(file);
@@ -277,13 +301,19 @@ describe("collab sqlite store", () => {
       if (version >= 2) raw.exec(V2);
       if (version >= 3) raw.exec(V3);
       if (version >= 4) raw.exec(V4);
-      if (version >= 5) raw.exec(V5);
+      if (version >= 5) {
+        raw.exec(V5);
+        raw.exec(
+          "INSERT INTO room_bindings (projectKey, roomId, createdAt) VALUES ('github.com/a/b', 'r0', 1)",
+        );
+      }
+      if (version >= 6) raw.exec(V6);
       raw.exec(`PRAGMA user_version = ${version}`);
       raw.close();
       return file;
     };
 
-    for (const version of [1, 2, 3, 4, 5]) {
+    for (const version of [1, 2, 3, 4, 5, 6]) {
       it(`migrates v${version} without losing rows`, () => {
         const s = createSqliteCollabStore(make(version));
         expect(s.contact("gaber")?.state).toBe("active");
@@ -320,9 +350,26 @@ describe("collab sqlite store", () => {
         });
         expect(s.partylineTeam("github.com/a/b")).toBe("j-abc");
         expect(s.partylineMembers()).toHaveLength(1);
+        // v7: titled room bindings (an older binding keeps an empty title) and the remote index.
+        if (version >= 5) {
+          expect(s.roomBindings("github.com/a/b")).toEqual([
+            { roomId: "r0", title: "", createdAt: 1 },
+          ]);
+        }
+        s.putRoomBinding({
+          projectKey: "github.com/a/b",
+          roomId: "r1",
+          title: "sync",
+          createdAt: 9,
+        });
+        expect(s.roomBindings("github.com/a/b").map((b) => b.title)).toContain("sync");
+        s.setRemoteRoomIndex("h", "github.com/a/b", [
+          { roomId: "r1", title: "t", lastActivity: "2026-11-29", lastSeq: 2, closed: false },
+        ]);
+        expect(s.remoteRoomIndex("h", "github.com/a/b")).toHaveLength(1);
         s.close();
         const again = new DatabaseSync(join(dir, `v${version}.db`));
-        expect(again.prepare("PRAGMA user_version").get()).toEqual({ user_version: 6 });
+        expect(again.prepare("PRAGMA user_version").get()).toEqual({ user_version: 7 });
         again.close();
       });
     }

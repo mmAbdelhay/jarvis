@@ -71,6 +71,7 @@ import {
   type SetupHandlers,
   type TerminalHandlers,
 } from "./ipc.js";
+import { checkPostText, ROOM_ID } from "./core/rooms-api.js";
 import { errorMessage, MESSAGES } from "./messages.js";
 import type { Notifier } from "./notify.js";
 import { remoteWebUrl } from "./remote-web.js";
@@ -347,6 +348,21 @@ function collabString(input: unknown, field: string): string {
   const value = (input as Record<string, unknown> | null | undefined)?.[field];
   if (typeof value !== "string" || value === "") throw new Error(`${field} must be a string`);
   return value;
+}
+
+/** An optional rooms `host`: absent, or a non-empty string. */
+function roomsHost(input: unknown): string | undefined {
+  const host = (input as Record<string, unknown> | null | undefined)?.["host"];
+  if (host !== undefined && (typeof host !== "string" || host === "")) {
+    throw new Error("host must be a string");
+  }
+  return host;
+}
+
+function roomsRoomId(input: unknown): string {
+  const roomId = collabString(input, "roomId");
+  if (!ROOM_ID.test(roomId)) throw new Error("Invalid room id");
+  return roomId;
 }
 
 export function createDispatchTable(deps: DispatchDeps): DispatchTable {
@@ -992,7 +1008,10 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
     "collab:decline": async ([input]) =>
       deps.collab.decline({ login: collabString(input, "login") }),
     "collab:presence": () => deps.collab.presence(),
-    "rooms:list": () => deps.rooms.list(),
+    "rooms:list": () => {
+      deps.rooms.refreshIndex();
+      return deps.rooms.list();
+    },
     "rooms:join": async ([input]) =>
       deps.rooms.join({
         projectKey: collabString(input, "projectKey"),
@@ -1018,6 +1037,28 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
         roomId: collabString(input, "roomId"),
         ...(host === undefined ? {} : { host }),
         ...(since === undefined ? {} : { since }),
+      });
+    },
+    "rooms:create": async ([input]) =>
+      deps.rooms.create({
+        projectKey: collabString(input, "projectKey"),
+        title: collabString(input, "title"),
+      }),
+    "rooms:post": async ([input]) => {
+      const host = roomsHost(input);
+      return deps.rooms.post({
+        projectKey: collabString(input, "projectKey"),
+        roomId: roomsRoomId(input),
+        text: checkPostText((input as Record<string, unknown> | undefined)?.["text"]),
+        ...(host === undefined ? {} : { host }),
+      });
+    },
+    "rooms:tasks": async ([input]) => {
+      const host = roomsHost(input);
+      return deps.rooms.tasks({
+        projectKey: collabString(input, "projectKey"),
+        roomId: roomsRoomId(input),
+        ...(host === undefined ? {} : { host }),
       });
     },
     "remote:status": () => deps.remote.status(),

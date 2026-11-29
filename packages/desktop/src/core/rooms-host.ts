@@ -43,6 +43,18 @@ export async function loadPartylineBundle(path: string): Promise<PartylineModule
   return (await import(pathToFileURL(path).href)) as PartylineModule;
 }
 
+/** One room in the list a contact may ask for (ctl room-list). */
+export type IndexedRoom = {
+  id: string;
+  title: string;
+  lastActivity: string;
+  lastSeq: number;
+  closed: boolean;
+};
+/** At most this many rooms go to a contact, newest activity first (fits one ctl frame). */
+export const ROOM_INDEX_MAX = 30;
+export const ROOM_TITLE_MAX = 80;
+
 export type JoinResult =
   | { ok: true; team: string; members: { name: string; token: string }[] }
   | { ok: false; reason: "no-role" | "no-project" };
@@ -58,6 +70,7 @@ export type RoomsHostDeps = {
     | "partylineMembers"
     | "putPartylineMember"
     | "deletePartylineMember"
+    | "roomBindings"
   >;
   /** `~/.config/jarvis/partyline/rooms.db`; its directory is created with mode 0700. */
   dbPath: string;
@@ -75,7 +88,16 @@ export type RoomsHost = {
   ensureTeam(projectKey: string): Promise<string>;
   /** Our own agent's member token on the project's team. Starts the server. */
   localMember(projectKey: string, agentId: string): Promise<string>;
+  /** This Jarvis's own person on the project's team (member `host.user`, R-A2-1): what a
+   *  "post as me" and rooms:create use. Starts the server. */
+  localUser(projectKey: string): Promise<string>;
+  /** Mints (or reuses) the contact's agent member and its person member `<login>-user`. */
   handleJoin(contact: Contact, projectKey: string): Promise<JoinResult>;
+  /** The rooms a contact may see on a project: only with the same right a join needs. */
+  roomIndex(
+    contact: Contact,
+    projectKey: string,
+  ): Promise<{ ok: true; rooms: IndexedRoom[] } | { ok: false; reason: "no-role" | "no-project" }>;
   /** What this Jarvis hosts for a project: its team, the member names (never tokens) and the rooms.
    *  Undefined when the project has no team yet. Never starts the server. */
   hosted(
@@ -109,8 +131,16 @@ export function memberName(login: string, agentId: string): string {
 }
 
 // Our own agents use a dot after "host", which a GitHub login can never contain, so no contact's
-// member name can equal one of ours.
-const localName = (agentId: string): string => sanitize(`host.${agentId}`, agentId);
+// member name can equal one of ours. `host.user` is the person (R-A2-1): an agent whose id would
+// map onto it gets the hashed form instead.
+export const HOST_USER = "host.user";
+const USER_AGENT_ID = "jarvis:user";
+const localName = (agentId: string): string => {
+  const name = sanitize(`host.${agentId}`, agentId);
+  if (name !== HOST_USER) return name;
+  const hash = createHash("sha256").update(`agent\0${agentId}`).digest("hex").slice(0, 6);
+  return `${name}-${hash}`;
+};
 
 function sanitize(raw: string, hashOf: string): string {
   const cleaned = raw.toLowerCase().replace(/[^a-z0-9._-]/g, "-");
@@ -129,6 +159,8 @@ const ROOMS_OFF = (why: string): Error => new Error(`Rooms are off: ${why}`);
 
 /** For now every contact gets one agent; Task 5 extends this. */
 const CONTACT_AGENT = "agent";
+/** The contact's person member (`<login>-user`, R-A2-1). */
+const CONTACT_USER = "user";
 
 export function createRoomsHost(deps: RoomsHostDeps): RoomsHost {
   const listeners = new Set<(login: string, projectKey: string) => void>();
@@ -290,6 +322,44 @@ export function createRoomsHost(deps: RoomsHostDeps): RoomsHost {
       return member(pl, team, localName(agentId), null, agentId).token;
     },
 
+    async localUser(projectKey) {
+      const { pl, team } = await ensure(projectKey);
+      return member(pl, team, HOST_USER, null, USER_AGENT_ID).token;
+    },
+
+    async roomIndex(contact, projectKey) {
+      if (closed || deps.off !== undefined) return { ok: false, reason: "no-project" };
+      if (!mayJoin(deps.store.contact(contact.login), projectKey)) {
+        return { ok: false, reason: "no-role" };
+      }
+      const projects = await deps.projects();
+      if (!projects.some((p) => p.key === projectKey)) return { ok: false, reason: "no-project" };
+      const team = deps.store.partylineTeam(projectKey);
+      if (team === undefined) return { ok: true, rooms: [] };
+      const pl = running ?? (await start().catch(() => undefined));
+      let rooms: HostedRoom[] = [];
+      try {
+        rooms = (await pl?.listRooms?.(team)) ?? [];
+      } catch {
+        // the server is closing: no rooms to show
+      }
+      // Re-decide after the awaits: a downgrade may have landed meanwhile.
+      if (!mayJoin(deps.store.contact(contact.login), projectKey)) {
+        return { ok: false, reason: "no-role" };
+      }
+      const titles = new Map(deps.store.roomBindings(projectKey).map((b) => [b.roomId, b.title]));
+      return {
+        ok: true,
+        rooms: rooms.slice(0, ROOM_INDEX_MAX).map((r) => ({
+          id: r.id,
+          title: (titles.get(r.id) ?? "").slice(0, ROOM_TITLE_MAX),
+          lastActivity: r.lastActivity,
+          lastSeq: r.lastSeq,
+          closed: r.closed !== null,
+        })),
+      };
+    },
+
     async handleJoin(contact, projectKey) {
       if (closed) throw new Error("rooms-closed");
       if (deps.off !== undefined) return { ok: false, reason: "no-project" };
@@ -304,14 +374,16 @@ export function createRoomsHost(deps: RoomsHostDeps): RoomsHost {
       // right before a token is minted and stored.
       const current = deps.store.contact(contact.login);
       if (!mayJoin(current, projectKey)) return { ok: false, reason: "no-role" };
-      const made = member(
+      const login = normalizeLogin(current.login);
+      const agent = member(
         pl,
         team,
         memberName(current.login, CONTACT_AGENT),
-        normalizeLogin(current.login),
+        login,
         CONTACT_AGENT,
       );
-      return { ok: true, team, members: [made] };
+      const user = member(pl, team, memberName(current.login, CONTACT_USER), login, CONTACT_USER);
+      return { ok: true, team, members: [agent, user] };
     },
 
     async hosted(projectKey) {

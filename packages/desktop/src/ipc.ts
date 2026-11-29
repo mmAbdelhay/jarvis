@@ -32,7 +32,12 @@ import type {
 import type { InvitePreview } from "@jarvis/platform";
 import type { IncomingRequest, Presence } from "./core/collab-peer.js";
 import type { AcceptResult, CollabStatus, CollabUpdate } from "./core/collab-service.js";
-import type { JoinOutcome, RoomMessagesResult, RoomsUpdate } from "./core/rooms-remote.js";
+import type {
+  JoinOutcome,
+  RoomMessagesResult,
+  RoomsUpdate,
+  RoomTasksResult,
+} from "./core/rooms-remote.js";
 import type { BindChoice, OwnerStatus, RemoteStatus, SetOwnerPasswordResult } from "@jarvis/remote";
 import type { PushRegisterResult, PushRegistration, TerminalPaneInfo } from "@jarvis/wire";
 import {
@@ -874,6 +879,20 @@ export type RendererApi = {
     roomId: string;
     since?: number;
   }): Promise<RoomMessagesResult>;
+  /** A2: a titled room on this Jarvis's own team, created as `host.user`. Desktop-only. */
+  roomsCreate(input: { projectKey: string; title: string }): Promise<{ roomId: string }>;
+  /** A2: posts as the person (`host.user` / `<login>-user`), 1..8000 characters. Never queued. */
+  roomsPost(input: {
+    projectKey: string;
+    host?: string;
+    roomId: string;
+    text: string;
+  }): Promise<{ seq: number }>;
+  roomsTasks(input: {
+    projectKey: string;
+    host?: string;
+    roomId: string;
+  }): Promise<RoomTasksResult>;
   onRooms(cb: (update: RoomsUpdate) => void): void;
   /** Registers this device's Expo push token — remote-legal, and acts only
    *  on the calling device: the laptop never learns any device id but the

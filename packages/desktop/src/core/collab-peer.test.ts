@@ -1432,6 +1432,119 @@ describe("room join over ctl", () => {
   });
 });
 
+describe("room list over ctl", () => {
+  const project = "github.com/acme/app";
+  const id = "0123456789abcdef0123456789abcdef";
+  const room = {
+    id,
+    title: "design",
+    lastActivity: "2026-01-01T00:00:00.000Z",
+    lastSeq: 3,
+    closed: false,
+  };
+  const index = { t: "room-index", project, rooms: [room] };
+
+  const befriend = async (a: Svc, b: Svc): Promise<void> => {
+    await b.svc.acceptInvite({ uri: await inviteFrom(a) });
+    await vi.waitFor(async () => expect(await a.svc.requests()).toHaveLength(1));
+    await a.svc.approve({ login: "bob" });
+    await vi.waitFor(() => expect(stateOf(b, "alice")).toBe("active"));
+  };
+
+  it("parses room-list and room-index strictly; strips controls from titles", () => {
+    expect(parseCtl(JSON.stringify({ t: "room-list", project }))).toEqual({
+      t: "room-list",
+      project,
+    });
+    expect(parseCtl(JSON.stringify(index))).toEqual(index);
+    expect(parseCtl(JSON.stringify({ ...index, rooms: [] }))).toEqual({ ...index, rooms: [] });
+    const t = parseCtl(
+      JSON.stringify({ ...index, rooms: [{ ...room, title: "a\u202eb\u0000c" }] }),
+    );
+    expect(t?.t === "room-index" && t.rooms[0]?.title).toBe("abc");
+    const r = (over: Record<string, unknown>, drop?: string): string => {
+      const j: Record<string, unknown> = { ...room, ...over };
+      if (drop !== undefined) delete j[drop];
+      return JSON.stringify({ ...index, rooms: [j] });
+    };
+    for (const text of [
+      JSON.stringify({ t: "room-list", project, extra: 1 }),
+      JSON.stringify({ t: "room-list" }),
+      JSON.stringify({ t: "room-list", project: "../x" }),
+      JSON.stringify({ ...index, extra: 1 }),
+      JSON.stringify({ ...index, rooms: "x" }),
+      JSON.stringify({ ...index, rooms: Array.from({ length: 31 }, () => room) }),
+      r({ id: "x" }),
+      r({ id: id.toUpperCase() }),
+      r({ title: "x".repeat(81) }),
+      r({ title: 5 }),
+      r({ lastActivity: "not a date" }),
+      r({ lastActivity: "2".repeat(41) }),
+      r({ lastSeq: -1 }),
+      r({ lastSeq: 1.5 }),
+      r({ closed: "no" }),
+      r({ extra: 1 }),
+      r({}, "closed"),
+    ]) {
+      expect(parseCtl(text)).toBeUndefined();
+    }
+  });
+
+  it("carries room-list to the host and the index back; a denial too", async () => {
+    const net = new Net();
+    const replies: RoomReply[] = [];
+    const asked: string[] = [];
+    const a = await mk(net, "alice", {
+      roomsCtl: {
+        list: async (c, p) => {
+          asked.push(`${c.login}:${p}`);
+          return p === project ? { ok: true, rooms: [room] } : { ok: false, reason: "no-role" };
+        },
+      },
+    });
+    const b = await mk(net, "bob", { roomsCtl: { reply: (_c, msg) => replies.push(msg) } });
+    await befriend(a, b);
+    await b.svc.requestRoomList(a.node().key.mbox, project);
+    await vi.waitFor(() => expect(replies).toHaveLength(1));
+    expect(replies[0]).toEqual(index);
+    await b.svc.requestRoomList(a.node().key.mbox, "github.com/acme/other");
+    await vi.waitFor(() => expect(replies).toHaveLength(2));
+    expect(replies[1]).toEqual({
+      t: "room-denied",
+      project: "github.com/acme/other",
+      reason: "no-role",
+    });
+    expect(asked).toEqual([`bob:${project}`, "bob:github.com/acme/other"]);
+  });
+
+  it("limits room-list to 30 per minute per contact, apart from room-join; a throw is no-project", async () => {
+    const net = new Net();
+    let asked = 0;
+    let joins = 0;
+    const replies: RoomReply[] = [];
+    const a = await mk(net, "alice", {
+      roomsCtl: {
+        list: async () => {
+          asked++;
+          throw new Error("secret");
+        },
+        join: async () => {
+          joins++;
+          return { ok: false, reason: "no-role" };
+        },
+      },
+    });
+    const b = await mk(net, "bob", { roomsCtl: { reply: (_c, msg) => replies.push(msg) } });
+    await befriend(a, b);
+    for (let i = 0; i < 32; i++) await b.svc.requestRoomList(a.node().key.mbox, project);
+    await b.svc.requestRoomJoin(a.node().key.mbox, project);
+    await settle();
+    expect(asked).toBe(30);
+    expect(joins).toBe(1);
+    expect(replies[0]).toEqual({ t: "room-denied", project, reason: "no-project" });
+  });
+});
+
 describe("room join end to end over real ctl and the tunnel", () => {
   const project = "github.com/acme/app";
 
@@ -1484,7 +1597,12 @@ describe("room join end to end over real ctl and the tunnel", () => {
       isLive: () => false,
       requestJoin: (mbox, p) => b.svc.requestRoomJoin(mbox, p),
       online: async () => true,
-      local: { hosted: async () => undefined, viewerToken: async () => "", port: () => undefined },
+      local: {
+        hosted: async () => undefined,
+        viewerToken: async () => "",
+        userToken: async () => "",
+        port: () => undefined,
+      },
       push: () => undefined,
       now: () => clock.t,
       joinTimeoutMs: 5000,

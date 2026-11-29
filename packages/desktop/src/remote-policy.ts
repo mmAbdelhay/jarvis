@@ -234,6 +234,10 @@ export const CHANNEL_POLICY = {
   "rooms:join": "desktop-only",
   "rooms:leave": "desktop-only",
   "rooms:messages": "remote",
+  // A2 (R-A2-2): a phone may post as the person and read the task board; creating stays here.
+  "rooms:create": "desktop-only",
+  "rooms:post": "remote",
+  "rooms:tasks": "remote",
   "remote:status": "desktop-only",
   "remote:pair": "desktop-only",
   "remote:cancelPair": "desktop-only",
@@ -409,6 +413,9 @@ export const REMOTE_EFFECT = {
   "collab:acceptInvite": "mutate",
   "rooms:list": "read",
   "rooms:messages": "read",
+  "rooms:tasks": "read",
+  // A post writes to a room as the person: audited every time.
+  "rooms:post": "mutate",
 } as const satisfies Record<RemoteChannel, "read" | "mutate" | "input">;
 
 /** M12 Task 3: how often `channel`'s outcome gets a `remote-call` audit

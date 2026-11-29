@@ -260,6 +260,10 @@ export const INVOKE_CHANNELS = {
   roomsJoin: "rooms:join",
   roomsLeave: "rooms:leave",
   roomsMessages: "rooms:messages",
+  // A2: create is desktop-only; post and the task board are phone-visible too (R-A2-2).
+  roomsCreate: "rooms:create",
+  roomsPost: "rooms:post",
+  roomsTasks: "rooms:tasks",
 } as const satisfies Record<InvokeKey, string>;
 
 /** Method → channel, for every push. */
