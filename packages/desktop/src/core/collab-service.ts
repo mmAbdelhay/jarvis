@@ -228,18 +228,21 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
       );
       // "already-published" can mean the key sits on another GitHub account:
       // read back what this account actually lists.
+      // A confirmed "published" is trusted: GitHub's list can lag by a minute.
       let keyPublished = outcome === "published";
-      try {
-        const listed = await github.signingKeysOf(user.login, { fresh: true });
-        keyPublished = listed.some((line) => {
-          try {
-            return sshFingerprint(line) === k.fp;
-          } catch {
-            return false;
-          }
-        });
-      } catch {
-        // Unreachable read-back: keep what the publish call told us.
+      if (!keyPublished) {
+        try {
+          const listed = await github.signingKeysOf(user.login, { fresh: true });
+          keyPublished = listed.some((line) => {
+            try {
+              return sshFingerprint(line) === k.fp;
+            } catch {
+              return false;
+            }
+          });
+        } catch {
+          // Unreachable read-back: keep what the publish call told us.
+        }
       }
       if (cancelled()) {
         await removeToken();

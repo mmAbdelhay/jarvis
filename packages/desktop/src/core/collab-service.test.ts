@@ -187,6 +187,18 @@ describe("collab service", () => {
     expect(await svc2.status()).toMatchObject({ keyPublished: true });
   });
 
+  it("a confirmed publish stays published even when the read-back list is stale", async () => {
+    const mine = fakeGithub();
+    mine.publishResult = "published";
+    mine.keys["alice"] = [];
+    const svc = build(mine);
+    await svc.signIn();
+    mine.token.resolve("tok");
+    await svc.settled();
+    expect(await svc.status()).toMatchObject({ state: "signed-in", keyPublished: true });
+    expect(mine.keyCalls).toEqual([]);
+  });
+
   it("starts signed-out", async () => {
     expect(await build(fakeGithub()).status()).toEqual({ state: "signed-out" });
   });
