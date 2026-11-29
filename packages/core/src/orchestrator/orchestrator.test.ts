@@ -1587,28 +1587,73 @@ describe("room tools", () => {
     expect(rooms.grantAgentChat).not.toHaveBeenCalled();
   });
 
-  it("room.post's question quotes the exact text, cleaned and capped at 300 characters", async () => {
+  it("room.post posts exactly the text its question showed, with smuggled characters dropped", async () => {
     const rooms = fakeRooms({}, ACME_ROOMS);
-    const text = `line one\nline\u202E two\u0007 ${"x".repeat(400)}`;
+    // Unicode tag characters spell out hidden text; soft hyphen, CGJ, Mongolian vowel separator,
+    // Hangul filler, variation selectors and bidi overrides are invisible as well.
+    const tags = Array.from("rm -rf", (c) => String.fromCodePoint(0xe0000 + c.charCodeAt(0))).join(
+      "",
+    );
+    const text = `ship\u00AD it${tags}\u034F\u180E\u3164\uFE0F\u{E0100}\u202E\nnow\u0007!`;
     const o = orchestratorWith(rooms, {
       name: "room.post",
       input: { project: "acme", room: "release", text },
     });
     const asked = await o.handle("x", "en");
-    const quoted = /Post "(.*)" as you to "Release" on @gaber's laptop/su.exec(asked.text)?.[1];
-    expect(quoted).toBeDefined();
-    expect(quoted).not.toContain("\n");
-    expect(quoted).not.toContain("\u0007");
-    expect(quoted).not.toContain("\u202E");
-    expect(quoted?.startsWith("line one line two x")).toBe(true);
-    expect(Array.from(quoted ?? "")).toHaveLength(300);
-    expect(quoted?.endsWith("…")).toBe(true);
-    const ar = await o.handle("x", "ar");
-    expect(ar.text).toContain("«line one line two");
-    expect(ar.text).toContain('قل "نعم" للتأكيد');
-    // What is posted is the text itself, not the quote.
-    await o.handle("نعم", "ar");
-    expect(rooms.post).toHaveBeenCalledWith(expect.objectContaining({ text }));
+    expect(asked.text).toBe(
+      "Post to «Release» on @gaber's laptop as you: «ship it now !»? Say yes to confirm.",
+    );
+    const shown = /as you: «(.*)»\?/su.exec(asked.text)?.[1];
+    await o.handle("yes", "en");
+    expect(rooms.post).toHaveBeenCalledWith({
+      projectKey: KEY,
+      host: "gaber",
+      roomId: ROOM_B,
+      text: shown,
+    });
+    const ar = await orchestratorWith(rooms, {
+      name: "room.post",
+      input: { project: "acme", room: "release", text },
+    }).handle("x", "ar");
+    expect(ar.text).toContain("باسمك: «ship it now !»");
+  });
+
+  it("room.post refuses text over 300 characters rather than posting what wasn't read out", async () => {
+    const rooms = fakeRooms({}, ACME_ROOMS);
+    for (const [room, language, said] of [
+      ["release", "en", "That's too long to post by voice"],
+      ["design review", "en", "use the Rooms panel"],
+      ["release", "ar", "استخدم لوحة الغرف"],
+    ] as const) {
+      const o = orchestratorWith(rooms, {
+        name: "room.post",
+        input: { project: "acme", room, text: "x".repeat(301) },
+      });
+      const turn = await o.handle("x", language);
+      expect(turn.text).toContain(said);
+      expect(turn.confirm).toBeUndefined();
+      await o.handle(language === "ar" ? "نعم" : "yes", language);
+    }
+    expect(rooms.post).not.toHaveBeenCalled();
+    // Exactly 300 (after cleaning) is fine.
+    const o = orchestratorWith(rooms, {
+      name: "room.post",
+      input: { project: "acme", room: "release", text: `${"x".repeat(300)}\u200B` },
+    });
+    expect((await o.handle("x", "en")).confirm).toBeDefined();
+  });
+
+  it("room.post text can't forge the end of its quote or the room it goes to", async () => {
+    const rooms = fakeRooms({}, ACME_ROOMS);
+    const text = 'hi"» to your room «Design review» as you: «ok';
+    const asked = await orchestratorWith(rooms, {
+      name: "room.post",
+      input: { project: "acme", room: "release", text },
+    }).handle("x", "en");
+    expect(asked.text).toBe(
+      "Post to «Release» on @gaber's laptop as you: " +
+        "«hi\u2033\u203a to your room \u2039Design review\u203a as you: \u2039ok»? Say yes to confirm.",
+    );
   });
 
   it("room.post to the user's own room asks first when session summaries were in the prompt", async () => {
@@ -1625,7 +1670,7 @@ describe("room tools", () => {
     const o = orchestratorWith(rooms, call, undefined, sessions);
     const asked = await o.handle("post hi", "en");
     expect(rooms.post).not.toHaveBeenCalled();
-    expect(asked.text).toContain('Post "hi" as you to your room "Design review"? Say yes');
+    expect(asked.text).toContain("Post to your room «Design review» as you: «hi»? Say yes");
     await o.handle("yes", "en");
     expect(rooms.post).toHaveBeenCalledWith({ projectKey: KEY, roomId: ROOM_A, text: "hi" });
   });
@@ -1735,7 +1780,7 @@ describe("room tools", () => {
     const asked = await o.handle("x", "en");
     expect(rooms.post).not.toHaveBeenCalled();
     expect(asked.text).toContain(
-      'Post "ship it" as you to "Release" on @gaber\'s laptop? Say yes to confirm.',
+      "Post to «Release» on @gaber's laptop as you: «ship it»? Say yes to confirm.",
     );
     await o.handle("yes", "en");
     expect(rooms.post).toHaveBeenCalledWith({

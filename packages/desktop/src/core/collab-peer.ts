@@ -933,7 +933,9 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
     // when the contact-wide cap refuses.
     if (!withinBudget(listTimes, pair, LIST_MAX)) return false;
     if (withinBudget(listTotalTimes, login, LIST_TOTAL_MAX)) return true;
-    listTimes.get(pair)?.pop();
+    const mine = listTimes.get(pair);
+    mine?.pop();
+    if (mine?.length === 0) listTimes.delete(pair);
     return false;
   };
 

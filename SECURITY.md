@@ -208,8 +208,10 @@ these collaboration channels are open to it:
   `room.invite`, `room.post` to a room a contact hosts, and `room.post` to
   the user's own room whenever session summaries were in the prompt, only
   ask a question ("Grant @x agent access to … ? Say yes to confirm"; a post
-  question quotes the exact text, control and bidi characters stripped,
-  shortened to 300 characters, with the room title and host) and act after
+  question names the room and host first, then quotes the text with
+  invisible, format and control characters removed and quote marks swapped
+  for lookalikes, and exactly that cleaned text is what gets posted; a brain
+  post longer than 300 characters is refused, pointing to the Rooms panel) and act after
   a fresh, explicit yes within 60 seconds, or the Confirm button beside that
   answer (`brain:confirm`, desktop-only). A pending question belongs to
   where it was asked: the laptop, or one paired device. Only a yes from the

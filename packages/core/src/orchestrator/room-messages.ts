@@ -4,19 +4,23 @@
 export const at = (login: string, language: "ar" | "en"): string =>
   language === "ar" ? `\u2066@${login}\u2069` : `@${login}`;
 
+/** The most a brain post may be: all of it is read back in the question, and no more is sent. */
 export const POST_QUOTE_MAX = 300;
-// C0/C1 controls (folded to a space), and bidi, zero-width and BOM marks (dropped).
-// biome-ignore lint/suspicious/noControlCharactersInRegex: folding them is the point
-const QUOTE_FOLD = /[\u0000-\u001f\u007f-\u009f\s]+/g;
-const QUOTE_DROP = /[\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
+// Invisible and format characters (Unicode tags, soft hyphen, variation selectors, bidi marks,
+// zero-width, BOM...) are dropped; controls and whitespace runs (a newline included) fold to one
+// space.
+const POST_DROP = /[\p{Default_Ignorable_Code_Point}\p{Cf}]/gu;
+const POST_FOLD = /[\p{Cc}\s]+/gu;
 
-/** The exact text a post would send, as one safe line: controls folded, bidi/invisible marks
- *  dropped, at most POST_QUOTE_MAX characters (the last one "…" when cut). */
-export function quotePost(text: string): string {
-  const line = text.replace(QUOTE_DROP, "").replace(QUOTE_FOLD, " ").trim();
-  const chars = Array.from(line);
-  return chars.length <= POST_QUOTE_MAX ? line : `${chars.slice(0, POST_QUOTE_MAX - 1).join("")}…`;
+/** The text a brain post sends, exactly as its question shows it: one line with invisible
+ *  characters dropped. The caller refuses it when longer than POST_QUOTE_MAX code points. */
+export function cleanPost(text: string): string {
+  return text.replace(POST_DROP, "").replace(POST_FOLD, " ").trim();
 }
+
+/** Quote marks inside quoted text swapped for lookalikes, so it can't fake the quote's end. */
+const unquote = (text: string): string =>
+  text.replace(/"/g, "\u2033").replace(/«/g, "\u2039").replace(/»/g, "\u203a");
 
 export const ROOM_MESSAGES = {
   unavailable: (language: "ar" | "en"): string =>
@@ -103,22 +107,28 @@ export const ROOM_MESSAGES = {
     language === "ar"
       ? `هل أمنح ${at(login, language)} وصول الوكيل إلى ${project}؟ قل "نعم" للتأكيد.`
       : `Grant ${at(login, language)} agent access to ${project}? Say yes to confirm.`,
+  /** `text` must already be cleanPost()ed: it is shown as is, and is what gets posted. */
   confirmPost: (
     text: string,
     title: string,
     host: string | undefined,
     language: "ar" | "en",
   ): string => {
-    const quoted = quotePost(text);
+    const quoted = unquote(text);
+    const room = unquote(title);
     if (host === undefined) {
       return language === "ar"
-        ? `هل أنشر «${quoted}» باسمك في غرفتك "${title}"؟ قل "نعم" للتأكيد.`
-        : `Post "${quoted}" as you to your room "${title}"? Say yes to confirm.`;
+        ? `هل أنشر في غرفتك «${room}» باسمك: «${quoted}»؟ قل "نعم" للتأكيد.`
+        : `Post to your room «${room}» as you: «${quoted}»? Say yes to confirm.`;
     }
     return language === "ar"
-      ? `هل أنشر «${quoted}» باسمك في "${title}" لدى ${at(host, language)}؟ قل "نعم" للتأكيد.`
-      : `Post "${quoted}" as you to "${title}" on ${at(host, language)}'s laptop? Say yes to confirm.`;
+      ? `هل أنشر في «${room}» لدى ${at(host, language)} باسمك: «${quoted}»؟ قل "نعم" للتأكيد.`
+      : `Post to «${room}» on ${at(host, language)}'s laptop as you: «${quoted}»? Say yes to confirm.`;
   },
+  postTooLong: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? `هذا أطول من أن أنشره بالصوت (أكثر من ${POST_QUOTE_MAX} حرف). استخدم لوحة الغرف.`
+      : `That's too long to post by voice (over ${POST_QUOTE_MAX} characters) — use the Rooms panel.`,
   oneAtATime: (language: "ar" | "en"): string =>
     language === "ar"
       ? "لا أستطيع فعل إلا واحد من هذه في كل مرة، فلم أفعل أيًّا منها. اطلب واحدًا مرة أخرى."

@@ -23,7 +23,7 @@ import type {
   ToolSpec,
   Turn,
 } from "./types.js";
-import { at, ROOM_MESSAGES } from "./room-messages.js";
+import { at, cleanPost, POST_QUOTE_MAX, ROOM_MESSAGES } from "./room-messages.js";
 
 const TOOLS = [
   {
@@ -702,8 +702,11 @@ export class Orchestrator {
   async #roomPost(call: ToolCall, language: "ar" | "en", turn: TurnInfo): Promise<ToolResult> {
     const target = await this.#roomProject(call, language);
     if ("error" in target) return { context: {}, error: target.error };
-    const text = stringInput(call.input, "text");
-    if (text.trim() === "") return { context: {}, error: ROOM_MESSAGES.emptyPost(language) };
+    // What is posted is exactly what the question shows (and so what the user said yes to).
+    const text = cleanPost(stringInput(call.input, "text"));
+    if (text === "") return { context: {}, error: ROOM_MESSAGES.emptyPost(language) };
+    if (Array.from(text).length > POST_QUOTE_MAX)
+      return { context: {}, error: ROOM_MESSAGES.postTooLong(language) };
     let list: BrainRoomsProject[];
     try {
       list = await target.rooms.list();
