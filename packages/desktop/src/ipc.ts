@@ -32,7 +32,12 @@ import type {
 import type { InvitePreview } from "@jarvis/platform";
 import type { IncomingRequest, Presence } from "./core/collab-peer.js";
 import type { AcceptResult, CollabStatus, CollabUpdate } from "./core/collab-service.js";
-import type { JoinOutcome, RoomMessagesResult, RoomsUpdate } from "./core/rooms-remote.js";
+import type {
+  JoinOutcome,
+  RoomMessagesResult,
+  RoomsUpdate,
+  RoomTasksResult,
+} from "./core/rooms-remote.js";
 import type { BindChoice, OwnerStatus, RemoteStatus, SetOwnerPasswordResult } from "@jarvis/remote";
 import type { PushRegisterResult, PushRegistration, TerminalPaneInfo } from "@jarvis/wire";
 import {
@@ -363,6 +368,8 @@ export type RendererApi = {
   installPrerequisite(id: string): Promise<{ ok: boolean; detail?: string }>;
   onInstallOutput(cb: (chunk: string) => void): void;
   send(text: string, language: "ar" | "en"): Promise<void>;
+  /** Confirms the brain's pending action `id` (a turn's `confirm`). Desktop-only. */
+  brainConfirm(id: string, language: "ar" | "en"): Promise<void>;
   // Drives the exact same start/stop path as the Alt+Space / Alt+Shift+Space
   // global hotkey — the renderer's mic button is a second control on one
   // voice implementation, not a separate click-to-talk feature.
@@ -874,6 +881,20 @@ export type RendererApi = {
     roomId: string;
     since?: number;
   }): Promise<RoomMessagesResult>;
+  /** A2: a titled room on this Jarvis's own team, created as `host.user`. Desktop-only. */
+  roomsCreate(input: { projectKey: string; title: string }): Promise<{ roomId: string }>;
+  /** A2: posts as the person (`host.user` / `<login>-user`), 1..8000 characters. Never queued. */
+  roomsPost(input: {
+    projectKey: string;
+    host?: string;
+    roomId: string;
+    text: string;
+  }): Promise<{ seq: number }>;
+  roomsTasks(input: {
+    projectKey: string;
+    host?: string;
+    roomId: string;
+  }): Promise<RoomTasksResult>;
   onRooms(cb: (update: RoomsUpdate) => void): void;
   /** Registers this device's Expo push token — remote-legal, and acts only
    *  on the calling device: the laptop never learns any device id but the

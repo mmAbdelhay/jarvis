@@ -126,6 +126,7 @@ export default function DashboardScreen() {
           onAllSessions={() => router.push("/sessions")}
           onHistory={() => router.push("/history")}
           onCollab={() => router.push("/collab")}
+          onRooms={() => router.push("/rooms")}
         />
       );
     }
@@ -176,6 +177,14 @@ export default function DashboardScreen() {
             accessibilityLabel={t(language, "dashboard.collab")}
           >
             <Text style={styles.gearText}>☺</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.gear}
+            onPress={() => router.push("/rooms")}
+            accessibilityRole="button"
+            accessibilityLabel={t(language, "dashboard.rooms")}
+          >
+            <Text style={styles.gearText}>▦</Text>
           </TouchableOpacity>
           <TouchableOpacity
             style={styles.gear}

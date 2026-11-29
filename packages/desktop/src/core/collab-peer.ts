@@ -6,6 +6,13 @@
 // validated field by field, and an unknown or malformed one is ignored, never
 // answered. collab-service.ts owns identity and invites and delegates here.
 import { type Contact, decideIncomingRequest, normalizeLogin, transition } from "@jarvis/core";
+import { memberName } from "./rooms-host.js";
+import {
+  DISPLAY_CONTROLS,
+  type ListedRoom,
+  ROOM_TITLE_MAX,
+  ROOMS_LISTED_MAX,
+} from "./rooms-api.js";
 import {
   createPeerLinks,
   createRendezvousClient,
@@ -45,9 +52,8 @@ export type PeerUpdate =
 export type RoomJoinReply =
   | { ok: true; team: string; members: { name: string; token: string }[] }
   | { ok: false; reason: "no-role" | "no-project" };
-export type RoomListEntry = { id: string; lastSeq: number; closed: boolean; lastActivity: string };
 export type RoomListReply =
-  | { ok: true; rooms: RoomListEntry[] }
+  | { ok: true; rooms: ListedRoom[] }
   | { ok: false; reason: "no-role" | "no-project" };
 export type RoomReply = Extract<Ctl, { t: "room-joined" | "room-denied" | "room-rooms" }>;
 
@@ -154,6 +160,10 @@ const DRAIN_MAX_MS = 3_000;
 const LOG_EVERY_MS = 60_000;
 const JOIN_WINDOW_MS = 60_000;
 const JOIN_MAX = 10;
+/** room-list has its own budget, apart from joins. */
+const LIST_MAX = 10;
+/** room-list per minute per contact across all projects. */
+const LIST_TOTAL_MAX = 30;
 
 type Requester = {
   login: string;
@@ -187,16 +197,16 @@ type Ctl =
     }
   | { t: "room-denied"; project: string; reason: "no-role" | "no-project" }
   | { t: "room-list"; project: string }
-  | { t: "room-rooms"; project: string; rooms: RoomListEntry[] };
+  | { t: "room-rooms"; project: string; rooms: ListedRoom[] };
 
 /** `host/owner/repo` as projectKeyFromRemote writes it: lowercase, no dot segments. */
 const PROJECT_KEY = /^[a-z0-9._-]+(?:\/[a-z0-9._-]+)+$/;
 const TEAM = /^j-[0-9a-f]{12}$/;
 const MEMBER_NAME = /^[a-z0-9][a-z0-9._-]{0,39}$/;
 const ROOM_TOKEN = /^[0-9a-f]{64}$/;
-/** One room identity per contact in A1: a contact's agents all post as `<login>-agent`. */
-const ROOM_MEMBERS = 1;
-const MAX_LISTED_ROOMS = 50;
+/** One agent identity per contact (`<login>-agent`, all its agents post as it), plus optionally
+ *  the person (`<login>-user`, R-A2-1): first the agent, then the person. */
+const MAX_ROOM_MEMBERS = 2;
 const ROOM_ID = /^[0-9a-f]{32}$/;
 
 function parseProject(v: unknown): string | undefined {
@@ -204,14 +214,19 @@ function parseProject(v: unknown): string | undefined {
   return v.split("/").some((seg) => seg === "." || seg === "..") ? undefined : v;
 }
 
-function parseListedRooms(v: unknown): RoomListEntry[] | undefined {
-  if (!Array.isArray(v) || v.length > MAX_LISTED_ROOMS) return undefined;
-  const out: RoomListEntry[] = [];
+function parseListedRooms(v: unknown): ListedRoom[] | undefined {
+  if (!Array.isArray(v) || v.length > ROOMS_LISTED_MAX) return undefined;
+  const out: ListedRoom[] = [];
   for (const r of v) {
-    if (!isObject(r) || Object.keys(r).sort().join(",") !== "closed,id,lastActivity,lastSeq") {
+    if (!isObject(r)) return undefined;
+    const keys = Object.keys(r).sort().join(",");
+    if (
+      keys !== "closed,id,lastActivity,lastSeq" &&
+      keys !== "closed,id,lastActivity,lastSeq,title"
+    ) {
       return undefined;
     }
-    const { id, lastSeq, closed, lastActivity } = r;
+    const { id, lastSeq, closed, lastActivity, title } = r;
     if (typeof id !== "string" || !ROOM_ID.test(id)) return undefined;
     if (typeof lastSeq !== "number" || !Number.isSafeInteger(lastSeq) || lastSeq < 0) {
       return undefined;
@@ -219,28 +234,28 @@ function parseListedRooms(v: unknown): RoomListEntry[] | undefined {
     if (typeof closed !== "boolean") return undefined;
     if (typeof lastActivity !== "string" || lastActivity.length > 40) return undefined;
     if (Number.isNaN(Date.parse(lastActivity))) return undefined;
-    out.push({ id, lastSeq, closed, lastActivity });
+    if (title !== undefined && (typeof title !== "string" || title.length > ROOM_TITLE_MAX)) {
+      return undefined;
+    }
+    const clean = typeof title === "string" ? title.replace(DISPLAY_CONTROLS, "").trim() : "";
+    out.push({ id, lastSeq, closed, lastActivity, ...(clean !== "" ? { title: clean } : {}) });
   }
   return out;
 }
 
 function parseRoomMembers(v: unknown): { name: string; token: string }[] | undefined {
-  if (!Array.isArray(v) || v.length !== ROOM_MEMBERS) return undefined;
+  if (!Array.isArray(v) || v.length < 1 || v.length > MAX_ROOM_MEMBERS) return undefined;
   const out: { name: string; token: string }[] = [];
   for (const m of v) {
     if (!isObject(m) || Object.keys(m).sort().join(",") !== "name,token") return undefined;
     const { name, token } = m;
     if (typeof name !== "string" || !MEMBER_NAME.test(name)) return undefined;
     if (typeof token !== "string" || !ROOM_TOKEN.test(token)) return undefined;
+    if (out.some((o) => o.name === name || o.token === token)) return undefined;
     out.push({ name, token });
   }
   return out;
 }
-
-// C0/C1 controls and bidi/zero-width marks: never shown from a contact's name.
-const DISPLAY_CONTROLS =
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: deliberately matches control code points to strip them.
-  /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
@@ -852,13 +867,13 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
       }
       case "room-list": {
         const c = contactByMbox(link.remote.mbox);
-        if (c?.state !== "active" || !listAllowed(c.login)) return;
+        if (c?.state !== "active" || !listAllowed(c.login, msg.project)) return;
         let reply: Ctl;
         try {
           const r = await deps.rooms?.list?.(c, msg.project);
           if (r === undefined) return;
           reply = r.ok
-            ? { t: "room-rooms", project: msg.project, rooms: r.rooms.slice(0, MAX_LISTED_ROOMS) }
+            ? { t: "room-rooms", project: msg.project, rooms: r.rooms.slice(0, ROOMS_LISTED_MAX) }
             : { t: "room-denied", project: msg.project, reason: r.reason };
         } catch {
           reply = { t: "room-denied", project: msg.project, reason: "no-project" };
@@ -875,30 +890,54 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
       case "room-denied": {
         const c = contactByMbox(link.remote.mbox);
         if (c?.state !== "active") return;
+        if (msg.t === "room-joined" && !roomMembersOk(msg.members)) return;
         deps.rooms?.reply?.(c, msg);
         return;
       }
     }
   }
 
+  /** Exactly our `<login>-agent` first, then optionally our `<login>-user`: nothing else. */
+  function roomMembersOk(members: { name: string }[]): boolean {
+    const self = deps.self();
+    if (self === undefined) return false;
+    const [agent, user, ...rest] = members;
+    if (agent?.name !== memberName(self.login, "agent") || rest.length > 0) return false;
+    return user === undefined || user.name === memberName(self.login, "user");
+  }
+
   const joinTimes = new Map<string, number[]>();
   const listTimes = new Map<string, number[]>();
-  /** Sliding window of JOIN_MAX per JOIN_WINDOW_MS per contact, one budget per map. */
-  function withinBudget(times: Map<string, number[]>, login: string): boolean {
+  const listTotalTimes = new Map<string, number[]>();
+  /** Sliding window of `max` per JOIN_WINDOW_MS for one key, one budget per map. */
+  function withinBudget(times: Map<string, number[]>, key: string, max = JOIN_MAX): boolean {
     const now = deps.now();
-    const mine = (times.get(login) ?? []).filter((t) => now - t < JOIN_WINDOW_MS);
-    if (mine.length >= JOIN_MAX) {
-      times.set(login, mine);
+    const mine = (times.get(key) ?? []).filter((t) => now - t < JOIN_WINDOW_MS);
+    if (mine.length >= max) {
+      times.set(key, mine);
       return false;
     }
     mine.push(now);
-    times.set(login, mine);
+    times.set(key, mine);
     return true;
   }
   /** 10 room-join per minute per contact. */
   const joinAllowed = (login: string): boolean => withinBudget(joinTimes, login);
-  /** 10 room-list per minute per contact, apart from joins: a refresh never blocks a join. */
-  const listAllowed = (login: string): boolean => withinBudget(listTimes, login);
+  /**
+   * 10 room-list per minute per (contact, project), apart from joins: a refresh never blocks a
+   * join, and one busy project never starves another. A contact-wide cap bounds made-up projects.
+   */
+  const listAllowed = (login: string, project: string): boolean => {
+    const pair = `${login}\n${project}`;
+    // A refusal spends nothing: the per-project check goes first, and its slot is given back
+    // when the contact-wide cap refuses.
+    if (!withinBudget(listTimes, pair, LIST_MAX)) return false;
+    if (withinBudget(listTotalTimes, login, LIST_TOTAL_MAX)) return true;
+    const mine = listTimes.get(pair);
+    mine?.pop();
+    if (mine?.length === 0) listTimes.delete(pair);
+    return false;
+  };
 
   function ackTo(
     link: PeerLink,

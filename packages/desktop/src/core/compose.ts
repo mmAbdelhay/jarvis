@@ -69,6 +69,7 @@ import { obtainCertificate, type TailscaleCertDeps } from "../tailscale-cert.js"
 import { createNotifier } from "../notify.js";
 import { createDockerFollowers } from "../docker-followers.js";
 import { createSetupHandlers } from "../ipc.js";
+import { createBrainRooms, lateBrainRooms } from "./rooms-brain.js";
 import {
   AgentRegistry,
   ChangeTracker,
@@ -79,6 +80,7 @@ import {
   greetingText,
   projectKeyFromRemote,
   scanDirtyProjects,
+  type BrainRooms,
   type CollabProject,
 } from "@jarvis/core";
 import type { Session as CoreSession, TabKind, WorkspaceTab } from "@jarvis/core";
@@ -684,6 +686,8 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     onUsage: (agentId, reading) => providers.recordPiggyback(agentId, reading),
   });
 
+  // The room tools reach the rooms service, which is built far below (after collab).
+  let brainRooms: BrainRooms | undefined;
   const orchestrator = new Orchestrator({
     brain,
     registry,
@@ -696,6 +700,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       snapshot: () => providers.snapshot(),
       refresh: () => providers.refreshCapacity({ force: true }),
     },
+    rooms: lateBrainRooms(() => brainRooms),
   });
   const favicons = createFaviconStore(join(homedir(), ".config/jarvis/favicons"));
 
@@ -2219,6 +2224,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     local: {
       hosted: (key) => roomsHost.hosted(key),
       viewerToken: (key) => roomsHost.localMember(key, "jarvis-rooms-view"),
+      userToken: (key) => roomsHost.localUser(key),
       port: () => roomsHost.port(),
     },
     push: (update) => broadcast.send("rooms:update", update),
@@ -2226,6 +2232,12 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     log: (line) => console.error(`[collab] ${line}`),
   });
   const roomsRemoteRef = roomsRemote;
+  brainRooms = createBrainRooms({
+    rooms: roomsRemoteRef,
+    projects: collabProjects,
+    contact: (login) => collabStore.contact(login),
+    setRole: (input) => collab.setRole(input),
+  });
   // A session ending frees its config dir: deferred installs run now, and the room list's
   // "restart agent" hint updates.
   // Debounced: sessions change on every state flip.

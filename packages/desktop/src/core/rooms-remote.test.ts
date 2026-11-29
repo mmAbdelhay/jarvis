@@ -260,6 +260,7 @@ describe("rooms join, status and messages", () => {
         requestList: async (mbox, project) => {
           state.lists.push(`${mbox}:${project}`);
           if (!state.online) throw new Error("offline");
+          if (state.mute) return;
           const wire = parseCtl(JSON.stringify({ t: "room-list", project }));
           if (wire?.t !== "room-list") return;
           queueMicrotask(async () => {
@@ -278,6 +279,7 @@ describe("rooms join, status and messages", () => {
         local: {
           hosted: (k) => guestRooms.hosted(k),
           viewerToken: (k) => guestRooms.localMember(k, "jarvis-rooms-view"),
+          userToken: (k) => guestRooms.localUser(k),
           port: () => guestRooms.port(),
         },
         push: (u) => pushes.push(u),
@@ -330,7 +332,7 @@ describe("rooms join, status and messages", () => {
     const out = await w.guest.remote.join({ projectKey: KEY, host: "host" });
     expect(out).toEqual({ ok: true });
     const rows = w.guest.store.remoteRooms();
-    expect(rows).toHaveLength(1);
+    expect(rows.map((r) => r.memberName)).toEqual(["gaber-agent", "gaber-user"]);
     const row = rows[0];
     expect(row).toMatchObject({ hostLogin: "host", projectKey: KEY, memberName: "gaber-agent" });
     expect(row?.token).toMatch(/^[0-9a-f]{64}$/);
@@ -361,8 +363,17 @@ describe("rooms join, status and messages", () => {
     await res.text();
     const list = await w.guest.remote.list();
     expect(list.rooms[0]?.remote).toEqual([
-      { host: "host", team: row?.team, status: "ready", restartAgents: false, rooms: [] },
+      {
+        host: "host",
+        team: row?.team,
+        status: "ready",
+        restartAgents: false,
+        rooms: [],
+        me: "gaber-user",
+      },
     ]);
+    // The agents get the agent member, never the person's.
+    expect(w.agents.addServer).toHaveBeenCalledTimes(1);
     expect(w.pushes.at(-1)).toEqual(list);
   });
 
@@ -537,7 +548,7 @@ describe("rooms join, status and messages", () => {
     const entry = list.rooms[0];
     expect(entry).toMatchObject({ project: "app", key: KEY });
     expect(entry?.hosted?.rooms.map((r) => r.id)).toEqual([room]);
-    expect(entry?.hosted?.rooms[0]).toMatchObject({ closed: null, lastSeq: 1 });
+    expect(entry?.hosted?.rooms[0]).toMatchObject({ closed: null, lastSeq: 1, title: "" });
     expect(entry?.hosted?.members).toContain("host.claude");
 
     const out = await w.guest.remote.messages({ projectKey: KEY, roomId: room });
@@ -569,6 +580,7 @@ describe("rooms join, status and messages", () => {
     // No team yet: nothing to read and nothing started.
     expect(await r.messages({ projectKey: KEY, roomId: ROOM })).toEqual({
       messages: [],
+      people: [],
       stale: false,
       status: "ready",
     });
@@ -599,6 +611,143 @@ describe("rooms join, status and messages", () => {
       w.logs,
     ]);
     expect(denied).not.toContain(token);
+  });
+  const postedRoom = async (w: World): Promise<string> => {
+    const { url } = await w.guest.member.ensureProxy("host");
+    return /[0-9a-f]{32}/.exec(await tool(url, tokenOf(w), "create_room", {}))?.[0] as string;
+  };
+
+  it("posts as the person's own member through the proxy, and reads it back with tasks", async () => {
+    const w = world();
+    await w.guest.remote.join({ projectKey: KEY, host: "host" });
+    const room = await postedRoom(w);
+    const { url } = await w.guest.member.ensureProxy("host");
+    await tool(url, tokenOf(w), "add_task", { room, title: "ship it" });
+    const { seq } = await w.guest.remote.post({
+      projectKey: KEY,
+      host: "host",
+      roomId: room,
+      text: "hi\nall",
+    });
+    const out = await w.guest.remote.messages({ projectKey: KEY, host: "host", roomId: room });
+    expect(out.messages.at(-1)).toMatchObject({ seq, from: "gaber-user", text: "hi\nall" });
+    const tasks = await w.guest.remote.tasks({ projectKey: KEY, host: "host", roomId: room });
+    expect(tasks).toMatchObject({ stale: false, status: "ready" });
+    expect(tasks.tasks.map((t) => [t.number, t.status, t.title, t.createdBy])).toEqual([
+      [1, "open", "ship it", "gaber-agent"],
+    ]);
+    // Names resolve through memberName() for known contacts only (here: none named gaber).
+    expect(out.people).toEqual([]);
+    w.guest.store.upsertContact({ ...contact("gaber", GM, {}), displayLogin: "GaBer" });
+    const again = await w.guest.remote.messages({ projectKey: KEY, host: "host", roomId: room });
+    expect(again.people).toEqual([{ name: "gaber-user", login: "GaBer", kind: "user" }]);
+    const t2 = await w.guest.remote.tasks({ projectKey: KEY, host: "host", roomId: room });
+    expect(t2.people).toEqual([{ name: "gaber-agent", login: "GaBer", kind: "agent" }]);
+  });
+
+  it("refuses a bad post before sending, and never queues one for an offline host", async () => {
+    const w = world();
+    const r = w.guest.remote;
+    await expect(
+      r.post({ projectKey: KEY, host: "host", roomId: ROOM, text: "x" }),
+    ).rejects.toThrow("Not joined");
+    await r.join({ projectKey: KEY, host: "host" });
+    const room = await postedRoom(w);
+    await expect(
+      r.post({ projectKey: KEY, host: "host", roomId: room, text: " " }),
+    ).rejects.toThrow("empty");
+    await expect(
+      r.post({ projectKey: KEY, host: "host", roomId: room, text: "x".repeat(8001) }),
+    ).rejects.toThrow("8000");
+    await expect(
+      r.post({ projectKey: KEY, host: "host", roomId: "zz", text: "x" }),
+    ).rejects.toThrow("Invalid room id");
+    await expect(
+      r.post({ projectKey: "github.com/x/y", host: "host", roomId: room, text: "x" }),
+    ).rejects.toThrow("Unknown project");
+    w.state.online = false;
+    w.endH.close();
+    await expect(
+      r.post({ projectKey: KEY, host: "host", roomId: room, text: "lost" }),
+    ).rejects.toThrow(/offline/i);
+  });
+
+  it("a revoked person token on post sets not-allowed", async () => {
+    const w = world();
+    await w.guest.remote.join({ projectKey: KEY, host: "host" });
+    const room = await postedRoom(w);
+    await w.host.rooms.revoke("gaber");
+    await expect(
+      w.guest.remote.post({ projectKey: KEY, host: "host", roomId: room, text: "x" }),
+    ).rejects.toThrow(/not allowed/i);
+    expect((await w.guest.remote.list()).rooms[0]?.remote[0]?.status).toBe("not-allowed");
+    // One denied row stays (no token), the person's row is gone with it.
+    expect(w.guest.store.remoteRooms().map((r) => [r.status, r.token, r.role])).toEqual([
+      ["denied", "", "agent"],
+    ]);
+    expect((await w.guest.remote.list()).rooms[0]?.remote[0]?.me).toBeUndefined();
+  });
+
+  it("a host that gave only an agent member: posting asks to rejoin, the agent still works", async () => {
+    const w = world();
+    await w.guest.remote.join({ projectKey: KEY, host: "host" });
+    const agent = w.guest.store.remoteRooms()[0];
+    if (agent === undefined) throw new Error("no row");
+    w.guest.store.deleteRemoteRoom("host", KEY);
+    w.guest.store.putRemoteRoom(agent);
+    const room = await postedRoom(w);
+    await expect(
+      w.guest.remote.post({ projectKey: KEY, host: "host", roomId: room, text: "x" }),
+    ).rejects.toThrow(/rejoin/i);
+    const list = await w.guest.remote.list();
+    expect(list.rooms[0]?.remote[0]?.me).toBeUndefined();
+  });
+
+  it("creates a titled local room as host.user and posts to it", async () => {
+    const w = world();
+    const r = w.guest.remote;
+    await expect(r.create({ projectKey: KEY, title: "  " })).rejects.toThrow("Title");
+    await expect(r.create({ projectKey: KEY, title: "x".repeat(81) })).rejects.toThrow("Title");
+    await expect(r.create({ projectKey: "github.com/x/y", title: "a" })).rejects.toThrow(
+      "Unknown project",
+    );
+    const { roomId } = await r.create({ projectKey: KEY, title: " design\u202e sync " });
+    expect(roomId).toMatch(/^[0-9a-f]{32}$/);
+    expect(await r.post({ projectKey: KEY, roomId, text: "mine" })).toEqual({ seq: 1 });
+    const list = await r.list();
+    expect(list.rooms[0]?.hosted?.rooms).toEqual([
+      expect.objectContaining({ id: roomId, title: "design sync", lastSeq: 1 }),
+    ]);
+    expect(w.pushes.at(-1)?.rooms[0]?.hosted?.rooms[0]?.id).toBe(roomId);
+    const out = await r.messages({ projectKey: KEY, roomId });
+    expect(out.messages.map((m) => [m.from, m.text])).toEqual([["host.user", "mine"]]);
+    expect((await r.tasks({ projectKey: KEY, roomId })).tasks).toEqual([]);
+  });
+
+  it('shows the titles the host lists in room-rooms; an untitled room has title ""', async () => {
+    const w = world();
+    await w.guest.remote.join({ projectKey: KEY, host: "host" });
+    const room = await postedRoom(w);
+    const other = await postedRoom(w);
+    w.host.store.putRoomBinding({ projectKey: KEY, roomId: room, title: "design", createdAt: 1 });
+    w.clock.t += 31_000;
+    w.guest.remote.refreshIndex();
+    await vi.waitFor(async () =>
+      expect(
+        ((await w.guest.remote.list()).rooms[0]?.remote[0]?.rooms ?? []).map((r) => [
+          r.id,
+          r.title,
+        ]),
+      ).toEqual(
+        expect.arrayContaining([
+          [room, "design"],
+          [other, ""],
+        ]),
+      ),
+    );
+    expect(w.state.lists).toHaveLength(2);
+    w.guest.remote.refreshIndex(); // throttled
+    expect(w.state.lists).toHaveLength(2);
   });
 
   it("an unsolicited room-denied from the host (role lowered) sets not-allowed, only for a joined room", async () => {
@@ -636,7 +785,10 @@ describe("rooms join, status and messages", () => {
     expect((await w.guest.remote.list()).rooms[0]?.remote).toEqual([
       expect.objectContaining({ host: "host", status: "ready", rooms: [] }),
     ]);
-    expect(w.guest.store.remoteRooms()).toMatchObject([{ hostLogin: "host", status: "joined" }]);
+    expect(w.guest.store.remoteRooms()).toMatchObject([
+      { hostLogin: "host", status: "joined", role: "agent" },
+      { hostLogin: "host", status: "joined", role: "user" },
+    ]);
     expect(w.agents.removeServer).not.toHaveBeenCalled();
   });
 

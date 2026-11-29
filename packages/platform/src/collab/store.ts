@@ -5,7 +5,7 @@ import { type Contact, type ContactState, normalizeLogin, type Role } from "@jar
 
 // Bumped whenever a table shape changes; each bump adds a migration branch
 // in migrate() instead of dropping tables.
-const SCHEMA_VERSION = 6;
+const SCHEMA_VERSION = 7;
 
 export type IssuedInvite = {
   nonce: string;
@@ -62,6 +62,8 @@ export type RemoteRoomRow = {
   /** `denied`: the host no longer lets us in; the row stays so the status and cached history
    *  survive a restart. */
   status: "joined" | "denied";
+  /** `agent` (default): the member our agents use; `user`: our person, only for posts (R-A2-1). */
+  role?: "agent" | "user";
 };
 
 /** One cached room message. `host` is "" for a room hosted here. */
@@ -73,6 +75,9 @@ export type RoomMessageRow = {
   text: string;
   at: number;
 };
+
+/** A room this Jarvis hosts, with the title it was created under ("" when an agent made it). */
+export type RoomBindingRow = { roomId: string; title: string; createdAt: number };
 
 /** Messages kept per room in the cache. */
 export const ROOM_MESSAGE_CACHE_MAX = 1000;
@@ -121,6 +126,10 @@ export type CollabStore = {
   deleteRemoteRoom(hostLogin: string, projectKey: string): void;
   /** Deletes every cached message of a host's rooms. */
   deleteRoomMessages(host: string): void;
+  /** Rooms created here through Jarvis for a project, oldest first (schema v7). */
+  roomBindings(projectKey: string): RoomBindingRow[];
+  /** Inserts a binding, or updates only the title of an existing one. */
+  putRoomBinding(b: RoomBindingRow & { projectKey: string }): void;
   /** Cached messages of a room after `since`, oldest first, at most `limit`. */
   roomMessages(host: string, roomId: string, since: number, limit: number): RoomMessageRow[];
   /** Upserts by seq, then keeps only the newest ROOM_MESSAGE_CACHE_MAX of that room. */
@@ -150,18 +159,28 @@ function toRequest(r: Omit<PendingRequest, "name"> & { name: string | null }): P
   return name === null ? rest : { ...rest, name };
 }
 
-/** An early build of v6 created remote_rooms without `status`; add it in place. */
-function repairV6(db: DatabaseSync): void {
-  const cols = db.prepare("PRAGMA table_info(remote_rooms)").all() as { name: string }[];
-  if (cols.length === 0 || cols.some((c) => c.name === "status")) return;
-  db.exec("ALTER TABLE remote_rooms ADD COLUMN status TEXT NOT NULL DEFAULT 'joined'");
+/** Columns added to existing tables after v5; each is added in place when missing. */
+const LATE_COLUMNS: readonly [table: string, column: string, ddl: string][] = [
+  // An early build of v6 created remote_rooms without `status`.
+  ["remote_rooms", "status", "status TEXT NOT NULL DEFAULT 'joined'"],
+  ["room_bindings", "title", "title TEXT NOT NULL DEFAULT ''"],
+  ["remote_rooms", "role", "role TEXT NOT NULL DEFAULT 'agent'"],
+];
+
+/** Add any LATE_COLUMNS a table lacks (an early build at the current version may miss them). */
+function repairColumns(db: DatabaseSync): void {
+  for (const [table, column, ddl] of LATE_COLUMNS) {
+    const cols = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+    if (cols.length === 0 || cols.some((c) => c.name === column)) continue;
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${ddl}`);
+  }
 }
 
 function migrate(db: DatabaseSync): void {
   const row = db.prepare("PRAGMA user_version").get() as { user_version: number } | undefined;
   const version = row?.user_version ?? 0;
   if (version >= SCHEMA_VERSION) {
-    repairV6(db);
+    repairColumns(db);
     return;
   }
   db.exec("BEGIN");
@@ -274,6 +293,7 @@ function migrate(db: DatabaseSync): void {
         );
       `);
     }
+    if (version < 7) repairColumns(db);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     db.exec("COMMIT");
   } catch (error) {
@@ -538,12 +558,22 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
     },
     putRemoteRoom(r) {
       db.prepare(
-        `INSERT INTO remote_rooms (hostLogin, projectKey, team, memberName, token, joinedAt, status)
-         VALUES (?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO remote_rooms
+           (hostLogin, projectKey, team, memberName, token, joinedAt, status, role)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(hostLogin, projectKey, memberName) DO UPDATE SET
            team = excluded.team, token = excluded.token, joinedAt = excluded.joinedAt,
-           status = excluded.status`,
-      ).run(r.hostLogin, r.projectKey, r.team, r.memberName, r.token, r.joinedAt, r.status);
+           status = excluded.status, role = excluded.role`,
+      ).run(
+        r.hostLogin,
+        r.projectKey,
+        r.team,
+        r.memberName,
+        r.token,
+        r.joinedAt,
+        r.status,
+        r.role ?? "agent",
+      );
     },
     deleteRemoteRoom(hostLogin, projectKey) {
       db.prepare("DELETE FROM remote_rooms WHERE hostLogin = ? AND projectKey = ?").run(
@@ -553,6 +583,20 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
     },
     deleteRoomMessages(host) {
       db.prepare("DELETE FROM room_messages WHERE host = ?").run(host);
+    },
+    roomBindings(projectKey) {
+      return db
+        .prepare(
+          `SELECT roomId, title, createdAt FROM room_bindings WHERE projectKey = ?
+           ORDER BY createdAt ASC, roomId ASC`,
+        )
+        .all(projectKey) as RoomBindingRow[];
+    },
+    putRoomBinding(b) {
+      db.prepare(
+        `INSERT INTO room_bindings (projectKey, roomId, title, createdAt) VALUES (?, ?, ?, ?)
+         ON CONFLICT(projectKey, roomId) DO UPDATE SET title = excluded.title`,
+      ).run(b.projectKey, b.roomId, b.title, b.createdAt);
     },
     roomMessages(host, roomId, since, limit) {
       return db

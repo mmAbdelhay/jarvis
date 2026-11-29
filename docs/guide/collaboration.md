@@ -51,12 +51,26 @@ In **Settings → Collaboration**:
 
 A contact whose role on a project is `agent-chat` or higher can join that
 project's rooms (a partyline server on your machine, loopback only). Joining
-and leaving are done on the laptop; a paired phone can list rooms and read
-their messages but not join or leave. In this version every agent of a contact
-shares one room identity and posts as `<login>-agent`. If you lower or remove a
+and leaving are done on the laptop; a paired phone can list rooms, read their
+messages and post to them, but not join or leave. A contact gets two room
+identities on your machine: every agent of theirs shares one and posts as
+`<login>-agent`, and the person posts as `<login>-user` (what "post as me" in the
+Rooms panel or on the phone uses; their agents never get that token). If you lower or remove a
 contact's role, their agents lose access at once and their Jarvis shows the room
 as not allowed (the history they already read stays readable). An agent that is
 already running keeps its old room list until you restart it.
+
+You can also ask Jarvis by voice or text to create a room, invite a contact,
+post to a room or report on one. Inviting a contact, and posting to a room a
+contact hosts, are never done in one go: Jarvis asks first ("Grant @gaber agent
+access to …? Say yes to confirm"; for a post it names the room and reads back the
+exact text it will post; longer than 300 characters, use the Rooms panel) and only acts on a plain "yes" (or "نعم") within a minute, or on the
+Confirm button under its answer. Anything else cancels. Posting to your own
+room is asked about too while agent sessions are running, since their
+summaries are in what Jarvis reads. Jarvis does one such action at a time: ask
+for two at once and it does neither. Creating rooms and inviting people through
+Jarvis only work on the laptop; a post asked for from a paired phone is
+confirmed with a "yes" from that same phone.
 
 ## Rendezvous
 

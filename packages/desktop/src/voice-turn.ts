@@ -14,7 +14,9 @@ import type { Broadcaster } from "./broadcast.js";
 import type { PushChannels } from "./channels.js";
 import { MESSAGES } from "./messages.js";
 
-export type UtteranceOrigin = { kind: "desktop" } | { kind: "remote"; replyTo: string };
+export type UtteranceOrigin =
+  | { kind: "desktop" }
+  | { kind: "remote"; replyTo: string; deviceId: string };
 
 export type UtteranceOutcome =
   | { kind: "failed"; text: string; language: "ar" | "en" }
@@ -150,7 +152,7 @@ export async function handleUtterance(
 
   const options: HandleOptions = isDesktop
     ? { speakAloud: true }
-    : { speakAloud: false, replyTo: origin.replyTo };
+    : { speakAloud: false, replyTo: origin.replyTo, origin: "remote", device: origin.deviceId };
 
   let brain: Promise<unknown>;
   try {

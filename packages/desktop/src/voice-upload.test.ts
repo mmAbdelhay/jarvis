@@ -176,7 +176,7 @@ describe("createVoiceUploadHandler", () => {
         {
           wavPath: voiceFile(0, "audio.wav"),
           targetSessionId: "s1",
-          origin: { kind: "remote", replyTo: turnId(1) },
+          origin: { kind: "remote", replyTo: turnId(1), deviceId: "d1" },
         },
       ]);
     });
