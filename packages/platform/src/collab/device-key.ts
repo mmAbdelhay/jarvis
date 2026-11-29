@@ -108,6 +108,8 @@ export async function loadOrCreateDeviceKey(dir: string): Promise<DeviceKey> {
   let pem: string;
   try {
     pem = await readFile(file, "utf8");
+    // A key copied in or restored from a backup may have come back group- or world-readable.
+    await chmod(file, 0o600).catch(() => undefined);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     const { privateKey } = generateKeyPairSync("ed25519");
