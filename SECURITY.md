@@ -172,7 +172,39 @@ bound to 127.0.0.1 only. What leaves the laptop and what is checked:
   installed in their config directory (never the default `~/.claude` unless
   `collab.allowGuardInDefaultClaudeDir` is set).
 
-## What a paired phone can do with collaboration
+### Live co-editing between contacts
+
+The owner of a project can share up to 64 text files of it for live editing in
+Jarvis's editor with up to three contacts whose role on that project's key is
+`live-edit`. Edits are Yjs updates relayed over the encrypted PeerLink
+(`coedit` label; strangers never get one), the owner's daemon being the hub.
+
+- **Who**: an invitation, a join and every relayed frame re-check the contact's
+  current role; lowering or removing it, removing or blocking the contact kicks
+  them at once. Invitations expire after 10 minutes and at most 8 are kept.
+- **What is shared**: only the files the owner picked (or had open), each a
+  relative path inside the project (no `..`, no absolute path, nothing under
+  `.git`, not git-ignored), a regular file and not a symlink, whose real path
+  stays inside the project; UTF-8 text with LF line endings and no NUL, at most
+  1 MiB at start. A participant never names a path the owner did not share.
+- **What is accepted**: every update from a contact is decoded and checked
+  before it touches the document: text inserts and deletions in the shared
+  file's text only, no pending or foreign structures, Yjs client ids claimed
+  per person (a forged one is a kick), at most 4 MiB per document and 16 MiB per
+  session. Frames are capped at 256 KiB and rate-limited (200 per second per
+  contact; over it, a kick).
+- **Disk**: only the owner's daemon writes, debounced, atomically, after
+  checking the real path is still inside the project. A participant's daemon
+  never writes the shared text to its own disk. A file changed on disk outside
+  the session is merged three-way and reported as a conflict.
+- **The editor socket**: the daemon talks to the jarvis-coedit extension over a
+  WebSocket on 127.0.0.1 only, on a fresh port each start, refusing any request
+  whose Host is not loopback or that carries a non-loopback Origin. The first frame
+  must carry a 32-byte random secret written (0600, atomically) into the
+  extension's own storage under Jarvis's code-server profile; anything else
+  closes the socket. The extension is installed offline from the bundled
+  `.vsix` and needs no network.
+
 
 A paired phone acts through its laptop over the existing bridge, and only
 these collaboration channels are open to it:
@@ -191,6 +223,10 @@ these collaboration channels are open to it:
   the pushed `rooms:update`. Both reads are rate-limited and never audited.
   Joining and leaving a room (`rooms:join`, `rooms:leave`) stay on the laptop.
   No room member token is ever part of a list, a message result or a push.
+- **Live co-editing**: `coedit:status` (read, never audited) and `coedit:end`
+  (ends a session this laptop owns; audited as a mutation), plus the pushed
+  `coedit:update` (logins, project keys and shared paths, never file contents).
+  Starting, inviting, kicking, joining and leaving stay on the laptop.
 
 Signing in or out of GitHub, creating invite links, setting roles, removing a
 contact and blocking one stay on the laptop only. A phone shows names and

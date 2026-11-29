@@ -14,6 +14,7 @@ imports):
 | `@jarvis/rendezvous` | `@jarvis/wire` | the collab signaling relay: stateless, forwards signed envelopes between mailboxes (Node `ws` adapter + Cloudflare Worker adapter) |
 | `@jarvis/platform` | `@jarvis/core`, `@jarvis/wire` | the machine: processes, ptys, sqlite, git, http, files; it imports `wire` because the collab invite codec is shared with the phone |
 | `@jarvis/partyline-host` | none (bundles the pinned `partyline` core, MIT) | an embeddable rooms server for agent collaboration: loopback only, live-editable teams and tokens, shipped as one esbuild `.mjs` |
+| `@jarvis/coedit-extension` | `@jarvis/core` (only `collab/coedit.ts` is bundled) | the jarvis-coedit code-server extension for live co-editing: binds editor buffers to Yjs docs over the daemon's loopback editor socket; packed by esbuild into an offline `.vsix` that the code-server manager installs before its first start |
 | `@jarvis/desktop` | `@jarvis/core`, `@jarvis/platform`, `@jarvis/remote` | Electron: main process + preload + renderer |
 | `apps/mobile` | `@jarvis/wire` (values + types), `@jarvis/core` (type-only) | Expo Router + React Native — never `remote`, `platform` or `desktop` |
 
@@ -445,7 +446,8 @@ the shell:
 | `@usebruno/lang` | `.bru` parse and serialise | pinned exactly — a byte-identical round trip is what the API tab's file format rests on |
 | `undici` | http | used explicitly because Node's global `fetch` cannot express a proxy or relaxed TLS |
 | `systeminformation` | machine metrics | |
-| `code-server`, `dbgate-serve` | Editor and Database tabs | spawned, never linked; installed by the user |
+| `code-server`, `dbgate-serve` | Editor and Database tabs | spawned, never linked; installed by the user. Jarvis installs its own jarvis-coedit `.vsix` into its code-server profile (offline, `--install-extension`) |
+| `yjs` | live co-editing CRDT | pinned exactly; used by the daemon (`core/collab-coedit.ts`) and bundled into the jarvis-coedit extension with its licence (and lib0's) in `THIRD-PARTY-NOTICES.txt` |
 | `headlamp-server` | Cluster tab | spawned, never linked; installed by the user |
 
 ### Electron for Content Security, and Widevine
