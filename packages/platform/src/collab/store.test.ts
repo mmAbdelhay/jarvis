@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -26,6 +26,13 @@ describe("collab sqlite store", () => {
     path = join(dir, "nested", "collab.db");
   });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  it.skipIf(process.platform === "win32")("keeps collab.db owner-only, not its directory", () => {
+    const s = createSqliteCollabStore(path);
+    s.upsertContact(contact());
+    expect(statSync(path).mode & 0o777).toBe(0o600);
+    s.close();
+  });
 
   it("upserts and reads back, case-insensitive lookup", () => {
     const s = createSqliteCollabStore(path);

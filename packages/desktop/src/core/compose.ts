@@ -2043,13 +2043,18 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       }),
     );
   const roomsOff =
-    collabStartupError ?? (deps.partylineBundle === undefined ? "no partyline bundle" : undefined);
+    collabStartupError !== undefined
+      ? "collab.db could not be opened"
+      : deps.partylineBundle === undefined
+        ? "no partyline bundle"
+        : undefined;
   const roomsHost = createRoomsHost({
     store: collabStore,
     dbPath: join(homedir(), ".config/jarvis/partyline/rooms.db"),
     load: () => loadPartylineBundle((deps.partylineBundle ?? (() => ""))()),
     projects: collabProjects,
     now: () => Date.now(),
+    log: (line) => console.error(`[collab] ${line}`),
     ...(roomsOff === undefined ? {} : { off: roomsOff }),
   });
   const collab = createCollabService({

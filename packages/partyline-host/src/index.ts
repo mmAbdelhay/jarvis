@@ -291,6 +291,15 @@ export async function createPartyline(opts: PartylineOptions): Promise<Partyline
       if (restore !== undefined && !TOKEN.test(restore)) {
         throw new Error("partyline-host: a restored token must be 64 hex characters");
       }
+      if (restore !== undefined) {
+        for (const [t, { members }] of Object.entries(teams)) {
+          for (const [n, existing] of Object.entries(members)) {
+            if (existing === restore && !(t === team && n === name)) {
+              throw new Error("partyline-host: that token already belongs to another member");
+            }
+          }
+        }
+      }
       const token = restore ?? randomBytes(32).toString("hex");
       teamOf(team).members[name] = token;
 

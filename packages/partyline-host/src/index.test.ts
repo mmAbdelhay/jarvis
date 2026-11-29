@@ -73,6 +73,7 @@ describe("partyline-host", () => {
     expect(() => pl.addMember("j-test", "x", "short")).toThrow();
     const fixed = "ab".repeat(32);
     expect(pl.addMember("j-test", "restored-claude", fixed)).toBe(fixed);
+    expect(() => pl.addMember("j-test", "other-claude", fixed)).toThrow(/already/);
     pl.removeMember("j-test", "restored-claude");
   });
 

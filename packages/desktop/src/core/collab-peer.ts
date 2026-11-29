@@ -1034,7 +1034,8 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
         fp: req.fp,
         mbox: req.mbox,
         state: "active",
-        roles: {},
+        // Approving someone we already know must not wipe their roles.
+        roles: existing?.roles ?? {},
         addedAt: existing?.addedAt ?? deps.now(),
       });
       store.deletePendingRequest(req.login);

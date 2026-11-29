@@ -7,7 +7,7 @@ import { chmodSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { pathToFileURL } from "node:url";
 import { type CollabProject, type Contact, decide, normalizeLogin, roleFor } from "@jarvis/core";
-import type { CollabStore } from "@jarvis/platform";
+import type { CollabStore, PartylineMemberRow } from "@jarvis/platform";
 
 /** The slice of @jarvis/partyline-host's Partyline this service uses. */
 export type PartylineLike = {
@@ -40,6 +40,7 @@ export type RoomsHostDeps = {
   store: Pick<
     CollabStore,
     | "contact"
+    | "contacts"
     | "partylineTeam"
     | "partylineTeams"
     | "putPartylineTeam"
@@ -66,7 +67,11 @@ export type RoomsHost = {
   handleJoin(contact: Contact, projectKey: string): Promise<JoinResult>;
   /** Removes every member of `login` (on one project, or all) and emits `revoked` for each. */
   revoke(login: string, projectKey?: string): Promise<void>;
-  /** Fired after a contact's members on a project were removed. */
+  /** Drops every stored member whose contact is gone, blocked, or below agent-chat on its project. */
+  reconcile(): Promise<void>;
+  /** Fired after a contact's members on a project were removed. A throwing listener is logged and
+   *  ignored. Note (C0b): a contact's key rotation does NOT revoke room membership; the tunnel
+   *  streams end when the link closes, and the member token stays valid for the next link. */
   onRevoked(listener: (login: string, projectKey: string) => void): () => void;
   /** The partyline port once started (loopback only), else undefined. */
   port(): number | undefined;
@@ -78,22 +83,30 @@ export function teamName(projectKey: string): string {
   return `j-${createHash("sha256").update(projectKey).digest("hex").slice(0, 12)}`;
 }
 
-/** `<login>-<agentId>`, lowercased, characters outside [a-z0-9._-] mapped to `-`, at most 40. */
+/** `<login>-<agentId>`, lowercased, characters outside [a-z0-9._-] mapped to `-`, at most 40. When
+ *  that changed the name or cut it, the tail is a 6-hex hash so different inputs stay different. */
 export function memberName(login: string, agentId: string): string {
-  return sanitize(`${login}-${agentId}`);
+  return sanitize(`${login}-${agentId}`, agentId);
 }
 
 // Our own agents use a dot after "host", which a GitHub login can never contain, so no contact's
 // member name can equal one of ours.
-const localName = (agentId: string): string => sanitize(`host.${agentId}`);
+const localName = (agentId: string): string => sanitize(`host.${agentId}`, agentId);
 
-function sanitize(raw: string): string {
-  const name = raw
-    .toLowerCase()
-    .replace(/[^a-z0-9._-]/g, "-")
-    .slice(0, 40);
-  return /^[a-z0-9]/.test(name) ? name : `a${name}`.slice(0, 40);
+function sanitize(raw: string, hashOf: string): string {
+  const cleaned = raw.toLowerCase().replace(/[^a-z0-9._-]/g, "-");
+  if (cleaned === raw && cleaned.length <= 40 && /^[a-z0-9]/.test(cleaned)) return cleaned;
+  const hash = createHash("sha256")
+    .update(raw)
+    .update("\0")
+    .update(hashOf)
+    .digest("hex")
+    .slice(0, 6);
+  const head = /^[a-z0-9]/.test(cleaned) ? cleaned : `a${cleaned}`;
+  return `${head.slice(0, 33)}-${hash}`;
 }
+
+const ROOMS_OFF = (why: string): Error => new Error(`Rooms are off: ${why}`);
 
 /** For now every contact gets one agent; Task 5 extends this. */
 const CONTACT_AGENT = "agent";
@@ -102,27 +115,91 @@ export function createRoomsHost(deps: RoomsHostDeps): RoomsHost {
   const listeners = new Set<(login: string, projectKey: string) => void>();
   let starting: Promise<PartylineLike> | undefined;
   let running: PartylineLike | undefined;
+  let closed = false;
+  const log = (line: string): void => deps.log?.(line);
+
+  /** Whether `login` may hold a member on `projectKey` right now. */
+  function mayJoin(contact: Contact | undefined, projectKey: string): contact is Contact {
+    return (
+      contact !== undefined &&
+      contact.state === "active" &&
+      decide(roleFor(contact, projectKey), "join-room") === "allow"
+    );
+  }
+
+  function emit(login: string, projectKey: string): void {
+    for (const l of listeners) {
+      try {
+        l(login, projectKey);
+      } catch (error) {
+        log(
+          `rooms: a revoked listener failed: ${error instanceof Error ? error.message : "error"}`,
+        );
+      }
+    }
+  }
+
+  /** Deletes the rows, takes the members off the server, fires `revoked` per (login, project). */
+  async function drop(doomed: PartylineMemberRow[]): Promise<void> {
+    if (doomed.length === 0) return;
+    const teamKeys = new Map(deps.store.partylineTeams().map((t) => [t.team, t.projectKey]));
+    for (const m of doomed) deps.store.deletePartylineMember(m.team, m.name);
+    // A start in flight may already have read these rows.
+    const pl = await (starting ?? Promise.resolve(running)).catch(() => undefined);
+    const revoked = new Map<string, [string, string]>();
+    for (const m of doomed) {
+      try {
+        pl?.removeMember(m.team, m.name);
+      } catch {
+        // The team is not on the server: nothing to remove.
+      }
+      const project = teamKeys.get(m.team);
+      if (project !== undefined && m.login !== null) {
+        revoked.set(`${m.login}\0${project}`, [m.login, project]);
+      }
+    }
+    for (const [login, project] of revoked.values()) emit(login, project);
+  }
+
+  /** Stored contact members that no longer have the right to be there. */
+  function stale(): PartylineMemberRow[] {
+    const teamKeys = new Map(deps.store.partylineTeams().map((t) => [t.team, t.projectKey]));
+    const contacts = new Map(deps.store.contacts().map((c) => [c.login, c]));
+    return deps.store.partylineMembers().filter((m) => {
+      if (m.login === null) return false;
+      const key = teamKeys.get(m.team);
+      return key === undefined || !mayJoin(contacts.get(m.login), key);
+    });
+  }
 
   function start(): Promise<PartylineLike> {
-    if (deps.off !== undefined) {
-      return Promise.reject(new Error(`Rooms are off: ${deps.off}`));
-    }
+    if (closed) return Promise.reject(new Error("rooms-closed"));
+    if (deps.off !== undefined) return Promise.reject(ROOMS_OFF(deps.off));
     starting ??= (async () => {
       const dir = dirname(deps.dbPath);
       mkdirSync(dir, { recursive: true, mode: 0o700 });
       chmodSync(dir, 0o700);
       const module = await deps.load();
       const pl = await module.createPartyline({ dbPath: deps.dbPath, host: "127.0.0.1", port: 0 });
-      try {
-        // Re-add what was stored, with the stored tokens, so a restart keeps them valid.
-        for (const { team } of deps.store.partylineTeams()) pl.addTeam(team);
-        for (const m of deps.store.partylineMembers()) {
+      // Access withdrawn while we were down (a role edit, a removal) must not come back.
+      for (const m of stale()) deps.store.deletePartylineMember(m.team, m.name);
+      // Re-add what was stored, with the stored tokens, so a restart keeps them valid. A row
+      // partyline refuses is dropped (the log names the team and member, never the token).
+      for (const { team } of deps.store.partylineTeams()) {
+        try {
+          pl.addTeam(team);
+        } catch {
+          log(`rooms: skipped invalid team ${team}`);
+        }
+      }
+      for (const m of deps.store.partylineMembers()) {
+        try {
           pl.addTeam(m.team);
           pl.addMember(m.team, m.name, m.token);
+        } catch {
+          deps.store.deletePartylineMember(m.team, m.name);
+          log(`rooms: dropped invalid member ${m.team}/${m.name}`);
         }
-      } catch (error) {
-        await pl.close().catch(() => undefined);
-        throw error;
       }
       running = pl;
       return pl;
@@ -136,6 +213,7 @@ export function createRoomsHost(deps: RoomsHostDeps): RoomsHost {
 
   async function ensure(projectKey: string): Promise<{ pl: PartylineLike; team: string }> {
     const pl = await start();
+    if (closed) throw new Error("rooms-closed");
     let team = deps.store.partylineTeam(projectKey);
     if (team === undefined) {
       team = teamName(projectKey);
@@ -145,26 +223,31 @@ export function createRoomsHost(deps: RoomsHostDeps): RoomsHost {
     return { pl, team };
   }
 
-  /** The member's token: the stored one, else a fresh one that is stored. */
+  /** The member of (team, login, agentId): the stored one, else a fresh one that is stored. */
   function member(
     pl: PartylineLike,
     team: string,
     name: string,
     login: string | null,
     agentId: string,
-  ): string {
-    const stored = deps.store.partylineMembers().find((m) => m.team === team && m.name === name);
-    if (stored && pl.members(team).includes(name)) return stored.token;
-    const token = pl.addMember(team, name, stored?.token);
+  ): { name: string; token: string } {
+    const stored = deps.store
+      .partylineMembers()
+      .find((m) => m.team === team && m.login === login && m.agentId === agentId);
+    if (stored && pl.members(team).includes(stored.name)) {
+      return { name: stored.name, token: stored.token };
+    }
+    const useName = stored?.name ?? name;
+    const token = pl.addMember(team, useName, stored?.token);
     deps.store.putPartylineMember({
       team,
-      name,
+      name: useName,
       token,
       login,
       agentId,
       createdAt: deps.now(),
     });
-    return token;
+    return { name: useName, token };
   }
 
   return {
@@ -174,51 +257,48 @@ export function createRoomsHost(deps: RoomsHostDeps): RoomsHost {
 
     async localMember(projectKey, agentId) {
       const { pl, team } = await ensure(projectKey);
-      return member(pl, team, localName(agentId), null, agentId);
+      return member(pl, team, localName(agentId), null, agentId).token;
     },
 
     async handleJoin(contact, projectKey) {
+      if (closed) throw new Error("rooms-closed");
       if (deps.off !== undefined) return { ok: false, reason: "no-project" };
       // The stored contact is the truth: a stale object must not outlive a block or a downgrade.
-      const current = deps.store.contact(contact.login);
-      if (current === undefined || current.state !== "active") {
-        return { ok: false, reason: "no-role" };
-      }
-      if (decide(roleFor(current, projectKey), "join-room") !== "allow") {
+      if (!mayJoin(deps.store.contact(contact.login), projectKey)) {
         return { ok: false, reason: "no-role" };
       }
       const projects = await deps.projects();
       if (!projects.some((p) => p.key === projectKey)) return { ok: false, reason: "no-project" };
       const { pl, team } = await ensure(projectKey);
-      const name = memberName(current.login, CONTACT_AGENT);
-      const token = member(pl, team, name, normalizeLogin(current.login), CONTACT_AGENT);
-      return { ok: true, team, members: [{ name, token }] };
+      // Everything above awaited: a downgrade or block may have landed. Re-decide, synchronously,
+      // right before a token is minted and stored.
+      const current = deps.store.contact(contact.login);
+      if (!mayJoin(current, projectKey)) return { ok: false, reason: "no-role" };
+      const made = member(
+        pl,
+        team,
+        memberName(current.login, CONTACT_AGENT),
+        normalizeLogin(current.login),
+        CONTACT_AGENT,
+      );
+      return { ok: true, team, members: [made] };
     },
 
     async revoke(login, projectKey) {
       const key = normalizeLogin(login);
       const teamKeys = new Map(deps.store.partylineTeams().map((t) => [t.team, t.projectKey]));
-      const doomed = deps.store
-        .partylineMembers()
-        .filter(
-          (m) =>
-            m.login === key && (projectKey === undefined || teamKeys.get(m.team) === projectKey),
-        );
-      if (doomed.length === 0) return;
-      for (const m of doomed) deps.store.deletePartylineMember(m.team, m.name);
-      // A start in flight may already have read these rows.
-      const pl = await (starting ?? Promise.resolve(running)).catch(() => undefined);
-      const revoked = new Set<string>();
-      for (const m of doomed) {
-        try {
-          pl?.removeMember(m.team, m.name);
-        } catch {
-          // The team is not on the server: nothing to remove.
-        }
-        const project = teamKeys.get(m.team);
-        if (project !== undefined) revoked.add(project);
-      }
-      for (const project of revoked) for (const l of listeners) l(key, project);
+      await drop(
+        deps.store
+          .partylineMembers()
+          .filter(
+            (m) =>
+              m.login === key && (projectKey === undefined || teamKeys.get(m.team) === projectKey),
+          ),
+      );
+    },
+
+    async reconcile() {
+      await drop(stale());
     },
 
     onRevoked(listener) {
@@ -229,6 +309,7 @@ export function createRoomsHost(deps: RoomsHostDeps): RoomsHost {
     port: () => running?.port,
 
     async close() {
+      closed = true;
       const pending = starting;
       starting = undefined;
       const pl = await (pending ?? Promise.resolve(running)).catch(() => undefined);

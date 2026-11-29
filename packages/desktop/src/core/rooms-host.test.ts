@@ -86,8 +86,11 @@ describe("rooms host", () => {
     const team = await host.ensureTeam(KEY);
     expect(team).toMatch(/^j-[0-9a-f]{12}$/);
     expect(team).toBe(teamName(KEY));
-    expect(memberName("GaBer", "Claude Code!")).toBe("gaber-claude-code-");
+    expect(memberName("gaber", "claude")).toBe("gaber-claude");
+    expect(memberName("GaBer", "Claude Code!")).toMatch(/^gaber-claude-code--[0-9a-f]{6}$/);
     expect(memberName("x", "a".repeat(80))).toHaveLength(40);
+    expect(memberName("x", "a b")).not.toBe(memberName("x", "a-b"));
+    expect(memberName("x", "a".repeat(80))).not.toBe(memberName("x", "a".repeat(81)));
     const token = await host.localMember(KEY, "jarvis");
     expect(token).toMatch(/^[0-9a-f]{64}$/);
     expect(store.partylineMembers()[0]).toMatchObject({ team, login: null, agentId: "jarvis" });
@@ -183,6 +186,109 @@ describe("rooms host", () => {
     expect(await initialize(port, token)).toBe(200);
     expect(await initialize(port, local)).toBe(200);
     expect(await second.localMember(KEY, "jarvis")).toBe(local);
+  });
+
+  it("denies a join whose role was downgraded while projects() was pending", async () => {
+    store.upsertContact(contact({ [KEY]: "agent-chat" }));
+    let release!: () => void;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    const host = createRoomsHost({
+      store,
+      dbPath: join(dir, "partyline", "rooms.db"),
+      load: async () => ({ createPartyline }),
+      projects: async () => {
+        await gate;
+        return projects;
+      },
+      now: () => 5,
+    });
+    hosts.push(host);
+    const joining = host.handleJoin(contact({ [KEY]: "agent-chat" }), KEY);
+    store.setRole("gaber", KEY, "chat");
+    release();
+    expect(await joining).toEqual({ ok: false, reason: "no-role" });
+    expect(store.partylineMembers()).toEqual([]);
+  });
+
+  it("reconcile drops members whose role or contact is gone, now and after a restart", async () => {
+    store.upsertContact(contact({ [KEY]: "agent-chat" }));
+    store.upsertContact(contact({ [KEY]: "agent-chat" }, { login: "sara", displayLogin: "Sara" }));
+    const host = make();
+    const seen: string[] = [];
+    host.onRevoked((login) => seen.push(login));
+    const gaber = await host.handleJoin(contact({}), KEY);
+    const sara = await host.handleJoin(contact({}, { login: "sara" }), KEY);
+    const tok = (r: unknown): string =>
+      (r as { members: { token: string }[] }).members[0]?.token ?? "";
+    const port = host.port() as number;
+    await host.reconcile();
+    expect(seen).toEqual([]);
+    store.setRole("gaber", KEY, "chat");
+    await host.reconcile();
+    expect(seen).toEqual(["gaber"]);
+    expect(await initialize(port, tok(gaber))).toBe(401);
+    expect(await initialize(port, tok(sara))).toBe(200);
+    await host.close();
+    // Withdrawn while the host was down: gone on the next start.
+    store.removeContact("sara");
+    const again = make();
+    await again.ensureTeam(KEY);
+    expect(await initialize(again.port() as number, tok(sara))).toBe(401);
+    expect(store.partylineMembers()).toEqual([]);
+  });
+
+  it("a throwing revoked listener does not break revoke", async () => {
+    store.upsertContact(contact({ [KEY]: "agent-chat" }));
+    const lines: string[] = [];
+    const host = createRoomsHost({
+      store,
+      dbPath: join(dir, "partyline", "rooms.db"),
+      load: async () => ({ createPartyline }),
+      projects: async () => projects,
+      now: () => 5,
+      log: (l) => lines.push(l),
+    });
+    hosts.push(host);
+    host.onRevoked(() => {
+      throw new Error("boom");
+    });
+    const seen: string[] = [];
+    host.onRevoked((login) => seen.push(login));
+    await host.handleJoin(contact({}), KEY);
+    await expect(host.revoke("gaber")).resolves.toBeUndefined();
+    expect(seen).toEqual(["gaber"]);
+    expect(lines.join("\n")).toContain("boom");
+  });
+
+  it("rejects calls after close and drops invalid stored rows on start", async () => {
+    store.putPartylineTeam(KEY, teamName(KEY), 1);
+    store.putPartylineMember({
+      team: teamName(KEY),
+      name: "Bad Name",
+      token: "secret-token",
+      login: null,
+      agentId: "x",
+      createdAt: 1,
+    });
+    const lines: string[] = [];
+    const host = createRoomsHost({
+      store,
+      dbPath: join(dir, "partyline", "rooms.db"),
+      load: async () => ({ createPartyline }),
+      projects: async () => projects,
+      now: () => 5,
+      log: (l) => lines.push(l),
+    });
+    hosts.push(host);
+    await host.ensureTeam(KEY);
+    expect(store.partylineMembers()).toEqual([]);
+    expect(lines.join("\n")).toContain("Bad Name");
+    expect(lines.join("\n")).not.toContain("secret-token");
+    await host.close();
+    await expect(host.ensureTeam(KEY)).rejects.toThrow("rooms-closed");
+    await expect(host.handleJoin(contact({}), KEY)).rejects.toThrow("rooms-closed");
   });
 
   it("loads the built bundle through partylineBundlePath", async () => {

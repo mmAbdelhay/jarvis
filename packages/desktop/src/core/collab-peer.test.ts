@@ -357,6 +357,26 @@ describe("collab-peer: contact handshake", () => {
     expect(b.store.outbox()).toEqual([]);
   });
 
+  it("approving an already-known contact keeps their roles", async () => {
+    const net = new Net();
+    const a = await mk(net, "alice");
+    const b = await mk(net, "bob");
+    await b.svc.acceptInvite({ uri: await inviteFrom(a) });
+    await vi.waitFor(async () => expect(await a.svc.requests()).toHaveLength(1));
+    const card = a.store.pendingRequest("bob");
+    a.store.upsertContact({
+      login: "bob",
+      displayLogin: "bob",
+      fp: card?.fp ?? "",
+      mbox: card?.mbox ?? "",
+      state: "pending-incoming",
+      roles: { "github.com/a/b": "agent-chat" },
+      addedAt: 1,
+    });
+    await a.svc.approve({ login: "bob" });
+    expect(a.store.contact("bob")?.roles).toEqual({ "github.com/a/b": "agent-chat" });
+  });
+
   it("decline removes both sides' pending contact", async () => {
     const net = new Net();
     const a = await mk(net, "alice");

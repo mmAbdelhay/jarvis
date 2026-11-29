@@ -92,7 +92,11 @@ export type CollabServiceDeps = {
   /** Unauthenticated key lookup; works without a client id so Check still verifies. */
   lookup?: Pick<GithubClient, "signingKeysOf">;
   /** The rooms host: told to remove a contact's room members when access is withdrawn. */
-  rooms?: { revoke(login: string, projectKey?: string): Promise<void> };
+  rooms?: {
+    revoke(login: string, projectKey?: string): Promise<void>;
+    /** Drops room members whose contact or role no longer allows them. */
+    reconcile?(): Promise<void>;
+  };
   /** Set when the collab database could not be opened. */
   startupError?: string;
   hostname(): string;
@@ -225,7 +229,14 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
   let attempt: Attempt | undefined;
   let generation = 0;
 
-  const pushContacts = (): void => deps.push({ contacts: deps.store.contacts() });
+  // Any contact or role change may take someone's right to a room away.
+  const reconcileRooms = (): void => {
+    void deps.rooms?.reconcile?.().catch(() => undefined);
+  };
+  const pushContacts = (): void => {
+    reconcileRooms();
+    deps.push({ contacts: deps.store.contacts() });
+  };
 
   const peer = createCollabPeer({
     store: deps.store,
@@ -238,7 +249,10 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
     rendezvousUrl: deps.rendezvousUrl,
     ...(deps.iceLoopbackOnly ? { iceLoopbackOnly: true } : {}),
     now: deps.now,
-    push: (update) => deps.push(update),
+    push: (update) => {
+      if ("contacts" in update) reconcileRooms();
+      deps.push(update);
+    },
     onRendezvousState: () => {
       void currentStatus().then((s) => deps.push(s));
     },

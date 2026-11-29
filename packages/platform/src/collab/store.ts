@@ -1,4 +1,4 @@
-import { mkdirSync } from "node:fs";
+import { chmodSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { type Contact, type ContactState, normalizeLogin, type Role } from "@jarvis/core";
@@ -217,6 +217,17 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
   try {
     db.exec("PRAGMA foreign_keys = ON");
     migrate(db);
+    // The database holds room bearer tokens: owner-only. Only our own files are tightened, never
+    // the shared config directory.
+    if (dbPath !== ":memory:") {
+      for (const suffix of ["", "-wal", "-shm"]) {
+        try {
+          chmodSync(dbPath + suffix, 0o600);
+        } catch {
+          // Absent (no WAL) or a filesystem without modes.
+        }
+      }
+    }
   } catch (error) {
     db.close();
     throw error;
