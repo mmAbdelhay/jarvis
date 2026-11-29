@@ -1198,6 +1198,7 @@ describe("dispatch table: collab", () => {
     start: vi.fn(async () => undefined),
     stop: vi.fn(),
     settled: vi.fn(),
+    link: vi.fn(),
   });
 
   it("collab:status reads the service", async () => {

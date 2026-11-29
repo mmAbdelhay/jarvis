@@ -20,6 +20,7 @@ import {
   type InvitePreview,
   type InviteService,
   loadOrCreateDeviceKey,
+  type PeerLink,
   sshFingerprint,
   writePrivateFileAtomic,
 } from "@jarvis/platform";
@@ -81,6 +82,8 @@ export type CollabService = {
   stop(): Promise<void>;
   /** Resolves when no sign-in attempt is in flight. */
   settled(): Promise<void>;
+  /** The live PeerLink to a contact's mailbox, dialling when needed (rooms member proxy). */
+  link(mbox: string): Promise<PeerLink>;
 };
 
 export type CollabServiceDeps = {
@@ -97,6 +100,9 @@ export type CollabServiceDeps = {
     /** Drops room members whose contact or role no longer allows them. */
     reconcile?(): Promise<void>;
   };
+  /** A non-stranger PeerLink appeared (registered or promoted). */
+  onLink?(link: PeerLink): void;
+  log?(line: string): void;
   /** Set when the collab database could not be opened. */
   startupError?: string;
   hostname(): string;
@@ -231,7 +237,9 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
 
   // Any contact or role change may take someone's right to a room away.
   const reconcileRooms = (): void => {
-    void deps.rooms?.reconcile?.().catch(() => undefined);
+    void deps.rooms?.reconcile?.().catch((e: unknown) => {
+      deps.log?.(`rooms reconcile failed: ${e instanceof Error ? e.message : "error"}`);
+    });
   };
   const pushContacts = (): void => {
     reconcileRooms();
@@ -257,6 +265,7 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
       void currentStatus().then((s) => deps.push(s));
     },
     ...(deps.notifyRequest ? { notifyRequest: deps.notifyRequest } : {}),
+    ...(deps.onLink ? { onLink: deps.onLink } : {}),
     ...deps.peer,
   });
 
@@ -463,7 +472,8 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
       // Signed out there is no identity to send a request as: a pending-outgoing
       // contact would sit forever with nothing queued.
       if (!profile) throw new Error("Sign in to GitHub before adding a contact");
-      const outcome = transition(deps.store.contact(preview.login)?.state, "accept-invite");
+      const existing = deps.store.contact(preview.login);
+      const outcome = transition(existing?.state, "accept-invite");
       if (outcome !== "pending-outgoing" && outcome !== "active") {
         return { ok: false, reason: "already-contact" };
       }
@@ -474,7 +484,7 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
         fp: preview.fp,
         mbox: preview.mbox,
         state: outcome,
-        roles: {},
+        roles: existing?.roles ?? {},
         addedAt: deps.now(),
       };
       deps.store.upsertContact(contact);
@@ -535,6 +545,7 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
       await ready();
       if (profile) await peer.start();
     },
+    link: (mbox) => peer.link(mbox),
     async stop() {
       peer.stop();
       await peer.drain();

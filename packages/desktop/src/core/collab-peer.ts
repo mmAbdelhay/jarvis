@@ -66,6 +66,9 @@ export type CollabPeerDeps = {
   /** A new contact request card appeared: desktop notification and phone push. */
   notifyRequest?(displayLogin: string): void;
   log?(line: string): void;
+  /** A non-stranger link was registered or promoted (called synchronously, possibly more than
+   *  once per link): the rooms tunnel registers its "partyline" label here. */
+  onLink?(link: PeerLink): void;
   timers?: PeerTimers;
   /** Test seams; default to the real rendezvous client and PeerLinks. */
   createRendezvous?(opts: { url: string; key: DeviceKey }): RendezvousClient;
@@ -92,6 +95,8 @@ export type CollabPeer = {
   forget(login: string, mbox: string | undefined): void;
   /** Resolves once the current outbox pass (if any) has finished. */
   idle(): Promise<void>;
+  /** The live link to a contact's mailbox, dialling when there is none. */
+  link(mbox: string): Promise<PeerLink>;
 };
 
 const CTL_MAX_BYTES = 16 * 1024;
@@ -415,6 +420,14 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
   function promote(link: PeerLink): void {
     if (!link.remote.stranger || isStranger(link) || closedLinks.has(link)) return;
     if (!live.has(link.remote.mbox)) live.set(link.remote.mbox, link);
+    notifyLink(link);
+  }
+  function notifyLink(link: PeerLink): void {
+    try {
+      deps.onLink?.(link);
+    } catch (e) {
+      log(`collab onLink: ${String(e)}`);
+    }
   }
 
   function register(link: PeerLink): void {
@@ -422,6 +435,7 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
     wired.add(link);
     if (!link.remote.stranger) {
       live.set(link.remote.mbox, link);
+      notifyLink(link);
     }
     lastUse.set(link, deps.now());
     if (link.remote.stranger) {
@@ -1009,6 +1023,7 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
       return presenceMap();
     },
     idle: () => flushing ?? Promise.resolve(),
+    link: (mbox) => getLink(mbox),
 
     async approve({ login }) {
       const req = store.pendingRequest(login);

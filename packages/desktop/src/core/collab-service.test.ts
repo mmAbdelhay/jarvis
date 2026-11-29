@@ -430,6 +430,23 @@ describe("collab service", () => {
       expect(store.contacts()).toHaveLength(1);
     });
 
+    it("keeps the roles of a contact whose request we already hold", async () => {
+      const { uri, github } = await bobInvite();
+      const svc = await signedIn(github);
+      store.upsertContact({
+        login: "bob",
+        displayLogin: "Bob",
+        fp: "SHA256:old",
+        mbox: "b".repeat(32),
+        state: "pending-incoming",
+        roles: { "github.com/acme/app": "agent-chat" },
+        addedAt: 1,
+      });
+      const r = await svc.acceptInvite({ uri });
+      expect(r.ok).toBe(true);
+      expect(store.contact("bob")?.roles).toEqual({ "github.com/acme/app": "agent-chat" });
+    });
+
     it("Check and accept re-read GitHub's keys fresh", async () => {
       const { uri, github } = await bobInvite();
       const svc = await signedIn(github);

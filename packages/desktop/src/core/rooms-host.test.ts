@@ -171,6 +171,21 @@ describe("rooms host", () => {
     expect(seen).toHaveLength(1);
   });
 
+  it("a revoke does not touch a member re-stored with a new token while it awaited", async () => {
+    store.upsertContact(contact({ [KEY]: "agent-chat" }));
+    const host = make();
+    const seen: string[] = [];
+    host.onRevoked((login) => seen.push(login));
+    await host.handleJoin(contact({}), KEY);
+    const old = store.partylineMembers()[0];
+    if (!old) throw new Error("no member");
+    const pending = host.revoke("gaber", KEY);
+    store.putPartylineMember({ ...old, token: "f".repeat(64) });
+    await pending;
+    expect(seen).toEqual([]);
+    expect(store.partylineMembers()[0]?.token).toBe("f".repeat(64));
+  });
+
   it("keeps tokens across a restart", async () => {
     store.upsertContact(contact({ [KEY]: "agent-chat" }));
     const first = make();

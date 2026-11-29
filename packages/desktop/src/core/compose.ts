@@ -37,6 +37,8 @@ import { faviconIntake, type FaviconIntake } from "./favicon-intake.js";
 import { createDispatchTable, type DispatchTable } from "../dispatch.js";
 import { createCollabService, randomInviteNonce } from "./collab-service.js";
 import { createRoomsHost, loadPartylineBundle } from "./rooms-host.js";
+import { createRoomsMember } from "./rooms-member.js";
+import { createRoomsTunnelHost } from "./rooms-tunnel-host.js";
 import { TabHost } from "./tab-host.js";
 import { handleUtterance, type UtteranceDeps } from "../voice-turn.js";
 import { createBlobTable } from "../remote-blob.js";
@@ -2057,8 +2059,22 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     log: (line) => console.error(`[collab] ${line}`),
     ...(roomsOff === undefined ? {} : { off: roomsOff }),
   });
+  const roomsTunnelHost = createRoomsTunnelHost({
+    store: collabStore,
+    rooms: roomsHost,
+    log: (line) => console.error(`[collab] ${line}`),
+  });
+  let roomsMemberLink: (mbox: string) => ReturnType<typeof collab.link> = () =>
+    Promise.reject(new Error("collab-not-ready"));
+  const roomsMember = createRoomsMember({
+    store: collabStore,
+    link: (mbox) => roomsMemberLink(mbox),
+    log: (line) => console.error(`[collab] ${line}`),
+  });
   const collab = createCollabService({
     rooms: roomsHost,
+    onLink: (link) => roomsTunnelHost.attach(link),
+    log: (line) => console.error(`[collab] ${line}`),
     dir: join(homedir(), ".config/jarvis/collab"),
     store: collabStore,
     github:
@@ -2097,6 +2113,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       );
     },
   });
+  roomsMemberLink = (mbox) => collab.link(mbox);
   // Already signed in from a previous run: reconnect without waiting for the UI.
   void collab.start().catch((error: unknown) => {
     console.error(`[collab] start failed: ${errorMessage(error)}`);
@@ -2437,6 +2454,10 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       sessionStore.close?.();
       // In-flight collab work finishes (bounded) before its database closes.
       await collab.stop();
+      await roomsMember.close().catch((error: unknown) => {
+        console.error(`[rooms] member proxy close failed: ${errorMessage(error)}`);
+      });
+      roomsTunnelHost.close();
       await roomsHost.close().catch((error: unknown) => {
         console.error(`[rooms] close failed: ${errorMessage(error)}`);
       });

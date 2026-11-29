@@ -148,6 +148,11 @@ export function createRoomsHost(deps: RoomsHostDeps): RoomsHost {
     const pl = await (starting ?? Promise.resolve(running)).catch(() => undefined);
     const revoked = new Map<string, [string, string]>();
     for (const m of doomed) {
+      // The row was re-stored (a new join) while we awaited: that member is new, leave it be.
+      const again = deps.store
+        .partylineMembers()
+        .find((r) => r.team === m.team && r.name === m.name);
+      if (again !== undefined && again.token !== m.token) continue;
       try {
         pl?.removeMember(m.team, m.name);
       } catch {
