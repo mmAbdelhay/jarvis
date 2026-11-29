@@ -189,8 +189,18 @@ these collaboration channels are open to it:
 - **Rooms**: `rooms:list` (the rooms this laptop hosts, the hosts it joined and
   each host's status) and `rooms:messages` (a room's messages, read only), plus
   the pushed `rooms:update`. Both reads are rate-limited and never audited.
-  Joining and leaving a room (`rooms:join`, `rooms:leave`) stay on the laptop.
-  No room member token is ever part of a list, a message result or a push.
+  `rooms:tasks` (a room's task board, read only) is a read too. `rooms:post`
+  posts as the person (`host.user` locally, `<login>-user` on a contact's
+  host, never as an agent), at most 8000 characters; it is rate-limited as a
+  mutation and always audited, and a post to an offline host fails rather than
+  being queued. Creating, joining and leaving a room (`rooms:create`,
+  `rooms:join`, `rooms:leave`) stay on the laptop. No room member token is
+  ever part of a list, a message result or a push.
+- **Brain room tools** (`room.create`, `room.invite`, `room.post`,
+  `room.status`): `room.invite` only lets an existing, active contact in, and
+  only ever writes the `agent-chat` role, through the same path as the
+  Collaboration panel; a refusal writes nothing, and a role that already lets
+  the contact join is left as it is.
 
 Signing in or out of GitHub, creating invite links, setting roles, removing a
 contact and blocking one stay on the laptop only. A phone shows names and
