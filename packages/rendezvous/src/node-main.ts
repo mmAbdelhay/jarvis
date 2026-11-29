@@ -28,6 +28,11 @@ if (!Number.isInteger(port) || port < 0 || port > 65535) {
   process.exit(2);
 }
 
+if (!publicHost && (host === "0.0.0.0" || host === "::")) {
+  console.warn(
+    `warning: bound to ${host} without --public-host; clients will be refused until --public-host <host:port> is set to the host they dial`,
+  );
+}
 const server = await startNodeRendezvous({ host, port, iceServers, publicHost });
 console.log(`rendezvous listening on ${server.url}`);
 for (const signal of ["SIGINT", "SIGTERM"] as const) {

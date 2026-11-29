@@ -22,6 +22,14 @@ node packages/rendezvous/dist/node-main.js --ice '[{"urls":"stun:stun.example:34
 ```
 
 Defaults: `--host 127.0.0.1`, `--port 8787`, STUN `stun:stun.cloudflare.com:3478`.
+`--public-host` defaults to the bound `host:port` (IPv6 hosts bracketed) and is
+compared exactly, but case-insensitively, with the client's Host header, which
+is also what the client signs. So a server bound to `127.0.0.1:8787` is
+reachable as `ws://127.0.0.1:8787/...` but not as `ws://localhost:8787/...`
+(use `--host localhost`, or `--public-host localhost:8787`). Behind a TLS
+proxy, set `--public-host rdv.example.com` to the host the proxy forwards in
+the Host header. Binding to `0.0.0.0` or `::` without `--public-host` prints a
+warning and refuses every client until it is set.
 Put TLS in front of it for anything beyond a LAN. Then set
 `collab.rendezvousUrl: ws://host:8787/v1/mailbox` in `jarvis.yaml`.
 

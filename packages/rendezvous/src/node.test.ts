@@ -180,7 +180,8 @@ describe("node rendezvous", () => {
   it("refuses a mismatching or absent Host header, accepts the right one", async () => {
     const evil = new WebSocket(url, { headers: { Host: "evil.example" } });
     sockets.push(evil);
-    await new Promise<void>((resolve) => evil.once("error", () => resolve()));
+    const err = await new Promise<Error>((resolve) => evil.once("error", resolve));
+    expect(err.message).toContain("403");
     const port = Number(new URL(url).port);
     const raw = await new Promise<string>((resolve) => {
       const sock = connectTcp(port, "127.0.0.1", () =>
@@ -197,6 +198,15 @@ describe("node rendezvous", () => {
     expect(raw).toContain("403");
     const ok = await login(keyA);
     expect(ok.frames.some((f) => f.t === "ready")).toBe(true);
+  });
+
+  it("accepts a case-insensitively equal Host", async () => {
+    const ws = new WebSocket(url, { headers: { Host: new URL(url).host.toUpperCase() } });
+    sockets.push(ws);
+    await new Promise<void>((resolve, reject) => {
+      ws.once("open", () => resolve());
+      ws.once("error", reject);
+    });
   });
 
   it("a malformed send id closes with 4400", async () => {

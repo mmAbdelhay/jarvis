@@ -86,4 +86,41 @@ describe("rendezvous core", () => {
     reg.rateLimit("fresh");
     expect(reg.windowCount()).toBe(1);
   });
+
+  it("closes 1011 when the registry claim fails", async () => {
+    const reg = memoryRegistry();
+    reg.claim = async () => {
+      throw new Error("boom");
+    };
+    const core = createRendezvousCore({
+      now: () => 0,
+      random: (n) => new Uint8Array(n),
+      verify: async () => true,
+      mailboxOf: () => MBOX,
+      iceServers: async () => [],
+      registry: reg,
+    });
+    const c = fakeConn();
+    core.open(c.conn, { host: "h" });
+    c.msg(JSON.stringify({ t: "auth", publicSsh: "key", sig: "good" }));
+    await flush();
+    expect(c.closed()?.code).toBe(1011);
+  });
+
+  it("sweeps at most once per window", () => {
+    const clock = { t: 0 };
+    const reg = memoryRegistry(() => clock.t);
+    for (let i = 0; i < 1500; i++) reg.rateLimit(`a${i}`);
+    clock.t = 30_000;
+    for (let i = 0; i < 1100; i++) reg.rateLimit(`c${i}`);
+    clock.t = 61_000;
+    reg.rateLimit("trigger");
+    expect(reg.windowCount()).toBe(1101);
+    clock.t = 95_000;
+    reg.rateLimit("z");
+    expect(reg.windowCount()).toBe(1102);
+    clock.t = 121_000;
+    reg.rateLimit("y");
+    expect(reg.windowCount()).toBeLessThan(5);
+  });
 });

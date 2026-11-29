@@ -37,7 +37,7 @@ export async function startNodeRendezvous(opts: {
     // claims. A missing or different Host header is refused outright (a
     // relaying peer could otherwise present the honest relay's challenge
     // under its own name).
-    if (!core || req.headers.host !== publicHost) {
+    if (!core || req.headers.host?.toLowerCase() !== publicHost) {
       socket.write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
       socket.destroy();
       return;
@@ -71,7 +71,9 @@ export async function startNodeRendezvous(opts: {
     http.listen(opts.port, opts.host, resolve);
   });
   const { port } = http.address() as AddressInfo;
-  if (!publicHost) publicHost = `${opts.host}:${port}`;
+  if (publicHost) publicHost = publicHost.toLowerCase();
+  else
+    publicHost = `${opts.host.includes(":") ? `[${opts.host}]` : opts.host}:${port}`.toLowerCase();
   core = createRendezvousCore({
     now: () => Date.now(),
     random: (n) => randomFillSync(new Uint8Array(n)),
