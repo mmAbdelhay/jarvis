@@ -400,8 +400,9 @@ export function createCollabStore(deps: {
       busy: state.busy.filter((b) => b !== login),
       ...(result.ok ? {} : { requestError: "collab.err.request" }),
     });
-    // The laptop pushes nothing for a decision it just made: read both lists
-    // again so the card disappears and the new contact appears.
+    // The laptop's collab:update push may be missing or late (the phone could be
+    // reconnecting), so read both lists again: the card disappears and the new
+    // contact appears without waiting for it.
     if (result.ok && attached) {
       const gen = generation;
       void Promise.all([

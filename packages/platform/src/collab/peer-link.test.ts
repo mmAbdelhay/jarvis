@@ -132,7 +132,7 @@ describe("peer links", () => {
     login2?: string;
     /** Nonce this side presents when it dials (default "testnonce"). */
     nonce?: string;
-    strangerOfferAllowed?: (nonce: string) => boolean;
+    strangerOfferAllowed?: (nonce: string, login: string) => boolean;
     log?: (line: string) => void;
   };
   const mkPeer = async (o: Opts): Promise<PeerLinks> => {

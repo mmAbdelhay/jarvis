@@ -15,6 +15,7 @@ import {
   createInviteService,
   type DeviceCode,
   type DeviceKey,
+  GithubError,
   type GithubClient,
   type InvitePreview,
   type InviteService,
@@ -174,12 +175,20 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
   // token reaches GithubClient, which sends it only to its own API base.
   const rawLookup: Pick<GithubClient, "signingKeysOf"> = deps.github ??
     deps.lookup ?? { signingKeysOf: async () => [] };
+  // A revoked token answers 401 to every authenticated call: retry once without
+  // it, then stop sending it until the next sign-in.
+  let tokenRevoked = false;
   const lookup: Pick<GithubClient, "signingKeysOf"> = {
-    signingKeysOf: (login, o) =>
-      rawLookup.signingKeysOf(login, {
-        ...o,
-        ...(profile?.token ? { token: profile.token } : {}),
-      }),
+    signingKeysOf: async (login, o) => {
+      if (!profile?.token || tokenRevoked) return rawLookup.signingKeysOf(login, { ...o });
+      try {
+        return await rawLookup.signingKeysOf(login, { ...o, token: profile.token });
+      } catch (e) {
+        if (!(e instanceof GithubError) || !/HTTP 401/.test(e.message)) throw e;
+        tokenRevoked = true;
+        return rawLookup.signingKeysOf(login, { ...o });
+      }
+    },
   };
 
   let invites: Promise<InviteService> | undefined;
@@ -323,6 +332,7 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
         return;
       }
       profile = next;
+      tokenRevoked = false;
       attempt = undefined;
       void peer.start();
       deps.push(await currentStatus());

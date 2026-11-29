@@ -14,7 +14,8 @@ and incoming `{t:"deliver",env,fromMbox}` (`fromMbox` is the authenticated sende
 4008 auth timeout, 4009 frame too large (1009 when it exceeds the transport limit of 65 KiB + 1 KiB), 4029 rate limit (30 sends/min are
 answered `limited`; a socket that keeps sending past 60 `limited` replies is closed with 4029),
 4400 malformed frame. The Node relay pings every 30 s and terminates a socket that missed the previous pong; clients
-terminate and reconnect a socket that has been silent for 75 s.
+terminate and reconnect a socket that has been silent for 75 s. The Worker sketch sends no server pings, so there a quiet connection is
+reconnected by the client every 75 s.
 
 ## Self-host (Node)
 

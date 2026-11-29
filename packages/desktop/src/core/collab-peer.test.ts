@@ -268,9 +268,9 @@ async function mk(
             else {
               // The real PeerLinks drops a stranger's offer without a live invite nonce.
               const nonce = (mine as { nonce?: string }).nonce;
-              if (nonce === undefined || !target.deps.strangerOfferAllowed(nonce))
-                throw new Error("rejected");
               const login = me.deps.self()?.login ?? "";
+              if (nonce === undefined || !target.deps.strangerOfferAllowed(nonce, login))
+                throw new Error("rejected");
               const keys = await target.deps.resolveStranger(login);
               if (!keys.some((k) => sshMailbox(k) === me.key.mbox)) throw new Error("rejected");
               theirRemote = {
@@ -1074,6 +1074,12 @@ describe("collab-peer: reliability", () => {
     const targets = a.store.outbox().map((e) => e.toMbox);
     expect(targets).toEqual([cardMbox]);
     expect(targets).not.toContain(b.node().key.mbox);
+    // The contact now names the card's device, not the invite's.
+    expect(a.store.contact("bob")).toMatchObject({
+      mbox: cardMbox,
+      fp: "SHA256:x",
+      state: "active",
+    });
   });
 
   it("approving a request whose invite was spent meanwhile declines it as a replay", async () => {
@@ -1116,6 +1122,45 @@ describe("collab-peer: reliability", () => {
     const r = await a.svc.acceptInvite({ uri: await inviteFrom(b) });
     expect(r).toEqual({ ok: false, reason: "expired" });
     expect(a.store.contact("bob")).toBeUndefined();
+  });
+});
+
+describe("collab-peer carry-overs", () => {
+  it("a blocked login with a live invite is turned away before any answer", async () => {
+    const net = new Net();
+    const a = await mk(net, "alice");
+    const live = randomInviteNonce();
+    a.store.recordIssuedInvite({ nonce: live, exp: clock.t + 1e6, createdAt: clock.t });
+    a.store.upsertContact({
+      login: "bob",
+      displayLogin: "bob",
+      fp: "SHA256:x",
+      mbox: "b".repeat(32),
+      state: "blocked",
+      roles: {},
+      addedAt: clock.t,
+    });
+    const allowed = a.node().deps.strangerOfferAllowed;
+    expect(allowed(live, "bob")).toBe(false);
+    expect(allowed(live, "carol")).toBe(true);
+  });
+
+  it("a repeated decline after the contact is gone is still acked", async () => {
+    const net = new Net();
+    const a = await mk(net, "alice");
+    const b = await mk(net, "bob");
+    await b.svc.acceptInvite({ uri: await inviteFrom(a) });
+    await vi.waitFor(async () => expect(await a.svc.requests()).toHaveLength(1));
+    a.node().muted = true; // alice never hears bob's ack
+    await a.svc.decline({ login: "bob" });
+    await vi.waitFor(() => expect(b.store.contact("alice")).toBeUndefined());
+    await settle();
+    expect(a.store.outbox()).toHaveLength(1);
+    a.node().muted = false;
+    clock.t += 61_000;
+    a.timers.fire(60_000);
+    await vi.waitFor(() => expect(a.store.outbox()).toEqual([]));
+    expect(b.store.contact("alice")).toBeUndefined();
   });
 });
 

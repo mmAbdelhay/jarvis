@@ -62,7 +62,7 @@ export type PeerLinksDeps = {
    * for an unconsumed, unexpired one. Checked before any GitHub lookup or answer,
    * so with no outstanding invite every stranger offer is dropped for free.
    */
-  strangerOfferAllowed(nonce: string): boolean;
+  strangerOfferAllowed(nonce: string, login: string): boolean;
   now(): number;
   /** Diagnostics; rate limited here. Never carries keys or tokens. */
   log?(line: string): void;
@@ -727,7 +727,7 @@ export function createPeerLinks(deps: PeerLinksDeps): PeerLinks {
     } else if (env.kind === "offer") {
       // Before any GitHub lookup: a stranger must present a live invite nonce.
       const nonce = env.body.nonce;
-      if (typeof nonce !== "string" || !deps.strangerOfferAllowed(nonce)) return;
+      if (typeof nonce !== "string" || !deps.strangerOfferAllowed(nonce, env.from.login)) return;
       const found = await lookupStranger(env.from.login);
       if (found === undefined) return;
       keys = found.keys;

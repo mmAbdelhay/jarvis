@@ -454,6 +454,26 @@ describe("collab service", () => {
       expect(github.keyTokens).toEqual(["tok"]);
     });
 
+    it("a 401 on a key lookup retries without the token and stops using it", async () => {
+      const { uri, github } = await bobInvite();
+      const svc = await signedIn(github);
+      const inner = github.signingKeysOf.bind(github);
+      github.signingKeysOf = async (login, opts) => {
+        if (opts?.token) {
+          github.keyTokens.push(opts.token);
+          throw new GithubError("http", "GitHub keys lookup failed: HTTP 401");
+        }
+        return inner(login, opts);
+      };
+      github.keyTokens.length = 0;
+      expect(await svc.previewInvite({ uri })).toMatchObject({ ok: true, login: "bob" });
+      // One authenticated attempt, then the retry (and every later call) without.
+      expect(github.keyTokens).toEqual(["tok", undefined]);
+      github.keyTokens.length = 0;
+      await svc.previewInvite({ uri });
+      expect(github.keyTokens).toEqual([undefined]);
+    });
+
     it("signed out: a valid invite is an error and leaves no pending contact", async () => {
       const { uri, github } = await bobInvite();
       const svc = build(github);

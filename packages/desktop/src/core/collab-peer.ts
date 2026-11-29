@@ -632,7 +632,11 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
       case "contact-accept":
       case "contact-decline": {
         const c = contactByMbox(link.remote.mbox);
-        if (!c) return;
+        if (!c) {
+          // A repeat after the contact is gone: ack so the sender stops retrying.
+          ackTo(link, msg);
+          return;
+        }
         if (c.state !== "pending-outgoing") {
           // A repeat (our ack was lost): acknowledge again, change nothing.
           ackTo(link, msg);
@@ -919,7 +923,8 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
         };
       },
       resolveStranger: (login) => deps.github.signingKeysOf(login, { fresh: false }),
-      strangerOfferAllowed: (nonce) => {
+      strangerOfferAllowed: (nonce, login) => {
+        if (store.contact(login)?.state === "blocked") return false;
         const issued = store.issuedInvite(nonce);
         return issued !== undefined && issued.consumedAt === undefined && deps.now() < issued.exp;
       },
@@ -1083,6 +1088,9 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
       setHint(card.mbox, { login: card.login, fp: card.fp, publicSsh: card.publicSsh });
       // One device only: the one that sent the card (the invite's device would
       // answer a second accept it never asked for).
+      // The contact record names that same device (acceptInvite stored the
+      // invite's device, which would never answer this accept).
+      store.upsertContact({ ...contact, fp: card.fp, mbox: card.mbox, state: "active" });
       store.setContactKey(card.login, card.publicSsh);
       keyChecked.set(card.login, deps.now());
       enqueue(card.mbox, { t: "contact-accept", nonce: card.nonce });
