@@ -355,7 +355,9 @@ describe("collab-files: a lying sender", () => {
       p.ab.channel("file").send(JSON.stringify({ x: xfer, n, d }));
     }
     p.ab.channel("file").send(JSON.stringify({ x: xfer, done: true }));
-    await settle(40);
+    // Real file I/O: wait for the outcome, not a fixed number of turns.
+    await until(() => ["failed", "done"].includes(p.b.files.list()[0]?.state ?? ""));
+    await settle();
     return { ...p, xfer };
   };
 
@@ -416,7 +418,9 @@ describe("collab-files: a lying sender", () => {
     await b.files.accept({ xfer: xfers[0] as string });
     await settle();
     ab.close();
-    await settle();
+    await until(
+      () => b.files.list()[0]?.state === "failed" && a.files.list()[0]?.state === "failed",
+    );
     expect(b.files.list()[0]).toMatchObject({ state: "failed", error: "connection lost" });
     expect(a.files.list()[0]).toMatchObject({ state: "failed" });
     expect(await readdir(join(b.downloads, "alice"))).toEqual([]);
