@@ -70,6 +70,10 @@ describe("partyline-host", () => {
     expect(() => pl.addTeam("Bad_Team")).toThrow();
     expect(() => pl.addMember("j-test", "Bad Name")).toThrow();
     expect(() => pl.addMember("nope", "x")).toThrow();
+    expect(() => pl.addMember("j-test", "x", "short")).toThrow();
+    const fixed = "ab".repeat(32);
+    expect(pl.addMember("j-test", "restored-claude", fixed)).toBe(fixed);
+    pl.removeMember("j-test", "restored-claude");
   });
 
   it("rooms: post and read need the guard tag", async () => {

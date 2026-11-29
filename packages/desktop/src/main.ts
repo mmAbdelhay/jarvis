@@ -37,6 +37,7 @@ import {
 import { nodeDaemonModeDeps } from "./daemon/mode-node.js";
 import { answerDbGateChallenge } from "./dbgate-login.js";
 import { ELECTRON_BOUND_CHANNELS, registerDesktopOnly } from "./desktop-only.js";
+import { partylineBundlePath } from "./partyline-bundle.js";
 import { webExportDir } from "./web-export.js";
 import { createElectronViewFactory } from "./electron-view.js";
 import { ViewReconciler } from "./view-reconciler.js";
@@ -390,6 +391,12 @@ app.whenReady().then(async () => {
             // copies the mobile app's web export (scripts/copy-web.mjs) —
             // the same directory electron-builder ships.
             devDir: fileURLToPath(new URL("../../web", import.meta.url)),
+          }),
+        partylineBundle: () =>
+          partylineBundlePath({
+            packaged: app.isPackaged,
+            resourcesPath: process.resourcesPath,
+            devRoot: fileURLToPath(new URL("../../../../", import.meta.url)),
           }),
       });
     let appWindow: BrowserWindow | undefined;

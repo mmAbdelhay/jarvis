@@ -36,6 +36,7 @@ import { createHostLink, type DesktopHost } from "./host-link.js";
 import { faviconIntake, type FaviconIntake } from "./favicon-intake.js";
 import { createDispatchTable, type DispatchTable } from "../dispatch.js";
 import { createCollabService, randomInviteNonce } from "./collab-service.js";
+import { createRoomsHost, loadPartylineBundle } from "./rooms-host.js";
 import { TabHost } from "./tab-host.js";
 import { handleUtterance, type UtteranceDeps } from "../voice-turn.js";
 import { createBlobTable } from "../remote-blob.js";
@@ -315,6 +316,8 @@ export type CoreDeps = {
   platform: NodeJS.Platform;
   /** Where the browser client's web export lives. Read lazily, once. */
   webExportDir(): string;
+  /** The partyline rooms host bundle (partylineBundlePath). Absent: rooms are off. */
+  partylineBundle?(): string;
 };
 
 /** What createCore builds. The Electron host never holds this directly: it
@@ -2025,7 +2028,32 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     now: () => Date.now(),
     sleep: abortableSleep,
   });
+  // Rooms: one embedded partyline, started on the first room or join (never at core start).
+  // Off when collab.db could not be opened, or when no bundle location was given.
+  const collabProjects = (): Promise<CollabProject[]> =>
+    Promise.all(
+      Object.entries(config.projects).map(async ([name, path]): Promise<CollabProject> => {
+        try {
+          const remote = await gitOriginUrl(path);
+          const key = remote === undefined ? undefined : projectKeyFromRemote(remote);
+          return key === undefined ? { name } : { name, key };
+        } catch {
+          return { name };
+        }
+      }),
+    );
+  const roomsOff =
+    collabStartupError ?? (deps.partylineBundle === undefined ? "no partyline bundle" : undefined);
+  const roomsHost = createRoomsHost({
+    store: collabStore,
+    dbPath: join(homedir(), ".config/jarvis/partyline/rooms.db"),
+    load: () => loadPartylineBundle((deps.partylineBundle ?? (() => ""))()),
+    projects: collabProjects,
+    now: () => Date.now(),
+    ...(roomsOff === undefined ? {} : { off: roomsOff }),
+  });
   const collab = createCollabService({
+    rooms: roomsHost,
     dir: join(homedir(), ".config/jarvis/collab"),
     store: collabStore,
     github:
@@ -2071,18 +2099,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
 
   const dispatch = createDispatchTable({
     collab,
-    collabProjects: () =>
-      Promise.all(
-        Object.entries(config.projects).map(async ([name, path]): Promise<CollabProject> => {
-          try {
-            const remote = await gitOriginUrl(path);
-            const key = remote === undefined ? undefined : projectKeyFromRemote(remote);
-            return key === undefined ? { name } : { name, key };
-          } catch {
-            return { name };
-          }
-        }),
-      ),
+    collabProjects,
     setup,
     orchestrator,
     sessionStore,
@@ -2415,6 +2432,9 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       sessionStore.close?.();
       // In-flight collab work finishes (bounded) before its database closes.
       await collab.stop();
+      await roomsHost.close().catch((error: unknown) => {
+        console.error(`[rooms] close failed: ${errorMessage(error)}`);
+      });
       collabStore.close();
     },
   };

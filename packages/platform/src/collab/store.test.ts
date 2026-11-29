@@ -223,18 +223,23 @@ describe("collab sqlite store", () => {
       INSERT INTO outbox (toMbox, kind, payload, createdAt, attempts) VALUES ('m1','contact-request','{}',5,2);
     `;
     const V3 = "CREATE TABLE sent_requests (mbox TEXT PRIMARY KEY, nonce TEXT NOT NULL);";
+    const V4 = `
+      ALTER TABLE contacts ADD COLUMN publicSsh TEXT;
+      ALTER TABLE outbox ADD COLUMN nextAttemptAt INTEGER NOT NULL DEFAULT 0;
+    `;
     const make = (version: number): string => {
       const file = join(dir, `v${version}.db`);
       const raw = new DatabaseSync(file);
       raw.exec(V1);
       if (version >= 2) raw.exec(V2);
       if (version >= 3) raw.exec(V3);
+      if (version >= 4) raw.exec(V4);
       raw.exec(`PRAGMA user_version = ${version}`);
       raw.close();
       return file;
     };
 
-    for (const version of [1, 2, 3]) {
+    for (const version of [1, 2, 3, 4]) {
       it(`migrates v${version} without losing rows`, () => {
         const s = createSqliteCollabStore(make(version));
         expect(s.contact("gaber")?.state).toBe("active");
@@ -249,9 +254,20 @@ describe("collab sqlite store", () => {
         const id = s.enqueueOutbox({ toMbox: "m", kind: "ping", payload: "{}", createdAt: 1 });
         s.scheduleOutboxRetry(id, 99);
         expect(s.outbox().find((e) => e.id === id)?.nextAttemptAt).toBe(99);
+        s.putPartylineTeam("github.com/a/b", "j-abc", 1);
+        s.putPartylineMember({
+          team: "j-abc",
+          name: "gaber-agent",
+          token: "t",
+          login: "gaber",
+          agentId: "agent",
+          createdAt: 2,
+        });
+        expect(s.partylineTeam("github.com/a/b")).toBe("j-abc");
+        expect(s.partylineMembers()).toHaveLength(1);
         s.close();
         const again = new DatabaseSync(join(dir, `v${version}.db`));
-        expect(again.prepare("PRAGMA user_version").get()).toEqual({ user_version: 4 });
+        expect(again.prepare("PRAGMA user_version").get()).toEqual({ user_version: 5 });
         again.close();
       });
     }

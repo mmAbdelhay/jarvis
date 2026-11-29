@@ -198,4 +198,12 @@ describe("electron-builder.yml", () => {
     expect(exportWeb).toBeGreaterThan(tsc);
     expect(copyWeb).toBe(exportWeb + 1);
   });
+
+  it("ships the partyline rooms host bundle and its licence", async () => {
+    const c = (await config()) as unknown as {
+      extraResources: { from: string; to: string; filter?: string[] }[];
+    };
+    const entry = c.extraResources.find((r) => r.to === "partyline-host");
+    expect(entry?.filter).toEqual(expect.arrayContaining(["index.mjs", "LICENSE-partyline"]));
+  });
 });

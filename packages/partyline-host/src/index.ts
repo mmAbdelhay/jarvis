@@ -35,8 +35,9 @@ export type PartylineOptions = {
 export type Partyline = {
   port: number;
   addTeam(team: string): void;
-  /** Mints a 32-byte hex token for the member, replacing any earlier one, and returns it. */
-  addMember(team: string, name: string): string;
+  /** Mints a 32-byte hex token for the member, replacing any earlier one, and returns it. With
+   *  `token` (64 hex characters) it restores that one instead, so a host restart keeps tokens. */
+  addMember(team: string, name: string, token?: string): string;
   removeMember(team: string, name: string): void;
   members(team: string): string[];
   close(): Promise<void>;
@@ -44,6 +45,7 @@ export type Partyline = {
 
 const TEAM_NAME = /^[a-z0-9-]{1,32}$/;
 const MEMBER_NAME = /^[a-z0-9][a-z0-9._-]{0,39}$/;
+const TOKEN = /^[0-9a-f]{64}$/;
 const EXPIRY_DAYS = 30;
 const SWEEP_MS = 60 * 60 * 1000;
 
@@ -280,13 +282,16 @@ export async function createPartyline(opts: PartylineOptions): Promise<Partyline
       }
       teams[team] ??= { members: {} };
     },
-    addMember(team, name) {
+    addMember(team, name, restore) {
       if (!MEMBER_NAME.test(name)) {
         throw new Error(
           `partyline-host: member "${name}" must be a-z, 0-9, dot, dash or underscore, up to 40 characters`,
         );
       }
-      const token = randomBytes(32).toString("hex");
+      if (restore !== undefined && !TOKEN.test(restore)) {
+        throw new Error("partyline-host: a restored token must be 64 hex characters");
+      }
+      const token = restore ?? randomBytes(32).toString("hex");
       teamOf(team).members[name] = token;
 
       return token;

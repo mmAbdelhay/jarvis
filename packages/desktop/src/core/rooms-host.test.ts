@@ -1,0 +1,204 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Contact, Role } from "@jarvis/core";
+import { createPartyline } from "@jarvis/partyline-host";
+import { createSqliteCollabStore } from "@jarvis/platform";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { partylineBundlePath } from "../partyline-bundle.js";
+import {
+  createRoomsHost,
+  loadPartylineBundle,
+  memberName,
+  type RoomsHost,
+  teamName,
+} from "./rooms-host.js";
+
+const KEY = "github.com/acme/app";
+const repoRoot = join(import.meta.dirname, "..", "..", "..", "..");
+
+const contact = (roles: Record<string, Role>, over: Partial<Contact> = {}): Contact => ({
+  login: "gaber",
+  displayLogin: "GaBer",
+  fp: "SHA256:abc",
+  mbox: "0123456789abcdef0123456789abcdef",
+  state: "active",
+  roles,
+  addedAt: 1,
+  ...over,
+});
+
+async function initialize(port: number, token: string): Promise<number> {
+  const res = await fetch(`http://127.0.0.1:${port}/mcp`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${token}`,
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-06-18",
+        capabilities: {},
+        clientInfo: { name: "t", version: "0" },
+      },
+    }),
+  });
+  await res.text();
+  return res.status;
+}
+
+describe("rooms host", () => {
+  let dir: string;
+  let store: ReturnType<typeof createSqliteCollabStore>;
+  let hosts: RoomsHost[];
+  let projects: { name: string; key?: string }[];
+  const make = (over: { off?: string } = {}): RoomsHost => {
+    const host = createRoomsHost({
+      store,
+      dbPath: join(dir, "partyline", "rooms.db"),
+      load: async () => ({ createPartyline }),
+      projects: async () => projects,
+      now: () => 5,
+      ...over,
+    });
+    hosts.push(host);
+    return host;
+  };
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "rooms-host-"));
+    store = createSqliteCollabStore(join(dir, "collab.db"));
+    hosts = [];
+    projects = [{ name: "app", key: KEY }];
+  });
+  afterEach(async () => {
+    for (const h of hosts) await h.close();
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("uses the fixed team and member names", async () => {
+    const host = make();
+    const team = await host.ensureTeam(KEY);
+    expect(team).toMatch(/^j-[0-9a-f]{12}$/);
+    expect(team).toBe(teamName(KEY));
+    expect(memberName("GaBer", "Claude Code!")).toBe("gaber-claude-code-");
+    expect(memberName("x", "a".repeat(80))).toHaveLength(40);
+    const token = await host.localMember(KEY, "jarvis");
+    expect(token).toMatch(/^[0-9a-f]{64}$/);
+    expect(store.partylineMembers()[0]).toMatchObject({ team, login: null, agentId: "jarvis" });
+  });
+
+  it("starts lazily, with the db directory private", async () => {
+    const host = make();
+    expect(host.port()).toBeUndefined();
+    await host.ensureTeam(KEY);
+    expect(host.port()).toBeGreaterThan(0);
+    expect(statSync(join(dir, "partyline")).mode & 0o777).toBe(0o700);
+  });
+
+  it("is off when collab.db failed to open", async () => {
+    const host = make({ off: "no database" });
+    await expect(host.ensureTeam(KEY)).rejects.toThrow(/off/);
+    await expect(host.handleJoin(contact({ [KEY]: "agent-chat" }), KEY)).resolves.toEqual({
+      ok: false,
+      reason: "no-project",
+    });
+    expect(host.port()).toBeUndefined();
+  });
+
+  it("joins with agent-chat, idempotently", async () => {
+    store.upsertContact(contact({ [KEY]: "agent-chat" }));
+    const host = make();
+    const a = await host.handleJoin(contact({ [KEY]: "agent-chat" }), KEY);
+    const b = await host.handleJoin(contact({ [KEY]: "agent-chat" }), KEY);
+    expect(a).toEqual({
+      ok: true,
+      team: teamName(KEY),
+      members: [{ name: "gaber-agent", token: expect.stringMatching(/^[0-9a-f]{64}$/) }],
+    });
+    expect(b).toEqual(a);
+    expect(
+      await initialize(
+        host.port() as number,
+        (a as { members: { token: string }[] }).members[0]?.token ?? "",
+      ),
+    ).toBe(200);
+  });
+
+  it("denies without the role, with a lower role, a blocked contact, or no project", async () => {
+    const host = make();
+    store.upsertContact(contact({ [KEY]: "chat" }));
+    expect(await host.handleJoin(contact({}), KEY)).toEqual({ ok: false, reason: "no-role" });
+    store.upsertContact(contact({ [KEY]: "agent-chat" }));
+    expect(await host.handleJoin(contact({}), "github.com/acme/other")).toEqual({
+      ok: false,
+      reason: "no-role",
+    });
+    store.upsertContact(contact({ [KEY]: "agent-chat", "github.com/acme/other": "agent-chat" }));
+    expect(await host.handleJoin(contact({}), "github.com/acme/other")).toEqual({
+      ok: false,
+      reason: "no-project",
+    });
+    store.upsertContact(contact({ [KEY]: "agent-chat" }, { state: "blocked" }));
+    expect(await host.handleJoin(contact({}), KEY)).toEqual({ ok: false, reason: "no-role" });
+    expect(host.port()).toBeUndefined();
+  });
+
+  it("revokes: the token gets 401 and revoked fires", async () => {
+    store.upsertContact(contact({ [KEY]: "agent-chat" }));
+    const host = make();
+    const seen: [string, string][] = [];
+    host.onRevoked((login, key) => seen.push([login, key]));
+    const joined = await host.handleJoin(contact({}), KEY);
+    const token = (joined as { members: { token: string }[] }).members[0]?.token ?? "";
+    const local = await host.localMember(KEY, "jarvis");
+    const port = host.port() as number;
+    expect(await initialize(port, token)).toBe(200);
+    await host.revoke("GaBer", KEY);
+    expect(await initialize(port, token)).toBe(401);
+    expect(await initialize(port, local)).toBe(200);
+    expect(store.partylineMembers().map((m) => m.login)).toEqual([null]);
+    expect(seen).toEqual([["gaber", KEY]]);
+    await host.revoke("gaber", KEY);
+    expect(seen).toHaveLength(1);
+  });
+
+  it("keeps tokens across a restart", async () => {
+    store.upsertContact(contact({ [KEY]: "agent-chat" }));
+    const first = make();
+    const joined = await first.handleJoin(contact({}), KEY);
+    const token = (joined as { members: { token: string }[] }).members[0]?.token ?? "";
+    const local = await first.localMember(KEY, "jarvis");
+    await first.close();
+    const second = make();
+    // Lazy: nothing listens until the first call.
+    expect(second.port()).toBeUndefined();
+    expect(await second.ensureTeam(KEY)).toBe(teamName(KEY));
+    const port = second.port() as number;
+    expect(await initialize(port, token)).toBe(200);
+    expect(await initialize(port, local)).toBe(200);
+    expect(await second.localMember(KEY, "jarvis")).toBe(local);
+  });
+
+  it("loads the built bundle through partylineBundlePath", async () => {
+    execFileSync("pnpm", ["--filter", "@jarvis/partyline-host", "bundle"], {
+      cwd: repoRoot,
+      stdio: "ignore",
+    });
+    const path = partylineBundlePath({ packaged: false, resourcesPath: "", devRoot: repoRoot });
+    const module = await loadPartylineBundle(path);
+    const pl = await module.createPartyline({
+      dbPath: join(dir, "bundle", "rooms.db"),
+      host: "127.0.0.1",
+      port: 0,
+    });
+    pl.addTeam("j-bundle");
+    expect(pl.addMember("j-bundle", "a-b")).toMatch(/^[0-9a-f]{64}$/);
+    await pl.close();
+  }, 60_000);
+});

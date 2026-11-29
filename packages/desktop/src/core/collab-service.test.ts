@@ -10,7 +10,11 @@ import {
   type GithubClient,
 } from "@jarvis/platform";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { type CollabUpdate, createCollabService } from "./collab-service.js";
+import {
+  type CollabServiceDeps,
+  type CollabUpdate,
+  createCollabService,
+} from "./collab-service.js";
 
 type Deferred<T> = { promise: Promise<T>; resolve(v: T): void; reject(e: unknown): void };
 function deferred<T>(): Deferred<T> {
@@ -101,8 +105,9 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-function build(github: GithubClient | undefined) {
+function build(github: GithubClient | undefined, rooms?: CollabServiceDeps["rooms"]) {
   return createCollabService({
+    ...(rooms ? { rooms } : {}),
     dir: join(dir, "collab"),
     store,
     github,
@@ -536,6 +541,48 @@ describe("collab service", () => {
       expect(await svc.contacts()).toEqual([]);
       expect(states().every((s) => s === "contacts")).toBe(true);
       expect(pushes.length).toBeGreaterThanOrEqual(4);
+    });
+  });
+
+  describe("rooms revocation", () => {
+    const bob = {
+      login: "bob",
+      displayLogin: "Bob",
+      fp: "SHA256:x",
+      mbox: "m",
+      state: "active" as const,
+      roles: { p: "agent-chat" as const },
+      addedAt: 1,
+    };
+    it("revokes on a drop below agent-chat, not on a keep or raise", async () => {
+      const calls: [string, string | undefined][] = [];
+      const svc = build(fakeGithub(), {
+        revoke: async (login, key) => void calls.push([login, key]),
+      });
+      store.upsertContact(bob);
+      await svc.setRole({ login: "bob", projectId: "p", role: "live-edit" });
+      await svc.setRole({ login: "bob", projectId: "p", role: "agent-chat" });
+      expect(calls).toEqual([]);
+      await svc.setRole({ login: "bob", projectId: "p", role: "chat" });
+      await svc.setRole({ login: "bob", projectId: "p", role: null });
+      expect(calls).toEqual([
+        ["bob", "p"],
+        ["bob", "p"],
+      ]);
+    });
+
+    it("revokes everything on block and on remove", async () => {
+      const calls: [string, string | undefined][] = [];
+      const svc = build(fakeGithub(), {
+        revoke: async (login, key) => void calls.push([login, key]),
+      });
+      store.upsertContact(bob);
+      await svc.block({ login: "bob" });
+      await svc.removeContact({ login: "bob" });
+      expect(calls).toEqual([
+        ["bob", undefined],
+        ["bob", undefined],
+      ]);
     });
   });
 

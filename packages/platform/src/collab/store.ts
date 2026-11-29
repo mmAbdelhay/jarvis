@@ -5,7 +5,7 @@ import { type Contact, type ContactState, normalizeLogin, type Role } from "@jar
 
 // Bumped whenever a table shape changes; each bump adds a migration branch
 // in migrate() instead of dropping tables.
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 
 export type IssuedInvite = {
   nonce: string;
@@ -38,6 +38,17 @@ export type PendingRequest = {
   receivedAt: number;
 };
 
+export type PartylineMemberRow = {
+  team: string;
+  name: string;
+  /** A secret: never logged, never sent to the renderer or a phone. */
+  token: string;
+  /** The contact's login; null for this Jarvis's own agents. */
+  login: string | null;
+  agentId: string;
+  createdAt: number;
+};
+
 export type CollabStore = {
   contacts(): Contact[];
   contact(login: string): Contact | undefined;
@@ -68,6 +79,13 @@ export type CollabStore = {
   setSentNonce(mbox: string, nonce: string): void;
   sentNonce(mbox: string): string | undefined;
   deleteSentNonce(mbox: string): void;
+  /** Partyline team name per project key (the rooms host). */
+  partylineTeam(projectKey: string): string | undefined;
+  partylineTeams(): { projectKey: string; team: string }[];
+  putPartylineTeam(projectKey: string, team: string, createdAt: number): void;
+  partylineMembers(): PartylineMemberRow[];
+  putPartylineMember(m: PartylineMemberRow): void;
+  deletePartylineMember(team: string, name: string): void;
   close(): void;
 };
 
@@ -158,6 +176,30 @@ function migrate(db: DatabaseSync): void {
       db.exec(`
         ALTER TABLE contacts ADD COLUMN publicSsh TEXT;
         ALTER TABLE outbox ADD COLUMN nextAttemptAt INTEGER NOT NULL DEFAULT 0;
+      `);
+    }
+    if (version < 5) {
+      db.exec(`
+        CREATE TABLE partyline_teams (
+          projectKey TEXT PRIMARY KEY,
+          team TEXT NOT NULL,
+          createdAt INTEGER NOT NULL
+        );
+        CREATE TABLE partyline_members (
+          team TEXT NOT NULL,
+          name TEXT NOT NULL,
+          token TEXT NOT NULL,
+          login TEXT,
+          agentId TEXT NOT NULL,
+          createdAt INTEGER NOT NULL,
+          PRIMARY KEY (team, name)
+        );
+        CREATE TABLE room_bindings (
+          projectKey TEXT NOT NULL,
+          roomId TEXT NOT NULL,
+          createdAt INTEGER NOT NULL,
+          PRIMARY KEY (projectKey, roomId)
+        );
       `);
     }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
@@ -370,6 +412,41 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
     },
     deleteSentNonce(mbox) {
       db.prepare("DELETE FROM sent_requests WHERE mbox = ?").run(mbox);
+    },
+    partylineTeam(projectKey) {
+      const r = db
+        .prepare("SELECT team FROM partyline_teams WHERE projectKey = ?")
+        .get(projectKey) as { team: string } | undefined;
+      return r?.team;
+    },
+    partylineTeams() {
+      return db
+        .prepare(
+          "SELECT projectKey, team FROM partyline_teams ORDER BY createdAt ASC, projectKey ASC",
+        )
+        .all() as { projectKey: string; team: string }[];
+    },
+    putPartylineTeam(projectKey, team, createdAt) {
+      db.prepare(
+        `INSERT INTO partyline_teams (projectKey, team, createdAt) VALUES (?, ?, ?)
+         ON CONFLICT(projectKey) DO NOTHING`,
+      ).run(projectKey, team, createdAt);
+    },
+    partylineMembers() {
+      return db
+        .prepare("SELECT * FROM partyline_members ORDER BY createdAt ASC, team ASC, name ASC")
+        .all() as PartylineMemberRow[];
+    },
+    putPartylineMember(m) {
+      db.prepare(
+        `INSERT INTO partyline_members (team, name, token, login, agentId, createdAt)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(team, name) DO UPDATE SET
+           token = excluded.token, login = excluded.login, agentId = excluded.agentId`,
+      ).run(m.team, m.name, m.token, m.login, m.agentId, m.createdAt);
+    },
+    deletePartylineMember(team, name) {
+      db.prepare("DELETE FROM partyline_members WHERE team = ? AND name = ?").run(team, name);
     },
     close() {
       db.close();

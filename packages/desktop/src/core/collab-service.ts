@@ -9,7 +9,7 @@
 import { randomBytes } from "node:crypto";
 import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { type Contact, normalizeLogin, type Role, transition } from "@jarvis/core";
+import { type Contact, decide, normalizeLogin, type Role, transition } from "@jarvis/core";
 import {
   type CollabStore,
   createInviteService,
@@ -91,6 +91,8 @@ export type CollabServiceDeps = {
   github: GithubClient | undefined;
   /** Unauthenticated key lookup; works without a client id so Check still verifies. */
   lookup?: Pick<GithubClient, "signingKeysOf">;
+  /** The rooms host: told to remove a contact's room members when access is withdrawn. */
+  rooms?: { revoke(login: string, projectKey?: string): Promise<void> };
   /** Set when the collab database could not be opened. */
   startupError?: string;
   hostname(): string;
@@ -483,12 +485,16 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
 
     async setRole({ login, projectId, role }) {
       deps.store.setRole(login, projectId, role ?? undefined);
+      if (decide(role ?? undefined, "join-room") !== "allow") {
+        await deps.rooms?.revoke(login, projectId);
+      }
       pushContacts();
     },
 
     async removeContact({ login }) {
       const existing = deps.store.contact(login);
       deps.store.removeContact(login);
+      await deps.rooms?.revoke(login);
       peer.forget(login, existing?.mbox);
       pushContacts();
     },
@@ -498,6 +504,7 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
       if (!existing) return;
       const outcome = transition(existing.state, "block");
       if (outcome === "blocked") deps.store.upsertContact({ ...existing, state: "blocked" });
+      await deps.rooms?.revoke(login);
       peer.forget(login, existing.mbox);
       pushContacts();
     },
