@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import type { Contact } from "@jarvis/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createSqliteCollabStore } from "./store.js";
@@ -68,8 +69,17 @@ describe("collab sqlite store", () => {
     s.upsertContact(contact());
     s.removeContact("GaBer");
     expect(s.contact("gaber")).toBeUndefined();
-    s.upsertContact(contact({ roles: {} }));
-    expect(s.contact("gaber")?.roles).toEqual({});
+    s.close();
+    const raw = new DatabaseSync(path);
+    expect(raw.prepare("SELECT COUNT(*) AS n FROM roles").get()).toEqual({ n: 0 });
+    raw.close();
+  });
+
+  it("stores a mixed-case login normalized", () => {
+    const s = createSqliteCollabStore(path);
+    s.upsertContact(contact({ login: "GaBer" }));
+    expect(s.contact("gaber")?.login).toBe("gaber");
+    expect(s.contacts()).toHaveLength(1);
     s.close();
   });
 
