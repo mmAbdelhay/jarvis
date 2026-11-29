@@ -95,7 +95,7 @@ describe("validateIncomingReceipt", () => {
     expect(r).toEqual({ ok: true, receipt: rc() });
   });
   it("rejects each reason", () => {
-    const reason = (x: unknown, c = ctx) => {
+    const reason = (x: unknown, c: { self: string; conv?: Conversation; now: number } = ctx) => {
       const v = validateIncomingReceipt(x, c);
       return v.ok ? "ok" : v.reason;
     };
