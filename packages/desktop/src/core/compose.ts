@@ -47,7 +47,7 @@ import {
   TRANSCRIBE_TIMEOUT_MS,
   type VoiceUploadDeps,
 } from "../voice-upload.js";
-import { createBridge } from "@jarvis/remote";
+import { createBridge, PUSH_TTL_SECONDS } from "@jarvis/remote";
 import {
   buildWebManifest,
   createSidecarProxy,
@@ -2034,6 +2034,34 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     randomNonce: randomInviteNonce,
     // Desktop-only: local to this window, never to a paired phone.
     push: (update) => broadcast.local("collab:update", update),
+    ...(config.collab?.rendezvousUrl === undefined
+      ? {}
+      : { rendezvousUrl: config.collab.rendezvousUrl }),
+    // An incoming contact request card: the desktop notification, and an Expo
+    // push to paired phones when push is on. The wire PushKind set has no
+    // "collab" kind yet, so the payload carries no `kind` (a tap just opens
+    // the app) and the text is the only thing that leaves the laptop.
+    notifyRequest: (login) => {
+      const body = `@${login} wants to connect`;
+      host.showNotification("Jarvis", body);
+      if (!remoteAccess.pushSettings().enabled) return;
+      remoteAccess.sendPush(
+        remoteAccess.pushTargets().map((target) => ({
+          to: target.token,
+          title: MESSAGES.pushTitle(target.language),
+          body,
+          data: {},
+          sound: "default" as const,
+          priority: "high" as const,
+          channelId: "jarvis",
+          ttl: PUSH_TTL_SECONDS,
+        })),
+      );
+    },
+  });
+  // Already signed in from a previous run: reconnect without waiting for the UI.
+  void collab.start().catch((error: unknown) => {
+    console.error(`[collab] start failed: ${errorMessage(error)}`);
   });
 
   const dispatch = createDispatchTable({
@@ -2368,6 +2396,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       // Last: sessions killed above still persist their ended rows first.
       // The store ignores any write that lands after this.
       sessionStore.close?.();
+      collab.stop();
       collabStore.close();
     },
   };

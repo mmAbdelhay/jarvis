@@ -22,6 +22,13 @@ import {
   writePrivateFileAtomic,
 } from "@jarvis/platform";
 import { parseInviteUri } from "@jarvis/wire";
+import {
+  type CollabPeerDeps,
+  createCollabPeer,
+  type IncomingRequest,
+  type Presence,
+  type RendezvousStatus,
+} from "./collab-peer.js";
 
 const DAY_MS = 86_400_000;
 const TOKEN_FILE = "github-token.json";
@@ -37,10 +44,15 @@ export type CollabStatus =
       avatarUrl: string;
       fp: string;
       keyPublished: boolean;
+      rendezvous: RendezvousStatus;
     };
 
 /** What "collab:update" carries. */
-export type CollabUpdate = CollabStatus | { contacts: Contact[] };
+export type CollabUpdate =
+  | CollabStatus
+  | { contacts: Contact[] }
+  | { requests: IncomingRequest[] }
+  | { presence: Presence };
 
 export type InviteFailure = Extract<InvitePreview, { ok: false }>;
 export type AcceptResult = { ok: true; contact: Contact } | InviteFailure;
@@ -57,6 +69,14 @@ export type CollabService = {
   setRole(input: { login: string; projectId: string; role: Role | null }): Promise<void>;
   removeContact(input: { login: string }): Promise<void>;
   block(input: { login: string }): Promise<void>;
+  requests(): Promise<IncomingRequest[]>;
+  approve(input: { login: string }): Promise<void>;
+  decline(input: { login: string }): Promise<void>;
+  presence(): Promise<Presence>;
+  /** Connects to the rendezvous when already signed in (daemon startup). */
+  start(): Promise<void>;
+  /** Closes the rendezvous client and every PeerLink. */
+  stop(): void;
   /** Resolves when no sign-in attempt is in flight. */
   settled(): Promise<void>;
 };
@@ -75,6 +95,12 @@ export type CollabServiceDeps = {
   now(): number;
   randomNonce(): string;
   push(update: CollabUpdate): void;
+  /** jarvis.yaml collab.rendezvousUrl, already a ws(s):// URL. Absent: no PeerLink. */
+  rendezvousUrl?: string;
+  /** A contact request card arrived: desktop notification and phone push. */
+  notifyRequest?(displayLogin: string): void;
+  /** Test seams for the peer (timers, fake rendezvous and links). */
+  peer?: Pick<CollabPeerDeps, "timers" | "createRendezvous" | "createLinks" | "log">;
 };
 
 type Profile = {
@@ -175,6 +201,24 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
 
   const pushContacts = (): void => deps.push({ contacts: deps.store.contacts() });
 
+  const peer = createCollabPeer({
+    store: deps.store,
+    github: deps.github ?? deps.lookup ?? { signingKeysOf: async () => [] },
+    key,
+    self: () =>
+      profile
+        ? { login: profile.login, ...(profile.name ? { name: profile.name } : {}) }
+        : undefined,
+    rendezvousUrl: deps.rendezvousUrl,
+    now: deps.now,
+    push: (update) => deps.push(update),
+    onRendezvousState: () => {
+      void currentStatus().then((s) => deps.push(s));
+    },
+    ...(deps.notifyRequest ? { notifyRequest: deps.notifyRequest } : {}),
+    ...deps.peer,
+  });
+
   async function currentStatus(): Promise<CollabStatus> {
     if (!deps.github) {
       return deps.startupError
@@ -198,6 +242,7 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
       avatarUrl: profile.avatarUrl,
       fp: k.fp,
       keyPublished: profile.keyPublished,
+      rendezvous: peer.rendezvousStatus(),
     };
   }
 
@@ -263,6 +308,7 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
       }
       profile = next;
       attempt = undefined;
+      void peer.start();
       deps.push(await currentStatus());
     } catch (error) {
       if (wroteToken) await removeToken();
@@ -347,6 +393,7 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
       await rm(tokenPath, { force: true });
       profile = undefined;
       profileLoaded = Promise.resolve();
+      peer.stop();
       deps.push({ state: "signed-out" });
     },
 
@@ -372,7 +419,9 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
       const preview = await (await inviteService()).preview(uri, { fresh: true });
       if (!preview.ok) return preview;
       const outcome = transition(deps.store.contact(preview.login)?.state, "accept-invite");
-      if (outcome !== "pending-outgoing") return { ok: false, reason: "already-contact" };
+      if (outcome !== "pending-outgoing" && outcome !== "active") {
+        return { ok: false, reason: "already-contact" };
+      }
       const contact: Contact = {
         login: preview.login,
         displayLogin: preview.displayLogin,
@@ -385,6 +434,12 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
       };
       deps.store.upsertContact(contact);
       pushContacts();
+      if (outcome === "active") {
+        // We already hold their request: accepting their invite is the approval.
+        await peer.queueAccept(contact, preview.nonce);
+      } else {
+        await peer.queueRequest(contact, { nonce: preview.nonce });
+      }
       return { ok: true, contact };
     },
 
@@ -398,7 +453,9 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
     },
 
     async removeContact({ login }) {
+      const existing = deps.store.contact(login);
       deps.store.removeContact(login);
+      peer.forget(login, existing?.mbox);
       pushContacts();
     },
 
@@ -407,8 +464,23 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
       if (!existing) return;
       const outcome = transition(existing.state, "block");
       if (outcome === "blocked") deps.store.upsertContact({ ...existing, state: "blocked" });
+      peer.forget(login, existing.mbox);
       pushContacts();
     },
+
+    async requests() {
+      return peer.requests();
+    },
+    approve: (input) => peer.approve(input),
+    decline: (input) => peer.decline(input),
+    async presence() {
+      return peer.presence();
+    },
+    async start() {
+      await ready();
+      if (profile) await peer.start();
+    },
+    stop: () => peer.stop(),
 
     async settled() {
       while (attempt) await attempt.done;

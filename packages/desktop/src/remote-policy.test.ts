@@ -145,6 +145,10 @@ describe("remote policy", () => {
     "collab:contacts",
     "collab:setRole",
     "collab:removeContact",
+    "collab:requests",
+    "collab:approve",
+    "collab:decline",
+    "collab:presence",
     "collab:block",
   ])("keeps %s desktop-only", (channel) => {
     expect(CHANNEL_POLICY[channel as keyof typeof CHANNEL_POLICY]).toBe("desktop-only");

@@ -23,6 +23,7 @@ import {
 import { basename, isAbsolute, join, resolve, sep } from "node:path";
 import type { Brain, Contact, Role, WorkspaceState, WorkspaceTab } from "@jarvis/core";
 import type { InvitePreview } from "@jarvis/platform";
+import type { IncomingRequest, Presence } from "./core/collab-peer.js";
 import type { AcceptResult, CollabStatus, CollabUpdate } from "./core/collab-service.js";
 import type { BindChoice, OwnerStatus, RemoteStatus, SetOwnerPasswordResult } from "@jarvis/remote";
 import type { PushRegisterResult, PushRegistration, TerminalPaneInfo } from "@jarvis/wire";
@@ -845,6 +846,10 @@ export type RendererApi = {
   collabSetRole(input: { login: string; projectId: string; role: Role | null }): Promise<void>;
   collabRemoveContact(input: { login: string }): Promise<void>;
   collabBlock(input: { login: string }): Promise<void>;
+  collabRequests(): Promise<IncomingRequest[]>;
+  collabApprove(input: { login: string }): Promise<void>;
+  collabDecline(input: { login: string }): Promise<void>;
+  collabPresence(): Promise<Presence>;
   onCollab(cb: (update: CollabUpdate) => void): void;
   /** Registers this device's Expo push token — remote-legal, and acts only
    *  on the calling device: the laptop never learns any device id but the

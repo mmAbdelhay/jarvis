@@ -250,7 +250,13 @@ export type JarvisConfig = {
   /** The `collab:` section: the GitHub OAuth app's client id for device-flow
    *  sign-in (public by design; there is no client secret). Absent means
    *  collaboration is "unconfigured". */
-  collab?: { githubClientId?: string; githubApiBase?: string; githubLoginBase?: string };
+  collab?: {
+    githubClientId?: string;
+    githubApiBase?: string;
+    githubLoginBase?: string;
+    /** ws:// or wss:// signaling relay for PeerLink (http(s) in the file is converted). */
+    rendezvousUrl?: string;
+  };
   // Beside jarvis.yaml itself, not user-configurable — see the note on
   // defaultSessionsDbPath().
   sessionsDbPath: string;
@@ -438,8 +444,28 @@ function httpUrl(value: unknown): string | undefined {
   }
 }
 
+/** ws(s):// as is; http(s):// becomes ws(s)://; anything else is ignored. */
+function rendezvousWsUrl(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  let u: URL;
+  try {
+    u = new URL(raw.trim());
+  } catch {
+    return undefined;
+  }
+  if (u.protocol === "http:") u.protocol = "ws:";
+  else if (u.protocol === "https:") u.protocol = "wss:";
+  if (u.protocol !== "ws:" && u.protocol !== "wss:") return undefined;
+  return u.toString();
+}
+
 function parseCollab(raw: unknown): {
-  collab?: { githubClientId: string; githubApiBase?: string; githubLoginBase?: string };
+  collab?: {
+    githubClientId: string;
+    githubApiBase?: string;
+    githubLoginBase?: string;
+    rendezvousUrl?: string;
+  };
 } {
   if (typeof raw !== "object" || raw === null) return {};
   const section = raw as Record<string, unknown>;
@@ -448,9 +474,11 @@ function parseCollab(raw: unknown): {
   // The bases exist for tests (see SECURITY.md); an invalid one is ignored.
   const api = httpUrl(section["githubApiBase"]);
   const login = httpUrl(section["githubLoginBase"]);
+  const rendezvous = rendezvousWsUrl(section["rendezvousUrl"]);
   return {
     collab: {
       githubClientId: id.trim(),
+      ...(rendezvous === undefined ? {} : { rendezvousUrl: rendezvous }),
       ...(api === undefined ? {} : { githubApiBase: api }),
       ...(login === undefined ? {} : { githubLoginBase: login }),
     },

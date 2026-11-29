@@ -64,6 +64,7 @@ const signedIn: CollabStatus = {
   avatarUrl: "x",
   fp: "SHA256:abcdef",
   keyPublished: true,
+  rendezvous: "unconfigured",
 };
 
 let root: HTMLElement;

@@ -1,0 +1,660 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  type CollabStore,
+  createSqliteCollabStore,
+  type DeviceKey,
+  type GithubClient,
+  loadOrCreateDeviceKey,
+  type PeerLink,
+  type PeerLinksDeps,
+  sshMailbox,
+} from "@jarvis/platform";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { parseCtl } from "./collab-peer.js";
+import { type CollabService, createCollabService, randomInviteNonce } from "./collab-service.js";
+
+// ---- an in-memory network standing in for rendezvous + WebRTC ------------
+
+type Rv = "connecting" | "ready" | "offline";
+type End = {
+  owner: Node;
+  remote: PeerLink["remote"];
+  peer?: End;
+  closed: boolean;
+  handlers: Map<string, (t: string) => void>;
+  backlog: Map<string, string[]>;
+  closeCbs: (() => void)[];
+};
+type Node = {
+  name: string;
+  key: DeviceKey;
+  deps: PeerLinksDeps;
+  incoming?: (l: PeerLink) => void;
+  online: boolean;
+  muted: boolean;
+  rvState: Rv;
+  rvCbs: ((s: Rv) => void)[];
+};
+
+class Net {
+  nodes = new Map<string, Node>();
+  keys = new Map<string, string[]>();
+  gate: Promise<void> = Promise.resolve();
+  closes = 0;
+  open?: () => void;
+  hold(): void {
+    this.gate = new Promise((r) => {
+      this.open = r;
+    });
+  }
+  release(): void {
+    this.open?.();
+  }
+}
+
+function deliver(to: End, label: string, text: string): void {
+  if (to.closed || to.owner.muted) return;
+  const h = to.handlers.get(label);
+  if (h) h(text);
+  else to.backlog.set(label, [...(to.backlog.get(label) ?? []), text]);
+}
+
+function api(end: End, net: Net): PeerLink {
+  const close = (): void => {
+    for (const e of [end, end.peer]) {
+      if (!e || e.closed) continue;
+      e.closed = true;
+      net.closes++;
+      for (const cb of e.closeCbs) cb();
+    }
+  };
+  return {
+    remote: end.remote,
+    close,
+    onClose: (cb) => end.closeCbs.push(cb),
+    channel: (label) => ({
+      send(text) {
+        if (end.closed) throw new Error("closed");
+        const to = end.peer as End;
+        queueMicrotask(() => deliver(to, label, text));
+      },
+      onMessage(cb) {
+        end.handlers.set(label, cb);
+        for (const t of end.backlog.get(label) ?? []) cb(t);
+        end.backlog.delete(label);
+      },
+    }),
+  };
+}
+
+const newEnd = (owner: Node, remote: PeerLink["remote"]): End => ({
+  owner,
+  remote,
+  closed: false,
+  handlers: new Map(),
+  backlog: new Map(),
+  closeCbs: [],
+});
+
+function makeTimers() {
+  type H = { fn: () => void; ms: number; on: boolean };
+  const hs: H[] = [];
+  return {
+    timers: {
+      setInterval: (fn: () => void, ms: number) => {
+        const h = { fn, ms, on: true };
+        hs.push(h);
+        return h;
+      },
+      clearInterval: (h: unknown) => {
+        (h as H).on = false;
+      },
+      setTimeout: (fn: () => void, ms: number) => {
+        const h = { fn, ms: -ms, on: true };
+        hs.push(h);
+        return h;
+      },
+      clearTimeout: (h: unknown) => {
+        (h as H).on = false;
+      },
+    },
+    fire(ms: number) {
+      for (const h of [...hs]) if (h.on && h.ms === ms) h.fn();
+    },
+    fireTimeout(ms: number) {
+      for (const h of [...hs]) {
+        if (h.on && h.ms === -ms) {
+          h.on = false;
+          h.fn();
+        }
+      }
+    },
+  };
+}
+
+const settle = async (): Promise<void> => {
+  for (let i = 0; i < 25; i++) await new Promise((r) => setImmediate(r));
+};
+
+// ---- harness ----------------------------------------------------------------
+
+const clock = { t: 1_700_000_000_000 };
+const dirs: string[] = [];
+const stores: CollabStore[] = [];
+
+type Svc = {
+  name: string;
+  svc: CollabService;
+  store: CollabStore;
+  node: () => Node;
+  pushes: unknown[];
+  notified: string[];
+  timers: ReturnType<typeof makeTimers>;
+  links: () => ReturnType<NonNullable<PeerLinksDepsFactory>>;
+  home: string;
+  dbPath: string;
+};
+type PeerLinksDepsFactory = (d: PeerLinksDeps) => {
+  connect(
+    mbox: string,
+    hint?: Parameters<PeerLinksDeps["resolveContact"]>[0] | unknown,
+  ): Promise<PeerLink>;
+};
+
+async function mk(
+  net: Net,
+  name: string,
+  opts: { home?: string; dbPath?: string; start?: boolean } = {},
+): Promise<Svc> {
+  const home = opts.home ?? (await mkdtemp(join(tmpdir(), `peer-${name}-`)));
+  if (!opts.home) dirs.push(home);
+  await writeFile(
+    join(home, "github-token.json"),
+    JSON.stringify({
+      token: "t",
+      login: name,
+      avatarUrl: "x",
+      keyPublished: true,
+    }),
+  );
+  const key = await loadOrCreateDeviceKey(home);
+  net.keys.set(name, [key.publicSsh]);
+  const dbPath = opts.dbPath ?? ":memory:";
+  const store = createSqliteCollabStore(dbPath);
+  stores.push(store);
+  const github = {
+    signingKeysOf: async (login: string) => net.keys.get(login.toLowerCase()) ?? [],
+  } as unknown as GithubClient;
+  const pushes: unknown[] = [];
+  const notified: string[] = [];
+  const timers = makeTimers();
+  let node: Node | undefined;
+  let linksApi: ReturnType<PeerLinksDepsFactory> | undefined;
+  const svc = createCollabService({
+    dir: home,
+    store,
+    github,
+    hostname: () => "h",
+    now: () => clock.t,
+    randomNonce: randomInviteNonce,
+    push: (u) => pushes.push(u),
+    rendezvousUrl: "ws://fake",
+    notifyRequest: (l) => notified.push(l),
+    peer: {
+      timers: timers.timers,
+      createRendezvous: () => ({
+        send: async () => "sent",
+        onDeliver: () => () => undefined,
+        onState: (cb) => {
+          node?.rvCbs.push(cb);
+          return () => undefined;
+        },
+        iceServers: () => [],
+        state: () => ({ state: node?.rvState ?? "connecting" }),
+        close: () => undefined,
+      }),
+      createLinks: (deps) => {
+        node = {
+          name,
+          key: deps.key,
+          deps,
+          online: true,
+          muted: false,
+          rvState: "ready",
+          rvCbs: [],
+        };
+        net.nodes.set(deps.key.mbox, node);
+        const me = node;
+        linksApi = {
+          async connect(mbox, hint) {
+            await net.gate;
+            const target = net.nodes.get(mbox);
+            if (!target?.online || !me.online) throw new Error("offline");
+            const mine =
+              me.deps.resolveContact(mbox) ?? (hint as { login: string; fp: string } | undefined);
+            if (!mine) throw new Error("unknown");
+            const theirs = target.deps.resolveContact(me.key.mbox);
+            let theirRemote: PeerLink["remote"];
+            if (theirs)
+              theirRemote = {
+                login: theirs.login,
+                fp: theirs.fp,
+                mbox: me.key.mbox,
+              };
+            else {
+              const login = me.deps.self()?.login ?? "";
+              const keys = await target.deps.resolveStranger(login);
+              if (!keys.some((k) => sshMailbox(k) === me.key.mbox)) throw new Error("rejected");
+              theirRemote = {
+                login,
+                fp: me.key.fp,
+                mbox: me.key.mbox,
+                stranger: true,
+              };
+            }
+            const a = newEnd(me, { login: mine.login, fp: mine.fp, mbox });
+            const b = newEnd(target, theirRemote);
+            a.peer = b;
+            b.peer = a;
+            target.incoming?.(api(b, net));
+            return api(a, net);
+          },
+        };
+        return {
+          connect: (m, h) => linksApi?.connect(m, h) as Promise<PeerLink>,
+          onIncoming: (cb) => {
+            me.incoming = cb;
+          },
+          closeAll: () => {
+            me.online = false;
+          },
+        };
+      },
+    },
+  });
+  if (opts.start !== false) await svc.start();
+  return {
+    name,
+    svc,
+    store,
+    node: () => node as Node,
+    pushes,
+    notified,
+    timers,
+    links: () => linksApi as ReturnType<PeerLinksDepsFactory>,
+    home,
+    dbPath,
+  };
+}
+
+afterEach(async () => {
+  for (const s of stores.splice(0)) {
+    try {
+      s.close();
+    } catch {
+      // already closed
+    }
+  }
+  for (const d of dirs.splice(0)) await rm(d, { recursive: true, force: true });
+});
+
+const stateOf = (s: Svc, login: string) => s.store.contact(login)?.state;
+const inviteFrom = async (s: Svc): Promise<string> => (await s.svc.createInvite({})).uri;
+
+describe("collab-peer: contact handshake", () => {
+  it("request, card, approve, both active", async () => {
+    const net = new Net();
+    const a = await mk(net, "alice");
+    const b = await mk(net, "bob");
+    const uri = await inviteFrom(a);
+    expect((await b.svc.acceptInvite({ uri })).ok).toBe(true);
+    await vi.waitFor(async () => expect(await a.svc.requests()).toHaveLength(1));
+    const [card] = await a.svc.requests();
+    expect(card).toMatchObject({ login: "bob", displayLogin: "bob" });
+    expect(a.notified).toEqual(["bob"]);
+    expect(a.pushes).toContainEqual({ requests: [card] });
+    expect(stateOf(b, "alice")).toBe("pending-outgoing");
+
+    await a.svc.approve({ login: "bob" });
+    await vi.waitFor(() => expect(stateOf(b, "alice")).toBe("active"));
+    expect(stateOf(a, "bob")).toBe("active");
+    expect(a.store.contact("bob")?.roles).toEqual({});
+    expect(await a.svc.requests()).toEqual([]);
+    expect(a.store.outbox()).toEqual([]);
+    expect(b.store.outbox()).toEqual([]);
+  });
+
+  it("decline removes both sides' pending contact", async () => {
+    const net = new Net();
+    const a = await mk(net, "alice");
+    const b = await mk(net, "bob");
+    await b.svc.acceptInvite({ uri: await inviteFrom(a) });
+    await vi.waitFor(async () => expect(await a.svc.requests()).toHaveLength(1));
+    await a.svc.decline({ login: "bob" });
+    await vi.waitFor(() => expect(b.store.contact("alice")).toBeUndefined());
+    expect(a.store.contact("bob")).toBeUndefined();
+    expect(await a.svc.requests()).toEqual([]);
+  });
+
+  it("mutual invites accepted at once: no card, both active", async () => {
+    const net = new Net();
+    const a = await mk(net, "alice");
+    const b = await mk(net, "bob");
+    const uriA = await inviteFrom(a);
+    const uriB = await inviteFrom(b);
+    net.hold();
+    const pa = a.svc.acceptInvite({ uri: uriB });
+    const pb = b.svc.acceptInvite({ uri: uriA });
+    await settle();
+    expect(stateOf(a, "bob")).toBe("pending-outgoing");
+    expect(stateOf(b, "alice")).toBe("pending-outgoing");
+    net.release();
+    await Promise.all([pa, pb]);
+    await vi.waitFor(() => {
+      expect(stateOf(a, "bob")).toBe("active");
+      expect(stateOf(b, "alice")).toBe("active");
+    });
+    expect(a.store.pendingRequests()).toEqual([]);
+    expect(b.store.pendingRequests()).toEqual([]);
+    expect(a.notified).toEqual([]);
+    expect(b.notified).toEqual([]);
+  });
+
+  it("mutual invites one after the other: accepting their invite approves their request", async () => {
+    const net = new Net();
+    const a = await mk(net, "alice");
+    const b = await mk(net, "bob");
+    await b.svc.acceptInvite({ uri: await inviteFrom(a) });
+    await vi.waitFor(async () => expect(await a.svc.requests()).toHaveLength(1));
+    const r = await a.svc.acceptInvite({ uri: await inviteFrom(b) });
+    expect(r.ok).toBe(true);
+    await vi.waitFor(() => expect(stateOf(b, "alice")).toBe("active"));
+    expect(stateOf(a, "bob")).toBe("active");
+    expect(await a.svc.requests()).toEqual([]);
+  });
+
+  it("a replayed request is declined and creates no second card", async () => {
+    const net = new Net();
+    const a = await mk(net, "alice");
+    const b = await mk(net, "bob");
+    const d = await mk(net, "dave");
+    const uri = await inviteFrom(a);
+    await b.svc.acceptInvite({ uri });
+    await vi.waitFor(async () => expect(await a.svc.requests()).toHaveLength(1));
+    await a.svc.approve({ login: "bob" });
+    await vi.waitFor(() => expect(stateOf(b, "alice")).toBe("active"));
+
+    await d.svc.acceptInvite({ uri });
+    await vi.waitFor(() => expect(d.store.contact("alice")).toBeUndefined());
+    expect(await a.svc.requests()).toEqual([]);
+    expect(a.store.contact("dave")).toBeUndefined();
+    expect(a.notified).toEqual(["bob"]);
+  });
+
+  it("an expired invite is declined with reason expired", async () => {
+    const net = new Net();
+    const a = await mk(net, "alice");
+    const d = await mk(net, "dave");
+    const uri = (await a.svc.createInvite({ ttlDays: 1 })).uri;
+    net.hold();
+    const p = d.svc.acceptInvite({ uri });
+    await settle();
+    clock.t += 2 * 86_400_000;
+    net.release();
+    await p;
+    await vi.waitFor(() => expect(d.store.contact("alice")).toBeUndefined());
+    expect(await a.svc.requests()).toEqual([]);
+    expect(a.store.contact("dave")).toBeUndefined();
+    clock.t -= 2 * 86_400_000;
+  });
+
+  it("a blocked requester is dropped silently", async () => {
+    const net = new Net();
+    const a = await mk(net, "alice");
+    const b = await mk(net, "bob");
+    const uri = await inviteFrom(a);
+    await b.svc.acceptInvite({ uri });
+    await vi.waitFor(async () => expect(await a.svc.requests()).toHaveLength(1));
+    await a.svc.block({ login: "bob" });
+    expect(await a.svc.requests()).toEqual([]);
+    expect(stateOf(a, "bob")).toBe("blocked");
+    // bob asks again with the same, still valid invite.
+    await b.svc.removeContact({ login: "alice" });
+    await b.svc.acceptInvite({ uri });
+    await settle();
+    expect(await a.svc.requests()).toEqual([]);
+    expect(a.notified).toEqual(["bob"]);
+    expect(stateOf(b, "alice")).toBe("pending-outgoing");
+  });
+
+  it("an offline inviter: queued in the outbox, delivered when it comes online", async () => {
+    const net = new Net();
+    const a = await mk(net, "alice");
+    const b = await mk(net, "bob");
+    const uri = await inviteFrom(a);
+    a.node().online = false;
+    await b.svc.acceptInvite({ uri });
+    await settle();
+    expect(b.store.outbox()).toHaveLength(1);
+    expect(b.store.outbox()[0]).toMatchObject({ kind: "contact-request" });
+    expect(await a.svc.requests()).toEqual([]);
+
+    a.node().online = true;
+    // The next 60 s retry delivers it.
+    b.timers.fire(60_000);
+    await vi.waitFor(async () => expect(await a.svc.requests()).toHaveLength(1));
+    expect(b.store.outbox()).toEqual([]);
+  });
+
+  it("the outbox also retries when the rendezvous reconnects, and drops after 7 days", async () => {
+    const net = new Net();
+    const a = await mk(net, "alice");
+    const b = await mk(net, "bob");
+    const uri = await inviteFrom(a);
+    a.node().online = false;
+    await b.svc.acceptInvite({ uri });
+    await settle();
+    expect(b.store.outbox()).toHaveLength(1);
+    a.node().online = true;
+    for (const cb of b.node().rvCbs) cb("ready");
+    await vi.waitFor(async () => expect(await a.svc.requests()).toHaveLength(1));
+
+    const c = await mk(net, "carol");
+    a.node().online = false;
+    await c.svc.acceptInvite({ uri: await inviteFrom(a) });
+    await settle();
+    expect(c.store.outbox()).toHaveLength(1);
+    clock.t += 8 * 86_400_000;
+    c.timers.fire(60_000);
+    await settle();
+    expect(c.store.outbox()).toEqual([]);
+    clock.t -= 8 * 86_400_000;
+  });
+
+  it("restart keeps request cards", async () => {
+    const net = new Net();
+    const a = await mk(net, "alice", {
+      dbPath: join(await mkdtemp(join(tmpdir(), "peer-db-")), "c.db"),
+    });
+    dirs.push(join(a.dbPath, ".."));
+    const b = await mk(net, "bob");
+    await b.svc.acceptInvite({ uri: await inviteFrom(a) });
+    await vi.waitFor(async () => expect(await a.svc.requests()).toHaveLength(1));
+    a.svc.stop();
+    a.store.close();
+    const a2 = await mk(net, "alice", { home: a.home, dbPath: a.dbPath });
+    expect((await a2.svc.requests()).map((r) => r.login)).toEqual(["bob"]);
+    await a2.svc.approve({ login: "bob" });
+    await vi.waitFor(() => expect(stateOf(b, "alice")).toBe("active"));
+  });
+});
+
+describe("collab-peer: presence", () => {
+  it("online after a pong, offline after 50 s without one", async () => {
+    const net = new Net();
+    const a = await mk(net, "alice");
+    const b = await mk(net, "bob");
+    await b.svc.acceptInvite({ uri: await inviteFrom(a) });
+    await vi.waitFor(async () => expect(await a.svc.requests()).toHaveLength(1));
+    await a.svc.approve({ login: "bob" });
+    await vi.waitFor(() => expect(stateOf(b, "alice")).toBe("active"));
+    expect(await a.svc.presence()).toEqual({ bob: "offline" });
+
+    a.timers.fire(20_000);
+    await vi.waitFor(async () => expect(await a.svc.presence()).toEqual({ bob: "online" }));
+    expect(a.pushes).toContainEqual({ presence: { bob: "online" } });
+
+    b.node().muted = true; // bob stops answering
+    clock.t += 51_000;
+    a.timers.fire(5_000);
+    expect(await a.svc.presence()).toEqual({ bob: "offline" });
+    expect(a.pushes).toContainEqual({ presence: { bob: "offline" } });
+  });
+
+  it("a closed link marks the contact offline at once", async () => {
+    const net = new Net();
+    const a = await mk(net, "alice");
+    const b = await mk(net, "bob");
+    await b.svc.acceptInvite({ uri: await inviteFrom(a) });
+    await vi.waitFor(async () => expect(await a.svc.requests()).toHaveLength(1));
+    await a.svc.approve({ login: "bob" });
+    await vi.waitFor(() => expect(stateOf(b, "alice")).toBe("active"));
+    a.timers.fire(20_000);
+    await vi.waitFor(async () => expect(await a.svc.presence()).toEqual({ bob: "online" }));
+    await a.svc.block({ login: "bob" });
+    expect(await a.svc.presence()).toEqual({});
+  });
+});
+
+describe("collab-peer: untrusted input", () => {
+  it("a stranger link may only carry a contact-request", async () => {
+    const net = new Net();
+    const a = await mk(net, "alice");
+    const c = await mk(net, "carol");
+    const link = await c.links().connect(a.node().key.mbox, {
+      login: "alice",
+      fp: a.node().key.fp,
+      publicSshKeys: async () => [a.node().key.publicSsh],
+    });
+    const got: string[] = [];
+    link.channel("ctl").onMessage((t) => got.push(t));
+    const ctl = link.channel("ctl");
+    ctl.send(JSON.stringify({ t: "ping", n: 1 }));
+    ctl.send(JSON.stringify({ t: "contact-accept", nonce: "A".repeat(22) }));
+    ctl.send("not json");
+    await settle();
+    expect(got).toEqual([]);
+    expect(a.store.contacts()).toEqual([]);
+  });
+
+  it("a request whose identity does not match the link is ignored", async () => {
+    const net = new Net();
+    const a = await mk(net, "alice");
+    const c = await mk(net, "carol");
+    const m = await mk(net, "mallory");
+    const nonce = randomInviteNonce();
+    const link = await c.links().connect(a.node().key.mbox, {
+      login: "alice",
+      fp: a.node().key.fp,
+      publicSshKeys: async () => [a.node().key.publicSsh],
+    });
+    // carol's link, but mallory's identity inside the request
+    link.channel("ctl").send(
+      JSON.stringify({
+        t: "contact-request",
+        nonce,
+        inviteFp: a.node().key.fp,
+        requester: {
+          login: "mallory",
+          fp: m.node().key.fp,
+          mbox: m.node().key.mbox,
+          publicSsh: m.node().key.publicSsh,
+        },
+      }),
+    );
+    await settle();
+    expect(await a.svc.requests()).toEqual([]);
+  });
+
+  it("a request with the wrong inviteFp or an unlisted key is ignored", async () => {
+    const net = new Net();
+    const a = await mk(net, "alice");
+    const c = await mk(net, "carol");
+    const issued = randomInviteNonce();
+    a.store.recordIssuedInvite({
+      nonce: issued,
+      exp: clock.t + 1e6,
+      createdAt: clock.t,
+    });
+    const link = await c.links().connect(a.node().key.mbox, {
+      login: "alice",
+      fp: a.node().key.fp,
+      publicSshKeys: async () => [a.node().key.publicSsh],
+    });
+    const req = (inviteFp: string) =>
+      JSON.stringify({
+        t: "contact-request",
+        nonce: issued,
+        inviteFp,
+        requester: {
+          login: "carol",
+          fp: c.node().key.fp,
+          mbox: c.node().key.mbox,
+          publicSsh: c.node().key.publicSsh,
+        },
+      });
+    link.channel("ctl").send(req(c.node().key.fp));
+    await settle();
+    expect(await a.svc.requests()).toEqual([]);
+    net.keys.set("carol", []); // key no longer listed on GitHub
+    link.channel("ctl").send(req(a.node().key.fp));
+    await settle();
+    expect(await a.svc.requests()).toEqual([]);
+    net.keys.set("carol", [c.node().key.publicSsh]);
+    link.channel("ctl").send(req(a.node().key.fp));
+    await vi.waitFor(async () => expect(await a.svc.requests()).toHaveLength(1));
+  });
+
+  it("a stranger link is closed 30 s after its request", async () => {
+    const net = new Net();
+    const a = await mk(net, "alice");
+    const b = await mk(net, "bob");
+    await b.svc.acceptInvite({ uri: await inviteFrom(a) });
+    await vi.waitFor(async () => expect(await a.svc.requests()).toHaveLength(1));
+    const before = net.closes;
+    // The request link is a stranger link on alice's side; its timer closes it.
+    a.timers.fireTimeout(30_000);
+    await settle();
+    expect(net.closes).toBeGreaterThan(before);
+  });
+});
+
+describe("parseCtl", () => {
+  const nonce = "A".repeat(22);
+  it("accepts the five message shapes and rejects anything else", () => {
+    expect(parseCtl(JSON.stringify({ t: "ping", n: 3 }))).toEqual({
+      t: "ping",
+      n: 3,
+    });
+    expect(parseCtl(JSON.stringify({ t: "pong", n: 3 }))).toEqual({
+      t: "pong",
+      n: 3,
+    });
+    expect(parseCtl(JSON.stringify({ t: "contact-accept", nonce }))).toEqual({
+      t: "contact-accept",
+      nonce,
+    });
+    expect(
+      parseCtl(JSON.stringify({ t: "contact-decline", nonce, reason: "replay" })),
+    ).toBeDefined();
+    expect(parseCtl(JSON.stringify({ t: "contact-decline", nonce, reason: "x" }))).toBeUndefined();
+    expect(parseCtl(JSON.stringify({ t: "ping", n: -1 }))).toBeUndefined();
+    expect(parseCtl(JSON.stringify({ t: "ping", n: 1, extra: 1 }))).toBeUndefined();
+    expect(parseCtl(JSON.stringify({ t: "nope" }))).toBeUndefined();
+    expect(parseCtl("[]")).toBeUndefined();
+    expect(parseCtl("{")).toBeUndefined();
+    expect(parseCtl(JSON.stringify({ t: "ping", n: 1, pad: "x".repeat(17_000) }))).toBeUndefined();
+  });
+});

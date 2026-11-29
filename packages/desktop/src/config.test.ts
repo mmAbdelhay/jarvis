@@ -1638,4 +1638,17 @@ describe("parseConfig collab", () => {
     });
     expect(bad.collab).toEqual({ githubClientId: "cid" });
   });
+
+  it("normalizes rendezvousUrl: http(s) becomes ws(s), junk is ignored", () => {
+    const cfg = (rendezvousUrl: unknown) =>
+      parseConfig({ ...valid, collab: { githubClientId: "cid", rendezvousUrl } }).collab;
+    expect(cfg("ws://127.0.0.1:9/v1/mailbox")).toEqual({
+      githubClientId: "cid",
+      rendezvousUrl: "ws://127.0.0.1:9/v1/mailbox",
+    });
+    expect(cfg("https://rdv.example.com")?.rendezvousUrl).toBe("wss://rdv.example.com/");
+    expect(cfg("http://localhost:8787")?.rendezvousUrl).toBe("ws://localhost:8787/");
+    expect(cfg("ftp://x")).toEqual({ githubClientId: "cid" });
+    expect(cfg(42)).toEqual({ githubClientId: "cid" });
+  });
 });

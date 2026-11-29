@@ -364,6 +364,8 @@ export function renderCollabSettings(root: HTMLElement, api: Api): () => void {
   const apply = (update: CollabUpdate): void => {
     if (disposed) return;
     if ("contacts" in update) contacts = update.contacts;
+    // Requests and presence are rendered by the Requests UI (a later task).
+    else if ("requests" in update || "presence" in update) return;
     else status = update;
     render();
   };

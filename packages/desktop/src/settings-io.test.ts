@@ -100,7 +100,7 @@ const fullDraft: JarvisConfig = {
     idleDisableMinutes: 30,
   },
   daemon: { enabled: true },
-  collab: { githubClientId: "Iv1.test" },
+  collab: { githubClientId: "Iv1.test", rendezvousUrl: "wss://rdv.example.com/" },
 };
 
 /**

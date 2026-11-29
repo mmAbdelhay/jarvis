@@ -1191,6 +1191,12 @@ describe("dispatch table: collab", () => {
     setRole: vi.fn(async () => undefined),
     removeContact: vi.fn(),
     block: vi.fn(),
+    requests: vi.fn(async () => []),
+    approve: vi.fn(async () => undefined),
+    decline: vi.fn(async () => undefined),
+    presence: vi.fn(async () => ({})),
+    start: vi.fn(async () => undefined),
+    stop: vi.fn(),
     settled: vi.fn(),
   });
 
@@ -1208,6 +1214,19 @@ describe("dispatch table: collab", () => {
       call(table, "collab:setRole", { login: "bob", projectId: "p", role: "root" }),
     ).rejects.toThrow();
     await expect(call(table, "collab:previewInvite", {})).rejects.toThrow();
+  });
+
+  it("collab:approve and collab:decline need a login; requests and presence read the service", async () => {
+    const c = collab();
+    const table = createDispatchTable(fakeDeps({ collab: c }));
+    await call(table, "collab:approve", { login: "bob" });
+    expect(c.approve).toHaveBeenCalledWith({ login: "bob" });
+    await call(table, "collab:decline", { login: "bob" });
+    expect(c.decline).toHaveBeenCalledWith({ login: "bob" });
+    await expect(call(table, "collab:approve", {})).rejects.toThrow();
+    await expect(call(table, "collab:decline", {})).rejects.toThrow();
+    expect(await call(table, "collab:requests")).toEqual([]);
+    expect(await call(table, "collab:presence")).toEqual({});
   });
 
   it("collab:createInvite forwards ttlDays and rejects a non-number", async () => {

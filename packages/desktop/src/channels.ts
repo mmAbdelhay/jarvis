@@ -249,6 +249,11 @@ export const INVOKE_CHANNELS = {
   collabSetRole: "collab:setRole",
   collabRemoveContact: "collab:removeContact",
   collabBlock: "collab:block",
+  // C0b: contact requests and presence (desktop-only until the phone parity task).
+  collabRequests: "collab:requests",
+  collabApprove: "collab:approve",
+  collabDecline: "collab:decline",
+  collabPresence: "collab:presence",
 } as const satisfies Record<InvokeKey, string>;
 
 /** Method → channel, for every push. */
