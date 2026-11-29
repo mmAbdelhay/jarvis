@@ -180,6 +180,26 @@ export function createRoomsTunnelHost(deps: RoomsTunnelHostDeps): RoomsTunnelHos
       if (port === undefined || target === undefined || target.team !== undefined) {
         return refuse();
       }
+      req.on("error", refuse);
+      void forwardPlain(req, res, port, target.path).catch(refuse);
+    });
+
+    /**
+     * M3: a plain request needs what an upgrade needs, a shared project this side still has
+     * (re-checked after the await, the role may have gone meanwhile).
+     */
+    async function forwardPlain(
+      req: IncomingMessage,
+      res: ServerResponse,
+      port: number,
+      path: string,
+    ): Promise<void> {
+      const ours = await ourProjectKeys();
+      if (sock.destroyed) return;
+      if (closed || !allowed(link) || deps.rooms.port() !== port) return refuse();
+      if (ours !== undefined && ![...allowedProjects(link).values()].some((p) => ours.has(p))) {
+        return refuse();
+      }
       // Even plain requests dial through the one connect seam: loopback, partyline's port only.
       const agent = new Agent();
       agent.createConnection = () => connect({ host: "127.0.0.1", port, allowHalfOpen: false });
@@ -188,7 +208,7 @@ export function createRoomsTunnelHost(deps: RoomsTunnelHostDeps): RoomsTunnelHos
           host: "127.0.0.1",
           port,
           method: req.method,
-          path: target.path,
+          path,
           headers: req.headers,
           agent,
           setHost: false,
@@ -201,9 +221,8 @@ export function createRoomsTunnelHost(deps: RoomsTunnelHostDeps): RoomsTunnelHos
       );
       up.on("error", refuse);
       res.on("close", () => up.destroy());
-      req.on("error", refuse);
       req.pipe(up);
-    });
+    }
 
     server.on("upgrade", (req: IncomingMessage, socket: Duplex, head: Buffer) => {
       clearTimeout(headerTimer);

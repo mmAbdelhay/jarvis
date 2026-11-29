@@ -178,7 +178,11 @@ describe("rooms tunnel (member proxy and host end)", () => {
 
   const side = (
     name: string,
-    opts: { maxStreams?: number; headerTimeoutMs?: number } = {},
+    opts: {
+      maxStreams?: number;
+      headerTimeoutMs?: number;
+      projects?: () => { name: string; key: string }[];
+    } = {},
   ): Side => {
     const store = createSqliteCollabStore(join(dir, `${name}.db`));
     const rooms = createRoomsHost({
@@ -200,10 +204,11 @@ describe("rooms tunnel (member proxy and host end)", () => {
       tunnel: createRoomsTunnelHost({
         store,
         rooms,
-        projects: async () => [
-          { name: "app", key: KEY },
-          { name: "other", key: KEY2 },
-        ],
+        projects: async () =>
+          opts.projects?.() ?? [
+            { name: "app", key: KEY },
+            { name: "other", key: KEY2 },
+          ],
         ...(opts.maxStreams === undefined ? {} : { maxStreams: opts.maxStreams }),
         ...(opts.headerTimeoutMs === undefined ? {} : { headerTimeoutMs: opts.headerTimeoutMs }),
         connect: (o) => {
@@ -239,7 +244,12 @@ describe("rooms tunnel (member proxy and host end)", () => {
 
   /** host serves gaber (guest). The guest's member side dials the host over a link pair. */
   function pair(
-    opts: { maxStreams?: number; headerTimeoutMs?: number; roles?: Record<string, Role> } = {},
+    opts: {
+      maxStreams?: number;
+      headerTimeoutMs?: number;
+      roles?: Record<string, Role>;
+      projects?: () => { name: string; key: string }[];
+    } = {},
   ) {
     const host = side("host", opts);
     const guest = side("guest");
@@ -346,6 +356,18 @@ describe("rooms tunnel (member proxy and host end)", () => {
     s2.destroy();
   });
 
+  it("refuses a plain /mcp request once the shared project is gone from this side (M3)", async () => {
+    let projects = [{ name: "app", key: KEY }];
+    const { host, guest } = pair({ projects: () => projects });
+    const token = await joinRoom(host);
+    const { url } = await guest.member.ensureProxy("host");
+    expect(await initialize(url, token)).toBe(200);
+    const before = host.dialed.length;
+    projects = [{ name: "other", key: KEY2 }];
+    expect(await initialize(url, token)).not.toBe(200);
+    expect(host.dialed.length).toBe(before);
+  });
+
   it("refuses a team the contact has no role on, before anything is dialled", async () => {
     const { host, guest } = pair();
     await joinRoom(host);
@@ -409,7 +431,9 @@ describe("rooms tunnel (member proxy and host end)", () => {
         100,
       );
       expect(out).not.toContain("101 Switching");
-      expect(host.dialed.length).toBe(1);
+      // At most the /mcp GET dials: the refused upgrade may reset the stream while the GET is
+      // still checking the shared project (M3), and then it never dials at all.
+      expect(host.dialed.length).toBeLessThanOrEqual(1);
     });
 
     it("a later request on a keep-alive stream is checked too", async () => {
