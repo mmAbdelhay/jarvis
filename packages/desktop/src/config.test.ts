@@ -1616,3 +1616,26 @@ describe("daemon", () => {
     expect(parseDaemon(undefined)).not.toBe(DEFAULT_DAEMON);
   });
 });
+
+describe("parseConfig collab", () => {
+  it("keeps valid test endpoints and ignores invalid ones", () => {
+    const ok = parseConfig({
+      ...valid,
+      collab: {
+        githubClientId: "cid",
+        githubApiBase: "http://127.0.0.1:1234",
+        githubLoginBase: "https://example.test/login",
+      },
+    });
+    expect(ok.collab).toEqual({
+      githubClientId: "cid",
+      githubApiBase: "http://127.0.0.1:1234",
+      githubLoginBase: "https://example.test/login",
+    });
+    const bad = parseConfig({
+      ...valid,
+      collab: { githubClientId: "cid", githubApiBase: "ftp://x", githubLoginBase: "nope" },
+    });
+    expect(bad.collab).toEqual({ githubClientId: "cid" });
+  });
+});

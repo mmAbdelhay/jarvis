@@ -20,13 +20,18 @@ function hdr(c: { init: RequestInit } | undefined): Record<string, string | unde
   return (c?.init.headers ?? {}) as Record<string, string | undefined>;
 }
 
-function make(replies: Reply[], opts: { t?: { v: number } } = {}) {
+function make(
+  replies: Reply[],
+  opts: { t?: { v: number }; apiBase?: string; loginBase?: string } = {},
+) {
   const { fakeFetch, calls } = scripted(replies);
   const sleeps: number[] = [];
   const t = opts.t ?? { v: 1_000_000 };
   const client = createGithubClient({
     fetch: fakeFetch,
     clientId: "cid",
+    ...(opts.apiBase === undefined ? {} : { apiBase: opts.apiBase }),
+    ...(opts.loginBase === undefined ? {} : { loginBase: opts.loginBase }),
     now: () => t.v,
     sleep: async (ms, signal) => {
       sleeps.push(ms);
@@ -210,5 +215,29 @@ describe("signingKeysOf", () => {
     expect(await n.client.signingKeysOf("x")).toEqual(["ssh-ed25519 AAA"]);
     const nf = make([{ status: 404 }]);
     expect(await nf.client.signingKeysOf("x")).toEqual([]);
+  });
+});
+
+describe("endpoint bases", () => {
+  it("uses the given api and login bases", async () => {
+    const { client, calls } = make(
+      [
+        { body: { login: "a", avatar_url: "u" } },
+        {
+          body: {
+            device_code: "dc",
+            user_code: "AB-CD",
+            verification_uri: "v",
+            interval: 5,
+            expires_in: 900,
+          },
+        },
+      ],
+      { apiBase: "http://127.0.0.1:9/api", loginBase: "http://127.0.0.1:9/login" },
+    );
+    await client.me("t");
+    await client.startDeviceFlow();
+    expect(calls[0]?.url).toBe("http://127.0.0.1:9/api/user");
+    expect(calls[1]?.url).toBe("http://127.0.0.1:9/login/device/code");
   });
 });

@@ -19,16 +19,21 @@ export class GithubError extends Error {
 }
 
 const SCOPE = "read:user write:ssh_signing_key";
-const API = "https://api.github.com";
-const LOGIN = "https://github.com/login";
+const DEFAULT_API = "https://api.github.com";
+const DEFAULT_LOGIN = "https://github.com/login";
 const CACHE_TTL_MS = 600_000;
 
 export function createGithubClient(deps: {
   fetch: typeof fetch;
   clientId: string;
+  /** Test-only endpoint overrides (collab.githubApiBase / githubLoginBase). */
+  apiBase?: string;
+  loginBase?: string;
   now(): number;
   sleep(ms: number, signal?: AbortSignal): Promise<void>;
 }) {
+  const API = deps.apiBase ?? DEFAULT_API;
+  const LOGIN = deps.loginBase ?? DEFAULT_LOGIN;
   const keyCache = new Map<string, { at: number; keys: string[] }>();
 
   function headers(isLogin: boolean, token?: string): Record<string, string> {

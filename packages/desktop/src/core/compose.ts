@@ -2015,6 +2015,10 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   const collabGithub = createGithubClient({
     fetch: (input, init) => fetch(input, init),
     clientId: collabClientId ?? "",
+    ...(config.collab?.githubApiBase === undefined ? {} : { apiBase: config.collab.githubApiBase }),
+    ...(config.collab?.githubLoginBase === undefined
+      ? {}
+      : { loginBase: config.collab.githubLoginBase }),
     now: () => Date.now(),
     sleep: abortableSleep,
   });

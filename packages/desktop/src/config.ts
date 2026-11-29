@@ -250,7 +250,7 @@ export type JarvisConfig = {
   /** The `collab:` section: the GitHub OAuth app's client id for device-flow
    *  sign-in (public by design; there is no client secret). Absent means
    *  collaboration is "unconfigured". */
-  collab?: { githubClientId?: string };
+  collab?: { githubClientId?: string; githubApiBase?: string; githubLoginBase?: string };
   // Beside jarvis.yaml itself, not user-configurable — see the note on
   // defaultSessionsDbPath().
   sessionsDbPath: string;
@@ -426,12 +426,35 @@ export function parseConfig(raw: unknown): JarvisConfig {
   };
 }
 
-function parseCollab(raw: unknown): { collab?: { githubClientId: string } } {
+function httpUrl(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  try {
+    const url = new URL(value.trim());
+    return url.protocol === "http:" || url.protocol === "https:"
+      ? value.trim().replace(/\/+$/, "")
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function parseCollab(raw: unknown): {
+  collab?: { githubClientId: string; githubApiBase?: string; githubLoginBase?: string };
+} {
   if (typeof raw !== "object" || raw === null) return {};
-  const id = (raw as Record<string, unknown>)["githubClientId"];
-  return typeof id === "string" && id.trim() !== ""
-    ? { collab: { githubClientId: id.trim() } }
-    : {};
+  const section = raw as Record<string, unknown>;
+  const id = section["githubClientId"];
+  if (typeof id !== "string" || id.trim() === "") return {};
+  // The bases exist for tests (see SECURITY.md); an invalid one is ignored.
+  const api = httpUrl(section["githubApiBase"]);
+  const login = httpUrl(section["githubLoginBase"]);
+  return {
+    collab: {
+      githubClientId: id.trim(),
+      ...(api === undefined ? {} : { githubApiBase: api }),
+      ...(login === undefined ? {} : { githubLoginBase: login }),
+    },
+  };
 }
 
 export const DEFAULT_PRAYER: PrayerConfig = { enabled: false };

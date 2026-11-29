@@ -90,7 +90,9 @@ What Collaboration keeps on this machine, and what it sends out:
   (`device-key.pem`) and the GitHub access token (`github-token.json`), both
   written atomically with mode 0600, plus `~/.config/jarvis/collab.db` (beside `jarvis.yaml`) with your contacts and
   the invites you issued. There is no client secret anywhere; the OAuth App's
-  client id comes from `collab.githubClientId` in `jarvis.yaml`.
+  client id comes from `collab.githubClientId` in `jarvis.yaml`. The optional
+  `collab.githubApiBase` / `collab.githubLoginBase` keys exist for tests; pointing them elsewhere makes that
+  Jarvis trust another server for identity checks, the same trust level as editing `jarvis.yaml`.
 - **Sent to GitHub**: the device-flow sign-in (client id and the
   `read:user write:ssh_signing_key` scopes), a request for your profile, the
   *public* half of the device key uploaded as an SSH signing key titled
