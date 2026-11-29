@@ -28,9 +28,11 @@ import {
   renderPrayer,
   setPrayerSnapshot,
 } from "./prayer.js";
-import { renderCollabSettings, type CallStarter } from "./collab-settings.js";
 import { createCallWindow } from "./call-window.js";
 import { renderCallSettings } from "./call-settings.js";
+import { renderChatPanel } from "./chat-panel.js";
+import { type CallStarter, renderCollabSettings } from "./collab-settings.js";
+import { renderRoomsPanel } from "./rooms-panel.js";
 import { initRemoteStatus } from "./remote-status.js";
 import {
   detectLanguage,
@@ -44,6 +46,7 @@ import {
 import { renderProviders, wireProvidersPanel } from "./providers.js";
 import { sessionToAutoOpen } from "./session-auto-open.js";
 import { threadPaths } from "./link-layout.js";
+import { confirmButton } from "./turn-confirm.js";
 import {
   appendSessionOutput,
   claimVoice,
@@ -474,6 +477,18 @@ function wireNav(): void {
     if (callsRoot !== null) renderCallSettings(callsRoot, window.jarvis);
   } catch {
     // The Calls section is absent from a minimal test harness.
+  }
+  try {
+    const chatRoot = document.getElementById("settings-section-chat");
+    if (chatRoot !== null) renderChatPanel(chatRoot, window.jarvis);
+  } catch {
+    // The Chat section is absent from a minimal test harness.
+  }
+  try {
+    const roomsRoot = document.getElementById("settings-section-rooms");
+    if (roomsRoot !== null) renderRoomsPanel(roomsRoot, window.jarvis);
+  } catch {
+    // The Rooms section is absent from a minimal test harness.
   }
 
   window.jarvis.onWorkspace((state) => renderWorkspace(state));
@@ -1282,6 +1297,9 @@ function renderTurn(turn: Turn): void {
   }
   text.textContent = turn.text;
   bubble.append(text);
+
+  const confirm = confirmButton(turn, (id, language) => window.jarvis.brainConfirm(id, language));
+  if (confirm !== undefined) bubble.append(confirm);
 
   const meta = [turn.agentId, turn.model].filter(Boolean).join(" › ");
   if (meta !== "") {

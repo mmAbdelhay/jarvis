@@ -39,6 +39,7 @@ import {
 import { nodeDaemonModeDeps } from "./daemon/mode-node.js";
 import { answerDbGateChallenge } from "./dbgate-login.js";
 import { ELECTRON_BOUND_CHANNELS, registerDesktopOnly } from "./desktop-only.js";
+import { createFileHandles, rendererArgs } from "./file-handles.js";
 import { partylineBundlePath } from "./partyline-bundle.js";
 import { webExportDir } from "./web-export.js";
 import { createElectronViewFactory } from "./electron-view.js";
@@ -607,9 +608,13 @@ app.whenReady().then(async () => {
 
     // Every request the core answers (dispatch.ts's table), forwarded
     // through the client in a loop — the renderer's arguments as they
-    // came, the origin always the desktop's.
+    // came (but files:offer's picker handle swapped for its path, see
+    // file-handles.ts), the origin always the desktop's.
+    const fileHandles = createFileHandles();
     for (const channel of coreChannels()) {
-      ipcMain.handle(channel, (_event, ...args: unknown[]) => client.invoke(channel, args));
+      ipcMain.handle(channel, (event, ...args: unknown[]) =>
+        client.invoke(channel, rendererArgs(channel, args, fileHandles, event.sender.id)),
+      );
     }
 
     registerDesktopOnly({
@@ -634,6 +639,7 @@ app.whenReady().then(async () => {
       },
       startTabRename: (tabId) => local("workspace:tabRename", tabId),
       language: PRIMARY_LANGUAGE,
+      fileHandles,
       background: {
         status: () => mode.status(),
         setEnabled: (enabled) => settle(() => mode.setEnabled(enabled)),

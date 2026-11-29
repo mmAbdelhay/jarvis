@@ -121,6 +121,8 @@ export const REMOTE_PUSH_POLICY: {
   // Calls (B2): ring, pair, SDP/ICE relay and the end. Every one must arrive in order; a
   // "latest" slot would drop an ICE candidate or an offer.
   "call:event": { kind: "reliable" },
+  // People chat (B1): `{conv}` or `{list:true}`, a refetch hint; every one must arrive.
+  "chat:update": { kind: "reliable" },
   // Keyed, unlike the five reliable channels above: a phone that only cares
   // about one pane subscribes to that pane's exit, not every pane's.
   "terminal:exit": { kind: "reliable", keyOf: (payload) => stringField(payload, "paneKey") },

@@ -36,7 +36,14 @@ import type { IncomingRequest, Presence } from "./core/collab-peer.js";
 import type { CallEvent, CallOk, CallResult, CallStatus } from "./core/collab-calls.js";
 import type { MediaKinds, ScreenSource } from "./call-media.js";
 import type { AcceptResult, CollabStatus, CollabUpdate } from "./core/collab-service.js";
-import type { JoinOutcome, RoomMessagesResult, RoomsUpdate } from "./core/rooms-remote.js";
+import type {
+  JoinOutcome,
+  RoomMessagesResult,
+  RoomsUpdate,
+  RoomTasksResult,
+} from "./core/rooms-remote.js";
+import type { ChatMessageView, ChatSummary, ChatUpdate } from "./core/collab-chat.js";
+import type { TransferView } from "./core/collab-files.js";
 import type { BindChoice, OwnerStatus, RemoteStatus, SetOwnerPasswordResult } from "@jarvis/remote";
 import type { PushRegisterResult, PushRegistration, TerminalPaneInfo } from "@jarvis/wire";
 import {
@@ -119,6 +126,9 @@ export type IpcChannels = {
   "rooms:update": RoomsUpdate;
   // Calls (B2): to the renderer and paired phones (reliable). Media events name the owning device.
   "call:event": CallEvent;
+  // People chat (B1): which conversation (or the list) changed; clients refetch. Forwarded to
+  // phones (reliable). Never message text.
+  "chat:update": ChatUpdate;
   "turn:new": Turn;
   "voice:listening": boolean;
   "voice:speaking": boolean;
@@ -369,6 +379,8 @@ export type RendererApi = {
   installPrerequisite(id: string): Promise<{ ok: boolean; detail?: string }>;
   onInstallOutput(cb: (chunk: string) => void): void;
   send(text: string, language: "ar" | "en"): Promise<void>;
+  /** Confirms the brain's pending action `id` (a turn's `confirm`). Desktop-only. */
+  brainConfirm(id: string, language: "ar" | "en"): Promise<void>;
   // Drives the exact same start/stop path as the Alt+Space / Alt+Shift+Space
   // global hotkey — the renderer's mic button is a second control on one
   // voice implementation, not a separate click-to-talk feature.
@@ -880,6 +892,20 @@ export type RendererApi = {
     roomId: string;
     since?: number;
   }): Promise<RoomMessagesResult>;
+  /** A2: a titled room on this Jarvis's own team, created as `host.user`. Desktop-only. */
+  roomsCreate(input: { projectKey: string; title: string }): Promise<{ roomId: string }>;
+  /** A2: posts as the person (`host.user` / `<login>-user`), 1..8000 characters. Never queued. */
+  roomsPost(input: {
+    projectKey: string;
+    host?: string;
+    roomId: string;
+    text: string;
+  }): Promise<{ seq: number }>;
+  roomsTasks(input: {
+    projectKey: string;
+    host?: string;
+    roomId: string;
+  }): Promise<RoomTasksResult>;
   onRooms(cb: (update: RoomsUpdate) => void): void;
   /** Calls (B2): signaling with this laptop's daemon; media stays in the renderer. */
   callStart(input: { logins: string[]; kind: CallKind }): Promise<CallResult>;
@@ -898,6 +924,26 @@ export type RendererApi = {
   /** Desktop-only: the user's pick, which the next getDisplayMedia shares. */
   callPickScreen(input: { id: string }): Promise<boolean>;
   onCall(cb: (event: CallEvent) => void): void;
+  /** People chat (B1). Message text is a contact's untrusted text: render with textContent only.
+   *  createGroup and filesOffer are desktop-only; the rest are readable/usable by a paired phone. */
+  chatList(): Promise<ChatSummary[]>;
+  chatMessages(input: { conv: string; limit?: number }): Promise<ChatMessageView[]>;
+  chatSend(input: {
+    conv?: string;
+    to?: string;
+    text: string;
+  }): Promise<{ conv: string; id: string }>;
+  chatMarkRead(input: { conv: string }): Promise<void>;
+  chatCreateGroup(input: { members: string[]; title?: string }): Promise<{ conv: string }>;
+  /** The host's native picker for a file to send: an opaque, single-use handle (never a path)
+   *  and the file's name, or null when cancelled. */
+  filesPick(): Promise<{ handle: string; name: string } | null>;
+  /** Offers the picked file (its handle from filesPick) to the conversation's members. */
+  filesOffer(input: { conv: string; handle: string }): Promise<{ xfers: string[] }>;
+  filesAccept(input: { xfer: string }): Promise<void>;
+  filesDecline(input: { xfer: string }): Promise<void>;
+  filesList(input?: { conv?: string }): Promise<TransferView[]>;
+  onChat(cb: (update: ChatUpdate) => void): void;
   /** Registers this device's Expo push token — remote-legal, and acts only
    *  on the calling device: the laptop never learns any device id but the
    *  authenticated one, whatever this call's own arguments carry. */

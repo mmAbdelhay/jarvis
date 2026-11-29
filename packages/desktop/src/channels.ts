@@ -77,6 +77,8 @@ export const INVOKE_CHANNELS = {
   // gets turn:new live — kept here so the channel exists to be reached at
   // all.
   listTurns: "turns:list",
+  // I2: the desktop's confirm button for a brain action awaiting the person's yes.
+  brainConfirm: "brain:confirm",
   startVoice: "voice:start",
   stopVoice: "voice:stop",
   getHistory: "history:list",
@@ -275,6 +277,21 @@ export const INVOKE_CHANNELS = {
   callArmMedia: "call:armMedia",
   callScreenSources: "call:screenSources",
   callPickScreen: "call:pickScreen",
+  // B1: people chat and file transfer. createGroup and filesOffer are desktop-only (remote-policy).
+  chatList: "chat:list",
+  chatMessages: "chat:messages",
+  chatSend: "chat:send",
+  chatMarkRead: "chat:markRead",
+  chatCreateGroup: "chat:createGroup",
+  filesPick: "files:pick",
+  filesOffer: "files:offer",
+  filesAccept: "files:accept",
+  filesDecline: "files:decline",
+  filesList: "files:list",
+  // A2: create is desktop-only; post and the task board are phone-visible too (R-A2-2).
+  roomsCreate: "rooms:create",
+  roomsPost: "rooms:post",
+  roomsTasks: "rooms:tasks",
 } as const satisfies Record<InvokeKey, string>;
 
 /** Method → channel, for every push. */
@@ -301,6 +318,7 @@ export const PUSH_CHANNELS = {
   onCollab: "collab:update",
   onRooms: "rooms:update",
   onCall: "call:event",
+  onChat: "chat:update",
 } as const satisfies Record<PushKey, string>;
 
 /**

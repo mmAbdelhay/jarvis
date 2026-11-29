@@ -27,6 +27,7 @@ import {
 } from "@jarvis/platform";
 import { parseInviteUri } from "@jarvis/wire";
 import {
+  type ChatOutboxKind,
   type CollabPeerDeps,
   createCollabPeer,
   type IncomingRequest,
@@ -93,6 +94,17 @@ export type CollabService = {
   identity(): Promise<{ login: string; sign(data: string): string } | undefined>;
   /** See CollabPeer.iceServers. */
   iceServers(): IceServer[];
+  /** The signed-in login, or undefined (chat is idle while signed out). */
+  selfLogin(): string | undefined;
+  /** This device's key (chat signs with it). */
+  deviceKey(): Promise<DeviceKey>;
+  /** See CollabPeer.enqueueChat / dropChat. */
+  enqueueChat(toMbox: string, kind: ChatOutboxKind, payload: string): void;
+  dropChat(toMbox: string, kind: ChatOutboxKind, match: (payload: string) => boolean): void;
+  releaseChat(toMbox: string): void;
+  contactKey(contact: Contact): Promise<string | undefined>;
+  requestRoomList(mbox: string, project: string): Promise<void>;
+  notifyRoomDenied(mbox: string, project: string, reason: "no-role" | "no-project"): void;
 };
 
 export type CollabServiceDeps = {
@@ -523,6 +535,10 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
       deps.store.setRole(login, projectId, role ?? undefined);
       if (decide(role ?? undefined, "join-room") !== "allow") {
         await deps.rooms?.revoke(login, projectId);
+      } else {
+        // Access given back before an earlier denial went out: it must not arrive late.
+        const c = deps.store.contact(login);
+        if (c) peer.cancelRoomDenied(c.mbox, projectId);
       }
       pushContacts();
     },
@@ -567,6 +583,14 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
       return { login: profile.login.toLowerCase(), sign: (data: string) => k.sign(data) };
     },
     iceServers: () => peer.iceServers(),
+    selfLogin: () => profile?.login,
+    deviceKey: key,
+    enqueueChat: (toMbox, kind, payload) => peer.enqueueChat(toMbox, kind, payload),
+    dropChat: (toMbox, kind, match) => peer.dropChat(toMbox, kind, match),
+    releaseChat: (toMbox) => peer.releaseChat(toMbox),
+    contactKey: (contact) => peer.contactKey(contact),
+    requestRoomList: (mbox, project) => peer.requestRoomList(mbox, project),
+    notifyRoomDenied: (mbox, project, reason) => peer.notifyRoomDenied(mbox, project, reason),
     async stop() {
       peer.stop();
       await peer.drain();

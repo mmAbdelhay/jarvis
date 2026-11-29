@@ -5,7 +5,7 @@ import { type Contact, type ContactState, normalizeLogin, type Role } from "@jar
 
 // Bumped whenever a table shape changes; each bump adds a migration branch
 // in migrate() instead of dropping tables.
-const SCHEMA_VERSION = 7;
+const SCHEMA_VERSION = 9;
 
 export type IssuedInvite = {
   nonce: string;
@@ -56,8 +56,14 @@ export type RemoteRoomRow = {
   projectKey: string;
   team: string;
   memberName: string;
+  /** Empty once the host turned us away (`denied`). */
   token: string;
   joinedAt: number;
+  /** `denied`: the host no longer lets us in; the row stays so the status and cached history
+   *  survive a restart. */
+  status: "joined" | "denied";
+  /** `agent` (default): the member our agents use; `user`: our person, only for posts (R-A2-1). */
+  role?: "agent" | "user";
 };
 
 /** One cached room message. `host` is "" for a room hosted here. */
@@ -70,10 +76,13 @@ export type RoomMessageRow = {
   at: number;
 };
 
+/** A room this Jarvis hosts, with the title it was created under ("" when an agent made it). */
+export type RoomBindingRow = { roomId: string; title: string; createdAt: number };
+
 /** Messages kept per room in the cache. */
 export const ROOM_MESSAGE_CACHE_MAX = 1000;
 
-/** One finished call (schema v7). `peer` is the caller for an incoming call, else the first
+/** One finished call (schema v9). `peer` is the caller for an incoming call, else the first
  *  callee; `members` is every participant's login, comma-separated. */
 export type CallHistoryRow = {
   call: string;
@@ -90,6 +99,74 @@ export type CallHistoryRow = {
 
 /** Calls kept in the history. */
 export const CALL_HISTORY_MAX = 200;
+
+/** A chat conversation (schema v7). A direct one has two members and no creator-signed record. */
+export type ConversationRow = {
+  id: string;
+  kind: "direct" | "group";
+  /** Sorted normalized logins, this side's own included. */
+  members: string[];
+  title?: string;
+  /** "" for a direct conversation. */
+  creator: string;
+  /** The creator's signature over the group record (groups only). */
+  sig?: string;
+  createdAt: number;
+  /** This side's read mark, a local receive sequence: messages from others whose `seq` is at
+   *  or below it are read. The sender's clock (`at`) never decides what is unread. */
+  readSeq: number;
+};
+
+/** One chat message. `text` is untrusted contact input. */
+export type ChatMessageRow = {
+  conv: string;
+  id: string;
+  sender: string;
+  at: number;
+  text: string;
+  sig: string;
+  receivedAt: number;
+  /** Local, monotonic across all conversations: the order this side stored messages in. */
+  seq: number;
+};
+/** A message to store: the store hands out its `seq`. */
+export type NewChatMessage = Omit<ChatMessageRow, "seq">;
+
+/** A group member's report (to the creator) of the other members it cannot reach. */
+export type ConvReachRow = { conv: string; reporter: string; missing: string[]; at: number };
+
+export type ReceiptRow = {
+  conv: string;
+  id: string;
+  login: string;
+  kind: "delivered" | "read";
+  at: number;
+};
+
+export type TransferState = "offered" | "accepted" | "streaming" | "done" | "declined" | "failed";
+
+/** A file transfer, either direction. `path` is the local file (source or saved). */
+export type TransferRow = {
+  xfer: string;
+  conv: string;
+  /** The other side's login. */
+  peer: string;
+  direction: "in" | "out";
+  name: string;
+  size: number;
+  sha256: string;
+  state: TransferState;
+  received: number;
+  path?: string;
+  error?: string;
+  createdAt: number;
+  updatedAt: number;
+};
+
+/** Messages kept per conversation; the oldest go first. */
+export const CHAT_MESSAGES_MAX = 5000;
+/** Ids of pruned messages remembered, so a replay of one is not stored (and unread) again. */
+export const CHAT_PRUNED_IDS_MAX = 10_000;
 
 export type CollabStore = {
   contacts(): Contact[];
@@ -111,6 +188,8 @@ export type CollabStore = {
   removeOutboxFor(toMbox: string, kind?: string): void;
   /** Makes every entry due now (the rendezvous just reconnected). */
   releaseOutbox(): void;
+  /** Makes `toMbox`'s entries whose kind starts with `kindPrefix` due now (a link to it opened). */
+  releaseOutboxFor(toMbox: string, kindPrefix: string): void;
   /** Counts one more attempt and holds the entry back until `nextAttemptAt`. */
   scheduleOutboxRetry(id: number, nextAttemptAt: number): void;
   pendingRequests(): PendingRequest[];
@@ -133,15 +212,55 @@ export type CollabStore = {
   putRemoteRoom(r: RemoteRoomRow): void;
   /** Deletes every row of (host, project); the cached messages stay. */
   deleteRemoteRoom(hostLogin: string, projectKey: string): void;
+  /** Deletes every cached message of a host's rooms. */
+  deleteRoomMessages(host: string): void;
+  /** Rooms created here through Jarvis for a project, oldest first (schema v7). */
+  roomBindings(projectKey: string): RoomBindingRow[];
+  /** Inserts a binding, or updates only the title of an existing one. */
+  putRoomBinding(b: RoomBindingRow & { projectKey: string }): void;
   /** Cached messages of a room after `since`, oldest first, at most `limit`. */
   roomMessages(host: string, roomId: string, since: number, limit: number): RoomMessageRow[];
   /** Upserts by seq, then keeps only the newest ROOM_MESSAGE_CACHE_MAX of that room. */
   putRoomMessages(rows: RoomMessageRow[]): void;
-  /** Finished calls, newest first (schema v7). */
+  /** Chat (schema v7). */
+  conversations(): ConversationRow[];
+  conversation(id: string): ConversationRow | undefined;
+  /** False when a conversation with that id already exists (it is never redefined). */
+  putConversation(c: ConversationRow): boolean;
+  deleteConversation(id: string): void;
+  /** Moves the read mark (a receive `seq`) forward only. */
+  setReadSeq(conv: string, seq: number): void;
+  /** False when (conv, id) is already stored, or was stored and pruned. Gives the message the
+   *  next receive `seq`. Keeps at most CHAT_MESSAGES_MAX per conversation; a pruned message's
+   *  receipts go with it. */
+  putChatMessage(m: NewChatMessage): boolean;
+  chatMessage(conv: string, id: string): ChatMessageRow | undefined;
+  /** The newest `limit` messages of `conv`, oldest first (by at, then id). */
+  chatMessages(conv: string, limit: number): ChatMessageRow[];
+  /** Messages from others received after the read mark. */
+  unreadCount(conv: string, self: string): number;
+  /** Those messages, in receive order. */
+  unreadMessages(conv: string, self: string): ChatMessageRow[];
+  /** Replaces `reporter`'s report for `conv`. */
+  putConvReach(r: ConvReachRow): void;
+  convReach(conv: string): ConvReachRow[];
+  /** False when that (message, login, kind) receipt is already stored. */
+  putReceipt(r: ReceiptRow): boolean;
+  receipts(conv: string): ReceiptRow[];
+  transfers(): TransferRow[];
+  transfer(xfer: string): TransferRow | undefined;
+  putTransfer(t: TransferRow): void;
+  updateTransfer(
+    xfer: string,
+    patch: Partial<Pick<TransferRow, "state" | "received" | "path" | "error">> & {
+      updatedAt: number;
+    },
+  ): void;
+  /** Finished calls, newest first (schema v9). */
   callHistory(limit: number): CallHistoryRow[];
   /** Upserts by call id, then keeps only the newest CALL_HISTORY_MAX. */
   putCallHistory(row: CallHistoryRow): void;
-  /** A call preference (schema v7), e.g. "dnd". */
+  /** A call preference (schema v9), e.g. "dnd". */
   callPref(key: string): string | undefined;
   setCallPref(key: string, value: string): void;
   close(): void;
@@ -167,6 +286,53 @@ type InviteRow = {
 function toRequest(r: Omit<PendingRequest, "name"> & { name: string | null }): PendingRequest {
   const { name, ...rest } = r;
   return name === null ? rest : { ...rest, name };
+}
+
+type ConversationDbRow = {
+  id: string;
+  kind: string;
+  title: string | null;
+  creator: string;
+  sig: string | null;
+  createdAt: number;
+  readSeq: number;
+};
+type TransferDbRow = Omit<TransferRow, "path" | "error" | "direction" | "state"> & {
+  direction: string;
+  state: string;
+  path: string | null;
+  error: string | null;
+};
+
+function toTransfer(r: TransferDbRow): TransferRow {
+  const { path, error, direction, state, ...rest } = r;
+  return {
+    ...rest,
+    direction: direction as TransferRow["direction"],
+    state: state as TransferState,
+    ...(path === null ? {} : { path }),
+    ...(error === null ? {} : { error }),
+  };
+}
+
+/** Columns added to existing tables after v5; each is added in place when missing. */
+const LATE_COLUMNS: readonly [table: string, column: string, ddl: string][] = [
+  // An early build of v6 created remote_rooms without `status`.
+  ["remote_rooms", "status", "status TEXT NOT NULL DEFAULT 'joined'"],
+  ["room_bindings", "title", "title TEXT NOT NULL DEFAULT ''"],
+  ["remote_rooms", "role", "role TEXT NOT NULL DEFAULT 'agent'"],
+  // v8 (people chat): columns an early build of the chat tables lacked.
+  ["conversations", "readSeq", "readSeq INTEGER NOT NULL DEFAULT 0"],
+  ["messages", "seq", "seq INTEGER NOT NULL DEFAULT 0"],
+];
+
+/** Add any LATE_COLUMNS a table lacks (an early build at the current version may miss them). */
+function repairColumns(db: DatabaseSync): void {
+  for (const [table, column, ddl] of LATE_COLUMNS) {
+    const cols = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+    if (cols.length === 0 || cols.some((c) => c.name === column)) continue;
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${ddl}`);
+  }
 }
 
 function hasTable(db: DatabaseSync, name: string): boolean {
@@ -228,8 +394,9 @@ function guardCallHistoryColumns(db: DatabaseSync): void {
 function migrate(db: DatabaseSync): void {
   const row = db.prepare("PRAGMA user_version").get() as { user_version: number } | undefined;
   const version = row?.user_version ?? 0;
-  if (version > SCHEMA_VERSION) return;
-  if (version === SCHEMA_VERSION) {
+  if (version >= SCHEMA_VERSION) {
+    repairColumns(db);
+    // An early build at this version may have keyed call_history by `call` alone.
     if (!hasTable(db, "call_history")) return;
     db.exec("BEGIN");
     try {
@@ -337,6 +504,7 @@ function migrate(db: DatabaseSync): void {
           memberName TEXT NOT NULL,
           token TEXT NOT NULL,
           joinedAt INTEGER NOT NULL,
+          status TEXT NOT NULL DEFAULT 'joined',
           PRIMARY KEY (hostLogin, projectKey, memberName)
         );
         CREATE TABLE room_messages (
@@ -350,7 +518,87 @@ function migrate(db: DatabaseSync): void {
         );
       `);
     }
-    if (version < 7) {
+    if (version < 7) repairColumns(db);
+    // v8: people chat (B1) — conversations, messages, receipts and file transfers.
+    if (version < 8) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS conversations (
+          id TEXT PRIMARY KEY,
+          kind TEXT NOT NULL,
+          title TEXT,
+          creator TEXT NOT NULL,
+          sig TEXT,
+          createdAt INTEGER NOT NULL,
+          readSeq INTEGER NOT NULL DEFAULT 0,
+          msgCount INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE IF NOT EXISTS conv_members (
+          conv TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+          login TEXT NOT NULL,
+          PRIMARY KEY (conv, login)
+        );
+        CREATE TABLE IF NOT EXISTS messages (
+          conv TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+          id TEXT NOT NULL,
+          sender TEXT NOT NULL,
+          at INTEGER NOT NULL,
+          text TEXT NOT NULL,
+          sig TEXT NOT NULL,
+          receivedAt INTEGER NOT NULL,
+          seq INTEGER NOT NULL,
+          PRIMARY KEY (conv, id)
+        );
+        CREATE TABLE IF NOT EXISTS chat_counter (
+          k INTEGER PRIMARY KEY CHECK (k = 1),
+          seq INTEGER NOT NULL
+        );
+        INSERT OR IGNORE INTO chat_counter (k, seq) VALUES (1, 0);
+        CREATE TABLE IF NOT EXISTS chat_pruned (
+          n INTEGER PRIMARY KEY AUTOINCREMENT,
+          conv TEXT NOT NULL,
+          id TEXT NOT NULL,
+          UNIQUE (conv, id)
+        );
+        CREATE TABLE IF NOT EXISTS conv_reach (
+          conv TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+          reporter TEXT NOT NULL,
+          missing TEXT NOT NULL,
+          at INTEGER NOT NULL,
+          PRIMARY KEY (conv, reporter)
+        );
+        CREATE TABLE IF NOT EXISTS receipts (
+          conv TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+          id TEXT NOT NULL,
+          login TEXT NOT NULL,
+          kind TEXT NOT NULL,
+          at INTEGER NOT NULL,
+          PRIMARY KEY (conv, id, login, kind)
+        );
+        CREATE TABLE IF NOT EXISTS transfers (
+          xfer TEXT PRIMARY KEY,
+          conv TEXT NOT NULL,
+          peer TEXT NOT NULL,
+          direction TEXT NOT NULL,
+          name TEXT NOT NULL,
+          size INTEGER NOT NULL,
+          sha256 TEXT NOT NULL,
+          state TEXT NOT NULL,
+          received INTEGER NOT NULL DEFAULT 0,
+          path TEXT,
+          error TEXT,
+          createdAt INTEGER NOT NULL,
+          updatedAt INTEGER NOT NULL
+        );
+      `);
+      // A chat table from an early build may lack a later column; then the indexes over them.
+      repairColumns(db);
+      db.exec(`
+        CREATE INDEX IF NOT EXISTS messages_by_time ON messages (conv, at, id);
+        CREATE INDEX IF NOT EXISTS messages_by_seq ON messages (conv, seq);
+      `);
+    }
+    // v9: calls (B2) — call history and call preferences.
+    if (version < 9) {
       db.exec(`
         ${CALL_HISTORY_DDL}
         CREATE TABLE IF NOT EXISTS call_prefs (
@@ -525,6 +773,11 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
     releaseOutbox() {
       db.prepare("UPDATE outbox SET nextAttemptAt = 0").run();
     },
+    releaseOutboxFor(toMbox, kindPrefix) {
+      db.prepare(
+        "UPDATE outbox SET nextAttemptAt = 0 WHERE toMbox = ? AND substr(kind, 1, length(?)) = ?",
+      ).run(toMbox, kindPrefix, kindPrefix);
+    },
     scheduleOutboxRetry(id, nextAttemptAt) {
       db.prepare("UPDATE outbox SET attempts = attempts + 1, nextAttemptAt = ? WHERE id = ?").run(
         nextAttemptAt,
@@ -624,17 +877,45 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
     },
     putRemoteRoom(r) {
       db.prepare(
-        `INSERT INTO remote_rooms (hostLogin, projectKey, team, memberName, token, joinedAt)
-         VALUES (?, ?, ?, ?, ?, ?)
+        `INSERT INTO remote_rooms
+           (hostLogin, projectKey, team, memberName, token, joinedAt, status, role)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(hostLogin, projectKey, memberName) DO UPDATE SET
-           team = excluded.team, token = excluded.token, joinedAt = excluded.joinedAt`,
-      ).run(r.hostLogin, r.projectKey, r.team, r.memberName, r.token, r.joinedAt);
+           team = excluded.team, token = excluded.token, joinedAt = excluded.joinedAt,
+           status = excluded.status, role = excluded.role`,
+      ).run(
+        r.hostLogin,
+        r.projectKey,
+        r.team,
+        r.memberName,
+        r.token,
+        r.joinedAt,
+        r.status,
+        r.role ?? "agent",
+      );
     },
     deleteRemoteRoom(hostLogin, projectKey) {
       db.prepare("DELETE FROM remote_rooms WHERE hostLogin = ? AND projectKey = ?").run(
         hostLogin,
         projectKey,
       );
+    },
+    deleteRoomMessages(host) {
+      db.prepare("DELETE FROM room_messages WHERE host = ?").run(host);
+    },
+    roomBindings(projectKey) {
+      return db
+        .prepare(
+          `SELECT roomId, title, createdAt FROM room_bindings WHERE projectKey = ?
+           ORDER BY createdAt ASC, roomId ASC`,
+        )
+        .all(projectKey) as RoomBindingRow[];
+    },
+    putRoomBinding(b) {
+      db.prepare(
+        `INSERT INTO room_bindings (projectKey, roomId, title, createdAt) VALUES (?, ?, ?, ?)
+         ON CONFLICT(projectKey, roomId) DO UPDATE SET title = excluded.title`,
+      ).run(b.projectKey, b.roomId, b.title, b.createdAt);
     },
     roomMessages(host, roomId, since, limit) {
       return db
@@ -671,6 +952,209 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
         db.exec("ROLLBACK");
         throw error;
       }
+    },
+    conversations() {
+      const rows = db
+        .prepare("SELECT * FROM conversations ORDER BY createdAt ASC, id ASC")
+        .all() as ConversationDbRow[];
+      return rows.map(toConversation);
+    },
+    conversation(id) {
+      const r = db.prepare("SELECT * FROM conversations WHERE id = ?").get(id) as
+        | ConversationDbRow
+        | undefined;
+      return r ? toConversation(r) : undefined;
+    },
+    putConversation(c) {
+      db.exec("BEGIN");
+      try {
+        const r = db
+          .prepare(
+            `INSERT INTO conversations (id, kind, title, creator, sig, createdAt, readSeq)
+             VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING`,
+          )
+          .run(c.id, c.kind, c.title ?? null, c.creator, c.sig ?? null, c.createdAt, c.readSeq);
+        const added = Number(r.changes) === 1;
+        if (added) {
+          const put = db.prepare("INSERT INTO conv_members (conv, login) VALUES (?, ?)");
+          for (const login of c.members) put.run(c.id, login);
+        }
+        db.exec("COMMIT");
+        return added;
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
+    },
+    deleteConversation(id) {
+      db.exec("BEGIN");
+      try {
+        db.prepare("DELETE FROM conversations WHERE id = ?").run(id);
+        db.prepare("DELETE FROM chat_pruned WHERE conv = ?").run(id);
+        db.exec("COMMIT");
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
+    },
+    setReadSeq(conv, seq) {
+      db.prepare("UPDATE conversations SET readSeq = MAX(readSeq, ?) WHERE id = ?").run(seq, conv);
+    },
+    putChatMessage(m) {
+      db.exec("BEGIN");
+      try {
+        const pruned = db
+          .prepare("SELECT 1 AS x FROM chat_pruned WHERE conv = ? AND id = ?")
+          .get(m.conv, m.id);
+        const exists = db
+          .prepare("SELECT 1 AS x FROM messages WHERE conv = ? AND id = ?")
+          .get(m.conv, m.id);
+        const added = pruned === undefined && exists === undefined;
+        if (added) {
+          db.prepare("UPDATE chat_counter SET seq = seq + 1 WHERE k = 1").run();
+          const { seq } = db.prepare("SELECT seq FROM chat_counter WHERE k = 1").get() as {
+            seq: number;
+          };
+          db.prepare(
+            `INSERT INTO messages (conv, id, sender, at, text, sig, receivedAt, seq)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          ).run(m.conv, m.id, m.sender, m.at, m.text, m.sig, m.receivedAt, seq);
+          // A running count keeps the cap O(log n) per insert: only the oldest one goes.
+          db.prepare("UPDATE conversations SET msgCount = msgCount + 1 WHERE id = ?").run(m.conv);
+          const n = db.prepare("SELECT msgCount FROM conversations WHERE id = ?").get(m.conv) as
+            | { msgCount: number }
+            | undefined;
+          if (n !== undefined && n.msgCount > CHAT_MESSAGES_MAX) {
+            const oldest = db
+              .prepare("SELECT id FROM messages WHERE conv = ? ORDER BY at ASC, id ASC LIMIT 1")
+              .get(m.conv) as { id: string };
+            db.prepare("DELETE FROM messages WHERE conv = ? AND id = ?").run(m.conv, oldest.id);
+            db.prepare("DELETE FROM receipts WHERE conv = ? AND id = ?").run(m.conv, oldest.id);
+            db.prepare("INSERT OR IGNORE INTO chat_pruned (conv, id) VALUES (?, ?)").run(
+              m.conv,
+              oldest.id,
+            );
+            db.prepare(
+              "DELETE FROM chat_pruned WHERE n <= (SELECT MAX(n) FROM chat_pruned) - ?",
+            ).run(CHAT_PRUNED_IDS_MAX);
+            db.prepare("UPDATE conversations SET msgCount = msgCount - 1 WHERE id = ?").run(m.conv);
+          }
+        }
+        db.exec("COMMIT");
+        return added;
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
+    },
+    chatMessage(conv, id) {
+      return db.prepare("SELECT * FROM messages WHERE conv = ? AND id = ?").get(conv, id) as
+        | ChatMessageRow
+        | undefined;
+    },
+    chatMessages(conv, limit) {
+      const rows = db
+        .prepare("SELECT * FROM messages WHERE conv = ? ORDER BY at DESC, id DESC LIMIT ?")
+        .all(conv, limit) as ChatMessageRow[];
+      return rows.reverse();
+    },
+    unreadCount(conv, self) {
+      const r = db
+        .prepare(
+          `SELECT COUNT(*) AS n FROM messages m JOIN conversations c ON c.id = m.conv
+           WHERE m.conv = ? AND m.sender != ? AND m.seq > c.readSeq`,
+        )
+        .get(conv, self) as { n: number };
+      return Number(r.n);
+    },
+    unreadMessages(conv, self) {
+      return db
+        .prepare(
+          `SELECT m.* FROM messages m JOIN conversations c ON c.id = m.conv
+           WHERE m.conv = ? AND m.sender != ? AND m.seq > c.readSeq ORDER BY m.seq ASC`,
+        )
+        .all(conv, self) as ChatMessageRow[];
+    },
+    putConvReach(r) {
+      db.prepare(
+        `INSERT INTO conv_reach (conv, reporter, missing, at) VALUES (?, ?, ?, ?)
+         ON CONFLICT(conv, reporter) DO UPDATE SET missing = excluded.missing, at = excluded.at`,
+      ).run(r.conv, r.reporter, JSON.stringify(r.missing), r.at);
+    },
+    convReach(conv) {
+      const rows = db
+        .prepare(
+          "SELECT conv, reporter, missing, at FROM conv_reach WHERE conv = ? ORDER BY reporter",
+        )
+        .all(conv) as { conv: string; reporter: string; missing: string; at: number }[];
+      return rows.map((r) => ({ ...r, missing: JSON.parse(r.missing) as string[] }));
+    },
+    putReceipt(r) {
+      const res = db
+        .prepare(
+          `INSERT INTO receipts (conv, id, login, kind, at) VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(conv, id, login, kind) DO NOTHING`,
+        )
+        .run(r.conv, r.id, r.login, r.kind, r.at);
+      return Number(res.changes) === 1;
+    },
+    receipts(conv) {
+      return db
+        .prepare("SELECT conv, id, login, kind, at FROM receipts WHERE conv = ? ORDER BY at ASC")
+        .all(conv) as ReceiptRow[];
+    },
+    transfers() {
+      return (
+        db
+          .prepare("SELECT * FROM transfers ORDER BY createdAt ASC, xfer ASC")
+          .all() as TransferDbRow[]
+      ).map(toTransfer);
+    },
+    transfer(xfer) {
+      const r = db.prepare("SELECT * FROM transfers WHERE xfer = ?").get(xfer) as
+        | TransferDbRow
+        | undefined;
+      return r ? toTransfer(r) : undefined;
+    },
+    putTransfer(t) {
+      db.prepare(
+        `INSERT INTO transfers (xfer, conv, peer, direction, name, size, sha256, state, received,
+           path, error, createdAt, updatedAt)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(xfer) DO UPDATE SET
+           state = excluded.state, received = excluded.received, path = excluded.path,
+           error = excluded.error, updatedAt = excluded.updatedAt`,
+      ).run(
+        t.xfer,
+        t.conv,
+        t.peer,
+        t.direction,
+        t.name,
+        t.size,
+        t.sha256,
+        t.state,
+        t.received,
+        t.path ?? null,
+        t.error ?? null,
+        t.createdAt,
+        t.updatedAt,
+      );
+    },
+    updateTransfer(xfer, patch) {
+      const cur = db.prepare("SELECT * FROM transfers WHERE xfer = ?").get(xfer) as
+        | TransferDbRow
+        | undefined;
+      if (!cur) return;
+      db.prepare(
+        "UPDATE transfers SET state = ?, received = ?, path = ?, error = ?, updatedAt = ? WHERE xfer = ?",
+      ).run(
+        patch.state ?? cur.state,
+        patch.received ?? cur.received,
+        patch.path ?? cur.path,
+        patch.error ?? cur.error,
+        patch.updatedAt,
+        xfer,
+      );
     },
     callHistory(limit) {
       return db
@@ -726,4 +1210,22 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
       db.close();
     },
   };
+
+  function toConversation(r: ConversationDbRow): ConversationRow {
+    const members = (
+      db.prepare("SELECT login FROM conv_members WHERE conv = ? ORDER BY login ASC").all(r.id) as {
+        login: string;
+      }[]
+    ).map((m) => m.login);
+    return {
+      id: r.id,
+      kind: r.kind === "group" ? "group" : "direct",
+      members,
+      ...(r.title === null ? {} : { title: r.title }),
+      creator: r.creator,
+      ...(r.sig === null ? {} : { sig: r.sig }),
+      createdAt: r.createdAt,
+      readSeq: r.readSeq,
+    };
+  }
 }

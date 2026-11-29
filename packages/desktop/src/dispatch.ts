@@ -33,6 +33,8 @@ import {
 } from "@jarvis/core";
 import type { DockerConfig } from "@jarvis/platform";
 import type { CollabCalls } from "./core/collab-calls.js";
+import type { ChatService } from "./core/collab-chat.js";
+import type { FilesService } from "./core/collab-files.js";
 import type { CollabService } from "./core/collab-service.js";
 import type { RoomsRemote } from "./core/rooms-remote.js";
 import {
@@ -77,6 +79,7 @@ import {
   type SetupHandlers,
   type TerminalHandlers,
 } from "./ipc.js";
+import { checkPostText, ROOM_ID } from "./core/rooms-api.js";
 import { errorMessage, MESSAGES } from "./messages.js";
 import type { Notifier } from "./notify.js";
 import { remoteWebUrl } from "./remote-web.js";
@@ -184,6 +187,8 @@ export type ElectronBoundChannel =
   | "workspace:hideAll"
   | "workspace:pip"
   | "dialog:pickFiles"
+  // B1: the native picker for a file to send; it hands the renderer a handle, not a path.
+  | "files:pick"
   // Task 23: where the core runs is the host's to decide — these start,
   // stop and replace the core itself (daemon/mode.ts).
   | "background:status"
@@ -213,6 +218,8 @@ export type DispatchDeps = {
     // while disconnected by pulling the last TURNS_LIST_MAX turns rather
     // than replaying a push it never received.
     transcript(): Turn[];
+    // I2: the desktop's confirm button for an action the brain asked the person to confirm.
+    confirm(id: string, language: "ar" | "en"): Promise<unknown>;
   };
   sessionStore: { history(): unknown; edit(id: string, patch: SessionEditPatch): void };
   // Bug 5's fallback lookup (ip-locate.ts), built in main.ts around the
@@ -339,6 +346,9 @@ export type DispatchDeps = {
   rooms: RoomsRemote;
   /** Calls (B2): the daemon's signaling relay. */
   calls: CollabCalls;
+  // collab-chat.ts / collab-files.ts: people chat and file transfer (B1).
+  peopleChat: ChatService;
+  peopleFiles: FilesService;
 };
 
 /** A terminal/session pty resize dimension: a plain positive integer, no
@@ -353,6 +363,7 @@ function isDimension(value: unknown): value is number {
  *  as RECENT_TURNS_PER_DEVICE elsewhere: a phone reconnecting after a long
  *  gap gets a bounded catch-up, not the whole session's history. */
 export const TURNS_LIST_MAX = 50;
+const CONFIRM_ID_MAX = 64;
 
 /** A required string field of a collab:* payload. */
 function collabString(input: unknown, field: string): string {
@@ -361,10 +372,10 @@ function collabString(input: unknown, field: string): string {
   return value;
 }
 
-/** The device a call request came from; collab-calls lets only that device signal. */
 /** The call origin of a paired phone (collab-calls keys call ownership by it). */
 export const remoteCallOrigin = (deviceId: string): string => `remote:${deviceId}`;
 
+/** The device a call request came from; collab-calls lets only that device signal. */
 function callOrigin(origin: Origin): string {
   return origin.kind === "remote" ? remoteCallOrigin(origin.deviceId) : "desktop";
 }
@@ -373,6 +384,29 @@ function callId(input: unknown): string {
   const id = (input as Record<string, unknown> | null | undefined)?.["call"];
   if (!isCallId(id)) throw new Error("call must be a call id");
   return id;
+}
+
+/** An optional string field of a chat:/files: payload: absent, or a non-empty string. */
+function optionalString(input: unknown, field: string): string | undefined {
+  const value = (input as Record<string, unknown> | null | undefined)?.[field];
+  if (value === undefined) return undefined;
+  if (typeof value !== "string" || value === "") throw new Error(`${field} must be a string`);
+  return value;
+}
+
+/** An optional rooms `host`: absent, or a non-empty string. */
+function roomsHost(input: unknown): string | undefined {
+  const host = (input as Record<string, unknown> | null | undefined)?.["host"];
+  if (host !== undefined && (typeof host !== "string" || host === "")) {
+    throw new Error("host must be a string");
+  }
+  return host;
+}
+
+function roomsRoomId(input: unknown): string {
+  const roomId = collabString(input, "roomId");
+  if (!ROOM_ID.test(roomId)) throw new Error("Invalid room id");
+  return roomId;
 }
 
 export function createDispatchTable(deps: DispatchDeps): DispatchTable {
@@ -416,8 +450,14 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
       // same leak input:send had before muting was per-turn rather than a
       // global flag. The desktop path calls handle with exactly its
       // original two arguments, unchanged.
+      // C1: and it is marked remote, so the brain's room tools that change who may reach this
+      // laptop refuse it and it can never confirm a pending action.
       if (origin.kind === "remote") {
-        await orchestrator.handle(text, language, { speakAloud: false });
+        await orchestrator.handle(text, language, {
+          speakAloud: false,
+          origin: "remote",
+          device: origin.deviceId,
+        });
       } else {
         await orchestrator.handle(text, language);
       }
@@ -426,6 +466,12 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
     // disconnected (ruling 10). Ignores its args like sessions:list above;
     // the renderer never calls this — it already gets turn:new live.
     "turns:list": () => orchestrator.transcript().slice(-TURNS_LIST_MAX),
+    // Desktop-only (I2): confirms the brain's pending action by the id its turn carried.
+    "brain:confirm": async ([id, language]) => {
+      if (typeof id !== "string" || id.length > CONFIRM_ID_MAX) return;
+      if (language !== "ar" && language !== "en") return;
+      await orchestrator.confirm(id, language);
+    },
     // Pulled on demand when the renderer's history panel opens, not
     // pushed — there is no live subscriber to keep in sync for a past-
     // sessions view, only a snapshot to render once per open.
@@ -1018,7 +1064,10 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
     "collab:decline": async ([input]) =>
       deps.collab.decline({ login: collabString(input, "login") }),
     "collab:presence": () => deps.collab.presence(),
-    "rooms:list": () => deps.rooms.list(),
+    "rooms:list": () => {
+      deps.rooms.refreshIndex();
+      return deps.rooms.list();
+    },
     "rooms:join": async ([input]) =>
       deps.rooms.join({
         projectKey: collabString(input, "projectKey"),
@@ -1081,6 +1130,87 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
       const on = (input as Record<string, unknown> | null | undefined)?.["on"];
       if (typeof on !== "boolean") throw new Error("on must be a boolean");
       return deps.calls.setDnd(on);
+    },
+    "chat:list": () => deps.peopleChat.list(),
+    "chat:messages": async ([input]) => {
+      const limit = (input as Record<string, unknown> | null | undefined)?.["limit"];
+      if (
+        limit !== undefined &&
+        (typeof limit !== "number" || !Number.isSafeInteger(limit) || limit < 1)
+      ) {
+        throw new Error("limit must be a positive integer");
+      }
+      return deps.peopleChat.messages({
+        conv: collabString(input, "conv"),
+        ...(limit === undefined ? {} : { limit }),
+      });
+    },
+    "chat:send": async ([input]) => {
+      const conv = optionalString(input, "conv");
+      const to = optionalString(input, "to");
+      if ((conv === undefined) === (to === undefined)) throw new Error("conv or to is required");
+      const text = (input as Record<string, unknown>)["text"];
+      if (typeof text !== "string") throw new Error("text must be a string");
+      return deps.peopleChat.send({
+        ...(conv === undefined ? {} : { conv }),
+        ...(to === undefined ? {} : { to }),
+        text,
+      });
+    },
+    "chat:markRead": async ([input]) =>
+      deps.peopleChat.markRead({ conv: collabString(input, "conv") }),
+    "chat:createGroup": async ([input]) => {
+      const o = (input ?? {}) as Record<string, unknown>;
+      const members = o["members"];
+      if (
+        !Array.isArray(members) ||
+        members.length > 4 ||
+        !members.every((m) => typeof m === "string" && m !== "")
+      ) {
+        throw new Error("members must be a list of logins");
+      }
+      const title = o["title"];
+      if (title !== undefined && typeof title !== "string")
+        throw new Error("title must be a string");
+      return deps.peopleChat.createGroup({
+        members: members as string[],
+        ...(title === undefined ? {} : { title }),
+      });
+    },
+    "files:offer": async ([input]) =>
+      deps.peopleFiles.offer({
+        conv: collabString(input, "conv"),
+        path: collabString(input, "path"),
+      }),
+    "files:accept": async ([input]) =>
+      deps.peopleFiles.accept({ xfer: collabString(input, "xfer") }),
+    "files:decline": async ([input]) =>
+      deps.peopleFiles.decline({ xfer: collabString(input, "xfer") }),
+    "files:list": async ([input]) => {
+      const conv = optionalString(input, "conv");
+      return deps.peopleFiles.list(conv === undefined ? {} : { conv });
+    },
+    "rooms:create": async ([input]) =>
+      deps.rooms.create({
+        projectKey: collabString(input, "projectKey"),
+        title: collabString(input, "title"),
+      }),
+    "rooms:post": async ([input]) => {
+      const host = roomsHost(input);
+      return deps.rooms.post({
+        projectKey: collabString(input, "projectKey"),
+        roomId: roomsRoomId(input),
+        text: checkPostText((input as Record<string, unknown> | undefined)?.["text"]),
+        ...(host === undefined ? {} : { host }),
+      });
+    },
+    "rooms:tasks": async ([input]) => {
+      const host = roomsHost(input);
+      return deps.rooms.tasks({
+        projectKey: collabString(input, "projectKey"),
+        roomId: roomsRoomId(input),
+        ...(host === undefined ? {} : { host }),
+      });
     },
     "remote:status": () => deps.remote.status(),
     "remote:pair": async () => {

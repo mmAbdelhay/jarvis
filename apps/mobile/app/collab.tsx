@@ -137,6 +137,14 @@ function CollabScreen() {
         </Text>
       )}
 
+      <TouchableOpacity
+        style={styles.button}
+        onPress={() => router.push("/chat")}
+        accessibilityRole="button"
+      >
+        <Text style={styles.buttonText}>{t(language, "chat.open")}</Text>
+      </TouchableOpacity>
+
       <View style={styles.contactRow}>
         <Text style={[styles.sectionTitle, styles.grow]}>{t(language, "collab.contacts")}</Text>
         <TouchableOpacity

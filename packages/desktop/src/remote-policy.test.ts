@@ -38,6 +38,7 @@ describe("remote policy", () => {
     "settings:restart",
     "setup:install",
     "dialog:pickFiles",
+    "files:pick",
     "dialog:readJson",
     "voice:target",
     "voice:start",
@@ -167,11 +168,16 @@ describe("remote policy", () => {
   });
 
   // Rooms (A1 Task 6): exactly list and messages are remote; join and leave never leave the laptop.
-  it("makes exactly rooms:list and rooms:messages remote", () => {
+  // A2 (R-A2-2): a phone may also post and read the task board; create stays on the laptop.
+  it("makes exactly rooms:list, messages, post and tasks remote", () => {
     const remote = Object.entries(CHANNEL_POLICY)
       .filter(([c, a]) => c.startsWith("rooms:") && a === "remote")
       .map(([c]) => c);
-    expect(new Set(remote)).toEqual(new Set(["rooms:list", "rooms:messages"]));
+    expect(new Set(remote)).toEqual(
+      new Set(["rooms:list", "rooms:messages", "rooms:post", "rooms:tasks"]),
+    );
+    expect(CHANNEL_POLICY["rooms:create"]).toBe("desktop-only");
+    expect(isRemoteAllowed("rooms:create")).toBe(false);
     expect(CHANNEL_POLICY["rooms:join"]).toBe("desktop-only");
     expect(CHANNEL_POLICY["rooms:leave"]).toBe("desktop-only");
     expect(isRemoteAllowed("rooms:join")).toBe(false);
@@ -203,9 +209,47 @@ describe("remote policy", () => {
     }
   });
 
+  // People chat (B1): the phone reads, sends, marks read and answers offers; it never creates a
+  // group or offers a laptop file.
+  it("makes exactly the listed chat and files channels remote", () => {
+    const remote = Object.entries(CHANNEL_POLICY)
+      .filter(([c, a]) => (c.startsWith("chat:") || c.startsWith("files:")) && a === "remote")
+      .map(([c]) => c);
+    expect(new Set(remote)).toEqual(
+      new Set([
+        // The project Chat tab's own channels (not people chat), remote since before B1.
+        "chat:open",
+        "chat:names",
+        "chat:list",
+        "chat:messages",
+        "chat:send",
+        "chat:markRead",
+        "files:accept",
+        "files:decline",
+        "files:list",
+      ]),
+    );
+    expect(isRemoteAllowed("chat:createGroup")).toBe(false);
+    expect(isRemoteAllowed("files:offer")).toBe(false);
+  });
+
+  it("keeps brain:confirm on the laptop: a phone never confirms a brain action (I2)", () => {
+    expect(CHANNEL_POLICY["brain:confirm"]).toBe("desktop-only");
+    expect(isRemoteAllowed("brain:confirm")).toBe(false);
+  });
+
   it.each([
     ["rooms:list", "never"],
+    ["chat:list", "never"],
+    ["chat:messages", "never"],
+    ["files:list", "never"],
+    ["chat:send", "always"],
+    ["chat:markRead", "always"],
+    ["files:accept", "always"],
+    ["files:decline", "always"],
     ["rooms:messages", "never"],
+    ["rooms:tasks", "never"],
+    ["rooms:post", "always"],
     ["collab:status", "never"],
     ["collab:contacts", "never"],
     ["collab:requests", "never"],
