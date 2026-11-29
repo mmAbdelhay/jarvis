@@ -28,3 +28,4 @@ export * from "./collab/roles.js";
 export * from "./collab/contacts.js";
 export * from "./collab/project-key.js";
 export * from "./collab/handshake.js";
+export * from "./collab/chat.js";
