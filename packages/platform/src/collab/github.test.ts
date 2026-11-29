@@ -16,6 +16,10 @@ function scripted(replies: Reply[]) {
   return { fakeFetch, calls };
 }
 
+function hdr(c: { init: RequestInit } | undefined): Record<string, string | undefined> {
+  return (c?.init.headers ?? {}) as Record<string, string | undefined>;
+}
+
 function make(replies: Reply[], opts: { t?: { v: number } } = {}) {
   const { fakeFetch, calls } = scripted(replies);
   const sleeps: number[] = [];
@@ -56,7 +60,7 @@ describe("device flow", () => {
     expect(await client.startDeviceFlow()).toEqual(code);
     expect(calls[0]?.url).toBe("https://github.com/login/device/code");
     expect(String(calls[0]?.init.body)).toContain("read%3Auser+write%3Assh_signing_key");
-    expect((calls[0]?.init.headers as Record<string, string>).Accept).toBe("application/json");
+    expect(hdr(calls[0]).Accept).toBe("application/json");
   });
 
   it("happy path: pending, pending, token", async () => {
@@ -158,7 +162,7 @@ describe("signingKeysOf", () => {
     await client.signingKeysOf("gaber");
     expect(calls).toHaveLength(1);
     expect(calls[0]?.url).toBe("https://api.github.com/users/Gaber/ssh_signing_keys");
-    expect((calls[0]?.init.headers as Record<string, string>).Authorization).toBeUndefined();
+    expect(hdr(calls[0]).Authorization).toBeUndefined();
     t.v += 2_000;
     await client.signingKeysOf("gaber");
     expect(calls).toHaveLength(2);
