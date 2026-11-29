@@ -401,6 +401,17 @@ export default function RootLayout() {
                   }}
                 />
                 <Stack.Screen
+                  name="collab"
+                  options={{
+                    // Wide: drawn inside the shell with its own panel header.
+                    headerShown: !wide,
+                    animation: wide ? "none" : "default",
+                    headerTitle: t(language, "collab.title"),
+                    headerStyle: { backgroundColor: theme.colors.background },
+                    headerTintColor: theme.colors.text,
+                  }}
+                />
+                <Stack.Screen
                   name="transcript/[id]"
                   options={{
                     // Wide: drawn inside the shell with its own panel header.

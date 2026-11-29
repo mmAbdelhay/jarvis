@@ -125,6 +125,7 @@ export default function DashboardScreen() {
           onOpenSession={(id) => openSession(router, sessionTarget(layout.kind, id, "elsewhere"))}
           onAllSessions={() => router.push("/sessions")}
           onHistory={() => router.push("/history")}
+          onCollab={() => router.push("/collab")}
         />
       );
     }
@@ -168,6 +169,14 @@ export default function DashboardScreen() {
             )}
           </View>
           <View style={styles.spacer} />
+          <TouchableOpacity
+            style={styles.gear}
+            onPress={() => router.push("/collab")}
+            accessibilityRole="button"
+            accessibilityLabel={t(language, "dashboard.collab")}
+          >
+            <Text style={styles.gearText}>☺</Text>
+          </TouchableOpacity>
           <TouchableOpacity
             style={styles.gear}
             onPress={() => router.push("/history")}

@@ -1,4 +1,5 @@
 import type { Contact } from "@jarvis/core";
+import type { IncomingRequest, Presence } from "../src/core/collab-peer.js";
 import type { CollabStatus, CollabUpdate } from "../src/core/collab-service.js";
 import type { RendererApi } from "../src/ipc.js";
 
@@ -22,6 +23,10 @@ type Api = Pick<
   | "collabPreviewInvite"
   | "collabAcceptInvite"
   | "collabContacts"
+  | "collabRequests"
+  | "collabApprove"
+  | "collabDecline"
+  | "collabPresence"
   | "collabRemoveContact"
   | "collabBlock"
   | "onCollab"
@@ -74,6 +79,15 @@ function claimedLogin(uri: string): string {
   return "that person";
 }
 
+const RENDEZVOUS_LABEL = {
+  ready: "Online",
+  connecting: "Connecting…",
+  offline: "Offline — can't reach the rendezvous",
+  unconfigured: "No rendezvous configured",
+} as const;
+
+const PRESENCE_REFRESH_MS = 60_000;
+
 function stateLabel(state: Contact["state"]): string {
   switch (state) {
     case "pending-outgoing":
@@ -123,6 +137,11 @@ export function renderCollabSettings(root: HTMLElement, api: Api): () => void {
   let preview: PreviewState = { kind: "idle" };
   let draft = "";
   let error: string | undefined;
+  let requests: IncomingRequest[] = [];
+  let presence: Presence = {};
+  /** Logins whose Approve/Decline is in flight (buttons disabled meanwhile). */
+  const busy = new Set<string>();
+  let requestError: string | undefined;
 
   const fail = (what: string): void => {
     if (disposed) return;
@@ -207,6 +226,7 @@ export function renderCollabSettings(root: HTMLElement, api: Api): () => void {
               "key not published — it may be attached to another GitHub account",
             ),
           );
+        row.append(el("span", "settings-note", RENDEZVOUS_LABEL[s.rendezvous]));
         row.append(button("Sign out", () => run(() => api.collabSignOut(), "Couldn't sign out.")));
         break;
     }
@@ -323,11 +343,75 @@ export function renderCollabSettings(root: HTMLElement, api: Api): () => void {
     return box;
   };
 
+  const decide = (login: string, call: () => Promise<void>): void => {
+    busy.add(login);
+    requestError = undefined;
+    render();
+    const done = (failed: boolean): void => {
+      busy.delete(login);
+      if (disposed) return;
+      if (failed) requestError = "Couldn't update that request.";
+      render();
+    };
+    let pending: Promise<void>;
+    try {
+      pending = call();
+    } catch {
+      done(true);
+      return;
+    }
+    pending.then(
+      () => done(false),
+      () => done(true),
+    );
+  };
+
+  const requestsBlock = (): HTMLElement => {
+    const box = el("div", "settings-rows");
+    box.append(el("div", "lbl", "Requests"));
+    for (const r of requests) {
+      const row = el("div", "settings-row");
+      row.append(
+        el("bdi", undefined, `@${clean(r.displayLogin)}`),
+        el("span", undefined, " wants to connect"),
+      );
+      if (r.name !== undefined && clean(r.name) !== "") {
+        row.append(el("bdi", "settings-note", clean(r.name)));
+      }
+      const inFlight = busy.has(r.login);
+      const approve = button("Approve", () =>
+        decide(r.login, () => api.collabApprove({ login: r.login })),
+      );
+      const decline = button(
+        "Decline",
+        () => decide(r.login, () => api.collabDecline({ login: r.login })),
+        " settings-add--danger",
+      );
+      approve.disabled = inFlight;
+      decline.disabled = inFlight;
+      row.append(approve, decline);
+      box.append(row);
+    }
+    if (requestError !== undefined)
+      box.append(el("div", "settings-note settings-note--warning", requestError));
+    return box;
+  };
+
   const contactsBlock = (): HTMLElement => {
     const box = el("div", "settings-rows");
     box.append(el("div", "lbl", "Contacts"));
     for (const c of contacts) {
       const row = el("div", "settings-row");
+      const online = presence[c.login] === "online";
+      const dot = el(
+        "span",
+        online ? "collab-dot collab-dot--online" : "collab-dot",
+        online ? "●" : "○",
+      );
+      dot.style.color = online ? "#2e9e4f" : "#8a8a8a";
+      dot.setAttribute("role", "img");
+      dot.setAttribute("aria-label", online ? "online" : "offline");
+      row.append(dot);
       row.append(el("bdi", undefined, `@${clean(c.displayLogin)}`));
       if (c.name !== undefined && clean(c.name) !== "") {
         row.append(el("bdi", "settings-note", clean(c.name)));
@@ -353,7 +437,7 @@ export function renderCollabSettings(root: HTMLElement, api: Api): () => void {
     const children: HTMLElement[] = [el("div", "lbl", "Collaboration"), statusLine()];
     if (error !== undefined)
       children.push(el("div", "settings-note settings-note--warning", error));
-    children.push(inviteBlock(), addBlock(), contactsBlock());
+    children.push(requestsBlock(), inviteBlock(), addBlock(), contactsBlock());
     const hadFocus =
       root.contains(document.activeElement) && document.activeElement?.tagName === "INPUT";
     root.replaceChildren(...children);
@@ -364,8 +448,8 @@ export function renderCollabSettings(root: HTMLElement, api: Api): () => void {
   const apply = (update: CollabUpdate): void => {
     if (disposed) return;
     if ("contacts" in update) contacts = update.contacts;
-    // Requests and presence are rendered by the Requests UI (a later task).
-    else if ("requests" in update || "presence" in update) return;
+    else if ("requests" in update) requests = update.requests;
+    else if ("presence" in update) presence = update.presence;
     else status = update;
     render();
   };
@@ -381,7 +465,25 @@ export function renderCollabSettings(root: HTMLElement, api: Api): () => void {
     .then((list) => apply({ contacts: list }))
     .catch(() => fail("Couldn't read contacts."));
 
+  api
+    .collabRequests()
+    .then((list) => apply({ requests: list }))
+    .catch(() => fail("Couldn't read requests."));
+
+  // Opening the panel, then every minute while it is visible, asks for
+  // presence: that is what triggers the on-demand dials to contacts.
+  const refreshPresence = (): void => {
+    if (disposed || document.hidden) return;
+    api
+      .collabPresence()
+      .then((p) => apply({ presence: p }))
+      .catch(() => {});
+  };
+  refreshPresence();
+  const timer = setInterval(refreshPresence, PRESENCE_REFRESH_MS);
+
   return () => {
     disposed = true;
+    clearInterval(timer);
   };
 }

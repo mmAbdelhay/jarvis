@@ -210,21 +210,21 @@ export const CHANNEL_POLICY = {
   // that same token controls would let a paired phone widen its own access.
   // Collaboration (C0a): GitHub identity, invites and contacts are the
   // owner's, on the laptop. All eleven are desktop-only.
-  "collab:status": "desktop-only",
+  "collab:status": "remote",
   "collab:signIn": "desktop-only",
   "collab:cancelSignIn": "desktop-only",
   "collab:signOut": "desktop-only",
   "collab:createInvite": "desktop-only",
-  "collab:previewInvite": "desktop-only",
-  "collab:acceptInvite": "desktop-only",
-  "collab:contacts": "desktop-only",
+  "collab:previewInvite": "remote",
+  "collab:acceptInvite": "remote",
+  "collab:contacts": "remote",
   "collab:setRole": "desktop-only",
   "collab:removeContact": "desktop-only",
   "collab:block": "desktop-only",
-  "collab:requests": "desktop-only",
-  "collab:approve": "desktop-only",
-  "collab:decline": "desktop-only",
-  "collab:presence": "desktop-only",
+  "collab:requests": "remote",
+  "collab:approve": "remote",
+  "collab:decline": "remote",
+  "collab:presence": "remote",
   "remote:status": "desktop-only",
   "remote:pair": "desktop-only",
   "remote:cancelPair": "desktop-only",
@@ -387,6 +387,17 @@ export const REMOTE_EFFECT = {
   "projects:list": "read",
   "remote:registerPush": "mutate",
   "remote:unregisterPush": "mutate",
+  // Collaboration (C0b Task 7): a phone acts through its paired laptop.
+  // Reads are never audited; approve/decline/acceptInvite change who may
+  // reach this laptop, so each is `mutate` and always audited.
+  "collab:status": "read",
+  "collab:contacts": "read",
+  "collab:requests": "read",
+  "collab:presence": "read",
+  "collab:previewInvite": "read",
+  "collab:approve": "mutate",
+  "collab:decline": "mutate",
+  "collab:acceptInvite": "mutate",
 } as const satisfies Record<RemoteChannel, "read" | "mutate" | "input">;
 
 /** M12 Task 3: how often `channel`'s outcome gets a `remote-call` audit

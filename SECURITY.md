@@ -109,6 +109,26 @@ What Collaboration keeps on this machine, and what it sends out:
   minutes (or after restarting the checking Jarvis). See the
   [Collaboration guide](docs/guide/collaboration.md).
 
+## What a paired phone can do with collaboration
+
+A paired phone acts through its laptop over the existing bridge, and only
+these collaboration channels are open to it:
+
+- **Read**: `collab:status`, `collab:contacts`, `collab:requests`,
+  `collab:presence` (which also makes the laptop dial contacts on demand) and
+  `collab:previewInvite` (checks an invite link against GitHub; changes
+  nothing).
+- **Change who can reach this laptop**: `collab:approve`, `collab:decline` and
+  `collab:acceptInvite`. Each is rate-limited as a mutation and always written
+  to the remote-call audit log.
+- **Pushed to phones**: `collab:update` (status, contacts, requests and
+  presence changes).
+
+Signing in or out of GitHub, creating invite links, setting roles, removing a
+contact and blocking one stay on the laptop only. A phone shows names and
+logins with the same bidi, invisible and control-character stripping as the
+desktop panel.
+
 ## What is not in scope
 
 These are design, stated plainly in the README under "What it exposes":

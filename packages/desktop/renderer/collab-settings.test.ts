@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Contact } from "@jarvis/core";
+import type { IncomingRequest, Presence } from "../src/core/collab-peer.js";
 import type { CollabStatus, CollabUpdate } from "../src/core/collab-service.js";
 import { renderCollabSettings } from "./collab-settings.js";
 
@@ -31,7 +32,12 @@ function contact(over: Partial<Contact> = {}): Contact {
   };
 }
 
-function makeApi(status: CollabStatus, contacts: Contact[] = []) {
+function makeApi(
+  status: CollabStatus,
+  contacts: Contact[] = [],
+  requests: IncomingRequest[] = [],
+  presence: Presence = {},
+) {
   let push: ((u: CollabUpdate) => void) | undefined;
   const api = {
     collabStatus: vi.fn(async () => status),
@@ -48,6 +54,10 @@ function makeApi(status: CollabStatus, contacts: Contact[] = []) {
     collabSetRole: vi.fn(async () => {}),
     collabRemoveContact: vi.fn(async () => {}),
     collabBlock: vi.fn(async () => {}),
+    collabRequests: vi.fn(async () => requests),
+    collabApprove: vi.fn(async (_i: { login: string }) => {}),
+    collabDecline: vi.fn(async (_i: { login: string }) => {}),
+    collabPresence: vi.fn(async () => presence),
     onCollab: vi.fn((cb: (u: CollabUpdate) => void) => {
       push = cb;
     }),
@@ -83,8 +93,13 @@ const button = (label: string): HTMLButtonElement => {
   return found;
 };
 
-async function mount(status: CollabStatus, contacts: Contact[] = []) {
-  const h = makeApi(status, contacts);
+async function mount(
+  status: CollabStatus,
+  contacts: Contact[] = [],
+  requests: IncomingRequest[] = [],
+  presence: Presence = {},
+) {
+  const h = makeApi(status, contacts, requests, presence);
   const dispose = renderCollabSettings(root, h.api);
   await flush();
   return { ...h, dispose };
@@ -345,5 +360,80 @@ describe("fix round 1", () => {
     button("Sign in with GitHub").click();
     await flush();
     expect(root.textContent).not.toContain("Couldn't start sign-in");
+  });
+});
+
+describe("renderCollabSettings requests, presence, rendezvous", () => {
+  const req: IncomingRequest = {
+    login: "sara",
+    displayLogin: "Sara",
+    fp: "SHA256:s",
+    receivedAt: 1,
+  };
+
+  it("renders a request and approve calls the channel", async () => {
+    const { api } = await mount(signedIn, [], [req]);
+    expect(root.textContent).toContain("@Sara wants to connect");
+    button("Approve").click();
+    expect(api.collabApprove).toHaveBeenCalledWith({ login: "sara" });
+  });
+
+  it("decline calls the channel; buttons disable while in flight", async () => {
+    const { api } = await mount(signedIn, [], [req]);
+    let release: () => void = () => {};
+    api.collabDecline.mockImplementationOnce(() => new Promise<void>((r) => (release = r)));
+    button("Decline").click();
+    expect(button("Approve").disabled).toBe(true);
+    expect(button("Decline").disabled).toBe(true);
+    release();
+    await flush();
+    expect(button("Approve").disabled).toBe(false);
+  });
+
+  it("shows an inline error when approve fails", async () => {
+    const { api } = await mount(signedIn, [], [req]);
+    api.collabApprove.mockRejectedValueOnce(new Error("x"));
+    button("Approve").click();
+    await flush();
+    expect(root.textContent).toContain("Couldn't update that request.");
+  });
+
+  it("push updates requests and presence", async () => {
+    const { push } = await mount(signedIn, [contact({ state: "active" })]);
+    push({ requests: [req] });
+    expect(root.textContent).toContain("@Sara wants to connect");
+    push({ presence: { gaber: "online" } });
+    const dot = root.querySelector("[aria-label='online']");
+    expect(dot?.textContent).toBe("●");
+  });
+
+  it("shows an offline dot by default", async () => {
+    await mount(signedIn, [contact({ state: "active" })]);
+    expect(root.querySelector("[aria-label='offline']")?.textContent).toBe("○");
+  });
+
+  it.each([
+    ["ready", "Online"],
+    ["connecting", "Connecting…"],
+    ["offline", "Offline — can't reach the rendezvous"],
+    ["unconfigured", "No rendezvous configured"],
+  ] as const)("rendezvous %s reads %s", async (rendezvous, text) => {
+    await mount({ ...signedIn, rendezvous } as CollabStatus);
+    expect(root.textContent).toContain(text);
+  });
+
+  it("asks for presence on open and every 60 s, and stops on dispose", async () => {
+    vi.useFakeTimers();
+    try {
+      const { api, dispose } = await mount(signedIn);
+      expect(api.collabPresence).toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(60_000);
+      expect(api.collabPresence).toHaveBeenCalledTimes(2);
+      dispose();
+      vi.advanceTimersByTime(120_000);
+      expect(api.collabPresence).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

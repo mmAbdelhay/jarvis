@@ -558,6 +558,8 @@ export const STRINGS = {
     ar: "تعذّرت قراءة رد الخادم.",
   },
   "history.title": { en: "History", ar: "السجل" },
+  "collab.title": { en: "Collaboration", ar: "التعاون" },
+  "dashboard.collab": { en: "Collaboration", ar: "التعاون" },
   "history.transcript": { en: "Transcript", ar: "النص" },
   "history.loading": { en: "Loading sessions…", ar: "جارٍ تحميل الجلسات…" },
   "history.empty": { en: "No saved sessions.", ar: "لا توجد جلسات محفوظة." },

@@ -135,24 +135,47 @@ describe("remote policy", () => {
     // Phase 1: opens the system browser on the laptop.
     "remote:openWebClient",
     // Collaboration (C0a): the owner's identity, invites and contacts.
-    "collab:status",
     "collab:signIn",
     "collab:cancelSignIn",
     "collab:signOut",
     "collab:createInvite",
-    "collab:previewInvite",
-    "collab:acceptInvite",
-    "collab:contacts",
     "collab:setRole",
     "collab:removeContact",
-    "collab:requests",
-    "collab:approve",
-    "collab:decline",
-    "collab:presence",
     "collab:block",
   ])("keeps %s desktop-only", (channel) => {
     expect(CHANNEL_POLICY[channel as keyof typeof CHANNEL_POLICY]).toBe("desktop-only");
     expect(isRemoteAllowed(channel)).toBe(false);
+  });
+
+  // Collaboration (C0b Task 7): exactly these collab channels are remote.
+  const COLLAB_REMOTE = [
+    "collab:status",
+    "collab:contacts",
+    "collab:requests",
+    "collab:approve",
+    "collab:decline",
+    "collab:presence",
+    "collab:previewInvite",
+    "collab:acceptInvite",
+  ];
+  it("makes exactly the listed collab channels remote", () => {
+    const remote = Object.entries(CHANNEL_POLICY)
+      .filter(([c, a]) => c.startsWith("collab:") && a === "remote")
+      .map(([c]) => c);
+    expect(new Set(remote)).toEqual(new Set(COLLAB_REMOTE));
+  });
+
+  it.each([
+    ["collab:status", "never"],
+    ["collab:contacts", "never"],
+    ["collab:requests", "never"],
+    ["collab:presence", "never"],
+    ["collab:previewInvite", "never"],
+    ["collab:approve", "always"],
+    ["collab:decline", "always"],
+    ["collab:acceptInvite", "always"],
+  ])("audits %s as %s", (channel, expected) => {
+    expect(auditPolicyFor(channel, () => false)).toBe(expected);
   });
 
   // M10 Task 4: a phone registers and clears only its own push token.

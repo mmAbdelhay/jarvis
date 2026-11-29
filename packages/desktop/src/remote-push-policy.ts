@@ -101,8 +101,6 @@ export const REMOTE_PUSH_POLICY: {
   // Local to this window only (remote-access.ts's onStatus, ruling 36) — the
   // wire protocol has no message that carries a RemoteStatus at all.
   "remote:update": "desktop-only",
-  // Collaboration status and contacts: the owner's own, never a phone's.
-  "collab:update": "desktop-only",
 
   "metrics:update": { kind: "latest" },
   "sessions:update": { kind: "latest" },
@@ -114,6 +112,10 @@ export const REMOTE_PUSH_POLICY: {
   "voice:speaking": { kind: "reliable" },
   "voice:notice": { kind: "reliable" },
   "workspace:update": { kind: "reliable" },
+  // Collaboration (C0b Task 7): four different shapes share this channel
+  // (status, contacts, requests, presence), so a "latest" slot would drop
+  // one kind in favour of another; each must arrive.
+  "collab:update": { kind: "reliable" },
   // Keyed, unlike the five reliable channels above: a phone that only cares
   // about one pane subscribes to that pane's exit, not every pane's.
   "terminal:exit": { kind: "reliable", keyOf: (payload) => stringField(payload, "paneKey") },
