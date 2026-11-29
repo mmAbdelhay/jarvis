@@ -82,6 +82,29 @@ In scope, roughly:
   proxy) reaching a phone, a log, or any origin other than the loopback
   DbGate instance it belongs to.
 
+## Collaboration (GitHub identity and invites)
+
+What Collaboration keeps on this machine, and what it sends out:
+
+- **Stored locally**, under `~/.config/jarvis/collab/`: the device private key
+  (`device-key.pem`) and the GitHub access token (`github-token.json`), both
+  written atomically with mode 0600, plus `collab.db` with your contacts and
+  the invites you issued. There is no client secret anywhere; the OAuth App's
+  client id comes from `collab.githubClientId` in `jarvis.yaml`.
+- **Sent to GitHub**: the device-flow sign-in (client id and the
+  `read:user write:ssh_signing_key` scopes), a request for your profile, the
+  *public* half of the device key uploaded as an SSH signing key titled
+  `Jarvis <hostname> <8 chars>`, and lookups of other people's public signing
+  keys to verify their invites. The private key and the token never leave this
+  machine, and nothing about your projects or sessions is sent.
+- **Untrusted input**: an invite's name and login are chosen by whoever made
+  it. The renderer shows them as plain text with bidi, invisible and control
+  characters removed, and an invite is only offered for adding after its
+  signature checks out against the signing keys GitHub lists for that login.
+- **Revoking**: deleting the key under GitHub, Settings, SSH and GPG keys,
+  Signing keys makes that device's invites stop verifying. See the
+  [Collaboration guide](docs/guide/collaboration.md).
+
 ## What is not in scope
 
 These are design, stated plainly in the README under "What it exposes":

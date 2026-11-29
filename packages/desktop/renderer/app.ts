@@ -28,6 +28,7 @@ import {
   renderPrayer,
   setPrayerSnapshot,
 } from "./prayer.js";
+import { renderCollabSettings } from "./collab-settings.js";
 import { initRemoteStatus } from "./remote-status.js";
 import {
   detectLanguage,
@@ -444,6 +445,12 @@ function wireNav(): void {
     initRemoteStatus(window.jarvis);
   } catch {
     // The topbar indicator's own markup is absent in this harness.
+  }
+  try {
+    const collabRoot = document.getElementById("settings-section-collab");
+    if (collabRoot !== null) renderCollabSettings(collabRoot, window.jarvis);
+  } catch {
+    // The Collaboration section is absent from a minimal test harness.
   }
 
   window.jarvis.onWorkspace((state) => renderWorkspace(state));

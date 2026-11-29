@@ -1,0 +1,287 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Contact } from "@jarvis/core";
+import type { CollabStatus, CollabUpdate } from "../src/core/collab-service.js";
+import { renderCollabSettings } from "./collab-settings.js";
+
+type Api = Parameters<typeof renderCollabSettings>[1];
+
+const DAY = 86_400_000;
+
+const preview = {
+  ok: true as const,
+  login: "gaber",
+  displayLogin: "Gaber",
+  fp: "SHA256:xyz",
+  mbox: "a".repeat(32),
+  nonce: "n".repeat(22),
+  exp: Date.now() + 7 * DAY,
+};
+
+function contact(over: Partial<Contact> = {}): Contact {
+  return {
+    login: "gaber",
+    displayLogin: "Gaber",
+    fp: "SHA256:xyz",
+    mbox: "a".repeat(32),
+    state: "pending-outgoing",
+    roles: {},
+    addedAt: 1,
+    ...over,
+  };
+}
+
+function makeApi(status: CollabStatus, contacts: Contact[] = []) {
+  let push: ((u: CollabUpdate) => void) | undefined;
+  const api = {
+    collabStatus: vi.fn(async () => status),
+    collabSignIn: vi.fn(async () => status),
+    collabCancelSignIn: vi.fn(async () => {}),
+    collabSignOut: vi.fn(async () => {}),
+    collabCreateInvite: vi.fn(async () => ({
+      uri: "jarvis://invite#abc.def",
+      exp: Date.now() + 7 * DAY,
+    })),
+    collabPreviewInvite: vi.fn(async () => preview as never),
+    collabAcceptInvite: vi.fn(async () => ({ ok: true as const, contact: contact() })),
+    collabContacts: vi.fn(async () => contacts),
+    collabSetRole: vi.fn(async () => {}),
+    collabRemoveContact: vi.fn(async () => {}),
+    collabBlock: vi.fn(async () => {}),
+    onCollab: vi.fn((cb: (u: CollabUpdate) => void) => {
+      push = cb;
+    }),
+  };
+  return { api: api as unknown as Api & typeof api, push: (u: CollabUpdate) => push?.(u) };
+}
+
+const flush = async () => {
+  for (let i = 0; i < 6; i++) await Promise.resolve();
+};
+const signedIn: CollabStatus = {
+  state: "signed-in",
+  login: "Me",
+  avatarUrl: "x",
+  fp: "SHA256:abcdef",
+  keyPublished: true,
+};
+
+let root: HTMLElement;
+let writeText: ReturnType<typeof vi.fn>;
+beforeEach(() => {
+  document.body.innerHTML = '<div id="root"></div>';
+  root = document.getElementById("root") as HTMLElement;
+  writeText = vi.fn(async () => {});
+  Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+});
+afterEach(() => vi.restoreAllMocks());
+
+const button = (label: string): HTMLButtonElement => {
+  const found = [...root.querySelectorAll("button")].find((b) => b.textContent === label);
+  if (!found) throw new Error(`no button ${label}`);
+  return found;
+};
+
+async function mount(status: CollabStatus, contacts: Contact[] = []) {
+  const h = makeApi(status, contacts);
+  const dispose = renderCollabSettings(root, h.api);
+  await flush();
+  return { ...h, dispose };
+}
+
+describe("renderCollabSettings status lines", () => {
+  it("unconfigured", async () => {
+    await mount({ state: "unconfigured" });
+    expect(root.textContent).toContain("Add collab.githubClientId to jarvis.yaml");
+    expect(root.textContent).toContain("Collaboration guide");
+  });
+
+  it("signed-out shows a sign-in button and any error", async () => {
+    const { api } = await mount({ state: "signed-out", error: "boom" });
+    expect(root.textContent).toContain("boom");
+    button("Sign in with GitHub").click();
+    expect(api.collabSignIn).toHaveBeenCalled();
+  });
+
+  it("signing-in shows the code, copy and cancel", async () => {
+    const { api } = await mount({
+      state: "signing-in",
+      userCode: "ABCD-1234",
+      verificationUri: "https://github.com/login/device",
+    });
+    expect(root.textContent).toContain("ABCD-1234");
+    expect(root.textContent).toContain("github.com/login/device");
+    button("Copy").click();
+    expect(writeText).toHaveBeenCalledWith("ABCD-1234");
+    button("Cancel").click();
+    expect(api.collabCancelSignIn).toHaveBeenCalled();
+  });
+
+  it("signed-in shows login and published key, and signs out", async () => {
+    const { api } = await mount(signedIn);
+    expect(root.textContent).toContain("@Me");
+    expect(root.textContent).toContain("key SHA256:abcdef published ✓");
+    button("Sign out").click();
+    expect(api.collabSignOut).toHaveBeenCalled();
+  });
+
+  it("signed-in with unpublished key says so", async () => {
+    await mount({ ...signedIn, keyPublished: false });
+    expect(root.textContent).toContain("not published");
+  });
+
+  it("pushes re-render the status and contacts", async () => {
+    const { push } = await mount({ state: "signed-out" });
+    push({ state: "unconfigured" });
+    expect(root.textContent).toContain("collab.githubClientId");
+    push({ contacts: [contact()] });
+    expect(root.textContent).toContain("@Gaber");
+  });
+});
+
+describe("invites", () => {
+  it("creates an invite link, copies it and shows expiry", async () => {
+    const { api } = await mount(signedIn);
+    button("Create invite link").click();
+    await flush();
+    expect(api.collabCreateInvite).toHaveBeenCalledWith({});
+    expect(root.textContent).toContain("jarvis://invite#abc.def");
+    expect(root.textContent).toContain("expires in 7 days");
+    const copies = [...root.querySelectorAll("button")].filter((b) => b.textContent === "Copy");
+    copies[copies.length - 1]?.click();
+    expect(writeText).toHaveBeenCalledWith("jarvis://invite#abc.def");
+  });
+
+  it("shows an inline error when creating fails, with no unhandled rejection", async () => {
+    const { api } = await mount(signedIn);
+    api.collabCreateInvite.mockRejectedValueOnce(new Error("Error invoking: signed out"));
+    button("Create invite link").click();
+    await flush();
+    expect(root.textContent).toContain("Couldn't create an invite");
+  });
+
+  it("disables invite creation when signed out", async () => {
+    await mount({ state: "signed-out" });
+    expect(button("Create invite link").disabled).toBe(true);
+  });
+
+  it("Check shows the verified line, then Add accepts and the contact is pending", async () => {
+    const { api } = await mount(signedIn);
+    const input = root.querySelector("input") as HTMLInputElement;
+    input.value = "  jarvis://invite#abc.def ";
+    button("Check").click();
+    await flush();
+    expect(api.collabPreviewInvite).toHaveBeenCalledWith({ uri: "jarvis://invite#abc.def" });
+    expect(root.textContent).toContain("@Gaber — verified on GitHub ✓");
+    button("Add").click();
+    await flush();
+    expect(api.collabAcceptInvite).toHaveBeenCalledWith({ uri: "jarvis://invite#abc.def" });
+    expect(root.textContent).toContain("pending — waiting for them");
+    expect(root.querySelector("input")?.value).toBe("");
+  });
+
+  const reasons: Array<[string, string]> = [
+    ["malformed", "That isn't a complete Jarvis invite link."],
+    ["expired", "This invite has expired; ask for a new one."],
+    ["too-long", "This invite's expiry is too far away; ask for a new one."],
+    ["self", "That's your own invite."],
+    ["already-contact", "Already in your contacts."],
+    ["blocked", "You blocked this person."],
+    ["unknown-key", "This invite's key isn't on @Gaber's GitHub account any more."],
+    ["bad-signature", "This invite was not signed by @Gaber — don't trust it."],
+    ["github-unreachable", "Couldn't reach GitHub to check this invite; try again."],
+  ];
+  it.each(reasons)("failure %s shows its plain-words copy", async (reason, copy) => {
+    const { api } = await mount(signedIn);
+    api.collabPreviewInvite.mockResolvedValueOnce({ ok: false, reason } as never);
+    const payload = btoa(JSON.stringify({ v: 1, login: "Gaber" }))
+      .replace(/\+/g, "-")
+      .replace(/\//g, "_")
+      .replace(/=+$/, "");
+    (root.querySelector("input") as HTMLInputElement).value = `jarvis://invite#${payload}.sig`;
+    button("Check").click();
+    await flush();
+    expect(root.textContent).toContain(copy);
+    expect([...root.querySelectorAll("button")].some((b) => b.textContent === "Add")).toBe(false);
+  });
+
+  it("a rejected preview shows an inline error", async () => {
+    const { api } = await mount(signedIn);
+    api.collabPreviewInvite.mockRejectedValueOnce(new Error("bad payload"));
+    (root.querySelector("input") as HTMLInputElement).value = "x";
+    button("Check").click();
+    await flush();
+    expect(root.textContent).toContain("Couldn't check that invite");
+  });
+
+  it("a rejected accept shows an inline error", async () => {
+    const { api } = await mount(signedIn);
+    (root.querySelector("input") as HTMLInputElement).value = "x";
+    button("Check").click();
+    await flush();
+    api.collabAcceptInvite.mockRejectedValueOnce(new Error("nope"));
+    button("Add").click();
+    await flush();
+    expect(root.textContent).toContain("Couldn't add that contact");
+  });
+
+  it("a rejected sign-in shows an inline error", async () => {
+    const { api } = await mount({ state: "signed-out" });
+    api.collabSignIn.mockRejectedValueOnce(new Error("x"));
+    button("Sign in with GitHub").click();
+    await flush();
+    expect(root.textContent).toContain("Couldn't start sign-in");
+  });
+
+  it("strips bidi and control characters from the invite's name and renders no markup", async () => {
+    const { api } = await mount(signedIn);
+    api.collabPreviewInvite.mockResolvedValueOnce({
+      ...preview,
+      name: "Eve‮gnp.exe\nX<img src=x onerror=alert(1)>",
+    } as never);
+    (root.querySelector("input") as HTMLInputElement).value = "x";
+    button("Check").click();
+    await flush();
+    const text = root.textContent ?? "";
+    expect(text).not.toContain("‮");
+    expect(text).not.toContain("\n");
+    expect(text).toContain("Evegnp.exe X<img src=x onerror=alert(1)>");
+    expect(root.querySelector("img")).toBeNull();
+  });
+});
+
+describe("contacts", () => {
+  it("lists contacts with states and removes / blocks them", async () => {
+    const { api } = await mount(signedIn, [
+      contact(),
+      contact({ login: "z", displayLogin: "Z", state: "active" }),
+    ]);
+    expect(root.textContent).toContain("@Gaber");
+    expect(root.textContent).toContain("pending — waiting for them");
+    expect(root.textContent).toContain("connected");
+    const remove = [...root.querySelectorAll("button")].find((b) => b.textContent === "Remove");
+    remove?.click();
+    expect(api.collabRemoveContact).toHaveBeenCalledWith({ login: "gaber" });
+    const block = [...root.querySelectorAll("button")].find((b) => b.textContent === "Block");
+    block?.click();
+    expect(api.collabBlock).toHaveBeenCalledWith({ login: "gaber" });
+  });
+
+  it("sanitises a contact's name and shows an inline error on a rejected remove", async () => {
+    const { api } = await mount(signedIn, [contact({ name: "A‮B" })]);
+    expect(root.textContent).not.toContain("‮");
+    api.collabRemoveContact.mockRejectedValueOnce(new Error("x"));
+    button("Remove").click();
+    await flush();
+    expect(root.textContent).toContain("Couldn't update that contact");
+  });
+});
+
+describe("dispose", () => {
+  it("ignores pushes after dispose and empties nothing it does not own", async () => {
+    const { push, dispose } = await mount({ state: "signed-out" });
+    dispose();
+    push({ state: "unconfigured" });
+    expect(root.textContent).not.toContain("collab.githubClientId");
+  });
+});

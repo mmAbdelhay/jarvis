@@ -1,0 +1,360 @@
+import type { Contact } from "@jarvis/core";
+import type { CollabStatus, CollabUpdate } from "../src/core/collab-service.js";
+import type { RendererApi } from "../src/ipc.js";
+
+// The Settings "Collaboration" panel: GitHub sign-in, invite links, adding
+// someone from their link, and the contact list.
+//
+// No innerHTML anywhere below. Logins and the invite's `name` come from
+// another person's invite (attacker-controlled display text): everything is
+// assigned via textContent, and names are stripped of bidi/invisible/control
+// characters first — the same approach as sanitizeDeviceName in
+// packages/remote/src/devices.ts, whose regexes are copied here because the
+// renderer must not import @jarvis/remote.
+
+type Api = Pick<
+  RendererApi,
+  | "collabStatus"
+  | "collabSignIn"
+  | "collabCancelSignIn"
+  | "collabSignOut"
+  | "collabCreateInvite"
+  | "collabPreviewInvite"
+  | "collabAcceptInvite"
+  | "collabContacts"
+  | "collabRemoveContact"
+  | "collabBlock"
+  | "onCollab"
+>;
+
+const MAX_NAME_LENGTH = 64;
+const DROP_PATTERN = /[\u{061C}\u{200B}-\u{200F}\u{202A}-\u{202E}\u{2060}-\u{2069}\u{FEFF}]/gu;
+// biome-ignore lint/suspicious/noControlCharactersInRegex: deliberately matches control code points to strip them, not an accidental escape.
+const FOLD_PATTERN = /[\x00-\x1F\x7F-\x9F\s]+/g;
+
+/** Display-safe text: bidi/invisible marks dropped, control runs folded to a
+ *  single space, trimmed and capped. */
+function clean(raw: string): string {
+  const folded = raw.replace(DROP_PATTERN, "").replace(FOLD_PATTERN, " ").trim();
+  return [...folded].slice(0, MAX_NAME_LENGTH).join("").trim();
+}
+
+const DAY_MS = 86_400_000;
+
+const FAILURE_COPY: Record<string, (who: string) => string> = {
+  malformed: () => "That isn't a complete Jarvis invite link.",
+  expired: () => "This invite has expired; ask for a new one.",
+  "too-long": () => "This invite's expiry is too far away; ask for a new one.",
+  self: () => "That's your own invite.",
+  "already-contact": () => "Already in your contacts.",
+  blocked: () => "You blocked this person.",
+  "unknown-key": (who) => `This invite's key isn't on ${who}'s GitHub account any more.`,
+  "bad-signature": (who) => `This invite was not signed by ${who} — don't trust it.`,
+  "github-unreachable": () => "Couldn't reach GitHub to check this invite; try again.",
+};
+
+/** A failed preview carries no login, so the one the invite itself claims is
+ *  read (best effort, display only) for the "@login" in the copy. */
+function claimedLogin(uri: string): string {
+  try {
+    const body = uri.slice(uri.indexOf("#") + 1).split(".")[0] ?? "";
+    const b64 = body.replace(/-/g, "+").replace(/_/g, "/");
+    const parsed: unknown = JSON.parse(atob(b64));
+    if (typeof parsed === "object" && parsed !== null && "login" in parsed) {
+      const login = clean(String((parsed as { login: unknown }).login));
+      if (login !== "") return `@${login}`;
+    }
+  } catch {
+    // Unreadable: fall through to the generic wording.
+  }
+  return "that person";
+}
+
+function stateLabel(state: Contact["state"]): string {
+  switch (state) {
+    case "pending-outgoing":
+      return "pending — waiting for them";
+    case "pending-incoming":
+      return "wants to connect";
+    case "active":
+      return "connected";
+    case "blocked":
+      return "blocked";
+  }
+}
+
+function expiresIn(exp: number): string {
+  // Seconds-era values (< 1e11) are tolerated alongside milliseconds.
+  const ms = exp < 1e11 ? exp * 1000 : exp;
+  const days = Math.max(1, Math.round((ms - Date.now()) / DAY_MS));
+  return `expires in ${days} day${days === 1 ? "" : "s"}`;
+}
+
+function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  className?: string,
+  text?: string,
+): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  if (className !== undefined) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function button(label: string, onClick: () => void, extra = ""): HTMLButtonElement {
+  const b = el("button", `settings-add${extra}`, label);
+  b.type = "button";
+  b.addEventListener("click", onClick);
+  return b;
+}
+
+type PreviewState =
+  | { kind: "idle" }
+  | { kind: "ok"; uri: string; login: string; name?: string }
+  | { kind: "failed"; text: string };
+
+export function renderCollabSettings(root: HTMLElement, api: Api): () => void {
+  let disposed = false;
+  let status: CollabStatus | undefined;
+  let contacts: Contact[] = [];
+  let invite: { uri: string; exp: number } | undefined;
+  let preview: PreviewState = { kind: "idle" };
+  let draft = "";
+  let error: string | undefined;
+
+  const fail = (what: string): void => {
+    if (disposed) return;
+    error = what;
+    render();
+  };
+  const copy = (text: string): void => {
+    try {
+      navigator.clipboard.writeText(text).catch(() => fail("Couldn't copy to the clipboard."));
+    } catch {
+      fail("Couldn't copy to the clipboard.");
+    }
+  };
+  /** Runs an api call; any rejection becomes a short inline message. */
+  const run = (action: () => Promise<unknown>, message: string): void => {
+    let pending: Promise<unknown>;
+    try {
+      pending = action();
+    } catch {
+      fail(message);
+      return;
+    }
+    pending.catch(() => fail(message));
+  };
+
+  const statusLine = (): HTMLElement => {
+    const row = el("div", "settings-row");
+    const s = status;
+    if (s === undefined) {
+      row.append(el("span", "settings-note", "Loading…"));
+      return row;
+    }
+    switch (s.state) {
+      case "unconfigured":
+        row.append(
+          el(
+            "span",
+            "settings-note",
+            "Add collab.githubClientId to jarvis.yaml — see Collaboration guide",
+          ),
+        );
+        break;
+      case "signed-out":
+        if (s.error !== undefined) row.append(el("span", "settings-note", clean(s.error)));
+        row.append(
+          button("Sign in with GitHub", () =>
+            run(async () => {
+              error = undefined;
+              await api.collabSignIn();
+            }, "Couldn't start sign-in."),
+          ),
+        );
+        break;
+      case "signing-in":
+        row.append(el("span", undefined, "Enter code "));
+        row.append(el("code", "mono", s.userCode));
+        row.append(el("span", undefined, ` at ${s.verificationUri.replace(/^https?:\/\//, "")} `));
+        row.append(button("Copy", () => copy(s.userCode)));
+        row.append(button("Cancel", () => run(() => api.collabCancelSignIn(), "Couldn't cancel.")));
+        break;
+      case "signed-in":
+        row.append(
+          el(
+            "span",
+            undefined,
+            `@${clean(s.login)}  ·  ${
+              s.keyPublished ? `key ${s.fp} published ✓` : `key ${s.fp} not published`
+            }`,
+          ),
+        );
+        row.append(button("Sign out", () => run(() => api.collabSignOut(), "Couldn't sign out.")));
+        break;
+    }
+    return row;
+  };
+
+  const inviteBlock = (): HTMLElement => {
+    const box = el("div", "settings-rows");
+    box.append(el("div", "lbl", "Invite someone"));
+    const row = el("div", "settings-row");
+    const create = button("Create invite link", () =>
+      run(async () => {
+        const made = await api.collabCreateInvite({});
+        if (disposed) return;
+        invite = made;
+        error = undefined;
+        render();
+      }, "Couldn't create an invite."),
+    );
+    create.disabled = status?.state !== "signed-in";
+    row.append(create);
+    box.append(row);
+    if (invite !== undefined) {
+      const link = invite;
+      const out = el("div", "settings-row");
+      out.append(el("code", "mono settings-remote-pair-code", link.uri));
+      out.append(button("Copy", () => copy(link.uri)));
+      out.append(el("span", "settings-note", expiresIn(link.exp)));
+      box.append(out);
+    }
+    return box;
+  };
+
+  const addBlock = (): HTMLElement => {
+    const box = el("div", "settings-rows");
+    box.append(el("div", "lbl", "Add someone"));
+    const row = el("div", "settings-row");
+    const input = el("input", "mono");
+    input.type = "text";
+    input.autocomplete = "off";
+    input.placeholder = "paste invite link…";
+    input.value = draft;
+    input.addEventListener("input", () => {
+      draft = input.value;
+    });
+    row.append(input);
+    row.append(
+      button("Check", () => {
+        const uri = input.value.trim();
+        draft = input.value;
+        run(async () => {
+          const result = await api.collabPreviewInvite({ uri });
+          if (disposed) return;
+          error = undefined;
+          if (result.ok) {
+            preview = {
+              kind: "ok",
+              uri,
+              login: clean(result.displayLogin),
+              ...(result.name === undefined ? {} : { name: clean(result.name) }),
+            };
+          } else {
+            const text = FAILURE_COPY[result.reason]?.(claimedLogin(uri));
+            preview = { kind: "failed", text: text ?? "That invite can't be used." };
+          }
+          render();
+        }, "Couldn't check that invite.");
+      }),
+    );
+    box.append(row);
+    if (preview.kind === "failed") box.append(el("div", "settings-note", preview.text));
+    if (preview.kind === "ok") {
+      const ok = preview;
+      const line = el("div", "settings-row");
+      const who = el("bdi", undefined, `@${ok.login}`);
+      line.append(who, el("span", undefined, " — verified on GitHub ✓"));
+      if (ok.name !== undefined && ok.name !== "") {
+        line.append(el("span", "settings-note", "  "), el("bdi", "settings-note", ok.name));
+      }
+      line.append(
+        button("Add", () =>
+          run(async () => {
+            const result = await api.collabAcceptInvite({ uri: ok.uri });
+            if (disposed) return;
+            if (!result.ok) {
+              preview = {
+                kind: "failed",
+                text: FAILURE_COPY[result.reason]?.(`@${ok.login}`) ?? "That invite can't be used.",
+              };
+            } else {
+              contacts = [
+                ...contacts.filter((c) => c.login !== result.contact.login),
+                result.contact,
+              ];
+              preview = { kind: "idle" };
+              draft = "";
+              error = undefined;
+            }
+            render();
+          }, "Couldn't add that contact."),
+        ),
+      );
+      box.append(line);
+    }
+    return box;
+  };
+
+  const contactsBlock = (): HTMLElement => {
+    const box = el("div", "settings-rows");
+    box.append(el("div", "lbl", "Contacts"));
+    for (const c of contacts) {
+      const row = el("div", "settings-row");
+      row.append(el("bdi", undefined, `@${clean(c.displayLogin)}`));
+      if (c.name !== undefined && clean(c.name) !== "") {
+        row.append(el("bdi", "settings-note", clean(c.name)));
+      }
+      row.append(el("span", "settings-note", stateLabel(c.state)));
+      row.append(
+        button("Remove", () =>
+          run(() => api.collabRemoveContact({ login: c.login }), "Couldn't update that contact."),
+        ),
+        button(
+          "Block",
+          () => run(() => api.collabBlock({ login: c.login }), "Couldn't update that contact."),
+          " settings-add--danger",
+        ),
+      );
+      box.append(row);
+    }
+    return box;
+  };
+
+  function render(): void {
+    if (disposed) return;
+    const children: HTMLElement[] = [el("div", "lbl", "Collaboration"), statusLine()];
+    if (error !== undefined)
+      children.push(el("div", "settings-note settings-note--warning", error));
+    children.push(inviteBlock(), addBlock(), contactsBlock());
+    const hadFocus =
+      root.contains(document.activeElement) && document.activeElement?.tagName === "INPUT";
+    root.replaceChildren(...children);
+    // A push mid-typing must not drop the caret out of the paste box.
+    if (hadFocus) root.querySelector("input")?.focus();
+  }
+
+  const apply = (update: CollabUpdate): void => {
+    if (disposed) return;
+    if ("contacts" in update) contacts = update.contacts;
+    else status = update;
+    render();
+  };
+
+  api.onCollab(apply);
+  render();
+  api
+    .collabStatus()
+    .then(apply)
+    .catch(() => fail("Couldn't read collaboration status."));
+  api
+    .collabContacts()
+    .then((list) => apply({ contacts: list }))
+    .catch(() => fail("Couldn't read contacts."));
+
+  return () => {
+    disposed = true;
+  };
+}
