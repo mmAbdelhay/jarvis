@@ -41,6 +41,9 @@ export const FILE_INBOUND_MAX = 4;
 export const FILE_INBOUND_BYTES_MAX = 100 * 1024 * 1024;
 /** A download that receives nothing for this long fails. */
 export const FILE_INACTIVITY_MS = 60_000;
+/** A download must also finish within max(60 s, size at 64 KiB/s), however steadily it drips. */
+export const FILE_MIN_DEADLINE_MS = 60_000;
+export const FILE_MIN_BYTES_PER_SEC = 64 * 1024;
 /** Frames per minute per contact on the `file` label, besides a download's own frames (those
  *  are bounded by the size the user accepted). */
 export const FILE_RATE_MAX = 400;
@@ -83,6 +86,8 @@ export type FilesDeps = {
   freeSpace?(dir: string): Promise<number>;
   /** Overrides FILE_INACTIVITY_MS (tests). */
   inactivityMs?: number;
+  /** Overrides FILE_MIN_DEADLINE_MS (tests). */
+  minDeadlineMs?: number;
 };
 
 export type FilesService = ChatFileHandler & {
@@ -141,6 +146,7 @@ type Inbound = {
   ended: boolean;
   size: number;
   idle?: ReturnType<typeof setTimeout>;
+  deadline?: ReturnType<typeof setTimeout>;
 };
 type Outbound = {
   link: PeerLink;
@@ -157,6 +163,7 @@ export function createFilesService(deps: FilesDeps): FilesService {
   const inbound = new Map<string, Inbound>();
   const outbound = new Map<string, Outbound>();
   const inactivityMs = deps.inactivityMs ?? FILE_INACTIVITY_MS;
+  const minDeadlineMs = deps.minDeadlineMs ?? FILE_MIN_DEADLINE_MS;
   const freeSpace =
     deps.freeSpace ??
     (async (dir: string) => {
@@ -245,6 +252,7 @@ export function createFilesService(deps: FilesDeps): FilesService {
       if (st) {
         st.ended = true;
         if (st.idle) clearTimeout(st.idle);
+        if (st.deadline) clearTimeout(st.deadline);
         await st.fh.close().catch(() => {});
         await unlink(st.part).catch(() => {});
       }
@@ -416,6 +424,7 @@ export function createFilesService(deps: FilesDeps): FilesService {
     }
     st.ended = true;
     if (st.idle) clearTimeout(st.idle);
+    if (st.deadline) clearTimeout(st.deadline);
     inbound.delete(t.xfer);
     update(t, { state: "done", received: st.received, path: final, updatedAt: deps.now() });
     sendOn(st.link, "file", { x: t.xfer, ok: true });
@@ -473,23 +482,32 @@ export function createFilesService(deps: FilesDeps): FilesService {
     }
   }
 
+  /** A frame of a live download on `link`: its next chunk, its `done`, or its `abort`. */
+  function ownDownloadFrame(link: PeerLink, msg: unknown): boolean {
+    if (!isObject(msg) || typeof msg.x !== "string") return false;
+    const st = inbound.get(msg.x);
+    if (!st || st.link !== link || st.ended) return false;
+    return msg.n === st.next || msg.done === true || msg.abort === true;
+  }
+
   function onFileLabel(link: PeerLink, text: string): void {
     if (text.length > FILE_FRAME_MAX) return;
     const from = activeByMbox(link.remote.mbox);
     if (!from) return;
-    // A download's own frames do not count (the accepted size bounds them); anything else does,
-    // checked before parsing when this link is downloading nothing.
+    // Only a download's own in-order frames are free (the accepted size bounds them); every
+    // other frame counts, malformed ones included. With no download on this link, the check
+    // runs before parsing.
     const downloading = [...inbound.values()].some((st) => st.link === link && !st.ended);
     if (!downloading && !rateOk(from.login)) return;
     let msg: unknown;
     try {
       msg = JSON.parse(text);
     } catch {
-      return;
+      msg = undefined;
     }
+    if (downloading && !ownDownloadFrame(link, msg) && !rateOk(from.login)) return;
     if (!isObject(msg) || typeof msg.x !== "string") return;
     const xfer = msg.x;
-    if (downloading && inbound.get(xfer)?.link !== link && !rateOk(from.login)) return;
     const out = outbound.get(xfer);
     const t = store.transfer(xfer);
     if (out && t?.direction === "out" && out.link === link && t.peer === from.login) {
@@ -653,6 +671,10 @@ export function createFilesService(deps: FilesDeps): FilesService {
       };
       inbound.set(xfer, st);
       touch(xfer, st);
+      // A slow drip that keeps the inactivity timer alive still ends.
+      const deadlineMs = Math.max(minDeadlineMs, (t.size / FILE_MIN_BYTES_PER_SEC) * 1000);
+      st.deadline = setTimeout(() => void failIn(xfer, "too slow"), deadlineMs);
+      st.deadline.unref?.();
       update(t, { state: "accepted", path: part, updatedAt: deps.now() });
       if (!sendOn(link, "chat", { t: "file-accept", xfer })) {
         await failIn(xfer, "offline");

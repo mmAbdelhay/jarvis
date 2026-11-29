@@ -23,6 +23,9 @@ export const CHANNEL_POLICY = {
   // Read-only recovery for a reply the phone missed while disconnected
   // (M8 ruling 10) — the same conversation turn:new already shares live.
   "turns:list": "remote",
+  // Desktop-only (I2): confirming a brain action (letting a contact in, posting as the person to
+  // a contact's room) is the person's own yes on the laptop, never a phone's.
+  "brain:confirm": "desktop-only",
   "voice:start": "desktop-only",
   "voice:stop": "desktop-only",
   "voice:target": "desktop-only",
@@ -246,6 +249,10 @@ export const CHANNEL_POLICY = {
   "files:accept": "remote",
   "files:decline": "remote",
   "files:list": "remote",
+  // A2 (R-A2-2): a phone may post as the person and read the task board; creating stays here.
+  "rooms:create": "desktop-only",
+  "rooms:post": "remote",
+  "rooms:tasks": "remote",
   "remote:status": "desktop-only",
   "remote:pair": "desktop-only",
   "remote:cancelPair": "desktop-only",
@@ -428,6 +435,9 @@ export const REMOTE_EFFECT = {
   "files:accept": "mutate",
   "files:decline": "mutate",
   "files:list": "read",
+  "rooms:tasks": "read",
+  // A post writes to a room as the person: audited every time.
+  "rooms:post": "mutate",
 } as const satisfies Record<RemoteChannel, "read" | "mutate" | "input">;
 
 /** M12 Task 3: how often `channel`'s outcome gets a `remote-call` audit

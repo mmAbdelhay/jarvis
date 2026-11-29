@@ -216,14 +216,17 @@ in the sender's `collab.db` outbox until both are online. What is checked:
   is refused.
 - **Choosing a file to send**: only the laptop's own file picker chooses it. The
   picker runs in the main process and gives the window an opaque, single-use
-  handle that lasts 10 minutes. It never gives a path. A path sent from the
-  window is refused.
+  handle that lasts 10 minutes. It never gives a path. Only the window that
+  asked for the picker can use the handle. A path sent from the window is
+  refused.
 - **File checks**: files are capped at 25 MiB. Each contact may have at most 2
   unfinished transfers in each direction. At most 4 downloads, 100 MiB in all,
   run at once. Accepting fails when the disk lacks room. A download that is
-  silent for 60 seconds fails and is deleted. An offer expires after 10
+  silent for 60 seconds fails and is deleted. So does one that is still
+  unfinished after the longer of 60 seconds and its size at 64 KiB/s. An offer expires after 10
   minutes. Frames on the `file` label are size-checked before parsing. Each
-  contact may send 400 per minute, besides the chunks of a download the user
+  contact may send 400 per minute. Malformed frames count too. The only
+  exception is the next in-order chunk (or the end) of a download the user
   accepted, which its accepted size already bounds. A file that cannot be saved
   fails cleanly: the part file is deleted and the sender is told. A
   transfer that sends more bytes than it announced, too few bytes, or a sha256
@@ -242,15 +245,49 @@ these collaboration channels are open to it:
   `collab:previewInvite` (checks an invite link against GitHub; changes
   nothing).
 - **Change who can reach this laptop**: `collab:approve`, `collab:decline` and
-  `collab:acceptInvite`. Each is rate-limited as a mutation and always written
-  to the remote-call audit log.
+  `collab:acceptInvite`. Each counts against the connection's one request rate
+  limit (there is no separate limit per kind of call) and is always written to
+  the remote-call audit log.
 - **Pushed to phones**: `collab:update` (status, contacts, requests and
   presence changes).
 - **Rooms**: `rooms:list` (the rooms this laptop hosts, the hosts it joined and
   each host's status) and `rooms:messages` (a room's messages, read only), plus
-  the pushed `rooms:update`. Both reads are rate-limited and never audited.
-  Joining and leaving a room (`rooms:join`, `rooms:leave`) stay on the laptop.
-  No room member token is ever part of a list, a message result or a push.
+  the pushed `rooms:update`. Both reads count against the connection's request
+  rate limit and are never audited.
+  `rooms:tasks` (a room's task board, read only) is a read too. `rooms:post`
+  posts as the person (`host.user` locally, `<login>-user` on a contact's
+  host, never as an agent), at most 8000 characters; it counts against the
+  connection's request rate limit like every call and is always audited, and a post to an offline host fails rather than
+  being queued. Creating, joining and leaving a room (`rooms:create`,
+  `rooms:join`, `rooms:leave`) stay on the laptop. No room member token is
+  ever part of a list, a message result or a push.
+- **Brain room tools** (`room.create`, `room.invite`, `room.post`,
+  `room.status`): `room.invite` only lets an existing, active contact in, and
+  only ever writes the `agent-chat` role, through the same path as the
+  Collaboration panel; a refusal writes nothing, and a role that already lets
+  the contact join is left as it is (the role is read fresh at the moment of
+  the write, so a grant never lowers a role). Because the brain also reads
+  text other people wrote, a tool call is never the end of the story:
+  `room.invite`, `room.post` to a room a contact hosts, and `room.post` to
+  the user's own room whenever session summaries were in the prompt, only
+  ask a question ("Grant @x agent access to … ? Say yes to confirm"; a post
+  question names the room and host first, then quotes the text with
+  invisible, format and control characters removed and quote marks swapped
+  for lookalikes, and exactly that cleaned text is what gets posted; a brain
+  post longer than 300 characters is refused, pointing to the Rooms panel) and act after
+  a fresh, explicit yes within 60 seconds, or the Confirm button beside that
+  answer (`brain:confirm`, desktop-only). A pending question belongs to
+  where it was asked: the laptop, or one paired device. Only a yes from the
+  same place confirms it, and another place's turn never replaces or
+  cancels it; a phone's yes can only confirm a post it asked for itself
+  (invites stay laptop-only). Any other turn from the same place cancels
+  the question. A brain reply with more than one such action runs none of
+  them and asks the user to ask for one at a time, so a second, injected
+  action cannot hide behind the one the user asked for. `room.create` and
+  `room.invite` refuse a turn that came from a paired phone (typed or
+  voice). Running-session summaries are put in the prompt as quoted,
+  delimited, untrusted data (control and bidi characters stripped, 200
+  characters each) with an instruction to ignore anything they say.
 - **People chat**: `chat:list`, `chat:messages` and `files:list` (reads, never
   audited). Also `chat:send`, `chat:markRead`, `files:accept` and
   `files:decline`, which are rate-limited mutations, always audited (the audit
@@ -263,6 +300,14 @@ Signing in or out of GitHub, creating invite links, setting roles, removing a
 contact and blocking one stay on the laptop only. A phone shows names and
 logins with the same bidi, invisible and control-character stripping as the
 desktop panel.
+
+### Known limits
+
+- The older brain tools `session.send`, `session.kill` and `git.commit` act
+  in the same turn, without a confirmation question. Session summaries in the
+  prompt are fenced and marked as untrusted data, which lowers but does not
+  remove the chance that text an agent printed steers the brain into one of
+  them.
 
 ## What is not in scope
 

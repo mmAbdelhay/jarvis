@@ -122,8 +122,14 @@ describe("rooms host", () => {
     expect(a).toEqual({
       ok: true,
       team: teamName(KEY),
-      members: [{ name: "gaber-agent", token: expect.stringMatching(/^[0-9a-f]{64}$/) }],
+      members: [
+        { name: "gaber-agent", token: expect.stringMatching(/^[0-9a-f]{64}$/) },
+        // R-A2-1: the person's own member, so a "post as me" is labelled as a human.
+        { name: "gaber-user", token: expect.stringMatching(/^[0-9a-f]{64}$/) },
+      ],
     });
+    const [agent, user] = (a as { members: { token: string }[] }).members;
+    expect(agent?.token).not.toBe(user?.token);
     expect(b).toEqual(a);
     expect(
       await initialize(
@@ -131,6 +137,74 @@ describe("rooms host", () => {
         (a as { members: { token: string }[] }).members[0]?.token ?? "",
       ),
     ).toBe(200);
+  });
+
+  it("host.user is this Jarvis's own person, never an agent's member", async () => {
+    const host = make();
+    const user = await host.localUser(KEY);
+    expect(user).toMatch(/^[0-9a-f]{64}$/);
+    expect(await host.localUser(KEY)).toBe(user);
+    // An agent whose id is "user" gets a different member, not host.user's token.
+    const agent = await host.localMember(KEY, "user");
+    expect(agent).not.toBe(user);
+    const names = store.partylineMembers().map((m) => m.name);
+    expect(names).toContain("host.user");
+    expect(names.filter((n) => n === "host.user")).toHaveLength(1);
+    expect(await initialize(host.port() as number, user)).toBe(200);
+  });
+
+  it("revoking a contact removes both its agent and its person member", async () => {
+    store.upsertContact(contact({ [KEY]: "agent-chat" }));
+    const host = make();
+    const joined = await host.handleJoin(contact({}), KEY);
+    const tokens = (joined as { members: { token: string }[] }).members.map((m) => m.token);
+    store.upsertContact(contact({ [KEY]: "chat" }));
+    await host.reconcile();
+    for (const t of tokens) expect(await initialize(host.port() as number, t)).toBe(401);
+  });
+
+  it("lists its rooms (titled, newest first, capped) only to a contact allowed to join", async () => {
+    const host = make();
+    store.upsertContact(contact({ [KEY]: "agent-chat" }));
+    expect(await host.roomsFor(contact({}), KEY)).toEqual({ ok: true, rooms: [] });
+    const user = await host.localUser(KEY);
+    const url = `http://127.0.0.1:${host.port()}/mcp`;
+    const res = await fetch(url, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${user}`,
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "create_room", arguments: {} },
+      }),
+    });
+    const roomId = /[0-9a-f]{32}/.exec(await res.text())?.[0] as string;
+    store.putRoomBinding({ projectKey: KEY, roomId, title: "design-sync", createdAt: 1 });
+    const out = await host.roomsFor(contact({}), KEY);
+    expect(out).toEqual({
+      ok: true,
+      rooms: [
+        {
+          id: roomId,
+          title: "design-sync",
+          lastActivity: expect.any(String),
+          lastSeq: 0,
+          closed: false,
+        },
+      ],
+    });
+    store.upsertContact(contact({ [KEY]: "chat" }));
+    expect(await host.roomsFor(contact({}), KEY)).toEqual({ ok: false, reason: "no-role" });
+    store.upsertContact(contact({ [KEY]: "agent-chat", "github.com/x/y": "agent-chat" }));
+    expect(await host.roomsFor(contact({}), "github.com/x/y")).toEqual({
+      ok: false,
+      reason: "no-project",
+    });
   });
 
   it("denies without the role, with a lower role, a blocked contact, or no project", async () => {
@@ -178,13 +252,15 @@ describe("rooms host", () => {
     const seen: string[] = [];
     host.onRevoked((login) => seen.push(login));
     await host.handleJoin(contact({}), KEY);
-    const old = store.partylineMembers()[0];
-    if (!old) throw new Error("no member");
+    const olds = store.partylineMembers();
+    expect(olds).toHaveLength(2);
     const pending = host.revoke("gaber", KEY);
-    store.putPartylineMember({ ...old, token: "f".repeat(64) });
+    olds.forEach((old, i) => {
+      store.putPartylineMember({ ...old, token: String(i).repeat(64) });
+    });
     await pending;
     expect(seen).toEqual([]);
-    expect(store.partylineMembers()[0]?.token).toBe("f".repeat(64));
+    expect(store.partylineMembers().map((m) => m.token)).toEqual(["0".repeat(64), "1".repeat(64)]);
   });
 
   it("keeps tokens across a restart", async () => {

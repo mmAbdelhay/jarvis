@@ -185,10 +185,13 @@ export function registerDesktopOnly(deps: DesktopOnlyDeps): void {
     return result.canceled ? [] : result.filePaths;
   });
   // B1: a file to send in a chat. The path stays in this process; the renderer gets a handle.
-  deps.handle("files:pick", async () => {
+  // The handle is bound to the asking window (its webContents id): only it can spend it.
+  deps.handle("files:pick", async (event) => {
+    const owner = (event as { sender?: { id?: unknown } } | undefined)?.sender?.id;
+    if (typeof owner !== "number") return null;
     const result = await deps.dialog.showOpenDialog(deps.window, { properties: ["openFile"] });
     const path = result.canceled ? undefined : result.filePaths[0];
-    return path === undefined ? null : deps.fileHandles.remember(path);
+    return path === undefined ? null : deps.fileHandles.remember(path, owner);
   });
   // Task 23: "Keep Jarvis running in the background". The toggle's value
   // crosses an untyped boundary, so anything but a real boolean is refused.

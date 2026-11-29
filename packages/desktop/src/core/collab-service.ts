@@ -98,6 +98,8 @@ export type CollabService = {
   dropChat(toMbox: string, kind: ChatOutboxKind, match: (payload: string) => boolean): void;
   releaseChat(toMbox: string): void;
   contactKey(contact: Contact): Promise<string | undefined>;
+  requestRoomList(mbox: string, project: string): Promise<void>;
+  notifyRoomDenied(mbox: string, project: string, reason: "no-role" | "no-project"): void;
 };
 
 export type CollabServiceDeps = {
@@ -528,6 +530,10 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
       deps.store.setRole(login, projectId, role ?? undefined);
       if (decide(role ?? undefined, "join-room") !== "allow") {
         await deps.rooms?.revoke(login, projectId);
+      } else {
+        // Access given back before an earlier denial went out: it must not arrive late.
+        const c = deps.store.contact(login);
+        if (c) peer.cancelRoomDenied(c.mbox, projectId);
       }
       pushContacts();
     },
@@ -571,6 +577,8 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
     dropChat: (toMbox, kind, match) => peer.dropChat(toMbox, kind, match),
     releaseChat: (toMbox) => peer.releaseChat(toMbox),
     contactKey: (contact) => peer.contactKey(contact),
+    requestRoomList: (mbox, project) => peer.requestRoomList(mbox, project),
+    notifyRoomDenied: (mbox, project, reason) => peer.notifyRoomDenied(mbox, project, reason),
     async stop() {
       peer.stop();
       await peer.drain();

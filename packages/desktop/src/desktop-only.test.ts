@@ -90,16 +90,22 @@ describe("desktop-only registrations", () => {
       })),
     };
     const fileHandles = {
-      remember: (path: string) => {
-        remembered.push(path);
+      remember: (path: string, owner: number) => {
+        remembered.push(`${owner}:${path}`);
         return { handle: "k".repeat(22), name: "report.pdf" };
       },
     };
     registerDesktopOnly({ ...fakeDesktopDeps(), handle, dialog, fileHandles });
     const listener = handle.mock.calls.find(([c]) => c === "files:pick")![1];
-    expect(await listener({})).toEqual({ handle: "k".repeat(22), name: "report.pdf" });
-    expect(remembered).toEqual(["/Users/me/secret/report.pdf"]);
+    expect(await listener({ sender: { id: 7 } })).toEqual({
+      handle: "k".repeat(22),
+      name: "report.pdf",
+    });
+    // Bound to the asking window.
+    expect(remembered).toEqual(["7:/Users/me/secret/report.pdf"]);
     dialog.showOpenDialog.mockResolvedValueOnce({ canceled: true, filePaths: [] });
+    expect(await listener({ sender: { id: 7 } })).toBeNull();
+    // No sender, no picker.
     expect(await listener({})).toBeNull();
   });
 
@@ -270,6 +276,8 @@ function fakeDesktopDeps(): DesktopOnlyDeps {
       stopNow: vi.fn(async () => ({ ok: true as const })),
     },
     language: "en" as const,
-    fileHandles: { remember: (path: string) => ({ handle: "h".repeat(22), name: path }) },
+    fileHandles: {
+      remember: (path: string, _owner: number) => ({ handle: "h".repeat(22), name: path }),
+    },
   };
 }

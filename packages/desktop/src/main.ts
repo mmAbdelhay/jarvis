@@ -564,8 +564,8 @@ app.whenReady().then(async () => {
     // file-handles.ts), the origin always the desktop's.
     const fileHandles = createFileHandles();
     for (const channel of coreChannels()) {
-      ipcMain.handle(channel, (_event, ...args: unknown[]) =>
-        client.invoke(channel, rendererArgs(channel, args, fileHandles)),
+      ipcMain.handle(channel, (event, ...args: unknown[]) =>
+        client.invoke(channel, rendererArgs(channel, args, fileHandles, event.sender.id)),
       );
     }
 

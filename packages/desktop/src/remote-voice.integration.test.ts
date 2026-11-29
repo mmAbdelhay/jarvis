@@ -133,6 +133,7 @@ function buildHarness(transcode: VoiceUploadDeps["transcode"], tempRoot: string)
       return undefined;
     }),
     transcript: vi.fn(() => []),
+    confirm: vi.fn(async () => undefined),
   };
 
   // Backs both DispatchDeps.sessions (log/write/resize/snapshot/list) and
@@ -305,7 +306,11 @@ describe("remote-voice.integration: laptop, everything real but the socket, the 
       v: { kind: "heard", route: "brain", transcript: "open acme", language: "en" },
     });
     expect(h.orchestratorCalls).toEqual([
-      { text: "open acme", language: "en", options: { speakAloud: false, replyTo: turnA } },
+      {
+        text: "open acme",
+        language: "en",
+        options: { speakAloud: false, replyTo: turnA, origin: "remote", device: DEVICE.id },
+      },
     ]);
     expect(
       h.broadcastCalls.some((c) =>
@@ -382,7 +387,7 @@ describe("remote-voice.integration: laptop, everything real but the socket, the 
     expect(h.orchestratorCalls.at(-1)).toEqual({
       text: "hi",
       language: "en",
-      options: { speakAloud: false },
+      options: { speakAloud: false, origin: "remote", device: DEVICE.id },
     });
 
     // 7. voice:target stays desktop-only.

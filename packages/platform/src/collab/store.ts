@@ -5,7 +5,7 @@ import { type Contact, type ContactState, normalizeLogin, type Role } from "@jar
 
 // Bumped whenever a table shape changes; each bump adds a migration branch
 // in migrate() instead of dropping tables.
-const SCHEMA_VERSION = 7;
+const SCHEMA_VERSION = 8;
 
 export type IssuedInvite = {
   nonce: string;
@@ -56,8 +56,14 @@ export type RemoteRoomRow = {
   projectKey: string;
   team: string;
   memberName: string;
+  /** Empty once the host turned us away (`denied`). */
   token: string;
   joinedAt: number;
+  /** `denied`: the host no longer lets us in; the row stays so the status and cached history
+   *  survive a restart. */
+  status: "joined" | "denied";
+  /** `agent` (default): the member our agents use; `user`: our person, only for posts (R-A2-1). */
+  role?: "agent" | "user";
 };
 
 /** One cached room message. `host` is "" for a room hosted here. */
@@ -69,6 +75,9 @@ export type RoomMessageRow = {
   text: string;
   at: number;
 };
+
+/** A room this Jarvis hosts, with the title it was created under ("" when an agent made it). */
+export type RoomBindingRow = { roomId: string; title: string; createdAt: number };
 
 /** Messages kept per room in the cache. */
 export const ROOM_MESSAGE_CACHE_MAX = 1000;
@@ -185,6 +194,12 @@ export type CollabStore = {
   putRemoteRoom(r: RemoteRoomRow): void;
   /** Deletes every row of (host, project); the cached messages stay. */
   deleteRemoteRoom(hostLogin: string, projectKey: string): void;
+  /** Deletes every cached message of a host's rooms. */
+  deleteRoomMessages(host: string): void;
+  /** Rooms created here through Jarvis for a project, oldest first (schema v7). */
+  roomBindings(projectKey: string): RoomBindingRow[];
+  /** Inserts a binding, or updates only the title of an existing one. */
+  putRoomBinding(b: RoomBindingRow & { projectKey: string }): void;
   /** Cached messages of a room after `since`, oldest first, at most `limit`. */
   roomMessages(host: string, roomId: string, since: number, limit: number): RoomMessageRow[];
   /** Upserts by seq, then keeps only the newest ROOM_MESSAGE_CACHE_MAX of that room. */
@@ -275,10 +290,33 @@ function toTransfer(r: TransferDbRow): TransferRow {
   };
 }
 
+/** Columns added to existing tables after v5; each is added in place when missing. */
+const LATE_COLUMNS: readonly [table: string, column: string, ddl: string][] = [
+  // An early build of v6 created remote_rooms without `status`.
+  ["remote_rooms", "status", "status TEXT NOT NULL DEFAULT 'joined'"],
+  ["room_bindings", "title", "title TEXT NOT NULL DEFAULT ''"],
+  ["remote_rooms", "role", "role TEXT NOT NULL DEFAULT 'agent'"],
+  // v8 (people chat): columns an early build of the chat tables lacked.
+  ["conversations", "readSeq", "readSeq INTEGER NOT NULL DEFAULT 0"],
+  ["messages", "seq", "seq INTEGER NOT NULL DEFAULT 0"],
+];
+
+/** Add any LATE_COLUMNS a table lacks (an early build at the current version may miss them). */
+function repairColumns(db: DatabaseSync): void {
+  for (const [table, column, ddl] of LATE_COLUMNS) {
+    const cols = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+    if (cols.length === 0 || cols.some((c) => c.name === column)) continue;
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${ddl}`);
+  }
+}
+
 function migrate(db: DatabaseSync): void {
   const row = db.prepare("PRAGMA user_version").get() as { user_version: number } | undefined;
   const version = row?.user_version ?? 0;
-  if (version >= SCHEMA_VERSION) return;
+  if (version >= SCHEMA_VERSION) {
+    repairColumns(db);
+    return;
+  }
   db.exec("BEGIN");
   try {
     if (version < 1) {
@@ -375,6 +413,7 @@ function migrate(db: DatabaseSync): void {
           memberName TEXT NOT NULL,
           token TEXT NOT NULL,
           joinedAt INTEGER NOT NULL,
+          status TEXT NOT NULL DEFAULT 'joined',
           PRIMARY KEY (hostLogin, projectKey, memberName)
         );
         CREATE TABLE room_messages (
@@ -388,9 +427,11 @@ function migrate(db: DatabaseSync): void {
         );
       `);
     }
-    if (version < 7) {
+    if (version < 7) repairColumns(db);
+    // v8: people chat (B1) — conversations, messages, receipts and file transfers.
+    if (version < 8) {
       db.exec(`
-        CREATE TABLE conversations (
+        CREATE TABLE IF NOT EXISTS conversations (
           id TEXT PRIMARY KEY,
           kind TEXT NOT NULL,
           title TEXT,
@@ -400,12 +441,12 @@ function migrate(db: DatabaseSync): void {
           readSeq INTEGER NOT NULL DEFAULT 0,
           msgCount INTEGER NOT NULL DEFAULT 0
         );
-        CREATE TABLE conv_members (
+        CREATE TABLE IF NOT EXISTS conv_members (
           conv TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
           login TEXT NOT NULL,
           PRIMARY KEY (conv, login)
         );
-        CREATE TABLE messages (
+        CREATE TABLE IF NOT EXISTS messages (
           conv TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
           id TEXT NOT NULL,
           sender TEXT NOT NULL,
@@ -416,27 +457,25 @@ function migrate(db: DatabaseSync): void {
           seq INTEGER NOT NULL,
           PRIMARY KEY (conv, id)
         );
-        CREATE INDEX messages_by_time ON messages (conv, at, id);
-        CREATE INDEX messages_by_seq ON messages (conv, seq);
-        CREATE TABLE chat_counter (
+        CREATE TABLE IF NOT EXISTS chat_counter (
           k INTEGER PRIMARY KEY CHECK (k = 1),
           seq INTEGER NOT NULL
         );
-        INSERT INTO chat_counter (k, seq) VALUES (1, 0);
-        CREATE TABLE chat_pruned (
+        INSERT OR IGNORE INTO chat_counter (k, seq) VALUES (1, 0);
+        CREATE TABLE IF NOT EXISTS chat_pruned (
           n INTEGER PRIMARY KEY AUTOINCREMENT,
           conv TEXT NOT NULL,
           id TEXT NOT NULL,
           UNIQUE (conv, id)
         );
-        CREATE TABLE conv_reach (
+        CREATE TABLE IF NOT EXISTS conv_reach (
           conv TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
           reporter TEXT NOT NULL,
           missing TEXT NOT NULL,
           at INTEGER NOT NULL,
           PRIMARY KEY (conv, reporter)
         );
-        CREATE TABLE receipts (
+        CREATE TABLE IF NOT EXISTS receipts (
           conv TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
           id TEXT NOT NULL,
           login TEXT NOT NULL,
@@ -444,7 +483,7 @@ function migrate(db: DatabaseSync): void {
           at INTEGER NOT NULL,
           PRIMARY KEY (conv, id, login, kind)
         );
-        CREATE TABLE transfers (
+        CREATE TABLE IF NOT EXISTS transfers (
           xfer TEXT PRIMARY KEY,
           conv TEXT NOT NULL,
           peer TEXT NOT NULL,
@@ -459,6 +498,12 @@ function migrate(db: DatabaseSync): void {
           createdAt INTEGER NOT NULL,
           updatedAt INTEGER NOT NULL
         );
+      `);
+      // A chat table from an early build may lack a later column; then the indexes over them.
+      repairColumns(db);
+      db.exec(`
+        CREATE INDEX IF NOT EXISTS messages_by_time ON messages (conv, at, id);
+        CREATE INDEX IF NOT EXISTS messages_by_seq ON messages (conv, seq);
       `);
     }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
@@ -730,17 +775,45 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
     },
     putRemoteRoom(r) {
       db.prepare(
-        `INSERT INTO remote_rooms (hostLogin, projectKey, team, memberName, token, joinedAt)
-         VALUES (?, ?, ?, ?, ?, ?)
+        `INSERT INTO remote_rooms
+           (hostLogin, projectKey, team, memberName, token, joinedAt, status, role)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(hostLogin, projectKey, memberName) DO UPDATE SET
-           team = excluded.team, token = excluded.token, joinedAt = excluded.joinedAt`,
-      ).run(r.hostLogin, r.projectKey, r.team, r.memberName, r.token, r.joinedAt);
+           team = excluded.team, token = excluded.token, joinedAt = excluded.joinedAt,
+           status = excluded.status, role = excluded.role`,
+      ).run(
+        r.hostLogin,
+        r.projectKey,
+        r.team,
+        r.memberName,
+        r.token,
+        r.joinedAt,
+        r.status,
+        r.role ?? "agent",
+      );
     },
     deleteRemoteRoom(hostLogin, projectKey) {
       db.prepare("DELETE FROM remote_rooms WHERE hostLogin = ? AND projectKey = ?").run(
         hostLogin,
         projectKey,
       );
+    },
+    deleteRoomMessages(host) {
+      db.prepare("DELETE FROM room_messages WHERE host = ?").run(host);
+    },
+    roomBindings(projectKey) {
+      return db
+        .prepare(
+          `SELECT roomId, title, createdAt FROM room_bindings WHERE projectKey = ?
+           ORDER BY createdAt ASC, roomId ASC`,
+        )
+        .all(projectKey) as RoomBindingRow[];
+    },
+    putRoomBinding(b) {
+      db.prepare(
+        `INSERT INTO room_bindings (projectKey, roomId, title, createdAt) VALUES (?, ?, ?, ?)
+         ON CONFLICT(projectKey, roomId) DO UPDATE SET title = excluded.title`,
+      ).run(b.projectKey, b.roomId, b.title, b.createdAt);
     },
     roomMessages(host, roomId, since, limit) {
       return db

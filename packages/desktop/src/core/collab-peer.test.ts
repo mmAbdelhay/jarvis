@@ -1282,6 +1282,11 @@ describe("room join over ctl", () => {
   it("parses both reply shapes and rejects each malformed field", () => {
     const ok = JSON.stringify(joined);
     expect(parseCtl(ok)).toEqual(joined);
+    const two = {
+      ...joined,
+      members: [...joined.members, { name: "bob-user", token: "b".repeat(64) }],
+    };
+    expect(parseCtl(JSON.stringify(two))).toEqual(two);
     expect(parseCtl(JSON.stringify({ t: "room-join", project }))).toEqual({
       t: "room-join",
       project,
@@ -1308,7 +1313,14 @@ describe("room join over ctl", () => {
       bad({ team: "j-0123456789AB" }),
       bad({ members: [] }),
       bad({ members: "x" }),
-      bad({ members: Array.from({ length: 9 }, (_, i) => ({ name: `m${i}`, token })) }),
+      // Distinct tokens, but more than the agent and the person.
+      bad({
+        members: Array.from({ length: 3 }, (_, i) => ({ name: `m${i}`, token: `${i}`.repeat(64) })),
+      }),
+      // Two members sharing a name or a token.
+      bad({ members: [...m({}), ...m({})] }),
+      bad({ members: [...m({}), ...m({ name: "bob-user" })] }),
+      bad({ members: [...m({}), ...m({ name: "bob-agent", token: "b".repeat(64) })] }),
       bad({ members: m({ name: "Bob" }) }),
       bad({ members: m({ name: "-bob" }) }),
       bad({ members: m({ name: "a".repeat(41) }) }),
@@ -1326,11 +1338,53 @@ describe("room join over ctl", () => {
     ]) {
       expect(parseCtl(text as string)).toBeUndefined();
     }
-    expect(
-      parseCtl(
-        bad({ members: Array.from({ length: 8 }, (_, i) => ({ name: `m${i}`, token })) }) as string,
-      ),
-    ).toBeDefined();
+  });
+
+  it("parses room-list and room-rooms strictly", () => {
+    const id = "ab".repeat(16);
+    const entry = { id, lastSeq: 3, closed: false, lastActivity: "2026-11-29T10:00:00.000Z" };
+    const rooms = { t: "room-rooms", project, rooms: [entry] };
+    expect(parseCtl(JSON.stringify({ t: "room-list", project }))).toEqual({
+      t: "room-list",
+      project,
+    });
+    expect(parseCtl(JSON.stringify(rooms))).toEqual(rooms);
+    expect(parseCtl(JSON.stringify({ ...rooms, rooms: [] }))).toBeDefined();
+    const many = Array.from({ length: 51 }, () => entry);
+    const badRooms = (over: Record<string, unknown>) => ({
+      ...rooms,
+      rooms: [{ ...entry, ...over }],
+    });
+    for (const j of [
+      { t: "room-list", project, extra: 1 },
+      { t: "room-list", project: "nope" },
+      { ...rooms, rooms: many },
+      { ...rooms, rooms: "x" },
+      { ...rooms, extra: 1 },
+      badRooms({ id: "AB".repeat(16) }),
+      badRooms({ id: "ab" }),
+      badRooms({ lastSeq: -1 }),
+      badRooms({ lastSeq: 1.5 }),
+      badRooms({ lastSeq: "1" }),
+      badRooms({ closed: 0 }),
+      badRooms({ lastActivity: "x".repeat(41) }),
+      badRooms({ lastActivity: "not a date" }),
+      badRooms({ extra: 1 }),
+      { ...rooms, project: "x".repeat(201) },
+    ]) {
+      expect(parseCtl(JSON.stringify(j))).toBeUndefined();
+    }
+    expect(parseCtl(JSON.stringify({ ...rooms, rooms: many.slice(0, 50) }))).toBeDefined();
+    // A2: an optional title, at most 80 characters, controls stripped; empty is dropped.
+    const titled = (title: unknown) =>
+      parseCtl(JSON.stringify({ ...rooms, rooms: [{ ...entry, title }] }));
+    expect(titled("design")).toEqual({ ...rooms, rooms: [{ ...entry, title: "design" }] });
+    expect(titled(" a\u202eb\u0000c ")).toEqual({ ...rooms, rooms: [{ ...entry, title: "abc" }] });
+    expect(titled("\u200b")).toEqual(rooms);
+    expect(titled("x".repeat(80))).toBeDefined();
+    expect(titled("x".repeat(81))).toBeUndefined();
+    expect(titled(5)).toBeUndefined();
+    expect(titled(null)).toBeUndefined();
   });
 
   it("carries room-join to the host and the reply back; a denial too", async () => {
@@ -1360,6 +1414,32 @@ describe("room join over ctl", () => {
       reason: "no-role",
     });
     expect(asked).toEqual([`bob:${project}`, "bob:github.com/acme/other"]);
+  });
+
+  it("takes a room-joined only with our own `<login>-agent` first and optionally `<login>-user`", async () => {
+    const net = new Net();
+    const replies: RoomReply[] = [];
+    let members: { name: string; token: string }[] = [];
+    const a = await mk(net, "alice", {
+      roomsCtl: { join: async () => ({ ok: true, team, members }) },
+    });
+    const b = await mk(net, "bob", { roomsCtl: { reply: (_c, msg) => replies.push(msg) } });
+    await befriend(a, b);
+    const user = { name: "bob-user", token: "b".repeat(64) };
+    const ask = async (m: { name: string; token: string }[]): Promise<void> => {
+      members = m;
+      await b.svc.requestRoomJoin(a.node().key.mbox, project);
+      await settle();
+    };
+    await ask([{ name: "bob-agent", token }, user]);
+    await ask([{ name: "eve-agent", token }]);
+    await ask([user, { name: "bob-agent", token }]);
+    await ask([
+      { name: "bob-agent", token },
+      { name: "bob-extra", token: "b".repeat(64) },
+    ]);
+    await ask([{ name: "bob-agent", token }]);
+    expect(replies).toEqual([{ ...joined, members: [{ name: "bob-agent", token }, user] }, joined]);
   });
 
   it("answers a failing rooms host with no-project, never with the error", async () => {
@@ -1400,6 +1480,71 @@ describe("room join over ctl", () => {
     await vi.waitFor(() => expect(asked).toBe(11));
   });
 
+  it("limits room-list to 10 per minute per contact and project, on a budget separate from room-join", async () => {
+    const net = new Net();
+    let joins = 0;
+    let lists = 0;
+    const a = await mk(net, "alice", {
+      roomsCtl: {
+        join: async () => {
+          joins++;
+          return { ok: false, reason: "no-role" };
+        },
+        list: async () => {
+          lists++;
+          return { ok: false, reason: "no-role" };
+        },
+      },
+    });
+    const b = await mk(net, "bob");
+    await befriend(a, b);
+    for (let i = 0; i < 12; i++) await b.svc.requestRoomList(a.node().key.mbox, project);
+    await settle();
+    expect(lists).toBe(10);
+    // Lists used up their own budget, not the join budget.
+    for (let i = 0; i < 10; i++) await b.svc.requestRoomJoin(a.node().key.mbox, project);
+    await vi.waitFor(() => expect(joins).toBe(10));
+    await b.svc.requestRoomJoin(a.node().key.mbox, project);
+    await settle();
+    expect(joins).toBe(10);
+    // The budget is per (contact, project): another project still gets an answer.
+    await b.svc.requestRoomList(a.node().key.mbox, "github.com/acme/other");
+    await vi.waitFor(() => expect(lists).toBe(11));
+    clock.t += 61_000;
+    await b.svc.requestRoomList(a.node().key.mbox, project);
+    await vi.waitFor(() => expect(lists).toBe(12));
+  });
+
+  it("a refused room-list spends none of the contact-wide room-list budget", async () => {
+    const net = new Net();
+    let lists = 0;
+    const a = await mk(net, "alice", {
+      roomsCtl: {
+        join: async () => ({ ok: false, reason: "no-role" }),
+        list: async () => {
+          lists++;
+          return { ok: false, reason: "no-role" };
+        },
+      },
+    });
+    const b = await mk(net, "bob");
+    await befriend(a, b);
+    const mbox = a.node().key.mbox;
+    // 10 answered, 30 refused per project: the refusals must not use up the 30 total.
+    for (let i = 0; i < 40; i++) await b.svc.requestRoomList(mbox, project);
+    await settle();
+    expect(lists).toBe(10);
+    clock.t += 11_000; // past the link's own 10 s message-rate window, inside the 1 min budget
+    for (const other of ["github.com/acme/b", "github.com/acme/c"]) {
+      for (let i = 0; i < 10; i++) await b.svc.requestRoomList(mbox, other);
+    }
+    await vi.waitFor(() => expect(lists).toBe(30));
+    // The contact-wide cap still holds, and its refusal gives back the per-project slot.
+    for (let i = 0; i < 3; i++) await b.svc.requestRoomList(mbox, "github.com/acme/d");
+    await settle();
+    expect(lists).toBe(30);
+  });
+
   it("ignores room-join on a stranger link and replies from a non-contact", async () => {
     const net = new Net();
     let asked = 0;
@@ -1433,6 +1578,83 @@ describe("room join over ctl", () => {
   });
 });
 
+describe("room list over ctl", () => {
+  const project = "github.com/acme/app";
+  const id = "0123456789abcdef0123456789abcdef";
+  const room = {
+    id,
+    lastSeq: 3,
+    closed: false,
+    lastActivity: "2026-01-01T00:00:00.000Z",
+    title: "design",
+  };
+  const listed = { t: "room-rooms", project, rooms: [room] };
+
+  const befriend = async (a: Svc, b: Svc): Promise<void> => {
+    await b.svc.acceptInvite({ uri: await inviteFrom(a) });
+    await vi.waitFor(async () => expect(await a.svc.requests()).toHaveLength(1));
+    await a.svc.approve({ login: "bob" });
+    await vi.waitFor(() => expect(stateOf(b, "alice")).toBe("active"));
+  };
+
+  it("carries room-list to the host and its titled rooms back; a denial too", async () => {
+    const net = new Net();
+    const replies: RoomReply[] = [];
+    const asked: string[] = [];
+    const a = await mk(net, "alice", {
+      roomsCtl: {
+        list: async (c, p) => {
+          asked.push(`${c.login}:${p}`);
+          return p === project ? { ok: true, rooms: [room] } : { ok: false, reason: "no-role" };
+        },
+      },
+    });
+    const b = await mk(net, "bob", { roomsCtl: { reply: (_c, msg) => replies.push(msg) } });
+    await befriend(a, b);
+    await b.svc.requestRoomList(a.node().key.mbox, project);
+    await vi.waitFor(() => expect(replies).toHaveLength(1));
+    expect(replies[0]).toEqual(listed);
+    await b.svc.requestRoomList(a.node().key.mbox, "github.com/acme/other");
+    await vi.waitFor(() => expect(replies).toHaveLength(2));
+    expect(replies[1]).toEqual({
+      t: "room-denied",
+      project: "github.com/acme/other",
+      reason: "no-role",
+    });
+    expect(asked).toEqual([`bob:${project}`, "bob:github.com/acme/other"]);
+  });
+
+  it("limits room-list to 10 per minute per contact, apart from room-join; a throw is no-project", async () => {
+    const net = new Net();
+    let asked = 0;
+    let joins = 0;
+    const replies: RoomReply[] = [];
+    const a = await mk(net, "alice", {
+      roomsCtl: {
+        list: async () => {
+          asked++;
+          throw new Error("secret");
+        },
+        join: async () => {
+          joins++;
+          return { ok: false, reason: "no-role" };
+        },
+      },
+    });
+    const b = await mk(net, "bob", { roomsCtl: { reply: (_c, msg) => replies.push(msg) } });
+    await befriend(a, b);
+    for (let i = 0; i < 12; i++) await b.svc.requestRoomList(a.node().key.mbox, project);
+    await b.svc.requestRoomJoin(a.node().key.mbox, project);
+    await settle();
+    expect(asked).toBe(10);
+    expect(joins).toBe(1);
+    expect(replies[0]).toEqual({ t: "room-denied", project, reason: "no-project" });
+    clock.t += 61_000;
+    await b.svc.requestRoomList(a.node().key.mbox, project);
+    await vi.waitFor(() => expect(asked).toBe(11));
+  });
+});
+
 describe("room join end to end over real ctl and the tunnel", () => {
   const project = "github.com/acme/app";
 
@@ -1457,7 +1679,10 @@ describe("room join end to end over real ctl and the tunnel", () => {
     let remote: RoomsRemote | undefined;
     const a = await mk(net, "alice", {
       onLink: (l) => tunnel?.attach(l),
-      roomsCtl: { join: (c, p) => (host as NonNullable<typeof host>).handleJoin(c, p) },
+      roomsCtl: {
+        join: (c, p) => (host as NonNullable<typeof host>).handleJoin(c, p),
+        list: (c, p) => (host as NonNullable<typeof host>).roomsFor(c, p),
+      },
     });
     hostStore = a.store;
     host = rooms();
@@ -1484,8 +1709,14 @@ describe("room join end to end over real ctl and the tunnel", () => {
       agentList: () => [{ id: "claude", command: "claude" }],
       isLive: () => false,
       requestJoin: (mbox, p) => b.svc.requestRoomJoin(mbox, p),
+      requestList: (mbox, p) => b.svc.requestRoomList(mbox, p),
       online: async () => true,
-      local: { hosted: async () => undefined, viewerToken: async () => "", port: () => undefined },
+      local: {
+        hosted: async () => undefined,
+        viewerToken: async () => "",
+        userToken: async () => "",
+        port: () => undefined,
+      },
       push: () => undefined,
       now: () => clock.t,
       joinTimeoutMs: 5000,
@@ -1527,6 +1758,41 @@ describe("room join end to end over real ctl and the tunnel", () => {
       });
       expect(res.status).toBe(200);
       await res.text();
+
+      // The host's rooms arrive over room-list/room-rooms.
+      const created = await fetch(`http://127.0.0.1:${host.port()}/mcp`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${added[0]?.token}`,
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "create_room", arguments: {} },
+        }),
+      });
+      const roomId = /[0-9a-f]{32}/.exec(await created.text())?.[0];
+      clock.t += 31_000;
+      remote.refresh();
+      await vi.waitFor(async () =>
+        expect((await remote?.list())?.rooms[0]?.remote[0]?.rooms.map((r) => r.id)).toEqual([
+          roomId,
+        ]),
+      );
+
+      // Lowering the role: the host tells the member, whose status turns not-allowed.
+      host.onRevoked((login, key) => {
+        const c = a.store.contact(login);
+        if (c) a.svc.notifyRoomDenied(c.mbox, key, "no-role");
+      });
+      a.store.setRole("bob", project, undefined);
+      await host.reconcile();
+      await vi.waitFor(async () =>
+        expect((await remote?.list())?.rooms[0]?.remote[0]?.status).toBe("not-allowed"),
+      );
     } finally {
       remote.close();
       await member.close();

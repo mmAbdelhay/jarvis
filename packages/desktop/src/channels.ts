@@ -77,6 +77,8 @@ export const INVOKE_CHANNELS = {
   // gets turn:new live — kept here so the channel exists to be reached at
   // all.
   listTurns: "turns:list",
+  // I2: the desktop's confirm button for a brain action awaiting the person's yes.
+  brainConfirm: "brain:confirm",
   startVoice: "voice:start",
   stopVoice: "voice:stop",
   getHistory: "history:list",
@@ -271,6 +273,10 @@ export const INVOKE_CHANNELS = {
   filesAccept: "files:accept",
   filesDecline: "files:decline",
   filesList: "files:list",
+  // A2: create is desktop-only; post and the task board are phone-visible too (R-A2-2).
+  roomsCreate: "rooms:create",
+  roomsPost: "rooms:post",
+  roomsTasks: "rooms:tasks",
 } as const satisfies Record<InvokeKey, string>;
 
 /** Method → channel, for every push. */

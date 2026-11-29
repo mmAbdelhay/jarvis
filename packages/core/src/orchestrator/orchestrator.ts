@@ -12,7 +12,18 @@ import {
 } from "../git/messages.js";
 import type { ProviderStatus } from "../providers/types.js";
 import { providerReportText } from "../providers/messages.js";
-import type { Brain, BrainContext, BrainReply, ToolSpec, Turn } from "./types.js";
+import { decide } from "../collab/roles.js";
+import type {
+  Brain,
+  BrainContext,
+  BrainReply,
+  BrainRoom,
+  BrainRooms,
+  BrainRoomsProject,
+  ToolSpec,
+  Turn,
+} from "./types.js";
+import { at, cleanPost, POST_QUOTE_MAX, ROOM_MESSAGES } from "./room-messages.js";
 
 const TOOLS = [
   {
@@ -72,16 +83,103 @@ const TOOLS = [
         '(optional) "yes" to take a fresh reading first — this costs a real API query per account, so only pass it when the user explicitly asks for an up-to-date number',
     },
   },
+  {
+    name: "room.create",
+    description: "Create a new collaboration room on one of the user's projects",
+    inputSchema: {
+      project: "Name of the project, from the list of known projects",
+      title: "a short title for the room, in the user's language",
+    },
+  },
+  {
+    name: "room.invite",
+    description:
+      "Let one of the user's contacts join a project's rooms with their agent (grants the agent-chat role, never more)",
+    inputSchema: {
+      project: "Name of the project, from the list of known projects",
+      login: "the contact's GitHub login",
+    },
+  },
+  {
+    name: "room.post",
+    description: "Post a message, as the user, into one of a project's rooms",
+    inputSchema: {
+      project: "Name of the project, from the list of known projects",
+      room: "(optional) the room's title; leave it out when the project has only one open room",
+      host: "(optional) the contact's GitHub login whose room it is; leave it out for the user's own rooms",
+      text: "the message to post, in the user's own words",
+    },
+  },
+  {
+    name: "room.status",
+    description:
+      "Summarise the user's rooms: the ones they host and their contacts' rooms they joined",
+    inputSchema: {
+      project: "(optional) Name of one project to narrow the summary to",
+    },
+  },
 ] as const satisfies readonly ToolSpec[];
 
 export type ToolName = (typeof TOOLS)[number]["name"];
 
 export const TOOL_NAMES: readonly ToolName[] = TOOLS.map((tool) => tool.name);
 
-type ToolContext = Partial<Pick<Turn, "sessionId" | "agentId" | "model" | "view" | "path">>;
+type ToolContext = Partial<
+  Pick<Turn, "sessionId" | "agentId" | "model" | "view" | "path" | "confirm">
+>;
 
-type ToolResult = { context: ToolContext; error?: string };
-type ToolHandler = (call: ToolCall, language: "ar" | "en") => Promise<ToolResult>;
+/** A confirmable action a tool asks for: `prompt` is the question, `run` the action. */
+type Ask = { kind: "invite" | "post"; prompt: string; run: Pending["run"] };
+type ToolResult = { context: ToolContext; error?: string; ask?: Ask };
+type Origin = "local" | "remote";
+/** What a tool may know about the turn it runs in. `untrusted`: the brain's context carried text
+ *  other people (or agents) wrote — running-session summaries — so a request may not be the
+ *  person's own. */
+type TurnInfo = { origin: Origin; untrusted: boolean };
+type ToolHandler = (call: ToolCall, language: "ar" | "en", turn: TurnInfo) => Promise<ToolResult>;
+
+/**
+ * An action the brain asked for that needs the person's own yes (I2): letting a contact in, or
+ * posting as the person to a contact's room. Only a fresh local turn that is an explicit yes, or
+ * the desktop's confirm button, runs it, so text the brain read (a session summary, a room
+ * message) can never complete it in the same turn.
+ */
+type Pending = {
+  id: string;
+  kind: Ask["kind"];
+  expiresAt: number;
+  run: (language: "ar" | "en") => Promise<string>;
+};
+
+const CONFIRM_TTL_MS = 60_000;
+const YES = new Set([
+  "yes",
+  "yes please",
+  "yes confirm",
+  "yes, confirm",
+  "confirm",
+  "نعم",
+  "نعم أكد",
+  "أجل",
+  "اجل",
+  "أكد",
+  "اكد",
+  "تأكيد",
+  "ايوه",
+  "أيوه",
+  "ايوة",
+  "أيوة",
+]);
+
+/** An explicit yes, in English or Arabic, and nothing else (trailing punctuation aside). */
+export function isExplicitYes(text: string): boolean {
+  const said = text
+    .trim()
+    .toLowerCase()
+    .replace(/[\s.!?،؟]+$/u, "")
+    .replace(/\s+/g, " ");
+  return YES.has(said);
+}
 
 type ToolCall = { name: string; input: Record<string, unknown> };
 
@@ -116,6 +214,9 @@ const MESSAGES = {
     language === "ar" ? `حدث خطأ: ${message}` : `Something went wrong: ${message}`,
 };
 
+const LOGIN = /^[a-z0-9](?:[a-z0-9-]{0,38})$/;
+const MAX_ROOM_NAMES = 5;
+
 function stringInput(input: Record<string, unknown>, key: string): string {
   const value = input[key];
   return typeof value === "string" ? value : "";
@@ -142,6 +243,10 @@ export type OrchestratorOptions = {
     snapshot(): ProviderStatus[];
     refresh(): Promise<void>;
   };
+  /** Rooms (A2): absent when collaboration is off; every room tool then says so. */
+  rooms?: BrainRooms;
+  /** Clock for confirmation expiry; Date.now by default. */
+  now?: () => number;
 };
 
 // Per-turn options (ruling 5): a flag set around a remote turn and cleared
@@ -150,12 +255,27 @@ export type OrchestratorOptions = {
 // no such race. `replyTo` carries a phone-minted turnId through to both
 // the user and assistant turns it produces, so a `turn:new` push can be
 // correlated back to the upload that asked for it (ruling 10).
-export type HandleOptions = { speakAloud?: boolean; replyTo?: string };
+// `origin` (C1): "remote" for a turn that came from a paired phone (typed or spoken). Room tools
+// that change who may reach this laptop refuse remote turns, and only a local turn can confirm a
+// pending action. Absent means local: every remote path sets it.
+// `device` names the paired phone a remote turn came from: pending confirmations are kept per
+// origin (the laptop, each phone), so one origin's turn never replaces or answers another's.
+export type HandleOptions = {
+  speakAloud?: boolean;
+  replyTo?: string;
+  origin?: Origin;
+  device?: string;
+};
+
+const originKey = (options?: HandleOptions): string =>
+  (options?.origin ?? "local") === "local" ? "local" : `remote:${options?.device ?? ""}`;
 
 export class Orchestrator {
   readonly #options: OrchestratorOptions;
   readonly #turns: Turn[] = [];
   readonly #listeners = new Set<(turn: Turn) => void>();
+  readonly #pending = new Map<string, Pending>();
+  #pendingSeq = 0;
 
   constructor(options: OrchestratorOptions) {
     this.#options = options;
@@ -170,26 +290,90 @@ export class Orchestrator {
       ...(options?.replyTo === undefined ? {} : { replyTo: options.replyTo }),
     });
 
+    const origin: Origin = options?.origin ?? "local";
+    const key = originKey(options);
+    // Any turn ends its own origin's pending confirmation; an explicit yes also runs it. A phone
+    // can only ever confirm a post it asked for itself (invites are laptop-only).
+    const pending = this.#pending.get(key);
+    this.#pending.delete(key);
+    if (
+      pending !== undefined &&
+      isExplicitYes(text) &&
+      (origin === "local" || pending.kind === "post")
+    ) {
+      const answer =
+        this.#now() > pending.expiresAt
+          ? ROOM_MESSAGES.confirmExpired(language)
+          : await pending.run(language);
+      return this.#answer(answer, language, {}, options);
+    }
+
+    const brainContext = this.#context();
     let reply: BrainReply;
     try {
-      reply = await this.#options.brain.ask({ text, tools: TOOLS, context: this.#context() });
+      reply = await this.#options.brain.ask({ text, tools: TOOLS, context: brainContext });
     } catch (error) {
       const message = MESSAGES.brainFailed(errorMessage(error), language);
       return this.#answer(message, language, {}, options);
     }
 
+    const turnInfo: TurnInfo = { origin, untrusted: brainContext.sessions.length > 0 };
     let context: ToolContext = {};
-    const notes: string[] = [];
+    const notes: (string | Ask)[] = [];
 
     for (const call of reply.toolCalls ?? []) {
-      const outcome = await this.#runTool(call, language);
+      const outcome = await this.#runTool(call, language, turnInfo);
       if (outcome.error !== undefined) notes.push(outcome.error);
+      if (outcome.ask !== undefined) notes.push(outcome.ask);
       if (Object.keys(outcome.context).length > 0) context = outcome.context;
     }
 
-    const note = notes.join(" ");
+    // One question at a time: two confirmable calls in one reply could hide an injected action
+    // behind the one asked for, so then neither waits for a yes.
+    const asks = notes.filter((n): n is Ask => typeof n !== "string");
+    let said: string[];
+    if (asks.length > 1) {
+      said = [
+        ...notes.filter((n): n is string => typeof n === "string"),
+        ROOM_MESSAGES.oneAtATime(language),
+      ];
+    } else {
+      const ask = asks[0];
+      if (ask !== undefined) context = { ...context, confirm: this.#ask(key, ask) };
+      said = notes.map((n) => (typeof n === "string" ? n : n.prompt));
+    }
+    const note = said.join(" ");
     const spoken = note === "" ? reply.text : `${reply.text} ${note}`.trim();
     return this.#answer(spoken, language, context, options);
+  }
+
+  /**
+   * The desktop's confirm button (I2): runs the pending action `id` when it is still the one
+   * waiting and has not expired. Local only: the channel behind it is desktop-only.
+   */
+  async confirm(id: string, language: "ar" | "en"): Promise<Turn | undefined> {
+    const found = [...this.#pending].find(([, p]) => p.id === id);
+    if (found === undefined) return undefined;
+    const [key, pending] = found;
+    this.#pending.delete(key);
+    const answer =
+      this.#now() > pending.expiresAt
+        ? ROOM_MESSAGES.confirmExpired(language)
+        : await pending.run(language);
+    return this.#answer(answer, language, {}, { speakAloud: false });
+  }
+
+  #now(): number {
+    return (this.#options.now ?? Date.now)();
+  }
+
+  #ask(key: string, ask: Ask): string {
+    this.#pendingSeq += 1;
+    const id = `confirm-${this.#pendingSeq}`;
+    const now = this.#now();
+    for (const [k, p] of this.#pending) if (now > p.expiresAt) this.#pending.delete(k);
+    this.#pending.set(key, { id, kind: ask.kind, expiresAt: now + CONFIRM_TTL_MS, run: ask.run });
+    return id;
   }
 
   transcript(): Turn[] {
@@ -234,6 +418,10 @@ export class Orchestrator {
       "git.diff": (call, language) => this.#gitDiff(call, language),
       "git.commit": (call, language) => this.#gitCommit(call, language),
       "providers.status": (call, language) => this.#providerStatus(call, language),
+      "room.create": (call, language, turn) => this.#roomCreate(call, language, turn.origin),
+      "room.invite": (call, language, turn) => this.#roomInvite(call, language, turn.origin),
+      "room.post": (call, language, turn) => this.#roomPost(call, language, turn),
+      "room.status": (call, language) => this.#roomStatus(call, language),
     };
   }
 
@@ -241,11 +429,11 @@ export class Orchestrator {
     return TOOL_NAMES.some((known) => known === name);
   }
 
-  async #runTool(call: ToolCall, language: "ar" | "en"): Promise<ToolResult> {
+  async #runTool(call: ToolCall, language: "ar" | "en", turn: TurnInfo): Promise<ToolResult> {
     if (!this.#isToolName(call.name)) {
       return { context: {}, error: MESSAGES.unknownTool(call.name, language) };
     }
-    return this.#handlers()[call.name](call, language);
+    return this.#handlers()[call.name](call, language, turn);
   }
 
   #startSession(call: ToolCall, language: "ar" | "en"): { context: ToolContext; error?: string } {
@@ -433,6 +621,210 @@ export class Orchestrator {
       context: {},
       error: providerReportText(this.#options.providers.snapshot(), language),
     };
+  }
+
+  // The project name comes from the model, so it is resolved against the configured projects
+  // (never used as a path or key directly), then to its collab key by the desktop.
+  async #roomProject(
+    call: ToolCall,
+    language: "ar" | "en",
+  ): Promise<{ rooms: BrainRooms; project: string; key: string } | { error: string }> {
+    const rooms = this.#options.rooms;
+    if (rooms === undefined || rooms.available?.() === false) {
+      return { error: ROOM_MESSAGES.unavailable(language) };
+    }
+    const project = stringInput(call.input, "project");
+    if (!Object.hasOwn(this.#options.projects, project)) {
+      return { error: MESSAGES.unknownProject(project, language) };
+    }
+    const key = await rooms.projectKey(project).catch(() => undefined);
+    if (key === undefined) return { error: ROOM_MESSAGES.noKey(project, language) };
+    return { rooms, project, key };
+  }
+
+  async #roomCreate(call: ToolCall, language: "ar" | "en", origin: Origin): Promise<ToolResult> {
+    if (origin === "remote") return { context: {}, error: ROOM_MESSAGES.remoteRefused(language) };
+    const target = await this.#roomProject(call, language);
+    if ("error" in target) return { context: {}, error: target.error };
+    const title = stringInput(call.input, "title").trim();
+    try {
+      await target.rooms.create({ projectKey: target.key, title });
+    } catch (error) {
+      return { context: {}, error: ROOM_MESSAGES.createFailed(errorMessage(error), language) };
+    }
+    return { context: {}, error: ROOM_MESSAGES.created(title, target.project, language) };
+  }
+
+  // R-A2-3: only an existing, active contact; only ever `agent-chat`; a role that already lets
+  // them join is left alone (neither lowered nor raised). A refusal writes nothing. Never from a
+  // phone (C1), and never in the brain's own turn (I2): the person confirms first, and the grant
+  // re-reads the role when it runs (I3).
+  async #roomInvite(call: ToolCall, language: "ar" | "en", origin: Origin): Promise<ToolResult> {
+    if (origin === "remote") return { context: {}, error: ROOM_MESSAGES.remoteRefused(language) };
+    const target = await this.#roomProject(call, language);
+    if ("error" in target) return { context: {}, error: target.error };
+    const raw = stringInput(call.input, "login").trim().replace(/^@/, "");
+    const login = raw.toLowerCase();
+    const shown = raw.slice(0, 39);
+    const contact = LOGIN.test(login) ? target.rooms.contact(login) : undefined;
+    if (contact === undefined) {
+      return { context: {}, error: ROOM_MESSAGES.notContact(shown, language) };
+    }
+    const name = contact.displayLogin;
+    if (contact.state !== "active") {
+      return { context: {}, error: ROOM_MESSAGES.notActive(name, language) };
+    }
+    const current = Object.hasOwn(contact.roles, target.key)
+      ? contact.roles[target.key]
+      : undefined;
+    if (decide(current, "join-room") === "allow") {
+      return { context: {}, error: ROOM_MESSAGES.alreadyInvited(name, target.project, language) };
+    }
+    const { rooms, key, project } = target;
+    const run = async (lang: "ar" | "en"): Promise<string> => {
+      try {
+        const done = await rooms.grantAgentChat({ login, projectKey: key });
+        if (done === "not-contact") return ROOM_MESSAGES.notContact(name, lang);
+        if (done === "not-active") return ROOM_MESSAGES.notActive(name, lang);
+        return done === "already"
+          ? ROOM_MESSAGES.alreadyInvited(name, project, lang)
+          : ROOM_MESSAGES.invited(name, project, lang);
+      } catch (error) {
+        return ROOM_MESSAGES.inviteFailed(errorMessage(error), lang);
+      }
+    };
+    return {
+      context: {},
+      ask: { kind: "invite", prompt: ROOM_MESSAGES.confirmInvite(name, project, language), run },
+    };
+  }
+
+  async #roomPost(call: ToolCall, language: "ar" | "en", turn: TurnInfo): Promise<ToolResult> {
+    const target = await this.#roomProject(call, language);
+    if ("error" in target) return { context: {}, error: target.error };
+    // What is posted is exactly what the question shows (and so what the user said yes to).
+    const text = cleanPost(stringInput(call.input, "text"));
+    if (text === "") return { context: {}, error: ROOM_MESSAGES.emptyPost(language) };
+    if (Array.from(text).length > POST_QUOTE_MAX)
+      return { context: {}, error: ROOM_MESSAGES.postTooLong(language) };
+    let list: BrainRoomsProject[];
+    try {
+      list = await target.rooms.list();
+    } catch (error) {
+      return { context: {}, error: ROOM_MESSAGES.postFailed(errorMessage(error), language) };
+    }
+    const entry = list.find((p) => p.key === target.key);
+    const open: { room: BrainRoom; host?: string }[] = [
+      ...(entry?.hosted?.rooms ?? []).filter((r) => !r.closed).map((room) => ({ room })),
+      ...(entry?.remote ?? []).flatMap((g) =>
+        g.status === "not-allowed"
+          ? []
+          : g.rooms.filter((r) => !r.closed).map((room) => ({ room, host: g.host })),
+      ),
+    ];
+    if (open.length === 0)
+      return { context: {}, error: ROOM_MESSAGES.noRooms(target.project, language) };
+    const names = open
+      .slice(0, MAX_ROOM_NAMES)
+      .map((o) =>
+        o.host === undefined ? `"${o.room.title}"` : `"${o.room.title}" (${at(o.host, language)})`,
+      )
+      .join(", ");
+    const asked = stringInput(call.input, "room").trim();
+    const wanted = asked.toLowerCase();
+    const host = stringInput(call.input, "host").trim().replace(/^@/, "").toLowerCase();
+    const candidates =
+      host === ""
+        ? open
+        : open.filter((o) => o.host !== undefined && o.host.toLowerCase() === host);
+    let pick: { room: BrainRoom; host?: string } | undefined;
+    if (wanted === "") {
+      if (candidates.length > 1)
+        return { context: {}, error: ROOM_MESSAGES.whichRoom(names, language) };
+      pick = candidates[0];
+    } else {
+      const matches = candidates.filter((o) => o.room.title.toLowerCase() === wanted);
+      // A title the user's own room shares with a contact's room means the user's own.
+      const own = matches.filter((o) => o.host === undefined);
+      const chosen = own.length > 0 ? own : matches;
+      if (chosen.length > 1)
+        return { context: {}, error: ROOM_MESSAGES.whichRoom(names, language) };
+      pick = chosen[0];
+      if (pick === undefined) {
+        return {
+          context: {},
+          error: ROOM_MESSAGES.noSuchRoom(asked.slice(0, 80), names, language),
+        };
+      }
+    }
+    if (pick === undefined)
+      return { context: {}, error: ROOM_MESSAGES.noRooms(target.project, language) };
+    const { rooms, key } = target;
+    const { room, host: roomHost } = pick;
+    const send = async (lang: "ar" | "en"): Promise<string> => {
+      try {
+        await rooms.post({
+          projectKey: key,
+          ...(roomHost === undefined ? {} : { host: roomHost }),
+          roomId: room.id,
+          text,
+        });
+      } catch (error) {
+        return ROOM_MESSAGES.postFailed(errorMessage(error), lang);
+      }
+      return ROOM_MESSAGES.posted(room.title, lang);
+    };
+    // A contact's room speaks for the person on someone else's laptop, so it waits for their
+    // yes (I2); so does the user's own room when the brain read untrusted text this turn. A
+    // plain request with nothing else in the prompt posts at once.
+    if (roomHost === undefined && !turn.untrusted) {
+      return { context: {}, error: await send(language) };
+    }
+    return {
+      context: {},
+      ask: {
+        kind: "post",
+        prompt: ROOM_MESSAGES.confirmPost(text, room.title, roomHost, language),
+        run: send,
+      },
+    };
+  }
+
+  async #roomStatus(call: ToolCall, language: "ar" | "en"): Promise<ToolResult> {
+    const rooms = this.#options.rooms;
+    if (rooms === undefined || rooms.available?.() === false)
+      return { context: {}, error: ROOM_MESSAGES.unavailable(language) };
+    const only = stringInput(call.input, "project");
+    let list: BrainRoomsProject[];
+    try {
+      list = await rooms.list();
+    } catch {
+      return { context: {}, error: ROOM_MESSAGES.unavailable(language) };
+    }
+    const shown = list.filter(
+      (p) => (only === "" || p.project === only) && (p.hosted !== undefined || p.remote.length > 0),
+    );
+    if (shown.length === 0) {
+      return {
+        context: {},
+        error:
+          only === "" ? ROOM_MESSAGES.none(language) : ROOM_MESSAGES.projectNone(only, language),
+      };
+    }
+    const lines: string[] = [];
+    for (const p of shown) {
+      if (p.hosted !== undefined) {
+        const open = p.hosted.rooms.filter((r) => !r.closed).length;
+        lines.push(ROOM_MESSAGES.hosted(p.project, open, p.hosted.members, language));
+      } else {
+        lines.push(`${p.project}:`);
+      }
+      for (const g of p.remote) {
+        const open = g.rooms.filter((r) => !r.closed).length;
+        lines.push(ROOM_MESSAGES.remote(g.host, open, g.status, language));
+      }
+    }
+    return { context: {}, error: lines.join(" ") };
   }
 
   async #answer(

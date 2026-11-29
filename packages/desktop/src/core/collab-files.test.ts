@@ -32,7 +32,11 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   };
 });
 
-type Opts = { freeSpace?: (dir: string) => Promise<number>; inactivityMs?: number };
+type Opts = {
+  freeSpace?: (dir: string) => Promise<number>;
+  inactivityMs?: number;
+  minDeadlineMs?: number;
+};
 
 type Person = {
   login: string;
@@ -651,5 +655,51 @@ describe("collab-files: review fixes", () => {
     }
     ab.channel("file").send(JSON.stringify({ x: xfer, done: true }));
     await until(() => b.files.list()[0]?.state === "done");
+  });
+
+  it("while downloading, every frame but the download's own in-order ones counts", async () => {
+    const { b, ab, conv } = await pair();
+    const bytes = randomBytes(FILE_CHUNK_BYTES * 2);
+    const xfer = "K".repeat(22);
+    offerFrom(ab, conv, xfer, bytes);
+    await settle();
+    await b.files.accept({ xfer });
+    const chunk = (n: number) =>
+      JSON.stringify({
+        x: xfer,
+        n,
+        d: bytes.subarray(n * FILE_CHUNK_BYTES, (n + 1) * FILE_CHUNK_BYTES).toString("base64"),
+      });
+    ab.channel("file").send(chunk(0));
+    // Malformed frames count, even mid-download.
+    for (let i = 0; i < FILE_RATE_MAX; i++) {
+      ab.channel("file").send(i % 2 === 0 ? "not json" : JSON.stringify({ y: 1 }));
+    }
+    // Over the limit: an out-of-order frame (which would fail the download) is dropped …
+    ab.channel("file").send(chunk(5));
+    await settle();
+    expect(b.files.list()[0]?.state).not.toBe("failed");
+    // … while the download's own next chunk and done still go through.
+    ab.channel("file").send(chunk(1));
+    ab.channel("file").send(JSON.stringify({ x: xfer, done: true }));
+    await until(() => b.files.list()[0]?.state === "done");
+  });
+
+  it("a download that drips too slowly fails at its deadline", async () => {
+    const { b, ab, conv } = await pair({ inactivityMs: 10_000, minDeadlineMs: 100 });
+    const bytes = randomBytes(40);
+    const xfer = "L".repeat(22);
+    offerFrom(ab, conv, xfer, bytes);
+    await settle();
+    await b.files.accept({ xfer });
+    for (let n = 0; n < bytes.length && b.files.list()[0]?.state !== "failed"; n++) {
+      ab.channel("file").send(
+        JSON.stringify({ x: xfer, n, d: bytes.subarray(n, n + 1).toString("base64") }),
+      );
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    await until(() => b.files.list()[0]?.state === "failed");
+    expect(b.files.list()[0]).toMatchObject({ error: "too slow" });
+    expect(await readdir(join(b.downloads, "alice"))).toEqual([]);
   });
 });
