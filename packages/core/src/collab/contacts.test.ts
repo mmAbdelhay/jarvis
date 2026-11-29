@@ -16,6 +16,8 @@ describe("transition", () => {
     ["active", "block", "blocked"],
     ["blocked", "block", "blocked"],
     ["blocked", "unblock", "removed"],
+    ["pending-outgoing", "receive-request", "active"],
+    ["pending-incoming", "accept-invite", "active"],
     ["active", "accept-invite", "invalid"],
     ["blocked", "receive-request", "blocked"],
     ["active", "remove", "removed"],

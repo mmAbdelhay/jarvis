@@ -26,3 +26,4 @@ export * from "./greeting/scan.js";
 export * from "./collab/types.js";
 export * from "./collab/roles.js";
 export * from "./collab/contacts.js";
+export * from "./collab/handshake.js";

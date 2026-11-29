@@ -7,13 +7,13 @@ const TRANSITIONS: Record<ContactEvent, Record<Current, Outcome>> = {
   "accept-invite": {
     none: "pending-outgoing",
     "pending-outgoing": "invalid",
-    "pending-incoming": "invalid",
+    "pending-incoming": "active",
     active: "invalid",
     blocked: "invalid",
   },
   "receive-request": {
     none: "pending-incoming",
-    "pending-outgoing": "invalid",
+    "pending-outgoing": "active",
     "pending-incoming": "invalid",
     active: "invalid",
     // A block stays silent: the sender learns nothing.

@@ -28,3 +28,9 @@ describe("decide", () => {
     });
   }
 });
+
+describe("decide fail-closed", () => {
+  it("denies an unknown action at runtime", () => {
+    expect(decide("live-edit", "bogus" as unknown as CollabAction)).toBe("deny");
+  });
+});

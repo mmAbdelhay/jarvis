@@ -27,5 +27,5 @@ const MATRIX: Record<CollabAction, readonly [Decision, Decision, Decision, Decis
 
 export function decide(role: Role | undefined, action: CollabAction): Decision {
   if (role === undefined) return D;
-  return MATRIX[action][ROLES.indexOf(role)] ?? D;
+  return MATRIX[action]?.[ROLES.indexOf(role)] ?? D;
 }
