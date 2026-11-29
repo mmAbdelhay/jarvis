@@ -601,6 +601,25 @@ describe("collab service", () => {
         ["bob", undefined],
       ]);
     });
+
+    it("a raise back to agent-chat cancels a queued room-denied for that contact and project only", async () => {
+      const svc = build(fakeGithub(), { revoke: async () => undefined });
+      store.upsertContact({ ...bob, roles: { p: "chat", q: "chat" } });
+      store.upsertContact({ ...bob, login: "carol", displayLogin: "Carol", mbox: "c" });
+      // Not signed in: nothing is sent, so the notices stay queued.
+      svc.notifyRoomDenied("m", "p", "no-role");
+      svc.notifyRoomDenied("m", "q", "no-role");
+      svc.notifyRoomDenied("c", "p", "no-role");
+      expect(store.outbox()).toHaveLength(3);
+      await svc.setRole({ login: "bob", projectId: "p", role: "chat" });
+      expect(store.outbox()).toHaveLength(3);
+      await svc.setRole({ login: "bob", projectId: "p", role: "agent-chat" });
+      const left = store.outbox().map((e) => [e.toMbox, JSON.parse(e.payload).project]);
+      expect(left).toEqual([
+        ["m", "q"],
+        ["c", "p"],
+      ]);
+    });
   });
 
   it("ignores a corrupt token file", async () => {

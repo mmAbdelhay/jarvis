@@ -618,6 +618,28 @@ describe("rooms join, status and messages", () => {
     expect(w.agents.removeServer).toHaveBeenCalled();
   });
 
+  it("ignores room-denied and room-rooms about the host's project from another contact", async () => {
+    const w = world();
+    await w.guest.remote.join({ projectKey: KEY, host: "host" });
+    await vi.waitFor(async () =>
+      expect((await w.guest.remote.list()).rooms[0]?.remote[0]?.rooms).toEqual([]),
+    );
+    w.guest.store.upsertContact(contact("mallory", "b".repeat(32), {}));
+    const mallory = w.guest.store.contact("mallory") as Contact;
+    w.guest.remote.onReply(mallory, { t: "room-denied", project: KEY, reason: "no-role" });
+    w.guest.remote.onReply(mallory, {
+      t: "room-rooms",
+      project: KEY,
+      rooms: [{ id: ROOM, lastSeq: 9, closed: false, lastActivity: "2026-01-01T00:00:00Z" }],
+    });
+    await new Promise((r) => setTimeout(r, 30));
+    expect((await w.guest.remote.list()).rooms[0]?.remote).toEqual([
+      expect.objectContaining({ host: "host", status: "ready", rooms: [] }),
+    ]);
+    expect(w.guest.store.remoteRooms()).toMatchObject([{ hostLogin: "host", status: "joined" }]);
+    expect(w.agents.removeServer).not.toHaveBeenCalled();
+  });
+
   it("asks the host for its rooms after a join and on refresh; shows them in rooms:list", async () => {
     const w = world();
     await w.guest.remote.join({ projectKey: KEY, host: "host" });

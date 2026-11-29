@@ -150,10 +150,20 @@ function toRequest(r: Omit<PendingRequest, "name"> & { name: string | null }): P
   return name === null ? rest : { ...rest, name };
 }
 
+/** An early build of v6 created remote_rooms without `status`; add it in place. */
+function repairV6(db: DatabaseSync): void {
+  const cols = db.prepare("PRAGMA table_info(remote_rooms)").all() as { name: string }[];
+  if (cols.length === 0 || cols.some((c) => c.name === "status")) return;
+  db.exec("ALTER TABLE remote_rooms ADD COLUMN status TEXT NOT NULL DEFAULT 'joined'");
+}
+
 function migrate(db: DatabaseSync): void {
   const row = db.prepare("PRAGMA user_version").get() as { user_version: number } | undefined;
   const version = row?.user_version ?? 0;
-  if (version >= SCHEMA_VERSION) return;
+  if (version >= SCHEMA_VERSION) {
+    repairV6(db);
+    return;
+  }
   db.exec("BEGIN");
   try {
     if (version < 1) {

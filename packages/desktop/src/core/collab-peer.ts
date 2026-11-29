@@ -124,6 +124,8 @@ export type CollabPeer = {
   requestRoomList(mbox: string, project: string): Promise<void>;
   /** Tells a contact its access to `project` is gone (`room-denied`); queued when offline. */
   notifyRoomDenied(mbox: string, project: string, reason: "no-role" | "no-project"): void;
+  /** Drops a still-queued `room-denied` for `project` to `mbox` (access was given back). */
+  cancelRoomDenied(mbox: string, project: string): void;
 };
 
 const CTL_MAX_BYTES = 16 * 1024;
@@ -850,7 +852,7 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
       }
       case "room-list": {
         const c = contactByMbox(link.remote.mbox);
-        if (c?.state !== "active" || !joinAllowed(c.login)) return;
+        if (c?.state !== "active" || !listAllowed(c.login)) return;
         let reply: Ctl;
         try {
           const r = await deps.rooms?.list?.(c, msg.project);
@@ -880,18 +882,23 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
   }
 
   const joinTimes = new Map<string, number[]>();
-  /** 10 room-join per minute per contact. */
-  function joinAllowed(login: string): boolean {
+  const listTimes = new Map<string, number[]>();
+  /** Sliding window of JOIN_MAX per JOIN_WINDOW_MS per contact, one budget per map. */
+  function withinBudget(times: Map<string, number[]>, login: string): boolean {
     const now = deps.now();
-    const mine = (joinTimes.get(login) ?? []).filter((t) => now - t < JOIN_WINDOW_MS);
+    const mine = (times.get(login) ?? []).filter((t) => now - t < JOIN_WINDOW_MS);
     if (mine.length >= JOIN_MAX) {
-      joinTimes.set(login, mine);
+      times.set(login, mine);
       return false;
     }
     mine.push(now);
-    joinTimes.set(login, mine);
+    times.set(login, mine);
     return true;
   }
+  /** 10 room-join per minute per contact. */
+  const joinAllowed = (login: string): boolean => withinBudget(joinTimes, login);
+  /** 10 room-list per minute per contact, apart from joins: a refresh never blocks a join. */
+  const listAllowed = (login: string): boolean => withinBudget(listTimes, login);
 
   function ackTo(
     link: PeerLink,
@@ -1227,6 +1234,18 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
     },
     notifyRoomDenied(mbox, project, reason) {
       enqueue(mbox, { t: "room-denied", project, reason });
+    },
+    cancelRoomDenied(mbox, project) {
+      for (const e of store.outbox()) {
+        if (e.kind !== "room-denied" || e.toMbox !== mbox) continue;
+        let queued: unknown;
+        try {
+          queued = (JSON.parse(e.payload) as { project?: unknown }).project;
+        } catch {
+          continue;
+        }
+        if (queued === project) store.removeOutbox(e.id);
+      }
     },
     isOnline(link) {
       const c = contactByMbox(link.remote.mbox);
