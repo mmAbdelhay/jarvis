@@ -3,6 +3,8 @@
 // one Y.Doc holding one root Y.Text named "t"; an update that touches anything else (another root,
 // a nested type, maps, embeds, formatting, subdocs) is refused before it reaches a doc.
 import { COEDIT_CHUNK_BYTES, COEDIT_MAX_CHUNKS, COEDIT_MAX_DOC_BYTES } from "@jarvis/core";
+
+export { minimalReplace } from "@jarvis/core";
 import * as Y from "yjs";
 
 export const TEXT_KEY = "t";
@@ -125,23 +127,3 @@ export function createReassembler(): {
     clear: () => open.clear(),
   };
 }
-
-/** The single replacement turning `from` into `to`: common prefix and suffix kept. */
-export function minimalReplace(
-  from: string,
-  to: string,
-): { index: number; remove: number; insert: string } {
-  let p = 0;
-  const max = Math.min(from.length, to.length);
-  while (p < max && from.charCodeAt(p) === to.charCodeAt(p)) p++;
-  // Never split a surrogate pair: back off onto its high half.
-  if (p > 0 && isHigh(from.charCodeAt(p - 1))) p--;
-  let s = 0;
-  while (s < max - p && from.charCodeAt(from.length - 1 - s) === to.charCodeAt(to.length - 1 - s))
-    s++;
-  if (s > 0 && isLow(from.charCodeAt(from.length - s))) s--;
-  return { index: p, remove: from.length - p - s, insert: to.slice(p, to.length - s) };
-}
-
-const isHigh = (c: number): boolean => c >= 0xd800 && c <= 0xdbff;
-const isLow = (c: number): boolean => c >= 0xdc00 && c <= 0xdfff;

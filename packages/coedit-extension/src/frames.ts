@@ -1,0 +1,144 @@
+// What the Jarvis daemon sends this extension over the loopback socket, checked before use, and
+// the chunking of big Yjs updates under the frame cap (same scheme as the daemon's coedit-doc).
+import {
+  COEDIT_CHUNK_BYTES,
+  COEDIT_MAX_CHUNKS,
+  COEDIT_MAX_DOC_BYTES,
+  COEDIT_MAX_FILES,
+  COEDIT_MAX_PEOPLE,
+  type CoeditFrame,
+  type CoeditPeer,
+  parseCoeditFrame,
+  validateSharedPath,
+} from "@jarvis/core";
+
+export type EditorSession = {
+  sid: string;
+  root: string;
+  files: string[];
+  role: "owner" | "participant";
+  me: CoeditPeer;
+  peers: CoeditPeer[];
+};
+
+export type FromDaemon =
+  | { t: "ready" }
+  | { t: "sessions"; sessions: EditorSession[] }
+  | Extract<CoeditFrame, { t: "up" | "cur" | "end" }>;
+
+const MAX_SESSIONS = 16;
+const MAX_ROOT_CHARS = 4096;
+const SID = /^[A-Za-z0-9_-]{22}$/;
+const LOGIN = /^[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){0,38}$/;
+
+const isObject = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+
+function peer(v: unknown): CoeditPeer | undefined {
+  if (!isObject(v) || typeof v.login !== "string" || !LOGIN.test(v.login)) return undefined;
+  const c = v.color;
+  if (typeof c !== "number" || !Number.isInteger(c) || c < 0 || c >= COEDIT_MAX_PEOPLE)
+    return undefined;
+  return { login: v.login, color: c };
+}
+
+function session(v: unknown): EditorSession | undefined {
+  if (!isObject(v) || typeof v.sid !== "string" || !SID.test(v.sid)) return undefined;
+  if (typeof v.root !== "string" || v.root.length > MAX_ROOT_CHARS || v.root.includes("\0"))
+    return undefined;
+  if (v.role !== "owner" && v.role !== "participant") return undefined;
+  if (!Array.isArray(v.files) || v.files.length > COEDIT_MAX_FILES) return undefined;
+  const files: string[] = [];
+  for (const f of v.files) {
+    if (!validateSharedPath(f).ok) return undefined;
+    files.push(f as string);
+  }
+  const me = peer(v.me);
+  if (me === undefined || !Array.isArray(v.peers) || v.peers.length > COEDIT_MAX_PEOPLE)
+    return undefined;
+  const peers: CoeditPeer[] = [];
+  for (const p of v.peers) {
+    const ok = peer(p);
+    if (ok === undefined) return undefined;
+    peers.push(ok);
+  }
+  return { sid: v.sid, root: v.root, files, role: v.role, me, peers };
+}
+
+export function parseFromDaemon(text: string): FromDaemon | undefined {
+  let o: unknown;
+  try {
+    o = JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+  if (!isObject(o)) return undefined;
+  if (o.t === "ready") return { t: "ready" };
+  if (o.t === "sessions") {
+    if (!Array.isArray(o.sessions) || o.sessions.length > MAX_SESSIONS) return undefined;
+    const out: EditorSession[] = [];
+    for (const s of o.sessions) {
+      const ok = session(s);
+      if (ok === undefined) return undefined;
+      out.push(ok);
+    }
+    return { t: "sessions", sessions: out };
+  }
+  const f = parseCoeditFrame(text);
+  return f !== undefined && (f.t === "up" || f.t === "cur" || f.t === "end") ? f : undefined;
+}
+
+export const toB64 = (u: Uint8Array): string => Buffer.from(u).toString("base64");
+export const fromB64 = (s: string): Uint8Array => new Uint8Array(Buffer.from(s, "base64"));
+
+export type UpChunk = { d: string; part?: number; of?: number };
+
+export function chunkUpdate(update: Uint8Array): UpChunk[] {
+  if (update.byteLength <= COEDIT_CHUNK_BYTES) return [{ d: toB64(update) }];
+  const of = Math.ceil(update.byteLength / COEDIT_CHUNK_BYTES);
+  const out: UpChunk[] = [];
+  for (let part = 0; part < of; part++) {
+    const slice = update.subarray(part * COEDIT_CHUNK_BYTES, (part + 1) * COEDIT_CHUNK_BYTES);
+    out.push({ d: toB64(slice), part, of });
+  }
+  return out;
+}
+
+/** Joins chunked `up` frames per doc key; a gap or an oversized total drops the partial. */
+export function createReassembler(): { push(key: string, c: UpChunk): Uint8Array | undefined } {
+  const open = new Map<string, { of: number; parts: Uint8Array[]; bytes: number }>();
+  return {
+    push(key, c) {
+      const bytes = fromB64(c.d);
+      if (c.part === undefined || c.of === undefined) {
+        open.delete(key);
+        return bytes;
+      }
+      if (c.of > COEDIT_MAX_CHUNKS) return undefined;
+      let cur = open.get(key);
+      if (c.part === 0) {
+        cur = { of: c.of, parts: [], bytes: 0 };
+        open.set(key, cur);
+      }
+      if (cur === undefined || cur.of !== c.of || cur.parts.length !== c.part) {
+        open.delete(key);
+        return undefined;
+      }
+      cur.parts.push(bytes);
+      cur.bytes += bytes.byteLength;
+      if (cur.bytes > COEDIT_MAX_DOC_BYTES + COEDIT_CHUNK_BYTES) {
+        open.delete(key);
+        return undefined;
+      }
+      if (cur.parts.length < cur.of) return undefined;
+      open.delete(key);
+      const out = new Uint8Array(cur.bytes);
+      let at = 0;
+      for (const p of cur.parts) {
+        out.set(p, at);
+        at += p.byteLength;
+      }
+      return out;
+    },
+  };
+}

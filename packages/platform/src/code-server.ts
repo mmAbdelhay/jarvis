@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { createServer } from "node:net";
 import { spawn } from "node:child_process";
 import { spawnTarget } from "./executable.js";
@@ -77,6 +78,9 @@ export type CodeServerManagerDeps = {
   waitUntilReady: (url: string) => Promise<boolean>;
   userDataDir: string;
   extensionsDir: string;
+  /** Runs once, before the first spawn: installs the bundled jarvis-coedit extension
+   *  (createCodeServerExtensionInstaller). A failure never blocks the editor. */
+  prepare?: () => Promise<void>;
 };
 
 /**
@@ -101,8 +105,16 @@ export function createCodeServerManager(deps: CodeServerManagerDeps): CodeServer
   // promise is also what makes pre-warming free: the click costs nothing
   // beyond whatever is left of a start already under way.
   const starting = new Map<string, Promise<CodeServerResult>>();
+  let prepared: Promise<void> | undefined;
 
   async function start(projectPath: string, folderPath: string): Promise<CodeServerResult> {
+    if (deps.prepare !== undefined) {
+      const prepare = deps.prepare;
+      prepared ??= Promise.resolve()
+        .then(prepare)
+        .catch(() => undefined);
+      await prepared;
+    }
     let port: number;
     let process: CodeServerProcess;
     try {
@@ -315,4 +327,63 @@ export function createRealCodeServerSpawner(
       },
     };
   };
+}
+
+/**
+ * Installs the jarvis-coedit .vsix into Jarvis's own code-server profile: `code-server
+ * --install-extension <vsix> --force` with the same --extensions-dir and --user-data-dir the
+ * spawner uses. A local file, so no marketplace and no network. Resolves however it ends (a
+ * missing binary, a non-zero exit, a timeout that kills it): the editor works without it, only
+ * live co-editing does not.
+ */
+export function createCodeServerExtensionInstaller(
+  env: EnvSource,
+  platform: NodeJS.Platform,
+  opts: {
+    /** The built .vsix, or undefined when there is none (a dev tree that skipped the bundle). */
+    vsix: () => string | undefined;
+    userDataDir: string;
+    extensionsDir: string;
+    timeoutMs?: number;
+    log?: (line: string) => void;
+  },
+): () => Promise<void> {
+  return () =>
+    new Promise<void>((resolve) => {
+      const vsix = opts.vsix();
+      if (vsix === undefined || !existsSync(vsix)) {
+        opts.log?.("jarvis-coedit extension not built; live co-editing in the editor is off");
+        resolve();
+        return;
+      }
+      const resolvedEnv = resolveEnv(env);
+      const target = spawnTarget(
+        "code-server",
+        [
+          "--install-extension",
+          vsix,
+          "--force",
+          "--extensions-dir",
+          opts.extensionsDir,
+          "--user-data-dir",
+          opts.userDataDir,
+        ],
+        resolvedEnv,
+        platform,
+      );
+      const child = spawn(target.file, target.args, {
+        stdio: "ignore",
+        env: resolvedEnv,
+        ...("windowsVerbatimArguments" in target ? { windowsVerbatimArguments: true } : {}),
+      });
+      const timer = setTimeout(() => child.kill(), opts.timeoutMs ?? 60_000);
+      timer.unref();
+      const done = (code: number | null): void => {
+        clearTimeout(timer);
+        if (code !== 0) opts.log?.(`jarvis-coedit extension install failed (${String(code)})`);
+        resolve();
+      };
+      child.on("error", () => done(null));
+      child.on("exit", (code) => done(code));
+    });
 }

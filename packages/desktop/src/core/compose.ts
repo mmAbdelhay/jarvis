@@ -95,6 +95,7 @@ import {
   createBookmarkStore,
   createBrain,
   createCapacityReader,
+  createCodeServerExtensionInstaller,
   createCodeServerManager,
   codeServerKey,
   createDbGateManager,
@@ -325,6 +326,8 @@ export type CoreDeps = {
   webExportDir(): string;
   /** The partyline rooms host bundle (partylineBundlePath). Absent: rooms are off. */
   partylineBundle?(): string;
+  /** The jarvis-coedit .vsix (coeditExtensionPath), installed into code-server on first start. */
+  coeditExtension?(): string;
 };
 
 /** What createCore builds. The Electron host never holds this directly: it
@@ -767,6 +770,12 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     waitUntilReady,
     userDataDir: join(codeServerRoot, "user-data"),
     extensionsDir: join(codeServerRoot, "extensions"),
+    prepare: createCodeServerExtensionInstaller(env, platform, {
+      vsix: () => deps.coeditExtension?.(),
+      userDataDir: join(codeServerRoot, "user-data"),
+      extensionsDir: join(codeServerRoot, "extensions"),
+      log: (line) => console.error(`[coedit] ${line}`),
+    }),
   });
   const editor = createEditorHandlers({
     codeServer,

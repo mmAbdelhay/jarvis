@@ -1,0 +1,17 @@
+{
+  "name": "jarvis-coedit",
+  "displayName": "Jarvis live co-editing",
+  "description": "Live co-editing for Jarvis collaboration sessions. Talks only to the local Jarvis app.",
+  "publisher": "jarvis",
+  "version": "0.1.0",
+  "license": "SEE LICENSE IN THIRD-PARTY-NOTICES.txt",
+  "private": true,
+  "engines": { "vscode": "^1.90.0" },
+  "main": "./extension.js",
+  "activationEvents": ["onStartupFinished"],
+  "extensionKind": ["workspace"],
+  "capabilities": {
+    "untrustedWorkspaces": { "supported": true },
+    "virtualWorkspaces": false
+  }
+}

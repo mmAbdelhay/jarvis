@@ -110,6 +110,13 @@ extraResources:
       - index.mjs
       - LICENSE-partyline
       - hooks/**/*
+  # The jarvis-coedit code-server extension (live co-editing): a .vsix packed by
+  # packages/coedit-extension/scripts/bundle.mjs and installed offline into Jarvis's own
+  # code-server profile on its first start (createCodeServerExtensionInstaller).
+  - from: ../coedit-extension/dist
+    to: coedit-extension
+    filter:
+      - jarvis-coedit.vsix
   # The `jarvisd` launchers (bin/jarvisd for macOS and Linux, bin/jarvisd.cmd
   # for Windows), at Contents/Resources/bin (resources/bin elsewhere). Each
   # finds the app binary it ships beside and runs the CLI script inside

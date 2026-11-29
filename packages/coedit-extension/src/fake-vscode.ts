@@ -1,0 +1,234 @@
+// A small in-memory stand-in for the VS Code API, for the controller tests. applyEdit behaves
+// like the real one in the way that matters here: the document version is captured when the
+// edit is requested, and the edit fails when the user typed in between.
+import type {
+  DecorationOptions,
+  DecorationRenderOptions,
+  DecorationType,
+  Position,
+  Range,
+  Selection,
+  TextDocument,
+  TextDocumentChangeEvent,
+  TextEditor,
+  Uri,
+  VscodeApi,
+} from "./vscode-api.js";
+
+type Listener<T> = (e: T) => unknown;
+
+function emitter<T>() {
+  const ls = new Set<Listener<T>>();
+  return {
+    event: (l: Listener<T>) => {
+      ls.add(l);
+      return { dispose: () => ls.delete(l) };
+    },
+    fire: (e: T) => {
+      for (const l of [...ls]) l(e);
+    },
+  };
+}
+
+export class FakeDoc implements TextDocument {
+  version = 1;
+  isClosed = false;
+  readonly uri: Uri;
+  constructor(
+    path: string,
+    public text: string,
+  ) {
+    this.uri = { scheme: "file", fsPath: path };
+  }
+  getText(): string {
+    return this.text;
+  }
+  positionAt(offset: number): Position {
+    const o = Math.max(0, Math.min(offset, this.text.length));
+    const before = this.text.slice(0, o);
+    const line = before.split("\n").length - 1;
+    return { line, character: o - (before.lastIndexOf("\n") + 1) };
+  }
+  offsetAt(p: Position): number {
+    const lines = this.text.split("\n");
+    let o = 0;
+    for (let i = 0; i < p.line && i < lines.length; i++) o += (lines[i] ?? "").length + 1;
+    return Math.min(o + p.character, this.text.length);
+  }
+}
+
+class FakeRange implements Range {
+  constructor(
+    readonly start: Position,
+    readonly end: Position,
+  ) {}
+}
+
+type Replace = { uri: Uri; range: Range; text: string };
+class FakeWorkspaceEdit {
+  readonly replaces: Replace[] = [];
+  replace(uri: Uri, range: Range, text: string): void {
+    this.replaces.push({ uri, range, text });
+  }
+}
+
+export class FakeEditor implements TextEditor {
+  selections: Selection[] = [];
+  readonly decorations = new Map<string, DecorationOptions[]>();
+  constructor(readonly document: FakeDoc) {}
+  setDecorations(type: DecorationType, ranges: DecorationOptions[]): void {
+    this.decorations.set(type.key, ranges);
+  }
+  select(anchor: number, active: number = anchor): void {
+    const a = this.document.positionAt(anchor);
+    const h = this.document.positionAt(active);
+    this.selections = [{ start: a, end: h, anchor: a, active: h }];
+  }
+}
+
+export function fakeVscode(opts: { files?: Record<string, string>; folders?: string[] } = {}) {
+  const files = new Map(Object.entries(opts.files ?? {}));
+  const docs: FakeDoc[] = [];
+  const editors: FakeEditor[] = [];
+  const changed = emitter<TextDocumentChangeEvent>();
+  const opened = emitter<TextDocument>();
+  const closedE = emitter<TextDocument>();
+  const selection = emitter<{ textEditor: TextEditor }>();
+  const visible = emitter<readonly TextEditor[]>();
+  const types: { key: string; options: DecorationRenderOptions }[] = [];
+  /** When set, applyEdit waits for it before applying (to let a test type in between). */
+  let gate: Promise<void> | undefined;
+  const applied: Replace[][] = [];
+
+  function change(doc: FakeDoc, edits: { start: number; end: number; text: string }[]): void {
+    const sorted = [...edits].sort((x, y) => y.start - x.start);
+    for (const e of sorted) doc.text = doc.text.slice(0, e.start) + e.text + doc.text.slice(e.end);
+    doc.version += 1;
+    changed.fire({
+      document: doc,
+      contentChanges: sorted.map((e) => ({
+        rangeOffset: e.start,
+        rangeLength: e.end - e.start,
+        text: e.text,
+      })),
+    });
+  }
+
+  const api: VscodeApi = {
+    Range: FakeRange,
+    WorkspaceEdit: FakeWorkspaceEdit,
+    Uri: { file: (path: string) => ({ scheme: "file", fsPath: path }) },
+    workspace: {
+      get textDocuments() {
+        return docs.filter((d) => !d.isClosed);
+      },
+      get workspaceFolders() {
+        return (opts.folders ?? []).map((f) => ({ uri: { scheme: "file", fsPath: f } }));
+      },
+      async applyEdit(edit) {
+        const e = edit as FakeWorkspaceEdit;
+        const versions = e.replaces.map((r) => {
+          const d = docs.find((x) => x.uri.fsPath === r.uri.fsPath && !x.isClosed);
+          return { d, v: d?.version };
+        });
+        await (gate ?? Promise.resolve());
+        await Promise.resolve();
+        for (const { d, v } of versions) if (d === undefined || d.version !== v) return false;
+        const doc = versions[0]?.d;
+        if (doc === undefined) return true;
+        applied.push(e.replaces);
+        change(
+          doc,
+          e.replaces.map((r) => ({
+            start: doc.offsetAt(r.range.start),
+            end: doc.offsetAt(r.range.end),
+            text: r.text,
+          })),
+        );
+        return true;
+      },
+      async openTextDocument(uri) {
+        const existing = docs.find((d) => d.uri.fsPath === uri.fsPath && !d.isClosed);
+        if (existing) return existing;
+        const text = files.get(uri.fsPath);
+        if (text === undefined) throw new Error("ENOENT");
+        const d = new FakeDoc(uri.fsPath, text);
+        docs.push(d);
+        opened.fire(d);
+        return d;
+      },
+      onDidChangeTextDocument: changed.event,
+      onDidOpenTextDocument: opened.event,
+      onDidCloseTextDocument: closedE.event,
+    },
+    window: {
+      get visibleTextEditors() {
+        return editors;
+      },
+      createTextEditorDecorationType(options) {
+        const t = { key: `deco${types.length}`, options };
+        types.push(t);
+        return { key: t.key, dispose: () => undefined };
+      },
+      async showTextDocument(doc) {
+        let ed = editors.find((x) => x.document === doc);
+        if (!ed) {
+          ed = new FakeEditor(doc as FakeDoc);
+          editors.push(ed);
+          visible.fire(editors);
+        }
+        return ed;
+      },
+      onDidChangeTextEditorSelection: selection.event,
+      onDidChangeVisibleTextEditors: visible.event,
+    },
+  };
+
+  return {
+    api,
+    docs,
+    editors,
+    types,
+    applied,
+    /** Opens a document as if the user did (fires onDidOpenTextDocument). */
+    open(path: string, text: string): FakeDoc {
+      const d = new FakeDoc(path, text);
+      docs.push(d);
+      opened.fire(d);
+      return d;
+    },
+    show(doc: FakeDoc): FakeEditor {
+      const ed = new FakeEditor(doc);
+      editors.push(ed);
+      visible.fire(editors);
+      return ed;
+    },
+    close(doc: FakeDoc): void {
+      doc.isClosed = true;
+      const i = editors.findIndex((e) => e.document === doc);
+      if (i >= 0) editors.splice(i, 1);
+      closedE.fire(doc);
+    },
+    /** The user types: replace [start, end) with text. */
+    type(doc: FakeDoc, start: number, end: number, text: string): void {
+      change(doc, [{ start, end, text }]);
+    },
+    multi(doc: FakeDoc, edits: { start: number; end: number; text: string }[]): void {
+      change(doc, edits);
+    },
+    select(editor: FakeEditor, anchor: number, active?: number): void {
+      editor.select(anchor, active);
+      selection.fire({ textEditor: editor });
+    },
+    hold(): () => void {
+      let release!: () => void;
+      gate = new Promise<void>((r) => {
+        release = r;
+      });
+      return () => {
+        gate = undefined;
+        release();
+      };
+    },
+  };
+}
