@@ -12,6 +12,12 @@ export default defineConfig({
         new URL("./packages/remote/src/listen.ts", import.meta.url),
       ),
       "@jarvis/remote": fileURLToPath(new URL("./packages/remote/src/index.ts", import.meta.url)),
+      "@jarvis/rendezvous/node": fileURLToPath(
+        new URL("./packages/rendezvous/src/node.ts", import.meta.url),
+      ),
+      "@jarvis/rendezvous": fileURLToPath(
+        new URL("./packages/rendezvous/src/index.ts", import.meta.url),
+      ),
       "@jarvis/wire": fileURLToPath(new URL("./packages/wire/src/index.ts", import.meta.url)),
     },
   },

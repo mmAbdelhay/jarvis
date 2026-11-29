@@ -1,0 +1,52 @@
+# @jarvis/rendezvous
+
+A tiny stateless relay for Jarvis collab. Two daemons connect to
+`wss://<host>/v1/mailbox`, prove they own a mailbox by signing a challenge with
+their Ed25519 device key, and exchange signed WebRTC signaling envelopes. The
+relay stores nothing and never looks inside an envelope (only `to` and the
+64 KiB frame cap).
+
+Protocol: server `{t:"challenge",nonce}`; client `{t:"auth",publicSsh,sig}`
+(signature over `"jarvis-rdv-v1\n"+nonce`); server `{t:"ready",mbox,iceServers}`;
+then `{t:"send",to,id,env}` answered by `{t:"sent",id}` or `{t:"offline",id}`,
+and incoming `{t:"deliver",env}`. Close codes: 4001 replaced, 4003 bad auth,
+4008 auth timeout, 4009 frame too large, 4029 rate limit (30 sends/min),
+4400 malformed frame.
+
+## Self-host (Node)
+
+```
+pnpm --filter @jarvis/rendezvous build   # or: pnpm build
+node packages/rendezvous/dist/node-main.js --host 0.0.0.0 --port 8787
+node packages/rendezvous/dist/node-main.js --ice '[{"urls":"stun:stun.example:3478"}]'
+```
+
+Defaults: `--host 127.0.0.1`, `--port 8787`, STUN `stun:stun.cloudflare.com:3478`.
+Put TLS in front of it for anything beyond a LAN. Then set
+`collab.rendezvousUrl: ws://host:8787/v1/mailbox` in `jarvis.yaml`.
+
+## Cloudflare Worker
+
+`src/worker.ts` is type-checked only (not run in CI). Example `wrangler.toml`
+(wrangler is not a repo dependency; bundle `src/worker.ts` however you prefer):
+
+```toml
+name = "jarvis-rendezvous"
+main = "src/worker.ts"
+compatibility_date = "2026-01-01"
+
+[[durable_objects.bindings]]
+name = "GATEWAY"
+class_name = "Gateway"
+
+[[durable_objects.bindings]]
+name = "MAILBOX"
+class_name = "Mailbox"
+
+[[migrations]]
+tag = "v1"
+new_classes = ["Gateway", "Mailbox"]
+```
+
+Optional secrets `TURN_KEY_ID` and `TURN_KEY_API_TOKEN` add Cloudflare TURN
+credentials to the `iceServers` in `ready`.

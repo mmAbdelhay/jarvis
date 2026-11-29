@@ -1,0 +1,78 @@
+import { describe, expect, it } from "vitest";
+import { type Conn, createRendezvousCore } from "./core.js";
+
+function fakeConn() {
+  const sent: string[] = [];
+  let onMsg: (t: string) => void = () => undefined;
+  let closed: { code: number; reason: string } | undefined;
+  const conn: Conn = {
+    send: (t) => sent.push(t),
+    close: (code, reason) => {
+      closed = { code, reason };
+    },
+    onMessage: (cb) => {
+      onMsg = cb;
+    },
+    onClose: () => undefined,
+  };
+  return { conn, sent, msg: (t: string) => onMsg(t), closed: () => closed };
+}
+
+const MBOX = "a".repeat(32);
+const flush = () => new Promise((r) => setTimeout(r, 0));
+
+function makeCore(clock: { t: number }) {
+  return createRendezvousCore({
+    now: () => clock.t,
+    random: (n) => new Uint8Array(n).fill(7),
+    verify: async (_k, _d, sig) => sig === "good",
+    mailboxOf: (k) => (k === "key" ? MBOX : undefined),
+    iceServers: async () => [],
+  });
+}
+
+describe("rendezvous core", () => {
+  it("rate limit window resets after 60 s of injected time", async () => {
+    const clock = { t: 1000 };
+    const core = makeCore(clock);
+    const c = fakeConn();
+    core.open(c.conn);
+    c.msg(JSON.stringify({ t: "auth", publicSsh: "key", sig: "good" }));
+    await flush();
+    const send = () => c.msg(JSON.stringify({ t: "send", to: "b".repeat(32), id: "i", env: "e" }));
+    for (let i = 0; i < 30; i++) send();
+    await flush();
+    expect(c.closed()).toBeUndefined();
+    clock.t += 60_000;
+    for (let i = 0; i < 30; i++) send();
+    await flush();
+    expect(c.closed()).toBeUndefined();
+    send();
+    await flush();
+    expect(c.closed()?.code).toBe(4029);
+  });
+
+  it("closes 4008 when no auth arrives in time", async () => {
+    const core = createRendezvousCore({
+      now: () => 0,
+      random: (n) => new Uint8Array(n),
+      verify: async () => true,
+      mailboxOf: () => MBOX,
+      iceServers: async () => [],
+      authTimeoutMs: 20,
+    });
+    const c = fakeConn();
+    core.open(c.conn);
+    await new Promise((r) => setTimeout(r, 60));
+    expect(c.closed()?.code).toBe(4008);
+  });
+
+  it("rejects an unparseable public key with 4003", async () => {
+    const core = makeCore({ t: 0 });
+    const c = fakeConn();
+    core.open(c.conn);
+    c.msg(JSON.stringify({ t: "auth", publicSsh: "garbage", sig: "good" }));
+    await flush();
+    expect(c.closed()?.code).toBe(4003);
+  });
+});
