@@ -138,6 +138,7 @@ export type RemoteAccessDeps = {
     | "auditPolicy"
     | "onStatus"
     | "onDeviceDisconnected"
+    | "onDeviceLocked"
     | "onIdleDisabled"
     | "notifyDesktop"
   >;
@@ -148,6 +149,8 @@ export type RemoteAccessDeps = {
   // leave a disconnected phone's followers running forever, but wiring that
   // up is this dep's caller's job, not this file's.
   onDeviceDisconnected(deviceId: string): void;
+  /** B2: one of the device's bridge connections locked (its socket may stay open). */
+  onDeviceLocked?(deviceId: string): void;
   // M9 Task 3: fired only after `revoke()` below has actually revoked the
   // device (never on a plain disconnect, which is what onDeviceDisconnected
   // above is for) — file-upload.ts's UploadStore.revoke reclaims that
@@ -184,9 +187,10 @@ export type RemoteAccess = RemoteControls & {
    *  has ever started (bridge is undefined — the same closed default every
    *  other control answers pre-start). */
   hasSubscriber(channel: string): boolean;
-  /** Whether `deviceId` has an authenticated bridge connection open right now (B2: a phone
-   *  sharing its screen in the background counts as alive while it does). False pre-start. */
-  isDeviceConnected(deviceId: string): boolean;
+  /** Whether `deviceId` has an owner-unlocked bridge connection open right now (B2: a phone
+   *  sharing its screen in the background counts as alive while it does). A connection that
+   *  is open but locked does not count. False pre-start. */
+  isDeviceUnlocked(deviceId: string): boolean;
   /** dispatch.ts's SidecarPublisher — see publishSidecar's own comment,
    *  below, for what it does with the manager's loopback URL. */
   publishSidecar: SidecarPublisher["publish"];
@@ -294,6 +298,7 @@ export function createRemoteAccess(deps: RemoteAccessDeps): RemoteAccess {
           auditPolicy: (channel) => auditPolicyFor(channel, (c) => Object.hasOwn(deps.blobs(), c)),
           onStatus,
           onDeviceDisconnected: deps.onDeviceDisconnected,
+          ...(deps.onDeviceLocked === undefined ? {} : { onDeviceLocked: deps.onDeviceLocked }),
           onIdleDisabled: deps.onIdleDisabled,
           notifyDesktop: (kind, deviceName) => {
             const { title, body } = MESSAGES.remoteSecurityNotice(kind, deps.language, deviceName);
@@ -442,8 +447,8 @@ export function createRemoteAccess(deps: RemoteAccessDeps): RemoteAccess {
     hasSubscriber(channel: string): boolean {
       return bridge?.hasSubscriber(channel) ?? false;
     },
-    isDeviceConnected(deviceId: string): boolean {
-      return bridge?.status().devices.some((d) => d.id === deviceId && d.connected) ?? false;
+    isDeviceUnlocked(deviceId: string): boolean {
+      return bridge?.hasUnlockedConnection(deviceId) ?? false;
     },
     // Phase 0: plain pass-throughs to the bridge's owner store, with the
     // same closed defaults as every other control before the bridge exists.

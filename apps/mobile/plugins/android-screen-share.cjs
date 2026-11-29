@@ -20,9 +20,10 @@ const PERMISSIONS = [
 const IMPORT = "com.oney.WebRTCModule.WebRTCModuleOptions";
 const FLAG = "WebRTCModuleOptions.getInstance().enableMediaProjectionService = true";
 
-// Only the exact assignment counts; a comment or another mention of the name does not.
+// Only the exact assignment as a statement at the start of a line counts; a commented-out
+// line (`//`, ` * `) or another mention of the name does not.
 const ASSIGNMENT =
-  /(WebRTCModuleOptions\.getInstance\(\)\.enableMediaProjectionService[ \t]*=[ \t]*)(true|false)\b/;
+  /^([ \t]*WebRTCModuleOptions\.getInstance\(\)\.enableMediaProjectionService[ \t]*=[ \t]*)(true|false)\b/m;
 const IMPORT_LINE = /^import com\.oney\.WebRTCModule\.WebRTCModuleOptions;?[ \t]*$/m;
 
 /** Adds `import ${IMPORT}` after the package line unless it is already there. */

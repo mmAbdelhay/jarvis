@@ -689,6 +689,37 @@ describe("collab-calls", () => {
     expect(of(bob, "ended")[0]).toMatchObject({ call });
   });
 
+  it("a locked bridge no longer keeps a silent screen-sharing call alive", async () => {
+    const { alice, bob, call } = await ringBob();
+    const phone = "remote:p1";
+    await bob.calls.accept(phone, call);
+    await flush();
+    bridgeUp.add(phone);
+    await bob.calls.state(phone, call, { mic: true, cam: false, screen: true });
+    await beatFor(alice, call, CALL_LIVENESS_MS * 3);
+    expect(of(bob, "ended")).toEqual([]);
+    // The socket stays open but the device locked: the screen keep-alive ends now.
+    bob.calls.ownerLocked(phone);
+    await flush();
+    expect(of(bob, "ended")[0]).toMatchObject({ call });
+  });
+
+  it("a sharer frame naming someone else ends the owner's screen keep-alive", async () => {
+    const { alice, bob, call } = await ringBob();
+    const phone = "remote:p1";
+    await bob.calls.accept(phone, call);
+    await flush();
+    bridgeUp.add(phone);
+    await bob.calls.state(phone, call, { mic: true, cam: false, screen: true });
+    // The arbiter (alice, the creator) hands the slot to herself.
+    (alice.links.get("bob") as PeerLink)
+      .channel("call")
+      .send(JSON.stringify({ t: "sharer", call, login: "alice" }));
+    await flush();
+    await beatFor(alice, call, CALL_LIVENESS_MS * 2);
+    expect(of(bob, "ended")[0]).toMatchObject({ call });
+  });
+
   it("the bridge alone does not keep a call alive without a screen share", async () => {
     const { bob, call } = await ringBob();
     const phone = "remote:p1";
@@ -726,6 +757,54 @@ describe("collab-calls", () => {
     expect(lastUpdate(b)?.phase).toBe("connected");
     expect(of(b, "unpair").map((u) => u.with)).toEqual(["carol"]);
     expect(lastUpdate(a)?.phase).toBe("connected");
+  });
+
+  it("a group fingerprint drop tells the others, so they agree on the share arbiter", async () => {
+    const { a, b, c, call } = await threeWay();
+    // alice (the creator, so the arbiter) sends carol an offer with a forged fingerprint.
+    const sess = of(a, "pair").find((p) => p.with === "carol")?.sess as string;
+    const forged = sdp("evil");
+    const dtls = `sha-256 ${forged.match(/sha-256 (\S+)/)?.[1]?.toLowerCase()}`;
+    const sig = a.key.sign(
+      fingerprintSigningInput({
+        t: "offer",
+        call,
+        sess,
+        dtls: "sha-256 00",
+        from: "alice",
+        to: "carol",
+      }),
+    );
+    (a.links.get("carol") as PeerLink)
+      .channel("call")
+      .send(JSON.stringify({ t: "offer", call, sess, sdp: forged, dtls, sig }));
+    await flush();
+    expect(lastUpdate(c)?.status.alice).toBe("left");
+    expect(b.inbox.map((m) => JSON.parse(m.text))).toContainEqual({
+      t: "left",
+      call,
+      login: "alice",
+    });
+    // carol and bob now both pick bob as the arbiter: carol's share request is granted.
+    expect(await c.calls.state("desktop", call, { mic: true, cam: true, screen: true })).toEqual({
+      ok: true,
+    });
+  });
+
+  it("ignores a left notice about the sender itself or a non-member", async () => {
+    const { b, c, call } = await threeWay();
+    const send = (login: string) =>
+      (c.links.get("bob") as PeerLink)
+        .channel("call")
+        .send(JSON.stringify({ t: "left", call, login }));
+    send("carol");
+    send("zed");
+    await flush();
+    // Nothing changed for bob: alice is still in and grants his share.
+    expect(await b.calls.state("desktop", call, { mic: true, cam: true, screen: true })).toEqual({
+      ok: true,
+    });
+    expect(lastUpdate(b)?.status.alice).toBe("joined");
   });
 
   it("a device reporting its peer connection failed unpairs that peer and ends a 1:1", async () => {

@@ -98,6 +98,8 @@ function CallScreen() {
       appState: AppState,
       // The idle lock pauses while a call is live (it would drop the call's bridge).
       onCallActive: (on) => authSession.setCallActive(on),
+      onCallConfirmed: () => authSession.callConfirmed(),
+      onBeforeLock: (fn) => authSession.onBeforeLock(fn),
     });
   }, [client, authSession, extra, iosPicker]);
   const [view, setView] = useState<CallScreenState>(store.get());

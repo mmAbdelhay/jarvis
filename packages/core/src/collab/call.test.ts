@@ -45,6 +45,7 @@ describe("parseCallFrame", () => {
     state: { t: "state", call: CALL, mic: true, cam: false, screen: false },
     share: { t: "share", call: CALL, on: true },
     sharer: { t: "sharer", call: CALL, login: "bob" },
+    left: { t: "left", call: CALL, login: "carol" },
   };
 
   it.each(Object.entries(valid))("accepts a well-formed %s", (_t, o) => {
@@ -64,6 +65,7 @@ describe("parseCallFrame", () => {
     });
     expect(parseCallFrame(frame({ t: "sharer", call: CALL, login: "-x-" }))).toBeUndefined();
     expect(parseCallFrame(frame({ t: "sharer", call: CALL, login: 1 }))).toBeUndefined();
+    expect(parseCallFrame(frame({ t: "left", call: CALL, login: "" }))).toBeUndefined();
     expect(parseCallFrame(frame({ t: "share", call: CALL, on: "yes" }))).toBeUndefined();
     expect(parseCallFrame(frame({ t: "share", call: CALL, on: true, x: 1 }))).toBeUndefined();
   });

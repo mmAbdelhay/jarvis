@@ -320,6 +320,8 @@ async function openLoaded(opts: Parameters<typeof fakeMedia>[0] = {}, status: un
   const timers: Array<() => void> = [];
   const cleared = new Set<unknown>();
   const callActive: boolean[] = [];
+  const confirmed = { n: 0 };
+  const beforeLock = new Set<() => void>();
   const store = createCallStore({
     client: env.client,
     media: fm.media,
@@ -333,12 +335,19 @@ async function openLoaded(opts: Parameters<typeof fakeMedia>[0] = {}, status: un
     },
     clearTimeout: (h) => cleared.add(h),
     onCallActive: (on) => callActive.push(on),
+    onCallConfirmed: () => {
+      confirmed.n++;
+    },
+    onBeforeLock: (fn) => {
+      beforeLock.add(fn);
+      return () => beforeLock.delete(fn);
+    },
   });
   store.open();
   await flush();
   await answer(env.socket, "call:status", status);
   await answer(env.socket, "collab:contacts", [CONTACT]);
-  return { ...env, ...fm, store, appState, timers, callActive };
+  return { ...env, ...fm, store, appState, timers, callActive, confirmed, beforeLock };
 }
 
 /** Rings, accepts, and answers call:accept with the owner token. */
@@ -655,6 +664,43 @@ describe("createCallStore", () => {
     expect(env.peers[0]?.closed).toBe(true);
     expect(env.streams[0]?.tracks.every((t) => (t as FakeTrack).stopped)).toBe(true);
     expect(env.store.get().banner).toBe("call.end.lost");
+  });
+
+  it("confirms the live call on heartbeat replies, its events and a re-sync — not on a refusal", async () => {
+    const env = await inCall();
+    const start = env.confirmed.n;
+    await push(env.socket, pair());
+    expect(env.confirmed.n).toBe(start + 1);
+    // Another call's event is no confirmation of ours.
+    await push(env.socket, { type: "update", call: view({ call: "c".repeat(22) }) });
+    expect(env.confirmed.n).toBe(start + 1);
+    env.timers.at(-1)?.();
+    await flush();
+    await answer(env.socket, "call:state", { ok: true }, reqs(env.socket, "call:state").length - 1);
+    expect(env.confirmed.n).toBe(start + 2);
+    env.timers.at(-1)?.();
+    await flush();
+    await answer(
+      env.socket,
+      "call:state",
+      { ok: false, error: "unknown-call" },
+      reqs(env.socket, "call:state").length - 1,
+    );
+    expect(env.confirmed.n).toBe(start + 2);
+    expect(env.store.get().active).toBeUndefined();
+  });
+
+  it("hangs up through the before-lock hook while the bridge is still open", async () => {
+    const env = await inCall();
+    await push(env.socket, pair());
+    expect(env.beforeLock.size).toBe(1);
+    for (const fn of env.beforeLock) fn();
+    env.client.lock();
+    await flush();
+    expect(reqs(env.socket, "call:hangup").map(argOf)).toEqual([{ call: CALL }]);
+    expect(env.store.get().active).toBeUndefined();
+    env.store.close();
+    expect(env.beforeLock.size).toBe(0);
   });
 
   it("a dropped bridge gets a 10 s grace before the media goes; a lost beat meanwhile is not the end", async () => {

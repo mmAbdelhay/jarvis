@@ -53,6 +53,9 @@ export type StateFrame = { t: "state"; call: string; mic: boolean; cam: boolean;
 export type ShareFrame = { t: "share"; call: string; on: boolean };
 /** The arbiter's word on who shares now; "" when nobody does. */
 export type SharerFrame = { t: "sharer"; call: string; login: string };
+/** A member dropped `login` from its side of a group call (a failed fingerprint): advisory,
+ *  so the others leave it out of the share-arbiter choice too. */
+export type LeftFrame = { t: "left"; call: string; login: string };
 export type CallFrame =
   | RingFrame
   | AcceptFrame
@@ -62,7 +65,8 @@ export type CallFrame =
   | HangupFrame
   | StateFrame
   | ShareFrame
-  | SharerFrame;
+  | SharerFrame
+  | LeftFrame;
 
 const utf8Bytes = (s: string): number => new TextEncoder().encode(s).length;
 const isLogin = (v: unknown): v is string => typeof v === "string" && LOGIN_RE.test(v);
@@ -189,6 +193,12 @@ export function parseCallFrame(text: string): CallFrame | undefined {
       const login = o.login.toLowerCase();
       if (login !== "" && !isLogin(login)) return undefined;
       return { t: "sharer", call, login };
+    }
+    case "left": {
+      if (!exactKeys(o, ["t", "call", "login"]) || typeof o.login !== "string") return undefined;
+      const login = o.login.toLowerCase();
+      if (!isLogin(login)) return undefined;
+      return { t: "left", call, login };
     }
     default:
       return undefined;

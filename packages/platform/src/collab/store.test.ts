@@ -363,9 +363,44 @@ describe("collab sqlite store", () => {
       s.putCallHistory({ ...row, outcome: "completed" });
       expect(s.callHistory(10)).toHaveLength(3);
       expect(s.callHistory(10)[0]?.outcome).toBe("completed");
+      // Rebuilt on (call, caller): the same call id from another caller is its own row.
+      s.putCallHistory({ ...row, call: "a".repeat(22), caller: "zed", startedAt: 7, endedAt: 8 });
+      expect(s.callHistory(10)).toHaveLength(4);
       s.close();
       // Reopening is a no-op.
-      createSqliteCollabStore(file).close();
+      const again = createSqliteCollabStore(file);
+      expect(again.callHistory(10)).toHaveLength(4);
+      again.close();
+    });
+
+    it("rebuilds an early v7 call_history that has caller but is keyed by call alone", () => {
+      const file = make(6);
+      const raw = new DatabaseSync(file);
+      raw.exec(`
+        CREATE TABLE call_history (call TEXT PRIMARY KEY, caller TEXT NOT NULL,
+          direction TEXT NOT NULL, peer TEXT NOT NULL, members TEXT NOT NULL,
+          kind TEXT NOT NULL, outcome TEXT NOT NULL,
+          startedAt INTEGER NOT NULL, endedAt INTEGER NOT NULL);
+        CREATE INDEX call_history_ended ON call_history (endedAt);
+        CREATE TABLE call_prefs (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+        INSERT INTO call_history VALUES ('${"a".repeat(22)}','gaber','in','gaber','gaber,me','audio','missed',1,2);
+        PRAGMA user_version = 7;
+      `);
+      raw.close();
+      const s = createSqliteCollabStore(file);
+      s.putCallHistory({
+        call: "a".repeat(22),
+        caller: "zed",
+        direction: "in",
+        peer: "zed",
+        members: "zed,me",
+        kind: "audio",
+        outcome: "missed",
+        startedAt: 3,
+        endedAt: 4,
+      });
+      expect(s.callHistory(10).map((r) => r.caller)).toEqual(["zed", "gaber"]);
+      s.close();
     });
 
     for (const version of [1, 2, 3, 4, 5, 6]) {

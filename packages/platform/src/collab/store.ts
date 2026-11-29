@@ -169,11 +169,6 @@ function toRequest(r: Omit<PendingRequest, "name"> & { name: string | null }): P
   return name === null ? rest : { ...rest, name };
 }
 
-/**
- * An early call_history (keyed by `call` alone) lacks `caller`: add it, fill it for incoming
- * calls (the caller is the peer; outgoing rows were our own, kept as ""), and give the
- * upsert's ON CONFLICT (call, caller) the unique index it needs. A no-op on the current shape.
- */
 function hasTable(db: DatabaseSync, name: string): boolean {
   return (
     db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !==
@@ -181,13 +176,52 @@ function hasTable(db: DatabaseSync, name: string): boolean {
   );
 }
 
+const CALL_HISTORY_DDL = `
+  CREATE TABLE IF NOT EXISTS call_history (
+    call TEXT NOT NULL,
+    caller TEXT NOT NULL,
+    direction TEXT NOT NULL,
+    peer TEXT NOT NULL,
+    members TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    outcome TEXT NOT NULL,
+    startedAt INTEGER NOT NULL,
+    endedAt INTEGER NOT NULL,
+    PRIMARY KEY (call, caller)
+  );
+  CREATE INDEX IF NOT EXISTS call_history_ended ON call_history (endedAt);
+`;
+
+/**
+ * An early call_history was keyed by `call` alone and may lack `caller`. Anything but the
+ * current (call, caller) key is rebuilt: the rows are copied into the new table, `caller`
+ * filled for incoming calls (the caller is the peer; outgoing rows were our own, kept as "").
+ * A no-op on the current shape.
+ */
 function guardCallHistoryColumns(db: DatabaseSync): void {
-  const columns = db.prepare("PRAGMA table_info(call_history)").all() as { name: string }[];
-  if (columns.some((c) => c.name === "caller")) return;
+  const columns = db.prepare("PRAGMA table_info(call_history)").all() as {
+    name: string;
+    pk: number;
+  }[];
+  const key = columns
+    .filter((c) => c.pk > 0)
+    .sort((a, b) => a.pk - b.pk)
+    .map((c) => c.name)
+    .join(",");
+  if (key === "call,caller") return;
+  const caller = columns.some((c) => c.name === "caller")
+    ? "caller"
+    : "CASE WHEN direction = 'in' THEN peer ELSE '' END";
   db.exec(`
-    ALTER TABLE call_history ADD COLUMN caller TEXT NOT NULL DEFAULT '';
-    UPDATE call_history SET caller = peer WHERE direction = 'in';
-    CREATE UNIQUE INDEX IF NOT EXISTS call_history_key ON call_history (call, caller);
+    ALTER TABLE call_history RENAME TO call_history_early;
+    DROP INDEX IF EXISTS call_history_ended;
+    DROP INDEX IF EXISTS call_history_key;
+    ${CALL_HISTORY_DDL}
+    INSERT OR IGNORE INTO call_history
+      (call, caller, direction, peer, members, kind, outcome, startedAt, endedAt)
+      SELECT call, ${caller}, direction, peer, members, kind, outcome, startedAt, endedAt
+      FROM call_history_early;
+    DROP TABLE call_history_early;
   `);
 }
 
@@ -318,19 +352,7 @@ function migrate(db: DatabaseSync): void {
     }
     if (version < 7) {
       db.exec(`
-        CREATE TABLE IF NOT EXISTS call_history (
-          call TEXT NOT NULL,
-          caller TEXT NOT NULL,
-          direction TEXT NOT NULL,
-          peer TEXT NOT NULL,
-          members TEXT NOT NULL,
-          kind TEXT NOT NULL,
-          outcome TEXT NOT NULL,
-          startedAt INTEGER NOT NULL,
-          endedAt INTEGER NOT NULL,
-          PRIMARY KEY (call, caller)
-        );
-        CREATE INDEX IF NOT EXISTS call_history_ended ON call_history (endedAt);
+        ${CALL_HISTORY_DDL}
         CREATE TABLE IF NOT EXISTS call_prefs (
           key TEXT PRIMARY KEY,
           value TEXT NOT NULL

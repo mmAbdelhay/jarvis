@@ -573,6 +573,10 @@ export function createCallStore(deps: {
   clearTimeout?: (handle: unknown) => void;
   /** A call started (true) or ended (false) on this phone: the idle lock pauses meanwhile. */
   onCallActive?: (active: boolean) => void;
+  /** The laptop just confirmed the live call (heartbeat reply, call event, re-sync). */
+  onCallConfirmed?: () => void;
+  /** Registers a hook run right before the phone locks itself (returns unsubscribe). */
+  onBeforeLock?: (fn: () => void) => () => void;
 }): CallStore {
   const { client, media } = deps;
   const startTimer = deps.setTimeout ?? ((fn, ms) => setTimeout(fn, ms));
@@ -604,6 +608,7 @@ export function createCallStore(deps: {
   let unsubscribePush: (() => void) | undefined;
   let unsubscribeState: (() => void) | undefined;
   let appStateSub: { remove(): void } | undefined;
+  let unsubscribeBeforeLock: (() => void) | undefined;
   let state = snapshot();
 
   function snapshot(): CallScreenState {
@@ -797,6 +802,7 @@ export function createCallStore(deps: {
       lost();
       return;
     }
+    deps.onCallConfirmed?.();
     for (const p of [...peers.values()]) {
       if (v.status[p.with] === "joined") continue;
       closePeer(p);
@@ -896,6 +902,7 @@ export function createCallStore(deps: {
       const v = r.value;
       if (isRecord(v) && v.ok === false && (v.error === "unknown-call" || v.error === "not-owner"))
         lost();
+      else deps.onCallConfirmed?.();
     }, noop);
   }
 
@@ -1129,7 +1136,10 @@ export function createCallStore(deps: {
     switch (e.type) {
       case "update":
         if (e.call.phase === "ended") views.delete(e.call.call);
-        else views.set(e.call.call, e.call);
+        else {
+          views.set(e.call.call, e.call);
+          if (e.call.call === active?.call) deps.onCallConfirmed?.();
+        }
         emit();
         return;
       case "pair":
@@ -1139,6 +1149,7 @@ export function createCallStore(deps: {
           if (pending > 0 && buffered.length < MAX_BUFFERED) buffered.push(e);
           return;
         }
+        deps.onCallConfirmed?.();
         if (e.type === "pair") onPair(e);
         else if (e.type === "unpair") onUnpair(e);
         else onSignal(e);
@@ -1187,6 +1198,8 @@ export function createCallStore(deps: {
       phase = "loading";
       emit();
       appStateSub = deps.appState?.addEventListener("change", onAppState);
+      // A lock would cut the bridge: hang up first, while the laptop can still hear it.
+      unsubscribeBeforeLock = deps.onBeforeLock?.(hangup);
       attach();
     },
     close() {
@@ -1196,6 +1209,8 @@ export function createCallStore(deps: {
       visible = false;
       appStateSub?.remove();
       appStateSub = undefined;
+      unsubscribeBeforeLock?.();
+      unsubscribeBeforeLock = undefined;
       if (bannerTimer !== undefined) stopTimer(bannerTimer);
       bannerTimer = undefined;
       banner = undefined;

@@ -64,13 +64,16 @@ media is peer-to-peer, the contacts you call learn your IP addresses.
   first; turn the camera on during the call. Leaving the screen or sending the
   app to the background hangs up — except while you share your screen, when
   the call keeps running in the background and keeps receiving call events.
-  The phone's idle lock is paused while a call is live.
+  The phone's idle lock is paused while the daemon keeps confirming the call
+  (for at most 3 hours); back from the background, the lock waits for the
+  re-sync, and a call that ended meanwhile no longer counts. A phone that locks
+  hangs up first, so the daemon hears it.
 - **A call on another device** (or left behind by a crash) shows as "In a call
   on another device" with a **Hang up** button. The device holding a call
   checks in with the daemon every 10 s; after 30 s without a check-in the
   daemon ends the call. A phone sharing its screen in the background (where
   Android pauses its timers) counts as checked in while its bridge stays
-  connected, for up to 2 hours. A phone whose bridge drops gets 10 s to
+  connected and signed in (a locked bridge does not count), for up to 2 hours. A phone whose bridge drops gets 10 s to
   reconnect before it drops the call's media; when it is back (or returns to
   the foreground) it re-syncs and asks the daemon to re-send any peer
   connection it missed. A desktop that loses its daemon drops the media at once.

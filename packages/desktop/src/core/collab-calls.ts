@@ -158,8 +158,8 @@ export type CallsDeps = {
   /** Desktop notification plus phone push; the text is "@login is calling", never more. */
   notify(body: string): void;
   now(): number;
-  /** Whether the device behind a call origin (`remote:<deviceId>`) has its authenticated
-   *  bridge socket connected right now. The desktop origin never counts. */
+  /** Whether the device behind a call origin (`remote:<deviceId>`) has an owner-unlocked
+   *  bridge connection right now (open but locked does not count). The desktop never counts. */
   ownerConnected?(origin: string): boolean;
   verify?(publicSsh: string, data: string, sig: string): boolean;
   randomId?(): string;
@@ -183,6 +183,9 @@ export type CollabCalls = {
   reconcile(): void;
   /** The bridge socket of the device behind `origin` closed: re-check its calls' liveness now. */
   ownerDisconnected(origin: string): void;
+  /** A bridge connection of that device locked: its screen-share keep-alive ends, liveness
+   *  is re-checked now. */
+  ownerLocked(origin: string): void;
   /** Hangs up every call and stops the timers (daemon shutdown). */
   close(): void;
 };
@@ -215,6 +218,9 @@ type Live = {
   stateOut: number[];
   /** Who holds the call's one screen-share slot ("" nobody), as the arbiter last said. */
   sharer: string;
+  /** Members another member dropped (a failed fingerprint, its `left` notice): they no longer
+   *  count for the share arbiter, so every remaining member computes the same one. */
+  excluded: Set<string>;
   /** Our pending request to the arbiter for the slot. */
   shareWait?: { done(r: ShareVerdict): void; promise: Promise<ShareVerdict>; timer: unknown };
 };
@@ -480,8 +486,10 @@ export function createCollabCalls(deps: CallsDeps): CollabCalls {
   /** The member whose daemon grants the screen-share slot: the creator while in the call,
    *  else the smallest joined login (every member computes the same). */
   function arbiter(c: Call): string | undefined {
-    if (c.status[c.caller] === "joined") return c.caller;
-    return c.members.filter((m) => c.status[m] === "joined").sort()[0];
+    const excluded = calls.get(c.id)?.excluded;
+    const eligible = (m: string): boolean => c.status[m] === "joined" && !excluded?.has(m);
+    if (eligible(c.caller)) return c.caller;
+    return c.members.filter(eligible).sort()[0];
   }
 
   function broadcastSharer(live: Live): void {
@@ -535,6 +543,16 @@ export function createCollabCalls(deps: CallsDeps): CollabCalls {
     else if (arb !== undefined) void sendTo(arb, { t: "share", call: c.id, on: false });
   }
 
+  function ownerDisconnected(origin: string): void {
+    for (const live of [...calls.values()]) {
+      if (live.owner?.origin !== origin || live.call.phase !== "connected") continue;
+      if (deps.now() - live.lastBeat < CALL_LIVENESS_MS) continue;
+      if (bridgeKeepsAlive(live, deps.now())) continue;
+      deps.log?.("call: the device holding the call went silent and offline; ending it");
+      apply(live, { t: "local-hangup" });
+    }
+  }
+
   function liveCall(): Live | undefined {
     for (const l of calls.values()) if (l.call.phase !== "ended") return l;
     return undefined;
@@ -560,6 +578,7 @@ export function createCollabCalls(deps: CallsDeps): CollabCalls {
       media: {},
       stateOut: [],
       sharer: "",
+      excluded: new Set(),
     };
   }
 
@@ -657,8 +676,12 @@ export function createCollabCalls(deps: CallsDeps): CollabCalls {
           const c = live.call;
           const others = c.members.filter((m) => m !== c.self && c.status[m] === "joined");
           if (others.length > 1) {
-            // A group: only that member is dropped; the rest of the call goes on.
+            // A group: only that member is dropped; the rest of the call goes on. The others
+            // hear it too, so they all leave it out of the share-arbiter choice as we do.
             void sendTo(from, { t: "hangup", call: c.id });
+            for (const m of others) {
+              if (m !== from) void sendTo(m, { t: "left", call: c.id, login: from });
+            }
             return apply(live, { t: "remote-hangup", from });
           }
           // A forged or swapped fingerprint in a 1:1 ends it as failed (it tells the peer).
@@ -725,7 +748,26 @@ export function createCollabCalls(deps: CallsDeps): CollabCalls {
           return logLimited("sharer-member", from);
         }
         live.sharer = frame.login;
+        // Someone else holds the slot now: our device's screen no longer keeps the call alive.
+        if (frame.login !== c.self) live.ownerScreen = false;
         live.shareWait?.done(frame.login === c.self ? "granted" : "busy");
+        return;
+      }
+      case "left": {
+        const c = live.call;
+        // Advisory only: it changes no one's status or media, just the arbiter choice.
+        // About us: that member dropped us and told us so with a hangup already.
+        if (frame.login === c.self) return;
+        if (c.status[from] !== "joined" || frame.login === from) {
+          return logLimited("left-member", from);
+        }
+        if (!c.members.includes(frame.login)) return logLimited("left-member", from);
+        const before = arbiter(c);
+        live.excluded.add(frame.login);
+        const freed = live.sharer === frame.login;
+        if (freed) live.sharer = "";
+        const after = arbiter(c);
+        if (after === c.self && (before !== after || freed)) broadcastSharer(live);
         return;
       }
     }
@@ -896,14 +938,13 @@ export function createCollabCalls(deps: CallsDeps): CollabCalls {
       }
     },
 
-    ownerDisconnected(origin) {
-      for (const live of [...calls.values()]) {
-        if (live.owner?.origin !== origin || live.call.phase !== "connected") continue;
-        if (deps.now() - live.lastBeat < CALL_LIVENESS_MS) continue;
-        if (bridgeKeepsAlive(live, deps.now())) continue;
-        deps.log?.("call: the device holding the call went silent and offline; ending it");
-        apply(live, { t: "local-hangup" });
+    ownerDisconnected,
+
+    ownerLocked(origin) {
+      for (const live of calls.values()) {
+        if (live.owner?.origin === origin) live.ownerScreen = false;
       }
+      ownerDisconnected(origin);
     },
 
     close() {

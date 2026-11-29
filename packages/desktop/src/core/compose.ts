@@ -1503,6 +1503,10 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       // B2: a silent phone that was sharing its screen is only kept alive by its bridge socket.
       calls.ownerDisconnected(remoteCallOrigin(deviceId));
     },
+    // B2: a locked connection no longer vouches for a silent screen-sharing phone.
+    onDeviceLocked: (deviceId) => {
+      calls.ownerLocked(remoteCallOrigin(deviceId));
+    },
     // M9 Task 3: a revoked device's staged files and quota reservation
     // are reclaimed here — never on a plain disconnect, which leaves them
     // for their own TTL so an explicit retry still finds them.
@@ -2169,10 +2173,9 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     // payload's push kind "call" only makes a tap open the phone's call screen.
     notify: (body) => notifyCollab(body, body, "call"),
     now: () => Date.now(),
-    // Only the authenticated device behind the origin; the desktop origin never matches.
+    // Only the device behind the origin, owner-unlocked; the desktop origin never matches.
     ownerConnected: (origin) =>
-      origin.startsWith("remote:") &&
-      remoteAccess.isDeviceConnected(origin.slice("remote:".length)),
+      origin.startsWith("remote:") && remoteAccess.isDeviceUnlocked(origin.slice("remote:".length)),
     log: (line) => console.error(`[collab] ${line}`),
   });
   const collab = createCollabService({

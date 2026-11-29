@@ -1272,6 +1272,7 @@ describe("dispatch table: collab", () => {
       setDnd: vi.fn(() => ({ dnd: true, calls: [], history: [] })),
       reconcile: vi.fn(),
       ownerDisconnected: vi.fn(),
+      ownerLocked: vi.fn(),
       close: vi.fn(),
     });
     const id = "c".repeat(22);

@@ -196,6 +196,7 @@ function fakeBridge(): { bridge: Bridge; push: ReturnType<typeof vi.fn> } {
     watchingDevices: vi.fn(() => new Set<string>()),
     push,
     hasSubscriber: vi.fn(() => false),
+    hasUnlockedConnection: vi.fn(() => false),
     status: vi.fn(() => CLOSED_STATUS),
     ownerStatus: vi.fn(() => ({ hasPassword: true, passkeys: [] })),
     setOwnerPassword: vi.fn(async () => ({ ok: true as const })),
@@ -649,22 +650,24 @@ describe("createRemoteAccess: hasSubscriber", () => {
   });
 });
 
-describe("createRemoteAccess: isDeviceConnected", () => {
-  it("is false before start, then reads the bridge's per-device connected flag", async () => {
+describe("createRemoteAccess: isDeviceUnlocked", () => {
+  it("is false before start, then asks the bridge for an unlocked connection", async () => {
     const { remoteAccess, bridge } = harness();
-    expect(remoteAccess.isDeviceConnected("d1")).toBe(false);
+    expect(remoteAccess.isDeviceUnlocked("d1")).toBe(false);
     await remoteAccess.start(REMOTE_CONFIG);
-    const device = { id: "d1", name: "Phone", pairedAt: 1, lastSeenAt: 1 };
-    (bridge.status as ReturnType<typeof vi.fn>).mockReturnValue({
-      ...CLOSED_STATUS,
-      devices: [
-        { ...device, connected: true },
-        { ...device, id: "d2", connected: false },
-      ],
-    });
-    expect(remoteAccess.isDeviceConnected("d1")).toBe(true);
-    expect(remoteAccess.isDeviceConnected("d2")).toBe(false);
-    expect(remoteAccess.isDeviceConnected("d3")).toBe(false);
+    (bridge.hasUnlockedConnection as ReturnType<typeof vi.fn>).mockImplementation(
+      (id: string) => id === "d1",
+    );
+    expect(remoteAccess.isDeviceUnlocked("d1")).toBe(true);
+    expect(remoteAccess.isDeviceUnlocked("d2")).toBe(false);
+  });
+
+  it("passes the device lock notice through to its own dep", async () => {
+    const onDeviceLocked = vi.fn();
+    const { remoteAccess, createBridge } = harness({ onDeviceLocked });
+    await remoteAccess.start(REMOTE_CONFIG);
+    createBridge.mock.calls[0]?.[0].onDeviceLocked?.("d1");
+    expect(onDeviceLocked).toHaveBeenCalledWith("d1");
   });
 });
 

@@ -90,6 +90,22 @@ describe("enableMediaProjection", () => {
     expect(out).toContain("import com.oney.WebRTCModule.WebRTCModuleOptions;\n");
   });
 
+  test("a commented-out assignment is ignored: the real one is still added", () => {
+    for (const comment of [
+      "    // WebRTCModuleOptions.getInstance().enableMediaProjectionService = true\n",
+      "    /* WebRTCModuleOptions.getInstance().enableMediaProjectionService = true */\n",
+      "     * WebRTCModuleOptions.getInstance().enableMediaProjectionService = false\n",
+    ]) {
+      const src = KOTLIN.replace("    super.onCreate()\n", `${comment}    super.onCreate()\n`);
+      const out = enableMediaProjection(src, "kt");
+      expect(out).toContain(comment);
+      expect(out).toContain(
+        "    super.onCreate()\n    WebRTCModuleOptions.getInstance().enableMediaProjectionService = true\n",
+      );
+      expect(enableMediaProjection(out, "kt")).toBe(out);
+    }
+  });
+
   test("a mere mention of the name is not taken for the assignment", () => {
     const src = KOTLIN.replace(
       "    super.onCreate()\n",
