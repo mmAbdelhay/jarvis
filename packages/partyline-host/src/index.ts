@@ -81,13 +81,14 @@ export async function createPartyline(opts: PartylineOptions): Promise<Partyline
     throw new Error("partyline-host binds 127.0.0.1 only");
   }
   const teams: Teams = {};
+  let port = 0;
   mkdirSync(dirname(opts.dbPath), { recursive: true });
   const db = new DatabaseSync(opts.dbPath);
   db.exec("PRAGMA journal_mode = WAL");
   const log = new RoomLog({
     all: <Row>(query: string, ...params: SqlValue[]) => db.prepare(query).all(...params) as Row[],
   });
-  // The /app page is not served: empty assets make a 404 of it for every path under /app.
+  // The /app page is not served (answered 404 before handleRequest); the assets are never read.
   const assets = { html: "", css: "", script: "" };
   const listeners = new Map<string, Set<WebSocket>>();
 
@@ -179,7 +180,18 @@ export async function createPartyline(opts: PartylineOptions): Promise<Partyline
 
   const server = createServer(async (request, out) => {
     try {
-      const origin = opts.origin ?? `http://${request.headers.host}`;
+      const origin = opts.origin ?? `http://${request.headers.host ?? `localhost:${port}`}`;
+      const path = new URL(request.url ?? "/", "http://localhost").pathname;
+      // The web page is not shipped, so /app is a plain 404 rather than an empty 200.
+      if (path === "/app" || path.startsWith("/app/")) {
+        await send(new Response("Not found", { status: 404 }), out);
+        return;
+      }
+      const wantsTeams = path === "/mcp" || path === "/api" || path.startsWith("/api/");
+      if (wantsTeams && !Object.values(teams).some((t) => Object.keys(t.members).length > 0)) {
+        await send(new Response("Unauthorized", { status: 401 }), out);
+        return;
+      }
       const response = await handleRequest(
         toWebRequest(request, origin),
         rooms,
@@ -198,33 +210,40 @@ export async function createPartyline(opts: PartylineOptions): Promise<Partyline
       }
     }
   });
-  const sockets = new WebSocketServer({ noServer: true });
+  const sockets = new WebSocketServer({ noServer: true, maxPayload: 4096 });
   server.on("upgrade", (request, socket, head) => {
-    const match = matchSocketPath(new URL(request.url ?? "/", "http://localhost"));
-    const key = match ? roomKey(match.team, match.roomId) : null;
-    if (!match || !key || !log.exists(key)) {
-      socket.end("HTTP/1.1 404 Not Found\r\n\r\n");
-      return;
-    }
-    if (log.isClosed(key)) {
-      socket.end("HTTP/1.1 410 Gone\r\n\r\n");
-      return;
-    }
-    sockets.handleUpgrade(request, socket, head, (ws) => {
-      const set = listeners.get(key) ?? new Set<WebSocket>();
-      set.add(ws);
-      listeners.set(key, set);
-      const catchUp = formatCatchUp(match.roomId, match.since, log.lastSeq(key));
-      if (catchUp) {
-        ws.send(catchUp);
+    socket.on("error", () => socket.destroy());
+    try {
+      const match = matchSocketPath(new URL(request.url ?? "/", "http://localhost"));
+      const key = match ? roomKey(match.team, match.roomId) : null;
+      if (!match || !key || !log.exists(key)) {
+        socket.end("HTTP/1.1 404 Not Found\r\n\r\n");
+        return;
       }
-      ws.on("close", () => {
-        set.delete(ws);
-        if (set.size === 0) {
-          listeners.delete(key);
+      if (log.isClosed(key)) {
+        socket.end("HTTP/1.1 410 Gone\r\n\r\n");
+        return;
+      }
+      sockets.handleUpgrade(request, socket, head, (ws) => {
+        // An oversize or malformed frame makes ws emit an error; unhandled, it would crash the daemon.
+        ws.on("error", () => ws.terminate());
+        const set = listeners.get(key) ?? new Set<WebSocket>();
+        set.add(ws);
+        listeners.set(key, set);
+        const catchUp = formatCatchUp(match.roomId, match.since, log.lastSeq(key));
+        if (catchUp) {
+          ws.send(catchUp);
         }
+        ws.on("close", () => {
+          set.delete(ws);
+          if (set.size === 0) {
+            listeners.delete(key);
+          }
+        });
       });
-    });
+    } catch {
+      socket.destroy();
+    }
   });
 
   sweepRooms();
@@ -235,10 +254,13 @@ export async function createPartyline(opts: PartylineOptions): Promise<Partyline
     server.listen(opts.port, opts.host, resolve);
   });
   const address = server.address();
-  if (!address || typeof address === "string") {
-    throw new Error("partyline-host: no listening address");
+  if (!address || typeof address === "string" || address.address !== "127.0.0.1") {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    db.close();
+    throw new Error("partyline-host: server is not bound to 127.0.0.1");
   }
 
+  port = address.port;
   const teamOf = (team: string): { members: Record<string, string> } => {
     const found = teams[team];
     if (!found) {
@@ -277,9 +299,18 @@ export async function createPartyline(opts: PartylineOptions): Promise<Partyline
     },
     async close() {
       clearInterval(sweeper);
-      for (const client of sockets.clients) {
+      const clients = [...sockets.clients];
+      for (const client of clients) {
         client.close(1001);
       }
+      // A stalled peer never finishes the close handshake, so cut it after a short grace period.
+      const cut = setTimeout(() => {
+        for (const client of clients) {
+          client.terminate();
+        }
+      }, 200);
+      await new Promise<void>((resolve) => sockets.close(() => resolve()));
+      clearTimeout(cut);
       server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));
       db.close();

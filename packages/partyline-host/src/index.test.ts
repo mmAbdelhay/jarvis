@@ -107,8 +107,78 @@ describe("partyline-host", () => {
   });
 
   it("serves no /app page", async () => {
-    const res = await fetch(`http://127.0.0.1:${pl.port}/app`);
-    expect(await res.text()).toBe("");
+    expect((await fetch(`http://127.0.0.1:${pl.port}/app`)).status).toBe(404);
+    expect((await fetch(`http://127.0.0.1:${pl.port}/app/app.js`)).status).toBe(404);
+  });
+
+  it("answers 401 to /mcp while no team has a member", async () => {
+    const empty = await createPartyline({ dbPath: join(dir, "e.db"), host: "127.0.0.1", port: 0 });
+    empty.addTeam("t1");
+    expect((await rpc(empty.port, "0".repeat(64), "initialize", init)).status).toBe(401);
+    await empty.close();
+  });
+
+  it("rejects a non-loopback host", async () => {
+    await expect(
+      createPartyline({ dbPath: join(dir, "n.db"), host: "0.0.0.0" as "127.0.0.1", port: 0 }),
+    ).rejects.toThrow(/127\.0\.0\.1/);
+  });
+
+  it("survives bad websocket frames and a rejected upgrade", async () => {
+    const created = await call(token, "create_room", {});
+    const room = /[0-9a-f]{32}/.exec(created)?.[0] as string;
+    const url = `ws://127.0.0.1:${pl.port}/t/j-test/rooms/${room}/ws`;
+    const big = new WebSocket(url);
+    await new Promise((r) => big.once("open", r));
+    big.on("error", () => {});
+    big.send("x".repeat(10_000));
+    await new Promise((r) => big.once("close", r));
+    const bad = new WebSocket(url);
+    await new Promise((r) => bad.once("open", r));
+    bad.on("error", () => {});
+    // A masked text frame (opcode 1) holding invalid UTF-8, written raw.
+    (bad as unknown as { _socket: import("node:net").Socket })._socket.write(
+      Buffer.from([0x81, 0x82, 0, 0, 0, 0, 0xff, 0xfe]),
+    );
+    await new Promise((r) => bad.once("close", r));
+    const missing = new WebSocket(`ws://127.0.0.1:${pl.port}/t/j-test/rooms/${"0".repeat(32)}/ws`);
+    const status = await new Promise<number>((resolve) => {
+      missing.on("error", () => {});
+      missing.once("unexpected-response", (_req, res) => resolve(res.statusCode ?? 0));
+    });
+    expect(status).toBe(404);
+    const ok = new WebSocket(`${url}?since=0`);
+    await new Promise((r) => ok.once("open", r));
+    ok.close();
+    expect((await rpc(pl.port, token, "initialize", init)).status).toBe(200);
+  });
+
+  it("close() resolves fast with a websocket open, and the client sees 1001", async () => {
+    const other = await createPartyline({ dbPath: join(dir, "c.db"), host: "127.0.0.1", port: 0 });
+    other.addTeam("t1");
+    const t = other.addMember("t1", "a-b");
+    const res = await fetch(`http://127.0.0.1:${other.port}/mcp`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${t}`,
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "create_room", arguments: {} },
+      }),
+    });
+    const room = /[0-9a-f]{32}/.exec(await res.text())?.[0] as string;
+    const ws = new WebSocket(`ws://127.0.0.1:${other.port}/t/t1/rooms/${room}/ws`);
+    await new Promise((r) => ws.once("open", r));
+    const closed = new Promise<number>((r) => ws.once("close", (c) => r(c)));
+    const started = Date.now();
+    await other.close();
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(await closed).toBe(1001);
   });
 
   it("honours a fixed origin", async () => {
