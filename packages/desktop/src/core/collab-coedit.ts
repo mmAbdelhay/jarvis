@@ -659,9 +659,11 @@ export function createCoedit(deps: CoeditDeps): Coedit {
     };
   }
 
+  // Push bodies (M4) never name a file or project: they leave the machine. The status lists the file.
   function conflict(o: Owned, od: OwnedDoc, body: string): void {
     o.conflicts.add(od.rel);
-    deps.notify(body);
+    log(`${od.rel}: ${body}`);
+    deps.notify(`Live session: a shared file ${body}`);
     changed();
   }
 
@@ -669,7 +671,7 @@ export function createCoedit(deps: CoeditDeps): Coedit {
     if (od.gone) return;
     od.gone = true;
     clearTimeout(od.timer);
-    conflict(o, od, `Live session: ${od.rel} ${why} outside the session; it is no longer saved`);
+    conflict(o, od, `${why} outside the session; it is no longer saved`);
   }
 
   /** Folds the disk text `d` into the doc: the change since the last read or write, applied as an
@@ -708,12 +710,7 @@ export function createCoedit(deps: CoeditDeps): Coedit {
       if (remove > 0) ytext.delete(at, remove);
       if (insert !== "") ytext.insert(at, insert);
     }, DISK);
-    if (t !== l)
-      conflict(
-        o,
-        od,
-        `Live session: ${od.rel} was changed on disk during the session; the change was merged`,
-      );
+    if (t !== l) conflict(o, od, "was changed on disk during the session; the change was merged");
   }
 
   const insideRoot = (o: Owned, real: string): boolean => {
@@ -964,7 +961,7 @@ export function createCoedit(deps: CoeditDeps): Coedit {
       // Failing again this soon: rebuilding over and over helps nobody, so the session ends.
       log(`${od.rel} keeps failing; ending the live session`);
       o.problems.set(od.rel, "error");
-      deps.notify(`Your live session on ${o.project} ended: a shared file kept failing`);
+      deps.notify("Your live session ended: a shared file kept failing");
       void endOwned(o);
       return;
     }
@@ -1290,7 +1287,7 @@ export function createCoedit(deps: CoeditDeps): Coedit {
       if (invitesNoted.size >= MAX_INVITE_NOTES) invitesNoted.clear();
       invitesNoted.add(once);
       inviteNotedAt.set(c.mbox, t);
-      deps.notify(`@${c.displayLogin} invited you to a live session on ${f.project}`);
+      deps.notify(`@${c.displayLogin} invited you to a live session`);
     }
     changed();
   }
@@ -1317,9 +1314,10 @@ export function createCoedit(deps: CoeditDeps): Coedit {
     if (wasJoining) j.settle?.({ ok: false, reason: "ended" });
     if (note !== undefined) deps.notify(note);
     if (j.held.length > 0) {
-      // No editor took it back: the user hears which files lost edits.
+      // No editor took it back: the user hears that edits were lost; the log names the files.
       const files = [...new Set(j.held.map((h) => h.rel))].join(", ");
-      deps.notify(`Edits to ${files} in @${j.ownerDisplay}'s live session were not taken`);
+      deps.notify(`Some edits in @${j.ownerDisplay}'s live session were not taken`);
+      log(`edits to ${files} were not taken`);
       log(`dropped edits with no editor to take them back (${j.held.length})`);
     }
     sessionsChanged();

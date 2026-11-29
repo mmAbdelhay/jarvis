@@ -558,6 +558,11 @@ describe("coedit host: disk", () => {
       expect(ed.getText("t").toString()).toBe("// line1\nline2\nLINE3\n");
     });
     expect(c.status().owned[0]?.conflicts).toEqual(["src/a.ts"]);
+    // Pushes leave the machine: they never name the file (the status does).
+    expect(notes).toContain(
+      "Live session: a shared file was changed on disk during the session; the change was merged",
+    );
+    expect(notes.some((n) => n.includes("a.ts"))).toBe(false);
     await vi.waitFor(() => expect(disk("src/a.ts")).toBe("// line1\nline2\nLINE3\n"), {
       timeout: 2000,
     });
@@ -698,7 +703,9 @@ describe("coedit participant", () => {
       projectKey: KEY,
       files: ["src/a.ts"],
     });
-    expect(bobNotes.some((n) => n.includes("@alice") && n.includes(KEY))).toBe(true);
+    // The project key comes from the contact and is never pushed (M4).
+    expect(bobNotes).toContain("@alice invited you to a live session");
+    expect(bobNotes.some((n) => n.includes(KEY))).toBe(false);
   });
 
   it("joins, mirrors the docs for its editor, and edits land on the owner's disk only", async () => {
@@ -2370,7 +2377,7 @@ describe("coedit: fix round 6 (binding generations, lost text)", () => {
     );
     e1.closed();
     fromAlice.deliver({ t: "end", sid });
-    expect(notes.some((n) => /Edits to src\/a\.ts .* were not taken/.test(n))).toBe(true);
+    expect(notes).toContain("Some edits in @alice's live session were not taken");
   });
 
   it("queue cap: past it the editor is told to wait and nothing is taken or dropped", async () => {
