@@ -531,6 +531,22 @@ desktop panel.
   `session.kill` still acts in the same turn. Session summaries in the prompt
   are fenced and marked as untrusted data, which lowers but does not remove
   the chance that text an agent printed steers the brain.
+- **Descoped: a phone delegation certificate.** A paired phone signals calls
+  and acts on contacts through its own laptop (ruling R-B2-1); contacts see
+  the laptop's device key, never a key of the phone's own, so a contact
+  cannot tell which of your devices acted. A per-phone certificate signed by
+  the device key is not built.
+- **Descoped: a full contact-action audit.** Instead a minimal one is kept:
+  `~/.config/jarvis/collab/audit.log` (0600, one rotation at 5 MiB, the same
+  writer as the remote audit log) gets one line per contact add (invite
+  accepted, request approved or declined), remove, block and role change,
+  room join and leave, work card approved or rejected (an edit card's diff is
+  applied on approve), call placed or accepted, file accepted, and co-edit
+  seat granted, revoked or taken — whether it came from the desktop or which
+  paired phone, by channel name, contact login and the card, session,
+  transfer or call id, with its outcome. Actions a contact takes on its own
+  side, and what arrives without a decision here, are not logged. In scope is
+  any line carrying a message, a diff, a path, an invite link or a token.
 
 ## What is not in scope
 

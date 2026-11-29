@@ -35,6 +35,7 @@ import { createBroadcaster, type Broadcaster, type PushSink } from "../broadcast
 import { createHostLink, type DesktopHost } from "./host-link.js";
 import { faviconIntake, type FaviconIntake } from "./favicon-intake.js";
 import { createDispatchTable, type DispatchTable, remoteCallOrigin } from "../dispatch.js";
+import { withCollabAudit } from "../collab-audit.js";
 import { createCollabCalls } from "./collab-calls.js";
 import { type ChatService, createChatService } from "./collab-chat.js";
 import { createFilesService, type FilesService } from "./collab-files.js";
@@ -66,7 +67,7 @@ import {
   TRANSCRIBE_TIMEOUT_MS,
   type VoiceUploadDeps,
 } from "../voice-upload.js";
-import { createBridge, PUSH_TTL_SECONDS } from "@jarvis/remote";
+import { createAuditLog, createBridge, PUSH_TTL_SECONDS } from "@jarvis/remote";
 import {
   buildWebManifest,
   createSidecarProxy,
@@ -2486,7 +2487,15 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     console.error(`[collab] start failed: ${errorMessage(error)}`);
   });
 
-  const dispatch = createDispatchTable({
+  // Slice-1 M2: contact-facing actions get a line in collab/audit.log (collab-audit.ts).
+  const collabAudit = createAuditLog({
+    fs: nodeFs,
+    path: join(homedir(), ".config/jarvis/collab/audit.log"),
+    now: Date.now,
+    enforceFileModes: remoteEnforceFileModes,
+    onError: (detail) => console.error(`[collab] audit log failed: ${detail}`),
+  });
+  const dispatchTable = createDispatchTable({
     collab,
     collabProjects,
     rooms: roomsRemoteRef,
@@ -2560,6 +2569,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     // Phase 1: remote:openWebClient's system browser (dispatch.ts).
     openExternal: (url) => host.openExternal(url),
   });
+  const dispatch = withCollabAudit(dispatchTable, (event) => collabAudit.record(event));
 
   // The desktop side of handleUtterance's UtteranceDeps: everything after
   // transcribe() itself lives in voice-turn.ts now, shared with the

@@ -185,6 +185,7 @@ checking an invite fetches your public signing keys from GitHub to verify it.
 | Device key (private) | `~/.config/jarvis/collab/device-key.pem`, mode 0600 |
 | GitHub token | `~/.config/jarvis/collab/github-token.json`, mode 0600 |
 | Contacts and issued invites | `~/.config/jarvis/collab.db` (next to `jarvis.yaml`, not inside `collab/`) |
+| Audit of your contact actions (who, which channel, outcome; never content) | `~/.config/jarvis/collab/audit.log`, mode 0600 |
 
 Signing out deletes the token. The device key stays so the same key is reused
 the next time you sign in.
