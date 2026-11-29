@@ -621,6 +621,106 @@ export const STRINGS = {
   "collab.err.request": { en: "Couldn't update that request.", ar: "تعذّر تحديث هذا الطلب." },
   "collab.err.check": { en: "Couldn't check that invite.", ar: "تعذّر التحقق من هذه الدعوة." },
   "collab.err.add": { en: "Couldn't add that contact.", ar: "تعذّرت إضافة جهة الاتصال هذه." },
+  // Working together (B3): cards from contacts, shares. Contacts' text is
+  // only ever interpolated into these, never translated.
+  "work.title": { en: "Working together", ar: "العمل معًا" },
+  "work.open": { en: "Working together", ar: "العمل معًا" },
+  "work.empty": { en: "No requests from contacts.", ar: "لا توجد طلبات من جهات الاتصال." },
+  "work.cards": { en: "Requests", ar: "الطلبات" },
+  "work.msgFrom": {
+    en: "@{login} asks your agent ({project})",
+    ar: "\u2066@{login}\u2069 يسأل وكيلك ({project})",
+  },
+  "work.editFrom": {
+    en: "@{login} proposes an edit ({project}): {title}",
+    ar: "\u2066@{login}\u2069 يقترح تعديلًا ({project}): {title}",
+  },
+  "work.agentReply": { en: "Your agent's reply", ar: "رد وكيلك" },
+  "work.waiting": { en: "Waiting for your agent…", ar: "بانتظار وكيلك…" },
+  "work.approve": { en: "Approve", ar: "قبول" },
+  "work.reject": { en: "Reject", ar: "رفض" },
+  "work.apply": { en: "Apply", ar: "تطبيق" },
+  "work.sendReply": { en: "Send reply", ar: "إرسال الرد" },
+  "work.replyMore": {
+    en: "The agent added more since this reply.",
+    ar: "أضاف الوكيل المزيد بعد هذا الرد.",
+  },
+  "work.refreshReply": { en: "Refresh", ar: "تحديث" },
+  "work.decline": { en: "Decline", ar: "رفض" },
+  "work.truncated": {
+    en: "Open on the laptop to review the whole change.",
+    ar: "افتحه على الحاسوب لمراجعة التغيير كاملًا.",
+  },
+  "work.sensitive": {
+    en: "Can run code or change how the repository behaves:",
+    ar: "قد يشغّل شيفرة أو يغيّر سلوك المستودع:",
+  },
+  "work.editOnLaptop": {
+    en: "To change the diff before applying, use your laptop.",
+    ar: "لتغيير الفرق قبل تطبيقه، استخدم حاسوبك.",
+  },
+  "work.state.sent": { en: "Reply sent", ar: "أُرسل الرد" },
+  "work.state.rejected": { en: "Rejected", ar: "مرفوض" },
+  "work.state.applied": { en: "Applied", ar: "طُبّق" },
+  "work.state.failed": { en: "Failed", ar: "فشل" },
+  "work.state.expired": { en: "Expired", ar: "انتهت صلاحيته" },
+  "work.state.applying": { en: "Applying…", ar: "جارٍ التطبيق…" },
+  "work.state.waitingIdle": {
+    en: "Waiting for the agent to be idle…",
+    ar: "بانتظار أن يتفرّغ الوكيل…",
+  },
+  "work.state.ended": { en: "Agent session ended", ar: "انتهت جلسة الوكيل" },
+  "work.sharing": {
+    en: "Sharing {title} with @{login}",
+    ar: "تتم مشاركة {title} مع \u2066@{login}\u2069",
+  },
+  "work.stopSharing": { en: "Stop sharing", ar: "إيقاف المشاركة" },
+  "work.viewingTitle": { en: "Shared with you", ar: "تمت مشاركته معك" },
+  "work.viewingFrom": {
+    en: "@{login} shares {title}",
+    ar: "\u2066@{login}\u2069 يشارك {title}",
+  },
+  "work.viewOnly": { en: "View only", ar: "للعرض فقط" },
+  "work.stopped": { en: "Sharing stopped", ar: "توقفت المشاركة" },
+  "work.watch": { en: "Watch", ar: "مشاهدة" },
+  "work.hide": { en: "Hide", ar: "إخفاء" },
+  "work.stopViewing": { en: "Stop viewing", ar: "إيقاف المشاهدة" },
+  "work.err.load": { en: "Couldn't read requests.", ar: "تعذّرت قراءة الطلبات." },
+  "work.fail.no-role": {
+    en: "They no longer have a role that allows this.",
+    ar: "لم يعد لديهم دور يسمح بذلك.",
+  },
+  "work.fail.not-pending": { en: "This was already handled.", ar: "تمت معالجة هذا بالفعل." },
+  "work.fail.unknown-session": { en: "That session is gone.", ar: "تلك الجلسة لم تعد موجودة." },
+  "work.fail.start-failed": {
+    en: "Couldn't start an agent for this project.",
+    ar: "تعذّر تشغيل وكيل لهذا المشروع.",
+  },
+  "work.fail.does-not-apply": {
+    en: "The diff does not apply to your working tree.",
+    ar: "لا يمكن تطبيق الفرق على شجرة العمل لديك.",
+  },
+  "work.fail.not-a-repo": {
+    en: "The project folder is not the root of a git repository.",
+    ar: "مجلد المشروع ليس جذر مستودع git.",
+  },
+  "work.fail.refused": {
+    en: "The diff was refused as unsafe.",
+    ar: "رُفض الفرق لأنه غير آمن.",
+  },
+  "work.fail.offline": {
+    en: "They are not reachable right now.",
+    ar: "لا يمكن الوصول إليهم الآن.",
+  },
+  "work.fail.not-claude": {
+    en: "Messages only go to a Claude Code agent; this project's agent is not one.",
+    ar: "تُرسل الرسائل إلى وكيل Claude Code فقط، ووكيل هذا المشروع ليس كذلك.",
+  },
+  "work.fail.stale": {
+    en: "The reply changed since you read it. Read it again before sending.",
+    ar: "تغيّر الرد منذ قرأته. اقرأه مجددًا قبل الإرسال.",
+  },
+  "work.fail.generic": { en: "That didn't work.", ar: "لم ينجح ذلك." },
   "collab.fail.malformed": {
     en: "That isn't a complete Jarvis invite link.",
     ar: "هذا ليس رابط دعوة Jarvis كاملاً.",

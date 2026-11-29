@@ -118,6 +118,10 @@ export const REMOTE_PUSH_POLICY: {
   "collab:update": { kind: "reliable" },
   // Rooms (A1 Task 6): the whole list each time, with host status; every change must arrive.
   "rooms:update": { kind: "reliable" },
+  // B3: the whole work snapshot each time, so only the newest matters.
+  "work:update": { kind: "latest" },
+  // I7: the light viewing list; only the newest matters.
+  "work:viewingUpdate": { kind: "latest" },
   // Calls (B2): ring, pair, SDP/ICE relay and the end. Every one must arrive in order; a
   // "latest" slot would drop an ICE candidate or an offer.
   "call:event": { kind: "reliable" },

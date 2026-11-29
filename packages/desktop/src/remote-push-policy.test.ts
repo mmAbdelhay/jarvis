@@ -38,6 +38,13 @@ describe("REMOTE_PUSH_POLICY", () => {
     }
   });
 
+  it("forwards work:update to a phone as latest-only", () => {
+    expect(REMOTE_PUSH_POLICY["work:update"]).toEqual({ kind: "latest" });
+    expect(remotePushPolicies().has("work:update")).toBe(true);
+    expect(REMOTE_PUSH_POLICY["work:viewingUpdate"]).toEqual({ kind: "latest" });
+    expect(remotePushPolicies().has("work:viewingUpdate")).toBe(true);
+  });
+
   it("forwards call:event to a phone, reliably (ring, SDP and ICE must all arrive)", () => {
     expect(REMOTE_PUSH_POLICY["call:event"]).toEqual({ kind: "reliable" });
     expect(remotePushPolicies().has("call:event")).toBe(true);

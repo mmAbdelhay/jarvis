@@ -98,6 +98,13 @@ function CollabScreen() {
           {t(language, view.error)}
         </Text>
       )}
+      <TouchableOpacity
+        style={styles.button}
+        onPress={() => router.push("/work")}
+        accessibilityRole="button"
+      >
+        <Text style={styles.buttonText}>{t(language, "work.open")}</Text>
+      </TouchableOpacity>
 
       {view.requests.length > 0 && (
         <Text style={styles.sectionTitle}>{t(language, "collab.requests")}</Text>

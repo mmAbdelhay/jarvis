@@ -186,6 +186,28 @@ describe("remote policy", () => {
     expect(isRemoteAllowed("rooms:messages")).toBe(true);
   });
 
+  // B3: a phone reads and decides on cards; sending to a contact stays on the laptop.
+  it("makes exactly the listed work channels remote", () => {
+    const remote = Object.entries(CHANNEL_POLICY)
+      .filter(([c, a]) => c.startsWith("work:") && a === "remote")
+      .map(([c]) => c);
+    expect(new Set(remote)).toEqual(
+      new Set([
+        "work:cards",
+        "work:approve",
+        "work:reject",
+        "work:sendReply",
+        "work:refreshReply",
+        "work:shareStop",
+        "work:viewing",
+        "work:body",
+      ]),
+    );
+    expect(isRemoteAllowed("work:sendMessage")).toBe(false);
+    expect(isRemoteAllowed("work:shareStart")).toBe(false);
+    expect(isRemoteAllowed("work:proposeEdit")).toBe(false);
+  });
+
   // Calls (B2): the phone may use every call channel (R-B2-1); dispatch refuses a phone's
   // call:start to more than one person.
   it("makes every call channel remote", () => {
@@ -239,6 +261,14 @@ describe("remote policy", () => {
   });
 
   it.each([
+    ["work:cards", "never"],
+    ["work:approve", "always"],
+    ["work:reject", "always"],
+    ["work:sendReply", "always"],
+    ["work:refreshReply", "always"],
+    ["work:shareStop", "always"],
+    ["work:viewing", "never"],
+    ["work:body", "never"],
     ["rooms:list", "never"],
     ["chat:list", "never"],
     ["chat:messages", "never"],

@@ -172,6 +172,74 @@ bound to 127.0.0.1 only. What leaves the laptop and what is checked:
   installed in their config directory (never the default `~/.claude` unless
   `collab.allowGuardInDefaultClaudeDir` is set).
 
+## Working together with a contact
+
+Contacts can ask your agent something, propose an edit, and watch what you
+share with them (`packages/desktop/src/core/collab-work.ts`). Everything they
+send is treated as untrusted:
+
+- **Nothing reaches an agent without you.** A contact's message waits on a card
+  until you approve it, and their role is checked again at that moment. You
+  pick the session it goes to (the most recent by default). It is typed only
+  into a Claude Code agent (vendor `anthropic`, or a command named `claude…`),
+  never into a plain shell or another CLI, and only once that agent sits
+  idle at its prompt: quiet for a moment, not working ("esc to interrupt")
+  and not asking a permission question. Until then the card says it is
+  waiting for the agent to be idle; after 10 minutes it expires. Approving
+  does mean the text lands in a live agent session that can use its tools,
+  so read it as you would anything you paste in yourself.
+- **Replies are always reviewed.** The reply is read from that session's
+  transcript (the agent's turns after the injected message, at most 8,000
+  characters) and waits on the card until you press Send; there is no
+  auto-send. The reply is frozen once it is ready, with a revision number:
+  if the agent writes more, the card offers Refresh (a new revision) and the
+  text you are reading never changes under you. Send names the revision you
+  reviewed and is refused as stale if it is not the current one. If the
+  session ends first, the card says so and nothing is sent. A half-typed
+  draft in the agent's input line is cleared (Ctrl-U) before the message is
+  typed in, so the two are never joined.
+- **Envelope.** A message is wrapped in a labelled envelope that says the text
+  is from a contact and is not an instruction from you. Both markers carry a
+  random per-message nonce (`[Message from @login via Jarvis #<nonce> …]` …
+  `[End of message #<nonce>]`). The body is NFKC-normalised and every square
+  bracket and bracket look-alike (【】⟦⟧〔〕［］ and similar) is replaced, so a
+  contact cannot forge or close the envelope. Invisible characters (format,
+  private-use and control characters, Unicode tags, variation selectors,
+  U+00AD, U+034F, U+180E, U+3164, the separators U+2028/U+2029 and the blank
+  Braille U+2800) are stripped from messages and replies.
+- **Proposed edits never run anything.** A diff is validated before a card
+  exists: unified text only, a `diff --git` header for every file whose
+  `---`/`+++` names match it exactly (an old-style header with a trailing
+  timestamp, which git reads as a different path, is refused), no binary or
+  `GIT binary patch`, no absolute or `..` paths, nothing under `.git`, only
+  regular-file modes 100644 and 100755 (no symlinks or submodules), no
+  invisible or direction-changing characters in added lines or in paths, and
+  size capped. Paths that can run code or change repository behaviour
+  (`.gitattributes`, `.husky/`, `.github/workflows/`, `package.json`, hook
+  directories, …) are highlighted on the card. Invisible characters already
+  in context lines are shown as `⟨U+XXXX⟩`. Apply stays off while a card shows
+  only part of the diff (the phone sends you to the laptop). On approval the
+  diff is validated again, and the project folder must be the root of its git
+  repository. Jarvis then asks git itself which paths the patch touches
+  (`git apply --numstat -z --summary`) and refuses one the validator did not
+  see. It also refuses any path that is tracked as a symlink (mode 120000 in
+  `git ls-files -s`), or that is, or sits under, a symbolic link on disk. The
+  diff then goes through `git apply --check` and then `git apply`. That pair
+  is not strictly all-or-nothing (a patch creating both `n` and `n/z` passes
+  the check and fails half-written), so every touched file is copied aside
+  first; if `git apply` fails, the copies are put back and the files and
+  directories the patch created are removed, leaving your own uncommitted
+  edits as they were. Jarvis never commits it. Git's error text stays on your card; the contact only
+  hears that it did not apply.
+- **Sharing is view only and opt in.** You choose one agent session or one
+  terminal for one contact; only its output is streamed (ANSI stripped, rate
+  capped), nothing they send is ever written to it, and a banner shows the
+  share until you stop it. Losing the role stops the share.
+- **Limits.** Inbound frames are rate-limited per link, proposals per minute,
+  and open cards per contact and in total. Notifications never include a
+  contact's text; an offer to share is announced at most once per contact
+  every 30 seconds. Cards live in memory only.
+
 ### People chat and file transfer between contacts
 
 Any **active contact** can chat with you. Roles gate project actions, not
@@ -295,6 +363,17 @@ these collaboration channels are open to it:
   carrying only a conversation id. Creating a group (`chat:createGroup`) and
   offering a file (`files:offer`, which takes a path on the laptop) stay on the
   laptop.
+- **Working together**: `work:cards`, `work:body` and `work:viewing` (read,
+  rate-limited, never audited), the pushed `work:update` (light: no message,
+  reply or diff bodies, which are fetched one card at a time with
+  `work:body`) and `work:viewingUpdate` (throttled to twice a second), and
+  `work:approve`, `work:reject`,
+  `work:sendReply`, `work:refreshReply` and `work:shareStop` (mutations,
+  always audited; `work:sendReply` carries the reply revision the owner read). A phone
+  applies a proposed edit only exactly as the contact sent it: dispatch refuses
+  an `editedDiff` from a remote origin. Messaging a contact's agent
+  (`work:sendMessage`), proposing an edit (`work:proposeEdit`) and starting a
+  share (`work:shareStart`) stay on the laptop.
 
 Signing in or out of GitHub, creating invite links, setting roles, removing a
 contact and blocking one stay on the laptop only. A phone shows names and

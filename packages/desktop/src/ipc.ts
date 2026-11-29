@@ -37,6 +37,13 @@ import type { CallEvent, CallOk, CallResult, CallStatus } from "./core/collab-ca
 import type { MediaKinds, ScreenSource } from "./call-media.js";
 import type { AcceptResult, CollabStatus, CollabUpdate } from "./core/collab-service.js";
 import type {
+  WorkBody,
+  WorkResult,
+  WorkSnapshot,
+  WorkViewing,
+  WorkViewingText,
+} from "./core/collab-work.js";
+import type {
   JoinOutcome,
   RoomMessagesResult,
   RoomsUpdate,
@@ -124,6 +131,11 @@ export type IpcChannels = {
   "collab:update": CollabUpdate;
   // Rooms (A1): the room list with per-host status. Forwarded to phones (reliable); never a token.
   "rooms:update": RoomsUpdate;
+  // B3: work cards (incoming), outgoing requests and shares; a light snapshot each time
+  // (I7: no text, diff or reply bodies — those come from work:body per card).
+  "work:update": WorkSnapshot;
+  // B3 (I7): incoming shares' list after new text arrived, at most twice a second; text via work:viewing.
+  "work:viewingUpdate": { viewing: WorkViewing[] };
   // Calls (B2): to the renderer and paired phones (reliable). Media events name the owning device.
   "call:event": CallEvent;
   // People chat (B1): which conversation (or the list) changed; clients refetch. Forwarded to
@@ -907,6 +919,30 @@ export type RendererApi = {
     roomId: string;
   }): Promise<RoomTasksResult>;
   onRooms(cb: (update: RoomsUpdate) => void): void;
+  /** B3, working together. Cards, approve/reject and sendReply reach a paired phone;
+   *  sendMessage, editing a diff and starting a share are desktop-only. */
+  workCards(): Promise<WorkSnapshot>;
+  workApprove(input: { id: string; sessionId?: string; editedDiff?: string }): Promise<WorkResult>;
+  workReject(input: { id: string }): Promise<WorkResult>;
+  /** `rev`: the reply revision the owner reviewed; a newer one is refused as `stale`. */
+  workSendReply(input: { id: string; rev: number }): Promise<WorkResult>;
+  workRefreshReply(input: { id: string }): Promise<WorkResult>;
+  workSendMessage(input: { login: string; project: string; text: string }): Promise<WorkResult>;
+  workProposeEdit(input: {
+    login: string;
+    project: string;
+    title: string;
+    diff: string;
+  }): Promise<WorkResult>;
+  workShareStart(
+    input: { login: string; sessionId: string } | { login: string; terminalId: string },
+  ): Promise<WorkResult>;
+  workShareStop(input: { id: string }): Promise<WorkResult>;
+  workViewing(input?: { id?: string }): Promise<WorkViewingText[]>;
+  /** I7: one card's (or outgoing item's) text, reply and diff; undefined for an unknown id. */
+  workBody(input: { id: string }): Promise<WorkBody | undefined>;
+  onWork(cb: (snapshot: WorkSnapshot) => void): void;
+  onWorkViewing(cb: (update: { viewing: WorkViewing[] }) => void): void;
   /** Calls (B2): signaling with this laptop's daemon; media stays in the renderer. */
   callStart(input: { logins: string[]; kind: CallKind }): Promise<CallResult>;
   callAccept(input: { call: string }): Promise<CallResult>;

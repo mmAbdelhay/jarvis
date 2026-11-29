@@ -1564,6 +1564,73 @@ describe("dispatch table: collab", () => {
     });
   });
 
+  describe("work channels (B3)", () => {
+    const work = () => ({
+      snapshot: vi.fn(() => ({ cards: [], outgoing: [], shares: [], viewing: [] })),
+      approve: vi.fn(async () => ({ ok: true as const })),
+      reject: vi.fn(async () => ({ ok: true as const })),
+      sendReply: vi.fn(async () => ({ ok: true as const })),
+      refreshReply: vi.fn(async () => ({ ok: true as const })),
+      sendMessage: vi.fn(async () => ({ ok: true as const })),
+      proposeEdit: vi.fn(async () => ({ ok: true as const })),
+      shareStart: vi.fn(async () => ({ ok: true as const })),
+      shareStop: vi.fn(async () => ({ ok: true as const })),
+      viewing: vi.fn(() => []),
+      body: vi.fn(() => ({ id: "card-0001", text: "hi" })),
+    });
+
+    it("forwards each work channel's input to the work service", async () => {
+      const w = work();
+      const table = createDispatchTable(fakeDeps({ work: w as never }));
+      expect(await call(table, "work:cards")).toEqual({
+        cards: [],
+        outgoing: [],
+        shares: [],
+        viewing: [],
+      });
+      await call(table, "work:approve", { id: "card-0001", editedDiff: "x" });
+      expect(w.approve).toHaveBeenCalledWith({ id: "card-0001", editedDiff: "x" });
+      await callAs(table, REMOTE_ORIGIN, "work:reject", { id: "card-0001" });
+      expect(w.reject).toHaveBeenCalledWith({ id: "card-0001" });
+      await callAs(table, REMOTE_ORIGIN, "work:sendReply", { id: "card-0001", rev: 2 });
+      expect(w.sendReply).toHaveBeenCalledWith({ id: "card-0001", rev: 2 });
+      await callAs(table, REMOTE_ORIGIN, "work:refreshReply", { id: "card-0001" });
+      expect(w.refreshReply).toHaveBeenCalledWith({ id: "card-0001" });
+      await call(table, "work:sendMessage", { login: "bob", project: "p", text: "hi" });
+      expect(w.sendMessage).toHaveBeenCalledWith({ login: "bob", project: "p", text: "hi" });
+      await call(table, "work:proposeEdit", { login: "bob", project: "p", title: "t", diff: "d" });
+      expect(w.proposeEdit).toHaveBeenCalledWith({
+        login: "bob",
+        project: "p",
+        title: "t",
+        diff: "d",
+      });
+      await call(table, "work:shareStart", { login: "bob", sessionId: "s1" });
+      expect(w.shareStart).toHaveBeenCalledWith({ login: "bob", sessionId: "s1" });
+      await callAs(table, REMOTE_ORIGIN, "work:shareStop", { id: "share-001" });
+      expect(w.shareStop).toHaveBeenCalledWith({ id: "share-001" });
+      expect(await callAs(table, REMOTE_ORIGIN, "work:viewing", { id: "share-001" })).toEqual([]);
+      expect(w.viewing).toHaveBeenCalledWith({ id: "share-001" });
+      expect(await callAs(table, REMOTE_ORIGIN, "work:body", { id: "card-0001" })).toEqual({
+        id: "card-0001",
+        text: "hi",
+      });
+      expect(w.body).toHaveBeenCalledWith({ id: "card-0001" });
+    });
+
+    // [bite-proof: let a phone edit the diff it approves]
+    it("work:approve refuses an edited diff from a remote origin", async () => {
+      const w = work();
+      const table = createDispatchTable(fakeDeps({ work: w as never }));
+      await expect(
+        callAs(table, REMOTE_ORIGIN, "work:approve", { id: "card-0001", editedDiff: "x" }),
+      ).rejects.toThrow(/desktop-only/);
+      expect(w.approve).not.toHaveBeenCalled();
+      await callAs(table, REMOTE_ORIGIN, "work:approve", { id: "card-0001" });
+      expect(w.approve).toHaveBeenCalledWith({ id: "card-0001" });
+    });
+  });
+
   it("collab:createInvite forwards ttlDays and rejects a non-number", async () => {
     const c = collab();
     const table = createDispatchTable(fakeDeps({ collab: c }));

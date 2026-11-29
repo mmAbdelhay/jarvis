@@ -262,6 +262,18 @@ export const INVOKE_CHANNELS = {
   roomsJoin: "rooms:join",
   roomsLeave: "rooms:leave",
   roomsMessages: "rooms:messages",
+  // B3: working together. Cards and approvals reach a phone; sending stays on the laptop.
+  workCards: "work:cards",
+  workApprove: "work:approve",
+  workReject: "work:reject",
+  workSendReply: "work:sendReply",
+  workRefreshReply: "work:refreshReply",
+  workSendMessage: "work:sendMessage",
+  workProposeEdit: "work:proposeEdit",
+  workShareStart: "work:shareStart",
+  workShareStop: "work:shareStop",
+  workViewing: "work:viewing",
+  workBody: "work:body",
   // B2: calls. Signaling only (media is peer to peer); every one is phone-legal, except that
   // dispatch refuses a phone's call:start to more than one person.
   callStart: "call:start",
@@ -317,6 +329,8 @@ export const PUSH_CHANNELS = {
   onTabRename: "workspace:tabRename",
   onCollab: "collab:update",
   onRooms: "rooms:update",
+  onWork: "work:update",
+  onWorkViewing: "work:viewingUpdate",
   onCall: "call:event",
   onChat: "chat:update",
 } as const satisfies Record<PushKey, string>;

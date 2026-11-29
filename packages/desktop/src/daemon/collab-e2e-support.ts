@@ -1,5 +1,5 @@
 // Test-only helpers shared by the collab e2e files (collab.e2e.test.ts,
-// collab-peer.e2e.test.ts and rooms.e2e.test.ts). Not shipped: electron-builder.yml excludes
+// collab-peer.e2e.test.ts, rooms.e2e.test.ts and work.e2e.test.ts). Not shipped: electron-builder.yml excludes
 // `*-e2e-support.js*` from the packaged app, like it does the test files.
 //
 // Everything here runs real `node dist/src/daemon-main.js run` daemons under a
@@ -202,6 +202,8 @@ export async function seedConfig(
     agents?: Record<string, string>;
     /** More `projects:` entries: name to path. */
     projects?: Record<string, string>;
+    /** More `routing:` rules, before the default one: project name to agent id. */
+    routing?: Record<string, string>;
   } = {},
 ): Promise<void> {
   const dir = join(home, ".config", "jarvis");
@@ -213,6 +215,10 @@ export async function seedConfig(
       "  claude-main: { command: claude-main, model: opus, default: true }",
       ...Object.entries(extra.agents ?? {}).map(([id, entry]) => `  ${id}: ${entry}`),
       "routing:",
+      ...Object.entries(extra.routing ?? {}).flatMap(([project, agent]) => [
+        `  - match: { project: ${JSON.stringify(project)} }`,
+        `    agent: ${agent}`,
+      ]),
       "  - match: { project: acme }",
       "    agent: claude-main",
       "projects:",

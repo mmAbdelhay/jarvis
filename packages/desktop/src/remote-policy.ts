@@ -237,6 +237,21 @@ export const CHANNEL_POLICY = {
   "rooms:join": "desktop-only",
   "rooms:leave": "desktop-only",
   "rooms:messages": "remote",
+  // B3: a phone may read cards and approve, reject or send a reviewed reply. Sending a message
+  // to a contact's agent is desktop-only.
+  "work:cards": "remote",
+  "work:approve": "remote",
+  "work:reject": "remote",
+  "work:sendReply": "remote",
+  "work:refreshReply": "remote",
+  "work:sendMessage": "desktop-only",
+  "work:proposeEdit": "desktop-only",
+  // R-B3-4: only the laptop starts a share; a phone may stop one and watch what it receives.
+  "work:shareStart": "desktop-only",
+  "work:shareStop": "remote",
+  "work:viewing": "remote",
+  // I7: a card's bodies, fetched when it is opened.
+  "work:body": "remote",
   // Calls (B2): the phone signals through its own laptop (ruling R-B2-1). call:start to more
   // than one person is refused for a phone in dispatch (v1: group calls start on the desktop).
   "call:start": "remote",
@@ -442,6 +457,15 @@ export const REMOTE_EFFECT = {
   "collab:acceptInvite": "mutate",
   "rooms:list": "read",
   "rooms:messages": "read",
+  // B3: approving injects into a session or applies a diff; each is audited.
+  "work:cards": "read",
+  "work:approve": "mutate",
+  "work:reject": "mutate",
+  "work:sendReply": "mutate",
+  "work:refreshReply": "mutate",
+  "work:shareStop": "mutate",
+  "work:viewing": "read",
+  "work:body": "read",
   // Calls (B2): placing, answering and ending a call are audited; SDP/ICE and mute state are
   // the call's own chatter (capped per session in collab-calls.ts), so they count as input.
   "call:start": "mutate",

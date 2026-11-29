@@ -43,6 +43,9 @@ import { createRoomsAgents, type RoomsAgents } from "./rooms-agents.js";
 import { createRoomsHost, loadPartylineBundle } from "./rooms-host.js";
 import { createRoomsMember } from "./rooms-member.js";
 import { createRoomsRemote, type RoomsRemote } from "./rooms-remote.js";
+import { applyContactDiff } from "./collab-apply.js";
+import { createWorkService } from "./collab-work.js";
+import { claudeProjectsDir, isClaudeAgent, readSessionTurns } from "./collab-work-transcript.js";
 import { createRoomsTunnelHost } from "./rooms-tunnel-host.js";
 import { TabHost } from "./tab-host.js";
 import { handleUtterance, type UtteranceDeps } from "../voice-turn.js";
@@ -2170,6 +2173,74 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     void prepareExisting(false);
     roomsHost.onRevoked(() => void prepareExisting(true));
   }
+  // B3, working together: the `work` label on every contact link. It reaches contacts through
+  // the collab service built just below, so the link is bound once that exists.
+  let workLink: (mbox: string) => ReturnType<typeof collab.link> = () =>
+    Promise.reject(new Error("collab-not-ready"));
+  const work = createWorkService({
+    contacts: () => collabStore.contacts(),
+    link: (mbox) => workLink(mbox),
+    projects: async () =>
+      Promise.all(
+        Object.entries(config.projects).map(async ([name, path]) => {
+          const key = await projectKeyOf(path);
+          return key === undefined ? { name, path } : { name, path, key };
+        }),
+      ),
+    sessions: {
+      // I4: only Claude Code agents ever receive a contact's text; a plain shell never does.
+      list: () => {
+        const agents = new Map(registry.list().map((agent) => [agent.id, agent]));
+        return sessions.list().map((s) => ({ ...s, claude: isClaudeAgent(agents.get(s.agentId)) }));
+      },
+      write: (id, data) => sessions.write(id, data),
+      // The same resolution the brain's session.start uses: the project's routed agent.
+      start: (project) => {
+        const projectPath = config.projects[project];
+        if (projectPath === undefined) throw new Error("unknown project");
+        const agent = registry.resolve({ project });
+        if (!isClaudeAgent(agent)) throw new Error("not-claude");
+        return sessions.start({ project, projectPath, agent });
+      },
+      // I5: the session's own transcript turns (what `session:transcript` parses).
+      transcript: async (id) => {
+        const session = sessions.list().find((s) => s.id === id);
+        const agent = registry.list().find((a) => a.id === session?.agentId);
+        if (session === undefined || agent === undefined || !isClaudeAgent(agent)) return [];
+        return readSessionTurns(claudeProjectsDir(agent, homedir()), id);
+      },
+      onOutput: (listener) =>
+        sessions.onOutput((o) => listener({ sessionId: o.sessionId, chunk: o.chunk })),
+      backlog: (id) => sessions.snapshot(id).text,
+    },
+    // A pane key is the tab id, or "tabId:paneId" for a split; the tab names the project.
+    terminals: {
+      projectOf: (paneKey) => {
+        if (!shells.has(paneKey)) return undefined;
+        const tabId = paneKey.split(":")[0];
+        const tab = workspace.state().tabs.find((t) => t.id === tabId && t.kind === "terminal");
+        if (tab === undefined) return undefined;
+        return config.projects[tab.project] === undefined ? null : tab.project;
+      },
+      backlog: (paneKey) => shells.snapshot(paneKey).text,
+      onOutput: (listener) =>
+        shells.onOutput((o) => listener({ paneKey: o.paneKey, chunk: o.chunk })),
+    },
+    applyDiff: (projectPath, diff) => applyContactDiff(projectPath, diff),
+    notify: (body) => notifyCollab(body),
+    push: (snapshot) => broadcast.send("work:update", snapshot),
+    pushViewing: (viewing) => broadcast.send("work:viewingUpdate", { viewing }),
+    now: () => Date.now(),
+    timers: {
+      setTimeout: (fn, ms) => {
+        const timer = setTimeout(fn, ms);
+        timer.unref();
+        return timer;
+      },
+      clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+    },
+    log: (line) => console.error(`[collab] ${line}`),
+  });
   // Calls (B2): the `call` label on every contact link; `collab` is assigned just below.
   let collabRef: ReturnType<typeof createCollabService> | undefined;
   const calls = createCollabCalls({
@@ -2195,6 +2266,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     rooms: roomsHost,
     onLink: (link) => {
       roomsTunnelHost.attach(link);
+      work.attach(link);
       calls.attach(link);
       peopleChat?.attach(link);
       peopleFiles?.attach(link);
@@ -2219,6 +2291,8 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     push: (update) => {
       // A removed or blocked host contact must not keep a room proxy open.
       if ("contacts" in update) {
+        // A lowered role or a removed contact expires that contact's pending work cards.
+        work.reconcile();
         void roomsMember.reconcile().catch(() => undefined);
         // A removed or blocked host takes its rows, servers and cached history with it.
         void roomsRemote?.reconcile().catch(() => undefined);
@@ -2270,6 +2344,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   });
   peopleChat.setFiles(peopleFiles);
   roomsMemberLink = (mbox) => collab.link(mbox);
+  workLink = (mbox) => collab.link(mbox);
   roomsMemberOnline = (link) => collab.isOnline(link);
   const agentsForRemote = roomsAgents;
   roomsRemote = createRoomsRemote({
@@ -2337,6 +2412,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     collab,
     collabProjects,
     rooms: roomsRemoteRef,
+    work,
     calls,
     peopleChat,
     peopleFiles,
@@ -2681,6 +2757,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
         console.error(`[rooms] member proxy close failed: ${errorMessage(error)}`);
       });
       roomsTunnelHost.close();
+      work.close();
       await roomsHost.close().catch((error: unknown) => {
         console.error(`[rooms] close failed: ${errorMessage(error)}`);
       });

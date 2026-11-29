@@ -398,3 +398,88 @@ export async function gitOriginUrl(
     return undefined;
   }
 }
+
+/** `git rev-parse --show-toplevel`; undefined outside a repo or on a timeout. */
+export async function gitTopLevel(
+  repoPath: string,
+  timeoutMs: number = DEFAULT_GIT_TIMEOUT_MS,
+): Promise<string | undefined> {
+  try {
+    const git = simpleGit(repoPath, { timeout: { block: timeoutMs } });
+    const top = (await git.revparse(["--show-toplevel"])).trim();
+    return top === "" ? undefined : top;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * B3: `git apply` of one patch file to the working tree of `repoPath` (never
+ * the index, never a commit). `check` runs `--check` only. Paths outside the
+ * tree are refused by git itself (no `--unsafe-paths`), and so is writing
+ * beyond a symbolic link; the caller still validates the patch first.
+ */
+/**
+ * The paths `git apply` itself would touch for `patchFile` in `repoPath`
+ * (`git apply --numstat -z --summary`), so a caller checks the paths git
+ * edits rather than its own reading of the patch. `undefined` when git
+ * cannot read the patch.
+ */
+export async function gitApplyPaths(
+  repoPath: string,
+  patchFile: string,
+  timeoutMs: number = DEFAULT_GIT_TIMEOUT_MS,
+): Promise<string[] | undefined> {
+  try {
+    const git = simpleGit(repoPath, { timeout: { block: timeoutMs } });
+    const out = await git.raw(["apply", "--numstat", "-z", "--summary", patchFile]);
+    const fields = out.split("\0");
+    // The --summary text follows the last NUL; it repeats what numstat lists.
+    fields.pop();
+    const paths: string[] = [];
+    for (const field of fields) {
+      const m = /^(?:\d+|-)\t(?:\d+|-)\t([\s\S]*)$/.exec(field);
+      // An empty path would be a rename's -z form; the validator refuses
+      // renames, so one here means git read the patch differently.
+      if (m === null || m[1] === "") return undefined;
+      paths.push(m[1] as string);
+    }
+    return paths;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Index paths recorded as symlinks (mode 120000), from `git ls-files -s -z`. */
+export async function gitSymlinkPaths(
+  repoPath: string,
+  timeoutMs: number = DEFAULT_GIT_TIMEOUT_MS,
+): Promise<Set<string> | undefined> {
+  try {
+    const git = simpleGit(repoPath, { timeout: { block: timeoutMs } });
+    const out = await git.raw(["ls-files", "-s", "-z"]);
+    const links = new Set<string>();
+    for (const entry of out.split("\0")) {
+      const tab = entry.indexOf("\t");
+      if (tab > 0 && entry.startsWith("120000 ")) links.add(entry.slice(tab + 1));
+    }
+    return links;
+  } catch {
+    return undefined;
+  }
+}
+
+export async function gitApplyPatch(
+  repoPath: string,
+  patchFile: string,
+  opts: { check: boolean },
+  timeoutMs: number = DEFAULT_GIT_TIMEOUT_MS,
+): Promise<{ ok: true } | { ok: false; detail: string }> {
+  try {
+    const git = simpleGit(repoPath, { timeout: { block: timeoutMs } });
+    await git.applyPatch(patchFile, opts.check ? ["--check"] : []);
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, detail: gitErrorDetail(error, timeoutMs) };
+  }
+}

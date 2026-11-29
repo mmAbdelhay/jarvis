@@ -36,6 +36,7 @@ import type { CollabCalls } from "./core/collab-calls.js";
 import type { ChatService } from "./core/collab-chat.js";
 import type { FilesService } from "./core/collab-files.js";
 import type { CollabService } from "./core/collab-service.js";
+import type { WorkService } from "./core/collab-work.js";
 import type { RoomsRemote } from "./core/rooms-remote.js";
 import {
   isFileId,
@@ -344,6 +345,8 @@ export type DispatchDeps = {
   collabProjects(): Promise<CollabProject[]>;
   // rooms-remote.ts: room status, join/leave and messages (A1 Task 6).
   rooms: RoomsRemote;
+  // collab-work.ts: B3 cards, approvals, replies, edits and shares.
+  work: WorkService;
   /** Calls (B2): the daemon's signaling relay. */
   calls: CollabCalls;
   // collab-chat.ts / collab-files.ts: people chat and file transfer (B1).
@@ -1095,6 +1098,25 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
         ...(since === undefined ? {} : { since }),
       });
     },
+    // B3. The work service validates every field itself; the one rule that depends on who is
+    // calling is here: editing a diff before applying it is desktop-only.
+    "work:cards": () => deps.work.snapshot(),
+    "work:approve": async ([input], origin) => {
+      const edited = (input as Record<string, unknown> | null | undefined)?.["editedDiff"];
+      if (origin.kind === "remote" && edited !== undefined) {
+        throw new Error("editing a diff is desktop-only");
+      }
+      return deps.work.approve(input);
+    },
+    "work:reject": ([input]) => deps.work.reject(input),
+    "work:sendReply": ([input]) => deps.work.sendReply(input),
+    "work:refreshReply": ([input]) => deps.work.refreshReply(input),
+    "work:sendMessage": ([input]) => deps.work.sendMessage(input),
+    "work:proposeEdit": ([input]) => deps.work.proposeEdit(input),
+    "work:shareStart": ([input]) => deps.work.shareStart(input),
+    "work:shareStop": ([input]) => deps.work.shareStop(input),
+    "work:viewing": ([input]) => deps.work.viewing(input),
+    "work:body": ([input]) => deps.work.body(input),
     "call:start": async ([input], origin) => {
       const req = parseStartRequest(input);
       if (!req) throw new Error("Invalid call");

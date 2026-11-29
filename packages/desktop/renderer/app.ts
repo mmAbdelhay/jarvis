@@ -32,6 +32,7 @@ import { createCallWindow } from "./call-window.js";
 import { renderCallSettings } from "./call-settings.js";
 import { renderChatPanel } from "./chat-panel.js";
 import { type CallStarter, renderCollabSettings } from "./collab-settings.js";
+import { renderWorkPanel } from "./work-panel.js";
 import { renderRoomsPanel } from "./rooms-panel.js";
 import { initRemoteStatus } from "./remote-status.js";
 import {
@@ -471,6 +472,12 @@ function wireNav(): void {
     if (collabRoot !== null) renderCollabSettings(collabRoot, window.jarvis, calls);
   } catch {
     // The Collaboration section is absent from a minimal test harness.
+  }
+  try {
+    const workRoot = document.getElementById("settings-section-work");
+    if (workRoot !== null) renderWorkPanel(workRoot, window.jarvis);
+  } catch {
+    // The Working together section is absent from a minimal test harness.
   }
   try {
     const callsRoot = document.getElementById("settings-section-calls");

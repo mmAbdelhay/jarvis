@@ -63,6 +63,8 @@ describe("the channel table", () => {
       "voice:listening",
       "voice:notice",
       "voice:speaking",
+      "work:update",
+      "work:viewingUpdate",
       "workspace:devtoolsClosed",
       "workspace:devtoolsDockChosen",
       "workspace:tabRename",
