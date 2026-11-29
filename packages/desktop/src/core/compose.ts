@@ -2050,14 +2050,15 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   const roomsOff =
     collabStartupError ?? (deps.partylineBundle === undefined ? "no partyline bundle" : undefined);
   // The desktop notification, and an Expo push to paired phones when push is on.
-  const notifyCollab = (body: string): void => {
+  // `pushBody` defaults to the desktop text; the approval notice passes one without the action.
+  const notifyCollab = (body: string, pushBody: string = body): void => {
     host.showNotification("Jarvis", body);
     if (!remoteAccess.pushSettings().enabled) return;
     remoteAccess.sendPush(
       remoteAccess.pushTargets().map((target) => ({
         to: target.token,
         title: MESSAGES.pushTitle(target.language),
-        body,
+        body: pushBody,
         data: {},
         sound: "default" as const,
         priority: "high" as const,
@@ -2091,25 +2092,29 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       platform: platform === "win32" || platform === "darwin" ? platform : "linux",
       allowDefaultDir: () => config.collab?.allowGuardInDefaultClaudeDir === true,
       notify: notifyCollab,
+      isLive: (agentId) =>
+        sessions
+          .list()
+          .some((x) => x.agentId === agentId && x.state !== "done" && x.state !== "dead"),
       log: (message) => console.error(message),
     });
     // Sessions start synchronously, so agents of projects that already have a room are prepared
     // ahead (the MCP config and guard are in place before a spawn reads them).
     const agentsRef = roomsAgents;
-    const prepareExisting = async (): Promise<void> => {
+    const prepareExisting = async (ifChanged: boolean): Promise<void> => {
       for (const path of Object.values(config.projects)) {
         const key = await projectKeyOf(path);
         if (key === undefined || collabStore.partylineTeam(key) === undefined) continue;
         for (const agent of registry.list()) {
           if (!agentsRef.eligibility(agent).eligible) continue;
-          await agentsRef.prepareAgent(agent.id, path).catch((error: unknown) => {
+          await agentsRef.prepareAgent(agent.id, path, { ifChanged }).catch((error: unknown) => {
             console.error(`[rooms] prepare ${agent.id} failed: ${errorMessage(error)}`);
           });
         }
       }
     };
-    void prepareExisting();
-    roomsHost.onRevoked(() => void prepareExisting());
+    void prepareExisting(false);
+    roomsHost.onRevoked(() => void prepareExisting(true));
   }
   const collab = createCollabService({
     rooms: roomsHost,

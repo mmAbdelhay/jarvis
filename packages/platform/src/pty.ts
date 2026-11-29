@@ -1,6 +1,7 @@
 import { chmodSync, existsSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, join } from "node:path";
+import { homedir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import type { AgentConfig, ProcessHandle, Spawner } from "@jarvis/core";
 import { ptySpawnTarget } from "./executable.js";
 
@@ -248,7 +249,11 @@ export function createPtySpawner(
    */
   env: NodeJS.ProcessEnv | (() => NodeJS.ProcessEnv) = process.env,
   options: {
-    /** Args appended after argsFor's (e.g. `--mcp-config`); read at spawn time. */
+    /**
+     * Args appended after argsFor's (e.g. `--mcp-config`), read at spawn time. They must stay
+     * last. When any are added, an agent with a non-default configDir also gets
+     * CLAUDE_CONFIG_DIR so the room guard finds its state.
+     */
     extraArgs?: (agent: AgentConfig, projectPath: string) => string[];
   } = {},
 ): Spawner {
@@ -257,11 +262,15 @@ export function createPtySpawner(
 
   return (agent: AgentConfig, projectPath: string, sessionId?: string): ProcessHandle => {
     const resolved = typeof env === "function" ? env() : env;
+    const extra = options.extraArgs?.(agent, projectPath) ?? [];
     const childEnv: NodeJS.ProcessEnv = {
       ...sanitizedShellEnv(resolved),
       TERM,
-      // The room guard reads it to find its own state; an account's wrapper sets the same value.
-      ...(agent.configDir === undefined ? {} : { CLAUDE_CONFIG_DIR: agent.configDir }),
+      ...(extra.length > 0 &&
+      agent.configDir !== undefined &&
+      resolve(agent.configDir) !== resolve(homedir(), ".claude")
+        ? { CLAUDE_CONFIG_DIR: agent.configDir }
+        : {}),
     };
 
     // Resolved on Windows so a bare `claude` finds claude.exe, or an npm
@@ -271,7 +280,7 @@ export function createPtySpawner(
     // convention allows to read process.platform.
     const target = ptySpawnTarget(
       agent.command,
-      [...argsFor(agent, sessionId), ...(options.extraArgs?.(agent, projectPath) ?? [])],
+      [...argsFor(agent, sessionId), ...extra],
       childEnv,
       process.platform,
     );

@@ -1,5 +1,5 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { AgentConfig } from "@jarvis/core";
@@ -72,7 +72,7 @@ describe.runIf(!isWindows)("createPtySpawner", () => {
     expect(output).toContain("/usr/bin:/bin");
   });
 
-  it("appends extraArgs and exports CLAUDE_CONFIG_DIR for a configDir agent", async () => {
+  it("appends extraArgs and exports CLAUDE_CONFIG_DIR for a non-default configDir", async () => {
     const spawn = createPtySpawner(process.env, { extraArgs: () => ["--mcp-config", "f.json"] });
     const handle = spawn(
       agent({
@@ -85,6 +85,21 @@ describe.runIf(!isWindows)("createPtySpawner", () => {
     const { output } = await collect(handle);
 
     expect(output).toContain("/tmp/acct|--mcp-config|f.json");
+  });
+
+  it("leaves CLAUDE_CONFIG_DIR alone without room args or for the default dir", async () => {
+    const env = { ...process.env };
+    delete env["CLAUDE_CONFIG_DIR"];
+    const probe = { command: "/bin/sh", args: ["-c", 'printf "[%s]" "$CLAUDE_CONFIG_DIR"'] };
+    const none = createPtySpawner(env, { extraArgs: () => [] });
+    expect(
+      (await collect(none(agent({ ...probe, configDir: "/tmp/acct" }), process.cwd()))).output,
+    ).toContain("[]");
+    const withArgs = createPtySpawner(env, { extraArgs: () => ["--mcp-config", "f"] });
+    const dflt = join(homedir(), ".claude");
+    expect(
+      (await collect(withArgs(agent({ ...probe, configDir: dflt }), process.cwd()))).output,
+    ).toContain("[]");
   });
 
   it("runs the child in the project directory", async () => {
