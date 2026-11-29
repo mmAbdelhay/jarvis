@@ -34,6 +34,7 @@ import type {
 import type { InvitePreview } from "@jarvis/platform";
 import type { IncomingRequest, Presence } from "./core/collab-peer.js";
 import type { CallEvent, CallOk, CallResult, CallStatus } from "./core/collab-calls.js";
+import type { MediaKinds, ScreenSource } from "./call-media.js";
 import type { AcceptResult, CollabStatus, CollabUpdate } from "./core/collab-service.js";
 import type { JoinOutcome, RoomMessagesResult, RoomsUpdate } from "./core/rooms-remote.js";
 import type { BindChoice, OwnerStatus, RemoteStatus, SetOwnerPasswordResult } from "@jarvis/remote";
@@ -889,6 +890,13 @@ export type RendererApi = {
   callState(input: { call: string; mic: boolean; cam: boolean; screen: boolean }): Promise<CallOk>;
   callStatus(): Promise<CallStatus>;
   callSetDnd(input: { on: boolean }): Promise<CallStatus>;
+  /** Desktop-only: arms the camera/microphone for getUserMedia; called from a
+   *  click. False when the OS refused access. */
+  callArmMedia(kinds: MediaKinds): Promise<boolean>;
+  /** Desktop-only: the screens and windows the picker shows. */
+  callScreenSources(): Promise<ScreenSource[]>;
+  /** Desktop-only: the user's pick, which the next getDisplayMedia shares. */
+  callPickScreen(input: { id: string }): Promise<boolean>;
   onCall(cb: (event: CallEvent) => void): void;
   /** Registers this device's Expo push token — remote-legal, and acts only
    *  on the calling device: the laptop never learns any device id but the

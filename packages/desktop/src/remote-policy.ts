@@ -244,6 +244,10 @@ export const CHANNEL_POLICY = {
   "call:state": "remote",
   "call:status": "remote",
   "call:setDnd": "remote",
+  // The Electron host's own media gate and screen picker: never a phone's.
+  "call:armMedia": "desktop-only",
+  "call:screenSources": "desktop-only",
+  "call:pickScreen": "desktop-only",
   "remote:status": "desktop-only",
   "remote:pair": "desktop-only",
   "remote:cancelPair": "desktop-only",

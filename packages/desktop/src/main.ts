@@ -8,12 +8,14 @@ import {
   Notification,
   app,
   components,
+  desktopCapturer,
   dialog,
   globalShortcut,
   ipcMain,
   screen,
   session,
   shell as electronShell,
+  systemPreferences,
 } from "electron";
 import type { Session } from "electron";
 import { appMenuTemplate } from "./app-menu.js";
@@ -44,6 +46,7 @@ import { ViewReconciler } from "./view-reconciler.js";
 import { cacheFavicon as fetchFavicon } from "./favicon-fetch.js";
 import { isAllowedNavigation } from "./navigation.js";
 import { decidePermission } from "./permissions.js";
+import { createCallMedia } from "./call-media.js";
 import { PRIMARY_HOTKEYS, registerVoiceHotkeys } from "./hotkeys.js";
 import { errorMessage, isWayland, MESSAGES, PRIMARY_LANGUAGE } from "./messages.js";
 import { daemonScriptPath } from "./daemon/script-path.js";
@@ -191,8 +194,38 @@ function createDesktopHost(client: CoreClient) {
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   // Hosted views use persist:project-* partitions and never reach this
   // handler. In the Jarvis session, only geolocation needs caller gating.
-  window.webContents.session.setPermissionRequestHandler((requesting, permission, callback) => {
-    callback(decidePermission(permission, requesting.id === window.webContents.id));
+  // B2: a call's camera and microphone only after a click armed exactly
+  // those kinds (call:armMedia), and only the screen picked in Jarvis's own
+  // picker (call:pickScreen). See call-media.ts.
+  const callMedia = createCallMedia({
+    platform: process.platform,
+    askForMediaAccess: (kind) => systemPreferences.askForMediaAccess(kind),
+    getSources: () =>
+      desktopCapturer.getSources({
+        types: ["screen", "window"],
+        thumbnailSize: { width: 320, height: 180 },
+      }),
+  });
+  window.webContents.session.setPermissionRequestHandler(
+    (requesting, permission, callback, details) => {
+      const mediaTypes =
+        permission === "media" ? ((details as { mediaTypes?: string[] }).mediaTypes ?? []) : [];
+      callback(
+        decidePermission(
+          permission,
+          requesting.id === window.webContents.id,
+          permission === "media" && callMedia.allowsMedia(mediaTypes),
+        ),
+      );
+    },
+  );
+  window.webContents.session.setDisplayMediaRequestHandler((request, callback) => {
+    const source =
+      request.frame?.processId === window.webContents.getProcessId()
+        ? callMedia.takeSource()
+        : undefined;
+    // An empty answer is how getDisplayMedia is refused.
+    callback(source === undefined ? {} : { video: source });
   });
 
   // The Workspace's hosted pages. Each is a native WebContentsView over
@@ -318,7 +351,7 @@ function createDesktopHost(client: CoreClient) {
     toWindow(channel, payload);
   }
 
-  return { window, views, local };
+  return { window, views, local, callMedia };
 }
 
 /**
@@ -511,7 +544,7 @@ app.whenReady().then(async () => {
         : inProcessCoreClient(inProcessCore as Awaited<ReturnType<typeof createCore>>),
       (line) => console.error(line),
     );
-    const { window, views, local } = createDesktopHost(client);
+    const { window, views, local, callMedia } = createDesktopHost(client);
     appWindow = window;
     focusAppWindow = () => {
       if (window.isDestroyed()) return;
@@ -592,6 +625,7 @@ app.whenReady().then(async () => {
         restart: () => settle(() => mode.restart()),
         stopNow: () => settle(() => mode.stopNow()),
       },
+      callMedia,
     });
     views.onDevToolsClosed((tabId) => local("workspace:devtoolsClosed", tabId));
 

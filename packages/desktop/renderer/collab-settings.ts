@@ -1,4 +1,4 @@
-import type { CollabProject, Contact, Role } from "@jarvis/core";
+import type { CallKind, CollabProject, Contact, Role } from "@jarvis/core";
 import type { IncomingRequest, Presence } from "../src/core/collab-peer.js";
 import type { CollabStatus, CollabUpdate } from "../src/core/collab-service.js";
 import type { RendererApi } from "../src/ipc.js";
@@ -141,8 +141,16 @@ type PreviewState =
   | { kind: "ok"; uri: string; login: string; name?: string }
   | { kind: "failed"; text: string };
 
-export function renderCollabSettings(root: HTMLElement, api: Api): () => void {
+/** B2: placing a call (call-window.ts); called from the button's click. */
+export type CallStarter = { start(logins: string[], kind: CallKind): void };
+
+/** Others in a group call: R-B2-2's 4 participants, me included. */
+const MAX_GROUP_OTHERS = 3;
+
+export function renderCollabSettings(root: HTMLElement, api: Api, calls?: CallStarter): () => void {
   let disposed = false;
+  /** Active contacts ticked for a group call. */
+  const group = new Set<string>();
   let status: CollabStatus | undefined;
   let contacts: Contact[] = [];
   let invite: { uri: string; exp: number } | undefined;
@@ -474,6 +482,18 @@ export function renderCollabSettings(root: HTMLElement, api: Api): () => void {
   const contactsBlock = (): HTMLElement => {
     const box = el("div", "settings-rows");
     box.append(el("div", "lbl", "Contacts"));
+    for (const login of [...group]) {
+      if (!contacts.some((c) => c.login === login && c.state === "active")) group.delete(login);
+    }
+    if (calls !== undefined && group.size >= 2) {
+      const row = el("div", "settings-row");
+      const logins = [...group];
+      row.append(
+        button("Group voice call", () => calls.start(logins, "audio")),
+        button("Group video call", () => calls.start(logins, "video")),
+      );
+      box.append(row);
+    }
     for (const c of contacts) {
       const row = el("div", "settings-row");
       const online = presence[c.login] === "online";
@@ -501,6 +521,23 @@ export function renderCollabSettings(root: HTMLElement, api: Api): () => void {
           " settings-add--danger",
         ),
       );
+      if (c.state === "active" && calls !== undefined) {
+        const pick = el("input", "call-pick");
+        pick.type = "checkbox";
+        pick.checked = group.has(c.login);
+        pick.disabled = !pick.checked && group.size >= MAX_GROUP_OTHERS;
+        pick.setAttribute("aria-label", `Include @${clean(c.displayLogin)} in a group call`);
+        pick.addEventListener("change", () => {
+          if (pick.checked) group.add(c.login);
+          else group.delete(c.login);
+          render();
+        });
+        row.prepend(pick);
+        row.append(
+          button("Call", () => calls.start([c.login], "audio")),
+          button("Video", () => calls.start([c.login], "video")),
+        );
+      }
       if (c.state === "active") {
         row.append(
           button("Projects…", () => {

@@ -517,3 +517,47 @@ describe("renderCollabSettings per-project roles", () => {
     expect(root.querySelector("select")).toBeNull();
   });
 });
+
+describe("calls (B2)", () => {
+  async function mountWithCalls(contacts: Contact[]) {
+    const h = makeApi(signedIn, contacts);
+    const start = vi.fn();
+    const dispose = renderCollabSettings(root, h.api, { start });
+    await flush();
+    return { ...h, start, dispose };
+  }
+
+  it("offers Call and Video only on active contacts, and only with calling wired", async () => {
+    await mount(signedIn, [contact({ state: "active" })]);
+    expect(() => button("Call")).toThrow();
+    root.replaceChildren();
+    const { start } = await mountWithCalls([
+      contact({ state: "active" }),
+      contact({ login: "pending", displayLogin: "pending" }),
+    ]);
+    expect(
+      [...root.querySelectorAll("button")].filter((b) => b.textContent === "Call"),
+    ).toHaveLength(1);
+    button("Call").click();
+    expect(start).toHaveBeenCalledWith(["gaber"], "audio");
+    button("Video").click();
+    expect(start).toHaveBeenLastCalledWith(["gaber"], "video");
+  });
+
+  it("starts a group call with two or three ticked contacts", async () => {
+    const people = ["a", "b", "c", "d"].map((l) =>
+      contact({ login: l, displayLogin: l, state: "active" }),
+    );
+    const { start } = await mountWithCalls(people);
+    expect(() => button("Group voice call")).toThrow();
+    const boxes = () => [...root.querySelectorAll<HTMLInputElement>("input.call-pick")];
+    expect(boxes()).toHaveLength(4);
+    boxes()[0]!.click();
+    boxes()[1]!.click();
+    button("Group video call").click();
+    expect(start).toHaveBeenCalledWith(["a", "b"], "video");
+    boxes()[2]!.click();
+    // Three others plus me is the R-B2-2 maximum of four.
+    expect(boxes()[3]!.disabled).toBe(true);
+  });
+});

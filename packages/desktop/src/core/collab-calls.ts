@@ -56,6 +56,8 @@ export type CallView = {
   call: string;
   kind: CallKind;
   direction: "in" | "out";
+  /** This user's own login (lowercase). */
+  self: string;
   caller: string;
   members: string[];
   status: Record<string, MemberStatus>;
@@ -209,6 +211,7 @@ export function createCollabCalls(deps: CallsDeps): CollabCalls {
       call: c.id,
       kind: c.kind,
       direction: c.caller === c.self ? "out" : "in",
+      self: c.self,
       caller: c.caller,
       members: [...c.members],
       status: { ...c.status },

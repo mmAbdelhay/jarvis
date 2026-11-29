@@ -188,7 +188,11 @@ export type ElectronBoundChannel =
   | "background:status"
   | "background:setEnabled"
   | "background:restart"
-  | "background:stopNow";
+  | "background:stopNow"
+  // B2: the camera/microphone arm and the screen picker (call-media.ts).
+  | "call:armMedia"
+  | "call:screenSources"
+  | "call:pickScreen";
 
 export type TableChannel = Exclude<InvokeChannel, ElectronBoundChannel>;
 

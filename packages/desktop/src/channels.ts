@@ -270,6 +270,11 @@ export const INVOKE_CHANNELS = {
   callState: "call:state",
   callStatus: "call:status",
   callSetDnd: "call:setDnd",
+  // The Electron host's half (call-media.ts): arming the camera/microphone
+  // from a click, and the screen-share picker. Desktop-only.
+  callArmMedia: "call:armMedia",
+  callScreenSources: "call:screenSources",
+  callPickScreen: "call:pickScreen",
 } as const satisfies Record<InvokeKey, string>;
 
 /** Method → channel, for every push. */

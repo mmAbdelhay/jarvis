@@ -52,6 +52,34 @@ describe("desktop-only registrations", () => {
     expect(deps.background.stopNow).toHaveBeenCalledOnce();
   });
 
+  // B2: the media arm and screen picker take exact shapes only.
+  it("routes the call media channels, refusing malformed arguments", async () => {
+    const deps = fakeDesktopDeps();
+    const handle = vi.fn();
+    registerDesktopOnly({ ...deps, handle });
+    const listener = (channel: string) =>
+      handle.mock.calls.find(([c]) => c === channel)![1] as (
+        event: unknown,
+        ...args: unknown[]
+      ) => Promise<unknown>;
+
+    expect(await listener("call:armMedia")({}, { audio: "yes", video: false })).toBe(false);
+    expect(await listener("call:armMedia")({}, null)).toBe(false);
+    expect(deps.callMedia.arm).not.toHaveBeenCalled();
+    expect(await listener("call:armMedia")({}, { audio: true, video: false })).toBe(true);
+    expect(deps.callMedia.arm).toHaveBeenCalledWith({ audio: true, video: false });
+
+    expect(await listener("call:screenSources")({})).toHaveLength(1);
+    expect(await listener("call:pickScreen")({}, { id: 7 })).toBe(false);
+    expect(await listener("call:pickScreen")({}, { id: "x".repeat(300) })).toBe(false);
+    expect(deps.callMedia.pick).not.toHaveBeenCalled();
+    expect(await listener("call:pickScreen")({}, { id: "screen:1" })).toBe(true);
+    expect(deps.callMedia.pick).toHaveBeenCalledWith("screen:1");
+    for (const channel of ["call:armMedia", "call:screenSources", "call:pickScreen"] as const) {
+      expect(CHANNEL_POLICY[channel]).toBe("desktop-only");
+    }
+  });
+
   it("keeps the background channels desktop-only and out of every core", () => {
     for (const channel of [
       "background:status",
@@ -245,6 +273,11 @@ function fakeDesktopDeps(): DesktopOnlyDeps {
       setEnabled: vi.fn(async () => ({ ok: true as const })),
       restart: vi.fn(async () => ({ ok: true as const })),
       stopNow: vi.fn(async () => ({ ok: true as const })),
+    },
+    callMedia: {
+      arm: vi.fn(async () => true),
+      sources: vi.fn(async () => [{ id: "screen:1", name: "Screen", thumbnail: "" }]),
+      pick: vi.fn(() => true),
     },
     language: "en" as const,
   };

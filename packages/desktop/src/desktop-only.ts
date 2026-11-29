@@ -10,6 +10,7 @@ import type { ChangeResult, DaemonStatus } from "./daemon/mode.js";
 import type { ReportedRect } from "./ipc.js";
 import { MESSAGES } from "./messages.js";
 import type { DesktopOnlyChannel } from "./remote-policy.js";
+import type { MediaKinds, ScreenSource } from "./call-media.js";
 import { tabMenuTemplate } from "./tab-menu.js";
 import { toDeviceIndependent } from "./view-bounds.js";
 import type { ViewReconciler } from "./view-reconciler.js";
@@ -38,6 +39,9 @@ export const ELECTRON_BOUND_CHANNELS: readonly (ElectronBoundChannel & DesktopOn
   "background:setEnabled",
   "background:restart",
   "background:stopNow",
+  "call:armMedia",
+  "call:screenSources",
+  "call:pickScreen",
 ];
 
 export type DesktopOnlyDeps = {
@@ -81,6 +85,12 @@ export type DesktopOnlyDeps = {
     setEnabled(enabled: boolean): Promise<ChangeResult>;
     restart(): Promise<ChangeResult>;
     stopNow(): Promise<ChangeResult>;
+  };
+  /** B2: call-media.ts, bound to systemPreferences and desktopCapturer. */
+  callMedia: {
+    arm(kinds: MediaKinds): Promise<boolean>;
+    sources(): Promise<ScreenSource[]>;
+    pick(id: string): boolean;
   };
 };
 
@@ -191,4 +201,17 @@ export function registerDesktopOnly(deps: DesktopOnlyDeps): void {
   });
   deps.handle("background:restart", () => deps.background.restart());
   deps.handle("background:stopNow", () => deps.background.stopNow());
+  // B2: the renderer calls these from a click handler only. Anything but the
+  // exact shapes is refused.
+  deps.handle("call:armMedia", async (_event, kinds) => {
+    if (typeof kinds !== "object" || kinds === null) return false;
+    const { audio, video } = kinds as Record<string, unknown>;
+    if (typeof audio !== "boolean" || typeof video !== "boolean") return false;
+    return deps.callMedia.arm({ audio, video });
+  });
+  deps.handle("call:screenSources", () => deps.callMedia.sources());
+  deps.handle("call:pickScreen", (_event, input) => {
+    const id = (input as { id?: unknown } | null | undefined)?.id;
+    return typeof id === "string" && id.length <= 256 ? deps.callMedia.pick(id) : false;
+  });
 }
