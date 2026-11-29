@@ -34,7 +34,7 @@ import {
   redirectConsole,
   scrubSecrets,
 } from "./daemon/log-file.js";
-import { partylineBundlePath } from "./partyline-bundle.js";
+import { coeditExtensionPath, partylineBundlePath } from "./partyline-bundle.js";
 import { webExportDir } from "./web-export.js";
 
 function describe(error: unknown): string {
@@ -169,6 +169,12 @@ async function main(argv: readonly string[]): Promise<void> {
         }),
       partylineBundle: () =>
         partylineBundlePath({
+          packaged: asar >= 0,
+          resourcesPath: asar >= 0 ? distSrc.slice(0, asar) : "",
+          devRoot: join(distSrc, "..", "..", "..", ".."),
+        }),
+      coeditExtension: () =>
+        coeditExtensionPath({
           packaged: asar >= 0,
           resourcesPath: asar >= 0 ? distSrc.slice(0, asar) : "",
           devRoot: join(distSrc, "..", "..", "..", ".."),

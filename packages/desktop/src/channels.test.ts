@@ -46,6 +46,7 @@ describe("the channel table", () => {
     expect(Object.values(PUSH_CHANNELS).sort()).toEqual([
       "call:event",
       "chat:update",
+      "coedit:update",
       "collab:update",
       "docker:log",
       "git:counts",

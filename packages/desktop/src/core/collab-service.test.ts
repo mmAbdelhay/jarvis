@@ -105,9 +105,14 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-function build(github: GithubClient | undefined, rooms?: CollabServiceDeps["rooms"]) {
+function build(
+  github: GithubClient | undefined,
+  rooms?: CollabServiceDeps["rooms"],
+  onRoleChanged?: CollabServiceDeps["onRoleChanged"],
+) {
   return createCollabService({
     ...(rooms ? { rooms } : {}),
+    ...(onRoleChanged ? { onRoleChanged } : {}),
     dir: join(dir, "collab"),
     store,
     github,
@@ -597,6 +602,24 @@ describe("collab service", () => {
       await svc.block({ login: "bob" });
       await svc.removeContact({ login: "bob" });
       expect(calls).toEqual([
+        ["bob", undefined],
+        ["bob", undefined],
+      ]);
+    });
+
+    it("tells live co-editing about every role change, block and removal", async () => {
+      const calls: [string, string | undefined][] = [];
+      const svc = build(fakeGithub(), { revoke: async () => undefined }, (login, key) =>
+        calls.push([login, key]),
+      );
+      store.upsertContact(bob);
+      await svc.setRole({ login: "bob", projectId: "p", role: "live-edit" });
+      await svc.setRole({ login: "bob", projectId: "p", role: "propose-edits" });
+      await svc.block({ login: "bob" });
+      await svc.removeContact({ login: "bob" });
+      expect(calls).toEqual([
+        ["bob", "p"],
+        ["bob", "p"],
         ["bob", undefined],
         ["bob", undefined],
       ]);

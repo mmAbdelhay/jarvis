@@ -40,7 +40,7 @@ import { nodeDaemonModeDeps } from "./daemon/mode-node.js";
 import { answerDbGateChallenge } from "./dbgate-login.js";
 import { ELECTRON_BOUND_CHANNELS, registerDesktopOnly } from "./desktop-only.js";
 import { createFileHandles, rendererArgs } from "./file-handles.js";
-import { partylineBundlePath } from "./partyline-bundle.js";
+import { coeditExtensionPath, partylineBundlePath } from "./partyline-bundle.js";
 import { webExportDir } from "./web-export.js";
 import { createElectronViewFactory } from "./electron-view.js";
 import { ViewReconciler } from "./view-reconciler.js";
@@ -443,6 +443,12 @@ app.whenReady().then(async () => {
           }),
         partylineBundle: () =>
           partylineBundlePath({
+            packaged: app.isPackaged,
+            resourcesPath: process.resourcesPath,
+            devRoot: fileURLToPath(new URL("../../../../", import.meta.url)),
+          }),
+        coeditExtension: () =>
+          coeditExtensionPath({
             packaged: app.isPackaged,
             resourcesPath: process.resourcesPath,
             devRoot: fileURLToPath(new URL("../../../../", import.meta.url)),

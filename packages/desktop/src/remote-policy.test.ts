@@ -186,6 +186,25 @@ describe("remote policy", () => {
     expect(isRemoteAllowed("rooms:messages")).toBe(true);
   });
 
+  // Live co-editing (B4 Task 5): a phone sees the session status and may end it; starting,
+  // inviting, kicking, joining and leaving stay on the laptop.
+  it("makes exactly coedit:status and coedit:end remote", () => {
+    const remote = Object.entries(CHANNEL_POLICY)
+      .filter(([c, a]) => c.startsWith("coedit:") && a === "remote")
+      .map(([c]) => c);
+    expect(new Set(remote)).toEqual(new Set(["coedit:status", "coedit:end"]));
+    for (const c of [
+      "coedit:start",
+      "coedit:invite",
+      "coedit:kick",
+      "coedit:join",
+      "coedit:leave",
+    ]) {
+      expect(CHANNEL_POLICY[c as keyof typeof CHANNEL_POLICY]).toBe("desktop-only");
+      expect(isRemoteAllowed(c)).toBe(false);
+    }
+  });
+
   // B3: a phone reads and decides on cards; sending to a contact stays on the laptop.
   it("makes exactly the listed work channels remote", () => {
     const remote = Object.entries(CHANNEL_POLICY)
@@ -261,6 +280,8 @@ describe("remote policy", () => {
   });
 
   it.each([
+    ["coedit:status", "never"],
+    ["coedit:end", "always"],
     ["work:cards", "never"],
     ["work:approve", "always"],
     ["work:reject", "always"],

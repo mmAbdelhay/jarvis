@@ -1631,6 +1631,71 @@ describe("dispatch table: collab", () => {
     });
   });
 
+  describe("coedit channels", () => {
+    const status = { owned: [], joined: [], invitations: [] };
+    const coedit = () => ({
+      status: vi.fn(() => status),
+      start: vi.fn(async () => ({ ok: true as const, sid: "s1" })),
+      invite: vi.fn(async () => ({ ok: true as const })),
+      kick: vi.fn(async () => ({ ok: true })),
+      end: vi.fn(async () => ({ ok: true })),
+      join: vi.fn(async () => ({ ok: true as const })),
+      leave: vi.fn(async () => ({ ok: true })),
+    });
+
+    it("coedit:status reads the session state, for the desktop and a phone alike", async () => {
+      const c = coedit();
+      const table = createDispatchTable(fakeDeps({ coedit: c as never }));
+      expect(await call(table, "coedit:status")).toEqual(status);
+      expect(await callAs(table, REMOTE_ORIGIN, "coedit:status")).toEqual(status);
+    });
+
+    it("coedit:start takes a project and either 'open' or a list of paths", async () => {
+      const c = coedit();
+      const table = createDispatchTable(fakeDeps({ coedit: c as never }));
+      expect(await call(table, "coedit:start", { project: "app", files: "open" })).toEqual({
+        ok: true,
+        sid: "s1",
+      });
+      expect(c.start).toHaveBeenLastCalledWith({ project: "app", files: "open" });
+      await call(table, "coedit:start", { project: "app", files: ["a.ts", "src/b.ts"] });
+      expect(c.start).toHaveBeenLastCalledWith({ project: "app", files: ["a.ts", "src/b.ts"] });
+      for (const bad of [
+        { files: "open" },
+        { project: "app" },
+        { project: "app", files: "all" },
+        { project: "app", files: ["a", 3] },
+        { project: "app", files: [""] },
+        { project: "app", files: Array.from({ length: 65 }, (_, i) => `f${i}`) },
+        { project: "app", files: ["x".repeat(4097)] },
+      ]) {
+        await expect(call(table, "coedit:start", bad)).rejects.toThrow();
+      }
+      expect(c.start).toHaveBeenCalledTimes(2);
+    });
+
+    it("invite, kick, end, join and leave need their strings", async () => {
+      const c = coedit();
+      const table = createDispatchTable(fakeDeps({ coedit: c as never }));
+      await call(table, "coedit:invite", { sid: "s1", login: "bob" });
+      expect(c.invite).toHaveBeenCalledWith({ sid: "s1", login: "bob" });
+      await call(table, "coedit:kick", { sid: "s1", login: "bob" });
+      expect(c.kick).toHaveBeenCalledWith({ sid: "s1", login: "bob" });
+      await callAs(table, REMOTE_ORIGIN, "coedit:end", { sid: "s1" });
+      expect(c.end).toHaveBeenCalledWith({ sid: "s1" });
+      await call(table, "coedit:join", { sid: "s2" });
+      expect(c.join).toHaveBeenCalledWith({ sid: "s2" });
+      await call(table, "coedit:leave", { sid: "s2" });
+      expect(c.leave).toHaveBeenCalledWith({ sid: "s2" });
+      await expect(call(table, "coedit:invite", { sid: "s1" })).rejects.toThrow();
+      await expect(call(table, "coedit:kick", { login: "bob" })).rejects.toThrow();
+      for (const ch of ["coedit:end", "coedit:join", "coedit:leave"]) {
+        await expect(call(table, ch, {})).rejects.toThrow();
+        await expect(call(table, ch, { sid: 7 })).rejects.toThrow();
+      }
+    });
+  });
+
   it("collab:createInvite forwards ttlDays and rejects a non-number", async () => {
     const c = collab();
     const table = createDispatchTable(fakeDeps({ collab: c }));

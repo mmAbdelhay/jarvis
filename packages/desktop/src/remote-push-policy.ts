@@ -118,6 +118,8 @@ export const REMOTE_PUSH_POLICY: {
   "collab:update": { kind: "reliable" },
   // Rooms (A1 Task 6): the whole list each time, with host status; every change must arrive.
   "rooms:update": { kind: "reliable" },
+  // Live co-editing (B4 Task 5): one shape, the whole status each time, so the latest wins.
+  "coedit:update": { kind: "latest" },
   // B3: the whole work snapshot each time, so only the newest matters.
   "work:update": { kind: "latest" },
   // I7: the light viewing list; only the newest matters.

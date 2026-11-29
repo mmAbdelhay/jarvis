@@ -262,6 +262,14 @@ export const INVOKE_CHANNELS = {
   roomsJoin: "rooms:join",
   roomsLeave: "rooms:leave",
   roomsMessages: "rooms:messages",
+  // B4 Task 5: live co-editing. Status and end are phone-visible; the rest are desktop-only.
+  coeditStatus: "coedit:status",
+  coeditStart: "coedit:start",
+  coeditInvite: "coedit:invite",
+  coeditKick: "coedit:kick",
+  coeditEnd: "coedit:end",
+  coeditJoin: "coedit:join",
+  coeditLeave: "coedit:leave",
   // B3: working together. Cards and approvals reach a phone; sending stays on the laptop.
   workCards: "work:cards",
   workApprove: "work:approve",
@@ -329,6 +337,7 @@ export const PUSH_CHANNELS = {
   onTabRename: "workspace:tabRename",
   onCollab: "collab:update",
   onRooms: "rooms:update",
+  onCoedit: "coedit:update",
   onWork: "work:update",
   onWorkViewing: "work:viewingUpdate",
   onCall: "call:event",

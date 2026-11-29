@@ -47,6 +47,7 @@ import { applyContactDiff } from "./collab-apply.js";
 import { createWorkService } from "./collab-work.js";
 import { claudeProjectsDir, isClaudeAgent, readSessionTurns } from "./collab-work-transcript.js";
 import { createRoomsTunnelHost } from "./rooms-tunnel-host.js";
+import { createCoedit } from "./collab-coedit.js";
 import { TabHost } from "./tab-host.js";
 import { handleUtterance, type UtteranceDeps } from "../voice-turn.js";
 import { createBlobTable } from "../remote-blob.js";
@@ -102,6 +103,7 @@ import {
   createBookmarkStore,
   createBrain,
   createCapacityReader,
+  createCodeServerExtensionInstaller,
   createCodeServerManager,
   codeServerKey,
   createDbGateManager,
@@ -109,7 +111,9 @@ import {
   createFaviconStore,
   createFsImportDeps,
   createGitProvider,
+  gitIsIgnored,
   gitOriginUrl,
+  startCoeditSocket,
   createHeadlampManager,
   defaultHeadlampBinary,
   defaultHistoryPath,
@@ -330,6 +334,8 @@ export type CoreDeps = {
   webExportDir(): string;
   /** The partyline rooms host bundle (partylineBundlePath). Absent: rooms are off. */
   partylineBundle?(): string;
+  /** The jarvis-coedit .vsix (coeditExtensionPath), installed into code-server on first start. */
+  coeditExtension?(): string;
 };
 
 /** What createCore builds. The Electron host never holds this directly: it
@@ -775,6 +781,12 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     waitUntilReady,
     userDataDir: join(codeServerRoot, "user-data"),
     extensionsDir: join(codeServerRoot, "extensions"),
+    prepare: createCodeServerExtensionInstaller(env, platform, {
+      vsix: () => deps.coeditExtension?.(),
+      userDataDir: join(codeServerRoot, "user-data"),
+      extensionsDir: join(codeServerRoot, "extensions"),
+      log: (line) => console.error(`[coedit] ${line}`),
+    }),
   });
   const editor = createEditorHandlers({
     codeServer,
@@ -2173,6 +2185,36 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     void prepareExisting(false);
     roomsHost.onRevoked(() => void prepareExisting(true));
   }
+  // Live co-editing (B4): Yjs sessions relayed over coedit-labelled PeerLinks, edited in
+  // Jarvis's code-server through the jarvis-coedit extension and its loopback socket.
+  const coedit = createCoedit({
+    store: collabStore,
+    self: () => collab.selfLogin(),
+    projects: () =>
+      Promise.all(
+        Object.entries(config.projects).map(async ([name, path]) => {
+          const key = await projectKeyOf(path);
+          return key === undefined ? { name, path } : { name, path, key };
+        }),
+      ),
+    link: (mbox) => collab.link(mbox),
+    isIgnored: (root, rel) => gitIsIgnored(root, rel),
+    notify: (body) => notifyCollab(body),
+    // To the renderer and paired phones (remote-push-policy: latest).
+    push: (status) => broadcast.send("coedit:update", status),
+    log: (line) => console.error(`[coedit] ${line}`),
+  });
+  const coeditSocket = startCoeditSocket({
+    endpointFile: join(
+      codeServerRoot,
+      "user-data/User/globalStorage/jarvis.jarvis-coedit/endpoint.json",
+    ),
+    onClient: (client) => coedit.editor(client),
+    log: (line) => console.error(`[coedit] ${line}`),
+  });
+  coeditSocket.catch((error: unknown) => {
+    console.error(`[coedit] editor socket failed: ${errorMessage(error)}`);
+  });
   // B3, working together: the `work` label on every contact link. It reaches contacts through
   // the collab service built just below, so the link is bound once that exists.
   let workLink: (mbox: string) => ReturnType<typeof collab.link> = () =>
@@ -2270,7 +2312,9 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       calls.attach(link);
       peopleChat?.attach(link);
       peopleFiles?.attach(link);
+      coedit.attach(link);
     },
+    onRoleChanged: (login, projectId) => coedit.roleChanged(login, projectId),
     roomsCtl: {
       join: (contact, project) => roomsHost.handleJoin(contact, project),
       list: (contact, project) => roomsHost.roomsFor(contact, project),
@@ -2412,6 +2456,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     collab,
     collabProjects,
     rooms: roomsRemoteRef,
+    coedit,
     work,
     calls,
     peopleChat,
@@ -2746,6 +2791,9 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       // Last: sessions killed above still persist their ended rows first.
       // The store ignores any write that lands after this.
       sessionStore.close?.();
+      // Live sessions end (participants told, last edits flushed) before their links close.
+      await coedit.close();
+      await coeditSocket.then((socket) => socket.close()).catch(() => undefined);
       // Live calls hang up (best effort) while their links are still open.
       calls.close();
       // In-flight collab work finishes (bounded) before its database closes.

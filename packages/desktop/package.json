@@ -7,7 +7,7 @@
   "type": "module",
   "main": "dist/src/main.js",
   "scripts": {
-    "build": "tsc -b ../../tsconfig.json && node scripts/build-stamp.mjs && pnpm --filter @jarvis/partyline-host bundle && node scripts/copy-vendor.mjs && pnpm --dir ../../apps/mobile export:web && node scripts/copy-web.mjs",
+    "build": "tsc -b ../../tsconfig.json && node scripts/build-stamp.mjs && pnpm --filter @jarvis/partyline-host bundle && pnpm --filter @jarvis/coedit-extension bundle && node scripts/copy-vendor.mjs && pnpm --dir ../../apps/mobile export:web && node scripts/copy-web.mjs",
     "start": "pnpm run build && node scripts/start.mjs",
     "package": "node scripts/package.mjs",
     "package:mac": "pnpm run build && electron-builder --mac --arm64 --config electron-builder.yml",
@@ -28,13 +28,15 @@
     "@xterm/addon-webgl": "^0.19.0",
     "@xterm/xterm": "^6.0.0",
     "adhan": "4.4.6",
-    "yaml": "^2.9.0"
+    "yaml": "^2.9.0",
+    "yjs": "13.6.33"
   },
   "devDependencies": {
-    "@jarvis/partyline-host": "workspace:*",
-    "@jarvis/rendezvous": "workspace:*",
     "@fontsource/jetbrains-mono": "5.3.0",
     "@fontsource/manrope": "5.3.0",
+    "@jarvis/coedit-extension": "workspace:*",
+    "@jarvis/partyline-host": "workspace:*",
+    "@jarvis/rendezvous": "workspace:*",
     "electron": "github:castlabs/electron-releases#v44.1.0+wvcus",
     "electron-builder": "^26.15.3"
   }

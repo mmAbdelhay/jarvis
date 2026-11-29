@@ -753,6 +753,22 @@ export const STRINGS = {
   },
   "collab.thatPerson": { en: "that person", ar: "ذلك الشخص" },
   "collab.fail.generic": { en: "That invite can't be used.", ar: "لا يمكن استخدام هذه الدعوة." },
+  "coedit.title": { en: "Live sessions", ar: "الجلسات المباشرة" },
+  "coedit.sharing": { en: "Sharing {project}", ar: "مشاركة {project}" },
+  "coedit.files": { en: "{count} file(s)", ar: "عدد الملفات: {count}" },
+  "coedit.participant.joined": { en: "editing", ar: "يحرّر" },
+  "coedit.participant.invited": { en: "invited", ar: "مدعو" },
+  "coedit.noParticipants": { en: "Nobody has joined yet.", ar: "لم ينضم أحد بعد." },
+  "coedit.end": { en: "End session", ar: "إنهاء الجلسة" },
+  "coedit.joinedWith": {
+    en: "Editing {project} with @{login}",
+    ar: "تحرير {project} مع \u2066@{login}\u2069",
+  },
+  "coedit.alsoHere": { en: "Also here: {logins}", ar: "حاضرون أيضًا: {logins}" },
+  "coedit.err.end": {
+    en: "Couldn't end the session.",
+    ar: "تعذّر إنهاء الجلسة.",
+  },
   "collab.calls": { en: "Calls", ar: "المكالمات" },
   // B2 calls (call-store.ts, app/call.tsx). The English copy matches
   // packages/desktop/renderer/call-window.ts (END_COPY / ERROR_COPY).

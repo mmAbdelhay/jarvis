@@ -28,6 +28,7 @@ import {
   renderPrayer,
   setPrayerSnapshot,
 } from "./prayer.js";
+import { renderCoeditPanel } from "./coedit-panel.js";
 import { createCallWindow } from "./call-window.js";
 import { renderCallSettings } from "./call-settings.js";
 import { renderChatPanel } from "./chat-panel.js";
@@ -472,6 +473,12 @@ function wireNav(): void {
     if (collabRoot !== null) renderCollabSettings(collabRoot, window.jarvis, calls);
   } catch {
     // The Collaboration section is absent from a minimal test harness.
+  }
+  try {
+    const coeditRoot = document.getElementById("settings-section-coedit");
+    if (coeditRoot !== null) renderCoeditPanel(coeditRoot, window.jarvis);
+  } catch {
+    // The Live session section is absent from a minimal test harness.
   }
   try {
     const workRoot = document.getElementById("settings-section-work");

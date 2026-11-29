@@ -6,6 +6,7 @@ import { join } from "node:path";
 import {
   codeServerKey,
   createCodeServerManager,
+  createCodeServerExtensionInstaller,
   createRealCodeServerSpawner,
   type CodeServerProcess,
   type CodeServerSpawner,
@@ -30,6 +31,7 @@ function manager(
     spawn?: CodeServerSpawner;
     findFreePort?: () => Promise<number>;
     waitUntilReady?: (url: string) => Promise<boolean>;
+    prepare?: () => Promise<void>;
   } = {},
 ) {
   const processes: FakeProcess[] = [];
@@ -48,6 +50,7 @@ function manager(
     waitUntilReady: overrides.waitUntilReady ?? (() => Promise.resolve(true)),
     userDataDir: "/jarvis/code-server/user-data",
     extensionsDir: "/jarvis/code-server/extensions",
+    ...(overrides.prepare ? { prepare: overrides.prepare } : {}),
   });
   return { instance, processes, spawnArgs };
 }
@@ -385,5 +388,81 @@ describe("createRealCodeServerSpawner PATH", () => {
     } finally {
       process.env["PATH"] = ambient;
     }
+  });
+});
+
+describe("createCodeServerManager prepare (extension install)", () => {
+  it("runs once, before the first spawn, however many editors open at once", async () => {
+    const order: string[] = [];
+    let release!: () => void;
+    const prepare = () => {
+      order.push("prepare");
+      return new Promise<void>((r) => {
+        release = r;
+      });
+    };
+    const { instance, spawnArgs } = manager({
+      prepare,
+      spawn: (args) => {
+        order.push(`spawn ${args.folderPath}`);
+        spawnArgs.push(args);
+        return new FakeProcess();
+      },
+    });
+    const a = instance.open("/p/a");
+    const b = instance.open("/p/b");
+    await new Promise((r) => setTimeout(r, 0));
+    expect(order).toEqual(["prepare"]);
+    release();
+    await Promise.all([a, b]);
+    await instance.open("/p/c");
+    expect(order).toEqual(["prepare", "spawn /p/a", "spawn /p/b", "spawn /p/c"]);
+  });
+
+  it("never blocks the editor when the install fails", async () => {
+    const { instance } = manager({ prepare: () => Promise.reject(new Error("no")) });
+    expect(await instance.open("/p/a")).toMatchObject({ ok: true });
+  });
+});
+
+describe.skipIf(process.platform === "win32")("createCodeServerExtensionInstaller", () => {
+  it("installs the vsix offline into Jarvis's own profile dirs", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "jarvis-cs-install-"));
+    const argsFile = join(dir, "args");
+    const bin = join(dir, "code-server");
+    await writeFile(bin, `#!/bin/sh\nprintf '%s\\n' "$@" > '${argsFile}'\n`, { mode: 0o755 });
+    const vsix = join(dir, "jarvis-coedit.vsix");
+    await writeFile(vsix, "x");
+    const install = createCodeServerExtensionInstaller(
+      { ...process.env, PATH: dir },
+      process.platform,
+      { vsix: () => vsix, userDataDir: "/u", extensionsDir: "/e" },
+    );
+    await install();
+    const { readFile } = await import("node:fs/promises");
+    expect((await readFile(argsFile, "utf8")).trim().split("\n")).toEqual([
+      "--install-extension",
+      vsix,
+      "--force",
+      "--extensions-dir",
+      "/e",
+      "--user-data-dir",
+      "/u",
+    ]);
+  });
+
+  it("does nothing without a built vsix, and survives a missing binary", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "jarvis-cs-install-"));
+    await createCodeServerExtensionInstaller({ PATH: "" }, process.platform, {
+      vsix: () => join(dir, "missing.vsix"),
+      userDataDir: "/u",
+      extensionsDir: "/e",
+    })();
+    await writeFile(join(dir, "x.vsix"), "x");
+    await createCodeServerExtensionInstaller({ PATH: "" }, process.platform, {
+      vsix: () => join(dir, "x.vsix"),
+      userDataDir: "/u",
+      extensionsDir: "/e",
+    })();
   });
 });

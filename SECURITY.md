@@ -172,6 +172,98 @@ bound to 127.0.0.1 only. What leaves the laptop and what is checked:
   installed in their config directory (never the default `~/.claude` unless
   `collab.allowGuardInDefaultClaudeDir` is set).
 
+### Live co-editing between contacts
+
+The owner of a project can share up to 64 text files of it for live editing in
+Jarvis's editor with up to three contacts whose role on that project's key is
+`live-edit`. Edits are Yjs updates relayed over the encrypted PeerLink
+(`coedit` label; strangers never get one), the owner's daemon being the hub.
+
+- **Who**: an invitation, a join and every relayed frame re-check the contact's
+  current role; lowering or removing it, removing or blocking the contact kicks
+  them at once. Invitations expire after 10 minutes and at most 8 are kept (2
+  per contact); an invitation is only taken from an active contact with at
+  least `chat` on that project (joining it is the consent; the owner still needs
+  `live-edit` from us for every frame), and notifies once per session and at
+  most once per contact every 30 seconds; accepting it checks the inviter again.
+  A repeated join is ignored. A contact whose mailbox changed loses
+  their seat, and nothing more goes to the old mailbox.
+- **What is shared**: only the files the owner picked (or had open), each a
+  relative path inside the project (no `..`, no absolute path, nothing under
+  `.git`, not git-ignored), a regular file and not a symlink, whose real path
+  stays inside the project; UTF-8 text with LF line endings and no NUL, at most
+  1 MiB at start. A participant never names a path the owner did not share.
+- **What is accepted**: every update from a contact is decoded and checked
+  before it touches the document: text inserts and deletions in the shared
+  file's text only, no pending or foreign structures, Yjs client ids claimed
+  per person (a forged one is a kick). After every update the document's encoded
+  size, history included, must stay under 4 MiB (else the update is undone and
+  its sender kicked), and a document whose history outweighs its text four
+  times is rebuilt from its text (at most once every 30 seconds per file), so
+  insert/delete churn stays bounded. A Yjs error on any remote update kicks the
+  sender and rebuilds the document from its current text (or, when that cannot
+  be read, its last good state), shown as a problem in the Live session panel;
+  rebuilt documents retire their old client ids (their claims are deleted). A
+  document is rebuilt after a Yjs error at most once every 10 seconds; failing
+  again sooner ends the session. Every local editor update is answered (taken or
+  stale), and a reset carries the SHA-256 of the text it was rebuilt from: an
+  editor re-applies its unconfirmed edits only when its confirmed text hashes the
+  same and the edits do not touch remote ones; otherwise it keeps the shared text
+  and puts the user's own text in an unsaved "Your unsynced changes" editor with
+  a warning, so nothing is dropped or duplicated silently. Each shared file has
+  one such editor; later snapshots are appended to it (each under a header with
+  its time), and one it refuses three times goes to an
+  `unsynced-<file>-<time>.txt` file in the extension's storage, with a warning
+  naming the path. An update with missing history (made against a document
+  since rebuilt) is answered stale. A participant's daemon numbers each update
+  it forwards and stamps it with how many resets of that file it has seen; the
+  owner answers every numbered update (taken, or stale when made before the
+  latest reset) and the participant's daemon answers its editor only after
+  that (a reset or a lost link answers the waiting ones "not taken"), so a
+  keystroke in flight at a compaction is re-applied or kept aside, never lost.
+  Each bind of a file in the editor has its own generation number: the
+  editor's `sv` and `up` carry it, answers echo it and the editor ignores
+  answers for another one, and `unbind` ends it (an `up` of an ended or other
+  generation is dropped; a generation is never reused). When the owner drops an
+  update whose binding has ended, the participant's daemon sends the text it
+  changed (`lost`: before and after) to that editor, another editor with the
+  file, or any editor; the editor puts it back exactly or keeps it in the
+  unsynced changes editor. With no editor connected the text is held, shown in
+  the Live session panel and given to the next binding of the file (a
+  notification names the files if the session ends first). At most 4096 updates
+  per editor and file may wait on the owner; past that the daemon takes no more
+  and tells the editor (`busy`, "Waiting for @owner…"), which keeps the user's
+  text aside. An update's bytes are checked before it is answered stale, so
+  garbage still gets its sender removed. The answers are counted in the participant's per-session frame limit. Frames
+  are capped at 256 KiB and rate-limited (200 per second per contact; over it,
+  a kick); cursors are relayed at most 20 per second per person, and state
+  vectors answered at most once a second per person and file (a participant's
+  resync after its own copy broke may skip that once every 5 seconds). A participant
+  takes the owner's full state up to a 16 MiB sanity cap, and leaves when the
+  owner's file list differs from the invitation.
+- **Disk**: only the owner's daemon writes, debounced, atomically (temp file,
+  fsync, rename; the file's current mode kept), after checking the real path is
+  still exactly the file shared at start. Every read and write opens the file
+  with `O_NOFOLLOW` where the platform has it and checks the opened file's
+  device and inode against that check and against a fresh resolve of the path
+  taken after the open, so a file or directory swapped in between is not used. A directory swapped for a symlink
+  stops that file's sharing before anything is read or written through it. One
+  file shared under two names is shared once. A participant's daemon never
+  writes the shared text to its own disk; its editor does not open `.vscode/`,
+  `.github/`, `package.json`, `tasks.json` or `settings.json` by itself, and a
+  save of a live buffer puts the participant's own file back unless they
+  confirm. A file changed on disk outside
+  the session is merged three-way and reported as a conflict.
+- **The editor socket**: the daemon talks to the jarvis-coedit extension over a
+  WebSocket on 127.0.0.1 only, on a fresh port each start, refusing any request
+  whose Host is not loopback or that carries a non-loopback Origin. The first frame
+  must carry a 32-byte random secret written (0600, atomically) into the
+  extension's own storage under Jarvis's code-server profile; anything else
+  closes the socket. At most 4 sockets may wait for that frame, for 5 seconds,
+  apart from the 8 authenticated ones. The owner's own refused edits are shown in
+  the editor and the Live session panel, never dropped silently. The extension is installed offline from the bundled
+  `.vsix` and needs no network.
+
 ## Working together with a contact
 
 Contacts can ask your agent something, propose an edit, and watch what you
@@ -374,6 +466,10 @@ these collaboration channels are open to it:
   an `editedDiff` from a remote origin. Messaging a contact's agent
   (`work:sendMessage`), proposing an edit (`work:proposeEdit`) and starting a
   share (`work:shareStart`) stay on the laptop.
+- **Live co-editing**: `coedit:status` (read, never audited) and `coedit:end`
+  (ends a session this laptop owns; audited as a mutation), plus the pushed
+  `coedit:update` (logins, project keys and shared paths, never file contents).
+  Starting, inviting, kicking, joining and leaving stay on the laptop.
 
 Signing in or out of GitHub, creating invite links, setting roles, removing a
 contact and blocking one stay on the laptop only. A phone shows names and
