@@ -1,0 +1,14 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "outDir": "dist/types",
+    "rootDir": "src",
+    "emitDeclarationOnly": true,
+    "types": ["node"],
+    "paths": {
+      "partyline/src/core/app.ts": ["./src/types/app.d.ts"],
+      "partyline/src/core/room-log.ts": ["./src/types/room-log.d.ts"]
+    }
+  },
+  "include": ["src"]
+}

@@ -101,6 +101,14 @@ files:
 extraResources:
   - from: web
     to: web
+  # The partyline rooms host: one esbuild bundle of the pinned partyline core (see
+  # packages/partyline-host/scripts/bundle.mjs) and the MIT licence that must ship with it.
+  # Outside the archive so plain Node can run it as a file.
+  - from: ../partyline-host/dist
+    to: partyline-host
+    filter:
+      - index.mjs
+      - LICENSE-partyline
   # The `jarvisd` launchers (bin/jarvisd for macOS and Linux, bin/jarvisd.cmd
   # for Windows), at Contents/Resources/bin (resources/bin elsewhere). Each
   # finds the app binary it ships beside and runs the CLI script inside

@@ -13,6 +13,7 @@ imports):
 | `@jarvis/remote` | `@jarvis/wire` | the remote bridge's transport |
 | `@jarvis/rendezvous` | `@jarvis/wire` | the collab signaling relay: stateless, forwards signed envelopes between mailboxes (Node `ws` adapter + Cloudflare Worker adapter) |
 | `@jarvis/platform` | `@jarvis/core`, `@jarvis/wire` | the machine: processes, ptys, sqlite, git, http, files; it imports `wire` because the collab invite codec is shared with the phone |
+| `@jarvis/partyline-host` | none (bundles the pinned `partyline` core, MIT) | an embeddable rooms server for agent collaboration: loopback only, live-editable teams and tokens, shipped as one esbuild `.mjs` |
 | `@jarvis/desktop` | `@jarvis/core`, `@jarvis/platform`, `@jarvis/remote` | Electron: main process + preload + renderer |
 | `apps/mobile` | `@jarvis/wire` (values + types), `@jarvis/core` (type-only) | Expo Router + React Native — never `remote`, `platform` or `desktop` |
 

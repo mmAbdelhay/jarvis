@@ -5,6 +5,9 @@ export default defineConfig({
   resolve: {
     alias: {
       "@jarvis/core": fileURLToPath(new URL("./packages/core/src/index.ts", import.meta.url)),
+      "@jarvis/partyline-host": fileURLToPath(
+        new URL("./packages/partyline-host/src/index.ts", import.meta.url),
+      ),
       "@jarvis/platform": fileURLToPath(
         new URL("./packages/platform/src/index.ts", import.meta.url),
       ),
@@ -22,6 +25,8 @@ export default defineConfig({
     },
   },
   test: {
+    // partyline ships TypeScript sources and no build, so vite must transform them.
+    server: { deps: { inline: ["partyline"] } },
     include: ["packages/*/src/**/*.test.ts", "packages/*/renderer/**/*.test.ts"],
     environment: "node",
     // Runs in every environment, and does nothing outside jsdom. See the
