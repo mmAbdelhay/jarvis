@@ -56,6 +56,8 @@ export type CollabPeerDeps = {
   self(): { login: string; name?: string } | undefined;
   /** ws(s):// URL; undefined means "unconfigured" and nothing connects. */
   rendezvousUrl: string | undefined;
+  /** Test-only: WebRTC candidates on 127.0.0.1 only (jarvis.yaml collab.iceLoopbackOnly). */
+  iceLoopbackOnly?: boolean;
   now(): number;
   push(update: PeerUpdate): void;
   /** The rendezvous state changed (the status line shows it). */
@@ -303,6 +305,18 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
 
   // ---- links -----------------------------------------------------------
 
+  /** A link opened by someone who was a stranger at the time (their request
+   *  card) is the same authenticated key once they are an active contact:
+   *  treat it as a contact link from then on, so pings, pongs and presence work
+   *  on it and it is not closed as a stranger link. */
+  function isStranger(link: PeerLink): boolean {
+    return link.remote.stranger === true && contactByMbox(link.remote.mbox)?.state !== "active";
+  }
+  function promote(link: PeerLink): void {
+    if (!link.remote.stranger || isStranger(link) || closedLinks.has(link)) return;
+    if (!live.has(link.remote.mbox)) live.set(link.remote.mbox, link);
+  }
+
   function register(link: PeerLink): void {
     if (wired.has(link)) return;
     wired.add(link);
@@ -312,6 +326,10 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
       // A stranger link is for one request: it never outlives 30 s.
       const h = timers.setTimeout(() => {
         strangerTimers.delete(h);
+        if (!isStranger(link)) {
+          promote(link);
+          return;
+        }
         link.close();
       }, STRANGER_CLOSE_MS);
       strangerTimers.add(h);
@@ -340,6 +358,8 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
     link.onClose(() => {
       closedLinks.add(link);
       if (live.get(link.remote.mbox) === link) live.delete(link.remote.mbox);
+      // Another live link to the same contact keeps their presence.
+      if (live.has(link.remote.mbox)) return;
       const c = contactByMbox(link.remote.mbox);
       if (c && lastPong.delete(c.login)) pushPresenceIfChanged();
     });
@@ -365,6 +385,7 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
       )
       .then((link) => {
         register(link);
+        promote(link);
         lastUse.set(link, deps.now());
         return link;
       })
@@ -482,10 +503,11 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
 
   async function handle(link: PeerLink, msg: Ctl): Promise<void> {
     // A stranger link carries a contact-request and nothing else.
-    if (link.remote.stranger && msg.t !== "contact-request") return;
+    if (isStranger(link) && msg.t !== "contact-request") return;
+    promote(link);
     // Anything a contact sends keeps the link warm: the side that never polls
     // presence must not close it from under the one that does.
-    if (!link.remote.stranger) lastUse.set(link, deps.now());
+    if (!isStranger(link)) lastUse.set(link, deps.now());
     switch (msg.t) {
       case "contact-request":
         return queued(() => onRequest(link, msg));
@@ -742,6 +764,9 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
       },
       resolveStranger: (login) => deps.github.signingKeysOf(login, { fresh: false }),
       now: deps.now,
+      ...(deps.iceLoopbackOnly
+        ? { rtcConfig: { iceUseIpv6: false, iceInterfaceAddresses: { udp4: "127.0.0.1" } } }
+        : {}),
     });
     links = peerLinks;
     peerLinks.onIncoming((link) => register(link));

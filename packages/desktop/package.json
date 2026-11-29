@@ -31,6 +31,7 @@
     "yaml": "^2.9.0"
   },
   "devDependencies": {
+    "@jarvis/rendezvous": "workspace:*",
     "@fontsource/jetbrains-mono": "5.3.0",
     "@fontsource/manrope": "5.3.0",
     "electron": "github:castlabs/electron-releases#v44.1.0+wvcus",

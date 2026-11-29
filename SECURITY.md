@@ -92,7 +92,9 @@ What Collaboration keeps on this machine, and what it sends out:
   the invites you issued. There is no client secret anywhere; the OAuth App's
   client id comes from `collab.githubClientId` in `jarvis.yaml`. The optional
   `collab.githubApiBase` / `collab.githubLoginBase` keys exist for tests; pointing them elsewhere makes that
-  Jarvis trust another server for identity checks, the same trust level as editing `jarvis.yaml`.
+  Jarvis trust another server for identity checks, the same trust level as editing `jarvis.yaml`. The test-only
+  `collab.iceLoopbackOnly: true` restricts WebRTC candidates to 127.0.0.1 so two test daemons on one machine can
+  connect; it only narrows what this machine offers and is never needed in normal use.
 - **Sent to GitHub**: the device-flow sign-in (client id and the
   `read:user write:ssh_signing_key` scopes), a request for your profile, the
   *public* half of the device key uploaded as an SSH signing key titled

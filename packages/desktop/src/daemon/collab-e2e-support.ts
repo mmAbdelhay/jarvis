@@ -1,0 +1,237 @@
+// Test-only helpers shared by the collab e2e files (collab.e2e.test.ts and
+// collab-peer.e2e.test.ts). Not shipped: electron-builder.yml excludes
+// `*-e2e-support.js*` from the packaged app, like it does the test files.
+//
+// Everything here runs real `node dist/src/daemon-main.js run` daemons under a
+// scratch HOME (so ~/.config/jarvis is scratch, never the user's), reached
+// through the socket CoreClient the app uses. Never Electron, never the real
+// config dir. Needs `pnpm build` first.
+import { type ChildProcess, spawn } from "node:child_process";
+import { createServer, type Server } from "node:http";
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { connectSocketCoreClient } from "../core/socket-core-client.js";
+import { readBuildId } from "./build-id.js";
+import { connectControl } from "./control/client.js";
+import { nodeControlDeps } from "./control/deps.js";
+import { runDirectoryFor } from "./control/endpoint.js";
+
+export const WINDOWS = process.platform === "win32";
+const DIST_SRC = fileURLToPath(new URL("../../dist/src/", import.meta.url));
+const SCRIPT = join(DIST_SRC, "daemon-main.js");
+
+const cleanups: Array<() => Promise<void> | void> = [];
+export function addCleanup(fn: () => Promise<void> | void): void {
+  cleanups.push(fn);
+}
+/** Call from afterEach. Runs in reverse order of registration. */
+export async function runCleanups(): Promise<void> {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+}
+
+export async function scratchHome(): Promise<string> {
+  // Short: the socket path under it is capped near 104 bytes on macOS.
+  const home = await mkdtemp(join(WINDOWS ? tmpdir() : "/tmp", "jd-"));
+  addCleanup(() => rm(home, { recursive: true, force: true }));
+  return home;
+}
+
+export type Daemon = { child: ChildProcess; exited: Promise<number | null>; stop(): Promise<void> };
+
+/** Starts a daemon this test owns. `stop()` SIGTERMs it, then SIGKILLs after 10 s. */
+export function startDaemon(home: string, env: NodeJS.ProcessEnv = {}): Daemon {
+  const child = spawn(process.execPath, [SCRIPT, "run"], {
+    env: { ...process.env, HOME: home, USERPROFILE: home, ...env },
+    stdio: "ignore",
+  });
+  const exited = new Promise<number | null>((resolve) =>
+    child.once("exit", (code) => resolve(code)),
+  );
+  const stop = async (): Promise<void> => {
+    if (child.exitCode !== null || child.signalCode !== null) return;
+    child.kill("SIGTERM");
+    const timer = setTimeout(() => child.kill("SIGKILL"), 10_000);
+    await exited;
+    clearTimeout(timer);
+    // JARVIS_E2E_LOG_DIR=<dir> keeps each daemon's log for debugging a failure.
+    const logDir = process.env["JARVIS_E2E_LOG_DIR"];
+    if (logDir) {
+      await copyFile(
+        join(home, ".config", "jarvis", "logs", "jarvisd.log"),
+        join(logDir, `${home.split("/").pop()}-${Date.now()}.log`),
+      ).catch(() => undefined);
+    }
+  };
+  // Stopped, and waited for, before its scratch HOME is removed: a live
+  // shell still writing there would make the removal fail.
+  addCleanup(stop);
+  return { child, exited, stop };
+}
+
+export function client(home: string) {
+  const platform = process.platform;
+  const runDirectory = runDirectoryFor({ platform, home });
+  const build = readBuildId(join(DIST_SRC, "..", "build-stamp.json"));
+  return connectSocketCoreClient({
+    connect: () => connectControl({ platform, runDirectory, build, deps: nodeControlDeps() }),
+    now: Date.now,
+    timers: {
+      setTimeout: (callback, ms) => setTimeout(callback, ms),
+      clearTimeout: (handle) => clearTimeout(handle as NodeJS.Timeout),
+      setInterval: (callback, ms) => setInterval(callback, ms),
+      clearInterval: (handle) => clearInterval(handle as NodeJS.Timeout),
+    },
+    log: () => {},
+    // The core takes a moment to start; the socket is up before it is, and
+    // requests wait for it.
+    initialTimeoutMs: 30_000,
+  });
+}
+export type Client = Awaited<ReturnType<typeof client>>;
+
+/** A fake GitHub: device flow, profile, and signing keys. Each daemon gets its
+ *  own URL prefix (`forLogin`), and that prefix, not call order, decides who
+ *  the device flow signs in as. */
+export type FakeGithub = {
+  /** githubApiBase / githubLoginBase for the daemon that signs in as `login`. */
+  forLogin(login: string): { apiBase: string; loginBase: string };
+  deleteKeys(login: string): void;
+  restoreKeys(login: string): void;
+  close(): Promise<void>;
+};
+
+export async function fakeGithub(users: Record<string, string>): Promise<FakeGithub> {
+  const keys = new Map<string, string[]>();
+  const removed = new Map<string, string[]>();
+  const tokenCalls = new Map<string, number>();
+  const nameOf = (login: string): string | undefined => users[login];
+  const server: Server = createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (c: Buffer) => chunks.push(c));
+    req.on("end", () => {
+      const url = new URL(req.url ?? "/", "http://x");
+      const raw = Buffer.concat(chunks).toString("utf8");
+      const send = (status: number, body: unknown) => {
+        res.writeHead(status, { "content-type": "application/json" });
+        res.end(JSON.stringify(body));
+      };
+      // /as/<login>/... : which test daemon is calling.
+      let path = url.pathname;
+      let caller: string | undefined;
+      const prefixed = /^\/as\/([^/]+)(\/.*)$/.exec(path);
+      if (prefixed) {
+        caller = decodeURIComponent(prefixed[1] as string);
+        path = prefixed[2] as string;
+      }
+      const bearer = (req.headers.authorization ?? "").replace(/^Bearer tok-/, "");
+      const me = nameOf(bearer) === undefined ? undefined : bearer;
+      if (req.method === "POST" && path === "/login/device/code") {
+        if (caller === undefined || nameOf(caller) === undefined) return send(400, {});
+        return send(200, {
+          device_code: `dc-${caller}`,
+          user_code: "ABCD-1234",
+          verification_uri: "http://127.0.0.1/device",
+          interval: 1,
+          expires_in: 900,
+        });
+      }
+      if (req.method === "POST" && path === "/login/oauth/access_token") {
+        const device = new URLSearchParams(raw).get("device_code") ?? "";
+        const n = (tokenCalls.get(device) ?? 0) + 1;
+        tokenCalls.set(device, n);
+        if (n === 1) return send(200, { error: "authorization_pending" });
+        return send(200, { access_token: `tok-${device.slice(3)}` });
+      }
+      if (req.method === "GET" && path === "/user") {
+        if (!me) return send(401, { message: "Bad credentials" });
+        return send(200, { login: me, name: nameOf(me), avatar_url: "http://127.0.0.1/a.png" });
+      }
+      if (req.method === "POST" && path === "/user/ssh_signing_keys") {
+        if (!me) return send(401, { message: "Bad credentials" });
+        const { key } = JSON.parse(raw) as { key: string };
+        const mine = keys.get(me.toLowerCase()) ?? [];
+        mine.push(key);
+        keys.set(me.toLowerCase(), mine);
+        return send(201, { id: mine.length, key });
+      }
+      const list = /^\/users\/([^/]+)\/ssh_signing_keys$/.exec(path);
+      if (req.method === "GET" && list) {
+        const login = decodeURIComponent(list[1] as string).toLowerCase();
+        return send(
+          200,
+          (keys.get(login) ?? []).map((key, id) => ({ id, key })),
+        );
+      }
+      send(404, { message: "Not Found" });
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  const port = typeof address === "object" && address ? address.port : 0;
+  const base = `http://127.0.0.1:${port}`;
+  return {
+    forLogin: (login) => ({
+      apiBase: `${base}/as/${encodeURIComponent(login)}`,
+      loginBase: `${base}/as/${encodeURIComponent(login)}/login`,
+    }),
+    deleteKeys: (login) => {
+      const id = login.toLowerCase();
+      removed.set(id, keys.get(id) ?? []);
+      keys.delete(id);
+    },
+    restoreKeys: (login) => {
+      const id = login.toLowerCase();
+      keys.set(id, removed.get(id) ?? []);
+    },
+    close: () =>
+      new Promise<void>((resolve) => {
+        server.closeAllConnections();
+        server.close(() => resolve());
+      }),
+  };
+}
+
+export async function seedConfig(
+  home: string,
+  github: { apiBase: string; loginBase: string },
+  rendezvous?: { url: string },
+): Promise<void> {
+  const dir = join(home, ".config", "jarvis");
+  await mkdir(dir, { recursive: true });
+  await writeFile(
+    join(dir, "jarvis.yaml"),
+    [
+      "agents:",
+      "  claude-main: { command: claude-main, model: opus, default: true }",
+      "routing:",
+      "  - match: { project: acme }",
+      "    agent: claude-main",
+      "projects:",
+      `  acme: ${JSON.stringify(home)}`,
+      "brain: { systemPrompt: You are Jarvis., cwd: /tmp }",
+      "collab:",
+      "  githubClientId: test-client",
+      `  githubApiBase: ${github.apiBase}`,
+      `  githubLoginBase: ${github.loginBase}`,
+      ...(rendezvous ? [`  rendezvousUrl: ${rendezvous.url}`, "  iceLoopbackOnly: true"] : []),
+      "",
+    ].join("\n"),
+  );
+}
+
+/** Polls `read` until `done` or the deadline (default 30 s); returns the last value. */
+export async function until<T>(
+  read: () => Promise<T>,
+  done: (v: T) => boolean,
+  deadlineMs = 30_000,
+): Promise<T> {
+  const deadline = Date.now() + deadlineMs;
+  let last = await read();
+  while (!done(last) && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    last = await read();
+  }
+  return last;
+}

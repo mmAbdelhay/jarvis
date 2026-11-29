@@ -1,0 +1,176 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { startNodeRendezvous } from "@jarvis/rendezvous/node";
+import {
+  addCleanup,
+  type Client,
+  client,
+  fakeGithub,
+  runCleanups,
+  scratchHome,
+  seedConfig,
+  startDaemon,
+  until,
+  WINDOWS,
+} from "./collab-e2e-support.js";
+
+// C0b end to end: real daemons (scratch HOMEs), a fake GitHub, an in-process
+// rendezvous, and real WebRTC (werift) between the daemons over loopback.
+// Needs `pnpm build` first.
+
+afterEach(runCleanups);
+
+type Status = { state: string; login?: string; rendezvous?: string };
+type Contact = { login: string; state: string };
+type Request = { login: string };
+
+const NAMES = { "Alice-Dev": "Alice", bob: "Bob", dave: "Dave", erin: "Erin" };
+
+describe.skipIf(WINDOWS)("collaboration C0b, daemons over a real rendezvous and WebRTC", () => {
+  it("handshakes, approves, enforces single use, tracks presence, and handles mutual invites", async () => {
+    const github = await fakeGithub(NAMES);
+    addCleanup(() => github.close());
+    const rendezvous = await startNodeRendezvous({ host: "127.0.0.1", port: 0, iceServers: [] });
+    addCleanup(() => rendezvous.close());
+
+    const homes: Record<string, string> = {};
+    const clients: Record<string, Client> = {};
+    const daemons: Record<string, ReturnType<typeof startDaemon>> = {};
+    for (const login of Object.keys(NAMES)) {
+      const home = await scratchHome();
+      homes[login] = home;
+      await seedConfig(home, github.forLogin(login), { url: rendezvous.url });
+      daemons[login] = startDaemon(home);
+      const c = await client(home);
+      addCleanup(() => c.stop());
+      clients[login] = c;
+    }
+    const at = (login: string): Client => clients[login] as Client;
+    const status = (login: string) => at(login).invoke("collab:status", []) as Promise<Status>;
+    const contacts = (login: string) =>
+      at(login).invoke("collab:contacts", []) as Promise<Contact[]>;
+    const requests = (login: string) =>
+      at(login).invoke("collab:requests", []) as Promise<Request[]>;
+    const stateOf = async (login: string, other: string): Promise<string | undefined> =>
+      (await contacts(login)).find((c) => c.login === other)?.state;
+    // Presence is on demand: asking makes the daemon dial its contacts.
+    const presenceOf = async (login: string, other: string): Promise<string | undefined> => {
+      const p = (await at(login).invoke("collab:presence", [])) as Record<string, string>;
+      return p[other];
+    };
+    const invite = async (login: string): Promise<string> =>
+      ((await at(login).invoke("collab:createInvite", [{}])) as { uri: string }).uri;
+
+    // 1. Everyone signs in and reaches the rendezvous.
+    for (const login of Object.keys(NAMES)) {
+      await at(login).invoke("collab:signIn", []);
+    }
+    for (const login of Object.keys(NAMES)) {
+      const s = await until(
+        () => status(login),
+        (v) => v.state === "signed-in" && v.rendezvous === "ready",
+      );
+      expect(s).toMatchObject({ state: "signed-in", login, rendezvous: "ready" });
+    }
+
+    // 2. A invites, B accepts: the request card appears on A.
+    const uri = await invite("Alice-Dev");
+    expect(await at("bob").invoke("collab:acceptInvite", [{ uri }])).toMatchObject({
+      ok: true,
+      contact: { login: "alice-dev", state: "pending-outgoing" },
+    });
+    const cards = await until(
+      () => requests("Alice-Dev"),
+      (r) => r.some((x) => x.login === "bob"),
+    );
+    expect(cards.map((c) => c.login)).toContain("bob");
+
+    // 3. A approves: both sides active and online.
+    await at("Alice-Dev").invoke("collab:approve", [{ login: "bob" }]);
+    await until(
+      () => stateOf("bob", "alice-dev"),
+      (s) => s === "active",
+    );
+    expect(await stateOf("Alice-Dev", "bob")).toBe("active");
+    expect(await stateOf("bob", "alice-dev")).toBe("active");
+    expect(
+      await until(
+        () => presenceOf("Alice-Dev", "bob"),
+        (p) => p === "online",
+      ),
+    ).toBe("online");
+    expect(
+      await until(
+        () => presenceOf("bob", "alice-dev"),
+        (p) => p === "online",
+      ),
+    ).toBe("online");
+
+    // 4. Single use. D accepts the invite B already used: A shows no card and
+    // answers "replay", so D's contact for A goes away.
+    expect(await at("dave").invoke("collab:acceptInvite", [{ uri }])).toMatchObject({
+      ok: true,
+      contact: { login: "alice-dev" },
+    });
+    const gone = await until(
+      () => stateOf("dave", "alice-dev"),
+      (s) => s === undefined,
+    );
+    expect(gone).toBeUndefined();
+    expect((await requests("Alice-Dev")).map((r) => r.login)).not.toContain("dave");
+    expect(await stateOf("Alice-Dev", "dave")).toBeUndefined();
+
+    // B removes A and accepts the same link again: A already has B as active,
+    // so it auto-accepts, with no card.
+    await at("bob").invoke("collab:removeContact", [{ login: "alice-dev" }]);
+    expect(await stateOf("bob", "alice-dev")).toBeUndefined();
+    expect(await at("bob").invoke("collab:acceptInvite", [{ uri }])).toMatchObject({ ok: true });
+    expect(
+      await until(
+        () => stateOf("bob", "alice-dev"),
+        (s) => s === "active",
+      ),
+    ).toBe("active");
+    expect(await requests("Alice-Dev")).toEqual([]);
+    expect(await stateOf("Alice-Dev", "bob")).toBe("active");
+
+    // 5. Presence follows the process: stop A, B sees it offline; start A, online.
+    await at("Alice-Dev").stop();
+    await (daemons["Alice-Dev"] as ReturnType<typeof startDaemon>).stop();
+    expect(
+      await until(
+        () => presenceOf("bob", "alice-dev"),
+        (p) => p === "offline",
+        60_000,
+      ),
+    ).toBe("offline");
+    daemons["Alice-Dev"] = startDaemon(homes["Alice-Dev"] as string);
+    clients["Alice-Dev"] = await client(homes["Alice-Dev"] as string);
+    addCleanup(() => at("Alice-Dev").stop());
+    expect(
+      await until(
+        () => presenceOf("bob", "alice-dev"),
+        (p) => p === "online",
+        60_000,
+      ),
+    ).toBe("online");
+    expect(await stateOf("Alice-Dev", "bob")).toBe("active");
+
+    // 6. Mutual: D and E invite each other and each accepts the other's link.
+    const dInvite = await invite("dave");
+    const eInvite = await invite("erin");
+    expect(await at("dave").invoke("collab:acceptInvite", [{ uri: eInvite }])).toMatchObject({
+      ok: true,
+    });
+    expect(await at("erin").invoke("collab:acceptInvite", [{ uri: dInvite }])).toMatchObject({
+      ok: true,
+    });
+    await until(
+      async () => [await stateOf("dave", "erin"), await stateOf("erin", "dave")],
+      (s) => s[0] === "active" && s[1] === "active",
+    );
+    expect(await stateOf("dave", "erin")).toBe("active");
+    expect(await stateOf("erin", "dave")).toBe("active");
+    expect(await requests("dave")).toEqual([]);
+    expect(await requests("erin")).toEqual([]);
+  }, 240_000);
+});

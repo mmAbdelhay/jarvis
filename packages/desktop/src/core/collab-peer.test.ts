@@ -36,6 +36,8 @@ type Node = {
   muted: boolean;
   rvState: Rv;
   rvCbs: ((s: Rv) => void)[];
+  /** Open links other nodes dialed to this one, by their mailbox. */
+  inbound: Map<string, { end: End; link: PeerLink }>;
 };
 
 class Net {
@@ -45,6 +47,8 @@ class Net {
   closes = 0;
   fresh = 0;
   connects = 0;
+  /** Like the real PeerLinks: dialing a peer that already holds an open link to us reuses it. */
+  reuse = false;
   open?: () => void;
   hold(): void {
     this.gate = new Promise((r) => {
@@ -230,6 +234,7 @@ async function mk(
           muted: false,
           rvState: "ready",
           rvCbs: [],
+          inbound: new Map(),
         };
         net.nodes.set(deps.key.mbox, node);
         const me = node;
@@ -261,11 +266,15 @@ async function mk(
                 stranger: true,
               };
             }
+            const held = me.inbound.get(mbox);
+            if (net.reuse && held && !held.end.closed) return held.link;
             const a = newEnd(me, { login: mine.login, fp: mine.fp, mbox });
             const b = newEnd(target, theirRemote);
             a.peer = b;
             b.peer = a;
-            target.incoming?.(api(b, net));
+            const bLink = api(b, net);
+            target.inbound.set(me.key.mbox, { end: b, link: bLink });
+            target.incoming?.(bLink);
             return api(a, net);
           },
         };
@@ -533,6 +542,27 @@ describe("collab-peer: presence", () => {
     await vi.waitFor(async () => expect(await a.svc.presence()).toEqual({ bob: "online" }));
     await a.svc.block({ login: "bob" });
     expect(await a.svc.presence()).toEqual({});
+  });
+});
+
+describe("collab-peer: stranger link promotion", () => {
+  it("a request link reused after approval carries presence and is not closed as a stranger link", async () => {
+    const net = new Net();
+    net.reuse = true;
+    const a = await mk(net, "alice");
+    const b = await mk(net, "bob");
+    await b.svc.acceptInvite({ uri: await inviteFrom(a) });
+    await vi.waitFor(async () => expect(await a.svc.requests()).toHaveLength(1));
+    await a.svc.approve({ login: "bob" });
+    await vi.waitFor(() => expect(stateOf(b, "alice")).toBe("active"));
+    // Alice's accept reused bob's request link, a stranger link on her side.
+    a.timers.fire(20_000);
+    await vi.waitFor(async () => expect(await a.svc.presence()).toEqual({ bob: "online" }));
+    const before = net.closes;
+    a.timers.fireTimeout(30_000);
+    await settle();
+    expect(net.closes).toBe(before);
+    expect(await a.svc.presence()).toEqual({ bob: "online" });
   });
 });
 

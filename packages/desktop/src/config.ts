@@ -256,6 +256,8 @@ export type JarvisConfig = {
     githubLoginBase?: string;
     /** ws:// or wss:// signaling relay for PeerLink (http(s) in the file is converted). */
     rendezvousUrl?: string;
+    /** Test-only (SECURITY.md): gather WebRTC candidates on 127.0.0.1 only. */
+    iceLoopbackOnly?: boolean;
   };
   // Beside jarvis.yaml itself, not user-configurable — see the note on
   // defaultSessionsDbPath().
@@ -467,6 +469,7 @@ function parseCollab(raw: unknown): {
     githubApiBase?: string;
     githubLoginBase?: string;
     rendezvousUrl?: string;
+    iceLoopbackOnly?: boolean;
   };
 } {
   if (typeof raw !== "object" || raw === null) return {};
@@ -481,6 +484,7 @@ function parseCollab(raw: unknown): {
     collab: {
       githubClientId: id.trim(),
       ...(rendezvous === undefined ? {} : { rendezvousUrl: rendezvous }),
+      ...(section["iceLoopbackOnly"] === true ? { iceLoopbackOnly: true } : {}),
       ...(api === undefined ? {} : { githubApiBase: api }),
       ...(login === undefined ? {} : { githubLoginBase: login }),
     },

@@ -6,6 +6,7 @@
     { "path": "../core" },
     { "path": "../platform" },
     { "path": "../remote" },
+    { "path": "../rendezvous" },
     { "path": "../wire" }
   ]
 }

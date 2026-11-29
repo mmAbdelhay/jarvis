@@ -98,6 +98,8 @@ export type CollabServiceDeps = {
   push(update: CollabUpdate): void;
   /** jarvis.yaml collab.rendezvousUrl, already a ws(s):// URL. Absent: no PeerLink. */
   rendezvousUrl?: string;
+  /** Test-only: WebRTC candidates on 127.0.0.1 only. */
+  iceLoopbackOnly?: boolean;
   /** A contact request card arrived: desktop notification and phone push. */
   notifyRequest?(displayLogin: string): void;
   /** Test seams for the peer (timers, fake rendezvous and links). */
@@ -211,6 +213,7 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
         ? { login: profile.login, ...(profile.name ? { name: profile.name } : {}) }
         : undefined,
     rendezvousUrl: deps.rendezvousUrl,
+    ...(deps.iceLoopbackOnly ? { iceLoopbackOnly: true } : {}),
     now: deps.now,
     push: (update) => deps.push(update),
     onRendezvousState: () => {
