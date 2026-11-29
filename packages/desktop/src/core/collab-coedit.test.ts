@@ -2059,6 +2059,8 @@ describe("coedit: fix round 5 (two daemons, latency, real editor)", () => {
         send: (text: string) => h.message(text),
         cursorDelayMs: 0,
         storageDir: "/storage",
+        // Batched as in production, on a short interval so the check sees every batch written.
+        unsyncedEveryMs: 50,
       });
       ctl.connected();
       // Bound once the shared text replaced what the buffer held.
@@ -2149,6 +2151,7 @@ describe("coedit: fix round 5 (two daemons, latency, real editor)", () => {
         timeout: 5_000,
         interval: 20,
       });
+      await sleep(150);
       const text = shared();
       const kept: string[] = [];
       for (const d of vs.docs) if (d.uri.scheme === "untitled") kept.push(d.getText());
