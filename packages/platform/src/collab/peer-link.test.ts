@@ -635,6 +635,26 @@ describe("peer links", () => {
     await until(() => incoming.length >= 1);
   }, 30000);
 
+  it("a link dialled on a hint is a stranger link: ctl only until promote (Slice-1 I1)", async () => {
+    const pa = await mkPeer({
+      key: a,
+      login: "alice",
+      stranger: true,
+      other: { key: b, login: "bob" },
+    });
+    await mkPeer({ key: b, login: "bob", other: { key: a, login: "alice" } });
+    const link = await pa.connect(b.mbox, {
+      login: "bob",
+      fp: b.fp,
+      publicSshKeys: async () => [b.publicSsh],
+    });
+    expect(link.remote.stranger).toBe(true);
+    expect(() => link.channel("x")).toThrow("stranger-link");
+    expect(() => link.channel("ctl")).not.toThrow();
+    pa.promote(b.mbox);
+    expect(link.remote.stranger).toBeUndefined();
+  }, 20000);
+
   describe("replayed signaling cannot kill a live link", () => {
     it("an older offer and a bye of another session leave the link open", async () => {
       let bSpy: ReturnType<typeof spy> | undefined;

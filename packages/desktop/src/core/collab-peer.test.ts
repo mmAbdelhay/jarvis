@@ -265,12 +265,14 @@ async function mk(
         const me = node;
         linksApi = {
           async connect(mbox, hint) {
+            // Like the real PeerLinks: the contact is resolved when the dial starts.
+            const mine =
+              me.deps.resolveContact(mbox) ?? (hint as { login: string; fp: string } | undefined);
+            const hinted = me.deps.resolveContact(mbox) === undefined;
             await net.gate;
             net.connects++;
             const target = net.nodes.get(mbox);
             if (!target?.online || !me.online) throw new Error("offline");
-            const mine =
-              me.deps.resolveContact(mbox) ?? (hint as { login: string; fp: string } | undefined);
             if (!mine) throw new Error("unknown");
             const theirs = target.deps.resolveContact(me.key.mbox);
             let theirRemote: PeerLink["remote"];
@@ -297,7 +299,13 @@ async function mk(
             }
             const held = me.inbound.get(mbox);
             if (net.reuse && held && !held.end.closed) return held.link;
-            const a = newEnd(me, { login: mine.login, fp: mine.fp, mbox });
+            // Like the real PeerLinks: a link dialled on a hint is a stranger link.
+            const a = newEnd(me, {
+              login: mine.login,
+              fp: mine.fp,
+              mbox,
+              ...(hinted ? { stranger: true } : {}),
+            });
             const b = newEnd(target, theirRemote);
             a.peer = b;
             b.peer = a;
@@ -649,6 +657,66 @@ describe("collab-peer: promotion notifies onLink with a usable link", () => {
     await settle();
     expect(seen.length).toBeGreaterThan(0);
     expect(seen.every((s) => s.stranger === undefined)).toBe(true);
+  });
+});
+
+describe("collab-peer: feature channels only for active contacts (Slice-1 I1)", () => {
+  it("the link alice dials to deliver a decline is never handed to onLink", async () => {
+    const net = new Net();
+    const seen: string[] = [];
+    const a = await mk(net, "alice", { onLink: (l) => seen.push(l.remote.login) });
+    const b = await mk(net, "bob");
+    await b.svc.acceptInvite({ uri: await inviteFrom(a) });
+    await vi.waitFor(async () => expect(await a.svc.requests()).toHaveLength(1));
+    const connects = net.connects;
+    await a.svc.decline({ login: "bob" });
+    await vi.waitFor(() => expect(b.store.contact("alice")).toBeUndefined());
+    expect(net.connects).toBeGreaterThan(connects);
+    a.timers.fireTimeout(30_000);
+    await settle();
+    expect(seen).toEqual([]);
+  });
+
+  it("a dial still in flight when the contact is blocked is closed and never announced", async () => {
+    const net = new Net();
+    const seen: string[] = [];
+    const a = await mk(net, "alice", { onLink: (l) => seen.push(l.remote.login) });
+    const b = await mk(net, "bob");
+    await b.svc.acceptInvite({ uri: await inviteFrom(a) });
+    await vi.waitFor(async () => expect(await a.svc.requests()).toHaveLength(1));
+    await a.svc.approve({ login: "bob" });
+    await vi.waitFor(() => expect(stateOf(b, "alice")).toBe("active"));
+    const mbox = a.store.contact("bob")?.mbox as string;
+    // Let the link go idle, so the next use dials again.
+    clock.t += 6 * 60_000;
+    a.timers.fire(5_000);
+    await settle();
+    seen.length = 0;
+    net.hold();
+    const dial = a.svc.link(mbox);
+    await settle();
+    await a.svc.block({ login: "bob" });
+    const closes = net.closes;
+    net.release();
+    const link = await dial;
+    await settle();
+    expect(seen).toEqual([]);
+    expect(net.closes).toBeGreaterThan(closes);
+    expect(() => link.channel("ctl").send("{}")).toThrow("closed");
+    clock.t -= 6 * 60_000;
+  });
+
+  it("a pending contact's link is announced once they accept", async () => {
+    const net = new Net();
+    const seen: string[] = [];
+    const a = await mk(net, "alice");
+    const b = await mk(net, "bob", { onLink: (l) => seen.push(l.remote.login) });
+    await b.svc.acceptInvite({ uri: await inviteFrom(a) });
+    await vi.waitFor(async () => expect(await a.svc.requests()).toHaveLength(1));
+    expect(seen).toEqual([]);
+    await a.svc.approve({ login: "bob" });
+    await vi.waitFor(() => expect(stateOf(b, "alice")).toBe("active"));
+    await vi.waitFor(() => expect(seen).toContain("alice"));
   });
 });
 

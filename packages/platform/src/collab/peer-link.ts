@@ -591,9 +591,12 @@ export function createPeerLinks(deps: PeerLinksDeps): PeerLinks {
     if (stale) teardown(stale);
     const session = randomBytes(16).toString("base64url");
     const ts = deps.now();
+    // Slice-1 I1: a link we dial on a hint (no contact record, e.g. a decline we owe) is a
+    // stranger link like one they dialled: ctl only, until promote().
+    const stranger = deps.resolveContact(mbox) === undefined;
     const l = newLink(
       mbox,
-      { login: contact.login, fp: contact.fp, mbox },
+      { login: contact.login, fp: contact.fp, mbox, ...(stranger ? { stranger: true } : {}) },
       "offerer",
       "",
       lifetimeMs,
