@@ -142,7 +142,8 @@ const settle = async (): Promise<void> => {
 
 // ---- harness ----------------------------------------------------------------
 
-const clock = { t: 1_700_000_000_000 };
+const T0 = 1_700_000_000_000;
+const clock = { t: T0 };
 const dirs: string[] = [];
 const stores: CollabStore[] = [];
 
@@ -296,6 +297,7 @@ async function mk(
 }
 
 afterEach(async () => {
+  clock.t = T0;
   for (const s of stores.splice(0)) {
     try {
       s.close();
@@ -563,7 +565,21 @@ describe("collab-peer: dialing", () => {
     await a.svc.presence();
     await settle();
     expect(net.connects).toBe(base + 1);
-    clock.t += 61_000;
+  });
+
+  it("inbound pings keep the link up on the side that does not poll presence", async () => {
+    const net = new Net();
+    const { a, b } = await activePair(net);
+    clock.t += 4 * 60_000;
+    await a.svc.presence();
+    a.timers.fire(20_000); // alice pings; bob receives
+    await settle();
+    clock.t += 2 * 60_000; // 6 min since the link was made
+    const before = net.closes;
+    b.timers.fire(5_000);
+    a.timers.fire(5_000);
+    await settle();
+    expect(net.closes).toBe(before);
   });
 
   it("closes a link idle for more than 5 minutes", async () => {
@@ -713,6 +729,8 @@ describe("collab-peer: untrusted input", () => {
     try {
       expect(await a.svc.requests()).toEqual([]);
       expect(a.store.contact("bob")).toBeUndefined();
+      // bob is told, so his pending contact does not linger.
+      await vi.waitFor(() => expect(b.store.contact("alice")).toBeUndefined());
     } finally {
       clock.t -= 2 * 86_400_000;
     }

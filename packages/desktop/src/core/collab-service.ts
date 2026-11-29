@@ -436,7 +436,12 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
       pushContacts();
       if (outcome === "active") {
         // We already hold their request: accepting their invite is the approval.
-        await peer.queueAccept(contact, preview.nonce);
+        const accepted = await peer.queueAccept(contact, preview.nonce);
+        if (!accepted) {
+          // Their request was made with an invite that is already spent: no contact.
+          pushContacts();
+          return { ok: false, reason: "expired" };
+        }
       } else {
         await peer.queueRequest(contact, { nonce: preview.nonce });
       }

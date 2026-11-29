@@ -82,7 +82,7 @@ export type CollabPeer = {
   /** Queues our contact-request to `inviter` and tries to send it right away. */
   queueRequest(inviter: Contact, invite: { nonce: string }): Promise<void>;
   /** We hold their pending request and just accepted their invite: accept it. */
-  queueAccept(contact: Contact, nonce: string): Promise<void>;
+  queueAccept(contact: Contact, nonce: string): Promise<boolean>;
   /** A contact was removed or blocked locally. */
   forget(login: string, mbox: string | undefined): void;
   /** Resolves once the current outbox pass (if any) has finished. */
@@ -256,17 +256,12 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
   };
 
   function expireCards(): void {
-    let changed = false;
     for (const card of store.pendingRequests()) {
       const issued = store.issuedInvite(card.nonce);
       if (issued && issued.consumedAt === undefined && deps.now() < issued.exp) continue;
-      store.deletePendingRequest(card.login);
-      if (store.contact(card.login)?.state === "pending-incoming") store.removeContact(card.login);
-      changed = true;
-    }
-    if (changed) {
-      pushRequests();
-      pushContacts();
+      // The requester is told why, so its pending contact does not linger.
+      const reason = issued?.consumedAt !== undefined ? "replay" : "expired";
+      void decideOwed(card, reason);
     }
   }
 
@@ -488,6 +483,9 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
   async function handle(link: PeerLink, msg: Ctl): Promise<void> {
     // A stranger link carries a contact-request and nothing else.
     if (link.remote.stranger && msg.t !== "contact-request") return;
+    // Anything a contact sends keeps the link warm: the side that never polls
+    // presence must not close it from under the one that does.
+    if (!link.remote.stranger) lastUse.set(link, deps.now());
     switch (msg.t) {
       case "contact-request":
         return queued(() => onRequest(link, msg));
@@ -495,8 +493,10 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
       case "contact-decline": {
         const c = contactByMbox(link.remote.mbox);
         if (c?.state !== "pending-outgoing") return;
-        // The reply must echo the nonce of the request we sent.
-        if (msg.nonce !== store.sentNonce(c.mbox)) return;
+        // The reply must echo the nonce of the request we sent. A contact written
+        // before sent nonces were stored (schema v2) has none: its reply is accepted.
+        const sent = store.sentNonce(c.mbox);
+        if (sent !== undefined && msg.nonce !== sent) return;
         lastUse.set(link, deps.now());
         store.deleteSentNonce(c.mbox);
         if (msg.t === "contact-accept") {
@@ -632,10 +632,10 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
           store.upsertContact({ ...existing, state: "active" });
           store.removeOutboxFor(existing.mbox, "contact-request");
           store.deleteSentNonce(existing.mbox);
-          // Their request spent one of our invites: it cannot be used again.
-          if (usable) store.consumeIssuedInvite(req.nonce, deps.now());
           pushContacts();
         }
+        // Their request spent one of our invites: it cannot be used again.
+        if (usable) store.consumeIssuedInvite(req.nonce, deps.now());
         sendOn(link, { t: "contact-accept", nonce: req.nonce });
         return;
       }
@@ -856,7 +856,7 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
       const card = store.pendingRequest(contact.login);
       if (!card) {
         enqueue(contact.mbox, { t: "contact-accept", nonce });
-        return;
+        return true;
       }
       // Accepting their invite is the approval of their request: spend our nonce.
       const spent = store.consumeIssuedInvite(card.nonce, deps.now());
@@ -864,7 +864,7 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
         // The invite behind that card was already used or never ours: not an approval.
         store.removeContact(contact.login);
         await decideOwed(card, "replay");
-        return;
+        return false;
       }
       store.deletePendingRequest(card.login);
       hints.set(card.mbox, { login: card.login, fp: card.fp, publicSsh: card.publicSsh });
@@ -873,6 +873,7 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
         enqueue(contact.mbox, { t: "contact-accept", nonce: card.nonce });
       }
       pushRequests();
+      return true;
     },
 
     forget(login, mbox) {
