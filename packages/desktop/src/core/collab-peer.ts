@@ -12,6 +12,7 @@ import {
   type DeviceKey,
   type GithubClient,
   type CollabStore,
+  type IceServer,
   type PeerLink,
   type PeerLinks,
   type PeerLinksDeps,
@@ -114,6 +115,8 @@ export type CollabPeer = {
   isOnline(link: PeerLink): boolean;
   /** Sends `room-join` for `project` to the contact at `mbox`, dialling when needed. */
   requestRoomJoin(mbox: string, project: string): Promise<void>;
+  /** STUN/TURN servers the rendezvous handed out (calls use the same ones); [] when offline. */
+  iceServers(): IceServer[];
 };
 
 const CTL_MAX_BYTES = 16 * 1024;
@@ -1148,6 +1151,9 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
     async requestRoomJoin(mbox, project) {
       const link = await getLink(mbox);
       sendOn(link, { t: "room-join", project });
+    },
+    iceServers() {
+      return (rv?.iceServers() ?? []).map((s) => ({ ...s }));
     },
     isOnline(link) {
       const c = contactByMbox(link.remote.mbox);

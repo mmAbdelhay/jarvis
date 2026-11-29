@@ -1,0 +1,538 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fingerprintSigningInput, RING_TIMEOUT_MS } from "@jarvis/core";
+import {
+  type CollabStore,
+  createSqliteCollabStore,
+  type DeviceKey,
+  loadOrCreateDeviceKey,
+  type PeerLink,
+} from "@jarvis/platform";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  CALL_RATE_MAX,
+  type CallEvent,
+  type CollabCalls,
+  createCollabCalls,
+  RING_RATE_MAX,
+} from "./collab-calls.js";
+
+// ---- a tiny in-memory network of daemons ---------------------------------
+
+type Timer = { fn: () => void; at: number; on: boolean };
+type Node = {
+  login: string;
+  key: DeviceKey;
+  store: CollabStore;
+  calls: CollabCalls;
+  events: CallEvent[];
+  notes: string[];
+  links: Map<string, PeerLink>;
+  /** Raw frames this node received, per sender. */
+  inbox: { from: string; text: string }[];
+};
+
+let dir: string;
+let clock = 0;
+let timers: Timer[] = [];
+let ids = 0;
+const nodes = new Map<string, Node>();
+
+const flush = async (): Promise<void> => {
+  for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
+};
+const advance = async (ms: number): Promise<void> => {
+  clock += ms;
+  for (const t of timers) {
+    if (t.on && t.at <= clock) {
+      t.on = false;
+      t.fn();
+    }
+  }
+  await flush();
+};
+
+/** One direction of a link: `owner` holds it, frames go to `peer`'s handler. */
+function makeLink(owner: Node, peer: Node): PeerLink {
+  const handlers = new Map<string, (t: string) => void>();
+  const link: PeerLink & { handlers: typeof handlers } = {
+    handlers,
+    remote: { login: peer.login, fp: peer.key.fp, mbox: peer.key.mbox },
+    localMbox: owner.key.mbox,
+    close() {},
+    onClose() {},
+    channel: (label) => ({
+      send(text) {
+        const other = peer.links.get(owner.login) as PeerLink & { handlers: typeof handlers };
+        queueMicrotask(() => {
+          peer.inbox.push({ from: owner.login, text });
+          other.handlers.get(label)?.(text);
+        });
+      },
+      onMessage(cb) {
+        handlers.set(label, cb);
+      },
+    }),
+  };
+  return link;
+}
+
+function linkBetween(a: Node, b: Node): void {
+  if (a.links.has(b.login)) return;
+  a.links.set(b.login, makeLink(a, b));
+  b.links.set(a.login, makeLink(b, a));
+  // collab-peer's onLink on both ends.
+  a.calls.attach(a.links.get(b.login) as PeerLink);
+  b.calls.attach(b.links.get(a.login) as PeerLink);
+}
+
+async function node(login: string): Promise<Node> {
+  const key = await loadOrCreateDeviceKey(join(dir, login));
+  const store = createSqliteCollabStore(":memory:");
+  const n = {
+    login,
+    key,
+    store,
+    events: [],
+    notes: [],
+    links: new Map(),
+    inbox: [],
+  } as unknown as Node;
+  n.calls = createCollabCalls({
+    store,
+    identity: async () => ({ login, sign: (d) => key.sign(d) }),
+    link: async (mbox) => {
+      const peer = [...nodes.values()].find((x) => x.key.mbox === mbox);
+      if (!peer) throw new Error("offline");
+      linkBetween(n, peer);
+      return n.links.get(peer.login) as PeerLink;
+    },
+    iceServers: () => [{ urls: "stun:stun.example" }],
+    push: (e) => n.events.push(e),
+    notify: (body) => n.notes.push(body),
+    now: () => clock,
+    randomId: () => String(++ids).padStart(22, "0"),
+    timers: {
+      setTimeout: (fn, ms) => {
+        const t = { fn, at: clock + ms, on: true };
+        timers.push(t);
+        return t;
+      },
+      clearTimeout: (h) => {
+        (h as Timer).on = false;
+      },
+    },
+  });
+  nodes.set(login, n);
+  return n;
+}
+
+function befriend(a: Node, b: Node, state: "active" | "blocked" = "active"): void {
+  a.store.upsertContact({
+    login: b.login,
+    displayLogin: b.login.toUpperCase(),
+    fp: b.key.fp,
+    mbox: b.key.mbox,
+    state,
+    roles: {},
+    addedAt: 1,
+  });
+  a.store.setContactKey(b.login, b.key.publicSsh);
+}
+const mutual = (...ns: Node[]): void => {
+  for (const a of ns) for (const b of ns) if (a !== b) befriend(a, b);
+};
+
+const of = <T extends CallEvent["type"]>(n: Node, type: T) =>
+  n.events.filter((e): e is Extract<CallEvent, { type: T }> => e.type === type);
+const lastUpdate = (n: Node) => of(n, "update").at(-1)?.call;
+
+function sdp(key: string): string {
+  const fp = Array.from({ length: 32 }, (_, i) =>
+    ((i + key.length * 7) % 256).toString(16).padStart(2, "0"),
+  )
+    .join(":")
+    .toUpperCase();
+  return `v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=fingerprint:sha-256 ${fp}\r\n`;
+}
+
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), "collab-calls-"));
+  clock = 1_000_000;
+  timers = [];
+  ids = 0;
+  nodes.clear();
+});
+afterEach(async () => {
+  for (const n of nodes.values()) {
+    n.calls.close();
+    n.store.close();
+  }
+  await rm(dir, { recursive: true, force: true });
+});
+
+async function ringBob() {
+  const alice = await node("alice");
+  const bob = await node("bob");
+  mutual(alice, bob);
+  const r = await alice.calls.start("desktop", { logins: ["bob"], kind: "video" });
+  await flush();
+  if (!r.ok) throw new Error(r.error);
+  return { alice, bob, call: r.call, owner: r.owner };
+}
+
+describe("collab-calls", () => {
+  it("rings a contact, notifies with the push text, and pairs on accept", async () => {
+    const { alice, bob, call } = await ringBob();
+    expect(lastUpdate(bob)).toMatchObject({
+      call,
+      direction: "in",
+      caller: "alice",
+      phase: "ringing",
+    });
+    expect(bob.notes).toEqual(["@ALICE is calling"]);
+    const acc = await bob.calls.accept("remote:phone1", call);
+    expect(acc.ok).toBe(true);
+    await flush();
+    const bp = of(bob, "pair")[0];
+    const ap = of(alice, "pair")[0];
+    // "alice" < "bob": alice offers, with a session id; bob waits for the offer.
+    expect(ap).toMatchObject({
+      with: "bob",
+      offerer: true,
+      iceServers: [{ urls: "stun:stun.example" }],
+    });
+    expect(ap?.sess).toMatch(/^[A-Za-z0-9_-]{22}$/);
+    expect(bp).toMatchObject({ with: "alice", offerer: false });
+    expect(bp?.owner).toBe(acc.ok ? acc.owner : "");
+    expect(lastUpdate(alice)?.phase).toBe("connected");
+  });
+
+  it("relays a signed offer and answer, and ICE, to the owning device", async () => {
+    const { alice, bob, call } = await ringBob();
+    await bob.calls.accept("remote:phone1", call);
+    await flush();
+    const sess = of(alice, "pair")[0]?.sess as string;
+    expect(
+      await alice.calls.signal("desktop", call, sess, { type: "offer", sdp: sdp("a") }),
+    ).toEqual({ ok: true });
+    await flush();
+    expect(of(bob, "signal")[0]).toMatchObject({
+      from: "alice",
+      sess,
+      signal: { type: "offer", sdp: sdp("a") },
+    });
+    expect(
+      await bob.calls.signal("remote:phone1", call, sess, { type: "answer", sdp: sdp("bb") }),
+    ).toEqual({ ok: true });
+    const cand = {
+      candidate: "candidate:1 1 udp 1 10.0.0.1 9 typ host",
+      sdpMid: "0",
+      sdpMLineIndex: 0,
+    };
+    await bob.calls.signal("remote:phone1", call, sess, { type: "ice", candidate: cand });
+    await flush();
+    expect(of(alice, "signal").map((s) => s.signal.type)).toEqual(["answer", "ice"]);
+    // Only the device that accepted may signal.
+    expect(await bob.calls.signal("desktop", call, sess, { type: "ice", candidate: cand })).toEqual(
+      {
+        ok: false,
+        error: "not-owner",
+      },
+    );
+    expect(
+      await alice.calls.signal("desktop", call, "z".repeat(22), { type: "ice", candidate: cand }),
+    ).toEqual({
+      ok: false,
+      error: "unknown-session",
+    });
+  });
+
+  it("drops an offer whose fingerprint signature does not verify, and fails the call cleanly", async () => {
+    const { alice, bob, call } = await ringBob();
+    await bob.calls.accept("desktop", call);
+    await flush();
+    const sess = of(alice, "pair")[0]?.sess as string;
+    // A relay swapping the fingerprint: the SDP says one thing, the signature covers another.
+    const realDtls = `sha-256 ${sdp("a")
+      .match(/sha-256 (\S+)/)?.[1]
+      ?.toLowerCase()}`;
+    const sig = alice.key.sign(
+      fingerprintSigningInput({ t: "offer", call, sess, dtls: realDtls, from: "alice", to: "bob" }),
+    );
+    const forged = sdp("evil");
+    const forgedDtls = `sha-256 ${forged.match(/sha-256 (\S+)/)?.[1]?.toLowerCase()}`;
+    const link = alice.links.get("bob") as PeerLink;
+    link
+      .channel("call")
+      .send(JSON.stringify({ t: "offer", call, sess, sdp: forged, dtls: forgedDtls, sig }));
+    await flush();
+    expect(of(bob, "signal")).toEqual([]);
+    expect(of(bob, "ended")[0]).toMatchObject({ call, reason: "completed" });
+    // Bob told alice it is over: her side ends too.
+    expect(of(alice, "ended")[0]?.call).toBe(call);
+  });
+
+  it("drops an offer signed by a different key", async () => {
+    const { alice, bob, call } = await ringBob();
+    const mallory = await loadOrCreateDeviceKey(join(dir, "mallory"));
+    await bob.calls.accept("desktop", call);
+    await flush();
+    const sess = of(alice, "pair")[0]?.sess as string;
+    const s = sdp("a");
+    const dtls = `sha-256 ${s.match(/sha-256 (\S+)/)?.[1]?.toLowerCase()}`;
+    const sig = mallory.sign(
+      fingerprintSigningInput({ t: "offer", call, sess, dtls, from: "alice", to: "bob" }),
+    );
+    (alice.links.get("bob") as PeerLink)
+      .channel("call")
+      .send(JSON.stringify({ t: "offer", call, sess, sdp: s, dtls, sig }));
+    await flush();
+    expect(of(bob, "signal")).toEqual([]);
+  });
+
+  it("drops a ring from a non-contact or a blocked contact silently", async () => {
+    const alice = await node("alice");
+    const bob = await node("bob");
+    befriend(alice, bob);
+    // bob does not know alice.
+    await alice.calls.start("desktop", { logins: ["bob"], kind: "audio" });
+    await flush();
+    expect(bob.events).toEqual([]);
+    expect(bob.notes).toEqual([]);
+    befriend(bob, alice, "blocked");
+    await alice.calls.hangup("desktop", (await alice.calls.status()).calls[0]?.call as string);
+    await alice.calls.start("desktop", { logins: ["bob"], kind: "audio" });
+    await flush();
+    expect(bob.events).toEqual([]);
+    // Nothing went back to alice either (no decline that would reveal the block).
+    expect(alice.inbox).toEqual([]);
+  });
+
+  it("refuses to call someone who is not an active contact", async () => {
+    const alice = await node("alice");
+    await node("bob");
+    expect(await alice.calls.start("desktop", { logins: ["bob"], kind: "audio" })).toEqual({
+      ok: false,
+      error: "not-a-contact",
+    });
+  });
+
+  it("decline ends both sides and records history", async () => {
+    const { alice, bob, call } = await ringBob();
+    await bob.calls.decline("desktop", call);
+    await flush();
+    expect(of(alice, "ended")[0]).toEqual({ type: "ended", call, reason: "declined" });
+    expect(of(bob, "ended")[0]).toEqual({ type: "ended", call, reason: "declined" });
+    expect(alice.calls.status().history[0]).toMatchObject({
+      call,
+      direction: "out",
+      peer: "bob",
+      outcome: "declined",
+    });
+    expect(bob.calls.status().history[0]).toMatchObject({
+      call,
+      direction: "in",
+      peer: "alice",
+      outcome: "declined",
+    });
+    expect(alice.calls.status().calls).toEqual([]);
+  });
+
+  it("an unanswered ring times out at 45 s: a missed call for the callee", async () => {
+    const { alice, bob, call } = await ringBob();
+    await advance(RING_TIMEOUT_MS - 1);
+    expect(of(bob, "ended")).toEqual([]);
+    await advance(1);
+    expect(of(bob, "ended")[0]?.reason).toBe("missed");
+    expect(of(alice, "ended")[0]?.reason).toBe("no-answer");
+    expect(bob.calls.status().history[0]).toMatchObject({ call, outcome: "missed" });
+    // A replayed ring of the same call does not ring again.
+    const ring = bob.inbox.find((m) => m.text.includes('"ring"'))?.text;
+    (alice.links.get("bob") as PeerLink).channel("call").send(ring as string);
+    await flush();
+    expect(bob.notes).toHaveLength(1);
+  });
+
+  it("does not ring while Do Not Disturb is on: declines as unavailable and records it", async () => {
+    const alice = await node("alice");
+    const bob = await node("bob");
+    mutual(alice, bob);
+    expect(bob.calls.setDnd(true).dnd).toBe(true);
+    const r = await alice.calls.start("desktop", { logins: ["bob"], kind: "audio" });
+    await flush();
+    expect(bob.notes).toEqual([]);
+    expect(of(bob, "update")).toEqual([]);
+    expect(bob.calls.status().history[0]).toMatchObject({ outcome: "missed" });
+    expect(of(alice, "ended")[0]).toMatchObject({ call: r.ok ? r.call : "", reason: "declined" });
+  });
+
+  it("answers busy while already in a call", async () => {
+    const { alice, bob, call } = await ringBob();
+    await bob.calls.accept("desktop", call);
+    const carol = await node("carol");
+    mutual(alice, bob, carol);
+    const r = await carol.calls.start("desktop", { logins: ["bob"], kind: "audio" });
+    await flush();
+    expect(of(carol, "ended")[0]).toMatchObject({ call: r.ok ? r.call : "", reason: "busy" });
+    expect(bob.notes).toHaveLength(1);
+    expect(await alice.calls.start("desktop", { logins: ["carol"], kind: "audio" })).toEqual({
+      ok: false,
+      error: "busy",
+    });
+  });
+
+  it("glare: two 1:1 calls crossing keep the smaller id on both ends", async () => {
+    const alice = await node("alice");
+    const bob = await node("bob");
+    mutual(alice, bob);
+    // Both start before either ring lands.
+    const [a, b] = await Promise.all([
+      alice.calls.start("desktop", { logins: ["bob"], kind: "audio" }),
+      bob.calls.start("desktop", { logins: ["alice"], kind: "audio" }),
+    ]);
+    await flush();
+    const small = a.ok && b.ok ? (a.call < b.call ? a.call : b.call) : "";
+    const aliceCalls = alice.calls.status().calls.map((c) => c.call);
+    const bobCalls = bob.calls.status().calls.map((c) => c.call);
+    expect(aliceCalls).toEqual([small]);
+    expect(bobCalls).toEqual([small]);
+    // Nobody auto-answers: the loser of the glare now rings.
+    const loser = a.ok && a.call === small ? bob : alice;
+    expect(lastUpdate(loser)).toMatchObject({ call: small, phase: "ringing", direction: "in" });
+  });
+
+  it("group of 4: members pair pairwise; one leaving keeps the others connected", async () => {
+    const [a, b, c, d] = await Promise.all(["alice", "bob", "carol", "dave"].map(node));
+    mutual(a as Node, b as Node, c as Node, d as Node);
+    const r = await (a as Node).calls.start("desktop", {
+      logins: ["bob", "carol", "dave"],
+      kind: "video",
+    });
+    await flush();
+    const call = r.ok ? r.call : "";
+    for (const n of [b, c, d] as Node[]) {
+      await n.calls.accept("desktop", call);
+      await flush();
+    }
+    const pairs = (n: Node) =>
+      of(n, "pair")
+        .map((p) => p.with)
+        .sort();
+    expect(pairs(a as Node)).toEqual(["bob", "carol", "dave"]);
+    expect(pairs(b as Node)).toEqual(["alice", "carol", "dave"]);
+    expect(pairs(d as Node)).toEqual(["alice", "bob", "carol"]);
+    // The 3rd peer to join a device learns it has 3 peers (the mesh downgrades to 360p).
+    expect(Math.max(...of(d as Node, "pair").map((p) => p.peers))).toBe(3);
+    await (c as Node).calls.hangup("desktop", call);
+    await flush();
+    for (const n of [a, b, d] as Node[]) {
+      expect(of(n, "unpair").map((u) => u.with)).toEqual(["carol"]);
+      expect(lastUpdate(n)?.phase).toBe("connected");
+    }
+  });
+
+  it("caps ICE at 64 per session in each direction", async () => {
+    const { alice, bob, call } = await ringBob();
+    await bob.calls.accept("desktop", call);
+    await flush();
+    const sess = of(alice, "pair")[0]?.sess as string;
+    await alice.calls.signal("desktop", call, sess, { type: "offer", sdp: sdp("a") });
+    await flush();
+    const cand = { candidate: "candidate:1", sdpMid: "0", sdpMLineIndex: 0 };
+    for (let i = 0; i < 64; i++) {
+      expect(
+        await alice.calls.signal("desktop", call, sess, { type: "ice", candidate: cand }),
+      ).toEqual({ ok: true });
+    }
+    expect(
+      await alice.calls.signal("desktop", call, sess, { type: "ice", candidate: cand }),
+    ).toEqual({
+      ok: false,
+      error: "ice-limit",
+    });
+    // A peer that ignores the cap gets only 64 through.
+    const raw = (alice.links.get("bob") as PeerLink).channel("call");
+    for (let i = 0; i < 10; i++)
+      raw.send(JSON.stringify({ t: "ice", call, sess, candidate: cand }));
+    await flush();
+    expect(of(bob, "signal").filter((s) => s.signal.type === "ice")).toHaveLength(64);
+  });
+
+  it("rate-limits frames and rings per contact, and drops oversize frames", async () => {
+    const { alice, bob, call } = await ringBob();
+    const raw = (alice.links.get("bob") as PeerLink).channel("call");
+    const before = of(bob, "update").length;
+    for (let i = 0; i < CALL_RATE_MAX + 50; i++) {
+      raw.send(JSON.stringify({ t: "state", call, mic: true, cam: true, screen: false }));
+    }
+    raw.send(JSON.stringify({ t: "hangup", call }));
+    await flush();
+    // Over the cap, even the hangup was dropped: bob still rings.
+    expect(lastUpdate(bob)?.phase).toBe("ringing");
+    expect(of(bob, "update").length).toBe(before);
+    await advance(10_000);
+    raw.send(`{"t":"hangup","call":"${call}","pad":"${"x".repeat(80_000)}"}`);
+    await flush();
+    expect(lastUpdate(bob)?.phase).toBe("ringing");
+    // Ring spam: at most RING_RATE_MAX rings a minute from one contact.
+    await bob.calls.decline("desktop", call);
+    await advance(10_000);
+    let rang = 0;
+    for (let i = 0; i < RING_RATE_MAX + 3; i++) {
+      const id = `R${String(i).padStart(21, "0")}`;
+      raw.send(
+        JSON.stringify({
+          t: "ring",
+          call: id,
+          from: "alice",
+          kind: "audio",
+          members: ["alice", "bob"],
+        }),
+      );
+      await flush();
+      if (bob.calls.status().calls.some((c) => c.call === id)) {
+        rang++;
+        await bob.calls.decline("desktop", id);
+      }
+    }
+    expect(rang).toBe(RING_RATE_MAX - 1);
+  });
+
+  it("a ring whose sender is not the link's contact is dropped", async () => {
+    const alice = await node("alice");
+    const bob = await node("bob");
+    mutual(alice, bob);
+    linkBetween(alice, bob);
+    const raw = (alice.links.get("bob") as PeerLink).channel("call");
+    raw.send(
+      JSON.stringify({
+        t: "ring",
+        call: "Q".repeat(22),
+        from: "carol",
+        kind: "audio",
+        members: ["carol", "bob"],
+      }),
+    );
+    await flush();
+    expect(bob.events).toEqual([]);
+  });
+
+  it("allows one screen share per call", async () => {
+    const { alice, bob, call } = await ringBob();
+    await bob.calls.accept("desktop", call);
+    await flush();
+    expect(await bob.calls.state("desktop", call, { mic: true, cam: false, screen: true })).toEqual(
+      { ok: true },
+    );
+    await flush();
+    expect(lastUpdate(alice)?.media.bob).toEqual({ mic: true, cam: false, screen: true });
+    expect(
+      await alice.calls.state("desktop", call, { mic: true, cam: true, screen: true }),
+    ).toEqual({
+      ok: false,
+      error: "screen-busy",
+    });
+  });
+});

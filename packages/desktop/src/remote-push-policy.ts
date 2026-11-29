@@ -118,6 +118,9 @@ export const REMOTE_PUSH_POLICY: {
   "collab:update": { kind: "reliable" },
   // Rooms (A1 Task 6): the whole list each time, with host status; every change must arrive.
   "rooms:update": { kind: "reliable" },
+  // Calls (B2): ring, pair, SDP/ICE relay and the end. Every one must arrive in order; a
+  // "latest" slot would drop an ICE candidate or an offer.
+  "call:event": { kind: "reliable" },
   // Keyed, unlike the five reliable channels above: a phone that only cares
   // about one pane subscribes to that pane's exit, not every pane's.
   "terminal:exit": { kind: "reliable", keyOf: (payload) => stringField(payload, "paneKey") },

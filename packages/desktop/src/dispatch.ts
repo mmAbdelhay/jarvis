@@ -16,7 +16,11 @@
 // process.platform (platform-convention.test.ts). Whatever needs either is
 // built in main.ts and handed in through DispatchDeps.
 import {
+  isCallId,
   isSessionState,
+  parseDeviceSignal,
+  parseMediaState,
+  parseStartRequest,
   ROLES,
   type HandleOptions,
   type Role,
@@ -27,6 +31,7 @@ import {
   type Turn,
 } from "@jarvis/core";
 import type { DockerConfig } from "@jarvis/platform";
+import type { CollabCalls } from "./core/collab-calls.js";
 import type { CollabService } from "./core/collab-service.js";
 import type { RoomsRemote } from "./core/rooms-remote.js";
 import {
@@ -327,6 +332,8 @@ export type DispatchDeps = {
   collabProjects(): Promise<CollabProject[]>;
   // rooms-remote.ts: room status, join/leave and messages (A1 Task 6).
   rooms: RoomsRemote;
+  /** Calls (B2): the daemon's signaling relay. */
+  calls: CollabCalls;
 };
 
 /** A terminal/session pty resize dimension: a plain positive integer, no
@@ -347,6 +354,17 @@ function collabString(input: unknown, field: string): string {
   const value = (input as Record<string, unknown> | null | undefined)?.[field];
   if (typeof value !== "string" || value === "") throw new Error(`${field} must be a string`);
   return value;
+}
+
+/** The device a call request came from; collab-calls lets only that device signal. */
+function callOrigin(origin: Origin): string {
+  return origin.kind === "remote" ? `remote:${origin.deviceId}` : "desktop";
+}
+
+function callId(input: unknown): string {
+  const id = (input as Record<string, unknown> | null | undefined)?.["call"];
+  if (!isCallId(id)) throw new Error("call must be a call id");
+  return id;
 }
 
 export function createDispatchTable(deps: DispatchDeps): DispatchTable {
@@ -1019,6 +1037,37 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
         ...(host === undefined ? {} : { host }),
         ...(since === undefined ? {} : { since }),
       });
+    },
+    "call:start": async ([input], origin) => {
+      const req = parseStartRequest(input);
+      if (!req) throw new Error("Invalid call");
+      // v1: a phone calls one person; group calls start on the desktop.
+      if (origin.kind === "remote" && req.logins.length > 1) {
+        throw new Error("Group calls start on the desktop");
+      }
+      return deps.calls.start(callOrigin(origin), req);
+    },
+    "call:accept": async ([input], origin) => deps.calls.accept(callOrigin(origin), callId(input)),
+    "call:decline": async ([input], origin) =>
+      deps.calls.decline(callOrigin(origin), callId(input)),
+    "call:hangup": async ([input], origin) => deps.calls.hangup(callOrigin(origin), callId(input)),
+    "call:signal": async ([input], origin) => {
+      const sess = (input as Record<string, unknown> | null | undefined)?.["sess"];
+      const payload = parseDeviceSignal((input as Record<string, unknown> | null)?.["payload"]);
+      if (!isCallId(sess) || !payload) throw new Error("Invalid signal");
+      return deps.calls.signal(callOrigin(origin), callId(input), sess, payload);
+    },
+    "call:state": async ([input], origin) => {
+      const o = (input ?? {}) as Record<string, unknown>;
+      const media = parseMediaState({ mic: o["mic"], cam: o["cam"], screen: o["screen"] });
+      if (!media || Object.keys(o).length !== 4) throw new Error("Invalid state");
+      return deps.calls.state(callOrigin(origin), callId(input), media);
+    },
+    "call:status": () => deps.calls.status(),
+    "call:setDnd": async ([input]) => {
+      const on = (input as Record<string, unknown> | null | undefined)?.["on"];
+      if (typeof on !== "boolean") throw new Error("on must be a boolean");
+      return deps.calls.setDnd(on);
     },
     "remote:status": () => deps.remote.status(),
     "remote:pair": async () => {

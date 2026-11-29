@@ -5,7 +5,7 @@ import { type Contact, type ContactState, normalizeLogin, type Role } from "@jar
 
 // Bumped whenever a table shape changes; each bump adds a migration branch
 // in migrate() instead of dropping tables.
-const SCHEMA_VERSION = 6;
+const SCHEMA_VERSION = 7;
 
 export type IssuedInvite = {
   nonce: string;
@@ -73,6 +73,22 @@ export type RoomMessageRow = {
 /** Messages kept per room in the cache. */
 export const ROOM_MESSAGE_CACHE_MAX = 1000;
 
+/** One finished call (schema v7). `peer` is the caller for an incoming call, else the first
+ *  callee; `members` is every participant's login, comma-separated. */
+export type CallHistoryRow = {
+  call: string;
+  direction: "in" | "out";
+  peer: string;
+  members: string;
+  kind: "audio" | "video";
+  outcome: string;
+  startedAt: number;
+  endedAt: number;
+};
+
+/** Calls kept in the history. */
+export const CALL_HISTORY_MAX = 200;
+
 export type CollabStore = {
   contacts(): Contact[];
   contact(login: string): Contact | undefined;
@@ -119,6 +135,13 @@ export type CollabStore = {
   roomMessages(host: string, roomId: string, since: number, limit: number): RoomMessageRow[];
   /** Upserts by seq, then keeps only the newest ROOM_MESSAGE_CACHE_MAX of that room. */
   putRoomMessages(rows: RoomMessageRow[]): void;
+  /** Finished calls, newest first (schema v7). */
+  callHistory(limit: number): CallHistoryRow[];
+  /** Upserts by call id, then keeps only the newest CALL_HISTORY_MAX. */
+  putCallHistory(row: CallHistoryRow): void;
+  /** A call preference (schema v7), e.g. "dnd". */
+  callPref(key: string): string | undefined;
+  setCallPref(key: string, value: string): void;
   close(): void;
 };
 
@@ -254,6 +277,25 @@ function migrate(db: DatabaseSync): void {
           text TEXT NOT NULL,
           at INTEGER NOT NULL,
           PRIMARY KEY (host, roomId, seq)
+        );
+      `);
+    }
+    if (version < 7) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS call_history (
+          call TEXT PRIMARY KEY,
+          direction TEXT NOT NULL,
+          peer TEXT NOT NULL,
+          members TEXT NOT NULL,
+          kind TEXT NOT NULL,
+          outcome TEXT NOT NULL,
+          startedAt INTEGER NOT NULL,
+          endedAt INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS call_history_ended ON call_history (endedAt);
+        CREATE TABLE IF NOT EXISTS call_prefs (
+          key TEXT PRIMARY KEY,
+          value TEXT NOT NULL
         );
       `);
     }
@@ -568,6 +610,45 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
         db.exec("ROLLBACK");
         throw error;
       }
+    },
+    callHistory(limit) {
+      return db
+        .prepare(
+          `SELECT call, direction, peer, members, kind, outcome, startedAt, endedAt
+           FROM call_history ORDER BY endedAt DESC, call DESC LIMIT ?`,
+        )
+        .all(limit) as CallHistoryRow[];
+    },
+    putCallHistory(r) {
+      db.exec("BEGIN");
+      try {
+        db.prepare(
+          `INSERT INTO call_history (call, direction, peer, members, kind, outcome, startedAt, endedAt)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(call) DO UPDATE SET direction = excluded.direction, peer = excluded.peer,
+             members = excluded.members, kind = excluded.kind, outcome = excluded.outcome,
+             startedAt = excluded.startedAt, endedAt = excluded.endedAt`,
+        ).run(r.call, r.direction, r.peer, r.members, r.kind, r.outcome, r.startedAt, r.endedAt);
+        db.prepare(
+          `DELETE FROM call_history WHERE call NOT IN (
+             SELECT call FROM call_history ORDER BY endedAt DESC, call DESC LIMIT ?)`,
+        ).run(CALL_HISTORY_MAX);
+        db.exec("COMMIT");
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
+    },
+    callPref(key) {
+      const row = db.prepare("SELECT value FROM call_prefs WHERE key = ?").get(key) as
+        | { value: string }
+        | undefined;
+      return row?.value;
+    },
+    setCallPref(key, value) {
+      db.prepare(
+        "INSERT INTO call_prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+      ).run(key, value);
     },
     close() {
       db.close();

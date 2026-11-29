@@ -180,6 +180,23 @@ describe("remote policy", () => {
     expect(isRemoteAllowed("rooms:messages")).toBe(true);
   });
 
+  // Calls (B2): the phone may use every call channel (R-B2-1); dispatch refuses a phone's
+  // call:start to more than one person.
+  it("makes every call channel remote", () => {
+    const calls = Object.keys(CHANNEL_POLICY).filter((c) => c.startsWith("call:"));
+    expect(calls.sort()).toEqual([
+      "call:accept",
+      "call:decline",
+      "call:hangup",
+      "call:setDnd",
+      "call:signal",
+      "call:start",
+      "call:state",
+      "call:status",
+    ]);
+    for (const c of calls) expect(isRemoteAllowed(c)).toBe(true);
+  });
+
   it.each([
     ["rooms:list", "never"],
     ["rooms:messages", "never"],
@@ -191,6 +208,14 @@ describe("remote policy", () => {
     ["collab:approve", "always"],
     ["collab:decline", "always"],
     ["collab:acceptInvite", "always"],
+    ["call:status", "never"],
+    ["call:start", "always"],
+    ["call:accept", "always"],
+    ["call:decline", "always"],
+    ["call:hangup", "always"],
+    ["call:setDnd", "always"],
+    ["call:signal", "first-per-key"],
+    ["call:state", "first-per-key"],
   ])("audits %s as %s", (channel, expected) => {
     expect(auditPolicyFor(channel, () => false)).toBe(expected);
   });

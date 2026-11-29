@@ -234,6 +234,16 @@ export const CHANNEL_POLICY = {
   "rooms:join": "desktop-only",
   "rooms:leave": "desktop-only",
   "rooms:messages": "remote",
+  // Calls (B2): the phone signals through its own laptop (ruling R-B2-1). call:start to more
+  // than one person is refused for a phone in dispatch (v1: group calls start on the desktop).
+  "call:start": "remote",
+  "call:accept": "remote",
+  "call:decline": "remote",
+  "call:hangup": "remote",
+  "call:signal": "remote",
+  "call:state": "remote",
+  "call:status": "remote",
+  "call:setDnd": "remote",
   "remote:status": "desktop-only",
   "remote:pair": "desktop-only",
   "remote:cancelPair": "desktop-only",
@@ -409,6 +419,16 @@ export const REMOTE_EFFECT = {
   "collab:acceptInvite": "mutate",
   "rooms:list": "read",
   "rooms:messages": "read",
+  // Calls (B2): placing, answering and ending a call are audited; SDP/ICE and mute state are
+  // the call's own chatter (capped per session in collab-calls.ts), so they count as input.
+  "call:start": "mutate",
+  "call:accept": "mutate",
+  "call:decline": "mutate",
+  "call:hangup": "mutate",
+  "call:setDnd": "mutate",
+  "call:signal": "input",
+  "call:state": "input",
+  "call:status": "read",
 } as const satisfies Record<RemoteChannel, "read" | "mutate" | "input">;
 
 /** M12 Task 3: how often `channel`'s outcome gets a `remote-call` audit

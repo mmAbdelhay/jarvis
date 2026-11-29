@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { Contact } from "@jarvis/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createSqliteCollabStore, ROOM_MESSAGE_CACHE_MAX } from "./store.js";
+import { CALL_HISTORY_MAX, createSqliteCollabStore, ROOM_MESSAGE_CACHE_MAX } from "./store.js";
 
 const contact = (over: Partial<Contact> = {}): Contact => ({
   login: "gaber",
@@ -241,6 +241,31 @@ describe("collab sqlite store", () => {
     s.close();
   });
 
+  it("keeps the newest call history rows and upserts by call id", () => {
+    const s = createSqliteCollabStore(":memory:");
+    const row = (i: number) => ({
+      call: String(i).padStart(22, "0"),
+      direction: "out" as const,
+      peer: "gaber",
+      members: "me,gaber",
+      kind: "video" as const,
+      outcome: "completed",
+      startedAt: i,
+      endedAt: i,
+    });
+    for (let i = 0; i < CALL_HISTORY_MAX + 5; i++) s.putCallHistory(row(i));
+    const all = s.callHistory(1000);
+    expect(all).toHaveLength(CALL_HISTORY_MAX);
+    expect(all[0]?.endedAt).toBe(CALL_HISTORY_MAX + 4);
+    s.putCallHistory({ ...row(CALL_HISTORY_MAX + 4), outcome: "failed" });
+    expect(s.callHistory(1)[0]?.outcome).toBe("failed");
+    expect(s.callPref("dnd")).toBeUndefined();
+    s.setCallPref("dnd", "1");
+    s.setCallPref("dnd", "0");
+    expect(s.callPref("dnd")).toBe("0");
+    s.close();
+  });
+
   describe("migration to v4 (contacts.publicSsh, outbox.nextAttemptAt)", () => {
     const V1 = `
       CREATE TABLE contacts (login TEXT PRIMARY KEY, displayLogin TEXT NOT NULL, name TEXT,
@@ -270,6 +295,11 @@ describe("collab sqlite store", () => {
       CREATE TABLE partyline_members (team TEXT NOT NULL, name TEXT NOT NULL, token TEXT NOT NULL, login TEXT, agentId TEXT NOT NULL, createdAt INTEGER NOT NULL, PRIMARY KEY (team, name));
       CREATE TABLE room_bindings (projectKey TEXT NOT NULL, roomId TEXT NOT NULL, createdAt INTEGER NOT NULL, PRIMARY KEY (projectKey, roomId));
     `;
+    const V6 = `
+      CREATE TABLE remote_rooms (hostLogin TEXT NOT NULL, projectKey TEXT NOT NULL, team TEXT NOT NULL, memberName TEXT NOT NULL, token TEXT NOT NULL, joinedAt INTEGER NOT NULL, PRIMARY KEY (hostLogin, projectKey, memberName));
+      CREATE TABLE room_messages (host TEXT NOT NULL, roomId TEXT NOT NULL, seq INTEGER NOT NULL, sender TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (host, roomId, seq));
+      INSERT INTO remote_rooms VALUES ('h0','github.com/x/y','j-old','me-agent','t',1);
+    `;
     const make = (version: number): string => {
       const file = join(dir, `v${version}.db`);
       const raw = new DatabaseSync(file);
@@ -278,12 +308,13 @@ describe("collab sqlite store", () => {
       if (version >= 3) raw.exec(V3);
       if (version >= 4) raw.exec(V4);
       if (version >= 5) raw.exec(V5);
+      if (version >= 6) raw.exec(V6);
       raw.exec(`PRAGMA user_version = ${version}`);
       raw.close();
       return file;
     };
 
-    for (const version of [1, 2, 3, 4, 5]) {
+    for (const version of [1, 2, 3, 4, 5, 6]) {
       it(`migrates v${version} without losing rows`, () => {
         const s = createSqliteCollabStore(make(version));
         expect(s.contact("gaber")?.state).toBe("active");
@@ -306,7 +337,20 @@ describe("collab sqlite store", () => {
           token: "f".repeat(64),
           joinedAt: 3,
         });
-        expect(s.remoteRooms()).toHaveLength(1);
+        expect(s.remoteRooms()).toHaveLength(version >= 6 ? 2 : 1);
+        s.putCallHistory({
+          call: "c".repeat(22),
+          direction: "in",
+          peer: "gaber",
+          members: "gaber,me",
+          kind: "audio",
+          outcome: "missed",
+          startedAt: 1,
+          endedAt: 2,
+        });
+        expect(s.callHistory(10)).toHaveLength(1);
+        s.setCallPref("dnd", "1");
+        expect(s.callPref("dnd")).toBe("1");
         s.putRoomMessages([{ host: "h", roomId: "r", seq: 1, sender: "x", text: "hi", at: 4 }]);
         expect(s.roomMessages("h", "r", 0, 10)).toHaveLength(1);
         s.putPartylineTeam("github.com/a/b", "j-abc", 1);
@@ -322,7 +366,7 @@ describe("collab sqlite store", () => {
         expect(s.partylineMembers()).toHaveLength(1);
         s.close();
         const again = new DatabaseSync(join(dir, `v${version}.db`));
-        expect(again.prepare("PRAGMA user_version").get()).toEqual({ user_version: 6 });
+        expect(again.prepare("PRAGMA user_version").get()).toEqual({ user_version: 7 });
         again.close();
       });
     }

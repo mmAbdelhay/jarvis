@@ -1201,6 +1201,8 @@ describe("dispatch table: collab", () => {
     link: vi.fn(),
     isOnline: vi.fn(),
     requestRoomJoin: vi.fn(async () => undefined),
+    identity: vi.fn(async () => undefined),
+    iceServers: vi.fn(() => []),
   });
 
   it("collab:status reads the service", async () => {
@@ -1255,6 +1257,80 @@ describe("dispatch table: collab", () => {
       { name: "app", key: "github.com/o/app" },
       { name: "x" },
     ]);
+  });
+
+  describe("call channels", () => {
+    const calls = () => ({
+      attach: vi.fn(),
+      start: vi.fn(async () => ({ ok: true as const, call: "c".repeat(22), owner: "o" })),
+      accept: vi.fn(async () => ({ ok: true as const, call: "c".repeat(22), owner: "o" })),
+      decline: vi.fn(async () => ({ ok: true as const })),
+      hangup: vi.fn(async () => ({ ok: true as const })),
+      signal: vi.fn(async () => ({ ok: true as const })),
+      state: vi.fn(async () => ({ ok: true as const })),
+      status: vi.fn(() => ({ dnd: false, calls: [], history: [] })),
+      setDnd: vi.fn(() => ({ dnd: true, calls: [], history: [] })),
+      close: vi.fn(),
+    });
+    const id = "c".repeat(22);
+    const sess = "s".repeat(22);
+
+    it("call:start validates, and a phone may call only one person", async () => {
+      const c = calls();
+      const table = createDispatchTable(fakeDeps({ calls: c }));
+      await call(table, "call:start", { logins: ["Bob", "carol"], kind: "video" });
+      expect(c.start).toHaveBeenLastCalledWith("desktop", {
+        logins: ["bob", "carol"],
+        kind: "video",
+      });
+      await callAs(table, REMOTE_ORIGIN, "call:start", { logins: ["bob"], kind: "audio" });
+      expect(c.start).toHaveBeenLastCalledWith("remote:d1", { logins: ["bob"], kind: "audio" });
+      await expect(
+        callAs(table, REMOTE_ORIGIN, "call:start", { logins: ["bob", "carol"], kind: "audio" }),
+      ).rejects.toThrow("desktop");
+      await expect(call(table, "call:start", { logins: ["bob"], kind: "fax" })).rejects.toThrow();
+      await expect(
+        call(table, "call:start", { logins: ["a", "b", "c", "d"], kind: "audio" }),
+      ).rejects.toThrow();
+      expect(c.start).toHaveBeenCalledTimes(2);
+    });
+
+    it("accept, decline and hangup need a call id and carry the origin", async () => {
+      const c = calls();
+      const table = createDispatchTable(fakeDeps({ calls: c }));
+      await callAs(table, REMOTE_ORIGIN, "call:accept", { call: id });
+      expect(c.accept).toHaveBeenCalledWith("remote:d1", id);
+      await call(table, "call:decline", { call: id });
+      expect(c.decline).toHaveBeenCalledWith("desktop", id);
+      await call(table, "call:hangup", { call: id });
+      expect(c.hangup).toHaveBeenCalledWith("desktop", id);
+      for (const ch of ["call:accept", "call:decline", "call:hangup"]) {
+        await expect(call(table, ch, { call: "nope" })).rejects.toThrow();
+      }
+    });
+
+    it("call:signal and call:state validate their payloads", async () => {
+      const c = calls();
+      const table = createDispatchTable(fakeDeps({ calls: c }));
+      const payload = { type: "offer", sdp: "v=0\r\n" };
+      await call(table, "call:signal", { call: id, sess, payload });
+      expect(c.signal).toHaveBeenCalledWith("desktop", id, sess, payload);
+      await expect(
+        call(table, "call:signal", { call: id, sess, payload: { type: "offer", sdp: "x" } }),
+      ).rejects.toThrow();
+      await expect(call(table, "call:signal", { call: id, sess: "x", payload })).rejects.toThrow();
+      await call(table, "call:state", { call: id, mic: true, cam: false, screen: false });
+      expect(c.state).toHaveBeenCalledWith("desktop", id, { mic: true, cam: false, screen: false });
+      await expect(
+        call(table, "call:state", { call: id, mic: 1, cam: false, screen: false }),
+      ).rejects.toThrow();
+      await expect(
+        call(table, "call:state", { call: id, mic: true, cam: false, screen: false, x: 1 }),
+      ).rejects.toThrow();
+      await call(table, "call:setDnd", { on: true });
+      expect(c.setDnd).toHaveBeenCalledWith(true);
+      await expect(call(table, "call:setDnd", { on: "yes" })).rejects.toThrow();
+    });
   });
 
   describe("rooms channels", () => {

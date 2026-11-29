@@ -35,6 +35,7 @@ import { createBroadcaster, type Broadcaster, type PushSink } from "../broadcast
 import { createHostLink, type DesktopHost } from "./host-link.js";
 import { faviconIntake, type FaviconIntake } from "./favicon-intake.js";
 import { createDispatchTable, type DispatchTable } from "../dispatch.js";
+import { createCollabCalls } from "./collab-calls.js";
 import { createCollabService, randomInviteNonce } from "./collab-service.js";
 import { createRoomsAgents, type RoomsAgents } from "./rooms-agents.js";
 import { createRoomsHost, loadPartylineBundle } from "./rooms-host.js";
@@ -2152,9 +2153,25 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     void prepareExisting(false);
     roomsHost.onRevoked(() => void prepareExisting(true));
   }
+  // Calls (B2): the `call` label on every contact link; `collab` is assigned just below.
+  let collabRef: ReturnType<typeof createCollabService> | undefined;
+  const calls = createCollabCalls({
+    store: collabStore,
+    identity: async () => collabRef?.identity(),
+    link: (mbox) => collabRef?.link(mbox) ?? Promise.reject(new Error("collab-not-ready")),
+    iceServers: () => collabRef?.iceServers() ?? [],
+    push: (event) => broadcast.send("call:event", event),
+    // The push text is "@login is calling" and nothing more (no call id, no kind).
+    notify: (body) => notifyCollab(body),
+    now: () => Date.now(),
+    log: (line) => console.error(`[collab] ${line}`),
+  });
   const collab = createCollabService({
     rooms: roomsHost,
-    onLink: (link) => roomsTunnelHost.attach(link),
+    onLink: (link) => {
+      roomsTunnelHost.attach(link);
+      calls.attach(link);
+    },
     roomsCtl: {
       join: (contact, project) => roomsHost.handleJoin(contact, project),
       reply: (contact, msg) => roomsRemote?.onReply(contact, msg),
@@ -2188,6 +2205,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     // the app) and the text is the only thing that leaves the laptop.
     notifyRequest: (login) => notifyCollab(`@${login} wants to connect`),
   });
+  collabRef = collab;
   roomsMemberLink = (mbox) => collab.link(mbox);
   roomsMemberOnline = (link) => collab.isOnline(link);
   const agentsForRemote = roomsAgents;
@@ -2236,6 +2254,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     collab,
     collabProjects,
     rooms: roomsRemoteRef,
+    calls,
     setup,
     orchestrator,
     sessionStore,
@@ -2566,6 +2585,8 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       // Last: sessions killed above still persist their ended rows first.
       // The store ignores any write that lands after this.
       sessionStore.close?.();
+      // Live calls hang up (best effort) while their links are still open.
+      calls.close();
       // In-flight collab work finishes (bounded) before its database closes.
       await collab.stop();
       roomsAgents?.close();
