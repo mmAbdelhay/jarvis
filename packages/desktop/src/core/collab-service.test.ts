@@ -1,0 +1,299 @@
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  createInviteService,
+  createSqliteCollabStore,
+  GithubError,
+  loadOrCreateDeviceKey,
+  type CollabStore,
+  type GithubClient,
+} from "@jarvis/platform";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { type CollabUpdate, createCollabService } from "./collab-service.js";
+
+type Deferred<T> = { promise: Promise<T>; resolve(v: T): void; reject(e: unknown): void };
+function deferred<T>(): Deferred<T> {
+  let resolve!: (v: T) => void;
+  let reject!: (e: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+const DEVICE = {
+  userCode: "ABCD-1234",
+  verificationUri: "https://github.com/login/device",
+  deviceCode: "dc",
+  interval: 5,
+  expiresIn: 900,
+};
+
+type FakeGithub = GithubClient & {
+  token: Deferred<string>;
+  published: { token: string; title: string; key: string }[];
+  keys: Record<string, string[]>;
+  pollSignal?: AbortSignal;
+  failMe?: boolean;
+};
+
+function fakeGithub(): FakeGithub {
+  const fake: FakeGithub = {
+    token: deferred<string>(),
+    published: [],
+    keys: {},
+    async startDeviceFlow() {
+      return DEVICE;
+    },
+    async pollForToken(_code: unknown, signal?: AbortSignal) {
+      fake.pollSignal = signal;
+      return fake.token.promise;
+    },
+    async me() {
+      if (fake.failMe) throw new GithubError("http", "boom");
+      return { login: "Alice", name: "Alice A", avatarUrl: "https://a/x.png" };
+    },
+    async publishSigningKey(token: string, title: string, key: string) {
+      fake.published.push({ token, title, key });
+      return "published" as const;
+    },
+    async signingKeysOf(login: string) {
+      return fake.keys[login.toLowerCase()] ?? [];
+    },
+  };
+  return fake;
+}
+
+let dir: string;
+let store: CollabStore;
+let pushes: CollabUpdate[];
+const tokenPath = () => join(dir, "collab", "github-token.json");
+
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), "collab-service-"));
+  store = createSqliteCollabStore(join(dir, "collab.db"));
+  pushes = [];
+});
+afterEach(async () => {
+  store.close();
+  await rm(dir, { recursive: true, force: true });
+});
+
+function build(github: GithubClient | undefined) {
+  return createCollabService({
+    dir: join(dir, "collab"),
+    store,
+    github,
+    hostname: () => "box",
+    now: () => 1_000_000,
+    randomNonce: () => "n".repeat(22),
+    push: (u) => pushes.push(u),
+  });
+}
+
+const states = () => pushes.map((p) => ("state" in p ? p.state : "contacts"));
+
+async function signedIn(github: FakeGithub) {
+  const svc = build(github);
+  await svc.signIn();
+  github.token.resolve("tok");
+  await svc.settled();
+  return svc;
+}
+
+describe("collab service", () => {
+  it("is unconfigured without a client id", async () => {
+    const svc = build(undefined);
+    expect(await svc.status()).toEqual({ state: "unconfigured" });
+    expect(await svc.signIn()).toEqual({ state: "unconfigured" });
+  });
+
+  it("starts signed-out", async () => {
+    expect(await build(fakeGithub()).status()).toEqual({ state: "signed-out" });
+  });
+
+  it("signs in: pushes in order, writes a 0600 token, publishes the key", async () => {
+    const github = fakeGithub();
+    const svc = build(github);
+    const first = await svc.signIn();
+    expect(first).toEqual({
+      state: "signing-in",
+      userCode: "ABCD-1234",
+      verificationUri: "https://github.com/login/device",
+    });
+    expect(await svc.status()).toEqual(first);
+    github.token.resolve("tok");
+    await svc.settled();
+
+    expect(states()).toEqual(["signing-in", "signed-in"]);
+    const last = pushes.at(-1);
+    expect(last).toMatchObject({
+      state: "signed-in",
+      login: "Alice",
+      name: "Alice A",
+      keyPublished: true,
+    });
+    const file = JSON.parse(await readFile(tokenPath(), "utf8"));
+    expect(file).toEqual({
+      token: "tok",
+      login: "Alice",
+      name: "Alice A",
+      avatarUrl: "https://a/x.png",
+      keyPublished: true,
+    });
+    expect((await stat(tokenPath())).mode & 0o777).toBe(0o600);
+    expect(github.published).toHaveLength(1);
+    expect(github.published[0]?.title).toMatch(/^Jarvis box [0-9a-f]{8}$/);
+    // Survives a restart.
+    expect(await build(github).status()).toMatchObject({ state: "signed-in", login: "Alice" });
+  });
+
+  it("denied mid-flow gives signed-out with an error and no token file", async () => {
+    const github = fakeGithub();
+    const svc = build(github);
+    await svc.signIn();
+    github.token.reject(new GithubError("denied"));
+    await svc.settled();
+    expect(pushes.at(-1)).toMatchObject({ state: "signed-out", error: expect.any(String) });
+    await expect(stat(tokenPath())).rejects.toThrow();
+  });
+
+  it("a failure after the token is written removes the token file", async () => {
+    const github = fakeGithub();
+    github.failMe = true;
+    const svc = build(github);
+    await svc.signIn();
+    github.token.resolve("tok");
+    await svc.settled();
+    expect(pushes.at(-1)).toMatchObject({ state: "signed-out", error: expect.any(String) });
+    await expect(stat(tokenPath())).rejects.toThrow();
+  });
+
+  it("cancel aborts the poll and writes nothing even if the token still arrives", async () => {
+    const github = fakeGithub();
+    const svc = build(github);
+    await svc.signIn();
+    await svc.cancelSignIn();
+    expect(github.pollSignal?.aborted).toBe(true);
+    expect(await svc.status()).toEqual({ state: "signed-out" });
+    github.token.resolve("late");
+    await svc.settled();
+    await expect(stat(tokenPath())).rejects.toThrow();
+    expect(github.published).toHaveLength(0);
+    expect(pushes.at(-1)).toEqual({ state: "signed-out" });
+  });
+
+  it("sign-out deletes the token but keeps the device key and contacts", async () => {
+    const github = fakeGithub();
+    const svc = await signedIn(github);
+    store.upsertContact({
+      login: "bob",
+      displayLogin: "Bob",
+      fp: "SHA256:x",
+      mbox: "m",
+      state: "active",
+      roles: {},
+      addedAt: 1,
+    });
+    await svc.signOut();
+    await expect(stat(tokenPath())).rejects.toThrow();
+    await expect(stat(join(dir, "collab", "device-key.pem"))).resolves.toBeTruthy();
+    expect(store.contacts()).toHaveLength(1);
+    expect(await svc.status()).toEqual({ state: "signed-out" });
+  });
+
+  it("creates an invite only when signed in", async () => {
+    const github = fakeGithub();
+    const out = build(github);
+    await expect(out.createInvite({})).rejects.toThrow();
+    const svc = await signedIn(github);
+    const { uri, exp } = await svc.createInvite({ ttlDays: 1 });
+    expect(uri.startsWith("jarvis://invite#")).toBe(true);
+    expect(exp).toBe(1_000_000 + 86_400_000);
+  });
+
+  describe("accepting invites", () => {
+    async function bobInvite(): Promise<{ uri: string; github: FakeGithub }> {
+      const bobDir = join(dir, "bob");
+      const key = await loadOrCreateDeviceKey(bobDir);
+      const bobStore = createSqliteCollabStore(join(bobDir, "c.db"));
+      const bob = createInviteService({
+        key,
+        store: bobStore,
+        github: { signingKeysOf: async () => [] },
+        self: () => ({ login: "Bob", name: "Bob B" }),
+        now: () => 1_000_000,
+        randomNonce: () => "n".repeat(22),
+      });
+      const uri = bob.issue();
+      bobStore.close();
+      const github = fakeGithub();
+      github.keys["bob"] = [key.publicSsh];
+      return { uri, github };
+    }
+
+    it("stores the contact as pending-outgoing, and a second accept is already-contact", async () => {
+      const { uri, github } = await bobInvite();
+      const svc = await signedIn(github);
+      pushes.length = 0;
+      const first = await svc.acceptInvite({ uri });
+      expect(first).toMatchObject({
+        ok: true,
+        contact: { login: "bob", displayLogin: "Bob", state: "pending-outgoing" },
+      });
+      expect(store.contact("bob")?.state).toBe("pending-outgoing");
+      expect(pushes.at(-1)).toMatchObject({ contacts: [{ login: "bob" }] });
+      expect(await svc.acceptInvite({ uri })).toEqual({ ok: false, reason: "already-contact" });
+      expect(store.contacts()).toHaveLength(1);
+    });
+
+    it("previews without storing", async () => {
+      const { uri, github } = await bobInvite();
+      const svc = await signedIn(github);
+      expect(await svc.previewInvite({ uri })).toMatchObject({ ok: true, login: "bob" });
+      expect(store.contacts()).toHaveLength(0);
+    });
+
+    it("rejects malformed invites", async () => {
+      const svc = build(fakeGithub());
+      expect(await svc.acceptInvite({ uri: "nope" })).toEqual({ ok: false, reason: "malformed" });
+    });
+  });
+
+  describe("contacts", () => {
+    const bob = {
+      login: "bob",
+      displayLogin: "Bob",
+      fp: "SHA256:x",
+      mbox: "m",
+      state: "active" as const,
+      roles: {},
+      addedAt: 1,
+    };
+    it("sets and clears roles, removes, blocks, pushing contacts each time", async () => {
+      const svc = build(fakeGithub());
+      store.upsertContact(bob);
+      await svc.setRole({ login: "Bob", projectId: "p", role: "chat" });
+      expect(store.contact("bob")?.roles).toEqual({ p: "chat" });
+      await svc.setRole({ login: "bob", projectId: "p", role: null });
+      expect(store.contact("bob")?.roles).toEqual({});
+      await svc.block({ login: "bob" });
+      expect(store.contact("bob")?.state).toBe("blocked");
+      await svc.block({ login: "nobody" });
+      expect(store.contact("nobody")).toBeUndefined();
+      await svc.removeContact({ login: "bob" });
+      expect(await svc.contacts()).toEqual([]);
+      expect(states().every((s) => s === "contacts")).toBe(true);
+      expect(pushes.length).toBeGreaterThanOrEqual(4);
+    });
+  });
+
+  it("ignores a corrupt token file", async () => {
+    const svc = build(fakeGithub());
+    const { writePrivateFileAtomic } = await import("@jarvis/platform");
+    await writePrivateFileAtomic(tokenPath(), "{not json");
+    expect(await svc.status()).toEqual({ state: "signed-out" });
+  });
+});

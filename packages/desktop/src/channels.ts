@@ -236,6 +236,19 @@ export const INVOKE_CHANNELS = {
   // Desktop-only (Phase 1): opens the browser client in the system
   // browser. Takes no URL — main builds it from the bridge's own status.
   openWebClient: "remote:openWebClient",
+  // Collaboration (C0a): GitHub sign-in, invites and contacts. All
+  // desktop-only — identity and consent live on the laptop (remote-policy.ts).
+  collabStatus: "collab:status",
+  collabSignIn: "collab:signIn",
+  collabCancelSignIn: "collab:cancelSignIn",
+  collabSignOut: "collab:signOut",
+  collabCreateInvite: "collab:createInvite",
+  collabPreviewInvite: "collab:previewInvite",
+  collabAcceptInvite: "collab:acceptInvite",
+  collabContacts: "collab:contacts",
+  collabSetRole: "collab:setRole",
+  collabRemoveContact: "collab:removeContact",
+  collabBlock: "collab:block",
 } as const satisfies Record<InvokeKey, string>;
 
 /** Method → channel, for every push. */
@@ -259,6 +272,7 @@ export const PUSH_CHANNELS = {
   onDockerLog: "docker:log",
   onRemoteStatus: "remote:update",
   onTabRename: "workspace:tabRename",
+  onCollab: "collab:update",
 } as const satisfies Record<PushKey, string>;
 
 /**

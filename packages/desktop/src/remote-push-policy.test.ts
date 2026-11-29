@@ -16,6 +16,7 @@ const DESKTOP_ONLY = new Set([
   "workspace:devtoolsClosed",
   "workspace:tabRename",
   "remote:update",
+  "collab:update",
 ]);
 
 describe("REMOTE_PUSH_POLICY", () => {
@@ -35,6 +36,11 @@ describe("REMOTE_PUSH_POLICY", () => {
     for (const channel of DESKTOP_ONLY) {
       expect(policies.has(channel)).toBe(false);
     }
+  });
+
+  it("never forwards collab:update to a phone", () => {
+    expect(REMOTE_PUSH_POLICY["collab:update"]).toBe("desktop-only");
+    expect(remotePushPolicies().has("collab:update")).toBe(false);
   });
 
   it("remotePushPolicies() includes every non-desktop-only channel, unchanged", () => {

@@ -29,12 +29,13 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises";
-import { homedir, networkInterfaces, tmpdir } from "node:os";
+import { homedir, hostname, networkInterfaces, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { createBroadcaster, type Broadcaster, type PushSink } from "../broadcast.js";
 import { createHostLink, type DesktopHost } from "./host-link.js";
 import { faviconIntake, type FaviconIntake } from "./favicon-intake.js";
 import { createDispatchTable, type DispatchTable } from "../dispatch.js";
+import { createCollabService, randomInviteNonce } from "./collab-service.js";
 import { TabHost } from "./tab-host.js";
 import { handleUtterance, type UtteranceDeps } from "../voice-turn.js";
 import { createBlobTable } from "../remote-blob.js";
@@ -157,6 +158,8 @@ import {
   waitUntilReady,
   withLocalBin,
   writeAtomically,
+  createGithubClient,
+  createSqliteCollabStore,
 } from "@jarvis/platform";
 import {
   buildWiring,
@@ -215,6 +218,26 @@ const MINUTE_MS = 60_000;
 const SWEEP_INTERVAL_MS = 60_000;
 /** How long shutdown() waits for killed Terminal shells to exit. */
 const SHELL_EXIT_WAIT_MS = 3_000;
+
+/** setTimeout that rejects as soon as `signal` aborts (the GitHub client
+ *  maps the rejection to its own "aborted" error). */
+function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new Error("aborted"));
+      return;
+    }
+    const onAbort = (): void => {
+      clearTimeout(timer);
+      reject(new Error("aborted"));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
 
 /** How long the chip row's runtime probe waits for `node -v` before giving
  *  up on it. A hung shim (a broken version manager, a stalled
@@ -1974,7 +1997,29 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   // Every request handler, in one table (dispatch.ts). Each host registers
   // it on its own transport; the remote bridge calls the same table with a
   // different Origin.
+  const collabStore = createSqliteCollabStore(join(homedir(), ".config/jarvis/collab.db"));
+  const collabClientId = config.collab?.githubClientId;
+  const collab = createCollabService({
+    dir: join(homedir(), ".config/jarvis/collab"),
+    store: collabStore,
+    github:
+      collabClientId === undefined
+        ? undefined
+        : createGithubClient({
+            fetch: (input, init) => fetch(input, init),
+            clientId: collabClientId,
+            now: () => Date.now(),
+            sleep: abortableSleep,
+          }),
+    hostname,
+    now: () => Date.now(),
+    randomNonce: randomInviteNonce,
+    // Desktop-only: local to this window, never to a paired phone.
+    push: (update) => broadcast.local("collab:update", update),
+  });
+
   const dispatch = createDispatchTable({
+    collab,
     setup,
     orchestrator,
     sessionStore,
@@ -2305,6 +2350,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       // Last: sessions killed above still persist their ended rows first.
       // The store ignores any write that lands after this.
       sessionStore.close?.();
+      collabStore.close();
     },
   };
 }

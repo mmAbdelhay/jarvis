@@ -157,6 +157,9 @@ export function toRawConfig(config: JarvisConfig): unknown {
     // Never written at its default, by the rule `remote:` follows: a fresh
     // jarvis.yaml has no `daemon:` section.
     ...(isDefault(config.daemon, DEFAULT_DAEMON) ? {} : { daemon: config.daemon }),
+    // toRawConfig is an allowlist: without this a Settings save would delete
+    // the user's `collab:` section from jarvis.yaml.
+    ...(config.collab?.githubClientId === undefined ? {} : { collab: config.collab }),
     brain: {
       ...(config.brain.accountId === undefined ? {} : { accountId: config.brain.accountId }),
       cwd: config.brain.cwd,

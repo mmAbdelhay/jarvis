@@ -208,6 +208,19 @@ export const CHANNEL_POLICY = {
   // (including itself). Pairing and revocation are the laptop's own consent
   // gate on who gets a device token at all — granting them over the bridge
   // that same token controls would let a paired phone widen its own access.
+  // Collaboration (C0a): GitHub identity, invites and contacts are the
+  // owner's, on the laptop. All eleven are desktop-only.
+  "collab:status": "desktop-only",
+  "collab:signIn": "desktop-only",
+  "collab:cancelSignIn": "desktop-only",
+  "collab:signOut": "desktop-only",
+  "collab:createInvite": "desktop-only",
+  "collab:previewInvite": "desktop-only",
+  "collab:acceptInvite": "desktop-only",
+  "collab:contacts": "desktop-only",
+  "collab:setRole": "desktop-only",
+  "collab:removeContact": "desktop-only",
+  "collab:block": "desktop-only",
   "remote:status": "desktop-only",
   "remote:pair": "desktop-only",
   "remote:cancelPair": "desktop-only",

@@ -101,6 +101,8 @@ export const REMOTE_PUSH_POLICY: {
   // Local to this window only (remote-access.ts's onStatus, ruling 36) — the
   // wire protocol has no message that carries a RemoteStatus at all.
   "remote:update": "desktop-only",
+  // Collaboration status and contacts: the owner's own, never a phone's.
+  "collab:update": "desktop-only",
 
   "metrics:update": { kind: "latest" },
   "sessions:update": { kind: "latest" },

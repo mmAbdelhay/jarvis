@@ -77,3 +77,9 @@ whisper:
   # returning a similar-sounding word that names no project — which breaks
   # routing, since it depends on that exact token.
   modelPath: ~/.whisper-models/ggml-large-v3-turbo.bin
+
+# Collaboration (optional): sign in with GitHub to create and accept invites.
+# The client id of a GitHub OAuth app with device flow enabled. It is public;
+# there is no client secret anywhere. Omit it and collaboration stays off.
+# collab:
+#   githubClientId: Iv1.0123456789abcdef

@@ -100,6 +100,7 @@ const fullDraft: JarvisConfig = {
     idleDisableMinutes: 30,
   },
   daemon: { enabled: true },
+  collab: { githubClientId: "Iv1.test" },
 };
 
 /**
@@ -135,6 +136,7 @@ const FILE_KEYS: Record<keyof JarvisConfig, readonly string[] | null> = {
   sessions: ["sessions"],
   remote: ["remote"],
   daemon: ["daemon"],
+  collab: ["collab"],
   // Computed by parseConfig from the config directory, never a source of
   // truth. See toRawConfig's own note.
   sessionsDbPath: null,
@@ -173,6 +175,7 @@ describe("toRawConfig covers every section", () => {
     expect(reparsed.remote).toEqual(fullDraft.remote);
     expect(reparsed.prayer).toEqual(fullDraft.prayer);
     expect(reparsed.daemon).toEqual(fullDraft.daemon);
+    expect(reparsed.collab).toEqual(fullDraft.collab);
   });
 
   it("round-trips prayer.notify, and omits it from the file when unset (defaults apply)", () => {

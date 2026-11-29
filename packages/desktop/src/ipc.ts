@@ -21,7 +21,9 @@ import {
   type Turn,
 } from "@jarvis/core";
 import { basename, isAbsolute, join, resolve, sep } from "node:path";
-import type { Brain, WorkspaceState, WorkspaceTab } from "@jarvis/core";
+import type { Brain, Contact, Role, WorkspaceState, WorkspaceTab } from "@jarvis/core";
+import type { InvitePreview } from "@jarvis/platform";
+import type { AcceptResult, CollabStatus, CollabUpdate } from "./core/collab-service.js";
 import type { BindChoice, OwnerStatus, RemoteStatus, SetOwnerPasswordResult } from "@jarvis/remote";
 import type { PushRegisterResult, PushRegistration, TerminalPaneInfo } from "@jarvis/wire";
 import {
@@ -98,6 +100,8 @@ export type VoiceNotice = { text: string; language: "ar" | "en" };
 export type IpcChannels = {
   "metrics:update": SystemMetrics;
   "sessions:update": Session[];
+  // Collaboration status/contacts. Desktop-only: never forwarded to a phone.
+  "collab:update": CollabUpdate;
   "turn:new": Turn;
   "voice:listening": boolean;
   "voice:speaking": boolean;
@@ -828,6 +832,20 @@ export type RendererApi = {
   /** Pushed on every bridge state change (remote-access.ts's `onStatus`),
    *  local to this window only. */
   onRemoteStatus(cb: (status: RemoteStatus) => void): void;
+  /** Collaboration (C0a), all desktop-only. Sign-in progress and contact
+   *  changes arrive on onCollab. */
+  collabStatus(): Promise<CollabStatus>;
+  collabSignIn(): Promise<CollabStatus>;
+  collabCancelSignIn(): Promise<void>;
+  collabSignOut(): Promise<void>;
+  collabCreateInvite(opts: { ttlDays?: number }): Promise<{ uri: string; exp: number }>;
+  collabPreviewInvite(input: { uri: string }): Promise<InvitePreview>;
+  collabAcceptInvite(input: { uri: string }): Promise<AcceptResult>;
+  collabContacts(): Promise<Contact[]>;
+  collabSetRole(input: { login: string; projectId: string; role: Role | null }): Promise<void>;
+  collabRemoveContact(input: { login: string }): Promise<void>;
+  collabBlock(input: { login: string }): Promise<void>;
+  onCollab(cb: (update: CollabUpdate) => void): void;
   /** Registers this device's Expo push token — remote-legal, and acts only
    *  on the calling device: the laptop never learns any device id but the
    *  authenticated one, whatever this call's own arguments carry. */

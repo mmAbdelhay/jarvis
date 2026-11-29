@@ -134,6 +134,18 @@ describe("remote policy", () => {
     "remote:signOutEverywhere",
     // Phase 1: opens the system browser on the laptop.
     "remote:openWebClient",
+    // Collaboration (C0a): the owner's identity, invites and contacts.
+    "collab:status",
+    "collab:signIn",
+    "collab:cancelSignIn",
+    "collab:signOut",
+    "collab:createInvite",
+    "collab:previewInvite",
+    "collab:acceptInvite",
+    "collab:contacts",
+    "collab:setRole",
+    "collab:removeContact",
+    "collab:block",
   ])("keeps %s desktop-only", (channel) => {
     expect(CHANNEL_POLICY[channel as keyof typeof CHANNEL_POLICY]).toBe("desktop-only");
     expect(isRemoteAllowed(channel)).toBe(false);

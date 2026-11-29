@@ -1178,6 +1178,47 @@ describe("dispatch table: remote access", () => {
   });
 });
 
+describe("dispatch table: collab", () => {
+  const collab = () => ({
+    status: vi.fn(async () => ({ state: "signed-out" as const })),
+    signIn: vi.fn(),
+    cancelSignIn: vi.fn(),
+    signOut: vi.fn(),
+    createInvite: vi.fn(async () => ({ uri: "u", exp: 1 })),
+    previewInvite: vi.fn(),
+    acceptInvite: vi.fn(),
+    contacts: vi.fn(async () => []),
+    setRole: vi.fn(async () => undefined),
+    removeContact: vi.fn(),
+    block: vi.fn(),
+    settled: vi.fn(),
+  });
+
+  it("collab:status reads the service", async () => {
+    const table = createDispatchTable(fakeDeps({ collab: collab() }));
+    expect(await call(table, "collab:status")).toEqual({ state: "signed-out" });
+  });
+
+  it("collab:setRole passes null through and rejects unknown roles", async () => {
+    const c = collab();
+    const table = createDispatchTable(fakeDeps({ collab: c }));
+    await call(table, "collab:setRole", { login: "bob", projectId: "p", role: null });
+    expect(c.setRole).toHaveBeenCalledWith({ login: "bob", projectId: "p", role: null });
+    await expect(
+      call(table, "collab:setRole", { login: "bob", projectId: "p", role: "root" }),
+    ).rejects.toThrow();
+    await expect(call(table, "collab:previewInvite", {})).rejects.toThrow();
+  });
+
+  it("collab:createInvite forwards ttlDays and rejects a non-number", async () => {
+    const c = collab();
+    const table = createDispatchTable(fakeDeps({ collab: c }));
+    await call(table, "collab:createInvite", { ttlDays: 3 });
+    expect(c.createInvite).toHaveBeenCalledWith({ ttlDays: 3 });
+    await expect(call(table, "collab:createInvite", { ttlDays: "x" })).rejects.toThrow();
+  });
+});
+
 describe("dispatch table: remote controls", () => {
   it("remote:status reads the controls' status", async () => {
     const status = {

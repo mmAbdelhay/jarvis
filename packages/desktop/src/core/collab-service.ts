@@ -1,0 +1,333 @@
+// The owner's side of collaboration: GitHub sign-in, invites, contacts.
+//
+// Pure orchestration over the platform pieces (device key, GitHub client,
+// invite service, sqlite store) so it is testable with fakes and never
+// touches Electron. dispatch.ts exposes it as the desktop-only "collab:*"
+// channels; every change is pushed on "collab:update" (local to this window,
+// never to a paired phone — remote-push-policy.ts).
+import { randomBytes } from "node:crypto";
+import { readFile, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { type Contact, normalizeLogin, type Role, transition } from "@jarvis/core";
+import {
+  type CollabStore,
+  createInviteService,
+  type DeviceCode,
+  type DeviceKey,
+  type GithubClient,
+  type InvitePreview,
+  type InviteService,
+  loadOrCreateDeviceKey,
+  writePrivateFileAtomic,
+} from "@jarvis/platform";
+import { parseInviteUri } from "@jarvis/wire";
+
+const DAY_MS = 86_400_000;
+const TOKEN_FILE = "github-token.json";
+
+export type CollabStatus =
+  | { state: "unconfigured" }
+  | { state: "signed-out"; error?: string }
+  | { state: "signing-in"; userCode: string; verificationUri: string }
+  | {
+      state: "signed-in";
+      login: string;
+      name?: string;
+      avatarUrl: string;
+      fp: string;
+      keyPublished: boolean;
+    };
+
+/** What "collab:update" carries. */
+export type CollabUpdate = CollabStatus | { contacts: Contact[] };
+
+export type InviteFailure = Extract<InvitePreview, { ok: false }>;
+export type AcceptResult = { ok: true; contact: Contact } | InviteFailure;
+
+export type CollabService = {
+  status(): Promise<CollabStatus>;
+  signIn(): Promise<CollabStatus>;
+  cancelSignIn(): Promise<void>;
+  signOut(): Promise<void>;
+  createInvite(opts: { ttlDays?: number }): Promise<{ uri: string; exp: number }>;
+  previewInvite(input: { uri: string }): Promise<InvitePreview>;
+  acceptInvite(input: { uri: string }): Promise<AcceptResult>;
+  contacts(): Promise<Contact[]>;
+  setRole(input: { login: string; projectId: string; role: Role | null }): Promise<void>;
+  removeContact(input: { login: string }): Promise<void>;
+  block(input: { login: string }): Promise<void>;
+  /** Resolves when no sign-in attempt is in flight. */
+  settled(): Promise<void>;
+};
+
+export type CollabServiceDeps = {
+  /** `~/.config/jarvis/collab`: device-key.pem and github-token.json. */
+  dir: string;
+  store: CollabStore;
+  /** Absent when jarvis.yaml has no collab.githubClientId. */
+  github: GithubClient | undefined;
+  hostname(): string;
+  now(): number;
+  randomNonce(): string;
+  push(update: CollabUpdate): void;
+};
+
+type Profile = {
+  token: string;
+  login: string;
+  name?: string;
+  avatarUrl: string;
+  keyPublished: boolean;
+};
+
+export const randomInviteNonce = (): string => randomBytes(16).toString("base64url");
+
+function parseProfile(text: string): Profile | undefined {
+  try {
+    const j = JSON.parse(text) as Record<string, unknown>;
+    if (
+      typeof j["token"] !== "string" ||
+      typeof j["login"] !== "string" ||
+      typeof j["avatarUrl"] !== "string"
+    )
+      return undefined;
+    return {
+      token: j["token"],
+      login: j["login"],
+      ...(typeof j["name"] === "string" ? { name: j["name"] } : {}),
+      avatarUrl: j["avatarUrl"],
+      keyPublished: j["keyPublished"] === true,
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+function message(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+export function createCollabService(deps: CollabServiceDeps): CollabService {
+  const tokenPath = join(deps.dir, TOKEN_FILE);
+
+  // The device key is loaded exactly once, never concurrently.
+  let keyPromise: Promise<DeviceKey> | undefined;
+  const key = (): Promise<DeviceKey> => {
+    keyPromise ??= loadOrCreateDeviceKey(deps.dir);
+    return keyPromise;
+  };
+
+  let profile: Profile | undefined;
+  let profileLoaded: Promise<void> | undefined;
+  const ready = (): Promise<void> => {
+    profileLoaded ??= readFile(tokenPath, "utf8").then(
+      (text) => {
+        profile = parseProfile(text);
+      },
+      () => undefined,
+    );
+    return profileLoaded;
+  };
+
+  let invites: Promise<InviteService> | undefined;
+  const inviteService = (): Promise<InviteService> => {
+    invites ??= key().then((k) =>
+      createInviteService({
+        key: k,
+        store: deps.store,
+        github: deps.github ?? { signingKeysOf: async () => [] },
+        self: () =>
+          profile
+            ? { login: profile.login, ...(profile.name ? { name: profile.name } : {}) }
+            : undefined,
+        now: deps.now,
+        randomNonce: deps.randomNonce,
+      }),
+    );
+    return invites;
+  };
+
+  type Attempt = {
+    abort: AbortController;
+    code: { userCode: string; verificationUri: string };
+    done: Promise<void>;
+  };
+  let attempt: Attempt | undefined;
+
+  const pushContacts = (): void => deps.push({ contacts: deps.store.contacts() });
+
+  async function currentStatus(): Promise<CollabStatus> {
+    if (!deps.github) return { state: "unconfigured" };
+    if (attempt) {
+      return {
+        state: "signing-in",
+        userCode: attempt.code.userCode,
+        verificationUri: attempt.code.verificationUri,
+      };
+    }
+    await ready();
+    if (!profile) return { state: "signed-out" };
+    const k = await key();
+    return {
+      state: "signed-in",
+      login: profile.login,
+      ...(profile.name ? { name: profile.name } : {}),
+      avatarUrl: profile.avatarUrl,
+      fp: k.fp,
+      keyPublished: profile.keyPublished,
+    };
+  }
+
+  async function run(github: GithubClient, mine: Attempt, device: DeviceCode): Promise<void> {
+    const cancelled = (): boolean => mine.abort.signal.aborted;
+    let wroteToken = false;
+    try {
+      const token = await github.pollForToken(device, mine.abort.signal);
+      // The signal is not forwarded to fetch: a cancel can land while the
+      // poll is resolving, so re-check before anything touches disk.
+      if (cancelled()) return;
+      await writePrivateFileAtomic(tokenPath, JSON.stringify({ token }));
+      wroteToken = true;
+      const user = await github.me(token);
+      const k = await key();
+      await github.publishSigningKey(
+        token,
+        `Jarvis ${deps.hostname()} ${k.mbox.slice(0, 8)}`,
+        k.publicSsh,
+      );
+      if (cancelled()) {
+        await rm(tokenPath, { force: true });
+        return;
+      }
+      const next: Profile = {
+        token,
+        login: user.login,
+        ...(user.name ? { name: user.name } : {}),
+        avatarUrl: user.avatarUrl,
+        keyPublished: true,
+      };
+      await writePrivateFileAtomic(tokenPath, JSON.stringify(next));
+      profile = next;
+      attempt = undefined;
+      deps.push(await currentStatus());
+    } catch (error) {
+      if (wroteToken) await rm(tokenPath, { force: true }).catch(() => undefined);
+      if (cancelled()) return;
+      attempt = undefined;
+      profile = undefined;
+      deps.push({ state: "signed-out", error: message(error) });
+    }
+  }
+
+  return {
+    status: currentStatus,
+
+    async signIn() {
+      if (!deps.github) return { state: "unconfigured" };
+      if (attempt) return currentStatus();
+      await ready();
+      const github = deps.github;
+      // Claimed synchronously after the await above so two calls cannot both start.
+      let code: Awaited<ReturnType<GithubClient["startDeviceFlow"]>>;
+      try {
+        code = await github.startDeviceFlow();
+      } catch (error) {
+        const failed: CollabStatus = { state: "signed-out", error: message(error) };
+        deps.push(failed);
+        return failed;
+      }
+      if (attempt) return currentStatus();
+      const mine: Attempt = {
+        abort: new AbortController(),
+        code: { userCode: code.userCode, verificationUri: code.verificationUri },
+        done: Promise.resolve(),
+      };
+      attempt = mine;
+      mine.done = run(github, mine, code).finally(() => {
+        if (attempt === mine) attempt = undefined;
+      });
+      const status = await currentStatus();
+      deps.push(status);
+      return status;
+    },
+
+    async cancelSignIn() {
+      const mine = attempt;
+      if (!mine) return;
+      mine.abort.abort();
+      attempt = undefined;
+      deps.push({ state: "signed-out" });
+    },
+
+    async signOut() {
+      attempt?.abort.abort();
+      attempt = undefined;
+      await rm(tokenPath, { force: true });
+      profile = undefined;
+      profileLoaded = Promise.resolve();
+      deps.push({ state: "signed-out" });
+    },
+
+    async createInvite({ ttlDays }) {
+      await ready();
+      const service = await inviteService();
+      const uri = service.issue(ttlDays === undefined ? undefined : ttlDays * DAY_MS);
+      const signed = parseInviteUri(uri);
+      if (!signed) throw new Error("Could not build a valid invite");
+      return { uri, exp: signed.payload.exp };
+    },
+
+    async previewInvite({ uri }) {
+      await ready();
+      return (await inviteService()).preview(uri);
+    },
+
+    async acceptInvite({ uri }) {
+      await ready();
+      // Re-verify: the preview the user saw is not trusted.
+      const preview = await (await inviteService()).preview(uri);
+      if (!preview.ok) return preview;
+      const outcome = transition(deps.store.contact(preview.login)?.state, "accept-invite");
+      if (outcome !== "pending-outgoing") return { ok: false, reason: "already-contact" };
+      const contact: Contact = {
+        login: preview.login,
+        displayLogin: preview.displayLogin,
+        ...(preview.name ? { name: preview.name } : {}),
+        fp: preview.fp,
+        mbox: preview.mbox,
+        state: outcome,
+        roles: {},
+        addedAt: deps.now(),
+      };
+      deps.store.upsertContact(contact);
+      pushContacts();
+      return { ok: true, contact };
+    },
+
+    async contacts() {
+      return deps.store.contacts();
+    },
+
+    async setRole({ login, projectId, role }) {
+      deps.store.setRole(login, projectId, role ?? undefined);
+      pushContacts();
+    },
+
+    async removeContact({ login }) {
+      deps.store.removeContact(login);
+      pushContacts();
+    },
+
+    async block({ login }) {
+      const existing = deps.store.contact(normalizeLogin(login));
+      if (!existing) return;
+      const outcome = transition(existing.state, "block");
+      if (outcome === "blocked") deps.store.upsertContact({ ...existing, state: "blocked" });
+      pushContacts();
+    },
+
+    async settled() {
+      while (attempt) await attempt.done;
+    },
+  };
+}

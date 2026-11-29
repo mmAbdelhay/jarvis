@@ -17,13 +17,16 @@
 // built in main.ts and handed in through DispatchDeps.
 import {
   isSessionState,
+  ROLES,
   type HandleOptions,
+  type Role,
   type Session,
   type SessionEditPatch,
   type StreamSnapshot,
   type Turn,
 } from "@jarvis/core";
 import type { DockerConfig } from "@jarvis/platform";
+import type { CollabService } from "./core/collab-service.js";
 import {
   isFileId,
   isSubscriptionKey,
@@ -315,6 +318,9 @@ export type DispatchDeps = {
   // window inside Jarvis. Only remote:openWebClient calls it, with a URL
   // built from the bridge's own status.
   openExternal(url: string): Promise<void>;
+  // collab-service.ts — the owner's GitHub identity, invites and contacts.
+  // Every collab:* channel is desktop-only by policy.
+  collab: CollabService;
 };
 
 /** A terminal/session pty resize dimension: a plain positive integer, no
@@ -329,6 +335,13 @@ function isDimension(value: unknown): value is number {
  *  as RECENT_TURNS_PER_DEVICE elsewhere: a phone reconnecting after a long
  *  gap gets a bounded catch-up, not the whole session's history. */
 export const TURNS_LIST_MAX = 50;
+
+/** A required string field of a collab:* payload. */
+function collabString(input: unknown, field: string): string {
+  const value = (input as Record<string, unknown> | null | undefined)?.[field];
+  if (typeof value !== "string" || value === "") throw new Error(`${field} must be a string`);
+  return value;
+}
 
 export function createDispatchTable(deps: DispatchDeps): DispatchTable {
   const {
@@ -932,6 +945,34 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
     // Settings' address picker. Takes no arguments, so there is nothing to
     // coerce; the policy, not this body, is what keeps a phone out.
     "remote:bindChoices": () => bindChoices(deps.networkInterfaces()),
+    "collab:status": () => deps.collab.status(),
+    "collab:signIn": () => deps.collab.signIn(),
+    "collab:cancelSignIn": () => deps.collab.cancelSignIn(),
+    "collab:signOut": () => deps.collab.signOut(),
+    "collab:createInvite": async ([opts]) => {
+      const ttlDays = (opts as { ttlDays?: unknown } | null | undefined)?.ttlDays;
+      if (ttlDays !== undefined && (typeof ttlDays !== "number" || !Number.isFinite(ttlDays))) {
+        throw new Error("ttlDays must be a number");
+      }
+      return deps.collab.createInvite(ttlDays === undefined ? {} : { ttlDays });
+    },
+    "collab:previewInvite": async ([input]) =>
+      deps.collab.previewInvite({ uri: collabString(input, "uri") }),
+    "collab:acceptInvite": async ([input]) =>
+      deps.collab.acceptInvite({ uri: collabString(input, "uri") }),
+    "collab:contacts": () => deps.collab.contacts(),
+    "collab:setRole": async ([input]) => {
+      const role = (input as { role?: unknown } | null | undefined)?.role;
+      if (role !== null && !ROLES.includes(role as Role)) throw new Error("Invalid role");
+      return deps.collab.setRole({
+        login: collabString(input, "login"),
+        projectId: collabString(input, "projectId"),
+        role: role as Role | null,
+      });
+    },
+    "collab:removeContact": async ([input]) =>
+      deps.collab.removeContact({ login: collabString(input, "login") }),
+    "collab:block": async ([input]) => deps.collab.block({ login: collabString(input, "login") }),
     "remote:status": () => deps.remote.status(),
     "remote:pair": async () => {
       const result = await deps.remote.openPairing();

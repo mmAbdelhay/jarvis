@@ -247,6 +247,10 @@ export type JarvisConfig = {
   remote: RemoteConfig;
   /** The `daemon:` section — see DaemonConfig. */
   daemon: DaemonConfig;
+  /** The `collab:` section: the GitHub OAuth app's client id for device-flow
+   *  sign-in (public by design; there is no client secret). Absent means
+   *  collaboration is "unconfigured". */
+  collab?: { githubClientId?: string };
   // Beside jarvis.yaml itself, not user-configurable — see the note on
   // defaultSessionsDbPath().
   sessionsDbPath: string;
@@ -417,8 +421,17 @@ export function parseConfig(raw: unknown): JarvisConfig {
     sessions,
     remote,
     daemon,
+    ...parseCollab(root["collab"]),
     sessionsDbPath: defaultSessionsDbPath(),
   };
+}
+
+function parseCollab(raw: unknown): { collab?: { githubClientId: string } } {
+  if (typeof raw !== "object" || raw === null) return {};
+  const id = (raw as Record<string, unknown>)["githubClientId"];
+  return typeof id === "string" && id.trim() !== ""
+    ? { collab: { githubClientId: id.trim() } }
+    : {};
 }
 
 export const DEFAULT_PRAYER: PrayerConfig = { enabled: false };
