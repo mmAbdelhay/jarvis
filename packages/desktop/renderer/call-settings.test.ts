@@ -5,6 +5,7 @@ import { renderCallSettings } from "./call-settings.js";
 
 const row = (over: Partial<CallStatus["history"][number]> = {}) => ({
   call: "c".repeat(22),
+  caller: "alice",
   direction: "in" as const,
   peer: "alice",
   members: "alice,me",

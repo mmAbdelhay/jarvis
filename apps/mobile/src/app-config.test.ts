@@ -185,6 +185,13 @@ describe("app.config.ts: calls (B2 Task 3)", () => {
     }
   });
 
+  // Fix round 1 (I2): Android screen share needs the media-projection service.
+  test("the Android screen-share plugin is listed, after react-native-webrtc's", () => {
+    const names = (config.plugins ?? []).map((p) => (Array.isArray(p) ? p[0] : p));
+    const own = names.indexOf("./plugins/android-screen-share.cjs");
+    expect(own).toBeGreaterThan(names.indexOf("@config-plugins/react-native-webrtc"));
+  });
+
   // The plugin also asks for "draw over other apps", which calls never use.
   test("SYSTEM_ALERT_WINDOW is blocked", () => {
     expect(config.android?.blockedPermissions).toContain("android.permission.SYSTEM_ALERT_WINDOW");

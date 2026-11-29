@@ -77,6 +77,8 @@ export const ROOM_MESSAGE_CACHE_MAX = 1000;
  *  callee; `members` is every participant's login, comma-separated. */
 export type CallHistoryRow = {
   call: string;
+  /** Who started the call; with `call` the key, so a contact reusing an id cannot overwrite. */
+  caller: string;
   direction: "in" | "out";
   peer: string;
   members: string;
@@ -283,14 +285,16 @@ function migrate(db: DatabaseSync): void {
     if (version < 7) {
       db.exec(`
         CREATE TABLE IF NOT EXISTS call_history (
-          call TEXT PRIMARY KEY,
+          call TEXT NOT NULL,
+          caller TEXT NOT NULL,
           direction TEXT NOT NULL,
           peer TEXT NOT NULL,
           members TEXT NOT NULL,
           kind TEXT NOT NULL,
           outcome TEXT NOT NULL,
           startedAt INTEGER NOT NULL,
-          endedAt INTEGER NOT NULL
+          endedAt INTEGER NOT NULL,
+          PRIMARY KEY (call, caller)
         );
         CREATE INDEX IF NOT EXISTS call_history_ended ON call_history (endedAt);
         CREATE TABLE IF NOT EXISTS call_prefs (
@@ -614,7 +618,7 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
     callHistory(limit) {
       return db
         .prepare(
-          `SELECT call, direction, peer, members, kind, outcome, startedAt, endedAt
+          `SELECT call, caller, direction, peer, members, kind, outcome, startedAt, endedAt
            FROM call_history ORDER BY endedAt DESC, call DESC LIMIT ?`,
         )
         .all(limit) as CallHistoryRow[];
@@ -623,15 +627,26 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
       db.exec("BEGIN");
       try {
         db.prepare(
-          `INSERT INTO call_history (call, direction, peer, members, kind, outcome, startedAt, endedAt)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-           ON CONFLICT(call) DO UPDATE SET direction = excluded.direction, peer = excluded.peer,
+          `INSERT INTO call_history
+             (call, caller, direction, peer, members, kind, outcome, startedAt, endedAt)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(call, caller) DO UPDATE SET direction = excluded.direction, peer = excluded.peer,
              members = excluded.members, kind = excluded.kind, outcome = excluded.outcome,
              startedAt = excluded.startedAt, endedAt = excluded.endedAt`,
-        ).run(r.call, r.direction, r.peer, r.members, r.kind, r.outcome, r.startedAt, r.endedAt);
+        ).run(
+          r.call,
+          r.caller,
+          r.direction,
+          r.peer,
+          r.members,
+          r.kind,
+          r.outcome,
+          r.startedAt,
+          r.endedAt,
+        );
         db.prepare(
-          `DELETE FROM call_history WHERE call NOT IN (
-             SELECT call FROM call_history ORDER BY endedAt DESC, call DESC LIMIT ?)`,
+          `DELETE FROM call_history WHERE rowid NOT IN (
+             SELECT rowid FROM call_history ORDER BY endedAt DESC, call DESC LIMIT ?)`,
         ).run(CALL_HISTORY_MAX);
         db.exec("COMMIT");
       } catch (error) {

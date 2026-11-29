@@ -133,6 +133,10 @@ function view(over: Partial<CallView> = {}): CallView {
 }
 
 function setup() {
+  return setupWith({ dnd: false, calls: [], history: [] });
+}
+
+function setupWith(status: { dnd: boolean; calls: CallView[]; history: [] }) {
   let push: ((e: CallEvent) => void) | undefined;
   const api = {
     callStart: vi.fn(async (_i: { logins: string[]; kind: CallKind }) => ({
@@ -155,6 +159,7 @@ function setup() {
       { id: "window:2", name: "<b>Editor</b>", thumbnail: "" },
     ]),
     callPickScreen: vi.fn(async () => true),
+    callStatus: vi.fn(async () => status),
     onCall: vi.fn((cb: (e: CallEvent) => void) => {
       push = cb;
     }),
@@ -459,15 +464,39 @@ describe("peer connections", () => {
     expect(t.peers).toHaveLength(0);
   });
 
-  it("drops to 360p at three peers", async () => {
+  it("drops to 360p once the call has three people (two remote peers)", async () => {
     const t = await accepted();
     const cam = t.tracks.find((x) => x.kind === "video")!;
-    t.emit(pair(2, "alice"));
+    t.emit(pair(1, "alice"));
     await flush();
     expect(cam.applyConstraints).not.toHaveBeenCalled();
-    t.emit(pair(3, "bob"));
+    t.emit(pair(2, "bob"));
     await flush();
     expect(cam.applyConstraints).toHaveBeenCalledWith(VIDEO_LOW);
+  });
+
+  it("reports a failed or closed connection to the daemon, but not one it closed itself", async () => {
+    const t = await accepted();
+    t.emit(pair(2, "alice"));
+    t.emit(pair(2, "bob", false));
+    await flush();
+    const [a, b] = t.peers;
+    a!.connectionState = "failed";
+    a!.onconnectionstatechange!();
+    expect(t.api.callSignal).toHaveBeenLastCalledWith({
+      call: CALL,
+      sess: SESS,
+      payload: { type: "state", state: "failed" },
+    });
+    expect(t.root.textContent).toContain("connection failed");
+    t.api.callSignal.mockClear();
+    t.emit({ type: "unpair", call: CALL, owner: OWNER, with: "alice" });
+    a!.connectionState = "closed";
+    a!.onconnectionstatechange!();
+    // bob's answerer session id is not known yet: nothing to report under.
+    b!.connectionState = "closed";
+    b!.onconnectionstatechange!();
+    expect(t.api.callSignal).not.toHaveBeenCalled();
   });
 
   it("keeps the others going when one peer leaves", async () => {
@@ -539,9 +568,73 @@ describe("controls", () => {
     const t = await accepted();
     t.emit({ type: "ended", call: CALL, reason: "failed" });
     expect(t.tracks.every((x) => x.stopped)).toBe(true);
-    expect(t.root.textContent).toContain("Call failed");
+    expect(t.root.textContent).toContain("Call failed — couldn't be verified");
     vi.advanceTimersByTime(10_000);
     expect(t.root.textContent).not.toContain("Call failed");
+  });
+
+  it("sends a heartbeat every 10 s while it holds a call", async () => {
+    vi.useFakeTimers();
+    const t = await accepted();
+    const n = t.api.callState.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(t.api.callState.mock.calls.length - n).toBe(3);
+    t.click("Hang up");
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(t.api.callState.mock.calls.length - n).toBe(3);
+  });
+
+  it("drops media and connections when the daemon stops answering", async () => {
+    vi.useFakeTimers();
+    const t = await accepted();
+    t.emit(pair(1));
+    await flush();
+    t.api.callState.mockRejectedValueOnce(new Error("disconnected"));
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(t.tracks.every((x) => x.stopped)).toBe(true);
+    expect(t.peers.every((p) => p.closed)).toBe(true);
+    expect(t.root.querySelector(".call-overlay")).toBeNull();
+    expect(t.root.textContent).toContain("lost the connection");
+  });
+
+  it("drops media when the daemon no longer knows the call", async () => {
+    vi.useFakeTimers();
+    const t = await accepted();
+    t.api.callState.mockResolvedValueOnce({ ok: false, error: "unknown-call" } as never);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(t.tracks.every((x) => x.stopped)).toBe(true);
+  });
+});
+
+describe("calls held elsewhere", () => {
+  it("offers to hang up a call another device holds", async () => {
+    const t = setup();
+    const live = view({
+      owner: "x".repeat(22),
+      phase: "connected",
+      status: { alice: "joined", me: "joined" },
+    });
+    t.emit({ type: "update", call: live });
+    expect(t.root.textContent).toContain("In a call on another device");
+    expect(t.root.textContent).toContain("@alice");
+    t.click("Hang up");
+    await flush();
+    expect(t.api.callHangup).toHaveBeenCalledWith({ call: CALL });
+    t.emit({ type: "ended", call: CALL, reason: "completed" });
+    expect(t.root.textContent).not.toContain("another device");
+  });
+
+  it("shows a call that was live before the window opened", async () => {
+    document.body.replaceChildren();
+    const live = view({
+      owner: "x".repeat(22),
+      phase: "connected",
+      status: { alice: "joined", me: "joined" },
+    });
+    const t = setupWith({ dnd: false, calls: [live], history: [] });
+    await flush();
+    expect(t.api.callStatus).toHaveBeenCalledOnce();
+    expect(t.root.textContent).toContain("In a call on another device");
   });
 });
 
@@ -600,11 +693,14 @@ describe("screen share", () => {
 });
 
 describe("placing a call", () => {
-  it("opens media from the click, then starts", async () => {
+  it("starts the call, then arms and opens media (arming needs a live call)", async () => {
     const t = setup();
     await t.win.start(["alice"], "audio");
     expect(t.api.callArmMedia).toHaveBeenCalledWith({ audio: true, video: false });
     expect(t.api.callStart).toHaveBeenCalledWith({ logins: ["alice"], kind: "audio" });
+    expect(t.api.callStart.mock.invocationCallOrder[0]!).toBeLessThan(
+      t.api.callArmMedia.mock.invocationCallOrder[0]!,
+    );
     t.emit({
       type: "update",
       call: view({
@@ -618,11 +714,20 @@ describe("placing a call", () => {
     expect(t.root.textContent).toContain("ringing");
   });
 
-  it("stops the tracks and explains a refused start", async () => {
+  it("opens no media and explains a refused start", async () => {
     const t = setup();
     t.api.callStart.mockResolvedValueOnce({ ok: false, error: "not-a-contact" } as never);
     await t.win.start(["alice"], "video");
-    expect(t.tracks.every((x) => x.stopped)).toBe(true);
+    expect(t.devices.getUserMedia).not.toHaveBeenCalled();
     expect(t.root.textContent).toContain("not an active contact");
+  });
+
+  it("hangs the new call up when the camera or microphone is refused", async () => {
+    const t = setup();
+    t.api.callArmMedia.mockResolvedValueOnce(false);
+    await t.win.start(["alice"], "video");
+    expect(t.api.callHangup).toHaveBeenCalledWith({ call: CALL });
+    expect(t.root.textContent).toContain("can't use the camera or microphone");
+    expect(t.root.querySelector(".call-overlay")).toBeNull();
   });
 });

@@ -2194,6 +2194,8 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     push: (update) => {
       // A removed or blocked host contact must not keep a room proxy open.
       if ("contacts" in update) void roomsMember.reconcile().catch(() => undefined);
+      // A contact blocked or removed mid-call: end the call with them.
+      if ("contacts" in update) calls.reconcile();
       // Host status in the room list follows presence and contacts.
       if ("contacts" in update || "presence" in update) roomsRemote?.refresh();
       broadcast.send("collab:update", update);

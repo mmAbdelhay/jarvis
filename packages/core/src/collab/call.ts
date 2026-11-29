@@ -49,6 +49,10 @@ export type SdpFrame = {
 export type IceFrame = { t: "ice"; call: string; sess: string; candidate: IceCandidate };
 export type HangupFrame = { t: "hangup"; call: string };
 export type StateFrame = { t: "state"; call: string; mic: boolean; cam: boolean; screen: boolean };
+/** Asks the call's share arbiter (its creator) for the screen-share slot, or releases it. */
+export type ShareFrame = { t: "share"; call: string; on: boolean };
+/** The arbiter's word on who shares now; "" when nobody does. */
+export type SharerFrame = { t: "sharer"; call: string; login: string };
 export type CallFrame =
   | RingFrame
   | AcceptFrame
@@ -56,7 +60,9 @@ export type CallFrame =
   | SdpFrame
   | IceFrame
   | HangupFrame
-  | StateFrame;
+  | StateFrame
+  | ShareFrame
+  | SharerFrame;
 
 const utf8Bytes = (s: string): number => new TextEncoder().encode(s).length;
 const isLogin = (v: unknown): v is string => typeof v === "string" && LOGIN_RE.test(v);
@@ -170,6 +176,15 @@ export function parseCallFrame(text: string): CallFrame | undefined {
       if (typeof o.mic !== "boolean" || typeof o.cam !== "boolean") return undefined;
       if (typeof o.screen !== "boolean") return undefined;
       return { t: "state", call, mic: o.mic, cam: o.cam, screen: o.screen };
+    case "share":
+      if (!exactKeys(o, ["t", "call", "on"]) || typeof o.on !== "boolean") return undefined;
+      return { t: "share", call, on: o.on };
+    case "sharer": {
+      if (!exactKeys(o, ["t", "call", "login"]) || typeof o.login !== "string") return undefined;
+      const login = o.login.toLowerCase();
+      if (login !== "" && !isLogin(login)) return undefined;
+      return { t: "sharer", call, login };
+    }
     default:
       return undefined;
   }
@@ -212,7 +227,9 @@ export function fingerprintSigningInput(b: {
 
 export type DeviceSignal =
   | { type: "offer" | "answer"; sdp: string }
-  | { type: "ice"; candidate: IceCandidate };
+  | { type: "ice"; candidate: IceCandidate }
+  /** The device's peer connection for this session failed or closed (never relayed). */
+  | { type: "state"; state: "failed" | "closed" };
 
 export type StartRequest = { logins: string[]; kind: CallKind };
 export type MediaState = { mic: boolean; cam: boolean; screen: boolean };
@@ -236,6 +253,11 @@ export function parseDeviceSignal(v: unknown): DeviceSignal | undefined {
     if (!exactKeys(v, ["type", "candidate"])) return undefined;
     const candidate = parseIceCandidate(v.candidate);
     return candidate ? { type: "ice", candidate } : undefined;
+  }
+  if (v.type === "state") {
+    if (!exactKeys(v, ["type", "state"])) return undefined;
+    if (v.state !== "failed" && v.state !== "closed") return undefined;
+    return { type: "state", state: v.state };
   }
   return undefined;
 }
@@ -284,7 +306,7 @@ export type CallInput =
   | { t: "remote-accept"; from: string }
   | { t: "remote-decline"; from: string; reason: DeclineReason }
   | { t: "remote-hangup"; from: string }
-  /** A peer's session failed (forged fingerprint, lost link). */
+  /** A peer's fingerprint did not verify: the whole call ends as failed. */
   | { t: "peer-failed"; from: string }
   | { t: "timeout" };
 
@@ -432,8 +454,18 @@ export function stepCall(prev: Call, input: CallInput): { call: Call; effects: C
       settle(c, effects);
       break;
     }
-    case "remote-hangup":
     case "peer-failed": {
+      const from = input.from;
+      if (!others(c).includes(from)) break;
+      const was = c.status[from];
+      if (was !== "joined" && was !== "ringing") break;
+      c.status[c.self] = "left";
+      effects.push({ t: "send", to: others(c), frame: { t: "hangup", call: c.id } });
+      end(c, "failed", effects);
+      c.status[from] = "left";
+      break;
+    }
+    case "remote-hangup": {
       const from = input.from;
       if (!others(c).includes(from)) break;
       const was = c.status[from];
@@ -445,10 +477,6 @@ export function stepCall(prev: Call, input: CallInput): { call: Call; effects: C
       // The caller gave up before we answered: a missed call.
       if (incoming && ringing && from === c.caller) {
         end(c, "missed", effects);
-        break;
-      }
-      if (input.t === "peer-failed" && !c.everConnected && !incoming && others(c).length === 1) {
-        end(c, "failed", effects);
         break;
       }
       settle(c, effects);

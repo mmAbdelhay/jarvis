@@ -4,6 +4,7 @@
 // route parameter or deep link. Leaving the screen hangs up (store.close).
 import Constants from "expo-constants";
 import { useFocusEffect } from "expo-router";
+import type React from "react";
 import { useCallback, useMemo, useRef, useState } from "react";
 import {
   AppState,
@@ -20,7 +21,6 @@ import {
   View,
   type ViewProps,
 } from "react-native";
-import { RTCView, ScreenCapturePickerView } from "react-native-webrtc";
 import { WidePanel } from "@/components/WidePanel";
 import { WideShell } from "@/components/WideShell";
 import {
@@ -36,8 +36,28 @@ import { createNativeCallMedia } from "@/lib/native-webrtc";
 import { useRpcClient } from "@/lib/rpc-context";
 import { theme } from "@/lib/theme";
 
+// Declared locally, not imported from `@types/node` (as in native-speaker.ts).
+declare function require(id: string): unknown;
+type WebRtcModule = typeof import("react-native-webrtc");
+
+// react-native-webrtc is loaded on first use, not at import: the native module
+// only initialises once someone opens the call screen.
+let webrtc: WebRtcModule | undefined;
+function loadWebRtc(): WebRtcModule {
+  webrtc ??= require("react-native-webrtc") as WebRtcModule;
+  return webrtc;
+}
+
+function RTCView(props: React.ComponentProps<WebRtcModule["RTCView"]>) {
+  const View = loadWebRtc().RTCView;
+  return <View {...props} />;
+}
+
 // Typed `HostComponent<unknown>` by the package; it is an RPSystemBroadcastPickerView.
-const BroadcastPicker = ScreenCapturePickerView as unknown as HostComponent<ViewProps>;
+function BroadcastPicker({ pickerRef, ...props }: ViewProps & { pickerRef: React.Ref<never> }) {
+  const Picker = loadWebRtc().ScreenCapturePickerView as unknown as HostComponent<ViewProps>;
+  return <Picker {...props} ref={pickerRef} />;
+}
 
 export default function CallRoute() {
   const language = useLanguage();
@@ -94,7 +114,7 @@ function CallScreen() {
     setTimeout(() => setRefreshing(false), 250);
   }, [store]);
 
-  const picker = iosPicker ? <BroadcastPicker ref={pickerRef} style={styles.picker} /> : null;
+  const picker = iosPicker ? <BroadcastPicker pickerRef={pickerRef} style={styles.picker} /> : null;
 
   if (view.active !== undefined) {
     return (
@@ -124,6 +144,20 @@ function CallScreen() {
           {t(language, view.error)}
         </Text>
       )}
+
+      {view.elsewhere.map((c) => (
+        <View key={c.call} style={styles.row}>
+          <Text style={styles.rowText}>{t(language, "call.elsewhere")}</Text>
+          <Text style={styles.meta}>{c.members.map((m) => `@${m}`).join(", ")}</Text>
+          <View style={styles.actions}>
+            <Button
+              label={t(language, "call.hangup")}
+              danger
+              onPress={() => void store.hangupCall(c.call)}
+            />
+          </View>
+        </View>
+      ))}
 
       {view.incoming.map((c) => {
         const others = c.others;

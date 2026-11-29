@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { createCallMedia, MEDIA_ARM_MS, PICK_MS, type CallMediaDeps } from "./call-media.js";
-import { decidePermission } from "./permissions.js";
+import { decidePermission, decidePermissionCheck } from "./permissions.js";
 
 type Source = { id: string; name: string; thumbnail: { toDataURL(): string } };
 
@@ -14,6 +14,7 @@ function setup(platform: NodeJS.Platform = "darwin", sources: Source[] = []) {
     platform,
     askForMediaAccess: vi.fn(async () => true),
     getSources: vi.fn(async () => sources),
+    callLive: vi.fn(async () => true),
     now: () => now,
   };
   const media = createCallMedia(deps);
@@ -32,12 +33,27 @@ describe("call media gate", () => {
     expect(await media.arm({ audio: true, video: false })).toBe(true);
     expect(deps.askForMediaAccess).toHaveBeenCalledTimes(1);
     expect(deps.askForMediaAccess).toHaveBeenCalledWith("microphone");
-    expect(media.allowsMedia(["audio"])).toBe(true);
     // The camera was not armed.
     expect(media.allowsMedia(["audio", "video"])).toBe(false);
     expect(media.allowsMedia([])).toBe(false);
+    expect(media.checkMedia("audio")).toBe(true);
+    expect(media.checkMedia("video")).toBe(false);
+    expect(media.allowsMedia(["audio"])).toBe(true);
+    // One grant per arm.
+    expect(media.allowsMedia(["audio"])).toBe(false);
+    expect(media.checkMedia("audio")).toBe(false);
+    await media.arm({ audio: true, video: false });
     advance(MEDIA_ARM_MS + 1);
     expect(media.allowsMedia(["audio"])).toBe(false);
+  });
+
+  it("arms only while a call is live", async () => {
+    const { deps, media } = setup("linux");
+    vi.mocked(deps.callLive).mockResolvedValueOnce(false);
+    expect(await media.arm({ audio: true, video: true })).toBe(false);
+    expect(media.allowsMedia(["audio"])).toBe(false);
+    vi.mocked(deps.callLive).mockRejectedValueOnce(new Error("daemon gone"));
+    expect(await media.arm({ audio: true, video: true })).toBe(false);
   });
 
   it("stays disarmed when macOS access is refused", async () => {
@@ -57,6 +73,36 @@ describe("call media gate", () => {
   it("refuses an empty arm", async () => {
     const { media } = setup();
     expect(await media.arm({ audio: false, video: false })).toBe(false);
+  });
+});
+
+describe("permission checks", () => {
+  it("deny media and display capture unless armed or picked; other checks pass", () => {
+    expect(decidePermissionCheck("media", true, { mediaArmed: true, picking: false })).toBe(true);
+    expect(decidePermissionCheck("media", true, { mediaArmed: false, picking: true })).toBe(false);
+    expect(decidePermissionCheck("media", false, { mediaArmed: true, picking: true })).toBe(false);
+    expect(
+      decidePermissionCheck("display-capture", true, { mediaArmed: true, picking: true }),
+    ).toBe(true);
+    expect(
+      decidePermissionCheck("display-capture", true, { mediaArmed: true, picking: false }),
+    ).toBe(false);
+    expect(decidePermissionCheck("geolocation", false, { mediaArmed: false, picking: false })).toBe(
+      false,
+    );
+    expect(
+      decidePermissionCheck("clipboard-read", false, { mediaArmed: false, picking: false }),
+    ).toBe(true);
+  });
+
+  it("knows when a pick is pending", async () => {
+    const { media, advance } = setup("linux", [source("screen:1")]);
+    expect(media.hasPick()).toBe(false);
+    await media.sources();
+    media.pick("screen:1");
+    expect(media.hasPick()).toBe(true);
+    advance(PICK_MS + 1);
+    expect(media.hasPick()).toBe(false);
   });
 });
 

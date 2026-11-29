@@ -45,7 +45,7 @@ import { createElectronViewFactory } from "./electron-view.js";
 import { ViewReconciler } from "./view-reconciler.js";
 import { cacheFavicon as fetchFavicon } from "./favicon-fetch.js";
 import { isAllowedNavigation } from "./navigation.js";
-import { decidePermission } from "./permissions.js";
+import { decidePermission, decidePermissionCheck } from "./permissions.js";
 import { createCallMedia } from "./call-media.js";
 import { PRIMARY_HOTKEYS, registerVoiceHotkeys } from "./hotkeys.js";
 import { errorMessage, isWayland, MESSAGES, PRIMARY_LANGUAGE } from "./messages.js";
@@ -205,6 +205,12 @@ function createDesktopHost(client: CoreClient) {
         types: ["screen", "window"],
         thumbnailSize: { width: 320, height: 180 },
       }),
+    callLive: async () => {
+      const s = (await client.invoke("call:status", [])) as {
+        calls?: { phase?: unknown }[];
+      } | null;
+      return Array.isArray(s?.calls) && s.calls.some((c) => c.phase !== "ended");
+    },
   });
   window.webContents.session.setPermissionRequestHandler(
     (requesting, permission, callback, details) => {
@@ -217,6 +223,15 @@ function createDesktopHost(client: CoreClient) {
           permission === "media" && callMedia.allowsMedia(mediaTypes),
         ),
       );
+    },
+  );
+  window.webContents.session.setPermissionCheckHandler(
+    (requesting, permission, _origin, details) => {
+      const mediaType = (details as { mediaType?: string }).mediaType ?? "";
+      return decidePermissionCheck(permission, requesting?.id === window.webContents.id, {
+        mediaArmed: permission === "media" && callMedia.checkMedia(mediaType),
+        picking: permission === "display-capture" && callMedia.hasPick(),
+      });
     },
   );
   window.webContents.session.setDisplayMediaRequestHandler((request, callback) => {

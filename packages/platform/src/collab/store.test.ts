@@ -241,10 +241,11 @@ describe("collab sqlite store", () => {
     s.close();
   });
 
-  it("keeps the newest call history rows and upserts by call id", () => {
+  it("keeps the newest call history rows and upserts by (call, caller)", () => {
     const s = createSqliteCollabStore(":memory:");
     const row = (i: number) => ({
       call: String(i).padStart(22, "0"),
+      caller: "me",
       direction: "out" as const,
       peer: "gaber",
       members: "me,gaber",
@@ -259,6 +260,20 @@ describe("collab sqlite store", () => {
     expect(all[0]?.endedAt).toBe(CALL_HISTORY_MAX + 4);
     s.putCallHistory({ ...row(CALL_HISTORY_MAX + 4), outcome: "failed" });
     expect(s.callHistory(1)[0]?.outcome).toBe("failed");
+    // Another caller reusing the same call id gets its own row, not an overwrite of ours.
+    s.putCallHistory({
+      ...row(CALL_HISTORY_MAX + 4),
+      caller: "mallory",
+      direction: "in",
+      peer: "mallory",
+      endedAt: CALL_HISTORY_MAX + 9,
+    });
+    const top = s.callHistory(2);
+    expect(top.map((r) => [r.caller, r.outcome])).toEqual([
+      ["mallory", "completed"],
+      ["me", "failed"],
+    ]);
+    expect(s.callHistory(1000)).toHaveLength(CALL_HISTORY_MAX);
     expect(s.callPref("dnd")).toBeUndefined();
     s.setCallPref("dnd", "1");
     s.setCallPref("dnd", "0");
@@ -340,6 +355,7 @@ describe("collab sqlite store", () => {
         expect(s.remoteRooms()).toHaveLength(version >= 6 ? 2 : 1);
         s.putCallHistory({
           call: "c".repeat(22),
+          caller: "gaber",
           direction: "in",
           peer: "gaber",
           members: "gaber,me",

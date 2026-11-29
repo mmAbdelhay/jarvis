@@ -1270,6 +1270,7 @@ describe("dispatch table: collab", () => {
       state: vi.fn(async () => ({ ok: true as const })),
       status: vi.fn(() => ({ dnd: false, calls: [], history: [] })),
       setDnd: vi.fn(() => ({ dnd: true, calls: [], history: [] })),
+      reconcile: vi.fn(),
       close: vi.fn(),
     });
     const id = "c".repeat(22);

@@ -10,3 +10,18 @@ export function decidePermission(
   if (permission === "media") return isJarvisWindow && mediaArmed;
   return true;
 }
+
+/**
+ * The session's permission *check* (navigator.permissions, device labels): the camera and
+ * microphone only while armed, screen capture only while a picked source waits, both only for
+ * the Jarvis window. Everything else keeps Electron's default (allowed).
+ */
+export function decidePermissionCheck(
+  permission: string,
+  isJarvisWindow: boolean,
+  call: { mediaArmed: boolean; picking: boolean },
+): boolean {
+  if (permission === "media") return isJarvisWindow && call.mediaArmed;
+  if (permission === "display-capture") return isJarvisWindow && call.picking;
+  return decidePermission(permission, isJarvisWindow);
+}

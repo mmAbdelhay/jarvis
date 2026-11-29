@@ -25,7 +25,14 @@ describe("plist output", () => {
       CFBundleName: "Jarvis",
       RTCAppGroupIdentifier: "group.dev.jarvis.mobile",
       RTCScreenSharingExtension: `${BUNDLE}.${EXTENSION_NAME}`,
+      UIBackgroundModes: ["audio"],
     });
+  });
+
+  test("the audio background mode is added once, keeping any others", () => {
+    const once = appInfoPlist({ UIBackgroundModes: ["remote-notification"] }, BUNDLE);
+    expect(once.UIBackgroundModes).toEqual(["remote-notification", "audio"]);
+    expect(appInfoPlist(once, BUNDLE).UIBackgroundModes).toEqual(["remote-notification", "audio"]);
   });
 
   test("the app's entitlements gain the app group once, keeping any others", () => {
@@ -85,6 +92,17 @@ describe("plist output", () => {
     ]) {
       expect(swift).toContain(header);
     }
+  });
+
+  test("the Swift handler claims the in-flight slot before encoding and frees it on every path", () => {
+    const swift = sampleHandlerSwift();
+    expect(swift).toContain("private let lock = NSLock()");
+    const claim = swift.indexOf("guard claim() else { return }");
+    expect(claim).toBeGreaterThan(-1);
+    expect(claim).toBeLessThan(swift.indexOf("context.jpegRepresentation"));
+    // An encode failure and the write both release it.
+    expect(swift).toMatch(/else \{\s*release\(\)\s*return\s*\}/);
+    expect(swift).toContain("defer { self.release() }");
   });
 });
 

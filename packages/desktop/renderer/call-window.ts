@@ -10,7 +10,10 @@ import type { RendererApi } from "../src/ipc.js";
 //
 // Rules this file keeps:
 // - The camera, microphone and screen are opened only from a click handler,
-//   right after call:armMedia (the main process refuses them otherwise).
+//   right after call:armMedia, and only while a call is live (the main process
+//   refuses them otherwise) — so placing a call starts it first, then opens media.
+// - While it holds a call this window sends call:state every 10 s; when that
+//   fails (the daemon went away) it drops its media and connections at once.
 // - Hanging up, the call ending and the window closing stop every track.
 // - Everything from the network is rendered with textContent.
 // - Pair/signal events carry an owner token; only the device that accepted
@@ -28,6 +31,7 @@ type Api = Pick<
   | "callArmMedia"
   | "callScreenSources"
   | "callPickScreen"
+  | "callStatus"
   | "onCall"
 >;
 
@@ -50,7 +54,7 @@ export type CallWindow = {
   dispose(): void;
 };
 
-/** R-B2-2: 720p/30 by default, 360p once the mesh has 3 or more peers. */
+/** R-B2-2: 720p/30 by default, 360p once the call has 3 or more people (2+ remote peers). */
 export const VIDEO_HD = {
   width: { ideal: 1280 },
   height: { ideal: 720 },
@@ -61,7 +65,9 @@ export const VIDEO_LOW = {
   height: { ideal: 360 },
   frameRate: { ideal: 30, max: 30 },
 } as const;
-const LOW_AT_PEERS = 3;
+const LOW_AT_PEERS = 2;
+/** The daemon ends a call whose owning device has been silent for 30 s. */
+const HEARTBEAT_MS = 10_000;
 /** The daemon's own cap per session; sending more would only be refused. */
 const MAX_ICE = 64;
 const MAX_BUFFERED = 64;
@@ -74,7 +80,7 @@ const END_COPY: Record<CallEndReason, string> = {
   missed: "Missed call",
   "no-answer": "No answer",
   busy: "Busy — they're on another call",
-  failed: "Call failed — the connection couldn't be verified",
+  failed: "Call failed — couldn't be verified",
 };
 
 const ERROR_COPY: Record<CallError, string> = {
@@ -88,7 +94,9 @@ const ERROR_COPY: Record<CallError, string> = {
   "bad-sdp": "The connection couldn't be set up.",
   "ice-limit": "The connection couldn't be set up.",
   "screen-busy": "Someone else is sharing their screen.",
+  "rate-limited": "Too many changes at once; try again in a moment.",
 };
+const LOST_COPY = "Call ended — lost the connection to Jarvis";
 
 const PERMISSION_COPY =
   "Jarvis can't use the camera or microphone. Allow it in your system's privacy settings and try again.";
@@ -107,6 +115,8 @@ type Peer = {
   chain: Promise<void>;
   video: HTMLVideoElement;
   failed: boolean;
+  /** We closed it ourselves: its "closed" state is not news for the daemon. */
+  closing: boolean;
 };
 
 type Active = { call: string; owner: string; kind: CallKind };
@@ -151,6 +161,7 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
   let error: string | undefined;
   let banner: string | undefined;
   let bannerTimer: ReturnType<typeof setTimeout> | undefined;
+  let heartbeat: ReturnType<typeof setInterval> | undefined;
   let disposed = false;
   const localVideo = el("video", "call-video call-video--self");
   localVideo.autoplay = true;
@@ -206,6 +217,28 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
       .catch(noop);
   }
 
+  /** The daemon is gone or no longer knows our call: drop the media and connections now. */
+  function lost(): void {
+    if (active === undefined) return;
+    teardown();
+    showBanner(LOST_COPY);
+    render();
+  }
+
+  function beat(): void {
+    const a = active;
+    if (a === undefined) return;
+    api
+      .callState({ call: a.call, mic, cam, screen: screenTrack !== undefined })
+      .then((r) => {
+        if (active !== a) return;
+        if (!r.ok && (r.error === "unknown-call" || r.error === "not-owner")) lost();
+      })
+      .catch(() => {
+        if (active === a) lost();
+      });
+  }
+
   function join(call: string, owner: string, kind: CallKind, stream: MediaStream): void {
     local = stream;
     camTrack = stream.getVideoTracks()[0];
@@ -216,31 +249,58 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
     const held = buffered;
     buffered = [];
     for (const e of held) onEvent(e);
+    if (heartbeat !== undefined) clearInterval(heartbeat);
+    heartbeat = setInterval(beat, HEARTBEAT_MS);
     sendState();
   }
 
-  /** Accept or start: media first (from the click), then the daemon call. */
-  async function begin(
-    kind: CallKind,
-    run: () => Promise<{ ok: true; call: string; owner: string } | { ok: false; error: CallError }>,
-  ): Promise<void> {
+  type Run = () => Promise<
+    { ok: true; call: string; owner: string } | { ok: false; error: CallError }
+  >;
+
+  async function daemonCall(run: Run): Promise<Awaited<ReturnType<Run>>> {
+    try {
+      return await run();
+    } catch {
+      return { ok: false, error: "bad-state" };
+    }
+  }
+
+  /**
+   * Accept: media first (from the click; the ringing call is already live), then accept.
+   * Start: the call first (media may only be armed while one is live), then media; a refused
+   * camera or microphone hangs the new call up.
+   */
+  async function begin(kind: CallKind, run: Run, mediaFirst: boolean): Promise<void> {
     if (active !== undefined || pending > 0) return;
     pending++;
     error = undefined;
     render();
     try {
-      const stream = await openMedia(true, kind === "video");
-      if (stream === undefined) return;
-      let r: Awaited<ReturnType<typeof run>>;
-      try {
-        r = await run();
-      } catch {
-        r = { ok: false, error: "bad-state" };
+      if (mediaFirst) {
+        const stream = await openMedia(true, kind === "video");
+        if (stream === undefined) return;
+        const r = await daemonCall(run);
+        if (!r.ok || disposed) {
+          stopStream(stream);
+          buffered = [];
+          if (!r.ok) setError(ERROR_COPY[r.error]);
+          return;
+        }
+        join(r.call, r.owner, kind, stream);
+        return;
       }
-      if (!r.ok || disposed) {
+      const r = await daemonCall(run);
+      if (!r.ok) {
+        buffered = [];
+        setError(ERROR_COPY[r.error]);
+        return;
+      }
+      const stream = disposed ? undefined : await openMedia(true, kind === "video");
+      if (stream === undefined || disposed) {
         stopStream(stream);
         buffered = [];
-        if (!r.ok) setError(ERROR_COPY[r.error]);
+        void api.callHangup({ call: r.call }).catch(noop);
         return;
       }
       join(r.call, r.owner, kind, stream);
@@ -252,6 +312,8 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
   }
 
   function teardown(): void {
+    if (heartbeat !== undefined) clearInterval(heartbeat);
+    heartbeat = undefined;
     for (const p of peers.values()) closePeer(p);
     peers.clear();
     stopStream(local);
@@ -278,6 +340,7 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
   }
 
   function closePeer(p: Peer): void {
+    p.closing = true;
     try {
       p.pc.close();
     } catch {
@@ -340,6 +403,7 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
       chain: Promise.resolve(),
       video,
       failed: false,
+      closing: false,
     };
     peers.set(e.with, p);
     pc.onicecandidate = (ev) => {
@@ -362,8 +426,12 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
       if (video.srcObject !== stream) video.srcObject = stream;
     };
     pc.onconnectionstatechange = () => {
-      if (pc.connectionState === "failed") failPeer(p);
-      else render();
+      const state = pc.connectionState;
+      if ((state === "failed" || state === "closed") && !p.closing && peers.get(p.with) === p) {
+        // Tell the daemon: it drops this peer from the call (a 1:1 ends).
+        signal(p, { type: "state", state });
+        failPeer(p);
+      } else render();
     };
     setQuality(Math.max(e.peers, peers.size));
     if (e.offerer) {
@@ -415,7 +483,7 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
           if (p.offerer || p.remoteSet) return;
           p.sess = e.sess;
           await answer(p, s.sdp);
-        } else {
+        } else if (s.type === "answer") {
           if (!p.offerer || p.remoteSet || e.sess !== p.sess) return;
           await p.pc.setRemoteDescription({ type: "answer", sdp: s.sdp });
           p.remoteSet = true;
@@ -584,6 +652,30 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
 
   const others = (v: CallView): string[] => v.members.filter((m) => m !== v.self);
 
+  /** Live calls held by another of my devices (or a window that crashed): offer a hang-up. */
+  function elsewhere(): CallView[] {
+    if (active !== undefined || pending > 0) return [];
+    return [...views.values()].filter((v) => v.phase !== "ended" && v.owner !== undefined);
+  }
+
+  function strandedBox(v: CallView): HTMLElement {
+    const box = el("div", "call-toast");
+    box.setAttribute("role", "status");
+    const list = others(v).map((m) => `@${m}`);
+    box.append(el("bdi", "call-toast-title", "In a call on another device"));
+    box.append(el("div", "call-note", list.join(", ")));
+    const actions = el("div", "call-actions");
+    actions.append(
+      button(
+        "Hang up",
+        () => void api.callHangup({ call: v.call }).catch(noop),
+        " call-btn--danger",
+      ),
+    );
+    box.append(actions);
+    return box;
+  }
+
   function incoming(): CallView | undefined {
     for (const v of views.values()) {
       if (v.direction !== "in" || v.phase !== "ringing" || v.owner !== undefined) continue;
@@ -609,7 +701,7 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
     const busy = pending > 0 || active !== undefined;
     const accept = button(
       "Accept",
-      () => void begin(v.kind, () => api.callAccept({ call: v.call })),
+      () => void begin(v.kind, () => api.callAccept({ call: v.call }), true),
     );
     accept.disabled = busy;
     const decline = button(
@@ -701,6 +793,7 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
     else {
       const v = incoming();
       if (v !== undefined) children.push(toast(v));
+      for (const s of elsewhere()) children.push(strandedBox(s));
     }
     if (error !== undefined) children.push(el("div", "call-error", error));
     if (banner !== undefined) children.push(el("div", "call-banner", banner));
@@ -711,12 +804,22 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
   deps.host.addEventListener("pagehide", onUnload);
   deps.host.addEventListener("beforeunload", onUnload);
   api.onCall(onEvent);
+  // Calls already live when this window opened (a reload, another device's call).
+  void api
+    .callStatus()
+    .then((s) => {
+      if (disposed) return;
+      for (const v of s.calls) if (!views.has(v.call) && v.phase !== "ended") views.set(v.call, v);
+      render();
+    })
+    .catch(noop);
 
   return {
-    start: (logins, kind) => begin(kind, () => api.callStart({ logins, kind })),
+    start: (logins, kind) => begin(kind, () => api.callStart({ logins, kind }), false),
     dispose() {
       hangup();
       disposed = true;
+      if (heartbeat !== undefined) clearInterval(heartbeat);
       if (bannerTimer !== undefined) clearTimeout(bannerTimer);
       deps.host.removeEventListener("pagehide", onUnload);
       deps.host.removeEventListener("beforeunload", onUnload);

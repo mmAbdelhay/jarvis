@@ -529,7 +529,7 @@ describe("createCallStore", () => {
     expect(env.peers[0]?.closed).toBe(true);
     expect(env.store.get().active).toBeUndefined();
     expect(env.store.get().banner).toBe("call.end.completed");
-    env.timers[0]?.();
+    env.timers.at(-1)?.();
     expect(env.store.get().banner).toBeUndefined();
   });
 
@@ -552,6 +552,26 @@ describe("createCallStore", () => {
     expect(reqs(env.socket, "call:hangup")).toHaveLength(1);
     expect(env.streams[0]?.tracks.every((t) => (t as FakeTrack).stopped)).toBe(true);
     expect(socketHas(env.socket, '"drop"')).toBe(true);
+  });
+
+  it("keeps the call in the background while the screen is shared", async () => {
+    const env = await inCall({ screen: true });
+    await push(env.socket, pair());
+    const sharing = env.store.toggleScreen();
+    await flush();
+    await answer(env.socket, "call:state", { ok: true }, reqs(env.socket, "call:state").length - 1);
+    await sharing;
+    env.appState.fire("background");
+    await flush();
+    expect(reqs(env.socket, "call:hangup")).toHaveLength(0);
+    expect(env.store.get().active?.screen).toBe(true);
+    expect(socketHas(env.socket, '"drop"')).toBe(false);
+    // Sharing stopped, the next trip to the background hangs up as before.
+    await env.store.toggleScreen();
+    env.appState.fire("active");
+    env.appState.fire("background");
+    await flush();
+    expect(reqs(env.socket, "call:hangup")).toHaveLength(1);
   });
 
   it("closing the screen hangs up", async () => {
@@ -587,11 +607,84 @@ describe("createCallStore", () => {
     expect(env.streams[0]!.getAudioTracks()[0]!.enabled).toBe(false);
   });
 
-  it("drops to 360p once the mesh reaches three peers", async () => {
+  it("drops to 360p once the call has three people (two remote peers)", async () => {
     const env = await inCall();
-    await push(env.socket, pair({ peers: 3 }));
+    await push(env.socket, pair({ peers: 1 }));
     const cam = env.streams[0]?.getVideoTracks()[0] as FakeTrack;
+    expect(cam.constraints).toEqual([]);
+    await push(env.socket, pair({ peers: 2, with: "carol" }));
     expect(cam.constraints).toEqual([VIDEO_LOW]);
+  });
+
+  it("sends a heartbeat every 10 s and drops the media when the laptop forgot the call", async () => {
+    const env = await inCall();
+    await push(env.socket, pair());
+    const n = reqs(env.socket, "call:state").length;
+    env.timers.at(-1)?.();
+    await flush();
+    expect(reqs(env.socket, "call:state")).toHaveLength(n + 1);
+    // Re-armed for the next beat.
+    env.timers.at(-1)?.();
+    await flush();
+    expect(reqs(env.socket, "call:state")).toHaveLength(n + 2);
+    await answer(env.socket, "call:state", { ok: false, error: "unknown-call" }, n + 1);
+    expect(env.store.get().active).toBeUndefined();
+    expect(env.peers[0]?.closed).toBe(true);
+    expect(env.streams[0]?.tracks.every((t) => (t as FakeTrack).stopped)).toBe(true);
+    expect(env.store.get().banner).toBe("call.end.lost");
+  });
+
+  it("drops the media at once when the bridge to the laptop goes down", async () => {
+    const env = await inCall();
+    await push(env.socket, pair());
+    env.socket.emit({ kind: "close", code: 1006, reason: "drop" });
+    await flush();
+    expect(env.store.get().active).toBeUndefined();
+    expect(env.peers[0]?.closed).toBe(true);
+    expect(env.streams[0]?.tracks.every((t) => (t as FakeTrack).stopped)).toBe(true);
+  });
+
+  it("reports a failed or closed peer connection, but not one it closed itself", async () => {
+    const env = await inCall();
+    await push(env.socket, pair());
+    const peer = env.peers[0] as FakePeer;
+    peer.fireState("failed");
+    await flush();
+    expect(argOf(reqs(env.socket, "call:signal").at(-1))).toEqual({
+      call: CALL,
+      sess: SESS,
+      payload: { type: "state", state: "failed" },
+    });
+    expect(env.store.get().active?.peers[0]?.state).toBe("failed");
+    const n = reqs(env.socket, "call:signal").length;
+    await push(env.socket, { type: "unpair", call: CALL, owner: OWNER, with: "gaber" });
+    peer.fireState("closed");
+    await flush();
+    expect(reqs(env.socket, "call:signal")).toHaveLength(n);
+  });
+
+  it("lists a call another device holds and can hang it up", async () => {
+    const env = await openLoaded(
+      {},
+      {
+        ...STATUS,
+        calls: [
+          view({
+            owner: OTHER_OWNER,
+            phase: "connected",
+            status: { gaber: "joined", me: "joined" },
+          }),
+        ],
+      },
+    );
+    expect(env.store.get().elsewhere).toEqual([{ call: CALL, members: ["gaber"] }]);
+    const hanging = env.store.hangupCall(CALL);
+    await flush();
+    expect(argOf(reqs(env.socket, "call:hangup")[0])).toEqual({ call: CALL });
+    await answer(env.socket, "call:hangup", { ok: true });
+    await hanging;
+    await push(env.socket, { type: "ended", call: CALL, reason: "completed" });
+    expect(env.store.get().elsewhere).toEqual([]);
   });
 
   it("screen share is a no-op where unsupported (iOS without the extension)", async () => {

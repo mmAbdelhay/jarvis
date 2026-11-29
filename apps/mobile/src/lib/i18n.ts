@@ -707,9 +707,14 @@ export const STRINGS = {
   "call.end.no-answer": { en: "No answer", ar: "لا يوجد رد" },
   "call.end.busy": { en: "Busy — they're on another call", ar: "مشغول — في مكالمة أخرى" },
   "call.end.failed": {
-    en: "Call failed — the connection couldn't be verified",
-    ar: "فشلت المكالمة — تعذّر التحقق من الاتصال",
+    en: "Call failed — couldn't be verified",
+    ar: "فشلت المكالمة — تعذّر التحقق منها",
   },
+  "call.end.lost": {
+    en: "Call ended — lost the connection to your computer",
+    ar: "انتهت المكالمة — انقطع الاتصال بالكمبيوتر",
+  },
+  "call.elsewhere": { en: "In a call on another device", ar: "في مكالمة على جهاز آخر" },
   "call.err.not-signed-in": {
     en: "Sign in to GitHub in Collaboration settings on your computer to make calls.",
     ar: "سجّل الدخول إلى GitHub من إعدادات التعاون على الكمبيوتر لإجراء المكالمات.",

@@ -124,7 +124,7 @@ export function createNativeCallMedia(options: NativeCallMediaOptions): CallMedi
       })) as unknown as RtcStream;
     },
     async getDisplayMedia() {
-      const stream = (await load().mediaDevices.getDisplayMedia()) as unknown as RtcStream;
+      const stream = (await load().mediaDevices.getDisplayMedia({})) as unknown as RtcStream;
       // iOS: the track is already listening for the extension; the user now
       // picks "Jarvis" in the system sheet to start the broadcast.
       if (platform === "ios") showBroadcastPicker?.();

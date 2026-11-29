@@ -121,6 +121,8 @@ export type CallView = {
 export type DeviceSignal =
   | { type: "offer" | "answer"; sdp: string }
   | { type: "ice"; candidate: IceCandidate };
+/** What this device sends: a signal, or that its connection to that peer failed/closed. */
+type OutSignal = DeviceSignal | { type: "state"; state: "failed" | "closed" };
 
 export type CallEvent =
   | { type: "update"; call: CallView }
@@ -166,9 +168,10 @@ export type CallError =
   | "unknown-session"
   | "bad-sdp"
   | "ice-limit"
-  | "screen-busy";
+  | "screen-busy"
+  | "rate-limited";
 
-/** R-B2-2: 720p/30 by default, 360p once the mesh has 3 or more peers. */
+/** R-B2-2: 720p/30 by default, 360p once the call has 3 or more people (2+ remote peers). */
 export const VIDEO_HD: VideoQuality = {
   width: { ideal: 1280 },
   height: { ideal: 720 },
@@ -179,7 +182,9 @@ export const VIDEO_LOW: VideoQuality = {
   height: { ideal: 360 },
   frameRate: { ideal: 30, max: 30 },
 };
-const LOW_AT_PEERS = 3;
+const LOW_AT_PEERS = 2;
+/** The laptop ends a call whose owning device has been silent for 30 s. */
+export const HEARTBEAT_MS = 10_000;
 /** The daemon's own caps; sending more would only be refused. */
 export const MAX_ICE = 64;
 const MAX_SDP_BYTES = 64 * 1024;
@@ -215,6 +220,7 @@ const CALL_ERRORS = new Set<string>([
   "bad-sdp",
   "ice-limit",
   "screen-busy",
+  "rate-limited",
 ]);
 
 export const END_KEY: Record<CallEndReason, MessageKey> = {
@@ -238,6 +244,7 @@ export const ERROR_KEY: Record<CallError, MessageKey> = {
   "bad-sdp": "call.err.setup",
   "ice-limit": "call.err.setup",
   "screen-busy": "call.err.screen-busy",
+  "rate-limited": "call.err.setup",
 };
 
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -495,10 +502,14 @@ export type IncomingCall = { call: string; kind: CallKind; caller: string; other
 
 export type CallContact = { login: string; displayLogin: string; name?: string };
 
+/** A live call another of the user's devices holds (or a crashed one left behind). */
+export type ElsewhereCall = { call: string; members: string[] };
+
 export type CallScreenState = {
   phase: "idle" | "loading" | "ready";
   dnd: boolean;
   incoming: IncomingCall[];
+  elsewhere: ElsewhereCall[];
   active?: ActiveCall;
   contacts: CallContact[];
   history: CallHistoryRow[];
@@ -519,6 +530,8 @@ export type CallStore = {
   accept(call: string): Promise<void>;
   decline(call: string): Promise<void>;
   hangup(): void;
+  /** Hangs up a call held by another device. */
+  hangupCall(call: string): Promise<void>;
   toggleMic(): void;
   toggleCam(): Promise<void>;
   toggleScreen(): Promise<void>;
@@ -536,6 +549,8 @@ type Peer = {
   chain: Promise<void>;
   remote?: RtcStream;
   state: PeerView["state"];
+  /** We closed it: its "closed" state is not news for the laptop. */
+  closing: boolean;
 };
 
 type Active = { call: string; owner: string; kind: CallKind };
@@ -562,6 +577,7 @@ export function createCallStore(deps: {
   let error: MessageKey | undefined;
   let banner: MessageKey | undefined;
   let bannerTimer: unknown;
+  let heartbeat: unknown;
   let active: Active | undefined;
   let pending = 0;
   let buffered: CallEvent[] = [];
@@ -596,6 +612,13 @@ export function createCallStore(deps: {
           others: v.members.filter((m) => m !== v.caller && m !== v.self),
         });
     }
+    const elsewhere: ElsewhereCall[] = [];
+    if (pending === 0) {
+      for (const v of views.values()) {
+        if (v.phase === "ended" || v.owner === undefined || v.owner === active?.owner) continue;
+        elsewhere.push({ call: v.call, members: v.members.filter((m) => m !== v.self) });
+      }
+    }
     let activeView: ActiveCall | undefined;
     if (active !== undefined) {
       const v = views.get(active.call);
@@ -624,6 +647,7 @@ export function createCallStore(deps: {
       phase,
       dnd,
       incoming,
+      elsewhere,
       ...(activeView === undefined ? {} : { active: activeView }),
       contacts,
       history,
@@ -674,6 +698,8 @@ export function createCallStore(deps: {
     client.subscribe("call:event");
     unsubscribeState = client.onState((s) => {
       if (s === "open") loadAll();
+      // The bridge is gone: the laptop can no longer relay for us, so drop the media now.
+      else lost();
     });
     loadAll();
   }
@@ -763,6 +789,41 @@ export function createCallStore(deps: {
     }).catch(noop);
   }
 
+  /** The laptop is unreachable or no longer knows our call. */
+  function lost(): void {
+    if (active === undefined) return;
+    teardown();
+    showBanner("call.end.lost");
+    emit();
+  }
+
+  function armHeartbeat(): void {
+    if (heartbeat !== undefined) stopTimer(heartbeat);
+    heartbeat = startTimer(beat, HEARTBEAT_MS);
+  }
+
+  function beat(): void {
+    heartbeat = undefined;
+    const a = active;
+    if (a === undefined) return;
+    armHeartbeat();
+    void call("call:state", {
+      call: a.call,
+      mic,
+      cam,
+      screen: screenTrack !== undefined,
+    }).then((r) => {
+      if (active !== a) return;
+      if (!r.ok) {
+        if (r.error.kind === "offline" || r.error.kind === "timeout") lost();
+        return;
+      }
+      const v = r.value;
+      if (isRecord(v) && v.ok === false && (v.error === "unknown-call" || v.error === "not-owner"))
+        lost();
+    }, noop);
+  }
+
   function join(callId: string, owner: string, kind: CallKind, stream: RtcStream): void {
     local = stream;
     camTrack = stream.getVideoTracks()[0];
@@ -772,6 +833,7 @@ export function createCallStore(deps: {
     const held = buffered;
     buffered = [];
     for (const e of held) onEvent(e);
+    armHeartbeat();
     sendState();
   }
 
@@ -804,6 +866,7 @@ export function createCallStore(deps: {
   }
 
   function closePeer(p: Peer): void {
+    p.closing = true;
     try {
       p.pc.close();
     } catch {
@@ -812,6 +875,8 @@ export function createCallStore(deps: {
   }
 
   function teardown(): void {
+    if (heartbeat !== undefined) stopTimer(heartbeat);
+    heartbeat = undefined;
     for (const p of peers.values()) closePeer(p);
     peers.clear();
     stopStream(local);
@@ -855,7 +920,7 @@ export function createCallStore(deps: {
     emit();
   }
 
-  function signal(p: Peer, payload: DeviceSignal): void {
+  function signal(p: Peer, payload: OutSignal): void {
     if (active === undefined || p.sess === undefined) return;
     void call("call:signal", { call: active.call, sess: p.sess, payload }).catch(noop);
   }
@@ -880,6 +945,7 @@ export function createCallStore(deps: {
       sentIce: 0,
       chain: Promise.resolve(),
       state: "connecting",
+      closing: false,
     };
     peers.set(e.with, p);
     pc.onIce((c) => {
@@ -897,8 +963,11 @@ export function createCallStore(deps: {
     });
     pc.onState((s) => {
       if (peers.get(p.with) !== p) return;
-      if (s === "failed") failPeer(p);
-      else if (s === "connected") {
+      if ((s === "failed" || s === "closed") && !p.closing) {
+        // Tell the laptop: it drops this peer from the call (a 1:1 ends).
+        signal(p, { type: "state", state: s });
+        failPeer(p);
+      } else if (s === "connected") {
         p.state = "connected";
         emit();
       }
@@ -1010,7 +1079,11 @@ export function createCallStore(deps: {
     }
     // "inactive" is transient on iOS (Control Center, an incoming phone call): keep going.
     if (next !== "background") return;
-    // No background calling in v1: the OS would suspend the media and the bridge anyway.
+    // While the screen is shared the call stays up: Android's media-projection foreground
+    // service, and on iOS the call's audio session (UIBackgroundModes audio) while the
+    // broadcast extension runs, keep the app alive.
+    if (screenTrack !== undefined) return;
+    // Otherwise no background calling in v1: the OS would suspend the media and the bridge.
     hangup();
     detach();
   }
@@ -1071,6 +1144,11 @@ export function createCallStore(deps: {
       if (!r.ok) setError("call.err.bad-state");
     },
     hangup,
+    async hangupCall(callId) {
+      if (!isCallId(callId) || callId === active?.call) return;
+      const r = await call("call:hangup", { call: callId });
+      if (!r.ok) setError("call.err.bad-state");
+    },
     toggleMic() {
       const t = local?.getAudioTracks()[0];
       if (t === undefined) return;

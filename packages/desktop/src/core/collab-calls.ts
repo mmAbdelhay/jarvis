@@ -48,6 +48,17 @@ export const CALL_RATE_WINDOW_MS = 10_000;
 /** Rings one contact may send per minute; more are dropped (no ring spam). */
 export const RING_RATE_MAX = 5;
 const RING_RATE_WINDOW_MS = 60_000;
+/** The owning device sends call:state at least this often while it holds a call... */
+export const CALL_HEARTBEAT_MS = 10_000;
+/** ...and the call ends when it has been silent this long (a crashed or cut-off device). */
+export const CALL_LIVENESS_MS = 30_000;
+/** Offers and answers per session in each direction (no renegotiation: 1 is the norm). */
+export const SDP_PER_SESSION_MAX = 2;
+/** Media-state frames a second: per session inbound, per call outbound. */
+export const STATE_RATE_MAX = 5;
+const STATE_RATE_WINDOW_MS = 1_000;
+/** How long a share request waits for the call creator's grant. */
+export const SHARE_GRANT_TIMEOUT_MS = 5_000;
 /** Call ids remembered after the end, so a late or replayed ring does not ring again. */
 const ENDED_MAX = 256;
 export const DND_PREF = "dnd";
@@ -111,7 +122,8 @@ export type CallError =
   | "unknown-session"
   | "bad-sdp"
   | "ice-limit"
-  | "screen-busy";
+  | "screen-busy"
+  | "rate-limited";
 export type CallOk = { ok: true } | { ok: false; error: CallError };
 
 type Timers = {
@@ -150,19 +162,52 @@ export type CollabCalls = {
   state(origin: string, call: string, media: MediaState): Promise<CallOk>;
   status(): CallStatus;
   setDnd(on: boolean): CallStatus;
+  /** Ends the part of every call with members who are no longer active contacts (block/remove). */
+  reconcile(): void;
   /** Hangs up every call and stops the timers (daemon shutdown). */
   close(): void;
 };
 
-type Session = { sess?: string; iceIn: number; iceOut: number };
+type Session = {
+  sess?: string;
+  iceIn: number;
+  iceOut: number;
+  sdpIn: { offer: number; answer: number };
+  sdpOut: { offer: number; answer: number };
+  stateIn: number[];
+};
 type Live = {
   call: Call;
   startedAt: number;
   owner?: { origin: string; token: string };
   timer?: unknown;
+  /** Liveness: the owning device's last call:state, and the timer that checks it. */
+  lastBeat: number;
+  beatTimer?: unknown;
   sessions: Map<string, Session>;
   media: Record<string, MediaState>;
+  stateOut: number[];
+  /** Who holds the call's one screen-share slot ("" nobody), as the arbiter last said. */
+  sharer: string;
+  /** Our pending request to the arbiter for the slot. */
+  shareWait?: { done(granted: boolean): void; promise: Promise<boolean>; timer: unknown };
 };
+
+const newSession = (): Session => ({
+  iceIn: 0,
+  iceOut: 0,
+  sdpIn: { offer: 0, answer: 0 },
+  sdpOut: { offer: 0, answer: 0 },
+  stateIn: [],
+});
+
+/** Sliding-window rate check on a list of timestamps (mutated). */
+function allow(times: number[], now: number, max: number, ms: number): boolean {
+  while (times.length > 0 && now - (times[0] as number) >= ms) times.shift();
+  if (times.length >= max) return false;
+  times.push(now);
+  return true;
+}
 
 const randomCallId = (): string => randomBytes(16).toString("base64url").slice(0, 22);
 
@@ -182,11 +227,14 @@ export function createCollabCalls(deps: CallsDeps): CollabCalls {
   let closed = false;
 
   /** One line per reason per minute: a hostile contact must not flood the log. */
-  function logLimited(reason: string, login: string): void {
+  function logOnce(reason: string, line: string): void {
     const now = deps.now();
     if (now - (logged.get(reason) ?? -Infinity) < 60_000) return;
     logged.set(reason, now);
-    deps.log?.(`call: dropped a frame from @${login} (${reason})`);
+    deps.log?.(line);
+  }
+  function logLimited(reason: string, login: string): void {
+    logOnce(reason, `call: dropped a frame from @${login} (${reason})`);
   }
 
   function within(map: Map<string, number[]>, login: string, max: number, ms: number): boolean {
@@ -253,6 +301,7 @@ export function createCollabCalls(deps: CallsDeps): CollabCalls {
     try {
       deps.store.putCallHistory({
         call: c.id,
+        caller: c.caller,
         direction: incoming ? "in" : "out",
         peer,
         members: c.members.join(","),
@@ -269,6 +318,8 @@ export function createCollabCalls(deps: CallsDeps): CollabCalls {
   function forget(id: string): void {
     const live = calls.get(id);
     if (live?.timer !== undefined) timers.clearTimeout(live.timer);
+    if (live?.beatTimer !== undefined) timers.clearTimeout(live.beatTimer);
+    live?.shareWait?.done(false);
     calls.delete(id);
     ended.push(id);
     if (ended.length > ENDED_MAX) ended.shift();
@@ -291,7 +342,7 @@ export function createCollabCalls(deps: CallsDeps): CollabCalls {
           break;
         case "pair": {
           const offerer = isOfferer(c.self, e.with);
-          const session: Session = { iceIn: 0, iceOut: 0 };
+          const session = newSession();
           if (offerer) session.sess = newId();
           live.sessions.set(e.with, session);
           if (live.owner) {
@@ -311,6 +362,10 @@ export function createCollabCalls(deps: CallsDeps): CollabCalls {
         case "unpair":
           live.sessions.delete(e.with);
           delete live.media[e.with];
+          if (live.sharer === e.with) {
+            live.sharer = "";
+            if (c.phase !== "ended" && arbiter(c) === c.self) broadcastSharer(live);
+          }
           if (live.owner) {
             deps.push({ type: "unpair", call: c.id, owner: live.owner.token, with: e.with });
           }
@@ -335,6 +390,87 @@ export function createCollabCalls(deps: CallsDeps): CollabCalls {
     }, RING_TIMEOUT_MS);
   }
 
+  /** Owner set: from now on the owning device must keep sending call:state. */
+  function armLiveness(live: Live): void {
+    live.lastBeat = deps.now();
+    const check = (wait: number): void => {
+      live.beatTimer = timers.setTimeout(() => {
+        live.beatTimer = undefined;
+        if (calls.get(live.call.id) !== live) return;
+        const now = deps.now();
+        // A ring has its own timeout; liveness counts from when the call connects.
+        if (live.call.phase !== "connected") live.lastBeat = Math.max(live.lastBeat, now);
+        const idle = now - live.lastBeat;
+        if (idle >= CALL_LIVENESS_MS) {
+          deps.log?.("call: the device holding the call went silent; ending it");
+          apply(live, { t: "local-hangup" });
+          return;
+        }
+        check(CALL_LIVENESS_MS - idle);
+      }, wait);
+    };
+    if (live.beatTimer !== undefined) timers.clearTimeout(live.beatTimer);
+    check(CALL_LIVENESS_MS);
+  }
+
+  /** The member whose daemon grants the screen-share slot: the creator while in the call,
+   *  else the smallest joined login (every member computes the same). */
+  function arbiter(c: Call): string | undefined {
+    if (c.status[c.caller] === "joined") return c.caller;
+    return c.members.filter((m) => c.status[m] === "joined").sort()[0];
+  }
+
+  function broadcastSharer(live: Live): void {
+    const c = live.call;
+    for (const m of c.members) {
+      if (m === c.self || c.status[m] !== "joined") continue;
+      void sendTo(m, { t: "sharer", call: c.id, login: live.sharer });
+    }
+  }
+
+  /** Asks for the share slot: granted at once by our own daemon when we are the arbiter. */
+  async function claimShare(live: Live): Promise<boolean> {
+    const c = live.call;
+    if (live.sharer === c.self) return true;
+    if (live.sharer !== "" && c.status[live.sharer] === "joined") return false;
+    const arb = arbiter(c);
+    if (arb === undefined) return false;
+    if (arb === c.self) {
+      live.sharer = c.self;
+      broadcastSharer(live);
+      return true;
+    }
+    if (!live.shareWait) {
+      let done: (granted: boolean) => void = () => {};
+      const promise = new Promise<boolean>((resolve) => {
+        done = resolve;
+      });
+      const wait = {
+        promise,
+        timer: undefined as unknown,
+        done(granted: boolean) {
+          if (live.shareWait !== wait) return;
+          live.shareWait = undefined;
+          timers.clearTimeout(wait.timer);
+          done(granted);
+        },
+      };
+      wait.timer = timers.setTimeout(() => wait.done(false), SHARE_GRANT_TIMEOUT_MS);
+      live.shareWait = wait;
+      void sendTo(arb, { t: "share", call: c.id, on: true });
+    }
+    return live.shareWait.promise;
+  }
+
+  function releaseShare(live: Live): void {
+    const c = live.call;
+    if (live.sharer !== c.self) return;
+    live.sharer = "";
+    const arb = arbiter(c);
+    if (arb === c.self) broadcastSharer(live);
+    else if (arb !== undefined) void sendTo(arb, { t: "share", call: c.id, on: false });
+  }
+
   function liveCall(): Live | undefined {
     for (const l of calls.values()) if (l.call.phase !== "ended") return l;
     return undefined;
@@ -344,14 +480,31 @@ export function createCollabCalls(deps: CallsDeps): CollabCalls {
   function recordMissed(ring: RingFrame, self: string): void {
     const c = createIncomingCall(ring, self);
     if (!c) return;
-    record({ call: c, startedAt: deps.now(), sessions: new Map(), media: {} }, "missed");
+    record(newLive(c), "missed");
     ended.push(ring.call);
     if (ended.length > ENDED_MAX) ended.shift();
     deps.push({ type: "history" });
   }
 
-  async function onRing(from: string, ring: RingFrame, self: string): Promise<void> {
-    if (ring.from !== from) return logLimited("ring-from", from);
+  function newLive(call: Call): Live {
+    return {
+      call,
+      startedAt: deps.now(),
+      lastBeat: deps.now(),
+      sessions: new Map(),
+      media: {},
+      stateOut: [],
+      sharer: "",
+    };
+  }
+
+  async function onRing(from: string, theirs: RingFrame, self: string): Promise<void> {
+    if (theirs.from !== from) return logLimited("ring-from", from);
+    // Only members who are our own contacts: we never show, pair with, or send to strangers.
+    const ring: RingFrame = {
+      ...theirs,
+      members: theirs.members.filter((m) => m === self || m === from || activeContact(m)),
+    };
     if (calls.has(ring.call) || ended.includes(ring.call)) return;
     if (!within(ringTimes, from, RING_RATE_MAX, RING_RATE_WINDOW_MS)) {
       return logLimited("ring-rate", from);
@@ -384,12 +537,11 @@ export function createCollabCalls(deps: CallsDeps): CollabCalls {
       recordMissed(ring, self);
       return;
     }
-    const live: Live = { call, startedAt: deps.now(), sessions: new Map(), media: {} };
+    const live = newLive(call);
     calls.set(call.id, live);
     armTimer(live);
     deps.push({ type: "update", call: view(live) });
-    const who = activeContact(from)?.displayLogin ?? from;
-    deps.notify(`@${who} is calling`);
+    deps.notify(`@${from} is calling`);
   }
 
   function verified(
@@ -433,10 +585,11 @@ export function createCollabCalls(deps: CallsDeps): CollabCalls {
         if (session.sess !== undefined && session.sess !== frame.sess) {
           return logLimited("sdp-session", from);
         }
+        if (session.sdpIn[frame.t] >= SDP_PER_SESSION_MAX) return logLimited("sdp-limit", from);
+        session.sdpIn[frame.t]++;
         if (!verified(from, me.login, frame)) {
-          // A forged or swapped fingerprint: drop it and end this peer's session cleanly.
+          // A forged or swapped fingerprint: drop it and end the call (it tells everyone).
           logLimited("fingerprint", from);
-          void sendTo(from, { t: "hangup", call: live.call.id });
           return apply(live, { t: "peer-failed", from });
         }
         session.sess = frame.sess;
@@ -470,8 +623,37 @@ export function createCollabCalls(deps: CallsDeps): CollabCalls {
       case "state": {
         const c = live.call;
         if (c.status[from] !== "joined" || c.status[c.self] !== "joined") return;
+        const session = live.sessions.get(from);
+        if (!session) return;
+        if (!allow(session.stateIn, deps.now(), STATE_RATE_MAX, STATE_RATE_WINDOW_MS)) {
+          return logLimited("state-rate", from);
+        }
         live.media[from] = { mic: frame.mic, cam: frame.cam, screen: frame.screen };
         deps.push({ type: "update", call: view(live) });
+        return;
+      }
+      case "share": {
+        const c = live.call;
+        if (arbiter(c) !== c.self || c.status[from] !== "joined") {
+          return logLimited("share-not-arbiter", from);
+        }
+        if (frame.on) {
+          if (live.sharer === "" || c.status[live.sharer] !== "joined") live.sharer = from;
+        } else if (live.sharer === from) {
+          live.sharer = "";
+        }
+        // Always answer, so the asker learns the verdict either way.
+        broadcastSharer(live);
+        return;
+      }
+      case "sharer": {
+        const c = live.call;
+        if (arbiter(c) !== from) return logLimited("sharer-not-arbiter", from);
+        if (frame.login !== "" && c.status[frame.login] !== "joined") {
+          return logLimited("sharer-member", from);
+        }
+        live.sharer = frame.login;
+        live.shareWait?.done(frame.login === c.self);
         return;
       }
     }
@@ -517,15 +699,11 @@ export function createCollabCalls(deps: CallsDeps): CollabCalls {
       const id = newId();
       const { call, effects } = createOutgoingCall({ id, self: me.login, kind: req.kind, others });
       const token = newId();
-      const live: Live = {
-        call,
-        startedAt: deps.now(),
-        owner: { origin, token },
-        sessions: new Map(),
-        media: {},
-      };
+      const live = newLive(call);
+      live.owner = { origin, token };
       calls.set(id, live);
       armTimer(live);
+      armLiveness(live);
       run(live, effects);
       return { ok: true, call: id, owner: token };
     },
@@ -540,6 +718,7 @@ export function createCollabCalls(deps: CallsDeps): CollabCalls {
       live.timer = undefined;
       const token = newId();
       live.owner = { origin, token };
+      armLiveness(live);
       apply(live, { t: "local-accept" });
       return { ok: true, call: id, owner: token };
     },
@@ -571,14 +750,26 @@ export function createCollabCalls(deps: CallsDeps): CollabCalls {
       const peer = [...live.sessions].find(([, s]) => s.sess === sess && isCallId(sess))?.[0];
       if (peer === undefined) return { ok: false, error: "unknown-session" };
       const session = live.sessions.get(peer) as Session;
+      if (signal.type === "state") {
+        // This device's connection to `peer` is gone: that peer leaves the call (a 1:1 ends).
+        deps.log?.(`call: the connection to @${peer} ${signal.state}; dropping them from the call`);
+        void sendTo(peer, { t: "hangup", call: id });
+        apply(live, { t: "remote-hangup", from: peer });
+        return { ok: true };
+      }
       if (signal.type === "ice") {
         if (session.iceOut >= MAX_ICE_PER_SESSION) return { ok: false, error: "ice-limit" };
         session.iceOut++;
         void sendTo(peer, { t: "ice", call: id, sess, candidate: signal.candidate });
         return { ok: true };
       }
+      if (session.sdpOut[signal.type] >= SDP_PER_SESSION_MAX) {
+        logOnce("sdp-out", `call: dropped an extra ${signal.type} for @${peer} (limit)`);
+        return { ok: false, error: "rate-limited" };
+      }
       const dtls = sdpDtls(signal.sdp);
       if (dtls === undefined) return { ok: false, error: "bad-sdp" };
+      session.sdpOut[signal.type]++;
       const sig = me.sign(
         fingerprintSigningInput({ t: signal.type, call: id, sess, dtls, from: me.login, to: peer }),
       );
@@ -589,9 +780,18 @@ export function createCollabCalls(deps: CallsDeps): CollabCalls {
     async state(origin, id, media) {
       const live = owned(origin, id);
       if (typeof live === "string") return { ok: false, error: live };
-      // One screen share per call.
-      if (media.screen && Object.values(live.media).some((m) => m.screen)) {
-        return { ok: false, error: "screen-busy" };
+      // Every call:state is the owning device's heartbeat, even one over the rate.
+      live.lastBeat = deps.now();
+      if (!allow(live.stateOut, deps.now(), STATE_RATE_MAX, STATE_RATE_WINDOW_MS)) {
+        logOnce("state-out", "call: dropped a media-state update from this device (rate)");
+        return { ok: false, error: "rate-limited" };
+      }
+      // One screen share per call, granted by the arbiter so two can't claim it at once.
+      if (media.screen) {
+        if (!(await claimShare(live))) return { ok: false, error: "screen-busy" };
+        if (calls.get(id) !== live) return { ok: false, error: "unknown-call" };
+      } else {
+        releaseShare(live);
       }
       const c = live.call;
       for (const m of c.members) {
@@ -608,15 +808,23 @@ export function createCollabCalls(deps: CallsDeps): CollabCalls {
       return status();
     },
 
-    close() {
-      closed = true;
+    reconcile() {
       for (const live of [...calls.values()]) {
         const c = live.call;
         for (const m of c.members) {
-          if (m !== c.self) void sendTo(m, { t: "hangup", call: c.id });
+          if (m === c.self || activeContact(m)) continue;
+          if (c.status[m] !== "joined" && c.status[m] !== "ringing") continue;
+          if (calls.get(c.id) === live) apply(live, { t: "remote-hangup", from: m });
         }
-        forget(c.id);
       }
+    },
+
+    close() {
+      // Each call ends the normal way, so devices hear `ended` and history is recorded.
+      for (const live of [...calls.values()]) {
+        if (calls.get(live.call.id) === live) apply(live, { t: "local-hangup" });
+      }
+      closed = true;
     },
   };
 }

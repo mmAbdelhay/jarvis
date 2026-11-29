@@ -11,6 +11,7 @@ import {
 } from "@jarvis/platform";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+  CALL_LIVENESS_MS,
   CALL_RATE_MAX,
   type CallEvent,
   type CollabCalls,
@@ -191,7 +192,8 @@ describe("collab-calls", () => {
       caller: "alice",
       phase: "ringing",
     });
-    expect(bob.notes).toEqual(["@ALICE is calling"]);
+    // The normalized login, never the contact's chosen display casing.
+    expect(bob.notes).toEqual(["@alice is calling"]);
     const acc = await bob.calls.accept("remote:phone1", call);
     expect(acc.ok).toBe(true);
     await flush();
@@ -269,7 +271,8 @@ describe("collab-calls", () => {
       .send(JSON.stringify({ t: "offer", call, sess, sdp: forged, dtls: forgedDtls, sig }));
     await flush();
     expect(of(bob, "signal")).toEqual([]);
-    expect(of(bob, "ended")[0]).toMatchObject({ call, reason: "completed" });
+    // Even though the call had connected, a verification failure is "failed".
+    expect(of(bob, "ended")[0]).toMatchObject({ call, reason: "failed" });
     // Bob told alice it is over: her side ends too.
     expect(of(alice, "ended")[0]?.call).toBe(call);
   });
@@ -333,6 +336,7 @@ describe("collab-calls", () => {
     });
     expect(bob.calls.status().history[0]).toMatchObject({
       call,
+      caller: "alice",
       direction: "in",
       peer: "alice",
       outcome: "declined",
@@ -519,7 +523,7 @@ describe("collab-calls", () => {
     expect(bob.events).toEqual([]);
   });
 
-  it("allows one screen share per call", async () => {
+  it("allows one screen share per call, granted by the call creator", async () => {
     const { alice, bob, call } = await ringBob();
     await bob.calls.accept("desktop", call);
     await flush();
@@ -534,5 +538,185 @@ describe("collab-calls", () => {
       ok: false,
       error: "screen-busy",
     });
+    // Bob stops: the slot is free again.
+    await bob.calls.state("desktop", call, { mic: true, cam: false, screen: false });
+    await flush();
+    expect(
+      await alice.calls.state("desktop", call, { mic: true, cam: true, screen: true }),
+    ).toEqual({ ok: true });
+  });
+
+  it("serializes simultaneous share requests through the creator's daemon", async () => {
+    const { a, b, c, call } = await threeWay();
+    const on = { mic: true, cam: true, screen: true };
+    const [rb, rc] = await Promise.all([
+      b.calls.state("desktop", call, on),
+      c.calls.state("desktop", call, on),
+    ]);
+    expect([rb.ok, rc.ok].filter(Boolean)).toHaveLength(1);
+    expect(await a.calls.state("desktop", call, on)).toEqual({ ok: false, error: "screen-busy" });
+    // The sharer leaving frees the slot.
+    const sharer = rb.ok ? b : c;
+    const other = rb.ok ? c : b;
+    await sharer.calls.hangup("desktop", call);
+    await flush();
+    expect(await other.calls.state("desktop", call, on)).toEqual({ ok: true });
+  });
+
+  it("only the arbiter's word on the sharer counts", async () => {
+    const { b, c, call } = await threeWay();
+    // carol is not the creator: her sharer frame is ignored.
+    (c.links.get("bob") as PeerLink)
+      .channel("call")
+      .send(JSON.stringify({ t: "sharer", call, login: "carol" }));
+    await flush();
+    expect(await b.calls.state("desktop", call, { mic: true, cam: true, screen: true })).toEqual({
+      ok: true,
+    });
+  });
+
+  it("ends the call when the owning device stops sending heartbeats", async () => {
+    const { alice, bob, call } = await ringBob();
+    await bob.calls.accept("desktop", call);
+    await flush();
+    const beat = { mic: true, cam: true, screen: false };
+    for (let i = 0; i < 6; i++) {
+      await advance(10_000);
+      expect(await alice.calls.state("desktop", call, beat)).toEqual({ ok: true });
+      expect(await bob.calls.state("desktop", call, beat)).toEqual({ ok: true });
+    }
+    expect(of(alice, "ended")).toEqual([]);
+    // Bob's device goes silent; alice keeps beating.
+    for (let i = 0; i < 3; i++) {
+      await advance(10_000);
+      await alice.calls.state("desktop", call, beat);
+    }
+    await advance(CALL_LIVENESS_MS);
+    expect(of(bob, "ended")[0]).toMatchObject({ call, reason: "completed" });
+    expect(of(alice, "ended")[0]).toMatchObject({ call });
+    expect(bob.calls.status().calls).toEqual([]);
+  });
+
+  it("a device reporting its peer connection failed unpairs that peer and ends a 1:1", async () => {
+    const { alice, bob, call } = await ringBob();
+    await bob.calls.accept("desktop", call);
+    await flush();
+    const sess = of(alice, "pair")[0]?.sess as string;
+    expect(
+      await alice.calls.signal("desktop", call, sess, { type: "state", state: "failed" }),
+    ).toEqual({ ok: true });
+    await flush();
+    expect(of(alice, "unpair").map((u) => u.with)).toEqual(["bob"]);
+    expect(of(alice, "ended")[0]?.call).toBe(call);
+    expect(of(bob, "ended")[0]?.call).toBe(call);
+    // The report is never relayed to the peer.
+    expect(bob.inbox.some((m) => m.text.includes('"failed"'))).toBe(false);
+  });
+
+  it("a failed peer connection in a group drops only that peer", async () => {
+    const { a, b, c, call } = await threeWay();
+    const sess = of(a, "pair").find((p) => p.with === "carol")?.sess as string;
+    await a.calls.signal("desktop", call, sess, { type: "state", state: "closed" });
+    await flush();
+    expect(lastUpdate(a)?.status.carol).toBe("left");
+    expect(lastUpdate(a)?.phase).toBe("connected");
+    expect(lastUpdate(b)?.phase).toBe("connected");
+    expect(of(c, "unpair").map((u) => u.with)).toContain("alice");
+  });
+
+  it("blocking or removing a contact mid-call ends the call with them", async () => {
+    const { alice, bob, call } = await ringBob();
+    await bob.calls.accept("desktop", call);
+    await flush();
+    befriend(alice, bob, "blocked");
+    alice.calls.reconcile();
+    await flush();
+    expect(of(alice, "ended")[0]?.call).toBe(call);
+    expect(alice.calls.status().calls).toEqual([]);
+  });
+
+  it("close() tells the devices the call ended and records it", async () => {
+    const { alice, bob, call } = await ringBob();
+    await bob.calls.accept("desktop", call);
+    await flush();
+    alice.calls.close();
+    await flush();
+    expect(of(alice, "ended")[0]).toMatchObject({ call, reason: "completed" });
+    expect(alice.store.callHistory(1)[0]).toMatchObject({ call, caller: "alice" });
+    expect(of(bob, "ended")[0]?.call).toBe(call);
+  });
+
+  it("caps offers and answers at 2 per session in each direction", async () => {
+    const { alice, bob, call } = await ringBob();
+    await bob.calls.accept("desktop", call);
+    await flush();
+    const sess = of(alice, "pair")[0]?.sess as string;
+    const offer = { type: "offer" as const, sdp: sdp("a") };
+    expect(await alice.calls.signal("desktop", call, sess, offer)).toEqual({ ok: true });
+    expect(await alice.calls.signal("desktop", call, sess, offer)).toEqual({ ok: true });
+    expect(await alice.calls.signal("desktop", call, sess, offer)).toEqual({
+      ok: false,
+      error: "rate-limited",
+    });
+    await flush();
+    expect(of(bob, "signal")).toHaveLength(2);
+    // A peer replaying signed offers past the cap: dropped.
+    const sent = bob.inbox.filter((m) => m.text.includes('"offer"'));
+    const raw = (alice.links.get("bob") as PeerLink).channel("call");
+    raw.send(sent[0]?.text as string);
+    await flush();
+    expect(of(bob, "signal")).toHaveLength(2);
+  });
+
+  it("caps media-state frames at 5 a second per session in each direction", async () => {
+    const { alice, bob, call } = await ringBob();
+    await bob.calls.accept("desktop", call);
+    await flush();
+    const raw = (alice.links.get("bob") as PeerLink).channel("call");
+    const before = of(bob, "update").length;
+    for (let i = 0; i < 9; i++) {
+      raw.send(JSON.stringify({ t: "state", call, mic: i % 2 === 0, cam: true, screen: false }));
+    }
+    await flush();
+    expect(of(bob, "update").length - before).toBe(5);
+    await advance(1_000);
+    raw.send(JSON.stringify({ t: "state", call, mic: false, cam: false, screen: false }));
+    await flush();
+    expect(lastUpdate(bob)?.media.alice).toEqual({ mic: false, cam: false, screen: false });
+    const m = { mic: true, cam: true, screen: false };
+    for (let i = 0; i < 5; i++) {
+      expect(await bob.calls.state("desktop", call, m)).toEqual({ ok: true });
+    }
+    expect(await bob.calls.state("desktop", call, m)).toEqual({
+      ok: false,
+      error: "rate-limited",
+    });
+  });
+
+  it("a ring lists only the members who are our own contacts, and accepts go only to them", async () => {
+    const [a, b, c] = (await Promise.all(["alice", "bob", "carol"].map(node))) as Node[];
+    mutual(a as Node, b as Node);
+    mutual(a as Node, c as Node);
+    // bob and carol do not know each other.
+    const r = await (a as Node).calls.start("desktop", { logins: ["bob", "carol"], kind: "audio" });
+    await flush();
+    const call = r.ok ? r.call : "";
+    expect(lastUpdate(b as Node)?.members).toEqual(["alice", "bob"]);
+    await (b as Node).calls.accept("desktop", call);
+    await flush();
+    expect((c as Node).inbox.filter((m) => m.from === "bob")).toEqual([]);
   });
 });
+
+async function threeWay() {
+  const [a, b, c] = (await Promise.all(["alice", "bob", "carol"].map(node))) as [Node, Node, Node];
+  mutual(a, b, c);
+  const r = await a.calls.start("desktop", { logins: ["bob", "carol"], kind: "video" });
+  await flush();
+  const call = r.ok ? r.call : "";
+  await b.calls.accept("desktop", call);
+  await flush();
+  await c.calls.accept("desktop", call);
+  await flush();
+  return { a, b, c, call };
+}
