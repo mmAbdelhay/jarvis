@@ -43,16 +43,17 @@ export async function loadPartylineBundle(path: string): Promise<PartylineModule
   return (await import(pathToFileURL(path).href)) as PartylineModule;
 }
 
-/** One room in the list a contact may ask for (ctl room-list). */
-export type IndexedRoom = {
+/** One room in the list a contact may ask for (ctl room-list → room-rooms). `title` is the title
+ *  it was created under through Jarvis (absent for a room an agent made). */
+export type ListedRoom = {
   id: string;
-  title: string;
-  lastActivity: string;
   lastSeq: number;
   closed: boolean;
+  lastActivity: string;
+  title?: string;
 };
 /** At most this many rooms go to a contact, newest activity first (fits one ctl frame). */
-export const ROOM_INDEX_MAX = 30;
+export const ROOMS_LISTED_MAX = 50;
 export const ROOM_TITLE_MAX = 80;
 
 export type JoinResult =
@@ -91,18 +92,19 @@ export type RoomsHost = {
   /** This Jarvis's own person on the project's team (member `host.user`, R-A2-1): what a
    *  "post as me" and rooms:create use. Starts the server. */
   localUser(projectKey: string): Promise<string>;
-  /** Mints (or reuses) the contact's agent member and its person member `<login>-user`. */
+  /** Mints (or reuses) the contact's members: exactly `<login>-agent` (what its agents use), then
+   *  its person `<login>-user` (R-A2-1). */
   handleJoin(contact: Contact, projectKey: string): Promise<JoinResult>;
-  /** The rooms a contact may see on a project: only with the same right a join needs. */
-  roomIndex(
-    contact: Contact,
-    projectKey: string,
-  ): Promise<{ ok: true; rooms: IndexedRoom[] } | { ok: false; reason: "no-role" | "no-project" }>;
   /** What this Jarvis hosts for a project: its team, the member names (never tokens) and the rooms.
    *  Undefined when the project has no team yet. Never starts the server. */
   hosted(
     projectKey: string,
   ): Promise<{ team: string; members: string[]; rooms: HostedRoom[] } | undefined>;
+  /** The rooms a contact may see for a project (role and project re-checked now), for ctl room-list. */
+  roomsFor(
+    contact: Contact,
+    projectKey: string,
+  ): Promise<{ ok: true; rooms: ListedRoom[] } | { ok: false; reason: "no-role" | "no-project" }>;
   /** Removes every member of `login` (on one project, or all) and emits `revoked` for each. */
   revoke(login: string, projectKey?: string): Promise<void>;
   /** Drops every stored member whose contact is gone, blocked, or below agent-chat on its project. */
@@ -312,6 +314,29 @@ export function createRoomsHost(deps: RoomsHostDeps): RoomsHost {
     return { name: useName, token };
   }
 
+  /** The agent id of our own read-only member (rooms:messages for this Jarvis's rooms). */
+  const VIEW_AGENT = "jarvis-rooms-view";
+
+  async function hosted(
+    projectKey: string,
+  ): Promise<{ team: string; members: string[]; rooms: HostedRoom[] } | undefined> {
+    const team = deps.store.partylineTeam(projectKey);
+    if (team === undefined) return undefined;
+    const members = deps.store
+      .partylineMembers()
+      // Our own reader of these rooms is plumbing, not a participant.
+      .filter((m) => m.team === team && !(m.login === null && m.agentId === VIEW_AGENT))
+      .map((m) => m.name);
+    const pl = running ?? (await starting?.catch(() => undefined));
+    let rooms: HostedRoom[] = [];
+    try {
+      rooms = (await pl?.listRooms?.(team)) ?? [];
+    } catch {
+      // the server is closing: no rooms to show
+    }
+    return { team, members, rooms };
+  }
+
   return {
     async ensureTeam(projectKey) {
       return (await ensure(projectKey)).team;
@@ -325,39 +350,6 @@ export function createRoomsHost(deps: RoomsHostDeps): RoomsHost {
     async localUser(projectKey) {
       const { pl, team } = await ensure(projectKey);
       return member(pl, team, HOST_USER, null, USER_AGENT_ID).token;
-    },
-
-    async roomIndex(contact, projectKey) {
-      if (closed || deps.off !== undefined) return { ok: false, reason: "no-project" };
-      if (!mayJoin(deps.store.contact(contact.login), projectKey)) {
-        return { ok: false, reason: "no-role" };
-      }
-      const projects = await deps.projects();
-      if (!projects.some((p) => p.key === projectKey)) return { ok: false, reason: "no-project" };
-      const team = deps.store.partylineTeam(projectKey);
-      if (team === undefined) return { ok: true, rooms: [] };
-      const pl = running ?? (await start().catch(() => undefined));
-      let rooms: HostedRoom[] = [];
-      try {
-        rooms = (await pl?.listRooms?.(team)) ?? [];
-      } catch {
-        // the server is closing: no rooms to show
-      }
-      // Re-decide after the awaits: a downgrade may have landed meanwhile.
-      if (!mayJoin(deps.store.contact(contact.login), projectKey)) {
-        return { ok: false, reason: "no-role" };
-      }
-      const titles = new Map(deps.store.roomBindings(projectKey).map((b) => [b.roomId, b.title]));
-      return {
-        ok: true,
-        rooms: rooms.slice(0, ROOM_INDEX_MAX).map((r) => ({
-          id: r.id,
-          title: (titles.get(r.id) ?? "").slice(0, ROOM_TITLE_MAX),
-          lastActivity: r.lastActivity,
-          lastSeq: r.lastSeq,
-          closed: r.closed !== null,
-        })),
-      };
     },
 
     async handleJoin(contact, projectKey) {
@@ -386,21 +378,36 @@ export function createRoomsHost(deps: RoomsHostDeps): RoomsHost {
       return { ok: true, team, members: [agent, user] };
     },
 
-    async hosted(projectKey) {
-      const team = deps.store.partylineTeam(projectKey);
-      if (team === undefined) return undefined;
-      const members = deps.store
-        .partylineMembers()
-        .filter((m) => m.team === team)
-        .map((m) => m.name);
-      const pl = running ?? (await starting?.catch(() => undefined));
-      let rooms: HostedRoom[] = [];
-      try {
-        rooms = (await pl?.listRooms?.(team)) ?? [];
-      } catch {
-        // the server is closing: no rooms to show
+    hosted,
+
+    async roomsFor(contact, projectKey) {
+      if (closed) throw new Error("rooms-closed");
+      if (deps.off !== undefined) return { ok: false, reason: "no-project" };
+      if (!mayJoin(deps.store.contact(contact.login), projectKey)) {
+        return { ok: false, reason: "no-role" };
       }
-      return { team, members, rooms };
+      if (!(await deps.projects()).some((p) => p.key === projectKey)) {
+        return { ok: false, reason: "no-project" };
+      }
+      // A downgrade may have landed while the project list was read.
+      if (!mayJoin(deps.store.contact(contact.login), projectKey)) {
+        return { ok: false, reason: "no-role" };
+      }
+      const h = await hosted(projectKey);
+      const titles = new Map(deps.store.roomBindings(projectKey).map((b) => [b.roomId, b.title]));
+      return {
+        ok: true,
+        rooms: (h?.rooms ?? []).slice(0, ROOMS_LISTED_MAX).map((r) => {
+          const title = (titles.get(r.id) ?? "").slice(0, ROOM_TITLE_MAX);
+          return {
+            id: r.id,
+            lastSeq: r.lastSeq,
+            closed: r.closed !== null,
+            lastActivity: r.lastActivity,
+            ...(title !== "" ? { title } : {}),
+          };
+        }),
+      };
     },
 
     async revoke(login, projectKey) {

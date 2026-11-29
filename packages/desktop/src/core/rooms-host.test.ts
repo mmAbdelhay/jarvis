@@ -166,7 +166,7 @@ describe("rooms host", () => {
   it("lists its rooms (titled, newest first, capped) only to a contact allowed to join", async () => {
     const host = make();
     store.upsertContact(contact({ [KEY]: "agent-chat" }));
-    expect(await host.roomIndex(contact({}), KEY)).toEqual({ ok: true, rooms: [] });
+    expect(await host.roomsFor(contact({}), KEY)).toEqual({ ok: true, rooms: [] });
     const user = await host.localUser(KEY);
     const url = `http://127.0.0.1:${host.port()}/mcp`;
     const res = await fetch(url, {
@@ -185,7 +185,7 @@ describe("rooms host", () => {
     });
     const roomId = /[0-9a-f]{32}/.exec(await res.text())?.[0] as string;
     store.putRoomBinding({ projectKey: KEY, roomId, title: "design-sync", createdAt: 1 });
-    const out = await host.roomIndex(contact({}), KEY);
+    const out = await host.roomsFor(contact({}), KEY);
     expect(out).toEqual({
       ok: true,
       rooms: [
@@ -199,9 +199,9 @@ describe("rooms host", () => {
       ],
     });
     store.upsertContact(contact({ [KEY]: "chat" }));
-    expect(await host.roomIndex(contact({}), KEY)).toEqual({ ok: false, reason: "no-role" });
+    expect(await host.roomsFor(contact({}), KEY)).toEqual({ ok: false, reason: "no-role" });
     store.upsertContact(contact({ [KEY]: "agent-chat", "github.com/x/y": "agent-chat" }));
-    expect(await host.roomIndex(contact({}), "github.com/x/y")).toEqual({
+    expect(await host.roomsFor(contact({}), "github.com/x/y")).toEqual({
       ok: false,
       reason: "no-project",
     });

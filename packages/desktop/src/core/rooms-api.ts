@@ -56,10 +56,17 @@ const MAX_TASKS = 200;
 const MAX_TASK_TITLE = 200;
 const MAX_BODY = 4 * 1024 * 1024;
 const MEMBER = "[a-z0-9][a-z0-9._-]{0,39}";
-const MESSAGE = new RegExp(`^#(\\d{1,15}) (\\S{1,40}) (${MEMBER}): ?(.*)$`);
+// Partyline's own notices come from "[board]"; member names cannot contain brackets.
+const MESSAGE = new RegExp(`^#(\\d{1,15}) (\\S{1,40}) (\\[board\\]|${MEMBER}): ?(.*)$`);
 const TASK =
   /^#(\d{1,9}) \[(open|claimed|done|confirmed)(, blocked)?\] \((low|normal|high)\) (.*)$/;
 const MEMBER_ONLY = new RegExp(`^${MEMBER}$`);
+// C0/C1 controls (newline and tab stay), bidi marks and zero-width characters.
+const UNSAFE =
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: stripping them is the point
+  /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
+const cleanText = (text: string, max: number): string =>
+  Array.from(text.replace(UNSAFE, "")).slice(0, max).join("");
 
 /** The text a person may post: a string with something in it, at most 8000 characters. */
 export function checkPostText(text: unknown): string {
@@ -92,15 +99,16 @@ export function parseMessages(reply: string, since: number): RoomMessage[] {
       const at = Date.parse(m[2] ?? "");
       if (!Number.isSafeInteger(seq) || seq <= last || Number.isNaN(at)) continue;
       last = seq;
-      open = { seq, from: m[3] ?? "", text: m[4] ?? "", at };
+      open = { seq, from: m[3] === "[board]" ? "board" : (m[3] ?? ""), text: m[4] ?? "", at };
     } else if (open !== undefined && line.startsWith("    ")) {
       open.text += `\n${line.slice(4)}`;
-    } else if (line.startsWith("Last seq:") || line.startsWith("This room is closed")) {
+    } else {
+      // Any other line (the trailer, a blank line, something unindented) ends the message.
       finish();
     }
   }
   finish();
-  return out.slice(0, PAGE).map((x) => ({ ...x, text: x.text.slice(0, MAX_POST_TEXT) }));
+  return out.slice(0, PAGE).map((x) => ({ ...x, text: cleanText(x.text, MAX_POST_TEXT) }));
 }
 
 /** Partyline's list_tasks board through a strict mapper. Task text is other agents' writing: a
@@ -117,7 +125,7 @@ export function parseTasks(reply: string): RoomTask[] {
       status: m[2] as TaskStatus,
       blocked: m[3] !== undefined,
       priority: m[4] as RoomTask["priority"],
-      title: title.slice(0, MAX_TASK_TITLE),
+      title: cleanText(title, MAX_TASK_TITLE),
       createdBy: "",
     };
     for (const field of fields) {
@@ -156,6 +164,29 @@ async function readCapped(res: Response): Promise<string | undefined> {
     parts.push(value);
   }
   return Buffer.concat(parts).toString("utf8");
+}
+
+type RpcResult = { isError?: unknown; content?: { text?: unknown }[] };
+
+/** The JSON-RPC response with id 1, from a plain JSON body or an event stream. */
+function rpcResponse(body: string): { result?: RpcResult } | undefined {
+  const frames = body
+    .split("\n")
+    .filter((l) => l.startsWith("data:"))
+    .map((l) => l.replace(/^data:\s*/, ""));
+  for (const frame of frames.length > 0 ? frames : [body]) {
+    try {
+      const json = JSON.parse(frame) as { id?: unknown; result?: unknown; error?: unknown };
+      if (json.id !== 1) continue;
+      if (typeof json.result === "object" && json.result !== null) {
+        return { result: json.result as RpcResult };
+      }
+      if (json.error !== undefined) return {};
+    } catch {
+      // not a JSON frame
+    }
+  }
+  return undefined;
 }
 
 export function createRoomsApi(opts: { fetch?: typeof fetch; timeoutMs?: number } = {}): RoomsApi {
@@ -200,10 +231,8 @@ export function createRoomsApi(opts: { fetch?: typeof fetch; timeoutMs?: number 
       }
       const body = await readCapped(res);
       if (body === undefined) return { kind: "unreachable" };
-      const data = body.split("\n").find((l) => l.startsWith("data:")) ?? body;
-      const json = JSON.parse(data.replace(/^data:\s*/, "")) as {
-        result?: { isError?: unknown; content?: { type?: unknown; text?: unknown }[] };
-      };
+      const json = rpcResponse(body);
+      if (json === undefined) return { kind: "unreachable" };
       if (json.result === undefined) return { kind: "refused" };
       const first = json.result.content?.[0];
       if (json.result.isError === true) return { kind: "refused" };

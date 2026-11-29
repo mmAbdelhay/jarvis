@@ -56,8 +56,14 @@ export type RemoteRoomRow = {
   projectKey: string;
   team: string;
   memberName: string;
+  /** Empty once the host turned us away (`denied`). */
   token: string;
   joinedAt: number;
+  /** `denied`: the host no longer lets us in; the row stays so the status and cached history
+   *  survive a restart. */
+  status: "joined" | "denied";
+  /** `agent` (default): the member our agents use; `user`: our person, only for posts (R-A2-1). */
+  role?: "agent" | "user";
 };
 
 /** One cached room message. `host` is "" for a room hosted here. */
@@ -72,15 +78,6 @@ export type RoomMessageRow = {
 
 /** A room this Jarvis hosts, with the title it was created under ("" when an agent made it). */
 export type RoomBindingRow = { roomId: string; title: string; createdAt: number };
-
-/** One room of a contact's Jarvis, as its host last listed it (kept for offline display). */
-export type RemoteRoomIndexRow = {
-  roomId: string;
-  title: string;
-  lastActivity: string;
-  lastSeq: number;
-  closed: boolean;
-};
 
 /** Messages kept per room in the cache. */
 export const ROOM_MESSAGE_CACHE_MAX = 1000;
@@ -127,14 +124,12 @@ export type CollabStore = {
   putRemoteRoom(r: RemoteRoomRow): void;
   /** Deletes every row of (host, project); the cached messages stay. */
   deleteRemoteRoom(hostLogin: string, projectKey: string): void;
+  /** Deletes every cached message of a host's rooms. */
+  deleteRoomMessages(host: string): void;
   /** Rooms created here through Jarvis for a project, oldest first (schema v7). */
   roomBindings(projectKey: string): RoomBindingRow[];
   /** Inserts a binding, or updates only the title of an existing one. */
   putRoomBinding(b: RoomBindingRow & { projectKey: string }): void;
-  /** The room list a contact's Jarvis last sent for a project, in the order it was sent. */
-  remoteRoomIndex(host: string, projectKey: string): RemoteRoomIndexRow[];
-  /** Replaces that whole list. */
-  setRemoteRoomIndex(host: string, projectKey: string, rows: RemoteRoomIndexRow[]): void;
   /** Cached messages of a room after `since`, oldest first, at most `limit`. */
   roomMessages(host: string, roomId: string, since: number, limit: number): RoomMessageRow[];
   /** Upserts by seq, then keeps only the newest ROOM_MESSAGE_CACHE_MAX of that room. */
@@ -264,6 +259,7 @@ function migrate(db: DatabaseSync): void {
           memberName TEXT NOT NULL,
           token TEXT NOT NULL,
           joinedAt INTEGER NOT NULL,
+          status TEXT NOT NULL DEFAULT 'joined',
           PRIMARY KEY (hostLogin, projectKey, memberName)
         );
         CREATE TABLE room_messages (
@@ -278,19 +274,16 @@ function migrate(db: DatabaseSync): void {
       `);
     }
     if (version < 7) {
+      // A v6 database written before remote_rooms.status existed lacks it.
+      const cols = (db.prepare("PRAGMA table_info(remote_rooms)").all() as { name: string }[]).map(
+        (c) => c.name,
+      );
+      if (!cols.includes("status")) {
+        db.exec("ALTER TABLE remote_rooms ADD COLUMN status TEXT NOT NULL DEFAULT 'joined'");
+      }
       db.exec(`
         ALTER TABLE room_bindings ADD COLUMN title TEXT NOT NULL DEFAULT '';
-        CREATE TABLE remote_room_index (
-          host TEXT NOT NULL,
-          projectKey TEXT NOT NULL,
-          roomId TEXT NOT NULL,
-          pos INTEGER NOT NULL,
-          title TEXT NOT NULL,
-          lastActivity TEXT NOT NULL,
-          lastSeq INTEGER NOT NULL,
-          closed INTEGER NOT NULL,
-          PRIMARY KEY (host, projectKey, roomId)
-        );
+        ALTER TABLE remote_rooms ADD COLUMN role TEXT NOT NULL DEFAULT 'agent';
       `);
     }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
@@ -557,17 +550,31 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
     },
     putRemoteRoom(r) {
       db.prepare(
-        `INSERT INTO remote_rooms (hostLogin, projectKey, team, memberName, token, joinedAt)
-         VALUES (?, ?, ?, ?, ?, ?)
+        `INSERT INTO remote_rooms
+           (hostLogin, projectKey, team, memberName, token, joinedAt, status, role)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(hostLogin, projectKey, memberName) DO UPDATE SET
-           team = excluded.team, token = excluded.token, joinedAt = excluded.joinedAt`,
-      ).run(r.hostLogin, r.projectKey, r.team, r.memberName, r.token, r.joinedAt);
+           team = excluded.team, token = excluded.token, joinedAt = excluded.joinedAt,
+           status = excluded.status, role = excluded.role`,
+      ).run(
+        r.hostLogin,
+        r.projectKey,
+        r.team,
+        r.memberName,
+        r.token,
+        r.joinedAt,
+        r.status,
+        r.role ?? "agent",
+      );
     },
     deleteRemoteRoom(hostLogin, projectKey) {
       db.prepare("DELETE FROM remote_rooms WHERE hostLogin = ? AND projectKey = ?").run(
         hostLogin,
         projectKey,
       );
+    },
+    deleteRoomMessages(host) {
+      db.prepare("DELETE FROM room_messages WHERE host = ?").run(host);
     },
     roomBindings(projectKey) {
       return db
@@ -582,45 +589,6 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
         `INSERT INTO room_bindings (projectKey, roomId, title, createdAt) VALUES (?, ?, ?, ?)
          ON CONFLICT(projectKey, roomId) DO UPDATE SET title = excluded.title`,
       ).run(b.projectKey, b.roomId, b.title, b.createdAt);
-    },
-    remoteRoomIndex(host, projectKey) {
-      const rows = db
-        .prepare(
-          `SELECT roomId, title, lastActivity, lastSeq, closed FROM remote_room_index
-           WHERE host = ? AND projectKey = ? ORDER BY pos ASC`,
-        )
-        .all(host, projectKey) as (Omit<RemoteRoomIndexRow, "closed"> & { closed: number })[];
-      return rows.map((r) => ({ ...r, closed: r.closed !== 0 }));
-    },
-    setRemoteRoomIndex(host, projectKey, rows) {
-      db.exec("BEGIN");
-      try {
-        db.prepare("DELETE FROM remote_room_index WHERE host = ? AND projectKey = ?").run(
-          host,
-          projectKey,
-        );
-        const put = db.prepare(
-          `INSERT OR REPLACE INTO remote_room_index
-             (host, projectKey, roomId, pos, title, lastActivity, lastSeq, closed)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-        );
-        rows.forEach((r, i) => {
-          put.run(
-            host,
-            projectKey,
-            r.roomId,
-            i,
-            r.title,
-            r.lastActivity,
-            r.lastSeq,
-            r.closed ? 1 : 0,
-          );
-        });
-        db.exec("COMMIT");
-      } catch (error) {
-        db.exec("ROLLBACK");
-        throw error;
-      }
     },
     roomMessages(host, roomId, since, limit) {
       return db
