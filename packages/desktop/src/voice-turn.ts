@@ -150,7 +150,7 @@ export async function handleUtterance(
 
   const options: HandleOptions = isDesktop
     ? { speakAloud: true }
-    : { speakAloud: false, replyTo: origin.replyTo };
+    : { speakAloud: false, replyTo: origin.replyTo, origin: "remote" };
 
   let brain: Promise<unknown>;
   try {

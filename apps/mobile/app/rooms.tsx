@@ -56,7 +56,6 @@ function RoomsScreen() {
   const store = useMemo(() => createRoomsStore({ client, appState: AppState }), [client]);
   const [view, setView] = useState<RoomsState>(store.get());
   const [refreshing, setRefreshing] = useState(false);
-  const [draft, setDraft] = useState("");
   const [showTasks, setShowTasks] = useState(false);
 
   useFocusEffect(
@@ -89,6 +88,11 @@ function RoomsScreen() {
       ? undefined
       : view.rooms.find((p) => p.key === sel.projectKey)?.remote.find((r) => r.host === sel.host)
           ?.me;
+
+  const agent = t(language, "rooms.agent");
+  const draft = view.draft;
+  const name = (sender: string): string =>
+    sel === undefined ? sender : displayName(sender, sel.host, remoteMe, me, view.people, agent);
 
   return (
     <ScrollView
@@ -206,7 +210,7 @@ function RoomsScreen() {
               <Text key={task.number} style={styles.meta}>
                 #{task.number} [{t(language, `rooms.task.${task.status}`)}
                 {task.blocked ? `, ${t(language, "rooms.blocked")}` : ""}] {task.title}
-                {task.holder !== undefined ? ` — ${task.holder}` : ""}
+                {task.holder !== undefined ? ` — ${name(task.holder)}` : ""}
               </Text>
             ))}
           {view.messages.length === 0 && (
@@ -215,14 +219,14 @@ function RoomsScreen() {
           {view.messages.map((m) => (
             <Text key={m.seq} selectable style={styles.message}>
               <Text style={styles.meta}>[{hhmm(m.at)}] </Text>
-              <Text style={styles.sender}>{displayName(m.from, sel.host, remoteMe, me)}: </Text>
+              <Text style={styles.sender}>{name(m.from)}: </Text>
               {m.text}
             </Text>
           ))}
           <TextInput
             style={styles.input}
             value={draft}
-            onChangeText={setDraft}
+            onChangeText={(text) => store.setDraft(text)}
             placeholder={t(language, "rooms.compose")}
             placeholderTextColor={theme.colors.textDim}
             multiline
@@ -239,11 +243,7 @@ function RoomsScreen() {
             style={[styles.button, (view.posting || draft.trim() === "") && styles.disabled]}
             disabled={view.posting || draft.trim() === ""}
             accessibilityRole="button"
-            onPress={() =>
-              void store.post(draft).then((ok) => {
-                if (ok) setDraft("");
-              })
-            }
+            onPress={() => void store.post(draft)}
           >
             <Text style={styles.buttonText}>{t(language, "rooms.send")}</Text>
           </TouchableOpacity>

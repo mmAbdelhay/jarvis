@@ -1,6 +1,11 @@
 import type { Contact } from "@jarvis/core";
 import type { RoomMessage, RoomTask } from "../src/core/rooms-api.js";
-import type { RoomStatus, RoomsListEntry, RoomsUpdate } from "../src/core/rooms-remote.js";
+import type {
+  RoomPerson,
+  RoomStatus,
+  RoomsListEntry,
+  RoomsUpdate,
+} from "../src/core/rooms-remote.js";
 import type { RendererApi } from "../src/ipc.js";
 
 // The Rooms panel (A2 Task 2): each project's rooms, hosted here or joined on a contact's
@@ -47,14 +52,22 @@ function body(raw: string): string {
   return raw.replace(DROP_PATTERN, "").replace(BODY_CONTROLS, "");
 }
 
-/** R-A2-1 names: `host.user` is this Jarvis's person, `<login>-user` a contact's person and
- *  `<login>-agent` a contact's agent. `host` is set when viewing a contact's room; `me` is our
- *  person's member name there. */
-export function displayName(sender: string, host: string | undefined, me?: string): string {
+/** R-A2-1 names: `host.user` is the hosting Jarvis's person; a contact's person and agent are
+ *  resolved by the daemon (memberName(), which may hash) into `people`. `host` is set when
+ *  viewing a contact's room; `me` is our person's member name there. Anything else shows raw. */
+export function displayName(
+  sender: string,
+  host: string | undefined,
+  me?: string,
+  people: readonly RoomPerson[] = [],
+): string {
   if (me !== undefined && sender === me) return "me";
   if (sender === "host.user") return host === undefined ? "me" : `@${line(host, 40)}`;
-  if (sender.endsWith("-user") && sender.length > 5) return `@${sender.slice(0, -5)}`;
-  if (sender.endsWith("-agent") && sender.length > 6) return `@${sender}`;
+  const p = people.find((x) => x.name === sender);
+  if (p !== undefined) {
+    const who = `@${line(p.login, 40)}`;
+    return p.kind === "user" ? who : `${who} (agent)`;
+  }
   return sender;
 }
 
@@ -102,6 +115,7 @@ function button(label: string, onClick: () => void, extra = ""): HTMLButtonEleme
 }
 
 type Selected = { projectKey: string; host?: string; roomId: string; title: string };
+const draftKey = (sel: Selected): string => `${sel.host ?? ""}\n${sel.roomId}`;
 
 export function renderRoomsPanel(root: HTMLElement, api: Api): () => void {
   let disposed = false;
@@ -112,6 +126,9 @@ export function renderRoomsPanel(root: HTMLElement, api: Api): () => void {
   let selected: Selected | undefined;
   let messages: RoomMessage[] = [];
   let tasks: RoomTask[] = [];
+  let people: RoomPerson[] = [];
+  // What was typed per room ("host\nroomId"), so switching rooms never carries a draft across.
+  const drafts = new Map<string, string>();
   let detailStatus: { stale: boolean; status: RoomStatus } = { stale: false, status: "ready" };
   let showTasks = false;
   let sending = false;
@@ -275,7 +292,9 @@ export function renderRoomsPanel(root: HTMLElement, api: Api): () => void {
       if (tasks.length === 0) board.append(el("span", "settings-note", "No tasks."));
       for (const t of tasks) {
         const holder =
-          t.holder === undefined ? "" : ` · ${displayName(t.holder, sel.host, meFor(sel.host))}`;
+          t.holder === undefined
+            ? ""
+            : ` · ${displayName(t.holder, sel.host, meFor(sel.host), people)}`;
         board.append(
           el(
             "div",
@@ -292,7 +311,11 @@ export function renderRoomsPanel(root: HTMLElement, api: Api): () => void {
     for (const m of messages) {
       const row = el("div", "rooms-message");
       row.append(
-        el("span", "rooms-message-meta", `[${clock(m.at)}] ${displayName(m.from, sel.host, me)}: `),
+        el(
+          "span",
+          "rooms-message-meta",
+          `[${clock(m.at)}] ${displayName(m.from, sel.host, me, people)}: `,
+        ),
         el("bdi", "rooms-message-text", body(m.text)),
       );
       list.append(row);
@@ -342,14 +365,24 @@ export function renderRoomsPanel(root: HTMLElement, api: Api): () => void {
     const last = messages.at(-1)?.seq ?? 0;
     messages = since === 0 ? m.messages : [...messages, ...m.messages.filter((x) => x.seq > last)];
     tasks = t.tasks;
+    const known = new Map(people.map((p) => [p.name, p]));
+    for (const p of [...m.people, ...t.people]) known.set(p.name, p);
+    people = [...known.values()].slice(-200);
     detailStatus = { stale: m.stale, status: m.status };
     renderDetail();
   }
 
   function select(sel: Selected | undefined): void {
+    if (selected !== undefined) {
+      const text = postBox.value;
+      if (text === "") drafts.delete(draftKey(selected));
+      else drafts.set(draftKey(selected), text);
+    }
     selected = sel;
+    postBox.value = sel === undefined ? "" : (drafts.get(draftKey(sel)) ?? "");
     messages = [];
     tasks = [];
+    people = [];
     detailStatus = { stale: false, status: "ready" };
     postError.textContent = "";
     render();
@@ -396,7 +429,8 @@ export function renderRoomsPanel(root: HTMLElement, api: Api): () => void {
         text,
       })
       .then(() => {
-        if (postBox.value === text) postBox.value = "";
+        if (selected === sel && postBox.value === text) postBox.value = "";
+        else if (drafts.get(draftKey(sel)) === text) drafts.delete(draftKey(sel));
         return load(sel, messages.at(-1)?.seq ?? 0);
       })
       .catch((e: unknown) => {

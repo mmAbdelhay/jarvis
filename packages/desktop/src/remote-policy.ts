@@ -23,6 +23,9 @@ export const CHANNEL_POLICY = {
   // Read-only recovery for a reply the phone missed while disconnected
   // (M8 ruling 10) — the same conversation turn:new already shares live.
   "turns:list": "remote",
+  // Desktop-only (I2): confirming a brain action (letting a contact in, posting as the person to
+  // a contact's room) is the person's own yes on the laptop, never a phone's.
+  "brain:confirm": "desktop-only",
   "voice:start": "desktop-only",
   "voice:stop": "desktop-only",
   "voice:target": "desktop-only",

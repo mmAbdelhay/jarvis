@@ -204,6 +204,8 @@ export type DispatchDeps = {
     // while disconnected by pulling the last TURNS_LIST_MAX turns rather
     // than replaying a push it never received.
     transcript(): Turn[];
+    // I2: the desktop's confirm button for an action the brain asked the person to confirm.
+    confirm(id: string, language: "ar" | "en"): Promise<unknown>;
   };
   sessionStore: { history(): unknown; edit(id: string, patch: SessionEditPatch): void };
   // Bug 5's fallback lookup (ip-locate.ts), built in main.ts around the
@@ -342,6 +344,7 @@ function isDimension(value: unknown): value is number {
  *  as RECENT_TURNS_PER_DEVICE elsewhere: a phone reconnecting after a long
  *  gap gets a bounded catch-up, not the whole session's history. */
 export const TURNS_LIST_MAX = 50;
+const CONFIRM_ID_MAX = 64;
 
 /** A required string field of a collab:* payload. */
 function collabString(input: unknown, field: string): string {
@@ -406,8 +409,10 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
       // same leak input:send had before muting was per-turn rather than a
       // global flag. The desktop path calls handle with exactly its
       // original two arguments, unchanged.
+      // C1: and it is marked remote, so the brain's room tools that change who may reach this
+      // laptop refuse it and it can never confirm a pending action.
       if (origin.kind === "remote") {
-        await orchestrator.handle(text, language, { speakAloud: false });
+        await orchestrator.handle(text, language, { speakAloud: false, origin: "remote" });
       } else {
         await orchestrator.handle(text, language);
       }
@@ -416,6 +421,12 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
     // disconnected (ruling 10). Ignores its args like sessions:list above;
     // the renderer never calls this — it already gets turn:new live.
     "turns:list": () => orchestrator.transcript().slice(-TURNS_LIST_MAX),
+    // Desktop-only (I2): confirms the brain's pending action by the id its turn carried.
+    "brain:confirm": async ([id, language]) => {
+      if (typeof id !== "string" || id.length > CONFIRM_ID_MAX) return;
+      if (language !== "ar" && language !== "en") return;
+      await orchestrator.confirm(id, language);
+    },
     // Pulled on demand when the renderer's history panel opens, not
     // pushed — there is no live subscriber to keep in sync for a past-
     // sessions view, only a snapshot to render once per open.

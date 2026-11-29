@@ -43,6 +43,7 @@ import {
 import { renderProviders, wireProvidersPanel } from "./providers.js";
 import { sessionToAutoOpen } from "./session-auto-open.js";
 import { threadPaths } from "./link-layout.js";
+import { confirmButton } from "./turn-confirm.js";
 import {
   appendSessionOutput,
   claimVoice,
@@ -1266,6 +1267,9 @@ function renderTurn(turn: Turn): void {
   }
   text.textContent = turn.text;
   bubble.append(text);
+
+  const confirm = confirmButton(turn, (id, language) => window.jarvis.brainConfirm(id, language));
+  if (confirm !== undefined) bubble.append(confirm);
 
   const meta = [turn.agentId, turn.model].filter(Boolean).join(" › ");
   if (meta !== "") {

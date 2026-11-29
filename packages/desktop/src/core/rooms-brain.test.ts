@@ -87,8 +87,27 @@ describe("rooms-brain", () => {
 
   it("grantAgentChat writes exactly agent-chat through setRole", async () => {
     const d = deps();
-    await createBrainRooms(d).grantAgentChat({ login: "gaber", projectKey: KEY });
+    expect(await createBrainRooms(d).grantAgentChat({ login: "gaber", projectKey: KEY })).toBe(
+      "granted",
+    );
     expect(d.setRole).toHaveBeenCalledWith({ login: "gaber", projectId: KEY, role: "agent-chat" });
+  });
+
+  it("grantAgentChat reads the role when it writes: a role raised meanwhile is never lowered", async () => {
+    const d = deps();
+    const brain = createBrainRooms(d);
+    // Asked while the role was chat; the panel raised it to live-edit before the yes.
+    const before = brain.contact("gaber");
+    expect(before?.roles[KEY]).toBe("chat");
+    (d.contact("gaber") as Contact).roles[KEY] = "live-edit";
+    expect(await brain.grantAgentChat({ login: "gaber", projectKey: KEY })).toBe("already");
+    (d.contact("gaber") as Contact).roles[KEY] = "agent-chat";
+    expect(await brain.grantAgentChat({ login: "gaber", projectKey: KEY })).toBe("already");
+    // Removed or blocked meanwhile: nothing is written.
+    (d.contact("gaber") as Contact).state = "blocked";
+    expect(await brain.grantAgentChat({ login: "gaber", projectKey: KEY })).toBe("not-active");
+    expect(await brain.grantAgentChat({ login: "nobody", projectKey: KEY })).toBe("not-contact");
+    expect(d.setRole).not.toHaveBeenCalled();
   });
 
   it("contact exposes only the state, display login and roles", () => {
@@ -118,8 +137,10 @@ describe("rooms-brain", () => {
     let bound: ReturnType<typeof createBrainRooms> | undefined;
     const late = lateBrainRooms(() => bound);
     await expect(late.list()).rejects.toThrow("Rooms aren't ready yet");
+    expect(late.available?.()).toBe(false);
     expect(late.contact("gaber")).toBeUndefined();
     bound = createBrainRooms(deps());
+    expect(late.available?.()).toBe(true);
     expect(await late.projectKey("acme")).toBe(KEY);
     expect(late.contact("gaber")?.state).toBe("active");
   });

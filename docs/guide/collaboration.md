@@ -60,6 +60,14 @@ contact's role, their agents lose access at once and their Jarvis shows the room
 as not allowed (the history they already read stays readable). An agent that is
 already running keeps its old room list until you restart it.
 
+You can also ask Jarvis by voice or text to create a room, invite a contact,
+post to a room or report on one. Inviting a contact, and posting to a room a
+contact hosts, are never done in one go: Jarvis asks first ("Grant @gaber agent
+access to …? Say yes to confirm") and only acts on a plain "yes" (or "نعم")
+said or typed on the laptop within a minute, or on the Confirm button under
+its answer. Anything else cancels. Creating rooms and inviting people through
+Jarvis only work on the laptop, not from a paired phone.
+
 ## Rendezvous
 
 Two Jarvis installs find each other through a small **rendezvous** relay. It

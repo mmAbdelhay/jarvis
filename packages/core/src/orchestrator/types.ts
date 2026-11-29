@@ -20,6 +20,9 @@ export type Turn = {
   // that asked for it (ruling 10); absent for every desktop-originated
   // turn, including a desktop reply to a remote-origin input:send.
   replyTo?: string;
+  // Set on an assistant turn that asks the person to confirm an action (I2): the id the
+  // desktop's confirm button sends back. Only the latest one is ever live, for 60 seconds.
+  confirm?: string;
 };
 
 // `inputSchema` maps each input field name to a one-line description the
@@ -91,7 +94,16 @@ export type BrainRooms = {
   contact(
     login: string,
   ): { displayLogin: string; state: ContactState; roles: Record<string, Role> } | undefined;
-  grantAgentChat(input: { login: string; projectKey: string }): Promise<void>;
+  /** False while the rooms service is not bound yet (rooms then say they're unavailable). */
+  available?(): boolean;
+  /**
+   * Grants `agent-chat`, reading the contact's role at the moment of writing (I3): never lowers
+   * a role, never writes for a contact that is gone or not active.
+   */
+  grantAgentChat(input: {
+    login: string;
+    projectKey: string;
+  }): Promise<"granted" | "already" | "not-contact" | "not-active">;
   /** Posts as the person; throws when the message was not taken (nothing is queued). */
   post(input: { projectKey: string; host?: string; roomId: string; text: string }): Promise<void>;
 };

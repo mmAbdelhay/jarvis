@@ -185,6 +185,11 @@ describe("remote policy", () => {
     expect(isRemoteAllowed("rooms:messages")).toBe(true);
   });
 
+  it("keeps brain:confirm on the laptop: a phone never confirms a brain action (I2)", () => {
+    expect(CHANNEL_POLICY["brain:confirm"]).toBe("desktop-only");
+    expect(isRemoteAllowed("brain:confirm")).toBe(false);
+  });
+
   it.each([
     ["rooms:list", "never"],
     ["rooms:messages", "never"],

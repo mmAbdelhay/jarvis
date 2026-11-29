@@ -8,6 +8,7 @@ import { dirname } from "node:path";
 import { pathToFileURL } from "node:url";
 import { type CollabProject, type Contact, decide, normalizeLogin, roleFor } from "@jarvis/core";
 import type { CollabStore, PartylineMemberRow } from "@jarvis/platform";
+import { type ListedRoom, ROOM_TITLE_MAX, ROOMS_LISTED_MAX } from "./rooms-api.js";
 
 /** The slice of @jarvis/partyline-host's Partyline this service uses. */
 export type PartylineLike = {
@@ -42,19 +43,6 @@ export type PartylineModule = {
 export async function loadPartylineBundle(path: string): Promise<PartylineModule> {
   return (await import(pathToFileURL(path).href)) as PartylineModule;
 }
-
-/** One room in the list a contact may ask for (ctl room-list → room-rooms). `title` is the title
- *  it was created under through Jarvis (absent for a room an agent made). */
-export type ListedRoom = {
-  id: string;
-  lastSeq: number;
-  closed: boolean;
-  lastActivity: string;
-  title?: string;
-};
-/** At most this many rooms go to a contact, newest activity first (fits one ctl frame). */
-export const ROOMS_LISTED_MAX = 50;
-export const ROOM_TITLE_MAX = 80;
 
 export type JoinResult =
   | { ok: true; team: string; members: { name: string; token: string }[] }

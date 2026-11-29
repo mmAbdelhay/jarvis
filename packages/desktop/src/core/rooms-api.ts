@@ -7,6 +7,25 @@
 
 export type RoomMessage = { seq: number; from: string; text: string; at: number };
 
+/** One room in the list a contact may ask for (ctl room-list → room-rooms). `title` is the title
+ *  it was created under through Jarvis: absent for a room an agent made; at most ROOM_TITLE_MAX
+ *  characters, DISPLAY_CONTROLS stripped. */
+export type ListedRoom = {
+  id: string;
+  lastSeq: number;
+  closed: boolean;
+  lastActivity: string;
+  title?: string;
+};
+/** At most this many rooms go to a contact in one room-rooms (fits one ctl frame). */
+export const ROOMS_LISTED_MAX = 50;
+export const ROOM_TITLE_MAX = 80;
+/** C0/C1 controls, bidi marks, zero-width characters and the BOM: never in one line of text a
+ *  contact wrote (a name, a title). Message bodies keep newline and tab (see UNSAFE). */
+export const DISPLAY_CONTROLS =
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: stripping them is the point
+  /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
+
 export type TaskStatus = "open" | "claimed" | "done" | "confirmed";
 export type RoomTask = {
   number: number;

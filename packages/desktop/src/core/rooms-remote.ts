@@ -6,17 +6,20 @@
 import type { AgentConfig, Contact } from "@jarvis/core";
 import { normalizeLogin } from "@jarvis/core";
 import type { CollabStore } from "@jarvis/platform";
-import type { RoomListEntry, RoomReply } from "./collab-peer.js";
+import type { RoomReply } from "./collab-peer.js";
 import {
   type ApiResult,
   checkPostText,
   createRoomsApi,
+  DISPLAY_CONTROLS,
+  type ListedRoom,
   ROOM_ID,
+  ROOM_TITLE_MAX,
   type RoomMessage,
   type RoomsApi,
   type RoomTask,
 } from "./rooms-api.js";
-import type { HostedRoom } from "./rooms-host.js";
+import { type HostedRoom, memberName } from "./rooms-host.js";
 
 export { parseMessages, type RoomMessage, type RoomTask } from "./rooms-api.js";
 
@@ -54,9 +57,21 @@ export type RemoteRoom = {
 };
 export type RoomsUpdate = { rooms: RoomsListEntry[] };
 
-export type RoomTasksResult = { tasks: RoomTask[]; stale: boolean; status: RoomStatus };
+/** Who a member name in a room is, resolved here with memberName() (names can be hashed, so the
+ *  UI never guesses from a suffix): one of our contacts' person (`user`) or agent (`agent`). Only
+ *  names that appear in the result are listed. */
+export type RoomPerson = { name: string; login: string; kind: "user" | "agent" };
+export const ROOM_PEOPLE_MAX = 100;
+
+export type RoomTasksResult = {
+  tasks: RoomTask[];
+  people: RoomPerson[];
+  stale: boolean;
+  status: RoomStatus;
+};
 export type RoomMessagesResult = {
   messages: RoomMessage[];
+  people: RoomPerson[];
   /** Served from the cache because the host could not be reached (or no longer lets us in). */
   stale: boolean;
   status: RoomStatus;
@@ -70,6 +85,7 @@ export type RoomsRemoteDeps = {
   store: Pick<
     CollabStore,
     | "contact"
+    | "contacts"
     | "remoteRooms"
     | "putRemoteRoom"
     | "deleteRemoteRoom"
@@ -162,18 +178,15 @@ export type RoomsRemote = {
 };
 
 const PAGE = 200;
-const TITLE_MAX = 80;
-// C0/C1 controls and bidi/zero-width marks never go into a title.
-const TITLE_CONTROLS =
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: deliberately matches control code points to strip them.
-  /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
 
 /** A room title as a person typed it: controls stripped, trimmed, 1..80 characters. */
 export function checkTitle(title: unknown): string {
   if (typeof title !== "string") throw new Error("Title is required");
-  const clean = title.replace(TITLE_CONTROLS, "").trim();
+  const clean = title.replace(DISPLAY_CONTROLS, "").trim();
   if (clean === "") throw new Error("Title is required");
-  if (clean.length > TITLE_MAX) throw new Error(`Title is longer than ${TITLE_MAX} characters`);
+  if (clean.length > ROOM_TITLE_MAX) {
+    throw new Error(`Title is longer than ${ROOM_TITLE_MAX} characters`);
+  }
   return clean;
 }
 
@@ -193,7 +206,7 @@ export function createRoomsRemote(deps: RoomsRemoteDeps): RoomsRemote {
   type Pending = { resolve(o: JoinOutcome): void; timer: ReturnType<typeof setTimeout> };
   const pending = new Map<string, Pending>();
   /** The host's rooms per (host, project), from its last room-rooms (memory only). */
-  const listed = new Map<string, RoomListEntry[]>();
+  const listed = new Map<string, ListedRoom[]>();
   const lastAsked = new Map<string, number>();
   let closed = false;
 
@@ -352,12 +365,39 @@ export function createRoomsRemote(deps: RoomsRemoteDeps): RoomsRemote {
     );
   }
 
+  /** The contacts' people and agents among `names` (at most ROOM_PEOPLE_MAX). */
+  function people(names: Iterable<string | undefined>): RoomPerson[] {
+    const wanted = new Set<string>();
+    for (const n of names) if (n !== undefined) wanted.add(n);
+    const out: RoomPerson[] = [];
+    if (wanted.size === 0) return out;
+    for (const c of deps.store.contacts()) {
+      for (const kind of ["user", "agent"] as const) {
+        const name = memberName(c.login, kind);
+        if (wanted.has(name) && out.length < ROOM_PEOPLE_MAX) {
+          out.push({ name, login: c.displayLogin, kind });
+        }
+      }
+    }
+    return out;
+  }
+
   async function messages(input: {
     projectKey: string;
     host?: string;
     roomId: string;
     since?: number;
   }): Promise<RoomMessagesResult> {
+    const out = await readMessages(input);
+    return { ...out, people: people(out.messages.map((m) => m.from)) };
+  }
+
+  async function readMessages(input: {
+    projectKey: string;
+    host?: string;
+    roomId: string;
+    since?: number;
+  }): Promise<Omit<RoomMessagesResult, "people">> {
     if (!ROOM_ID.test(input.roomId)) throw new Error("Invalid room id");
     const since = input.since ?? 0;
     if (!Number.isSafeInteger(since) || since < 0) throw new Error("Invalid since");
@@ -496,6 +536,15 @@ export function createRoomsRemote(deps: RoomsRemoteDeps): RoomsRemote {
     host?: string;
     roomId: string;
   }): Promise<RoomTasksResult> {
+    const out = await readTasks(input);
+    return { ...out, people: people(out.tasks.flatMap((t) => [t.holder, t.createdBy])) };
+  }
+
+  async function readTasks(input: {
+    projectKey: string;
+    host?: string;
+    roomId: string;
+  }): Promise<Omit<RoomTasksResult, "people">> {
     if (!ROOM_ID.test(input.roomId)) throw new Error("Invalid room id");
     await knownProject(input.projectKey);
     if (input.host === undefined) {

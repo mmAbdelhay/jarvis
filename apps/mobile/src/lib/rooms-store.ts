@@ -42,6 +42,8 @@ export type RoomTask = {
   holder?: string;
 };
 export type Selected = { projectKey: string; host?: string; roomId: string; title: string };
+/** A member name the laptop resolved (memberName(), which may hash) to a contact's person or agent. */
+export type RoomPerson = { name: string; login: string; kind: "user" | "agent" };
 
 export type RoomsState = {
   phase: "idle" | "loading" | "ready";
@@ -51,6 +53,9 @@ export type RoomsState = {
   selected?: Selected;
   messages: RoomMessage[];
   tasks: RoomTask[];
+  people: RoomPerson[];
+  /** The selected room's unsent text; each room keeps its own. */
+  draft: string;
   stale: boolean;
   status: RoomStatus;
   posting: boolean;
@@ -67,7 +72,8 @@ export type RoomsStore = {
   close(): void;
   refresh(): void;
   select(room: Selected | undefined): void;
-  /** Resolves true when posted (the screen then clears its draft). Nothing is queued. */
+  setDraft(text: string): void;
+  /** Resolves true when posted (and clears that room's draft). Nothing is queued. */
   post(text: string): Promise<boolean>;
 };
 
@@ -79,6 +85,8 @@ const STATUSES = new Set<string>(["ready", "host-offline", "not-allowed"]);
 const TASK_STATUSES = new Set<string>(["open", "claimed", "done", "confirmed"]);
 const MAX_ROOMS = 200;
 const MAX_LIST = 200;
+const MAX_PEOPLE = 100;
+const LOGIN = /^[A-Za-z0-9-]{1,39}$/;
 const DROP_PATTERN = /[\u{061C}\u{200B}-\u{200F}\u{202A}-\u{202E}\u{2060}-\u{2069}\u{FEFF}]/gu;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: deliberately matches control code points to strip them.
 const FOLD_PATTERN = /[\x00-\x1F\x7F-\x9F\s]+/g;
@@ -96,21 +104,39 @@ export function cleanBody(raw: string): string {
   return raw.replace(DROP_PATTERN, "").replace(BODY_CONTROLS, "").slice(0, MAX_POST);
 }
 
-/** R-A2-1 names, the same rule as the desktop panel: `host.user` is the hosting Jarvis's person,
- *  `<login>-user` a contact's person, `<login>-agent` a contact's agent. `meLabel` is the
- *  translated "me". */
+/** R-A2-1 names, the same rule as the desktop panel: `host.user` is the hosting Jarvis's person;
+ *  a contact's person or agent is whatever the laptop resolved into `people` (never guessed from
+ *  a suffix). `meLabel` and `agentLabel` are translated. */
 export function displayName(
   sender: string,
   host: string | undefined,
   me: string | undefined,
   meLabel: string,
+  people: readonly RoomPerson[] = [],
+  agentLabel = "agent",
 ): string {
   if (me !== undefined && sender === me) return meLabel;
   if (sender === "host.user") return host === undefined ? meLabel : `@${host}`;
-  if (sender.endsWith("-user") && sender.length > 5) return `@${sender.slice(0, -5)}`;
-  if (sender.endsWith("-agent") && sender.length > 6) return `@${sender}`;
+  const p = people.find((x) => x.name === sender);
+  if (p !== undefined) return p.kind === "user" ? `@${p.login}` : `@${p.login} (${agentLabel})`;
   return sender;
 }
+
+/** `people` from a messages/tasks result: absent → none; anything malformed → undefined. */
+export function parsePeople(v: unknown): RoomPerson[] | undefined {
+  if (v === undefined) return [];
+  if (!Array.isArray(v) || v.length > MAX_PEOPLE) return undefined;
+  const out: RoomPerson[] = [];
+  for (const p of v) {
+    if (!isRecord(p) || typeof p.name !== "string" || !MEMBER.test(p.name)) return undefined;
+    if (typeof p.login !== "string" || !LOGIN.test(p.login)) return undefined;
+    if (p.kind !== "user" && p.kind !== "agent") return undefined;
+    out.push({ name: p.name, login: p.login, kind: p.kind });
+  }
+  return out;
+}
+
+const draftKey = (sel: Selected): string => `${sel.host ?? ""}\n${sel.roomId}`;
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
@@ -176,9 +202,13 @@ export function parseRoomsUpdate(v: unknown): ProjectRooms[] | undefined {
 
 export function parseMessagesResult(
   v: unknown,
-): { messages: RoomMessage[]; stale: boolean; status: RoomStatus } | undefined {
+):
+  | { messages: RoomMessage[]; people: RoomPerson[]; stale: boolean; status: RoomStatus }
+  | undefined {
   if (!isRecord(v) || !Array.isArray(v.messages) || typeof v.stale !== "boolean") return undefined;
   if (typeof v.status !== "string" || !STATUSES.has(v.status)) return undefined;
+  const people = parsePeople(v.people);
+  if (people === undefined) return undefined;
   const messages: RoomMessage[] = [];
   for (const m of v.messages.slice(0, MAX_LIST)) {
     if (!isRecord(m) || typeof m.seq !== "number" || !Number.isSafeInteger(m.seq)) return undefined;
@@ -187,11 +217,15 @@ export function parseMessagesResult(
     }
     messages.push({ seq: m.seq, from: cleanLine(m.from, 40), text: cleanBody(m.text), at: m.at });
   }
-  return { messages, stale: v.stale, status: v.status as RoomStatus };
+  return { messages, people, stale: v.stale, status: v.status as RoomStatus };
 }
 
-export function parseTasksResult(v: unknown): RoomTask[] | undefined {
+export function parseTasksResult(
+  v: unknown,
+): { tasks: RoomTask[]; people: RoomPerson[] } | undefined {
   if (!isRecord(v) || !Array.isArray(v.tasks)) return undefined;
+  const people = parsePeople(v.people);
+  if (people === undefined) return undefined;
   const out: RoomTask[] = [];
   for (const t of v.tasks.slice(0, MAX_LIST)) {
     if (!isRecord(t) || typeof t.number !== "number" || !Number.isSafeInteger(t.number)) {
@@ -207,7 +241,7 @@ export function parseTasksResult(v: unknown): RoomTask[] | undefined {
       ...(typeof t.holder === "string" ? { holder: cleanLine(t.holder, 40) } : {}),
     });
   }
-  return out;
+  return { tasks: out, people };
 }
 
 export function createRoomsStore(deps: {
@@ -226,10 +260,13 @@ export function createRoomsStore(deps: {
     unavailable: false,
     messages: [],
     tasks: [],
+    people: [],
+    draft: "",
     stale: false,
     status: "ready",
     posting: false,
   };
+  const drafts = new Map<string, string>();
   let visible = false;
   let attached = false;
   let generation = 0;
@@ -253,6 +290,8 @@ export function createRoomsStore(deps: {
       if (!attached) return;
       const rooms = parseRoomsUpdate(payload);
       if (rooms) setState({ rooms, unavailable: false });
+      // Something changed on the laptop: the task board is read again (polls don't).
+      if (state.selected !== undefined) void loadTasks(state.selected);
     });
     deps.client.subscribe("rooms:update");
     unsubscribeState = deps.client.onState((s) => {
@@ -297,14 +336,31 @@ export function createRoomsStore(deps: {
     roomId: sel.roomId,
   });
 
-  async function load(sel: Selected, since: number): Promise<void> {
+  const mergePeople = (more: RoomPerson[]): RoomPerson[] => {
+    const known = new Map(state.people.map((p) => [p.name, p]));
+    for (const p of more) known.set(p.name, p);
+    return [...known.values()].slice(-MAX_PEOPLE * 2);
+  };
+
+  async function loadTasks(sel: Selected): Promise<void> {
     const gen = generation;
-    const [m, t] = await Promise.all([
-      deps.client.call("rooms:messages", [since === 0 ? where(sel) : { ...where(sel), since }], {
-        whenNotOpen: "reject",
-      }),
-      deps.client.call("rooms:tasks", [where(sel)], { whenNotOpen: "reject" }),
-    ]);
+    const t = await deps.client.call("rooms:tasks", [where(sel)], { whenNotOpen: "reject" });
+    if (!attached || gen !== generation || state.selected !== sel) return;
+    const parsed = t.ok ? parseTasksResult(t.value) : undefined;
+    if (parsed !== undefined) {
+      setState({ tasks: parsed.tasks, people: mergePeople(parsed.people) });
+    }
+  }
+
+  /** Messages since `since`; the task board only on a fresh read (since 0), not on every poll. */
+  async function load(sel: Selected, since: number): Promise<void> {
+    if (since === 0) void loadTasks(sel);
+    const gen = generation;
+    const m = await deps.client.call(
+      "rooms:messages",
+      [since === 0 ? where(sel) : { ...where(sel), since }],
+      { whenNotOpen: "reject" },
+    );
     if (!attached || gen !== generation || state.selected !== sel) return;
     const parsed = m.ok ? parseMessagesResult(m.value) : undefined;
     if (parsed === undefined) {
@@ -316,12 +372,11 @@ export function createRoomsStore(deps: {
       since === 0
         ? parsed.messages
         : [...state.messages, ...parsed.messages.filter((x) => x.seq > last)];
-    const tasks = t.ok ? parseTasksResult(t.value) : undefined;
     setState({
       messages,
+      people: mergePeople(parsed.people),
       stale: parsed.stale,
       status: parsed.status,
-      ...(tasks === undefined ? {} : { tasks }),
     });
   }
 
@@ -364,10 +419,17 @@ export function createRoomsStore(deps: {
       if (attached) loadAll();
     },
     select(room) {
+      const prev = state.selected;
+      if (prev !== undefined) {
+        if (state.draft === "") drafts.delete(draftKey(prev));
+        else drafts.set(draftKey(prev), state.draft);
+      }
       setState({
         selected: room,
+        draft: room === undefined ? "" : (drafts.get(draftKey(room)) ?? ""),
         messages: [],
         tasks: [],
+        people: [],
         stale: false,
         status: "ready",
         postError: undefined,
@@ -375,6 +437,9 @@ export function createRoomsStore(deps: {
         error: undefined,
       });
       if (room !== undefined && attached) void load(room, 0);
+    },
+    setDraft(text) {
+      setState({ draft: text });
     },
     async post(text) {
       const sel = state.selected;
@@ -397,7 +462,11 @@ export function createRoomsStore(deps: {
         });
         return false;
       }
-      setState({ posting: false });
+      if (state.selected === sel && state.draft === text) setState({ posting: false, draft: "" });
+      else {
+        if (drafts.get(draftKey(sel)) === text) drafts.delete(draftKey(sel));
+        setState({ posting: false });
+      }
       if (attached && state.selected === sel) await load(sel, state.messages.at(-1)?.seq ?? 0);
       return true;
     },

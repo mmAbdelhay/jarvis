@@ -580,6 +580,7 @@ describe("rooms join, status and messages", () => {
     // No team yet: nothing to read and nothing started.
     expect(await r.messages({ projectKey: KEY, roomId: ROOM })).toEqual({
       messages: [],
+      people: [],
       stale: false,
       status: "ready",
     });
@@ -635,6 +636,13 @@ describe("rooms join, status and messages", () => {
     expect(tasks.tasks.map((t) => [t.number, t.status, t.title, t.createdBy])).toEqual([
       [1, "open", "ship it", "gaber-agent"],
     ]);
+    // Names resolve through memberName() for known contacts only (here: none named gaber).
+    expect(out.people).toEqual([]);
+    w.guest.store.upsertContact({ ...contact("gaber", GM, {}), displayLogin: "GaBer" });
+    const again = await w.guest.remote.messages({ projectKey: KEY, host: "host", roomId: room });
+    expect(again.people).toEqual([{ name: "gaber-user", login: "GaBer", kind: "user" }]);
+    const t2 = await w.guest.remote.tasks({ projectKey: KEY, host: "host", roomId: room });
+    expect(t2.people).toEqual([{ name: "gaber-agent", login: "GaBer", kind: "agent" }]);
   });
 
   it("refuses a bad post before sending, and never queues one for an offline host", async () => {

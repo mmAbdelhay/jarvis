@@ -133,7 +133,7 @@ describe.skipIf(WINDOWS)("rooms UI A2, two daemons over a real rendezvous and We
     ])) as { roomId: string };
     expect(roomId).toMatch(/^[0-9a-f]{32}$/);
 
-    // 2. B joins, and its list learns A's room through the room index.
+    // 2. B joins, and its list learns A's room through room-list / room-rooms.
     const joined = await until(
       () =>
         at("bob").invoke("rooms:join", [{ projectKey: KEY, host: "alice" }]) as Promise<{

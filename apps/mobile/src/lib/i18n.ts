@@ -668,6 +668,7 @@ export const STRINGS = {
   "rooms.closed": { en: "closed", ar: "مغلقة" },
   "rooms.untitled": { en: "(untitled)", ar: "(بلا عنوان)" },
   "rooms.me": { en: "me", ar: "أنا" },
+  "rooms.agent": { en: "agent", ar: "وكيل" },
   "rooms.back": { en: "All rooms", ar: "كل الغرف" },
   "rooms.tasks": { en: "Tasks ({count})", ar: "المهام ({count})" },
   "rooms.blocked": { en: "blocked", ar: "متوقفة" },

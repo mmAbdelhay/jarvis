@@ -8,6 +8,12 @@
 import { type Contact, decideIncomingRequest, normalizeLogin, transition } from "@jarvis/core";
 import { memberName } from "./rooms-host.js";
 import {
+  DISPLAY_CONTROLS,
+  type ListedRoom,
+  ROOM_TITLE_MAX,
+  ROOMS_LISTED_MAX,
+} from "./rooms-api.js";
+import {
   createPeerLinks,
   createRendezvousClient,
   type DeviceKey,
@@ -46,17 +52,8 @@ export type PeerUpdate =
 export type RoomJoinReply =
   | { ok: true; team: string; members: { name: string; token: string }[] }
   | { ok: false; reason: "no-role" | "no-project" };
-/** One room in a room-rooms answer. `title` (A2) is the title the host created it under: absent
- *  when it has none; at most 80 characters, controls stripped. */
-export type RoomListEntry = {
-  id: string;
-  lastSeq: number;
-  closed: boolean;
-  lastActivity: string;
-  title?: string;
-};
 export type RoomListReply =
-  | { ok: true; rooms: RoomListEntry[] }
+  | { ok: true; rooms: ListedRoom[] }
   | { ok: false; reason: "no-role" | "no-project" };
 export type RoomReply = Extract<Ctl, { t: "room-joined" | "room-denied" | "room-rooms" }>;
 
@@ -200,7 +197,7 @@ type Ctl =
     }
   | { t: "room-denied"; project: string; reason: "no-role" | "no-project" }
   | { t: "room-list"; project: string }
-  | { t: "room-rooms"; project: string; rooms: RoomListEntry[] };
+  | { t: "room-rooms"; project: string; rooms: ListedRoom[] };
 
 /** `host/owner/repo` as projectKeyFromRemote writes it: lowercase, no dot segments. */
 const PROJECT_KEY = /^[a-z0-9._-]+(?:\/[a-z0-9._-]+)+$/;
@@ -210,8 +207,6 @@ const ROOM_TOKEN = /^[0-9a-f]{64}$/;
 /** One agent identity per contact (`<login>-agent`, all its agents post as it), plus optionally
  *  the person (`<login>-user`, R-A2-1): first the agent, then the person. */
 const MAX_ROOM_MEMBERS = 2;
-const MAX_LISTED_ROOMS = 50;
-const MAX_ROOM_TITLE = 80;
 const ROOM_ID = /^[0-9a-f]{32}$/;
 
 function parseProject(v: unknown): string | undefined {
@@ -219,9 +214,9 @@ function parseProject(v: unknown): string | undefined {
   return v.split("/").some((seg) => seg === "." || seg === "..") ? undefined : v;
 }
 
-function parseListedRooms(v: unknown): RoomListEntry[] | undefined {
-  if (!Array.isArray(v) || v.length > MAX_LISTED_ROOMS) return undefined;
-  const out: RoomListEntry[] = [];
+function parseListedRooms(v: unknown): ListedRoom[] | undefined {
+  if (!Array.isArray(v) || v.length > ROOMS_LISTED_MAX) return undefined;
+  const out: ListedRoom[] = [];
   for (const r of v) {
     if (!isObject(r)) return undefined;
     const keys = Object.keys(r).sort().join(",");
@@ -239,7 +234,7 @@ function parseListedRooms(v: unknown): RoomListEntry[] | undefined {
     if (typeof closed !== "boolean") return undefined;
     if (typeof lastActivity !== "string" || lastActivity.length > 40) return undefined;
     if (Number.isNaN(Date.parse(lastActivity))) return undefined;
-    if (title !== undefined && (typeof title !== "string" || title.length > MAX_ROOM_TITLE)) {
+    if (title !== undefined && (typeof title !== "string" || title.length > ROOM_TITLE_MAX)) {
       return undefined;
     }
     const clean = typeof title === "string" ? title.replace(DISPLAY_CONTROLS, "").trim() : "";
@@ -261,11 +256,6 @@ function parseRoomMembers(v: unknown): { name: string; token: string }[] | undef
   }
   return out;
 }
-
-// C0/C1 controls and bidi/zero-width marks: never shown from a contact's name.
-const DISPLAY_CONTROLS =
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: deliberately matches control code points to strip them.
-  /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
@@ -883,7 +873,7 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
           const r = await deps.rooms?.list?.(c, msg.project);
           if (r === undefined) return;
           reply = r.ok
-            ? { t: "room-rooms", project: msg.project, rooms: r.rooms.slice(0, MAX_LISTED_ROOMS) }
+            ? { t: "room-rooms", project: msg.project, rooms: r.rooms.slice(0, ROOMS_LISTED_MAX) }
             : { t: "room-denied", project: msg.project, reason: r.reason };
         } catch {
           reply = { t: "room-denied", project: msg.project, reason: "no-project" };

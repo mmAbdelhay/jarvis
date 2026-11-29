@@ -209,7 +209,7 @@ describe("handleUtterance", () => {
     });
 
     // [bite-proof: pass speakAloud:true for remote]
-    it("remote origin calls handle(text, language, { speakAloud: false, replyTo })", async () => {
+    it("remote origin calls handle(text, language, { speakAloud: false, replyTo, origin: remote })", async () => {
       const { deps } = fakeDeps();
       const { answered } = await handleUtterance(
         request({ origin: { kind: "remote", replyTo: "turn-9" } }),
@@ -219,6 +219,7 @@ describe("handleUtterance", () => {
       expect(deps.orchestrator.handle).toHaveBeenCalledWith("hello", "en", {
         speakAloud: false,
         replyTo: "turn-9",
+        origin: "remote",
       });
     });
 

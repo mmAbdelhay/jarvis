@@ -12,6 +12,7 @@ import { createRpcClient } from "./rpc-client";
 import {
   createRoomsStore,
   displayName,
+  parsePeople,
   parseMessagesResult,
   parseRoomsUpdate,
   POLL_MS,
@@ -205,7 +206,7 @@ describe("rooms-store", () => {
     expect(store.get()).toMatchObject({ unavailable: true, error: "rooms.err.list" });
   });
 
-  it("select loads messages and tasks; the poll asks only for newer messages", async () => {
+  it("select loads messages and tasks; the poll asks only for newer messages, a push for tasks", async () => {
     const { store, socket, t2 } = await openLoaded();
     store.select(SEL);
     await flush();
@@ -227,8 +228,34 @@ describe("rooms-store", () => {
       { projectKey: SEL.projectKey, host: "gaber", roomId: SEL.roomId, since: 1 },
     ]);
     await answer(socket, "rooms:messages", messages([{ seq: 2, from: "me-user", text: "yo" }]), 1);
-    await answer(socket, "rooms:tasks", { tasks: [], stale: false, status: "ready" }, 1);
     expect(store.get().messages.map((m) => m.seq)).toEqual([1, 2]);
+    expect(reqs(socket, "rooms:tasks")).toHaveLength(1);
+    await push(socket, LIST);
+    expect(reqs(socket, "rooms:tasks")).toHaveLength(2);
+    await answer(socket, "rooms:tasks", { tasks: [], stale: false, status: "ready" }, 1);
+    expect(store.get().tasks).toEqual([]);
+  });
+
+  it("keeps a draft per room and clears only the posted room's draft", async () => {
+    const { store, socket } = await openLoaded();
+    const other: Selected = { ...SEL, roomId: "c".repeat(32) };
+    store.select(SEL);
+    store.setDraft("for gaber");
+    store.select(other);
+    expect(store.get().draft).toBe("");
+    store.setDraft("for other");
+    store.select(SEL);
+    expect(store.get().draft).toBe("for gaber");
+    await flush();
+    const p = store.post("for gaber");
+    await flush();
+    await answer(socket, "rooms:post", { seq: 1 });
+    const reads = reqs(socket, "rooms:messages").length;
+    await answer(socket, "rooms:messages", messages([]), reads - 1);
+    expect(await p).toBe(true);
+    expect(store.get().draft).toBe("");
+    store.select(other);
+    expect(store.get().draft).toBe("for other");
   });
 
   it("offline and not-allowed states come from the read", async () => {
@@ -270,7 +297,6 @@ describe("rooms-store", () => {
       messages([{ seq: 1, from: "me-user", text: "again" }]),
       1,
     );
-    await answer(socket, "rooms:tasks", { tasks: [], stale: false, status: "ready" }, 1);
     expect(await p2).toBe(true);
     expect(store.get().postError).toBeUndefined();
     expect(store.get().messages).toHaveLength(1);
@@ -352,14 +378,32 @@ describe("rooms parsing", () => {
     expect(parsed?.messages[0]).toMatchObject({ from: "ab", text: "xy\nz" });
   });
 
-  it("displayName mirrors the desktop rule", () => {
+  it("displayName mirrors the desktop rule: people come from the laptop, never a suffix", () => {
     const me = t("en", "rooms.me");
+    const people = [
+      { name: "sara-user", login: "Sara", kind: "user" as const },
+      { name: "sara-agent-1a2b3c", login: "Sara", kind: "agent" as const },
+    ];
+    const agent = t("ar", "rooms.agent");
     expect(displayName("host.user", undefined, undefined, me)).toBe("me");
     expect(displayName("host.user", "gaber", "me-user", me)).toBe("@gaber");
     expect(displayName("me-user", "gaber", "me-user", me)).toBe("me");
-    expect(displayName("sara-user", "gaber", "me-user", me)).toBe("@sara");
-    expect(displayName("sara-agent", "gaber", "me-user", me)).toBe("@sara-agent");
+    expect(displayName("sara-user", "gaber", "me-user", me, people)).toBe("@Sara");
+    expect(displayName("sara-agent-1a2b3c", "gaber", "me-user", me, people, agent)).toBe(
+      `@Sara (${agent})`,
+    );
+    expect(displayName("evil-user", "gaber", "me-user", me, people)).toBe("evil-user");
     expect(displayName("partyline", undefined, undefined, me)).toBe("partyline");
+  });
+
+  it("people are validated strictly; absent means none", () => {
+    expect(parsePeople(undefined)).toEqual([]);
+    expect(parsePeople([{ name: "a-user", login: "A", kind: "user" }])).toHaveLength(1);
+    expect(parsePeople([{ name: "a-user", login: "A b", kind: "user" }])).toBeUndefined();
+    expect(parsePeople([{ name: "A-user", login: "A", kind: "user" }])).toBeUndefined();
+    expect(parsePeople([{ name: "a-user", login: "A", kind: "admin" }])).toBeUndefined();
+    expect(parsePeople(Array(101).fill({ name: "a", login: "a", kind: "user" }))).toBeUndefined();
+    expect(parseMessagesResult({ ...messages([]), people: "x" })).toBeUndefined();
   });
 
   it("the banners are the plan's fixed copy in en and ar", () => {

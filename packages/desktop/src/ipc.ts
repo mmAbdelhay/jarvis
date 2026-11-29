@@ -368,6 +368,8 @@ export type RendererApi = {
   installPrerequisite(id: string): Promise<{ ok: boolean; detail?: string }>;
   onInstallOutput(cb: (chunk: string) => void): void;
   send(text: string, language: "ar" | "en"): Promise<void>;
+  /** Confirms the brain's pending action `id` (a turn's `confirm`). Desktop-only. */
+  brainConfirm(id: string, language: "ar" | "en"): Promise<void>;
   // Drives the exact same start/stop path as the Alt+Space / Alt+Shift+Space
   // global hotkey — the renderer's mic button is a second control on one
   // voice implementation, not a separate click-to-talk feature.

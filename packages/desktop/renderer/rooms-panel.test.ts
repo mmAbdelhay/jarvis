@@ -71,6 +71,7 @@ function makeApi(initial: RoomsUpdate = update()) {
       },
       { seq: 2, from: "host.user", text: "looks good", at: Date.UTC(2026, 0, 1, 10, 3) },
     ],
+    people: [{ name: "gaber-agent", login: "Gaber", kind: "agent" }],
     stale: false,
     status: "ready",
   };
@@ -90,6 +91,7 @@ function makeApi(initial: RoomsUpdate = update()) {
           createdBy: "host.claude",
         },
       ],
+      people: [],
       stale: false,
       status: "ready" as const,
     })),
@@ -144,13 +146,22 @@ const roomRow = (title: string) => byText(".rooms-room", title);
 const composer = () => root.querySelector<HTMLTextAreaElement>(".rooms-post textarea");
 
 describe("displayName", () => {
-  it("shows me, @login for a person and @login-agent for an agent", () => {
+  it("shows me, and @login for a person or agent the daemon resolved", () => {
+    const people = [
+      { name: "gaber-user", login: "gaber", kind: "user" as const },
+      { name: "sara-agent-1a2b3c", login: "Sara", kind: "agent" as const },
+    ];
     expect(displayName("host.user", undefined)).toBe("me");
     expect(displayName("host.user", "gaber")).toBe("@gaber");
     expect(displayName("me-user", "gaber", "me-user")).toBe("me");
-    expect(displayName("gaber-user", undefined)).toBe("@gaber");
-    expect(displayName("gaber-agent", undefined)).toBe("@gaber-agent");
+    expect(displayName("gaber-user", undefined, undefined, people)).toBe("@gaber");
+    expect(displayName("sara-agent-1a2b3c", undefined, undefined, people)).toBe("@Sara (agent)");
     expect(displayName("host.claude", undefined)).toBe("host.claude");
+  });
+
+  it("never guesses a person from a -user suffix", () => {
+    expect(displayName("evil-user", undefined)).toBe("evil-user");
+    expect(displayName("gaber-agent", undefined)).toBe("gaber-agent");
   });
 });
 
@@ -244,7 +255,7 @@ describe("rooms panel detail", () => {
     expect(api.roomsMessages).toHaveBeenCalledWith({ projectKey: KEY, roomId: R1 });
     expect(api.roomsTasks).toHaveBeenCalledWith({ projectKey: KEY, roomId: R1 });
     const lines = [...root.querySelectorAll(".rooms-message")].map((m) => m.textContent);
-    expect(lines[0]).toMatch(/^\[\d\d:\d\d\] @gaber-agent: pushed the migration$/);
+    expect(lines[0]).toMatch(/^\[\d\d:\d\d\] @Gaber \(agent\): pushed the migration$/);
     expect(lines[1]).toMatch(/^\[\d\d:\d\d\] me: looks good$/);
     expect(root.textContent).not.toContain("ship it");
     byText("button", "Tasks (1)").click();
@@ -264,6 +275,7 @@ describe("rooms panel detail", () => {
     const h = makeApi();
     h.api.roomsMessages.mockResolvedValue({
       messages: [],
+      people: [],
       stale: true,
       status: "host-offline",
     });
@@ -324,6 +336,28 @@ describe("rooms panel detail", () => {
     expect(composer()).toBe(box);
     expect(box.value).toBe("half typed");
     expect(document.activeElement).toBe(box);
+  });
+
+  it("keeps a draft per room: switching rooms never carries text across", async () => {
+    const { api } = await mount();
+    roomRow("design-sync").click();
+    await flush();
+    const box = composer();
+    if (!box) throw new Error("no composer");
+    box.value = "for design";
+    roomRow("api-review").click();
+    await flush();
+    expect(box.value).toBe("");
+    byText("button", "Send").click();
+    await flush();
+    expect(api.roomsPost).not.toHaveBeenCalled();
+    box.value = "for api";
+    roomRow("design-sync").click();
+    await flush();
+    expect(box.value).toBe("for design");
+    roomRow("api-review").click();
+    await flush();
+    expect(box.value).toBe("for api");
   });
 
   it("polls the selected room for new messages", async () => {
