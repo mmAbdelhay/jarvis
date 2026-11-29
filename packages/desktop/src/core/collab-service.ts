@@ -85,7 +85,7 @@ export type CollabService = {
   /** The live PeerLink to a contact's mailbox, dialling when needed (rooms member proxy). */
   link(mbox: string): Promise<PeerLink>;
   /** See CollabPeer.isOnline. */
-  isOnline(mbox: string): boolean;
+  isOnline(link: PeerLink): boolean;
 };
 
 export type CollabServiceDeps = {
@@ -548,7 +548,7 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
       if (profile) await peer.start();
     },
     link: (mbox) => peer.link(mbox),
-    isOnline: (mbox) => peer.isOnline(mbox),
+    isOnline: (link) => peer.isOnline(link),
     async stop() {
       peer.stop();
       await peer.drain();

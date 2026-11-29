@@ -2096,11 +2096,11 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   }
   let roomsMemberLink: (mbox: string) => ReturnType<typeof collab.link> = () =>
     Promise.reject(new Error("collab-not-ready"));
-  let roomsMemberOnline: (mbox: string) => boolean = () => false;
+  let roomsMemberOnline: (link: Parameters<typeof collab.isOnline>[0]) => boolean = () => false;
   const roomsMember = createRoomsMember({
     store: collabStore,
     link: (mbox) => roomsMemberLink(mbox),
-    isOnline: (mbox) => roomsMemberOnline(mbox),
+    isOnline: (link) => roomsMemberOnline(link),
     log: (line) => console.error(`[collab] ${line}`),
   });
   const projectKeyOf = async (path: string): Promise<string | undefined> => {
@@ -2175,7 +2175,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     notifyRequest: (login) => notifyCollab(`@${login} wants to connect`),
   });
   roomsMemberLink = (mbox) => collab.link(mbox);
-  roomsMemberOnline = (mbox) => collab.isOnline(mbox);
+  roomsMemberOnline = (link) => collab.isOnline(link);
   // Already signed in from a previous run: reconnect without waiting for the UI.
   void collab.start().catch((error: unknown) => {
     console.error(`[collab] start failed: ${errorMessage(error)}`);

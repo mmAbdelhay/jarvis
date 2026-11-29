@@ -1,12 +1,22 @@
 // Host end of the room tunnel: every non-stranger PeerLink gets a `pl:<our mbox>` channel (one
-// label per direction, named after the serving side), and each stream the member opens is piped
-// to our own partyline port on loopback and nowhere else (the open frame carries no address). The
-// contact's role is re-checked on every open; the first request line of a stream is read to tag it
-// with its team, so a revoke on one project resets only that project's streams. No Electron imports.
+// label per direction, named after the serving side). Each stream the member opens is parsed by
+// Node's own HTTP parser, and EVERY request and upgrade on it is checked before it is forwarded
+// to our own partyline port on loopback (the only port ever dialled; the open frame carries no
+// address). `/t/<team>/...` must be a websocket upgrade for a team the contact may join, and tags
+// the stream so a revoke on that project resets it; untagged paths (/mcp, /api) are plain
+// requests and may never upgrade. No Electron imports.
+import {
+  Agent,
+  createServer as createHttpServer,
+  type IncomingMessage,
+  request as httpRequest,
+  type ServerResponse,
+} from "node:http";
 import { connect as netConnect, type Socket } from "node:net";
+import { Duplex } from "node:stream";
 import { type CollabProject, decide, normalizeLogin, roleFor } from "@jarvis/core";
 import type { CollabStore, PeerLink, TunnelEnd, TunnelStream } from "@jarvis/platform";
-import { createTunnelEnd, pipeTcp } from "@jarvis/platform";
+import { createTunnelEnd } from "@jarvis/platform";
 import type { RoomsHost } from "./rooms-host.js";
 
 export type RoomsTunnelHostDeps = {
@@ -31,11 +41,42 @@ export type RoomsTunnelHost = {
  *  for each other never share a channel (each channel has exactly one host end). */
 export const tunnelLabel = (servingMbox: string): string => `pl:${servingMbox}`;
 
-const MAX_HEAD = 8 * 1024;
-const TEAM_PATH = /^\/t\/([^/?#]+)(?:[/?#]|$)/;
+const TEAM_PATH = /^\/t\/([^/?#]+)\/./;
+/** Bytes one stream may leave unread before it is reset (also bounds what piles up while the
+ *  project list is awaited). */
+const MAX_PENDING = 1024 * 1024;
 
 type Tracked = { stream: TunnelStream; team?: string };
 type Entry = { tunnel: TunnelEnd; streams: Set<Tracked> };
+
+/** A tunnel stream as a socket-like Duplex, so Node's HTTP parser can read it. */
+function asSocket(stream: TunnelStream): Duplex {
+  const d = new Duplex({
+    allowHalfOpen: true,
+    read() {},
+    write(chunk, _enc, cb) {
+      stream.write(chunk as Buffer);
+      cb();
+    },
+    final(cb) {
+      stream.end();
+      cb();
+    },
+    destroy(err, cb) {
+      stream.reset();
+      cb(err);
+    },
+  });
+  const sock = d as Duplex & Record<string, unknown>;
+  for (const m of ["setTimeout", "setNoDelay", "setKeepAlive", "ref", "unref"]) sock[m] = () => d;
+  stream.onData((b) => {
+    d.push(Buffer.from(b));
+    if (d.readableLength > MAX_PENDING) d.destroy();
+  });
+  stream.onEnd(() => d.push(null));
+  stream.onReset(() => d.destroy());
+  return d;
+}
 
 export function createRoomsTunnelHost(deps: RoomsTunnelHostDeps): RoomsTunnelHost {
   const connect = deps.connect ?? ((o) => netConnect(o));
@@ -44,7 +85,7 @@ export function createRoomsTunnelHost(deps: RoomsTunnelHostDeps): RoomsTunnelHos
   let closed = false;
   const log = (line: string): void => deps.log?.(line);
 
-  /** Projects (by key) of teams on which this link's contact may join right now. */
+  /** Teams (name -> project key) on which this link's contact may join right now. */
   function allowedProjects(link: PeerLink): Map<string, string> {
     const out = new Map<string, string>();
     const contact = deps.store.contacts().find((c) => c.mbox === link.remote.mbox);
@@ -71,70 +112,114 @@ export function createRoomsTunnelHost(deps: RoomsTunnelHostDeps): RoomsTunnelHos
     }
   }
 
+  /** The request target as partyline will see it: origin-form only, dot segments resolved, so
+   *  what is checked is exactly what is forwarded. */
+  function normalize(url: string | undefined): { path: string; team?: string } | undefined {
+    if (url === undefined || !url.startsWith("/") || /^\/[/\\]/.test(url)) return undefined;
+    let u: URL;
+    try {
+      u = new URL(url, "http://127.0.0.1");
+    } catch {
+      return undefined;
+    }
+    if (u.host !== "127.0.0.1") return undefined;
+    const path = u.pathname + u.search;
+    if (u.pathname === "/t" || u.pathname.startsWith("/t/")) {
+      const team = TEAM_PATH.exec(u.pathname)?.[1];
+      return team === undefined ? undefined : { path, team };
+    }
+    return { path };
+  }
+
   function onOpen(link: PeerLink, entry: Entry, stream: TunnelStream): void {
     const tracked: Tracked = { stream };
     entry.streams.add(tracked);
-    const chunks: Buffer[] = [];
-    let len = 0;
-    let ended = false;
-    let dead = false;
-    let decided = false;
-    const done = (): void => {
-      dead = true;
-      entry.streams.delete(tracked);
-    };
-    stream.onReset(done);
-    stream.onEnd(() => {
-      ended = true;
-    });
-    const decide_ = async (head: string): Promise<void> => {
-      const line = head.slice(0, head.indexOf("\r\n"));
-      const target = line.split(" ")[1] ?? "";
-      const team = TEAM_PATH.exec(target)?.[1];
-      const allowedNow = allowedProjects(link);
+    const sock = asSocket(stream);
+    sock.once("close", () => entry.streams.delete(tracked));
+    const refuse = (): void => void sock.destroy();
+
+    /** The port to forward to, or undefined after refusing the stream. */
+    const gateOpen = (): number | undefined => {
       const port = deps.rooms.port();
-      if (allowedNow.size === 0) return void stream.reset();
-      if (port === undefined) {
-        // The role is valid but partyline is not up (a restart): start it for the next try.
-        deps.rooms.warm().catch(() => undefined);
-        return void stream.reset();
+      if (closed || !allowed(link)) {
+        if (!closed && port === undefined && allowedProjects(link).size > 0) {
+          deps.rooms.warm().catch(() => undefined);
+        }
+        refuse();
+        return undefined;
       }
-      if (team !== undefined) {
-        const project = allowedNow.get(team);
-        if (project === undefined) return void stream.reset();
-        const ours = await ourProjectKeys();
-        if (dead) return;
-        if (ours !== undefined && !ours.has(project)) return void stream.reset();
-        tracked.team = team;
-      }
-      if (closed || dead || !allowed(link)) return void stream.reset();
-      const socket = connect({ host: "127.0.0.1", port, allowHalfOpen: true });
-      socket.once("close", done);
-      socket.write(Buffer.concat(chunks));
-      chunks.length = 0;
-      pipeTcp(stream, socket);
-      if (ended) socket.end();
+      return port;
     };
-    stream.onData((b) => {
-      if (decided) {
-        chunks.push(Buffer.from(b));
-        return;
+
+    const server = createHttpServer((req: IncomingMessage, res: ServerResponse) => {
+      const target = normalize(req.url);
+      const port = gateOpen();
+      // Team paths exist only as websocket upgrades.
+      if (port === undefined || target === undefined || target.team !== undefined) {
+        return refuse();
       }
-      chunks.push(Buffer.from(b));
-      len += b.length;
-      const text = Buffer.concat(chunks).toString("latin1");
-      if (text.includes("\r\n")) {
-        decided = true;
-        decide_(text).catch(() => stream.reset());
-      } else if (len > MAX_HEAD) stream.reset();
+      // Even plain requests dial through the one connect seam: loopback, partyline's port only.
+      const agent = new Agent();
+      agent.createConnection = () => connect({ host: "127.0.0.1", port, allowHalfOpen: false });
+      const up = httpRequest(
+        {
+          host: "127.0.0.1",
+          port,
+          method: req.method,
+          path: target.path,
+          headers: req.headers,
+          agent,
+          setHost: false,
+        },
+        (r) => {
+          res.writeHead(r.statusCode ?? 502, r.headers);
+          r.pipe(res);
+          r.on("error", refuse);
+        },
+      );
+      up.on("error", refuse);
+      res.on("close", () => up.destroy());
+      req.on("error", refuse);
+      req.pipe(up);
     });
+
+    server.on("upgrade", (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+      void (async () => {
+        const target = normalize(req.url);
+        const port = gateOpen();
+        if (port === undefined || target === undefined || target.team === undefined) {
+          return refuse();
+        }
+        const project = allowedProjects(link).get(target.team);
+        if (project === undefined) return refuse();
+        const ours = await ourProjectKeys();
+        if (socket.destroyed) return;
+        if (ours !== undefined && !ours.has(project)) return refuse();
+        // Re-check after the await: the role may have gone while the project list was read.
+        if (closed || !allowed(link) || allowedProjects(link).get(target.team) !== project) {
+          return refuse();
+        }
+        tracked.team = target.team;
+        const up = connect({ host: "127.0.0.1", port, allowHalfOpen: true });
+        let text = `${req.method} ${target.path} HTTP/1.1\r\n`;
+        for (let i = 0; i < req.rawHeaders.length; i += 2) {
+          text += `${req.rawHeaders[i]}: ${req.rawHeaders[i + 1]}\r\n`;
+        }
+        up.write(`${text}\r\n`);
+        if (head.length > 0) up.write(head);
+        socket.pipe(up);
+        up.pipe(socket);
+        up.on("error", refuse);
+        up.on("close", refuse);
+        socket.on("close", () => up.destroy());
+      })().catch(refuse);
+    });
+    server.on("clientError", refuse);
+    server.emit("connection", sock);
   }
 
   function makeEntry(link: PeerLink): Entry {
-    const entry: Entry = {
-      streams: new Set(),
-      tunnel: undefined as unknown as TunnelEnd,
-    };
+    const entry: Entry = { streams: new Set(), tunnel: undefined as unknown as TunnelEnd };
     entry.tunnel = createTunnelEnd({
       channel: link.channel(tunnelLabel(link.localMbox)),
       role: "host",
@@ -159,14 +244,14 @@ export function createRoomsTunnelHost(deps: RoomsTunnelHostDeps): RoomsTunnelHos
     for (const [link, entry] of entries) {
       if (normalizeLogin(link.remote.login) !== key) continue;
       // Streams tagged with that project's team go; the rest stay unless nothing is allowed.
-      for (const t of [...entry.streams])
+      for (const t of [...entry.streams]) {
         if (t.team !== undefined && t.team === team) t.stream.reset();
+      }
       if (allowed(link)) continue;
       // close() resets every stream. A fresh end replaces the channel handler and refuses (rst)
       // new opens until the role is back, so a member never hangs.
       entry.tunnel.close();
-      const fresh = makeEntry(link);
-      entries.set(link, fresh);
+      entries.set(link, makeEntry(link));
     }
   });
 

@@ -99,7 +99,7 @@ export type CollabPeer = {
   link(mbox: string): Promise<PeerLink>;
   /** True when that contact answered a ping within ONLINE_MS, or its live link is under 10 s old
    *  (no ping round-trip yet). A half-open link fails this. */
-  isOnline(mbox: string): boolean;
+  isOnline(link: PeerLink): boolean;
 };
 
 const CTL_MAX_BYTES = 16 * 1024;
@@ -1031,10 +1031,9 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
     },
     idle: () => flushing ?? Promise.resolve(),
     link: (mbox) => getLink(mbox),
-    isOnline(mbox) {
-      const c = contactByMbox(mbox);
-      const link = live.get(mbox);
-      if (!c || !link || closedLinks.has(link)) return false;
+    isOnline(link) {
+      const c = contactByMbox(link.remote.mbox);
+      if (!c || live.get(link.remote.mbox) !== link || closedLinks.has(link)) return false;
       const now = deps.now();
       const at = lastPong.get(c.login);
       if (at !== undefined && now - at < ONLINE_MS) return true;

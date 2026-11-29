@@ -13,7 +13,7 @@ export type RoomsMemberDeps = {
   /** collab-peer's dial: the live link to a contact's mailbox. */
   link(mbox: string): Promise<PeerLink>;
   /** collab-peer's liveness check: false for a link that stopped answering pings. */
-  isOnline?(mbox: string): boolean;
+  isOnline?(link: PeerLink): boolean;
   /** Deadline for the link before the 503 (default 2000). */
   connectDeadlineMs?: number;
   log?(line: string): void;
@@ -155,8 +155,7 @@ export function createRoomsMember(deps: RoomsMemberDeps): RoomsMember {
       return finish(socket, OFFLINE);
     const link = await linkWithin(contact.mbox);
     if (socket.destroyed) return;
-    if (link === undefined || deps.isOnline?.(contact.mbox) === false)
-      return finish(socket, OFFLINE);
+    if (link === undefined || deps.isOnline?.(link) === false) return finish(socket, OFFLINE);
     try {
       const stream = tunnelFor(link).open();
       stream.write(Buffer.concat(chunks));

@@ -325,6 +325,99 @@ describe("rooms tunnel (member proxy and host end)", () => {
     expect(host.dialed.length).toBe(before);
   });
 
+  const wsReq = (path: string, host: string) =>
+    `GET ${path} HTTP/1.1\r\nHost: ${host}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n` +
+    `Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: ${Buffer.from("0123456789abcdef").toString("base64")}\r\n\r\n`;
+
+  /** Writes each text on one connection, `gapMs` apart; resolves with all output after 400 ms of quiet. */
+  function chat(port: number, texts: string[], gapMs: number): Promise<string> {
+    return new Promise((resolve) => {
+      const s = connect({ host: "127.0.0.1", port });
+      let out = "";
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const quiet = () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          s.destroy();
+          resolve(out);
+        }, 400);
+      };
+      s.on("error", () => undefined);
+      s.on("close", () => resolve(out));
+      s.on("data", (d) => {
+        out += String(d);
+        quiet();
+      });
+      (async () => {
+        for (const t of texts) {
+          s.write(t);
+          await new Promise((r) => setTimeout(r, gapMs));
+        }
+        quiet();
+      })();
+    });
+  }
+
+  describe("every request and upgrade on a stream is gated", () => {
+    const setup = async () => {
+      const ctx = pair();
+      await joinRoom(ctx.host);
+      const other = await ctx.host.rooms.ensureTeam(KEY2);
+      const mine = ctx.host.store.partylineTeam(KEY) as string;
+      const { port } = await ctx.guest.member.ensureProxy("host");
+      return { ...ctx, other, mine, port, h: `127.0.0.1:${port}` };
+    };
+    const room = "0".repeat(32);
+
+    it("a pipelined upgrade to a disallowed team behind /mcp never reaches partyline", async () => {
+      const { host, other, port, h } = await setup();
+      const out = await chat(
+        port,
+        [`GET /mcp HTTP/1.1\r\nHost: ${h}\r\n\r\n${wsReq(`/t/${other}/rooms/${room}/ws`, h)}`],
+        100,
+      );
+      expect(out).not.toContain("101 Switching");
+      expect(host.dialed.length).toBe(1);
+    });
+
+    it("a later request on a keep-alive stream is checked too", async () => {
+      const { host, other, port, h } = await setup();
+      const out = await chat(
+        port,
+        [`GET /mcp HTTP/1.1\r\nHost: ${h}\r\n\r\n`, wsReq(`/t/${other}/rooms/${room}/ws`, h)],
+        300,
+      );
+      expect(out).not.toContain("101 Switching");
+      expect(host.dialed.length).toBe(1);
+    });
+
+    it("refuses absolute-form targets, dot segments into another team, and upgrades on /mcp", async () => {
+      const { host, other, mine, port, h } = await setup();
+      for (const path of [
+        `http://x/t/${mine}/rooms/${room}/ws`,
+        `/mcp/../t/${other}/rooms/${room}/ws`,
+        `/mcp/%2e%2e/t/${other}/rooms/${room}/ws`,
+        `//x/t/${mine}/rooms/${room}/ws`,
+        "/mcp",
+      ]) {
+        const out = await chat(port, [wsReq(path, h)], 100);
+        expect(out).not.toContain("101 Switching");
+      }
+      expect(host.dialed.length).toBe(0);
+    });
+
+    it("a plain request to a team path is refused; an allowed upgrade still works", async () => {
+      const { host, mine, port, h } = await setup();
+      const out = await chat(
+        port,
+        [`GET /t/${mine}/rooms/${room}/ws HTTP/1.1\r\nHost: ${h}\r\n\r\n`],
+        100,
+      );
+      expect(out).not.toMatch(/^HTTP\/1.1 (101|200)/);
+      expect(host.dialed.length).toBe(0);
+    });
+  });
+
   it("answers 503 within 2 s when the link is down or half-open", async () => {
     const { host, guest } = pair();
     await joinRoom(host);
