@@ -21,9 +21,11 @@ import {
   MAX_DETAIL,
   MAX_DIFF_BYTES,
   MAX_REPLY_TEXT,
+  MAX_SHARE_CHUNK,
   MAX_TITLE,
   parseWorkFrame,
   roleFor,
+  SHARE_BYTES_PER_SECOND,
   serializeWorkFrame,
   validateDiff,
   WORK_LABEL,
@@ -45,6 +47,16 @@ export const MAX_CARDS = 100;
 /** Inbound work frames per link per 10 s; more are dropped. */
 const LINK_FRAMES_PER_10S = 200;
 const RAW_CAPTURE_CHARS = 64 * 1024;
+/** R-B3-4: one share-data per tick; 4 ticks a second keeps a share at 64 KiB/s. */
+export const SHARE_TICK_MS = 250;
+const SHARE_TICK_BYTES = Math.min(MAX_SHARE_CHUNK, (SHARE_BYTES_PER_SECOND * SHARE_TICK_MS) / 1000);
+/** Unsent share text held at most; older text is dropped with a marker. */
+const SHARE_BUFFER_CHARS = 256 * 1024;
+/** How much of a session's or pane's backlog a new viewer gets. */
+const SHARE_BACKLOG_CHARS = 32 * 1024;
+/** Incoming shares kept at once, and the text tail kept for each. */
+export const MAX_VIEWING = 8;
+export const VIEWING_TEXT_CHARS = 32 * 1024;
 
 export type WorkCardState =
   | "pending"
@@ -94,9 +106,35 @@ export type WorkOutgoing = {
   detail?: string;
 };
 
+/** A view-only share this owner is giving a contact. */
+export type WorkShare = {
+  id: string;
+  login: string;
+  kind: "transcript" | "terminal";
+  title: string;
+  at: number;
+};
+
+/** A share a contact is giving us. `seq` is the last chunk received (-1: none yet). */
+export type WorkViewing = {
+  id: string;
+  login: string;
+  kind: "transcript" | "terminal";
+  title: string;
+  state: "live" | "stopped";
+  seq: number;
+  at: number;
+};
+
+export type WorkViewingText = WorkViewing & { text: string };
+
 export type WorkSnapshot = {
   cards: WorkCard[];
   outgoing: WorkOutgoing[];
+  /** Shares we give: the owner's "Sharing … with @login" banner. */
+  shares: WorkShare[];
+  /** Shares we receive; their text comes from `work:viewing`. */
+  viewing: WorkViewing[];
 };
 
 export type WorkResult = { ok: true; id?: string } | { ok: false; reason: string };
@@ -123,6 +161,14 @@ export type WorkDeps = {
     /** Starts the project's routed agent; throws when it cannot. */
     start(projectName: string): { id: string };
     onOutput(listener: (output: { sessionId: string; chunk: string }) => void): () => void;
+    /** The session's retained output, for a new viewer. */
+    backlog(id: string): string;
+  };
+  terminals: {
+    /** The pane's project name; null when its tab has none; undefined for no such pane. */
+    projectOf(paneKey: string): string | null | undefined;
+    backlog(paneKey: string): string;
+    onOutput(listener: (output: { paneKey: string; chunk: string }) => void): () => void;
   };
   /** R-B3-3: validate again, confine, `git apply --check`, then `git apply`. Never commits. */
   applyDiff(projectPath: string, diff: string): Promise<ApplyResult>;
@@ -148,6 +194,12 @@ export type WorkService = {
   sendReply(input: unknown): Promise<WorkResult>;
   sendMessage(input: unknown): Promise<WorkResult>;
   proposeEdit(input: unknown): Promise<WorkResult>;
+  /** Desktop-only: `{login, sessionId}` or `{login, terminalId}`. */
+  shareStart(input: unknown): Promise<WorkResult>;
+  /** Ends a share we give, or one we view (telling its owner). */
+  shareStop(input: unknown): Promise<WorkResult>;
+  /** Incoming shares with their text; `{id}` narrows to one. */
+  viewing(input: unknown): WorkViewingText[];
   /** Roles or contacts changed: pending cards that lost their role expire. */
   reconcile(): void;
   close(): void;
@@ -170,6 +222,31 @@ type CardEntry = {
   capture?: Capture;
 };
 
+type ShareEntry = {
+  share: WorkShare;
+  mbox: string;
+  projectKey: string;
+  seq: number;
+  pending: string;
+  text: { push(chunk: string): string };
+  off: () => void;
+  timer: unknown;
+};
+
+/** The longest prefix of `text` within `maxBytes` of UTF-8, never splitting a surrogate pair. */
+function takeChunk(text: string, maxBytes: number): string {
+  let bytes = 0;
+  let end = 0;
+  while (end < text.length) {
+    const code = text.codePointAt(end) as number;
+    const size = code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
+    if (bytes + size > maxBytes) break;
+    bytes += size;
+    end += code > 0xffff ? 2 : 1;
+  }
+  return text.slice(0, end);
+}
+
 const LOGIN = /^[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){0,38}$/;
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
@@ -187,6 +264,8 @@ export function createWorkService(deps: WorkDeps): WorkService {
   const editRate = createRateWindow(EDIT_PROPOSE_PER_MINUTE, 60_000, deps.now);
   /** login + session the owner turned "auto-send replies" on for. */
   const autoSend = new Set<string>();
+  const shares = new Map<string, ShareEntry>();
+  const viewings = new Map<string, WorkViewingText>();
   let closed = false;
 
   const activeContact = (login: string): Contact | undefined => {
@@ -205,6 +284,8 @@ export function createWorkService(deps: WorkDeps): WorkService {
   const snapshot = (): WorkSnapshot => ({
     cards: [...cards.values()].map((e) => ({ ...e.card })).sort((a, b) => b.at - a.at),
     outgoing: [...outgoing.values()].map((o) => ({ ...o })).sort((a, b) => b.at - a.at),
+    shares: [...shares.values()].map((e) => ({ ...e.share })).sort((a, b) => b.at - a.at),
+    viewing: [...viewings.values()].map(({ text: _text, ...v }) => v).sort((a, b) => b.at - a.at),
   });
   const push = (): void => {
     if (!closed) deps.push(snapshot());
@@ -421,6 +502,109 @@ export function createWorkService(deps: WorkDeps): WorkService {
     push();
   }
 
+  // ---- shares we give (R-B3-4) ------------------------------------------
+
+  function queueShare(entry: ShareEntry, raw: string): void {
+    const text = entry.text.push(raw);
+    if (text === "") return;
+    let pending = entry.pending + text;
+    if (pending.length > SHARE_BUFFER_CHARS) {
+      const keep = pending.slice(-(SHARE_BUFFER_CHARS - 64));
+      pending = `\n[… skipped ${pending.length - keep.length} characters …]\n${keep}`;
+    }
+    entry.pending = pending;
+  }
+
+  function stopShare(entry: ShareEntry, tell: boolean): void {
+    if (shares.get(entry.share.id) !== entry) return;
+    shares.delete(entry.share.id);
+    entry.off();
+    deps.timers.clearTimeout(entry.timer);
+    entry.pending = "";
+    if (tell) void send(entry.mbox, { type: "share-stop", id: entry.share.id });
+    push();
+  }
+
+  function tickShare(entry: ShareEntry): void {
+    if (shares.get(entry.share.id) !== entry) return;
+    entry.timer = deps.timers.setTimeout(() => tickShare(entry), SHARE_TICK_MS);
+    if (entry.pending === "") return;
+    const chunk = takeChunk(entry.pending.slice(0, MAX_SHARE_CHUNK), SHARE_TICK_BYTES);
+    entry.pending = entry.pending.slice(chunk.length);
+    const seq = entry.seq++;
+    void send(entry.mbox, { type: "share-data", id: entry.share.id, seq, chunk }).then((ok) => {
+      if (!ok) stopShare(entry, false);
+    });
+  }
+
+  function shareAllowed(entry: ShareEntry): boolean {
+    const c = activeContact(entry.share.login);
+    return c !== undefined && decide(roleFor(c, entry.projectKey), "view-shared") !== "deny";
+  }
+
+  // ---- shares we view ---------------------------------------------------
+
+  const cleanTitle = (raw: string): string =>
+    cleanAgentText(raw, MAX_TITLE).replace(/\s+/g, " ").trim();
+
+  let viewingPush: unknown;
+  function pushViewingSoon(): void {
+    if (viewingPush !== undefined) return;
+    viewingPush = deps.timers.setTimeout(() => {
+      viewingPush = undefined;
+      push();
+    }, SHARE_TICK_MS);
+  }
+
+  function onShareOffer(
+    contact: Contact,
+    frame: Extract<WorkFrame, { type: "share-offer" }>,
+  ): void {
+    if (viewings.has(frame.id)) return;
+    // One share per contact: a new offer replaces the old one.
+    for (const [id, v] of viewings) if (v.login === contact.login) viewings.delete(id);
+    if (viewings.size >= MAX_VIEWING) {
+      const stopped = [...viewings.values()]
+        .filter((v) => v.state === "stopped")
+        .sort((a, b) => a.at - b.at)[0];
+      if (stopped === undefined) return;
+      viewings.delete(stopped.id);
+    }
+    const title = cleanTitle(frame.title);
+    viewings.set(frame.id, {
+      id: frame.id,
+      login: contact.login,
+      kind: frame.kind,
+      title: title === "" ? "(untitled)" : title,
+      state: "live",
+      seq: -1,
+      at: deps.now(),
+      text: "",
+    });
+    deps.notify(`@${contact.login} is sharing a view with you`);
+    push();
+  }
+
+  function onShareData(contact: Contact, frame: Extract<WorkFrame, { type: "share-data" }>): void {
+    const v = viewings.get(frame.id);
+    if (v === undefined || v.login !== contact.login || v.state !== "live") return;
+    if (frame.seq <= v.seq) return;
+    v.seq = frame.seq;
+    v.text = (v.text + cleanAgentText(frame.chunk, MAX_SHARE_CHUNK)).slice(-VIEWING_TEXT_CHARS);
+    pushViewingSoon();
+  }
+
+  function onShareStop(contact: Contact, frame: Extract<WorkFrame, { type: "share-stop" }>): void {
+    const v = viewings.get(frame.id);
+    if (v !== undefined && v.login === contact.login) {
+      v.state = "stopped";
+      push();
+      return;
+    }
+    const mine = shares.get(frame.id);
+    if (mine !== undefined && mine.share.login === contact.login) stopShare(mine, false);
+  }
+
   /** Dedupe and per-contact pending cap, shared by every inbound request. */
   function admissible(contact: Contact, remoteId: string): boolean {
     let pending = 0;
@@ -562,6 +746,12 @@ export function createWorkService(deps: WorkDeps): WorkService {
         return onEditPropose(contact, frame);
       case "edit-result":
         return onEditResult(contact, frame);
+      case "share-offer":
+        return onShareOffer(contact, frame);
+      case "share-data":
+        return onShareData(contact, frame);
+      case "share-stop":
+        return onShareStop(contact, frame);
       default:
         return;
     }
@@ -770,7 +960,115 @@ export function createWorkService(deps: WorkDeps): WorkService {
       return { ok: true, id };
     },
 
+    async shareStart(input) {
+      if (!isObject(input)) return { ok: false, reason: "invalid" };
+      const { login, sessionId, terminalId } = input;
+      if (typeof login !== "string" || !LOGIN.test(login)) return { ok: false, reason: "invalid" };
+      if ((sessionId === undefined) === (terminalId === undefined)) {
+        return { ok: false, reason: "invalid" };
+      }
+      const contact = activeContact(login);
+      if (!contact) return { ok: false, reason: "not-a-contact" };
+      if ([...shares.values()].some((e) => e.share.login === login)) {
+        return { ok: false, reason: "already-sharing" };
+      }
+      let projectName: string | null | undefined;
+      let kind: WorkShare["kind"];
+      if (sessionId !== undefined) {
+        if (typeof sessionId !== "string") return { ok: false, reason: "invalid" };
+        projectName = deps.sessions.list().find((x) => x.id === sessionId)?.project;
+        kind = "transcript";
+      } else {
+        if (typeof terminalId !== "string") return { ok: false, reason: "invalid" };
+        projectName = deps.terminals.projectOf(terminalId);
+        kind = "terminal";
+      }
+      if (projectName === undefined) return { ok: false, reason: "unknown-target" };
+      // A share is checked against the contact's role on a project, so it needs one.
+      const project =
+        projectName === null
+          ? undefined
+          : (await deps.projects()).find((p) => p.name === projectName && p.key !== undefined);
+      if (project?.key === undefined) return { ok: false, reason: "no-project" };
+      if (decide(roleFor(contact, project.key), "view-shared") === "deny") {
+        return { ok: false, reason: "no-role" };
+      }
+      if ([...shares.values()].some((e) => e.share.login === login)) {
+        return { ok: false, reason: "already-sharing" };
+      }
+      const id = newId();
+      const title = cleanTitle(
+        `${project.name} · ${kind === "transcript" ? "agent session" : "terminal"}`,
+      );
+      const entry: ShareEntry = {
+        share: { id, login, kind, title, at: deps.now() },
+        mbox: contact.mbox,
+        projectKey: project.key,
+        seq: 0,
+        pending: "",
+        text: createTerminalText(),
+        off: () => {},
+        timer: undefined,
+      };
+      // Review Focus 5: each share listens to exactly one session or one pane, by exact id.
+      if (kind === "transcript") {
+        const target = sessionId as string;
+        queueShare(entry, deps.sessions.backlog(target).slice(-SHARE_BACKLOG_CHARS));
+        entry.off = deps.sessions.onOutput((o) => {
+          if (o.sessionId === target) queueShare(entry, o.chunk);
+        });
+      } else {
+        const target = terminalId as string;
+        queueShare(entry, deps.terminals.backlog(target).slice(-SHARE_BACKLOG_CHARS));
+        entry.off = deps.terminals.onOutput((o) => {
+          if (o.paneKey === target) queueShare(entry, o.chunk);
+        });
+      }
+      shares.set(id, entry);
+      const ok = await send(contact.mbox, { type: "share-offer", id, kind, title });
+      if (!ok) {
+        stopShare(entry, false);
+        return { ok: false, reason: "offline" };
+      }
+      if (shares.get(id) !== entry) return { ok: false, reason: "stopped" };
+      entry.timer = deps.timers.setTimeout(() => tickShare(entry), SHARE_TICK_MS);
+      push();
+      return { ok: true, id };
+    },
+
+    async shareStop(input) {
+      if (!isObject(input) || typeof input["id"] !== "string") {
+        return { ok: false, reason: "invalid" };
+      }
+      const id = input["id"];
+      const mine = shares.get(id);
+      if (mine !== undefined) {
+        stopShare(mine, true);
+        return { ok: true };
+      }
+      const v = viewings.get(id);
+      if (v === undefined) return { ok: false, reason: "unknown-share" };
+      if (v.state === "live") {
+        v.state = "stopped";
+        push();
+        const c = activeContact(v.login);
+        if (c !== undefined) await send(c.mbox, { type: "share-stop", id });
+      }
+      return { ok: true };
+    },
+
+    viewing(input) {
+      const id = isObject(input) && typeof input["id"] === "string" ? input["id"] : undefined;
+      return [...viewings.values()]
+        .filter((v) => id === undefined || v.id === id)
+        .sort((a, b) => b.at - a.at)
+        .map((v) => ({ ...v }));
+    },
+
     reconcile() {
+      for (const entry of [...shares.values()]) {
+        if (!shareAllowed(entry)) stopShare(entry, true);
+      }
       let changed = false;
       for (const entry of cards.values()) {
         if (!OPEN_STATES.includes(entry.card.state)) continue;
@@ -785,6 +1083,8 @@ export function createWorkService(deps: WorkDeps): WorkService {
     },
 
     close() {
+      for (const entry of [...shares.values()]) stopShare(entry, false);
+      deps.timers.clearTimeout(viewingPush);
       closed = true;
       offOutput();
       for (const entry of cards.values()) stopCapture(entry);

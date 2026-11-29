@@ -1309,18 +1309,26 @@ describe("dispatch table: collab", () => {
 
   describe("work channels (B3)", () => {
     const work = () => ({
-      snapshot: vi.fn(() => ({ cards: [], outgoing: [] })),
+      snapshot: vi.fn(() => ({ cards: [], outgoing: [], shares: [], viewing: [] })),
       approve: vi.fn(async () => ({ ok: true as const })),
       reject: vi.fn(async () => ({ ok: true as const })),
       sendReply: vi.fn(async () => ({ ok: true as const })),
       sendMessage: vi.fn(async () => ({ ok: true as const })),
       proposeEdit: vi.fn(async () => ({ ok: true as const })),
+      shareStart: vi.fn(async () => ({ ok: true as const })),
+      shareStop: vi.fn(async () => ({ ok: true as const })),
+      viewing: vi.fn(() => []),
     });
 
     it("forwards each work channel's input to the work service", async () => {
       const w = work();
       const table = createDispatchTable(fakeDeps({ work: w as never }));
-      expect(await call(table, "work:cards")).toEqual({ cards: [], outgoing: [] });
+      expect(await call(table, "work:cards")).toEqual({
+        cards: [],
+        outgoing: [],
+        shares: [],
+        viewing: [],
+      });
       await call(table, "work:approve", { id: "card-0001", editedDiff: "x" });
       expect(w.approve).toHaveBeenCalledWith({ id: "card-0001", editedDiff: "x" });
       await callAs(table, REMOTE_ORIGIN, "work:reject", { id: "card-0001" });
@@ -1336,6 +1344,12 @@ describe("dispatch table: collab", () => {
         title: "t",
         diff: "d",
       });
+      await call(table, "work:shareStart", { login: "bob", sessionId: "s1" });
+      expect(w.shareStart).toHaveBeenCalledWith({ login: "bob", sessionId: "s1" });
+      await callAs(table, REMOTE_ORIGIN, "work:shareStop", { id: "share-001" });
+      expect(w.shareStop).toHaveBeenCalledWith({ id: "share-001" });
+      expect(await callAs(table, REMOTE_ORIGIN, "work:viewing", { id: "share-001" })).toEqual([]);
+      expect(w.viewing).toHaveBeenCalledWith({ id: "share-001" });
     });
 
     // [bite-proof: let a phone edit the diff it approves]

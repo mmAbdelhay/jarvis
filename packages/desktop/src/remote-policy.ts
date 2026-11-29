@@ -242,6 +242,10 @@ export const CHANNEL_POLICY = {
   "work:sendReply": "remote",
   "work:sendMessage": "desktop-only",
   "work:proposeEdit": "desktop-only",
+  // R-B3-4: only the laptop starts a share; a phone may stop one and watch what it receives.
+  "work:shareStart": "desktop-only",
+  "work:shareStop": "remote",
+  "work:viewing": "remote",
   "remote:status": "desktop-only",
   "remote:pair": "desktop-only",
   "remote:cancelPair": "desktop-only",
@@ -422,6 +426,8 @@ export const REMOTE_EFFECT = {
   "work:approve": "mutate",
   "work:reject": "mutate",
   "work:sendReply": "mutate",
+  "work:shareStop": "mutate",
+  "work:viewing": "read",
 } as const satisfies Record<RemoteChannel, "read" | "mutate" | "input">;
 
 /** M12 Task 3: how often `channel`'s outcome gets a `remote-call` audit

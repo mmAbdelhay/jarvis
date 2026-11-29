@@ -1037,6 +1037,9 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
     "work:sendReply": ([input]) => deps.work.sendReply(input),
     "work:sendMessage": ([input]) => deps.work.sendMessage(input),
     "work:proposeEdit": ([input]) => deps.work.proposeEdit(input),
+    "work:shareStart": ([input]) => deps.work.shareStart(input),
+    "work:shareStop": ([input]) => deps.work.shareStop(input),
+    "work:viewing": ([input]) => deps.work.viewing(input),
     "remote:status": () => deps.remote.status(),
     "remote:pair": async () => {
       const result = await deps.remote.openPairing();

@@ -4616,3 +4616,7 @@
 .work-diff-hunk, .work-diff-more { color: var(--text-dim); }
 .work-diff-head { font-weight: 600; }
 .work-diff-edit { width: 100%; min-height: 240px; font: 12px/1.45 var(--font-mono); white-space: pre; }
+.work-viewer { display: flex; flex-direction: column; gap: 8px; }
+.work-viewer-head, .work-share-row { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+.work-viewer-text { margin: 0; max-height: 420px; overflow: auto; white-space: pre-wrap; font: 12px/1.45 var(--font-mono); border: 1px solid var(--hairline); border-radius: 8px; padding: 8px; background: var(--surface); }
+.work-share-banner { display: flex; flex-direction: column; gap: 6px; padding: 8px 12px; border: 1px solid var(--hairline); border-radius: 10px; background: var(--surface); }

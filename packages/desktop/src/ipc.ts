@@ -32,7 +32,7 @@ import type {
 import type { InvitePreview } from "@jarvis/platform";
 import type { IncomingRequest, Presence } from "./core/collab-peer.js";
 import type { AcceptResult, CollabStatus, CollabUpdate } from "./core/collab-service.js";
-import type { WorkResult, WorkSnapshot } from "./core/collab-work.js";
+import type { WorkResult, WorkSnapshot, WorkViewingText } from "./core/collab-work.js";
 import type { JoinOutcome, RoomMessagesResult, RoomsUpdate } from "./core/rooms-remote.js";
 import type { BindChoice, OwnerStatus, RemoteStatus, SetOwnerPasswordResult } from "@jarvis/remote";
 import type { PushRegisterResult, PushRegistration, TerminalPaneInfo } from "@jarvis/wire";
@@ -891,6 +891,11 @@ export type RendererApi = {
     title: string;
     diff: string;
   }): Promise<WorkResult>;
+  workShareStart(
+    input: { login: string; sessionId: string } | { login: string; terminalId: string },
+  ): Promise<WorkResult>;
+  workShareStop(input: { id: string }): Promise<WorkResult>;
+  workViewing(input?: { id?: string }): Promise<WorkViewingText[]>;
   onWork(cb: (snapshot: WorkSnapshot) => void): void;
   /** Registers this device's Expo push token — remote-legal, and acts only
    *  on the calling device: the laptop never learns any device id but the

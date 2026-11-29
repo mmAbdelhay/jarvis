@@ -67,6 +67,13 @@ function harness(init: {
   const sessions: WorkSession[] = init.sessions ?? [];
   const writes: Array<{ id: string; data: string }> = [];
   const outputListeners = new Set<(o: { sessionId: string; chunk: string }) => void>();
+  const paneListeners = new Set<(o: { paneKey: string; chunk: string }) => void>();
+  const backlogs = new Map<string, string>([
+    ["s-app", "\u001b[1mbacklog of s-app\u001b[0m\n"],
+    ["s-other", "SECRET-OTHER-BACKLOG\n"],
+    ["tab1", "$ ls\n"],
+    ["tab2", "SECRET-PANE-BACKLOG\n"],
+  ]);
   const notes: string[] = [];
   const pushes: WorkSnapshot[] = [];
   const links = new Map<string, ReturnType<typeof fakeLink>>();
@@ -108,6 +115,22 @@ function harness(init: {
         outputListeners.add(listener);
         return () => outputListeners.delete(listener);
       },
+      backlog: (id) => backlogs.get(id) ?? "",
+    },
+    terminals: {
+      projectOf: (paneKey) =>
+        paneKey === "tab1" || paneKey === "tab1:p2"
+          ? "app"
+          : paneKey === "tab2"
+            ? "other"
+            : paneKey === "tab-none"
+              ? null
+              : undefined,
+      backlog: (paneKey) => backlogs.get(paneKey) ?? "",
+      onOutput: (listener) => {
+        paneListeners.add(listener);
+        return () => paneListeners.delete(listener);
+      },
     },
     applyDiff:
       init.applyDiff ??
@@ -145,6 +168,9 @@ function harness(init: {
   const output = (sessionId: string, chunk: string) => {
     for (const l of outputListeners) l({ sessionId, chunk });
   };
+  const paneOutput = (paneKey: string, chunk: string) => {
+    for (const l of paneListeners) l({ paneKey, chunk });
+  };
   return {
     service,
     deps,
@@ -157,6 +183,8 @@ function harness(init: {
     sessions,
     advance,
     output,
+    paneOutput,
+    paneListeners,
     linkOf: (login: string) => links.get(login),
   };
 }
@@ -665,5 +693,235 @@ describe("work: proposing an edit to a contact", () => {
       }),
     ).toEqual({ ok: false, reason: "path" });
     expect(h.linkOf("bob")).toBeUndefined();
+  });
+});
+
+describe("work: view-only shares (owner side)", () => {
+  async function sharing(role: Role = "viewer") {
+    const { h, bob, inbound } = await setup(role);
+    return { h, bob, inbound };
+  }
+  const shareFrames = (h: ReturnType<typeof harness>) =>
+    sentFrames(h).filter((f) => String(f["type"]).startsWith("share-"));
+  const shared = (h: ReturnType<typeof harness>) =>
+    shareFrames(h)
+      .filter((f) => f["type"] === "share-data")
+      .map((f) => f["chunk"])
+      .join("");
+
+  it("offers a session share, sends its backlog without escapes, then only that session's output", async () => {
+    const { h } = await sharing();
+    const res = await h.service.shareStart({ login: "bob", sessionId: "s-app" });
+    expect(res).toMatchObject({ ok: true });
+    const id = res.ok ? res.id : "";
+    expect(shareFrames(h)[0]).toEqual({
+      type: "share-offer",
+      id,
+      kind: "transcript",
+      title: "app · agent session",
+    });
+    h.output("s-app", "hello \u001b[31mworld\u001b[0m\n");
+    h.output("s-other", "SECRET-OTHER-OUTPUT\n");
+    h.paneOutput("tab1", "SECRET-PANE-OUTPUT\n");
+    await h.advance(250);
+    expect(shared(h)).toBe("backlog of s-app\nhello world\n");
+    expect(h.service.snapshot().shares).toEqual([
+      {
+        id,
+        login: "bob",
+        kind: "transcript",
+        title: "app · agent session",
+        at: expect.any(Number),
+      },
+    ]);
+    const seqs = shareFrames(h)
+      .filter((f) => f["type"] === "share-data")
+      .map((f) => f["seq"]);
+    expect(seqs).toEqual([...seqs].sort((a, b) => Number(a) - Number(b)));
+  });
+
+  it("shares one terminal pane and never another pane's output", async () => {
+    const { h } = await sharing();
+    const res = await h.service.shareStart({ login: "bob", terminalId: "tab1" });
+    expect(res).toMatchObject({ ok: true });
+    expect(shareFrames(h)[0]).toMatchObject({ kind: "terminal", title: "app · terminal" });
+    h.paneOutput("tab1:p2", "SECRET-SPLIT\n");
+    h.paneOutput("tab2", "SECRET-PANE-OUTPUT\n");
+    h.output("s-app", "SECRET-SESSION\n");
+    h.paneOutput("tab1", "make\n");
+    await h.advance(250);
+    expect(shared(h)).toBe("$ ls\nmake\n");
+  });
+
+  it("refuses a contact with no role on the project, an unknown target, and both or neither target", async () => {
+    const { h } = await setup(undefined);
+    expect(await h.service.shareStart({ login: "bob", sessionId: "s-app" })).toEqual({
+      ok: false,
+      reason: "no-role",
+    });
+    const { h: h2 } = await sharing();
+    for (const bad of [
+      { login: "bob" },
+      { login: "bob", sessionId: "s-app", terminalId: "tab1" },
+      { login: "bob", sessionId: "nope" },
+      { login: "bob", terminalId: "nope" },
+      { login: "bob", terminalId: "tab-none" },
+      { login: "zed", sessionId: "s-app" },
+    ]) {
+      expect((await h2.service.shareStart(bad)).ok).toBe(false);
+    }
+    expect(shareFrames(h2)).toEqual([]);
+  });
+
+  it("allows one active share per contact", async () => {
+    const { h } = await sharing();
+    expect((await h.service.shareStart({ login: "bob", sessionId: "s-app" })).ok).toBe(true);
+    expect(await h.service.shareStart({ login: "bob", terminalId: "tab1" })).toEqual({
+      ok: false,
+      reason: "already-sharing",
+    });
+  });
+
+  it("stops at once: share-stop goes out and later output is never sent", async () => {
+    const { h } = await sharing();
+    const res = await h.service.shareStart({ login: "bob", sessionId: "s-app" });
+    const id = res.ok ? res.id : "";
+    await h.advance(250);
+    h.output("s-app", "AFTER-STOP\n");
+    expect(await h.service.shareStop({ id })).toEqual({ ok: true });
+    await h.advance(1000);
+    expect(shared(h)).not.toContain("AFTER-STOP");
+    expect(shareFrames(h).at(-1)).toEqual({ type: "share-stop", id });
+    expect(h.service.snapshot().shares).toEqual([]);
+  });
+
+  it("stops when the viewer sends share-stop, and ignores a share-stop from anyone else", async () => {
+    const { h, inbound } = await sharing();
+    const carol = contact("carol", { [KEY]: "viewer" });
+    (h.deps.contacts() as Contact[]).push(carol);
+    const res = await h.service.shareStart({ login: "bob", sessionId: "s-app" });
+    const id = res.ok ? res.id : "";
+    const fromCarol = fakeLink(carol);
+    h.service.attach(fromCarol.link);
+    fromCarol.deliver({ type: "share-stop", id });
+    await flush();
+    expect(h.service.snapshot().shares).toHaveLength(1);
+    inbound.deliver({ type: "share-stop", id });
+    await flush();
+    expect(h.service.snapshot().shares).toEqual([]);
+  });
+
+  it("stops when the contact loses their role on the project", async () => {
+    const { h, bob } = await sharing();
+    const res = await h.service.shareStart({ login: "bob", terminalId: "tab1" });
+    const id = res.ok ? res.id : "";
+    expect(h.paneListeners.size).toBe(1);
+    bob.roles = {};
+    h.service.reconcile();
+    h.paneOutput("tab1", "AFTER-ROLE-LOSS\n");
+    await h.advance(1000);
+    expect(shared(h)).not.toContain("AFTER-ROLE-LOSS");
+    expect(shareFrames(h).at(-1)).toEqual({ type: "share-stop", id });
+    expect(h.paneListeners.size).toBe(0);
+  });
+
+  it("caps the rate at 16 KiB per 250 ms and marks what it had to skip", async () => {
+    const { h } = await sharing();
+    await h.service.shareStart({ login: "bob", sessionId: "s-app" });
+    await h.advance(250);
+    const before = shareFrames(h).length;
+    h.output("s-app", "x".repeat(300 * 1024));
+    await h.advance(250);
+    const data = shareFrames(h).slice(before);
+    expect(data).toHaveLength(1);
+    expect(String(data[0]?.["chunk"]).length).toBeLessThanOrEqual(16 * 1024);
+    await h.advance(250 * 20);
+    expect(shared(h)).toContain("[… skipped");
+  });
+});
+
+describe("work: view-only shares (viewer side)", () => {
+  const offer = (over: Record<string, unknown> = {}) => ({
+    type: "share-offer",
+    id: "share-remote-1",
+    kind: "transcript",
+    title: "app · agent session",
+    ...over,
+  });
+
+  it("shows an offer from a contact and appends its data as clean text, in order", async () => {
+    const { h, inbound } = await setup(undefined);
+    inbound.deliver(offer({ title: "app\u202e · agent" }));
+    await flush();
+    expect(h.service.snapshot().viewing).toEqual([
+      {
+        id: "share-remote-1",
+        login: "bob",
+        kind: "transcript",
+        title: "app · agent",
+        state: "live",
+        seq: -1,
+        at: expect.any(Number),
+      },
+    ]);
+    inbound.deliver({ type: "share-data", id: "share-remote-1", seq: 0, chunk: "one\n" });
+    inbound.deliver({ type: "share-data", id: "share-remote-1", seq: 0, chunk: "dup\n" });
+    inbound.deliver({ type: "share-data", id: "share-remote-1", seq: 1, chunk: "two\u0007\n" });
+    inbound.deliver({ type: "share-data", id: "other-share-9", seq: 2, chunk: "stray\n" });
+    await flush();
+    expect(h.service.viewing({})).toEqual([
+      expect.objectContaining({ id: "share-remote-1", text: "one\ntwo\n", seq: 1 }),
+    ]);
+  });
+
+  it("keeps one share per contact (a new offer replaces the old) and at most 8 in total", async () => {
+    const people = Array.from({ length: 10 }, (_, i) => contact(`p${i}`));
+    const h = harness({ contacts: people });
+    for (const p of people) {
+      const l = fakeLink(p);
+      h.service.attach(l.link);
+      l.deliver(offer({ id: `share-${p.login}-a` }));
+      l.deliver(offer({ id: `share-${p.login}-b` }));
+    }
+    await flush();
+    const viewing = h.service.snapshot().viewing;
+    expect(viewing).toHaveLength(8);
+    expect(viewing.every((v) => v.id.endsWith("-b"))).toBe(true);
+  });
+
+  it("keeps only the tail of the text", async () => {
+    const { h, inbound } = await setup(undefined);
+    inbound.deliver(offer());
+    for (let i = 0; i < 6; i++) {
+      inbound.deliver({
+        type: "share-data",
+        id: "share-remote-1",
+        seq: i,
+        chunk: `${i}`.repeat(16 * 1024),
+      });
+    }
+    await flush();
+    const [v] = h.service.viewing({});
+    expect(v?.text.length).toBeLessThanOrEqual(32 * 1024);
+    expect(v?.text.endsWith("5")).toBe(true);
+  });
+
+  it("the owner's share-stop ends the view; the viewer's stop tells the owner", async () => {
+    const { h, inbound } = await setup(undefined);
+    inbound.deliver(offer());
+    await flush();
+    expect(await h.service.shareStop({ id: "share-remote-1" })).toEqual({ ok: true });
+    expect(sentFrames(h).at(-1)).toEqual({ type: "share-stop", id: "share-remote-1" });
+    expect(h.service.snapshot().viewing[0]?.state).toBe("stopped");
+    inbound.deliver(offer({ id: "share-remote-2" }));
+    await flush();
+    inbound.deliver({ type: "share-stop", id: "share-remote-2" });
+    await flush();
+    expect(h.service.snapshot().viewing.find((v) => v.id === "share-remote-2")?.state).toBe(
+      "stopped",
+    );
+    inbound.deliver({ type: "share-data", id: "share-remote-2", seq: 0, chunk: "late\n" });
+    await flush();
+    expect(h.service.viewing({ id: "share-remote-2" })[0]?.text).toBe("");
   });
 });

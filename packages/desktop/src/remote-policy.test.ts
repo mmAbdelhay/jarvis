@@ -186,9 +186,17 @@ describe("remote policy", () => {
       .filter(([c, a]) => c.startsWith("work:") && a === "remote")
       .map(([c]) => c);
     expect(new Set(remote)).toEqual(
-      new Set(["work:cards", "work:approve", "work:reject", "work:sendReply"]),
+      new Set([
+        "work:cards",
+        "work:approve",
+        "work:reject",
+        "work:sendReply",
+        "work:shareStop",
+        "work:viewing",
+      ]),
     );
     expect(isRemoteAllowed("work:sendMessage")).toBe(false);
+    expect(isRemoteAllowed("work:shareStart")).toBe(false);
     expect(isRemoteAllowed("work:proposeEdit")).toBe(false);
   });
 
@@ -197,6 +205,8 @@ describe("remote policy", () => {
     ["work:approve", "always"],
     ["work:reject", "always"],
     ["work:sendReply", "always"],
+    ["work:shareStop", "always"],
+    ["work:viewing", "never"],
     ["rooms:list", "never"],
     ["rooms:messages", "never"],
     ["collab:status", "never"],

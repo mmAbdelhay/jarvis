@@ -2181,6 +2181,20 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       },
       onOutput: (listener) =>
         sessions.onOutput((o) => listener({ sessionId: o.sessionId, chunk: o.chunk })),
+      backlog: (id) => sessions.snapshot(id).text,
+    },
+    // A pane key is the tab id, or "tabId:paneId" for a split; the tab names the project.
+    terminals: {
+      projectOf: (paneKey) => {
+        if (!shells.has(paneKey)) return undefined;
+        const tabId = paneKey.split(":")[0];
+        const tab = workspace.state().tabs.find((t) => t.id === tabId && t.kind === "terminal");
+        if (tab === undefined) return undefined;
+        return config.projects[tab.project] === undefined ? null : tab.project;
+      },
+      backlog: (paneKey) => shells.snapshot(paneKey).text,
+      onOutput: (listener) =>
+        shells.onOutput((o) => listener({ paneKey: o.paneKey, chunk: o.chunk })),
     },
     applyDiff: (projectPath, diff) => applyContactDiff(projectPath, diff),
     notify: (body) => notifyCollab(body),
