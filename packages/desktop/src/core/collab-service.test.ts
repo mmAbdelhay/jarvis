@@ -287,6 +287,38 @@ describe("collab service", () => {
     expect(pushes.at(-1)).toEqual({ state: "signed-out" });
   });
 
+  it("stop() aborts an in-flight sign-in; nothing signs in or connects afterwards (Slice-1 I2)", async () => {
+    const github = fakeGithub();
+    let rendezvous = 0;
+    const svc = createCollabService({
+      dir: join(dir, "collab"),
+      store,
+      github,
+      hostname: () => "box",
+      now: () => 1_000_000,
+      randomNonce: () => "n".repeat(22),
+      push: (u) => pushes.push(u),
+      rendezvousUrl: "ws://fake",
+      peer: {
+        createRendezvous: () => {
+          rendezvous++;
+          throw new Error("must not connect");
+        },
+      },
+    });
+    await svc.signIn();
+    await svc.stop();
+    expect(github.pollSignal?.aborted).toBe(true);
+    github.token.resolve("late");
+    await svc.settled();
+    await new Promise((r) => setImmediate(r));
+    await expect(stat(tokenPath())).rejects.toThrow();
+    expect(github.published).toHaveLength(0);
+    expect(await svc.signIn()).toEqual({ state: "signed-out" });
+    await svc.start();
+    expect(rendezvous).toBe(0);
+  });
+
   it("signIn while signed in changes nothing", async () => {
     const github = fakeGithub();
     const svc = await signedIn(github);
@@ -605,6 +637,44 @@ describe("collab service", () => {
         ["bob", undefined],
         ["bob", undefined],
       ]);
+    });
+
+    it("a revoke that throws or hangs does not hold back the block (Slice-1 I3)", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        const changed: string[] = [];
+        let hang = true;
+        const svc = build(
+          fakeGithub(),
+          {
+            revoke: () =>
+              hang ? new Promise<void>(() => undefined) : Promise.reject(new Error("boom")),
+          },
+          (login) => changed.push(login),
+        );
+        store.upsertContact(bob);
+        pushes.length = 0;
+        let done = false;
+        const blocking = svc.block({ login: "bob" }).then(() => {
+          done = true;
+        });
+        await vi.advanceTimersByTimeAsync(0);
+        // Everything local already happened while the revoke hangs.
+        expect(changed).toEqual(["bob"]);
+        expect(pushes.some((p) => "contacts" in p)).toBe(true);
+        expect(done).toBe(false);
+        await vi.advanceTimersByTimeAsync(5_000);
+        await blocking;
+        expect(store.contact("bob")?.state).toBe("blocked");
+
+        hang = false;
+        store.upsertContact({ ...bob, login: "carol", displayLogin: "Carol", mbox: "c" });
+        await expect(svc.removeContact({ login: "carol" })).resolves.toBeUndefined();
+        expect(changed).toEqual(["bob", "carol"]);
+        expect(store.contact("carol")).toBeUndefined();
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it("tells live co-editing about every role change, block and removal", async () => {
