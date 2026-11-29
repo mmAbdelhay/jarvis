@@ -57,3 +57,4 @@ export * from "./collab/invites.js";
 export * from "./collab/rendezvous-client.js";
 export * from "./collab/peer-link.js";
 export * from "./collab/tunnel.js";
+export * from "./collab/guard-install.js";
