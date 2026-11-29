@@ -19,3 +19,20 @@ export async function writePrivateFileAtomic(path: string, data: string): Promis
     throw error;
   }
 }
+
+/**
+ * Replaces `path` atomically with `data` at `mode` (the caller passes the file's own mode).
+ * The temp file sits in the same directory, which must already exist: nothing is created
+ * around the target. The temp file is removed if anything fails.
+ */
+export async function writeFileAtomic(path: string, data: string, mode: number): Promise<void> {
+  const tmpPath = `${path}.${randomBytes(6).toString("hex")}.tmp`;
+  await writeFile(tmpPath, data, { mode, flag: "wx" });
+  try {
+    await chmod(tmpPath, mode);
+    await rename(tmpPath, path);
+  } catch (error) {
+    await unlink(tmpPath).catch(() => undefined);
+    throw error;
+  }
+}

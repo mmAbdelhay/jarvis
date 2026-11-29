@@ -1,8 +1,8 @@
-import { mkdtemp, readFile, readdir, stat } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { writePrivateFileAtomic } from "./private-file.js";
+import { writeFileAtomic, writePrivateFileAtomic } from "./private-file.js";
 
 describe("writePrivateFileAtomic", () => {
   it("creates the parent, writes, overwrites, leaves no temp file", async () => {
@@ -16,5 +16,23 @@ describe("writePrivateFileAtomic", () => {
       expect((await stat(file)).mode & 0o777).toBe(0o600);
       expect((await stat(join(root, "sub"))).mode & 0o777).toBe(0o700);
     }
+  });
+});
+
+describe("writeFileAtomic", () => {
+  it("replaces a file in place with the given mode and leaves no temp file", async () => {
+    const root = await mkdtemp(join(tmpdir(), "jarvis-wfa-"));
+    const file = join(root, "a.ts");
+    await writeFile(file, "old");
+    await writeFileAtomic(file, "new", 0o640);
+    expect(await readFile(file, "utf8")).toBe("new");
+    expect(await readdir(root)).toEqual(["a.ts"]);
+    if (process.platform !== "win32") expect((await stat(file)).mode & 0o777).toBe(0o640);
+  });
+
+  it("never creates a missing directory", async () => {
+    const root = await mkdtemp(join(tmpdir(), "jarvis-wfa-"));
+    await expect(writeFileAtomic(join(root, "gone", "a.ts"), "x", 0o644)).rejects.toThrow();
+    expect(await readdir(root)).toEqual([]);
   });
 });

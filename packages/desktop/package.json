@@ -28,13 +28,14 @@
     "@xterm/addon-webgl": "^0.19.0",
     "@xterm/xterm": "^6.0.0",
     "adhan": "4.4.6",
-    "yaml": "^2.9.0"
+    "yaml": "^2.9.0",
+    "yjs": "13.6.33"
   },
   "devDependencies": {
-    "@jarvis/partyline-host": "workspace:*",
-    "@jarvis/rendezvous": "workspace:*",
     "@fontsource/jetbrains-mono": "5.3.0",
     "@fontsource/manrope": "5.3.0",
+    "@jarvis/partyline-host": "workspace:*",
+    "@jarvis/rendezvous": "workspace:*",
     "electron": "github:castlabs/electron-releases#v44.1.0+wvcus",
     "electron-builder": "^26.15.3"
   }
