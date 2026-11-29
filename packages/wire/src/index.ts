@@ -11,3 +11,4 @@ export * from "./voice.js";
 export * from "./workspace-views.js";
 export * from "./transcript.js";
 export * from "./invite.js";
+export * from "./collab-signal.js";
