@@ -9,20 +9,24 @@ relay stores nothing and never looks inside an envelope (only `to` and the
 Protocol: server `{t:"challenge",nonce}`; client `{t:"auth",publicSsh,sig}`
 (signature over `"jarvis-rdv-v1\n" + host + "\n" + nonce`, where `host` is the host[:port] of the URL the client dialed. The Node server is configured with `publicHost` / `--public-host` (default: the bound host:port) and refuses upgrades whose Host header is absent or different; the Worker uses its request URL host); server `{t:"ready",mbox,iceServers}`;
 then `{t:"send",to,id,env}` (`id` is a client-chosen 22-char base64url string, else close 4400) answered by `{t:"sent",id}` or `{t:"offline",id}`,
+or `{t:"limited",id}` when the mailbox is over its send budget (the send was not delivered; the socket stays open),
 and incoming `{t:"deliver",env,fromMbox}` (`fromMbox` is the authenticated sender; receivers should check it against `env.from.mbox`). Close codes: 4001 replaced, 4003 bad auth,
-4008 auth timeout, 4009 frame too large (1009 when it exceeds the transport limit of 65 KiB + 1 KiB), 4029 rate limit (30 sends/min),
-4400 malformed frame.
+4008 auth timeout, 4009 frame too large (1009 when it exceeds the transport limit of 65 KiB + 1 KiB), 4029 rate limit (30 sends/min are
+answered `limited`; a socket that keeps sending past 60 `limited` replies is closed with 4029),
+4400 malformed frame. The Node relay pings every 30 s and terminates a socket that missed the previous pong; clients
+terminate and reconnect a socket that has been silent for 75 s.
 
 ## Self-host (Node)
 
 ```
-pnpm --filter @jarvis/rendezvous build   # or: pnpm build
-node packages/rendezvous/dist/node-main.js --host 0.0.0.0 --port 8787
+pnpm --filter @jarvis/rendezvous build   # compiles to packages/rendezvous/dist
+node packages/rendezvous/dist/node-main.js --host 0.0.0.0 --port 8787 --public-host 192.168.1.20:8787
 node packages/rendezvous/dist/node-main.js --ice '[{"urls":"stun:stun.example:3478"}]'
 ```
 
 Defaults: `--host 127.0.0.1`, `--port 8787`, STUN `stun:stun.cloudflare.com:3478`.
-`--public-host` defaults to the bound `host:port` (IPv6 hosts bracketed) and is
+With `--host 0.0.0.0` (or `::`) give `--public-host <your LAN ip>:8787`, the address clients type into
+`collab.rendezvousUrl`. `--public-host` defaults to the bound `host:port` (IPv6 hosts bracketed) and is
 compared exactly, but case-insensitively, with the client's Host header, which
 is also what the client signs. So a server bound to `127.0.0.1:8787` is
 reachable as `ws://127.0.0.1:8787/...` but not as `ws://localhost:8787/...`

@@ -42,10 +42,56 @@ In **Settings → Collaboration**:
 - **Add someone**: paste a link you received and press **Check**. Jarvis asks
   GitHub whether the key that signed the invite really belongs to that login,
   and shows "@login — verified on GitHub ✓" or says plainly why it can't
-  trust it. **Add** puts them in your contacts as pending. In this version nothing is
-  sent to the other person yet, so the contact stays pending until a later
-  update delivers the request.
+  trust it. **Add** puts them in your contacts as pending and sends them a
+  request (see Rendezvous below); they become active once the other person
+  approves. You must be signed in to add someone.
 - **Contacts** lists everyone, with **Remove** and **Block**.
+
+## Rendezvous
+
+Two Jarvis installs find each other through a small **rendezvous** relay. It
+only passes signed connection messages between mailboxes; the data itself then
+flows directly between the two machines over WebRTC. Without a rendezvous,
+sign-in and invite checking still work, but nothing is delivered to anyone:
+the status line shows "No rendezvous configured".
+
+- **Run the relay** (the Node one) on a machine both people can reach:
+
+  ```
+  pnpm --filter @jarvis/rendezvous build
+  node packages/rendezvous/dist/node-main.js --host 0.0.0.0 --port 8787 --public-host 192.168.1.20:8787
+  ```
+
+  `--public-host` is the `host:port` people type into their config; the relay
+  refuses connections whose Host header differs from it. Put TLS in front of it
+  for anything beyond a LAN. A Cloudflare Worker version exists in the package
+  (`src/worker.ts`), but it is only type-checked, not exercised by tests, so
+  treat it as a sketch. See the package README for details.
+- **Point Jarvis at it** in `~/.config/jarvis/jarvis.yaml`, then restart:
+
+  ```yaml
+  collab:
+    rendezvousUrl: ws://192.168.1.20:8787/v1/mailbox
+  ```
+
+- The status line under your login reads Online, Connecting, Offline, or
+  "Another Jarvis is using this identity on the rendezvous" (see below).
+
+Pasting an invite sends a contact request to its owner, who sees it under
+**Requests** (on the laptop and on a paired phone) and approves or declines it.
+A request or answer that cannot be delivered yet (the other person is offline)
+is kept and retried with a growing delay, up to 30 minutes between tries, and
+given up after 7 days. If someone's invite was already used by another person
+or has expired, their device never gets an answer: the invite owner's Jarvis
+ignores strangers who do not hold a live invite, so that request simply stays
+"pending" on their side until it is given up.
+
+**One device per login.** A mailbox belongs to one device key. If you sign in
+to Jarvis on a second computer, the newer connection takes the mailbox and the
+older one shows "Another Jarvis is using this identity on the rendezvous" and
+stops reconnecting. Contacts keep the key they verified for you: a second
+device (or a rotated key) is not recognised by them, and signaling from it is
+dropped (with a note in the log).
 
 ## What is published to GitHub
 
@@ -79,3 +125,8 @@ within about 10 minutes (or right after restarting the checking Jarvis, since
 Jarvis caches GitHub's key list for 10 minutes; Check and Add always re-read it); anyone who pastes one sees "This invite's key isn't on @login's
 GitHub account any more." To revoke the OAuth App's access to your account as
 well, remove it under **Settings → Applications → Authorized OAuth Apps**.
+
+A contact's key is remembered when they become a contact and re-checked against
+GitHub at most every 10 minutes. If it disappears from their GitHub account, a
+live connection to them is closed and they can no longer connect; if GitHub is
+unreachable or rate limiting at that moment, the remembered key is kept.

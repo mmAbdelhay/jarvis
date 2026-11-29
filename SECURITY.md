@@ -111,6 +111,37 @@ What Collaboration keeps on this machine, and what it sends out:
   minutes (or after restarting the checking Jarvis). See the
   [Collaboration guide](docs/guide/collaboration.md).
 
+### What the rendezvous sees
+
+The rendezvous relay (yours or whoever's you configure in
+`collab.rendezvousUrl`) is untrusted for content but sees metadata:
+
+- **Who is online and who talks to whom**: each device's mailbox id (a hash of
+  its public key, which is also public on GitHub) while connected, and the
+  sender and recipient mailbox of every signaling message, so it can build the
+  contact graph and see timing and frequency.
+- **Connection messages**: the WebRTC offer and answer, which contain the IP
+  addresses (local and public) of both machines. They are signed, so the relay
+  cannot forge or alter them, but it can read them and, by delaying or
+  dropping them, stop a connection from forming.
+- **Never**: project, session or file content (that flows peer to peer), or
+  your GitHub token.
+
+A stranger cannot get your IP addresses by asking: your Jarvis answers an offer
+from someone who is not a contact only if it carries the nonce of one of your
+live (unused, unexpired) invites, and only then looks them up on GitHub. With no
+outstanding invite, every stranger offer is dropped without a reply. Anyone you
+gave an invite to can, until it is used or expires, make your Jarvis answer
+once, so treat an invite link as something to hand to the intended person.
+
+Your GitHub OAuth token is sent with key lookups to GitHub's API (and nowhere
+else) to use the signed-in rate limit; it is never logged or sent to the
+rendezvous or to a contact.
+
+When a contact request arrives, the notification text (`@login wants to
+connect`) is also sent through Expo's push service to your paired phones when
+push notifications are enabled, so Expo sees that text.
+
 ## What a paired phone can do with collaboration
 
 A paired phone acts through its laptop over the existing bridge, and only
