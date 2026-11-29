@@ -41,9 +41,10 @@ export type PeerLinksDeps = {
   rendezvous: RendezvousClient;
   resolveContact(mbox: string): ContactRef | undefined;
   /**
-   * GitHub signing keys for a non-contact login (only used for an offer). The
-   * resolver should cache positive results: this module caps concurrent lookups
-   * (4) and negatively caches failures for 60 s, but does not cache successes.
+   * GitHub signing keys for a non-contact login (only used for an offer). This
+   * module protects the resolver: successes are cached 10 min and failures 60 s,
+   * and lookups are capped at 4 concurrent, 6/min per claimed login and 30/min
+   * overall; a resolver need not add its own flood protection.
    */
   resolveStranger(login: string): Promise<string[]>;
   now(): number;
@@ -73,6 +74,7 @@ const NEG_CACHE_MS = 60_000;
 const NEG_CACHE_MAX = 1000;
 const POS_CACHE_MS = 10 * 60_000;
 const MAX_LOOKUPS_PER_LOGIN_MIN = 6;
+const MAX_LOOKUPS_GLOBAL_MIN = 30;
 const MAX_BACKLOG_BYTES = 1024 * 1024;
 const MAX_BACKLOG_MSGS = 1000;
 const MAX_ICE = 32;
@@ -226,6 +228,9 @@ export function createPeerLinks(deps: PeerLinksDeps): PeerLinks {
     }, 0);
   };
 
+  // Note: a peer opening and closing raw channels in a loop costs only CPU here.
+  // Rejected channels are closed at once and never bound, so no per-channel state
+  // (wrappers, handlers, backlog) accumulates; werift reuses stream ids.
   const bindChannel = (l: Internal, dc: RTCDataChannel): void => {
     // Remote-opened labels must be allow-listed; anything else is closed unbound.
     if (!l.allowed.has(dc.label)) {
@@ -424,6 +429,7 @@ export function createPeerLinks(deps: PeerLinksDeps): PeerLinks {
   const negCache = new Map<string, number>();
   const posCache = new Map<string, { keys: string[]; until: number }>();
   const lookupLog = new Map<string, number[]>();
+  const globalLog: number[] = [];
   let lookups = 0;
   const bound = <V>(m: Map<string, V>): void => {
     if (m.size > NEG_CACHE_MAX) {
@@ -439,16 +445,23 @@ export function createPeerLinks(deps: PeerLinksDeps): PeerLinks {
    * otherwise claim someone else's login to block them. Lookups per claimed
    * login are rate limited so a real resolver cannot be flooded.
    */
-  const lookupStranger = async (login: string): Promise<string[] | undefined> => {
+  const lookupStranger = async (
+    login: string,
+    bypassCache = false,
+  ): Promise<{ keys: string[]; cached: boolean } | undefined> => {
     const k = login.toLowerCase();
     const t0 = deps.now();
     const pos = posCache.get(k);
-    if (pos && pos.until > t0) return pos.keys;
+    if (!bypassCache && pos && pos.until > t0) return { keys: pos.keys, cached: true };
     const until = negCache.get(k);
     if (until !== undefined && until > t0) return undefined;
     if (lookups >= MAX_STRANGER_LOOKUPS) return undefined;
     const recent = (lookupLog.get(k) ?? []).filter((t) => t > t0 - 60_000);
     if (recent.length >= MAX_LOOKUPS_PER_LOGIN_MIN) return undefined;
+    // Global token bucket (sliding minute) across all claimed logins.
+    while (globalLog.length > 0 && (globalLog[0] ?? 0) <= t0 - 60_000) globalLog.shift();
+    if (globalLog.length >= MAX_LOOKUPS_GLOBAL_MIN) return undefined;
+    globalLog.push(t0);
     recent.push(t0);
     lookupLog.delete(k);
     lookupLog.set(k, recent);
@@ -462,10 +475,10 @@ export function createPeerLinks(deps: PeerLinksDeps): PeerLinks {
         posCache.set(k, { keys, until: deps.now() + POS_CACHE_MS });
         bound(posCache);
       }
-      return keys;
+      return { keys, cached: false };
     } catch {
       failStranger(k);
-      return [];
+      return { keys: [], cached: false };
     } finally {
       lookups--;
     }
@@ -486,15 +499,20 @@ export function createPeerLinks(deps: PeerLinksDeps): PeerLinks {
     if (stale?.role === "answerer" && stale.state === "connecting") {
       // The peer's session is being answered: let it finish (bounded by our deadline).
       let t: ReturnType<typeof setTimeout> | undefined;
+      let timedOut = false;
       try {
         return await Promise.race([
           stale.opened,
           new Promise<never>((_, rej) => {
-            t = setTimeout(() => rej(new Error("connect-timeout")), lifetimeMs);
+            t = setTimeout(() => {
+              timedOut = true;
+              rej(new Error("connect-timeout"));
+            }, lifetimeMs);
           }),
         ]);
       } catch {
-        // fell through: the answered link failed or we ran out of time
+        // The answered link failed (try our own offer) or our slice ran out.
+        if (timedOut) throw new Error("connect-timeout");
       } finally {
         if (t) clearTimeout(t);
       }
@@ -612,8 +630,15 @@ export function createPeerLinks(deps: PeerLinksDeps): PeerLinks {
     } else if (env.kind === "offer") {
       const found = await lookupStranger(env.from.login);
       if (found === undefined) return;
-      keys = found;
+      keys = found.keys;
       stranger = true;
+      // A rotated key: nothing cached matches the claimed fingerprint, so look
+      // again once, bypassing the positive cache (still rate limited).
+      if (found.cached && !keys.some((k) => sshFingerprint(k) === env.from.fp)) {
+        const fresh = await lookupStranger(env.from.login, true);
+        if (fresh === undefined) return;
+        keys = fresh.keys;
+      }
     } else if (link?.signerKey && (env.kind === "ice" || env.kind === "bye")) {
       keys = [link.signerKey]; // key verified when this stranger link started
       stranger = link.remote.stranger === true;

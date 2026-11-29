@@ -4,6 +4,11 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+patchedDependencies:
+  werift@0.27.0:
+    hash: 85e32fc06f4f63570fa944866d4adf8577676c7d63942edcce95d96324cf5849
+    path: patches/werift@0.27.0.patch
+
 importers:
 
   .:
@@ -229,7 +234,7 @@ importers:
         version: 8.10.1
       werift:
         specifier: 0.27.0
-        version: 0.27.0
+        version: 0.27.0(patch_hash=85e32fc06f4f63570fa944866d4adf8577676c7d63942edcce95d96324cf5849)
       ws:
         specifier: 8.21.3
         version: 8.21.3
@@ -11871,7 +11876,7 @@ snapshots:
 
   webidl-conversions@8.0.1: {}
 
-  werift@0.27.0:
+  werift@0.27.0(patch_hash=85e32fc06f4f63570fa944866d4adf8577676c7d63942edcce95d96324cf5849):
     dependencies:
       buffer: 6.0.3
       mediabunny: 1.66.5

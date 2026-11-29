@@ -1,0 +1,101 @@
+diff --git a/lib/index.mjs b/lib/index.mjs
+index 548b31750edf51616aee8a40769a87b2846bb44c..f68986d82154f90e76f323aa10400e5e052c0e5e 100644
+--- a/lib/index.mjs
++++ b/lib/index.mjs
+@@ -16491,7 +16491,9 @@ var SCTP = class _SCTP {
+     this.cwnd = 3 * this.maxPayloadSize;
+     this.localPort = this.port;
+     this.transport.onData = (buf) => {
+-      this.handleData(buf);
++      // PATCH(jarvis): a peer must not be able to raise an unhandled rejection; handleData parses untrusted packets.
++      this.handleData(buf).catch(() => {
++      });
+     };
+   }
+   get isStopped() {
+@@ -20739,7 +20741,9 @@ var RTCSctpTransport = class _RTCSctpTransport {
+     );
+     this.eventDisposer = [
+       ...[
+-        this.sctp.onReceive.subscribe(this.datachannelReceive),
++        // PATCH(jarvis): swallow errors thrown while handling a peer message.
++        this.sctp.onReceive.subscribe((...a) => this.datachannelReceive(...a).catch(() => {
++        })),
+         this.sctp.onReconfigStreams.subscribe((ids) => {
+           ids.forEach((id) => {
+             const dc = this.dataChannels[id];
+@@ -20840,7 +20844,8 @@ var RTCSctpTransport = class _RTCSctpTransport {
+             log29("DATA_CHANNEL_ACK", streamId, ppId);
+             const channel = this.dataChannels[streamId];
+             if (!channel) {
+-              throw new Error("channel not found");
++              // PATCH(jarvis): an ACK for an unknown stream is ignored, not fatal.
++              return;
+             }
+             channel.setReadyState("open");
+           }
+@@ -20860,9 +20865,11 @@ var RTCSctpTransport = class _RTCSctpTransport {
+             case WEBRTC_BINARY_EMPTY:
+               return Buffer.from([]);
+             default:
+-              throw new Error();
++              // PATCH(jarvis): unknown PPID is ignored, not fatal.
++              return void 0;
+           }
+         })();
++        if (msg === void 0) return;
+         channel.messagesReceived++;
+         channel.bytesReceived += data.length;
+         channel.onMessage.execute(msg);
+diff --git a/lib/sctp/src/sctp.js b/lib/sctp/src/sctp.js
+index 572850217fe25dc30d0dc76cd3b2d06ab25201e0..92a4e09c4dbff5effb04e73d0794afc10a47657f 100644
+--- a/lib/sctp/src/sctp.js
++++ b/lib/sctp/src/sctp.js
+@@ -797,7 +797,8 @@ class SCTP {
+         this.cwnd = 3 * this.maxPayloadSize;
+         this.localPort = this.port;
+         this.transport.onData = (buf) => {
+-            this.handleData(buf);
++            // PATCH(jarvis): a peer must not be able to raise an unhandled rejection in the daemon. handleData is async and parses untrusted packets.
++            this.handleData(buf).catch(() => { });
+         };
+     }
+     get isStopped() {
+diff --git a/lib/webrtc/src/transport/sctp.js b/lib/webrtc/src/transport/sctp.js
+index acb1f093207339334e2e7a8112a450a74080e942..e2dbaa6eec65cf4c8a91875f8dc944c00334861d 100644
+--- a/lib/webrtc/src/transport/sctp.js
++++ b/lib/webrtc/src/transport/sctp.js
+@@ -176,7 +176,8 @@ class RTCSctpTransport {
+                                 log("DATA_CHANNEL_ACK", streamId, ppId);
+                                 const channel = this.dataChannels[streamId];
+                                 if (!channel) {
+-                                    throw new Error("channel not found");
++                                    // PATCH(jarvis): an ACK for an unknown stream is ignored, not fatal.
++                                    return;
+                                 }
+                                 channel.setReadyState("open");
+                             }
+@@ -197,9 +198,12 @@ class RTCSctpTransport {
+                                 case const_1.WEBRTC_BINARY_EMPTY:
+                                     return Buffer.from([]);
+                                 default:
+-                                    throw new Error();
++                                    // PATCH(jarvis): unknown PPID is ignored, not fatal.
++                                    return undefined;
+                             }
+                         })();
++                        if (msg === undefined)
++                            return;
+                         // Update reception statistics
+                         channel.messagesReceived++;
+                         channel.bytesReceived += data.length;
+@@ -274,7 +278,8 @@ class RTCSctpTransport {
+         this.sctp = new src_1.SCTP(new BridgeDtls(this.dtlsTransport), this.port, this.sctpOptions);
+         this.eventDisposer = [
+             ...[
+-                this.sctp.onReceive.subscribe(this.datachannelReceive),
++                // PATCH(jarvis): a peer must not be able to raise an unhandled rejection in the daemon. Swallow errors thrown while handling a peer message.
++                this.sctp.onReceive.subscribe((...a) => this.datachannelReceive(...a).catch(() => { })),
+                 this.sctp.onReconfigStreams.subscribe((ids) => {
+                     ids.forEach((id) => {
+                         const dc = this.dataChannels[id];

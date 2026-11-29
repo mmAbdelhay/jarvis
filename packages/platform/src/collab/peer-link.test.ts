@@ -844,4 +844,42 @@ describe("peer links", () => {
       created.mockRestore();
     }
   }, 20000);
+
+  it("survives hostile SCTP input from an established peer (patched werift)", async () => {
+    // werift's SCTP/DCEP handlers used to throw inside async code nobody awaits
+    // (unhandled rejections, fatal in Node): ACK for an unknown stream, unknown PPID,
+    // and malformed packets. Vitest fails this test on any unhandled rejection.
+    const remote = vi.spyOn(RTCPeerConnection.prototype, "setRemoteDescription");
+    try {
+      const { pa, incoming } = await echoPair();
+      const link = await pa.connect(b.mbox);
+      await until(() => incoming.length === 1);
+      const pcB = remote.mock.contexts[0] as RTCPeerConnection; // b applied the offer first
+      const pcA = remote.mock.contexts[1] as RTCPeerConnection;
+      type Sctp = {
+        send(stream: number, ppid: number, data: Buffer): Promise<void>;
+        onReceive: { execute(s: number, p: number, d: Buffer): void };
+      };
+      const sA = pcA.sctpTransport!.sctp as unknown as Sctp;
+      const sB = pcB.sctpTransport!.sctp as unknown as Sctp;
+      // (a) DCEP ACK for an unused stream, (b) unknown PPID, over the real wire
+      await sA.send(900, 50, Buffer.from([2])).catch(() => {});
+      await sA.send(0, 77, Buffer.from("x")).catch(() => {});
+      const deliverRaw = (buf: Buffer): void =>
+        (pcB.dtlsTransports[0] as unknown as { dataReceiver(b: Buffer): void }).dataReceiver(buf);
+      // the same two straight into the receiver's handler, and (c) garbage packets
+      sB.onReceive.execute(901, 50, Buffer.from([2]));
+      sB.onReceive.execute(0, 78, Buffer.from("y"));
+      deliverRaw(Buffer.from("garbage"));
+      deliverRaw(Buffer.alloc(0));
+      deliverRaw(Buffer.from(Array.from({ length: 64 }, (_, i) => (i * 37) & 0xff)));
+      await sleep(500);
+      const got: string[] = [];
+      incoming[0]!.channel("ctl").onMessage((t) => got.push(t));
+      link.channel("ctl").send("alive");
+      await until(() => got.length === 1);
+    } finally {
+      remote.mockRestore();
+    }
+  }, 20000);
 });

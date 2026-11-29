@@ -20,6 +20,7 @@ import { fileURLToPath } from "node:url";
 import { createCore, type Core } from "./core/compose.js";
 import { DAEMON_EXIT, DAEMON_USAGE, parseDaemonArgs } from "./daemon/args.js";
 import { createDaemonBinding } from "./daemon/binding.js";
+import { createLogLimiter } from "./daemon/log-limiter.js";
 import { takeDaemonEnv } from "./daemon/env.js";
 import { readBuildId } from "./daemon/build-id.js";
 import { nodeControlDeps } from "./daemon/control/deps.js";
@@ -83,8 +84,10 @@ async function main(argv: readonly string[]): Promise<void> {
       process.exit(DAEMON_EXIT.failed);
     }
   });
+  // A remote peer must not be able to flood the log with one repeating background error.
+  const limitedError = createLogLimiter(error);
   process.on("unhandledRejection", (reason) => {
-    error(`unhandled rejection: ${describe(reason)}`);
+    limitedError(`unhandled rejection: ${describe(reason)}`);
   });
 
   const build = readBuildId(join(distSrc, "..", "build-stamp.json"));
