@@ -105,17 +105,15 @@ describe.skipIf(WINDOWS)("collaboration C0b, daemons over a real rendezvous and 
       ),
     ).toBe("online");
 
-    // 4. Single use. D accepts the invite B already used: A shows no card and
-    // answers "replay", so D's contact for A goes away.
+    // 4. Single use. D accepts the invite B already used: A drops D's offer
+    // before any lookup (a spent invite is not a live nonce), so A shows no
+    // card and D's request just stays pending on its side.
     expect(await at("dave").invoke("collab:acceptInvite", [{ uri }])).toMatchObject({
       ok: true,
       contact: { login: "alice-dev" },
     });
-    const gone = await until(
-      () => stateOf("dave", "alice-dev"),
-      (s) => s === undefined,
-    );
-    expect(gone).toBeUndefined();
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+    expect(await stateOf("dave", "alice-dev")).toBe("pending-outgoing");
     expect((await requests("Alice-Dev")).map((r) => r.login)).not.toContain("dave");
     expect(await stateOf("Alice-Dev", "dave")).toBeUndefined();
 
