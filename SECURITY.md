@@ -181,10 +181,11 @@ Jarvis's editor with up to three contacts whose role on that project's key is
 
 - **Who**: an invitation, a join and every relayed frame re-check the contact's
   current role; lowering or removing it, removing or blocking the contact kicks
-  them at once. Invitations expire after 10 minutes and at most 8 are kept; an
-  invitation is only taken from a contact we gave `live-edit` on that project
-  ourselves, and notifies once per session and at most once per contact every
-  30 seconds. A repeated join is ignored. A contact whose mailbox changed loses
+  them at once. Invitations expire after 10 minutes and at most 8 are kept (2
+  per contact); an invitation is only taken from an active contact with at
+  least `chat` on that project (joining it is the consent; the owner still needs
+  `live-edit` from us for every frame), and notifies once per session and at
+  most once per contact every 30 seconds. A repeated join is ignored. A contact whose mailbox changed loses
   their seat, and nothing more goes to the old mailbox.
 - **What is shared**: only the files the owner picked (or had open), each a
   relative path inside the project (no `..`, no absolute path, nothing under
@@ -197,17 +198,24 @@ Jarvis's editor with up to three contacts whose role on that project's key is
   per person (a forged one is a kick). After every update the document's encoded
   size, history included, must stay under 4 MiB (else the update is undone and
   its sender kicked), and a document whose history outweighs its text four
-  times is rebuilt from its text, so insert/delete churn stays bounded. A Yjs
-  error on any remote update kicks the sender and restores the document from
-  its last good state; rebuilt documents retire their old client ids. Frames
+  times is rebuilt from its text (at most once every 30 seconds per file), so
+  insert/delete churn stays bounded. A Yjs error on any remote update kicks the
+  sender and rebuilds the document from its current text (or, when that cannot
+  be read, its last good state), shown as a problem in the Live session panel;
+  rebuilt documents retire their old client ids, whose claims stop counting, and
+  editors put back edits made during the rebuild. Frames
   are capped at 256 KiB and rate-limited (200 per second per contact; over it,
   a kick); cursors are relayed at most 20 per second per person, and state
-  vectors answered at most once a second per person and file. A participant
+  vectors answered at most once a second per person and file (a participant's
+  resync after its own copy broke may skip that once every 5 seconds). A participant
   takes the owner's full state up to a 16 MiB sanity cap, and leaves when the
   owner's file list differs from the invitation.
 - **Disk**: only the owner's daemon writes, debounced, atomically (temp file,
   fsync, rename; the file's current mode kept), after checking the real path is
-  still exactly the file shared at start. A directory swapped for a symlink
+  still exactly the file shared at start. Every read and write opens the file
+  with `O_NOFOLLOW` where the platform has it and checks the opened file's
+  device and inode against that check, so a path swapped in between is not
+  used. A directory swapped for a symlink
   stops that file's sharing before anything is read or written through it. One
   file shared under two names is shared once. A participant's daemon never
   writes the shared text to its own disk; its editor does not open `.vscode/`,

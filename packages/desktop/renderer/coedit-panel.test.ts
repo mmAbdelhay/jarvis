@@ -146,7 +146,7 @@ describe("Live session panel", () => {
     });
     dispose = renderCoeditPanel(root, api);
     await flush();
-    expect(root.textContent).toContain("Your edits weren't shared: src/a.ts (too large)");
+    expect(root.textContent).toContain("Some edits weren't shared: src/a.ts (too large)");
   });
 
   it("refuses to send an invite for something that is not a GitHub login", async () => {

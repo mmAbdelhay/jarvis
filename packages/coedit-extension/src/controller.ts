@@ -85,9 +85,32 @@ type Binding = {
   saveOk: boolean;
   /** Participant: the file's bytes on disk just before a save (null: it did not exist). */
   original?: Promise<Uint8Array | null>;
+  /** The shared text as of the last update from the daemon: what both ends last agreed on. */
+  base?: string;
+  /** Bound again after a reset: the text the old binding had agreed on, so edits made since
+   *  (typed during the round trip, or sent and dropped as stale) are put back on the new doc. */
+  rebase?: string;
 };
 
 const keyOf = (sid: string, rel: string): string => `${sid}\0${rel}`;
+
+/** Three-way text merge: the changes from `base` to `local` and to `remote`, both kept when they
+ *  touch different places; where they overlap, the local text (what the user sees) wins. */
+export function rebaseText(base: string, local: string, remote: string): string {
+  if (local === base) return remote;
+  if (remote === base || remote === local) return local;
+  const l = minimalReplace(base, local);
+  const r = minimalReplace(base, remote);
+  const [x, y] = r.index + r.remove <= l.index ? [r, l] : [l, r];
+  if (x.index + x.remove > y.index) return local;
+  return (
+    base.slice(0, x.index) +
+    x.insert +
+    base.slice(x.index + x.remove, y.index) +
+    y.insert +
+    base.slice(y.index + y.remove)
+  );
+}
 
 /** A random Yjs client id (uint32, like Yjs' own). */
 const newClientId = (): number => globalThis.crypto.getRandomValues(new Uint32Array(1))[0] ?? 1;
@@ -192,7 +215,7 @@ export function createController(vscode: VscodeApi, deps: ControllerDeps): Contr
 
   // ---- binding ----
 
-  function bind(session: EditorSession, rel: string, doc: TextDocument): void {
+  function bind(session: EditorSession, rel: string, doc: TextDocument, rebase?: string): void {
     const k = keyOf(session.sid, rel);
     if (bindings.has(k) || byPath.has(doc.uri.fsPath)) return;
     const b: Binding = {
@@ -209,6 +232,7 @@ export function createController(vscode: VscodeApi, deps: ControllerDeps): Contr
       sentCursor: false,
       dead: false,
       saveOk: false,
+      ...(rebase === undefined ? {} : { rebase }),
     };
     b.ydoc.on("update", (u: Uint8Array, origin: unknown) => {
       if (origin === REMOTE || b.dead) return;
@@ -299,6 +323,21 @@ export function createController(vscode: VscodeApi, deps: ControllerDeps): Contr
     b.edoc.clientID = clientId;
     const target = b.edoc.getText(TEXT).toString();
     const current = b.doc.getText();
+    if (b.rebase !== undefined) {
+      // After a reset: what the user changed since the old doc's last agreed text goes onto the
+      // new doc as a local edit; what others changed meanwhile comes into the buffer.
+      const merged = rebaseText(b.rebase, current, target);
+      b.rebase = undefined;
+      if (merged !== target) replaceLocal(b, merged);
+      if (current === merged) {
+        b.synced = true;
+        render(b);
+        return;
+      }
+      const r = minimalReplace(current, merged);
+      apply(b, [{ start: r.index, end: r.index + r.remove, text: r.insert }], merged, undefined);
+      return;
+    }
     if (current === target) {
       b.synced = true;
       render(b);
@@ -525,9 +564,11 @@ export function createController(vscode: VscodeApi, deps: ControllerDeps): Contr
         // old one is retired for that doc).
         const b = bindings.get(keyOf(f.sid, f.doc));
         if (b === undefined) return;
+        const agreed = b.base ?? b.edoc.getText(TEXT).toString();
         clientId = newClientId();
+        reasm.clear(keyOf(f.sid, f.doc));
         unbind(b, false);
-        bind(b.session, b.rel, b.doc);
+        bind(b.session, b.rel, b.doc, agreed);
         return;
       }
       case "error": {
@@ -557,6 +598,7 @@ export function createController(vscode: VscodeApi, deps: ControllerDeps): Contr
           log(`bad update for ${f.doc}`);
           return;
         }
+        b.base = b.ydoc.getText(TEXT).toString();
         if (!b.ready) {
           b.ready = true;
           initialSync(b);

@@ -115,8 +115,12 @@ export function sizeTracker(doc: Y.Doc): SizeTracker {
 export const COMPACT_RATIO = 4;
 export const COMPACT_MIN_BYTES = 64 * 1024;
 
-export function needsCompaction(encoded: number, textChars: number): boolean {
-  return encoded > COMPACT_MIN_BYTES && encoded > COMPACT_RATIO * Math.max(textChars, 1);
+export function needsCompaction(
+  encoded: number,
+  textChars: number,
+  minBytes: number = COMPACT_MIN_BYTES,
+): boolean {
+  return encoded > minBytes && encoded > COMPACT_RATIO * Math.max(textChars, 1);
 }
 
 /** The Yjs client ids present in a doc (its state vector's keys). */
@@ -149,7 +153,8 @@ export function chunkUpdate(update: Uint8Array): UpChunk[] {
  *  (a gap, a changed count, too many bytes) throws the partial update away. */
 export function createReassembler(maxBytes: number = COEDIT_MAX_DOC_BYTES): {
   push(doc: string, c: UpChunk): Uint8Array | undefined | "bad";
-  clear(): void;
+  /** Drops the partial upload of `doc`, or of every doc. */
+  clear(doc?: string): void;
 } {
   const open = new Map<string, { of: number; next: number; parts: Uint8Array[]; bytes: number }>();
   return {
@@ -187,6 +192,9 @@ export function createReassembler(maxBytes: number = COEDIT_MAX_DOC_BYTES): {
       }
       return out;
     },
-    clear: () => open.clear(),
+    clear(doc) {
+      if (doc === undefined) open.clear();
+      else open.delete(doc);
+    },
   };
 }

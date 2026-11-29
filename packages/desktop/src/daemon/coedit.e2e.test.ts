@@ -181,8 +181,8 @@ describe.skipIf(WINDOWS)("live co-editing B4, daemons over a real rendezvous and
       (p) => p === "online",
     );
     await invoke("alice", "collab:setRole", { login: "bob", projectId: KEY, role: "live-edit" });
-    // Bob only takes invitations from someone he gave live-edit on that project too.
-    await invoke("bob", "collab:setRole", { login: "alice", projectId: KEY, role: "live-edit" });
+    // R-B4-5: Bob takes invitations from an active contact with at least chat on that project.
+    await invoke("bob", "collab:setRole", { login: "alice", projectId: KEY, role: "chat" });
 
     // 2. Traversal is refused at start: a path out of the project, and a symlink out of it.
     expect(

@@ -12,8 +12,8 @@
 // cap, made under a Yjs client id that sender owns. The role is re-read on every frame. No
 // Electron imports.
 import { randomBytes } from "node:crypto";
-import type { Stats } from "node:fs";
-import { lstat, readFile, realpath } from "node:fs/promises";
+import { constants, type Stats } from "node:fs";
+import { lstat, open, realpath } from "node:fs/promises";
 import { isAbsolute, relative, sep } from "node:path";
 import {
   COEDIT_MAX_DOC_BYTES,
@@ -78,19 +78,62 @@ const SV_INTERVAL_MS = 1_000;
 /** One invitation notification per contact in this window; repeats for a session never notify. */
 const INVITE_NOTIFY_MS = 30_000;
 const MAX_INVITE_NOTES = 256;
+/** Pending invitations kept from one contact (inside MAX_INVITATIONS). */
+const MAX_INVITATIONS_PER_CONTACT = 2;
+/** A participant's resync (an empty state vector after its copy broke) may skip the 1/s limit
+ *  this often. */
+const RESYNC_INTERVAL_MS = 5_000;
+/** A doc is compacted at most this often. */
+const COMPACT_EVERY_MS = 30_000;
+
+/** The identity a path had when it was checked: an open must land on this very file. */
+export type FileId = { dev: number; ino: number };
 
 export type CoeditFs = {
   realpath(p: string): Promise<string>;
-  lstat(p: string): Promise<Pick<Stats, "isFile" | "isSymbolicLink" | "mode" | "size" | "mtimeMs">>;
-  readFile(p: string): Promise<Uint8Array>;
-  writeAtomic(p: string, data: string, mode: number): Promise<void>;
+  lstat(
+    p: string,
+  ): Promise<
+    Pick<Stats, "isFile" | "isSymbolicLink" | "mode" | "size" | "mtimeMs" | "dev" | "ino">
+  >;
+  /** Reads `p` without following a final symlink, only when it is still the file `expect`. */
+  readFile(p: string, expect: FileId): Promise<Uint8Array>;
+  /** Replaces `p` atomically, only when it is still the file `expect`. */
+  writeAtomic(p: string, data: string, mode: number, expect: FileId): Promise<void>;
 };
 
-const nodeFs: CoeditFs = {
+const changedUnder = (): Error =>
+  Object.assign(new Error("the file changed while it was opened"), { code: "ECHANGED" });
+
+/** Opens `p` with O_NOFOLLOW (where the platform has it) and checks that the descriptor is the
+ *  file that was stat'ed: a path swapped between the check and the open is never used. */
+async function openChecked(p: string, expect: FileId) {
+  const fh = await open(p, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  try {
+    const st = await fh.stat();
+    if (!st.isFile() || st.dev !== expect.dev || st.ino !== expect.ino) throw changedUnder();
+    return fh;
+  } catch (e) {
+    await fh.close();
+    throw e;
+  }
+}
+
+export const nodeCoeditFs: CoeditFs = {
   realpath: (p) => realpath(p),
   lstat: (p) => lstat(p),
-  readFile: (p) => readFile(p),
-  writeAtomic: writeFileAtomic,
+  async readFile(p, expect) {
+    const fh = await openChecked(p, expect);
+    try {
+      return await fh.readFile();
+    } finally {
+      await fh.close();
+    }
+  },
+  async writeAtomic(p, data, mode, expect) {
+    await (await openChecked(p, expect)).close();
+    await writeFileAtomic(p, data, mode);
+  },
 };
 
 export type CoeditProject = { name: string; path: string; key?: string };
@@ -113,6 +156,8 @@ export type CoeditDeps = {
   now?(): number;
   randomSid?(): string;
   timing?: { debounceMs?: number; maxWaitMs?: number; pollMs?: number; joinTimeoutMs?: number };
+  /** Compaction thresholds (tests). */
+  compaction?: { minBytes?: number; everyMs?: number };
   log?(line: string): void;
 };
 
@@ -126,7 +171,8 @@ export type CoeditOwnedStatus = {
   participants: CoeditParticipant[];
   /** Shared files changed on disk outside the session (merged, or no longer saved). */
   conflicts: string[];
-  /** Shared files where an edit made in this laptop's editor was refused (not shared). */
+  /** Shared files where an edit from this laptop's editor was refused, or a Yjs error forced a
+   *  rebuild. */
   problems: { file: string; reason: EditRefusal }[];
 };
 export type CoeditJoinedStatus = {
@@ -239,6 +285,9 @@ type OwnedDoc = {
   goodStale: boolean;
   /** Yjs client ids of earlier lineages of this doc: updates still using them are stale. */
   retired: Set<number>;
+  compactedAt?: number;
+  /** Compaction was due but waited for the 30 s spacing. */
+  compactDue?: boolean;
 };
 
 type Person = {
@@ -247,11 +296,14 @@ type Person = {
   reasm: ReturnType<typeof createReassembler>;
   /** Doc -> when this person last asked for its state. */
   svAt: Map<string, number>;
+  /** Doc -> when this person last resynced it (an empty state vector past the 1/s limit). */
+  resyncAt: Map<string, number>;
   cursors: CoeditRateLimiter;
 };
 
-/** Who introduced a Yjs client id; `via` is the local editor connection for the owner's own. */
-type Claim = { login: string; via?: EditorConn; released: boolean };
+/** Who introduced a Yjs client id; `via` is the local editor connection for the owner's own.
+ *  `daemon` marks the id of a doc this daemon built itself: it never counts toward a limit. */
+type Claim = { login: string; via?: EditorConn; released: boolean; daemon?: true };
 
 type Owned = {
   session: CoeditSession;
@@ -328,7 +380,9 @@ type Loaded = {
 };
 
 export function createCoedit(deps: CoeditDeps): Coedit {
-  const fs = deps.fs ?? nodeFs;
+  const fs = deps.fs ?? nodeCoeditFs;
+  const compactMinBytes = deps.compaction?.minBytes;
+  const compactEveryMs = deps.compaction?.everyMs ?? COMPACT_EVERY_MS;
   const now = deps.now ?? Date.now;
   const debounceMs = deps.timing?.debounceMs ?? COEDIT_WRITE_DEBOUNCE_MS;
   const maxWaitMs = deps.timing?.maxWaitMs ?? MAX_WAIT_MS;
@@ -485,7 +539,7 @@ export function createCoedit(deps: CoeditDeps): Coedit {
     }
     let bytes: Uint8Array;
     try {
-      bytes = await fs.readFile(abs);
+      bytes = await fs.readFile(abs, { dev: st.dev, ino: st.ino });
     } catch {
       return { ok: false, why: "unreadable" };
     }
@@ -601,8 +655,11 @@ export function createCoedit(deps: CoeditDeps): Coedit {
     if (st.mtimeMs === od.stat.mtimeMs && st.size === od.stat.size) return st;
     let bytes: Uint8Array;
     try {
-      bytes = await fs.readFile(od.abs);
-    } catch {
+      bytes = await fs.readFile(od.abs, { dev: st.dev, ino: st.ino });
+    } catch (e) {
+      // Swapped between the stat and the open (or a link now): nothing is read this time.
+      if (errCode(e) === "ECHANGED" || errCode(e) === "ELOOP")
+        log("a shared file changed under a read");
       return undefined;
     }
     if (od.gone) return undefined;
@@ -626,12 +683,14 @@ export function createCoedit(deps: CoeditDeps): Coedit {
     // Checked again right before the write: no directory swapped for a link since the read.
     if (!(await stillResolves(o, od))) return;
     try {
-      await fs.writeAtomic(od.abs, text, od.mode);
+      await fs.writeAtomic(od.abs, text, od.mode, { dev: before.dev, ino: before.ino });
       od.lastDisk = text;
       const st = await fs.lstat(od.abs);
       od.stat = { mtimeMs: st.mtimeMs, size: st.size };
     } catch (e) {
       log(`write failed: ${errCode(e) ?? "error"}`);
+      // Replaced between the read and the write: read it again, then write.
+      if (errCode(e) === "ECHANGED" || errCode(e) === "ELOOP") scheduleWrite(o, od);
     }
   }
 
@@ -714,15 +773,33 @@ export function createCoedit(deps: CoeditDeps): Coedit {
   function newOwnedDoc(o: Owned, od: OwnedDoc, build: (doc: Y.Doc) => void): Y.Doc {
     const doc = new Y.Doc();
     build(doc);
-    o.claims.set(doc.clientID, { login: o.session.owner, released: false });
+    o.claims.set(doc.clientID, { login: o.session.owner, released: false, daemon: true });
     doc.on("update", (u: Uint8Array, origin: unknown) => onOwnedUpdate(o, od, u, origin));
     return doc;
   }
 
+  /** Retires the client ids of a doc's old lineage. Their claims stop counting toward the
+   *  64-claim limit (they stay owned, so nobody else may take them) unless another shared doc
+   *  still uses them; the daemon's own ids are dropped outright. */
+  function retire(o: Owned, od: OwnedDoc, old: Y.Doc): void {
+    const elsewhere = new Set<number>();
+    for (const other of o.docs.values()) {
+      if (other === od || other.gone) continue;
+      for (const id of clientsOf(other.doc)) elsewhere.add(id);
+    }
+    for (const id of clientsOf(old)) {
+      od.retired.add(id);
+      const claim = o.claims.get(id);
+      if (claim === undefined || elsewhere.has(id)) continue;
+      if (claim.daemon) o.claims.delete(id);
+      else claim.released = true;
+    }
+  }
+
   /** Replaces a doc with a fresh one holding `from` (its text, to drop history; or the last good
-   *  state, after Yjs threw). Everyone who has the doc is told to drop theirs: participants get
-   *  the new full state right behind the `reset`, local editors ask again with `sv`. Updates
-   *  still made against the old doc carry retired client ids and are dropped as stale. */
+   *  state, to undo an update). Everyone who has the doc is told to drop theirs: participants
+   *  get the new full state right behind the `reset`, local editors ask again with `sv`.
+   *  Updates still made against the old doc carry retired client ids and are dropped as stale. */
   function rebuild(o: Owned, od: OwnedDoc, from: "text" | "good"): void {
     const old = od.doc;
     let text: string;
@@ -731,7 +808,7 @@ export function createCoedit(deps: CoeditDeps): Coedit {
     } catch {
       text = od.lastDisk;
     }
-    for (const id of clientsOf(old)) od.retired.add(id);
+    retire(o, od, old);
     let doc: Y.Doc | undefined;
     if (from === "good") {
       try {
@@ -751,7 +828,7 @@ export function createCoedit(deps: CoeditDeps): Coedit {
     const k = key(sid, od.rel);
     for (const conn of editors) {
       if (!conn.subs.delete(k)) continue;
-      conn.reasm.clear();
+      conn.reasm.clear(k);
       sendEditor(conn, { t: "reset", sid, doc: od.rel });
     }
     const frames = upFrames(sid, od.rel, od.good);
@@ -761,21 +838,40 @@ export function createCoedit(deps: CoeditDeps): Coedit {
       for (const f of frames) sendLink(p.mbox, f);
     }
     if (textOf(doc).toString() !== text) scheduleWrite(o, od);
-    log(from === "text" ? `compacted ${od.rel}` : `restored ${od.rel} after a bad update`);
+    log(from === "text" ? `rebuilt ${od.rel} from its text` : `restored ${od.rel}`);
   }
 
-  /** Each poll tick: remember the doc as good, or compact it when history dominates. */
+  /** After Yjs threw on a doc: rebuild it from its current text when that still reads (no edit
+   *  already merged is lost), else from the last good state; either way the panel says so. */
+  function recover(o: Owned, od: OwnedDoc): void {
+    let readable = true;
+    try {
+      textOf(od.doc).toString();
+    } catch {
+      readable = false;
+    }
+    rebuild(o, od, readable ? "text" : "good");
+    o.problems.set(od.rel, "error");
+    changed();
+  }
+
+  /** Each poll tick: remember the doc as good, or compact it when history dominates (at most
+   *  once per doc every 30 s). */
   function maintain(o: Owned, od: OwnedDoc): void {
-    if (od.gone || o.ended || !od.goodStale) return;
+    if (od.gone || o.ended || (!od.goodStale && !od.compactDue)) return;
     let enc: Uint8Array;
     try {
       enc = Y.encodeStateAsUpdate(od.doc);
     } catch {
-      rebuild(o, od, "good");
+      recover(o, od);
       return;
     }
     od.size.set(enc.byteLength);
-    if (needsCompaction(enc.byteLength, textOf(od.doc).length)) {
+    const t = now();
+    od.compactDue = needsCompaction(enc.byteLength, textOf(od.doc).length, compactMinBytes);
+    if (od.compactDue && (od.compactedAt === undefined || t - od.compactedAt >= compactEveryMs)) {
+      od.compactedAt = t;
+      od.compactDue = false;
       rebuild(o, od, "text");
       return;
     }
@@ -798,7 +894,9 @@ export function createCoedit(deps: CoeditDeps): Coedit {
     if (!check.ok) return "refused";
     for (const id of check.clients) if (od.retired.has(id)) return "stale";
     let mine = 0;
-    for (const claim of o.claims.values()) if (claim.login === login && !claim.released) mine++;
+    for (const claim of o.claims.values()) {
+      if (claim.login === login && !claim.released && !claim.daemon) mine++;
+    }
     for (const id of check.clients) {
       const claim = o.claims.get(id);
       if (claim !== undefined && claim.login !== login) return "claims";
@@ -818,14 +916,18 @@ export function createCoedit(deps: CoeditDeps): Coedit {
     }
     const r = applyChecked(od.doc, bytes, origin);
     if (!r.ok) {
-      rebuild(o, od, "good");
+      recover(o, od);
       return "threw";
     }
     if (r.pending) log("dropped an update with missing history");
     // The estimate is an upper bound; past the cap, measure, and undo the update when it is over.
     if (od.size.estimate > COEDIT_MAX_DOC_BYTES) {
       const exact = od.size.measure();
-      if (exact === undefined || exact > COEDIT_MAX_DOC_BYTES) {
+      if (exact === undefined) {
+        recover(o, od);
+        return "threw";
+      }
+      if (exact > COEDIT_MAX_DOC_BYTES) {
         rebuild(o, od, "good");
         return "too-large";
       }
@@ -838,7 +940,7 @@ export function createCoedit(deps: CoeditDeps): Coedit {
     try {
       return Y.encodeStateAsUpdate(od.doc);
     } catch {
-      rebuild(o, od, "good");
+      recover(o, od);
       return od.good;
     }
   }
@@ -865,6 +967,7 @@ export function createCoedit(deps: CoeditDeps): Coedit {
         mbox: link.remote.mbox,
         reasm: createReassembler(),
         svAt: new Map(),
+        resyncAt: new Map(),
         cursors: createCoeditRateLimiter({ perSec: CURSORS_PER_SEC }),
       };
       o.people.set(login, person);
@@ -902,12 +1005,20 @@ export function createCoedit(deps: CoeditDeps): Coedit {
     }
     if (f.t === "sv") {
       const t = now();
+      const sv = fromB64(f.d);
       const last = person.svAt.get(od.rel);
-      if (last !== undefined && t - last < SV_INTERVAL_MS) return;
+      if (last !== undefined && t - last < SV_INTERVAL_MS) {
+        // An empty state vector is a resync after the participant's copy broke: it may skip
+        // the 1/s limit once every 5 s, or its doc would stay empty.
+        const resynced = person.resyncAt.get(od.rel);
+        const resync = sv.length === 1 && sv[0] === 0;
+        if (!resync || (resynced !== undefined && t - resynced < RESYNC_INTERVAL_MS)) return;
+        person.resyncAt.set(od.rel, t);
+      }
       person.svAt.set(od.rel, t);
       let diff: Uint8Array;
       try {
-        diff = Y.encodeStateAsUpdate(od.doc, fromB64(f.d));
+        diff = Y.encodeStateAsUpdate(od.doc, sv);
       } catch {
         log(`refused a state vector from @${login}`);
         dropSeat(o, login, "kicked");
@@ -976,10 +1087,16 @@ export function createCoedit(deps: CoeditDeps): Coedit {
 
   function onInvite(c: Contact, f: CoeditFrame & { t: "invite" }): void {
     if (joinedSessions.has(f.sid)) return;
-    // Only someone we gave live-edit on that project may invite us to it.
-    if (decide(roleFor(c, f.project), "live-edit") !== "allow") return;
+    // R-B4-5: an active contact with at least chat on that project may invite us; joining is
+    // the consent (the owner still needs live-edit from us for every frame we send).
+    if (decide(roleFor(c, f.project), "chat") !== "allow") return;
     pruneInvitations();
     invitations.delete(f.sid);
+    const theirs = [...invitations.values()].filter((i) => i.ownerMbox === c.mbox);
+    while (theirs.length >= MAX_INVITATIONS_PER_CONTACT) {
+      const oldest = theirs.shift();
+      if (oldest !== undefined) invitations.delete(oldest.sid);
+    }
     invitations.set(f.sid, {
       sid: f.sid,
       owner: c.login,
@@ -1150,11 +1267,11 @@ export function createCoedit(deps: CoeditDeps): Coedit {
     if (!resync) for (const id of clientsOf(old.doc)) retired.add(id);
     old.doc.destroy();
     j.docs.set(rel, newJoinedDoc(j, rel, retired));
-    j.reasm.clear();
+    j.reasm.clear(rel);
     const k = key(j.sid, rel);
     for (const conn of editors) {
       if (!conn.subs.delete(k)) continue;
-      conn.reasm.clear();
+      conn.reasm.clear(k);
       sendEditor(conn, { t: "reset", sid: j.sid, doc: rel });
     }
     if (resync)

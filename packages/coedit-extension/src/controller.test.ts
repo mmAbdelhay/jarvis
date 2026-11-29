@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
-import { autoOpenRefused, createController } from "./controller.js";
+import { autoOpenRefused, createController, rebaseText } from "./controller.js";
 import { fakeVscode } from "./fake-vscode.js";
 import { chunkUpdate, fromB64, parseFromDaemon, toB64 } from "./frames.js";
 
@@ -397,6 +397,44 @@ describe("controller (fix round)", () => {
     const after = clientsIn(h.sent.slice(n));
     expect(after.size).toBe(1);
     expect([...after].some((id) => before.has(id))).toBe(false);
+  });
+
+  it("puts back edits typed during a reset round trip instead of overwriting them", async () => {
+    const h = harness();
+    h.share("a.ts", "hello\n");
+    const doc = h.vs.open("/p/a.ts", "hello\n");
+    h.sessions("participant", "/p", ["a.ts"]);
+    await tick();
+    expect(doc.getText()).toBe("hello\n");
+    // The daemon rebuilt the doc: an edit sent now is dropped (stale), the reset follows.
+    const old = h.server.get("a.ts") as Y.Doc;
+    h.server.delete("a.ts");
+    h.vs.type(doc, 0, 0, "S");
+    await tick();
+    h.deliver({ t: "reset", sid: SID, doc: "a.ts" });
+    await tick();
+    // Typed while the new state is on its way; meanwhile someone else appended "R".
+    h.vs.type(doc, 0, 0, "U");
+    await tick();
+    expect(old.getText("t").toString()).toBe("hello\n");
+    const fresh = new Y.Doc();
+    fresh.getText("t").insert(0, "hello\nR");
+    h.server.set("a.ts", fresh);
+    const n = h.sent.length;
+    for (const c of chunkUpdate(Y.encodeStateAsUpdate(fresh)))
+      h.deliver({ t: "up", sid: SID, doc: "a.ts", ...c });
+    await tick(12);
+    expect(doc.getText()).toBe("UShello\nR");
+    expect(h.text("a.ts")).toBe("UShello\nR");
+    expect(h.sent.slice(n).some((f) => f.t === "up")).toBe(true);
+  });
+
+  it("rebaseText keeps both sides' changes apart and the local text where they overlap", () => {
+    expect(rebaseText("abc", "abc", "abXc")).toBe("abXc");
+    expect(rebaseText("abc", "Labc", "abc")).toBe("Labc");
+    expect(rebaseText("abcdef", "Labcdef", "abcdefR")).toBe("LabcdefR");
+    expect(rebaseText("abcdef", "abcdefL", "Rabcdef")).toBe("RabcdefL");
+    expect(rebaseText("abcdef", "aLf", "abRef")).toBe("aLf");
   });
 
   it("shows the daemon's refusal and stops sharing that file", async () => {

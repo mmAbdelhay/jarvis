@@ -16,7 +16,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 import { chunkUpdate, createReassembler, fromB64, toB64 } from "./coedit-doc.js";
 
-import { type Coedit, type CoeditDeps, createCoedit, type EditorPeer } from "./collab-coedit.js";
+import {
+  type Coedit,
+  type CoeditDeps,
+  type CoeditFs,
+  createCoedit,
+  type EditorPeer,
+  nodeCoeditFs,
+} from "./collab-coedit.js";
 
 // Lets a test make Yjs throw once, as a crafted update could.
 const yjsFault = vi.hoisted(() => ({ apply: false, encode: false }));
@@ -814,21 +821,32 @@ describe("coedit participant", () => {
 });
 
 describe("coedit participant: untrusted invitations", () => {
-  it("ignores invites from non-contacts and keeps at most eight", async () => {
+  it("ignores invites from non-contacts and keeps at most eight, two per contact", async () => {
     const bob = make({ self: () => "bob", projects: async () => [], now: () => 1 });
-    contacts = [contact("alice", AM, { [KEY]: "live-edit" })];
+    const mbox = (i: number) => String.fromCharCode(103 + i).repeat(32);
+    contacts = Array.from({ length: 6 }, (_, i) => contact(`p${i}`, mbox(i), { [KEY]: "chat" }));
     const fromEve = rawLink({ login: "eve", mbox: "e".repeat(32) }, BM);
     bob.attach(fromEve.link);
     const sid = (i: number) => `${String(i).padStart(2, "0")}${"x".repeat(20)}`;
     fromEve.deliver({ t: "invite", sid: sid(0), project: KEY, files: ["a.ts"] });
     expect(bob.status().invitations).toEqual([]);
-    const fromAlice = rawLink({ login: "alice", mbox: AM }, BM);
-    bob.attach(fromAlice.link);
-    for (let i = 0; i < 12; i++) {
-      fromAlice.deliver({ t: "invite", sid: sid(i), project: KEY, files: ["a.ts"] });
+    const from = contacts.map((c) => {
+      const l = rawLink({ login: c.login, mbox: c.mbox }, BM);
+      bob.attach(l.link);
+      return l;
+    });
+    // One contact cannot fill the list: its two latest are kept.
+    for (let i = 0; i < 5; i++) {
+      from[0]?.deliver({ t: "invite", sid: sid(i), project: KEY, files: ["a.ts"] });
+    }
+    expect(bob.status().invitations.map((i) => i.sid)).toEqual([sid(3), sid(4)]);
+    for (let i = 1; i < 6; i++) {
+      for (let k = 0; k < 2; k++) {
+        from[i]?.deliver({ t: "invite", sid: sid(10 * i + k), project: KEY, files: ["a.ts"] });
+      }
     }
     expect(bob.status().invitations).toHaveLength(8);
-    expect(bob.status().invitations[7]?.sid).toBe(sid(11));
+    expect(bob.status().invitations[7]?.sid).toBe(sid(51));
   });
 
   it("drops frames for a joined session that do not come from its owner", async () => {
@@ -974,7 +992,7 @@ describe("coedit host: fix round (I-1..I-5)", () => {
   it("answers a state vector at most once a second per person and doc", async () => {
     const { bob, sid } = await joined();
     const n = bob.of("up").length;
-    const sv = toB64(new Uint8Array([0]));
+    const sv = toB64(Y.encodeStateVector(participantDocs(bob.sent).get("src/a.ts") as Y.Doc));
     bob.deliver({ t: "sv", sid, doc: "src/a.ts", d: sv });
     bob.deliver({ t: "sv", sid, doc: "src/a.ts", d: sv });
     bob.deliver({ t: "sv", sid, doc: "src/b.ts", d: sv });
@@ -1119,15 +1137,19 @@ describe("coedit participant: fix round", () => {
       ...(now === undefined ? {} : { now }),
     });
 
-  it("only takes invites from a contact it gave live-edit on that project", async () => {
+  it("takes invites from an active contact with at least chat on that project (R-B4-5)", async () => {
     const bob = bobAt();
-    contacts = [contact("alice", AM, { [KEY]: "propose-edits" })];
+    contacts = [contact("alice", AM, { [KEY]: "chat" })];
     const fromAlice = rawLink({ login: "alice", mbox: AM }, BM);
     bob.attach(fromAlice.link);
-    fromAlice.deliver({ t: "invite", sid, project: KEY, files: ["a.ts"] });
     fromAlice.deliver({ t: "invite", sid, project: "github.com/x/other", files: ["a.ts"] });
     expect(bob.status().invitations).toEqual([]);
-    expect(notes).toEqual([]);
+    fromAlice.deliver({ t: "invite", sid, project: KEY, files: ["a.ts"] });
+    expect(bob.status().invitations).toHaveLength(1);
+    expect(notes).toHaveLength(1);
+    contacts = [{ ...contact("alice", AM, { [KEY]: "live-edit" }), state: "blocked" }];
+    fromAlice.deliver({ t: "invite", sid: "z".repeat(22), project: KEY, files: ["a.ts"] });
+    expect(bob.status().invitations).toHaveLength(1);
   });
 
   it("notifies once per invitation and at most once per contact every 30 s", async () => {
@@ -1231,5 +1253,233 @@ describe("coedit participant: fix round", () => {
     const n = fromAlice.of("up").length;
     d.getText("t").insert(0, "old ");
     expect(fromAlice.of("up").length).toBe(n);
+  });
+});
+
+describe("coedit host: fix round 2", () => {
+  /** A churn of single-character inserts and deletes at scattered places: history, no growth. */
+  function churn(doc: Y.Doc, seed: number, n = 60): void {
+    const t = doc.getText("t");
+    let s = seed;
+    const rnd = (m: number) => {
+      s = (s * 1103515245 + 12345) % 2 ** 31;
+      return s % m;
+    };
+    doc.transact(() => {
+      for (let i = 0; i < n; i++) {
+        t.insert(rnd(t.length + 1), "x");
+        t.delete(rnd(t.length), 1);
+      }
+    });
+  }
+
+  /** The owner's editor as the extension drives it: one connection, a fresh Yjs client per
+   *  binding (a reset makes it bind again). */
+  function rawEditor(c: Coedit) {
+    const got: Frame[] = [];
+    const h = c.editor({ send: (t) => got.push(JSON.parse(t) as Frame), close: () => undefined });
+    return {
+      got,
+      bind(sid: string, doc: string): Y.Doc {
+        const d = new Y.Doc();
+        const n = got.length;
+        h.message(JSON.stringify({ t: "sv", sid, doc, d: toB64(Y.encodeStateVector(d)) }));
+        for (const f of got.slice(n)) {
+          if (f.t === "up" && f.part === undefined) Y.applyUpdate(d, fromB64(f.d as string), "r");
+        }
+        d.on("update", (u: Uint8Array, origin: unknown) => {
+          if (origin === "r") return;
+          for (const ch of chunkUpdate(u)) h.message(JSON.stringify({ t: "up", sid, doc, ...ch }));
+        });
+        return d;
+      },
+    };
+  }
+
+  it("survives 200 compactions: claims of retired ids are released, nobody is kicked", async () => {
+    writeFileSync(join(root, "src/a.ts"), `${"line of text\n".repeat(8)}`);
+    let t = 1_000_000;
+    const { c, bob, sid } = await started({
+      now: () => t,
+      compaction: { minBytes: 0 },
+      timing: { debounceMs: 5, maxWaitMs: 20, pollMs: 2 },
+    });
+    expect(await c.invite({ sid, login: "bob" })).toEqual({ ok: true });
+    bob.deliver({ t: "join", sid });
+    // Bob's mirror of a.ts, swapped (under a fresh client id) whenever the owner resets it.
+    let bobDoc = new Y.Doc();
+    let seen = 0;
+    const follow = () => {
+      for (const f of bob.sent.slice(seen)) {
+        if (f.doc !== "src/a.ts") continue;
+        if (f.t === "reset") bobDoc = new Y.Doc();
+        if (f.t === "up" && f.part === undefined) Y.applyUpdate(bobDoc, fromB64(f.d as string));
+      }
+      seen = bob.sent.length;
+    };
+    const e = rawEditor(c);
+    let resets = 0;
+    for (let round = 0; round < 200; round++) {
+      follow();
+      const mine = e.bind(sid, "src/a.ts");
+      churn(mine, round + 1);
+      const u = edit(bobDoc, (x) => {
+        x.insert(0, "b");
+        x.delete(0, 1);
+      });
+      bob.deliver({ t: "up", sid, doc: "src/a.ts", d: u });
+      t += 31_000;
+      await vi.waitFor(() => expect(e.got.filter((f) => f.t === "reset").length).toBe(resets + 1), {
+        timeout: 2_000,
+        interval: 2,
+      });
+      resets += 1;
+    }
+    expect(e.got.filter((f) => f.t === "error")).toEqual([]);
+    expect(bob.of("kicked")).toEqual([]);
+    expect(c.status().owned[0]?.participants.map((p) => p.login)).toEqual(["bob"]);
+    follow();
+    const last = e.bind(sid, "src/a.ts");
+    last.getText("t").insert(0, "END ");
+    bob.deliver({ t: "up", sid, doc: "src/a.ts", d: edit(bobDoc, (x) => x.insert(0, "B")) });
+    await vi.waitFor(() => {
+      expect(disk("src/a.ts")).toContain("END ");
+      expect(disk("src/a.ts")).toContain("B");
+    });
+    expect(c.status().owned[0]?.problems).toEqual([]);
+    expect(bob.of("kicked")).toEqual([]);
+  }, 30_000);
+
+  it("compacts a doc at most once every 30 s", async () => {
+    let t = 1_000_000;
+    const { c, sid } = await started({ now: () => t, compaction: { minBytes: 0 } });
+    const e = rawEditor(c);
+    churn(e.bind(sid, "src/a.ts"), 1);
+    await vi.waitFor(() => expect(e.got.filter((f) => f.t === "reset")).toHaveLength(1));
+    churn(e.bind(sid, "src/a.ts"), 2);
+    await new Promise((r) => setTimeout(r, 150));
+    expect(e.got.filter((f) => f.t === "reset")).toHaveLength(1);
+    t += 30_000;
+    await vi.waitFor(() => expect(e.got.filter((f) => f.t === "reset")).toHaveLength(2));
+  });
+
+  it("after Yjs throws, rebuilds from the current text (not an older state) and says so", async () => {
+    const { c, sid } = await started({
+      timing: { debounceMs: 20, maxWaitMs: 80, pollMs: 60_000 },
+    });
+    const e = editor(c);
+    const ed = e.bind(sid, "src/a.ts");
+    e.pump();
+    ed.getText("t").insert(0, "ok ");
+    yjsFault.apply = true;
+    ed.getText("t").insert(0, "x");
+    expect(c.status().owned[0]?.problems).toEqual([{ file: "src/a.ts", reason: "error" }]);
+    const again = editor(c);
+    const d2 = again.bind(sid, "src/a.ts");
+    again.pump();
+    expect(d2.getText("t").toString()).toBe("ok hello\n");
+    await vi.waitFor(() => expect(disk("src/a.ts")).toBe("ok hello\n"));
+  });
+
+  it("lets a participant's resync state vector past the 1/s limit once every 5 s", async () => {
+    const { bob, sid } = await joined();
+    const n = bob.of("up").length;
+    const sv = toB64(Y.encodeStateVector(participantDocs(bob.sent).get("src/a.ts") as Y.Doc));
+    const empty = toB64(new Uint8Array([0]));
+    bob.deliver({ t: "sv", sid, doc: "src/a.ts", d: sv });
+    bob.deliver({ t: "sv", sid, doc: "src/a.ts", d: sv });
+    expect(bob.of("up").length).toBe(n + 1);
+    bob.deliver({ t: "sv", sid, doc: "src/a.ts", d: empty });
+    expect(bob.of("up").length).toBe(n + 2);
+    const full = new Y.Doc();
+    Y.applyUpdate(full, fromB64(bob.of("up").at(-1)?.d as string));
+    expect(full.getText("t").toString()).toBe("hello\n");
+    bob.deliver({ t: "sv", sid, doc: "src/a.ts", d: empty });
+    expect(bob.of("up").length).toBe(n + 2);
+  });
+
+  it("never reads or writes a shared file whose identity changed after the check", async () => {
+    let lie = false;
+    const lying: CoeditFs = {
+      ...nodeCoeditFs,
+      async lstat(p) {
+        const st = await nodeCoeditFs.lstat(p);
+        if (!lie || !p.endsWith("a.ts")) return st;
+        return Object.assign(Object.create(Object.getPrototypeOf(st)), st, { ino: st.ino + 1 });
+      },
+    };
+    const { c, bob, sid } = await joined().then(async (s) => {
+      await s.c.end({ sid: s.sid });
+      return started({ fs: lying });
+    });
+    const e = editor(c);
+    const ed = e.bind(sid, "src/a.ts");
+    e.pump();
+    lie = true;
+    ed.getText("t").insert(0, "x");
+    await new Promise((r) => setTimeout(r, 200));
+    expect(disk("src/a.ts")).toBe("hello\n");
+    writeFileSync(join(root, "src/a.ts"), "SECRET\n");
+    await new Promise((r) => setTimeout(r, 120));
+    e.pump();
+    expect(JSON.stringify([...bob.sent, ...e.seen])).not.toContain(
+      Buffer.from("SECRET").toString("base64").slice(0, 6),
+    );
+    expect(ed.getText("t").toString()).toBe("xhello\n");
+    lie = false;
+    // Once the identity checks out again, the write is retried (after merging the disk).
+    await vi.waitFor(() => expect(c.status().owned[0]?.conflicts).toEqual(["src/a.ts"]));
+  });
+
+  it("node fs: opens without following a final link and checks dev/ino", async () => {
+    const f = join(root, "src/a.ts");
+    const st = statSync(f);
+    const id = { dev: st.dev, ino: st.ino };
+    expect(new TextDecoder().decode(await nodeCoeditFs.readFile(f, id))).toBe("hello\n");
+    await expect(nodeCoeditFs.readFile(f, { ...id, ino: id.ino + 1 })).rejects.toMatchObject({
+      code: "ECHANGED",
+    });
+    symlinkSync(f, join(root, "link.ts"));
+    await expect(nodeCoeditFs.readFile(join(root, "link.ts"), id)).rejects.toMatchObject({
+      code: "ELOOP",
+    });
+    await expect(
+      nodeCoeditFs.writeAtomic(f, "no\n", 0o644, { ...id, ino: id.ino + 1 }),
+    ).rejects.toMatchObject({ code: "ECHANGED" });
+    await nodeCoeditFs.writeAtomic(f, "yes\n", 0o644, id);
+    expect(disk("src/a.ts")).toBe("yes\n");
+  });
+});
+
+describe("coedit participant: fix round 2", () => {
+  it("a reset clears only that doc's partial upload from the owner", async () => {
+    const sid = "s".repeat(22);
+    const bob = make({
+      self: () => "bob",
+      projects: async () => [{ name: "m", path: root, key: KEY }],
+    });
+    contacts = [contact("alice", AM, { [KEY]: "chat" })];
+    const fromAlice = rawLink({ login: "alice", mbox: AM }, BM);
+    bob.attach(fromAlice.link);
+    const files = ["src/a.ts", "src/b.ts"];
+    fromAlice.deliver({ t: "invite", sid, project: KEY, files });
+    const joining = bob.join({ sid });
+    await vi.waitFor(() => expect(fromAlice.of("join")).toHaveLength(1));
+    fromAlice.deliver({ t: "joined", sid, files, color: 1, peers: [] });
+    expect(await joining).toEqual({ ok: true });
+    const a = new Y.Doc();
+    a.getText("t").insert(0, "a");
+    fromAlice.deliver({ t: "up", sid, doc: "src/a.ts", d: toB64(Y.encodeStateAsUpdate(a)) });
+    const b = new Y.Doc();
+    b.getText("t").insert(0, "b".repeat(300 * 1024));
+    const chunks = chunkUpdate(Y.encodeStateAsUpdate(b));
+    expect(chunks.length).toBeGreaterThan(1);
+    for (const ch of chunks.slice(0, -1))
+      fromAlice.deliver({ t: "up", sid, doc: "src/b.ts", ...ch });
+    fromAlice.deliver({ t: "reset", sid, doc: "src/a.ts" });
+    fromAlice.deliver({ t: "up", sid, doc: "src/a.ts", d: toB64(Y.encodeStateAsUpdate(a)) });
+    expect(bob.status().joined[0]?.ready).toBe(false);
+    fromAlice.deliver({ t: "up", sid, doc: "src/b.ts", ...(chunks.at(-1) as object) });
+    expect(bob.status().joined[0]?.ready).toBe(true);
   });
 });

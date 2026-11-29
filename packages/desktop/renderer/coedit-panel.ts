@@ -77,7 +77,7 @@ const PROBLEM_COPY: Record<string, string> = {
   "too-large": "too large",
   claims: "too many editor connections",
   refused: "refused",
-  error: "document error",
+  error: "document error; rebuilt from its text",
 };
 
 function el<K extends keyof HTMLElementTagNameMap>(
@@ -219,7 +219,7 @@ export function renderCoeditPanel(root: HTMLElement, api: Api): () => void {
         el(
           "div",
           "settings-note settings-note--warning",
-          `Your edits weren't shared: ${o.problems
+          `Some edits weren't shared: ${o.problems
             .slice(0, MAX_LISTED_FILES)
             .map((p) => `${path(p.file)} (${PROBLEM_COPY[p.reason] ?? "refused"})`)
             .join(", ")}`,

@@ -121,9 +121,15 @@ export function chunkUpdate(update: Uint8Array): UpChunk[] {
 
 /** Joins chunked `up` frames per doc key; a gap or an oversized total drops the partial. A full
  *  state may exceed the 4 MiB edit cap, so the sanity cap is COEDIT_MAX_SYNC_BYTES. */
-export function createReassembler(): { push(key: string, c: UpChunk): Uint8Array | undefined } {
+export function createReassembler(): {
+  push(key: string, c: UpChunk): Uint8Array | undefined;
+  clear(key: string): void;
+} {
   const open = new Map<string, { of: number; parts: Uint8Array[]; bytes: number }>();
   return {
+    clear(key) {
+      open.delete(key);
+    },
     push(key, c) {
       const bytes = fromB64(c.d);
       if (c.part === undefined || c.of === undefined) {
