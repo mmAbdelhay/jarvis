@@ -215,7 +215,13 @@ Jarvis's editor with up to three contacts whose role on that project's key is
   its time), and one it refuses three times goes to an
   `unsynced-<file>-<time>.txt` file in the extension's storage, with a warning
   naming the path. An update with missing history (made against a document
-  since rebuilt) is answered stale. Frames
+  since rebuilt) is answered stale. A participant's daemon numbers each update
+  it forwards and stamps it with how many resets of that file it has seen; the
+  owner answers every numbered update (taken, or stale when made before the
+  latest reset) and the participant's daemon answers its editor only after
+  that (a reset or a lost link answers the waiting ones "not taken"), so a
+  keystroke in flight at a compaction is re-applied or kept aside, never lost.
+  The answers are counted in the participant's per-session frame limit. Frames
   are capped at 256 KiB and rate-limited (200 per second per contact; over it,
   a kick); cursors are relayed at most 20 per second per person, and state
   vectors answered at most once a second per person and file (a participant's

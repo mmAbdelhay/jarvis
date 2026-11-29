@@ -317,6 +317,8 @@ type Person = {
   /** Doc -> when this person last resynced it (an empty state vector past the 1/s limit). */
   resyncAt: Map<string, number>;
   cursors: CoeditRateLimiter;
+  /** Doc -> how many resets this person was sent; their updates carry the count they knew. */
+  epochs: Map<string, number>;
 };
 
 /** Who introduced a Yjs client id; `via` is the local editor connection for the owner's own.
@@ -353,6 +355,10 @@ type Invitation = {
 
 type JoinedDoc = { doc: Y.Doc; size: SizeTracker; retired: Set<number>; rev: number };
 
+/** A local editor's update waiting to be answered: `ok` so far, and the sequence numbers of the
+ *  forwarded parts the owner has not answered yet. Answers go out in order, per editor and doc. */
+type PendingAck = { rel: string; ok: boolean; waits: Set<number> };
+
 /** A session we joined as a participant: docs mirrored from the owner, never written to disk. */
 type Joined = {
   sid: string;
@@ -370,6 +376,14 @@ type Joined = {
   ready: Set<string>;
   reasm: ReturnType<typeof createReassembler>;
   limiter: CoeditRateLimiter;
+  /** Sequence number of our last update sent to the owner (R-B4-7). */
+  upSeq: number;
+  /** Doc -> how many resets the owner sent us; our updates carry it. */
+  epochs: Map<string, number>;
+  /** Our updates the owner has not answered yet, by sequence number. */
+  waits: Map<number, PendingAck>;
+  /** Per editor, per doc: its updates in arrival order, answered from the head once settled. */
+  acks: Map<EditorConn, Map<string, PendingAck[]>>;
   state: "joining" | "joined" | "gone";
   settle?: (r: { ok: true } | { ok: false; reason: JoinReason }) => void;
   timer?: ReturnType<typeof setTimeout>;
@@ -858,6 +872,7 @@ export function createCoedit(deps: CoeditDeps): Coedit {
     const frames = upFrames(sid, od.rel, od.good);
     for (const p of o.people.values()) {
       if (!seated(o, p)) continue;
+      p.epochs.set(od.rel, (p.epochs.get(od.rel) ?? 0) + 1);
       sendLink(p.mbox, { t: "reset", sid, doc: od.rel, h });
       for (const f of frames) sendLink(p.mbox, f);
     }
@@ -1019,6 +1034,7 @@ export function createCoedit(deps: CoeditDeps): Coedit {
         svAt: new Map(),
         resyncAt: new Map(),
         cursors: createCoeditRateLimiter({ perSec: CURSORS_PER_SEC }),
+        epochs: new Map(),
       };
       o.people.set(login, person);
       sendLink(person.mbox, {
@@ -1080,11 +1096,21 @@ export function createCoedit(deps: CoeditDeps): Coedit {
     if (f.t === "up") {
       const bytes = person.reasm.push(od.rel, f);
       if (bytes === undefined) return;
-      const r = bytes === "bad" ? "refused" : applyFrom(o, od, bytes, login, person);
+      // R-B4-7: an update made before the participant saw the latest reset of this doc is stale.
+      const r =
+        bytes === "bad"
+          ? "refused"
+          : f.e !== undefined && f.e !== (person.epochs.get(od.rel) ?? 0)
+            ? "stale"
+            : applyFrom(o, od, bytes, login, person);
       if (r !== "ok" && r !== "stale" && r !== "missing-history") {
         log(`refused an update from @${login} (${r})`);
         dropSeat(o, login, "kicked");
+        return;
       }
+      // Every sequenced update is answered, so the participant tells its editor only what we took.
+      if (f.q !== undefined)
+        sendLink(person.mbox, { t: "ack", sid, doc: od.rel, q: f.q, ok: r === "ok" });
       return;
     }
     if (f.who !== undefined || f.color !== undefined) return;
@@ -1190,6 +1216,7 @@ export function createCoedit(deps: CoeditDeps): Coedit {
     j.state = "gone";
     clearTimeout(j.timer);
     joinedSessions.delete(j.sid);
+    settleWaits(j);
     for (const d of j.docs.values()) d.doc.destroy();
     j.reasm.clear();
     for (const conn of editors) {
@@ -1210,7 +1237,47 @@ export function createCoedit(deps: CoeditDeps): Coedit {
     for (const conn of editors) {
       if (conn !== origin && conn.subs.has(k)) for (const f of frames) sendEditor(conn, f);
     }
-    if (origin !== FROM_OWNER) for (const f of frames) sendLink(j.ownerMbox, f);
+    if (origin === FROM_OWNER) return;
+    // R-B4-7: numbered and stamped with the resets we have seen; the owner answers each.
+    const q = ++j.upSeq;
+    const e = j.epochs.get(rel) ?? 0;
+    for (const f of frames) sendLink(j.ownerMbox, { ...f, q, e } as CoeditFrame);
+  }
+
+  /** Answers a local editor's updates to `rel` from the head of its queue while they are settled. */
+  function flushAcks(j: Joined, conn: EditorConn, rel: string): void {
+    const queue = j.acks.get(conn)?.get(rel);
+    if (queue === undefined) return;
+    while (queue.length > 0 && (queue[0] as PendingAck).waits.size === 0) {
+      const a = queue.shift() as PendingAck;
+      const rev = j.docs.get(rel)?.rev ?? 0;
+      sendEditor(conn, { t: "ack", sid: j.sid, doc: rel, rev, ok: a.ok });
+    }
+  }
+
+  /** Settles every update still waiting on the owner (for `rel`, or all) as not taken: after a
+   *  reset the owner drops them as stale, and after the link is gone nobody will answer. */
+  function settleWaits(j: Joined, rel?: string): void {
+    for (const [q, a] of j.waits) {
+      if (rel !== undefined && a.rel !== rel) continue;
+      a.ok = false;
+      a.waits.clear();
+      j.waits.delete(q);
+    }
+    for (const [conn, byRel] of j.acks) {
+      for (const r of byRel.keys()) if (rel === undefined || r === rel) flushAcks(j, conn, r);
+    }
+  }
+
+  function ownerAck(j: Joined, f: CoeditFrame & { t: "ack" }): void {
+    const a = j.waits.get(f.q);
+    if (a === undefined || a.rel !== f.doc) return;
+    j.waits.delete(f.q);
+    a.waits.delete(f.q);
+    a.ok &&= f.ok;
+    if (a.waits.size > 0) return;
+    for (const [conn, byRel] of j.acks)
+      if (byRel.get(a.rel)?.includes(a)) flushAcks(j, conn, a.rel);
   }
 
   function handleJoined(j: Joined, f: CoeditFrame): void {
@@ -1266,10 +1333,17 @@ export function createCoedit(deps: CoeditDeps): Coedit {
         if (j.state !== "joined") return;
         const jd = j.docs.get(f.doc);
         if (jd === undefined) return;
-        // The owner rebuilt this doc; its new full state follows.
+        // The owner rebuilt this doc; its new full state follows. Our updates it has not
+        // answered were made against the old doc: it drops them, so our editors hear "not
+        // taken" before the reset (and re-apply that text onto the new doc).
+        j.epochs.set(f.doc, (j.epochs.get(f.doc) ?? 0) + 1);
+        settleWaits(j, f.doc);
         replaceJoinedDoc(j, f.doc, jd, false, f.h);
         return;
       }
+      case "ack":
+        if (j.state === "joined") ownerAck(j, f);
+        return;
       case "up": {
         if (j.state !== "joined") return;
         const jd = j.docs.get(f.doc);
@@ -1367,9 +1441,30 @@ export function createCoedit(deps: CoeditDeps): Coedit {
     if (f.t === "up") {
       const bytes = conn.reasm.push(k, f);
       if (bytes === undefined) return;
-      // Every complete update is answered, in order: taken (ok) or not (stale / refused).
-      const ack = (ok: boolean) =>
-        sendEditor(conn, { t: "ack", sid: j.sid, doc: f.doc, rev: jd.rev, ok });
+      // Every complete update is answered, in order: taken (ok) or not (stale / refused). What
+      // we forward is "taken" only once the owner says so (R-B4-7).
+      const rel = f.doc;
+      let byRel = j.acks.get(conn);
+      if (byRel === undefined) {
+        byRel = new Map();
+        j.acks.set(conn, byRel);
+      }
+      let queue = byRel.get(rel);
+      if (queue === undefined) {
+        queue = [];
+        byRel.set(rel, queue);
+      }
+      const pending: PendingAck = { rel, ok: true, waits: new Set() };
+      queue.push(pending);
+      const sentBefore = j.upSeq;
+      const ack = (ok: boolean) => {
+        pending.ok &&= ok;
+        for (let q = sentBefore + 1; q <= j.upSeq; q++) {
+          pending.waits.add(q);
+          j.waits.set(q, pending);
+        }
+        flushAcks(j, conn, rel);
+      };
       const check = bytes === "bad" ? undefined : checkUpdate(bytes);
       if (!check?.ok) {
         ack(false);
@@ -1810,6 +1905,10 @@ export function createCoedit(deps: CoeditDeps): Coedit {
         ready: new Set(),
         reasm: createReassembler(COEDIT_MAX_SYNC_BYTES),
         limiter: createCoeditRateLimiter({ perSec: OWNER_FRAMES_PER_SEC }),
+        upSeq: 0,
+        epochs: new Map(),
+        waits: new Map(),
+        acks: new Map(),
         state: "joining",
       };
       joinedSessions.set(sid, j);
@@ -1870,6 +1969,7 @@ export function createCoedit(deps: CoeditDeps): Coedit {
         },
         closed() {
           if (!editors.delete(conn)) return;
+          for (const j of joinedSessions.values()) j.acks.delete(conn);
           // The client ids this editor introduced are released: deleted when no live doc holds
           // them, else kept as the owner's (so nobody else continues them) but not counted.
           for (const o of owned.values()) {

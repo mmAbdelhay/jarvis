@@ -601,8 +601,9 @@ describe("coedit host: end", () => {
   });
 });
 
-/** Two PeerLink ends joined in memory: alice (AM) <-> bob (BM). */
-function linkPair() {
+/** Two PeerLink ends joined in memory: alice (AM) <-> bob (BM); with `latencyMs`, every frame
+ *  arrives that much later (in order). */
+function linkPair(latencyMs?: number) {
   const handlers = [new Map<string, (t: string) => void>(), new Map<string, (t: string) => void>()];
   const backlog: [Map<string, string[]>, Map<string, string[]>] = [new Map(), new Map()];
   const closeCbs: [(() => void)[], (() => void)[]] = [[], []];
@@ -615,14 +616,16 @@ function linkPair() {
         return {
           send(text) {
             if (closed) return;
-            queueMicrotask(() => {
+            const arrive = () => {
               const h = handlers[1 - i]?.get(label);
               if (h) h(text);
               else {
                 const q = backlog[1 - i] as Map<string, string[]>;
                 q.set(label, [...(q.get(label) ?? []), text]);
               }
-            });
+            };
+            if (latencyMs === undefined) queueMicrotask(arrive);
+            else setTimeout(arrive, latencyMs);
           },
           onMessage(cb) {
             handlers[i]?.set(label, cb);
@@ -1609,6 +1612,11 @@ describe("coedit: fix round 3", () => {
     const ed = e.bind(sid, "src/a.ts");
     e.pump();
     ed.getText("t").insert(0, "x");
+    // Taken only once the owner says so (R-B4-7).
+    expect(e.got.filter((f) => f.t === "ack")).toEqual([]);
+    const up = fromAlice.of("up").at(-1) as Frame;
+    expect(up).toMatchObject({ q: 1, e: 0 });
+    fromAlice.deliver({ t: "ack", sid, doc: "src/a.ts", q: 1, ok: true });
     expect(e.got.filter((f) => f.t === "ack")).toEqual([
       { t: "ack", sid, doc: "src/a.ts", rev: expect.any(Number), ok: true },
     ]);
@@ -1772,4 +1780,339 @@ describe("coedit: fix round 4", () => {
     expect(await bob.join({ sid })).toEqual({ ok: false, reason: "not-invited" });
     expect(fromAlice.of("join")).toEqual([]);
   });
+});
+
+describe("coedit: fix round 5 (R-B4-7, owner acks)", () => {
+  it("owner: answers every numbered update; one made before the latest reset is stale", async () => {
+    const { c, bob, sid } = await started({ compaction: { minBytes: 0 } });
+    expect(await c.invite({ sid, login: "bob" })).toEqual({ ok: true });
+    bob.deliver({ t: "join", sid });
+    await vi.waitFor(() => expect(bob.of("joined")).toHaveLength(1));
+    const doc = participantDocs(bob.sent).get("src/a.ts") as Y.Doc;
+    const up = (d: string, q?: number, e?: number) =>
+      bob.deliver({ t: "up", sid, doc: "src/a.ts", d, ...(q === undefined ? {} : { q, e }) });
+    up(
+      edit(doc, (x) => x.insert(0, "1")),
+      1,
+      0,
+    );
+    expect(bob.of("ack")).toEqual([{ t: "ack", sid, doc: "src/a.ts", q: 1, ok: true }]);
+    // Unnumbered updates (an older participant) are still taken, unanswered.
+    up(edit(doc, (x) => x.insert(0, "2")));
+    expect(bob.of("ack")).toHaveLength(1);
+    await vi.waitFor(() => expect(disk("src/a.ts")).toBe("21hello\n"));
+    // A compaction resets the doc for bob (count 1).
+    const e = editor(c);
+    const ed = e.bind(sid, "src/a.ts");
+    e.pump();
+    ed.transact(() => {
+      for (let i = 0; i < 40; i++) {
+        ed.getText("t").insert(0, "x");
+        ed.getText("t").delete(0, 1);
+      }
+    });
+    await vi.waitFor(() => expect(bob.of("reset")).toHaveLength(1));
+    const now = new Y.Doc();
+    for (const f of bob.sent.slice(bob.sent.findIndex((x) => x.t === "reset") + 1)) {
+      if (f.t === "up" && f.doc === "src/a.ts") Y.applyUpdate(now, fromB64(f.d as string));
+    }
+    // Made on the new doc, but stamped as made before the reset: dropped, answered, no kick.
+    const late = new Y.Doc();
+    Y.applyUpdate(late, Y.encodeStateAsUpdate(now));
+    up(
+      edit(late, (x) => x.insert(0, "L")),
+      2,
+      0,
+    );
+    expect(bob.of("ack").at(-1)).toEqual({ t: "ack", sid, doc: "src/a.ts", q: 2, ok: false });
+    expect(bob.of("kicked")).toEqual([]);
+    up(
+      edit(now, (x) => x.insert(0, "N")),
+      3,
+      1,
+    );
+    expect(bob.of("ack").at(-1)).toEqual({ t: "ack", sid, doc: "src/a.ts", q: 3, ok: true });
+    await vi.waitFor(() => expect(disk("src/a.ts")).toBe("N21hello\n"));
+  });
+
+  async function bobJoined() {
+    const sid = "s".repeat(22);
+    const bob = make({
+      self: () => "bob",
+      projects: async () => [{ name: "m", path: root, key: KEY }],
+    });
+    contacts = [contact("alice", AM, { [KEY]: "chat" })];
+    const fromAlice = rawLink({ login: "alice", mbox: AM }, BM);
+    bob.attach(fromAlice.link);
+    fromAlice.deliver({ t: "invite", sid, project: KEY, files: ["src/a.ts"] });
+    const joining = bob.join({ sid });
+    await vi.waitFor(() => expect(fromAlice.of("join")).toHaveLength(1));
+    fromAlice.deliver({ t: "joined", sid, files: ["src/a.ts"], color: 1, peers: [] });
+    expect(await joining).toEqual({ ok: true });
+    const a = new Y.Doc();
+    a.getText("t").insert(0, "hello\n");
+    fromAlice.deliver({ t: "up", sid, doc: "src/a.ts", d: toB64(Y.encodeStateAsUpdate(a)) });
+    const e = editor(bob);
+    const ed = e.bind(sid, "src/a.ts");
+    e.pump();
+    const acks = () => e.got.filter((f) => f.t === "ack").map((f) => f.ok);
+    return { sid, bob, fromAlice, e, ed, acks };
+  }
+
+  it("participant: answers its editor in order, with the owner's verdict", async () => {
+    const { sid, fromAlice, ed, acks } = await bobJoined();
+    ed.getText("t").insert(0, "a");
+    ed.getText("t").insert(0, "b");
+    expect(fromAlice.of("up").map((f) => [f.q, f.e])).toEqual([
+      [1, 0],
+      [2, 0],
+    ]);
+    expect(acks()).toEqual([]);
+    // The second is answered first: it waits behind the first.
+    fromAlice.deliver({ t: "ack", sid, doc: "src/a.ts", q: 2, ok: true });
+    expect(acks()).toEqual([]);
+    fromAlice.deliver({ t: "ack", sid, doc: "src/a.ts", q: 1, ok: false });
+    expect(acks()).toEqual([false, true]);
+    // Unknown or repeated answers are ignored.
+    fromAlice.deliver({ t: "ack", sid, doc: "src/a.ts", q: 1, ok: true });
+    fromAlice.deliver({ t: "ack", sid, doc: "src/a.ts", q: 99, ok: true });
+    expect(acks()).toEqual([false, true]);
+  });
+
+  it("participant: an owner's reset answers the waiting updates 'not taken' before the reset", async () => {
+    const { sid, bob, fromAlice, e, ed } = await bobJoined();
+    ed.getText("t").insert(0, "a");
+    fromAlice.deliver({ t: "reset", sid, doc: "src/a.ts", h: "0".repeat(64) });
+    const order = e.got.filter((f) => f.t === "ack" || f.t === "reset").map((f) => [f.t, f.ok]);
+    expect(order).toEqual([
+      ["ack", false],
+      ["reset", undefined],
+    ]);
+    // Its late answer from the owner changes nothing; the next update carries the new count.
+    fromAlice.deliver({ t: "ack", sid, doc: "src/a.ts", q: 1, ok: true });
+    expect(e.got.filter((f) => f.t === "ack")).toHaveLength(1);
+    const a = new Y.Doc();
+    a.getText("t").insert(0, "hello\n");
+    fromAlice.deliver({ t: "up", sid, doc: "src/a.ts", d: toB64(Y.encodeStateAsUpdate(a)) });
+    const e2 = editor(bob);
+    const d2 = e2.bind(sid, "src/a.ts");
+    e2.pump();
+    d2.getText("t").insert(0, "z");
+    expect(fromAlice.of("up").at(-1)).toMatchObject({ q: 2, e: 1 });
+  });
+
+  it("participant: a lost link answers the waiting updates 'not taken' before the end", async () => {
+    const { fromAlice, e, ed } = await bobJoined();
+    ed.getText("t").insert(0, "a");
+    fromAlice.link.close();
+    const order = e.got.filter((f) => f.t === "ack" || f.t === "end").map((f) => [f.t, f.ok]);
+    expect(order).toEqual([
+      ["ack", false],
+      ["end", undefined],
+    ]);
+  });
+});
+
+describe("coedit: fix round 5 (two daemons, latency, real editor)", () => {
+  type Ctl = { message(t: string): void; connected(): void; dispose?(): void };
+  type Fake = {
+    api: unknown;
+    docs: { uri: { scheme: string; fsPath: string }; getText(): string }[];
+    disk: Map<string, Uint8Array>;
+    open(path: string, text: string): { getText(): string };
+    type(doc: unknown, start: number, end: number, text: string): void;
+  };
+  const ext = "../../../coedit-extension/src/";
+  const load = async () => {
+    const ctl = (await import(/* @vite-ignore */ `${ext}controller.ts`)) as {
+      createController(api: unknown, deps: object): Ctl;
+    };
+    const fake = (await import(/* @vite-ignore */ `${ext}fake-vscode.ts`)) as {
+      fakeVscode(): Fake;
+    };
+    return { createController: ctl.createController, fakeVscode: fake.fakeVscode };
+  };
+  const TOKEN = 0x4e00;
+  const tokenOf = (n: number) =>
+    String.fromCharCode(TOKEN + 3 * n, TOKEN + 3 * n + 1, TOKEN + 3 * n + 2);
+  /** Offsets of `text` not inside a token. */
+  const boundaries = (text: string) => {
+    const out: number[] = [];
+    for (let i = 0; i <= text.length; i++) {
+      const c = i === 0 ? -1 : text.charCodeAt(i - 1) - TOKEN;
+      if (c < 0 || c % 3 === 2) out.push(i);
+    }
+    return out;
+  };
+  const HEADER = /^----- Your text of .+, not shared \(.+\) -----\n/m;
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+  async function run(latencyMs: number, seed: number) {
+    const { createController, fakeVscode } = await load();
+    let rs = seed;
+    const rnd = (n: number) => {
+      rs = (rs * 1103515245 + 12345) % 2147483648;
+      return Math.floor((rs / 2147483648) * n);
+    };
+    const aRoot = realpathSync(mkdtempSync(join(tmpdir(), "coedit-a5-")));
+    const bRoot = realpathSync(mkdtempSync(join(tmpdir(), "coedit-b5-")));
+    for (const r of [aRoot, bRoot]) {
+      mkdirSync(join(r, "src"));
+      writeFileSync(join(r, "src/a.ts"), "hello world\n");
+    }
+    let t = 1_000_000;
+    const links = linkPair(latencyMs);
+    const aliceContacts = [contact("bob", BM, { [KEY]: "live-edit" })];
+    const bobContacts = [contact("alice", AM, { [KEY]: "live-edit" })];
+    const store = (cs: Contact[]) => ({
+      contacts: () => cs,
+      contact: (login: string) => cs.find((x) => x.login === login.toLowerCase()),
+    });
+    const alice = createCoedit(
+      deps({
+        store: store(aliceContacts),
+        projects: async () => [{ name: "repo", path: aRoot, key: KEY }],
+        link: async () => links.toBob,
+        now: () => t,
+        compaction: { minBytes: 0 },
+        timing: { debounceMs: 5, maxWaitMs: 20, pollMs: 2 },
+      }),
+    );
+    const bob = createCoedit(
+      deps({
+        store: store(bobContacts),
+        self: () => "bob",
+        projects: async () => [{ name: "mine", path: bRoot, key: KEY }],
+        link: async () => links.toAlice,
+      }),
+    );
+    try {
+      alice.attach(links.toBob);
+      bob.attach(links.toAlice);
+      const r = await alice.start({ project: "repo", files: ["src/a.ts"] });
+      if (!r.ok) throw new Error("start failed");
+      const sid = r.sid;
+      expect(await alice.invite({ sid, login: "bob" })).toEqual({ ok: true });
+      await vi.waitFor(() => expect(bob.status().invitations).toHaveLength(1));
+      expect(await bob.join({ sid })).toEqual({ ok: true });
+      await vi.waitFor(() => expect(bob.status().joined[0]?.ready).toBe(true));
+
+      // Bob's editor: the real extension controller on a fake VS Code.
+      const vs = fakeVscode();
+      let ctl: Ctl | undefined;
+      const h = bob.editor({
+        send: (text) => queueMicrotask(() => ctl?.message(text)),
+        close: () => undefined,
+      });
+      ctl = createController(vs.api, {
+        send: (text: string) => h.message(text),
+        cursorDelayMs: 0,
+        storageDir: "/storage",
+      });
+      ctl.connected();
+      // Bound once the shared text replaced what the buffer held.
+      const buf = vs.open(join(bRoot, "src/a.ts"), "local\n");
+      await vi.waitFor(() => expect(buf.getText()).toBe("hello world\n"));
+
+      // The owner's editor: churns (no visible change) to make the doc worth compacting.
+      const got: Frame[] = [];
+      const ah = alice.editor({
+        send: (text) => got.push(JSON.parse(text) as Frame),
+        close: () => undefined,
+      });
+      const churn = () => {
+        const d = new Y.Doc();
+        const n = got.length;
+        ah.message(
+          JSON.stringify({ t: "sv", sid, doc: "src/a.ts", d: toB64(Y.encodeStateVector(d)) }),
+        );
+        for (const f of got.slice(n)) {
+          if (f.t === "up" && f.part === undefined) Y.applyUpdate(d, fromB64(f.d as string), "r");
+        }
+        d.on("update", (u: Uint8Array, origin: unknown) => {
+          if (origin === "r") return;
+          for (const ch of chunkUpdate(u))
+            ah.message(JSON.stringify({ t: "up", sid, doc: "src/a.ts", ...ch }));
+        });
+        const x = d.getText("t");
+        d.transact(() => {
+          for (let i = 0; i < 60 + x.length; i++) {
+            const at = rnd(x.length + 1);
+            x.insert(at, "x");
+            x.delete(at, 1);
+          }
+        });
+        d.destroy();
+      };
+      const resets = () => got.filter((f) => f.t === "reset").length;
+
+      const typed: string[] = [];
+      for (let round = 0; round < 100; round++) {
+        const start = Date.now();
+        // ~5 keys a second: a token, sometimes two, typed into Bob's buffer.
+        for (let k = 0; k < 1 + rnd(2); k++) {
+          const tok = tokenOf(typed.length);
+          typed.push(tok);
+          const at = boundaries(buf.getText());
+          const i = at[rnd(at.length)] as number;
+          vs.type(buf, i, i, tok);
+        }
+        // The compaction lands while the key, or its answer, is still on the link.
+        await sleep(rnd(2 * latencyMs + 10));
+        const before = resets();
+        t += 31_000;
+        churn();
+        await vi.waitFor(() => expect(resets()).toBe(before + 1), { timeout: 3_000, interval: 2 });
+        const left = 200 - (Date.now() - start);
+        if (left > 0) await sleep(left);
+      }
+      // Settle: everything delivered, Bob's buffer equal to the shared text.
+      const shared = () => {
+        const d = new Y.Doc();
+        const n = got.length;
+        ah.message(
+          JSON.stringify({ t: "sv", sid, doc: "src/a.ts", d: toB64(Y.encodeStateVector(d)) }),
+        );
+        for (const f of got.slice(n))
+          if (f.t === "up" && f.part === undefined) Y.applyUpdate(d, fromB64(f.d as string));
+        return d.getText("t").toString();
+      };
+      await vi.waitFor(() => expect(buf.getText()).toBe(shared()), {
+        timeout: 5_000,
+        interval: 20,
+      });
+      const text = shared();
+      const kept: string[] = [];
+      for (const d of vs.docs) if (d.uri.scheme === "untitled") kept.push(d.getText());
+      for (const [p, bytes] of vs.disk)
+        if (p.startsWith("/storage/unsynced-")) kept.push(new TextDecoder().decode(bytes));
+      const count = (s: string, tok: string) => s.split(tok).length - 1;
+      const lost = typed.filter((tok) => !text.includes(tok) && !kept.some((k) => k.includes(tok)));
+      expect(lost, `lost at ${latencyMs} ms`).toEqual([]);
+      for (const tok of typed) expect(count(text, tok), `${tok} twice`).toBeLessThanOrEqual(1);
+      for (const k of kept)
+        for (const part of k.split(HEADER).slice(1))
+          for (const tok of typed) expect(count(part, tok)).toBeLessThanOrEqual(1);
+      expect(resets()).toBeGreaterThanOrEqual(100);
+      expect(alice.status().owned[0]?.participants.map((p) => p.login)).toEqual(["bob"]);
+      return { typed: typed.length, kept: kept.length };
+    } finally {
+      await alice.close();
+      await bob.close();
+      rmSync(aRoot, { recursive: true, force: true });
+      rmSync(bRoot, { recursive: true, force: true });
+    }
+  }
+
+  it.concurrent.each([
+    [30, 7],
+    [80, 11],
+    [150, 13],
+  ])(
+    "100 compactions while the participant types, %i ms link latency: no keystroke lost",
+    async (latencyMs, seed) => {
+      await run(latencyMs, seed);
+    },
+    120_000,
+  );
 });

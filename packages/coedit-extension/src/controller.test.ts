@@ -23,7 +23,9 @@ function daemon() {
   const server = new Map<string, Y.Doc>();
   const retired = new Map<string, Set<number>>();
   const revs = new Map<string, number>();
-  type Conn = { subs: Set<string>; deliver(f: object): void };
+  /** `epochs` marks a participant's daemon (a person seated with the owner): it gets every
+   *  update and, at a rebuild, the reset with the new full state right behind it. */
+  type Conn = { subs: Set<string>; deliver(f: object): void; epochs?: Map<string, number> };
   const conns: Conn[] = [];
   const relay = (rel: string, u: Uint8Array, except?: Conn) => {
     for (const c of conns) {
@@ -116,9 +118,201 @@ function daemon() {
       },
     };
   }
+  /** Takes an update at the owner (as collab-coedit's applyFrom): stale when it carries a
+   *  retired client id or needs history the doc lacks; what integrates is relayed. */
+  function ownerTake(rel: string, u: Uint8Array, from: Conn): boolean {
+    const doc = server.get(rel);
+    if (!doc) return false;
+    let stale = [...clientsOf(u)].some((id) => retired.get(rel)?.has(id));
+    if (stale) return false;
+    const before = Y.encodeStateVector(doc);
+    Y.applyUpdate(doc, u, "editor");
+    if (doc.store.pendingStructs !== null || doc.store.pendingDs !== null) {
+      doc.store.pendingStructs = null;
+      doc.store.pendingDs = null;
+      stale = true;
+    }
+    const took = Y.encodeStateAsUpdate(doc, before);
+    if (!stale || !Buffer.from(Y.encodeStateVector(doc)).equals(Buffer.from(before))) {
+      revs.set(rel, (revs.get(rel) ?? 0) + 1);
+      relay(rel, took, from);
+    }
+    return !stale;
+  }
+
+  /** A participant's editor on the participant's own daemon, linked to the owner (two hops,
+   *  R-B4-7): the participant daemon keeps a mirror per file, forwards its editor's updates
+   *  numbered and stamped with the resets it has seen, and answers its editor only once the
+   *  owner answered (an owner reset or a lost link answers "not taken"). Both link directions
+   *  are FIFO queues the test delivers at will (latency). */
+  function connectHop(opts: Parameters<typeof fakeVscode>[0] = {}) {
+    const vs = fakeVscode(opts);
+    const sent: Frame[] = [];
+    let held: object[] | undefined;
+    const toEditor = (f: object) => {
+      if (held !== undefined) held.push(f);
+      else queueMicrotask(() => ctl.message(JSON.stringify(f)));
+    };
+    type Pending = { rel: string; ok: boolean; waits: Set<number> };
+    const uplink: { rel: string; u: Uint8Array; q: number; e: number }[] = [];
+    const downlink: object[] = [];
+    const mirrors = new Map<string, Y.Doc>();
+    const mRetired = new Map<string, Set<number>>();
+    const epochs = new Map<string, number>();
+    const waits = new Map<number, Pending>();
+    const queues = new Map<string, Pending[]>();
+    const editorSubs = new Set<string>();
+    const mrevs = new Map<string, number>();
+    let seq = 0;
+    const person: Conn = {
+      subs: new Set(server.keys()),
+      deliver: (f) => downlink.push(f),
+      epochs: new Map(),
+    };
+    conns.push(person);
+    const mirror = (rel: string): Y.Doc => {
+      let m = mirrors.get(rel);
+      if (m) return m;
+      const fresh = new Y.Doc();
+      fresh.on("update", (u: Uint8Array, origin: unknown) => {
+        mrevs.set(rel, (mrevs.get(rel) ?? 0) + 1);
+        if (origin === "editor") {
+          uplink.push({ rel, u, q: ++seq, e: epochs.get(rel) ?? 0 });
+          return;
+        }
+        if (editorSubs.has(rel))
+          for (const ch of chunkUpdate(u)) toEditor({ t: "up", sid: SID, doc: rel, ...ch });
+      });
+      mirrors.set(rel, fresh);
+      m = fresh;
+      return m;
+    };
+    const flush = (rel: string) => {
+      const q = queues.get(rel) ?? [];
+      while (q.length > 0 && (q[0] as Pending).waits.size === 0) {
+        const a = q.shift() as Pending;
+        toEditor({ t: "ack", sid: SID, doc: rel, rev: mrevs.get(rel) ?? 0, ok: a.ok });
+      }
+    };
+    const settle = (rel: string) => {
+      for (const [q, a] of waits) {
+        if (a.rel !== rel) continue;
+        a.ok = false;
+        a.waits.clear();
+        waits.delete(q);
+      }
+      flush(rel);
+    };
+    for (const [rel, doc] of server)
+      for (const ch of chunkUpdate(Y.encodeStateAsUpdate(doc)))
+        person.deliver({ t: "up", sid: SID, doc: rel, ...ch });
+    const ctl = createController(vs.api, {
+      send: (text) => {
+        const f = JSON.parse(text) as Frame;
+        sent.push(f);
+        const rel = String(f.doc);
+        if (!server.has(rel)) return;
+        const m = mirror(rel);
+        if (f.t === "sv") {
+          editorSubs.add(rel);
+          const diff = Y.encodeStateAsUpdate(m, fromB64(String(f.d)));
+          for (const c of chunkUpdate(diff)) toEditor({ t: "up", sid: SID, doc: rel, ...c });
+        }
+        if (f.t === "up") {
+          const u = fromB64(String(f.d));
+          const a: Pending = { rel, ok: true, waits: new Set() };
+          const q = queues.get(rel) ?? [];
+          queues.set(rel, q);
+          q.push(a);
+          if ([...clientsOf(u)].some((id) => mRetired.get(rel)?.has(id))) a.ok = false;
+          else {
+            const before = seq;
+            Y.applyUpdate(m, u, "editor");
+            if (m.store.pendingStructs !== null || m.store.pendingDs !== null) {
+              m.store.pendingStructs = null;
+              m.store.pendingDs = null;
+              a.ok = false;
+            }
+            for (let n = before + 1; n <= seq; n++) {
+              a.waits.add(n);
+              waits.set(n, a);
+            }
+          }
+          flush(rel);
+        }
+      },
+      cursorDelayMs: 0,
+      storageDir: "/storage",
+    });
+    ctl.connected();
+    /** Delivers up to `n` frames each way (all when undefined). */
+    function link(n?: number): void {
+      for (let i = 0; i < (n ?? uplink.length); i++) {
+        const x = uplink.shift();
+        if (!x) break;
+        const ok = x.e === (person.epochs?.get(x.rel) ?? 0) && ownerTake(x.rel, x.u, person);
+        downlink.push({ t: "ack", sid: SID, doc: x.rel, q: x.q, ok });
+      }
+      for (let i = 0; i < (n ?? downlink.length); i++) {
+        const f = downlink.shift() as Frame | undefined;
+        if (!f) break;
+        const rel = String(f.doc);
+        if (f.t === "up") Y.applyUpdate(mirror(rel), fromB64(String(f.d)), "owner");
+        else if (f.t === "ack") {
+          const a = waits.get(f.q as number);
+          if (!a) continue;
+          waits.delete(f.q as number);
+          a.waits.delete(f.q as number);
+          a.ok &&= f.ok as boolean;
+          flush(rel);
+        } else if (f.t === "reset") {
+          epochs.set(rel, (epochs.get(rel) ?? 0) + 1);
+          settle(rel);
+          const old = mirror(rel);
+          const ids = mRetired.get(rel) ?? new Set<number>();
+          for (const id of clientsOf(Y.encodeStateAsUpdate(old))) ids.add(id);
+          mRetired.set(rel, ids);
+          mirrors.delete(rel);
+          old.destroy();
+          if (editorSubs.delete(rel)) toEditor({ t: "reset", sid: SID, doc: rel, h: f.h });
+        }
+      }
+    }
+    return {
+      vs,
+      ctl,
+      sent,
+      link,
+      busy: () => uplink.length + downlink.length > 0,
+      hold(): () => void {
+        held ??= [];
+        return () => {
+          const queued = held ?? [];
+          held = undefined;
+          for (const f of queued) toEditor(f);
+        };
+      },
+      sessions(root: string, files: string[]) {
+        toEditor({
+          t: "sessions",
+          sessions: [
+            {
+              sid: SID,
+              root,
+              files,
+              role: "participant",
+              me: { login: "me", color: 1 },
+              peers: [],
+            },
+          ],
+        });
+      },
+    };
+  }
   return {
     server,
     connect,
+    connectHop,
     /** The daemon rebuilds `rel` from its text (or `text`), retiring the old client ids; the
      *  editors that asked for it are told (`reset`). */
     rebuild(rel: string, opts: { text?: string; hash?: string | null } = {}): void {
@@ -133,6 +327,13 @@ function daemon() {
       server.set(rel, fresh);
       const h = opts.hash === undefined ? sha256(text) : opts.hash;
       for (const c of conns) {
+        if (c.epochs !== undefined) {
+          c.epochs.set(rel, (c.epochs.get(rel) ?? 0) + 1);
+          c.deliver({ t: "reset", sid: SID, doc: rel, h });
+          for (const ch of chunkUpdate(Y.encodeStateAsUpdate(fresh)))
+            c.deliver({ t: "up", sid: SID, doc: rel, ...ch });
+          continue;
+        }
         if (!c.subs.delete(rel)) continue;
         c.deliver(
           h === null ? { t: "reset", sid: SID, doc: rel } : { t: "reset", sid: SID, doc: rel, h },
@@ -818,6 +1019,21 @@ describe("controller (unsynced changes, fix round 4)", () => {
   });
 });
 
+describe("controller (surrogate pairs, fix round 5)", () => {
+  it("an emoji changed in the reset window is shared whole: buffer equals the shared text", async () => {
+    const { h, doc } = await ownerOn("a😀b 👩‍💻 🇪🇬");
+    const frames = h.hold();
+    h.rebuild("a.ts");
+    h.vs.type(doc, 1, 3, "😁");
+    h.vs.type(doc, doc.getText().indexOf("💻"), doc.getText().indexOf("💻") + 2, "🔬");
+    frames();
+    await tick(20);
+    expect(doc.getText()).toBe("a😁b 👩‍🔬 🇪🇬");
+    expect(h.text("a.ts")).toBe("a😁b 👩‍🔬 🇪🇬");
+    expect(h.text("a.ts")?.includes("\ufffd")).toBe(false);
+  });
+});
+
 describe("controller (reset races, fix round 4)", () => {
   it("a reset waits for the edit in flight: once it lands, its text is not taken as the user's", async () => {
     const { h, doc } = await ownerOn("hello");
@@ -878,7 +1094,8 @@ function boundaries(text: string): number[] {
   return out;
 }
 
-type FuzzCase = { editors: number; remote: boolean; doubleReset: boolean };
+/** `hop`: the first editor is a participant's, two hops from the owner (R-B4-7). */
+type FuzzCase = { editors: number; remote: boolean; doubleReset: boolean; hop?: boolean };
 
 async function fuzzRound(cfg: FuzzCase, rnd: (n: number) => number): Promise<void> {
   const fast = async (n: number) => {
@@ -886,10 +1103,19 @@ async function fuzzRound(cfg: FuzzCase, rnd: (n: number) => number): Promise<voi
   };
   const d = daemon();
   d.share("a.ts", "0123456789");
-  const eds = Array.from({ length: cfg.editors }, () => {
-    const e = d.connect();
+  const hops: ReturnType<typeof d.connectHop>[] = [];
+  const eds = Array.from({ length: cfg.editors }, (_, i) => {
+    const e =
+      cfg.hop && i === 0
+        ? (() => {
+            const p = d.connectHop();
+            hops.push(p);
+            return { ...p, sessions: () => p.sessions("/p", ["a.ts"]) };
+          })()
+        : d.connect();
     const doc = e.vs.open("/p/a.ts", "0123456789");
     e.sessions("owner", "/p", ["a.ts"]);
+    if (cfg.hop && i === 0) for (const p of hops) p.link();
     return {
       ...e,
       doc,
@@ -905,7 +1131,7 @@ async function fuzzRound(cfg: FuzzCase, rnd: (n: number) => number): Promise<voi
   const pick = <T>(xs: T[]): T => xs[rnd(xs.length)] as T;
   for (let step = 0; step < 30; step++) {
     const e = pick(eds);
-    const op = rnd(13);
+    const op = rnd(cfg.hop ? 15 : 13);
     if (op < 4) {
       const at = pick(boundaries(e.doc.getText()));
       const tok = tokenOf(token++);
@@ -956,6 +1182,8 @@ async function fuzzRound(cfg: FuzzCase, rnd: (n: number) => number): Promise<voi
       if (kept !== undefined) e.vs.type(kept, 0, 0, "z\n");
     } else if (op === 11) {
       e.vs.refuseEdits(rnd(3) === 0 ? (x) => x.uri.scheme === "untitled" : undefined);
+    } else if (op >= 13) {
+      for (const p of hops) p.link(rnd(3));
     } else {
       await fast(rnd(6));
     }
@@ -966,6 +1194,10 @@ async function fuzzRound(cfg: FuzzCase, rnd: (n: number) => number): Promise<voi
     e.vs.refuseEdits(undefined);
   }
   await fast(120);
+  for (let i = 0; i < 50 && hops.some((p) => p.busy()); i++) {
+    for (const p of hops) p.link();
+    await fast(40);
+  }
   const shared = d.text("a.ts") ?? "";
   const kept: string[] = [];
   for (const e of eds) {
@@ -992,6 +1224,7 @@ describe("controller (fuzz, fix round 4)", () => {
     ["with remote edits", { editors: 1, remote: true, doubleReset: false }, 23],
     ["two editors", { editors: 2, remote: true, doubleReset: false }, 37],
     ["reset during reset", { editors: 1, remote: true, doubleReset: true }, 41],
+    ["participant two hops away", { editors: 2, remote: true, doubleReset: true, hop: true }, 53],
   ];
   it.each(cases)(
     "%s: 600 rounds converge, nothing duplicated, no local text lost",

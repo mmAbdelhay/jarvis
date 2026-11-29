@@ -7,6 +7,17 @@ const applyAll = (a: string, edits: ReturnType<typeof diffText>): string => {
   return out;
 };
 
+/** Offset `i` lies between the two halves of a surrogate pair of `s`. */
+const insidePair = (s: string, i: number): boolean =>
+  i > 0 &&
+  i < s.length &&
+  /[\ud800-\udbff]/.test(s.charAt(i - 1)) &&
+  /[\udc00-\udfff]/.test(s.charAt(i));
+
+/** No lone surrogate half in `s`. */
+const wellFormed = (s: string): boolean =>
+  !/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(s);
+
 describe("diffText", () => {
   it("keeps text both sides have: scattered inserts delete nothing", () => {
     const edits = diffText("<L0>0123456789", "<L9><L0>01<L5>23456<L8>789");
@@ -30,6 +41,49 @@ describe("diffText", () => {
         expect(e.start).toBeLessThanOrEqual(e.end);
         if (j > 0) expect(e.start).toBeGreaterThan((edits[j - 1] as { end: number }).end - 1);
       });
+    }
+  });
+
+  it("never splits a surrogate pair: 😀 to 😁 replaces the whole emoji", () => {
+    expect(diffText("a😀b", "a😁b")).toEqual([{ start: 1, end: 3, text: "😁" }]);
+  });
+
+  it("keeps ZWJ sequences and flags whole code points", () => {
+    for (const [a, b] of [
+      ["x👩‍💻y", "x👩‍🔬y"],
+      ["🇪🇬🇸🇦", "🇪🇬🇺🇸"],
+      ["👍🏽", "👍🏿"],
+    ] as const) {
+      const edits = diffText(a, b);
+      expect(applyAll(a, edits)).toBe(b);
+      for (const e of edits) {
+        expect(insidePair(a, e.start) || insidePair(a, e.end)).toBe(false);
+        expect(wellFormed(e.text)).toBe(true);
+      }
+    }
+  });
+
+  it("property: emoji-heavy strings diff to edits that never cut a pair (5000 cases)", () => {
+    let seed = 99;
+    const rnd = (n: number) => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return Math.floor((seed / 2147483648) * n);
+    };
+    const parts = ["a", "b", "😀", "😁", "😂", "\u200d", "👩", "💻", "🇪", "🇬", "🏽", "é", "\ud800"];
+    const word = () => Array.from({ length: rnd(24) }, () => parts[rnd(parts.length)]).join("");
+    for (let i = 0; i < 5000; i++) {
+      const a = word();
+      const b = word();
+      const edits = diffText(a, b);
+      expect(applyAll(a, edits)).toBe(b);
+      for (const e of edits) {
+        expect(insidePair(a, e.start), `${a} -> ${b} start ${e.start}`).toBe(false);
+        expect(insidePair(a, e.end), `${a} -> ${b} end ${e.end}`).toBe(false);
+        // Inputs with a lone half may rightly insert one; otherwise no half is ever inserted alone.
+        if (!a.includes("\ud800") && !b.includes("\ud800")) {
+          expect(wellFormed(e.text)).toBe(true);
+        }
+      }
     }
   });
 

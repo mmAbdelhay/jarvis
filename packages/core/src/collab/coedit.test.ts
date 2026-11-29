@@ -163,6 +163,31 @@ describe("parseCoeditFrame", () => {
       part: 0,
       of: 2,
     });
+    expect(p({ t: "up", sid: SID, doc: "a", d: "AAAA", q: 7, e: 0 })).toEqual({
+      t: "up",
+      sid: SID,
+      doc: "a",
+      d: "AAAA",
+      q: 7,
+      e: 0,
+    });
+    expect(p({ t: "up", sid: SID, doc: "a", d: "AA==", part: 1, of: 2, q: 0, e: 3 })).toEqual({
+      t: "up",
+      sid: SID,
+      doc: "a",
+      d: "AA==",
+      part: 1,
+      of: 2,
+      q: 0,
+      e: 3,
+    });
+    expect(p({ t: "ack", sid: SID, doc: "a", q: 4, ok: false })).toEqual({
+      t: "ack",
+      sid: SID,
+      doc: "a",
+      q: 4,
+      ok: false,
+    });
     expect(p({ t: "cur", sid: SID, doc: "a", sel: [{ a: "AA==", h: "AA==" }] })).toMatchObject({
       t: "cur",
     });
@@ -193,6 +218,14 @@ describe("parseCoeditFrame", () => {
       "too many chunks",
       JSON.stringify({ t: "up", sid: SID, doc: "a", d: "AA==", part: 0, of: 999 }),
     ],
+    ["up with q only", JSON.stringify({ t: "up", sid: SID, doc: "a", d: "AA==", q: 1 })],
+    ["up negative q", JSON.stringify({ t: "up", sid: SID, doc: "a", d: "AA==", q: -1, e: 0 })],
+    ["up fractional e", JSON.stringify({ t: "up", sid: SID, doc: "a", d: "AA==", q: 1, e: 0.5 })],
+    ["up huge q", JSON.stringify({ t: "up", sid: SID, doc: "a", d: "AA==", q: 2 ** 60, e: 0 })],
+    ["ack string ok", JSON.stringify({ t: "ack", sid: SID, doc: "a", q: 1, ok: "yes" })],
+    ["ack no q", JSON.stringify({ t: "ack", sid: SID, doc: "a", ok: true })],
+    ["ack extra", JSON.stringify({ t: "ack", sid: SID, doc: "a", q: 1, ok: true, rev: 1 })],
+    ["ack traversal", JSON.stringify({ t: "ack", sid: SID, doc: "../a", q: 1, ok: true })],
     ["bad colour", JSON.stringify({ t: "joined", sid: SID, files: [], color: 9, peers: [] })],
     ["bad reason", JSON.stringify({ t: "kicked", sid: SID, reason: "x" })],
     [

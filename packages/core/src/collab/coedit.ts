@@ -166,7 +166,22 @@ export type CoeditFrame =
    *  `h`: sha256 (hex) of the text the new doc was built with, so an editor re-applies its
    *  unconfirmed edits only onto exactly the text it knew. */
   | { t: "reset"; sid: string; doc: string; h?: string }
-  | { t: "up"; sid: string; doc: string; d: string; part?: number; of?: number }
+  /** `q`/`e` (participant -> owner only): the update's sequence number, which the owner
+   *  answers with an `ack`, and how many resets of this doc the participant had seen when it
+   *  made the update (an update made before the latest reset is stale). */
+  | {
+      t: "up";
+      sid: string;
+      doc: string;
+      d: string;
+      part?: number;
+      of?: number;
+      q?: number;
+      e?: number;
+    }
+  /** Owner -> participant: whether the participant's update `q` was taken (`ok`) or dropped
+   *  (stale, made against an older doc). Every update carrying a `q` is answered, in order. */
+  | { t: "ack"; sid: string; doc: string; q: number; ok: boolean }
   | { t: "cur"; sid: string; doc: string; sel: Selection[]; who?: string; color?: number };
 
 const SID = /^[A-Za-z0-9_-]{22}$/;
@@ -189,6 +204,7 @@ const isColor = (v: unknown): v is number =>
   typeof v === "number" && Number.isInteger(v) && v >= 0 && v < COEDIT_MAX_PEOPLE;
 const isLogin = (v: unknown): v is string => typeof v === "string" && LOGIN.test(v);
 const isIndex = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v >= 0;
+const isSeq = (v: unknown): v is number => isIndex(v) && Number.isSafeInteger(v);
 
 export function isCoeditProjectKey(v: unknown): v is string {
   if (typeof v !== "string" || v.length > 200 || !PROJECT_KEY.test(v)) return false;
@@ -279,15 +295,33 @@ export function parseCoeditFrame(text: string): CoeditFrame | undefined {
       return isB64(o.d, COEDIT_MAX_FRAME_BYTES) ? { t: "sv", sid, doc: o.doc, d: o.d } : undefined;
     case "up": {
       const chunked = "part" in o || "of" in o;
-      const keys = chunked ? ["t", "sid", "doc", "d", "part", "of"] : ["t", "sid", "doc", "d"];
+      const sequenced = "q" in o || "e" in o;
+      const keys = ["t", "sid", "doc", "d"];
+      if (chunked) keys.push("part", "of");
+      if (sequenced) keys.push("q", "e");
       if (!keysAre(o, keys) || !isDoc(o.doc) || !isB64(o.d, COEDIT_MAX_FRAME_BYTES))
         return undefined;
-      if (!chunked) return { t: "up", sid, doc: o.doc, d: o.d };
-      const { part, of } = o;
-      if (!isIndex(part) || !isIndex(of) || of < 2 || of > COEDIT_MAX_CHUNKS || part >= of)
-        return undefined;
-      return { t: "up", sid, doc: o.doc, d: o.d, part, of };
+      const f: CoeditFrame & { t: "up" } = { t: "up", sid, doc: o.doc, d: o.d };
+      if (chunked) {
+        const { part, of } = o;
+        if (!isIndex(part) || !isIndex(of) || of < 2 || of > COEDIT_MAX_CHUNKS || part >= of)
+          return undefined;
+        f.part = part;
+        f.of = of;
+      }
+      if (sequenced) {
+        if (!isSeq(o.q) || !isSeq(o.e)) return undefined;
+        f.q = o.q;
+        f.e = o.e;
+      }
+      return f;
     }
+    case "ack":
+      if (!keysAre(o, ["t", "sid", "doc", "q", "ok"]) || !isDoc(o.doc) || !isSeq(o.q))
+        return undefined;
+      return typeof o.ok === "boolean"
+        ? { t: "ack", sid, doc: o.doc, q: o.q, ok: o.ok }
+        : undefined;
     case "cur": {
       const stamped = "who" in o || "color" in o;
       const keys = stamped
