@@ -167,8 +167,9 @@ describe("rooms host", () => {
     expect(await initialize(port, local)).toBe(200);
     expect(store.partylineMembers().map((m) => m.login)).toEqual([null]);
     expect(seen).toEqual([["gaber", KEY]]);
+    // No member rows left: still announced, so open tunnel streams of the contact are reset.
     await host.revoke("gaber", KEY);
-    expect(seen).toHaveLength(1);
+    expect(seen).toHaveLength(2);
   });
 
   it("a revoke does not touch a member re-stored with a new token while it awaited", async () => {

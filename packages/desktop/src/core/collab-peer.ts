@@ -97,6 +97,9 @@ export type CollabPeer = {
   idle(): Promise<void>;
   /** The live link to a contact's mailbox, dialling when there is none. */
   link(mbox: string): Promise<PeerLink>;
+  /** True when that contact answered a ping within ONLINE_MS, or its live link is under 10 s old
+   *  (no ping round-trip yet). A half-open link fails this. */
+  isOnline(mbox: string): boolean;
 };
 
 const CTL_MAX_BYTES = 16 * 1024;
@@ -283,6 +286,7 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
 
   const closedLinks = new WeakSet<PeerLink>();
   const lastUse = new WeakMap<PeerLink, number>();
+  const openedAt = new WeakMap<PeerLink, number>();
   const verifiedLinks = new WeakSet<PeerLink>();
   const verifyCache = new Map<string, number>();
   const lookupTimes = new Map<string, number[]>();
@@ -420,6 +424,8 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
   function promote(link: PeerLink): void {
     if (!link.remote.stranger || isStranger(link) || closedLinks.has(link)) return;
     if (!live.has(link.remote.mbox)) live.set(link.remote.mbox, link);
+    // The peer is an active contact now: the link may carry any channel from here on.
+    links?.promote(link.remote.mbox);
     notifyLink(link);
   }
   function notifyLink(link: PeerLink): void {
@@ -438,6 +444,7 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
       notifyLink(link);
     }
     lastUse.set(link, deps.now());
+    openedAt.set(link, deps.now());
     if (link.remote.stranger) {
       // A stranger link is for one request: it never outlives 30 s.
       const h = timers.setTimeout(() => {
@@ -1024,6 +1031,15 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
     },
     idle: () => flushing ?? Promise.resolve(),
     link: (mbox) => getLink(mbox),
+    isOnline(mbox) {
+      const c = contactByMbox(mbox);
+      const link = live.get(mbox);
+      if (!c || !link || closedLinks.has(link)) return false;
+      const now = deps.now();
+      const at = lastPong.get(c.login);
+      if (at !== undefined && now - at < ONLINE_MS) return true;
+      return now - (openedAt.get(link) ?? 0) < 10_000;
+    },
 
     async approve({ login }) {
       const req = store.pendingRequest(login);

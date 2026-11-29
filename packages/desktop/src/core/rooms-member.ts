@@ -1,14 +1,19 @@
-// Member side of the room tunnel: one loopback HTTP-agnostic TCP proxy per host contact. Every
-// inbound connection becomes a tunnel stream over the PeerLink to that host; with the host
-// offline the agent's MCP call gets a fast, hand-written 503. No Electron imports.
+// Member side of the room tunnel: one loopback TCP proxy per host contact. Every inbound
+// connection becomes a tunnel stream over the PeerLink to that host; with the host offline (no
+// link, or a half-open one that stopped answering pings) the agent's MCP call gets a fast,
+// hand-written 503. The Host header must name this proxy (DNS-rebinding guard); it is forwarded
+// unchanged so partyline's watch URLs point at the proxy (spike Q8). No Electron imports.
 import { createServer, type Server, type Socket } from "node:net";
-import type { CollabStore, PeerLink, TunnelEnd } from "@jarvis/platform";
+import type { CollabStore, PeerLink, TunnelEnd, TunnelStream } from "@jarvis/platform";
 import { createTunnelEnd, pipeTcp } from "@jarvis/platform";
+import { tunnelLabel } from "./rooms-tunnel-host.js";
 
 export type RoomsMemberDeps = {
   store: Pick<CollabStore, "contact">;
   /** collab-peer's dial: the live link to a contact's mailbox. */
   link(mbox: string): Promise<PeerLink>;
+  /** collab-peer's liveness check: false for a link that stopped answering pings. */
+  isOnline?(mbox: string): boolean;
   /** Deadline for the link before the 503 (default 2000). */
   connectDeadlineMs?: number;
   log?(line: string): void;
@@ -17,16 +22,21 @@ export type RoomsMemberDeps = {
 export type RoomsMember = {
   ensureProxy(hostLogin: string): Promise<{ url: string; port: number }>;
   closeProxy(hostLogin: string): Promise<void>;
+  /** Closes the proxies of hosts that are no longer active contacts. */
+  reconcile(): Promise<void>;
   close(): Promise<void>;
 };
 
-const OFFLINE_BODY = JSON.stringify({ error: "room host offline" });
-const OFFLINE =
-  "HTTP/1.1 503 Service Unavailable\r\n" +
-  "Content-Type: application/json\r\n" +
-  `Content-Length: ${Buffer.byteLength(OFFLINE_BODY)}\r\n` +
-  "Connection: close\r\n\r\n" +
-  OFFLINE_BODY;
+const body = (text: string): string => text;
+const reply = (status: string, json: string): string =>
+  `HTTP/1.1 ${status}\r\nContent-Type: application/json\r\n` +
+  `Content-Length: ${Buffer.byteLength(body(json))}\r\nConnection: close\r\n\r\n${json}`;
+const OFFLINE = reply("503 Service Unavailable", JSON.stringify({ error: "room host offline" }));
+const REFUSED = reply("503 Service Unavailable", JSON.stringify({ error: "room host refused" }));
+const BAD_HOST = reply("403 Forbidden", JSON.stringify({ error: "bad host header" }));
+
+const MAX_HEAD = 16 * 1024;
+const HEAD_WAIT_MS = 10_000;
 
 type Proxy = { server: Server; port: number; sockets: Set<Socket> };
 
@@ -35,12 +45,16 @@ export function createRoomsMember(deps: RoomsMemberDeps): RoomsMember {
   const proxies = new Map<string, Proxy>();
   const starting = new Map<string, Promise<Proxy>>();
   const tunnels = new WeakMap<PeerLink, TunnelEnd>();
+  let closed = false;
   const key = (login: string): string => login.toLowerCase();
 
   function tunnelFor(link: PeerLink): TunnelEnd {
     let t = tunnels.get(link);
     if (t === undefined) {
-      const created = createTunnelEnd({ channel: link.channel("partyline"), role: "member" });
+      const created = createTunnelEnd({
+        channel: link.channel(tunnelLabel(link.remote.mbox)),
+        role: "member",
+      });
       t = created;
       tunnels.set(link, created);
       link.onClose(() => {
@@ -52,49 +66,117 @@ export function createRoomsMember(deps: RoomsMemberDeps): RoomsMember {
   }
 
   /** The link, or undefined when it did not come up within the deadline. */
-  async function linkWithin(login: string): Promise<PeerLink | undefined> {
-    const contact = deps.store.contact(login);
-    if (contact === undefined) return undefined;
+  async function linkWithin(mbox: string): Promise<PeerLink | undefined> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<undefined>((resolve) => {
       timer = setTimeout(() => resolve(undefined), deadline);
     });
     try {
-      return await Promise.race([deps.link(contact.mbox).catch(() => undefined), timeout]);
+      return await Promise.race([deps.link(mbox).catch(() => undefined), timeout]);
     } finally {
       clearTimeout(timer);
     }
   }
 
-  function offline(socket: Socket): void {
+  function finish(socket: Socket, text: string): void {
     if (socket.destroyed) return;
-    socket.end(OFFLINE);
+    socket.end(text);
     const t = setTimeout(() => socket.destroy(), 2000);
     t.unref();
     socket.once("close", () => clearTimeout(t));
   }
 
-  async function onConnection(login: string, socket: Socket): Promise<void> {
-    const link = await linkWithin(login);
+  /** The Host header value of a request head, lowercased. */
+  function hostHeader(head: string): string | undefined {
+    for (const line of head.split("\r\n").slice(1)) {
+      const m = /^host:\s*(.*)$/i.exec(line);
+      if (m) return (m[1] ?? "").trim().toLowerCase();
+    }
+    return undefined;
+  }
+
+  function guarded(stream: TunnelStream, socket: Socket): TunnelStream {
+    let got = false;
+    return {
+      ...stream,
+      onData(cb) {
+        stream.onData((b) => {
+          got = true;
+          cb(b);
+        });
+      },
+      onReset(cb) {
+        stream.onReset(() => {
+          // Reset before a single byte came back: the host refused (role, team, upstream).
+          if (!got && !socket.destroyed) finish(socket, REFUSED);
+          else cb();
+        });
+      },
+    };
+  }
+
+  async function onConnection(login: string, port: number, socket: Socket): Promise<void> {
+    // Read the request head first: it names the Host the agent used.
+    const chunks: Buffer[] = [];
+    let len = 0;
+    const head = await new Promise<string | undefined>((resolve) => {
+      const t = setTimeout(() => resolve(undefined), HEAD_WAIT_MS);
+      const onData = (b: Buffer): void => {
+        chunks.push(b);
+        len += b.length;
+        const text = Buffer.concat(chunks).toString("latin1");
+        if (text.includes("\r\n\r\n") || len > MAX_HEAD) {
+          cleanup();
+          resolve(len > MAX_HEAD && !text.includes("\r\n\r\n") ? "" : text);
+        }
+      };
+      const onEnd = (): void => {
+        cleanup();
+        resolve(undefined);
+      };
+      const cleanup = (): void => {
+        clearTimeout(t);
+        socket.off("data", onData);
+        socket.off("end", onEnd);
+        socket.off("close", onEnd);
+        socket.pause();
+      };
+      socket.on("data", onData);
+      socket.once("end", onEnd);
+      socket.once("close", onEnd);
+    });
+    if (head === undefined || socket.destroyed) return void socket.destroy();
+    const host = hostHeader(head);
+    if (host !== `127.0.0.1:${port}` && host !== `localhost:${port}`)
+      return finish(socket, BAD_HOST);
+
+    const contact = deps.store.contact(login);
+    if (closed || contact === undefined || contact.state !== "active")
+      return finish(socket, OFFLINE);
+    const link = await linkWithin(contact.mbox);
     if (socket.destroyed) return;
-    if (link === undefined) return offline(socket);
+    if (link === undefined || deps.isOnline?.(contact.mbox) === false)
+      return finish(socket, OFFLINE);
     try {
       const stream = tunnelFor(link).open();
-      pipeTcp(stream, socket);
+      stream.write(Buffer.concat(chunks));
+      pipeTcp(guarded(stream, socket), socket);
+      socket.resume();
     } catch {
-      offline(socket);
+      finish(socket, OFFLINE);
     }
   }
 
   async function start(login: string): Promise<Proxy> {
     const sockets = new Set<Socket>();
+    let port = 0;
     const server = createServer({ allowHalfOpen: true }, (socket) => {
       sockets.add(socket);
       socket.once("close", () => sockets.delete(socket));
       socket.on("error", () => undefined);
-      onConnection(login, socket).catch((e: unknown) => {
+      onConnection(login, port, socket).catch((e: unknown) => {
         deps.log?.(`rooms member: ${e instanceof Error ? e.message : "error"}`);
-        offline(socket);
+        finish(socket, OFFLINE);
       });
     });
     await new Promise<void>((resolve, reject) => {
@@ -103,7 +185,8 @@ export function createRoomsMember(deps: RoomsMemberDeps): RoomsMember {
     });
     const addr = server.address();
     if (addr === null || typeof addr === "string") throw new Error("proxy-no-port");
-    return { server, port: addr.port, sockets };
+    port = addr.port;
+    return { server, port, sockets };
   }
 
   async function stop(p: Proxy): Promise<void> {
@@ -111,8 +194,17 @@ export function createRoomsMember(deps: RoomsMemberDeps): RoomsMember {
     await new Promise<void>((resolve) => p.server.close(() => resolve()));
   }
 
+  async function closeProxy(hostLogin: string): Promise<void> {
+    const k = key(hostLogin);
+    await starting.get(k)?.catch(() => undefined);
+    const p = proxies.get(k);
+    proxies.delete(k);
+    if (p) await stop(p);
+  }
+
   return {
     async ensureProxy(hostLogin) {
+      if (closed) throw new Error("rooms-member-closed");
       const k = key(hostLogin);
       if (deps.store.contact(hostLogin) === undefined) throw new Error("unknown-contact");
       let p = proxies.get(k);
@@ -130,17 +222,22 @@ export function createRoomsMember(deps: RoomsMemberDeps): RoomsMember {
           );
         }
         p = await pending;
+        if (closed) {
+          await closeProxy(hostLogin);
+          throw new Error("rooms-member-closed");
+        }
       }
       return { url: `http://127.0.0.1:${p.port}/mcp`, port: p.port };
     },
-    async closeProxy(hostLogin) {
-      const k = key(hostLogin);
-      await starting.get(k)?.catch(() => undefined);
-      const p = proxies.get(k);
-      proxies.delete(k);
-      if (p) await stop(p);
+    closeProxy,
+    async reconcile() {
+      for (const k of [...proxies.keys()]) {
+        const c = deps.store.contact(k);
+        if (c === undefined || c.state !== "active") await closeProxy(k);
+      }
     },
     async close() {
+      closed = true;
       await Promise.allSettled([...starting.values()]);
       const all = [...proxies.values()];
       proxies.clear();

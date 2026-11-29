@@ -73,6 +73,9 @@ export type RoomsHost = {
    *  ignored. Note (C0b): a contact's key rotation does NOT revoke room membership; the tunnel
    *  streams end when the link closes, and the member token stays valid for the next link. */
   onRevoked(listener: (login: string, projectKey: string) => void): () => void;
+  /** Starts the server when any team is stored (so tokens and rooms survive a restart); no-op
+   *  otherwise or when rooms are off. */
+  warm(): Promise<void>;
   /** The partyline port once started (loopback only), else undefined. */
   port(): number | undefined;
   close(): Promise<void>;
@@ -140,13 +143,19 @@ export function createRoomsHost(deps: RoomsHostDeps): RoomsHost {
   }
 
   /** Deletes the rows, takes the members off the server, fires `revoked` per (login, project). */
-  async function drop(doomed: PartylineMemberRow[]): Promise<void> {
-    if (doomed.length === 0) return;
+  async function drop(doomed: PartylineMemberRow[], also: [string, string][] = []): Promise<void> {
+    if (doomed.length === 0 && also.length === 0) return;
     const teamKeys = new Map(deps.store.partylineTeams().map((t) => [t.team, t.projectKey]));
     for (const m of doomed) deps.store.deletePartylineMember(m.team, m.name);
     // A start in flight may already have read these rows.
     const pl = await (starting ?? Promise.resolve(running)).catch(() => undefined);
     const revoked = new Map<string, [string, string]>();
+    // A contact with no member rows may still hold open tunnel streams.
+    const covered = new Set(doomed.map((m) => `${m.login}\0${teamKeys.get(m.team)}`));
+    for (const [login, project] of also) {
+      if (!covered.has(`${login}\0${project}`))
+        revoked.set(`${login}\0${project}`, [login, project]);
+    }
     for (const m of doomed) {
       // The row was re-stored (a new join) while we awaited: that member is new, leave it be.
       const again = deps.store
@@ -292,6 +301,7 @@ export function createRoomsHost(deps: RoomsHostDeps): RoomsHost {
     async revoke(login, projectKey) {
       const key = normalizeLogin(login);
       const teamKeys = new Map(deps.store.partylineTeams().map((t) => [t.team, t.projectKey]));
+      const projectKeys = projectKey === undefined ? [...teamKeys.values()] : [projectKey];
       await drop(
         deps.store
           .partylineMembers()
@@ -299,6 +309,7 @@ export function createRoomsHost(deps: RoomsHostDeps): RoomsHost {
             (m) =>
               m.login === key && (projectKey === undefined || teamKeys.get(m.team) === projectKey),
           ),
+        projectKeys.map((k): [string, string] => [key, k]),
       );
     },
 
@@ -309,6 +320,12 @@ export function createRoomsHost(deps: RoomsHostDeps): RoomsHost {
     onRevoked(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
+    },
+
+    async warm() {
+      if (closed || deps.off !== undefined) return;
+      if (deps.store.partylineTeams().length === 0) return;
+      await start();
     },
 
     port: () => running?.port,

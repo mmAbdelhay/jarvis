@@ -85,6 +85,7 @@ function api(end: End, net: Net): PeerLink {
   };
   return {
     remote: end.remote,
+    localMbox: end.owner.key.mbox,
     close,
     onClose: (cb) => end.closeCbs.push(cb),
     channel: (label) => ({
@@ -180,7 +181,12 @@ type PeerLinksDepsFactory = (d: PeerLinksDeps) => {
 async function mk(
   net: Net,
   name: string,
-  opts: { home?: string; dbPath?: string; start?: boolean } = {},
+  opts: {
+    home?: string;
+    dbPath?: string;
+    start?: boolean;
+    onLink?: (l: PeerLink) => void;
+  } = {},
 ): Promise<Svc> {
   const home = opts.home ?? (await mkdtemp(join(tmpdir(), `peer-${name}-`)));
   if (!opts.home) dirs.push(home);
@@ -213,6 +219,7 @@ async function mk(
   let node: Node | undefined;
   let linksApi: ReturnType<PeerLinksDepsFactory> | undefined;
   const svc = createCollabService({
+    ...(opts.onLink ? { onLink: opts.onLink } : {}),
     dir: home,
     store,
     github,
@@ -296,6 +303,10 @@ async function mk(
           connect: (m, h) => linksApi?.connect(m, h) as Promise<PeerLink>,
           onIncoming: (cb) => {
             me.incoming = cb;
+          },
+          promote: (mbox) => {
+            const r = me.inbound.get(mbox)?.end.remote;
+            if (r && !me.inbound.get(mbox)?.end.closed) delete r.stranger;
           },
           closeAll: () => {
             me.online = false;
@@ -610,6 +621,26 @@ describe("collab-peer: stranger link promotion", () => {
     await settle();
     expect(net.closes).toBe(before);
     expect(await a.svc.presence()).toEqual({ bob: "online" });
+  });
+});
+
+describe("collab-peer: promotion notifies onLink with a usable link", () => {
+  it("a promoted stranger link is announced after its stranger flag is cleared", async () => {
+    const net = new Net();
+    net.reuse = true;
+    const seen: { stranger: boolean | undefined }[] = [];
+    const a = await mk(net, "alice", {
+      onLink: (l) => seen.push({ stranger: l.remote.stranger }),
+    });
+    const b = await mk(net, "bob");
+    await b.svc.acceptInvite({ uri: await inviteFrom(a) });
+    await vi.waitFor(async () => expect(await a.svc.requests()).toHaveLength(1));
+    await a.svc.approve({ login: "bob" });
+    await vi.waitFor(() => expect(stateOf(b, "alice")).toBe("active"));
+    a.timers.fire(20_000);
+    await settle();
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.every((s) => s.stranger === undefined)).toBe(true);
   });
 });
 

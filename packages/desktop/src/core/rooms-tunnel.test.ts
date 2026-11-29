@@ -5,36 +5,37 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Contact, Role } from "@jarvis/core";
 import { createPartyline } from "@jarvis/partyline-host";
-import { createSqliteCollabStore, type Channel, type PeerLink } from "@jarvis/platform";
+import { type Channel, createSqliteCollabStore, type PeerLink } from "@jarvis/platform";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createRoomsHost, type RoomsHost } from "./rooms-host.js";
 import { createRoomsMember, type RoomsMember } from "./rooms-member.js";
 import { createRoomsTunnelHost, type RoomsTunnelHost } from "./rooms-tunnel-host.js";
 
 const KEY = "github.com/acme/app";
-const HOST_MBOX = "a".repeat(32);
-const GUEST_MBOX = "0123456789abcdef0123456789abcdef";
+const KEY2 = "github.com/acme/other";
+const HM = "a".repeat(32);
+const GM = "0123456789abcdef0123456789abcdef";
 
-const contact = (roles: Record<string, Role>, over: Partial<Contact> = {}): Contact => ({
-  login: "gaber",
-  displayLogin: "GaBer",
+const contact = (login: string, mbox: string, roles: Record<string, Role>): Contact => ({
+  login,
+  displayLogin: login,
   fp: "SHA256:abc",
-  mbox: GUEST_MBOX,
+  mbox,
   state: "active",
   roles,
   addedAt: 1,
-  ...over,
 });
 
-/** Two PeerLink ends joined in memory; labels must be registered on both sides to deliver. */
-function linkPair(remoteOfHost: { stranger?: boolean } = {}) {
-  type End = PeerLink & { closed: boolean };
+type End = PeerLink & { closed: boolean };
+/** Two PeerLink ends joined in memory, one view per side. */
+function linkPair(opts: { strangerOnA?: boolean } = {}): [End, End] {
   const handlers = [new Map<string, (t: string) => void>(), new Map<string, (t: string) => void>()];
   const closeCbs: [(() => void)[], (() => void)[]] = [[], []];
-  const mk = (i: 0 | 1, remote: PeerLink["remote"]): End => {
+  const mk = (i: 0 | 1, remote: PeerLink["remote"], localMbox: string): End => {
     const end: End = {
       closed: false,
       remote,
+      localMbox,
       channel(label): Channel {
         if (remote.stranger && label !== "ctl") throw new Error("stranger-link");
         return {
@@ -58,232 +59,447 @@ function linkPair(remoteOfHost: { stranger?: boolean } = {}) {
     };
     return end;
   };
-  // member's view of the host, host's view of the member
-  const member = mk(0, { login: "host", fp: "f", mbox: HOST_MBOX });
-  const host = mk(1, { login: "gaber", fp: "f", mbox: GUEST_MBOX, ...remoteOfHost });
-  return { member, host };
+  return [
+    mk(
+      0,
+      { login: "gaber", fp: "f", mbox: GM, ...(opts.strangerOnA ? { stranger: true } : {}) },
+      HM,
+    ),
+    mk(1, { login: "host", fp: "f", mbox: HM }, GM),
+  ];
 }
 
-async function initialize(base: string, token: string): Promise<number> {
-  const res = await fetch(`${base}`, {
+const mcpHeaders = (token: string) => ({
+  authorization: `Bearer ${token}`,
+  "content-type": "application/json",
+  accept: "application/json, text/event-stream",
+});
+const rpc = (method: string, params: unknown) =>
+  JSON.stringify({ jsonrpc: "2.0", id: 1, method, params });
+
+async function initialize(url: string, token: string): Promise<number> {
+  const res = await fetch(url, {
     method: "POST",
-    headers: {
-      authorization: `Bearer ${token}`,
-      "content-type": "application/json",
-      accept: "application/json, text/event-stream",
-    },
-    body: JSON.stringify({
-      jsonrpc: "2.0",
-      id: 1,
-      method: "initialize",
-      params: {
-        protocolVersion: "2025-06-18",
-        capabilities: {},
-        clientInfo: { name: "t", version: "0" },
-      },
+    headers: mcpHeaders(token),
+    body: rpc("initialize", {
+      protocolVersion: "2025-06-18",
+      capabilities: {},
+      clientInfo: { name: "t", version: "0" },
     }),
   });
   await res.text();
   return res.status;
 }
 
-const ignore = (): void => undefined;
+function createRoom(url: string, token: string): Promise<string> {
+  const u = new URL(url);
+  return new Promise((resolve, reject) => {
+    const req = request(
+      {
+        host: u.hostname,
+        port: u.port,
+        path: u.pathname,
+        method: "POST",
+        agent: false,
+        headers: { ...mcpHeaders(token), connection: "close" },
+      },
+      (res) => {
+        let out = "";
+        res.on("data", (d) => {
+          out += String(d);
+        });
+        res.on("end", () => resolve(/[0-9a-f]{32}/.exec(out)?.[0] ?? ""));
+      },
+    );
+    req.on("error", reject);
+    req.end(rpc("tools/call", { name: "create_room", arguments: {} }));
+  });
+}
+
+/** Opens a websocket upgrade through `port`; resolves with the raw socket once upgraded. */
+function upgrade(port: number, team: string, room: string): Promise<Socket> {
+  return new Promise((resolve, reject) => {
+    const req = request({
+      host: "127.0.0.1",
+      port,
+      path: `/t/${team}/rooms/${room}/ws?since=0`,
+      headers: {
+        Connection: "Upgrade",
+        Upgrade: "websocket",
+        "Sec-WebSocket-Version": "13",
+        "Sec-WebSocket-Key": Buffer.from("0123456789abcdef").toString("base64"),
+      },
+    });
+    req.on("upgrade", (_r, socket) => {
+      socket.on("error", () => undefined);
+      socket.resume();
+      resolve(socket);
+    });
+    req.on("response", (r) => reject(new Error(`status ${r.statusCode}`)));
+    req.on("error", reject);
+    req.end();
+  });
+}
+
+/** Raw request through the proxy: resolves with everything the proxy sent back until it closes. */
+function raw(port: number, text: string): Promise<string> {
+  return new Promise((resolve) => {
+    const s = connect({ host: "127.0.0.1", port });
+    let out = "";
+    s.on("error", () => undefined);
+    s.on("data", (d) => {
+      out += String(d);
+    });
+    s.on("close", () => resolve(out));
+    s.write(text);
+  });
+}
+const get = (port: number, path: string, host = `127.0.0.1:${port}`) =>
+  raw(port, `GET ${path} HTTP/1.1\r\nHost: ${host}\r\nConnection: close\r\n\r\n`);
+
+type Side = {
+  store: ReturnType<typeof createSqliteCollabStore>;
+  rooms: RoomsHost;
+  tunnel: RoomsTunnelHost;
+  member: RoomsMember;
+  dialed: number[];
+  online: boolean;
+};
 
 describe("rooms tunnel (member proxy and host end)", () => {
   let dir: string;
-  let store: ReturnType<typeof createSqliteCollabStore>;
-  let rooms: RoomsHost;
-  let tunnelHost: RoomsTunnelHost;
-  let member: RoomsMember;
-  let dialed: number[];
-  let links: ReturnType<typeof linkPair>;
-  let linkFor: () => Promise<PeerLink>;
-  let sockets: Socket[];
+  let sides: Side[];
+  let linkOf: Map<Side, () => Promise<PeerLink>>;
 
-  beforeEach(async () => {
-    dir = mkdtempSync(join(tmpdir(), "rooms-tunnel-"));
-    store = createSqliteCollabStore(join(dir, "collab.db"));
-    sockets = [];
-    dialed = [];
-    rooms = createRoomsHost({
+  const side = (name: string, opts: { maxStreams?: number } = {}): Side => {
+    const store = createSqliteCollabStore(join(dir, `${name}.db`));
+    const rooms = createRoomsHost({
       store,
-      dbPath: join(dir, "partyline", "rooms.db"),
+      dbPath: join(dir, name, "rooms.db"),
       load: async () => ({ createPartyline }),
-      projects: async () => [{ name: "app", key: KEY }],
+      projects: async () => [
+        { name: "app", key: KEY },
+        { name: "other", key: KEY2 },
+      ],
       now: () => 5,
     });
-    tunnelHost = createRoomsTunnelHost({
+    const dialed: number[] = [];
+    const s: Side = {
       store,
       rooms,
-      connect: (o) => {
-        dialed.push(o.port);
-        const s = connect(o);
-        sockets.push(s);
-        return s;
-      },
+      dialed,
+      online: true,
+      tunnel: createRoomsTunnelHost({
+        store,
+        rooms,
+        projects: async () => [
+          { name: "app", key: KEY },
+          { name: "other", key: KEY2 },
+        ],
+        ...(opts.maxStreams === undefined ? {} : { maxStreams: opts.maxStreams }),
+        connect: (o) => {
+          dialed.push(o.port);
+          return connect(o);
+        },
+      }),
+      member: undefined as unknown as RoomsMember,
+    };
+    s.member = createRoomsMember({
+      store,
+      link: () => (linkOf.get(s) ?? (() => Promise.reject(new Error("no link"))))(),
+      isOnline: () => s.online,
+      connectDeadlineMs: 300,
     });
-    store.upsertContact(contact({ [KEY]: "agent-chat" }));
-    store.upsertContact(
-      contact({}, { login: "host", displayLogin: "Host", mbox: HOST_MBOX, fp: "SHA256:h" }),
-    );
-    links = linkPair();
-    tunnelHost.attach(links.host);
-    linkFor = async () => links.member;
-    member = createRoomsMember({ store, link: () => linkFor(), connectDeadlineMs: 300 });
+    sides.push(s);
+    return s;
+  };
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "rooms-tunnel-"));
+    sides = [];
+    linkOf = new Map();
   });
   afterEach(async () => {
-    await member.close();
-    tunnelHost.close();
-    await rooms.close();
-    store.close();
+    for (const s of sides) {
+      await s.member.close();
+      s.tunnel.close();
+      await s.rooms.close();
+      s.store.close();
+    }
   });
 
-  const join_ = async (): Promise<string> => {
-    const r = await rooms.handleJoin(store.contact("gaber") as Contact, KEY);
+  /** host serves gaber (guest). The guest's member side dials the host over a link pair. */
+  function pair(opts: { maxStreams?: number; roles?: Record<string, Role> } = {}) {
+    const host = side("host", opts);
+    const guest = side("guest");
+    host.store.upsertContact(contact("gaber", GM, opts.roles ?? { [KEY]: "agent-chat" }));
+    guest.store.upsertContact(contact("host", HM, {}));
+    const [endH, endG] = linkPair();
+    host.tunnel.attach(endH);
+    linkOf.set(guest, async () => endG);
+    return { host, guest, endH, endG };
+  }
+  const joinRoom = async (host: Side, projectKey = KEY): Promise<string> => {
+    const c = host.store.contact("gaber") as Contact;
+    const r = await host.rooms.handleJoin(c, projectKey);
     if (!r.ok) throw new Error("join");
     return r.members[0]?.token ?? "";
   };
 
   it("serves an MCP initialize through the tunnel and dials only the partyline port", async () => {
-    const token = await join_();
-    const { url } = await member.ensureProxy("host");
+    const { host, guest } = pair();
+    const token = await joinRoom(host);
+    const { url } = await guest.member.ensureProxy("host");
     expect(url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/mcp$/);
     expect(await initialize(url, token)).toBe(200);
     expect(await initialize(url, "0".repeat(64))).toBe(401);
-    expect(dialed.length).toBeGreaterThan(0);
-    expect(new Set(dialed)).toEqual(new Set([rooms.port()]));
+    expect(host.dialed.length).toBeGreaterThan(0);
+    expect(new Set(host.dialed)).toEqual(new Set([host.rooms.port()]));
   });
 
   it("upgrades a websocket to a room stream", async () => {
-    const token = await join_();
-    const { url, port } = await member.ensureProxy("host");
-    const team = store.partylineTeam(KEY);
-    const res = await fetch(url, {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${token}`,
-        "content-type": "application/json",
-        accept: "application/json, text/event-stream",
-      },
-      body: JSON.stringify({
-        jsonrpc: "2.0",
-        id: 1,
-        method: "tools/call",
-        params: { name: "create_room", arguments: {} },
-      }),
-    });
-    const room = /[0-9a-f]{32}/.exec(await res.text())?.[0];
-    expect(room).toBeDefined();
-    const upgraded = await new Promise<number>((resolve, reject) => {
-      const req = request({
-        host: "127.0.0.1",
-        port,
-        path: `/t/${team}/rooms/${room}/ws?since=0`,
-        headers: {
-          Connection: "Upgrade",
-          Upgrade: "websocket",
-          "Sec-WebSocket-Version": "13",
-          "Sec-WebSocket-Key": Buffer.from("0123456789abcdef").toString("base64"),
-        },
-      });
-      req.on("upgrade", (r, socket) => {
-        socket.destroy();
-        resolve(r.statusCode ?? 0);
-      });
-      req.on("error", reject);
-      req.end();
-    });
-    expect(upgraded).toBe(101);
+    const { host, guest } = pair();
+    const token = await joinRoom(host);
+    const { url, port } = await guest.member.ensureProxy("host");
+    const room = await createRoom(url, token);
+    const sock = await upgrade(port, host.store.partylineTeam(KEY) as string, room);
+    sock.destroy();
   });
 
-  it("revoking the role resets an open stream and refuses new ones", async () => {
-    await join_();
-    const { port } = await member.ensureProxy("host");
-    const open = connect({ host: "127.0.0.1", port });
-    open.on("error", ignore);
-    await new Promise((r) => open.once("connect", r));
-    open.write("GET /health HTTP/1.1\r\nHost: x\r\n\r\n");
-    open.resume();
-    await new Promise((r) => setTimeout(r, 100));
-    const closed = new Promise<void>((r) => open.once("close", () => r()));
-    store.setRole("gaber", KEY, undefined);
-    await rooms.revoke("gaber", KEY);
+  it("refuses a request whose Host header is not the proxy's (DNS rebinding)", async () => {
+    const { host, guest } = pair();
+    await joinRoom(host);
+    const { port } = await guest.member.ensureProxy("host");
+    expect(await get(port, "/mcp", "evil.example:80")).toMatch(/^HTTP\/1.1 403/);
+    expect(await get(port, "/mcp", `localhost:${port}`)).not.toMatch(/^HTTP\/1.1 403/);
+    expect(await get(port, "/mcp", `127.0.0.1:${port + 1}`)).toMatch(/^HTTP\/1.1 403/);
+  });
+
+  it("revoking the role resets an open stream; a new one gets 503 'refused' and nothing is dialled", async () => {
+    const { host, guest } = pair();
+    const token = await joinRoom(host);
+    const { url, port } = await guest.member.ensureProxy("host");
+    const room = await createRoom(url, token);
+    const sock = await upgrade(port, host.store.partylineTeam(KEY) as string, room);
+    const closed = new Promise<void>((r) => sock.once("close", () => r()));
+    host.store.setRole("gaber", KEY, undefined);
+    await host.rooms.revoke("gaber", KEY);
     await closed;
-    const again = connect({ host: "127.0.0.1", port });
-    again.on("error", ignore);
-    const before = dialed.length;
-    again.resume();
-    again.write("GET / HTTP/1.1\r\nHost: x\r\n\r\n");
-    await new Promise<void>((r) => again.once("close", () => r()));
-    expect(dialed.length).toBe(before);
+    const before = host.dialed.length;
+    const out = await get(port, "/mcp");
+    expect(out).toMatch(/^HTTP\/1.1 503/);
+    expect(out).toContain("room host refused");
+    expect(host.dialed.length).toBe(before);
   });
 
-  it("answers 503 within 2 s when the link is down", async () => {
-    linkFor = () => new Promise<PeerLink>(() => undefined);
-    const { url } = await member.ensureProxy("host");
+  it("resets only the streams of the revoked project's team", async () => {
+    const { host, guest } = pair({ roles: { [KEY]: "agent-chat", [KEY2]: "agent-chat" } });
+    const t1 = await joinRoom(host, KEY);
+    const t2 = await joinRoom(host, KEY2);
+    const { url, port } = await guest.member.ensureProxy("host");
+    const r1 = await createRoom(url, t1);
+    const r2 = await createRoom(url, t2);
+    const s1 = await upgrade(port, host.store.partylineTeam(KEY) as string, r1);
+    const s2 = await upgrade(port, host.store.partylineTeam(KEY2) as string, r2);
+    const c1 = new Promise<void>((r) => s1.once("close", () => r()));
+    let c2 = false;
+    s2.once("close", () => {
+      c2 = true;
+    });
+    host.store.setRole("gaber", KEY, undefined);
+    await host.rooms.revoke("gaber", KEY);
+    await c1;
+    await new Promise((r) => setTimeout(r, 200));
+    expect(c2).toBe(false);
+    s2.destroy();
+  });
+
+  it("refuses a team the contact has no role on, before anything is dialled", async () => {
+    const { host, guest } = pair();
+    await joinRoom(host);
+    const other = await host.rooms.ensureTeam(KEY2);
+    const { port } = await guest.member.ensureProxy("host");
+    const before = host.dialed.length;
+    const out = await get(port, `/t/${other}/rooms/${"0".repeat(32)}/ws`);
+    expect(out).toContain("room host refused");
+    expect(host.dialed.length).toBe(before);
+  });
+
+  it("answers 503 within 2 s when the link is down or half-open", async () => {
+    const { host, guest } = pair();
+    await joinRoom(host);
+    linkOf.set(guest, () => new Promise<PeerLink>(() => undefined));
+    const { url } = await guest.member.ensureProxy("host");
     const started = Date.now();
     const res = await fetch(url, { method: "POST", body: "{}" });
     expect(res.status).toBe(503);
     expect(res.headers.get("content-type")).toBe("application/json");
     expect(await res.json()).toEqual({ error: "room host offline" });
     expect(Date.now() - started).toBeLessThan(2000);
-    linkFor = () => Promise.reject(new Error("down"));
-    const res2 = await fetch(url, { method: "POST", body: "{}" });
-    expect(res2.status).toBe(503);
+    linkOf.set(guest, () => Promise.reject(new Error("down")));
+    expect((await fetch(url, { method: "POST", body: "{}" })).status).toBe(503);
+    // A link that is "up" but no longer answers pings.
+    const [, endG] = linkPair();
+    linkOf.set(guest, async () => endG);
+    guest.online = false;
+    const res3 = await fetch(url, { method: "POST", body: "{}" });
+    expect(res3.status).toBe(503);
+    expect(await res3.json()).toEqual({ error: "room host offline" });
   });
 
-  it("gives a stranger link no partyline channel", () => {
-    const stranger = linkPair({ stranger: true });
-    let asked: string[] = [];
+  it("gives a stranger link no host channel and logs it", () => {
+    const logs: string[] = [];
+    const host = side("s");
+    const t = createRoomsTunnelHost({
+      store: host.store,
+      rooms: host.rooms,
+      log: (l) => logs.push(l),
+    });
+    const [a] = linkPair({ strangerOnA: true });
+    let asked = 0;
     const spy = {
-      ...stranger.host,
-      remote: stranger.host.remote,
-      channel: (l: string) => {
-        asked = [...asked, l];
-        return stranger.host.channel(l);
+      ...a,
+      channel: () => {
+        asked++;
+        return {} as Channel;
       },
     } as PeerLink;
-    tunnelHost.attach(spy);
-    expect(asked).toEqual([]);
-  });
-
-  it("refuses an inactive or role-less contact on every open", async () => {
-    const { port } = await member.ensureProxy("host");
-    store.setRole("gaber", KEY, undefined);
-    const c = connect({ host: "127.0.0.1", port });
-    c.on("error", ignore);
-    c.resume();
-    c.write("GET / HTTP/1.1\r\nHost: x\r\n\r\n");
-    await new Promise<void>((r) => c.once("close", () => r()));
-    expect(dialed).toEqual([]);
+    t.attach(spy);
+    t.close();
+    expect(asked).toBe(0);
+    expect(logs.join()).toMatch(/stranger/);
   });
 
   it("caps open streams per link", async () => {
-    tunnelHost.close();
-    tunnelHost = createRoomsTunnelHost({
+    const { host, guest } = pair({ maxStreams: 2 });
+    const token = await joinRoom(host);
+    const { url, port } = await guest.member.ensureProxy("host");
+    const room = await createRoom(url, token);
+    const team = host.store.partylineTeam(KEY) as string;
+    const a = await upgrade(port, team, room);
+    const b = await upgrade(port, team, room);
+    const out = await get(port, "/mcp");
+    expect(out).toContain("room host refused");
+    a.destroy();
+    b.destroy();
+  });
+
+  it("two contacts hosting for each other share one link without crossing streams", async () => {
+    const h = side("h");
+    const g = side("g");
+    h.store.upsertContact(contact("gaber", GM, { [KEY]: "agent-chat" }));
+    g.store.upsertContact(contact("host", HM, { [KEY]: "agent-chat" }));
+    const [endH, endG] = linkPair();
+    h.tunnel.attach(endH);
+    g.tunnel.attach(endG);
+    linkOf.set(h, async () => endH);
+    linkOf.set(g, async () => endG);
+    h.store.upsertContact(contact("gaber", GM, { [KEY]: "agent-chat" }));
+    g.store.upsertContact(contact("host", HM, { [KEY]: "agent-chat" }));
+    const th = await joinRoom(h);
+    const gc = g.store.contact("host") as Contact;
+    const rg = await g.rooms.handleJoin(gc, KEY);
+    if (!rg.ok) throw new Error("join");
+    const tg = rg.members[0]?.token ?? "";
+    // g's member proxy reaches h's partyline; h's member proxy ("gaber") reaches g's.
+    const toH = await g.member.ensureProxy("host");
+    const toG = await h.member.ensureProxy("gaber");
+    expect(await initialize(toH.url, th)).toBe(200);
+    expect(await initialize(toG.url, tg)).toBe(200);
+    // Hold a stream open in each direction, then revoke only h's guest.
+    const roomH = await createRoom(toH.url, th);
+    const roomG = await createRoom(toG.url, tg);
+    const sH = await upgrade(toH.port, h.store.partylineTeam(KEY) as string, roomH);
+    const sG = await upgrade(toG.port, g.store.partylineTeam(KEY) as string, roomG);
+    const cH = new Promise<void>((r) => sH.once("close", () => r()));
+    let gClosed = false;
+    sG.once("close", () => {
+      gClosed = true;
+    });
+    h.store.setRole("gaber", KEY, undefined);
+    await h.rooms.revoke("gaber", KEY);
+    await cH;
+    await new Promise((r) => setTimeout(r, 200));
+    expect(gClosed).toBe(false);
+    expect(await initialize(toG.url, tg)).toBe(200);
+    expect(await get(toH.port, "/mcp")).toContain("room host refused");
+    sG.destroy();
+  });
+
+  it("a refused open with a valid role but no port starts partyline in the background", async () => {
+    const store = createSqliteCollabStore(join(dir, "w.db"));
+    sides.push({
       store,
-      rooms,
-      maxStreams: 2,
-      connect: (o) => {
-        dialed.push(o.port);
-        return connect(o);
+      rooms: { close: async () => undefined } as unknown as RoomsHost,
+      tunnel: { attach() {}, close() {} },
+      member: createRoomsMember({
+        store,
+        link: async () => {
+          throw new Error("x");
+        },
+      }),
+      dialed: [],
+      online: true,
+    });
+    store.upsertContact(contact("gaber", GM, { [KEY]: "agent-chat" }));
+    store.putPartylineTeam(KEY, "j-aaaaaaaaaaaa", 1);
+    let warmed = 0;
+    const tunnel = createRoomsTunnelHost({
+      store,
+      rooms: {
+        port: () => undefined,
+        onRevoked: () => () => undefined,
+        warm: async () => void warmed++,
       },
     });
-    links = linkPair();
-    tunnelHost.attach(links.host);
-    linkFor = async () => links.member;
-    await join_();
+    const [endH, endG] = linkPair();
+    tunnel.attach(endH);
+    const member = createRoomsMember({
+      store: { contact: () => contact("host", HM, {}) },
+      link: async () => endG,
+      connectDeadlineMs: 300,
+    });
     const { port } = await member.ensureProxy("host");
-    const held: Socket[] = [];
-    for (let i = 0; i < 3; i++) {
+    expect(await get(port, "/mcp")).toContain("room host refused");
+    expect(warmed).toBe(1);
+    await member.close();
+    tunnel.close();
+  });
+
+  it("warm starts partyline only when a team is stored", async () => {
+    const a = side("warm");
+    await a.rooms.warm();
+    expect(a.rooms.port()).toBeUndefined();
+    await a.rooms.ensureTeam(KEY);
+    await a.rooms.close();
+    const b = createRoomsHost({
+      store: a.store,
+      dbPath: join(dir, "warm", "rooms.db"),
+      load: async () => ({ createPartyline }),
+      projects: async () => [],
+      now: () => 5,
+    });
+    await b.warm();
+    expect(b.port()).toBeGreaterThan(0);
+    await b.close();
+  });
+
+  it("ensureProxy after close rejects, and a removed host contact's proxy is closed", async () => {
+    const { guest } = pair();
+    const { port } = await guest.member.ensureProxy("host");
+    guest.store.removeContact("host");
+    await guest.member.reconcile();
+    const dead = await new Promise<boolean>((r) => {
       const s = connect({ host: "127.0.0.1", port });
-      s.on("error", ignore);
-      s.resume();
-      held.push(s);
-      await new Promise((r) => setTimeout(r, 80));
-    }
-    expect(dialed.length).toBe(2);
-    expect(held[2]?.destroyed).toBe(true);
-    for (const s of held) s.destroy();
+      s.on("error", () => r(true));
+      s.on("connect", () => {
+        s.destroy();
+        r(false);
+      });
+    });
+    expect(dead).toBe(true);
+    await guest.member.close();
+    guest.store.upsertContact(contact("host", HM, {}));
+    await expect(guest.member.ensureProxy("host")).rejects.toThrow(/closed/);
   });
 });

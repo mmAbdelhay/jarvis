@@ -28,6 +28,8 @@ export type Channel = {
 };
 export type PeerLink = {
   remote: PeerRemote;
+  /** This side's own mailbox (the signing key's). */
+  localMbox: string;
   channel(label: string): Channel;
   onClose(cb: () => void): void;
   /** Closes the link and every channel on it. Closing any single channel also closes the link. */
@@ -77,6 +79,10 @@ export type PeerLinks = {
   /** `hint` lets a caller connect to a non-contact whose keys it already knows. */
   connect(mbox: string, hint?: ContactRef): Promise<PeerLink>;
   onIncoming(cb: (link: PeerLink) => void): void;
+  /** The live link to `mbox` was a stranger link whose peer is now an active contact: clears
+   *  `remote.stranger` so it may carry any channel and stops counting against stranger caps.
+   *  No-op when there is no open link; idempotent. */
+  promote(mbox: string): void;
   closeAll(): void;
 };
 
@@ -421,6 +427,7 @@ export function createPeerLinks(deps: PeerLinksDeps): PeerLinks {
     };
     l.api = {
       remote,
+      localMbox: key.mbox,
       channel(label) {
         if (l.remote.stranger && label !== "ctl") throw new Error("stranger-link");
         l.allowed.add(label);
@@ -862,6 +869,10 @@ export function createPeerLinks(deps: PeerLinksDeps): PeerLinks {
     connect,
     onIncoming(cb) {
       incomingCbs.push(cb);
+    },
+    promote(mbox) {
+      const l = links.get(mbox);
+      if (l && l.state !== "closed") delete l.remote.stranger;
     },
     closeAll() {
       closedAll = true;

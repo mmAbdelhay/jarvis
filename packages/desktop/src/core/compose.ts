@@ -2085,13 +2085,22 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   const roomsTunnelHost = createRoomsTunnelHost({
     store: collabStore,
     rooms: roomsHost,
+    projects: collabProjects,
     log: (line) => console.error(`[collab] ${line}`),
   });
+  if (roomsOff === undefined) {
+    // Rooms survive a restart: bring partyline back when teams are stored.
+    void roomsHost.warm().catch((error: unknown) => {
+      console.error(`[collab] rooms start failed: ${errorMessage(error)}`);
+    });
+  }
   let roomsMemberLink: (mbox: string) => ReturnType<typeof collab.link> = () =>
     Promise.reject(new Error("collab-not-ready"));
+  let roomsMemberOnline: (mbox: string) => boolean = () => false;
   const roomsMember = createRoomsMember({
     store: collabStore,
     link: (mbox) => roomsMemberLink(mbox),
+    isOnline: (mbox) => roomsMemberOnline(mbox),
     log: (line) => console.error(`[collab] ${line}`),
   });
   const projectKeyOf = async (path: string): Promise<string | undefined> => {
@@ -2150,7 +2159,11 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     randomNonce: randomInviteNonce,
     // To the renderer and paired phones; the remote sink strips the GitHub
     // device-flow code from a signing-in status (remotePushPayload).
-    push: (update) => broadcast.send("collab:update", update),
+    push: (update) => {
+      // A removed or blocked host contact must not keep a room proxy open.
+      if ("contacts" in update) void roomsMember.reconcile().catch(() => undefined);
+      broadcast.send("collab:update", update);
+    },
     ...(config.collab?.rendezvousUrl === undefined
       ? {}
       : { rendezvousUrl: config.collab.rendezvousUrl }),
@@ -2162,6 +2175,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     notifyRequest: (login) => notifyCollab(`@${login} wants to connect`),
   });
   roomsMemberLink = (mbox) => collab.link(mbox);
+  roomsMemberOnline = (mbox) => collab.isOnline(mbox);
   // Already signed in from a previous run: reconnect without waiting for the UI.
   void collab.start().catch((error: unknown) => {
     console.error(`[collab] start failed: ${errorMessage(error)}`);

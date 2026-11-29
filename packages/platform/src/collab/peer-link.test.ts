@@ -385,6 +385,32 @@ describe("peer links", () => {
     });
   }, 20000);
 
+  it("promote clears the stranger flag so the link carries other channels", async () => {
+    const pa = await mkPeer({ key: a, login: "alice", other: { key: b, login: "bob" } });
+    const pb = await mkPeer({
+      key: b,
+      login: "bob",
+      stranger: true,
+      other: { key: a, login: "alice" },
+      strangerKeys: [a.publicSsh],
+    });
+    const incoming: PeerLink[] = [];
+    pb.onIncoming((l) => incoming.push(l));
+    const la = await pa.connect(b.mbox);
+    await until(() => incoming.length === 1);
+    const lb = incoming[0]!;
+    expect(() => lb.channel("x")).toThrow("stranger-link");
+    pb.promote(a.mbox);
+    pb.promote(a.mbox);
+    expect(lb.remote.stranger).toBeUndefined();
+    const got: string[] = [];
+    lb.channel("x").onMessage((t) => got.push(t));
+    la.channel("x").send("hi");
+    await until(() => got.length === 1);
+    expect(got).toEqual(["hi"]);
+    expect(lb.localMbox).toBe(b.mbox);
+  }, 20000);
+
   it("a stranger offer without a live invite nonce is dropped before any lookup", async () => {
     const calls: string[] = [];
     const pa = await mkPeer({
