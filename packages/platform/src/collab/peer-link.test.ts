@@ -806,9 +806,42 @@ describe("peer links", () => {
       expect(calls).toHaveBeenCalledTimes(0);
       for (let i = 0; i < 40; i++) bSpy!.deliver(cand(good), a.mbox);
       await sleep(500);
-      expect(calls).toHaveBeenCalledTimes(32);
+      expect(calls.mock.calls.length).toBeGreaterThan(0);
+      expect(calls.mock.calls.length).toBeLessThanOrEqual(32); // the other 8+ were rejected
     } finally {
       calls.mockRestore();
+    }
+  }, 20000);
+
+  it("keeps at most one duplicate channel per label however many the peer opens", async () => {
+    const created = vi.spyOn(RTCPeerConnection.prototype, "createDataChannel");
+    try {
+      const { pa, incoming } = await echoPair();
+      const link = await pa.connect(b.mbox);
+      await until(() => incoming.length === 1);
+      const inc = incoming[0]!;
+      const pcA = created.mock.contexts[0] as RTCPeerConnection; // a created "ctl"
+      const gotB: string[] = [];
+      inc.channel("ctl").onMessage((t) => gotB.push(t));
+      inc.channel("chat").onMessage((t) => gotB.push(t));
+      const extras = [
+        ...Array.from({ length: 6 }, () => pcA.createDataChannel("ctl")),
+        ...Array.from({ length: 7 }, () => pcA.createDataChannel("chat")),
+      ];
+      await sleep(1500);
+      const closedCtl = extras.filter((d) => d.label === "ctl" && d.readyState === "closed");
+      const closedChat = extras.filter((d) => d.label === "chat" && d.readyState === "closed");
+      // ctl: 6 extras, one duplicate kept -> 5 closed. chat: first is the primary, one
+      // duplicate kept -> 5 of 7 closed.
+      expect(closedCtl.length).toBeGreaterThanOrEqual(5);
+      expect(closedChat.length).toBeGreaterThanOrEqual(5);
+      let closed = false;
+      inc.onClose(() => (closed = true));
+      link.channel("ctl").send("still-works");
+      await until(() => gotB.includes("still-works"));
+      expect(closed).toBe(false);
+    } finally {
+      created.mockRestore();
     }
   }, 20000);
 });

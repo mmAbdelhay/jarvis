@@ -71,6 +71,8 @@ const MAX_STRANGER_TOTAL = 4;
 const MAX_STRANGER_LOOKUPS = 4;
 const NEG_CACHE_MS = 60_000;
 const NEG_CACHE_MAX = 1000;
+const POS_CACHE_MS = 10 * 60_000;
+const MAX_LOOKUPS_PER_LOGIN_MIN = 6;
 const MAX_BACKLOG_BYTES = 1024 * 1024;
 const MAX_BACKLOG_MSGS = 1000;
 const MAX_ICE = 32;
@@ -106,6 +108,8 @@ type Internal = {
 type ChannelImpl = {
   api: Channel;
   bind(dc: RTCDataChannel, primary: boolean): void;
+  /** True once a duplicate (the first-send race) was accepted for this label. */
+  dupBound?: boolean;
   dc?: RTCDataChannel;
 };
 
@@ -209,20 +213,40 @@ export function createPeerLinks(deps: PeerLinksDeps): PeerLinks {
     }
   };
 
-  const bindChannel = (l: Internal, dc: RTCDataChannel): void => {
-    // Remote-opened labels must be allow-listed; anything else is closed unbound.
-    if (!l.allowed.has(dc.label)) {
+  // Closed on a later tick: werift queues the DCEP ACK right after our onDataChannel
+  // handler returns, and a reset sent before it makes the peer's werift throw an
+  // unhandled "channel not found" when the ACK arrives.
+  const closeLater = (dc: RTCDataChannel): void => {
+    setTimeout(() => {
       try {
         dc.close();
       } catch {
         // already closed
       }
+    }, 0);
+  };
+
+  const bindChannel = (l: Internal, dc: RTCDataChannel): void => {
+    // Remote-opened labels must be allow-listed; anything else is closed unbound.
+    if (!l.allowed.has(dc.label)) {
+      closeLater(dc);
       return;
     }
     const ch = l.channels.get(dc.label) ?? makeChannel(l, dc.label);
+    if (ch.dc !== undefined) {
+      // At most one duplicate per label; a peer cannot make us keep more.
+      if (ch.dupBound) {
+        closeLater(dc);
+        return;
+      }
+      ch.dupBound = true;
+    }
     // Both sides opened the same label at once: the smaller mbox keeps its own
     // channel for sending, the other adopts the received one. The loser stays
-    // receive-only on the other, so nothing already in flight is lost.
+    // receive-only on the other, so nothing already in flight is lost. Messages
+    // on the two streams are not ordered relative to each other (SCTP orders per
+    // stream), so a message sent just before the switch can arrive after one sent
+    // just after it; channels that need strict order must not race the first send.
     const adopt = ch.dc !== undefined && !(key.mbox < l.mbox);
     ch.bind(dc, ch.dc === undefined || adopt);
     if (dc.label === "ctl") {
@@ -398,22 +422,46 @@ export function createPeerLinks(deps: PeerLinksDeps): PeerLinks {
   };
 
   const negCache = new Map<string, number>();
+  const posCache = new Map<string, { keys: string[]; until: number }>();
+  const lookupLog = new Map<string, number[]>();
   let lookups = 0;
+  const bound = <V>(m: Map<string, V>): void => {
+    if (m.size > NEG_CACHE_MAX) {
+      const oldest = m.keys().next().value;
+      if (oldest !== undefined) m.delete(oldest);
+    }
+  };
   /**
-   * undefined = lookup skipped (cached failure or saturated): the envelope is
-   * dropped and nothing is cached. Only a lookup that actually ran and returned
-   * nothing, or threw, is negatively cached. A key mismatch is never cached: an
-   * attacker could otherwise claim someone else's login to block them.
+   * undefined = lookup skipped (cached failure, rate limit, or saturated): the
+   * envelope is dropped and no failure is cached. Successes are cached 10 min;
+   * only a lookup that actually ran and returned nothing, or threw, is
+   * negatively cached. A key mismatch is never cached: an attacker could
+   * otherwise claim someone else's login to block them. Lookups per claimed
+   * login are rate limited so a real resolver cannot be flooded.
    */
   const lookupStranger = async (login: string): Promise<string[] | undefined> => {
     const k = login.toLowerCase();
+    const t0 = deps.now();
+    const pos = posCache.get(k);
+    if (pos && pos.until > t0) return pos.keys;
     const until = negCache.get(k);
-    if (until !== undefined && until > deps.now()) return undefined;
+    if (until !== undefined && until > t0) return undefined;
     if (lookups >= MAX_STRANGER_LOOKUPS) return undefined;
+    const recent = (lookupLog.get(k) ?? []).filter((t) => t > t0 - 60_000);
+    if (recent.length >= MAX_LOOKUPS_PER_LOGIN_MIN) return undefined;
+    recent.push(t0);
+    lookupLog.delete(k);
+    lookupLog.set(k, recent);
+    bound(lookupLog);
     lookups++;
     try {
       const keys = await deps.resolveStranger(login);
       if (keys.length === 0) failStranger(k);
+      else {
+        posCache.delete(k);
+        posCache.set(k, { keys, until: deps.now() + POS_CACHE_MS });
+        bound(posCache);
+      }
       return keys;
     } catch {
       failStranger(k);
@@ -425,10 +473,7 @@ export function createPeerLinks(deps: PeerLinksDeps): PeerLinks {
   const failStranger = (k: string): void => {
     negCache.delete(k);
     negCache.set(k, deps.now() + NEG_CACHE_MS);
-    if (negCache.size > NEG_CACHE_MAX) {
-      const oldest = negCache.keys().next().value;
-      if (oldest !== undefined) negCache.delete(oldest);
-    }
+    bound(negCache);
   };
 
   const attemptConnect = async (
@@ -436,8 +481,26 @@ export function createPeerLinks(deps: PeerLinksDeps): PeerLinks {
     contact: ContactRef,
     lifetimeMs: number,
   ): Promise<PeerLink> => {
-    const stale = links.get(mbox);
+    let stale = links.get(mbox);
     if (stale?.state === "open") return stale.opened;
+    if (stale?.role === "answerer" && stale.state === "connecting") {
+      // The peer's session is being answered: let it finish (bounded by our deadline).
+      let t: ReturnType<typeof setTimeout> | undefined;
+      try {
+        return await Promise.race([
+          stale.opened,
+          new Promise<never>((_, rej) => {
+            t = setTimeout(() => rej(new Error("connect-timeout")), lifetimeMs);
+          }),
+        ]);
+      } catch {
+        // fell through: the answered link failed or we ran out of time
+      } finally {
+        if (t) clearTimeout(t);
+      }
+      stale = links.get(mbox);
+      if (stale?.state === "open") return stale.opened;
+    }
     if (stale) teardown(stale);
     const session = randomBytes(16).toString("base64url");
     const ts = deps.now();
