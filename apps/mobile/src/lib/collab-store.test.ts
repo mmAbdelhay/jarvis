@@ -4,6 +4,7 @@
 import { PROTOCOL_VERSION, encodeMessage } from "@jarvis/wire";
 import { describe, expect, it } from "vitest";
 import { createFakeClock } from "./clock";
+import { t } from "./i18n";
 import { createCollabStore, PRESENCE_REFRESH_MS } from "./collab-store";
 import type { FakeSocket } from "./fake-transport";
 import { createFakeTransport } from "./fake-transport";
@@ -116,7 +117,7 @@ async function openLoaded() {
 describe("createCollabStore", () => {
   it("loads status, contacts, requests and presence on open", async () => {
     const { store, socket } = await openLoaded();
-    expect(JSON.parse(socket.sent[socket.sent.length - 1] as string)).toBeDefined();
+    expect(reqs(socket, "collab:status")).toHaveLength(1);
     const s = store.get();
     expect(s.phase).toBe("ready");
     expect(s.status?.state).toBe("signed-in");
@@ -163,7 +164,7 @@ describe("createCollabStore", () => {
       } as never),
     });
     await p;
-    expect(store.get().requestError).toBe("Couldn't update that request.");
+    expect(store.get().requestError).toBe("collab.err.request");
     expect(store.get().busy).toEqual([]);
   });
 
@@ -227,16 +228,66 @@ describe("createCollabStore", () => {
     await flush();
     await answer(socket, "collab:previewInvite", { ok: false, reason: "expired" });
     await c;
-    expect(store.get().preview).toEqual({
-      kind: "failed",
-      text: "This invite has expired; ask for a new one.",
-    });
+    expect(store.get().preview).toEqual({ kind: "failed", key: "collab.fail.expired" });
+    expect(t("en", "collab.fail.expired")).toBe("This invite has expired; ask for a new one.");
   });
 
-  it("add does nothing without a successful check; editing clears the preview", async () => {
+  it("add does nothing without a successful check", async () => {
     const { store, socket } = await openLoaded();
     await store.add();
     expect(reqs(socket, "collab:acceptInvite")).toHaveLength(0);
+  });
+
+  it("editing the link after a good check clears the preview, so Add is a no-op", async () => {
+    const { store, socket } = await openLoaded();
+    const c = store.check("jarvis://invite#abc.def");
+    await flush();
+    await answer(socket, "collab:previewInvite", { ok: true, login: "x", displayLogin: "Zed" });
+    await c;
+    expect(store.get().preview.kind).toBe("ok");
+    store.clearPreview();
+    expect(store.get().preview.kind).toBe("idle");
+    await store.add();
+    expect(reqs(socket, "collab:acceptInvite")).toHaveLength(0);
+  });
+
+  it("a signing-in status never carries a code or URL", async () => {
+    const { store, socket } = await openLoaded();
+    await push(socket, {
+      state: "signing-in",
+      userCode: "ABCD-1234",
+      verificationUri: "https://x",
+    });
+    expect(store.get().status).toEqual({ state: "signing-in" });
+  });
+
+  it("background stops the timer and presence polling; foreground resumes", async () => {
+    const env = createEnv();
+    const t2 = timers();
+    let handler: ((next: string) => void) | undefined;
+    const appState = {
+      addEventListener: (_: "change", fn: (next: string) => void) => {
+        handler = fn;
+        return { remove: () => {} };
+      },
+    };
+    const store = createCollabStore({ client: env.client, appState, ...t2 });
+    store.open();
+    await flush();
+    expect(reqs(env.socket, "collab:presence")).toHaveLength(1);
+    expect(t2.fns).toHaveLength(1);
+
+    handler?.("background");
+    expect(t2.cleared()).toBe(1);
+    await push(env.socket, { requests: [REQUEST] });
+    expect(store.get().requests).toEqual([]);
+    expect(reqs(env.socket, "collab:presence")).toHaveLength(1);
+
+    handler?.("active");
+    await flush();
+    expect(t2.fns).toHaveLength(2);
+    expect(reqs(env.socket, "collab:presence")).toHaveLength(2);
+    expect(reqs(env.socket, "collab:status")).toHaveLength(2);
   });
 
   it("close() unsubscribes: a later push is ignored", async () => {

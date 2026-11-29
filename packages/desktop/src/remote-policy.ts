@@ -209,7 +209,9 @@ export const CHANNEL_POLICY = {
   // gate on who gets a device token at all — granting them over the bridge
   // that same token controls would let a paired phone widen its own access.
   // Collaboration (C0a): GitHub identity, invites and contacts are the
-  // owner's, on the laptop. All eleven are desktop-only.
+  // owner's, on the laptop. Eight channels are remote since C0b Task 7 (see
+  // the list near REMOTE_EFFECT); sign-in, sign-out, createInvite, setRole,
+  // remove and block stay desktop-only.
   "collab:status": "remote",
   "collab:signIn": "desktop-only",
   "collab:cancelSignIn": "desktop-only",

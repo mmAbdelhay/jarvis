@@ -945,7 +945,13 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
     // Settings' address picker. Takes no arguments, so there is nothing to
     // coerce; the policy, not this body, is what keeps a phone out.
     "remote:bindChoices": () => bindChoices(deps.networkInterfaces()),
-    "collab:status": () => deps.collab.status(),
+    "collab:status": async (_args, origin) => {
+      const status = await deps.collab.status();
+      // A phone is never shown the owner's device-flow code or URL.
+      return origin.kind === "remote" && status.state === "signing-in"
+        ? { state: "signing-in" }
+        : status;
+    },
     "collab:signIn": () => deps.collab.signIn(),
     "collab:cancelSignIn": () => deps.collab.cancelSignIn(),
     "collab:signOut": () => deps.collab.signOut(),

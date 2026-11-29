@@ -5,6 +5,7 @@ import { createDockerFollowers } from "./docker-followers.js";
 import {
   REMOTE_PUSH_POLICY,
   remoteKeyAuthorizer,
+  remotePushPayload,
   remotePushPolicies,
   type StreamOwners,
 } from "./remote-push-policy.js";
@@ -226,5 +227,24 @@ describe("remoteKeyAuthorizer", () => {
 
     expect(authorize("docker:log", "remote-1", DEVICE)).toBe(false);
     expect(authorize("docker:log", "remote-1", OTHER_DEVICE)).toBe(true);
+  });
+});
+
+describe("remotePushPayload", () => {
+  it("strips the sign-in code from a collab status push", () => {
+    expect(
+      remotePushPayload("collab:update", {
+        state: "signing-in",
+        userCode: "ABCD-1234",
+        verificationUri: "https://x/y",
+      }),
+    ).toEqual({ state: "signing-in" });
+  });
+  it("passes everything else through", () => {
+    const p = { requests: [] };
+    expect(remotePushPayload("collab:update", p)).toBe(p);
+    expect(remotePushPayload("sessions:update", { state: "signing-in" })).toEqual({
+      state: "signing-in",
+    });
   });
 });

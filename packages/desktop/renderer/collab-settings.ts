@@ -368,6 +368,8 @@ export function renderCollabSettings(root: HTMLElement, api: Api): () => void {
 
   const requestsBlock = (): HTMLElement => {
     const box = el("div", "settings-rows");
+    // No heading (and no box) when there is nothing to answer.
+    if (requests.length === 0 && requestError === undefined) return box;
     box.append(el("div", "lbl", "Requests"));
     for (const r of requests) {
       const row = el("div", "settings-row");

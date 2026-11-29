@@ -1,6 +1,7 @@
 import { useFocusEffect } from "expo-router";
 import { useCallback, useMemo, useState } from "react";
 import {
+  AppState,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -11,8 +12,8 @@ import {
 } from "react-native";
 import { WidePanel } from "@/components/WidePanel";
 import { WideShell } from "@/components/WideShell";
-import { createCollabStore, RENDEZVOUS_LABEL, type CollabState } from "@/lib/collab-store";
-import { t } from "@/lib/i18n";
+import { createCollabStore, type CollabState, RENDEZVOUS_KEY } from "@/lib/collab-store";
+import { type Language, t } from "@/lib/i18n";
 import { useLanguage } from "@/lib/language-context";
 import { useRpcClient } from "@/lib/rpc-context";
 import { theme } from "@/lib/theme";
@@ -29,24 +30,26 @@ export default function CollabRoute() {
   );
 }
 
-function statusLine(state: CollabState): string {
+function statusLine(state: CollabState, language: Language): string {
   const s = state.status;
-  if (s === undefined) return "Loading…";
+  if (s === undefined) return t(language, "collab.loading");
   switch (s.state) {
     case "unconfigured":
-      return s.error ?? "Collaboration isn't set up on your laptop.";
+      return s.error ?? t(language, "collab.status.unconfigured");
     case "signed-out":
-      return s.error ?? "Sign in with GitHub on your laptop to use collaboration.";
+      return s.error ?? t(language, "collab.status.signedOut");
     case "signing-in":
-      return "Signing in on your laptop…";
+      return t(language, "collab.status.signingIn");
     case "signed-in":
-      return `@${s.login}  ·  ${RENDEZVOUS_LABEL[s.rendezvous]}`;
+      // Pure interpolation (no translatable words): login, then the rendezvous line.
+      return `@${s.login}  ·  ${t(language, RENDEZVOUS_KEY[s.rendezvous])}`;
   }
 }
 
 function CollabScreen() {
+  const language = useLanguage();
   const client = useRpcClient();
-  const store = useMemo(() => createCollabStore({ client }), [client]);
+  const store = useMemo(() => createCollabStore({ client, appState: AppState }), [client]);
   const [view, setView] = useState<CollabState>(store.get());
   const [refreshing, setRefreshing] = useState(false);
   const [draft, setDraft] = useState("");
@@ -87,22 +90,24 @@ function CollabScreen() {
       }
     >
       <Text selectable style={styles.status}>
-        {statusLine(view)}
+        {statusLine(view, language)}
       </Text>
       {view.error !== undefined && (
         <Text selectable style={styles.error}>
-          {view.error}
+          {t(language, view.error)}
         </Text>
       )}
 
-      <Text style={styles.sectionTitle}>Requests</Text>
+      {view.requests.length > 0 && (
+        <Text style={styles.sectionTitle}>{t(language, "collab.requests")}</Text>
+      )}
       {view.requests.map((r) => {
         const inFlight = view.busy.includes(r.login);
         return (
           <View key={r.login} style={styles.row}>
             <Text style={styles.rowText}>
-              {`@${r.displayLogin} wants to connect`}
-              {r.name !== undefined ? ` (${r.name})` : ""}
+              {t(language, "collab.request", { login: r.displayLogin })}
+              {r.name !== undefined ? `  ${r.name}` : ""}
             </Text>
             <View style={styles.actions}>
               <TouchableOpacity
@@ -111,7 +116,7 @@ function CollabScreen() {
                 onPress={() => void store.approve(r.login)}
                 accessibilityRole="button"
               >
-                <Text style={styles.buttonText}>Approve</Text>
+                <Text style={styles.buttonText}>{t(language, "collab.approve")}</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={[styles.buttonDanger, inFlight && styles.disabled]}
@@ -119,7 +124,7 @@ function CollabScreen() {
                 onPress={() => void store.decline(r.login)}
                 accessibilityRole="button"
               >
-                <Text style={styles.buttonText}>Decline</Text>
+                <Text style={styles.buttonText}>{t(language, "collab.decline")}</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -127,17 +132,17 @@ function CollabScreen() {
       })}
       {view.requestError !== undefined && (
         <Text selectable style={styles.error}>
-          {view.requestError}
+          {t(language, view.requestError)}
         </Text>
       )}
 
-      <Text style={styles.sectionTitle}>Contacts</Text>
+      <Text style={styles.sectionTitle}>{t(language, "collab.contacts")}</Text>
       {view.contacts.map((c) => {
         const online = view.presence[c.login] === "online";
         return (
           <View key={c.login} style={styles.contactRow}>
             <Text
-              accessibilityLabel={online ? "online" : "offline"}
+              accessibilityLabel={t(language, online ? "collab.online" : "collab.offline")}
               style={{ color: online ? theme.colors.success : theme.colors.textDim }}
             >
               {online ? "●" : "○"}
@@ -146,12 +151,12 @@ function CollabScreen() {
               {`@${c.displayLogin}`}
               {c.name !== undefined ? `  ${c.name}` : ""}
             </Text>
-            <Text style={styles.meta}>{c.state}</Text>
+            <Text style={styles.meta}>{t(language, `collab.state.${c.state}`)}</Text>
           </View>
         );
       })}
 
-      <Text style={styles.sectionTitle}>Add someone</Text>
+      <Text style={styles.sectionTitle}>{t(language, "collab.addSomeone")}</Text>
       <TextInput
         style={styles.input}
         value={draft}
@@ -159,7 +164,7 @@ function CollabScreen() {
           setDraft(text);
           store.clearPreview();
         }}
-        placeholder="paste invite link…"
+        placeholder={t(language, "collab.placeholder")}
         placeholderTextColor={theme.colors.textDim}
         autoCapitalize="none"
         autoCorrect={false}
@@ -171,7 +176,7 @@ function CollabScreen() {
           onPress={() => void store.check(draft)}
           accessibilityRole="button"
         >
-          <Text style={styles.buttonText}>Check</Text>
+          <Text style={styles.buttonText}>{t(language, "collab.check")}</Text>
         </TouchableOpacity>
         {preview.kind === "ok" && (
           <TouchableOpacity
@@ -184,19 +189,23 @@ function CollabScreen() {
             }}
             accessibilityRole="button"
           >
-            <Text style={styles.buttonText}>Add</Text>
+            <Text style={styles.buttonText}>{t(language, "collab.add")}</Text>
           </TouchableOpacity>
         )}
       </View>
       {preview.kind === "ok" && (
         <Text selectable style={styles.rowText}>
-          {`@${preview.login} — verified on GitHub ✓`}
-          {preview.name !== undefined ? `  (name they gave: ${preview.name})` : ""}
+          {t(language, "collab.verified", { login: preview.login })}
+          {preview.name !== undefined
+            ? `  ${t(language, "collab.nameGiven", { name: preview.name })}`
+            : ""}
         </Text>
       )}
       {preview.kind === "failed" && (
         <Text selectable style={styles.error}>
-          {preview.text}
+          {t(language, preview.key, {
+            who: preview.who ?? t(language, "collab.thatPerson"),
+          })}
         </Text>
       )}
     </ScrollView>

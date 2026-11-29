@@ -46,6 +46,7 @@ import type { PushTarget } from "./notify.js";
 import { blobLimitOf, type BlobTable } from "./remote-blob.js";
 import {
   remoteKeyAuthorizer,
+  remotePushPayload,
   remotePushPolicies,
   type StreamOwners,
 } from "./remote-push-policy.js";
@@ -258,7 +259,9 @@ export function createRemoteAccess(deps: RemoteAccessDeps): RemoteAccess {
     // REMOTE_PUSH_POLICY, remote-push-policy.ts).
     deps.broadcast.local("remote:update", status);
     if (status.listening !== undefined && removeSink === undefined) {
-      removeSink = deps.broadcast.addSink((channel, payload) => bridge?.push(channel, payload));
+      removeSink = deps.broadcast.addSink((channel, payload) =>
+        bridge?.push(channel, remotePushPayload(channel, payload)),
+      );
     } else if (status.listening === undefined && removeSink !== undefined) {
       removeSink();
       removeSink = undefined;

@@ -1205,6 +1205,19 @@ describe("dispatch table: collab", () => {
     expect(await call(table, "collab:status")).toEqual({ state: "signed-out" });
   });
 
+  it("collab:status strips the sign-in code for a remote origin only", async () => {
+    const signingIn = {
+      state: "signing-in",
+      userCode: "ABCD-1234",
+      verificationUri: "https://x/y",
+    };
+    const c = { ...collab(), status: vi.fn(async () => signingIn) };
+    const table = createDispatchTable(fakeDeps({ collab: c as never }));
+    const handler = table["collab:status"] as (a: unknown[], o: Origin) => Promise<unknown>;
+    expect(await handler([], REMOTE_ORIGIN)).toEqual({ state: "signing-in" });
+    expect(await handler([], { kind: "desktop" })).toEqual(signingIn);
+  });
+
   it("collab:setRole passes null through and rejects unknown roles", async () => {
     const c = collab();
     const table = createDispatchTable(fakeDeps({ collab: c }));

@@ -181,3 +181,21 @@ export function remoteKeyAuthorizer(owners: StreamOwners): AuthorizeKey {
     }
   };
 }
+
+/**
+ * What a phone is sent for `payload` on `channel`. A phone must never see the
+ * GitHub device-flow user code or verification URL (sign-in is desktop-only
+ * and that code is the owner's to enter), so a `signing-in` collab status is
+ * reduced to `{ state: "signing-in" }`. Every other payload passes unchanged.
+ */
+export function remotePushPayload(channel: string, payload: unknown): unknown {
+  if (
+    channel === "collab:update" &&
+    isRecord(payload) &&
+    "state" in payload &&
+    payload.state === "signing-in"
+  ) {
+    return { state: "signing-in" };
+  }
+  return payload;
+}

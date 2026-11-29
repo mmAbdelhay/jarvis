@@ -11,6 +11,7 @@
 // regexes as packages/desktop/renderer/collab-settings.ts.
 
 import type { Contact } from "@jarvis/core";
+import type { MessageKey } from "./i18n";
 import type { RpcClient, RpcResult } from "./rpc-client";
 
 export type RendezvousStatus = "ready" | "connecting" | "offline" | "unconfigured";
@@ -18,7 +19,8 @@ export type RendezvousStatus = "ready" | "connecting" | "offline" | "unconfigure
 export type CollabStatus =
   | { state: "unconfigured"; error?: string }
   | { state: "signed-out"; error?: string }
-  | { state: "signing-in"; userCode: string; verificationUri: string }
+  // The laptop sends no code or URL to a phone; sign-in happens on the laptop.
+  | { state: "signing-in" }
   | {
       state: "signed-in";
       login: string;
@@ -37,10 +39,15 @@ export type IncomingRequest = {
 
 export type Presence = Record<string, "online" | "offline">;
 
+// Every user-facing string lives in i18n.ts (collab.* keys, en and ar); the
+// store carries keys, never text. The English copy there is identical to
+// packages/desktop/renderer/collab-settings.ts (FAILURE_COPY and the
+// rendezvous labels) — keep the two in step.
 export type PreviewState =
   | { kind: "idle" }
   | { kind: "ok"; uri: string; login: string; name?: string }
-  | { kind: "failed"; text: string };
+  /** `who` is "@login" when the invite claims one, else undefined ("that person"). */
+  | { kind: "failed"; key: MessageKey; who?: string };
 
 export type CollabState = {
   phase: "idle" | "loading" | "ready";
@@ -51,9 +58,9 @@ export type CollabState = {
   /** Logins whose Approve/Decline is in flight. */
   busy: string[];
   /** Inline error for the Requests list. */
-  requestError?: string;
+  requestError?: MessageKey;
   /** Inline error for everything else (reads, Check, Add). */
-  error?: string;
+  error?: MessageKey;
   preview: PreviewState;
   /** An accept (Add) is in flight. */
   adding: boolean;
@@ -95,31 +102,28 @@ export function clean(raw: string, max = MAX_NAME_LENGTH): string {
 // Copied from @jarvis/wire (GITHUB_LOGIN_PATTERN), as the desktop panel does.
 const GITHUB_LOGIN_PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/;
 
-// Failure copy: copied from packages/desktop/renderer/collab-settings.ts
-// (FAILURE_COPY). Keep the two in step.
-const FAILURE_COPY: Record<string, (who: string) => string> = {
-  malformed: () => "That isn't a complete Jarvis invite link.",
-  expired: () => "This invite has expired; ask for a new one.",
-  "too-long": () => "This invite's expiry is too far away; ask for a new one.",
-  self: () => "That's your own invite.",
-  "already-contact": () => "Already in your contacts.",
-  blocked: () => "You blocked this person.",
-  "unknown-key": (who) => `This invite's key isn't on ${who}'s GitHub account any more.`,
-  "bad-signature": (who) => `This invite was not signed by ${who} — don't trust it.`,
-  "github-unreachable": () => "Couldn't reach GitHub to check this invite; try again.",
+export const RENDEZVOUS_KEY: Record<RendezvousStatus, MessageKey> = {
+  ready: "collab.rv.ready",
+  connecting: "collab.rv.connecting",
+  offline: "collab.rv.offline",
+  unconfigured: "collab.rv.unconfigured",
 };
 
-// Copied from the same file (the "RENDEZVOUS_LABEL" table).
-export const RENDEZVOUS_LABEL: Record<RendezvousStatus, string> = {
-  ready: "Online",
-  connecting: "Connecting…",
-  offline: "Offline — can't reach the rendezvous",
-  unconfigured: "No rendezvous configured",
+const FAILURE_KEY: Record<string, MessageKey> = {
+  malformed: "collab.fail.malformed",
+  expired: "collab.fail.expired",
+  "too-long": "collab.fail.too-long",
+  self: "collab.fail.self",
+  "already-contact": "collab.fail.already-contact",
+  blocked: "collab.fail.blocked",
+  "unknown-key": "collab.fail.unknown-key",
+  "bad-signature": "collab.fail.bad-signature",
+  "github-unreachable": "collab.fail.github-unreachable",
 };
 
 /** A failed preview carries no login, so the one the invite itself claims is
  *  read (best effort, display only) for the "@login" in the copy. */
-function claimedLogin(uri: string): string {
+function claimedLogin(uri: string): string | undefined {
   try {
     const body = uri.slice(uri.indexOf("#") + 1).split(".")[0] ?? "";
     const b64 = body.replace(/-/g, "+").replace(/_/g, "/");
@@ -131,12 +135,16 @@ function claimedLogin(uri: string): string {
   } catch {
     // Unreadable: fall through to the generic wording.
   }
-  return "that person";
+  return undefined;
 }
 
-export function failureText(reason: unknown, who: string): string {
-  const text = typeof reason === "string" ? FAILURE_COPY[reason]?.(who) : undefined;
-  return text ?? "That invite can't be used.";
+function failed(reason: unknown, who: string | undefined): PreviewState {
+  const key = typeof reason === "string" ? FAILURE_KEY[reason] : undefined;
+  return {
+    kind: "failed",
+    key: key ?? "collab.fail.generic",
+    ...(who === undefined ? {} : { who }),
+  };
 }
 
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -159,12 +167,7 @@ export function parseStatus(v: unknown): CollabStatus | undefined {
     case "signed-out":
       return error === undefined ? { state: v.state } : { state: v.state, error };
     case "signing-in":
-      if (typeof v.userCode !== "string" || typeof v.verificationUri !== "string") return undefined;
-      return {
-        state: "signing-in",
-        userCode: clean(v.userCode, 32),
-        verificationUri: clean(v.verificationUri, 200),
-      };
+      return { state: "signing-in" };
     case "signed-in":
       if (
         typeof v.login !== "string" ||
@@ -186,6 +189,8 @@ export function parseStatus(v: unknown): CollabStatus | undefined {
   }
 }
 
+// Contact roles are not parsed on the phone: it shows no role UI, and roles
+// are only ever changed on the laptop (collab:setRole is desktop-only).
 export function parseContacts(v: unknown): Contact[] | undefined {
   if (!Array.isArray(v)) return undefined;
   const out: Contact[] = [];
@@ -240,8 +245,14 @@ export function parsePresence(v: unknown): Presence | undefined {
   return out;
 }
 
+/** The slice of react-native's AppState the store needs (injected for tests). */
+export type AppStateLike = {
+  addEventListener(type: "change", handler: (next: string) => void): { remove(): void };
+};
+
 export function createCollabStore(deps: {
   client: RpcClient;
+  appState?: AppStateLike;
   setInterval?: (fn: () => void, ms: number) => unknown;
   clearInterval?: (handle: unknown) => void;
 }): CollabStore {
@@ -264,6 +275,36 @@ export function createCollabStore(deps: {
   let timer: unknown;
   let unsubscribePush: (() => void) | undefined;
   let unsubscribeState: (() => void) | undefined;
+  let appStateSub: { remove(): void } | undefined;
+  let attached = false;
+
+  /** Subscriptions, the presence timer and the first load: live only while
+   *  the screen is open AND the app is in the foreground. */
+  function attach(): void {
+    if (!visible || attached) return;
+    attached = true;
+    generation += 1;
+    unsubscribePush = deps.client.onPush("collab:update", (payload) => applyUpdate(payload));
+    deps.client.subscribe("collab:update");
+    unsubscribeState = deps.client.onState((s) => {
+      if (s === "open") loadAll();
+    });
+    timer = startTimer(refreshPresence, PRESENCE_REFRESH_MS);
+    loadAll();
+  }
+
+  function detach(): void {
+    if (!attached) return;
+    attached = false;
+    generation += 1;
+    deps.client.unsubscribe("collab:update");
+    unsubscribePush?.();
+    unsubscribeState?.();
+    unsubscribePush = undefined;
+    unsubscribeState = undefined;
+    stopTimer(timer);
+    timer = undefined;
+  }
 
   function setState(patch: Partial<CollabState>): void {
     state = { ...state, ...patch };
@@ -271,7 +312,7 @@ export function createCollabStore(deps: {
   }
 
   function applyUpdate(payload: unknown): void {
-    if (!visible || !isRecord(payload)) return;
+    if (!attached || !isRecord(payload)) return;
     if ("contacts" in payload) {
       const contacts = parseContacts(payload.contacts);
       if (contacts) setState({ contacts });
@@ -290,11 +331,11 @@ export function createCollabStore(deps: {
   async function read(
     channel: string,
     apply: (value: unknown) => boolean,
-    failure: string,
+    failure: MessageKey,
     gen: number,
   ): Promise<void> {
     const result = await deps.client.call(channel, [], { whenNotOpen: "reject" });
-    if (!visible || gen !== generation) return;
+    if (!attached || gen !== generation) return;
     if (!result.ok || !apply(result.value)) setState({ error: failure });
   }
 
@@ -309,7 +350,7 @@ export function createCollabStore(deps: {
           if (s) setState({ status: s });
           return s !== undefined;
         },
-        "Couldn't read collaboration status.",
+        "collab.err.status",
         gen,
       ),
       read(
@@ -319,7 +360,7 @@ export function createCollabStore(deps: {
           if (c) setState({ contacts: c });
           return c !== undefined;
         },
-        "Couldn't read contacts.",
+        "collab.err.contacts",
         gen,
       ),
       read(
@@ -329,11 +370,11 @@ export function createCollabStore(deps: {
           if (r) setState({ requests: r });
           return r !== undefined;
         },
-        "Couldn't read requests.",
+        "collab.err.requests",
         gen,
       ),
     ]).then(() => {
-      if (visible && gen === generation) setState({ phase: "ready" });
+      if (attached && gen === generation) setState({ phase: "ready" });
     });
     refreshPresence();
   }
@@ -342,7 +383,7 @@ export function createCollabStore(deps: {
   function refreshPresence(): void {
     const gen = generation;
     void deps.client.call("collab:presence", [], { whenNotOpen: "reject" }).then((result) => {
-      if (!visible || gen !== generation || !result.ok) return;
+      if (!attached || gen !== generation || !result.ok) return;
       const presence = parsePresence(result.value);
       if (presence) setState({ presence });
     });
@@ -356,7 +397,7 @@ export function createCollabStore(deps: {
     });
     setState({
       busy: state.busy.filter((b) => b !== login),
-      ...(result.ok ? {} : { requestError: "Couldn't update that request." }),
+      ...(result.ok ? {} : { requestError: "collab.err.request" }),
     });
   }
 
@@ -371,31 +412,25 @@ export function createCollabStore(deps: {
     open() {
       if (visible) return;
       visible = true;
-      generation += 1;
       setState({ phase: "loading" });
-      unsubscribePush = deps.client.onPush("collab:update", (payload) => applyUpdate(payload));
-      deps.client.subscribe("collab:update");
-      unsubscribeState = deps.client.onState((s) => {
-        if (s === "open") loadAll();
+      // Navigation focus is not enough: a backgrounded app (or a hidden web
+      // tab) must stop polling presence, and resume when it returns.
+      appStateSub = deps.appState?.addEventListener("change", (next) => {
+        if (next === "active") attach();
+        else detach();
       });
-      timer = startTimer(refreshPresence, PRESENCE_REFRESH_MS);
-      loadAll();
+      attach();
     },
     close() {
       if (!visible) return;
+      detach();
       visible = false;
-      generation += 1;
-      deps.client.unsubscribe("collab:update");
-      unsubscribePush?.();
-      unsubscribeState?.();
-      unsubscribePush = undefined;
-      unsubscribeState = undefined;
-      stopTimer(timer);
-      timer = undefined;
+      appStateSub?.remove();
+      appStateSub = undefined;
       setState({ phase: "idle", busy: [], adding: false, checking: false });
     },
     refresh() {
-      if (visible) loadAll();
+      if (attached) loadAll();
     },
     approve: (login) => decide("collab:approve", login),
     decline: (login) => decide("collab:decline", login),
@@ -406,7 +441,7 @@ export function createCollabStore(deps: {
         whenNotOpen: "reject",
       });
       if (!result.ok || !isRecord(result.value) || typeof result.value.ok !== "boolean") {
-        setState({ checking: false, error: "Couldn't check that invite." });
+        setState({ checking: false, error: "collab.err.check" });
         return;
       }
       const v = result.value;
@@ -424,7 +459,7 @@ export function createCollabStore(deps: {
       } else {
         setState({
           checking: false,
-          preview: { kind: "failed", text: failureText(v.reason, claimedLogin(uri)) },
+          preview: failed(v.reason, claimedLogin(uri)),
         });
       }
     },
@@ -436,14 +471,14 @@ export function createCollabStore(deps: {
         whenNotOpen: "reject",
       });
       if (!result.ok || !isRecord(result.value) || typeof result.value.ok !== "boolean") {
-        setState({ adding: false, error: "Couldn't add that contact." });
+        setState({ adding: false, error: "collab.err.add" });
         return;
       }
       const v = result.value;
       if (v.ok === true) {
         const parsed = parseContacts([v.contact])?.[0];
         if (!parsed) {
-          setState({ adding: false, error: "Couldn't add that contact." });
+          setState({ adding: false, error: "collab.err.add" });
           return;
         }
         setState({
@@ -454,7 +489,7 @@ export function createCollabStore(deps: {
       } else {
         setState({
           adding: false,
-          preview: { kind: "failed", text: failureText(v.reason, `@${p.login}`) },
+          preview: failed(v.reason, `@${p.login}`),
         });
       }
     },

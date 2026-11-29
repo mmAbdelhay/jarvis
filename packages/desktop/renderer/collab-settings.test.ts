@@ -371,6 +371,11 @@ describe("renderCollabSettings requests, presence, rendezvous", () => {
     receivedAt: 1,
   };
 
+  it("hides the Requests heading when there are none", async () => {
+    await mount(signedIn);
+    expect(root.textContent).not.toContain("Requests");
+  });
+
   it("renders a request and approve calls the channel", async () => {
     const { api } = await mount(signedIn, [], [req]);
     expect(root.textContent).toContain("@Sara wants to connect");

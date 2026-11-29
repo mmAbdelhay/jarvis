@@ -2,9 +2,10 @@
 //
 // Pure orchestration over the platform pieces (device key, GitHub client,
 // invite service, sqlite store) so it is testable with fakes and never
-// touches Electron. dispatch.ts exposes it as the desktop-only "collab:*"
-// channels; every change is pushed on "collab:update" (local to this window,
-// never to a paired phone — remote-push-policy.ts).
+// touches Electron. dispatch.ts exposes it as the "collab:*" channels (eight
+// are open to a paired phone, the rest desktop-only — remote-policy.ts); every
+// change is pushed on "collab:update" (to this window and to paired phones,
+// with the sign-in code stripped — remote-push-policy.ts).
 import { randomBytes } from "node:crypto";
 import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
