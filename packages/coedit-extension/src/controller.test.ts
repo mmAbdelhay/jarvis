@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import { autoOpenRefused, createController, rebaseText } from "./controller.js";
@@ -11,25 +12,48 @@ const tick = async (n = 6) => {
 
 type Frame = Record<string, unknown> & { t: string };
 
-/** The daemon end: one shared Y.Doc per file, answering `sv` and taking `up`. */
+const sha256 = (t: string) => createHash("sha256").update(t, "utf8").digest("hex");
+const clientsOf = (u: Uint8Array) => new Set(Y.decodeUpdate(u).structs.map((x) => x.id.client));
+
+/** The daemon end: one shared Y.Doc per file, answering `sv`, taking `up` and acknowledging it
+ *  (or answering stale for an update made against a doc it has since rebuilt), like
+ *  collab-coedit. `hold()` delays everything sent to the editor, in order (latency). */
 function harness(opts: Parameters<typeof fakeVscode>[0] = {}) {
   const vs = fakeVscode(opts);
   const sent: Frame[] = [];
   const server = new Map<string, Y.Doc>();
+  const retired = new Map<string, Set<number>>();
+  const revs = new Map<string, number>();
+  /** Files the editor asked for with `sv` since the last rebuild (the daemon's `subs`). */
+  const subs = new Set<string>();
+  let held: object[] | undefined;
   const ctl = createController(vs.api, {
     send: (text) => {
       const f = JSON.parse(text) as Frame;
       sent.push(f);
-      const doc = server.get(String(f.doc));
+      const rel = String(f.doc);
+      const doc = server.get(rel);
       if (f.t === "sv" && doc) {
+        subs.add(rel);
         const diff = Y.encodeStateAsUpdate(doc, fromB64(String(f.d)));
         for (const c of chunkUpdate(diff)) deliver({ t: "up", sid: SID, doc: f.doc, ...c });
       }
-      if (f.t === "up" && doc) Y.applyUpdate(doc, fromB64(String(f.d)), "editor");
+      if (f.t === "up" && doc) {
+        const u = fromB64(String(f.d));
+        const stale = [...clientsOf(u)].some((id) => retired.get(rel)?.has(id));
+        if (!stale) {
+          Y.applyUpdate(doc, u, "editor");
+          revs.set(rel, (revs.get(rel) ?? 0) + 1);
+        }
+        deliver({ t: "ack", sid: SID, doc: rel, rev: revs.get(rel) ?? 0, ok: !stale });
+      }
     },
     cursorDelayMs: 0,
   });
-  const deliver = (f: object) => queueMicrotask(() => ctl.message(JSON.stringify(f)));
+  const deliver = (f: object) => {
+    if (held !== undefined) held.push(f);
+    else queueMicrotask(() => ctl.message(JSON.stringify(f)));
+  };
   ctl.connected();
   return {
     vs,
@@ -37,6 +61,32 @@ function harness(opts: Parameters<typeof fakeVscode>[0] = {}) {
     sent,
     server,
     deliver,
+    hold(): () => void {
+      held ??= [];
+      return () => {
+        const queued = held ?? [];
+        held = undefined;
+        for (const f of queued) deliver(f);
+      };
+    },
+    /** The daemon rebuilds `rel` from its text (or `text`), retiring the old client ids. */
+    rebuild(rel: string, opts: { text?: string; hash?: string | null } = {}): void {
+      const old = server.get(rel);
+      if (!old) throw new Error(rel);
+      const ids = retired.get(rel) ?? new Set<number>();
+      for (const id of Y.encodeStateVector(old).length ? clientsOf(Y.encodeStateAsUpdate(old)) : [])
+        ids.add(id);
+      retired.set(rel, ids);
+      const text = opts.text ?? old.getText("t").toString();
+      const fresh = new Y.Doc();
+      fresh.getText("t").insert(0, text);
+      server.set(rel, fresh);
+      subs.delete(rel);
+      const h = opts.hash === undefined ? sha256(text) : opts.hash;
+      deliver(
+        h === null ? { t: "reset", sid: SID, doc: rel } : { t: "reset", sid: SID, doc: rel, h },
+      );
+    },
     share(rel: string, text: string): Y.Doc {
       const d = new Y.Doc();
       d.getText("t").insert(0, text);
@@ -68,6 +118,7 @@ function harness(opts: Parameters<typeof fakeVscode>[0] = {}) {
       edit(other.getText("t"));
       Y.applyUpdate(doc, Y.encodeStateAsUpdate(other, before));
       const diff = Y.encodeStateAsUpdate(other, before);
+      if (!subs.has(rel)) return;
       for (const c of chunkUpdate(diff)) deliver({ t: "up", sid: SID, doc: rel, ...c });
     },
     text: (rel: string) => server.get(rel)?.getText("t").toString(),
@@ -399,42 +450,16 @@ describe("controller (fix round)", () => {
     expect([...after].some((id) => before.has(id))).toBe(false);
   });
 
-  it("puts back edits typed during a reset round trip instead of overwriting them", async () => {
-    const h = harness();
-    h.share("a.ts", "hello\n");
-    const doc = h.vs.open("/p/a.ts", "hello\n");
-    h.sessions("participant", "/p", ["a.ts"]);
-    await tick();
-    expect(doc.getText()).toBe("hello\n");
-    // The daemon rebuilt the doc: an edit sent now is dropped (stale), the reset follows.
-    const old = h.server.get("a.ts") as Y.Doc;
-    h.server.delete("a.ts");
-    h.vs.type(doc, 0, 0, "S");
-    await tick();
-    h.deliver({ t: "reset", sid: SID, doc: "a.ts" });
-    await tick();
-    // Typed while the new state is on its way; meanwhile someone else appended "R".
-    h.vs.type(doc, 0, 0, "U");
-    await tick();
-    expect(old.getText("t").toString()).toBe("hello\n");
-    const fresh = new Y.Doc();
-    fresh.getText("t").insert(0, "hello\nR");
-    h.server.set("a.ts", fresh);
-    const n = h.sent.length;
-    for (const c of chunkUpdate(Y.encodeStateAsUpdate(fresh)))
-      h.deliver({ t: "up", sid: SID, doc: "a.ts", ...c });
-    await tick(12);
-    expect(doc.getText()).toBe("UShello\nR");
-    expect(h.text("a.ts")).toBe("UShello\nR");
-    expect(h.sent.slice(n).some((f) => f.t === "up")).toBe(true);
-  });
-
-  it("rebaseText keeps both sides' changes apart and the local text where they overlap", () => {
+  it("rebaseText merges only disjoint changes; touching or overlapping ones get no guess", () => {
     expect(rebaseText("abc", "abc", "abXc")).toBe("abXc");
     expect(rebaseText("abc", "Labc", "abc")).toBe("Labc");
     expect(rebaseText("abcdef", "Labcdef", "abcdefR")).toBe("LabcdefR");
     expect(rebaseText("abcdef", "abcdefL", "Rabcdef")).toBe("RabcdefL");
-    expect(rebaseText("abcdef", "aLf", "abRef")).toBe("aLf");
+    expect(rebaseText("abcdef", "aLf", "abRef")).toBeUndefined();
+    // Inserts at the same place, and changes that only touch, are not merged.
+    expect(rebaseText("hello", "Uhello", "Thello")).toBeUndefined();
+    expect(rebaseText("abcdef", "abXdef", "abcYef")).toBeUndefined();
+    expect(rebaseText("abcdef", "aXcdef", "abcdYf")).toBe("aXcdYf");
   });
 
   it("shows the daemon's refusal and stops sharing that file", async () => {
@@ -529,6 +554,180 @@ describe("parseFromDaemon (fix round)", () => {
       { t: "error", sid: SID, doc: "a.ts" },
     ]) {
       expect(parseFromDaemon(JSON.stringify(bad))).toBeUndefined();
+    }
+  });
+});
+
+/** Starts an owner binding of a.ts on `text` and waits for it to sync. */
+async function ownerOn(text: string) {
+  const h = harness();
+  h.share("a.ts", text);
+  const doc = h.vs.open("/p/a.ts", text);
+  h.sessions("owner", "/p", ["a.ts"]);
+  await tick();
+  return { h, doc };
+}
+
+const untitled = (h: ReturnType<typeof harness>) =>
+  h.vs.docs.filter((d) => d.uri.scheme === "untitled");
+
+describe("controller (reset re-apply, fix round 3)", () => {
+  it("D1: an accepted edit and one typed in the reset window are each applied once", async () => {
+    const { h, doc } = await ownerOn("hello");
+    h.vs.type(doc, 0, 0, "T");
+    await tick();
+    expect(h.text("a.ts")).toBe("Thello");
+    const release = h.hold();
+    h.rebuild("a.ts");
+    release();
+    await tick(1);
+    const gate = h.hold();
+    await tick();
+    // The reset is in; the new state is on its way while the user types.
+    h.vs.type(doc, 1, 1, "U");
+    gate();
+    await tick(12);
+    expect(doc.getText()).toBe("TUhello");
+    expect(h.text("a.ts")).toBe("TUhello");
+    expect(untitled(h)).toHaveLength(0);
+  });
+
+  it("D2: a run of typing then a mid edit in the window is not duplicated", async () => {
+    const { h, doc } = await ownerOn("hello world");
+    for (const [i, c] of [..."TAIL"].entries()) h.vs.type(doc, 11 + i, 11 + i, c);
+    await tick();
+    expect(h.text("a.ts")).toBe("hello worldTAIL");
+    const gate = h.hold();
+    h.rebuild("a.ts");
+    // Typed before the reset arrives: sent against the old doc and answered stale.
+    h.vs.type(doc, 5, 5, "X");
+    gate();
+    await tick(12);
+    expect(doc.getText()).toBe("helloX worldTAIL");
+    expect(h.text("a.ts")).toBe("helloX worldTAIL");
+  });
+
+  it("L1: a stale edit is kept when an old-doc update arrives just before the reset", async () => {
+    const { h, doc } = await ownerOn("hello");
+    const gate = h.hold();
+    // At the daemon: someone appends R to the old doc, then the doc is rebuilt (with R).
+    h.remote("a.ts", (t) => t.insert(5, "R"));
+    h.rebuild("a.ts");
+    // Meanwhile the user types; the daemon answers it stale.
+    h.vs.type(doc, 0, 0, "S");
+    gate();
+    await tick(12);
+    expect(doc.getText()).toBe("ShelloR");
+    expect(h.text("a.ts")).toBe("ShelloR");
+  });
+
+  it("R1: overlapping remote edits in the window keep the shared text and the user's aside", async () => {
+    const { h, doc } = await ownerOn("hello world");
+    const gate = h.hold();
+    h.rebuild("a.ts");
+    h.vs.type(doc, 2, 2, "x");
+    // Someone edits the new doc where the user typed, before this editor has it.
+    h.remote("a.ts", (t) => {
+      t.delete(0, 5);
+      t.insert(0, "HELLO");
+    });
+    gate();
+    await tick(12);
+    expect(doc.getText()).toBe("HELLO world");
+    expect(h.text("a.ts")).toBe("HELLO world");
+    const kept = untitled(h);
+    expect(kept).toHaveLength(1);
+    expect(kept[0]?.getText()).toBe("hexllo world");
+    expect(kept[0]?.uri.fsPath).toBe("Your unsynced changes (a.ts)");
+    expect(h.vs.messages.some((m) => m.level === "warning" && /unsynced/.test(m.text))).toBe(true);
+  });
+
+  it("merges remote edits in the window when they are apart from the user's", async () => {
+    const { h, doc } = await ownerOn("hello world");
+    const gate = h.hold();
+    h.rebuild("a.ts");
+    h.vs.type(doc, 0, 0, "x");
+    h.remote("a.ts", (t) => t.insert(11, "!"));
+    gate();
+    await tick(12);
+    expect(doc.getText()).toBe("xhello world!");
+    expect(h.text("a.ts")).toBe("xhello world!");
+    expect(untitled(h)).toHaveLength(0);
+  });
+
+  it("R1: without a matching hash nothing is merged, even far apart", async () => {
+    const { h, doc } = await ownerOn("hello world");
+    const gate = h.hold();
+    h.rebuild("a.ts", { text: "hello world!", hash: sha256("something else") });
+    h.vs.type(doc, 0, 0, "x");
+    gate();
+    await tick(12);
+    expect(doc.getText()).toBe("hello world!");
+    expect(h.text("a.ts")).toBe("hello world!");
+    expect(untitled(h)[0]?.getText()).toBe("xhello world");
+  });
+
+  it("keeps the buffer as one local edit when the hash is unknown but nothing changed", async () => {
+    const { h, doc } = await ownerOn("hello");
+    const gate = h.hold();
+    h.rebuild("a.ts", { hash: null });
+    h.vs.type(doc, 5, 5, "!");
+    gate();
+    await tick(12);
+    expect(doc.getText()).toBe("hello!");
+    expect(h.text("a.ts")).toBe("hello!");
+    expect(untitled(h)).toHaveLength(0);
+  });
+
+  it("fuzz: local and remote edits around resets converge without a duplicated insert", async () => {
+    let seed = 7;
+    const rnd = (n: number) => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return seed % n;
+    };
+    for (let round = 0; round < 40; round++) {
+      const { h, doc } = await ownerOn("0123456789");
+      let token = 0;
+      const inserted: string[] = [];
+      let release: (() => void) | undefined;
+      for (let step = 0; step < 24; step++) {
+        const op = rnd(10);
+        if (op < 4) {
+          const at = rnd(doc.getText().length + 1);
+          const tok = `<L${token++}>`;
+          inserted.push(tok);
+          h.vs.type(doc, at, at, tok);
+        } else if (op < 6) {
+          const tok = `<R${token++}>`;
+          inserted.push(tok);
+          h.remote("a.ts", (t) => t.insert(rnd(t.length + 1), tok));
+        } else if (op < 7) {
+          const len = doc.getText().length;
+          const at = rnd(len);
+          if (len > 0) h.vs.type(doc, at, Math.min(len, at + 1 + rnd(2)), "");
+        } else if (op < 8) {
+          h.rebuild("a.ts");
+        } else if (op < 9) {
+          if (release === undefined) release = h.hold();
+          else {
+            release();
+            release = undefined;
+          }
+        } else {
+          await tick(rnd(4));
+        }
+      }
+      release?.();
+      await tick(30);
+      const text = h.text("a.ts") ?? "";
+      expect(doc.getText()).toBe(text);
+      for (const tok of inserted) {
+        expect(text.split(tok).length - 1, `${tok} in ${text}`).toBeLessThanOrEqual(1);
+      }
+      for (const kept of untitled(h)) {
+        for (const tok of inserted)
+          expect(kept.getText().split(tok).length - 1).toBeLessThanOrEqual(1);
+      }
     }
   });
 });

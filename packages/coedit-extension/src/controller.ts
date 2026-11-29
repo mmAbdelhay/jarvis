@@ -15,7 +15,14 @@
 //
 // All edoc's of one daemon connection author under one Yjs client id (set after the first pull,
 // so Yjs never sees "its own" structs arrive remotely). The daemon counts client ids per person.
-import { join, relative, sep } from "node:path";
+//
+// A third doc, `adoc`, holds what the editor and the daemon agree on: the daemon's updates the
+// editor already shows, plus this editor's updates the daemon acknowledged (`ack`). When the
+// daemon rebuilds a doc (`reset`, with the sha256 of the text it rebuilt from), the user's
+// unconfirmed changes are the buffer's difference from adoc's text. They are re-applied only
+// when that is exact (see `rebasePlan`); otherwise nothing is merged and nothing is dropped.
+import { createHash } from "node:crypto";
+import { basename, join, relative, sep } from "node:path";
 import { COEDIT_MAX_SELECTIONS, minimalReplace } from "@jarvis/core";
 import * as Y from "yjs";
 import {
@@ -74,7 +81,8 @@ type Binding = {
   ready: boolean;
   /** The editor shows edoc's text (initial sync done). */
   synced: boolean;
-  inFlight?: { expected: string; pending?: Uint8Array };
+  /** `pulled`: how many of `unpulled` the pending update carries into edoc. */
+  inFlight?: { expected: string; pending?: Uint8Array; pulled?: number };
   flushQueued: boolean;
   failures: number;
   cursors: Map<string, RemoteCursor>;
@@ -85,24 +93,43 @@ type Binding = {
   saveOk: boolean;
   /** Participant: the file's bytes on disk just before a save (null: it did not exist). */
   original?: Promise<Uint8Array | null>;
-  /** The shared text as of the last update from the daemon: what both ends last agreed on. */
-  base?: string;
-  /** Bound again after a reset: the text the old binding had agreed on, so edits made since
-   *  (typed during the round trip, or sent and dropped as stale) are put back on the new doc. */
-  rebase?: string;
+  /** The daemon's updates already in edoc, and this editor's updates the daemon took. */
+  adoc: Y.Doc;
+  /** This editor's updates sent to the daemon and not answered yet, oldest first. */
+  unacked: Uint8Array[];
+  /** The daemon's updates in ydoc not yet in edoc (the editor does not show them yet). */
+  unpulled: Uint8Array[];
+  /** The doc revision of the daemon's last `ack`. */
+  rev: number;
+  /** Bound again after a reset: how to treat the changes the user had not had confirmed. */
+  rebase?: Rebase;
 };
+
+type Rebase = {
+  /** adoc's text: what the buffer's unconfirmed changes are relative to. */
+  agreed: string;
+  /** The daemon's text as this editor knew it (adoc plus the updates not shown yet). */
+  known: string;
+  /** sha256 of the text the daemon rebuilt from (absent: unknown, never matches). */
+  hash?: string;
+  /** The user's text was kept aside (it could not be merged exactly): take the shared text. */
+  kept?: string;
+};
+
+const sha256 = (text: string): string => createHash("sha256").update(text, "utf8").digest("hex");
 
 const keyOf = (sid: string, rel: string): string => `${sid}\0${rel}`;
 
-/** Three-way text merge: the changes from `base` to `local` and to `remote`, both kept when they
- *  touch different places; where they overlap, the local text (what the user sees) wins. */
-export function rebaseText(base: string, local: string, remote: string): string {
+/** Exact three-way text merge: the change from `base` to `local` and the one to `remote`, both
+ *  applied once. When they overlap or merely touch (an insert at the same place counts) the
+ *  result would be a guess, so there is none (undefined). */
+export function rebaseText(base: string, local: string, remote: string): string | undefined {
   if (local === base) return remote;
-  if (remote === base || remote === local) return local;
+  if (remote === base) return local;
   const l = minimalReplace(base, local);
   const r = minimalReplace(base, remote);
-  const [x, y] = r.index + r.remove <= l.index ? [r, l] : [l, r];
-  if (x.index + x.remove > y.index) return local;
+  const [x, y] = r.index < l.index ? [r, l] : [l, r];
+  if (x.index + x.remove >= y.index) return undefined;
   return (
     base.slice(0, x.index) +
     x.insert +
@@ -215,7 +242,7 @@ export function createController(vscode: VscodeApi, deps: ControllerDeps): Contr
 
   // ---- binding ----
 
-  function bind(session: EditorSession, rel: string, doc: TextDocument, rebase?: string): void {
+  function bind(session: EditorSession, rel: string, doc: TextDocument, rebase?: Rebase): void {
     const k = keyOf(session.sid, rel);
     if (bindings.has(k) || byPath.has(doc.uri.fsPath)) return;
     const b: Binding = {
@@ -224,6 +251,10 @@ export function createController(vscode: VscodeApi, deps: ControllerDeps): Contr
       doc,
       ydoc: new Y.Doc(),
       edoc: new Y.Doc(),
+      adoc: new Y.Doc(),
+      unacked: [],
+      unpulled: [],
+      rev: 0,
       ready: false,
       synced: false,
       flushQueued: false,
@@ -236,6 +267,7 @@ export function createController(vscode: VscodeApi, deps: ControllerDeps): Contr
     };
     b.ydoc.on("update", (u: Uint8Array, origin: unknown) => {
       if (origin === REMOTE || b.dead) return;
+      b.unacked.push(u);
       for (const c of chunkUpdate(u)) send({ t: "up", sid: session.sid, doc: rel, ...c });
     });
     b.edoc.on("update", (u: Uint8Array, origin: unknown) => {
@@ -257,6 +289,7 @@ export function createController(vscode: VscodeApi, deps: ControllerDeps): Contr
     if (byPath.get(b.doc.uri.fsPath) === b) byPath.delete(b.doc.uri.fsPath);
     b.ydoc.destroy();
     b.edoc.destroy();
+    b.adoc.destroy();
   }
 
   function absOf(session: EditorSession, rel: string): string {
@@ -307,6 +340,18 @@ export function createController(vscode: VscodeApi, deps: ControllerDeps): Contr
 
   // ---- remote to editor ----
 
+  /** The daemon's text as this editor knows it: adoc plus the updates not shown yet. */
+  function knownText(b: Binding): string {
+    const k = new Y.Doc();
+    try {
+      Y.applyUpdate(k, Y.encodeStateAsUpdate(b.adoc));
+      for (const u of b.unpulled) Y.applyUpdate(k, u);
+      return k.getText(TEXT).toString();
+    } finally {
+      k.destroy();
+    }
+  }
+
   function scheduleFlush(b: Binding): void {
     if (b.flushQueued || b.dead) return;
     b.flushQueued = true;
@@ -316,42 +361,93 @@ export function createController(vscode: VscodeApi, deps: ControllerDeps): Contr
     });
   }
 
+  /** The daemon's updates now in edoc (the first `n` not shown yet) join adoc. */
+  function pulled(b: Binding, n = b.unpulled.length): void {
+    for (const u of b.unpulled.splice(0, n)) Y.applyUpdate(b.adoc, u, PULL);
+  }
+
   function initialSync(b: Binding): void {
     if (b.dead || b.inFlight) return;
     const pending = Y.encodeStateAsUpdate(b.ydoc, Y.encodeStateVector(b.edoc));
     Y.applyUpdate(b.edoc, pending, PULL);
+    pulled(b);
     b.edoc.clientID = clientId;
     const target = b.edoc.getText(TEXT).toString();
     const current = b.doc.getText();
-    if (b.rebase !== undefined) {
-      // After a reset: what the user changed since the old doc's last agreed text goes onto the
-      // new doc as a local edit; what others changed meanwhile comes into the buffer.
-      const merged = rebaseText(b.rebase, current, target);
+    // What the buffer should show: on a first bind the shared text, except that the owner's open
+    // buffer (maybe unsaved) is what they see, so it becomes the shared text.
+    const plan =
+      b.rebase !== undefined
+        ? rebasePlan(b, b.rebase, current, target)
+        : current === target || b.session.role === "owner"
+          ? current
+          : target;
+    if (plan === current) {
       b.rebase = undefined;
-      if (merged !== target) replaceLocal(b, merged);
-      if (current === merged) {
-        b.synced = true;
-        render(b);
-        return;
+      b.synced = true;
+      if (target !== current) replaceLocal(b, current);
+      render(b);
+      return;
+    }
+    // The buffer changes first; once it shows `plan`, commit() shares any local part of it.
+    const r = minimalReplace(current, plan);
+    apply(b, [{ start: r.index, end: r.index + r.remove, text: r.insert }], plan, undefined);
+  }
+
+  /** After a reset. The user's unconfirmed changes are `current` against `agreed`; the new doc's
+   *  text is `target`. They are re-applied only when that is exact:
+   *  - the daemon rebuilt from exactly the text this editor knew (the hash matches) and the
+   *    changes since, on each side, do not touch: both are kept, each once;
+   *  - else, nobody changed the shared text since what the buffer was based on: the buffer is
+   *    kept as one local edit.
+   *  Otherwise the shared text is kept and the user's text goes to an "unsynced changes" editor.
+   *  Never merged by guess, never dropped silently. */
+  function rebasePlan(b: Binding, rb: Rebase, current: string, target: string): string {
+    if (rb.kept !== undefined) {
+      if (current !== rb.kept && current !== rb.agreed) {
+        rb.kept = current;
+        void keepUnsynced(b.rel, current);
       }
-      const r = minimalReplace(current, merged);
-      apply(b, [{ start: r.index, end: r.index + r.remove, text: r.insert }], merged, undefined);
-      return;
+      return target;
     }
-    if (current === target) {
-      b.synced = true;
-      render(b);
-      return;
+    if (current === rb.agreed) return target;
+    if (rb.hash !== undefined && sha256(rb.known) === rb.hash) {
+      const merged = rebaseText(rb.agreed, current, target);
+      if (merged !== undefined) return merged;
     }
-    if (b.session.role === "owner") {
-      // The owner's open buffer (maybe unsaved) is what they see: it becomes the shared text.
-      b.synced = true;
-      replaceLocal(b, current);
-      render(b);
-      return;
+    if (target === rb.agreed) return current;
+    rb.kept = current;
+    void keepUnsynced(b.rel, current);
+    return target;
+  }
+
+  /** Opens the user's text in a new untitled editor and says why. */
+  async function keepUnsynced(rel: string, text: string): Promise<void> {
+    const name = basename(rel);
+    let uri = vscode.Uri.from({ scheme: "untitled", path: `Your unsynced changes (${name})` });
+    for (let n = 2; ; n++) {
+      const taken = vscode.workspace.textDocuments.find(
+        (d) => d.uri.scheme === "untitled" && d.uri.fsPath === uri.fsPath,
+      );
+      if (taken === undefined || taken.getText() === "") break;
+      uri = vscode.Uri.from({ scheme: "untitled", path: `Your unsynced changes ${n} (${name})` });
     }
-    const r = minimalReplace(current, target);
-    apply(b, [{ start: r.index, end: r.index + r.remove, text: r.insert }], target, undefined);
+    void vscode.window.showWarningMessage(
+      `Jarvis could not put your latest edits to ${rel} back after the shared document was ` +
+        `rebuilt: it changed meanwhile. The shared text is kept; your text is in ` +
+        `"${uri.fsPath}", unsaved.`,
+      { modal: false },
+    );
+    try {
+      const doc = await vscode.workspace.openTextDocument(uri);
+      const we = new vscode.WorkspaceEdit();
+      const at = doc.positionAt(doc.getText().length);
+      we.replace(doc.uri, new vscode.Range(at, at), text);
+      await vscode.workspace.applyEdit(we);
+      await vscode.window.showTextDocument(doc, { preview: false });
+    } catch {
+      log(`could not open the unsynced changes of ${rel}`);
+    }
   }
 
   function flush(b: Binding): void {
@@ -371,10 +467,11 @@ export function createController(vscode: VscodeApi, deps: ControllerDeps): Contr
     scratch.destroy();
     if (target === before) {
       Y.applyUpdate(b.edoc, pending, PULL);
+      pulled(b);
       render(b);
       return;
     }
-    apply(b, editsOf(delta, before, target), target, pending);
+    apply(b, editsOf(delta, before, target), target, pending, b.unpulled.length);
   }
 
   function editsOf(
@@ -409,8 +506,10 @@ export function createController(vscode: VscodeApi, deps: ControllerDeps): Contr
     edits: Edit[],
     expected: string,
     pending: Uint8Array | undefined,
+    pulledCount = 0,
   ): void {
-    const flight = pending === undefined ? { expected } : { expected, pending };
+    const flight =
+      pending === undefined ? { expected } : { expected, pending, pulled: pulledCount };
     b.inFlight = flight;
     const we = new vscode.WorkspaceEdit();
     for (const e of edits) {
@@ -445,9 +544,14 @@ export function createController(vscode: VscodeApi, deps: ControllerDeps): Contr
     if (flight === undefined) return;
     b.inFlight = undefined;
     b.failures = 0;
-    if (flight.pending !== undefined) Y.applyUpdate(b.edoc, flight.pending, PULL);
+    if (flight.pending !== undefined) {
+      Y.applyUpdate(b.edoc, flight.pending, PULL);
+      pulled(b, flight.pulled);
+    }
     b.synced = true;
-    // Never expected; if it happens the editor's text is what the user sees, so it wins.
+    b.rebase = undefined;
+    // After a reset the buffer may now hold the user's re-applied changes: they go out as one
+    // local edit. Otherwise never expected; the editor's text is what the user sees, so it wins.
     if (b.edoc.getText(TEXT).toString() !== b.doc.getText()) replaceLocal(b, b.doc.getText());
     render(b);
     scheduleFlush(b);
@@ -564,11 +668,18 @@ export function createController(vscode: VscodeApi, deps: ControllerDeps): Contr
         // old one is retired for that doc).
         const b = bindings.get(keyOf(f.sid, f.doc));
         if (b === undefined) return;
-        const agreed = b.base ?? b.edoc.getText(TEXT).toString();
+        // Not synced yet: the buffer still has the earlier round's base (or none on a first bind).
+        const prior = b.synced
+          ? { agreed: b.adoc.getText(TEXT).toString(), known: knownText(b) }
+          : b.rebase;
+        const rebase =
+          prior === undefined
+            ? undefined
+            : { ...prior, ...(f.h === undefined ? { hash: undefined } : { hash: f.h }) };
         clientId = newClientId();
         reasm.clear(keyOf(f.sid, f.doc));
         unbind(b, false);
-        bind(b.session, b.rel, b.doc, agreed);
+        bind(b.session, b.rel, b.doc, rebase);
         return;
       }
       case "error": {
@@ -598,11 +709,25 @@ export function createController(vscode: VscodeApi, deps: ControllerDeps): Contr
           log(`bad update for ${f.doc}`);
           return;
         }
-        b.base = b.ydoc.getText(TEXT).toString();
+        b.unpulled.push(bytes);
         if (!b.ready) {
           b.ready = true;
           initialSync(b);
         } else scheduleFlush(b);
+        return;
+      }
+      case "ack": {
+        // Answers in order to this binding's updates. Before the first state arrives a binding
+        // has sent none: an answer then is for an earlier binding of the same file.
+        const b = bindings.get(keyOf(f.sid, f.doc));
+        if (b === undefined || !b.ready) return;
+        const u = b.unacked.shift();
+        if (u === undefined) return;
+        if (f.ok) {
+          b.rev = f.rev;
+          Y.applyUpdate(b.adoc, u, PULL);
+        }
+        // A stale update stays out of adoc: it is part of the buffer's unconfirmed changes.
         return;
       }
       case "cur": {

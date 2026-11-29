@@ -162,14 +162,17 @@ export type CoeditFrame =
   | { t: "end"; sid: string }
   | { t: "peers"; sid: string; peers: CoeditPeer[] }
   | { t: "sv"; sid: string; doc: string; d: string }
-  /** Owner: this doc was rebuilt (compacted or restored); drop yours and ask again with `sv`. */
-  | { t: "reset"; sid: string; doc: string }
+  /** Owner: this doc was rebuilt (compacted or restored); drop yours and ask again with `sv`.
+   *  `h`: sha256 (hex) of the text the new doc was built with, so an editor re-applies its
+   *  unconfirmed edits only onto exactly the text it knew. */
+  | { t: "reset"; sid: string; doc: string; h?: string }
   | { t: "up"; sid: string; doc: string; d: string; part?: number; of?: number }
   | { t: "cur"; sid: string; doc: string; sel: Selection[]; who?: string; color?: number };
 
 const SID = /^[A-Za-z0-9_-]{22}$/;
 const LOGIN = /^[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){0,38}$/;
 const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+const SHA256_HEX = /^[0-9a-f]{64}$/;
 const PROJECT_KEY = /^[a-z0-9._-]+(?:\/[a-z0-9._-]+)+$/;
 const KICK: readonly string[] = ["kicked", "no-role", "rate"];
 const DENY: readonly string[] = ["ended", "not-invited", "no-role", "full", "unknown"];
@@ -263,10 +266,14 @@ export function parseCoeditFrame(text: string): CoeditFrame | undefined {
       return KICK.includes(o.reason)
         ? { t: "kicked", sid, reason: o.reason as KickReason }
         : undefined;
-    case "reset":
-      return keysAre(o, ["t", "sid", "doc"]) && isDoc(o.doc)
-        ? { t: "reset", sid, doc: o.doc }
+    case "reset": {
+      if (!isDoc(o.doc)) return undefined;
+      if (keysAre(o, ["t", "sid", "doc"])) return { t: "reset", sid, doc: o.doc };
+      if (!keysAre(o, ["t", "sid", "doc", "h"])) return undefined;
+      return typeof o.h === "string" && SHA256_HEX.test(o.h)
+        ? { t: "reset", sid, doc: o.doc, h: o.h }
         : undefined;
+    }
     case "sv":
       if (!keysAre(o, ["t", "sid", "doc", "d"]) || !isDoc(o.doc)) return undefined;
       return isB64(o.d, COEDIT_MAX_FRAME_BYTES) ? { t: "sv", sid, doc: o.doc, d: o.d } : undefined;

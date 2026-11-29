@@ -38,8 +38,9 @@ export class FakeDoc implements TextDocument {
   constructor(
     path: string,
     public text: string,
+    scheme = "file",
   ) {
-    this.uri = { scheme: "file", fsPath: path };
+    this.uri = { scheme, fsPath: path };
   }
   getText(): string {
     return this.text;
@@ -125,7 +126,10 @@ export function fakeVscode(opts: { files?: Record<string, string>; folders?: str
   const api: VscodeApi = {
     Range: FakeRange,
     WorkspaceEdit: FakeWorkspaceEdit,
-    Uri: { file: (path: string) => ({ scheme: "file", fsPath: path }) },
+    Uri: {
+      file: (path: string) => ({ scheme: "file", fsPath: path }),
+      from: ({ scheme, path }: { scheme: string; path: string }) => ({ scheme, fsPath: path }),
+    },
     workspace: {
       get textDocuments() {
         return docs.filter((d) => !d.isClosed);
@@ -136,7 +140,9 @@ export function fakeVscode(opts: { files?: Record<string, string>; folders?: str
       async applyEdit(edit) {
         const e = edit as FakeWorkspaceEdit;
         const versions = e.replaces.map((r) => {
-          const d = docs.find((x) => x.uri.fsPath === r.uri.fsPath && !x.isClosed);
+          const d = docs.find(
+            (x) => x.uri.scheme === r.uri.scheme && x.uri.fsPath === r.uri.fsPath && !x.isClosed,
+          );
           return { d, v: d?.version };
         });
         await (gate ?? Promise.resolve());
@@ -156,8 +162,16 @@ export function fakeVscode(opts: { files?: Record<string, string>; folders?: str
         return true;
       },
       async openTextDocument(uri) {
-        const existing = docs.find((d) => d.uri.fsPath === uri.fsPath && !d.isClosed);
+        const existing = docs.find(
+          (d) => d.uri.scheme === uri.scheme && d.uri.fsPath === uri.fsPath && !d.isClosed,
+        );
         if (existing) return existing;
+        if (uri.scheme === "untitled") {
+          const u = new FakeDoc(uri.fsPath, "", "untitled");
+          docs.push(u);
+          opened.fire(u);
+          return u;
+        }
         const text = files.get(uri.fsPath);
         if (text === undefined) throw new Error("ENOENT");
         const d = new FakeDoc(uri.fsPath, text);

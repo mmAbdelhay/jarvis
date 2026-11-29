@@ -3,11 +3,14 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   renameSync,
+  rmSync,
   statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { COEDIT_MAX_SYNC_BYTES, type Contact, type Role } from "@jarvis/core";
@@ -21,12 +24,13 @@ import {
   type CoeditDeps,
   type CoeditFs,
   createCoedit,
+  createNodeCoeditFs,
   type EditorPeer,
   nodeCoeditFs,
 } from "./collab-coedit.js";
 
 // Lets a test make Yjs throw once, as a crafted update could.
-const yjsFault = vi.hoisted(() => ({ apply: false, encode: false }));
+const yjsFault = vi.hoisted(() => ({ apply: false, encode: false, encodes: 0 }));
 vi.mock("yjs", async (load) => {
   const real = await load<typeof import("yjs")>();
   return {
@@ -39,6 +43,7 @@ vi.mock("yjs", async (load) => {
       return real.applyUpdate(...a);
     },
     encodeStateAsUpdate: (...a: Parameters<typeof real.encodeStateAsUpdate>) => {
+      yjsFault.encodes++;
       if (yjsFault.encode) {
         yjsFault.encode = false;
         throw new Error("boom");
@@ -1323,10 +1328,16 @@ describe("coedit host: fix round 2", () => {
       follow();
       const mine = e.bind(sid, "src/a.ts");
       churn(mine, round + 1);
-      const u = edit(bobDoc, (x) => {
-        x.insert(0, "b");
-        x.delete(0, 1);
-      });
+      // One transaction: the update carries bob's (fresh, after each reset) client id whole.
+      const u = edit(bobDoc, (x) =>
+        bobDoc.transact(() => {
+          x.insert(0, "b");
+          x.delete(0, 1);
+        }),
+      );
+      expect(Y.decodeUpdate(fromB64(u)).structs.map((st) => st.id.client)).toContain(
+        bobDoc.clientID,
+      );
       bob.deliver({ t: "up", sid, doc: "src/a.ts", d: u });
       t += 31_000;
       await vi.waitFor(() => expect(e.got.filter((f) => f.t === "reset").length).toBe(resets + 1), {
@@ -1432,7 +1443,7 @@ describe("coedit host: fix round 2", () => {
   });
 
   it("node fs: opens without following a final link and checks dev/ino", async () => {
-    const f = join(root, "src/a.ts");
+    const f = realpathSync(join(root, "src/a.ts"));
     const st = statSync(f);
     const id = { dev: st.dev, ino: st.ino };
     expect(new TextDecoder().decode(await nodeCoeditFs.readFile(f, id))).toBe("hello\n");
@@ -1448,6 +1459,44 @@ describe("coedit host: fix round 2", () => {
     ).rejects.toMatchObject({ code: "ECHANGED" });
     await nodeCoeditFs.writeAtomic(f, "yes\n", 0o644, id);
     expect(disk("src/a.ts")).toBe("yes\n");
+  });
+
+  it("P1a: a parent directory swapped for a link right after the open is caught", async () => {
+    // The fd is the checked file, but the path now resolves outside: nothing is read or written.
+    const real = realpathSync(root);
+    const f = join(real, "src/a.ts");
+    const st = statSync(f);
+    const id = { dev: st.dev, ino: st.ino };
+    const outside = realpathSync(mkdtempSync(join(tmpdir(), "coedit-out-")));
+    mkdirSync(join(outside, "src"));
+    writeFileSync(join(outside, "src/a.ts"), "SECRET\n");
+    let swap = true;
+    const racy = createNodeCoeditFs(async () => {
+      if (!swap) return;
+      swap = false;
+      renameSync(join(real, "src"), join(real, "src-moved"));
+      symlinkSync(join(outside, "src"), join(real, "src"));
+    });
+    await expect(racy.readFile(f, id)).rejects.toMatchObject({ code: "ECHANGED" });
+    // Same race on the write path: the outside file is untouched.
+    rmSync(join(real, "src"));
+    renameSync(join(real, "src-moved"), join(real, "src"));
+    swap = true;
+    await expect(racy.writeAtomic(f, "pwned\n", 0o644, id)).rejects.toMatchObject({
+      code: "ECHANGED",
+    });
+    expect(readFileSync(join(outside, "src/a.ts"), "utf8")).toBe("SECRET\n");
+    // A file swapped in place (new inode at the same path) after the open is caught too.
+    rmSync(join(real, "src"));
+    renameSync(join(real, "src-moved"), join(real, "src"));
+    const st2 = statSync(f);
+    const racy2 = createNodeCoeditFs(async (p) => {
+      renameSync(p, `${p}.old`);
+      writeFileSync(p, "other\n");
+    });
+    await expect(racy2.readFile(f, { dev: st2.dev, ino: st2.ino })).rejects.toMatchObject({
+      code: "ECHANGED",
+    });
   });
 });
 
@@ -1481,5 +1530,173 @@ describe("coedit participant: fix round 2", () => {
     expect(bob.status().joined[0]?.ready).toBe(false);
     fromAlice.deliver({ t: "up", sid, doc: "src/b.ts", ...(chunks.at(-1) as object) });
     expect(bob.status().joined[0]?.ready).toBe(true);
+  });
+});
+
+describe("coedit: fix round 3", () => {
+  const sha256 = (t: string) => createHash("sha256").update(t, "utf8").digest("hex");
+  const churnIn = (d: Y.Doc) =>
+    d.transact(() => {
+      const t = d.getText("t");
+      for (let i = 0; i < 40; i++) {
+        t.insert(0, "x");
+        t.delete(0, 1);
+      }
+    });
+
+  it("answers every editor update in order: ok when taken, not ok when stale", async () => {
+    const { c, sid } = await started({ compaction: { minBytes: 0 } });
+    const e = editor(c);
+    const ed = e.bind(sid, "src/a.ts");
+    e.pump();
+    ed.getText("t").insert(0, "a");
+    ed.getText("t").insert(0, "b");
+    const acks = () => e.got.filter((f) => f.t === "ack");
+    expect(acks()).toEqual([
+      { t: "ack", sid, doc: "src/a.ts", rev: expect.any(Number), ok: true },
+      { t: "ack", sid, doc: "src/a.ts", rev: expect.any(Number), ok: true },
+    ]);
+    expect((acks()[1]?.rev as number) > (acks()[0]?.rev as number)).toBe(true);
+    // A compaction retires this binding's client id: its next update is answered "stale".
+    churnIn(ed);
+    await vi.waitFor(() => expect(e.got.filter((f) => f.t === "reset")).toHaveLength(1));
+    const n = acks().length;
+    ed.getText("t").insert(0, "late");
+    expect(acks().slice(n)).toEqual([
+      { t: "ack", sid, doc: "src/a.ts", rev: expect.any(Number), ok: false },
+    ]);
+    const again = editor(c);
+    const d2 = again.bind(sid, "src/a.ts");
+    again.pump();
+    expect(d2.getText("t").toString()).toBe("bahello\n");
+  });
+
+  it("a reset carries the sha256 of the text the doc was rebuilt from, to editors and people", async () => {
+    const { c, bob, sid } = await started({ compaction: { minBytes: 0 } });
+    expect(await c.invite({ sid, login: "bob" })).toEqual({ ok: true });
+    bob.deliver({ t: "join", sid });
+    await vi.waitFor(() => expect(bob.of("joined")).toHaveLength(1));
+    const e = editor(c);
+    const ed = e.bind(sid, "src/a.ts");
+    e.pump();
+    ed.getText("t").insert(0, "hi ");
+    churnIn(ed);
+    await vi.waitFor(() => expect(e.got.filter((f) => f.t === "reset")).toHaveLength(1));
+    const h = sha256("hi hello\n");
+    expect(e.got.find((f) => f.t === "reset")).toEqual({ t: "reset", sid, doc: "src/a.ts", h });
+    expect(bob.of("reset")).toEqual([{ t: "reset", sid, doc: "src/a.ts", h }]);
+  });
+
+  it("participant: forwards the owner's reset hash to its editors and answers their updates", async () => {
+    const sid = "s".repeat(22);
+    const bob = make({
+      self: () => "bob",
+      projects: async () => [{ name: "m", path: root, key: KEY }],
+    });
+    contacts = [contact("alice", AM, { [KEY]: "chat" })];
+    const fromAlice = rawLink({ login: "alice", mbox: AM }, BM);
+    bob.attach(fromAlice.link);
+    const files = ["src/a.ts"];
+    fromAlice.deliver({ t: "invite", sid, project: KEY, files });
+    const joining = bob.join({ sid });
+    await vi.waitFor(() => expect(fromAlice.of("join")).toHaveLength(1));
+    fromAlice.deliver({ t: "joined", sid, files, color: 1, peers: [] });
+    expect(await joining).toEqual({ ok: true });
+    const a = new Y.Doc();
+    a.getText("t").insert(0, "hello\n");
+    fromAlice.deliver({ t: "up", sid, doc: "src/a.ts", d: toB64(Y.encodeStateAsUpdate(a)) });
+    const e = editor(bob);
+    const ed = e.bind(sid, "src/a.ts");
+    e.pump();
+    ed.getText("t").insert(0, "x");
+    expect(e.got.filter((f) => f.t === "ack")).toEqual([
+      { t: "ack", sid, doc: "src/a.ts", rev: expect.any(Number), ok: true },
+    ]);
+    const h = sha256("xhello\n");
+    fromAlice.deliver({ t: "reset", sid, doc: "src/a.ts", h });
+    expect(e.got.filter((f) => f.t === "reset")).toEqual([{ t: "reset", sid, doc: "src/a.ts", h }]);
+    // The old binding's client id is retired here too: its update is answered "stale".
+    ed.getText("t").insert(0, "y");
+    expect(e.got.filter((f) => f.t === "ack").at(-1)).toMatchObject({ ok: false });
+  });
+
+  it("join re-checks the inviter at accept time (still active, still at least chat)", async () => {
+    const sid = "s".repeat(22);
+    const bob = make({
+      self: () => "bob",
+      projects: async () => [{ name: "m", path: root, key: KEY }],
+    });
+    contacts = [contact("alice", AM, { [KEY]: "chat" })];
+    const fromAlice = rawLink({ login: "alice", mbox: AM }, BM);
+    bob.attach(fromAlice.link);
+    fromAlice.deliver({ t: "invite", sid, project: KEY, files: ["src/a.ts"] });
+    expect(bob.status().invitations).toHaveLength(1);
+    contacts = [contact("alice", AM, {})];
+    expect(await bob.join({ sid })).toEqual({ ok: false, reason: "not-invited" });
+    expect(fromAlice.of("join")).toEqual([]);
+    expect(bob.status().invitations).toEqual([]);
+    const sid2 = "t".repeat(22);
+    contacts = [contact("alice", AM, { [KEY]: "chat" })];
+    fromAlice.deliver({ t: "invite", sid: sid2, project: KEY, files: ["src/a.ts"] });
+    contacts = [{ ...contact("alice", AM, { [KEY]: "chat" }), state: "blocked" }];
+    expect(await bob.join({ sid: sid2 })).toEqual({ ok: false, reason: "not-invited" });
+    expect(fromAlice.of("join")).toEqual([]);
+  });
+
+  it("deletes the claims of retired client ids: another doc may then use the id", async () => {
+    const { c, bob, sid } = await started({ compaction: { minBytes: 0 } });
+    expect(await c.invite({ sid, login: "bob" })).toEqual({ ok: true });
+    bob.deliver({ t: "join", sid });
+    await vi.waitFor(() => expect(bob.of("joined")).toHaveLength(1));
+    const e = editor(c);
+    const ed = e.bind(sid, "src/a.ts");
+    e.pump();
+    const owners = ed.clientID;
+    churnIn(ed);
+    await vi.waitFor(() => expect(e.got.filter((f) => f.t === "reset")).toHaveLength(1));
+    // Bob happens to use that (now unclaimed) id on b.ts: taken, nobody is kicked.
+    const bDoc = participantDocs(bob.sent).get("src/b.ts") as Y.Doc;
+    bDoc.clientID = owners;
+    bob.deliver({ t: "up", sid, doc: "src/b.ts", d: edit(bDoc, (x) => x.insert(0, "B")) });
+    expect(bob.of("kicked")).toEqual([]);
+    await vi.waitFor(() => expect(disk("src/b.ts")).toBe("Bbee\n"));
+  });
+
+  it("rebuilds after a Yjs error at most once per doc every 10 s; failing sooner ends the session", async () => {
+    let t = 1_000_000;
+    const { c, sid } = await started({ now: () => t });
+    const throwOnce = () => {
+      const e = editor(c);
+      const ed = e.bind(sid, "src/a.ts");
+      e.pump();
+      yjsFault.apply = true;
+      ed.getText("t").insert(0, "x");
+    };
+    throwOnce();
+    expect(c.status().owned[0]?.problems).toEqual([{ file: "src/a.ts", reason: "error" }]);
+    t += 11_000;
+    throwOnce();
+    expect(c.status().owned).toHaveLength(1);
+    t += 5_000;
+    throwOnce();
+    await vi.waitFor(() => expect(c.status().owned).toEqual([]));
+    expect(notes.some((n) => n.includes("kept failing"))).toBe(true);
+  });
+
+  it("does not encode the full state at every poll while a compaction waits", async () => {
+    const t = 1_000_000;
+    const { c, sid } = await started({ now: () => t, compaction: { minBytes: 0 } });
+    const e = editor(c);
+    churnIn(e.bind(sid, "src/a.ts"));
+    await vi.waitFor(() => expect(e.got.filter((f) => f.t === "reset")).toHaveLength(1));
+    const e2 = editor(c);
+    const d2 = e2.bind(sid, "src/a.ts");
+    e2.pump();
+    churnIn(d2);
+    await new Promise((r) => setTimeout(r, 80));
+    const n = yjsFault.encodes;
+    await new Promise((r) => setTimeout(r, 200));
+    expect(yjsFault.encodes).toBe(n);
+    expect(e.got.filter((f) => f.t === "reset")).toHaveLength(1);
   });
 });

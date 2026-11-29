@@ -11,7 +11,7 @@
 // every update is decoded and refused unless it is plain text in the root Y.Text, under the doc
 // cap, made under a Yjs client id that sender owns. The role is re-read on every frame. No
 // Electron imports.
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { constants, type Stats } from "node:fs";
 import { lstat, open, realpath } from "node:fs/promises";
 import { isAbsolute, relative, sep } from "node:path";
@@ -85,6 +85,8 @@ const MAX_INVITATIONS_PER_CONTACT = 2;
 const RESYNC_INTERVAL_MS = 5_000;
 /** A doc is compacted at most this often. */
 const COMPACT_EVERY_MS = 30_000;
+/** After a Yjs error a doc is rebuilt at most this often; failing again sooner ends the session. */
+const RECOVER_EVERY_MS = 10_000;
 
 /** The identity a path had when it was checked: an open must land on this very file. */
 export type FileId = { dev: number; ino: number };
@@ -102,16 +104,23 @@ export type CoeditFs = {
   writeAtomic(p: string, data: string, mode: number, expect: FileId): Promise<void>;
 };
 
+const sha256Hex = (text: string): string => createHash("sha256").update(text, "utf8").digest("hex");
+
 const changedUnder = (): Error =>
   Object.assign(new Error("the file changed while it was opened"), { code: "ECHANGED" });
 
-/** Opens `p` with O_NOFOLLOW (where the platform has it) and checks that the descriptor is the
- *  file that was stat'ed: a path swapped between the check and the open is never used. */
-async function openChecked(p: string, expect: FileId) {
+/** Opens `p` (a real path) with O_NOFOLLOW where the platform has it, then checks the descriptor
+ *  against the file that was stat'ed AND against a fresh resolve of the path taken after the
+ *  open: a file or a parent directory swapped between the check and the open is never used. */
+async function openChecked(p: string, expect: FileId, afterOpen?: (p: string) => Promise<void>) {
   const fh = await open(p, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
   try {
+    await afterOpen?.(p);
     const st = await fh.stat();
     if (!st.isFile() || st.dev !== expect.dev || st.ino !== expect.ino) throw changedUnder();
+    if ((await realpath(p)) !== p) throw changedUnder();
+    const now = await lstat(p);
+    if (now.dev !== st.dev || now.ino !== st.ino) throw changedUnder();
     return fh;
   } catch (e) {
     await fh.close();
@@ -119,22 +128,27 @@ async function openChecked(p: string, expect: FileId) {
   }
 }
 
-export const nodeCoeditFs: CoeditFs = {
-  realpath: (p) => realpath(p),
-  lstat: (p) => lstat(p),
-  async readFile(p, expect) {
-    const fh = await openChecked(p, expect);
-    try {
-      return await fh.readFile();
-    } finally {
-      await fh.close();
-    }
-  },
-  async writeAtomic(p, data, mode, expect) {
-    await (await openChecked(p, expect)).close();
-    await writeFileAtomic(p, data, mode);
-  },
-};
+/** The real-disk CoeditFs. `afterOpen` runs right after each open (tests swap paths there). */
+export function createNodeCoeditFs(afterOpen?: (p: string) => Promise<void>): CoeditFs {
+  return {
+    realpath: (p) => realpath(p),
+    lstat: (p) => lstat(p),
+    async readFile(p, expect) {
+      const fh = await openChecked(p, expect, afterOpen);
+      try {
+        return await fh.readFile();
+      } finally {
+        await fh.close();
+      }
+    },
+    async writeAtomic(p, data, mode, expect) {
+      await (await openChecked(p, expect, afterOpen)).close();
+      await writeFileAtomic(p, data, mode);
+    },
+  };
+}
+
+export const nodeCoeditFs: CoeditFs = createNodeCoeditFs();
 
 export type CoeditProject = { name: string; path: string; key?: string };
 
@@ -288,6 +302,10 @@ type OwnedDoc = {
   compactedAt?: number;
   /** Compaction was due but waited for the 30 s spacing. */
   compactDue?: boolean;
+  /** Counts the doc's accepted updates; local editors get it in each `ack`. */
+  rev: number;
+  /** When a Yjs error last forced a rebuild. */
+  recoveredAt?: number;
 };
 
 type Person = {
@@ -333,7 +351,7 @@ type Invitation = {
   expiresAt: number;
 };
 
-type JoinedDoc = { doc: Y.Doc; size: SizeTracker; retired: Set<number> };
+type JoinedDoc = { doc: Y.Doc; size: SizeTracker; retired: Set<number>; rev: number };
 
 /** A session we joined as a participant: docs mirrored from the owner, never written to disk. */
 type Joined = {
@@ -731,6 +749,7 @@ export function createCoedit(deps: CoeditDeps): Coedit {
   function onOwnedUpdate(o: Owned, od: OwnedDoc, update: Uint8Array, origin: unknown): void {
     od.size.grew(update.byteLength);
     od.goodStale = true;
+    od.rev++;
     if (o.ended) return;
     const k = key(o.session.sid, od.rel);
     const frames = upFrames(o.session.sid, od.rel, update);
@@ -778,21 +797,23 @@ export function createCoedit(deps: CoeditDeps): Coedit {
     return doc;
   }
 
-  /** Retires the client ids of a doc's old lineage. Their claims stop counting toward the
-   *  64-claim limit (they stay owned, so nobody else may take them) unless another shared doc
-   *  still uses them; the daemon's own ids are dropped outright. */
-  function retire(o: Owned, od: OwnedDoc, old: Y.Doc): void {
-    const elsewhere = new Set<number>();
+  /** Client ids still present in a live shared doc of `o` (other than `skip`). */
+  function liveClients(o: Owned, skip?: OwnedDoc): Set<number> {
+    const ids = new Set<number>();
     for (const other of o.docs.values()) {
-      if (other === od || other.gone) continue;
-      for (const id of clientsOf(other.doc)) elsewhere.add(id);
+      if (other === skip || other.gone) continue;
+      for (const id of clientsOf(other.doc)) ids.add(id);
     }
+    return ids;
+  }
+
+  /** Retires the client ids of a doc's old lineage (updates still carrying them are stale for
+   *  this doc). Their claims are deleted, unless another shared doc still holds them. */
+  function retire(o: Owned, od: OwnedDoc, old: Y.Doc): void {
+    const elsewhere = liveClients(o, od);
     for (const id of clientsOf(old)) {
       od.retired.add(id);
-      const claim = o.claims.get(id);
-      if (claim === undefined || elsewhere.has(id)) continue;
-      if (claim.daemon) o.claims.delete(id);
-      else claim.released = true;
+      if (!elsewhere.has(id)) o.claims.delete(id);
     }
   }
 
@@ -826,15 +847,18 @@ export function createCoedit(deps: CoeditDeps): Coedit {
     od.goodStale = false;
     const sid = o.session.sid;
     const k = key(sid, od.rel);
+    // The hash of the text the new doc holds: an editor re-applies its unconfirmed changes only
+    // when its own confirmed text hashes the same (then the merge is exact).
+    const h = sha256Hex(textOf(doc).toString());
     for (const conn of editors) {
       if (!conn.subs.delete(k)) continue;
       conn.reasm.clear(k);
-      sendEditor(conn, { t: "reset", sid, doc: od.rel });
+      sendEditor(conn, { t: "reset", sid, doc: od.rel, h });
     }
     const frames = upFrames(sid, od.rel, od.good);
     for (const p of o.people.values()) {
       if (!seated(o, p)) continue;
-      sendLink(p.mbox, { t: "reset", sid, doc: od.rel });
+      sendLink(p.mbox, { t: "reset", sid, doc: od.rel, h });
       for (const f of frames) sendLink(p.mbox, f);
     }
     if (textOf(doc).toString() !== text) scheduleWrite(o, od);
@@ -844,6 +868,16 @@ export function createCoedit(deps: CoeditDeps): Coedit {
   /** After Yjs threw on a doc: rebuild it from its current text when that still reads (no edit
    *  already merged is lost), else from the last good state; either way the panel says so. */
   function recover(o: Owned, od: OwnedDoc): void {
+    const t = now();
+    if (od.recoveredAt !== undefined && t - od.recoveredAt < RECOVER_EVERY_MS) {
+      // Failing again this soon: rebuilding over and over helps nobody, so the session ends.
+      log(`${od.rel} keeps failing; ending the live session`);
+      o.problems.set(od.rel, "error");
+      deps.notify(`Your live session on ${o.project} ended: a shared file kept failing`);
+      void endOwned(o);
+      return;
+    }
+    od.recoveredAt = t;
     let readable = true;
     try {
       textOf(od.doc).toString();
@@ -858,7 +892,18 @@ export function createCoedit(deps: CoeditDeps): Coedit {
   /** Each poll tick: remember the doc as good, or compact it when history dominates (at most
    *  once per doc every 30 s). */
   function maintain(o: Owned, od: OwnedDoc): void {
-    if (od.gone || o.ended || (!od.goodStale && !od.compactDue)) return;
+    if (od.gone || o.ended) return;
+    const spaced = (t: number) =>
+      od.compactedAt === undefined || t - od.compactedAt >= compactEveryMs;
+    if (!od.goodStale) {
+      // Nothing changed since the last encode: the cached verdict stands until the spacing ends.
+      if (od.compactDue && spaced(now())) {
+        od.compactedAt = now();
+        od.compactDue = false;
+        rebuild(o, od, "text");
+      }
+      return;
+    }
     let enc: Uint8Array;
     try {
       enc = Y.encodeStateAsUpdate(od.doc);
@@ -869,7 +914,7 @@ export function createCoedit(deps: CoeditDeps): Coedit {
     od.size.set(enc.byteLength);
     const t = now();
     od.compactDue = needsCompaction(enc.byteLength, textOf(od.doc).length, compactMinBytes);
-    if (od.compactDue && (od.compactedAt === undefined || t - od.compactedAt >= compactEveryMs)) {
+    if (od.compactDue && spaced(t)) {
       od.compactedAt = t;
       od.compactDue = false;
       rebuild(o, od, "text");
@@ -1085,6 +1130,13 @@ export function createCoedit(deps: CoeditDeps): Coedit {
     for (const [sid, inv] of invitations) if (inv.expiresAt <= t) invitations.delete(sid);
   }
 
+  /** At accept time the inviter must still be an active contact, at the same mailbox, with at
+   *  least chat on the project (R-B4-5): a contact removed or demoted since is not joined. */
+  function inviterStillMay(inv: Invitation): boolean {
+    const c = activeContact(inv.ownerMbox);
+    return c !== undefined && decide(roleFor(c, inv.projectKey), "chat") === "allow";
+  }
+
   function onInvite(c: Contact, f: CoeditFrame & { t: "invite" }): void {
     if (joinedSessions.has(f.sid)) return;
     // R-B4-5: an active contact with at least chat on that project may invite us; joining is
@@ -1206,7 +1258,7 @@ export function createCoedit(deps: CoeditDeps): Coedit {
         const jd = j.docs.get(f.doc);
         if (jd === undefined) return;
         // The owner rebuilt this doc; its new full state follows.
-        replaceJoinedDoc(j, f.doc, jd);
+        replaceJoinedDoc(j, f.doc, jd, false, f.h);
         return;
       }
       case "up": {
@@ -1251,9 +1303,10 @@ export function createCoedit(deps: CoeditDeps): Coedit {
 
   function newJoinedDoc(j: Joined, rel: string, retired = new Set<number>()): JoinedDoc {
     const doc = new Y.Doc();
-    const jd: JoinedDoc = { doc, size: sizeTracker(doc), retired };
+    const jd: JoinedDoc = { doc, size: sizeTracker(doc), retired, rev: 0 };
     doc.on("update", (u: Uint8Array, origin: unknown) => {
       jd.size.grew(u.byteLength);
+      jd.rev++;
       onJoinedUpdate(j, rel, u, origin);
     });
     return jd;
@@ -1262,7 +1315,13 @@ export function createCoedit(deps: CoeditDeps): Coedit {
   /** Swaps a joined doc for an empty one and tells local editors to bind again. `resync` asks
    *  the owner for the full state (after our own copy broke); after an owner's `reset` the
    *  full state is already on its way. */
-  function replaceJoinedDoc(j: Joined, rel: string, old: JoinedDoc, resync = false): void {
+  function replaceJoinedDoc(
+    j: Joined,
+    rel: string,
+    old: JoinedDoc,
+    resync = false,
+    h?: string,
+  ): void {
     const retired = new Set(old.retired);
     if (!resync) for (const id of clientsOf(old.doc)) retired.add(id);
     old.doc.destroy();
@@ -1272,7 +1331,7 @@ export function createCoedit(deps: CoeditDeps): Coedit {
     for (const conn of editors) {
       if (!conn.subs.delete(k)) continue;
       conn.reasm.clear(k);
-      sendEditor(conn, { t: "reset", sid: j.sid, doc: rel });
+      sendEditor(conn, { t: "reset", sid: j.sid, doc: rel, ...(h === undefined ? {} : { h }) });
     }
     if (resync)
       sendLink(j.ownerMbox, { t: "sv", sid: j.sid, doc: rel, d: toB64(new Uint8Array([0])) });
@@ -1299,13 +1358,21 @@ export function createCoedit(deps: CoeditDeps): Coedit {
     if (f.t === "up") {
       const bytes = conn.reasm.push(k, f);
       if (bytes === undefined) return;
+      // Every complete update is answered, in order: taken (ok) or not (stale / refused).
+      const ack = (ok: boolean) =>
+        sendEditor(conn, { t: "ack", sid: j.sid, doc: f.doc, rev: jd.rev, ok });
       const check = bytes === "bad" ? undefined : checkUpdate(bytes);
       if (!check?.ok) {
+        ack(false);
         refuseEditor(conn, j.sid, f.doc, "refused");
         return;
       }
-      for (const id of check.clients) if (jd.retired.has(id)) return;
+      if ([...check.clients].some((id) => jd.retired.has(id))) {
+        ack(false);
+        return;
+      }
       if (!jd.size.fits((bytes as Uint8Array).byteLength, COEDIT_MAX_DOC_BYTES)) {
+        ack(false);
         refuseEditor(conn, j.sid, f.doc, "too-large");
         return;
       }
@@ -1314,7 +1381,9 @@ export function createCoedit(deps: CoeditDeps): Coedit {
         log("a local editor update broke the doc; resyncing");
         replaceJoinedDoc(j, f.doc, jd, true);
         conn.peer.close();
+        return;
       }
+      ack(true);
       return;
     }
     if (f.who !== undefined || f.color !== undefined) return;
@@ -1371,6 +1440,9 @@ export function createCoedit(deps: CoeditDeps): Coedit {
       const bytes = conn.reasm.push(k, f);
       if (bytes === undefined) return;
       const r = bytes === "bad" ? "refused" : applyFrom(o, od, bytes, o.session.owner, conn, conn);
+      // Every complete update is answered, in order: taken (ok) or not (stale / refused). A
+      // rebuild inside applyFrom sends its reset first; the editor ignores the answer then.
+      sendEditor(conn, { t: "ack", sid, doc: od.rel, rev: od.rev, ok: r === "ok" });
       if (r === "ok") {
         if (o.problems.delete(od.rel)) changed();
         return;
@@ -1603,6 +1675,7 @@ export function createCoedit(deps: CoeditDeps): Coedit {
           gone: false,
           chain: Promise.resolve(),
           retired: new Set<number>(),
+          rev: 0,
         } as Partial<OwnedDoc> as OwnedDoc;
         od.doc = newOwnedDoc(o, od, (d) => d.transact(() => textOf(d).insert(0, l.text), LOAD));
         od.size = sizeTracker(od.doc);
@@ -1679,6 +1752,10 @@ export function createCoedit(deps: CoeditDeps): Coedit {
       const inv = invitations.get(sid);
       if (inv === undefined) return { ok: false, reason: "no-invitation" };
       if (joinedSessions.has(sid)) return { ok: false, reason: "already" };
+      if (!inviterStillMay(inv)) {
+        invitations.delete(sid);
+        return { ok: false, reason: "not-invited" };
+      }
       const me = deps.self();
       if (me === undefined) return { ok: false, reason: "signed-out" };
       let projects: CoeditProject[];
@@ -1701,6 +1778,10 @@ export function createCoedit(deps: CoeditDeps): Coedit {
       }
       if (closed || invitations.get(sid) !== inv || joinedSessions.has(sid)) {
         return { ok: false, reason: "no-invitation" };
+      }
+      if (!inviterStillMay(inv)) {
+        invitations.delete(sid);
+        return { ok: false, reason: "not-invited" };
       }
       invitations.delete(sid);
       const j: Joined = {
@@ -1778,9 +1859,15 @@ export function createCoedit(deps: CoeditDeps): Coedit {
         },
         closed() {
           if (!editors.delete(conn)) return;
-          // The client ids this editor introduced stay the owner's but stop counting.
+          // The client ids this editor introduced are released: deleted when no live doc holds
+          // them, else kept as the owner's (so nobody else continues them) but not counted.
           for (const o of owned.values()) {
-            for (const claim of o.claims.values()) if (claim.via === conn) claim.released = true;
+            const live = liveClients(o);
+            for (const [id, claim] of o.claims) {
+              if (claim.via !== conn) continue;
+              if (live.has(id)) claim.released = true;
+              else o.claims.delete(id);
+            }
           }
           for (const k of conn.cursors) {
             const [sid, doc] = k.split("\0") as [string, string];

@@ -156,6 +156,8 @@ describe("parseCoeditFrame", () => {
     expect(p({ t: "peers", sid: SID, peers: [] })).toMatchObject({ t: "peers" });
     expect(p({ t: "sv", sid: SID, doc: "a", d: "AA==" })).toMatchObject({ t: "sv" });
     expect(p({ t: "reset", sid: SID, doc: "a" })).toEqual({ t: "reset", sid: SID, doc: "a" });
+    const h = "a".repeat(64);
+    expect(p({ t: "reset", sid: SID, doc: "a", h })).toEqual({ t: "reset", sid: SID, doc: "a", h });
     expect(p({ t: "up", sid: SID, doc: "a", d: "AAAA" })).toMatchObject({ t: "up" });
     expect(p({ t: "up", sid: SID, doc: "a", d: "AAAA", part: 0, of: 2 })).toMatchObject({
       part: 0,
@@ -177,6 +179,8 @@ describe("parseCoeditFrame", () => {
     ["extra key", JSON.stringify({ t: "join", sid: SID, x: 1 })],
     ["traversal doc", JSON.stringify({ t: "sv", sid: SID, doc: "../../etc/passwd", d: "AA==" })],
     ["reset with extra", JSON.stringify({ t: "reset", sid: SID, doc: "a", d: "AA==" })],
+    ["reset short hash", JSON.stringify({ t: "reset", sid: SID, doc: "a", h: "ab" })],
+    ["reset upper hash", JSON.stringify({ t: "reset", sid: SID, doc: "a", h: "A".repeat(64) })],
     ["reset traversal", JSON.stringify({ t: "reset", sid: SID, doc: "../a" })],
     ["git doc", JSON.stringify({ t: "up", sid: SID, doc: ".git/config", d: "AA==" })],
     ["bad base64", JSON.stringify({ t: "up", sid: SID, doc: "a", d: "!!!" })],

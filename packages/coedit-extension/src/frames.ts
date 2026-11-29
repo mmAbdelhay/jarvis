@@ -26,7 +26,10 @@ export type FromDaemon =
   | { t: "sessions"; sessions: EditorSession[] }
   | Extract<CoeditFrame, { t: "up" | "cur" | "end" | "reset" }>
   /** The daemon did not take this editor's edit to `doc` (it stays unshared). */
-  | { t: "error"; sid: string; doc: string; reason: EditRefusal };
+  | { t: "error"; sid: string; doc: string; reason: EditRefusal }
+  /** The daemon's answer to each complete `up` from this editor, in order: taken (`ok`, the
+   *  doc's revision after it) or dropped as stale (made against a doc since rebuilt). */
+  | { t: "ack"; sid: string; doc: string; rev: number; ok: boolean };
 
 export type EditRefusal = "too-large" | "claims" | "refused" | "error";
 const REFUSALS: readonly string[] = ["too-large", "claims", "refused", "error"];
@@ -96,6 +99,16 @@ export function parseFromDaemon(text: string): FromDaemon | undefined {
     if (!validateSharedPath(o.doc).ok || typeof o.reason !== "string") return undefined;
     if (!REFUSALS.includes(o.reason)) return undefined;
     return { t: "error", sid: o.sid, doc: o.doc as string, reason: o.reason as EditRefusal };
+  }
+  if (o.t === "ack") {
+    const keys = Object.keys(o);
+    if (keys.length !== 5 || !["t", "sid", "doc", "rev", "ok"].every((k) => k in o))
+      return undefined;
+    if (typeof o.sid !== "string" || !SID.test(o.sid) || !validateSharedPath(o.doc).ok)
+      return undefined;
+    if (typeof o.rev !== "number" || !Number.isSafeInteger(o.rev) || o.rev < 0) return undefined;
+    if (typeof o.ok !== "boolean") return undefined;
+    return { t: "ack", sid: o.sid, doc: o.doc as string, rev: o.rev, ok: o.ok };
   }
   const f = parseCoeditFrame(text);
   return f !== undefined && (f.t === "up" || f.t === "cur" || f.t === "end" || f.t === "reset")

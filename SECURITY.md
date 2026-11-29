@@ -185,7 +185,8 @@ Jarvis's editor with up to three contacts whose role on that project's key is
   per contact); an invitation is only taken from an active contact with at
   least `chat` on that project (joining it is the consent; the owner still needs
   `live-edit` from us for every frame), and notifies once per session and at
-  most once per contact every 30 seconds. A repeated join is ignored. A contact whose mailbox changed loses
+  most once per contact every 30 seconds; accepting it checks the inviter again.
+  A repeated join is ignored. A contact whose mailbox changed loses
   their seat, and nothing more goes to the old mailbox.
 - **What is shared**: only the files the owner picked (or had open), each a
   relative path inside the project (no `..`, no absolute path, nothing under
@@ -202,8 +203,14 @@ Jarvis's editor with up to three contacts whose role on that project's key is
   insert/delete churn stays bounded. A Yjs error on any remote update kicks the
   sender and rebuilds the document from its current text (or, when that cannot
   be read, its last good state), shown as a problem in the Live session panel;
-  rebuilt documents retire their old client ids, whose claims stop counting, and
-  editors put back edits made during the rebuild. Frames
+  rebuilt documents retire their old client ids (their claims are deleted). A
+  document is rebuilt after a Yjs error at most once every 10 seconds; failing
+  again sooner ends the session. Every local editor update is answered (taken or
+  stale), and a reset carries the SHA-256 of the text it was rebuilt from: an
+  editor re-applies its unconfirmed edits only when its confirmed text hashes the
+  same and the edits do not touch remote ones; otherwise it keeps the shared text
+  and puts the user's own text in an unsaved "Your unsynced changes" editor with
+  a warning, so nothing is dropped or duplicated silently. Frames
   are capped at 256 KiB and rate-limited (200 per second per contact; over it,
   a kick); cursors are relayed at most 20 per second per person, and state
   vectors answered at most once a second per person and file (a participant's
@@ -214,8 +221,8 @@ Jarvis's editor with up to three contacts whose role on that project's key is
   fsync, rename; the file's current mode kept), after checking the real path is
   still exactly the file shared at start. Every read and write opens the file
   with `O_NOFOLLOW` where the platform has it and checks the opened file's
-  device and inode against that check, so a path swapped in between is not
-  used. A directory swapped for a symlink
+  device and inode against that check and against a fresh resolve of the path
+  taken after the open, so a file or directory swapped in between is not used. A directory swapped for a symlink
   stops that file's sharing before anything is read or written through it. One
   file shared under two names is shared once. A participant's daemon never
   writes the shared text to its own disk; its editor does not open `.vscode/`,

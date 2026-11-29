@@ -66,7 +66,7 @@ export type TextDocumentWillSaveEvent = {
 export type VscodeApi = {
   Range: new (start: Position, end: Position) => Range;
   WorkspaceEdit: new () => WorkspaceEdit;
-  Uri: { file(path: string): Uri };
+  Uri: { file(path: string): Uri; from(parts: { scheme: string; path: string }): Uri };
   workspace: {
     readonly textDocuments: readonly TextDocument[];
     readonly workspaceFolders: readonly { uri: Uri }[] | undefined;
