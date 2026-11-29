@@ -5,9 +5,36 @@ import { type Contact, type ContactState, normalizeLogin, type Role } from "@jar
 
 // Bumped whenever a table shape changes; each bump adds a migration branch
 // in migrate() instead of dropping tables.
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 
-export type IssuedInvite = { nonce: string; exp: number; createdAt: number; consumedAt?: number };
+export type IssuedInvite = {
+  nonce: string;
+  exp: number;
+  createdAt: number;
+  consumedAt?: number;
+};
+
+export type OutboxEntry = {
+  id: number;
+  toMbox: string;
+  kind: string;
+  /** The serialized ctl message. */
+  payload: string;
+  createdAt: number;
+  attempts: number;
+};
+
+/** A verified contact-request waiting for the owner's decision. */
+export type PendingRequest = {
+  login: string;
+  displayLogin: string;
+  name?: string;
+  fp: string;
+  mbox: string;
+  publicSsh: string;
+  nonce: string;
+  receivedAt: number;
+};
 
 export type CollabStore = {
   contacts(): Contact[];
@@ -17,6 +44,18 @@ export type CollabStore = {
   setRole(login: string, projectId: string, role: Role | undefined): void;
   recordIssuedInvite(i: IssuedInvite): void;
   issuedInvite(nonce: string): IssuedInvite | undefined;
+  /** Marks the invite consumed; false when it is unknown or already consumed. */
+  consumeIssuedInvite(nonce: string, at: number): boolean;
+  enqueueOutbox(e: Omit<OutboxEntry, "id" | "attempts">): number;
+  outbox(): OutboxEntry[];
+  removeOutbox(id: number): void;
+  /** Removes every entry for `toMbox`, optionally only of one kind. */
+  removeOutboxFor(toMbox: string, kind?: string): void;
+  bumpOutboxAttempts(id: number): void;
+  pendingRequests(): PendingRequest[];
+  pendingRequest(login: string): PendingRequest | undefined;
+  putPendingRequest(r: PendingRequest): void;
+  deletePendingRequest(login: string): void;
   close(): void;
 };
 
@@ -30,7 +69,17 @@ type ContactRow = {
   addedAt: number;
 };
 type RoleRow = { login: string; projectId: string; role: string };
-type InviteRow = { nonce: string; exp: number; createdAt: number; consumedAt: number | null };
+type InviteRow = {
+  nonce: string;
+  exp: number;
+  createdAt: number;
+  consumedAt: number | null;
+};
+
+function toRequest(r: Omit<PendingRequest, "name"> & { name: string | null }): PendingRequest {
+  const { name, ...rest } = r;
+  return name === null ? rest : { ...rest, name };
+}
 
 function migrate(db: DatabaseSync): void {
   const row = db.prepare("PRAGMA user_version").get() as { user_version: number } | undefined;
@@ -60,6 +109,28 @@ function migrate(db: DatabaseSync): void {
           exp INTEGER NOT NULL,
           createdAt INTEGER NOT NULL,
           consumedAt INTEGER
+        );
+      `);
+    }
+    if (version < 2) {
+      db.exec(`
+        CREATE TABLE outbox (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          toMbox TEXT NOT NULL,
+          kind TEXT NOT NULL,
+          payload TEXT NOT NULL,
+          createdAt INTEGER NOT NULL,
+          attempts INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE pending_requests (
+          login TEXT PRIMARY KEY,
+          displayLogin TEXT NOT NULL,
+          name TEXT,
+          fp TEXT NOT NULL,
+          mbox TEXT NOT NULL,
+          publicSsh TEXT NOT NULL,
+          nonce TEXT NOT NULL,
+          receivedAt INTEGER NOT NULL
         );
       `);
     }
@@ -171,9 +242,75 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
         | InviteRow
         | undefined;
       if (!r) return undefined;
-      const inv: IssuedInvite = { nonce: r.nonce, exp: r.exp, createdAt: r.createdAt };
+      const inv: IssuedInvite = {
+        nonce: r.nonce,
+        exp: r.exp,
+        createdAt: r.createdAt,
+      };
       if (r.consumedAt !== null) inv.consumedAt = r.consumedAt;
       return inv;
+    },
+    consumeIssuedInvite(nonce, at) {
+      const r = db
+        .prepare("UPDATE issued_invites SET consumedAt = ? WHERE nonce = ? AND consumedAt IS NULL")
+        .run(at, nonce);
+      return Number(r.changes) === 1;
+    },
+    enqueueOutbox(e) {
+      const r = db
+        .prepare("INSERT INTO outbox (toMbox, kind, payload, createdAt) VALUES (?, ?, ?, ?)")
+        .run(e.toMbox, e.kind, e.payload, e.createdAt);
+      return Number(r.lastInsertRowid);
+    },
+    outbox() {
+      return db.prepare("SELECT * FROM outbox ORDER BY id ASC").all() as OutboxEntry[];
+    },
+    removeOutbox(id) {
+      db.prepare("DELETE FROM outbox WHERE id = ?").run(id);
+    },
+    removeOutboxFor(toMbox, kind) {
+      if (kind === undefined) db.prepare("DELETE FROM outbox WHERE toMbox = ?").run(toMbox);
+      else db.prepare("DELETE FROM outbox WHERE toMbox = ? AND kind = ?").run(toMbox, kind);
+    },
+    bumpOutboxAttempts(id) {
+      db.prepare("UPDATE outbox SET attempts = attempts + 1 WHERE id = ?").run(id);
+    },
+    pendingRequests() {
+      return (
+        db
+          .prepare("SELECT * FROM pending_requests ORDER BY receivedAt ASC, login ASC")
+          .all() as (Omit<PendingRequest, "name"> & { name: string | null })[]
+      ).map(toRequest);
+    },
+    pendingRequest(login) {
+      const r = db
+        .prepare("SELECT * FROM pending_requests WHERE login = ?")
+        .get(normalizeLogin(login)) as
+        | (Omit<PendingRequest, "name"> & { name: string | null })
+        | undefined;
+      return r ? toRequest(r) : undefined;
+    },
+    putPendingRequest(r) {
+      db.prepare(
+        `INSERT INTO pending_requests (login, displayLogin, name, fp, mbox, publicSsh, nonce, receivedAt)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(login) DO UPDATE SET
+           displayLogin = excluded.displayLogin, name = excluded.name, fp = excluded.fp,
+           mbox = excluded.mbox, publicSsh = excluded.publicSsh, nonce = excluded.nonce,
+           receivedAt = excluded.receivedAt`,
+      ).run(
+        normalizeLogin(r.login),
+        r.displayLogin,
+        r.name ?? null,
+        r.fp,
+        r.mbox,
+        r.publicSsh,
+        r.nonce,
+        r.receivedAt,
+      );
+    },
+    deletePendingRequest(login) {
+      db.prepare("DELETE FROM pending_requests WHERE login = ?").run(normalizeLogin(login));
     },
     close() {
       db.close();

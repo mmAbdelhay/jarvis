@@ -93,7 +93,9 @@ export function createInviteService(deps: {
       const self = deps.self();
       if (self && normalizeLogin(self.login) === login) return fail("self");
       const existing = deps.store.contact(login);
-      if (existing) return fail(existing.state === "blocked" ? "blocked" : "already-contact");
+      // A pending-incoming contact already asked us: their invite is how we approve.
+      if (existing && existing.state !== "pending-incoming")
+        return fail(existing.state === "blocked" ? "blocked" : "already-contact");
 
       let keys: string[];
       try {
