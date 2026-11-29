@@ -180,4 +180,64 @@ describe("rendezvous client", () => {
     expect(Math.max(...nonzero)).toBeLessThanOrEqual(40);
     expect(nonzero[3]).toBeGreaterThan(30);
   });
+
+  it("exposes state() with reason", async () => {
+    const c = mk(relay.url, a);
+    await waitReady(c);
+    expect(c.state().state).toBe("ready");
+    c.close();
+    expect(c.state()).toEqual({ state: "offline", reason: "closed" });
+  });
+
+  it("a throwing onState still reconnects; a throwing onDeliver does not crash", async () => {
+    const port = Number(new URL(relay.url).port);
+    const c = mk(relay.url, a);
+    const cb = mk(relay.url, b);
+    let readies = 0;
+    c.onState((s) => {
+      if (s === "ready") readies++;
+      throw new Error("boom");
+    });
+    cb.onDeliver(() => {
+      throw new Error("boom");
+    });
+    await waitReady(cb);
+    await until(() => readies === 1);
+    expect(await c.send(b.mbox, "x")).toBe("sent");
+    await relay.close();
+    relay = await startRelay(port);
+    await until(() => readies === 2);
+  });
+
+  it("slow-close backoff never jitters below maxMs/2", async () => {
+    const silent = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+    await new Promise((r) => silent.once("listening", r));
+    silent.on("connection", (ws) => ws.close(4003, "bad"));
+    const { port } = silent.address() as AddressInfo;
+    const delays: number[] = [];
+    const c = createRendezvousClient({
+      url: `ws://127.0.0.1:${port}/v1/mailbox`,
+      key: a,
+      backoff: { minMs: 10, maxMs: 40 },
+      random: () => 0,
+      setTimer: (fn, ms) => {
+        delays.push(ms);
+        return setTimeout(fn, 1);
+      },
+    });
+    clients.push(c);
+    await until(() => delays.length >= 2);
+    expect(Math.min(...delays)).toBeGreaterThanOrEqual(20);
+    c.close();
+    for (const ws of silent.clients) ws.terminate();
+    silent.close();
+  });
+
+  it("rejects oversize envelopes locally and bad urls at construction", async () => {
+    const c = mk(relay.url, a);
+    await waitReady(c);
+    await expect(c.send(b.mbox, "é".repeat(40000))).rejects.toThrow("too-large");
+    expect(() => createRendezvousClient({ url: "http://x/v1", key: a })).toThrow("bad-url");
+    expect(() => createRendezvousClient({ url: "nonsense", key: a })).toThrow("bad-url");
+  });
 });

@@ -8,10 +8,18 @@ export type RendezvousState = "connecting" | "ready" | "offline";
 export type IceServer = { urls: string | string[]; username?: string; credential?: string };
 
 export type RendezvousClient = {
+  /**
+   * Rejects "not-ready" when not connected and "too-large" over 64 KiB (UTF-8).
+   * "offline" is definitive only when the relay said so; when it comes from a
+   * dropped socket or a timeout, delivery is unknown, so callers must tolerate
+   * duplicates.
+   */
   send(to: string, envText: string): Promise<"sent" | "offline">;
   onDeliver(cb: (envText: string, fromMbox: string) => void): () => void;
   onState(cb: (state: RendezvousState, reason?: string) => void): () => void;
   iceServers(): IceServer[];
+  /** Current state (subscribing does not replay it). */
+  state(): { state: RendezvousState; reason?: string };
   close(): void;
 };
 
@@ -19,7 +27,6 @@ export type RendezvousClientOpts = {
   url: string;
   key: DeviceKey;
   WebSocketImpl?: typeof WebSocket;
-  now?: () => number;
   /** Uniform [0,1). Injected for tests. */
   random?: () => number;
   backoff?: { minMs: number; maxMs: number };
@@ -31,6 +38,7 @@ export type RendezvousClientOpts = {
   setTimer?: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>;
 };
 
+const MAX_ENV_BYTES = 65536;
 const CLOSE_REPLACED = 4001;
 // Auth / protocol / rate problems: retry only at the slowest cadence.
 const SLOW_CLOSES = new Set([4003, 4008, 4029, 4400]);
@@ -43,7 +51,14 @@ export function createRendezvousClient(opts: RendezvousClientOpts): RendezvousCl
   const connectTimeoutMs = opts.connectTimeoutMs ?? 15_000;
   const setTimer = opts.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
   // The signature binds to the host[:port] we dial.
-  const host = new URL(opts.url).host.toLowerCase();
+  let parsed: URL;
+  try {
+    parsed = new URL(opts.url);
+  } catch {
+    throw new Error("bad-url");
+  }
+  if (parsed.protocol !== "ws:" && parsed.protocol !== "wss:") throw new Error("bad-url");
+  const host = parsed.host.toLowerCase();
 
   const deliverCbs = new Set<(env: string, from: string) => void>();
   const stateCbs = new Set<(s: RendezvousState, reason?: string) => void>();
@@ -53,6 +68,7 @@ export function createRendezvousClient(opts: RendezvousClientOpts): RendezvousCl
   >();
 
   let state: RendezvousState = "offline";
+  let stateReason: string | undefined;
   let ice: IceServer[] = [];
   let ws: WebSocket | undefined;
   let retry: ReturnType<typeof setTimeout> | undefined;
@@ -61,7 +77,14 @@ export function createRendezvousClient(opts: RendezvousClientOpts): RendezvousCl
 
   const setState = (s: RendezvousState, reason?: string): void => {
     state = s;
-    for (const cb of [...stateCbs]) cb(s, reason);
+    stateReason = reason;
+    for (const cb of [...stateCbs]) {
+      try {
+        cb(s, reason);
+      } catch {
+        // a faulty subscriber must not break the connection loop
+      }
+    }
   };
 
   const failPending = (): void => {
@@ -74,13 +97,14 @@ export function createRendezvousClient(opts: RendezvousClientOpts): RendezvousCl
 
   const schedule = (slow: boolean): void => {
     const cap = slow ? maxMs : Math.min(maxMs, minMs * 2 ** attempt);
+    const floor = slow ? maxMs / 2 : 0;
     attempt = Math.min(attempt + 1, 30);
     retry = setTimer(
       () => {
         retry = undefined;
         connect();
       },
-      Math.floor(random() * cap),
+      Math.floor(floor + random() * (cap - floor)),
     );
   };
 
@@ -122,7 +146,13 @@ export function createRendezvousClient(opts: RendezvousClientOpts): RendezvousCl
         typeof msg.env === "string" &&
         typeof msg.fromMbox === "string"
       ) {
-        for (const cb of [...deliverCbs]) cb(msg.env, msg.fromMbox);
+        for (const cb of [...deliverCbs]) {
+          try {
+            cb(msg.env, msg.fromMbox);
+          } catch {
+            // ignore subscriber errors
+          }
+        }
       }
     });
     sock.on("close", (code: number) => {
@@ -136,8 +166,8 @@ export function createRendezvousClient(opts: RendezvousClientOpts): RendezvousCl
         setState("offline", "replaced");
         return;
       }
-      setState("offline", authed ? "disconnected" : "connect-failed");
       schedule(SLOW_CLOSES.has(code));
+      setState("offline", authed ? "disconnected" : "connect-failed");
     });
   }
 
@@ -145,6 +175,8 @@ export function createRendezvousClient(opts: RendezvousClientOpts): RendezvousCl
 
   return {
     send(to, envText) {
+      if (Buffer.byteLength(envText, "utf8") > MAX_ENV_BYTES)
+        return Promise.reject(new Error("too-large"));
       if (state !== "ready" || !ws) return Promise.reject(new Error("not-ready"));
       const id = randomBytes(16).toString("base64url");
       const sock = ws;
@@ -172,6 +204,7 @@ export function createRendezvousClient(opts: RendezvousClientOpts): RendezvousCl
       return () => stateCbs.delete(cb);
     },
     iceServers: () => ice,
+    state: () => ({ state, reason: stateReason }),
     close() {
       if (closed && !ws && !retry) return;
       closed = true;
