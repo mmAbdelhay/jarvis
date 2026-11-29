@@ -30,7 +30,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { homedir, hostname, networkInterfaces, tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { createBroadcaster, type Broadcaster, type PushSink } from "../broadcast.js";
 import { createHostLink, type DesktopHost } from "./host-link.js";
 import { faviconIntake, type FaviconIntake } from "./favicon-intake.js";
@@ -2113,9 +2113,11 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     }
   };
   /** A Jarvis session is running with this resolved config dir (any agent that shares it counts). */
-  const isConfigDirLive = (configDir: string): boolean =>
+  const isConfigDirLive = (configDir: string, projectPath?: string): boolean =>
     sessions.list().some((x) => {
       if (x.state === "done" || x.state === "dead") return false;
+      if (projectPath !== undefined && resolve(x.projectPath) !== resolve(projectPath))
+        return false;
       const agent = registry.get(x.agentId);
       if (agent === undefined) return false;
       const verdict = roomsAgents?.eligibility(agent);
@@ -2157,6 +2159,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     onLink: (link) => roomsTunnelHost.attach(link),
     roomsCtl: {
       join: (contact, project) => roomsHost.handleJoin(contact, project),
+      list: (contact, project) => roomsHost.roomsFor(contact, project),
       reply: (contact, msg) => roomsRemote?.onReply(contact, msg),
     },
     log: (line) => console.error(`[collab] ${line}`),
@@ -2173,7 +2176,11 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     // device-flow code from a signing-in status (remotePushPayload).
     push: (update) => {
       // A removed or blocked host contact must not keep a room proxy open.
-      if ("contacts" in update) void roomsMember.reconcile().catch(() => undefined);
+      if ("contacts" in update) {
+        void roomsMember.reconcile().catch(() => undefined);
+        // A removed or blocked host takes its rows, servers and cached history with it.
+        void roomsRemote?.reconcile().catch(() => undefined);
+      }
       // Host status in the room list follows presence and contacts.
       if ("contacts" in update || "presence" in update) roomsRemote?.refresh();
       broadcast.send("collab:update", update);
@@ -2207,6 +2214,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     agentList: () => registry.list(),
     isLive: isConfigDirLive,
     requestJoin: (mbox, project) => collab.requestRoomJoin(mbox, project),
+    requestList: (mbox, project) => collab.requestRoomList(mbox, project),
     online: async (login) => (await collab.presence())[login] === "online",
     local: {
       hosted: (key) => roomsHost.hosted(key),
@@ -2220,9 +2228,21 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   const roomsRemoteRef = roomsRemote;
   // A session ending frees its config dir: deferred installs run now, and the room list's
   // "restart agent" hint updates.
+  // Debounced: sessions change on every state flip.
+  let sessionsTimer: ReturnType<typeof setTimeout> | undefined;
   sessions.onChange(() => {
-    void roomsAgents?.retryDeferred().catch(() => undefined);
-    roomsRemoteRef.refresh();
+    clearTimeout(sessionsTimer);
+    sessionsTimer = setTimeout(() => {
+      void roomsAgents?.retryDeferred().catch(() => undefined);
+      roomsRemoteRef.refresh();
+    }, 750);
+    sessionsTimer.unref();
+  });
+  // A role lowered (or access withdrawn) tells the member at once, so it shows not-allowed
+  // instead of host-offline; queued when the contact is offline.
+  roomsHost.onRevoked((login, projectKey) => {
+    const c = collabStore.contact(login);
+    if (c?.state === "active") collab.notifyRoomDenied(c.mbox, projectKey, "no-role");
   });
   void roomsRemoteRef.restore().catch((error: unknown) => {
     console.error(`[collab] rooms restore failed: ${errorMessage(error)}`);

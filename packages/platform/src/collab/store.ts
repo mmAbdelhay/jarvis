@@ -56,8 +56,12 @@ export type RemoteRoomRow = {
   projectKey: string;
   team: string;
   memberName: string;
+  /** Empty once the host turned us away (`denied`). */
   token: string;
   joinedAt: number;
+  /** `denied`: the host no longer lets us in; the row stays so the status and cached history
+   *  survive a restart. */
+  status: "joined" | "denied";
 };
 
 /** One cached room message. `host` is "" for a room hosted here. */
@@ -115,6 +119,8 @@ export type CollabStore = {
   putRemoteRoom(r: RemoteRoomRow): void;
   /** Deletes every row of (host, project); the cached messages stay. */
   deleteRemoteRoom(hostLogin: string, projectKey: string): void;
+  /** Deletes every cached message of a host's rooms. */
+  deleteRoomMessages(host: string): void;
   /** Cached messages of a room after `since`, oldest first, at most `limit`. */
   roomMessages(host: string, roomId: string, since: number, limit: number): RoomMessageRow[];
   /** Upserts by seq, then keeps only the newest ROOM_MESSAGE_CACHE_MAX of that room. */
@@ -244,6 +250,7 @@ function migrate(db: DatabaseSync): void {
           memberName TEXT NOT NULL,
           token TEXT NOT NULL,
           joinedAt INTEGER NOT NULL,
+          status TEXT NOT NULL DEFAULT 'joined',
           PRIMARY KEY (hostLogin, projectKey, memberName)
         );
         CREATE TABLE room_messages (
@@ -521,17 +528,21 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
     },
     putRemoteRoom(r) {
       db.prepare(
-        `INSERT INTO remote_rooms (hostLogin, projectKey, team, memberName, token, joinedAt)
-         VALUES (?, ?, ?, ?, ?, ?)
+        `INSERT INTO remote_rooms (hostLogin, projectKey, team, memberName, token, joinedAt, status)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(hostLogin, projectKey, memberName) DO UPDATE SET
-           team = excluded.team, token = excluded.token, joinedAt = excluded.joinedAt`,
-      ).run(r.hostLogin, r.projectKey, r.team, r.memberName, r.token, r.joinedAt);
+           team = excluded.team, token = excluded.token, joinedAt = excluded.joinedAt,
+           status = excluded.status`,
+      ).run(r.hostLogin, r.projectKey, r.team, r.memberName, r.token, r.joinedAt, r.status);
     },
     deleteRemoteRoom(hostLogin, projectKey) {
       db.prepare("DELETE FROM remote_rooms WHERE hostLogin = ? AND projectKey = ?").run(
         hostLogin,
         projectKey,
       );
+    },
+    deleteRoomMessages(host) {
+      db.prepare("DELETE FROM room_messages WHERE host = ?").run(host);
     },
     roomMessages(host, roomId, since, limit) {
       return db

@@ -81,6 +81,14 @@ export type RoomsHost = {
   hosted(
     projectKey: string,
   ): Promise<{ team: string; members: string[]; rooms: HostedRoom[] } | undefined>;
+  /** The rooms a contact may see for a project (role and project re-checked now), for ctl room-list. */
+  roomsFor(
+    contact: Contact,
+    projectKey: string,
+  ): Promise<
+    | { ok: true; rooms: { id: string; lastSeq: number; closed: boolean; lastActivity: string }[] }
+    | { ok: false; reason: "no-role" | "no-project" }
+  >;
   /** Removes every member of `login` (on one project, or all) and emits `revoked` for each. */
   revoke(login: string, projectKey?: string): Promise<void>;
   /** Drops every stored member whose contact is gone, blocked, or below agent-chat on its project. */
@@ -280,6 +288,29 @@ export function createRoomsHost(deps: RoomsHostDeps): RoomsHost {
     return { name: useName, token };
   }
 
+  /** The agent id of our own read-only member (rooms:messages for this Jarvis's rooms). */
+  const VIEW_AGENT = "jarvis-rooms-view";
+
+  async function hosted(
+    projectKey: string,
+  ): Promise<{ team: string; members: string[]; rooms: HostedRoom[] } | undefined> {
+    const team = deps.store.partylineTeam(projectKey);
+    if (team === undefined) return undefined;
+    const members = deps.store
+      .partylineMembers()
+      // Our own reader of these rooms is plumbing, not a participant.
+      .filter((m) => m.team === team && !(m.login === null && m.agentId === VIEW_AGENT))
+      .map((m) => m.name);
+    const pl = running ?? (await starting?.catch(() => undefined));
+    let rooms: HostedRoom[] = [];
+    try {
+      rooms = (await pl?.listRooms?.(team)) ?? [];
+    } catch {
+      // the server is closing: no rooms to show
+    }
+    return { team, members, rooms };
+  }
+
   return {
     async ensureTeam(projectKey) {
       return (await ensure(projectKey)).team;
@@ -314,21 +345,31 @@ export function createRoomsHost(deps: RoomsHostDeps): RoomsHost {
       return { ok: true, team, members: [made] };
     },
 
-    async hosted(projectKey) {
-      const team = deps.store.partylineTeam(projectKey);
-      if (team === undefined) return undefined;
-      const members = deps.store
-        .partylineMembers()
-        .filter((m) => m.team === team)
-        .map((m) => m.name);
-      const pl = running ?? (await starting?.catch(() => undefined));
-      let rooms: HostedRoom[] = [];
-      try {
-        rooms = (await pl?.listRooms?.(team)) ?? [];
-      } catch {
-        // the server is closing: no rooms to show
+    hosted,
+
+    async roomsFor(contact, projectKey) {
+      if (closed) throw new Error("rooms-closed");
+      if (deps.off !== undefined) return { ok: false, reason: "no-project" };
+      if (!mayJoin(deps.store.contact(contact.login), projectKey)) {
+        return { ok: false, reason: "no-role" };
       }
-      return { team, members, rooms };
+      if (!(await deps.projects()).some((p) => p.key === projectKey)) {
+        return { ok: false, reason: "no-project" };
+      }
+      // A downgrade may have landed while the project list was read.
+      if (!mayJoin(deps.store.contact(contact.login), projectKey)) {
+        return { ok: false, reason: "no-role" };
+      }
+      const h = await hosted(projectKey);
+      return {
+        ok: true,
+        rooms: (h?.rooms ?? []).slice(0, 50).map((r) => ({
+          id: r.id,
+          lastSeq: r.lastSeq,
+          closed: r.closed !== null,
+          lastActivity: r.lastActivity,
+        })),
+      };
     },
 
     async revoke(login, projectKey) {

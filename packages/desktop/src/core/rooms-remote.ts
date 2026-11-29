@@ -6,7 +6,7 @@
 import type { AgentConfig, Contact } from "@jarvis/core";
 import { normalizeLogin } from "@jarvis/core";
 import type { CollabStore } from "@jarvis/platform";
-import type { RoomReply } from "./collab-peer.js";
+import type { RoomListEntry, RoomReply } from "./collab-peer.js";
 import type { HostedRoom } from "./rooms-host.js";
 
 export type RoomStatus = "ready" | "host-offline" | "not-allowed";
@@ -23,8 +23,11 @@ export type RoomsListEntry = {
     host: string;
     team: string;
     status: RoomStatus;
-    /** A session of one of our agents is live: "restart agent to pick up room changes". */
+    /** A session of one of our agents in this project is live: "restart agent to pick up room
+     *  changes". */
     restartAgents: boolean;
+    /** The host's rooms for this project as of its last answer (in memory); empty until then. */
+    rooms: RoomListEntry[];
   }[];
 };
 export type RoomsUpdate = { rooms: RoomsListEntry[] };
@@ -48,6 +51,7 @@ export type RoomsRemoteDeps = {
     | "remoteRooms"
     | "putRemoteRoom"
     | "deleteRemoteRoom"
+    | "deleteRoomMessages"
     | "roomMessages"
     | "putRoomMessages"
   >;
@@ -65,8 +69,10 @@ export type RoomsRemoteDeps = {
     prepareAgent(agentId: string, projectPath: string): Promise<unknown>;
   };
   agentList(): AgentConfig[];
-  /** True while a Jarvis session holds this (resolved) config dir. */
-  isLive(configDir: string): boolean;
+  /** True while a Jarvis session holds this (resolved) config dir in this project directory. */
+  isLive(configDir: string, projectPath: string): boolean;
+  /** collab.requestRoomList: sends ctl room-list to the contact's mailbox. */
+  requestList(mbox: string, project: string): Promise<void>;
   /** collab.requestRoomJoin: sends ctl room-join to the contact's mailbox. */
   requestJoin(mbox: string, project: string): Promise<void>;
   /** Presence: did that contact answer a ping recently. */
@@ -100,8 +106,12 @@ export type RoomsRemote = {
     roomId: string;
     since?: number;
   }): Promise<RoomMessagesResult>;
-  /** ctl room-join handler: the host's answer. Unsolicited answers are ignored. */
+  /** ctl answers from a host: room-joined and room-denied for a join we sent; room-rooms for a
+   *  room we joined; an unsolicited room-denied only for a room we hold a row for. Anything else
+   *  is ignored. */
   onReply(contact: Contact, msg: RoomReply): void;
+  /** Forgets hosts whose contact was removed or blocked: rows, servers, proxy and cached history. */
+  reconcile(): Promise<void>;
   /** At startup: servers and proxies for every stored remote room. */
   restore(): Promise<void>;
   /** Pushes the current list (a status may have changed). */
@@ -114,7 +124,14 @@ const PAGE = 200;
 const GUARD_TAG = "0.7.0";
 const MAX_TEXT = 8000;
 const MAX_BODY = 4 * 1024 * 1024;
-const MESSAGE = /^#(\d{1,15}) (\S{1,40}) ([a-z0-9][a-z0-9._-]{0,39}): ?(.*)$/;
+// Partyline's own notices come from "[board]"; member names cannot contain brackets.
+const MESSAGE = /^#(\d{1,15}) (\S{1,40}) (\[board\]|[a-z0-9][a-z0-9._-]{0,39}): ?(.*)$/;
+// C0/C1 controls (newline and tab stay), bidi marks and zero-width characters.
+const UNSAFE =
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: stripping them is the point
+  /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
+const cleanText = (text: string): string =>
+  Array.from(text.replace(UNSAFE, "")).slice(0, MAX_TEXT).join("");
 
 export const serverName = (team: string, hostLogin: string): string =>
   `rooms-${team}-${normalizeLogin(hostLogin)}`;
@@ -137,15 +154,16 @@ export function parseMessages(reply: string, since: number): RoomMessage[] {
       const at = Date.parse(m[2] ?? "");
       if (!Number.isSafeInteger(seq) || seq <= last || Number.isNaN(at)) continue;
       last = seq;
-      open = { seq, from: m[3] ?? "", text: m[4] ?? "", at };
+      open = { seq, from: m[3] === "[board]" ? "board" : (m[3] ?? ""), text: m[4] ?? "", at };
     } else if (open !== undefined && line.startsWith("    ")) {
       open.text += `\n${line.slice(4)}`;
-    } else if (line.startsWith("Last seq:") || line.startsWith("This room is closed")) {
+    } else {
+      // Any other line (the trailer, a blank line, something unindented) ends the message.
       finish();
     }
   }
   finish();
-  return out.slice(0, PAGE).map((x) => ({ ...x, text: x.text.slice(0, MAX_TEXT) }));
+  return out.slice(0, PAGE).map((x) => ({ ...x, text: cleanText(x.text) }));
 }
 
 async function readCapped(res: Response): Promise<string | undefined> {
@@ -178,9 +196,9 @@ export function createRoomsRemote(deps: RoomsRemoteDeps): RoomsRemote {
   const pairKey = (login: string, project: string): string => `${hostKey(login)}\0${project}`;
   type Pending = { resolve(o: JoinOutcome): void; timer: ReturnType<typeof setTimeout> };
   const pending = new Map<string, Pending>();
-  /** (host, project) the host turned us away from, or whose token it rejected. Kept in memory:
-   *  the cached messages stay readable and the status says not-allowed until a new join. */
-  const denied = new Map<string, { team: string }>();
+  /** The host's rooms per (host, project), from its last room-rooms (memory only). */
+  const listed = new Map<string, RoomListEntry[]>();
+  const lastAsked = new Map<string, number>();
   let closed = false;
 
   const projectsWithKey = async (): Promise<{ name: string; path: string; key: string }[]> =>
@@ -202,12 +220,18 @@ export function createRoomsRemote(deps: RoomsRemoteDeps): RoomsRemote {
     }
   }
 
-  function restartNeeded(projectKey: string, projects: { key: string }[]): boolean {
-    if (deps.agents === undefined || !projects.some((p) => p.key === projectKey)) return false;
-    return deps.agentList().some((agent) => {
-      const v = deps.agents?.eligibility(agent);
-      return v?.eligible === true && v.configDir !== undefined && deps.isLive(v.configDir);
-    });
+  /** A session of an eligible agent in this project is live: its config is stale until restart. */
+  function restartNeeded(projectKey: string, projects: { key: string; path: string }[]): boolean {
+    const agents = deps.agents;
+    if (agents === undefined) return false;
+    return projects
+      .filter((p) => p.key === projectKey)
+      .some((p) =>
+        deps.agentList().some((agent) => {
+          const v = agents.eligibility(agent);
+          return v.eligible && v.configDir !== undefined && deps.isLive(v.configDir, p.path);
+        }),
+      );
   }
 
   let lastPushed = "";
@@ -224,8 +248,18 @@ export function createRoomsRemote(deps: RoomsRemoteDeps): RoomsRemote {
       .catch((error: unknown) => log(`rooms: list failed: ${(error as Error).message}`));
   };
 
+  /** All rows of one (host, project): joined rows carry the token, a denied row has none. */
+  const rowsFor = (host: string, projectKey: string) =>
+    deps.store
+      .remoteRooms()
+      .filter((r) => hostKey(r.hostLogin) === hostKey(host) && r.projectKey === projectKey);
+  const joinedRow = (host: string, projectKey: string) =>
+    rowsFor(host, projectKey).find((r) => r.status === "joined");
+  const isDenied = (host: string, projectKey: string): boolean =>
+    rowsFor(host, projectKey).some((r) => r.status === "denied");
+
   async function statusOf(login: string, projectKey: string): Promise<RoomStatus> {
-    if (denied.has(pairKey(login, projectKey))) return "not-allowed";
+    if (isDenied(login, projectKey)) return "not-allowed";
     const c = deps.store.contact(login);
     if (c === undefined || c.state !== "active") return "not-allowed";
     return (await deps.online(c.login)) ? "ready" : "host-offline";
@@ -241,16 +275,13 @@ export function createRoomsRemote(deps: RoomsRemoteDeps): RoomsRemote {
       if (hosted !== undefined) entry.hosted = hosted;
       const seen = new Map<string, string>();
       for (const r of rows) if (r.projectKey === p.key) seen.set(hostKey(r.hostLogin), r.team);
-      for (const [k, d] of denied) {
-        const [host, project] = k.split("\0");
-        if (project === p.key && host !== undefined && !seen.has(host)) seen.set(host, d.team);
-      }
       for (const [host, team] of seen) {
         entry.remote.push({
           host,
           team,
           status: await statusOf(host, p.key),
           restartAgents: restartNeeded(p.key, projects),
+          rooms: listed.get(pairKey(host, p.key)) ?? [],
         });
       }
       rooms.push(entry);
@@ -258,21 +289,48 @@ export function createRoomsRemote(deps: RoomsRemoteDeps): RoomsRemote {
     return { rooms };
   }
 
-  /** The member row a read goes through, or undefined (then the cache is all there is). */
-  const rowFor = (host: string, projectKey: string) =>
-    deps.store
-      .remoteRooms()
-      .find((r) => hostKey(r.hostLogin) === hostKey(host) && r.projectKey === projectKey);
-
-  /** The host turned us away: forget the token and the servers; the cache stays. */
+  /** The host turned us away: forget the token and the servers; the row stays (status denied,
+   *  no token) so the status and the cached history survive a restart. */
   async function markNotAllowed(host: string, projectKey: string): Promise<void> {
-    const row = rowFor(host, projectKey);
-    const team = row?.team ?? denied.get(pairKey(host, projectKey))?.team ?? "";
-    denied.set(pairKey(host, projectKey), { team });
-    deps.store.deleteRemoteRoom(row?.hostLogin ?? host, projectKey);
+    const rows = rowsFor(host, projectKey);
+    const joined = rows.find((r) => r.status === "joined");
+    const team = joined?.team ?? rows[0]?.team ?? "";
+    const login = rows[0]?.hostLogin ?? deps.store.contact(host)?.login ?? host;
+    deps.store.deleteRemoteRoom(login, projectKey);
+    deps.store.putRemoteRoom({
+      hostLogin: login,
+      projectKey,
+      team,
+      memberName: joined?.memberName ?? "",
+      token: "",
+      joinedAt: joined?.joinedAt ?? deps.now(),
+      status: "denied",
+    });
+    listed.delete(pairKey(host, projectKey));
     if (team !== "") deps.agents?.removeServer(projectKey, serverName(team, host));
     await prepareAffected(projectKey);
     pushNow();
+  }
+
+  /** The JSON-RPC response with id 1, from a plain JSON body or an event stream. */
+  function rpcResult(
+    body: string,
+  ): { isError?: unknown; content?: { text?: unknown }[] } | undefined {
+    const frames = body
+      .split("\n")
+      .filter((l) => l.startsWith("data:"))
+      .map((l) => l.replace(/^data:\s*/, ""));
+    for (const frame of frames.length > 0 ? frames : [body]) {
+      try {
+        const json = JSON.parse(frame) as { id?: unknown; result?: unknown };
+        if (json.id === 1 && typeof json.result === "object" && json.result !== null) {
+          return json.result as { isError?: unknown; content?: { text?: unknown }[] };
+        }
+      } catch {
+        // not a JSON frame
+      }
+    }
+    return undefined;
   }
 
   async function post(
@@ -311,15 +369,12 @@ export function createRoomsRemote(deps: RoomsRemoteDeps): RoomsRemote {
       if (res.status !== 200) return { kind: "unreachable" };
       const body = await readCapped(res);
       if (body === undefined) return { kind: "unreachable" };
-      const data = body.split("\n").find((l) => l.startsWith("data:")) ?? body;
-      const json = JSON.parse(data.replace(/^data:\s*/, "")) as {
-        result?: { isError?: unknown; content?: { type?: unknown; text?: unknown }[] };
-      };
-      const first = json.result?.content?.[0];
-      if (json.result?.isError === true || typeof first?.text !== "string") {
+      const result = rpcResult(body);
+      const text = result?.content?.[0]?.text;
+      if (result === undefined || result.isError === true || typeof text !== "string") {
         return { kind: "unreachable" };
       }
-      return { kind: "ok", messages: parseMessages(first.text, since) };
+      return { kind: "ok", messages: parseMessages(text, since) };
     } catch {
       return { kind: "unreachable" };
     }
@@ -377,10 +432,9 @@ export function createRoomsRemote(deps: RoomsRemoteDeps): RoomsRemote {
       return { messages: cached("", input.roomId, since), stale: true, status: "host-offline" };
     }
     const scope = hostKey(input.host);
-    const row = rowFor(input.host, input.projectKey);
-    const wasDenied = denied.has(pairKey(input.host, input.projectKey));
+    const row = joinedRow(input.host, input.projectKey);
     if (row === undefined) {
-      if (!wasDenied) throw new Error("Not joined");
+      if (!isDenied(input.host, input.projectKey)) throw new Error("Not joined");
       return { messages: cached(scope, input.roomId, since), stale: true, status: "not-allowed" };
     }
     const { url } = await deps.member.ensureProxy(row.hostLogin);
@@ -396,37 +450,66 @@ export function createRoomsRemote(deps: RoomsRemoteDeps): RoomsRemote {
     return { messages: cached(scope, input.roomId, since), stale: true, status: "host-offline" };
   }
 
+  /** Asks each joined, online host for its rooms (at most every 30 s per host and project). */
+  async function requestLists(): Promise<void> {
+    const now = deps.now();
+    for (const r of deps.store.remoteRooms()) {
+      if (r.status !== "joined") continue;
+      const k = pairKey(r.hostLogin, r.projectKey);
+      const last = lastAsked.get(k);
+      if (last !== undefined && now - last < 30_000) continue;
+      const c = deps.store.contact(r.hostLogin);
+      if (c === undefined || c.state !== "active" || !(await deps.online(c.login))) continue;
+      lastAsked.set(k, now);
+      await deps.requestList(c.mbox, r.projectKey).catch(() => undefined);
+    }
+  }
+
   async function applyJoined(
     contact: Contact,
     msg: Extract<RoomReply, { t: "room-joined" }>,
   ): Promise<void> {
     const host = contact.login;
+    // One room identity per contact (the parser requires exactly one member).
     const first = msg.members[0];
     if (first === undefined) return;
-    const k = pairKey(host, msg.project);
-    denied.delete(k);
     deps.store.deleteRemoteRoom(host, msg.project);
-    for (const m of msg.members) {
-      deps.store.putRemoteRoom({
-        hostLogin: host,
-        projectKey: msg.project,
-        team: msg.team,
-        memberName: m.name,
-        token: m.token,
-        joinedAt: deps.now(),
-      });
-    }
+    deps.store.putRemoteRoom({
+      hostLogin: host,
+      projectKey: msg.project,
+      team: msg.team,
+      memberName: first.name,
+      token: first.token,
+      joinedAt: deps.now(),
+      status: "joined",
+    });
     const proxy = await deps.member.ensureProxy(host);
     deps.agents?.addServer(msg.project, serverName(msg.team, host), proxy.url, first.token);
     await prepareAffected(msg.project);
+    lastAsked.set(pairKey(host, msg.project), deps.now());
+    await deps.requestList(contact.mbox, msg.project).catch(() => undefined);
   }
 
   function onReply(contact: Contact, msg: RoomReply): void {
     if (closed) return;
     const k = pairKey(contact.login, msg.project);
+    if (msg.t === "room-rooms") {
+      // Only from a host we joined, and only for a room we still hold.
+      if (joinedRow(contact.login, msg.project) === undefined) return;
+      listed.set(k, msg.rooms);
+      pushNow();
+      return;
+    }
     const wait = pending.get(k);
-    // Only an answer to a join we sent.
-    if (wait === undefined) return;
+    if (wait === undefined) {
+      // Unsolicited: the host withdrew our access. Believed only for a room we hold a row for.
+      if (msg.t === "room-denied" && joinedRow(contact.login, msg.project) !== undefined) {
+        void markNotAllowed(contact.login, msg.project).catch((error: unknown) =>
+          log(`rooms: denial failed: ${(error as Error).message}`),
+        );
+      }
+      return;
+    }
     pending.delete(k);
     clearTimeout(wait.timer);
     void (async () => {
@@ -435,6 +518,7 @@ export function createRoomsRemote(deps: RoomsRemoteDeps): RoomsRemote {
         wait.resolve({ ok: false, reason: msg.reason });
         return;
       }
+      if (msg.t !== "room-joined") return;
       await applyJoined(contact, msg);
       wait.resolve({ ok: true });
       pushNow();
@@ -442,6 +526,16 @@ export function createRoomsRemote(deps: RoomsRemoteDeps): RoomsRemote {
       log(`rooms: join reply failed: ${(error as Error).message}`);
       wait.resolve({ ok: false, reason: "no-project" });
     });
+  }
+
+  async function forget(host: string, projectKey: string): Promise<void> {
+    const row = joinedRow(host, projectKey) ?? rowsFor(host, projectKey)[0];
+    deps.store.deleteRemoteRoom(row?.hostLogin ?? host, projectKey);
+    listed.delete(pairKey(host, projectKey));
+    lastAsked.delete(pairKey(host, projectKey));
+    if (row !== undefined && row.team !== "") {
+      deps.agents?.removeServer(projectKey, serverName(row.team, host));
+    }
   }
 
   return {
@@ -486,25 +580,35 @@ export function createRoomsRemote(deps: RoomsRemoteDeps): RoomsRemote {
 
     async leave({ projectKey, host }) {
       if (closed) return;
-      const row = rowFor(host, projectKey);
-      const team = row?.team ?? denied.get(pairKey(host, projectKey))?.team;
-      deps.store.deleteRemoteRoom(row?.hostLogin ?? host, projectKey);
-      denied.delete(pairKey(host, projectKey));
-      if (team !== undefined && team !== "") {
-        deps.agents?.removeServer(projectKey, serverName(team, host));
-      }
+      await forget(host, projectKey);
       // The proxy stays while any other project still uses this host.
-      const stillUsed =
-        deps.store.remoteRooms().some((r) => hostKey(r.hostLogin) === hostKey(host)) ||
-        [...denied.keys()].some((k) => k.startsWith(`${hostKey(host)}\0`));
+      const stillUsed = deps.store
+        .remoteRooms()
+        .some((r) => hostKey(r.hostLogin) === hostKey(host));
       if (!stillUsed) await deps.member.closeProxy(host).catch(() => undefined);
       await prepareAffected(projectKey);
       pushNow();
     },
 
+    async reconcile() {
+      if (closed) return;
+      const gone = new Set<string>();
+      for (const r of deps.store.remoteRooms()) {
+        const c = deps.store.contact(r.hostLogin);
+        if (c !== undefined && c.state !== "blocked") continue;
+        await forget(r.hostLogin, r.projectKey);
+        gone.add(`${hostKey(r.hostLogin)}\0${r.projectKey}`);
+        deps.store.deleteRoomMessages(hostKey(r.hostLogin));
+        await deps.member.closeProxy(r.hostLogin).catch(() => undefined);
+      }
+      for (const g of gone) await prepareAffected(g.split("\0")[1] ?? "");
+      if (gone.size > 0) pushNow();
+    },
+
     async restore() {
       const done = new Set<string>();
       for (const r of deps.store.remoteRooms()) {
+        if (r.status !== "joined") continue;
         const c = deps.store.contact(r.hostLogin);
         if (c === undefined || c.state !== "active") continue;
         try {
@@ -518,7 +622,11 @@ export function createRoomsRemote(deps: RoomsRemoteDeps): RoomsRemote {
       for (const key of done) await prepareAffected(key);
     },
 
-    refresh: pushNow,
+    refresh() {
+      if (closed) return;
+      void requestLists().catch(() => undefined);
+      pushNow();
+    },
 
     close() {
       closed = true;

@@ -1201,6 +1201,8 @@ describe("dispatch table: collab", () => {
     link: vi.fn(),
     isOnline: vi.fn(),
     requestRoomJoin: vi.fn(async () => undefined),
+    requestRoomList: vi.fn(async () => undefined),
+    notifyRoomDenied: vi.fn(),
   });
 
   it("collab:status reads the service", async () => {
@@ -1265,6 +1267,7 @@ describe("dispatch table: collab", () => {
       messages: vi.fn(async () => ({ messages: [], stale: false, status: "ready" as const })),
       onReply: vi.fn(),
       restore: vi.fn(async () => undefined),
+      reconcile: vi.fn(async () => undefined),
       refresh: vi.fn(),
       close: vi.fn(),
     });

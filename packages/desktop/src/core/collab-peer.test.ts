@@ -1307,6 +1307,7 @@ describe("room join over ctl", () => {
       bad({ team: "j-0123456789AB" }),
       bad({ members: [] }),
       bad({ members: "x" }),
+      bad({ members: Array.from({ length: 2 }, (_, i) => ({ name: `m${i}`, token })) }),
       bad({ members: Array.from({ length: 9 }, (_, i) => ({ name: `m${i}`, token })) }),
       bad({ members: m({ name: "Bob" }) }),
       bad({ members: m({ name: "-bob" }) }),
@@ -1325,11 +1326,43 @@ describe("room join over ctl", () => {
     ]) {
       expect(parseCtl(text as string)).toBeUndefined();
     }
-    expect(
-      parseCtl(
-        bad({ members: Array.from({ length: 8 }, (_, i) => ({ name: `m${i}`, token })) }) as string,
-      ),
-    ).toBeDefined();
+  });
+
+  it("parses room-list and room-rooms strictly", () => {
+    const id = "ab".repeat(16);
+    const entry = { id, lastSeq: 3, closed: false, lastActivity: "2026-11-29T10:00:00.000Z" };
+    const rooms = { t: "room-rooms", project, rooms: [entry] };
+    expect(parseCtl(JSON.stringify({ t: "room-list", project }))).toEqual({
+      t: "room-list",
+      project,
+    });
+    expect(parseCtl(JSON.stringify(rooms))).toEqual(rooms);
+    expect(parseCtl(JSON.stringify({ ...rooms, rooms: [] }))).toBeDefined();
+    const many = Array.from({ length: 51 }, () => entry);
+    const badRooms = (over: Record<string, unknown>) => ({
+      ...rooms,
+      rooms: [{ ...entry, ...over }],
+    });
+    for (const j of [
+      { t: "room-list", project, extra: 1 },
+      { t: "room-list", project: "nope" },
+      { ...rooms, rooms: many },
+      { ...rooms, rooms: "x" },
+      { ...rooms, extra: 1 },
+      badRooms({ id: "AB".repeat(16) }),
+      badRooms({ id: "ab" }),
+      badRooms({ lastSeq: -1 }),
+      badRooms({ lastSeq: 1.5 }),
+      badRooms({ lastSeq: "1" }),
+      badRooms({ closed: 0 }),
+      badRooms({ lastActivity: "x".repeat(41) }),
+      badRooms({ lastActivity: "not a date" }),
+      badRooms({ extra: 1 }),
+      { ...rooms, project: "x".repeat(201) },
+    ]) {
+      expect(parseCtl(JSON.stringify(j))).toBeUndefined();
+    }
+    expect(parseCtl(JSON.stringify({ ...rooms, rooms: many.slice(0, 50) }))).toBeDefined();
   });
 
   it("carries room-join to the host and the reply back; a denial too", async () => {
@@ -1456,7 +1489,10 @@ describe("room join end to end over real ctl and the tunnel", () => {
     let remote: RoomsRemote | undefined;
     const a = await mk(net, "alice", {
       onLink: (l) => tunnel?.attach(l),
-      roomsCtl: { join: (c, p) => (host as NonNullable<typeof host>).handleJoin(c, p) },
+      roomsCtl: {
+        join: (c, p) => (host as NonNullable<typeof host>).handleJoin(c, p),
+        list: (c, p) => (host as NonNullable<typeof host>).roomsFor(c, p),
+      },
     });
     hostStore = a.store;
     host = rooms();
@@ -1483,6 +1519,7 @@ describe("room join end to end over real ctl and the tunnel", () => {
       agentList: () => [{ id: "claude", command: "claude" }],
       isLive: () => false,
       requestJoin: (mbox, p) => b.svc.requestRoomJoin(mbox, p),
+      requestList: (mbox, p) => b.svc.requestRoomList(mbox, p),
       online: async () => true,
       local: { hosted: async () => undefined, viewerToken: async () => "", port: () => undefined },
       push: () => undefined,
@@ -1526,6 +1563,41 @@ describe("room join end to end over real ctl and the tunnel", () => {
       });
       expect(res.status).toBe(200);
       await res.text();
+
+      // The host's rooms arrive over room-list/room-rooms.
+      const created = await fetch(`http://127.0.0.1:${host.port()}/mcp`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${added[0]?.token}`,
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "create_room", arguments: {} },
+        }),
+      });
+      const roomId = /[0-9a-f]{32}/.exec(await created.text())?.[0];
+      clock.t += 31_000;
+      remote.refresh();
+      await vi.waitFor(async () =>
+        expect((await remote?.list())?.rooms[0]?.remote[0]?.rooms.map((r) => r.id)).toEqual([
+          roomId,
+        ]),
+      );
+
+      // Lowering the role: the host tells the member, whose status turns not-allowed.
+      host.onRevoked((login, key) => {
+        const c = a.store.contact(login);
+        if (c) a.svc.notifyRoomDenied(c.mbox, key, "no-role");
+      });
+      a.store.setRole("bob", project, undefined);
+      await host.reconcile();
+      await vi.waitFor(async () =>
+        expect((await remote?.list())?.rooms[0]?.remote[0]?.status).toBe("not-allowed"),
+      );
     } finally {
       remote.close();
       await member.close();

@@ -47,6 +47,17 @@ In **Settings → Collaboration**:
   approves. You must be signed in to add someone.
 - **Contacts** lists everyone, with **Remove** and **Block**.
 
+## Rooms
+
+A contact whose role on a project is `agent-chat` or higher can join that
+project's rooms (a partyline server on your machine, loopback only). Joining
+and leaving are done on the laptop; a paired phone can list rooms and read
+their messages but not join or leave. In this version every agent of a contact
+shares one room identity and posts as `<login>-agent`. If you lower or remove a
+contact's role, their agents lose access at once and their Jarvis shows the room
+as not allowed (the history they already read stays readable). An agent that is
+already running keeps its old room list until you restart it.
+
 ## Rendezvous
 
 Two Jarvis installs find each other through a small **rendezvous** relay. It

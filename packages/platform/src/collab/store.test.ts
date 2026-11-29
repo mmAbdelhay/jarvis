@@ -51,10 +51,14 @@ describe("collab sqlite store", () => {
       memberName: "me",
       token: "a".repeat(64),
       joinedAt: 1,
+      status: "joined",
     });
     s.deleteRemoteRoom("h", "github.com/a/b");
     expect(s.remoteRooms()).toEqual([]);
     expect(s.roomMessages("h", "r", 0, 5000)).toHaveLength(ROOM_MESSAGE_CACHE_MAX);
+    s.deleteRoomMessages("h");
+    expect(s.roomMessages("h", "r", 0, 5000)).toEqual([]);
+    expect(s.roomMessages("", "r", 0, 10)).toHaveLength(1);
     s.close();
   });
 
@@ -305,6 +309,7 @@ describe("collab sqlite store", () => {
           memberName: "me-agent",
           token: "f".repeat(64),
           joinedAt: 3,
+          status: "joined",
         });
         expect(s.remoteRooms()).toHaveLength(1);
         s.putRoomMessages([{ host: "h", roomId: "r", seq: 1, sender: "x", text: "hi", at: 4 }]);

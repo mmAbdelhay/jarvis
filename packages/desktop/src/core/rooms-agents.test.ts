@@ -3,7 +3,9 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  rmSync,
   statSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -243,6 +245,23 @@ describe("prepareAgent", () => {
     expect(live.ra.cachedArgs(live.agents["acme"] as AgentConfig, "/p")).toEqual([]);
     ra.close();
     live.ra.close();
+  });
+
+  it("cachedArgs returns [] at once when the guard file is removed or settings.json changed, and prepares again", async () => {
+    const { ra, agents, installGuard, configDir } = setup({ guardOk: true });
+    const acme = agents["acme"] as AgentConfig;
+    mkdirSync(join(configDir, "partyline"), { recursive: true });
+    writeFileSync(join(configDir, "partyline", "room-guard.mjs"), "x");
+    writeFileSync(join(configDir, "settings.json"), "{}");
+    await ra.prepareAgent("acme", "/p");
+    expect(ra.cachedArgs(acme, "/p")).toContain("--mcp-config");
+    rmSync(join(configDir, "partyline", "room-guard.mjs"));
+    expect(ra.cachedArgs(acme, "/p")).toEqual([]);
+    await vi.waitFor(() => expect(installGuard.mock.calls.length).toBeGreaterThanOrEqual(2));
+    await vi.waitFor(() => expect(ra.cachedArgs(acme, "/p")).toContain("--mcp-config"));
+    utimesSync(join(configDir, "settings.json"), new Date(), new Date(Date.now() + 5000));
+    expect(ra.cachedArgs(acme, "/p")).toEqual([]);
+    ra.close();
   });
 
   it("does nothing after close, and an in-flight prepare starts no watcher", async () => {

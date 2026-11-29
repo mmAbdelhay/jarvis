@@ -1,7 +1,7 @@
 // Agent wiring for rooms: which agents may carry the guard (R-A1-2), the guard install plus MCP
 // config for them, and the approval watcher that turns the guard's log into notifications.
 // No Electron imports; the platform arrives as a parameter.
-import { type FSWatcher, watch } from "node:fs";
+import { existsSync, type FSWatcher, statSync, watch } from "node:fs";
 import { mkdir, open, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
@@ -104,6 +104,15 @@ export function createRoomsAgents(deps: RoomsAgentsDeps): RoomsAgents {
   const extra = new Map<string, Map<string, { url: string; token: string }>>();
   const cache = new Map<string, string[]>();
   const cacheDirs = new Map<string, string>();
+  /** What the guard looked like when the args were prepared: cachedArgs compares it, synchronously. */
+  const fingerprints = new Map<string, { files: string[]; settingsMtime: number | undefined }>();
+  const mtimeOf = (file: string): number | undefined => {
+    try {
+      return statSync(file).mtimeMs;
+    } catch {
+      return undefined;
+    }
+  };
   /** Prepares that returned `agent-live`: run again once no session holds the config dir. */
   const deferred = new Map<string, { agentId: string; projectPath: string; configDir: string }>();
   let lastRevalidate = 0;
@@ -216,6 +225,14 @@ export function createRoomsAgents(deps: RoomsAgentsDeps): RoomsAgents {
     const args = ["--mcp-config", file];
     cache.set(ck, args);
     cacheDirs.set(ck, configDir);
+    // The guard files present now (the guard and, on Windows, its wrapper) must stay present.
+    const guardFiles = ["room-guard.mjs", "run-guard.cmd"]
+      .map((f) => join(configDir, "partyline", f))
+      .filter((f) => existsSync(f));
+    fingerprints.set(ck, {
+      files: guardFiles,
+      settingsMtime: mtimeOf(join(configDir, "settings.json")),
+    });
     deferred.delete(ck);
     return { args };
   }
@@ -269,12 +286,32 @@ export function createRoomsAgents(deps: RoomsAgentsDeps): RoomsAgents {
     },
     removeServer: (projectKey, name) => void extra.get(projectKey)?.delete(name),
     cachedArgs(agent, projectPath) {
-      const hit = cache.get(cacheKey(agent.id, projectPath));
-      if (hit !== undefined && !closed && Date.now() - lastRevalidate > 5000) {
+      const ck = cacheKey(agent.id, projectPath);
+      const hit = cache.get(ck);
+      if (hit === undefined) return [];
+      // Cheap and synchronous: a guard file gone, or settings.json touched since the prepare
+      // (the hooks may have been edited out), means the cached args can no longer be trusted.
+      const fp = fingerprints.get(ck);
+      const dir = cacheDirs.get(ck);
+      if (
+        fp !== undefined &&
+        dir !== undefined &&
+        (fp.files.some((f) => !existsSync(f)) ||
+          mtimeOf(join(dir, "settings.json")) !== fp.settingsMtime)
+      ) {
+        cache.delete(ck);
+        cacheDirs.delete(ck);
+        fingerprints.delete(ck);
+        if (!closed) {
+          void prepareAgent(agent.id, projectPath).catch(() => undefined);
+        }
+        return [];
+      }
+      if (!closed && Date.now() - lastRevalidate > 5000) {
         lastRevalidate = Date.now();
         void revalidate().catch(() => undefined);
       }
-      return hit ?? [];
+      return hit;
     },
     retryDeferred,
     revalidate,

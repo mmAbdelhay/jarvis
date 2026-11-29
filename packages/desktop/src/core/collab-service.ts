@@ -88,6 +88,8 @@ export type CollabService = {
   isOnline(link: PeerLink): boolean;
   /** Sends room-join to a contact's Jarvis (the member side of the join exchange). */
   requestRoomJoin(mbox: string, project: string): Promise<void>;
+  requestRoomList(mbox: string, project: string): Promise<void>;
+  notifyRoomDenied(mbox: string, project: string, reason: "no-role" | "no-project"): void;
 };
 
 export type CollabServiceDeps = {
@@ -555,6 +557,8 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
     link: (mbox) => peer.link(mbox),
     isOnline: (link) => peer.isOnline(link),
     requestRoomJoin: (mbox, project) => peer.requestRoomJoin(mbox, project),
+    requestRoomList: (mbox, project) => peer.requestRoomList(mbox, project),
+    notifyRoomDenied: (mbox, project, reason) => peer.notifyRoomDenied(mbox, project, reason),
     async stop() {
       peer.stop();
       await peer.drain();
