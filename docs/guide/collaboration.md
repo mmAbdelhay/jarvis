@@ -50,8 +50,9 @@ In **Settings → Collaboration**:
 Signing in asks for two permissions, `read:user` and `write:ssh_signing_key`.
 Jarvis creates a keypair on this machine and uploads only the **public** half,
 as an SSH *signing* key (not an authentication key: it cannot be used to log in
-or push) titled `Jarvis <hostname> <8 chars>`, where the last part is the start
-of the key's fingerprint. Invites are signed with the private half, and anyone
+or push) titled `Jarvis <hostname> <8 chars>`, where the last part is the
+first 8 hex characters of this device's mailbox id (an internal identifier, not
+the fingerprint). Invites are signed with the private half, and anyone
 checking an invite fetches your public signing keys from GitHub to verify it.
 
 ## Where the data lives
@@ -60,7 +61,7 @@ checking an invite fetches your public signing keys from GitHub to verify it.
 |---|---|
 | Device key (private) | `~/.config/jarvis/collab/device-key.pem`, mode 0600 |
 | GitHub token | `~/.config/jarvis/collab/github-token.json`, mode 0600 |
-| Contacts and issued invites | `~/.config/jarvis/collab/collab.db` |
+| Contacts and issued invites | `~/.config/jarvis/collab.db` (next to `jarvis.yaml`, not inside `collab/`) |
 
 Signing out deletes the token. The device key stays so the same key is reused
 the next time you sign in.
@@ -69,7 +70,9 @@ the next time you sign in.
 
 Each Jarvis install has its own key. To cut one off, delete its key on GitHub:
 **Settings → SSH and GPG keys → Signing keys**, then delete the entry titled
-`Jarvis <hostname> <8 chars>`. Invites that device issued stop verifying
+`Jarvis <hostname> <8 chars>`. If you have several Jarvis keys, match the one
+whose fingerprint equals the `SHA256:…` shown next to your login in Settings →
+Collaboration; GitHub lists the same fingerprint beside each key. Invites that device issued stop verifying
 immediately; anyone who pastes one sees "This invite's key isn't on @login's
 GitHub account any more." To revoke the OAuth App's access to your account as
 well, remove it under **Settings → Applications → Authorized OAuth Apps**.

@@ -285,3 +285,29 @@ describe("dispose", () => {
     expect(root.textContent).not.toContain("collab.githubClientId");
   });
 });
+
+describe("fix round 1", () => {
+  it("falls back to 'that person' for an invalid claimed login", async () => {
+    const { api } = await mount(signedIn);
+    api.collabPreviewInvite.mockResolvedValueOnce({ ok: false, reason: "unknown-key" } as never);
+    const payload = btoa(JSON.stringify({ login: "bad login<b>" })).replace(/=+$/, "");
+    (root.querySelector("input") as HTMLInputElement).value = `jarvis://invite#${payload}.sig`;
+    button("Check").click();
+    await flush();
+    expect(root.textContent).toContain("isn't on that person's GitHub");
+  });
+
+  it("keeps long status errors and clears the inline error on the next action", async () => {
+    const long = "e".repeat(200);
+    const { api } = await mount({ state: "signed-out", error: long });
+    expect(root.textContent).toContain(long);
+    api.collabSignIn.mockRejectedValueOnce(new Error("x"));
+    button("Sign in with GitHub").click();
+    await flush();
+    expect(root.textContent).toContain("Couldn't start sign-in");
+    api.collabSignIn.mockResolvedValueOnce({ state: "signed-out" });
+    button("Sign in with GitHub").click();
+    await flush();
+    expect(root.textContent).not.toContain("Couldn't start sign-in");
+  });
+});

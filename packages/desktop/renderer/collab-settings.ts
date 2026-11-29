@@ -34,10 +34,14 @@ const FOLD_PATTERN = /[\x00-\x1F\x7F-\x9F\s]+/g;
 
 /** Display-safe text: bidi/invisible marks dropped, control runs folded to a
  *  single space, trimmed and capped. */
-function clean(raw: string): string {
+function clean(raw: string, max = MAX_NAME_LENGTH): string {
   const folded = raw.replace(DROP_PATTERN, "").replace(FOLD_PATTERN, " ").trim();
-  return [...folded].slice(0, MAX_NAME_LENGTH).join("").trim();
+  return [...folded].slice(0, max).join("").trim();
 }
+
+const MAX_ERROR_LENGTH = 300;
+// Copied from @jarvis/wire (GITHUB_LOGIN_PATTERN): the renderer imports no values from it.
+const GITHUB_LOGIN_PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/;
 
 const DAY_MS = 86_400_000;
 
@@ -61,8 +65,8 @@ function claimedLogin(uri: string): string {
     const b64 = body.replace(/-/g, "+").replace(/_/g, "/");
     const parsed: unknown = JSON.parse(atob(b64));
     if (typeof parsed === "object" && parsed !== null && "login" in parsed) {
-      const login = clean(String((parsed as { login: unknown }).login));
-      if (login !== "") return `@${login}`;
+      const login = (parsed as { login: unknown }).login;
+      if (typeof login === "string" && GITHUB_LOGIN_PATTERN.test(login)) return `@${login}`;
     }
   } catch {
     // Unreadable: fall through to the generic wording.
@@ -84,9 +88,7 @@ function stateLabel(state: Contact["state"]): string {
 }
 
 function expiresIn(exp: number): string {
-  // Seconds-era values (< 1e11) are tolerated alongside milliseconds.
-  const ms = exp < 1e11 ? exp * 1000 : exp;
-  const days = Math.max(1, Math.round((ms - Date.now()) / DAY_MS));
+  const days = Math.max(1, Math.round((exp - Date.now()) / DAY_MS));
   return `expires in ${days} day${days === 1 ? "" : "s"}`;
 }
 
@@ -128,6 +130,7 @@ export function renderCollabSettings(root: HTMLElement, api: Api): () => void {
     render();
   };
   const copy = (text: string): void => {
+    error = undefined;
     try {
       navigator.clipboard.writeText(text).catch(() => fail("Couldn't copy to the clipboard."));
     } catch {
@@ -136,6 +139,8 @@ export function renderCollabSettings(root: HTMLElement, api: Api): () => void {
   };
   /** Runs an api call; any rejection becomes a short inline message. */
   const run = (action: () => Promise<unknown>, message: string): void => {
+    error = undefined;
+    render();
     let pending: Promise<unknown>;
     try {
       pending = action();
@@ -164,7 +169,8 @@ export function renderCollabSettings(root: HTMLElement, api: Api): () => void {
         );
         break;
       case "signed-out":
-        if (s.error !== undefined) row.append(el("span", "settings-note", clean(s.error)));
+        if (s.error !== undefined)
+          row.append(el("span", "settings-note", clean(s.error, MAX_ERROR_LENGTH)));
         row.append(
           button("Sign in with GitHub", () =>
             run(async () => {

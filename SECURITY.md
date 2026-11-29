@@ -88,7 +88,7 @@ What Collaboration keeps on this machine, and what it sends out:
 
 - **Stored locally**, under `~/.config/jarvis/collab/`: the device private key
   (`device-key.pem`) and the GitHub access token (`github-token.json`), both
-  written atomically with mode 0600, plus `collab.db` with your contacts and
+  written atomically with mode 0600, plus `~/.config/jarvis/collab.db` (beside `jarvis.yaml`) with your contacts and
   the invites you issued. There is no client secret anywhere; the OAuth App's
   client id comes from `collab.githubClientId` in `jarvis.yaml`.
 - **Sent to GitHub**: the device-flow sign-in (client id and the
