@@ -6,7 +6,7 @@
 // widths, tags, variation selectors and the like, shown as ⟨U+XXXX⟩ so a
 // reviewer sees every character git would write (fix round I6).
 const INVISIBLE_SOURCE =
-  "[\\p{Cc}\\p{Cf}\\p{Co}\\u00ad\\u034f\\u115f\\u1160\\u180b-\\u180f\\u3164\\ufe00-\\ufe0f\\uffa0\\u{e0000}-\\u{e007f}\\u{e0100}-\\u{e01ef}]";
+  "[\\p{Cc}\\p{Cf}\\p{Co}\\u00ad\\u034f\\u115f\\u1160\\u180b-\\u180f\\u2028\\u2029\\u2800\\u3164\\ufe00-\\ufe0f\\uffa0\\u{e0000}-\\u{e007f}\\u{e0100}-\\u{e01ef}]";
 const INVISIBLE = new RegExp(INVISIBLE_SOURCE, "gu");
 
 export function revealInvisible(text: string): string {

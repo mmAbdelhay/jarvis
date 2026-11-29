@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  hasDraft,
   looksBusy,
   looksLikePrompt,
   PROMPT_MARKERS,
@@ -96,5 +97,20 @@ describe("looksBusy", () => {
     expect(looksBusy("\u001b[2m✻ Thinking… (esc to interrupt)\u001b[0m\n")).toBe(true);
     expect(looksBusy("Done.\n> \n? for shortcuts\n")).toBe(false);
     expect(looksBusy("")).toBe(false);
+  });
+});
+
+describe("hasDraft", () => {
+  it("is true when text is typed after the agent's input prompt", () => {
+    expect(hasDraft("Done.\n\u001b[1m> \u001b[0mhalf typed thought\n? for shortcuts\n")).toBe(true);
+    expect(hasDraft("│ > rm -rf build   │\n")).toBe(true);
+    expect(hasDraft("> earlier message\nanswer\n❯ draft\n")).toBe(true);
+  });
+
+  it("is false at an empty input line or with no prompt at all", () => {
+    expect(hasDraft("Done.\n> \n? for shortcuts\n")).toBe(false);
+    expect(hasDraft("> earlier message\nanswer\n│ >        │\n")).toBe(false);
+    expect(hasDraft("plain output\n")).toBe(false);
+    expect(hasDraft("")).toBe(false);
   });
 });

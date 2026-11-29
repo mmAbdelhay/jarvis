@@ -437,19 +437,12 @@ export async function gitApplyPaths(
     // The --summary text follows the last NUL; it repeats what numstat lists.
     fields.pop();
     const paths: string[] = [];
-    for (let i = 0; i < fields.length; i++) {
-      const m = /^(?:\d+|-)\t(?:\d+|-)\t([\s\S]*)$/.exec(fields[i] ?? "");
-      if (m === null) return undefined;
-      if (m[1] !== "") {
-        paths.push(m[1] as string);
-        continue;
-      }
-      // A rename in -z form: an empty path, then the old and new paths.
-      const from = fields[i + 1];
-      const to = fields[i + 2];
-      if (from === undefined || to === undefined) return undefined;
-      paths.push(from, to);
-      i += 2;
+    for (const field of fields) {
+      const m = /^(?:\d+|-)\t(?:\d+|-)\t([\s\S]*)$/.exec(field);
+      // An empty path would be a rename's -z form; the validator refuses
+      // renames, so one here means git read the patch differently.
+      if (m === null || m[1] === "") return undefined;
+      paths.push(m[1] as string);
     }
     return paths;
   } catch {

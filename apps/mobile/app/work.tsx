@@ -100,6 +100,9 @@ function CardView(props: {
   const diff = body?.diff === undefined ? undefined : diffLines(body.diff);
   // I6: Apply only what the owner can see in full, once the body is here.
   const applyBlocked = card.kind === "edit" && (diff === undefined || diff.truncated);
+  // Only the reply revision the card names is shown and can be sent.
+  const reply =
+    card.replyRev !== undefined && body?.replyRev === card.replyRev ? body.reply : undefined;
   return (
     <View style={styles.row}>
       <Text style={styles.rowTitle}>
@@ -131,8 +134,11 @@ function CardView(props: {
         <>
           <Text style={styles.label}>{t(language, "work.agentReply")}</Text>
           <Text selectable style={styles.mono}>
-            {body?.reply ?? ""}
+            {reply ?? ""}
           </Text>
+          {card.replyMore === true && (
+            <Text style={styles.meta}>{t(language, "work.replyMore")}</Text>
+          )}
         </>
       )}
       {card.detail !== undefined && (
@@ -160,8 +166,15 @@ function CardView(props: {
         {card.state === "reply-ready" && (
           <Button
             label={t(language, "work.sendReply")}
-            disabled={busy}
+            disabled={busy || reply === undefined}
             onPress={() => void store.sendReply(card.id)}
+          />
+        )}
+        {card.state === "reply-ready" && card.replyMore === true && (
+          <Button
+            label={t(language, "work.refreshReply")}
+            disabled={busy}
+            onPress={() => void store.refreshReply(card.id)}
           />
         )}
         {(card.state === "reply-ready" ||

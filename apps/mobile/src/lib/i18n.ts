@@ -641,6 +641,11 @@ export const STRINGS = {
   "work.reject": { en: "Reject", ar: "رفض" },
   "work.apply": { en: "Apply", ar: "تطبيق" },
   "work.sendReply": { en: "Send reply", ar: "إرسال الرد" },
+  "work.replyMore": {
+    en: "The agent added more since this reply.",
+    ar: "أضاف الوكيل المزيد بعد هذا الرد.",
+  },
+  "work.refreshReply": { en: "Refresh", ar: "تحديث" },
   "work.decline": { en: "Decline", ar: "رفض" },
   "work.truncated": {
     en: "Open on the laptop to review the whole change.",
@@ -710,6 +715,10 @@ export const STRINGS = {
   "work.fail.not-claude": {
     en: "Messages only go to a Claude Code agent; this project's agent is not one.",
     ar: "تُرسل الرسائل إلى وكيل Claude Code فقط، ووكيل هذا المشروع ليس كذلك.",
+  },
+  "work.fail.stale": {
+    en: "The reply changed since you read it. Read it again before sending.",
+    ar: "تغيّر الرد منذ قرأته. اقرأه مجددًا قبل الإرسال.",
   },
   "work.fail.generic": { en: "That didn't work.", ar: "لم ينجح ذلك." },
   "collab.fail.malformed": {

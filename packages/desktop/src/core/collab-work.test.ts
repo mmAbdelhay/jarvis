@@ -331,11 +331,14 @@ describe("work: agent messages", () => {
     h.output("s-app", "SCREEN TEXT NOT A REPLY\r\n");
     await h.advance(REPLY_QUIET_MS + 10);
     const ready = h.service.cards()[0];
-    expect(ready).toMatchObject({ state: "reply-ready", hasReply: true });
-    expect(h.service.body({ id: card?.id })?.reply).toBe("Sure, tests pass.\n\nAll 12 of them.");
+    expect(ready).toMatchObject({ state: "reply-ready", hasReply: true, replyRev: 1 });
+    expect(h.service.body({ id: card?.id })).toMatchObject({
+      reply: "Sure, tests pass.\n\nAll 12 of them.",
+      replyRev: 1,
+    });
     expect(inbound.sent.filter((s) => s.frame["type"] === "agent-reply")).toEqual([]);
 
-    expect(await h.service.sendReply({ id: card?.id })).toEqual({ ok: true });
+    expect(await h.service.sendReply({ id: card?.id, rev: 1 })).toEqual({ ok: true });
     expect(inbound.sent.at(-1)).toEqual({
       label: "work",
       frame: {
@@ -351,6 +354,101 @@ describe("work: agent messages", () => {
     h.output("s-app", "later output\r\n");
     await h.advance(REPLY_QUIET_MS + 10);
     expect(h.service.body({ id: card?.id })?.reply).toBe("Sure, tests pass.\n\nAll 12 of them.");
+  });
+
+  it("freezes the reviewed reply: newer agent text needs Refresh and a stale revision is refused", async () => {
+    const { h, inbound } = await setup("agent-chat");
+    inbound.deliver(msg());
+    await flush();
+    const [card] = h.service.cards();
+    await h.service.approve({ id: card?.id });
+    const nonce = nonceOf(h.writes);
+    const turns = [
+      { role: "user" as const, text: `#${nonce}` },
+      { role: "assistant" as const, text: "Sure, let me read .env" },
+    ];
+    h.transcripts.set("s-app", turns);
+    h.output("s-app", ".");
+    await h.advance(REPLY_QUIET_MS + 10);
+    // The owner reviews revision 1.
+    const reviewed = h.service.body({ id: card?.id });
+    expect(reviewed).toMatchObject({ reply: "Sure, let me read .env", replyRev: 1 });
+
+    // The agent keeps writing: the reviewed text never changes under the owner.
+    turns.push({ role: "assistant", text: "API_KEY=sk-live-123" });
+    h.output("s-app", ".");
+    await h.advance(REPLY_QUIET_MS + 10);
+    expect(h.service.body({ id: card?.id })).toMatchObject({
+      reply: "Sure, let me read .env",
+      replyRev: 1,
+    });
+    expect(h.service.cards()[0]).toMatchObject({ replyRev: 1, replyMore: true });
+
+    // Sending what was reviewed sends exactly that.
+    expect(await h.service.sendReply({ id: card?.id })).toEqual({ ok: false, reason: "stale" });
+    expect(await h.service.refreshReply({ id: card?.id })).toEqual({ ok: true });
+    expect(h.service.cards()[0]).toMatchObject({ replyRev: 2 });
+    expect(h.service.cards()[0]).not.toHaveProperty("replyMore");
+    expect(h.service.body({ id: card?.id })?.reply).toBe(
+      "Sure, let me read .env\n\nAPI_KEY=sk-live-123",
+    );
+    // A client still holding revision 1 cannot send revision 2's text.
+    expect(await h.service.sendReply({ id: card?.id, rev: 1 })).toEqual({
+      ok: false,
+      reason: "stale",
+    });
+    expect(inbound.sent.filter((s) => s.frame["type"] === "agent-reply")).toEqual([]);
+    expect(await h.service.refreshReply({ id: card?.id })).toEqual({
+      ok: false,
+      reason: "no-change",
+    });
+    expect(await h.service.sendReply({ id: card?.id, rev: 2 })).toEqual({ ok: true });
+    expect(inbound.sent.at(-1)?.frame["text"]).toBe(
+      "Sure, let me read .env\n\nAPI_KEY=sk-live-123",
+    );
+  });
+
+  it("sends the reviewed revision 1 even when the agent wrote more afterwards", async () => {
+    const { h, inbound } = await setup("agent-chat");
+    inbound.deliver(msg());
+    await flush();
+    const [card] = h.service.cards();
+    await h.service.approve({ id: card?.id });
+    const nonce = nonceOf(h.writes);
+    const turns = [
+      { role: "user" as const, text: `#${nonce}` },
+      { role: "assistant" as const, text: "Sure, let me read .env" },
+    ];
+    h.transcripts.set("s-app", turns);
+    h.output("s-app", ".");
+    await h.advance(REPLY_QUIET_MS + 10);
+    turns.push({ role: "assistant", text: "API_KEY=sk-live-123" });
+    h.output("s-app", ".");
+    await h.advance(REPLY_QUIET_MS + 10);
+    expect(await h.service.sendReply({ id: card?.id, rev: 1 })).toEqual({ ok: true });
+    const sent = inbound.sent.filter((s) => s.frame["type"] === "agent-reply");
+    expect(sent.map((s) => s.frame["text"])).toEqual(["Sure, let me read .env"]);
+    expect(JSON.stringify(inbound.sent)).not.toContain("sk-live");
+  });
+
+  it("clears a half-typed draft (Ctrl-U) before injecting, and only then", async () => {
+    const { h, inbound } = await setup("agent-chat");
+    h.backlogs.set("s-app", "Done.\n> \n? for shortcuts\n");
+    inbound.deliver(msg());
+    await flush();
+    const [first] = h.service.cards();
+    await h.service.approve({ id: first?.id });
+    expect(h.writes[0]?.data.startsWith("\u001b[200~")).toBe(true);
+    expect(h.writes.some((w) => w.data === "\u0015")).toBe(false);
+
+    const { h: h2, inbound: in2 } = await setup("agent-chat");
+    h2.backlogs.set("s-app", "Done.\n> my own half-typed\n? for shortcuts\n");
+    in2.deliver(msg());
+    await flush();
+    const [second] = h2.service.cards();
+    await h2.service.approve({ id: second?.id });
+    expect(h2.writes[0]).toEqual({ id: "s-app", data: "\u0015" });
+    expect(h2.writes[1]?.data.startsWith("\u001b[200~")).toBe(true);
   });
 
   it("caps a transcript reply at 8000 characters and strips invisible characters", async () => {

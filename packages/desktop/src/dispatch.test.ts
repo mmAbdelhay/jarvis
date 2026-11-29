@@ -1480,6 +1480,7 @@ describe("dispatch table: collab", () => {
       approve: vi.fn(async () => ({ ok: true as const })),
       reject: vi.fn(async () => ({ ok: true as const })),
       sendReply: vi.fn(async () => ({ ok: true as const })),
+      refreshReply: vi.fn(async () => ({ ok: true as const })),
       sendMessage: vi.fn(async () => ({ ok: true as const })),
       proposeEdit: vi.fn(async () => ({ ok: true as const })),
       shareStart: vi.fn(async () => ({ ok: true as const })),
@@ -1501,8 +1502,10 @@ describe("dispatch table: collab", () => {
       expect(w.approve).toHaveBeenCalledWith({ id: "card-0001", editedDiff: "x" });
       await callAs(table, REMOTE_ORIGIN, "work:reject", { id: "card-0001" });
       expect(w.reject).toHaveBeenCalledWith({ id: "card-0001" });
-      await callAs(table, REMOTE_ORIGIN, "work:sendReply", { id: "card-0001" });
-      expect(w.sendReply).toHaveBeenCalledWith({ id: "card-0001" });
+      await callAs(table, REMOTE_ORIGIN, "work:sendReply", { id: "card-0001", rev: 2 });
+      expect(w.sendReply).toHaveBeenCalledWith({ id: "card-0001", rev: 2 });
+      await callAs(table, REMOTE_ORIGIN, "work:refreshReply", { id: "card-0001" });
+      expect(w.refreshReply).toHaveBeenCalledWith({ id: "card-0001" });
       await call(table, "work:sendMessage", { login: "bob", project: "p", text: "hi" });
       expect(w.sendMessage).toHaveBeenCalledWith({ login: "bob", project: "p", text: "hi" });
       await call(table, "work:proposeEdit", { login: "bob", project: "p", title: "t", diff: "d" });

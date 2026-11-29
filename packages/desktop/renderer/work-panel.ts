@@ -29,6 +29,7 @@ type Api = Pick<
   | "workApprove"
   | "workReject"
   | "workSendReply"
+  | "workRefreshReply"
   | "workSendMessage"
   | "workProposeEdit"
   | "workShareStart"
@@ -93,6 +94,8 @@ const REASONS: Record<string, string> = {
   "already-sharing": "You already share something with them.",
   "no-project": "That terminal or session is not in a project with a git origin.",
   empty: "The reply is empty.",
+  stale: "The reply changed since you reviewed it. Review it again before sending.",
+  "no-change": "There is nothing newer from the agent.",
 };
 const reasonText = (reason: string): string => REASONS[reason] ?? "That didn't work.";
 
@@ -188,7 +191,8 @@ export function renderWorkPanel(root: HTMLElement, api: Api): () => void {
         : `@${card.login} proposes an edit to ${card.projectName}: ${card.title ?? ""}`;
     box.append(el("div", "work-card-title", title));
     const actions = el("div", "work-card-actions");
-    const body = bodyOf(card.id, `${card.state}:${card.hasReply === true}`);
+    // The reply revision is part of the key: a new revision is fetched again.
+    const body = bodyOf(card.id, `${card.state}:${card.hasReply === true}:${card.replyRev ?? 0}`);
     if (card.kind === "agent-msg") {
       box.append(el("pre", "work-card-text", body?.text ?? ""));
       if (card.state === "pending") {
@@ -224,9 +228,24 @@ export function renderWorkPanel(root: HTMLElement, api: Api): () => void {
         );
       } else if (card.state === "reply-ready") {
         box.append(el("div", "settings-note", "Your agent's reply — review before sending:"));
-        box.append(el("pre", "work-card-reply", body?.reply ?? ""));
+        // Only the revision on screen is ever sent; until it is fetched there is nothing to send.
+        const rev = body?.replyRev === card.replyRev ? body?.replyRev : undefined;
+        box.append(el("pre", "work-card-reply", rev === undefined ? "" : (body?.reply ?? "")));
+        if (card.replyMore === true) {
+          box.append(el("div", "settings-note", "The agent added more since this reply."));
+          actions.append(
+            button(
+              "Refresh reply",
+              () => void act(card.id, () => api.workRefreshReply({ id: card.id })),
+            ),
+          );
+        }
+        const sendBtn = button("Send reply", () => {
+          if (rev !== undefined) void act(card.id, () => api.workSendReply({ id: card.id, rev }));
+        });
+        sendBtn.disabled = rev === undefined;
         actions.append(
-          button("Send reply", () => void act(card.id, () => api.workSendReply({ id: card.id }))),
+          sendBtn,
           button("Decline", () => void act(card.id, () => api.workReject({ id: card.id }))),
         );
       } else {

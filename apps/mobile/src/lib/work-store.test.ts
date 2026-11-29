@@ -115,6 +115,8 @@ describe("work-store parsing", () => {
   it("strips every invisible character the laptop strips", () => {
     const sneaky = "a\u00AD\u034F\u180E\u3164\u200B\u2066\u206A\uFE0F\u{E0041}\u{E0100}\uE000b";
     expect(cleanBlock(sneaky, 100)).toBe("ab");
+    expect(cleanBlock("a\u2028b\u2029c\u2800d", 100)).toBe("abcd");
+    expect(revealInvisible("a\u2028b")).toBe("a⟨U+2028⟩b");
     expect(revealInvisible("x\u202Ey\tz")).toBe("x⟨U+202E⟩y\tz");
   });
 
@@ -213,14 +215,51 @@ describe("createWorkStore", () => {
     expect(reqs(socket, "work:cards")).toHaveLength(2);
   });
 
-  it("sends a reply, rejects, and stops a share by id", async () => {
+  it("rejects and stops a share by id", async () => {
     const { socket, store } = openStore();
-    void store.sendReply("c1");
     void store.reject("c2");
     void store.stopShare("s1");
-    expect(reqs(socket, "work:sendReply")[0]?.a).toEqual([{ id: "c1" }]);
     expect(reqs(socket, "work:reject")[0]?.a).toEqual([{ id: "c2" }]);
     expect(reqs(socket, "work:shareStop")[0]?.a).toEqual([{ id: "s1" }]);
+  });
+
+  it("sends only the reply revision it read; a new revision is fetched again first", async () => {
+    const { socket, store } = openStore();
+    const ready = { ...CARD, state: "reply-ready", hasReply: true, replyRev: 1 };
+    await answer(socket, "work:cards", { ...SNAP, cards: [ready] });
+    // Body not read yet: nothing is sent.
+    await store.sendReply("c1");
+    expect(reqs(socket, "work:sendReply")).toHaveLength(0);
+    expect(store.get().error).toBe("work.fail.stale");
+    await answer(socket, "work:body", {
+      id: "c1",
+      text: "q",
+      reply: "Sure, let me read .env",
+      replyRev: 1,
+    });
+    // The agent added more: the card says so; the reviewed revision is still 1.
+    await push(socket, { ...SNAP, cards: [{ ...ready, replyMore: true }] });
+    expect(store.get().cards[0]?.replyMore).toBe(true);
+    void store.refreshReply("c1");
+    expect(reqs(socket, "work:refreshReply")[0]?.a).toEqual([{ id: "c1" }]);
+    await answer(socket, "work:refreshReply", { ok: true });
+    // Revision 2 arrives before its body: still refused locally.
+    await push(socket, { ...SNAP, cards: [{ ...ready, replyRev: 2 }] });
+    await store.sendReply("c1");
+    expect(reqs(socket, "work:sendReply")).toHaveLength(0);
+    const bodyReqs = reqs(socket, "work:body").length;
+    expect(bodyReqs).toBeGreaterThanOrEqual(2);
+    await answer(
+      socket,
+      "work:body",
+      { id: "c1", text: "q", reply: "newer", replyRev: 2 },
+      bodyReqs - 1,
+    );
+    expect(store.get().bodies.c1).toMatchObject({ reply: "newer", replyRev: 2 });
+    void store.sendReply("c1");
+    expect(reqs(socket, "work:sendReply")[0]?.a).toEqual([{ id: "c1", rev: 2 }]);
+    await answer(socket, "work:sendReply", { ok: false, reason: "stale" });
+    expect(store.get().error).toBe("work.fail.stale");
   });
 
   it("reads a watched share's text when its seq moves", async () => {

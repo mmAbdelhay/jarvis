@@ -918,7 +918,9 @@ export type RendererApi = {
   workCards(): Promise<WorkSnapshot>;
   workApprove(input: { id: string; sessionId?: string; editedDiff?: string }): Promise<WorkResult>;
   workReject(input: { id: string }): Promise<WorkResult>;
-  workSendReply(input: { id: string }): Promise<WorkResult>;
+  /** `rev`: the reply revision the owner reviewed; a newer one is refused as `stale`. */
+  workSendReply(input: { id: string; rev: number }): Promise<WorkResult>;
+  workRefreshReply(input: { id: string }): Promise<WorkResult>;
   workSendMessage(input: { login: string; project: string; text: string }): Promise<WorkResult>;
   workProposeEdit(input: {
     login: string;

@@ -41,11 +41,12 @@ describe("renderWorkDiff", () => {
   });
 
   it("shows bidi and invisible characters visibly, tabs kept", () => {
-    const diff = " a\u202eb\u200bc\u{e0041}\td\n-x\u00ady\n";
+    const diff = " a\u202eb\u200bc\u{e0041}\td\n-x\u00ady\n x\u2028y\u2029z\u2800\n";
     const lines = [...renderWorkDiff(diff).element.querySelectorAll(".work-diff-line")];
     expect(lines.map((l) => l.textContent)).toEqual([
       " a⟨U+202E⟩b⟨U+200B⟩c⟨U+E0041⟩\td",
       "-x⟨U+00AD⟩y",
+      " x⟨U+2028⟩y⟨U+2029⟩z⟨U+2800⟩",
     ]);
   });
 

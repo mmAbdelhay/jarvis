@@ -45,11 +45,12 @@ const LOGIN = /^[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){0,38}$/i;
 /**
  * Invisible and look-alike-blank code points: controls, format characters (bidi,
  * zero-width, tags U+E0000–E007F), private use, variation selectors, and the
- * fillers U+00AD, U+034F, U+180E, U+115F/1160, U+3164 and U+FFA0. Nothing a
+ * fillers U+00AD, U+034F, U+180E, U+115F/1160, U+3164 and U+FFA0, the line and
+ * paragraph separators U+2028/U+2029 and the blank Braille U+2800. Nothing a
  * contact sends may hide text from the person reviewing it.
  */
 const INVISIBLE_SOURCE =
-  "[\\p{Cc}\\p{Cf}\\p{Co}\\u00ad\\u034f\\u115f\\u1160\\u180b-\\u180f\\u3164\\ufe00-\\ufe0f\\uffa0\\u{e0000}-\\u{e007f}\\u{e0100}-\\u{e01ef}]";
+  "[\\p{Cc}\\p{Cf}\\p{Co}\\u00ad\\u034f\\u115f\\u1160\\u180b-\\u180f\\u2028\\u2029\\u2800\\u3164\\ufe00-\\ufe0f\\uffa0\\u{e0000}-\\u{e007f}\\u{e0100}-\\u{e01ef}]";
 const CONTROLS = new RegExp(INVISIBLE_SOURCE, "gu");
 const HAS_INVISIBLE = new RegExp(INVISIBLE_SOURCE, "u");
 
@@ -188,8 +189,8 @@ export function cleanAgentText(text: string, max = MAX_AGENT_TEXT): string {
 // Square brackets and every bracket that reads like one. Inside an envelope
 // they all become parentheses, so the body can neither close the envelope nor
 // open a new one, whatever spacing or look-alike letters it uses.
-const OPEN_BRACKETS = /[[［【〔〖〘〚⟦⟨⟪⦋⦍⦏⦗⁅﹝｢「『〈《]/gu;
-const CLOSE_BRACKETS = /[\]］】〕〗〙〛⟧⟩⟫⦌⦎⦐⦘⁆﹞｣」』〉》]/gu;
+const OPEN_BRACKETS = /[[❲⸢⎡༺［【〔〖〘〚⟦⟨⟪⦋⦍⦏⦗⁅﹝｢「『〈《]/gu;
+const CLOSE_BRACKETS = /[\]❳⸣⎤༻］】〕〗〙〛⟧⟩⟫⦌⦎⦐⦘⁆﹞｣」』〉》]/gu;
 const NONCE = /^[0-9a-f]{16}$/;
 
 /** A fresh random marker nonce: 16 lowercase hex digits. */

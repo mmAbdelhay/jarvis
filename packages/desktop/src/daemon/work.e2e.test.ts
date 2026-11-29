@@ -206,12 +206,21 @@ describe.skipIf(WINDOWS)("working together B3, daemons over a real rendezvous an
     // reply, read from its transcript, waits for review.
     expect(await invoke("alice", "work:approve", { id: msg.id })).toMatchObject({ ok: true });
     await until(card(msg.id), (c) => c?.state === "reply-ready", 45_000);
-    expect((await body("alice", msg.id))?.reply).toBe("FAKE-REPLY all good");
+    const reviewed = await body("alice", msg.id);
+    expect(reviewed?.reply).toBe("FAKE-REPLY all good");
+    expect(reviewed?.replyRev).toBe(1);
     const injected = await readFile(agentInput, "utf8");
     expect(injected).toMatch(/\[Message from @bob via Jarvis #[0-9a-f]{16} /);
     expect(injected).toContain("What does hello.txt say?");
     expect((await until(outgoing(sent.id), (o) => o !== undefined))?.state).toBe("sent");
-    expect(await invoke("alice", "work:sendReply", { id: msg.id })).toMatchObject({ ok: true });
+    // Without the reviewed revision the reply is refused as stale; with it, sent.
+    expect(await invoke("alice", "work:sendReply", { id: msg.id })).toMatchObject({
+      ok: false,
+      reason: "stale",
+    });
+    expect(
+      await invoke("alice", "work:sendReply", { id: msg.id, rev: reviewed?.replyRev }),
+    ).toMatchObject({ ok: true });
     await until(outgoing(sent.id), (o) => o?.state === "replied");
     expect((await body("bob", sent.id))?.reply).toBe("FAKE-REPLY all good");
 

@@ -243,6 +243,7 @@ export const CHANNEL_POLICY = {
   "work:approve": "remote",
   "work:reject": "remote",
   "work:sendReply": "remote",
+  "work:refreshReply": "remote",
   "work:sendMessage": "desktop-only",
   "work:proposeEdit": "desktop-only",
   // R-B3-4: only the laptop starts a share; a phone may stop one and watch what it receives.
@@ -447,6 +448,7 @@ export const REMOTE_EFFECT = {
   "work:approve": "mutate",
   "work:reject": "mutate",
   "work:sendReply": "mutate",
+  "work:refreshReply": "mutate",
   "work:shareStop": "mutate",
   "work:viewing": "read",
   "work:body": "read",

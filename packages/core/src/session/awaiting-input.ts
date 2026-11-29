@@ -99,3 +99,27 @@ export function looksBusy(tail: string): boolean {
     .slice(-20)
     .some((line) => BUSY_MARKERS.some((marker) => line.includes(marker)));
 }
+
+// Claude Code's input line: an optional box edge, its `>` (or `❯`) prompt,
+// then whatever is typed there.
+const INPUT_LINE = /^[│|]?\s*[>❯]\s?(.*?)\s*[│|]?$/u;
+
+/**
+ * True iff the agent's input line (the last line, of the last 20 non-empty
+ * ones, that starts with its `>` prompt) has text typed after the prompt — a
+ * half-typed draft that an injected message would otherwise be appended to.
+ * A false positive costs only a harmless clear-line on an empty input.
+ */
+export function hasDraft(tail: string): boolean {
+  const scanned = tail.length > PROMPT_TAIL_CHARS ? tail.slice(-PROMPT_TAIL_CHARS) : tail;
+  const lines = stripAnsi(scanned)
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0)
+    .slice(-20);
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const m = INPUT_LINE.exec(lines[i] ?? "");
+    if (m) return (m[1] ?? "").trim() !== "";
+  }
+  return false;
+}

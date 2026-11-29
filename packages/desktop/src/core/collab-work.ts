@@ -18,6 +18,7 @@ import {
   EDIT_PROPOSE_PER_MINUTE,
   envelopeNonce,
   isProjectKey,
+  hasDraft,
   looksBusy,
   looksLikePrompt,
   MAX_AGENT_TEXT,
@@ -106,6 +107,14 @@ export type WorkCard = {
   targets?: WorkTarget[];
   /** agent-msg: a reply is ready to review (its text is in the body). */
   hasReply?: boolean;
+  /**
+   * agent-msg: the revision of the frozen reply. It changes only when the
+   * owner asks for the newer text (`work:refreshReply`); `work:sendReply`
+   * must name the revision the owner reviewed.
+   */
+  replyRev?: number;
+  /** agent-msg: the agent wrote more after the reply was frozen; Refresh shows it. */
+  replyMore?: boolean;
   /** edit */
   title?: string;
   paths?: string[];
@@ -135,6 +144,8 @@ export type WorkBody = {
   text?: string;
   /** agent-msg: the reply (ours to review, or theirs). */
   reply?: string;
+  /** agent-msg card: the revision `reply` is; send it back with `work:sendReply`. */
+  replyRev?: number;
   /** edit: the proposed diff. */
   diff?: string;
 };
@@ -236,7 +247,10 @@ export type WorkService = {
   body(input: unknown): WorkBody | undefined;
   approve(input: unknown): Promise<WorkResult>;
   reject(input: unknown): Promise<WorkResult>;
+  /** `{id, rev}`: sends the reply revision the owner reviewed; `stale` when it moved. */
   sendReply(input: unknown): Promise<WorkResult>;
+  /** `{id}`: freezes the agent's newer text as the next reply revision. */
+  refreshReply(input: unknown): Promise<WorkResult>;
   sendMessage(input: unknown): Promise<WorkResult>;
   proposeEdit(input: unknown): Promise<WorkResult>;
   /** Desktop-only: `{login, sessionId}` or `{login, terminalId}`. */
@@ -267,6 +281,8 @@ type CardEntry = {
   remoteId: string;
   mbox: string;
   capture?: Capture;
+  /** Newer reply text read after the reply was frozen; shown only after Refresh. */
+  latest?: string;
   /** waiting-idle: when the hold started. */
   heldAt?: number;
 };
@@ -457,15 +473,26 @@ export function createWorkService(deps: WorkDeps): WorkService {
     if (entry.capture !== c || c.reads !== read) return;
     const text = replyFrom(turns, c.nonce);
     if (final) stopCapture(entry);
-    if (text === "" || text === entry.body.reply) {
+    if (entry.card.state === "reply-ready") {
+      // Frozen: what the owner reviews never changes under them. Newer text
+      // waits behind Refresh, which makes a new revision.
+      if (text === "" || text === entry.body.reply || text === entry.latest) return;
+      entry.latest = text;
+      entry.card.replyMore = true;
+      push();
+      return;
+    }
+    if (text === "") {
       if (final && entry.card.state === "waiting-reply") push();
       return;
     }
-    const first = entry.card.state === "waiting-reply";
+    if (entry.card.state !== "waiting-reply") return;
     entry.body.reply = text;
+    entry.body.replyRev = 1;
+    entry.card.replyRev = 1;
     entry.card.hasReply = true;
     entry.card.state = "reply-ready";
-    if (first) deps.notify(`Your agent replied to @${entry.card.login}: review before sending`);
+    deps.notify(`Your agent replied to @${entry.card.login}: review before sending`);
     push();
   }
 
@@ -490,6 +517,15 @@ export function createWorkService(deps: WorkDeps): WorkService {
     capture.max = deps.timers.setTimeout(() => void settle(entry, true), REPLY_MAX_MS);
     entry.capture = capture;
     entry.heldAt = undefined;
+    // Never append a contact's message to the owner's half-typed draft: clear
+    // the input line (Ctrl-U) first when the screen shows text after the prompt.
+    let tail = "";
+    try {
+      tail = deps.sessions.backlog(sessionId).slice(-PROMPT_TAIL_CHARS);
+    } catch {
+      tail = "";
+    }
+    if (hasDraft(tail)) deps.sessions.write(sessionId, "\u0015");
     deps.sessions.write(sessionId, `\u001b[200~${envelope}\u001b[201~`);
     deps.timers.setTimeout(() => {
       if (entry.capture === capture) deps.sessions.write(sessionId, "\r");
@@ -914,11 +950,13 @@ export function createWorkService(deps: WorkDeps): WorkService {
     return cards.get(input["id"]);
   };
 
-  async function sendReplyFor(entry: CardEntry): Promise<WorkResult> {
+  async function sendReplyFor(entry: CardEntry, rev: unknown): Promise<WorkResult> {
     const card = entry.card;
     if (card.kind !== "agent-msg" || card.state !== "reply-ready") {
       return { ok: false, reason: "not-ready" };
     }
+    // Only the text the owner reviewed goes out.
+    if (rev !== card.replyRev) return { ok: false, reason: "stale" };
     if (allowed(card.login, card.project, "message-agent") === "deny") {
       expire(entry);
       push();
@@ -934,6 +972,8 @@ export function createWorkService(deps: WorkDeps): WorkService {
     });
     if (!sent) return { ok: false, reason: "offline" };
     stopCapture(entry);
+    entry.latest = undefined;
+    delete card.replyMore;
     card.state = "sent";
     push();
     return { ok: true };
@@ -942,6 +982,8 @@ export function createWorkService(deps: WorkDeps): WorkService {
   function expire(entry: CardEntry): void {
     stopCapture(entry);
     entry.heldAt = undefined;
+    entry.latest = undefined;
+    delete entry.card.replyMore;
     entry.card.state = "expired";
   }
 
@@ -983,6 +1025,7 @@ export function createWorkService(deps: WorkDeps): WorkService {
       if (source === undefined) return undefined;
       const out: WorkBody = { id };
       for (const key of BODY_KEYS) if (source[key] !== undefined) out[key] = source[key];
+      if (source.replyRev !== undefined) out.replyRev = source.replyRev;
       return out;
     },
 
@@ -1056,7 +1099,25 @@ export function createWorkService(deps: WorkDeps): WorkService {
       const entry = cardArg(input);
       if (!entry) return { ok: false, reason: "unknown-card" };
       // I5: no auto-send in v1; every reply is reviewed and sent by the owner.
-      return sendReplyFor(entry);
+      return sendReplyFor(entry, isObject(input) ? input["rev"] : undefined);
+    },
+
+    async refreshReply(input) {
+      const entry = cardArg(input);
+      if (!entry) return { ok: false, reason: "unknown-card" };
+      const card = entry.card;
+      if (card.kind !== "agent-msg" || card.state !== "reply-ready") {
+        return { ok: false, reason: "not-ready" };
+      }
+      if (entry.latest === undefined) return { ok: false, reason: "no-change" };
+      const rev = (card.replyRev ?? 0) + 1;
+      entry.body.reply = entry.latest;
+      entry.body.replyRev = rev;
+      entry.latest = undefined;
+      card.replyRev = rev;
+      delete card.replyMore;
+      push();
+      return { ok: true };
     },
 
     async sendMessage(input) {

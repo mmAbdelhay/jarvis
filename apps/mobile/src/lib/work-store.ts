@@ -40,6 +40,10 @@ export type WorkCard = {
   state: WorkCardState;
   at: number;
   hasReply?: boolean;
+  /** The frozen reply's revision; sendReply names the one the owner read. */
+  replyRev?: number;
+  /** The agent wrote more after the reply was frozen; Refresh makes a new revision. */
+  replyMore?: boolean;
   title?: string;
   paths?: string[];
   sensitive?: string[];
@@ -47,7 +51,7 @@ export type WorkCard = {
 };
 
 /** A card's bodies from `work:body`: text and reply cleaned; the diff as sent (capped), revealed when shown. */
-export type WorkBody = { text?: string; reply?: string; diff?: string };
+export type WorkBody = { text?: string; reply?: string; replyRev?: number; diff?: string };
 
 export type WorkShare = {
   id: string;
@@ -83,7 +87,10 @@ export type WorkStore = {
   refresh(): void;
   approve(id: string): Promise<void>;
   reject(id: string): Promise<void>;
+  /** Sends the reply revision on screen; refused locally when it is not the card's current one. */
   sendReply(id: string): Promise<void>;
+  /** Asks the laptop to freeze the agent's newer text as the next reply revision. */
+  refreshReply(id: string): Promise<void>;
   stopShare(id: string): Promise<void>;
   /** Opens one incoming share's text (undefined closes it). */
   watch(id: string | undefined): void;
@@ -101,12 +108,13 @@ const MAX_VIEW_TEXT = 64 * 1024;
 // as ranges, since the phone's engine is not relied on for \\p{…}: format
 // characters (Cf), private use (Co), controls (Cc) other than newline and
 // tab, plus U+00AD, U+034F, Hangul fillers, Mongolian selectors, variation
-// selectors and Unicode tags.
+// selectors, Unicode tags, the line/paragraph separators U+2028/U+2029 and
+// the blank Braille pattern U+2800.
 const INVISIBLE_SOURCE = [
   "\\u{0000}-\\u{0008}\\u{000B}-\\u{001F}\\u{007F}-\\u{009F}",
   "\\u{00AD}\\u{034F}\\u{0600}-\\u{0605}\\u{061C}\\u{06DD}\\u{070F}\\u{0890}\\u{0891}\\u{08E2}",
   "\\u{115F}\\u{1160}\\u{180B}-\\u{180F}\\u{200B}-\\u{200F}\\u{202A}-\\u{202E}\\u{2060}-\\u{2064}",
-  "\\u{2066}-\\u{206F}\\u{3164}\\u{E000}-\\u{F8FF}\\u{FE00}-\\u{FE0F}\\u{FEFF}\\u{FFA0}\\u{FFF9}-\\u{FFFB}",
+  "\\u{2028}\\u{2029}\\u{2066}-\\u{206F}\\u{2800}\\u{3164}\\u{E000}-\\u{F8FF}\\u{FE00}-\\u{FE0F}\\u{FEFF}\\u{FFA0}\\u{FFF9}-\\u{FFFB}",
   "\\u{110BD}\\u{110CD}\\u{13430}-\\u{1343F}\\u{1BCA0}-\\u{1BCA3}\\u{1D173}-\\u{1D17A}",
   "\\u{E0000}-\\u{E007F}\\u{E0100}-\\u{E01EF}\\u{F0000}-\\u{FFFFD}\\u{100000}-\\u{10FFFD}",
 ].join("");
@@ -149,6 +157,9 @@ const ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 const optBlock = (v: unknown, max: number): string | undefined =>
   typeof v === "string" ? cleanBlock(v, max) : undefined;
 
+const isRevision = (v: unknown): v is number =>
+  typeof v === "number" && Number.isSafeInteger(v) && v > 0;
+
 export function parseCard(v: unknown): WorkCard | undefined {
   if (
     !isRecord(v) ||
@@ -171,6 +182,8 @@ export function parseCard(v: unknown): WorkCard | undefined {
   const detail = optBlock(v.detail, 500);
   if (detail !== undefined) card.detail = detail;
   if (v.hasReply === true) card.hasReply = true;
+  if (isRevision(v.replyRev)) card.replyRev = v.replyRev;
+  if (v.replyMore === true) card.replyMore = true;
   if (typeof v.title === "string") card.title = clean(v.title, 120);
   const paths = pathList(v.paths);
   if (paths !== undefined) card.paths = paths;
@@ -195,6 +208,7 @@ export function parseBody(v: unknown, id: string): WorkBody | undefined {
   const reply = optBlock(v.reply, MAX_TEXT);
   if (text !== undefined) body.text = text;
   if (reply !== undefined) body.reply = reply;
+  if (isRevision(v.replyRev)) body.replyRev = v.replyRev;
   if (typeof v.diff === "string") body.diff = v.diff.slice(0, MAX_DIFF);
   return body;
 }
@@ -264,6 +278,7 @@ const REASON_KEY: Record<string, MessageKey> = {
   invisible: "work.fail.refused",
   "not-claude": "work.fail.not-claude",
   offline: "work.fail.offline",
+  stale: "work.fail.stale",
 };
 
 /** The i18n key for a laptop refusal code. */
@@ -326,7 +341,8 @@ export function createWorkStore(deps: { client: RpcClient; appState?: AppStateLi
     const gen = generation;
     for (const card of state.cards) {
       if (!BODY_STATES.has(card.state)) continue;
-      const key = `${card.state}:${card.hasReply === true}`;
+      // The reply revision is part of the key: a new revision is read again.
+      const key = `${card.state}:${card.hasReply === true}:${card.replyRev ?? 0}`;
       if (bodyKeys.get(card.id) === key) continue;
       bodyKeys.set(card.id, key);
       void deps.client
@@ -462,7 +478,17 @@ export function createWorkStore(deps: { client: RpcClient; appState?: AppStateLi
     },
     approve: (id) => act("work:approve", id, { id }),
     reject: (id) => act("work:reject", id, { id }),
-    sendReply: (id) => act("work:sendReply", id, { id }),
+    sendReply(id) {
+      const card = state.cards.find((c) => c.id === id);
+      const rev = state.bodies[id]?.replyRev;
+      // Only the revision the owner is looking at goes out.
+      if (card?.replyRev === undefined || rev !== card.replyRev) {
+        setState({ error: "work.fail.stale" });
+        return Promise.resolve();
+      }
+      return act("work:sendReply", id, { id, rev });
+    },
+    refreshReply: (id) => act("work:refreshReply", id, { id }),
     stopShare: (id) => act("work:shareStop", id, { id }),
     watch(id) {
       watchedSeq = Number.NaN;

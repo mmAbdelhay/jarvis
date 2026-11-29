@@ -90,6 +90,40 @@ describe("applyContactDiff", () => {
     expect(await tree(dir)).toEqual(before);
   });
 
+  it("rolls back a patch git half-writes after a clean --check (n + n/z)", async () => {
+    const dir = await repo();
+    // The owner's own uncommitted edit must survive the rollback.
+    await writeFile(join(dir, "src/a.ts"), "keep\nold\nmine\n");
+    const before = await tree(dir);
+    const ownEdit = GOOD.replace("@@ -1,2 +1,2 @@", "@@ -1,3 +1,3 @@").replace(
+      "+new\n",
+      "+new\n mine\n",
+    );
+    const diff = ownEdit + newFile("n", "file") + newFile("n/z", "nested");
+    const r = await applyContactDiff(dir, diff);
+    expect(r).toMatchObject({ ok: false, reason: "does-not-apply" });
+    expect(await tree(dir)).toEqual(before);
+    await expect(stat(join(dir, "n"))).rejects.toThrow();
+    expect(git(dir, "status", "--porcelain")).toBe(" M src/a.ts\n");
+  });
+
+  it("rolls back created directories too (n/z before n)", async () => {
+    const dir = await repo();
+    const before = await tree(dir);
+    const r = await applyContactDiff(dir, GOOD + newFile("d/e/z", "nested") + newFile("d", "file"));
+    expect(r.ok).toBe(false);
+    expect(await tree(dir)).toEqual(before);
+    await expect(stat(join(dir, "d"))).rejects.toThrow();
+  });
+
+  it("applies a plain rename", async () => {
+    const dir = await repo();
+    const rename =
+      "diff --git a/src/a.ts b/src/c.ts\nsimilarity index 100%\nrename from src/a.ts\nrename to src/c.ts\n";
+    expect(await applyContactDiff(dir, rename)).toMatchObject({ ok: true });
+    expect(await readFile(join(dir, "src/c.ts"), "utf8")).toBe("keep\nold\n");
+  });
+
   const refusals: Array<[string, string, string]> = [
     ["a parent path", newFile("../escape.txt"), "path"],
     ["a nested parent path", newFile("src/../../escape.txt"), "path"],

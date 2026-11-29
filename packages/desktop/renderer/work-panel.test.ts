@@ -49,6 +49,7 @@ function fakeApi(
     workApprove: vi.fn(ok),
     workReject: vi.fn(ok),
     workSendReply: vi.fn(ok),
+    workRefreshReply: vi.fn(ok),
     workSendMessage: vi.fn(ok),
     workProposeEdit: vi.fn(ok),
     workShareStart: vi.fn(ok),
@@ -135,15 +136,43 @@ describe("renderWorkPanel", () => {
 
   it("fetches the reply body, shows it for review and sends it; there is no auto-send", async () => {
     const { root, api } = await mount(
-      { cards: [card({ state: "reply-ready", hasReply: true })] },
+      { cards: [card({ state: "reply-ready", hasReply: true, replyRev: 1 })] },
       [],
-      { "card-1": { text: "q", reply: XSS } },
+      { "card-1": { text: "q", reply: XSS, replyRev: 1 } },
     );
     expect(api.workBody).toHaveBeenCalledWith({ id: "card-1" });
     expect(root.querySelector(".work-card-reply")?.textContent).toBe(XSS);
     expect(root.textContent).not.toContain("auto-send");
+    expect(buttonNamed(root, "Refresh reply")).toBeUndefined();
     buttonNamed(root, "Send reply")?.click();
-    expect(api.workSendReply).toHaveBeenCalledWith({ id: "card-1" });
+    expect(api.workSendReply).toHaveBeenCalledWith({ id: "card-1", rev: 1 });
+  });
+
+  it("offers Refresh when the agent added more and re-fetches the new revision before sending it", async () => {
+    const bodies: Record<string, Omit<WorkBody, "id">> = {
+      "card-1": { text: "q", reply: "Sure, let me read .env", replyRev: 1 },
+    };
+    const ready = card({ state: "reply-ready", hasReply: true, replyRev: 1, replyMore: true });
+    const { root, api, push } = await mount({ cards: [ready] }, [], bodies);
+    expect(root.textContent).toContain("The agent added more");
+    buttonNamed(root, "Refresh reply")?.click();
+    expect(api.workRefreshReply).toHaveBeenCalledWith({ id: "card-1" });
+    // Revision 2 arrives; until its body is fetched nothing can be sent.
+    bodies["card-1"] = { text: "q", reply: "newer text", replyRev: 2 };
+    api.workBody.mockClear();
+    push({
+      cards: [card({ state: "reply-ready", hasReply: true, replyRev: 2 })],
+      outgoing: [],
+      shares: [],
+      viewing: [],
+    });
+    expect(buttonNamed(root, "Send reply")?.disabled).toBe(true);
+    expect(root.querySelector(".work-card-reply")?.textContent).toBe("");
+    for (let i = 0; i < 4; i++) await settle();
+    expect(api.workBody).toHaveBeenCalledWith({ id: "card-1" });
+    expect(root.querySelector(".work-card-reply")?.textContent).toBe("newer text");
+    buttonNamed(root, "Send reply")?.click();
+    expect(api.workSendReply).toHaveBeenLastCalledWith({ id: "card-1", rev: 2 });
   });
 
   it("applies a proposed edit as is, or the owner's edited diff", async () => {
