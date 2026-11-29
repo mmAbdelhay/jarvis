@@ -52,3 +52,4 @@ export * from "./workflows.js";
 export * from "./collab/device-key.js";
 export * from "./collab/private-file.js";
 export * from "./collab/github.js";
+export * from "./collab/store.js";
