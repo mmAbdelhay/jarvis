@@ -130,6 +130,10 @@ describe("peer links", () => {
     resolverCalls?: string[];
     resolver?: (login: string) => Promise<string[]>;
     login2?: string;
+    /** Nonce this side presents when it dials (default "testnonce"). */
+    nonce?: string;
+    strangerOfferAllowed?: (nonce: string) => boolean;
+    log?: (line: string) => void;
   };
   const mkPeer = async (o: Opts): Promise<PeerLinks> => {
     const base = mkClient(o.key);
@@ -146,8 +150,11 @@ describe("peer links", () => {
               login: other.login,
               fp: other.key.fp,
               publicSshKeys: async () => o.otherKeys ?? [other.key.publicSsh],
+              nonce: o.nonce ?? "testnonce",
             }
           : undefined,
+      strangerOfferAllowed: o.strangerOfferAllowed ?? ((n) => n === "testnonce"),
+      ...(o.log ? { log: o.log } : {}),
       resolveStranger: async (login) => {
         o.resolverCalls?.push(login);
         if (o.resolver) return o.resolver(login);
@@ -311,23 +318,31 @@ describe("peer links", () => {
   });
 
   it("drops an envelope signed by a key not listed for the login", async () => {
+    const lines: string[] = [];
     const { pa, incoming } = await echoPair(
       { timeout: 1500 },
-      { timeout: 1500, otherKeys: [evil.publicSsh] },
+      { timeout: 1500, otherKeys: [evil.publicSsh], log: (l) => lines.push(l) },
     );
     await expect(pa.connect(b.mbox)).rejects.toThrow("connect-timeout");
     expect(incoming).toHaveLength(0);
+    // Logged once (rate limited), naming the login but no key material.
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(/alice.*not the one on record/);
   }, 20000);
 
   it("drops a stale ts", async () => {
+    const lines: string[] = [];
     const { pa, incoming } = await echoPair(
       { timeout: 1500, now: () => Date.now() - 300_000 },
       {
         timeout: 1500,
+        log: (l) => lines.push(l),
       },
     );
     await expect(pa.connect(b.mbox)).rejects.toThrow("connect-timeout");
     expect(incoming).toHaveLength(0);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain("clock skew");
   }, 20000);
 
   it("drops a duplicate id (replayed delivery)", async () => {
@@ -369,6 +384,141 @@ describe("peer links", () => {
       stranger: true,
     });
   }, 20000);
+
+  it("a stranger offer without a live invite nonce is dropped before any lookup", async () => {
+    const calls: string[] = [];
+    const pa = await mkPeer({
+      key: a,
+      login: "alice",
+      other: { key: b, login: "bob" },
+      timeout: 1200,
+    });
+    const pb = await mkPeer({
+      key: b,
+      login: "bob",
+      stranger: true,
+      other: { key: a, login: "alice" },
+      strangerKeys: [a.publicSsh],
+      resolverCalls: calls,
+      strangerOfferAllowed: () => false, // no outstanding invites
+      timeout: 1200,
+    });
+    const incoming: PeerLink[] = [];
+    pb.onIncoming((l) => incoming.push(l));
+    await expect(pa.connect(b.mbox)).rejects.toThrow("connect-timeout");
+    expect(incoming).toHaveLength(0);
+    expect(calls).toEqual([]); // GitHub was never asked
+  }, 20000);
+
+  it("a stranger offer carrying no nonce at all is dropped before any lookup", async () => {
+    const calls: string[] = [];
+    const pa = await mkPeer({ key: a, login: "alice", timeout: 1200 });
+    const pb = await mkPeer({
+      key: b,
+      login: "bob",
+      stranger: true,
+      strangerKeys: [a.publicSsh],
+      resolverCalls: calls,
+      timeout: 1200,
+    });
+    pb.onIncoming(() => undefined);
+    await expect(
+      pa.connect(b.mbox, { login: "bob", fp: b.fp, publicSshKeys: async () => [b.publicSsh] }),
+    ).rejects.toThrow("connect-timeout");
+    expect(calls).toEqual([]);
+  }, 20000);
+
+  it("a timed-out dial with no answer re-offers once and never sends a bye", async () => {
+    const sent: string[] = [];
+    const pa = await mkPeer({
+      key: a,
+      login: "alice",
+      other: { key: b, login: "bob" },
+      timeout: 2400,
+      wrap: (c) => ({
+        ...c,
+        send: (to, t) => {
+          sent.push(t);
+          return c.send(to, t);
+        },
+      }),
+    });
+    // bob is connected but every delivery to it is dropped: no answer, ever.
+    const pb = await mkPeer({
+      key: b,
+      login: "bob",
+      other: { key: a, login: "alice" },
+      wrap: (c) => tamperDeliver(c, () => []),
+    });
+    pb.onIncoming(() => undefined);
+    await expect(pa.connect(b.mbox)).rejects.toThrow("connect-timeout");
+    const kinds = kindsOf(sent);
+    expect(kinds.filter((k) => k === "offer")).toHaveLength(2);
+    expect(kinds).not.toContain("bye");
+  }, 20000);
+
+  describe("signaling budget", () => {
+    const fakeRv = (sent: string[]): RendezvousClient => ({
+      send: async (_to, t) => {
+        sent.push(t);
+        return "offline";
+      },
+      onDeliver: () => () => undefined,
+      onState: () => () => undefined,
+      iceServers: () => [],
+      state: () => ({ state: "ready" }),
+      close: () => undefined,
+    });
+    const mk = (sent: string[], clock: { t: number }) =>
+      createPeerLinks({
+        key: a,
+        self: () => ({ login: "alice" }),
+        rendezvous: fakeRv(sent),
+        resolveContact: (mbox) => ({
+          login: "bob",
+          fp: b.fp,
+          publicSshKeys: async () => [],
+          nonce: mbox,
+        }),
+        resolveStranger: async () => [],
+        strangerOfferAllowed: () => false,
+        now: () => clock.t,
+        connectTimeoutMs: 600,
+        rtcConfig: { iceUseIpv6: false, iceInterfaceAddresses: { udp4: "127.0.0.1" } },
+      });
+
+    it("never sends more than 24 signaling envelopes in a minute", async () => {
+      const sent: string[] = [];
+      const clock = { t: 1_000_000 };
+      const pa = mk(sent, clock);
+      peers.push(pa);
+      for (let i = 0; i < 40; i++) {
+        await pa.connect(`${String(i).padStart(2, "0")}`.padEnd(32, "m")).catch(() => undefined);
+      }
+      expect(sent.length).toBe(24);
+      clock.t += 61_000;
+      await pa.connect("zz".padEnd(32, "m")).catch(() => undefined);
+      expect(sent.length).toBe(25);
+    }, 30000);
+
+    it("backs off a contact that just failed to dial, with growing delays", async () => {
+      const sent: string[] = [];
+      const clock = { t: 1_000_000 };
+      const pa = mk(sent, clock);
+      peers.push(pa);
+      const mbox = "q".repeat(32);
+      await expect(pa.connect(mbox)).rejects.toThrow("peer-offline");
+      await expect(pa.connect(mbox)).rejects.toThrow("backoff");
+      expect(sent).toHaveLength(1);
+      clock.t += 10_001; // first back-off: 10 s
+      await expect(pa.connect(mbox)).rejects.toThrow("peer-offline");
+      clock.t += 10_001; // second back-off: 20 s
+      await expect(pa.connect(mbox)).rejects.toThrow("backoff");
+      clock.t += 10_000;
+      await expect(pa.connect(mbox)).rejects.toThrow("peer-offline");
+      expect(sent).toHaveLength(3);
+    }, 30000);
+  });
 
   it("a stranger whose keys do not match is dropped", async () => {
     const pa = await mkPeer({

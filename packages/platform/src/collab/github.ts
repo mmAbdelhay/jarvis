@@ -141,14 +141,22 @@ export function createGithubClient(deps: {
     throw new GithubError("http", `GitHub publish key failed: HTTP ${res.status}`);
   }
 
-  async function signingKeysOf(login: string, opts: { fresh?: boolean } = {}): Promise<string[]> {
+  /**
+   * `token` (the signed-in user's OAuth token) only buys the authenticated rate
+   * quota. It goes to `API` and nowhere else: GitHub's API, or the test-only
+   * collab.githubApiBase.
+   */
+  async function signingKeysOf(
+    login: string,
+    opts: { fresh?: boolean; token?: string } = {},
+  ): Promise<string[]> {
     const id = login.toLowerCase();
     const hit = keyCache.get(id);
     if (!opts.fresh && hit && deps.now() - hit.at < CACHE_TTL_MS) return hit.keys;
     const res = await send(
       `${API}/users/${encodeURIComponent(login)}/ssh_signing_keys?per_page=100`,
       {
-        headers: headers(false),
+        headers: headers(false, opts.token),
       },
     );
     let keys: string[];

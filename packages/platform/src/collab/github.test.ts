@@ -190,6 +190,25 @@ describe("signingKeysOf", () => {
     expect(calls).toHaveLength(2);
   });
 
+  it("sends the OAuth token only when given, and only to the API base", async () => {
+    const { client, calls } = make([{ body: keys }, { body: keys }]);
+    await client.signingKeysOf("x", { fresh: true, token: "tok123" });
+    await client.signingKeysOf("y", { fresh: true });
+    expect(calls[0]?.url.startsWith("https://api.github.com/")).toBe(true);
+    expect(hdr(calls[0]).Authorization).toBe("Bearer tok123");
+    expect(hdr(calls[1]).Authorization).toBeUndefined();
+  });
+
+  it("a token goes to the configured test API base, never to the login base", async () => {
+    const { client, calls } = make([{ body: keys }], {
+      apiBase: "http://127.0.0.1:9/api",
+      loginBase: "http://127.0.0.1:9/login",
+    });
+    await client.signingKeysOf("x", { token: "tok123" });
+    expect(calls[0]?.url.startsWith("http://127.0.0.1:9/api/")).toBe(true);
+    expect(hdr(calls[0]).Authorization).toBe("Bearer tok123");
+  });
+
   it("fresh bypasses the cache read but still writes it; asks for 100 per page", async () => {
     const { client, calls } = make([{ body: keys }, { body: [{ id: 2, key: "ssh-ed25519 BBB" }] }]);
     await client.signingKeysOf("x");

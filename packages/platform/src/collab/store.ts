@@ -5,7 +5,7 @@ import { type Contact, type ContactState, normalizeLogin, type Role } from "@jar
 
 // Bumped whenever a table shape changes; each bump adds a migration branch
 // in migrate() instead of dropping tables.
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 
 export type IssuedInvite = {
   nonce: string;
@@ -22,6 +22,8 @@ export type OutboxEntry = {
   payload: string;
   createdAt: number;
   attempts: number;
+  /** Not retried before this time (ms); 0 means due now. */
+  nextAttemptAt: number;
 };
 
 /** A verified contact-request waiting for the owner's decision. */
@@ -46,12 +48,16 @@ export type CollabStore = {
   issuedInvite(nonce: string): IssuedInvite | undefined;
   /** Marks the invite consumed; false when it is unknown or already consumed. */
   consumeIssuedInvite(nonce: string, at: number): boolean;
-  enqueueOutbox(e: Omit<OutboxEntry, "id" | "attempts">): number;
+  /** The contact's GitHub-verified public key (ssh line), kept so a link can be verified without GitHub. */
+  contactKey(login: string): string | undefined;
+  setContactKey(login: string, publicSsh: string | undefined): void;
+  enqueueOutbox(e: Omit<OutboxEntry, "id" | "attempts" | "nextAttemptAt">): number;
   outbox(): OutboxEntry[];
   removeOutbox(id: number): void;
   /** Removes every entry for `toMbox`, optionally only of one kind. */
   removeOutboxFor(toMbox: string, kind?: string): void;
-  bumpOutboxAttempts(id: number): void;
+  /** Counts one more attempt and holds the entry back until `nextAttemptAt`. */
+  scheduleOutboxRetry(id: number, nextAttemptAt: number): void;
   pendingRequests(): PendingRequest[];
   pendingRequest(login: string): PendingRequest | undefined;
   putPendingRequest(r: PendingRequest): void;
@@ -146,6 +152,12 @@ function migrate(db: DatabaseSync): void {
         );
       `);
     }
+    if (version < 4) {
+      db.exec(`
+        ALTER TABLE contacts ADD COLUMN publicSsh TEXT;
+        ALTER TABLE outbox ADD COLUMN nextAttemptAt INTEGER NOT NULL DEFAULT 0;
+      `);
+    }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     db.exec("COMMIT");
   } catch (error) {
@@ -186,7 +198,8 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
     VALUES (?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(login) DO UPDATE SET
       displayLogin = excluded.displayLogin, name = excluded.name, fp = excluded.fp,
-      mbox = excluded.mbox, state = excluded.state, addedAt = excluded.addedAt
+      mbox = excluded.mbox, state = excluded.state, addedAt = excluded.addedAt,
+      publicSsh = CASE WHEN excluded.fp = contacts.fp THEN contacts.publicSsh ELSE NULL END
   `);
   const clearRoles = db.prepare("DELETE FROM roles WHERE login = ?");
   const insertRole = db.prepare("INSERT INTO roles (login, projectId, role) VALUES (?, ?, ?)");
@@ -268,6 +281,18 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
         .run(at, nonce);
       return Number(r.changes) === 1;
     },
+    contactKey(login) {
+      const r = db
+        .prepare("SELECT publicSsh FROM contacts WHERE login = ?")
+        .get(normalizeLogin(login)) as { publicSsh: string | null } | undefined;
+      return r?.publicSsh ?? undefined;
+    },
+    setContactKey(login, publicSsh) {
+      db.prepare("UPDATE contacts SET publicSsh = ? WHERE login = ?").run(
+        publicSsh ?? null,
+        normalizeLogin(login),
+      );
+    },
     enqueueOutbox(e) {
       const r = db
         .prepare("INSERT INTO outbox (toMbox, kind, payload, createdAt) VALUES (?, ?, ?, ?)")
@@ -284,8 +309,11 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
       if (kind === undefined) db.prepare("DELETE FROM outbox WHERE toMbox = ?").run(toMbox);
       else db.prepare("DELETE FROM outbox WHERE toMbox = ? AND kind = ?").run(toMbox, kind);
     },
-    bumpOutboxAttempts(id) {
-      db.prepare("UPDATE outbox SET attempts = attempts + 1 WHERE id = ?").run(id);
+    scheduleOutboxRetry(id, nextAttemptAt) {
+      db.prepare("UPDATE outbox SET attempts = attempts + 1, nextAttemptAt = ? WHERE id = ?").run(
+        nextAttemptAt,
+        id,
+      );
     },
     pendingRequests() {
       return (

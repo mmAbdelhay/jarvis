@@ -33,7 +33,17 @@ export type PeerLink = {
   /** Closes the link and every channel on it. Closing any single channel also closes the link. */
   close(): void;
 };
-export type ContactRef = { login: string; fp: string; publicSshKeys(): Promise<string[]> };
+export type ContactRef = {
+  login: string;
+  fp: string;
+  publicSshKeys(): Promise<string[]>;
+  /**
+   * The invite nonce to present in an offer. The peer drops an offer from
+   * someone who is not its contact unless it carries the nonce of one of its
+   * own live invites (`strangerOfferAllowed`).
+   */
+  nonce?: string;
+};
 
 export type PeerLinksDeps = {
   key: DeviceKey;
@@ -47,7 +57,15 @@ export type PeerLinksDeps = {
    * overall; a resolver need not add its own flood protection.
    */
   resolveStranger(login: string): Promise<string[]>;
+  /**
+   * A non-contact's offer must carry the nonce of an invite we issued. True only
+   * for an unconsumed, unexpired one. Checked before any GitHub lookup or answer,
+   * so with no outstanding invite every stranger offer is dropped for free.
+   */
+  strangerOfferAllowed(nonce: string): boolean;
   now(): number;
+  /** Diagnostics; rate limited here. Never carries keys or tokens. */
+  log?(line: string): void;
   connectTimeoutMs?: number;
   /** Largest inbound DataChannel message before the link is closed (default 256 KiB). */
   maxMessageBytes?: number;
@@ -78,6 +96,15 @@ const MAX_LOOKUPS_GLOBAL_MIN = 30;
 const MAX_BACKLOG_BYTES = 1024 * 1024;
 const MAX_BACKLOG_MSGS = 1000;
 const MAX_ICE = 32;
+/** Signaling sends this side allows itself per minute (the relay allows 30). */
+const SEND_BUDGET_PER_MIN = 24;
+/** ice and bye give way to offers and answers: they stop earlier. */
+const LOW_PRIORITY_BUDGET = 16;
+const DIAL_BACKOFF_MIN_MS = 10_000;
+const DIAL_BACKOFF_MAX_MS = 5 * 60_000;
+/** Offers re-sent after an attempt timed out with no answer at all. */
+const MAX_BLIND_RETRIES = 1;
+const LOG_EVERY_MS = 60_000;
 const MAX_CANDIDATE_CHARS = 1024;
 
 type Internal = {
@@ -95,6 +122,10 @@ type Internal = {
   /** Labels this side accepts from the remote (ctl plus locally registered). */
   allowed: Set<string>;
   state: "connecting" | "open" | "closed";
+  /** The remote answer (offerer) was accepted: the peer is alive and cooperating. */
+  answered: boolean;
+  /** werift reported ICE/DTLS failure (as opposed to nothing happening). */
+  iceFailed: boolean;
   haveRemote: boolean;
   sdpSent: boolean;
   queuedIce: { candidate: string; sdpMid?: string; sdpMLineIndex?: number }[];
@@ -147,6 +178,21 @@ export function createPeerLinks(deps: PeerLinksDeps): PeerLinks {
     }
   };
 
+  const sendLog: number[] = [];
+  const logTimes = new Map<string, number>();
+  const logLimited = (key: string, line: string): void => {
+    if (!deps.log) return;
+    const t = deps.now();
+    const last = logTimes.get(key);
+    if (last !== undefined && t - last < LOG_EVERY_MS) return;
+    logTimes.delete(key);
+    logTimes.set(key, t);
+    if (logTimes.size > 200) logTimes.delete(logTimes.keys().next().value as string);
+    deps.log(line);
+  };
+  /** Per-contact dial back-off after a failed connect. */
+  const dialState = new Map<string, { fails: number; nextAt: number }>();
+
   const sendEnv = async (
     to: string,
     kind: SignalKind,
@@ -155,6 +201,15 @@ export function createPeerLinks(deps: PeerLinksDeps): PeerLinks {
   ): Promise<"sent" | "offline" | "failed"> => {
     const me = deps.self();
     if (!me) return "failed";
+    const t = deps.now();
+    while (sendLog.length > 0 && (sendLog[0] ?? 0) <= t - 60_000) sendLog.shift();
+    const budget =
+      kind === "offer" || kind === "answer" ? SEND_BUDGET_PER_MIN : LOW_PRIORITY_BUDGET;
+    if (sendLog.length >= budget) {
+      logLimited("budget", "collab signaling: send budget used up, holding back");
+      return "failed";
+    }
+    sendLog.push(t);
     const env: SignalEnvelope = {
       v: 1,
       kind,
@@ -182,7 +237,8 @@ export function createPeerLinks(deps: PeerLinksDeps): PeerLinks {
     if (l.timer) clearTimeout(l.timer);
     if (links.get(l.mbox) === l) links.delete(l.mbox);
     // A timed-out offer attempt tells the peer to drop the half-open session.
-    if (reason?.message === "connect-timeout" && l.role === "offerer" && l.sdpSent)
+    // Only when the peer ever answered: otherwise it likely never saw the offer.
+    if (reason?.message === "connect-timeout" && l.role === "offerer" && l.answered)
       void sendEnv(l.mbox, "bye", { session: l.session });
     if (was === "connecting") l.rejectOpen(reason ?? new Error("closed"));
     try {
@@ -202,6 +258,7 @@ export function createPeerLinks(deps: PeerLinksDeps): PeerLinks {
   const markOpen = (l: Internal): void => {
     if (l.state !== "connecting") return;
     l.state = "open";
+    dialState.delete(l.mbox);
     if (l.timer) clearTimeout(l.timer);
     l.resolveOpen();
     if (l.role === "answerer") {
@@ -350,6 +407,8 @@ export function createPeerLinks(deps: PeerLinksDeps): PeerLinks {
       iceCount: 0,
       allowed: new Set(["ctl"]),
       state: "connecting",
+      answered: false,
+      iceFailed: false,
       haveRemote: false,
       sdpSent: false,
       queuedIce: [],
@@ -381,12 +440,14 @@ export function createPeerLinks(deps: PeerLinksDeps): PeerLinks {
       },
       close() {
         if (l.state === "closed") return;
-        void sendEnv(mbox, "bye", { session: l.session });
+        if (l.role === "answerer" ? l.sdpSent : l.answered)
+          void sendEnv(mbox, "bye", { session: l.session });
         teardown(l);
       },
     };
     l.timer = setTimeout(() => teardown(l, new Error("connect-timeout")), lifetimeMs);
     pc.connectionStateChange.subscribe((s) => {
+      if (s === "failed") l.iceFailed = true;
       if (s === "failed" || s === "closed" || s === "disconnected") teardown(l);
     });
     pc.onDataChannel.subscribe((dc) => bindChannel(l, dc));
@@ -493,6 +554,7 @@ export function createPeerLinks(deps: PeerLinksDeps): PeerLinks {
     mbox: string,
     contact: ContactRef,
     lifetimeMs: number,
+    progress: { link?: Internal },
   ): Promise<PeerLink> => {
     let stale = links.get(mbox);
     if (stale?.state === "open") return stale.opened;
@@ -531,6 +593,7 @@ export function createPeerLinks(deps: PeerLinksDeps): PeerLinks {
       session,
       ts,
     );
+    progress.link = l;
     try {
       l.api.channel("ctl");
       const offer = await l.pc.createOffer();
@@ -538,7 +601,12 @@ export function createPeerLinks(deps: PeerLinksDeps): PeerLinks {
       const sdp = l.pc.localDescription?.sdp ?? offer.sdp;
       const dtls = localDtls(sdp);
       if (!dtls) throw new Error("no-fingerprint");
-      const res = await sendEnv(mbox, "offer", { sdp, dtls }, { id: session, ts });
+      const res = await sendEnv(
+        mbox,
+        "offer",
+        { sdp, dtls, ...(contact.nonce === undefined ? {} : { nonce: contact.nonce }) },
+        { id: session, ts },
+      );
       l.sdpSent = true;
       if (res !== "sent") throw new Error(res === "offline" ? "peer-offline" : "send-failed");
     } catch (e) {
@@ -557,6 +625,8 @@ export function createPeerLinks(deps: PeerLinksDeps): PeerLinks {
     if (inflight) return inflight;
     if (existing && existing.state === "connecting") return existing.opened;
     if (!deps.self()) return Promise.reject(new Error("no-identity"));
+    const dial = dialState.get(mbox);
+    if (dial && deps.now() < dial.nextAt) return Promise.reject(new Error("backoff"));
     if (connectingCount(mbox) >= MAX_CONNECTING)
       return Promise.reject(new Error("too-many-connecting"));
     const contact = deps.resolveContact(mbox) ?? hint;
@@ -569,12 +639,14 @@ export function createPeerLinks(deps: PeerLinksDeps): PeerLinks {
     // inside the overall deadline.
     const deadline = Date.now() + timeoutMs;
     const attemptMs = Math.max(500, Math.floor(timeoutMs / 3));
+    let blindRetries = 0;
     const run = (async (): Promise<PeerLink> => {
       for (;;) {
         const left = deadline - Date.now();
         if (left <= 0 || closedAll) throw new Error("connect-timeout");
+        const progress: { link?: Internal } = {};
         try {
-          return await attemptConnect(mbox, contact, Math.min(attemptMs, left));
+          return await attemptConnect(mbox, contact, Math.min(attemptMs, left), progress);
         } catch (e) {
           const msg = e instanceof Error ? e.message : "";
           if (msg === "glare") {
@@ -593,6 +665,11 @@ export function createPeerLinks(deps: PeerLinksDeps): PeerLinks {
           }
           if (msg !== "connect-timeout" && msg !== "closed") throw e;
           if (closedAll) throw e;
+          // Re-offer only when the peer answered or ICE really failed. A timeout
+          // with no answer at all is retried once, never blindly in a loop: each
+          // offer costs the relay budget.
+          const l = progress.link;
+          if (!l?.answered && !l?.iceFailed && ++blindRetries > MAX_BLIND_RETRIES) throw e;
         }
       }
     })();
@@ -602,6 +679,20 @@ export function createPeerLinks(deps: PeerLinksDeps): PeerLinks {
       if (hinted && pendingHints.get(mbox) === contact) pendingHints.delete(mbox);
     };
     run.then(clear, clear);
+    run.then(
+      () => dialState.delete(mbox),
+      () => {
+        const fails = (dialState.get(mbox)?.fails ?? 0) + 1;
+        dialState.delete(mbox);
+        dialState.set(mbox, {
+          fails,
+          nextAt:
+            deps.now() + Math.min(DIAL_BACKOFF_MAX_MS, DIAL_BACKOFF_MIN_MS * 2 ** (fails - 1)),
+        });
+        if (dialState.size > NEG_CACHE_MAX)
+          dialState.delete(dialState.keys().next().value as string);
+      },
+    );
     return run;
   };
 
@@ -612,7 +703,13 @@ export function createPeerLinks(deps: PeerLinksDeps): PeerLinks {
     if (fromMbox !== env.from.mbox) return;
     if (env.to !== key.mbox) return;
     const now = deps.now();
-    if (Math.abs(now - env.ts) > FRESH_MS) return;
+    if (Math.abs(now - env.ts) > FRESH_MS) {
+      logLimited(
+        "skew",
+        "collab peer clock skew: dropped signaling that is more than 2 minutes off",
+      );
+      return;
+    }
     sweepSeen();
     if (seen.has(env.id)) return;
 
@@ -628,6 +725,9 @@ export function createPeerLinks(deps: PeerLinksDeps): PeerLinks {
       keys = await contact.publicSshKeys();
       login = contact.login;
     } else if (env.kind === "offer") {
+      // Before any GitHub lookup: a stranger must present a live invite nonce.
+      const nonce = env.body.nonce;
+      if (typeof nonce !== "string" || !deps.strangerOfferAllowed(nonce)) return;
       const found = await lookupStranger(env.from.login);
       if (found === undefined) return;
       keys = found.keys;
@@ -647,7 +747,14 @@ export function createPeerLinks(deps: PeerLinksDeps): PeerLinks {
     const signer = keys.find(
       (k) => sshFingerprint(k) === env.from.fp && sshMailbox(k) === env.from.mbox,
     );
-    if (!signer) return;
+    if (!signer) {
+      if (contact)
+        logLimited(
+          `key:${env.from.mbox}`,
+          `collab peer: dropped signaling from ${login}: its key is not the one on record (a rotated key or a second device; one device per login is supported)`,
+        );
+      return;
+    }
     if (!verifySsh(signer, envelopeSigningInput(b64), sig)) return;
     if (seen.has(env.id)) return; // raced while awaiting keys
     seen.set(env.id, env.ts > now ? now : env.ts);
@@ -701,6 +808,7 @@ export function createPeerLinks(deps: PeerLinksDeps): PeerLinks {
       )
         return;
       cur.signerKey = signer;
+      cur.answered = true;
       cur.offerTs = env.ts; // one clock (the peer's) for the replacement rule
       try {
         await cur.pc.setRemoteDescription({ type: "answer", sdp });

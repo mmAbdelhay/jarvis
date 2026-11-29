@@ -130,7 +130,7 @@ describe("collab sqlite store", () => {
       payload: "{}",
       createdAt: 4,
     });
-    a.bumpOutboxAttempts(id);
+    a.scheduleOutboxRetry(id, 500);
     a.putPendingRequest({
       login: "bob",
       displayLogin: "Bob",
@@ -142,9 +142,9 @@ describe("collab sqlite store", () => {
     });
     a.close();
     const b = createSqliteCollabStore(path);
-    expect(b.outbox().map((e) => [e.toMbox, e.attempts])).toEqual([
-      ["m1", 1],
-      ["m2", 0],
+    expect(b.outbox().map((e) => [e.toMbox, e.attempts, e.nextAttemptAt])).toEqual([
+      ["m1", 1, 500],
+      ["m2", 0, 0],
     ]);
     expect(b.pendingRequest("BOB")?.nonce).toBe("n");
     b.removeOutboxFor("m1");
@@ -188,5 +188,72 @@ describe("collab sqlite store", () => {
     s.enqueueOutbox({ toMbox: "m", kind: "ping", payload: "{}", createdAt: 1 });
     expect(s.outbox()).toHaveLength(1);
     s.close();
+  });
+
+  it("stores a contact's verified key, keeps it across an upsert, drops it when the fingerprint changes", () => {
+    const s = createSqliteCollabStore(path);
+    s.upsertContact(contact());
+    expect(s.contactKey("gaber")).toBeUndefined();
+    s.setContactKey("GaBer", "ssh-ed25519 AAAA");
+    expect(s.contactKey("gaber")).toBe("ssh-ed25519 AAAA");
+    s.upsertContact(contact({ name: "Gaber 2" }));
+    expect(s.contactKey("gaber")).toBe("ssh-ed25519 AAAA");
+    s.upsertContact(contact({ fp: "SHA256:other" }));
+    expect(s.contactKey("gaber")).toBeUndefined();
+    s.close();
+  });
+
+  describe("migration to v4 (contacts.publicSsh, outbox.nextAttemptAt)", () => {
+    const V1 = `
+      CREATE TABLE contacts (login TEXT PRIMARY KEY, displayLogin TEXT NOT NULL, name TEXT,
+        fp TEXT NOT NULL, mbox TEXT NOT NULL, state TEXT NOT NULL, addedAt INTEGER NOT NULL);
+      CREATE TABLE roles (login TEXT NOT NULL REFERENCES contacts(login) ON DELETE CASCADE,
+        projectId TEXT NOT NULL, role TEXT NOT NULL, PRIMARY KEY (login, projectId));
+      CREATE TABLE issued_invites (nonce TEXT PRIMARY KEY, exp INTEGER NOT NULL,
+        createdAt INTEGER NOT NULL, consumedAt INTEGER);
+      INSERT INTO contacts VALUES ('gaber','GaBer','Gaber','SHA256:abc','0123456789abcdef0123456789abcdef','active',100);
+    `;
+    const V2 = `
+      CREATE TABLE outbox (id INTEGER PRIMARY KEY AUTOINCREMENT, toMbox TEXT NOT NULL,
+        kind TEXT NOT NULL, payload TEXT NOT NULL, createdAt INTEGER NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0);
+      CREATE TABLE pending_requests (login TEXT PRIMARY KEY, displayLogin TEXT NOT NULL, name TEXT,
+        fp TEXT NOT NULL, mbox TEXT NOT NULL, publicSsh TEXT NOT NULL, nonce TEXT NOT NULL,
+        receivedAt INTEGER NOT NULL);
+      INSERT INTO outbox (toMbox, kind, payload, createdAt, attempts) VALUES ('m1','contact-request','{}',5,2);
+    `;
+    const V3 = "CREATE TABLE sent_requests (mbox TEXT PRIMARY KEY, nonce TEXT NOT NULL);";
+    const make = (version: number): string => {
+      const file = join(dir, `v${version}.db`);
+      const raw = new DatabaseSync(file);
+      raw.exec(V1);
+      if (version >= 2) raw.exec(V2);
+      if (version >= 3) raw.exec(V3);
+      raw.exec(`PRAGMA user_version = ${version}`);
+      raw.close();
+      return file;
+    };
+
+    for (const version of [1, 2, 3]) {
+      it(`migrates v${version} without losing rows`, () => {
+        const s = createSqliteCollabStore(make(version));
+        expect(s.contact("gaber")?.state).toBe("active");
+        expect(s.contactKey("gaber")).toBeUndefined();
+        s.setContactKey("gaber", "ssh-ed25519 AAAA");
+        expect(s.contactKey("gaber")).toBe("ssh-ed25519 AAAA");
+        if (version >= 2) {
+          const [entry] = s.outbox();
+          expect(entry).toMatchObject({ toMbox: "m1", attempts: 2, nextAttemptAt: 0 });
+        }
+        s.setSentNonce("m", "n");
+        const id = s.enqueueOutbox({ toMbox: "m", kind: "ping", payload: "{}", createdAt: 1 });
+        s.scheduleOutboxRetry(id, 99);
+        expect(s.outbox().find((e) => e.id === id)?.nextAttemptAt).toBe(99);
+        s.close();
+        const again = new DatabaseSync(join(dir, `v${version}.db`));
+        expect(again.prepare("PRAGMA user_version").get()).toEqual({ user_version: 4 });
+        again.close();
+      });
+    }
   });
 });
