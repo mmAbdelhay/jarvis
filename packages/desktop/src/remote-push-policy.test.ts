@@ -43,6 +43,11 @@ describe("REMOTE_PUSH_POLICY", () => {
     expect(remotePushPolicies().has("rooms:update")).toBe(true);
   });
 
+  it("forwards coedit:update to a phone as the latest snapshot", () => {
+    expect(REMOTE_PUSH_POLICY["coedit:update"]).toEqual({ kind: "latest" });
+    expect(remotePushPolicies().has("coedit:update")).toBe(true);
+  });
+
   it("forwards collab:update to a phone, reliably", () => {
     expect(REMOTE_PUSH_POLICY["collab:update"]).toEqual({ kind: "reliable" });
     expect(remotePushPolicies().has("collab:update")).toBe(true);

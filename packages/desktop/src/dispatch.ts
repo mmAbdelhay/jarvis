@@ -28,6 +28,7 @@ import {
 } from "@jarvis/core";
 import type { DockerConfig } from "@jarvis/platform";
 import type { CollabService } from "./core/collab-service.js";
+import type { Coedit } from "./core/collab-coedit.js";
 import type { RoomsRemote } from "./core/rooms-remote.js";
 import {
   isFileId,
@@ -327,6 +328,8 @@ export type DispatchDeps = {
   collabProjects(): Promise<CollabProject[]>;
   // rooms-remote.ts: room status, join/leave and messages (A1 Task 6).
   rooms: RoomsRemote;
+  // collab-coedit.ts: live co-editing sessions (B4).
+  coedit: Pick<Coedit, "status" | "start" | "invite" | "kick" | "end" | "join" | "leave">;
 };
 
 /** A terminal/session pty resize dimension: a plain positive integer, no
@@ -347,6 +350,24 @@ function collabString(input: unknown, field: string): string {
   const value = (input as Record<string, unknown> | null | undefined)?.[field];
   if (typeof value !== "string" || value === "") throw new Error(`${field} must be a string`);
   return value;
+}
+
+const COEDIT_MAX_START_FILES = 64;
+const COEDIT_MAX_PATH_CHARS = 4096;
+
+/** coedit:start's `files`: "open" (the files open in the editor) or a short list of paths. The
+ *  coedit module re-validates each path (shape, git-ignore, realpath containment). */
+function coeditFiles(input: unknown): string[] | "open" {
+  const v = (input as Record<string, unknown> | null | undefined)?.["files"];
+  if (v === "open") return "open";
+  if (
+    !Array.isArray(v) ||
+    v.length > COEDIT_MAX_START_FILES ||
+    !v.every((f) => typeof f === "string" && f !== "" && f.length <= COEDIT_MAX_PATH_CHARS)
+  ) {
+    throw new Error('files must be "open" or a list of paths');
+  }
+  return [...(v as string[])];
 }
 
 export function createDispatchTable(deps: DispatchDeps): DispatchTable {
@@ -1020,6 +1041,16 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
         ...(since === undefined ? {} : { since }),
       });
     },
+    "coedit:status": () => deps.coedit.status(),
+    "coedit:start": async ([input]) =>
+      deps.coedit.start({ project: collabString(input, "project"), files: coeditFiles(input) }),
+    "coedit:invite": async ([input]) =>
+      deps.coedit.invite({ sid: collabString(input, "sid"), login: collabString(input, "login") }),
+    "coedit:kick": async ([input]) =>
+      deps.coedit.kick({ sid: collabString(input, "sid"), login: collabString(input, "login") }),
+    "coedit:end": async ([input]) => deps.coedit.end({ sid: collabString(input, "sid") }),
+    "coedit:join": async ([input]) => deps.coedit.join({ sid: collabString(input, "sid") }),
+    "coedit:leave": async ([input]) => deps.coedit.leave({ sid: collabString(input, "sid") }),
     "remote:status": () => deps.remote.status(),
     "remote:pair": async () => {
       const result = await deps.remote.openPairing();

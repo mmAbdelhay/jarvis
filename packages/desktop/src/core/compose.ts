@@ -2182,8 +2182,8 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     link: (mbox) => collab.link(mbox),
     isIgnored: (root, rel) => gitIsIgnored(root, rel),
     notify: (body) => notifyCollab(body),
-    // The "coedit:update" push channel (renderer + phones) arrives with the Live session UI.
-    push: () => undefined,
+    // To the renderer and paired phones (remote-push-policy: latest).
+    push: (status) => broadcast.send("coedit:update", status),
     log: (line) => console.error(`[coedit] ${line}`),
   });
   const coeditSocket = startCoeditSocket({
@@ -2310,6 +2310,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     collab,
     collabProjects,
     rooms: roomsRemoteRef,
+    coedit,
     setup,
     orchestrator,
     sessionStore,

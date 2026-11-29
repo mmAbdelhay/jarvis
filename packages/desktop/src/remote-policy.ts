@@ -233,6 +233,15 @@ export const CHANNEL_POLICY = {
   "rooms:list": "remote",
   "rooms:join": "desktop-only",
   "rooms:leave": "desktop-only",
+  // Live co-editing (B4 Task 5): a phone may watch a session and end one (stopping sharing is
+  // always safe); starting, inviting, kicking, joining and leaving stay on the laptop.
+  "coedit:status": "remote",
+  "coedit:start": "desktop-only",
+  "coedit:invite": "desktop-only",
+  "coedit:kick": "desktop-only",
+  "coedit:end": "remote",
+  "coedit:join": "desktop-only",
+  "coedit:leave": "desktop-only",
   "rooms:messages": "remote",
   "remote:status": "desktop-only",
   "remote:pair": "desktop-only",
@@ -409,6 +418,8 @@ export const REMOTE_EFFECT = {
   "collab:acceptInvite": "mutate",
   "rooms:list": "read",
   "rooms:messages": "read",
+  "coedit:status": "read",
+  "coedit:end": "mutate",
 } as const satisfies Record<RemoteChannel, "read" | "mutate" | "input">;
 
 /** M12 Task 3: how often `channel`'s outcome gets a `remote-call` audit

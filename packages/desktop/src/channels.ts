@@ -260,6 +260,14 @@ export const INVOKE_CHANNELS = {
   roomsJoin: "rooms:join",
   roomsLeave: "rooms:leave",
   roomsMessages: "rooms:messages",
+  // B4 Task 5: live co-editing. Status and end are phone-visible; the rest are desktop-only.
+  coeditStatus: "coedit:status",
+  coeditStart: "coedit:start",
+  coeditInvite: "coedit:invite",
+  coeditKick: "coedit:kick",
+  coeditEnd: "coedit:end",
+  coeditJoin: "coedit:join",
+  coeditLeave: "coedit:leave",
 } as const satisfies Record<InvokeKey, string>;
 
 /** Method → channel, for every push. */
@@ -285,6 +293,7 @@ export const PUSH_CHANNELS = {
   onTabRename: "workspace:tabRename",
   onCollab: "collab:update",
   onRooms: "rooms:update",
+  onCoedit: "coedit:update",
 } as const satisfies Record<PushKey, string>;
 
 /**

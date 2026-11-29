@@ -32,6 +32,7 @@ import type {
 import type { InvitePreview } from "@jarvis/platform";
 import type { IncomingRequest, Presence } from "./core/collab-peer.js";
 import type { AcceptResult, CollabStatus, CollabUpdate } from "./core/collab-service.js";
+import type { CoeditStatus, InviteReason, JoinReason, StartResult } from "./core/collab-coedit.js";
 import type { JoinOutcome, RoomMessagesResult, RoomsUpdate } from "./core/rooms-remote.js";
 import type { BindChoice, OwnerStatus, RemoteStatus, SetOwnerPasswordResult } from "@jarvis/remote";
 import type { PushRegisterResult, PushRegistration, TerminalPaneInfo } from "@jarvis/wire";
@@ -113,6 +114,9 @@ export type IpcChannels = {
   "collab:update": CollabUpdate;
   // Rooms (A1): the room list with per-host status. Forwarded to phones (reliable); never a token.
   "rooms:update": RoomsUpdate;
+  // Live co-editing (B4): the whole session state each time. Forwarded to phones (latest);
+  // logins, project keys and shared paths only, never file contents.
+  "coedit:update": CoeditStatus;
   "turn:new": Turn;
   "voice:listening": boolean;
   "voice:speaking": boolean;
@@ -875,6 +879,19 @@ export type RendererApi = {
     since?: number;
   }): Promise<RoomMessagesResult>;
   onRooms(cb: (update: RoomsUpdate) => void): void;
+  /** Live co-editing (B4). A paired phone may read the status and end a session it shows;
+   *  start, invite, kick, join and leave are desktop-only. */
+  coeditStatus(): Promise<CoeditStatus>;
+  coeditStart(input: { project: string; files: string[] | "open" }): Promise<StartResult>;
+  coeditInvite(input: {
+    sid: string;
+    login: string;
+  }): Promise<{ ok: true } | { ok: false; reason: InviteReason }>;
+  coeditKick(input: { sid: string; login: string }): Promise<{ ok: boolean }>;
+  coeditEnd(input: { sid: string }): Promise<{ ok: boolean }>;
+  coeditJoin(input: { sid: string }): Promise<{ ok: true } | { ok: false; reason: JoinReason }>;
+  coeditLeave(input: { sid: string }): Promise<{ ok: boolean }>;
+  onCoedit(cb: (update: CoeditStatus) => void): void;
   /** Registers this device's Expo push token — remote-legal, and acts only
    *  on the calling device: the laptop never learns any device id but the
    *  authenticated one, whatever this call's own arguments carry. */

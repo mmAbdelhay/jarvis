@@ -12,6 +12,7 @@ import {
 } from "react-native";
 import { WidePanel } from "@/components/WidePanel";
 import { WideShell } from "@/components/WideShell";
+import { type CoeditState, createCoeditStore } from "@/lib/coedit-store";
 import { createCollabStore, type CollabState, RENDEZVOUS_KEY } from "@/lib/collab-store";
 import { type Language, t } from "@/lib/i18n";
 import { useLanguage } from "@/lib/language-context";
@@ -53,6 +54,8 @@ function CollabScreen() {
   const [view, setView] = useState<CollabState>(store.get());
   const [refreshing, setRefreshing] = useState(false);
   const [draft, setDraft] = useState("");
+  const coedit = useMemo(() => createCoeditStore({ client, appState: AppState }), [client]);
+  const [live, setLive] = useState<CoeditState>(coedit.get());
 
   // Opening (and every 60 s while focused) asks for presence, which is what
   // makes the laptop dial contacts on demand; closing stops it.
@@ -61,18 +64,24 @@ function CollabScreen() {
       const unsubscribe = store.subscribe(setView);
       store.open();
       setView(store.get());
+      const unsubscribeLive = coedit.subscribe(setLive);
+      coedit.open();
+      setLive(coedit.get());
       return () => {
         unsubscribe();
         store.close();
+        unsubscribeLive();
+        coedit.close();
       };
-    }, [store]),
+    }, [store, coedit]),
   );
 
   const refresh = useCallback(() => {
     setRefreshing(true);
     store.refresh();
+    coedit.refresh();
     setTimeout(() => setRefreshing(false), 250);
-  }, [store]);
+  }, [store, coedit]);
 
   const preview = view.preview;
 
@@ -133,6 +142,59 @@ function CollabScreen() {
       {view.requestError !== undefined && (
         <Text selectable style={styles.error}>
           {t(language, view.requestError)}
+        </Text>
+      )}
+
+      {live.available && (live.owned.length > 0 || live.joined.length > 0) && (
+        <Text style={styles.sectionTitle}>{t(language, "coedit.title")}</Text>
+      )}
+      {live.available &&
+        live.owned.map((o) => {
+          const ending = live.ending.includes(o.sid);
+          return (
+            <View key={o.sid} style={styles.row}>
+              <Text style={styles.rowText}>
+                {t(language, "coedit.sharing", { project: o.project })}
+                {`  ·  ${t(language, "coedit.files", { count: o.files })}`}
+              </Text>
+              {o.participants.length === 0 && (
+                <Text style={styles.meta}>{t(language, "coedit.noParticipants")}</Text>
+              )}
+              {o.participants.map((p) => (
+                <View key={p.login} style={styles.contactRow}>
+                  <Text style={styles.rowText}>{`@${p.login}`}</Text>
+                  <Text style={styles.meta}>{t(language, `coedit.participant.${p.state}`)}</Text>
+                </View>
+              ))}
+              <View style={styles.actions}>
+                <TouchableOpacity
+                  style={[styles.buttonDanger, ending && styles.disabled]}
+                  disabled={ending}
+                  onPress={() => void coedit.end(o.sid)}
+                  accessibilityRole="button"
+                >
+                  <Text style={styles.buttonText}>{t(language, "coedit.end")}</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          );
+        })}
+      {live.available &&
+        live.joined.map((j) => (
+          <View key={j.sid} style={styles.row}>
+            <Text style={styles.rowText}>
+              {t(language, "coedit.joinedWith", { project: j.project, login: j.owner })}
+            </Text>
+            {j.peers.length > 0 && (
+              <Text style={styles.meta}>
+                {t(language, "coedit.alsoHere", { logins: j.peers.map((l) => `@${l}`).join(", ") })}
+              </Text>
+            )}
+          </View>
+        ))}
+      {live.error !== undefined && (
+        <Text selectable style={styles.error}>
+          {t(language, live.error)}
         </Text>
       )}
 
