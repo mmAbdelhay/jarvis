@@ -96,6 +96,7 @@ export function SessionsPanel({
   onAllSessions,
   onHistory,
   onCollab,
+  onRooms,
 }: {
   language: Language;
   sessions: Sessions;
@@ -107,6 +108,8 @@ export function SessionsPanel({
   onHistory: () => void;
   /** Wide only: the phone header's Collaboration button. */
   onCollab: () => void;
+  /** Wide only: the phone header's Rooms button. */
+  onRooms: () => void;
 }) {
   const count = <Text style={styles.count}>{sessions.length}</Text>;
   const allSessions = (
@@ -142,6 +145,9 @@ export function SessionsPanel({
             <View style={styles.spacer} />
             <TouchableOpacity onPress={onCollab} accessibilityRole="button">
               <Text style={styles.link}>{t(language, "dashboard.collab")}</Text>
+            </TouchableOpacity>
+            <TouchableOpacity onPress={onRooms} accessibilityRole="button">
+              <Text style={styles.link}>{t(language, "dashboard.rooms")}</Text>
             </TouchableOpacity>
             <TouchableOpacity onPress={onHistory} accessibilityRole="button">
               <Text style={styles.link}>{t(language, "dashboard.history")}</Text>

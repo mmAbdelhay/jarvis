@@ -26,6 +26,7 @@ import {
 } from "@jarvis/platform";
 import { parseInviteUri } from "@jarvis/wire";
 import {
+  type ChatOutboxKind,
   type CollabPeerDeps,
   createCollabPeer,
   type IncomingRequest,
@@ -88,6 +89,15 @@ export type CollabService = {
   isOnline(link: PeerLink): boolean;
   /** Sends room-join to a contact's Jarvis (the member side of the join exchange). */
   requestRoomJoin(mbox: string, project: string): Promise<void>;
+  /** The signed-in login, or undefined (chat is idle while signed out). */
+  selfLogin(): string | undefined;
+  /** This device's key (chat signs with it). */
+  deviceKey(): Promise<DeviceKey>;
+  /** See CollabPeer.enqueueChat / dropChat. */
+  enqueueChat(toMbox: string, kind: ChatOutboxKind, payload: string): void;
+  dropChat(toMbox: string, kind: ChatOutboxKind, match: (payload: string) => boolean): void;
+  releaseChat(toMbox: string): void;
+  contactKey(contact: Contact): Promise<string | undefined>;
   requestRoomList(mbox: string, project: string): Promise<void>;
   notifyRoomDenied(mbox: string, project: string, reason: "no-role" | "no-project"): void;
 };
@@ -561,6 +571,12 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
     link: (mbox) => peer.link(mbox),
     isOnline: (link) => peer.isOnline(link),
     requestRoomJoin: (mbox, project) => peer.requestRoomJoin(mbox, project),
+    selfLogin: () => profile?.login,
+    deviceKey: key,
+    enqueueChat: (toMbox, kind, payload) => peer.enqueueChat(toMbox, kind, payload),
+    dropChat: (toMbox, kind, match) => peer.dropChat(toMbox, kind, match),
+    releaseChat: (toMbox) => peer.releaseChat(toMbox),
+    contactKey: (contact) => peer.contactKey(contact),
     requestRoomList: (mbox, project) => peer.requestRoomList(mbox, project),
     notifyRoomDenied: (mbox, project, reason) => peer.notifyRoomDenied(mbox, project, reason),
     async stop() {

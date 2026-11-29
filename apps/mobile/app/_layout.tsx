@@ -412,6 +412,28 @@ export default function RootLayout() {
                   }}
                 />
                 <Stack.Screen
+                  name="chat"
+                  options={{
+                    // Wide: drawn inside the shell with its own panel header.
+                    headerShown: !wide,
+                    animation: wide ? "none" : "default",
+                    headerTitle: t(language, "chat.title"),
+                    headerStyle: { backgroundColor: theme.colors.background },
+                    headerTintColor: theme.colors.text,
+                  }}
+                />
+                <Stack.Screen
+                  name="rooms"
+                  options={{
+                    // Wide: drawn inside the shell with its own panel header.
+                    headerShown: !wide,
+                    animation: wide ? "none" : "default",
+                    headerTitle: t(language, "rooms.title"),
+                    headerStyle: { backgroundColor: theme.colors.background },
+                    headerTintColor: theme.colors.text,
+                  }}
+                />
+                <Stack.Screen
                   name="work"
                   options={{
                     // Wide: drawn inside the shell with its own panel header.

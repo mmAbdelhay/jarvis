@@ -633,6 +633,22 @@
     line-height: 1.7;
   }
 
+  .turn__confirm {
+    align-self: flex-start;
+    margin-top: 8px;
+    padding: 4px 12px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--surface-alt);
+    color: var(--text);
+    cursor: pointer;
+  }
+
+  .turn__confirm:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+
   .turn__meta {
     display: flex;
     align-items: center;
@@ -4635,3 +4651,15 @@
 .work-form-title { font-weight: 600; }
 .work-form-text { min-height: 80px; font-family: var(--font-mono); font-size: 12px; }
 .work-error { color: var(--del); }
+
+/* Rooms panel (A2): list rows stay one line; message bodies wrap and keep their newlines. */
+.rooms-room { cursor: pointer; min-width: 0; }
+.rooms-room--on { background: var(--surface); }
+.rooms-room-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.rooms-status--ready { color: var(--good); }
+.rooms-status--host-offline { color: var(--text-muted); }
+.rooms-status--not-allowed { color: var(--bad); }
+.rooms-messages { max-height: 360px; overflow-y: auto; }
+.rooms-message { padding: 2px 0; }
+.rooms-message-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.rooms-post textarea { width: 100%; box-sizing: border-box; resize: vertical; }

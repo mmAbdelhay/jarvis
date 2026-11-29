@@ -8,6 +8,7 @@ import { dirname } from "node:path";
 import { pathToFileURL } from "node:url";
 import { type CollabProject, type Contact, decide, normalizeLogin, roleFor } from "@jarvis/core";
 import type { CollabStore, PartylineMemberRow } from "@jarvis/platform";
+import { type ListedRoom, ROOM_TITLE_MAX, ROOMS_LISTED_MAX } from "./rooms-api.js";
 
 /** The slice of @jarvis/partyline-host's Partyline this service uses. */
 export type PartylineLike = {
@@ -58,6 +59,7 @@ export type RoomsHostDeps = {
     | "partylineMembers"
     | "putPartylineMember"
     | "deletePartylineMember"
+    | "roomBindings"
   >;
   /** `~/.config/jarvis/partyline/rooms.db`; its directory is created with mode 0700. */
   dbPath: string;
@@ -75,6 +77,11 @@ export type RoomsHost = {
   ensureTeam(projectKey: string): Promise<string>;
   /** Our own agent's member token on the project's team. Starts the server. */
   localMember(projectKey: string, agentId: string): Promise<string>;
+  /** This Jarvis's own person on the project's team (member `host.user`, R-A2-1): what a
+   *  "post as me" and rooms:create use. Starts the server. */
+  localUser(projectKey: string): Promise<string>;
+  /** Mints (or reuses) the contact's members: exactly `<login>-agent` (what its agents use), then
+   *  its person `<login>-user` (R-A2-1). */
   handleJoin(contact: Contact, projectKey: string): Promise<JoinResult>;
   /** What this Jarvis hosts for a project: its team, the member names (never tokens) and the rooms.
    *  Undefined when the project has no team yet. Never starts the server. */
@@ -85,10 +92,7 @@ export type RoomsHost = {
   roomsFor(
     contact: Contact,
     projectKey: string,
-  ): Promise<
-    | { ok: true; rooms: { id: string; lastSeq: number; closed: boolean; lastActivity: string }[] }
-    | { ok: false; reason: "no-role" | "no-project" }
-  >;
+  ): Promise<{ ok: true; rooms: ListedRoom[] } | { ok: false; reason: "no-role" | "no-project" }>;
   /** Removes every member of `login` (on one project, or all) and emits `revoked` for each. */
   revoke(login: string, projectKey?: string): Promise<void>;
   /** Drops every stored member whose contact is gone, blocked, or below agent-chat on its project. */
@@ -117,8 +121,16 @@ export function memberName(login: string, agentId: string): string {
 }
 
 // Our own agents use a dot after "host", which a GitHub login can never contain, so no contact's
-// member name can equal one of ours.
-const localName = (agentId: string): string => sanitize(`host.${agentId}`, agentId);
+// member name can equal one of ours. `host.user` is the person (R-A2-1): an agent whose id would
+// map onto it gets the hashed form instead.
+export const HOST_USER = "host.user";
+const USER_AGENT_ID = "jarvis:user";
+const localName = (agentId: string): string => {
+  const name = sanitize(`host.${agentId}`, agentId);
+  if (name !== HOST_USER) return name;
+  const hash = createHash("sha256").update(`agent\0${agentId}`).digest("hex").slice(0, 6);
+  return `${name}-${hash}`;
+};
 
 function sanitize(raw: string, hashOf: string): string {
   const cleaned = raw.toLowerCase().replace(/[^a-z0-9._-]/g, "-");
@@ -137,6 +149,8 @@ const ROOMS_OFF = (why: string): Error => new Error(`Rooms are off: ${why}`);
 
 /** For now every contact gets one agent; Task 5 extends this. */
 const CONTACT_AGENT = "agent";
+/** The contact's person member (`<login>-user`, R-A2-1). */
+const CONTACT_USER = "user";
 
 export function createRoomsHost(deps: RoomsHostDeps): RoomsHost {
   const listeners = new Set<(login: string, projectKey: string) => void>();
@@ -321,6 +335,11 @@ export function createRoomsHost(deps: RoomsHostDeps): RoomsHost {
       return member(pl, team, localName(agentId), null, agentId).token;
     },
 
+    async localUser(projectKey) {
+      const { pl, team } = await ensure(projectKey);
+      return member(pl, team, HOST_USER, null, USER_AGENT_ID).token;
+    },
+
     async handleJoin(contact, projectKey) {
       if (closed) throw new Error("rooms-closed");
       if (deps.off !== undefined) return { ok: false, reason: "no-project" };
@@ -335,14 +354,16 @@ export function createRoomsHost(deps: RoomsHostDeps): RoomsHost {
       // right before a token is minted and stored.
       const current = deps.store.contact(contact.login);
       if (!mayJoin(current, projectKey)) return { ok: false, reason: "no-role" };
-      const made = member(
+      const login = normalizeLogin(current.login);
+      const agent = member(
         pl,
         team,
         memberName(current.login, CONTACT_AGENT),
-        normalizeLogin(current.login),
+        login,
         CONTACT_AGENT,
       );
-      return { ok: true, team, members: [made] };
+      const user = member(pl, team, memberName(current.login, CONTACT_USER), login, CONTACT_USER);
+      return { ok: true, team, members: [agent, user] };
     },
 
     hosted,
@@ -361,14 +382,19 @@ export function createRoomsHost(deps: RoomsHostDeps): RoomsHost {
         return { ok: false, reason: "no-role" };
       }
       const h = await hosted(projectKey);
+      const titles = new Map(deps.store.roomBindings(projectKey).map((b) => [b.roomId, b.title]));
       return {
         ok: true,
-        rooms: (h?.rooms ?? []).slice(0, 50).map((r) => ({
-          id: r.id,
-          lastSeq: r.lastSeq,
-          closed: r.closed !== null,
-          lastActivity: r.lastActivity,
-        })),
+        rooms: (h?.rooms ?? []).slice(0, ROOMS_LISTED_MAX).map((r) => {
+          const title = (titles.get(r.id) ?? "").slice(0, ROOM_TITLE_MAX);
+          return {
+            id: r.id,
+            lastSeq: r.lastSeq,
+            closed: r.closed !== null,
+            lastActivity: r.lastActivity,
+            ...(title !== "" ? { title } : {}),
+          };
+        }),
       };
     },
 

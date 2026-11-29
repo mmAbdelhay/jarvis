@@ -144,6 +144,14 @@ function CollabScreen() {
         </Text>
       )}
 
+      <TouchableOpacity
+        style={styles.button}
+        onPress={() => router.push("/chat")}
+        accessibilityRole="button"
+      >
+        <Text style={styles.buttonText}>{t(language, "chat.open")}</Text>
+      </TouchableOpacity>
+
       <Text style={styles.sectionTitle}>{t(language, "collab.contacts")}</Text>
       {view.contacts.map((c) => {
         const online = view.presence[c.login] === "online";

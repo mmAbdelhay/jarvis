@@ -120,6 +120,8 @@ export const REMOTE_PUSH_POLICY: {
   "rooms:update": { kind: "reliable" },
   // B3: the whole work snapshot each time, so only the newest matters.
   "work:update": { kind: "latest" },
+  // People chat (B1): `{conv}` or `{list:true}`, a refetch hint; every one must arrive.
+  "chat:update": { kind: "reliable" },
   // Keyed, unlike the five reliable channels above: a phone that only cares
   // about one pane subscribes to that pane's exit, not every pane's.
   "terminal:exit": { kind: "reliable", keyOf: (payload) => stringField(payload, "paneKey") },

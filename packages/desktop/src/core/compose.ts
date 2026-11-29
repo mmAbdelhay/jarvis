@@ -35,6 +35,8 @@ import { createBroadcaster, type Broadcaster, type PushSink } from "../broadcast
 import { createHostLink, type DesktopHost } from "./host-link.js";
 import { faviconIntake, type FaviconIntake } from "./favicon-intake.js";
 import { createDispatchTable, type DispatchTable } from "../dispatch.js";
+import { type ChatService, createChatService } from "./collab-chat.js";
+import { createFilesService, type FilesService } from "./collab-files.js";
 import { createCollabService, randomInviteNonce } from "./collab-service.js";
 import { createRoomsAgents, type RoomsAgents } from "./rooms-agents.js";
 import { createRoomsHost, loadPartylineBundle } from "./rooms-host.js";
@@ -71,6 +73,7 @@ import { obtainCertificate, type TailscaleCertDeps } from "../tailscale-cert.js"
 import { createNotifier } from "../notify.js";
 import { createDockerFollowers } from "../docker-followers.js";
 import { createSetupHandlers } from "../ipc.js";
+import { createBrainRooms, lateBrainRooms } from "./rooms-brain.js";
 import {
   AgentRegistry,
   ChangeTracker,
@@ -81,6 +84,7 @@ import {
   greetingText,
   projectKeyFromRemote,
   scanDirtyProjects,
+  type BrainRooms,
   type CollabProject,
 } from "@jarvis/core";
 import type { Session as CoreSession, TabKind, WorkspaceTab } from "@jarvis/core";
@@ -686,6 +690,8 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     onUsage: (agentId, reading) => providers.recordPiggyback(agentId, reading),
   });
 
+  // The room tools reach the rooms service, which is built far below (after collab).
+  let brainRooms: BrainRooms | undefined;
   const orchestrator = new Orchestrator({
     brain,
     registry,
@@ -698,6 +704,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       snapshot: () => providers.snapshot(),
       refresh: () => providers.refreshCapacity({ force: true }),
     },
+    rooms: lateBrainRooms(() => brainRooms),
   });
   const favicons = createFaviconStore(join(homedir(), ".config/jarvis/favicons"));
 
@@ -2210,11 +2217,17 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     },
     log: (line) => console.error(`[collab] ${line}`),
   });
+  // People chat (B1): created right after collab (it uses collab's key and outbox); links
+  // announced before that have no chat yet, and none are announced before collab.start().
+  let peopleChat: ChatService | undefined;
+  let peopleFiles: FilesService | undefined;
   const collab = createCollabService({
     rooms: roomsHost,
     onLink: (link) => {
       roomsTunnelHost.attach(link);
       work.attach(link);
+      peopleChat?.attach(link);
+      peopleFiles?.attach(link);
     },
     roomsCtl: {
       join: (contact, project) => roomsHost.handleJoin(contact, project),
@@ -2256,6 +2269,35 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     // the app) and the text is the only thing that leaves the laptop.
     notifyRequest: (login) => notifyCollab(`@${login} wants to connect`),
   });
+  peopleChat = createChatService({
+    store: collabStore,
+    self: () => collab.selfLogin(),
+    key: () => collab.deviceKey(),
+    contactKey: (contact) => collab.contactKey(contact),
+    outbox: {
+      enqueue: (toMbox, kind, payload) => collab.enqueueChat(toMbox, kind, payload),
+      drop: (toMbox, kind, match) => collab.dropChat(toMbox, kind, match),
+      release: (toMbox) => collab.releaseChat(toMbox),
+    },
+    now: () => Date.now(),
+    push: (update) => broadcast.send("chat:update", update),
+    // Never the text: the push leaves the laptop through Expo.
+    notify: (login) => notifyCollab(`@${login} sent you a message`),
+    log: (line) => console.error(`[collab] ${line}`),
+  });
+  peopleFiles = createFilesService({
+    store: collabStore,
+    self: () => collab.selfLogin(),
+    now: () => Date.now(),
+    link: (contact) => collab.link(contact.mbox),
+    // R-B1-3: received files land in ~/Downloads/Jarvis/<login>/, after the user accepts.
+    downloadsRoot: () => join(homedir(), "Downloads", "Jarvis"),
+    push: (update) => broadcast.send("chat:update", update),
+    // Never the file name: it is the sender's text.
+    notify: (login) => notifyCollab(`@${login} wants to send you a file`),
+    log: (line) => console.error(`[collab] ${line}`),
+  });
+  peopleChat.setFiles(peopleFiles);
   roomsMemberLink = (mbox) => collab.link(mbox);
   workLink = (mbox) => collab.link(mbox);
   roomsMemberOnline = (link) => collab.isOnline(link);
@@ -2281,6 +2323,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     local: {
       hosted: (key) => roomsHost.hosted(key),
       viewerToken: (key) => roomsHost.localMember(key, "jarvis-rooms-view"),
+      userToken: (key) => roomsHost.localUser(key),
       port: () => roomsHost.port(),
     },
     push: (update) => broadcast.send("rooms:update", update),
@@ -2288,6 +2331,12 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     log: (line) => console.error(`[collab] ${line}`),
   });
   const roomsRemoteRef = roomsRemote;
+  brainRooms = createBrainRooms({
+    rooms: roomsRemoteRef,
+    projects: collabProjects,
+    contact: (login) => collabStore.contact(login),
+    setRole: (input) => collab.setRole(input),
+  });
   // A session ending frees its config dir: deferred installs run now, and the room list's
   // "restart agent" hint updates.
   // Debounced: sessions change on every state flip.
@@ -2319,6 +2368,8 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     collabProjects,
     rooms: roomsRemoteRef,
     work,
+    peopleChat,
+    peopleFiles,
     setup,
     orchestrator,
     sessionStore,
@@ -2650,6 +2701,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       // The store ignores any write that lands after this.
       sessionStore.close?.();
       // In-flight collab work finishes (bounded) before its database closes.
+      await peopleFiles?.close();
       await collab.stop();
       roomsAgents?.close();
       roomsRemoteRef.close();
