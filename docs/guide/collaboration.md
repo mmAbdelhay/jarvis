@@ -42,7 +42,9 @@ In **Settings → Collaboration**:
 - **Add someone**: paste a link you received and press **Check**. Jarvis asks
   GitHub whether the key that signed the invite really belongs to that login,
   and shows "@login — verified on GitHub ✓" or says plainly why it can't
-  trust it. **Add** puts them in your contacts as pending until they accept.
+  trust it. **Add** puts them in your contacts as pending. In this version nothing is
+  sent to the other person yet, so the contact stays pending until a later
+  update delivers the request.
 - **Contacts** lists everyone, with **Remove** and **Block**.
 
 ## What is published to GitHub
@@ -73,6 +75,7 @@ Each Jarvis install has its own key. To cut one off, delete its key on GitHub:
 `Jarvis <hostname> <8 chars>`. If you have several Jarvis keys, match the one
 whose fingerprint equals the `SHA256:…` shown next to your login in Settings →
 Collaboration; GitHub lists the same fingerprint beside each key. Invites that device issued stop verifying
-immediately; anyone who pastes one sees "This invite's key isn't on @login's
+within about 10 minutes (or right after restarting the checking Jarvis, since
+Jarvis caches GitHub's key list for 10 minutes; Check and Add always re-read it); anyone who pastes one sees "This invite's key isn't on @login's
 GitHub account any more." To revoke the OAuth App's access to your account as
 well, remove it under **Settings → Applications → Authorized OAuth Apps**.

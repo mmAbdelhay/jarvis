@@ -63,6 +63,23 @@ describe("device flow", () => {
     expect(hdr(calls[0]).Accept).toBe("application/json");
   });
 
+  it("startDeviceFlow defaults a missing or invalid interval to 5", async () => {
+    for (const interval of [undefined, "x", 0]) {
+      const { client } = make([
+        {
+          body: {
+            device_code: "dc",
+            user_code: "AB-CD",
+            verification_uri: "https://github.com/login/device",
+            ...(interval === undefined ? {} : { interval }),
+            expires_in: 900,
+          },
+        },
+      ]);
+      expect((await client.startDeviceFlow()).interval).toBe(5);
+    }
+  });
+
   it("happy path: pending, pending, token", async () => {
     const { client, sleeps, calls } = make([
       { body: { error: "authorization_pending" } },
@@ -161,17 +178,26 @@ describe("signingKeysOf", () => {
     t.v += 599_000;
     await client.signingKeysOf("gaber");
     expect(calls).toHaveLength(1);
-    expect(calls[0]?.url).toBe("https://api.github.com/users/Gaber/ssh_signing_keys");
+    expect(calls[0]?.url).toBe("https://api.github.com/users/Gaber/ssh_signing_keys?per_page=100");
     expect(hdr(calls[0]).Authorization).toBeUndefined();
     t.v += 2_000;
     await client.signingKeysOf("gaber");
     expect(calls).toHaveLength(2);
   });
 
+  it("fresh bypasses the cache read but still writes it; asks for 100 per page", async () => {
+    const { client, calls } = make([{ body: keys }, { body: [{ id: 2, key: "ssh-ed25519 BBB" }] }]);
+    await client.signingKeysOf("x");
+    expect(await client.signingKeysOf("x", { fresh: true })).toEqual(["ssh-ed25519 BBB"]);
+    expect(await client.signingKeysOf("x")).toEqual(["ssh-ed25519 BBB"]);
+    expect(calls).toHaveLength(2);
+    expect(calls[0]?.url).toContain("?per_page=100");
+  });
+
   it("encodes the login", async () => {
     const { client, calls } = make([{ body: [] }]);
     await client.signingKeysOf("a/b");
-    expect(calls[0]?.url).toBe("https://api.github.com/users/a%2Fb/ssh_signing_keys");
+    expect(calls[0]?.url).toBe("https://api.github.com/users/a%2Fb/ssh_signing_keys?per_page=100");
   });
 
   it("errors map to unreachable and are not cached; 404 gives []", async () => {

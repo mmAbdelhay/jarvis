@@ -128,6 +128,41 @@ describe("renderCollabSettings status lines", () => {
   it("signed-in with unpublished key says so", async () => {
     await mount({ ...signedIn, keyPublished: false });
     expect(root.textContent).toContain("not published");
+    expect(root.textContent).toContain(
+      "key not published — it may be attached to another GitHub account",
+    );
+  });
+
+  it("editing the pasted link after a Check drops the verified line", async () => {
+    await mount(signedIn);
+    const input = root.querySelector("input") as HTMLInputElement;
+    input.value = "jarvis://invite#abc.def";
+    button("Check").click();
+    await flush();
+    expect(root.textContent).toContain("verified on GitHub");
+    const again = root.querySelector("input") as HTMLInputElement;
+    again.value = "jarvis://invite#abc.deX";
+    again.dispatchEvent(new Event("input"));
+    expect(root.textContent).not.toContain("verified on GitHub");
+    expect(() => button("Add")).toThrow();
+  });
+
+  it("labels the unverified display name", async () => {
+    const { api } = await mount(signedIn);
+    api.collabPreviewInvite.mockResolvedValueOnce({
+      ok: true,
+      login: "gaber",
+      displayLogin: "Gaber",
+      name: "Gaby",
+      fp: "SHA256:x",
+      mbox: "m",
+      nonce: "n",
+      exp: Date.now() + 86_400_000,
+    } as never);
+    (root.querySelector("input") as HTMLInputElement).value = "jarvis://invite#abc.def";
+    button("Check").click();
+    await flush();
+    expect(root.textContent).toContain("(name they gave: Gaby)");
   });
 
   it("pushes re-render the status and contacts", async () => {

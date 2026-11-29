@@ -192,6 +192,32 @@ describe("invite service", () => {
     });
   });
 
+  it("malformed (not bad-signature) when the link is cut short", async () => {
+    const cut = signed(payload(), b).slice(0, -5);
+    expect(await svc(a, () => selfA).preview(cut)).toEqual({ ok: false, reason: "malformed" });
+  });
+
+  it("passes fresh through to the key lookup only when asked", async () => {
+    const seen: unknown[] = [];
+    const s = createInviteService({
+      key: a,
+      store,
+      self: () => selfA,
+      now: () => NOW,
+      randomNonce: () => "AAAAAAAAAAAAAAAAAAAAAA",
+      github: {
+        signingKeysOf: async (_l, o) => {
+          seen.push(o);
+          return keys as string[];
+        },
+      },
+    });
+    const uri = signed(payload(), b);
+    await s.preview(uri);
+    await s.preview(uri, { fresh: true });
+    expect(seen).toEqual([undefined, { fresh: true }]);
+  });
+
   it("skips self check when signed out", async () => {
     const r = await svc(a, () => undefined).preview(signed(payload(), b));
     expect(r.ok).toBe(true);

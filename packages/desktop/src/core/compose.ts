@@ -1997,20 +1997,34 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   // Every request handler, in one table (dispatch.ts). Each host registers
   // it on its own transport; the remote bridge calls the same table with a
   // different Origin.
-  const collabStore = createSqliteCollabStore(join(homedir(), ".config/jarvis/collab.db"));
+  // A broken collab.db must not stop Jarvis: run collab as unconfigured with
+  // the error shown in Settings, on a throwaway in-memory store.
+  let collabStartupError: string | undefined;
+  let collabStore: ReturnType<typeof createSqliteCollabStore>;
+  try {
+    collabStore = createSqliteCollabStore(join(homedir(), ".config/jarvis/collab.db"));
+  } catch (err) {
+    collabStartupError = `Collaboration is off: couldn't open its database (${
+      err instanceof Error ? err.message : String(err)
+    })`;
+    console.error(`[collab] ${collabStartupError}`);
+    collabStore = createSqliteCollabStore(":memory:");
+  }
   const collabClientId = config.collab?.githubClientId;
+  // The key lookup needs no client id, so Check works even when sign-in is unconfigured.
+  const collabGithub = createGithubClient({
+    fetch: (input, init) => fetch(input, init),
+    clientId: collabClientId ?? "",
+    now: () => Date.now(),
+    sleep: abortableSleep,
+  });
   const collab = createCollabService({
     dir: join(homedir(), ".config/jarvis/collab"),
     store: collabStore,
     github:
-      collabClientId === undefined
-        ? undefined
-        : createGithubClient({
-            fetch: (input, init) => fetch(input, init),
-            clientId: collabClientId,
-            now: () => Date.now(),
-            sleep: abortableSleep,
-          }),
+      collabClientId === undefined || collabStartupError !== undefined ? undefined : collabGithub,
+    lookup: collabGithub,
+    ...(collabStartupError === undefined ? {} : { startupError: collabStartupError }),
     hostname,
     now: () => Date.now(),
     randomNonce: randomInviteNonce,

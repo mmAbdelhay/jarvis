@@ -24,6 +24,8 @@ export const INVITE_NONCE_PATTERN = /^[A-Za-z0-9_-]{22}$/;
 const INVITE_URI_PREFIX = "jarvis://invite#";
 const SIGNING_DOMAIN = "jarvis-invite-v1\n";
 const B64URL_PATTERN = /^[A-Za-z0-9_-]+$/;
+/** A 64-byte Ed25519 signature in unpadded base64url. */
+const SIG_PATTERN = /^[A-Za-z0-9_-]{86}$/;
 const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 const NAME_MAX_CODE_POINTS = 64;
 const KEYS = new Set(["v", "login", "name", "fp", "mbox", "nonce", "exp", "direct"]);
@@ -110,7 +112,7 @@ export function parseInviteUri(raw: string): SignedInvite | undefined {
     if (dot < 1) return undefined;
     const payloadB64 = body.slice(0, dot);
     const sig = body.slice(dot + 1);
-    if (!B64URL_PATTERN.test(sig)) return undefined;
+    if (!SIG_PATTERN.test(sig)) return undefined;
     const bytes = b64urlToBytes(payloadB64);
     if (bytes === undefined) return undefined;
     const json = new TextDecoder("utf-8", { fatal: true }).decode(bytes);

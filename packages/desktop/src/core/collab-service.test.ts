@@ -39,6 +39,8 @@ type FakeGithub = GithubClient & {
   failMe?: boolean;
   meGate?: Deferred<void>;
   meCalls: number;
+  keyCalls: { login: string; fresh: boolean }[];
+  publishResult: "published" | "already-published";
   onPublish?: () => void;
 };
 
@@ -48,6 +50,8 @@ function fakeGithub(): FakeGithub {
     published: [],
     keys: {},
     meCalls: 0,
+    keyCalls: [],
+    publishResult: "published",
     async startDeviceFlow() {
       return DEVICE;
     },
@@ -64,10 +68,16 @@ function fakeGithub(): FakeGithub {
     async publishSigningKey(token: string, title: string, key: string) {
       fake.published.push({ token, title, key });
       fake.onPublish?.();
-      return "published" as const;
+      return fake.publishResult;
     },
-    async signingKeysOf(login: string) {
-      return fake.keys[login.toLowerCase()] ?? [];
+    async signingKeysOf(login: string, opts?: { fresh?: boolean }) {
+      fake.keyCalls.push({ login, fresh: opts?.fresh === true });
+      return (
+        fake.keys[login.toLowerCase()] ??
+        (login.toLowerCase() === "alice" && fake.publishResult === "published"
+          ? fake.published.map((x) => x.key)
+          : [])
+      );
     },
   };
   return fake;
@@ -115,6 +125,66 @@ describe("collab service", () => {
     const svc = build(undefined);
     expect(await svc.status()).toEqual({ state: "unconfigured" });
     expect(await svc.signIn()).toEqual({ state: "unconfigured" });
+  });
+
+  it("still verifies invites (Check) when sign-in is unconfigured", async () => {
+    const bobDir = join(dir, "bob");
+    const key = await loadOrCreateDeviceKey(bobDir);
+    const bobStore = createSqliteCollabStore(join(bobDir, "c.db"));
+    const uri = createInviteService({
+      key,
+      store: bobStore,
+      github: { signingKeysOf: async () => [] },
+      self: () => ({ login: "Bob" }),
+      now: () => 1_000_000,
+      randomNonce: () => "n".repeat(22),
+    }).issue();
+    bobStore.close();
+    const svc = createCollabService({
+      dir: join(dir, "collab"),
+      store,
+      github: undefined,
+      lookup: { signingKeysOf: async () => [key.publicSsh] },
+      hostname: () => "box",
+      now: () => 1_000_000,
+      randomNonce: () => "n".repeat(22),
+      push: (u) => pushes.push(u),
+    });
+    expect(await svc.status()).toEqual({ state: "unconfigured" });
+    expect(await svc.previewInvite({ uri })).toMatchObject({ ok: true, login: "bob" });
+  });
+
+  it("reports a startup error as unconfigured and refuses to add contacts", async () => {
+    const svc = createCollabService({
+      dir: join(dir, "collab"),
+      store,
+      github: undefined,
+      startupError: "db broke",
+      hostname: () => "box",
+      now: () => 1,
+      randomNonce: () => "n".repeat(22),
+      push: () => undefined,
+    });
+    expect(await svc.status()).toEqual({ state: "unconfigured", error: "db broke" });
+    await expect(svc.acceptInvite({ uri: "x" })).rejects.toThrow("db broke");
+  });
+
+  it("keyPublished reflects a read-back, not the publish reply", async () => {
+    const mine = fakeGithub();
+    mine.publishResult = "already-published";
+    const svc = build(mine);
+    await svc.signIn();
+    mine.token.resolve("tok");
+    await svc.settled();
+    expect(await svc.status()).toMatchObject({ state: "signed-in", keyPublished: false });
+    expect(mine.keyCalls).toContainEqual({ login: "Alice", fresh: true });
+
+    await svc.signOut();
+    const ok = fakeGithub();
+    const k = await loadOrCreateDeviceKey(join(dir, "collab"));
+    ok.keys["alice"] = [k.publicSsh];
+    const svc2 = await signedIn(ok);
+    expect(await svc2.status()).toMatchObject({ keyPublished: true });
   });
 
   it("starts signed-out", async () => {
@@ -338,6 +408,17 @@ describe("collab service", () => {
       expect(pushes.at(-1)).toMatchObject({ contacts: [{ login: "bob" }] });
       expect(await svc.acceptInvite({ uri })).toEqual({ ok: false, reason: "already-contact" });
       expect(store.contacts()).toHaveLength(1);
+    });
+
+    it("Check and accept re-read GitHub's keys fresh", async () => {
+      const { uri, github } = await bobInvite();
+      const svc = await signedIn(github);
+      github.keyCalls.length = 0;
+      await svc.previewInvite({ uri });
+      await svc.acceptInvite({ uri });
+      const bob = github.keyCalls.filter((c) => c.login === "Bob");
+      expect(bob).toHaveLength(2);
+      expect(bob.every((c) => c.fresh)).toBe(true);
     });
 
     it("previews without storing", async () => {

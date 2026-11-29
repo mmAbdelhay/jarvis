@@ -40,7 +40,8 @@ export type InvitePreview =
 
 export type InviteService = {
   issue(ttlMs?: number): string;
-  preview(raw: string): Promise<InvitePreview>;
+  /** `fresh` skips the key cache (still refreshes it): used by Check and Accept. */
+  preview(raw: string, opts?: { fresh?: boolean }): Promise<InvitePreview>;
 };
 
 export function createInviteService(deps: {
@@ -81,7 +82,7 @@ export function createInviteService(deps: {
       return uri;
     },
 
-    async preview(raw) {
+    async preview(raw, opts) {
       const signed = parseInviteUri(raw);
       if (!signed) return fail("malformed");
       const { payload } = signed;
@@ -96,7 +97,10 @@ export function createInviteService(deps: {
 
       let keys: string[];
       try {
-        keys = await deps.github.signingKeysOf(payload.login);
+        keys = await deps.github.signingKeysOf(
+          payload.login,
+          opts?.fresh ? { fresh: true } : undefined,
+        );
       } catch {
         return fail("github-unreachable");
       }

@@ -18,6 +18,7 @@ import {
   type InvitePreview,
   type InviteService,
   loadOrCreateDeviceKey,
+  sshFingerprint,
   writePrivateFileAtomic,
 } from "@jarvis/platform";
 import { parseInviteUri } from "@jarvis/wire";
@@ -26,7 +27,7 @@ const DAY_MS = 86_400_000;
 const TOKEN_FILE = "github-token.json";
 
 export type CollabStatus =
-  | { state: "unconfigured" }
+  | { state: "unconfigured"; error?: string }
   | { state: "signed-out"; error?: string }
   | { state: "signing-in"; userCode: string; verificationUri: string }
   | {
@@ -66,6 +67,10 @@ export type CollabServiceDeps = {
   store: CollabStore;
   /** Absent when jarvis.yaml has no collab.githubClientId. */
   github: GithubClient | undefined;
+  /** Unauthenticated key lookup; works without a client id so Check still verifies. */
+  lookup?: Pick<GithubClient, "signingKeysOf">;
+  /** Set when the collab database could not be opened. */
+  startupError?: string;
   hostname(): string;
   now(): number;
   randomNonce(): string;
@@ -142,7 +147,7 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
       createInviteService({
         key: k,
         store: deps.store,
-        github: deps.github ?? { signingKeysOf: async () => [] },
+        github: deps.github ?? deps.lookup ?? { signingKeysOf: async () => [] },
         self: () =>
           profile
             ? { login: profile.login, ...(profile.name ? { name: profile.name } : {}) }
@@ -171,7 +176,11 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
   const pushContacts = (): void => deps.push({ contacts: deps.store.contacts() });
 
   async function currentStatus(): Promise<CollabStatus> {
-    if (!deps.github) return { state: "unconfigured" };
+    if (!deps.github) {
+      return deps.startupError
+        ? { state: "unconfigured", error: deps.startupError }
+        : { state: "unconfigured" };
+    }
     if (attempt?.code) {
       return {
         state: "signing-in",
@@ -212,11 +221,26 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
       wroteToken = true;
       const user = await github.me(token);
       const k = await key();
-      await github.publishSigningKey(
+      const outcome = await github.publishSigningKey(
         token,
         `Jarvis ${deps.hostname()} ${k.mbox.slice(0, 8)}`,
         k.publicSsh,
       );
+      // "already-published" can mean the key sits on another GitHub account:
+      // read back what this account actually lists.
+      let keyPublished = outcome === "published";
+      try {
+        const listed = await github.signingKeysOf(user.login, { fresh: true });
+        keyPublished = listed.some((line) => {
+          try {
+            return sshFingerprint(line) === k.fp;
+          } catch {
+            return false;
+          }
+        });
+      } catch {
+        // Unreachable read-back: keep what the publish call told us.
+      }
       if (cancelled()) {
         await removeToken();
         return;
@@ -226,7 +250,7 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
         login: user.login,
         ...(user.name ? { name: user.name } : {}),
         avatarUrl: user.avatarUrl,
-        keyPublished: true,
+        keyPublished,
       };
       await writePrivateFileAtomic(tokenPath, JSON.stringify(next));
       // A cancel or sign-out may have landed during that write.
@@ -334,13 +358,15 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
 
     async previewInvite({ uri }) {
       await ready();
-      return (await inviteService()).preview(uri);
+      return (await inviteService()).preview(uri, { fresh: true });
     },
 
     async acceptInvite({ uri }) {
+      // The throwaway in-memory store would silently lose the contact.
+      if (deps.startupError) throw new Error(deps.startupError);
       await ready();
       // Re-verify: the preview the user saw is not trusted.
-      const preview = await (await inviteService()).preview(uri);
+      const preview = await (await inviteService()).preview(uri, { fresh: true });
       if (!preview.ok) return preview;
       const outcome = transition(deps.store.contact(preview.login)?.state, "accept-invite");
       if (outcome !== "pending-outgoing") return { ok: false, reason: "already-contact" };

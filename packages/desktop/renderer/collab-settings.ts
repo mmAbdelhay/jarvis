@@ -164,7 +164,9 @@ export function renderCollabSettings(root: HTMLElement, api: Api): () => void {
           el(
             "span",
             "settings-note",
-            "Add collab.githubClientId to jarvis.yaml — see Collaboration guide",
+            s.error !== undefined
+              ? clean(s.error, MAX_ERROR_LENGTH)
+              : "Add collab.githubClientId to jarvis.yaml — see Collaboration guide",
           ),
         );
         break;
@@ -197,6 +199,14 @@ export function renderCollabSettings(root: HTMLElement, api: Api): () => void {
             }`,
           ),
         );
+        if (!s.keyPublished)
+          row.append(
+            el(
+              "span",
+              "settings-note settings-note--warning",
+              "key not published — it may be attached to another GitHub account",
+            ),
+          );
         row.append(button("Sign out", () => run(() => api.collabSignOut(), "Couldn't sign out.")));
         break;
     }
@@ -241,6 +251,11 @@ export function renderCollabSettings(root: HTMLElement, api: Api): () => void {
     input.value = draft;
     input.addEventListener("input", () => {
       draft = input.value;
+      // A checked link must not be addable after its text was edited.
+      if (preview.kind !== "idle") {
+        preview = { kind: "idle" };
+        render();
+      }
     });
     row.append(input);
     row.append(
@@ -274,7 +289,11 @@ export function renderCollabSettings(root: HTMLElement, api: Api): () => void {
       const who = el("bdi", undefined, `@${ok.login}`);
       line.append(who, el("span", undefined, " — verified on GitHub ✓"));
       if (ok.name !== undefined && ok.name !== "") {
-        line.append(el("span", "settings-note", "  "), el("bdi", "settings-note", ok.name));
+        line.append(
+          el("span", "settings-note", "  (name they gave: "),
+          el("bdi", "settings-note", ok.name),
+          el("span", "settings-note", ")"),
+        );
       }
       line.append(
         button("Add", () =>

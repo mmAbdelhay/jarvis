@@ -94,7 +94,8 @@ What Collaboration keeps on this machine, and what it sends out:
 - **Sent to GitHub**: the device-flow sign-in (client id and the
   `read:user write:ssh_signing_key` scopes), a request for your profile, the
   *public* half of the device key uploaded as an SSH signing key titled
-  `Jarvis <hostname> <8 chars>`, and lookups of other people's public signing
+  `Jarvis <hostname> <8 chars>` (the machine hostname in that title is publicly
+  visible at `/users/<login>/ssh_signing_keys`), and lookups of other people's public signing
   keys to verify their invites. The private key and the token never leave this
   machine, and nothing about your projects or sessions is sent.
 - **Untrusted input**: an invite's name and login are chosen by whoever made
@@ -102,7 +103,8 @@ What Collaboration keeps on this machine, and what it sends out:
   characters removed, and an invite is only offered for adding after its
   signature checks out against the signing keys GitHub lists for that login.
 - **Revoking**: deleting the key under GitHub, Settings, SSH and GPG keys,
-  Signing keys makes that device's invites stop verifying. See the
+  Signing keys makes that device's invites stop verifying within about 10
+  minutes (or after restarting the checking Jarvis). See the
   [Collaboration guide](docs/guide/collaboration.md).
 
 ## What is not in scope

@@ -69,7 +69,8 @@ export function createGithubClient(deps: {
       userCode: String(r.user_code),
       verificationUri: String(r.verification_uri),
       deviceCode: String(r.device_code),
-      interval: Number(r.interval),
+      interval:
+        Number.isFinite(Number(r.interval)) && Number(r.interval) > 0 ? Number(r.interval) : 5,
       expiresIn: Number(r.expires_in),
     };
   }
@@ -135,13 +136,16 @@ export function createGithubClient(deps: {
     throw new GithubError("http", `GitHub publish key failed: HTTP ${res.status}`);
   }
 
-  async function signingKeysOf(login: string): Promise<string[]> {
+  async function signingKeysOf(login: string, opts: { fresh?: boolean } = {}): Promise<string[]> {
     const id = login.toLowerCase();
     const hit = keyCache.get(id);
-    if (hit && deps.now() - hit.at < CACHE_TTL_MS) return hit.keys;
-    const res = await send(`${API}/users/${encodeURIComponent(login)}/ssh_signing_keys`, {
-      headers: headers(false),
-    });
+    if (!opts.fresh && hit && deps.now() - hit.at < CACHE_TTL_MS) return hit.keys;
+    const res = await send(
+      `${API}/users/${encodeURIComponent(login)}/ssh_signing_keys?per_page=100`,
+      {
+        headers: headers(false),
+      },
+    );
     let keys: string[];
     if (res.status === 404) keys = [];
     else if (res.status === 403 || res.status === 429 || res.status >= 500) {

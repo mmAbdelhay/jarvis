@@ -16,7 +16,7 @@ const base: InvitePayload = {
   nonce: "abcdefghijklmnopqrstuv",
   exp: 1_800_000_000,
 };
-const SIG = "c2lnbmF0dXJl";
+const SIG = "c2lnbmF0dXJl".repeat(8).slice(0, 86);
 
 function uriFor(p: unknown): string {
   return formatInviteUri(encodeInvitePayload(p as InvitePayload), SIG);
@@ -60,6 +60,8 @@ describe("invite codec", () => {
       `${good.slice(0, good.indexOf(".") - 5)}.${SIG}`,
       "",
     ];
+    // A link cut short anywhere (here: the last 5 chars of the whole URI) is malformed.
+    rejects.push(good.slice(0, -5));
     for (const r of rejects) expect(parseInviteUri(r as string)).toBeUndefined();
   });
 });
