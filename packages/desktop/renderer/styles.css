@@ -4620,3 +4620,18 @@
 .work-viewer-head, .work-share-row { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
 .work-viewer-text { margin: 0; max-height: 420px; overflow: auto; white-space: pre-wrap; font: 12px/1.45 var(--font-mono); border: 1px solid var(--hairline); border-radius: 8px; padding: 8px; background: var(--surface); }
 .work-share-banner { display: flex; flex-direction: column; gap: 6px; padding: 8px 12px; border: 1px solid var(--hairline); border-radius: 10px; background: var(--surface); }
+
+/* Working together (B3): the panel built by work-panel.ts. */
+.work-cards, .work-outgoing, .work-viewing, .work-forms { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
+.work-card { padding: 10px 12px; border: 1px solid var(--hairline); border-radius: 10px; background: var(--surface); }
+.work-card--applied, .work-card--sent { border-color: var(--good); }
+.work-card--failed, .work-card--rejected, .work-card--expired { opacity: 0.7; }
+.work-card-title { font-weight: 600; margin-bottom: 6px; overflow-wrap: anywhere; }
+.work-card-text, .work-card-reply { margin: 6px 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto; font-family: var(--font-mono); font-size: 12px; }
+.work-card-reply { color: var(--text-dim); }
+.work-card-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.work-outgoing-row { padding: 6px 0; border-bottom: 1px solid var(--hairline); overflow-wrap: anywhere; }
+.work-form { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid var(--hairline); border-radius: 10px; }
+.work-form-title { font-weight: 600; }
+.work-form-text { min-height: 80px; font-family: var(--font-mono); font-size: 12px; }
+.work-error { color: var(--del); }

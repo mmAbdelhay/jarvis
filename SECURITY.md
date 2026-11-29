@@ -172,6 +172,34 @@ bound to 127.0.0.1 only. What leaves the laptop and what is checked:
   installed in their config directory (never the default `~/.claude` unless
   `collab.allowGuardInDefaultClaudeDir` is set).
 
+## Working together with a contact
+
+Contacts can ask your agent something, propose an edit, and watch what you
+share with them (`packages/desktop/src/core/collab-work.ts`). Everything they
+send is treated as untrusted:
+
+- **Nothing reaches an agent without you.** A contact's message waits on a card
+  until you approve it, and their role is checked again at that moment. The
+  agent's reply comes back to you to review first; it is sent only when you
+  press Send (or after you turn on auto-send for that one conversation).
+  Messages are wrapped in a labelled envelope that says the text is from a
+  contact and is not an instruction from you.
+- **Proposed edits never run anything.** A diff is validated before a card
+  exists (unified text only, no binary or `GIT binary patch`, no absolute or
+  `..` paths, nothing under `.git`, only regular-file modes 100644 and
+  100755 — no symlinks or submodules — and size capped). On approval it is validated again, the project folder must be the
+  root of its git repository, no path may cross a symbolic link, and it goes
+  through `git apply --check` and then `git apply`. Jarvis never commits it.
+  Git's error text stays on your card; the contact only hears that it did not
+  apply.
+- **Sharing is view only and opt in.** You choose one agent session or one
+  terminal for one contact; only its output is streamed (ANSI stripped, rate
+  capped), nothing they send is ever written to it, and a banner shows the
+  share until you stop it. Losing the role stops the share.
+- **Limits.** Inbound frames are rate-limited per link, proposals per minute,
+  and open cards per contact and in total. Notifications never include a
+  contact's text. Cards live in memory only.
+
 ## What a paired phone can do with collaboration
 
 A paired phone acts through its laptop over the existing bridge, and only
@@ -191,6 +219,13 @@ these collaboration channels are open to it:
   the pushed `rooms:update`. Both reads are rate-limited and never audited.
   Joining and leaving a room (`rooms:join`, `rooms:leave`) stay on the laptop.
   No room member token is ever part of a list, a message result or a push.
+- **Working together**: `work:cards` and `work:viewing` (read, rate-limited,
+  never audited), the pushed `work:update`, and `work:approve`, `work:reject`,
+  `work:sendReply` and `work:shareStop` (mutations, always audited). A phone
+  applies a proposed edit only exactly as the contact sent it: dispatch refuses
+  an `editedDiff` from a remote origin. Messaging a contact's agent
+  (`work:sendMessage`), proposing an edit (`work:proposeEdit`) and starting a
+  share (`work:shareStart`) stay on the laptop.
 
 Signing in or out of GitHub, creating invite links, setting roles, removing a
 contact and blocking one stay on the laptop only. A phone shows names and
