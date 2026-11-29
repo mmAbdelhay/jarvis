@@ -8,12 +8,14 @@ import {
   Notification,
   app,
   components,
+  desktopCapturer,
   dialog,
   globalShortcut,
   ipcMain,
   screen,
   session,
   shell as electronShell,
+  systemPreferences,
 } from "electron";
 import type { Session } from "electron";
 import { appMenuTemplate } from "./app-menu.js";
@@ -37,13 +39,15 @@ import {
 import { nodeDaemonModeDeps } from "./daemon/mode-node.js";
 import { answerDbGateChallenge } from "./dbgate-login.js";
 import { ELECTRON_BOUND_CHANNELS, registerDesktopOnly } from "./desktop-only.js";
+import { createFileHandles, rendererArgs } from "./file-handles.js";
 import { coeditExtensionPath, partylineBundlePath } from "./partyline-bundle.js";
 import { webExportDir } from "./web-export.js";
 import { createElectronViewFactory } from "./electron-view.js";
 import { ViewReconciler } from "./view-reconciler.js";
 import { cacheFavicon as fetchFavicon } from "./favicon-fetch.js";
 import { isAllowedNavigation } from "./navigation.js";
-import { decidePermission } from "./permissions.js";
+import { decidePermission, decidePermissionCheck } from "./permissions.js";
+import { createCallMedia } from "./call-media.js";
 import { PRIMARY_HOTKEYS, registerVoiceHotkeys } from "./hotkeys.js";
 import { errorMessage, isWayland, MESSAGES, PRIMARY_LANGUAGE } from "./messages.js";
 import { daemonScriptPath } from "./daemon/script-path.js";
@@ -191,8 +195,53 @@ function createDesktopHost(client: CoreClient) {
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   // Hosted views use persist:project-* partitions and never reach this
   // handler. In the Jarvis session, only geolocation needs caller gating.
-  window.webContents.session.setPermissionRequestHandler((requesting, permission, callback) => {
-    callback(decidePermission(permission, requesting.id === window.webContents.id));
+  // B2: a call's camera and microphone only after a click armed exactly
+  // those kinds (call:armMedia), and only the screen picked in Jarvis's own
+  // picker (call:pickScreen). See call-media.ts.
+  const callMedia = createCallMedia({
+    platform: process.platform,
+    askForMediaAccess: (kind) => systemPreferences.askForMediaAccess(kind),
+    getSources: () =>
+      desktopCapturer.getSources({
+        types: ["screen", "window"],
+        thumbnailSize: { width: 320, height: 180 },
+      }),
+    callLive: async () => {
+      const s = (await client.invoke("call:status", [])) as {
+        calls?: { phase?: unknown }[];
+      } | null;
+      return Array.isArray(s?.calls) && s.calls.some((c) => c.phase !== "ended");
+    },
+  });
+  window.webContents.session.setPermissionRequestHandler(
+    (requesting, permission, callback, details) => {
+      const mediaTypes =
+        permission === "media" ? ((details as { mediaTypes?: string[] }).mediaTypes ?? []) : [];
+      callback(
+        decidePermission(
+          permission,
+          requesting.id === window.webContents.id,
+          permission === "media" && callMedia.allowsMedia(mediaTypes),
+        ),
+      );
+    },
+  );
+  window.webContents.session.setPermissionCheckHandler(
+    (requesting, permission, _origin, details) => {
+      const mediaType = (details as { mediaType?: string }).mediaType ?? "";
+      return decidePermissionCheck(permission, requesting?.id === window.webContents.id, {
+        mediaArmed: permission === "media" && callMedia.checkMedia(mediaType),
+        picking: permission === "display-capture" && callMedia.hasPick(),
+      });
+    },
+  );
+  window.webContents.session.setDisplayMediaRequestHandler((request, callback) => {
+    const source =
+      request.frame?.processId === window.webContents.getProcessId()
+        ? callMedia.takeSource()
+        : undefined;
+    // An empty answer is how getDisplayMedia is refused.
+    callback(source === undefined ? {} : { video: source });
   });
 
   // The Workspace's hosted pages. Each is a native WebContentsView over
@@ -318,7 +367,7 @@ function createDesktopHost(client: CoreClient) {
     toWindow(channel, payload);
   }
 
-  return { window, views, local };
+  return { window, views, local, callMedia };
 }
 
 /**
@@ -517,7 +566,7 @@ app.whenReady().then(async () => {
         : inProcessCoreClient(inProcessCore as Awaited<ReturnType<typeof createCore>>),
       (line) => console.error(line),
     );
-    const { window, views, local } = createDesktopHost(client);
+    const { window, views, local, callMedia } = createDesktopHost(client);
     appWindow = window;
     focusAppWindow = () => {
       if (window.isDestroyed()) return;
@@ -565,9 +614,13 @@ app.whenReady().then(async () => {
 
     // Every request the core answers (dispatch.ts's table), forwarded
     // through the client in a loop — the renderer's arguments as they
-    // came, the origin always the desktop's.
+    // came (but files:offer's picker handle swapped for its path, see
+    // file-handles.ts), the origin always the desktop's.
+    const fileHandles = createFileHandles();
     for (const channel of coreChannels()) {
-      ipcMain.handle(channel, (_event, ...args: unknown[]) => client.invoke(channel, args));
+      ipcMain.handle(channel, (event, ...args: unknown[]) =>
+        client.invoke(channel, rendererArgs(channel, args, fileHandles, event.sender.id)),
+      );
     }
 
     registerDesktopOnly({
@@ -592,12 +645,14 @@ app.whenReady().then(async () => {
       },
       startTabRename: (tabId) => local("workspace:tabRename", tabId),
       language: PRIMARY_LANGUAGE,
+      fileHandles,
       background: {
         status: () => mode.status(),
         setEnabled: (enabled) => settle(() => mode.setEnabled(enabled)),
         restart: () => settle(() => mode.restart()),
         stopNow: () => settle(() => mode.stopNow()),
       },
+      callMedia,
     });
     views.onDevToolsClosed((tabId) => local("workspace:devtoolsClosed", tabId));
 

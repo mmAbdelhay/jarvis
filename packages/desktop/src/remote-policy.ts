@@ -23,6 +23,9 @@ export const CHANNEL_POLICY = {
   // Read-only recovery for a reply the phone missed while disconnected
   // (M8 ruling 10) — the same conversation turn:new already shares live.
   "turns:list": "remote",
+  // Desktop-only (I2): confirming a brain action (letting a contact in, posting as the person to
+  // a contact's room) is the person's own yes on the laptop, never a phone's.
+  "brain:confirm": "desktop-only",
   "voice:start": "desktop-only",
   "voice:stop": "desktop-only",
   "voice:target": "desktop-only",
@@ -243,6 +246,51 @@ export const CHANNEL_POLICY = {
   "coedit:join": "desktop-only",
   "coedit:leave": "desktop-only",
   "rooms:messages": "remote",
+  // B3: a phone may read cards and approve, reject or send a reviewed reply. Sending a message
+  // to a contact's agent is desktop-only.
+  "work:cards": "remote",
+  "work:approve": "remote",
+  "work:reject": "remote",
+  "work:sendReply": "remote",
+  "work:refreshReply": "remote",
+  "work:sendMessage": "desktop-only",
+  "work:proposeEdit": "desktop-only",
+  // R-B3-4: only the laptop starts a share; a phone may stop one and watch what it receives.
+  "work:shareStart": "desktop-only",
+  "work:shareStop": "remote",
+  "work:viewing": "remote",
+  // I7: a card's bodies, fetched when it is opened.
+  "work:body": "remote",
+  // Calls (B2): the phone signals through its own laptop (ruling R-B2-1). call:start to more
+  // than one person is refused for a phone in dispatch (v1: group calls start on the desktop).
+  "call:start": "remote",
+  "call:accept": "remote",
+  "call:decline": "remote",
+  "call:hangup": "remote",
+  "call:signal": "remote",
+  "call:state": "remote",
+  "call:status": "remote",
+  "call:setDnd": "remote",
+  // The Electron host's own media gate and screen picker: never a phone's.
+  "call:armMedia": "desktop-only",
+  "call:screenSources": "desktop-only",
+  "call:pickScreen": "desktop-only",
+  // People chat (B1): a phone may read, send, mark read and answer file offers. Creating a group
+  // and offering a file (a laptop path) stay on the laptop in v1.
+  "chat:list": "remote",
+  "chat:messages": "remote",
+  "chat:send": "remote",
+  "chat:markRead": "remote",
+  "chat:createGroup": "desktop-only",
+  "files:pick": "desktop-only",
+  "files:offer": "desktop-only",
+  "files:accept": "remote",
+  "files:decline": "remote",
+  "files:list": "remote",
+  // A2 (R-A2-2): a phone may post as the person and read the task board; creating stays here.
+  "rooms:create": "desktop-only",
+  "rooms:post": "remote",
+  "rooms:tasks": "remote",
   "remote:status": "desktop-only",
   "remote:pair": "desktop-only",
   "remote:cancelPair": "desktop-only",
@@ -420,6 +468,35 @@ export const REMOTE_EFFECT = {
   "rooms:messages": "read",
   "coedit:status": "read",
   "coedit:end": "mutate",
+  // B3: approving injects into a session or applies a diff; each is audited.
+  "work:cards": "read",
+  "work:approve": "mutate",
+  "work:reject": "mutate",
+  "work:sendReply": "mutate",
+  "work:refreshReply": "mutate",
+  "work:shareStop": "mutate",
+  "work:viewing": "read",
+  "work:body": "read",
+  // Calls (B2): placing, answering and ending a call are audited; SDP/ICE and mute state are
+  // the call's own chatter (capped per session in collab-calls.ts), so they count as input.
+  "call:start": "mutate",
+  "call:accept": "mutate",
+  "call:decline": "mutate",
+  "call:hangup": "mutate",
+  "call:setDnd": "mutate",
+  "call:signal": "input",
+  "call:state": "input",
+  "call:status": "read",
+  "chat:list": "read",
+  "chat:messages": "read",
+  "chat:send": "mutate",
+  "chat:markRead": "mutate",
+  "files:accept": "mutate",
+  "files:decline": "mutate",
+  "files:list": "read",
+  "rooms:tasks": "read",
+  // A post writes to a room as the person: audited every time.
+  "rooms:post": "mutate",
 } as const satisfies Record<RemoteChannel, "read" | "mutate" | "input">;
 
 /** M12 Task 3: how often `channel`'s outcome gets a `remote-call` audit

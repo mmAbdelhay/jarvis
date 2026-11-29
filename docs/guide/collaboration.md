@@ -51,12 +51,76 @@ In **Settings → Collaboration**:
 
 A contact whose role on a project is `agent-chat` or higher can join that
 project's rooms (a partyline server on your machine, loopback only). Joining
-and leaving are done on the laptop; a paired phone can list rooms and read
-their messages but not join or leave. In this version every agent of a contact
-shares one room identity and posts as `<login>-agent`. If you lower or remove a
+and leaving are done on the laptop; a paired phone can list rooms, read their
+messages and post to them, but not join or leave. A contact gets two room
+identities on your machine: every agent of theirs shares one and posts as
+`<login>-agent`, and the person posts as `<login>-user` (what "post as me" in the
+Rooms panel or on the phone uses; their agents never get that token). If you lower or remove a
 contact's role, their agents lose access at once and their Jarvis shows the room
 as not allowed (the history they already read stays readable). An agent that is
 already running keeps its old room list until you restart it.
+
+You can also ask Jarvis by voice or text to create a room, invite a contact,
+post to a room or report on one. Inviting a contact, and posting to a room a
+contact hosts, are never done in one go: Jarvis asks first ("Grant @gaber agent
+access to …? Say yes to confirm"; for a post it names the room and reads back the
+exact text it will post; longer than 300 characters, use the Rooms panel) and only acts on a plain "yes" (or "نعم") within a minute, or on the
+Confirm button under its answer. Anything else cancels. Posting to your own
+room is asked about too while agent sessions are running, since their
+summaries are in what Jarvis reads. Jarvis does one such action at a time: ask
+for two at once and it does neither. Creating rooms and inviting people through
+Jarvis only work on the laptop; a post asked for from a paired phone is
+confirmed with a "yes" from that same phone.
+
+## Calls
+
+Voice, video and screen-share calls go directly between devices (WebRTC); the
+daemons only pass the setup messages, each signed by the device key. Because
+media is peer-to-peer, the contacts you call learn your IP addresses.
+
+- **Desktop**: call an active contact from Settings → Collaboration. A call
+  rings every device you are signed in on; the first to answer takes it. Up to
+  4 people per call; video drops to 360p once the call has 3 or more people.
+  Only your own active contacts are shown in a ring or the participant list,
+  and you connect only to them; removing or blocking a contact mid-call drops
+  them from it.
+- **Phone**: **Collaboration → Calls** lists incoming calls, your active
+  contacts and recent history. The phone calls one person at a time, voice
+  first; turn the camera on during the call. Leaving the screen or sending the
+  app to the background hangs up — except while you share your screen, when
+  the call keeps running in the background and keeps receiving call events.
+  The phone's idle lock is paused while the daemon keeps confirming the call
+  (for at most 3 hours); back from the background, the lock waits for the
+  re-sync, and a call that ended meanwhile no longer counts. A phone that locks
+  hangs up first, so the daemon hears it.
+- **A call on another device** (or left behind by a crash) shows as "In a call
+  on another device" with a **Hang up** button. The device holding a call
+  checks in with the daemon every 10 s; after 30 s without a check-in the
+  daemon ends the call. A phone sharing its screen in the background (where
+  Android pauses its timers) counts as checked in while its bridge stays
+  connected and signed in (a locked bridge does not count), for up to 2
+  hours. A phone whose bridge drops gets 10 s to reconnect before it drops
+  the call's media; when it is back (or returns to the foreground) it re-syncs
+  and asks the daemon to re-send any peer connection it missed. A desktop that loses its daemon drops the media at once.
+- **Do not disturb** (the Calls settings section on the desktop, the switch on
+  the phone's Calls screen) declines every ring as "unavailable".
+- Screen share works on the desktop and on Android. On iOS it needs the
+  ReplayKit broadcast extension, which is off by default (`collab.iosScreenShare`):
+  build with `JARVIS_IOS_SCREEN_SHARE=1`. That adds the extension target
+  `JarvisScreenShare` (`dev.jarvis.mobile.JarvisScreenShare`) and the app group
+  `group.dev.jarvis.mobile`, which must both be allowed on the Apple developer
+  account. **Share screen** then opens the system broadcast sheet; pick Jarvis.
+  The flag also adds the `audio` background mode, so the call's audio keeps
+  Jarvis running while you share from another app. On Android, sharing runs
+  react-native-webrtc's media-projection foreground service (an ongoing
+  notification; `plugins/android-screen-share.cjs` turns it on and adds the
+  `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_MEDIA_PROJECTION` and
+  `POST_NOTIFICATIONS` permissions). One person shares at a time; the daemon
+  of the person who started the call decides who. If that daemon can't be
+  reached, sharing fails with "Couldn't reach the call host to start sharing".
+- `react-native-webrtc` is native code: the phone needs a new development
+  build or EAS build before calls work; Expo Go cannot run it. It is pinned to
+  124.0.8; moving to 155.x (a new major) needs a native build test first.
 
 ## Rendezvous
 

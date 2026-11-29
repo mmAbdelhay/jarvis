@@ -52,6 +52,34 @@ describe("desktop-only registrations", () => {
     expect(deps.background.stopNow).toHaveBeenCalledOnce();
   });
 
+  // B2: the media arm and screen picker take exact shapes only.
+  it("routes the call media channels, refusing malformed arguments", async () => {
+    const deps = fakeDesktopDeps();
+    const handle = vi.fn();
+    registerDesktopOnly({ ...deps, handle });
+    const listener = (channel: string) =>
+      handle.mock.calls.find(([c]) => c === channel)![1] as (
+        event: unknown,
+        ...args: unknown[]
+      ) => Promise<unknown>;
+
+    expect(await listener("call:armMedia")({}, { audio: "yes", video: false })).toBe(false);
+    expect(await listener("call:armMedia")({}, null)).toBe(false);
+    expect(deps.callMedia.arm).not.toHaveBeenCalled();
+    expect(await listener("call:armMedia")({}, { audio: true, video: false })).toBe(true);
+    expect(deps.callMedia.arm).toHaveBeenCalledWith({ audio: true, video: false });
+
+    expect(await listener("call:screenSources")({})).toHaveLength(1);
+    expect(await listener("call:pickScreen")({}, { id: 7 })).toBe(false);
+    expect(await listener("call:pickScreen")({}, { id: "x".repeat(300) })).toBe(false);
+    expect(deps.callMedia.pick).not.toHaveBeenCalled();
+    expect(await listener("call:pickScreen")({}, { id: "screen:1" })).toBe(true);
+    expect(deps.callMedia.pick).toHaveBeenCalledWith("screen:1");
+    for (const channel of ["call:armMedia", "call:screenSources", "call:pickScreen"] as const) {
+      expect(CHANNEL_POLICY[channel]).toBe("desktop-only");
+    }
+  });
+
   it("keeps the background channels desktop-only and out of every core", () => {
     for (const channel of [
       "background:status",
@@ -78,6 +106,35 @@ describe("desktop-only registrations", () => {
     expect(dialog.showOpenDialog.mock.calls[0]![1]).toEqual({
       properties: ["openFile", "multiSelections"],
     });
+  });
+
+  it("files:pick hands the renderer a handle, never the path; null on cancel", async () => {
+    const handle = vi.fn();
+    const remembered: string[] = [];
+    const dialog = {
+      showOpenDialog: vi.fn(async (..._args: unknown[]) => ({
+        canceled: false,
+        filePaths: ["/Users/me/secret/report.pdf"],
+      })),
+    };
+    const fileHandles = {
+      remember: (path: string, owner: number) => {
+        remembered.push(`${owner}:${path}`);
+        return { handle: "k".repeat(22), name: "report.pdf" };
+      },
+    };
+    registerDesktopOnly({ ...fakeDesktopDeps(), handle, dialog, fileHandles });
+    const listener = handle.mock.calls.find(([c]) => c === "files:pick")![1];
+    expect(await listener({ sender: { id: 7 } })).toEqual({
+      handle: "k".repeat(22),
+      name: "report.pdf",
+    });
+    // Bound to the asking window.
+    expect(remembered).toEqual(["7:/Users/me/secret/report.pdf"]);
+    dialog.showOpenDialog.mockResolvedValueOnce({ canceled: true, filePaths: [] });
+    expect(await listener({ sender: { id: 7 } })).toBeNull();
+    // No sender, no picker.
+    expect(await listener({})).toBeNull();
   });
 
   // The page controls moved here from the dispatch table when the tab state
@@ -246,6 +303,14 @@ function fakeDesktopDeps(): DesktopOnlyDeps {
       restart: vi.fn(async () => ({ ok: true as const })),
       stopNow: vi.fn(async () => ({ ok: true as const })),
     },
+    callMedia: {
+      arm: vi.fn(async () => true),
+      sources: vi.fn(async () => [{ id: "screen:1", name: "Screen", thumbnail: "" }]),
+      pick: vi.fn(() => true),
+    },
     language: "en" as const,
+    fileHandles: {
+      remember: (path: string, _owner: number) => ({ handle: "h".repeat(22), name: path }),
+    },
   };
 }

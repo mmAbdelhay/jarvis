@@ -77,6 +77,8 @@ export const INVOKE_CHANNELS = {
   // gets turn:new live — kept here so the channel exists to be reached at
   // all.
   listTurns: "turns:list",
+  // I2: the desktop's confirm button for a brain action awaiting the person's yes.
+  brainConfirm: "brain:confirm",
   startVoice: "voice:start",
   stopVoice: "voice:stop",
   getHistory: "history:list",
@@ -268,6 +270,48 @@ export const INVOKE_CHANNELS = {
   coeditEnd: "coedit:end",
   coeditJoin: "coedit:join",
   coeditLeave: "coedit:leave",
+  // B3: working together. Cards and approvals reach a phone; sending stays on the laptop.
+  workCards: "work:cards",
+  workApprove: "work:approve",
+  workReject: "work:reject",
+  workSendReply: "work:sendReply",
+  workRefreshReply: "work:refreshReply",
+  workSendMessage: "work:sendMessage",
+  workProposeEdit: "work:proposeEdit",
+  workShareStart: "work:shareStart",
+  workShareStop: "work:shareStop",
+  workViewing: "work:viewing",
+  workBody: "work:body",
+  // B2: calls. Signaling only (media is peer to peer); every one is phone-legal, except that
+  // dispatch refuses a phone's call:start to more than one person.
+  callStart: "call:start",
+  callAccept: "call:accept",
+  callDecline: "call:decline",
+  callHangup: "call:hangup",
+  callSignal: "call:signal",
+  callState: "call:state",
+  callStatus: "call:status",
+  callSetDnd: "call:setDnd",
+  // The Electron host's half (call-media.ts): arming the camera/microphone
+  // from a click, and the screen-share picker. Desktop-only.
+  callArmMedia: "call:armMedia",
+  callScreenSources: "call:screenSources",
+  callPickScreen: "call:pickScreen",
+  // B1: people chat and file transfer. createGroup and filesOffer are desktop-only (remote-policy).
+  chatList: "chat:list",
+  chatMessages: "chat:messages",
+  chatSend: "chat:send",
+  chatMarkRead: "chat:markRead",
+  chatCreateGroup: "chat:createGroup",
+  filesPick: "files:pick",
+  filesOffer: "files:offer",
+  filesAccept: "files:accept",
+  filesDecline: "files:decline",
+  filesList: "files:list",
+  // A2: create is desktop-only; post and the task board are phone-visible too (R-A2-2).
+  roomsCreate: "rooms:create",
+  roomsPost: "rooms:post",
+  roomsTasks: "rooms:tasks",
 } as const satisfies Record<InvokeKey, string>;
 
 /** Method → channel, for every push. */
@@ -294,6 +338,10 @@ export const PUSH_CHANNELS = {
   onCollab: "collab:update",
   onRooms: "rooms:update",
   onCoedit: "coedit:update",
+  onWork: "work:update",
+  onWorkViewing: "work:viewingUpdate",
+  onCall: "call:event",
+  onChat: "chat:update",
 } as const satisfies Record<PushKey, string>;
 
 /**

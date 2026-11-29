@@ -633,6 +633,22 @@
     line-height: 1.7;
   }
 
+  .turn__confirm {
+    align-self: flex-start;
+    margin-top: 8px;
+    padding: 4px 12px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--surface-alt);
+    color: var(--text);
+    cursor: pointer;
+  }
+
+  .turn__confirm:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+
   .turn__meta {
     display: flex;
     align-items: center;
@@ -4607,3 +4623,72 @@
 .settings-add--danger { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 35%, transparent); }
 .settings-add--danger:hover { border-color: var(--bad); }
 
+
+/* B3: a proposed edit's diff on a work card. */
+.work-diff { margin: 0; max-height: 360px; overflow: auto; font: 12px/1.45 var(--font-mono); background: var(--surface); border: 1px solid var(--hairline); border-radius: 8px; padding: 8px; }
+.work-diff-line, .work-diff-more { display: block; white-space: pre; }
+.work-diff-add { color: var(--good); }
+.work-diff-del { color: var(--del); }
+.work-diff-hunk, .work-diff-more { color: var(--text-dim); }
+.work-diff-head { font-weight: 600; }
+.work-diff-edit { width: 100%; min-height: 240px; font: 12px/1.45 var(--font-mono); white-space: pre; }
+.work-viewer { display: flex; flex-direction: column; gap: 8px; }
+.work-viewer-head, .work-share-row { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+.work-viewer-text { margin: 0; max-height: 420px; overflow: auto; white-space: pre-wrap; font: 12px/1.45 var(--font-mono); border: 1px solid var(--hairline); border-radius: 8px; padding: 8px; background: var(--surface); }
+.work-share-banner { display: flex; flex-direction: column; gap: 6px; padding: 8px 12px; border: 1px solid var(--hairline); border-radius: 10px; background: var(--surface); }
+
+/* Working together (B3): the panel built by work-panel.ts. */
+.work-cards, .work-outgoing, .work-viewing, .work-forms { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
+.work-card { padding: 10px 12px; border: 1px solid var(--hairline); border-radius: 10px; background: var(--surface); }
+.work-card--applied, .work-card--sent { border-color: var(--good); }
+.work-card--failed, .work-card--rejected, .work-card--expired { opacity: 0.7; }
+.work-card-title { font-weight: 600; margin-bottom: 6px; overflow-wrap: anywhere; }
+.work-card-text, .work-card-reply { margin: 6px 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto; font-family: var(--font-mono); font-size: 12px; }
+.work-card-reply { color: var(--text-dim); }
+.work-card-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.work-outgoing-row { padding: 6px 0; border-bottom: 1px solid var(--hairline); overflow-wrap: anywhere; }
+.work-form { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid var(--hairline); border-radius: 10px; }
+.work-form-title { font-weight: 600; }
+.work-form-text { min-height: 80px; font-family: var(--font-mono); font-size: 12px; }
+.work-error { color: var(--del); }
+
+/* B2: calls. The toast and the overlay sit above every route. */
+#call-root { position: fixed; inset: auto var(--s4) var(--s4) auto; z-index: 1000; display: flex; flex-direction: column; align-items: flex-end; gap: var(--s2); pointer-events: none; }
+#call-root > * { pointer-events: auto; }
+.call-toast, .call-overlay, .call-error, .call-banner { background: var(--surface-raised); color: var(--text); border: 1px solid var(--border); border-radius: var(--r-panel); padding: var(--s3); font-family: var(--font-ui); }
+.call-toast { min-width: 260px; display: flex; flex-direction: column; gap: var(--s2); }
+.call-toast-title, .call-title { font-weight: 700; }
+.call-note { color: var(--text-secondary); font-size: 12px; }
+.call-overlay { width: min(720px, calc(100vw - 2 * var(--s4))); display: flex; flex-direction: column; gap: var(--s3); }
+.call-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: var(--s2); }
+.call-tile { position: relative; background: var(--surface-sunken); border-radius: var(--r-control); overflow: hidden; display: flex; flex-direction: column; }
+.call-video { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; background: var(--surface-sunken); }
+.call-video--self { transform: scaleX(-1); }
+.call-tile-label { padding: var(--s1) var(--s2); font-size: 12px; }
+.call-tile .call-note { padding: 0 var(--s2) var(--s1); }
+.call-member { color: var(--text-secondary); padding: var(--s2); }
+.call-actions { display: flex; gap: var(--s2); flex-wrap: wrap; }
+.call-btn { background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: var(--r-control); padding: var(--s1) var(--s3); cursor: pointer; }
+.call-btn:hover { border-color: var(--accent); }
+.call-btn:disabled { opacity: 0.5; cursor: default; }
+.call-btn--danger { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 35%, transparent); }
+.call-btn--danger:hover { border-color: var(--bad); }
+.call-picker { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: var(--s2); }
+.call-picker .lbl { grid-column: 1 / -1; }
+.call-source { display: flex; flex-direction: column; gap: var(--s1); background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: var(--r-control); padding: var(--s1); cursor: pointer; text-align: start; overflow-wrap: anywhere; }
+.call-source:hover { border-color: var(--accent); }
+.call-source img { width: 100%; aspect-ratio: 16 / 9; object-fit: contain; }
+.call-error { color: var(--bad); max-width: 360px; }
+.call-banner { color: var(--text-secondary); }
+
+/* Rooms panel (A2): list rows stay one line; message bodies wrap and keep their newlines. */
+.rooms-room { cursor: pointer; min-width: 0; }
+.rooms-room--on { background: var(--surface); }
+.rooms-room-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.rooms-status--ready { color: var(--good); }
+.rooms-status--host-offline { color: var(--text-muted); }
+.rooms-status--not-allowed { color: var(--bad); }
+.rooms-messages { max-height: 360px; overflow-y: auto; }
+.rooms-message { padding: 2px 0; }
+.rooms-message-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.rooms-post textarea { width: 100%; box-sizing: border-box; resize: vertical; }

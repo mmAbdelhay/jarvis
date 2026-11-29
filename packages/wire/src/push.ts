@@ -17,6 +17,8 @@ export const PUSH_KINDS = [
   "session-waiting",
   "command-finished",
   "reply",
+  // B2: an incoming call ("@login is calling"); a tap opens the phone's call screen.
+  "call",
 ] as const;
 export type PushKind = (typeof PUSH_KINDS)[number];
 

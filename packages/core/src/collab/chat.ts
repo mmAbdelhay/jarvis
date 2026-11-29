@@ -25,6 +25,13 @@ export const MAX_TEXT_BYTES = 16384;
 export const MAX_CLOCK_SKEW_MS = 120_000;
 export const MAX_GROUP_MEMBERS = 4;
 
+/** Characters that never belong in a name or title shown to someone else: C0/C1 controls and
+ *  DEL, the Arabic letter mark, zero-width and direction marks, line/paragraph separators, bidi
+ *  embeddings/overrides/isolates, invisible operators and the BOM. Global: use with replace. */
+export const UNSAFE_NAME_CHARS =
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: stripping them is the point
+  /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g;
+
 const ID_RE = /^[A-Za-z0-9_-]{22}$/;
 const LOGIN_RE = /^[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){0,38}$/;
 

@@ -34,12 +34,18 @@ import { basename, dirname, join, resolve } from "node:path";
 import { createBroadcaster, type Broadcaster, type PushSink } from "../broadcast.js";
 import { createHostLink, type DesktopHost } from "./host-link.js";
 import { faviconIntake, type FaviconIntake } from "./favicon-intake.js";
-import { createDispatchTable, type DispatchTable } from "../dispatch.js";
+import { createDispatchTable, type DispatchTable, remoteCallOrigin } from "../dispatch.js";
+import { createCollabCalls } from "./collab-calls.js";
+import { type ChatService, createChatService } from "./collab-chat.js";
+import { createFilesService, type FilesService } from "./collab-files.js";
 import { createCollabService, randomInviteNonce } from "./collab-service.js";
 import { createRoomsAgents, type RoomsAgents } from "./rooms-agents.js";
 import { createRoomsHost, loadPartylineBundle } from "./rooms-host.js";
 import { createRoomsMember } from "./rooms-member.js";
 import { createRoomsRemote, type RoomsRemote } from "./rooms-remote.js";
+import { applyContactDiff } from "./collab-apply.js";
+import { createWorkService } from "./collab-work.js";
+import { claudeProjectsDir, isClaudeAgent, readSessionTurns } from "./collab-work-transcript.js";
 import { createRoomsTunnelHost } from "./rooms-tunnel-host.js";
 import { createCoedit } from "./collab-coedit.js";
 import { TabHost } from "./tab-host.js";
@@ -70,6 +76,7 @@ import { obtainCertificate, type TailscaleCertDeps } from "../tailscale-cert.js"
 import { createNotifier } from "../notify.js";
 import { createDockerFollowers } from "../docker-followers.js";
 import { createSetupHandlers } from "../ipc.js";
+import { createBrainRooms, lateBrainRooms } from "./rooms-brain.js";
 import {
   AgentRegistry,
   ChangeTracker,
@@ -80,6 +87,7 @@ import {
   greetingText,
   projectKeyFromRemote,
   scanDirtyProjects,
+  type BrainRooms,
   type CollabProject,
 } from "@jarvis/core";
 import type { Session as CoreSession, TabKind, WorkspaceTab } from "@jarvis/core";
@@ -690,6 +698,8 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     onUsage: (agentId, reading) => providers.recordPiggyback(agentId, reading),
   });
 
+  // The room tools reach the rooms service, which is built far below (after collab).
+  let brainRooms: BrainRooms | undefined;
   const orchestrator = new Orchestrator({
     brain,
     registry,
@@ -702,6 +712,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       snapshot: () => providers.snapshot(),
       refresh: () => providers.refreshCapacity({ force: true }),
     },
+    rooms: lateBrainRooms(() => brainRooms),
   });
   const favicons = createFaviconStore(join(homedir(), ".config/jarvis/favicons"));
 
@@ -1511,6 +1522,12 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     // are (remote-access.ts's own per-device cleanup).
     onDeviceDisconnected: (deviceId) => {
       followers.unfollowOwnedBy(deviceId);
+      // B2: a silent phone that was sharing its screen is only kept alive by its bridge socket.
+      calls.ownerDisconnected(remoteCallOrigin(deviceId));
+    },
+    // B2: a locked connection no longer vouches for a silent screen-sharing phone.
+    onDeviceLocked: (deviceId) => {
+      calls.ownerLocked(remoteCallOrigin(deviceId));
     },
     // M9 Task 3: a revoked device's staged files and quota reservation
     // are reclaimed here — never on a plain disconnect, which leaves them
@@ -2070,15 +2087,17 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
         : undefined;
   // The desktop notification, and an Expo push to paired phones when push is on.
   // `pushBody` defaults to the desktop text; the approval notice passes one without the action.
-  const notifyCollab = (body: string, pushBody: string = body): void => {
+  // `kind` lets a tap route somewhere (B2: "call" opens the phone's call screen).
+  const notifyCollab = (body: string, pushBody: string = body, kind?: "call"): void => {
     host.showNotification("Jarvis", body);
     if (!remoteAccess.pushSettings().enabled) return;
+    const data: Record<string, string> = kind === undefined ? {} : { kind };
     remoteAccess.sendPush(
       remoteAccess.pushTargets().map((target) => ({
         to: target.token,
         title: MESSAGES.pushTitle(target.language),
         body: pushBody,
-        data: {},
+        data,
         sound: "default" as const,
         priority: "high" as const,
         channelId: "jarvis",
@@ -2168,10 +2187,9 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   }
   // Live co-editing (B4): Yjs sessions relayed over coedit-labelled PeerLinks, edited in
   // Jarvis's code-server through the jarvis-coedit extension and its loopback socket.
-  let selfLogin: string | undefined;
   const coedit = createCoedit({
     store: collabStore,
-    self: () => selfLogin,
+    self: () => collab.selfLogin(),
     projects: () =>
       Promise.all(
         Object.entries(config.projects).map(async ([name, path]) => {
@@ -2197,10 +2215,103 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   coeditSocket.catch((error: unknown) => {
     console.error(`[coedit] editor socket failed: ${errorMessage(error)}`);
   });
+  // B3, working together: the `work` label on every contact link. It reaches contacts through
+  // the collab service built just below, so the link is bound once that exists.
+  let workLink: (mbox: string) => ReturnType<typeof collab.link> = () =>
+    Promise.reject(new Error("collab-not-ready"));
+  const work = createWorkService({
+    contacts: () => collabStore.contacts(),
+    link: (mbox) => workLink(mbox),
+    projects: async () =>
+      Promise.all(
+        Object.entries(config.projects).map(async ([name, path]) => {
+          const key = await projectKeyOf(path);
+          return key === undefined ? { name, path } : { name, path, key };
+        }),
+      ),
+    sessions: {
+      // I4: only Claude Code agents ever receive a contact's text; a plain shell never does.
+      list: () => {
+        const agents = new Map(registry.list().map((agent) => [agent.id, agent]));
+        return sessions.list().map((s) => ({ ...s, claude: isClaudeAgent(agents.get(s.agentId)) }));
+      },
+      write: (id, data) => sessions.write(id, data),
+      // The same resolution the brain's session.start uses: the project's routed agent.
+      start: (project) => {
+        const projectPath = config.projects[project];
+        if (projectPath === undefined) throw new Error("unknown project");
+        const agent = registry.resolve({ project });
+        if (!isClaudeAgent(agent)) throw new Error("not-claude");
+        return sessions.start({ project, projectPath, agent });
+      },
+      // I5: the session's own transcript turns (what `session:transcript` parses).
+      transcript: async (id) => {
+        const session = sessions.list().find((s) => s.id === id);
+        const agent = registry.list().find((a) => a.id === session?.agentId);
+        if (session === undefined || agent === undefined || !isClaudeAgent(agent)) return [];
+        return readSessionTurns(claudeProjectsDir(agent, homedir()), id);
+      },
+      onOutput: (listener) =>
+        sessions.onOutput((o) => listener({ sessionId: o.sessionId, chunk: o.chunk })),
+      backlog: (id) => sessions.snapshot(id).text,
+    },
+    // A pane key is the tab id, or "tabId:paneId" for a split; the tab names the project.
+    terminals: {
+      projectOf: (paneKey) => {
+        if (!shells.has(paneKey)) return undefined;
+        const tabId = paneKey.split(":")[0];
+        const tab = workspace.state().tabs.find((t) => t.id === tabId && t.kind === "terminal");
+        if (tab === undefined) return undefined;
+        return config.projects[tab.project] === undefined ? null : tab.project;
+      },
+      backlog: (paneKey) => shells.snapshot(paneKey).text,
+      onOutput: (listener) =>
+        shells.onOutput((o) => listener({ paneKey: o.paneKey, chunk: o.chunk })),
+    },
+    applyDiff: (projectPath, diff) => applyContactDiff(projectPath, diff),
+    notify: (body) => notifyCollab(body),
+    push: (snapshot) => broadcast.send("work:update", snapshot),
+    pushViewing: (viewing) => broadcast.send("work:viewingUpdate", { viewing }),
+    now: () => Date.now(),
+    timers: {
+      setTimeout: (fn, ms) => {
+        const timer = setTimeout(fn, ms);
+        timer.unref();
+        return timer;
+      },
+      clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+    },
+    log: (line) => console.error(`[collab] ${line}`),
+  });
+  // Calls (B2): the `call` label on every contact link; `collab` is assigned just below.
+  let collabRef: ReturnType<typeof createCollabService> | undefined;
+  const calls = createCollabCalls({
+    store: collabStore,
+    identity: async () => collabRef?.identity(),
+    link: (mbox) => collabRef?.link(mbox) ?? Promise.reject(new Error("collab-not-ready")),
+    iceServers: () => collabRef?.iceServers() ?? [],
+    push: (event) => broadcast.send("call:event", event),
+    // The push text is "@login is calling" and nothing more (no call id or call kind); the
+    // payload's push kind "call" only makes a tap open the phone's call screen.
+    notify: (body) => notifyCollab(body, body, "call"),
+    now: () => Date.now(),
+    // Only the device behind the origin, owner-unlocked; the desktop origin never matches.
+    ownerConnected: (origin) =>
+      origin.startsWith("remote:") && remoteAccess.isDeviceUnlocked(origin.slice("remote:".length)),
+    log: (line) => console.error(`[collab] ${line}`),
+  });
+  // People chat (B1): created right after collab (it uses collab's key and outbox); links
+  // announced before that have no chat yet, and none are announced before collab.start().
+  let peopleChat: ChatService | undefined;
+  let peopleFiles: FilesService | undefined;
   const collab = createCollabService({
     rooms: roomsHost,
     onLink: (link) => {
       roomsTunnelHost.attach(link);
+      work.attach(link);
+      calls.attach(link);
+      peopleChat?.attach(link);
+      peopleFiles?.attach(link);
       coedit.attach(link);
     },
     onRoleChanged: (login, projectId) => coedit.roleChanged(login, projectId),
@@ -2222,13 +2333,16 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     // To the renderer and paired phones; the remote sink strips the GitHub
     // device-flow code from a signing-in status (remotePushPayload).
     push: (update) => {
-      if ("state" in update) selfLogin = update.state === "signed-in" ? update.login : undefined;
       // A removed or blocked host contact must not keep a room proxy open.
       if ("contacts" in update) {
+        // A lowered role or a removed contact expires that contact's pending work cards.
+        work.reconcile();
         void roomsMember.reconcile().catch(() => undefined);
         // A removed or blocked host takes its rows, servers and cached history with it.
         void roomsRemote?.reconcile().catch(() => undefined);
       }
+      // A contact blocked or removed mid-call: end the call with them.
+      if ("contacts" in update) calls.reconcile();
       // Host status in the room list follows presence and contacts.
       if ("contacts" in update || "presence" in update) roomsRemote?.refresh();
       broadcast.send("collab:update", update);
@@ -2243,14 +2357,39 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     // the app) and the text is the only thing that leaves the laptop.
     notifyRequest: (login) => notifyCollab(`@${login} wants to connect`),
   });
+  collabRef = collab;
+  peopleChat = createChatService({
+    store: collabStore,
+    self: () => collab.selfLogin(),
+    key: () => collab.deviceKey(),
+    contactKey: (contact) => collab.contactKey(contact),
+    outbox: {
+      enqueue: (toMbox, kind, payload) => collab.enqueueChat(toMbox, kind, payload),
+      drop: (toMbox, kind, match) => collab.dropChat(toMbox, kind, match),
+      release: (toMbox) => collab.releaseChat(toMbox),
+    },
+    now: () => Date.now(),
+    push: (update) => broadcast.send("chat:update", update),
+    // Never the text: the push leaves the laptop through Expo.
+    notify: (login) => notifyCollab(`@${login} sent you a message`),
+    log: (line) => console.error(`[collab] ${line}`),
+  });
+  peopleFiles = createFilesService({
+    store: collabStore,
+    self: () => collab.selfLogin(),
+    now: () => Date.now(),
+    link: (contact) => collab.link(contact.mbox),
+    // R-B1-3: received files land in ~/Downloads/Jarvis/<login>/, after the user accepts.
+    downloadsRoot: () => join(homedir(), "Downloads", "Jarvis"),
+    push: (update) => broadcast.send("chat:update", update),
+    // Never the file name: it is the sender's text.
+    notify: (login) => notifyCollab(`@${login} wants to send you a file`),
+    log: (line) => console.error(`[collab] ${line}`),
+  });
+  peopleChat.setFiles(peopleFiles);
   roomsMemberLink = (mbox) => collab.link(mbox);
+  workLink = (mbox) => collab.link(mbox);
   roomsMemberOnline = (link) => collab.isOnline(link);
-  void collab
-    .status()
-    .then((status) => {
-      if (status.state === "signed-in") selfLogin ??= status.login;
-    })
-    .catch(() => undefined);
   const agentsForRemote = roomsAgents;
   roomsRemote = createRoomsRemote({
     store: collabStore,
@@ -2273,6 +2412,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     local: {
       hosted: (key) => roomsHost.hosted(key),
       viewerToken: (key) => roomsHost.localMember(key, "jarvis-rooms-view"),
+      userToken: (key) => roomsHost.localUser(key),
       port: () => roomsHost.port(),
     },
     push: (update) => broadcast.send("rooms:update", update),
@@ -2280,6 +2420,12 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     log: (line) => console.error(`[collab] ${line}`),
   });
   const roomsRemoteRef = roomsRemote;
+  brainRooms = createBrainRooms({
+    rooms: roomsRemoteRef,
+    projects: collabProjects,
+    contact: (login) => collabStore.contact(login),
+    setRole: (input) => collab.setRole(input),
+  });
   // A session ending frees its config dir: deferred installs run now, and the room list's
   // "restart agent" hint updates.
   // Debounced: sessions change on every state flip.
@@ -2311,6 +2457,10 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     collabProjects,
     rooms: roomsRemoteRef,
     coedit,
+    work,
+    calls,
+    peopleChat,
+    peopleFiles,
     setup,
     orchestrator,
     sessionStore,
@@ -2644,7 +2794,10 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       // Live sessions end (participants told, last edits flushed) before their links close.
       await coedit.close();
       await coeditSocket.then((socket) => socket.close()).catch(() => undefined);
+      // Live calls hang up (best effort) while their links are still open.
+      calls.close();
       // In-flight collab work finishes (bounded) before its database closes.
+      await peopleFiles?.close();
       await collab.stop();
       roomsAgents?.close();
       roomsRemoteRef.close();
@@ -2652,6 +2805,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
         console.error(`[rooms] member proxy close failed: ${errorMessage(error)}`);
       });
       roomsTunnelHost.close();
+      work.close();
       await roomsHost.close().catch((error: unknown) => {
         console.error(`[rooms] close failed: ${errorMessage(error)}`);
       });

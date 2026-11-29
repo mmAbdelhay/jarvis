@@ -6,8 +6,22 @@
 import type { AgentConfig, Contact } from "@jarvis/core";
 import { normalizeLogin } from "@jarvis/core";
 import type { CollabStore } from "@jarvis/platform";
-import type { RoomListEntry, RoomReply } from "./collab-peer.js";
-import type { HostedRoom } from "./rooms-host.js";
+import type { RoomReply } from "./collab-peer.js";
+import {
+  type ApiResult,
+  checkPostText,
+  createRoomsApi,
+  DISPLAY_CONTROLS,
+  type ListedRoom,
+  ROOM_ID,
+  ROOM_TITLE_MAX,
+  type RoomMessage,
+  type RoomsApi,
+  type RoomTask,
+} from "./rooms-api.js";
+import { type HostedRoom, memberName } from "./rooms-host.js";
+
+export { parseMessages, type RoomMessage, type RoomTask } from "./rooms-api.js";
 
 export type RoomStatus = "ready" | "host-offline" | "not-allowed";
 
@@ -17,7 +31,7 @@ export type RoomsListEntry = {
   /** Its collab key (git origin). */
   key: string;
   /** Rooms this Jarvis hosts for the project, when it has a team. */
-  hosted?: { team: string; members: string[]; rooms: HostedRoom[] };
+  hosted?: { team: string; members: string[]; rooms: (HostedRoom & { title: string })[] };
   /** Contacts' Jarvises we joined for this project. */
   remote: {
     host: string;
@@ -26,15 +40,38 @@ export type RoomsListEntry = {
     /** A session of one of our agents in this project is live: "restart agent to pick up room
      *  changes". */
     restartAgents: boolean;
-    /** The host's rooms for this project as of its last answer (in memory); empty until then. */
-    rooms: RoomListEntry[];
+    /** The host's rooms for this project as of its last answer (ctl room-rooms, in memory);
+     *  empty until then. A room without a title has title "". */
+    rooms: RemoteRoom[];
+    /** Our person's member name on that host (posts from it are "me"); absent when the host
+     *  gave us no person member, then posting needs a rejoin. */
+    me?: string;
   }[];
+};
+export type RemoteRoom = {
+  id: string;
+  title: string;
+  lastActivity: string;
+  lastSeq: number;
+  closed: boolean;
 };
 export type RoomsUpdate = { rooms: RoomsListEntry[] };
 
-export type RoomMessage = { seq: number; from: string; text: string; at: number };
+/** Who a member name in a room is, resolved here with memberName() (names can be hashed, so the
+ *  UI never guesses from a suffix): one of our contacts' person (`user`) or agent (`agent`). Only
+ *  names that appear in the result are listed. */
+export type RoomPerson = { name: string; login: string; kind: "user" | "agent" };
+export const ROOM_PEOPLE_MAX = 100;
+
+export type RoomTasksResult = {
+  tasks: RoomTask[];
+  people: RoomPerson[];
+  stale: boolean;
+  status: RoomStatus;
+};
 export type RoomMessagesResult = {
   messages: RoomMessage[];
+  people: RoomPerson[];
   /** Served from the cache because the host could not be reached (or no longer lets us in). */
   stale: boolean;
   status: RoomStatus;
@@ -48,12 +85,15 @@ export type RoomsRemoteDeps = {
   store: Pick<
     CollabStore,
     | "contact"
+    | "contacts"
     | "remoteRooms"
     | "putRemoteRoom"
     | "deleteRemoteRoom"
     | "deleteRoomMessages"
     | "roomMessages"
     | "putRoomMessages"
+    | "roomBindings"
+    | "putRoomBinding"
   >;
   /** Jarvis projects with their path and git-remote key. */
   projects(): Promise<{ name: string; path: string; key?: string }[]>;
@@ -84,6 +124,8 @@ export type RoomsRemoteDeps = {
     ): Promise<{ team: string; members: string[]; rooms: HostedRoom[] } | undefined>;
     /** A member token of this Jarvis's own, for reading its rooms. */
     viewerToken(projectKey: string): Promise<string>;
+    /** This Jarvis's own person (`host.user`): what posts and creates go out as. */
+    userToken(projectKey: string): Promise<string>;
     port(): number | undefined;
   };
   push(update: RoomsUpdate): void;
@@ -94,6 +136,8 @@ export type RoomsRemoteDeps = {
   joinTimeoutMs?: number;
   /** Per-read timeout (default 5 s). */
   readTimeoutMs?: number;
+  /** Test seam; defaults to createRoomsApi with `fetch` and `readTimeoutMs`. */
+  api?: RoomsApi;
 };
 
 export type RoomsRemote = {
@@ -106,6 +150,20 @@ export type RoomsRemote = {
     roomId: string;
     since?: number;
   }): Promise<RoomMessagesResult>;
+  /** A new room on this Jarvis's own team, titled, created as `host.user`. Local only. */
+  create(input: { projectKey: string; title: string }): Promise<{ roomId: string }>;
+  /** Posts as the person (never as an agent). Nothing is queued: an offline host throws. */
+  post(input: {
+    projectKey: string;
+    host?: string;
+    roomId: string;
+    text: string;
+  }): Promise<{ seq: number }>;
+  /** The room's task board (read-only), not cached: a failure gives [] with stale:true. */
+  tasks(input: { projectKey: string; host?: string; roomId: string }): Promise<RoomTasksResult>;
+  /** Asks each joined, online host for its rooms (ctl room-list), at most every 30 s per
+   *  (host, project). The answers arrive through onReply and are pushed. */
+  refreshIndex(): void;
   /** ctl answers from a host: room-joined and room-denied for a join we sent; room-rooms for a
    *  room we joined; an unsolicited room-denied only for a room we hold a row for. Anything else
    *  is ignored. */
@@ -119,85 +177,36 @@ export type RoomsRemote = {
   close(): void;
 };
 
-const ROOM_ID = /^[0-9a-f]{32}$/;
 const PAGE = 200;
-const GUARD_TAG = "0.7.0";
-const MAX_TEXT = 8000;
-const MAX_BODY = 4 * 1024 * 1024;
-// Partyline's own notices come from "[board]"; member names cannot contain brackets.
-const MESSAGE = /^#(\d{1,15}) (\S{1,40}) (\[board\]|[a-z0-9][a-z0-9._-]{0,39}): ?(.*)$/;
-// C0/C1 controls (newline and tab stay), bidi marks and zero-width characters.
-const UNSAFE =
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: stripping them is the point
-  /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
-const cleanText = (text: string): string =>
-  Array.from(text.replace(UNSAFE, "")).slice(0, MAX_TEXT).join("");
+
+/** A room title as a person typed it: controls stripped, trimmed, 1..80 characters. */
+export function checkTitle(title: unknown): string {
+  if (typeof title !== "string") throw new Error("Title is required");
+  const clean = title.replace(DISPLAY_CONTROLS, "").trim();
+  if (clean === "") throw new Error("Title is required");
+  if (clean.length > ROOM_TITLE_MAX) {
+    throw new Error(`Title is longer than ${ROOM_TITLE_MAX} characters`);
+  }
+  return clean;
+}
 
 export const serverName = (team: string, hostLogin: string): string =>
   `rooms-${team}-${normalizeLogin(hostLogin)}`;
 
-/** Partyline's read_messages reply (text) through a strict mapper: only `#seq at sender: text`
- *  lines (continuations are indented four spaces) become messages; anything else is dropped. */
-export function parseMessages(reply: string, since: number): RoomMessage[] {
-  const out: RoomMessage[] = [];
-  let open: RoomMessage | undefined;
-  let last = since;
-  const finish = (): void => {
-    if (open !== undefined) out.push(open);
-    open = undefined;
-  };
-  for (const line of reply.split("\n")) {
-    const m = MESSAGE.exec(line);
-    if (m !== null) {
-      finish();
-      const seq = Number(m[1]);
-      const at = Date.parse(m[2] ?? "");
-      if (!Number.isSafeInteger(seq) || seq <= last || Number.isNaN(at)) continue;
-      last = seq;
-      open = { seq, from: m[3] === "[board]" ? "board" : (m[3] ?? ""), text: m[4] ?? "", at };
-    } else if (open !== undefined && line.startsWith("    ")) {
-      open.text += `\n${line.slice(4)}`;
-    } else {
-      // Any other line (the trailer, a blank line, something unindented) ends the message.
-      finish();
-    }
-  }
-  finish();
-  return out.slice(0, PAGE).map((x) => ({ ...x, text: cleanText(x.text) }));
-}
-
-async function readCapped(res: Response): Promise<string | undefined> {
-  const reader = res.body?.getReader();
-  if (reader === undefined) return "";
-  const parts: Uint8Array[] = [];
-  let size = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.length;
-    if (size > MAX_BODY) {
-      await reader.cancel().catch(() => undefined);
-      return undefined;
-    }
-    parts.push(value);
-  }
-  return Buffer.concat(parts).toString("utf8");
-}
-
-type ReadOutcome =
-  | { kind: "ok"; messages: RoomMessage[] }
-  | { kind: "unauthorized" }
-  | { kind: "unreachable" };
-
 export function createRoomsRemote(deps: RoomsRemoteDeps): RoomsRemote {
-  const doFetch = deps.fetch ?? fetch;
+  const api =
+    deps.api ??
+    createRoomsApi({
+      ...(deps.fetch ? { fetch: deps.fetch } : {}),
+      ...(deps.readTimeoutMs !== undefined ? { timeoutMs: deps.readTimeoutMs } : {}),
+    });
   const log = (line: string): void => deps.log?.(line);
   const hostKey = (login: string): string => normalizeLogin(login);
   const pairKey = (login: string, project: string): string => `${hostKey(login)}\0${project}`;
   type Pending = { resolve(o: JoinOutcome): void; timer: ReturnType<typeof setTimeout> };
   const pending = new Map<string, Pending>();
   /** The host's rooms per (host, project), from its last room-rooms (memory only). */
-  const listed = new Map<string, RoomListEntry[]>();
+  const listed = new Map<string, ListedRoom[]>();
   const lastAsked = new Map<string, number>();
   let closed = false;
 
@@ -253,8 +262,12 @@ export function createRoomsRemote(deps: RoomsRemoteDeps): RoomsRemote {
     deps.store
       .remoteRooms()
       .filter((r) => hostKey(r.hostLogin) === hostKey(host) && r.projectKey === projectKey);
+  /** The agent member row (reads, tasks and agents' MCP config). */
   const joinedRow = (host: string, projectKey: string) =>
-    rowsFor(host, projectKey).find((r) => r.status === "joined");
+    rowsFor(host, projectKey).find((r) => r.status === "joined" && r.role !== "user");
+  /** Our person's member row there: what a post goes out as. */
+  const userRowFor = (host: string, projectKey: string) =>
+    rowsFor(host, projectKey).find((r) => r.status === "joined" && r.role === "user");
   const isDenied = (host: string, projectKey: string): boolean =>
     rowsFor(host, projectKey).some((r) => r.status === "denied");
 
@@ -272,16 +285,34 @@ export function createRoomsRemote(deps: RoomsRemoteDeps): RoomsRemote {
     for (const p of projects) {
       const entry: RoomsListEntry = { project: p.name, key: p.key, remote: [] };
       const hosted = await deps.local.hosted(p.key).catch(() => undefined);
-      if (hosted !== undefined) entry.hosted = hosted;
+      if (hosted !== undefined) {
+        const titles = new Map(deps.store.roomBindings(p.key).map((b) => [b.roomId, b.title]));
+        entry.hosted = {
+          ...hosted,
+          rooms: hosted.rooms.map((r) => ({ ...r, title: titles.get(r.id) ?? "" })),
+        };
+      }
       const seen = new Map<string, string>();
-      for (const r of rows) if (r.projectKey === p.key) seen.set(hostKey(r.hostLogin), r.team);
+      const me = new Map<string, string>();
+      for (const r of rows) {
+        if (r.projectKey !== p.key) continue;
+        seen.set(hostKey(r.hostLogin), r.team);
+        if (r.status === "joined" && r.role === "user") me.set(hostKey(r.hostLogin), r.memberName);
+      }
       for (const [host, team] of seen) {
         entry.remote.push({
           host,
           team,
           status: await statusOf(host, p.key),
           restartAgents: restartNeeded(p.key, projects),
-          rooms: listed.get(pairKey(host, p.key)) ?? [],
+          rooms: (listed.get(pairKey(host, p.key)) ?? []).map((x) => ({
+            id: x.id,
+            title: x.title ?? "",
+            lastActivity: x.lastActivity,
+            lastSeq: x.lastSeq,
+            closed: x.closed,
+          })),
+          ...(me.has(host) ? { me: me.get(host) as string } : {}),
         });
       }
       rooms.push(entry);
@@ -293,7 +324,7 @@ export function createRoomsRemote(deps: RoomsRemoteDeps): RoomsRemote {
    *  no token) so the status and the cached history survive a restart. */
   async function markNotAllowed(host: string, projectKey: string): Promise<void> {
     const rows = rowsFor(host, projectKey);
-    const joined = rows.find((r) => r.status === "joined");
+    const joined = rows.find((r) => r.status === "joined" && r.role !== "user");
     const team = joined?.team ?? rows[0]?.team ?? "";
     const login = rows[0]?.hostLogin ?? deps.store.contact(host)?.login ?? host;
     deps.store.deleteRemoteRoom(login, projectKey);
@@ -310,74 +341,6 @@ export function createRoomsRemote(deps: RoomsRemoteDeps): RoomsRemote {
     if (team !== "") deps.agents?.removeServer(projectKey, serverName(team, host));
     await prepareAffected(projectKey);
     pushNow();
-  }
-
-  /** The JSON-RPC response with id 1, from a plain JSON body or an event stream. */
-  function rpcResult(
-    body: string,
-  ): { isError?: unknown; content?: { text?: unknown }[] } | undefined {
-    const frames = body
-      .split("\n")
-      .filter((l) => l.startsWith("data:"))
-      .map((l) => l.replace(/^data:\s*/, ""));
-    for (const frame of frames.length > 0 ? frames : [body]) {
-      try {
-        const json = JSON.parse(frame) as { id?: unknown; result?: unknown };
-        if (json.id === 1 && typeof json.result === "object" && json.result !== null) {
-          return json.result as { isError?: unknown; content?: { text?: unknown }[] };
-        }
-      } catch {
-        // not a JSON frame
-      }
-    }
-    return undefined;
-  }
-
-  async function post(
-    url: string,
-    token: string,
-    roomId: string,
-    since: number,
-  ): Promise<ReadOutcome> {
-    let res: Response;
-    try {
-      res = await doFetch(url, {
-        method: "POST",
-        headers: {
-          authorization: `Bearer ${token}`,
-          // A kept-alive socket to the member proxy would outlive its tunnel stream and hang.
-          connection: "close",
-          "content-type": "application/json",
-          accept: "application/json, text/event-stream",
-        },
-        body: JSON.stringify({
-          jsonrpc: "2.0",
-          id: 1,
-          method: "tools/call",
-          params: {
-            name: "read_messages",
-            arguments: { room: roomId, since, limit: PAGE, guard: GUARD_TAG },
-          },
-        }),
-        signal: AbortSignal.timeout(deps.readTimeoutMs ?? 5000),
-      });
-    } catch {
-      return { kind: "unreachable" };
-    }
-    try {
-      if (res.status === 401) return { kind: "unauthorized" };
-      if (res.status !== 200) return { kind: "unreachable" };
-      const body = await readCapped(res);
-      if (body === undefined) return { kind: "unreachable" };
-      const result = rpcResult(body);
-      const text = result?.content?.[0]?.text;
-      if (result === undefined || result.isError === true || typeof text !== "string") {
-        return { kind: "unreachable" };
-      }
-      return { kind: "ok", messages: parseMessages(text, since) };
-    } catch {
-      return { kind: "unreachable" };
-    }
   }
 
   function cached(scope: string, roomId: string, since: number): RoomMessage[] {
@@ -402,12 +365,39 @@ export function createRoomsRemote(deps: RoomsRemoteDeps): RoomsRemote {
     );
   }
 
+  /** The contacts' people and agents among `names` (at most ROOM_PEOPLE_MAX). */
+  function people(names: Iterable<string | undefined>): RoomPerson[] {
+    const wanted = new Set<string>();
+    for (const n of names) if (n !== undefined) wanted.add(n);
+    const out: RoomPerson[] = [];
+    if (wanted.size === 0) return out;
+    for (const c of deps.store.contacts()) {
+      for (const kind of ["user", "agent"] as const) {
+        const name = memberName(c.login, kind);
+        if (wanted.has(name) && out.length < ROOM_PEOPLE_MAX) {
+          out.push({ name, login: c.displayLogin, kind });
+        }
+      }
+    }
+    return out;
+  }
+
   async function messages(input: {
     projectKey: string;
     host?: string;
     roomId: string;
     since?: number;
   }): Promise<RoomMessagesResult> {
+    const out = await readMessages(input);
+    return { ...out, people: people(out.messages.map((m) => m.from)) };
+  }
+
+  async function readMessages(input: {
+    projectKey: string;
+    host?: string;
+    roomId: string;
+    since?: number;
+  }): Promise<Omit<RoomMessagesResult, "people">> {
     if (!ROOM_ID.test(input.roomId)) throw new Error("Invalid room id");
     const since = input.since ?? 0;
     if (!Number.isSafeInteger(since) || since < 0) throw new Error("Invalid since");
@@ -424,10 +414,10 @@ export function createRoomsRemote(deps: RoomsRemoteDeps): RoomsRemote {
         return { messages: cached("", input.roomId, since), stale: true, status: "host-offline" };
       }
       const token = await deps.local.viewerToken(input.projectKey);
-      const out = await post(`http://127.0.0.1:${port}/mcp`, token, input.roomId, since);
+      const out = await api.read(`http://127.0.0.1:${port}/mcp`, token, input.roomId, since);
       if (out.kind === "ok") {
-        remember("", input.roomId, out.messages);
-        return { messages: out.messages, stale: false, status: "ready" };
+        remember("", input.roomId, out.value);
+        return { messages: out.value, stale: false, status: "ready" };
       }
       return { messages: cached("", input.roomId, since), stale: true, status: "host-offline" };
     }
@@ -438,16 +428,150 @@ export function createRoomsRemote(deps: RoomsRemoteDeps): RoomsRemote {
       return { messages: cached(scope, input.roomId, since), stale: true, status: "not-allowed" };
     }
     const { url } = await deps.member.ensureProxy(row.hostLogin);
-    const out = await post(url, row.token, input.roomId, since);
+    const out = await api.read(url, row.token, input.roomId, since);
     if (out.kind === "ok") {
-      remember(scope, input.roomId, out.messages);
-      return { messages: out.messages, stale: false, status: "ready" };
+      remember(scope, input.roomId, out.value);
+      return { messages: out.value, stale: false, status: "ready" };
     }
     if (out.kind === "unauthorized") {
       await markNotAllowed(input.host, input.projectKey);
       return { messages: cached(scope, input.roomId, since), stale: true, status: "not-allowed" };
     }
     return { messages: cached(scope, input.roomId, since), stale: true, status: "host-offline" };
+  }
+
+  async function knownProject(projectKey: string): Promise<void> {
+    if (!(await projectsWithKey()).some((p) => p.key === projectKey)) {
+      throw new Error("Unknown project");
+    }
+  }
+
+  async function localUrl(projectKey: string): Promise<{ url: string; token: string }> {
+    const token = await deps.local.userToken(projectKey);
+    const port = deps.local.port();
+    if (port === undefined) throw new Error("Rooms are not running");
+    return { url: `http://127.0.0.1:${port}/mcp`, token };
+  }
+
+  async function create(input: { projectKey: string; title: string }): Promise<{ roomId: string }> {
+    if (closed) throw new Error("rooms-remote-closed");
+    const title = checkTitle(input.title);
+    await knownProject(input.projectKey);
+    const { url, token } = await localUrl(input.projectKey);
+    const out = await api.createRoom(url, token);
+    if (out.kind !== "ok") throw new Error("Could not create the room");
+    deps.store.putRoomBinding({
+      projectKey: input.projectKey,
+      roomId: out.value,
+      title,
+      createdAt: deps.now(),
+    });
+    pushNow();
+    return { roomId: out.value };
+  }
+
+  /** Turns a failed call into the error the person sees; 401 also marks not-allowed. */
+  async function failed(
+    out: Exclude<ApiResult<unknown>, { kind: "ok" }>,
+    host: string | undefined,
+    projectKey: string,
+    refusedText: string,
+  ): Promise<never> {
+    if (out.kind === "unauthorized" && host !== undefined) {
+      await markNotAllowed(host, projectKey);
+      throw new Error("Not allowed in this room any more");
+    }
+    if (out.kind === "refused") throw new Error(refusedText);
+    throw new Error(
+      host === undefined
+        ? "Rooms are not running"
+        : "The host is offline: the message was not sent",
+    );
+  }
+
+  async function post(input: {
+    projectKey: string;
+    host?: string;
+    roomId: string;
+    text: string;
+  }): Promise<{ seq: number }> {
+    if (closed) throw new Error("rooms-remote-closed");
+    if (!ROOM_ID.test(input.roomId)) throw new Error("Invalid room id");
+    const text = checkPostText(input.text);
+    await knownProject(input.projectKey);
+    let url: string;
+    let token: string;
+    if (input.host === undefined) {
+      ({ url, token } = await localUrl(input.projectKey));
+    } else {
+      const user = userRowFor(input.host, input.projectKey);
+      if (user === undefined) {
+        if (isDenied(input.host, input.projectKey)) {
+          throw new Error("Not allowed in this room any more");
+        }
+        if (joinedRow(input.host, input.projectKey) === undefined) throw new Error("Not joined");
+        throw new Error("Rejoin this host's rooms to post as yourself");
+      }
+      token = user.token;
+      try {
+        ({ url } = await deps.member.ensureProxy(user.hostLogin));
+      } catch {
+        throw new Error("The host is offline: the message was not sent");
+      }
+    }
+    const out = await api.post(url, token, input.roomId, text);
+    if (out.kind !== "ok") {
+      return failed(
+        out,
+        input.host,
+        input.projectKey,
+        "The room did not take the message (closed?)",
+      );
+    }
+    return { seq: out.value };
+  }
+
+  async function tasks(input: {
+    projectKey: string;
+    host?: string;
+    roomId: string;
+  }): Promise<RoomTasksResult> {
+    const out = await readTasks(input);
+    return { ...out, people: people(out.tasks.flatMap((t) => [t.holder, t.createdBy])) };
+  }
+
+  async function readTasks(input: {
+    projectKey: string;
+    host?: string;
+    roomId: string;
+  }): Promise<Omit<RoomTasksResult, "people">> {
+    if (!ROOM_ID.test(input.roomId)) throw new Error("Invalid room id");
+    await knownProject(input.projectKey);
+    if (input.host === undefined) {
+      if ((await deps.local.hosted(input.projectKey)) === undefined) {
+        return { tasks: [], stale: false, status: "ready" };
+      }
+      const port = deps.local.port();
+      if (port === undefined) return { tasks: [], stale: true, status: "host-offline" };
+      const token = await deps.local.viewerToken(input.projectKey);
+      const out = await api.tasks(`http://127.0.0.1:${port}/mcp`, token, input.roomId);
+      return out.kind === "ok"
+        ? { tasks: out.value, stale: false, status: "ready" }
+        : { tasks: [], stale: true, status: "host-offline" };
+    }
+    const row = joinedRow(input.host, input.projectKey);
+    if (row === undefined) {
+      if (!isDenied(input.host, input.projectKey)) throw new Error("Not joined");
+      return { tasks: [], stale: true, status: "not-allowed" };
+    }
+    const { url } = await deps.member.ensureProxy(row.hostLogin);
+    const out = await api.tasks(url, row.token, input.roomId);
+    if (out.kind === "ok") return { tasks: out.value, stale: false, status: "ready" };
+    if (out.kind === "unauthorized") {
+      await markNotAllowed(input.host, input.projectKey);
+      return { tasks: [], stale: true, status: "not-allowed" };
+    }
+    return { tasks: [], stale: true, status: "host-offline" };
   }
 
   /** Asks each joined, online host for its rooms (at most every 30 s per host and project). */
@@ -465,13 +589,19 @@ export function createRoomsRemote(deps: RoomsRemoteDeps): RoomsRemote {
     }
   }
 
+  function refreshIndex(): void {
+    if (closed) return;
+    void requestLists().catch(() => undefined);
+  }
+
   async function applyJoined(
     contact: Contact,
     msg: Extract<RoomReply, { t: "room-joined" }>,
   ): Promise<void> {
     const host = contact.login;
-    // One room identity per contact (the parser requires exactly one member).
-    const first = msg.members[0];
+    // members[0] is the agent member (collab-peer checked the names): what our agents use. The
+    // optional members[1] is our person (`<login>-user`), only for the person's own posts.
+    const [first, user] = msg.members;
     if (first === undefined) return;
     deps.store.deleteRemoteRoom(host, msg.project);
     deps.store.putRemoteRoom({
@@ -482,7 +612,20 @@ export function createRoomsRemote(deps: RoomsRemoteDeps): RoomsRemote {
       token: first.token,
       joinedAt: deps.now(),
       status: "joined",
+      role: "agent",
     });
+    if (user !== undefined) {
+      deps.store.putRemoteRoom({
+        hostLogin: host,
+        projectKey: msg.project,
+        team: msg.team,
+        memberName: user.name,
+        token: user.token,
+        joinedAt: deps.now(),
+        status: "joined",
+        role: "user",
+      });
+    }
     const proxy = await deps.member.ensureProxy(host);
     deps.agents?.addServer(msg.project, serverName(msg.team, host), proxy.url, first.token);
     await prepareAffected(msg.project);
@@ -541,6 +684,10 @@ export function createRoomsRemote(deps: RoomsRemoteDeps): RoomsRemote {
   return {
     list,
     messages,
+    create,
+    post,
+    tasks,
+    refreshIndex,
     onReply,
 
     async join({ projectKey, host }) {
@@ -608,7 +755,8 @@ export function createRoomsRemote(deps: RoomsRemoteDeps): RoomsRemote {
     async restore() {
       const done = new Set<string>();
       for (const r of deps.store.remoteRooms()) {
-        if (r.status !== "joined") continue;
+        // One server per (host, project), with the agent member (never the person's).
+        if (r.status !== "joined" || r.role === "user") continue;
         const c = deps.store.contact(r.hostLogin);
         if (c === undefined || c.state !== "active") continue;
         try {

@@ -23,17 +23,35 @@ import {
 import { basename, isAbsolute, join, resolve, sep } from "node:path";
 import type {
   Brain,
+  CallKind,
   CollabProject,
   Contact,
+  DeviceSignal,
   Role,
   WorkspaceState,
   WorkspaceTab,
 } from "@jarvis/core";
 import type { InvitePreview } from "@jarvis/platform";
 import type { IncomingRequest, Presence } from "./core/collab-peer.js";
+import type { CallEvent, CallOk, CallResult, CallStatus } from "./core/collab-calls.js";
+import type { MediaKinds, ScreenSource } from "./call-media.js";
 import type { AcceptResult, CollabStatus, CollabUpdate } from "./core/collab-service.js";
 import type { CoeditStatus, InviteReason, JoinReason, StartResult } from "./core/collab-coedit.js";
-import type { JoinOutcome, RoomMessagesResult, RoomsUpdate } from "./core/rooms-remote.js";
+import type {
+  WorkBody,
+  WorkResult,
+  WorkSnapshot,
+  WorkViewing,
+  WorkViewingText,
+} from "./core/collab-work.js";
+import type {
+  JoinOutcome,
+  RoomMessagesResult,
+  RoomsUpdate,
+  RoomTasksResult,
+} from "./core/rooms-remote.js";
+import type { ChatMessageView, ChatSummary, ChatUpdate } from "./core/collab-chat.js";
+import type { TransferView } from "./core/collab-files.js";
 import type { BindChoice, OwnerStatus, RemoteStatus, SetOwnerPasswordResult } from "@jarvis/remote";
 import type { PushRegisterResult, PushRegistration, TerminalPaneInfo } from "@jarvis/wire";
 import {
@@ -117,6 +135,16 @@ export type IpcChannels = {
   // Live co-editing (B4): the whole session state each time. Forwarded to phones (latest);
   // logins, project keys and shared paths only, never file contents.
   "coedit:update": CoeditStatus;
+  // B3: work cards (incoming), outgoing requests and shares; a light snapshot each time
+  // (I7: no text, diff or reply bodies — those come from work:body per card).
+  "work:update": WorkSnapshot;
+  // B3 (I7): incoming shares' list after new text arrived, at most twice a second; text via work:viewing.
+  "work:viewingUpdate": { viewing: WorkViewing[] };
+  // Calls (B2): to the renderer and paired phones (reliable). Media events name the owning device.
+  "call:event": CallEvent;
+  // People chat (B1): which conversation (or the list) changed; clients refetch. Forwarded to
+  // phones (reliable). Never message text.
+  "chat:update": ChatUpdate;
   "turn:new": Turn;
   "voice:listening": boolean;
   "voice:speaking": boolean;
@@ -367,6 +395,8 @@ export type RendererApi = {
   installPrerequisite(id: string): Promise<{ ok: boolean; detail?: string }>;
   onInstallOutput(cb: (chunk: string) => void): void;
   send(text: string, language: "ar" | "en"): Promise<void>;
+  /** Confirms the brain's pending action `id` (a turn's `confirm`). Desktop-only. */
+  brainConfirm(id: string, language: "ar" | "en"): Promise<void>;
   // Drives the exact same start/stop path as the Alt+Space / Alt+Shift+Space
   // global hotkey — the renderer's mic button is a second control on one
   // voice implementation, not a separate click-to-talk feature.
@@ -878,6 +908,20 @@ export type RendererApi = {
     roomId: string;
     since?: number;
   }): Promise<RoomMessagesResult>;
+  /** A2: a titled room on this Jarvis's own team, created as `host.user`. Desktop-only. */
+  roomsCreate(input: { projectKey: string; title: string }): Promise<{ roomId: string }>;
+  /** A2: posts as the person (`host.user` / `<login>-user`), 1..8000 characters. Never queued. */
+  roomsPost(input: {
+    projectKey: string;
+    host?: string;
+    roomId: string;
+    text: string;
+  }): Promise<{ seq: number }>;
+  roomsTasks(input: {
+    projectKey: string;
+    host?: string;
+    roomId: string;
+  }): Promise<RoomTasksResult>;
   onRooms(cb: (update: RoomsUpdate) => void): void;
   /** Live co-editing (B4). A paired phone may read the status and end a session it shows;
    *  start, invite, kick, join and leave are desktop-only. */
@@ -892,6 +936,67 @@ export type RendererApi = {
   coeditJoin(input: { sid: string }): Promise<{ ok: true } | { ok: false; reason: JoinReason }>;
   coeditLeave(input: { sid: string }): Promise<{ ok: boolean }>;
   onCoedit(cb: (update: CoeditStatus) => void): void;
+  /** B3, working together. Cards, approve/reject and sendReply reach a paired phone;
+   *  sendMessage, editing a diff and starting a share are desktop-only. */
+  workCards(): Promise<WorkSnapshot>;
+  workApprove(input: { id: string; sessionId?: string; editedDiff?: string }): Promise<WorkResult>;
+  workReject(input: { id: string }): Promise<WorkResult>;
+  /** `rev`: the reply revision the owner reviewed; a newer one is refused as `stale`. */
+  workSendReply(input: { id: string; rev: number }): Promise<WorkResult>;
+  workRefreshReply(input: { id: string }): Promise<WorkResult>;
+  workSendMessage(input: { login: string; project: string; text: string }): Promise<WorkResult>;
+  workProposeEdit(input: {
+    login: string;
+    project: string;
+    title: string;
+    diff: string;
+  }): Promise<WorkResult>;
+  workShareStart(
+    input: { login: string; sessionId: string } | { login: string; terminalId: string },
+  ): Promise<WorkResult>;
+  workShareStop(input: { id: string }): Promise<WorkResult>;
+  workViewing(input?: { id?: string }): Promise<WorkViewingText[]>;
+  /** I7: one card's (or outgoing item's) text, reply and diff; undefined for an unknown id. */
+  workBody(input: { id: string }): Promise<WorkBody | undefined>;
+  onWork(cb: (snapshot: WorkSnapshot) => void): void;
+  onWorkViewing(cb: (update: { viewing: WorkViewing[] }) => void): void;
+  /** Calls (B2): signaling with this laptop's daemon; media stays in the renderer. */
+  callStart(input: { logins: string[]; kind: CallKind }): Promise<CallResult>;
+  callAccept(input: { call: string }): Promise<CallResult>;
+  callDecline(input: { call: string }): Promise<CallOk>;
+  callHangup(input: { call: string }): Promise<CallOk>;
+  callSignal(input: { call: string; sess: string; payload: DeviceSignal }): Promise<CallOk>;
+  callState(input: { call: string; mic: boolean; cam: boolean; screen: boolean }): Promise<CallOk>;
+  callStatus(): Promise<CallStatus>;
+  callSetDnd(input: { on: boolean }): Promise<CallStatus>;
+  /** Desktop-only: arms the camera/microphone for getUserMedia; called from a
+   *  click. False when the OS refused access. */
+  callArmMedia(kinds: MediaKinds): Promise<boolean>;
+  /** Desktop-only: the screens and windows the picker shows. */
+  callScreenSources(): Promise<ScreenSource[]>;
+  /** Desktop-only: the user's pick, which the next getDisplayMedia shares. */
+  callPickScreen(input: { id: string }): Promise<boolean>;
+  onCall(cb: (event: CallEvent) => void): void;
+  /** People chat (B1). Message text is a contact's untrusted text: render with textContent only.
+   *  createGroup and filesOffer are desktop-only; the rest are readable/usable by a paired phone. */
+  chatList(): Promise<ChatSummary[]>;
+  chatMessages(input: { conv: string; limit?: number }): Promise<ChatMessageView[]>;
+  chatSend(input: {
+    conv?: string;
+    to?: string;
+    text: string;
+  }): Promise<{ conv: string; id: string }>;
+  chatMarkRead(input: { conv: string }): Promise<void>;
+  chatCreateGroup(input: { members: string[]; title?: string }): Promise<{ conv: string }>;
+  /** The host's native picker for a file to send: an opaque, single-use handle (never a path)
+   *  and the file's name, or null when cancelled. */
+  filesPick(): Promise<{ handle: string; name: string } | null>;
+  /** Offers the picked file (its handle from filesPick) to the conversation's members. */
+  filesOffer(input: { conv: string; handle: string }): Promise<{ xfers: string[] }>;
+  filesAccept(input: { xfer: string }): Promise<void>;
+  filesDecline(input: { xfer: string }): Promise<void>;
+  filesList(input?: { conv?: string }): Promise<TransferView[]>;
+  onChat(cb: (update: ChatUpdate) => void): void;
   /** Registers this device's Expo push token — remote-legal, and acts only
    *  on the calling device: the laptop never learns any device id but the
    *  authenticated one, whatever this call's own arguments carry. */

@@ -25,7 +25,11 @@ export function fakeDeps(overrides: Partial<DispatchDeps> = {}): DispatchDeps {
       check: vi.fn(async () => ({ ok: true, value: [] })),
       install: vi.fn(async () => ({ ok: true, value: undefined })),
     },
-    orchestrator: { handle: vi.fn(async () => undefined), transcript: vi.fn(() => []) },
+    orchestrator: {
+      handle: vi.fn(async () => undefined),
+      transcript: vi.fn(() => []),
+      confirm: vi.fn(async () => undefined),
+    },
     sessionStore: { history: vi.fn(() => []), edit: vi.fn() },
     ipLocate: {
       lookup: vi.fn(async () => ({ latitude: 31.2, longitude: 29.9, name: "Alexandria, Egypt" })),
@@ -462,14 +466,29 @@ describe("dispatch table: sessions and git", () => {
     expect(deps.orchestrator.handle).not.toHaveBeenCalled();
   });
 
+  it("brain:confirm passes a well-formed id and language to the orchestrator, nothing else", async () => {
+    const deps = fakeDeps();
+    const table = createDispatchTable(deps);
+    await call(table, "brain:confirm", "confirm-1", "en");
+    expect(deps.orchestrator.confirm).toHaveBeenCalledWith("confirm-1", "en");
+    await call(table, "brain:confirm", 7, "en");
+    await call(table, "brain:confirm", "x".repeat(65), "en");
+    await call(table, "brain:confirm", "confirm-1", "fr");
+    expect(deps.orchestrator.confirm).toHaveBeenCalledTimes(1);
+  });
+
   // Ruling 5: a phone's input:send must not speak on the laptop — the
   // exact leak muting was introduced to close.
   // [bite-proof: ignore origin; the same leak input:send used to have]
-  it("input:send mutes a remote origin, passing { speakAloud: false }", async () => {
+  it("input:send mutes a remote origin and marks it remote (C1)", async () => {
     const deps = fakeDeps();
     const table = createDispatchTable(deps);
     await callAs(table, REMOTE_ORIGIN, "input:send", "hi", "en");
-    expect(deps.orchestrator.handle).toHaveBeenCalledWith("hi", "en", { speakAloud: false });
+    expect(deps.orchestrator.handle).toHaveBeenCalledWith("hi", "en", {
+      speakAloud: false,
+      origin: "remote",
+      device: "d1",
+    });
   });
 
   it("turns:list returns the last TURNS_LIST_MAX turns, in order, ignoring its args", async () => {
@@ -479,7 +498,9 @@ describe("dispatch table: sessions and git", () => {
       language: "en" as const,
       at: i,
     }));
-    const deps = fakeDeps({ orchestrator: { handle: vi.fn(), transcript: vi.fn(() => turns) } });
+    const deps = fakeDeps({
+      orchestrator: { handle: vi.fn(), transcript: vi.fn(() => turns), confirm: vi.fn() },
+    });
     const table = createDispatchTable(deps);
     const expected = turns.slice(-TURNS_LIST_MAX);
 
@@ -1201,6 +1222,16 @@ describe("dispatch table: collab", () => {
     link: vi.fn(),
     isOnline: vi.fn(),
     requestRoomJoin: vi.fn(async () => undefined),
+    identity: vi.fn(async () => undefined),
+    iceServers: vi.fn(() => []),
+    selfLogin: vi.fn(() => undefined),
+    deviceKey: vi.fn(async () => {
+      throw new Error("no key");
+    }),
+    enqueueChat: vi.fn(),
+    dropChat: vi.fn(),
+    releaseChat: vi.fn(),
+    contactKey: vi.fn(async () => undefined),
     requestRoomList: vi.fn(async () => undefined),
     notifyRoomDenied: vi.fn(),
   });
@@ -1259,12 +1290,207 @@ describe("dispatch table: collab", () => {
     ]);
   });
 
+  describe("call channels", () => {
+    const calls = () => ({
+      attach: vi.fn(),
+      start: vi.fn(async () => ({ ok: true as const, call: "c".repeat(22), owner: "o" })),
+      accept: vi.fn(async () => ({ ok: true as const, call: "c".repeat(22), owner: "o" })),
+      decline: vi.fn(async () => ({ ok: true as const })),
+      hangup: vi.fn(async () => ({ ok: true as const })),
+      signal: vi.fn(async () => ({ ok: true as const })),
+      state: vi.fn(async () => ({ ok: true as const })),
+      status: vi.fn(() => ({ dnd: false, calls: [], history: [] })),
+      setDnd: vi.fn(() => ({ dnd: true, calls: [], history: [] })),
+      reconcile: vi.fn(),
+      ownerDisconnected: vi.fn(),
+      ownerLocked: vi.fn(),
+      close: vi.fn(),
+    });
+    const id = "c".repeat(22);
+    const sess = "s".repeat(22);
+
+    it("call:start validates, and a phone may call only one person", async () => {
+      const c = calls();
+      const table = createDispatchTable(fakeDeps({ calls: c }));
+      await call(table, "call:start", { logins: ["Bob", "carol"], kind: "video" });
+      expect(c.start).toHaveBeenLastCalledWith("desktop", {
+        logins: ["bob", "carol"],
+        kind: "video",
+      });
+      await callAs(table, REMOTE_ORIGIN, "call:start", { logins: ["bob"], kind: "audio" });
+      expect(c.start).toHaveBeenLastCalledWith("remote:d1", { logins: ["bob"], kind: "audio" });
+      await expect(
+        callAs(table, REMOTE_ORIGIN, "call:start", { logins: ["bob", "carol"], kind: "audio" }),
+      ).rejects.toThrow("desktop");
+      await expect(call(table, "call:start", { logins: ["bob"], kind: "fax" })).rejects.toThrow();
+      await expect(
+        call(table, "call:start", { logins: ["a", "b", "c", "d"], kind: "audio" }),
+      ).rejects.toThrow();
+      expect(c.start).toHaveBeenCalledTimes(2);
+    });
+
+    it("accept, decline and hangup need a call id and carry the origin", async () => {
+      const c = calls();
+      const table = createDispatchTable(fakeDeps({ calls: c }));
+      await callAs(table, REMOTE_ORIGIN, "call:accept", { call: id });
+      expect(c.accept).toHaveBeenCalledWith("remote:d1", id);
+      await call(table, "call:decline", { call: id });
+      expect(c.decline).toHaveBeenCalledWith("desktop", id);
+      await call(table, "call:hangup", { call: id });
+      expect(c.hangup).toHaveBeenCalledWith("desktop", id);
+      for (const ch of ["call:accept", "call:decline", "call:hangup"]) {
+        await expect(call(table, ch, { call: "nope" })).rejects.toThrow();
+      }
+    });
+
+    it("call:signal and call:state validate their payloads", async () => {
+      const c = calls();
+      const table = createDispatchTable(fakeDeps({ calls: c }));
+      const payload = { type: "offer", sdp: "v=0\r\n" };
+      await call(table, "call:signal", { call: id, sess, payload });
+      expect(c.signal).toHaveBeenCalledWith("desktop", id, sess, payload);
+      await expect(
+        call(table, "call:signal", { call: id, sess, payload: { type: "offer", sdp: "x" } }),
+      ).rejects.toThrow();
+      await expect(call(table, "call:signal", { call: id, sess: "x", payload })).rejects.toThrow();
+      await call(table, "call:state", { call: id, mic: true, cam: false, screen: false });
+      expect(c.state).toHaveBeenCalledWith(
+        "desktop",
+        id,
+        { mic: true, cam: false, screen: false },
+        undefined,
+      );
+      const media = { mic: true, cam: false, screen: false };
+      await call(table, "call:state", { call: id, ...media, repair: ["Bob"] });
+      expect(c.state).toHaveBeenLastCalledWith("desktop", id, media, ["bob"]);
+      for (const repair of [[], ["a b"], ["bob", "bob"], ["a", "b", "c", "d"], "bob"]) {
+        await expect(call(table, "call:state", { call: id, ...media, repair })).rejects.toThrow();
+      }
+      await expect(
+        call(table, "call:state", { call: id, mic: 1, cam: false, screen: false }),
+      ).rejects.toThrow();
+      await expect(
+        call(table, "call:state", { call: id, mic: true, cam: false, screen: false, x: 1 }),
+      ).rejects.toThrow();
+      await call(table, "call:setDnd", { on: true });
+      expect(c.setDnd).toHaveBeenCalledWith(true);
+      await expect(call(table, "call:setDnd", { on: "yes" })).rejects.toThrow();
+    });
+  });
+
+  describe("people chat and file channels (B1)", () => {
+    const chat = () => ({
+      attach: vi.fn(),
+      list: vi.fn(() => []),
+      messages: vi.fn(() => []),
+      send: vi.fn(async () => ({ conv: "c", id: "i" })),
+      markRead: vi.fn(),
+      createGroup: vi.fn(async () => ({ conv: "g" })),
+      setFiles: vi.fn(),
+    });
+    const files = () => ({
+      onFrame: vi.fn(),
+      attach: vi.fn(),
+      offer: vi.fn(async () => ({ xfers: ["x"] })),
+      accept: vi.fn(async () => undefined),
+      decline: vi.fn(async () => undefined),
+      list: vi.fn(() => []),
+      close: vi.fn(async () => undefined),
+    });
+
+    it("chat:send needs exactly one of conv/to and a string text", async () => {
+      const c = chat();
+      const table = createDispatchTable(fakeDeps({ peopleChat: c }));
+      await call(table, "chat:send", { conv: "c", text: "hi" });
+      expect(c.send).toHaveBeenLastCalledWith({ conv: "c", text: "hi" });
+      await call(table, "chat:send", { to: "bob", text: "hi" });
+      expect(c.send).toHaveBeenLastCalledWith({ to: "bob", text: "hi" });
+      for (const bad of [
+        { text: "hi" },
+        { conv: "c", to: "bob", text: "hi" },
+        { conv: "c" },
+        { conv: "c", text: 3 },
+        { conv: 3, text: "hi" },
+        null,
+      ]) {
+        await expect(call(table, "chat:send", bad)).rejects.toThrow();
+      }
+      expect(c.send).toHaveBeenCalledTimes(2);
+    });
+
+    it("chat:messages validates limit; list and markRead reach the service", async () => {
+      const c = chat();
+      const table = createDispatchTable(fakeDeps({ peopleChat: c }));
+      await call(table, "chat:list");
+      expect(c.list).toHaveBeenCalled();
+      await call(table, "chat:messages", { conv: "c" });
+      expect(c.messages).toHaveBeenLastCalledWith({ conv: "c" });
+      await call(table, "chat:messages", { conv: "c", limit: 50 });
+      expect(c.messages).toHaveBeenLastCalledWith({ conv: "c", limit: 50 });
+      for (const bad of [
+        { conv: "c", limit: 0 },
+        { conv: "c", limit: 1.5 },
+        { conv: "c", limit: "9" },
+        {},
+      ]) {
+        await expect(call(table, "chat:messages", bad)).rejects.toThrow();
+      }
+      await call(table, "chat:markRead", { conv: "c" });
+      expect(c.markRead).toHaveBeenCalledWith({ conv: "c" });
+      await expect(call(table, "chat:markRead", {})).rejects.toThrow();
+    });
+
+    it("chat:createGroup takes up to 4 logins and an optional string title", async () => {
+      const c = chat();
+      const table = createDispatchTable(fakeDeps({ peopleChat: c }));
+      await call(table, "chat:createGroup", { members: ["a", "b"], title: "t" });
+      expect(c.createGroup).toHaveBeenLastCalledWith({ members: ["a", "b"], title: "t" });
+      for (const bad of [
+        { members: "a" },
+        { members: ["a", ""] },
+        { members: ["a", 3] },
+        { members: ["a", "b", "c", "d", "e"] },
+        { members: ["a"], title: 5 },
+      ]) {
+        await expect(call(table, "chat:createGroup", bad)).rejects.toThrow();
+      }
+    });
+
+    it("files channels need their string ids", async () => {
+      const f = files();
+      const table = createDispatchTable(fakeDeps({ peopleFiles: f }));
+      await call(table, "files:offer", { conv: "c", path: "/tmp/a" });
+      expect(f.offer).toHaveBeenCalledWith({ conv: "c", path: "/tmp/a" });
+      await call(table, "files:accept", { xfer: "x" });
+      expect(f.accept).toHaveBeenCalledWith({ xfer: "x" });
+      await call(table, "files:decline", { xfer: "x" });
+      expect(f.decline).toHaveBeenCalledWith({ xfer: "x" });
+      await call(table, "files:list");
+      expect(f.list).toHaveBeenLastCalledWith({});
+      await call(table, "files:list", { conv: "c" });
+      expect(f.list).toHaveBeenLastCalledWith({ conv: "c" });
+      await expect(call(table, "files:offer", { conv: "c" })).rejects.toThrow();
+      await expect(call(table, "files:accept", {})).rejects.toThrow();
+      await expect(call(table, "files:decline", { xfer: 1 })).rejects.toThrow();
+      await expect(call(table, "files:list", { conv: "" })).rejects.toThrow();
+    });
+  });
+
   describe("rooms channels", () => {
     const rooms = () => ({
       list: vi.fn(async () => ({ rooms: [] })),
       join: vi.fn(async () => ({ ok: true as const })),
       leave: vi.fn(async () => undefined),
-      messages: vi.fn(async () => ({ messages: [], stale: false, status: "ready" as const })),
+      messages: vi.fn(async () => ({
+        messages: [],
+        people: [],
+        stale: false,
+        status: "ready" as const,
+      })),
+      create: vi.fn(async () => ({ roomId: "0".repeat(32) })),
+      post: vi.fn(async () => ({ seq: 1 })),
+      tasks: vi.fn(async () => ({ tasks: [], people: [], stale: false, status: "ready" as const })),
+      refreshIndex: vi.fn(),
       onReply: vi.fn(),
       restore: vi.fn(async () => undefined),
       reconcile: vi.fn(async () => undefined),
@@ -1277,6 +1503,8 @@ describe("dispatch table: collab", () => {
       const r = rooms();
       const table = createDispatchTable(fakeDeps({ rooms: r }));
       expect(await call(table, "rooms:list")).toEqual({ rooms: [] });
+      // A list also asks joined hosts for their rooms (room-list, throttled in rooms-remote).
+      expect(r.refreshIndex).toHaveBeenCalledTimes(1);
       await call(table, "rooms:join", { projectKey: key, host: "bob" });
       expect(r.join).toHaveBeenCalledWith({ projectKey: key, host: "bob" });
       await call(table, "rooms:leave", { projectKey: key, host: "bob" });
@@ -1304,6 +1532,102 @@ describe("dispatch table: collab", () => {
         ).rejects.toThrow();
       }
       await expect(call(table, "rooms:messages", { projectKey: key })).rejects.toThrow();
+    });
+
+    it("rooms:create, post and tasks validate their input before rooms-remote", async () => {
+      const r = rooms();
+      const table = createDispatchTable(fakeDeps({ rooms: r }));
+      const roomId = "0".repeat(32);
+      await call(table, "rooms:create", { projectKey: key, title: "design" });
+      expect(r.create).toHaveBeenCalledWith({ projectKey: key, title: "design" });
+      await call(table, "rooms:post", { projectKey: key, roomId, text: "hi" });
+      expect(r.post).toHaveBeenLastCalledWith({ projectKey: key, roomId, text: "hi" });
+      await call(table, "rooms:post", { projectKey: key, roomId, host: "bob", text: "hi" });
+      expect(r.post).toHaveBeenLastCalledWith({ projectKey: key, roomId, host: "bob", text: "hi" });
+      await call(table, "rooms:tasks", { projectKey: key, roomId, host: "bob" });
+      expect(r.tasks).toHaveBeenLastCalledWith({ projectKey: key, roomId, host: "bob" });
+      for (const [ch, bad] of [
+        ["rooms:create", { projectKey: key }],
+        ["rooms:create", { projectKey: key, title: 5 }],
+        ["rooms:post", { projectKey: key, roomId }],
+        ["rooms:post", { projectKey: key, roomId, text: "x".repeat(8001) }],
+        ["rooms:post", { projectKey: key, roomId, text: "hi", host: "" }],
+        ["rooms:post", { projectKey: key, roomId: "x", text: "hi" }],
+        ["rooms:tasks", { projectKey: key }],
+        ["rooms:tasks", { projectKey: key, roomId, host: 3 }],
+      ] as const) {
+        await expect(call(table, ch, bad)).rejects.toThrow();
+      }
+      expect(r.create).toHaveBeenCalledTimes(1);
+      expect(r.post).toHaveBeenCalledTimes(2);
+      expect(r.tasks).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("work channels (B3)", () => {
+    const work = () => ({
+      snapshot: vi.fn(() => ({ cards: [], outgoing: [], shares: [], viewing: [] })),
+      approve: vi.fn(async () => ({ ok: true as const })),
+      reject: vi.fn(async () => ({ ok: true as const })),
+      sendReply: vi.fn(async () => ({ ok: true as const })),
+      refreshReply: vi.fn(async () => ({ ok: true as const })),
+      sendMessage: vi.fn(async () => ({ ok: true as const })),
+      proposeEdit: vi.fn(async () => ({ ok: true as const })),
+      shareStart: vi.fn(async () => ({ ok: true as const })),
+      shareStop: vi.fn(async () => ({ ok: true as const })),
+      viewing: vi.fn(() => []),
+      body: vi.fn(() => ({ id: "card-0001", text: "hi" })),
+    });
+
+    it("forwards each work channel's input to the work service", async () => {
+      const w = work();
+      const table = createDispatchTable(fakeDeps({ work: w as never }));
+      expect(await call(table, "work:cards")).toEqual({
+        cards: [],
+        outgoing: [],
+        shares: [],
+        viewing: [],
+      });
+      await call(table, "work:approve", { id: "card-0001", editedDiff: "x" });
+      expect(w.approve).toHaveBeenCalledWith({ id: "card-0001", editedDiff: "x" });
+      await callAs(table, REMOTE_ORIGIN, "work:reject", { id: "card-0001" });
+      expect(w.reject).toHaveBeenCalledWith({ id: "card-0001" });
+      await callAs(table, REMOTE_ORIGIN, "work:sendReply", { id: "card-0001", rev: 2 });
+      expect(w.sendReply).toHaveBeenCalledWith({ id: "card-0001", rev: 2 });
+      await callAs(table, REMOTE_ORIGIN, "work:refreshReply", { id: "card-0001" });
+      expect(w.refreshReply).toHaveBeenCalledWith({ id: "card-0001" });
+      await call(table, "work:sendMessage", { login: "bob", project: "p", text: "hi" });
+      expect(w.sendMessage).toHaveBeenCalledWith({ login: "bob", project: "p", text: "hi" });
+      await call(table, "work:proposeEdit", { login: "bob", project: "p", title: "t", diff: "d" });
+      expect(w.proposeEdit).toHaveBeenCalledWith({
+        login: "bob",
+        project: "p",
+        title: "t",
+        diff: "d",
+      });
+      await call(table, "work:shareStart", { login: "bob", sessionId: "s1" });
+      expect(w.shareStart).toHaveBeenCalledWith({ login: "bob", sessionId: "s1" });
+      await callAs(table, REMOTE_ORIGIN, "work:shareStop", { id: "share-001" });
+      expect(w.shareStop).toHaveBeenCalledWith({ id: "share-001" });
+      expect(await callAs(table, REMOTE_ORIGIN, "work:viewing", { id: "share-001" })).toEqual([]);
+      expect(w.viewing).toHaveBeenCalledWith({ id: "share-001" });
+      expect(await callAs(table, REMOTE_ORIGIN, "work:body", { id: "card-0001" })).toEqual({
+        id: "card-0001",
+        text: "hi",
+      });
+      expect(w.body).toHaveBeenCalledWith({ id: "card-0001" });
+    });
+
+    // [bite-proof: let a phone edit the diff it approves]
+    it("work:approve refuses an edited diff from a remote origin", async () => {
+      const w = work();
+      const table = createDispatchTable(fakeDeps({ work: w as never }));
+      await expect(
+        callAs(table, REMOTE_ORIGIN, "work:approve", { id: "card-0001", editedDiff: "x" }),
+      ).rejects.toThrow(/desktop-only/);
+      expect(w.approve).not.toHaveBeenCalled();
+      await callAs(table, REMOTE_ORIGIN, "work:approve", { id: "card-0001" });
+      expect(w.approve).toHaveBeenCalledWith({ id: "card-0001" });
     });
   });
 

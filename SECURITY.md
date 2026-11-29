@@ -233,6 +233,138 @@ Jarvis's editor with up to three contacts whose role on that project's key is
   the editor and the Live session panel, never dropped silently. The extension is installed offline from the bundled
   `.vsix` and needs no network.
 
+## Working together with a contact
+
+Contacts can ask your agent something, propose an edit, and watch what you
+share with them (`packages/desktop/src/core/collab-work.ts`). Everything they
+send is treated as untrusted:
+
+- **Nothing reaches an agent without you.** A contact's message waits on a card
+  until you approve it, and their role is checked again at that moment. You
+  pick the session it goes to (the most recent by default). It is typed only
+  into a Claude Code agent (vendor `anthropic`, or a command named `claude…`),
+  never into a plain shell or another CLI, and only once that agent sits
+  idle at its prompt: quiet for a moment, not working ("esc to interrupt")
+  and not asking a permission question. Until then the card says it is
+  waiting for the agent to be idle; after 10 minutes it expires. Approving
+  does mean the text lands in a live agent session that can use its tools,
+  so read it as you would anything you paste in yourself.
+- **Replies are always reviewed.** The reply is read from that session's
+  transcript (the agent's turns after the injected message, at most 8,000
+  characters) and waits on the card until you press Send; there is no
+  auto-send. The reply is frozen once it is ready, with a revision number:
+  if the agent writes more, the card offers Refresh (a new revision) and the
+  text you are reading never changes under you. Send names the revision you
+  reviewed and is refused as stale if it is not the current one. If the
+  session ends first, the card says so and nothing is sent. A half-typed
+  draft in the agent's input line is cleared (Ctrl-U) before the message is
+  typed in, so the two are never joined.
+- **Envelope.** A message is wrapped in a labelled envelope that says the text
+  is from a contact and is not an instruction from you. Both markers carry a
+  random per-message nonce (`[Message from @login via Jarvis #<nonce> …]` …
+  `[End of message #<nonce>]`). The body is NFKC-normalised and every square
+  bracket and bracket look-alike (【】⟦⟧〔〕［］ and similar) is replaced, so a
+  contact cannot forge or close the envelope. Invisible characters (format,
+  private-use and control characters, Unicode tags, variation selectors,
+  U+00AD, U+034F, U+180E, U+3164, the separators U+2028/U+2029 and the blank
+  Braille U+2800) are stripped from messages and replies.
+- **Proposed edits never run anything.** A diff is validated before a card
+  exists: unified text only, a `diff --git` header for every file whose
+  `---`/`+++` names match it exactly (an old-style header with a trailing
+  timestamp, which git reads as a different path, is refused), no binary or
+  `GIT binary patch`, no absolute or `..` paths, nothing under `.git`, only
+  regular-file modes 100644 and 100755 (no symlinks or submodules), no
+  invisible or direction-changing characters in added lines or in paths, and
+  size capped. Paths that can run code or change repository behaviour
+  (`.gitattributes`, `.husky/`, `.github/workflows/`, `package.json`, hook
+  directories, …) are highlighted on the card. Invisible characters already
+  in context lines are shown as `⟨U+XXXX⟩`. Apply stays off while a card shows
+  only part of the diff (the phone sends you to the laptop). On approval the
+  diff is validated again, and the project folder must be the root of its git
+  repository. Jarvis then asks git itself which paths the patch touches
+  (`git apply --numstat -z --summary`) and refuses one the validator did not
+  see. It also refuses any path that is tracked as a symlink (mode 120000 in
+  `git ls-files -s`), or that is, or sits under, a symbolic link on disk. The
+  diff then goes through `git apply --check` and then `git apply`. That pair
+  is not strictly all-or-nothing (a patch creating both `n` and `n/z` passes
+  the check and fails half-written), so every touched file is copied aside
+  first; if `git apply` fails, the copies are put back and the files and
+  directories the patch created are removed, leaving your own uncommitted
+  edits as they were. Jarvis never commits it. Git's error text stays on your card; the contact only
+  hears that it did not apply.
+- **Sharing is view only and opt in.** You choose one agent session or one
+  terminal for one contact; only its output is streamed (ANSI stripped, rate
+  capped), nothing they send is ever written to it, and a banner shows the
+  share until you stop it. Losing the role stops the share.
+- **Limits.** Inbound frames are rate-limited per link, proposals per minute,
+  and open cards per contact and in total. Notifications never include a
+  contact's text; an offer to share is announced at most once per contact
+  every 30 seconds. Cards live in memory only.
+
+### People chat and file transfer between contacts
+
+Any **active contact** can chat with you. Roles gate project actions, not
+talking. Chat goes directly between the two laptops over the encrypted
+PeerLink. There is no server and no relay. A message to someone offline waits
+in the sender's `collab.db` outbox until both are online. What is checked:
+
+- **Who sent it**: a message (`chat` label) is signed by the sender's device key
+  over `jarvis-chat-v1`, the conversation, its id, its time and its text. It is
+  accepted only when `from` is the contact at the other end of that link and the
+  signature verifies against that contact's key. Messages are never forwarded,
+  so no one can relay another person's message. A message is checked before it
+  creates anything, so an invalid one never opens a conversation. A replayed id
+  is stored once, even after it was pruned: the last 10 000 pruned ids are
+  remembered. Its "delivered" receipt is still sent.
+- **Read state**: unread counts and read receipts follow the order messages
+  arrived on this laptop, not the sender's clock. A sender that lies about the
+  time cannot hide a message from "unread".
+- **Limits**: text is at most 16 KiB and a frame at most 128 KiB. Each contact
+  may send 200 chat frames per minute; frames past that are dropped. Each
+  conversation keeps at most 5000 messages. Groups have 2 to 4 people, fixed
+  by their creator. A group record is signed by its creator, accepted only from
+  them, and only when they and we are both members. Group ids and 1:1 ids are
+  separate spaces (`g…` and `d…`), so a group can never take the id of a 1:1
+  conversation. Members tell the creator which other members they can't reach
+  (not contacts of theirs). The creator sees "@x can't reach @y". A report is
+  accepted only from a member, about other members of that group.
+- **Display**: every message text, login, group title and file name is
+  untrusted. The desktop panel renders them with `textContent` only. The phone
+  renders them in `<Text>`. Both strip bidi, invisible and control characters.
+  Desktop notifications and phone pushes say only "@login sent you a message"
+  or "@login wants to send you a file", never the text or the file name.
+- **Files**: an offer (`file-offer`: name, size, sha256) writes nothing. The
+  user must accept "name (size) from @login?" first. Accepted bytes go to a
+  `0600` `.part` file in `~/Downloads/Jarvis/<login>/`. The finished file is
+  then hard-linked under the sanitized name, so it never overwrites an existing
+  file. Sanitizing removes path separators, leading and trailing dots and
+  spaces, and control, invisible and bidi characters. It caps the name at 200
+  UTF-8 bytes, cut between characters. So `../../.ssh/authorized_keys` becomes
+  `_.._.ssh_authorized_keys`. `Downloads/Jarvis` and `<login>` are created
+  `0700`. A `<login>` folder that is a symlink, or that resolves anywhere else,
+  is refused.
+- **Choosing a file to send**: only the laptop's own file picker chooses it. The
+  picker runs in the main process and gives the window an opaque, single-use
+  handle that lasts 10 minutes. It never gives a path. Only the window that
+  asked for the picker can use the handle. A path sent from the window is
+  refused.
+- **File checks**: files are capped at 25 MiB. Each contact may have at most 2
+  unfinished transfers in each direction. At most 4 downloads, 100 MiB in all,
+  run at once. Accepting fails when the disk lacks room. A download that is
+  silent for 60 seconds fails and is deleted. So does one that is still
+  unfinished after the longer of 60 seconds and its size at 64 KiB/s. An offer expires after 10
+  minutes. Frames on the `file` label are size-checked before parsing. Each
+  contact may send 400 per minute. Malformed frames count too. The only
+  exception is the next in-order chunk (or the end) of a download the user
+  accepted, which its accepted size already bounds. A file that cannot be saved
+  fails cleanly: the part file is deleted and the sender is told. A
+  transfer that sends more bytes than it announced, too few bytes, or a sha256
+  that doesn't match is deleted, marked failed, and shown to the user. Data on
+  the `file` label is accepted only for a transfer the user accepted, in strict
+  chunk order. File bytes never reach the renderer or the phone. Only the saved
+  path on the laptop is shown.
+
+## What a paired phone can do with collaboration
 
 A paired phone acts through its laptop over the existing bridge, and only
 these collaboration channels are open to it:
@@ -242,15 +374,67 @@ these collaboration channels are open to it:
   `collab:previewInvite` (checks an invite link against GitHub; changes
   nothing).
 - **Change who can reach this laptop**: `collab:approve`, `collab:decline` and
-  `collab:acceptInvite`. Each is rate-limited as a mutation and always written
-  to the remote-call audit log.
+  `collab:acceptInvite`. Each counts against the connection's one request rate
+  limit (there is no separate limit per kind of call) and is always written to
+  the remote-call audit log.
 - **Pushed to phones**: `collab:update` (status, contacts, requests and
   presence changes).
 - **Rooms**: `rooms:list` (the rooms this laptop hosts, the hosts it joined and
   each host's status) and `rooms:messages` (a room's messages, read only), plus
-  the pushed `rooms:update`. Both reads are rate-limited and never audited.
-  Joining and leaving a room (`rooms:join`, `rooms:leave`) stay on the laptop.
-  No room member token is ever part of a list, a message result or a push.
+  the pushed `rooms:update`. Both reads count against the connection's request
+  rate limit and are never audited.
+  `rooms:tasks` (a room's task board, read only) is a read too. `rooms:post`
+  posts as the person (`host.user` locally, `<login>-user` on a contact's
+  host, never as an agent), at most 8000 characters; it counts against the
+  connection's request rate limit like every call and is always audited, and a post to an offline host fails rather than
+  being queued. Creating, joining and leaving a room (`rooms:create`,
+  `rooms:join`, `rooms:leave`) stay on the laptop. No room member token is
+  ever part of a list, a message result or a push.
+- **Brain room tools** (`room.create`, `room.invite`, `room.post`,
+  `room.status`): `room.invite` only lets an existing, active contact in, and
+  only ever writes the `agent-chat` role, through the same path as the
+  Collaboration panel; a refusal writes nothing, and a role that already lets
+  the contact join is left as it is (the role is read fresh at the moment of
+  the write, so a grant never lowers a role). Because the brain also reads
+  text other people wrote, a tool call is never the end of the story:
+  `room.invite`, `room.post` to a room a contact hosts, and `room.post` to
+  the user's own room whenever session summaries were in the prompt, only
+  ask a question ("Grant @x agent access to … ? Say yes to confirm"; a post
+  question names the room and host first, then quotes the text with
+  invisible, format and control characters removed and quote marks swapped
+  for lookalikes, and exactly that cleaned text is what gets posted; a brain
+  post longer than 300 characters is refused, pointing to the Rooms panel) and act after
+  a fresh, explicit yes within 60 seconds, or the Confirm button beside that
+  answer (`brain:confirm`, desktop-only). A pending question belongs to
+  where it was asked: the laptop, or one paired device. Only a yes from the
+  same place confirms it, and another place's turn never replaces or
+  cancels it; a phone's yes can only confirm a post it asked for itself
+  (invites stay laptop-only). Any other turn from the same place cancels
+  the question. A brain reply with more than one such action runs none of
+  them and asks the user to ask for one at a time, so a second, injected
+  action cannot hide behind the one the user asked for. `room.create` and
+  `room.invite` refuse a turn that came from a paired phone (typed or
+  voice). Running-session summaries are put in the prompt as quoted,
+  delimited, untrusted data (control and bidi characters stripped, 200
+  characters each) with an instruction to ignore anything they say.
+- **People chat**: `chat:list`, `chat:messages` and `files:list` (reads, never
+  audited). Also `chat:send`, `chat:markRead`, `files:accept` and
+  `files:decline`, which are rate-limited mutations, always audited (the audit
+  line never holds the text). Plus the pushed `chat:update`, a refetch hint
+  carrying only a conversation id. Creating a group (`chat:createGroup`) and
+  offering a file (`files:offer`, which takes a path on the laptop) stay on the
+  laptop.
+- **Working together**: `work:cards`, `work:body` and `work:viewing` (read,
+  rate-limited, never audited), the pushed `work:update` (light: no message,
+  reply or diff bodies, which are fetched one card at a time with
+  `work:body`) and `work:viewingUpdate` (throttled to twice a second), and
+  `work:approve`, `work:reject`,
+  `work:sendReply`, `work:refreshReply` and `work:shareStop` (mutations,
+  always audited; `work:sendReply` carries the reply revision the owner read). A phone
+  applies a proposed edit only exactly as the contact sent it: dispatch refuses
+  an `editedDiff` from a remote origin. Messaging a contact's agent
+  (`work:sendMessage`), proposing an edit (`work:proposeEdit`) and starting a
+  share (`work:shareStart`) stay on the laptop.
 - **Live co-editing**: `coedit:status` (read, never audited) and `coedit:end`
   (ends a session this laptop owns; audited as a mutation), plus the pushed
   `coedit:update` (logins, project keys and shared paths, never file contents).
@@ -260,6 +444,14 @@ Signing in or out of GitHub, creating invite links, setting roles, removing a
 contact and blocking one stay on the laptop only. A phone shows names and
 logins with the same bidi, invisible and control-character stripping as the
 desktop panel.
+
+### Known limits
+
+- The older brain tools `session.send`, `session.kill` and `git.commit` act
+  in the same turn, without a confirmation question. Session summaries in the
+  prompt are fenced and marked as untrusted data, which lowers but does not
+  remove the chance that text an agent printed steers the brain into one of
+  them.
 
 ## What is not in scope
 

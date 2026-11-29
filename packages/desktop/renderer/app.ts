@@ -29,7 +29,12 @@ import {
   setPrayerSnapshot,
 } from "./prayer.js";
 import { renderCoeditPanel } from "./coedit-panel.js";
-import { renderCollabSettings } from "./collab-settings.js";
+import { createCallWindow } from "./call-window.js";
+import { renderCallSettings } from "./call-settings.js";
+import { renderChatPanel } from "./chat-panel.js";
+import { type CallStarter, renderCollabSettings } from "./collab-settings.js";
+import { renderWorkPanel } from "./work-panel.js";
+import { renderRoomsPanel } from "./rooms-panel.js";
 import { initRemoteStatus } from "./remote-status.js";
 import {
   detectLanguage,
@@ -43,6 +48,7 @@ import {
 import { renderProviders, wireProvidersPanel } from "./providers.js";
 import { sessionToAutoOpen } from "./session-auto-open.js";
 import { threadPaths } from "./link-layout.js";
+import { confirmButton } from "./turn-confirm.js";
 import {
   appendSessionOutput,
   claimVoice,
@@ -447,9 +453,24 @@ function wireNav(): void {
   } catch {
     // The topbar indicator's own markup is absent in this harness.
   }
+  // B2: the call toast and overlay live in their own root above everything.
+  let calls: CallStarter | undefined;
+  try {
+    const callRoot = document.createElement("div");
+    callRoot.id = "call-root";
+    document.body.append(callRoot);
+    calls = createCallWindow(callRoot, {
+      api: window.jarvis,
+      devices: navigator.mediaDevices,
+      createPeer: (config) => new RTCPeerConnection(config),
+      host: window,
+    });
+  } catch {
+    // No WebRTC or no call channels in a minimal test harness.
+  }
   try {
     const collabRoot = document.getElementById("settings-section-collab");
-    if (collabRoot !== null) renderCollabSettings(collabRoot, window.jarvis);
+    if (collabRoot !== null) renderCollabSettings(collabRoot, window.jarvis, calls);
   } catch {
     // The Collaboration section is absent from a minimal test harness.
   }
@@ -458,6 +479,30 @@ function wireNav(): void {
     if (coeditRoot !== null) renderCoeditPanel(coeditRoot, window.jarvis);
   } catch {
     // The Live session section is absent from a minimal test harness.
+  }
+  try {
+    const workRoot = document.getElementById("settings-section-work");
+    if (workRoot !== null) renderWorkPanel(workRoot, window.jarvis);
+  } catch {
+    // The Working together section is absent from a minimal test harness.
+  }
+  try {
+    const callsRoot = document.getElementById("settings-section-calls");
+    if (callsRoot !== null) renderCallSettings(callsRoot, window.jarvis);
+  } catch {
+    // The Calls section is absent from a minimal test harness.
+  }
+  try {
+    const chatRoot = document.getElementById("settings-section-chat");
+    if (chatRoot !== null) renderChatPanel(chatRoot, window.jarvis);
+  } catch {
+    // The Chat section is absent from a minimal test harness.
+  }
+  try {
+    const roomsRoot = document.getElementById("settings-section-rooms");
+    if (roomsRoot !== null) renderRoomsPanel(roomsRoot, window.jarvis);
+  } catch {
+    // The Rooms section is absent from a minimal test harness.
   }
 
   window.jarvis.onWorkspace((state) => renderWorkspace(state));
@@ -1266,6 +1311,9 @@ function renderTurn(turn: Turn): void {
   }
   text.textContent = turn.text;
   bubble.append(text);
+
+  const confirm = confirmButton(turn, (id, language) => window.jarvis.brainConfirm(id, language));
+  if (confirm !== undefined) bubble.append(confirm);
 
   const meta = [turn.agentId, turn.model].filter(Boolean).join(" › ");
   if (meta !== "") {

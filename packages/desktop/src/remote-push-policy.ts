@@ -120,6 +120,15 @@ export const REMOTE_PUSH_POLICY: {
   "rooms:update": { kind: "reliable" },
   // Live co-editing (B4 Task 5): one shape, the whole status each time, so the latest wins.
   "coedit:update": { kind: "latest" },
+  // B3: the whole work snapshot each time, so only the newest matters.
+  "work:update": { kind: "latest" },
+  // I7: the light viewing list; only the newest matters.
+  "work:viewingUpdate": { kind: "latest" },
+  // Calls (B2): ring, pair, SDP/ICE relay and the end. Every one must arrive in order; a
+  // "latest" slot would drop an ICE candidate or an offer.
+  "call:event": { kind: "reliable" },
+  // People chat (B1): `{conv}` or `{list:true}`, a refetch hint; every one must arrive.
+  "chat:update": { kind: "reliable" },
   // Keyed, unlike the five reliable channels above: a phone that only cares
   // about one pane subscribes to that pane's exit, not every pane's.
   "terminal:exit": { kind: "reliable", keyOf: (payload) => stringField(payload, "paneKey") },

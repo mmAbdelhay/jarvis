@@ -7,9 +7,11 @@ import type { BrowserWindow, Dialog, MenuItemConstructorOptions, Screen } from "
 import { isDevToolsDock, type DevToolsDock } from "./browser-host.js";
 import type { ElectronBoundChannel } from "./dispatch.js";
 import type { ChangeResult, DaemonStatus } from "./daemon/mode.js";
+import type { FileHandles } from "./file-handles.js";
 import type { ReportedRect } from "./ipc.js";
 import { MESSAGES } from "./messages.js";
 import type { DesktopOnlyChannel } from "./remote-policy.js";
+import type { MediaKinds, ScreenSource } from "./call-media.js";
 import { tabMenuTemplate } from "./tab-menu.js";
 import { toDeviceIndependent } from "./view-bounds.js";
 import type { ViewReconciler } from "./view-reconciler.js";
@@ -34,10 +36,14 @@ export const ELECTRON_BOUND_CHANNELS: readonly (ElectronBoundChannel & DesktopOn
   "workspace:hideAll",
   "workspace:pip",
   "dialog:pickFiles",
+  "files:pick",
   "background:status",
   "background:setEnabled",
   "background:restart",
   "background:stopNow",
+  "call:armMedia",
+  "call:screenSources",
+  "call:pickScreen",
 ];
 
 export type DesktopOnlyDeps = {
@@ -75,12 +81,20 @@ export type DesktopOnlyDeps = {
   closeTab: (tabId: string) => void;
   startTabRename: (tabId: string) => void; // broadcast.local("workspace:tabRename", tabId)
   language: "ar" | "en";
+  /** B1: picked files to send, by opaque handle (main.ts swaps it back in files:offer). */
+  fileHandles: Pick<FileHandles, "remember">;
   /** Task 23: the background service (daemon/mode.ts, wired in main.ts). */
   background: {
     status(): Promise<DaemonStatus>;
     setEnabled(enabled: boolean): Promise<ChangeResult>;
     restart(): Promise<ChangeResult>;
     stopNow(): Promise<ChangeResult>;
+  };
+  /** B2: call-media.ts, bound to systemPreferences and desktopCapturer. */
+  callMedia: {
+    arm(kinds: MediaKinds): Promise<boolean>;
+    sources(): Promise<ScreenSource[]>;
+    pick(id: string): boolean;
   };
 };
 
@@ -180,6 +194,15 @@ export function registerDesktopOnly(deps: DesktopOnlyDeps): void {
     });
     return result.canceled ? [] : result.filePaths;
   });
+  // B1: a file to send in a chat. The path stays in this process; the renderer gets a handle.
+  // The handle is bound to the asking window (its webContents id): only it can spend it.
+  deps.handle("files:pick", async (event) => {
+    const owner = (event as { sender?: { id?: unknown } } | undefined)?.sender?.id;
+    if (typeof owner !== "number") return null;
+    const result = await deps.dialog.showOpenDialog(deps.window, { properties: ["openFile"] });
+    const path = result.canceled ? undefined : result.filePaths[0];
+    return path === undefined ? null : deps.fileHandles.remember(path, owner);
+  });
   // Task 23: "Keep Jarvis running in the background". The toggle's value
   // crosses an untyped boundary, so anything but a real boolean is refused.
   deps.handle("background:status", () => deps.background.status());
@@ -191,4 +214,17 @@ export function registerDesktopOnly(deps: DesktopOnlyDeps): void {
   });
   deps.handle("background:restart", () => deps.background.restart());
   deps.handle("background:stopNow", () => deps.background.stopNow());
+  // B2: the renderer calls these from a click handler only. Anything but the
+  // exact shapes is refused.
+  deps.handle("call:armMedia", async (_event, kinds) => {
+    if (typeof kinds !== "object" || kinds === null) return false;
+    const { audio, video } = kinds as Record<string, unknown>;
+    if (typeof audio !== "boolean" || typeof video !== "boolean") return false;
+    return deps.callMedia.arm({ audio, video });
+  });
+  deps.handle("call:screenSources", () => deps.callMedia.sources());
+  deps.handle("call:pickScreen", (_event, input) => {
+    const id = (input as { id?: unknown } | null | undefined)?.id;
+    return typeof id === "string" && id.length <= 256 ? deps.callMedia.pick(id) : false;
+  });
 }
