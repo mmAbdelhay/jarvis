@@ -1,0 +1,630 @@
+// Tests for the phone's call store: a real RpcClient over the fake transport
+// (same infrastructure as collab-store.test.ts) and a fake WebRTC module.
+
+import { PROTOCOL_VERSION, encodeMessage } from "@jarvis/wire";
+import { describe, expect, it } from "vitest";
+import {
+  type CallMedia,
+  createCallStore,
+  type IceServerConfig,
+  MAX_ICE,
+  parseCallEvent,
+  parseCallStatus,
+  type RtcPeer,
+  type RtcStream,
+  type RtcTrack,
+  VIDEO_HD,
+  VIDEO_LOW,
+} from "./call-store";
+import { createFakeClock } from "./clock";
+import type { FakeSocket } from "./fake-transport";
+import { createFakeTransport } from "./fake-transport";
+import type { Credential, Endpoint } from "./rpc-client";
+import { createRpcClient } from "./rpc-client";
+
+const ENDPOINT: Endpoint = { host: "192.168.1.5", port: 4317, fingerprint: "a".repeat(64) };
+const CREDENTIAL: Credential = { deviceId: "d".repeat(32), token: "T".repeat(43) };
+
+const CALL = "C".repeat(22);
+const OWNER = "O".repeat(22);
+const OTHER_OWNER = "X".repeat(22);
+const SESS = "S".repeat(22);
+const SDP = "v=0\r\na=fingerprint:sha-256 AA\r\n";
+
+function createEnv() {
+  const transport = createFakeTransport();
+  const client = createRpcClient({
+    transport,
+    lockedAtWelcome: false,
+    clock: createFakeClock(),
+    random: () => 0.5,
+    client: "jarvis-mobile-test",
+    log: () => {},
+  });
+  client.connect(ENDPOINT, CREDENTIAL);
+  const socket = transport.sockets[transport.sockets.length - 1] as FakeSocket;
+  socket.emit({ kind: "open" });
+  socket.emit({
+    kind: "message",
+    text: encodeMessage({ t: "welcome", v: PROTOCOL_VERSION, capabilities: ["call:event"] }),
+  });
+  return { client, socket };
+}
+
+type Req = { t: string; id?: number; ch?: string; a?: unknown[] };
+function reqs(socket: FakeSocket, ch?: string): Req[] {
+  return socket.sent
+    .map((text) => JSON.parse(text) as Req)
+    .filter((f) => f.t === "req" && (ch === undefined || f.ch === ch));
+}
+const argOf = (r: Req | undefined): Record<string, unknown> =>
+  (r?.a?.[0] ?? {}) as Record<string, unknown>;
+
+async function flush(): Promise<void> {
+  for (let i = 0; i < 20; i++) await Promise.resolve();
+}
+
+async function answer(socket: FakeSocket, ch: string, value: unknown, nth = 0): Promise<void> {
+  const req = reqs(socket, ch)[nth];
+  if (!req) throw new Error(`no request for ${ch}`);
+  socket.emit({
+    kind: "message",
+    text: encodeMessage({ t: "res", id: req.id as number, v: value }),
+  });
+  await flush();
+}
+
+let seq = 0;
+async function push(socket: FakeSocket, payload: unknown): Promise<void> {
+  seq += 1;
+  socket.emit({
+    kind: "message",
+    text: encodeMessage({ t: "psh", ch: "call:event", seq, p: payload }),
+  });
+  await flush();
+}
+
+// ---- Fake WebRTC ----
+
+type FakeTrack = RtcTrack & { stopped: boolean; constraints: unknown[] };
+function track(kind: "audio" | "video"): FakeTrack {
+  return {
+    kind,
+    enabled: true,
+    stopped: false,
+    constraints: [],
+    stop() {
+      this.stopped = true;
+    },
+    applyConstraints(c) {
+      this.constraints.push(c);
+      return Promise.resolve();
+    },
+  };
+}
+
+let streamId = 0;
+function stream(tracks: RtcTrack[]): RtcStream & { tracks: RtcTrack[] } {
+  const id = ++streamId;
+  const s = {
+    tracks: [...tracks],
+    getTracks: () => [...s.tracks],
+    getAudioTracks: () => s.tracks.filter((t) => t.kind === "audio"),
+    getVideoTracks: () => s.tracks.filter((t) => t.kind === "video"),
+    addTrack: (t: RtcTrack) => {
+      s.tracks.push(t);
+    },
+    removeTrack: (t: RtcTrack) => {
+      s.tracks = s.tracks.filter((x) => x !== t);
+    },
+    toURL: () => `stream-${id}`,
+  };
+  return s;
+}
+
+type FakeTransceiver = {
+  kind: string;
+  direction: string;
+  track: RtcTrack | null | undefined;
+  setSendRecv(): void;
+  replaceTrack(t: RtcTrack | null): Promise<void>;
+};
+type FakePeer = RtcPeer & {
+  iceServers: IceServerConfig[];
+  list: FakeTransceiver[];
+  local: { type: string; sdp: string }[];
+  remote: { type: string; sdp: string }[];
+  ice: unknown[];
+  closed: boolean;
+  fireIce(candidate: string): void;
+  fireTrack(t: RtcTrack, s?: RtcStream): void;
+  fireState(s: string): void;
+};
+
+function fakeMedia(opts: { deny?: boolean; screen?: boolean; screenFails?: boolean } = {}) {
+  const peers: FakePeer[] = [];
+  const opened: Array<{ audio: boolean; video: unknown }> = [];
+  const streams: Array<RtcStream & { tracks: RtcTrack[] }> = [];
+  const ended = new Map<RtcTrack, () => void>();
+  const media: CallMedia = {
+    async getUserMedia(c) {
+      opened.push(c);
+      if (opts.deny) throw new Error("NotAllowedError");
+      const tracks: RtcTrack[] = [];
+      if (c.audio) tracks.push(track("audio"));
+      if (c.video !== false) tracks.push(track("video"));
+      const s = stream(tracks);
+      streams.push(s);
+      return s;
+    },
+    async getDisplayMedia() {
+      if (opts.screenFails) throw new Error("denied");
+      const s = stream([track("video")]);
+      streams.push(s);
+      return s;
+    },
+    canShareScreen: () => opts.screen === true,
+    newStream: (tracks) => stream(tracks),
+    onEnded: (t, fn) => {
+      ended.set(t, fn);
+    },
+    createPeer(iceServers) {
+      let iceFn: (c: {
+        candidate: string;
+        sdpMid: string | null;
+        sdpMLineIndex: number | null;
+      }) => void = () => {};
+      let trackFn: (t: RtcTrack, s: RtcStream | undefined) => void = () => {};
+      let stateFn: (s: string) => void = () => {};
+      const p: FakePeer = {
+        iceServers,
+        list: [],
+        local: [],
+        remote: [],
+        ice: [],
+        closed: false,
+        addTransceiver(kind, t) {
+          p.list.push(transceiver(kind, t));
+        },
+        transceivers: () => p.list,
+        createOffer: async () => "offer-sdp",
+        createAnswer: async () => "answer-sdp",
+        async setLocal(type, sdp) {
+          p.local.push({ type, sdp });
+        },
+        async setRemote(type, sdp) {
+          p.remote.push({ type, sdp });
+          // An offer creates the transceivers on the answerer side.
+          if (type === "offer" && p.list.length === 0)
+            p.list.push(transceiver("audio", undefined), transceiver("video", undefined));
+        },
+        async addIce(c) {
+          p.ice.push(c);
+        },
+        close() {
+          p.closed = true;
+        },
+        onIce(fn) {
+          iceFn = fn;
+        },
+        onTrack(fn) {
+          trackFn = fn;
+        },
+        onState(fn) {
+          stateFn = fn;
+        },
+        fireIce: (candidate) => iceFn({ candidate, sdpMid: "0", sdpMLineIndex: 0 }),
+        fireTrack: (t, s) => trackFn(t, s),
+        fireState: (s) => stateFn(s),
+      };
+      peers.push(p);
+      return p;
+    },
+  };
+  return { media, peers, opened, streams, ended };
+}
+
+function transceiver(kind: string, t: RtcTrack | undefined): FakeTransceiver {
+  const x: FakeTransceiver = {
+    kind,
+    direction: t === undefined ? "recvonly" : "sendrecv",
+    track: t,
+    setSendRecv() {
+      x.direction = "sendrecv";
+    },
+    async replaceTrack(nt) {
+      x.track = nt;
+    },
+  };
+  return x;
+}
+
+// ---- Fixtures ----
+
+function view(over: Record<string, unknown> = {}) {
+  return {
+    call: CALL,
+    kind: "video",
+    direction: "in",
+    self: "me",
+    caller: "gaber",
+    members: ["gaber", "me"],
+    status: { gaber: "joined", me: "ringing" },
+    phase: "ringing",
+    startedAt: 1,
+    media: {},
+    ...over,
+  };
+}
+const STATUS = { dnd: false, calls: [], history: [] };
+const CONTACT = {
+  login: "gaber",
+  displayLogin: "Gaber",
+  fp: "x",
+  mbox: "a".repeat(32),
+  state: "active",
+  roles: {},
+  addedAt: 1,
+};
+const pair = (over: Record<string, unknown> = {}) => ({
+  type: "pair",
+  call: CALL,
+  owner: OWNER,
+  with: "gaber",
+  offerer: true,
+  sess: SESS,
+  iceServers: [{ urls: "stun:stun.example.org:3478" }],
+  peers: 1,
+  ...over,
+});
+const signalEvent = (signal: unknown, over: Record<string, unknown> = {}) => ({
+  type: "signal",
+  call: CALL,
+  owner: OWNER,
+  sess: SESS,
+  from: "gaber",
+  signal,
+  ...over,
+});
+
+function appStateFake() {
+  let handler: ((s: string) => void) | undefined;
+  return {
+    addEventListener: (_: "change", fn: (s: string) => void) => {
+      handler = fn;
+      return { remove: () => (handler = undefined) };
+    },
+    fire: (s: string) => handler?.(s),
+  };
+}
+
+async function openLoaded(opts: Parameters<typeof fakeMedia>[0] = {}, status: unknown = STATUS) {
+  const env = createEnv();
+  const fm = fakeMedia(opts);
+  const appState = appStateFake();
+  const timers: Array<() => void> = [];
+  const store = createCallStore({
+    client: env.client,
+    media: fm.media,
+    appState,
+    setTimeout: (fn) => timers.push(fn),
+    clearTimeout: () => {},
+  });
+  store.open();
+  await flush();
+  await answer(env.socket, "call:status", status);
+  await answer(env.socket, "collab:contacts", [CONTACT]);
+  return { ...env, ...fm, store, appState, timers };
+}
+
+/** Rings, accepts, and answers call:accept with the owner token. */
+async function inCall(opts: Parameters<typeof fakeMedia>[0] = {}) {
+  const env = await openLoaded(opts);
+  await push(env.socket, { type: "update", call: view() });
+  const accepting = env.store.accept(CALL);
+  await flush();
+  await answer(env.socket, "call:accept", { ok: true, call: CALL, owner: OWNER });
+  await accepting;
+  return env;
+}
+
+describe("parsing", () => {
+  it("drops malformed events and caps SDP and ICE sizes", () => {
+    expect(parseCallEvent({ type: "nope" })).toBeUndefined();
+    expect(parseCallEvent(pair({ owner: "short" }))).toBeUndefined();
+    expect(parseCallEvent(pair({ with: "Bad Login" }))).toBeUndefined();
+    expect(parseCallEvent(pair({ iceServers: [{ urls: "http://evil" }] }))).toBeUndefined();
+    expect(parseCallEvent(pair({ peers: 9 }))).toBeUndefined();
+    expect(
+      parseCallEvent(signalEvent({ type: "offer", sdp: "x".repeat(64 * 1024 + 1) })),
+    ).toBeUndefined();
+    expect(
+      parseCallEvent(
+        signalEvent({
+          type: "ice",
+          candidate: { candidate: "x".repeat(2049), sdpMid: "0", sdpMLineIndex: 0 },
+        }),
+      ),
+    ).toBeUndefined();
+    expect(parseCallEvent({ type: "ended", call: CALL, reason: "exploded" })).toBeUndefined();
+    expect(parseCallEvent(pair())).toMatchObject({ type: "pair", with: "gaber" });
+  });
+
+  it("keeps a status whose rows are partly malformed, dropping only the bad rows", () => {
+    const row = {
+      call: CALL,
+      direction: "in",
+      peer: "gaber",
+      members: "gaber,me",
+      kind: "audio",
+      outcome: "missed",
+      startedAt: 1,
+      endedAt: 2,
+    };
+    const s = parseCallStatus({
+      dnd: true,
+      calls: [view(), view({ members: ["a", "b", "c", "d", "e"] })],
+      history: [row, { ...row, outcome: "<script>" }],
+    });
+    expect(s?.dnd).toBe(true);
+    expect(s?.calls).toHaveLength(1);
+    expect(s?.history).toEqual([
+      {
+        call: CALL,
+        direction: "in",
+        peer: "gaber",
+        kind: "audio",
+        outcome: "missed",
+        startedAt: 1,
+        endedAt: 2,
+      },
+    ]);
+    expect(parseCallStatus({ dnd: "yes", calls: [] })).toBeUndefined();
+  });
+});
+
+describe("createCallStore", () => {
+  it("loads status and active contacts, subscribes to call:event, and shows a ring", async () => {
+    const { store, socket } = await openLoaded();
+    expect(store.get().phase).toBe("ready");
+    expect(store.get().contacts).toEqual([{ login: "gaber", displayLogin: "Gaber" }]);
+    expect(socket.sent.some((s) => s.includes('"sub"') && s.includes("call:event"))).toBe(true);
+    await push(socket, { type: "update", call: view() });
+    expect(store.get().incoming).toEqual([
+      { call: CALL, kind: "video", caller: "gaber", others: [] },
+    ]);
+    // Answered on another device: the ring disappears here.
+    await push(socket, { type: "update", call: view({ owner: OTHER_OWNER }) });
+    expect(store.get().incoming).toEqual([]);
+  });
+
+  it("accept opens camera and mic (720p) before call:accept, then the offerer sends a signed-path offer", async () => {
+    const env = await inCall();
+    expect(env.opened).toEqual([{ audio: true, video: VIDEO_HD }]);
+    expect(argOf(reqs(env.socket, "call:accept")[0])).toEqual({ call: CALL });
+    expect(argOf(reqs(env.socket, "call:state")[0])).toEqual({
+      call: CALL,
+      mic: true,
+      cam: true,
+      screen: false,
+    });
+    expect(env.store.get().active).toMatchObject({ call: CALL, mic: true, cam: true });
+
+    await push(env.socket, pair());
+    const peer = env.peers[0] as FakePeer;
+    expect(peer.iceServers).toEqual([{ urls: "stun:stun.example.org:3478" }]);
+    expect(peer.list.map((t) => [t.kind, t.direction])).toEqual([
+      ["audio", "sendrecv"],
+      ["video", "sendrecv"],
+    ]);
+    expect(peer.local).toEqual([{ type: "offer", sdp: "offer-sdp" }]);
+    expect(argOf(reqs(env.socket, "call:signal")[0])).toEqual({
+      call: CALL,
+      sess: SESS,
+      payload: { type: "offer", sdp: "offer-sdp" },
+    });
+
+    // ICE before the answer is queued, then applied once it lands.
+    const cand = { candidate: "candidate:1", sdpMid: "0", sdpMLineIndex: 0 };
+    await push(env.socket, signalEvent({ type: "ice", candidate: cand }));
+    expect(peer.ice).toEqual([]);
+    await push(env.socket, signalEvent({ type: "answer", sdp: SDP }));
+    expect(peer.remote).toEqual([{ type: "answer", sdp: SDP }]);
+    expect(peer.ice).toEqual([cand]);
+
+    peer.fireState("connected");
+    const remote = stream([track("video")]);
+    peer.fireTrack(track("video"), remote);
+    expect(env.store.get().active?.peers).toEqual([
+      { login: "gaber", url: remote.toURL(), state: "connected" },
+    ]);
+  });
+
+  it("as answerer, answers the offer with its tracks and the offer's session", async () => {
+    const env = await inCall();
+    await push(env.socket, pair({ offerer: false, sess: undefined }));
+    const peer = env.peers[0] as FakePeer;
+    expect(peer.local).toEqual([]);
+    await push(env.socket, signalEvent({ type: "offer", sdp: SDP }));
+    expect(peer.remote).toEqual([{ type: "offer", sdp: SDP }]);
+    expect(peer.list.every((t) => t.direction === "sendrecv" && t.track)).toBe(true);
+    expect(argOf(reqs(env.socket, "call:signal")[0])).toEqual({
+      call: CALL,
+      sess: SESS,
+      payload: { type: "answer", sdp: "answer-sdp" },
+    });
+    // Tracks with no stream ids are gathered into one stream per peer.
+    peer.fireTrack(track("audio"), undefined);
+    peer.fireTrack(track("video"), undefined);
+    const url = env.store.get().active?.peers[0]?.url;
+    expect(url).toMatch(/^stream-/);
+    expect(env.store.get().active?.peers[0]?.url).toBe(url);
+  });
+
+  it("ignores pairing for another device and caps ICE it sends", async () => {
+    const env = await inCall();
+    await push(env.socket, pair({ owner: OTHER_OWNER }));
+    expect(env.peers).toHaveLength(0);
+    await push(env.socket, pair());
+    const peer = env.peers[0] as FakePeer;
+    for (let i = 0; i < MAX_ICE + 5; i++) peer.fireIce(`candidate:${i}`);
+    peer.fireIce("");
+    await flush();
+    const ice = reqs(env.socket, "call:signal").filter(
+      (r) => (argOf(r).payload as { type: string }).type === "ice",
+    );
+    expect(ice).toHaveLength(MAX_ICE);
+  });
+
+  it("buffers pairing that arrives while accept is in flight and replays it", async () => {
+    const env = await openLoaded();
+    await push(env.socket, { type: "update", call: view() });
+    const accepting = env.store.accept(CALL);
+    await flush();
+    await push(env.socket, pair());
+    expect(env.peers).toHaveLength(0);
+    await answer(env.socket, "call:accept", { ok: true, call: CALL, owner: OWNER });
+    await accepting;
+    expect(env.peers).toHaveLength(1);
+  });
+
+  it("a refused permission shows the error and never sends call:accept", async () => {
+    const env = await openLoaded({ deny: true });
+    await push(env.socket, { type: "update", call: view({ kind: "audio" }) });
+    await env.store.accept(CALL);
+    expect(env.store.get().error).toBe("call.err.permissionAudio");
+    expect(reqs(env.socket, "call:accept")).toHaveLength(0);
+    expect(env.store.get().active).toBeUndefined();
+  });
+
+  it("a refused accept stops the tracks it opened", async () => {
+    const env = await openLoaded();
+    await push(env.socket, { type: "update", call: view() });
+    const accepting = env.store.accept(CALL);
+    await flush();
+    await answer(env.socket, "call:accept", { ok: false, error: "not-owner" });
+    await accepting;
+    expect(env.store.get().error).toBe("call.err.not-owner");
+    expect(env.streams[0]?.tracks.every((t) => (t as FakeTrack).stopped)).toBe(true);
+    expect(env.store.get().active).toBeUndefined();
+  });
+
+  it("ended stops every track, closes every peer and shows the reason", async () => {
+    const env = await inCall();
+    await push(env.socket, pair());
+    await push(env.socket, { type: "ended", call: CALL, reason: "completed" });
+    expect(env.streams[0]?.tracks.every((t) => (t as FakeTrack).stopped)).toBe(true);
+    expect(env.peers[0]?.closed).toBe(true);
+    expect(env.store.get().active).toBeUndefined();
+    expect(env.store.get().banner).toBe("call.end.completed");
+    env.timers[0]?.();
+    expect(env.store.get().banner).toBeUndefined();
+  });
+
+  it("hangup tears down and sends call:hangup", async () => {
+    const env = await inCall();
+    await push(env.socket, pair());
+    env.store.hangup();
+    await flush();
+    expect(argOf(reqs(env.socket, "call:hangup")[0])).toEqual({ call: CALL });
+    expect(env.peers[0]?.closed).toBe(true);
+    expect(env.streams[0]?.tracks.every((t) => (t as FakeTrack).stopped)).toBe(true);
+  });
+
+  it("going to the background hangs up and stops the media; 'inactive' does not", async () => {
+    const env = await inCall();
+    env.appState.fire("inactive");
+    expect(env.store.get().active).toBeDefined();
+    env.appState.fire("background");
+    await flush();
+    expect(reqs(env.socket, "call:hangup")).toHaveLength(1);
+    expect(env.streams[0]?.tracks.every((t) => (t as FakeTrack).stopped)).toBe(true);
+    expect(socketHas(env.socket, '"drop"')).toBe(true);
+  });
+
+  it("closing the screen hangs up", async () => {
+    const env = await inCall();
+    env.store.close();
+    await flush();
+    expect(reqs(env.socket, "call:hangup")).toHaveLength(1);
+    expect(env.store.get().phase).toBe("idle");
+  });
+
+  it("start calls exactly one person with audio only for a voice call", async () => {
+    const env = await openLoaded();
+    const starting = env.store.start("Gaber", "audio");
+    await flush();
+    expect(env.opened).toEqual([{ audio: true, video: false }]);
+    expect(argOf(reqs(env.socket, "call:start")[0])).toEqual({ logins: ["gaber"], kind: "audio" });
+    await answer(env.socket, "call:start", { ok: true, call: CALL, owner: OWNER });
+    await starting;
+    expect(env.store.get().active?.cam).toBe(false);
+  });
+
+  it("mute and camera off send call:state and stop the camera track", async () => {
+    const env = await inCall();
+    await push(env.socket, pair());
+    env.store.toggleMic();
+    await env.store.toggleCam();
+    await flush();
+    const states = reqs(env.socket, "call:state").map(argOf);
+    expect(states.at(-2)).toEqual({ call: CALL, mic: false, cam: true, screen: false });
+    expect(states.at(-1)).toEqual({ call: CALL, mic: false, cam: false, screen: false });
+    const video = env.peers[0]?.list.find((t) => t.kind === "video") as FakeTransceiver;
+    expect(video.track).toBeNull();
+    expect(env.streams[0]!.getAudioTracks()[0]!.enabled).toBe(false);
+  });
+
+  it("drops to 360p once the mesh reaches three peers", async () => {
+    const env = await inCall();
+    await push(env.socket, pair({ peers: 3 }));
+    const cam = env.streams[0]?.getVideoTracks()[0] as FakeTrack;
+    expect(cam.constraints).toEqual([VIDEO_LOW]);
+  });
+
+  it("screen share is a no-op where unsupported (iOS without the extension)", async () => {
+    const env = await inCall({ screen: false });
+    await env.store.toggleScreen();
+    expect(env.store.get().active?.screen).toBe(false);
+    expect(env.store.get().canShareScreen).toBe(false);
+  });
+
+  it("Android screen share replaces the video track, and screen-busy stops it", async () => {
+    const env = await inCall({ screen: true });
+    await push(env.socket, pair());
+    const sharing = env.store.toggleScreen();
+    await flush();
+    const n = reqs(env.socket, "call:state").length;
+    await answer(env.socket, "call:state", { ok: false, error: "screen-busy" }, n - 1);
+    await sharing;
+    expect(env.store.get().error).toBe("call.err.screen-busy");
+    const screen = env.streams[1]?.tracks[0] as FakeTrack;
+    expect(screen.stopped).toBe(true);
+
+    const again = env.store.toggleScreen();
+    await flush();
+    await answer(env.socket, "call:state", { ok: true }, reqs(env.socket, "call:state").length - 1);
+    await again;
+    const shared = env.streams[2]?.tracks[0] as FakeTrack;
+    const video = env.peers[0]?.list.find((t) => t.kind === "video") as FakeTransceiver;
+    expect(video.track).toBe(shared);
+    expect(env.store.get().active?.screen).toBe(true);
+    // The OS ending the capture restores the camera.
+    env.ended.get(shared)?.();
+    expect(video.track).toBe(env.streams[0]?.getVideoTracks()[0]);
+  });
+
+  it("setDnd stores the laptop's answer", async () => {
+    const env = await openLoaded();
+    const setting = env.store.setDnd(true);
+    await flush();
+    expect(argOf(reqs(env.socket, "call:setDnd")[0])).toEqual({ on: true });
+    await answer(env.socket, "call:setDnd", { ...STATUS, dnd: true });
+    await setting;
+    expect(env.store.get().dnd).toBe(true);
+  });
+});
+
+function socketHas(socket: FakeSocket, needle: string): boolean {
+  return socket.sent.some((s) => s.includes(needle) && s.includes("call:event"));
+}

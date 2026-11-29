@@ -14,6 +14,14 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const GOOGLE_SERVICES_FILE = "./google-services.json";
 const HAS_GOOGLE_SERVICES = existsSync(join(HERE, "google-services.json"));
 
+// Shared by expo-audio / the infoPlist and the react-native-webrtc plugin
+// (B2 calls): that plugin overwrites both Info.plist keys from its own
+// options, so all of them must carry the same text.
+const CAMERA_TEXT =
+  "Jarvis uses the camera to scan the pairing QR code shown by the desktop app and for video calls with your contacts. / يستخدم Jarvis الكاميرا لمسح رمز الاقتران المعروض في تطبيق سطح المكتب ولمكالمات الفيديو مع جهات اتصالك.";
+const MICROPHONE_TEXT =
+  "Jarvis uses the microphone to record what you say to it and for calls with your contacts. / يستخدم Jarvis الميكروفون لتسجيل ما تقوله له وللمكالمات مع جهات اتصالك.";
+
 const config: ExpoConfig = {
   name: "Jarvis",
   slug: "jarvis-mobile",
@@ -47,8 +55,7 @@ const config: ExpoConfig = {
     // Native config: takes effect only in a new EAS build.
     supportsTablet: true,
     infoPlist: {
-      NSCameraUsageDescription:
-        "Jarvis uses the camera to scan the pairing QR code shown by the desktop app. / يستخدم Jarvis الكاميرا لمسح رمز الاقتران المعروض في تطبيق سطح المكتب.",
+      NSCameraUsageDescription: CAMERA_TEXT,
       // iOS 14+: shown once, the first time the app dials the laptop over
       // the LAN. Without this key the OS still prompts, but with no
       // app-specific explanation — and App Review rejects that (final
@@ -64,6 +71,8 @@ const config: ExpoConfig = {
       backgroundColor: "#0B0D12",
     },
     permissions: ["CAMERA", "RECORD_AUDIO"],
+    // The react-native-webrtc plugin adds "draw over other apps"; calls never use it.
+    blockedPermissions: ["android.permission.SYSTEM_ALERT_WINDOW"],
     ...(HAS_GOOGLE_SERVICES ? { googleServicesFile: GOOGLE_SERVICES_FILE } : {}),
   },
   // Browser client (Task 12): a single-page app (one index.html, client-side
@@ -93,8 +102,7 @@ const config: ExpoConfig = {
         // Unlike NSCameraUsageDescription above, this string is not set
         // directly in `infoPlist`: the expo-audio config plugin writes it
         // into `NSMicrophoneUsageDescription` itself from this option.
-        microphonePermission:
-          "Jarvis uses the microphone to record what you say to it. / يستخدم Jarvis الميكروفون لتسجيل ما تقوله له.",
+        microphonePermission: MICROPHONE_TEXT,
         // Explicit, not left at the plugin's default `true`: the default
         // pushes `UIBackgroundModes: ["audio"]` into Info.plist and adds
         // `FOREGROUND_SERVICE`/`FOREGROUND_SERVICE_MEDIA_PLAYBACK` plus a
@@ -121,6 +129,12 @@ const config: ExpoConfig = {
         color: "#5CA3FF",
         icon: "./assets/notification-icon.png",
       },
+    ],
+    // B2 calls (src/lib/call-store.ts + native-webrtc.ts): native WebRTC.
+    // Native code — needs a new dev client / EAS build.
+    [
+      "@config-plugins/react-native-webrtc",
+      { cameraPermission: CAMERA_TEXT, microphonePermission: MICROPHONE_TEXT },
     ],
   ],
   extra: {

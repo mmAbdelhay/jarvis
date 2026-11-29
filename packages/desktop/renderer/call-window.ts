@@ -348,9 +348,18 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
       p.sentIce++;
       signal(p, { type: "ice", candidate: candidateOf(c) });
     };
+    // A track with no stream (react-native-webrtc sends no msid on its answer):
+    // gather this peer's tracks into one stream of our own.
+    let gathered: MediaStream | undefined;
     pc.ontrack = (ev) => {
-      const stream = ev.streams[0];
-      if (stream !== undefined) video.srcObject = stream;
+      let stream = ev.streams[0];
+      if (stream === undefined) {
+        if (typeof MediaStream === "undefined") return;
+        if (gathered === undefined) gathered = new MediaStream([ev.track]);
+        else if (!gathered.getTracks().includes(ev.track)) gathered.addTrack(ev.track);
+        stream = gathered;
+      }
+      if (video.srcObject !== stream) video.srcObject = stream;
     };
     pc.onconnectionstatechange = () => {
       if (pc.connectionState === "failed") failPeer(p);

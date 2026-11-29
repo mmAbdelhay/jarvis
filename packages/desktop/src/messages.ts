@@ -1703,6 +1703,8 @@ export const MESSAGES = {
       }
       case "reply":
         return language === "ar" ? "ردّ جارفيس على رسالتك." : "Jarvis replied to your message.";
+      case "call":
+        return language === "ar" ? "مكالمة واردة." : "Incoming call.";
     }
   },
   // The only `registered: false` text the laptop ever sends (PushRegisterResult,

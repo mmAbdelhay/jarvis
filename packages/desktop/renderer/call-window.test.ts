@@ -347,6 +347,31 @@ describe("accepting", () => {
 });
 
 describe("peer connections", () => {
+  it("shows a peer's stream, and gathers stream-less tracks (a phone's) into one", async () => {
+    vi.stubGlobal("MediaStream", FakeStream);
+    try {
+      const t = await accepted();
+      t.emit(pair(1));
+      await flush();
+      const pc = t.peers[0]!;
+      const remote = () =>
+        [...t.root.querySelectorAll("video")].map(
+          (v) => (v as unknown as { srcObject: FakeStream | null }).srcObject,
+        );
+      const audio = new FakeTrack("audio");
+      const video = new FakeTrack("video");
+      pc.ontrack!({ track: audio, streams: [] });
+      pc.ontrack!({ track: video, streams: [] });
+      const gathered = remote().find((s) => s?.tracks.includes(audio));
+      expect(gathered?.tracks).toEqual([audio, video]);
+      const own = new FakeStream([new FakeTrack("video")]);
+      pc.ontrack!({ track: own.tracks[0]!, streams: [own] });
+      expect(remote()).toContain(own);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("as offerer sends a signed-by-daemon offer and relays ICE", async () => {
     const t = await accepted();
     t.emit(pair(1));

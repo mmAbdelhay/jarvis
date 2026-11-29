@@ -2059,15 +2059,17 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
         : undefined;
   // The desktop notification, and an Expo push to paired phones when push is on.
   // `pushBody` defaults to the desktop text; the approval notice passes one without the action.
-  const notifyCollab = (body: string, pushBody: string = body): void => {
+  // `kind` lets a tap route somewhere (B2: "call" opens the phone's call screen).
+  const notifyCollab = (body: string, pushBody: string = body, kind?: "call"): void => {
     host.showNotification("Jarvis", body);
     if (!remoteAccess.pushSettings().enabled) return;
+    const data: Record<string, string> = kind === undefined ? {} : { kind };
     remoteAccess.sendPush(
       remoteAccess.pushTargets().map((target) => ({
         to: target.token,
         title: MESSAGES.pushTitle(target.language),
         body: pushBody,
-        data: {},
+        data,
         sound: "default" as const,
         priority: "high" as const,
         channelId: "jarvis",
@@ -2161,8 +2163,9 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     link: (mbox) => collabRef?.link(mbox) ?? Promise.reject(new Error("collab-not-ready")),
     iceServers: () => collabRef?.iceServers() ?? [],
     push: (event) => broadcast.send("call:event", event),
-    // The push text is "@login is calling" and nothing more (no call id, no kind).
-    notify: (body) => notifyCollab(body),
+    // The push text is "@login is calling" and nothing more (no call id or call kind); the
+    // payload's push kind "call" only makes a tap open the phone's call screen.
+    notify: (body) => notifyCollab(body, body, "call"),
     now: () => Date.now(),
     log: (line) => console.error(`[collab] ${line}`),
   });

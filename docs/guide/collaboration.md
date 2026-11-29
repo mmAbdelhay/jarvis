@@ -47,6 +47,25 @@ In **Settings → Collaboration**:
   approves. You must be signed in to add someone.
 - **Contacts** lists everyone, with **Remove** and **Block**.
 
+## Calls
+
+Voice, video and screen-share calls go directly between devices (WebRTC); the
+daemons only pass the setup messages, each signed by the device key.
+
+- **Desktop**: call an active contact from Settings → Collaboration. A call
+  rings every device you are signed in on; the first to answer takes it. Up to
+  4 people per call; video drops to 360p once there are 3 or more.
+- **Phone**: **Collaboration → Calls** lists incoming calls, your active
+  contacts and recent history. The phone calls one person at a time, voice
+  first; turn the camera on during the call. Leaving the screen or sending the
+  app to the background hangs up.
+- **Do not disturb** (the Calls settings section on the desktop, the switch on
+  the phone's Calls screen) declines every ring as "unavailable".
+- Screen share works on the desktop and on Android. iOS needs the ReplayKit
+  broadcast extension (off by default).
+- `react-native-webrtc` is native code: the phone needs a new development
+  build or EAS build before calls work; Expo Go cannot run it.
+
 ## Rendezvous
 
 Two Jarvis installs find each other through a small **rendezvous** relay. It

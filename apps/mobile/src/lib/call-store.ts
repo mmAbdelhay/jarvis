@@ -1,0 +1,1161 @@
+// B2 Task 3: the phone's half of a call. Media runs on the phone
+// (react-native-webrtc, behind the `CallMedia` adapter below so this file is
+// pure and unit-tested with a fake); signaling goes through the paired laptop
+// over the bridge (call:* channels, ruling R-B2-1). The laptop's daemon signs
+// and checks every DTLS fingerprint, so this file only ever sees verified SDP.
+//
+// The same rules as packages/desktop/renderer/call-window.ts, which this
+// mirrors:
+// - One peer connection per other member (a mesh of up to 4), each with one
+//   audio and one video transceiver, so camera on/off and screen share are a
+//   replaceTrack with no renegotiation.
+// - Pair/signal events carry an owner token; only the device that accepted or
+//   started the call acts on them (the phone and the desktop never both answer).
+// - Hanging up, the call ending, leaving the screen and the app going to the
+//   background all stop every track.
+// - Everything from the laptop is parsed field by field; display text is
+//   cleaned once, here.
+//
+// The phone imports no desktop/platform code: CallView and CallEvent mirror
+// packages/desktop/src/core/collab-calls.ts structurally.
+
+import type {
+  CallEndReason,
+  CallKind,
+  Contact,
+  IceCandidate,
+  MediaState,
+  MemberStatus,
+} from "@jarvis/core";
+import { type AppStateLike, clean, parseContacts } from "./collab-store";
+import type { MessageKey } from "./i18n";
+import type { RpcClient } from "./rpc-client";
+
+// ---- The WebRTC adapter (react-native-webrtc in the app, a fake in tests) ----
+
+export type VideoQuality = {
+  width: { ideal: number };
+  height: { ideal: number };
+  frameRate: { ideal: number; max: number };
+};
+
+export type RtcTrack = {
+  readonly kind: string;
+  enabled: boolean;
+  stop(): void;
+  applyConstraints?(constraints: VideoQuality): Promise<void>;
+};
+
+export type RtcStream = {
+  getTracks(): RtcTrack[];
+  getAudioTracks(): RtcTrack[];
+  getVideoTracks(): RtcTrack[];
+  addTrack(track: RtcTrack): void;
+  removeTrack(track: RtcTrack): void;
+  /** The handle an RTCView renders. */
+  toURL(): string;
+};
+
+export type RtcTransceiver = {
+  readonly kind: string;
+  setSendRecv(): void;
+  replaceTrack(track: RtcTrack | null): Promise<void>;
+  setStream?(stream: RtcStream): void;
+};
+
+export type RtcPeer = {
+  addTransceiver(kind: "audio" | "video", track: RtcTrack | undefined, stream?: RtcStream): void;
+  transceivers(): RtcTransceiver[];
+  createOffer(): Promise<string>;
+  createAnswer(): Promise<string>;
+  setLocal(type: "offer" | "answer", sdp: string): Promise<void>;
+  setRemote(type: "offer" | "answer", sdp: string): Promise<void>;
+  addIce(candidate: IceCandidate): Promise<void>;
+  close(): void;
+  onIce(fn: (candidate: IceCandidate) => void): void;
+  onTrack(fn: (track: RtcTrack, stream: RtcStream | undefined) => void): void;
+  onState(fn: (state: string) => void): void;
+};
+
+export type IceServerConfig = { urls: string | string[]; username?: string; credential?: string };
+
+export type CallMedia = {
+  getUserMedia(constraints: { audio: boolean; video: false | VideoQuality }): Promise<RtcStream>;
+  /** Android only (MediaProjection). */
+  getDisplayMedia(): Promise<RtcStream>;
+  canShareScreen(): boolean;
+  createPeer(iceServers: IceServerConfig[]): RtcPeer;
+  newStream(tracks: RtcTrack[]): RtcStream;
+  onEnded(track: RtcTrack, fn: () => void): void;
+};
+
+// ---- Wire shapes (mirroring collab-calls.ts) ----
+
+export type CallView = {
+  call: string;
+  kind: CallKind;
+  direction: "in" | "out";
+  self: string;
+  caller: string;
+  members: string[];
+  status: Record<string, MemberStatus>;
+  phase: "ringing" | "connected" | "ended";
+  owner?: string;
+  startedAt: number;
+  media: Record<string, MediaState>;
+};
+
+export type DeviceSignal =
+  | { type: "offer" | "answer"; sdp: string }
+  | { type: "ice"; candidate: IceCandidate };
+
+export type CallEvent =
+  | { type: "update"; call: CallView }
+  | {
+      type: "pair";
+      call: string;
+      owner: string;
+      with: string;
+      offerer: boolean;
+      sess?: string;
+      iceServers: IceServerConfig[];
+      peers: number;
+    }
+  | { type: "unpair"; call: string; owner: string; with: string }
+  | {
+      type: "signal";
+      call: string;
+      owner: string;
+      sess: string;
+      from: string;
+      signal: DeviceSignal;
+    }
+  | { type: "ended"; call: string; reason: CallEndReason }
+  | { type: "history" };
+
+export type CallHistoryRow = {
+  call: string;
+  direction: "in" | "out";
+  peer: string;
+  kind: CallKind;
+  outcome: CallEndReason;
+  startedAt: number;
+  endedAt: number;
+};
+
+export type CallError =
+  | "not-signed-in"
+  | "not-a-contact"
+  | "busy"
+  | "unknown-call"
+  | "not-owner"
+  | "bad-state"
+  | "unknown-session"
+  | "bad-sdp"
+  | "ice-limit"
+  | "screen-busy";
+
+/** R-B2-2: 720p/30 by default, 360p once the mesh has 3 or more peers. */
+export const VIDEO_HD: VideoQuality = {
+  width: { ideal: 1280 },
+  height: { ideal: 720 },
+  frameRate: { ideal: 30, max: 30 },
+};
+export const VIDEO_LOW: VideoQuality = {
+  width: { ideal: 640 },
+  height: { ideal: 360 },
+  frameRate: { ideal: 30, max: 30 },
+};
+const LOW_AT_PEERS = 3;
+/** The daemon's own caps; sending more would only be refused. */
+export const MAX_ICE = 64;
+const MAX_SDP_BYTES = 64 * 1024;
+const MAX_ICE_BYTES = 2 * 1024;
+const MAX_BUFFERED = 64;
+const MAX_MEMBERS = 4;
+const MAX_ICE_SERVERS = 8;
+const MAX_URL_LENGTH = 512;
+export const HISTORY_SHOWN = 20;
+export const BANNER_MS = 5_000;
+
+const CALL_ID_RE = /^[A-Za-z0-9_-]{22}$/;
+const LOGIN_RE = /^[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){0,38}$/;
+const ICE_URL_RE = /^(stun|stuns|turn|turns):[^\s]+$/;
+const END_REASONS = new Set<string>([
+  "completed",
+  "cancelled",
+  "declined",
+  "missed",
+  "no-answer",
+  "busy",
+  "failed",
+]);
+const MEMBER_STATUSES = new Set<string>(["ringing", "joined", "declined", "left", "missed"]);
+const CALL_ERRORS = new Set<string>([
+  "not-signed-in",
+  "not-a-contact",
+  "busy",
+  "unknown-call",
+  "not-owner",
+  "bad-state",
+  "unknown-session",
+  "bad-sdp",
+  "ice-limit",
+  "screen-busy",
+]);
+
+export const END_KEY: Record<CallEndReason, MessageKey> = {
+  completed: "call.end.completed",
+  cancelled: "call.end.cancelled",
+  declined: "call.end.declined",
+  missed: "call.end.missed",
+  "no-answer": "call.end.no-answer",
+  busy: "call.end.busy",
+  failed: "call.end.failed",
+};
+
+export const ERROR_KEY: Record<CallError, MessageKey> = {
+  "not-signed-in": "call.err.not-signed-in",
+  "not-a-contact": "call.err.not-a-contact",
+  busy: "call.err.busy",
+  "unknown-call": "call.err.unknown-call",
+  "not-owner": "call.err.not-owner",
+  "bad-state": "call.err.bad-state",
+  "unknown-session": "call.err.unknown-session",
+  "bad-sdp": "call.err.setup",
+  "ice-limit": "call.err.setup",
+  "screen-busy": "call.err.screen-busy",
+};
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+const isCallId = (v: unknown): v is string => typeof v === "string" && CALL_ID_RE.test(v);
+const isLogin = (v: unknown): v is string => typeof v === "string" && LOGIN_RE.test(v);
+const isTime = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0;
+const utf8Length = (s: string): number => new TextEncoder().encode(s).length;
+
+function parseMedia(v: unknown): MediaState | undefined {
+  if (!isRecord(v)) return undefined;
+  const { mic, cam, screen } = v;
+  if (typeof mic !== "boolean" || typeof cam !== "boolean" || typeof screen !== "boolean")
+    return undefined;
+  return { mic, cam, screen };
+}
+
+export function parseCallView(v: unknown): CallView | undefined {
+  if (!isRecord(v) || !isCallId(v.call)) return undefined;
+  if (v.kind !== "audio" && v.kind !== "video") return undefined;
+  if (v.direction !== "in" && v.direction !== "out") return undefined;
+  if (v.phase !== "ringing" && v.phase !== "connected" && v.phase !== "ended") return undefined;
+  if (!isLogin(v.self) || !isLogin(v.caller) || !isTime(v.startedAt)) return undefined;
+  if (!Array.isArray(v.members) || v.members.length < 2 || v.members.length > MAX_MEMBERS)
+    return undefined;
+  const members: string[] = [];
+  for (const m of v.members) {
+    if (!isLogin(m) || members.includes(m)) return undefined;
+    members.push(m);
+  }
+  if (v.owner !== undefined && !isCallId(v.owner)) return undefined;
+  if (!isRecord(v.status) || !isRecord(v.media)) return undefined;
+  const status: Record<string, MemberStatus> = Object.create(null);
+  for (const m of members) {
+    const s = v.status[m];
+    if (s !== undefined && (typeof s !== "string" || !MEMBER_STATUSES.has(s))) return undefined;
+    if (s !== undefined) status[m] = s as MemberStatus;
+  }
+  const media: Record<string, MediaState> = Object.create(null);
+  for (const m of members) {
+    if (v.media[m] === undefined) continue;
+    const parsed = parseMedia(v.media[m]);
+    if (!parsed) return undefined;
+    media[m] = parsed;
+  }
+  return {
+    call: v.call,
+    kind: v.kind,
+    direction: v.direction,
+    self: v.self,
+    caller: v.caller,
+    members,
+    status,
+    phase: v.phase,
+    ...(v.owner === undefined ? {} : { owner: v.owner }),
+    startedAt: v.startedAt,
+    media,
+  };
+}
+
+function parseIceServers(v: unknown): IceServerConfig[] | undefined {
+  if (!Array.isArray(v) || v.length > MAX_ICE_SERVERS) return undefined;
+  const out: IceServerConfig[] = [];
+  for (const s of v) {
+    if (!isRecord(s)) return undefined;
+    const urls = Array.isArray(s.urls) ? s.urls : [s.urls];
+    if (urls.length === 0 || urls.length > MAX_ICE_SERVERS) return undefined;
+    for (const u of urls) {
+      if (typeof u !== "string" || u.length > MAX_URL_LENGTH || !ICE_URL_RE.test(u))
+        return undefined;
+    }
+    for (const k of ["username", "credential"] as const) {
+      const x = s[k];
+      if (x !== undefined && (typeof x !== "string" || x.length > MAX_URL_LENGTH)) return undefined;
+    }
+    out.push({
+      urls: Array.isArray(s.urls) ? [...(urls as string[])] : (s.urls as string),
+      ...(typeof s.username === "string" ? { username: s.username } : {}),
+      ...(typeof s.credential === "string" ? { credential: s.credential } : {}),
+    });
+  }
+  return out;
+}
+
+function parseCandidate(v: unknown): IceCandidate | undefined {
+  if (!isRecord(v) || typeof v.candidate !== "string") return undefined;
+  if (utf8Length(v.candidate) > MAX_ICE_BYTES) return undefined;
+  const sdpMid = v.sdpMid ?? null;
+  const sdpMLineIndex = v.sdpMLineIndex ?? null;
+  if (sdpMid !== null && (typeof sdpMid !== "string" || sdpMid.length > 64)) return undefined;
+  if (
+    sdpMLineIndex !== null &&
+    (typeof sdpMLineIndex !== "number" ||
+      !Number.isInteger(sdpMLineIndex) ||
+      sdpMLineIndex < 0 ||
+      sdpMLineIndex > 255)
+  )
+    return undefined;
+  const frag = v.usernameFragment;
+  if (frag !== undefined && frag !== null && (typeof frag !== "string" || frag.length > 256))
+    return undefined;
+  return {
+    candidate: v.candidate,
+    sdpMid,
+    sdpMLineIndex,
+    ...(typeof frag === "string" ? { usernameFragment: frag } : {}),
+  };
+}
+
+function parseSignal(v: unknown): DeviceSignal | undefined {
+  if (!isRecord(v)) return undefined;
+  if (v.type === "offer" || v.type === "answer") {
+    if (typeof v.sdp !== "string" || v.sdp === "" || utf8Length(v.sdp) > MAX_SDP_BYTES)
+      return undefined;
+    return { type: v.type, sdp: v.sdp };
+  }
+  if (v.type === "ice") {
+    const candidate = parseCandidate(v.candidate);
+    return candidate ? { type: "ice", candidate } : undefined;
+  }
+  return undefined;
+}
+
+export function parseCallEvent(v: unknown): CallEvent | undefined {
+  if (!isRecord(v)) return undefined;
+  switch (v.type) {
+    case "update": {
+      const call = parseCallView(v.call);
+      return call ? { type: "update", call } : undefined;
+    }
+    case "pair": {
+      if (!isCallId(v.call) || !isCallId(v.owner) || !isLogin(v.with)) return undefined;
+      if (typeof v.offerer !== "boolean") return undefined;
+      if (v.sess !== undefined && !isCallId(v.sess)) return undefined;
+      const peers = v.peers;
+      if (
+        typeof peers !== "number" ||
+        !Number.isInteger(peers) ||
+        peers < 1 ||
+        peers >= MAX_MEMBERS
+      )
+        return undefined;
+      const iceServers = parseIceServers(v.iceServers);
+      if (!iceServers) return undefined;
+      return {
+        type: "pair",
+        call: v.call,
+        owner: v.owner,
+        with: v.with,
+        offerer: v.offerer,
+        ...(v.sess === undefined ? {} : { sess: v.sess }),
+        iceServers,
+        peers,
+      };
+    }
+    case "unpair":
+      if (!isCallId(v.call) || !isCallId(v.owner) || !isLogin(v.with)) return undefined;
+      return { type: "unpair", call: v.call, owner: v.owner, with: v.with };
+    case "signal": {
+      if (!isCallId(v.call) || !isCallId(v.owner) || !isCallId(v.sess) || !isLogin(v.from))
+        return undefined;
+      const signal = parseSignal(v.signal);
+      if (!signal) return undefined;
+      return { type: "signal", call: v.call, owner: v.owner, sess: v.sess, from: v.from, signal };
+    }
+    case "ended":
+      if (!isCallId(v.call) || typeof v.reason !== "string" || !END_REASONS.has(v.reason))
+        return undefined;
+      return { type: "ended", call: v.call, reason: v.reason as CallEndReason };
+    case "history":
+      return { type: "history" };
+    default:
+      return undefined;
+  }
+}
+
+function parseHistory(v: unknown): CallHistoryRow[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const out: CallHistoryRow[] = [];
+  for (const r of v.slice(0, HISTORY_SHOWN)) {
+    if (
+      !isRecord(r) ||
+      !isCallId(r.call) ||
+      (r.direction !== "in" && r.direction !== "out") ||
+      !isLogin(r.peer) ||
+      (r.kind !== "audio" && r.kind !== "video") ||
+      typeof r.outcome !== "string" ||
+      !END_REASONS.has(r.outcome) ||
+      !isTime(r.startedAt) ||
+      !isTime(r.endedAt)
+    )
+      continue;
+    out.push({
+      call: r.call,
+      direction: r.direction,
+      peer: r.peer,
+      kind: r.kind,
+      outcome: r.outcome as CallEndReason,
+      startedAt: r.startedAt,
+      endedAt: r.endedAt,
+    });
+  }
+  return out;
+}
+
+/** `call:status`. A malformed call or history row is dropped, not the whole status. */
+export function parseCallStatus(
+  v: unknown,
+): { dnd: boolean; calls: CallView[]; history: CallHistoryRow[] } | undefined {
+  if (!isRecord(v) || typeof v.dnd !== "boolean" || !Array.isArray(v.calls)) return undefined;
+  const calls: CallView[] = [];
+  for (const c of v.calls.slice(0, 16)) {
+    const parsed = parseCallView(c);
+    if (parsed) calls.push(parsed);
+  }
+  return { dnd: v.dnd, calls, history: parseHistory(v.history) ?? [] };
+}
+
+type StartResult = { ok: true; call: string; owner: string } | { ok: false; error: CallError };
+
+function parseStartResult(v: unknown): StartResult {
+  if (isRecord(v) && v.ok === true && isCallId(v.call) && isCallId(v.owner))
+    return { ok: true, call: v.call, owner: v.owner };
+  if (isRecord(v) && v.ok === false && typeof v.error === "string" && CALL_ERRORS.has(v.error))
+    return { ok: false, error: v.error as CallError };
+  return { ok: false, error: "bad-state" };
+}
+
+// ---- The store ----
+
+export type PeerView = {
+  login: string;
+  /** RTCView handle for this member's video, once a track arrived. */
+  url?: string;
+  state: "connecting" | "connected" | "failed";
+  media?: MediaState;
+};
+
+export type ActiveCall = {
+  call: string;
+  kind: CallKind;
+  mic: boolean;
+  cam: boolean;
+  screen: boolean;
+  localUrl?: string;
+  /** Members other than this user, with their status from the laptop. */
+  members: { login: string; status?: MemberStatus }[];
+  phase: CallView["phase"];
+  peers: PeerView[];
+};
+
+/** `others`: the members besides the caller and this user (a group call). */
+export type IncomingCall = { call: string; kind: CallKind; caller: string; others: string[] };
+
+export type CallContact = { login: string; displayLogin: string; name?: string };
+
+export type CallScreenState = {
+  phase: "idle" | "loading" | "ready";
+  dnd: boolean;
+  incoming: IncomingCall[];
+  active?: ActiveCall;
+  contacts: CallContact[];
+  history: CallHistoryRow[];
+  /** A start/accept is in flight. */
+  pending: boolean;
+  error?: MessageKey;
+  banner?: MessageKey;
+  canShareScreen: boolean;
+};
+
+export type CallStore = {
+  get(): CallScreenState;
+  subscribe(fn: (state: CallScreenState) => void): () => void;
+  open(): void;
+  close(): void;
+  refresh(): void;
+  start(login: string, kind: CallKind): Promise<void>;
+  accept(call: string): Promise<void>;
+  decline(call: string): Promise<void>;
+  hangup(): void;
+  toggleMic(): void;
+  toggleCam(): Promise<void>;
+  toggleScreen(): Promise<void>;
+  setDnd(on: boolean): Promise<void>;
+};
+
+type Peer = {
+  with: string;
+  offerer: boolean;
+  sess?: string;
+  pc: RtcPeer;
+  remoteSet: boolean;
+  pendingIce: IceCandidate[];
+  sentIce: number;
+  chain: Promise<void>;
+  remote?: RtcStream;
+  state: PeerView["state"];
+};
+
+type Active = { call: string; owner: string; kind: CallKind };
+
+const noop = (): void => {};
+
+export function createCallStore(deps: {
+  client: RpcClient;
+  media: CallMedia;
+  appState?: AppStateLike;
+  setTimeout?: (fn: () => void, ms: number) => unknown;
+  clearTimeout?: (handle: unknown) => void;
+}): CallStore {
+  const { client, media } = deps;
+  const startTimer = deps.setTimeout ?? ((fn, ms) => setTimeout(fn, ms));
+  const stopTimer = deps.clearTimeout ?? ((h) => clearTimeout(h as ReturnType<typeof setTimeout>));
+  const listeners = new Set<(state: CallScreenState) => void>();
+  const views = new Map<string, CallView>();
+  const peers = new Map<string, Peer>();
+  let contacts: CallContact[] = [];
+  let history: CallHistoryRow[] = [];
+  let dnd = false;
+  let phase: CallScreenState["phase"] = "idle";
+  let error: MessageKey | undefined;
+  let banner: MessageKey | undefined;
+  let bannerTimer: unknown;
+  let active: Active | undefined;
+  let pending = 0;
+  let buffered: CallEvent[] = [];
+  let local: RtcStream | undefined;
+  let camTrack: RtcTrack | undefined;
+  let screenTrack: RtcTrack | undefined;
+  let mic = false;
+  let cam = false;
+  let low = false;
+  let visible = false;
+  let attached = false;
+  let generation = 0;
+  let unsubscribePush: (() => void) | undefined;
+  let unsubscribeState: (() => void) | undefined;
+  let appStateSub: { remove(): void } | undefined;
+  let state = snapshot();
+
+  function snapshot(): CallScreenState {
+    const incoming: IncomingCall[] = [];
+    for (const v of views.values()) {
+      if (
+        v.direction === "in" &&
+        v.phase === "ringing" &&
+        v.owner === undefined &&
+        v.status[v.self] === "ringing" &&
+        v.call !== active?.call
+      )
+        incoming.push({
+          call: v.call,
+          kind: v.kind,
+          caller: v.caller,
+          others: v.members.filter((m) => m !== v.caller && m !== v.self),
+        });
+    }
+    let activeView: ActiveCall | undefined;
+    if (active !== undefined) {
+      const v = views.get(active.call);
+      const others = v ? v.members.filter((m) => m !== v.self) : [];
+      activeView = {
+        call: active.call,
+        kind: active.kind,
+        mic,
+        cam,
+        screen: screenTrack !== undefined,
+        ...(local === undefined || camTrack === undefined ? {} : { localUrl: local.toURL() }),
+        members: others.map((login) => ({
+          login,
+          ...(v?.status[login] === undefined ? {} : { status: v.status[login] }),
+        })),
+        phase: v?.phase ?? "ringing",
+        peers: [...peers.values()].map((p) => ({
+          login: p.with,
+          ...(p.remote === undefined ? {} : { url: p.remote.toURL() }),
+          state: p.state,
+          ...(v?.media[p.with] === undefined ? {} : { media: v.media[p.with] }),
+        })),
+      };
+    }
+    return {
+      phase,
+      dnd,
+      incoming,
+      ...(activeView === undefined ? {} : { active: activeView }),
+      contacts,
+      history,
+      pending: pending > 0,
+      ...(error === undefined ? {} : { error }),
+      ...(banner === undefined ? {} : { banner }),
+      canShareScreen: media.canShareScreen(),
+    };
+  }
+
+  function emit(): void {
+    state = snapshot();
+    for (const fn of [...listeners]) fn(state);
+  }
+
+  function setError(key: MessageKey | undefined): void {
+    error = key;
+    emit();
+  }
+
+  function showBanner(key: MessageKey): void {
+    banner = key;
+    if (bannerTimer !== undefined) stopTimer(bannerTimer);
+    bannerTimer = startTimer(() => {
+      banner = undefined;
+      bannerTimer = undefined;
+      emit();
+    }, BANNER_MS);
+  }
+
+  const call = (channel: string, arg?: unknown) =>
+    client.call(channel, arg === undefined ? [] : [arg], { whenNotOpen: "reject" });
+
+  const stopStream = (s: RtcStream | undefined): void => {
+    for (const t of s?.getTracks() ?? []) t.stop();
+  };
+
+  // ---- Loading and subscriptions ----
+
+  function attach(): void {
+    if (!visible || attached) return;
+    attached = true;
+    generation += 1;
+    unsubscribePush = client.onPush("call:event", (payload) => {
+      const e = parseCallEvent(payload);
+      if (e) onEvent(e);
+    });
+    client.subscribe("call:event");
+    unsubscribeState = client.onState((s) => {
+      if (s === "open") loadAll();
+    });
+    loadAll();
+  }
+
+  function detach(): void {
+    if (!attached) return;
+    attached = false;
+    generation += 1;
+    client.unsubscribe("call:event");
+    unsubscribePush?.();
+    unsubscribeState?.();
+    unsubscribePush = undefined;
+    unsubscribeState = undefined;
+  }
+
+  function loadAll(): void {
+    const gen = generation;
+    error = undefined;
+    void Promise.all([
+      call("call:status").then((r) => {
+        if (!attached || gen !== generation) return;
+        const status = r.ok ? parseCallStatus(r.value) : undefined;
+        if (!status) {
+          error = "call.err.load";
+          return;
+        }
+        dnd = status.dnd;
+        history = status.history;
+        views.clear();
+        for (const v of status.calls) views.set(v.call, v);
+      }),
+      call("collab:contacts").then((r) => {
+        if (!attached || gen !== generation || !r.ok) return;
+        const parsed = parseContacts(r.value);
+        if (parsed) contacts = activeContacts(parsed);
+      }),
+    ]).then(() => {
+      if (!attached || gen !== generation) return;
+      phase = "ready";
+      emit();
+    });
+  }
+
+  function activeContacts(list: Contact[]): CallContact[] {
+    return list
+      .filter((c) => c.state === "active" && isLogin(c.login.toLowerCase()))
+      .map((c) => ({
+        login: c.login.toLowerCase(),
+        displayLogin: clean(c.displayLogin),
+        ...(c.name === undefined ? {} : { name: c.name }),
+      }));
+  }
+
+  function refreshHistory(): void {
+    const gen = generation;
+    void call("call:status").then((r) => {
+      if (!attached || gen !== generation || !r.ok) return;
+      const status = parseCallStatus(r.value);
+      if (!status) return;
+      history = status.history;
+      dnd = status.dnd;
+      emit();
+    });
+  }
+
+  // ---- Media ----
+
+  async function openMedia(audio: boolean, video: boolean): Promise<RtcStream | undefined> {
+    try {
+      return await media.getUserMedia({
+        audio,
+        video: video ? (low ? VIDEO_LOW : VIDEO_HD) : false,
+      });
+    } catch {
+      setError(video ? "call.err.permission" : "call.err.permissionAudio");
+      return undefined;
+    }
+  }
+
+  function sendState(): void {
+    if (active === undefined) return;
+    void call("call:state", {
+      call: active.call,
+      mic,
+      cam,
+      screen: screenTrack !== undefined,
+    }).catch(noop);
+  }
+
+  function join(callId: string, owner: string, kind: CallKind, stream: RtcStream): void {
+    local = stream;
+    camTrack = stream.getVideoTracks()[0];
+    mic = stream.getAudioTracks().length > 0;
+    cam = camTrack !== undefined;
+    active = { call: callId, owner, kind };
+    const held = buffered;
+    buffered = [];
+    for (const e of held) onEvent(e);
+    sendState();
+  }
+
+  async function begin(kind: CallKind, run: () => Promise<StartResult>): Promise<void> {
+    if (active !== undefined || pending > 0) return;
+    pending++;
+    error = undefined;
+    emit();
+    try {
+      const stream = await openMedia(true, kind === "video");
+      if (stream === undefined) return;
+      let r: StartResult;
+      try {
+        r = await run();
+      } catch {
+        r = { ok: false, error: "bad-state" };
+      }
+      if (!r.ok || !visible) {
+        stopStream(stream);
+        buffered = [];
+        if (!r.ok) error = ERROR_KEY[r.error];
+        return;
+      }
+      join(r.call, r.owner, kind, stream);
+    } finally {
+      pending--;
+      if (pending === 0) buffered = [];
+      emit();
+    }
+  }
+
+  function closePeer(p: Peer): void {
+    try {
+      p.pc.close();
+    } catch {
+      // Already closed.
+    }
+  }
+
+  function teardown(): void {
+    for (const p of peers.values()) closePeer(p);
+    peers.clear();
+    stopStream(local);
+    camTrack?.stop();
+    screenTrack?.stop();
+    local = undefined;
+    camTrack = undefined;
+    screenTrack = undefined;
+    mic = false;
+    cam = false;
+    low = false;
+    active = undefined;
+    buffered = [];
+  }
+
+  function hangup(): void {
+    if (active === undefined) return;
+    const callId = active.call;
+    teardown();
+    emit();
+    void call("call:hangup", { call: callId }).catch(noop);
+  }
+
+  function sendVideo(track: RtcTrack | null): void {
+    for (const p of peers.values()) {
+      for (const t of p.pc.transceivers()) {
+        if (t.kind === "video") void t.replaceTrack(track).catch(noop);
+      }
+    }
+  }
+
+  function setQuality(count: number): void {
+    const want = count >= LOW_AT_PEERS;
+    if (want === low) return;
+    low = want;
+    void camTrack?.applyConstraints?.(low ? VIDEO_LOW : VIDEO_HD).catch(noop);
+  }
+
+  function failPeer(p: Peer): void {
+    p.state = "failed";
+    emit();
+  }
+
+  function signal(p: Peer, payload: DeviceSignal): void {
+    if (active === undefined || p.sess === undefined) return;
+    void call("call:signal", { call: active.call, sess: p.sess, payload }).catch(noop);
+  }
+
+  async function flushIce(p: Peer): Promise<void> {
+    const queued = p.pendingIce;
+    p.pendingIce = [];
+    for (const c of queued) await p.pc.addIce(c);
+  }
+
+  function onPair(e: Extract<CallEvent, { type: "pair" }>): void {
+    const old = peers.get(e.with);
+    if (old !== undefined) closePeer(old);
+    const pc = media.createPeer(e.iceServers);
+    const p: Peer = {
+      with: e.with,
+      offerer: e.offerer,
+      ...(e.sess !== undefined ? { sess: e.sess } : {}),
+      pc,
+      remoteSet: false,
+      pendingIce: [],
+      sentIce: 0,
+      chain: Promise.resolve(),
+      state: "connecting",
+    };
+    peers.set(e.with, p);
+    pc.onIce((c) => {
+      if (peers.get(p.with) !== p || c.candidate === "" || p.sentIce >= MAX_ICE) return;
+      p.sentIce++;
+      signal(p, { type: "ice", candidate: c });
+    });
+    pc.onTrack((track, stream) => {
+      if (peers.get(p.with) !== p) return;
+      // An answerer that can't set its stream ids sends tracks with none: collect them here.
+      if (stream !== undefined) p.remote = stream;
+      else if (p.remote === undefined) p.remote = media.newStream([track]);
+      else p.remote.addTrack(track);
+      emit();
+    });
+    pc.onState((s) => {
+      if (peers.get(p.with) !== p) return;
+      if (s === "failed") failPeer(p);
+      else if (s === "connected") {
+        p.state = "connected";
+        emit();
+      }
+    });
+    setQuality(Math.max(e.peers, peers.size));
+    if (e.offerer) {
+      const audio = local?.getAudioTracks()[0];
+      const video = screenTrack ?? camTrack;
+      pc.addTransceiver("audio", audio, local);
+      pc.addTransceiver("video", video, local);
+      p.chain = p.chain
+        .then(async () => {
+          const sdp = await pc.createOffer();
+          await pc.setLocal("offer", sdp);
+          signal(p, { type: "offer", sdp });
+        })
+        .catch(() => failPeer(p));
+    }
+    emit();
+  }
+
+  async function answer(p: Peer, sdp: string): Promise<void> {
+    await p.pc.setRemote("offer", sdp);
+    p.remoteSet = true;
+    const audio = local?.getAudioTracks()[0];
+    const video = screenTrack ?? camTrack;
+    for (const t of p.pc.transceivers()) {
+      t.setSendRecv();
+      const track = t.kind === "audio" ? audio : t.kind === "video" ? video : undefined;
+      if (track !== undefined) await t.replaceTrack(track);
+      if (local !== undefined) t.setStream?.(local);
+    }
+    const ans = await p.pc.createAnswer();
+    await p.pc.setLocal("answer", ans);
+    signal(p, { type: "answer", sdp: ans });
+    await flushIce(p);
+  }
+
+  function onSignal(e: Extract<CallEvent, { type: "signal" }>): void {
+    const p = peers.get(e.from);
+    if (p === undefined) return;
+    const s = e.signal;
+    p.chain = p.chain
+      .then(async () => {
+        if (s.type === "ice") {
+          if (p.sess !== undefined && e.sess !== p.sess) return;
+          if (p.remoteSet) await p.pc.addIce(s.candidate);
+          else if (p.pendingIce.length < MAX_ICE) p.pendingIce.push(s.candidate);
+        } else if (s.type === "offer") {
+          if (p.offerer || p.remoteSet) return;
+          p.sess = e.sess;
+          await answer(p, s.sdp);
+        } else {
+          if (!p.offerer || p.remoteSet || e.sess !== p.sess) return;
+          await p.pc.setRemote("answer", s.sdp);
+          p.remoteSet = true;
+          await flushIce(p);
+        }
+      })
+      .catch(() => failPeer(p));
+  }
+
+  function onUnpair(e: Extract<CallEvent, { type: "unpair" }>): void {
+    const p = peers.get(e.with);
+    if (p === undefined) return;
+    closePeer(p);
+    peers.delete(e.with);
+    setQuality(peers.size);
+    emit();
+  }
+
+  function onEvent(e: CallEvent): void {
+    if (!attached) return;
+    switch (e.type) {
+      case "update":
+        if (e.call.phase === "ended") views.delete(e.call.call);
+        else views.set(e.call.call, e.call);
+        emit();
+        return;
+      case "pair":
+      case "unpair":
+      case "signal":
+        if (active === undefined || e.owner !== active.owner || e.call !== active.call) {
+          if (pending > 0 && buffered.length < MAX_BUFFERED) buffered.push(e);
+          return;
+        }
+        if (e.type === "pair") onPair(e);
+        else if (e.type === "unpair") onUnpair(e);
+        else onSignal(e);
+        return;
+      case "ended":
+        views.delete(e.call);
+        if (active?.call === e.call) {
+          teardown();
+          showBanner(END_KEY[e.reason]);
+        }
+        emit();
+        return;
+      case "history":
+        refreshHistory();
+        return;
+    }
+  }
+
+  function onAppState(next: string): void {
+    if (next === "active") {
+      attach();
+      return;
+    }
+    // "inactive" is transient on iOS (Control Center, an incoming phone call): keep going.
+    if (next !== "background") return;
+    // No background calling in v1: the OS would suspend the media and the bridge anyway.
+    hangup();
+    detach();
+  }
+
+  return {
+    get: () => state,
+    subscribe(fn) {
+      listeners.add(fn);
+      return () => {
+        listeners.delete(fn);
+      };
+    },
+    open() {
+      if (visible) return;
+      visible = true;
+      phase = "loading";
+      emit();
+      appStateSub = deps.appState?.addEventListener("change", onAppState);
+      attach();
+    },
+    close() {
+      if (!visible) return;
+      hangup();
+      detach();
+      visible = false;
+      appStateSub?.remove();
+      appStateSub = undefined;
+      if (bannerTimer !== undefined) stopTimer(bannerTimer);
+      bannerTimer = undefined;
+      banner = undefined;
+      phase = "idle";
+      emit();
+    },
+    refresh() {
+      if (attached) loadAll();
+    },
+    start(login, kind) {
+      const target = login.toLowerCase();
+      if (!isLogin(target)) return Promise.resolve();
+      return begin(kind, async () =>
+        call("call:start", { logins: [target], kind }).then((r) =>
+          r.ok ? parseStartResult(r.value) : { ok: false, error: "bad-state" },
+        ),
+      );
+    },
+    accept(callId) {
+      const v = views.get(callId);
+      if (v === undefined) return Promise.resolve();
+      return begin(v.kind, async () =>
+        call("call:accept", { call: callId }).then((r) =>
+          r.ok ? parseStartResult(r.value) : { ok: false, error: "bad-state" },
+        ),
+      );
+    },
+    async decline(callId) {
+      if (!isCallId(callId)) return;
+      const r = await call("call:decline", { call: callId });
+      if (!r.ok) setError("call.err.bad-state");
+    },
+    hangup,
+    toggleMic() {
+      const t = local?.getAudioTracks()[0];
+      if (t === undefined) return;
+      mic = !mic;
+      t.enabled = mic;
+      sendState();
+      emit();
+    },
+    async toggleCam() {
+      if (active === undefined) return;
+      if (cam && camTrack !== undefined) {
+        const t = camTrack;
+        t.stop();
+        local?.removeTrack(t);
+        camTrack = undefined;
+        cam = false;
+        if (screenTrack === undefined) sendVideo(null);
+        sendState();
+        emit();
+        return;
+      }
+      const s = await openMedia(false, true);
+      const t = s?.getVideoTracks()[0];
+      if (t === undefined) return;
+      if (active === undefined) {
+        t.stop();
+        return;
+      }
+      camTrack = t;
+      local?.addTrack(t);
+      cam = true;
+      error = undefined;
+      if (screenTrack === undefined) sendVideo(t);
+      sendState();
+      emit();
+    },
+    async toggleScreen() {
+      if (active === undefined || !media.canShareScreen()) return;
+      if (screenTrack !== undefined) {
+        screenTrack.stop();
+        screenTrack = undefined;
+        sendVideo(camTrack ?? null);
+        sendState();
+        emit();
+        return;
+      }
+      error = undefined;
+      let track: RtcTrack | undefined;
+      try {
+        track = (await media.getDisplayMedia()).getVideoTracks()[0];
+      } catch {
+        track = undefined;
+      }
+      if (track === undefined) {
+        setError("call.err.screen");
+        return;
+      }
+      if (active === undefined) {
+        track.stop();
+        return;
+      }
+      const r = await call("call:state", { call: active.call, mic, cam, screen: true });
+      const ok = r.ok && isRecord(r.value) && r.value.ok === true;
+      if (!ok) {
+        track.stop();
+        const code = r.ok && isRecord(r.value) ? r.value.error : undefined;
+        setError(
+          typeof code === "string" && CALL_ERRORS.has(code)
+            ? ERROR_KEY[code as CallError]
+            : "call.err.screen",
+        );
+        return;
+      }
+      if (active === undefined) {
+        track.stop();
+        return;
+      }
+      const shared = track;
+      screenTrack = shared;
+      media.onEnded(shared, () => {
+        if (screenTrack !== shared) return;
+        screenTrack = undefined;
+        sendVideo(camTrack ?? null);
+        sendState();
+        emit();
+      });
+      sendVideo(shared);
+      emit();
+    },
+    async setDnd(on) {
+      const r = await call("call:setDnd", { on });
+      const status = r.ok ? parseCallStatus(r.value) : undefined;
+      if (!status) {
+        setError("call.err.dnd");
+        return;
+      }
+      dnd = status.dnd;
+      emit();
+    },
+  };
+}

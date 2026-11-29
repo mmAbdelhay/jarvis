@@ -1,4 +1,4 @@
-import { useFocusEffect } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useMemo, useState } from "react";
 import {
   AppState,
@@ -49,6 +49,7 @@ function statusLine(state: CollabState, language: Language): string {
 function CollabScreen() {
   const language = useLanguage();
   const client = useRpcClient();
+  const router = useRouter();
   const store = useMemo(() => createCollabStore({ client, appState: AppState }), [client]);
   const [view, setView] = useState<CollabState>(store.get());
   const [refreshing, setRefreshing] = useState(false);
@@ -136,7 +137,16 @@ function CollabScreen() {
         </Text>
       )}
 
-      <Text style={styles.sectionTitle}>{t(language, "collab.contacts")}</Text>
+      <View style={styles.contactRow}>
+        <Text style={[styles.sectionTitle, styles.grow]}>{t(language, "collab.contacts")}</Text>
+        <TouchableOpacity
+          style={styles.button}
+          onPress={() => router.push("/call")}
+          accessibilityRole="button"
+        >
+          <Text style={styles.buttonText}>{t(language, "collab.calls")}</Text>
+        </TouchableOpacity>
+      </View>
       {view.contacts.map((c) => {
         const online = view.presence[c.login] === "online";
         return (
@@ -230,6 +240,7 @@ const styles = StyleSheet.create({
     gap: theme.spacing.sm,
   },
   contactRow: { flexDirection: "row", alignItems: "center", gap: theme.spacing.sm },
+  grow: { flexGrow: 1 },
   rowText: { color: theme.colors.text, fontSize: theme.font.size.md, flexShrink: 1 },
   meta: { color: theme.colors.textMuted, fontSize: theme.font.size.sm },
   actions: { flexDirection: "row", gap: theme.spacing.sm },
