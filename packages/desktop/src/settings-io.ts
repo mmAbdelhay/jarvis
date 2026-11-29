@@ -159,7 +159,7 @@ export function toRawConfig(config: JarvisConfig): unknown {
     ...(isDefault(config.daemon, DEFAULT_DAEMON) ? {} : { daemon: config.daemon }),
     // toRawConfig is an allowlist: without this a Settings save would delete
     // the user's `collab:` section from jarvis.yaml.
-    ...(config.collab?.githubClientId === undefined ? {} : { collab: config.collab }),
+    ...(config.collab === undefined ? {} : { collab: config.collab }),
     brain: {
       ...(config.brain.accountId === undefined ? {} : { accountId: config.brain.accountId }),
       cwd: config.brain.cwd,

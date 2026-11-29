@@ -22,4 +22,9 @@ await build({
   },
   logLevel: "warning",
 });
+// The guard hook scripts installed into Jarvis-managed agent config dirs.
+await mkdir(join(dist, "hooks"), { recursive: true });
+for (const name of ["room-guard.mjs", "weights.json"]) {
+  await copyFile(join(root, "node_modules", "partyline", "hooks", name), join(dist, "hooks", name));
+}
 await copyFile(join(root, "LICENSE-partyline"), join(dist, "LICENSE-partyline"));

@@ -36,6 +36,7 @@ import { createHostLink, type DesktopHost } from "./host-link.js";
 import { faviconIntake, type FaviconIntake } from "./favicon-intake.js";
 import { createDispatchTable, type DispatchTable } from "../dispatch.js";
 import { createCollabService, randomInviteNonce } from "./collab-service.js";
+import { createRoomsAgents, type RoomsAgents } from "./rooms-agents.js";
 import { createRoomsHost, loadPartylineBundle } from "./rooms-host.js";
 import { TabHost } from "./tab-host.js";
 import { handleUtterance, type UtteranceDeps } from "../voice-turn.js";
@@ -469,8 +470,12 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   // A pty, not pipes: an interactive coding agent checks whether stdin is
   // a TTY and, finding a pipe, exits after three seconds having decided it
   // was handed a single non-interactive prompt. See createPtySpawner.
+  // Set once the rooms host exists (further down); the spawner reads it at spawn time.
+  let roomsAgents: RoomsAgents | undefined;
   const sessions = new SessionManager(
-    createPtySpawner(() => agentEnv),
+    createPtySpawner(() => agentEnv, {
+      extraArgs: (agent, projectPath) => roomsAgents?.cachedArgs(agent, projectPath) ?? [],
+    }),
     sessionStore,
   );
 
@@ -2044,6 +2049,23 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     );
   const roomsOff =
     collabStartupError ?? (deps.partylineBundle === undefined ? "no partyline bundle" : undefined);
+  // The desktop notification, and an Expo push to paired phones when push is on.
+  const notifyCollab = (body: string): void => {
+    host.showNotification("Jarvis", body);
+    if (!remoteAccess.pushSettings().enabled) return;
+    remoteAccess.sendPush(
+      remoteAccess.pushTargets().map((target) => ({
+        to: target.token,
+        title: MESSAGES.pushTitle(target.language),
+        body,
+        data: {},
+        sound: "default" as const,
+        priority: "high" as const,
+        channelId: "jarvis",
+        ttl: PUSH_TTL_SECONDS,
+      })),
+    );
+  };
   const roomsHost = createRoomsHost({
     store: collabStore,
     dbPath: join(homedir(), ".config/jarvis/partyline/rooms.db"),
@@ -2052,6 +2074,43 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     now: () => Date.now(),
     ...(roomsOff === undefined ? {} : { off: roomsOff }),
   });
+  const projectKeyOf = async (path: string): Promise<string | undefined> => {
+    try {
+      const remote = await gitOriginUrl(path);
+      return remote === undefined ? undefined : projectKeyFromRemote(remote);
+    } catch {
+      return undefined;
+    }
+  };
+  if (roomsOff === undefined) {
+    roomsAgents = createRoomsAgents({
+      rooms: roomsHost,
+      agent: (id) => registry.get(id),
+      projectKey: projectKeyOf,
+      guardSourceDir: () => join(dirname((deps.partylineBundle ?? (() => ""))()), "hooks"),
+      platform: platform === "win32" || platform === "darwin" ? platform : "linux",
+      allowDefaultDir: () => config.collab?.allowGuardInDefaultClaudeDir === true,
+      notify: notifyCollab,
+      log: (message) => console.error(message),
+    });
+    // Sessions start synchronously, so agents of projects that already have a room are prepared
+    // ahead (the MCP config and guard are in place before a spawn reads them).
+    const agentsRef = roomsAgents;
+    const prepareExisting = async (): Promise<void> => {
+      for (const path of Object.values(config.projects)) {
+        const key = await projectKeyOf(path);
+        if (key === undefined || collabStore.partylineTeam(key) === undefined) continue;
+        for (const agent of registry.list()) {
+          if (!agentsRef.eligibility(agent).eligible) continue;
+          await agentsRef.prepareAgent(agent.id, path).catch((error: unknown) => {
+            console.error(`[rooms] prepare ${agent.id} failed: ${errorMessage(error)}`);
+          });
+        }
+      }
+    };
+    void prepareExisting();
+    roomsHost.onRevoked(() => void prepareExisting());
+  }
   const collab = createCollabService({
     rooms: roomsHost,
     dir: join(homedir(), ".config/jarvis/collab"),
@@ -2074,23 +2133,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     // push to paired phones when push is on. The wire PushKind set has no
     // "collab" kind yet, so the payload carries no `kind` (a tap just opens
     // the app) and the text is the only thing that leaves the laptop.
-    notifyRequest: (login) => {
-      const body = `@${login} wants to connect`;
-      host.showNotification("Jarvis", body);
-      if (!remoteAccess.pushSettings().enabled) return;
-      remoteAccess.sendPush(
-        remoteAccess.pushTargets().map((target) => ({
-          to: target.token,
-          title: MESSAGES.pushTitle(target.language),
-          body,
-          data: {},
-          sound: "default" as const,
-          priority: "high" as const,
-          channelId: "jarvis",
-          ttl: PUSH_TTL_SECONDS,
-        })),
-      );
-    },
+    notifyRequest: (login) => notifyCollab(`@${login} wants to connect`),
   });
   // Already signed in from a previous run: reconnect without waiting for the UI.
   void collab.start().catch((error: unknown) => {
@@ -2432,6 +2475,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       sessionStore.close?.();
       // In-flight collab work finishes (bounded) before its database closes.
       await collab.stop();
+      roomsAgents?.close();
       await roomsHost.close().catch((error: unknown) => {
         console.error(`[rooms] close failed: ${errorMessage(error)}`);
       });

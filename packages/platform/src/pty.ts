@@ -247,13 +247,22 @@ export function createPtySpawner(
    * starts a session, long after that lookup has finished.
    */
   env: NodeJS.ProcessEnv | (() => NodeJS.ProcessEnv) = process.env,
+  options: {
+    /** Args appended after argsFor's (e.g. `--mcp-config`); read at spawn time. */
+    extraArgs?: (agent: AgentConfig, projectPath: string) => string[];
+  } = {},
 ): Spawner {
   ensureSpawnHelperExecutable();
   const pty = require("node-pty") as PtyModule;
 
   return (agent: AgentConfig, projectPath: string, sessionId?: string): ProcessHandle => {
     const resolved = typeof env === "function" ? env() : env;
-    const childEnv: NodeJS.ProcessEnv = { ...sanitizedShellEnv(resolved), TERM };
+    const childEnv: NodeJS.ProcessEnv = {
+      ...sanitizedShellEnv(resolved),
+      TERM,
+      // The room guard reads it to find its own state; an account's wrapper sets the same value.
+      ...(agent.configDir === undefined ? {} : { CLAUDE_CONFIG_DIR: agent.configDir }),
+    };
 
     // Resolved on Windows so a bare `claude` finds claude.exe, or an npm
     // shim's claude.cmd: ConPTY resolves nothing itself and reports the miss
@@ -262,7 +271,7 @@ export function createPtySpawner(
     // convention allows to read process.platform.
     const target = ptySpawnTarget(
       agent.command,
-      argsFor(agent, sessionId),
+      [...argsFor(agent, sessionId), ...(options.extraArgs?.(agent, projectPath) ?? [])],
       childEnv,
       process.platform,
     );

@@ -109,6 +109,7 @@ extraResources:
     filter:
       - index.mjs
       - LICENSE-partyline
+      - hooks/*
   # The `jarvisd` launchers (bin/jarvisd for macOS and Linux, bin/jarvisd.cmd
   # for Windows), at Contents/Resources/bin (resources/bin elsewhere). Each
   # finds the app binary it ships beside and runs the CLI script inside

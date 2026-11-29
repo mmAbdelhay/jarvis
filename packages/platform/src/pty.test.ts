@@ -72,6 +72,21 @@ describe.runIf(!isWindows)("createPtySpawner", () => {
     expect(output).toContain("/usr/bin:/bin");
   });
 
+  it("appends extraArgs and exports CLAUDE_CONFIG_DIR for a configDir agent", async () => {
+    const spawn = createPtySpawner(process.env, { extraArgs: () => ["--mcp-config", "f.json"] });
+    const handle = spawn(
+      agent({
+        command: "/bin/sh",
+        args: ["-c", 'printf "%s|%s|%s" "$CLAUDE_CONFIG_DIR" "$0" "$1"'],
+        configDir: "/tmp/acct",
+      }),
+      process.cwd(),
+    );
+    const { output } = await collect(handle);
+
+    expect(output).toContain("/tmp/acct|--mcp-config|f.json");
+  });
+
   it("runs the child in the project directory", async () => {
     const spawn = createPtySpawner();
     const handle = spawn(agent({ command: "/bin/pwd" }), "/tmp");
