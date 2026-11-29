@@ -113,7 +113,14 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
   // The device key is loaded exactly once, never concurrently.
   let keyPromise: Promise<DeviceKey> | undefined;
   const key = (): Promise<DeviceKey> => {
-    keyPromise ??= loadOrCreateDeviceKey(deps.dir);
+    if (!keyPromise) {
+      const loading = loadOrCreateDeviceKey(deps.dir);
+      keyPromise = loading;
+      // A failed load must not be remembered forever.
+      loading.catch(() => {
+        if (keyPromise === loading) keyPromise = undefined;
+      });
+    }
     return keyPromise;
   };
 
@@ -149,7 +156,10 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
 
   type Attempt = {
     abort: AbortController;
-    code: { userCode: string; verificationUri: string };
+    /** Set once startDeviceFlow has answered. */
+    code?: { userCode: string; verificationUri: string };
+    /** Settles when startDeviceFlow has answered (or failed). */
+    started: Promise<void>;
     done: Promise<void>;
   };
   let attempt: Attempt | undefined;
@@ -158,7 +168,7 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
 
   async function currentStatus(): Promise<CollabStatus> {
     if (!deps.github) return { state: "unconfigured" };
-    if (attempt) {
+    if (attempt?.code) {
       return {
         state: "signing-in",
         userCode: attempt.code.userCode,
@@ -181,6 +191,13 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
   async function run(github: GithubClient, mine: Attempt, device: DeviceCode): Promise<void> {
     const cancelled = (): boolean => mine.abort.signal.aborted;
     let wroteToken = false;
+    // Only the attempt that still owns the token file may delete it: a
+    // newer attempt's token must survive an older one's cleanup.
+    const removeToken = async (): Promise<void> => {
+      if (attempt === mine || attempt === undefined) {
+        await rm(tokenPath, { force: true }).catch(() => undefined);
+      }
+    };
     try {
       const token = await github.pollForToken(device, mine.abort.signal);
       // The signal is not forwarded to fetch: a cancel can land while the
@@ -196,7 +213,7 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
         k.publicSsh,
       );
       if (cancelled()) {
-        await rm(tokenPath, { force: true });
+        await removeToken();
         return;
       }
       const next: Profile = {
@@ -207,14 +224,18 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
         keyPublished: true,
       };
       await writePrivateFileAtomic(tokenPath, JSON.stringify(next));
+      // A cancel or sign-out may have landed during that write.
+      if (cancelled()) {
+        await removeToken();
+        return;
+      }
       profile = next;
       attempt = undefined;
       deps.push(await currentStatus());
     } catch (error) {
-      if (wroteToken) await rm(tokenPath, { force: true }).catch(() => undefined);
+      if (wroteToken) await removeToken();
       if (cancelled()) return;
       attempt = undefined;
-      profile = undefined;
       deps.push({ state: "signed-out", error: message(error) });
     }
   }
@@ -224,30 +245,55 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
 
     async signIn() {
       if (!deps.github) return { state: "unconfigured" };
-      if (attempt) return currentStatus();
-      await ready();
       const github = deps.github;
-      // Claimed synchronously after the await above so two calls cannot both start.
-      let code: Awaited<ReturnType<GithubClient["startDeviceFlow"]>>;
-      try {
-        code = await github.startDeviceFlow();
-      } catch (error) {
-        const failed: CollabStatus = { state: "signed-out", error: message(error) };
-        deps.push(failed);
-        return failed;
+      if (attempt) {
+        await attempt.started;
+        return currentStatus();
       }
-      if (attempt) return currentStatus();
+      // Claim the attempt before any await so concurrent calls cannot both start a flow.
+      const abort = new AbortController();
+      let begun!: () => void;
       const mine: Attempt = {
-        abort: new AbortController(),
-        code: { userCode: code.userCode, verificationUri: code.verificationUri },
+        abort,
+        started: new Promise<void>((resolve) => {
+          begun = resolve;
+        }),
         done: Promise.resolve(),
       };
       attempt = mine;
+      await ready();
+      // Already signed in: a second device flow would leave memory and disk disagreeing.
+      if (profile) {
+        if (attempt === mine) attempt = undefined;
+        begun();
+        return currentStatus();
+      }
+      let code: DeviceCode;
+      try {
+        code = await github.startDeviceFlow();
+      } catch (error) {
+        if (attempt === mine) attempt = undefined;
+        begun();
+        const failed: CollabStatus = { state: "signed-out", error: message(error) };
+        if (!abort.signal.aborted) deps.push(failed);
+        return failed;
+      }
+      if (abort.signal.aborted) {
+        begun();
+        return { state: "signed-out" };
+      }
+      mine.code = { userCode: code.userCode, verificationUri: code.verificationUri };
+      // Status is captured and pushed before the poll can push anything.
+      const status: CollabStatus = {
+        state: "signing-in",
+        userCode: code.userCode,
+        verificationUri: code.verificationUri,
+      };
+      deps.push(status);
+      begun();
       mine.done = run(github, mine, code).finally(() => {
         if (attempt === mine) attempt = undefined;
       });
-      const status = await currentStatus();
-      deps.push(status);
       return status;
     },
 

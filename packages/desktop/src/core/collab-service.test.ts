@@ -185,6 +185,41 @@ describe("collab service", () => {
     expect(pushes.at(-1)).toEqual({ state: "signed-out" });
   });
 
+  it("signIn while signed in changes nothing", async () => {
+    const github = fakeGithub();
+    const svc = await signedIn(github);
+    pushes.length = 0;
+    expect(await svc.signIn()).toMatchObject({ state: "signed-in", login: "Alice" });
+    expect(pushes).toEqual([]);
+    expect(JSON.parse(await readFile(tokenPath(), "utf8")).token).toBe("tok");
+  });
+
+  it("sign-out during an in-flight attempt leaves nothing behind", async () => {
+    const github = fakeGithub();
+    const svc = build(github);
+    await svc.signIn();
+    await svc.signOut();
+    github.token.resolve("late");
+    await svc.settled();
+    await expect(stat(tokenPath())).rejects.toThrow();
+    expect(pushes.at(-1)).toEqual({ state: "signed-out" });
+    expect(await svc.status()).toEqual({ state: "signed-out" });
+  });
+
+  it("concurrent signIn calls start one device flow", async () => {
+    const github = fakeGithub();
+    let starts = 0;
+    const orig = github.startDeviceFlow;
+    github.startDeviceFlow = async () => {
+      starts++;
+      return orig();
+    };
+    const svc = build(github);
+    const [a, b] = await Promise.all([svc.signIn(), svc.signIn()]);
+    expect(starts).toBe(1);
+    expect(a).toEqual(b);
+  });
+
   it("sign-out deletes the token but keeps the device key and contacts", async () => {
     const github = fakeGithub();
     const svc = await signedIn(github);
