@@ -1,7 +1,12 @@
 // The loopback connection to the Jarvis daemon. The daemon writes `{port, secret}` into this
-// extension's global storage each time it starts; the client reads it, says hello with the
+// extension's global storage each time it starts (and removes it when it stops). The client
+// reads it and first makes the listener prove it holds the secret: `{t:"hello", nonce}` must be
+// answered `{t:"proof", mac}` with mac = HMAC-SHA256(secret, nonce), so whatever else may listen
+// on a stale port never gets the secret nor feeds the buffers. Only then it says hello with the
 // secret, and only after `{"t":"ready"}` passes frames to the controller. A close (the daemon
-// restarted or quit) drops every binding and retries with backoff, re-reading the file.
+// restarted or quit) drops every binding and retries with backoff, re-reading the file. A 4403
+// close (every editor seat taken) is shown to the user once.
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 
 export type SocketLike = {
   readonly readyState: number;
@@ -9,7 +14,7 @@ export type SocketLike = {
   close(): void;
   addEventListener(
     type: "open" | "message" | "close" | "error",
-    l: (e: { data?: unknown }) => void,
+    l: (e: { data?: unknown; code?: number }) => void,
   ): void;
 };
 
@@ -19,6 +24,8 @@ export type ClientDeps = {
   WebSocket: new (url: string) => SocketLike;
   controller: { connected(): void; disconnected(): void; message(text: string): void };
   log?(line: string): void;
+  /** Shown to the user (once per run of refusals). */
+  warn?(text: string): void;
 };
 
 export type Client = { send(text: string): boolean; dispose(): void };
@@ -27,6 +34,25 @@ const OPEN = 1;
 const MIN_BACKOFF_MS = 500;
 const MAX_BACKOFF_MS = 10_000;
 const SECRET = /^[A-Za-z0-9_-]{43}$/;
+const FULL = 4403;
+export const FULL_WARNING = "Jarvis live editing: too many editors connected";
+
+const macOf = (secret: string, nonce: string): Buffer =>
+  createHmac("sha256", secret).update(nonce).digest();
+
+function proofOk(text: string, want: Buffer): boolean {
+  let o: unknown;
+  try {
+    o = JSON.parse(text);
+  } catch {
+    return false;
+  }
+  if (typeof o !== "object" || o === null || (o as { t?: unknown }).t !== "proof") return false;
+  const mac = (o as { mac?: unknown }).mac;
+  if (typeof mac !== "string" || mac.length > 64) return false;
+  const got = Buffer.from(mac, "base64url");
+  return got.length === want.length && timingSafeEqual(got, want);
+}
 
 function parseEndpoint(text: string): { port: number; secret: string } | undefined {
   let o: unknown;
@@ -48,6 +74,7 @@ export function startClient(deps: ClientDeps): Client {
   let ready = false;
   let disposed = false;
   let backoff = MIN_BACKOFF_MS;
+  let warnedFull = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   const retry = (): void => {
@@ -71,26 +98,45 @@ export function startClient(deps: ClientDeps): Client {
       return;
     }
     const secret = ep.secret;
+    const nonce = randomBytes(32).toString("base64url");
+    const want = macOf(secret, nonce);
+    let proved = false;
     const sock = new deps.WebSocket(`ws://127.0.0.1:${ep.port}`);
     ws = sock;
-    sock.addEventListener("open", () => sock.send(JSON.stringify({ t: "hello", secret })));
+    sock.addEventListener("open", () => sock.send(JSON.stringify({ t: "hello", nonce })));
     sock.addEventListener("message", (e) => {
       if (ws !== sock || typeof e.data !== "string") return;
+      if (!proved) {
+        if (!proofOk(e.data, want)) {
+          deps.log?.("the co-edit listener did not prove it is Jarvis; not sending the secret");
+          sock.close();
+          return;
+        }
+        proved = true;
+        sock.send(JSON.stringify({ t: "hello", secret }));
+        return;
+      }
       if (!ready) {
         if (e.data !== '{"t":"ready"}') {
           sock.close();
           return;
         }
         ready = true;
+        warnedFull = false;
         backoff = MIN_BACKOFF_MS;
         deps.controller.connected();
         return;
       }
       deps.controller.message(e.data);
     });
-    sock.addEventListener("close", () => {
+    sock.addEventListener("close", (e) => {
       if (ws !== sock) return;
       ws = undefined;
+      // Only the proven daemon's word counts: anything else could make the user see it.
+      if (proved && !ready && e.code === FULL && !warnedFull) {
+        warnedFull = true;
+        deps.warn?.(FULL_WARNING);
+      }
       if (ready) {
         ready = false;
         deps.controller.disconnected();

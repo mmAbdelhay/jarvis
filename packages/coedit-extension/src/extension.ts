@@ -35,6 +35,7 @@ export function activate(context: Context): void {
     WebSocket: WebSocketCtor,
     controller: ctl,
     log,
+    warn: (text) => void vscode.window.showWarningMessage(text, { modal: false }),
   });
   context.subscriptions.push({ dispose: deactivate });
 }

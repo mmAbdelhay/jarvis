@@ -1,4 +1,5 @@
-import { mkdtempSync, readFileSync, statSync } from "node:fs";
+import { createHmac } from "node:crypto";
+import { existsSync, mkdtempSync, readFileSync, statSync } from "node:fs";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -97,6 +98,34 @@ describe("coedit editor socket", () => {
     expect(await closeOf(ws)).toBe(4401);
   });
 
+  it("proves it holds the secret for a client's nonce, once, before the client sends it", async () => {
+    const { endpoint } = await server();
+    const ws = await connect(endpoint.port);
+    const nonce = "n".repeat(43);
+    const proof = firstMessage(ws);
+    ws.send(JSON.stringify({ t: "hello", nonce }));
+    const mac = createHmac("sha256", endpoint.secret).update(nonce).digest("base64url");
+    expect(JSON.parse(await proof)).toEqual({ t: "proof", mac });
+    const ready = firstMessage(ws);
+    ws.send(JSON.stringify({ t: "hello", secret: endpoint.secret }));
+    expect(JSON.parse(await ready)).toEqual({ t: "ready" });
+    ws.close();
+    // A second nonce is no hello: the socket is closed.
+    const ws2 = await connect(endpoint.port);
+    const first = firstMessage(ws2);
+    ws2.send(JSON.stringify({ t: "hello", nonce }));
+    await first;
+    const code = closeOf(ws2);
+    ws2.send(JSON.stringify({ t: "hello", nonce }));
+    expect(await code).toBe(4401);
+  });
+
+  it("removes the endpoint file when it stops", async () => {
+    const { s, endpointFile } = await server();
+    await s.close();
+    expect(existsSync(endpointFile)).toBe(false);
+  });
+
   it("keeps unauthenticated sockets out of the editors' seats, under their own cap", async () => {
     const { endpoint } = await server({ maxClients: 1 });
     const idle = [
@@ -108,8 +137,15 @@ describe("coedit editor socket", () => {
     const ready = firstMessage(ws);
     ws.send(JSON.stringify({ t: "hello", secret: endpoint.secret }));
     expect(JSON.parse(await ready)).toEqual({ t: "ready" });
-    // The only seat is taken: a further connection is refused even with room for a pending one.
-    await expect(connect(endpoint.port)).rejects.toThrow(/403/);
+    // The only seat is taken: a further editor is told so (4403), only once it gave the secret.
+    const more = await connect(endpoint.port);
+    const wrong = closeOf(more);
+    more.send(JSON.stringify({ t: "hello", secret: "x".repeat(43) }));
+    expect(await wrong).toBe(4401);
+    const late = await connect(endpoint.port);
+    const full = closeOf(late);
+    late.send(JSON.stringify({ t: "hello", secret: endpoint.secret }));
+    expect(await full).toBe(4403);
     for (const s of idle) s.close();
     ws.close();
   });
