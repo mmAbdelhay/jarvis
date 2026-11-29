@@ -1,4 +1,4 @@
-import type { Contact } from "@jarvis/core";
+import type { CollabProject, Contact, Role } from "@jarvis/core";
 import type { IncomingRequest, Presence } from "../src/core/collab-peer.js";
 import type { CollabStatus, CollabUpdate } from "../src/core/collab-service.js";
 import type { RendererApi } from "../src/ipc.js";
@@ -23,6 +23,8 @@ type Api = Pick<
   | "collabPreviewInvite"
   | "collabAcceptInvite"
   | "collabContacts"
+  | "collabSetRole"
+  | "collabProjects"
   | "collabRequests"
   | "collabApprove"
   | "collabDecline"
@@ -87,6 +89,15 @@ const RENDEZVOUS_LABEL = {
   replaced: "Another Jarvis is using this identity on the rendezvous",
 } as const;
 
+const ROLE_OPTIONS: readonly (readonly [Role | "", string])[] = [
+  ["", "none"],
+  ["viewer", "viewer"],
+  ["chat", "chat"],
+  ["agent-chat", "agent-chat"],
+  ["propose-edits", "propose-edits"],
+  ["live-edit", "live-edit"],
+];
+
 const PRESENCE_REFRESH_MS = 60_000;
 
 function stateLabel(state: Contact["state"]): string {
@@ -140,6 +151,9 @@ export function renderCollabSettings(root: HTMLElement, api: Api): () => void {
   let error: string | undefined;
   let requests: IncomingRequest[] = [];
   let presence: Presence = {};
+  /** The contact whose per-project roles are open, and the projects list. */
+  let projectsFor: string | undefined;
+  let projects: CollabProject[] = [];
   /** Logins whose Approve/Decline is in flight (buttons disabled meanwhile). */
   const busy = new Set<string>();
   let requestError: string | undefined;
@@ -400,6 +414,58 @@ export function renderCollabSettings(root: HTMLElement, api: Api): () => void {
     return box;
   };
 
+  const setProjectRole = (c: Contact, key: string, role: Role | null): void =>
+    run(async () => {
+      await api.collabSetRole({ login: c.login, projectId: key, role });
+      if (disposed) return;
+      contacts = contacts.map((x) => {
+        if (x.login !== c.login) return x;
+        const roles = { ...x.roles };
+        if (role === null) delete roles[key];
+        else roles[key] = role;
+        return { ...x, roles };
+      });
+      render();
+    }, "Couldn't update that role.");
+
+  const projectsBlock = (c: Contact): HTMLElement => {
+    const box = el("div", "settings-rows");
+    if (projects.length === 0) box.append(el("div", "settings-note", "No projects."));
+    for (const p of projects) {
+      const row = el("div", "settings-row");
+      row.append(el("bdi", undefined, clean(p.name)));
+      const key = p.key;
+      if (key === undefined) {
+        row.append(el("span", "settings-note", "No git remote — rooms unavailable"));
+        box.append(row);
+        continue;
+      }
+      const current = c.roles[key] ?? "";
+      const select = el("select");
+      for (const [value, label] of ROLE_OPTIONS) {
+        const option = el("option", undefined, label);
+        option.value = value;
+        select.append(option);
+      }
+      select.value = current;
+      select.addEventListener("change", () =>
+        setProjectRole(c, key, select.value === "" ? null : (select.value as Role)),
+      );
+      row.append(select);
+      if (current === "agent-chat") {
+        row.append(
+          el(
+            "span",
+            "settings-note",
+            `Let @${clean(c.displayLogin)}'s agents join rooms for ${clean(p.name)}`,
+          ),
+        );
+      }
+      box.append(row);
+    }
+    return box;
+  };
+
   const contactsBlock = (): HTMLElement => {
     const box = el("div", "settings-rows");
     box.append(el("div", "lbl", "Contacts"));
@@ -430,7 +496,30 @@ export function renderCollabSettings(root: HTMLElement, api: Api): () => void {
           " settings-add--danger",
         ),
       );
+      if (c.state === "active") {
+        row.append(
+          button("Projects…", () => {
+            if (projectsFor === c.login) {
+              projectsFor = undefined;
+              render();
+              return;
+            }
+            projectsFor = c.login;
+            projects = [];
+            render();
+            api
+              .collabProjects()
+              .then((list) => {
+                if (disposed || projectsFor !== c.login) return;
+                projects = list;
+                render();
+              })
+              .catch(() => fail("Couldn't read projects."));
+          }),
+        );
+      }
       box.append(row);
+      if (projectsFor === c.login) box.append(projectsBlock(c));
     }
     return box;
   };

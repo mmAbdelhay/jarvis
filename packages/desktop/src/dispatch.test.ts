@@ -1242,6 +1242,18 @@ describe("dispatch table: collab", () => {
     expect(await call(table, "collab:presence")).toEqual({});
   });
 
+  it("collab:projects returns the projects with their keys", async () => {
+    const collabProjects = vi.fn(async () => [
+      { name: "app", key: "github.com/o/app" },
+      { name: "x" },
+    ]);
+    const table = createDispatchTable(fakeDeps({ collabProjects }));
+    expect(await call(table, "collab:projects")).toEqual([
+      { name: "app", key: "github.com/o/app" },
+      { name: "x" },
+    ]);
+  });
+
   it("collab:createInvite forwards ttlDays and rejects a non-number", async () => {
     const c = collab();
     const table = createDispatchTable(fakeDeps({ collab: c }));

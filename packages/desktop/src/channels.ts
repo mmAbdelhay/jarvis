@@ -247,6 +247,7 @@ export const INVOKE_CHANNELS = {
   collabAcceptInvite: "collab:acceptInvite",
   collabContacts: "collab:contacts",
   collabSetRole: "collab:setRole",
+  collabProjects: "collab:projects",
   collabRemoveContact: "collab:removeContact",
   collabBlock: "collab:block",
   // C0b: contact requests and presence (desktop-only until the phone parity task).

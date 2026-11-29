@@ -380,3 +380,21 @@ export function createGitProvider(timeoutMs: number = DEFAULT_GIT_TIMEOUT_MS): G
     },
   };
 }
+
+/**
+ * `git remote get-url origin` for a project directory; undefined when the
+ * directory is not a repo, has no origin, or git does not answer in time.
+ */
+export async function gitOriginUrl(
+  repoPath: string,
+  timeoutMs: number = DEFAULT_GIT_TIMEOUT_MS,
+): Promise<string | undefined> {
+  try {
+    const git = simpleGit(repoPath, { timeout: { block: timeoutMs } });
+    const url = (await git.remote(["get-url", "origin"])) || "";
+    const trimmed = url.trim();
+    return trimmed === "" ? undefined : trimmed;
+  } catch {
+    return undefined;
+  }
+}

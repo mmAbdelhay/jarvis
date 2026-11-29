@@ -140,6 +140,7 @@ describe("remote policy", () => {
     "collab:signOut",
     "collab:createInvite",
     "collab:setRole",
+    "collab:projects",
     "collab:removeContact",
     "collab:block",
   ])("keeps %s desktop-only", (channel) => {

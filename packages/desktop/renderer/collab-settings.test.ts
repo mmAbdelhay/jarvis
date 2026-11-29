@@ -51,7 +51,10 @@ function makeApi(
     collabPreviewInvite: vi.fn(async () => preview as never),
     collabAcceptInvite: vi.fn(async () => ({ ok: true as const, contact: contact() })),
     collabContacts: vi.fn(async () => contacts),
-    collabSetRole: vi.fn(async () => {}),
+    collabSetRole: vi.fn(
+      async (_i: { login: string; projectId: string; role: string | null }) => {},
+    ),
+    collabProjects: vi.fn(async () => [] as { name: string; key?: string }[]),
     collabRemoveContact: vi.fn(async () => {}),
     collabBlock: vi.fn(async () => {}),
     collabRequests: vi.fn(async () => requests),
@@ -441,5 +444,57 @@ describe("renderCollabSettings requests, presence, rendezvous", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("renderCollabSettings per-project roles", () => {
+  const active = contact({ state: "active", roles: { "github.com/o/app": "viewer" } });
+
+  it("offers Projects… only on active contacts", async () => {
+    await mount(signedIn, [contact({ state: "pending-outgoing" })]);
+    expect(() => button("Projects…")).toThrow();
+  });
+
+  it("the role select calls setRole with the project key", async () => {
+    const { api } = await mount(signedIn, [active]);
+    api.collabProjects.mockResolvedValue([{ name: "app", key: "github.com/o/app" }]);
+    button("Projects…").click();
+    await flush();
+    const select = root.querySelector("select") as HTMLSelectElement;
+    expect(select.value).toBe("viewer");
+    expect([...select.options].map((o) => o.value)).toEqual([
+      "",
+      "viewer",
+      "chat",
+      "agent-chat",
+      "propose-edits",
+      "live-edit",
+    ]);
+    select.value = "agent-chat";
+    select.dispatchEvent(new Event("change"));
+    expect(api.collabSetRole).toHaveBeenCalledWith({
+      login: "gaber",
+      projectId: "github.com/o/app",
+      role: "agent-chat",
+    });
+    await flush();
+    expect(root.textContent).toContain("Let @Gaber's agents join rooms for app");
+    select.value = "";
+    select.dispatchEvent(new Event("change"));
+    expect(api.collabSetRole).toHaveBeenLastCalledWith({
+      login: "gaber",
+      projectId: "github.com/o/app",
+      role: null,
+    });
+  });
+
+  it("a project with no remote shows that rooms are unavailable and has no select", async () => {
+    const { api } = await mount(signedIn, [active]);
+    api.collabProjects.mockResolvedValue([{ name: "local-only" }]);
+    button("Projects…").click();
+    await flush();
+    expect(root.textContent).toContain("local-only");
+    expect(root.textContent).toContain("No git remote — rooms unavailable");
+    expect(root.querySelector("select")).toBeNull();
   });
 });

@@ -21,6 +21,7 @@ import {
   type HandleOptions,
   type Role,
   type Session,
+  type CollabProject,
   type SessionEditPatch,
   type StreamSnapshot,
   type Turn,
@@ -321,6 +322,8 @@ export type DispatchDeps = {
   // collab-service.ts — the owner's GitHub identity, invites and contacts.
   // Every collab:* channel is desktop-only by policy.
   collab: CollabService;
+  // Jarvis projects with their git-remote key (collab:projects).
+  collabProjects(): Promise<CollabProject[]>;
 };
 
 /** A terminal/session pty resize dimension: a plain positive integer, no
@@ -976,6 +979,7 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
         role: role as Role | null,
       });
     },
+    "collab:projects": () => deps.collabProjects(),
     "collab:removeContact": async ([input]) =>
       deps.collab.removeContact({ login: collabString(input, "login") }),
     "collab:block": async ([input]) => deps.collab.block({ login: collabString(input, "login") }),

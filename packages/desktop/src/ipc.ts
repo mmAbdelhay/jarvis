@@ -21,7 +21,14 @@ import {
   type Turn,
 } from "@jarvis/core";
 import { basename, isAbsolute, join, resolve, sep } from "node:path";
-import type { Brain, Contact, Role, WorkspaceState, WorkspaceTab } from "@jarvis/core";
+import type {
+  Brain,
+  CollabProject,
+  Contact,
+  Role,
+  WorkspaceState,
+  WorkspaceTab,
+} from "@jarvis/core";
 import type { InvitePreview } from "@jarvis/platform";
 import type { IncomingRequest, Presence } from "./core/collab-peer.js";
 import type { AcceptResult, CollabStatus, CollabUpdate } from "./core/collab-service.js";
@@ -844,6 +851,8 @@ export type RendererApi = {
   collabAcceptInvite(input: { uri: string }): Promise<AcceptResult>;
   collabContacts(): Promise<Contact[]>;
   collabSetRole(input: { login: string; projectId: string; role: Role | null }): Promise<void>;
+  /** Jarvis projects with their room/role key (git origin); desktop-only. */
+  collabProjects(): Promise<CollabProject[]>;
   collabRemoveContact(input: { login: string }): Promise<void>;
   collabBlock(input: { login: string }): Promise<void>;
   collabRequests(): Promise<IncomingRequest[]>;
