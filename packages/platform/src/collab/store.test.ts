@@ -4,7 +4,14 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { Contact } from "@jarvis/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createSqliteCollabStore, ROOM_MESSAGE_CACHE_MAX } from "./store.js";
+import {
+  CHAT_MESSAGES_MAX,
+  type ChatMessageRow,
+  type ConversationRow,
+  createSqliteCollabStore,
+  ROOM_MESSAGE_CACHE_MAX,
+  type TransferRow,
+} from "./store.js";
 
 const contact = (over: Partial<Contact> = {}): Contact => ({
   login: "gaber",
@@ -15,6 +22,43 @@ const contact = (over: Partial<Contact> = {}): Contact => ({
   state: "active",
   roles: { p1: "chat" },
   addedAt: 100,
+  ...over,
+});
+
+const id22 = (seed: string): string => seed.padEnd(22, "x").slice(0, 22);
+const CONV = id22("conv");
+const XFER = id22("xfer");
+const conv = (over: Partial<ConversationRow> = {}): ConversationRow => ({
+  id: CONV,
+  kind: "group",
+  members: ["alice", "bob", "carol"],
+  creator: "alice",
+  createdAt: 1,
+  readAt: 0,
+  ...over,
+});
+const msg = (over: Partial<ChatMessageRow> = {}): ChatMessageRow => ({
+  conv: CONV,
+  id: id22("a"),
+  sender: "bob",
+  at: 1,
+  text: "hi",
+  sig: "sig",
+  receivedAt: 2,
+  ...over,
+});
+const transfer = (over: Partial<TransferRow> = {}): TransferRow => ({
+  xfer: XFER,
+  conv: CONV,
+  peer: "bob",
+  direction: "in",
+  name: "a.txt",
+  size: 10,
+  sha256: "0".repeat(64),
+  state: "offered",
+  received: 0,
+  createdAt: 1,
+  updatedAt: 1,
   ...over,
 });
 
@@ -241,6 +285,95 @@ describe("collab sqlite store", () => {
     s.close();
   });
 
+  describe("chat (schema v7)", () => {
+    it("stores a conversation once with its members, and reads it back", () => {
+      const s = createSqliteCollabStore(path);
+      expect(s.putConversation(conv({ title: "Team" }))).toBe(true);
+      expect(s.putConversation(conv({ title: "Other" }))).toBe(false);
+      expect(s.conversation(CONV)).toEqual(conv({ title: "Team" }));
+      expect(s.conversations().map((c) => c.id)).toEqual([CONV]);
+      expect(s.conversation("nope")).toBeUndefined();
+      s.close();
+      const again = createSqliteCollabStore(path);
+      expect(again.conversation(CONV)?.members).toEqual(["alice", "bob", "carol"]);
+      again.close();
+    });
+
+    it("de-duplicates messages by (conv, id) and returns the newest `limit`, oldest first", () => {
+      const s = createSqliteCollabStore(path);
+      s.putConversation(conv());
+      expect(s.putChatMessage(msg({ id: id22("a"), at: 3 }))).toBe(true);
+      expect(s.putChatMessage(msg({ id: id22("a"), at: 3, text: "replay" }))).toBe(false);
+      s.putChatMessage(msg({ id: id22("b"), at: 1 }));
+      s.putChatMessage(msg({ id: id22("c"), at: 2 }));
+      expect(s.chatMessages(CONV, 2).map((m) => m.at)).toEqual([2, 3]);
+      expect(s.chatMessage(CONV, id22("a"))?.text).toBe("hi");
+      expect(s.chatMessage(CONV, id22("z"))).toBeUndefined();
+      s.close();
+    });
+
+    it("keeps at most CHAT_MESSAGES_MAX messages per conversation", () => {
+      // In memory: thousands of on-disk commits would only measure fsync.
+      const s = createSqliteCollabStore(":memory:");
+      s.putConversation(conv());
+      for (let i = 0; i < CHAT_MESSAGES_MAX + 5; i++) {
+        s.putChatMessage(msg({ id: id22(String(i)), at: i }));
+      }
+      const kept = s.chatMessages(CONV, CHAT_MESSAGES_MAX + 10);
+      expect(kept).toHaveLength(CHAT_MESSAGES_MAX);
+      expect(kept[0]?.at).toBe(5);
+      s.close();
+    });
+
+    it("counts unread from others after the read mark", () => {
+      const s = createSqliteCollabStore(path);
+      s.putConversation(conv());
+      s.putChatMessage(msg({ id: id22("1"), at: 10, sender: "bob" }));
+      s.putChatMessage(msg({ id: id22("2"), at: 20, sender: "bob" }));
+      s.putChatMessage(msg({ id: id22("3"), at: 30, sender: "alice" }));
+      expect(s.unreadCount(CONV, "alice")).toBe(2);
+      s.setReadAt(CONV, 10);
+      expect(s.unreadCount(CONV, "alice")).toBe(1);
+      s.setReadAt(CONV, 5); // never goes back
+      expect(s.conversation(CONV)?.readAt).toBe(10);
+      s.close();
+    });
+
+    it("stores receipts once per (message, login, kind)", () => {
+      const s = createSqliteCollabStore(path);
+      s.putConversation(conv());
+      const r = { conv: CONV, id: id22("a"), login: "bob", kind: "delivered" as const, at: 4 };
+      expect(s.putReceipt(r)).toBe(true);
+      expect(s.putReceipt({ ...r, at: 9 })).toBe(false);
+      expect(s.putReceipt({ ...r, kind: "read" })).toBe(true);
+      expect(s.receipts(CONV)).toHaveLength(2);
+      s.close();
+    });
+
+    it("deleting a conversation drops its members, messages and receipts", () => {
+      const s = createSqliteCollabStore(path);
+      s.putConversation(conv());
+      s.putChatMessage(msg());
+      s.putReceipt({ conv: CONV, id: id22("a"), login: "bob", kind: "read", at: 1 });
+      s.deleteConversation(CONV);
+      expect(s.conversation(CONV)).toBeUndefined();
+      expect(s.chatMessages(CONV, 10)).toEqual([]);
+      expect(s.receipts(CONV)).toEqual([]);
+      s.close();
+    });
+
+    it("round-trips transfers and updates their state", () => {
+      const s = createSqliteCollabStore(path);
+      s.putTransfer(transfer());
+      s.updateTransfer(XFER, { state: "done", received: 10, path: "/x/y", updatedAt: 9 });
+      expect(s.transfer(XFER)).toMatchObject({ state: "done", received: 10, path: "/x/y" });
+      s.updateTransfer(XFER, { state: "failed", error: "hash-mismatch", updatedAt: 10 });
+      expect(s.transfer(XFER)).toMatchObject({ state: "failed", error: "hash-mismatch" });
+      expect(s.transfers()).toHaveLength(1);
+      s.close();
+    });
+  });
+
   describe("migration to v4 (contacts.publicSsh, outbox.nextAttemptAt)", () => {
     const V1 = `
       CREATE TABLE contacts (login TEXT PRIMARY KEY, displayLogin TEXT NOT NULL, name TEXT,
@@ -270,6 +403,11 @@ describe("collab sqlite store", () => {
       CREATE TABLE partyline_members (team TEXT NOT NULL, name TEXT NOT NULL, token TEXT NOT NULL, login TEXT, agentId TEXT NOT NULL, createdAt INTEGER NOT NULL, PRIMARY KEY (team, name));
       CREATE TABLE room_bindings (projectKey TEXT NOT NULL, roomId TEXT NOT NULL, createdAt INTEGER NOT NULL, PRIMARY KEY (projectKey, roomId));
     `;
+    const V6 = `
+      CREATE TABLE remote_rooms (hostLogin TEXT NOT NULL, projectKey TEXT NOT NULL, team TEXT NOT NULL, memberName TEXT NOT NULL, token TEXT NOT NULL, joinedAt INTEGER NOT NULL, PRIMARY KEY (hostLogin, projectKey, memberName));
+      CREATE TABLE room_messages (host TEXT NOT NULL, roomId TEXT NOT NULL, seq INTEGER NOT NULL, sender TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (host, roomId, seq));
+      INSERT INTO room_messages VALUES ('h0','r0',1,'x','kept',1);
+    `;
     const make = (version: number): string => {
       const file = join(dir, `v${version}.db`);
       const raw = new DatabaseSync(file);
@@ -278,12 +416,13 @@ describe("collab sqlite store", () => {
       if (version >= 3) raw.exec(V3);
       if (version >= 4) raw.exec(V4);
       if (version >= 5) raw.exec(V5);
+      if (version >= 6) raw.exec(V6);
       raw.exec(`PRAGMA user_version = ${version}`);
       raw.close();
       return file;
     };
 
-    for (const version of [1, 2, 3, 4, 5]) {
+    for (const version of [1, 2, 3, 4, 5, 6]) {
       it(`migrates v${version} without losing rows`, () => {
         const s = createSqliteCollabStore(make(version));
         expect(s.contact("gaber")?.state).toBe("active");
@@ -320,9 +459,15 @@ describe("collab sqlite store", () => {
         });
         expect(s.partylineTeam("github.com/a/b")).toBe("j-abc");
         expect(s.partylineMembers()).toHaveLength(1);
+        if (version >= 6) expect(s.roomMessages("h0", "r0", 0, 10)[0]?.text).toBe("kept");
+        expect(s.putConversation(conv())).toBe(true);
+        expect(s.putChatMessage(msg())).toBe(true);
+        expect(s.chatMessages(CONV, 10)).toHaveLength(1);
+        s.putTransfer(transfer());
+        expect(s.transfer(XFER)?.state).toBe("offered");
         s.close();
         const again = new DatabaseSync(join(dir, `v${version}.db`));
-        expect(again.prepare("PRAGMA user_version").get()).toEqual({ user_version: 6 });
+        expect(again.prepare("PRAGMA user_version").get()).toEqual({ user_version: 7 });
         again.close();
       });
     }

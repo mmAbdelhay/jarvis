@@ -5,7 +5,7 @@ import { type Contact, type ContactState, normalizeLogin, type Role } from "@jar
 
 // Bumped whenever a table shape changes; each bump adds a migration branch
 // in migrate() instead of dropping tables.
-const SCHEMA_VERSION = 6;
+const SCHEMA_VERSION = 7;
 
 export type IssuedInvite = {
   nonce: string;
@@ -73,6 +73,64 @@ export type RoomMessageRow = {
 /** Messages kept per room in the cache. */
 export const ROOM_MESSAGE_CACHE_MAX = 1000;
 
+/** A chat conversation (schema v7). A direct one has two members and no creator-signed record. */
+export type ConversationRow = {
+  id: string;
+  kind: "direct" | "group";
+  /** Sorted normalized logins, this side's own included. */
+  members: string[];
+  title?: string;
+  /** "" for a direct conversation. */
+  creator: string;
+  /** The creator's signature over the group record (groups only). */
+  sig?: string;
+  createdAt: number;
+  /** This side's read mark: messages from others at or before it are read. */
+  readAt: number;
+};
+
+/** One chat message. `text` is untrusted contact input. */
+export type ChatMessageRow = {
+  conv: string;
+  id: string;
+  sender: string;
+  at: number;
+  text: string;
+  sig: string;
+  receivedAt: number;
+};
+
+export type ReceiptRow = {
+  conv: string;
+  id: string;
+  login: string;
+  kind: "delivered" | "read";
+  at: number;
+};
+
+export type TransferState = "offered" | "accepted" | "streaming" | "done" | "declined" | "failed";
+
+/** A file transfer, either direction. `path` is the local file (source or saved). */
+export type TransferRow = {
+  xfer: string;
+  conv: string;
+  /** The other side's login. */
+  peer: string;
+  direction: "in" | "out";
+  name: string;
+  size: number;
+  sha256: string;
+  state: TransferState;
+  received: number;
+  path?: string;
+  error?: string;
+  createdAt: number;
+  updatedAt: number;
+};
+
+/** Messages kept per conversation; the oldest go first. */
+export const CHAT_MESSAGES_MAX = 5000;
+
 export type CollabStore = {
   contacts(): Contact[];
   contact(login: string): Contact | undefined;
@@ -119,6 +177,33 @@ export type CollabStore = {
   roomMessages(host: string, roomId: string, since: number, limit: number): RoomMessageRow[];
   /** Upserts by seq, then keeps only the newest ROOM_MESSAGE_CACHE_MAX of that room. */
   putRoomMessages(rows: RoomMessageRow[]): void;
+  /** Chat (schema v7). */
+  conversations(): ConversationRow[];
+  conversation(id: string): ConversationRow | undefined;
+  /** False when a conversation with that id already exists (it is never redefined). */
+  putConversation(c: ConversationRow): boolean;
+  deleteConversation(id: string): void;
+  /** Moves the read mark forward only. */
+  setReadAt(conv: string, at: number): void;
+  /** False when (conv, id) is already stored. Keeps at most CHAT_MESSAGES_MAX per conversation. */
+  putChatMessage(m: ChatMessageRow): boolean;
+  chatMessage(conv: string, id: string): ChatMessageRow | undefined;
+  /** The newest `limit` messages of `conv`, oldest first (by at, then id). */
+  chatMessages(conv: string, limit: number): ChatMessageRow[];
+  /** Messages from others after the read mark. */
+  unreadCount(conv: string, self: string): number;
+  /** False when that (message, login, kind) receipt is already stored. */
+  putReceipt(r: ReceiptRow): boolean;
+  receipts(conv: string): ReceiptRow[];
+  transfers(): TransferRow[];
+  transfer(xfer: string): TransferRow | undefined;
+  putTransfer(t: TransferRow): void;
+  updateTransfer(
+    xfer: string,
+    patch: Partial<Pick<TransferRow, "state" | "received" | "path" | "error">> & {
+      updatedAt: number;
+    },
+  ): void;
   close(): void;
 };
 
@@ -142,6 +227,33 @@ type InviteRow = {
 function toRequest(r: Omit<PendingRequest, "name"> & { name: string | null }): PendingRequest {
   const { name, ...rest } = r;
   return name === null ? rest : { ...rest, name };
+}
+
+type ConversationDbRow = {
+  id: string;
+  kind: string;
+  title: string | null;
+  creator: string;
+  sig: string | null;
+  createdAt: number;
+  readAt: number;
+};
+type TransferDbRow = Omit<TransferRow, "path" | "error" | "direction" | "state"> & {
+  direction: string;
+  state: string;
+  path: string | null;
+  error: string | null;
+};
+
+function toTransfer(r: TransferDbRow): TransferRow {
+  const { path, error, direction, state, ...rest } = r;
+  return {
+    ...rest,
+    direction: direction as TransferRow["direction"],
+    state: state as TransferState,
+    ...(path === null ? {} : { path }),
+    ...(error === null ? {} : { error }),
+  };
 }
 
 function migrate(db: DatabaseSync): void {
@@ -254,6 +366,59 @@ function migrate(db: DatabaseSync): void {
           text TEXT NOT NULL,
           at INTEGER NOT NULL,
           PRIMARY KEY (host, roomId, seq)
+        );
+      `);
+    }
+    if (version < 7) {
+      db.exec(`
+        CREATE TABLE conversations (
+          id TEXT PRIMARY KEY,
+          kind TEXT NOT NULL,
+          title TEXT,
+          creator TEXT NOT NULL,
+          sig TEXT,
+          createdAt INTEGER NOT NULL,
+          readAt INTEGER NOT NULL DEFAULT 0,
+          msgCount INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE conv_members (
+          conv TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+          login TEXT NOT NULL,
+          PRIMARY KEY (conv, login)
+        );
+        CREATE TABLE messages (
+          conv TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+          id TEXT NOT NULL,
+          sender TEXT NOT NULL,
+          at INTEGER NOT NULL,
+          text TEXT NOT NULL,
+          sig TEXT NOT NULL,
+          receivedAt INTEGER NOT NULL,
+          PRIMARY KEY (conv, id)
+        );
+        CREATE INDEX messages_by_time ON messages (conv, at, id);
+        CREATE TABLE receipts (
+          conv TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+          id TEXT NOT NULL,
+          login TEXT NOT NULL,
+          kind TEXT NOT NULL,
+          at INTEGER NOT NULL,
+          PRIMARY KEY (conv, id, login, kind)
+        );
+        CREATE TABLE transfers (
+          xfer TEXT PRIMARY KEY,
+          conv TEXT NOT NULL,
+          peer TEXT NOT NULL,
+          direction TEXT NOT NULL,
+          name TEXT NOT NULL,
+          size INTEGER NOT NULL,
+          sha256 TEXT NOT NULL,
+          state TEXT NOT NULL,
+          received INTEGER NOT NULL DEFAULT 0,
+          path TEXT,
+          error TEXT,
+          createdAt INTEGER NOT NULL,
+          updatedAt INTEGER NOT NULL
         );
       `);
     }
@@ -569,8 +734,183 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
         throw error;
       }
     },
+    conversations() {
+      const rows = db
+        .prepare("SELECT * FROM conversations ORDER BY createdAt ASC, id ASC")
+        .all() as ConversationDbRow[];
+      return rows.map(toConversation);
+    },
+    conversation(id) {
+      const r = db.prepare("SELECT * FROM conversations WHERE id = ?").get(id) as
+        | ConversationDbRow
+        | undefined;
+      return r ? toConversation(r) : undefined;
+    },
+    putConversation(c) {
+      db.exec("BEGIN");
+      try {
+        const r = db
+          .prepare(
+            `INSERT INTO conversations (id, kind, title, creator, sig, createdAt, readAt)
+             VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING`,
+          )
+          .run(c.id, c.kind, c.title ?? null, c.creator, c.sig ?? null, c.createdAt, c.readAt);
+        const added = Number(r.changes) === 1;
+        if (added) {
+          const put = db.prepare("INSERT INTO conv_members (conv, login) VALUES (?, ?)");
+          for (const login of c.members) put.run(c.id, login);
+        }
+        db.exec("COMMIT");
+        return added;
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
+    },
+    deleteConversation(id) {
+      db.prepare("DELETE FROM conversations WHERE id = ?").run(id);
+    },
+    setReadAt(conv, at) {
+      db.prepare("UPDATE conversations SET readAt = MAX(readAt, ?) WHERE id = ?").run(at, conv);
+    },
+    putChatMessage(m) {
+      db.exec("BEGIN");
+      try {
+        const r = db
+          .prepare(
+            `INSERT INTO messages (conv, id, sender, at, text, sig, receivedAt)
+             VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(conv, id) DO NOTHING`,
+          )
+          .run(m.conv, m.id, m.sender, m.at, m.text, m.sig, m.receivedAt);
+        const added = Number(r.changes) === 1;
+        if (added) {
+          // A running count keeps the cap O(log n) per insert: only the oldest one goes.
+          db.prepare("UPDATE conversations SET msgCount = msgCount + 1 WHERE id = ?").run(m.conv);
+          const n = db.prepare("SELECT msgCount FROM conversations WHERE id = ?").get(m.conv) as
+            | { msgCount: number }
+            | undefined;
+          if (n !== undefined && n.msgCount > CHAT_MESSAGES_MAX) {
+            db.prepare(
+              `DELETE FROM messages WHERE rowid = (
+                 SELECT rowid FROM messages WHERE conv = ? ORDER BY at ASC, id ASC LIMIT 1)`,
+            ).run(m.conv);
+            db.prepare("UPDATE conversations SET msgCount = msgCount - 1 WHERE id = ?").run(m.conv);
+          }
+        }
+        db.exec("COMMIT");
+        return added;
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
+    },
+    chatMessage(conv, id) {
+      return db.prepare("SELECT * FROM messages WHERE conv = ? AND id = ?").get(conv, id) as
+        | ChatMessageRow
+        | undefined;
+    },
+    chatMessages(conv, limit) {
+      const rows = db
+        .prepare("SELECT * FROM messages WHERE conv = ? ORDER BY at DESC, id DESC LIMIT ?")
+        .all(conv, limit) as ChatMessageRow[];
+      return rows.reverse();
+    },
+    unreadCount(conv, self) {
+      const r = db
+        .prepare(
+          `SELECT COUNT(*) AS n FROM messages m JOIN conversations c ON c.id = m.conv
+           WHERE m.conv = ? AND m.sender != ? AND m.at > c.readAt`,
+        )
+        .get(conv, self) as { n: number };
+      return Number(r.n);
+    },
+    putReceipt(r) {
+      const res = db
+        .prepare(
+          `INSERT INTO receipts (conv, id, login, kind, at) VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(conv, id, login, kind) DO NOTHING`,
+        )
+        .run(r.conv, r.id, r.login, r.kind, r.at);
+      return Number(res.changes) === 1;
+    },
+    receipts(conv) {
+      return db
+        .prepare("SELECT conv, id, login, kind, at FROM receipts WHERE conv = ? ORDER BY at ASC")
+        .all(conv) as ReceiptRow[];
+    },
+    transfers() {
+      return (
+        db
+          .prepare("SELECT * FROM transfers ORDER BY createdAt ASC, xfer ASC")
+          .all() as TransferDbRow[]
+      ).map(toTransfer);
+    },
+    transfer(xfer) {
+      const r = db.prepare("SELECT * FROM transfers WHERE xfer = ?").get(xfer) as
+        | TransferDbRow
+        | undefined;
+      return r ? toTransfer(r) : undefined;
+    },
+    putTransfer(t) {
+      db.prepare(
+        `INSERT INTO transfers (xfer, conv, peer, direction, name, size, sha256, state, received,
+           path, error, createdAt, updatedAt)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(xfer) DO UPDATE SET
+           state = excluded.state, received = excluded.received, path = excluded.path,
+           error = excluded.error, updatedAt = excluded.updatedAt`,
+      ).run(
+        t.xfer,
+        t.conv,
+        t.peer,
+        t.direction,
+        t.name,
+        t.size,
+        t.sha256,
+        t.state,
+        t.received,
+        t.path ?? null,
+        t.error ?? null,
+        t.createdAt,
+        t.updatedAt,
+      );
+    },
+    updateTransfer(xfer, patch) {
+      const cur = db.prepare("SELECT * FROM transfers WHERE xfer = ?").get(xfer) as
+        | TransferDbRow
+        | undefined;
+      if (!cur) return;
+      db.prepare(
+        "UPDATE transfers SET state = ?, received = ?, path = ?, error = ?, updatedAt = ? WHERE xfer = ?",
+      ).run(
+        patch.state ?? cur.state,
+        patch.received ?? cur.received,
+        patch.path ?? cur.path,
+        patch.error ?? cur.error,
+        patch.updatedAt,
+        xfer,
+      );
+    },
     close() {
       db.close();
     },
   };
+
+  function toConversation(r: ConversationDbRow): ConversationRow {
+    const members = (
+      db.prepare("SELECT login FROM conv_members WHERE conv = ? ORDER BY login ASC").all(r.id) as {
+        login: string;
+      }[]
+    ).map((m) => m.login);
+    return {
+      id: r.id,
+      kind: r.kind === "group" ? "group" : "direct",
+      members,
+      ...(r.title === null ? {} : { title: r.title }),
+      creator: r.creator,
+      ...(r.sig === null ? {} : { sig: r.sig }),
+      createdAt: r.createdAt,
+      readAt: r.readAt,
+    };
+  }
 }
