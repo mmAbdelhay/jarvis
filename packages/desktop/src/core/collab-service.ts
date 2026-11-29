@@ -520,6 +520,10 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
       deps.store.setRole(login, projectId, role ?? undefined);
       if (decide(role ?? undefined, "join-room") !== "allow") {
         await deps.rooms?.revoke(login, projectId);
+      } else {
+        // Access given back before an earlier denial went out: it must not arrive late.
+        const c = deps.store.contact(login);
+        if (c) peer.cancelRoomDenied(c.mbox, projectId);
       }
       pushContacts();
     },

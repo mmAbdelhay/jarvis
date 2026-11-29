@@ -1479,6 +1479,41 @@ describe("room join over ctl", () => {
     await vi.waitFor(() => expect(asked).toBe(11));
   });
 
+  it("limits room-list to 10 per minute per contact and project, on a budget separate from room-join", async () => {
+    const net = new Net();
+    let joins = 0;
+    let lists = 0;
+    const a = await mk(net, "alice", {
+      roomsCtl: {
+        join: async () => {
+          joins++;
+          return { ok: false, reason: "no-role" };
+        },
+        list: async () => {
+          lists++;
+          return { ok: false, reason: "no-role" };
+        },
+      },
+    });
+    const b = await mk(net, "bob");
+    await befriend(a, b);
+    for (let i = 0; i < 12; i++) await b.svc.requestRoomList(a.node().key.mbox, project);
+    await settle();
+    expect(lists).toBe(10);
+    // Lists used up their own budget, not the join budget.
+    for (let i = 0; i < 10; i++) await b.svc.requestRoomJoin(a.node().key.mbox, project);
+    await vi.waitFor(() => expect(joins).toBe(10));
+    await b.svc.requestRoomJoin(a.node().key.mbox, project);
+    await settle();
+    expect(joins).toBe(10);
+    // The budget is per (contact, project): another project still gets an answer.
+    await b.svc.requestRoomList(a.node().key.mbox, "github.com/acme/other");
+    await vi.waitFor(() => expect(lists).toBe(11));
+    clock.t += 61_000;
+    await b.svc.requestRoomList(a.node().key.mbox, project);
+    await vi.waitFor(() => expect(lists).toBe(12));
+  });
+
   it("ignores room-join on a stranger link and replies from a non-contact", async () => {
     const net = new Net();
     let asked = 0;

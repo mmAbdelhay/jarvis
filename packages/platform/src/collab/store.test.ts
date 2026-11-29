@@ -411,5 +411,63 @@ describe("collab sqlite store", () => {
         again.close();
       });
     }
+
+    it("adds remote_rooms.status to an early v6 database that lacks it, keeping rows", () => {
+      const file = make(5);
+      const raw = new DatabaseSync(file);
+      raw.exec(`
+        CREATE TABLE remote_rooms (hostLogin TEXT NOT NULL, projectKey TEXT NOT NULL, team TEXT NOT NULL,
+          memberName TEXT NOT NULL, token TEXT NOT NULL, joinedAt INTEGER NOT NULL,
+          PRIMARY KEY (hostLogin, projectKey, memberName));
+        CREATE TABLE room_messages (host TEXT NOT NULL, roomId TEXT NOT NULL, seq INTEGER NOT NULL,
+          sender TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (host, roomId, seq));
+        INSERT INTO remote_rooms VALUES ('h','github.com/a/b','j-abc','me-agent','${"f".repeat(64)}',3);
+        PRAGMA user_version = 6;
+      `);
+      raw.close();
+      const s = createSqliteCollabStore(file);
+      expect(s.remoteRooms()).toEqual([
+        expect.objectContaining({ hostLogin: "h", memberName: "me-agent", status: "joined" }),
+      ]);
+      s.putRemoteRoom({
+        hostLogin: "h",
+        projectKey: "github.com/a/b",
+        team: "j-abc",
+        memberName: "me-agent",
+        token: "",
+        joinedAt: 4,
+        status: "denied",
+      });
+      expect(s.remoteRooms()[0]?.status).toBe("denied");
+      s.close();
+      // Reopening an already-repaired database is a no-op.
+      const again = createSqliteCollabStore(file);
+      expect(again.remoteRooms()[0]?.status).toBe("denied");
+      again.close();
+    });
+
+    it("adds remote_rooms.role and room_bindings.title to an early v7 database that lacks them", () => {
+      const file = make(5);
+      const raw = new DatabaseSync(file);
+      raw.exec(`
+        CREATE TABLE remote_rooms (hostLogin TEXT NOT NULL, projectKey TEXT NOT NULL, team TEXT NOT NULL,
+          memberName TEXT NOT NULL, token TEXT NOT NULL, joinedAt INTEGER NOT NULL,
+          status TEXT NOT NULL DEFAULT 'joined', PRIMARY KEY (hostLogin, projectKey, memberName));
+        CREATE TABLE room_messages (host TEXT NOT NULL, roomId TEXT NOT NULL, seq INTEGER NOT NULL,
+          sender TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (host, roomId, seq));
+        INSERT INTO remote_rooms VALUES ('h','github.com/a/b','j-abc','me-agent','${"f".repeat(64)}',3,'joined');
+        INSERT INTO room_bindings VALUES ('github.com/a/b','r1',5);
+        PRAGMA user_version = 7;
+      `);
+      raw.close();
+      const s = createSqliteCollabStore(file);
+      expect(s.remoteRooms()).toEqual([
+        expect.objectContaining({ memberName: "me-agent", status: "joined", role: "agent" }),
+      ]);
+      expect(s.roomBindings("github.com/a/b")).toContainEqual(
+        expect.objectContaining({ roomId: "r1", title: "" }),
+      );
+      s.close();
+    });
   });
 });

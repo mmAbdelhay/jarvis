@@ -133,6 +133,8 @@ export type CollabPeer = {
   requestRoomList(mbox: string, project: string): Promise<void>;
   /** Tells a contact its access to `project` is gone (`room-denied`); queued when offline. */
   notifyRoomDenied(mbox: string, project: string, reason: "no-role" | "no-project"): void;
+  /** Drops a still-queued `room-denied` for `project` to `mbox` (access was given back). */
+  cancelRoomDenied(mbox: string, project: string): void;
 };
 
 const CTL_MAX_BYTES = 16 * 1024;
@@ -163,6 +165,8 @@ const JOIN_WINDOW_MS = 60_000;
 const JOIN_MAX = 10;
 /** room-list has its own budget, apart from joins. */
 const LIST_MAX = 10;
+/** room-list per minute per contact across all projects. */
+const LIST_TOTAL_MAX = 30;
 
 type Requester = {
   login: string;
@@ -873,7 +877,7 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
       }
       case "room-list": {
         const c = contactByMbox(link.remote.mbox);
-        if (c?.state !== "active" || !listAllowed(c.login)) return;
+        if (c?.state !== "active" || !listAllowed(c.login, msg.project)) return;
         let reply: Ctl;
         try {
           const r = await deps.rooms?.list?.(c, msg.project);
@@ -913,26 +917,29 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
   }
 
   const joinTimes = new Map<string, number[]>();
-  /** 10 room-join per minute per contact. */
-  function joinAllowed(login: string): boolean {
-    return windowAllowed(joinTimes, login, JOIN_MAX);
-  }
   const listTimes = new Map<string, number[]>();
-  /** 10 room-list per minute per contact (the member asks at most every 30 s per project). */
-  function listAllowed(login: string): boolean {
-    return windowAllowed(listTimes, login, LIST_MAX);
-  }
-  function windowAllowed(times: Map<string, number[]>, login: string, max: number): boolean {
+  const listTotalTimes = new Map<string, number[]>();
+  /** Sliding window of `max` per JOIN_WINDOW_MS for one key, one budget per map. */
+  function withinBudget(times: Map<string, number[]>, key: string, max = JOIN_MAX): boolean {
     const now = deps.now();
-    const mine = (times.get(login) ?? []).filter((t) => now - t < JOIN_WINDOW_MS);
+    const mine = (times.get(key) ?? []).filter((t) => now - t < JOIN_WINDOW_MS);
     if (mine.length >= max) {
-      times.set(login, mine);
+      times.set(key, mine);
       return false;
     }
     mine.push(now);
-    times.set(login, mine);
+    times.set(key, mine);
     return true;
   }
+  /** 10 room-join per minute per contact. */
+  const joinAllowed = (login: string): boolean => withinBudget(joinTimes, login);
+  /**
+   * 10 room-list per minute per (contact, project), apart from joins: a refresh never blocks a
+   * join, and one busy project never starves another. A contact-wide cap bounds made-up projects.
+   */
+  const listAllowed = (login: string, project: string): boolean =>
+    withinBudget(listTotalTimes, login, LIST_TOTAL_MAX) &&
+    withinBudget(listTimes, `${login}\n${project}`, LIST_MAX);
 
   function ackTo(
     link: PeerLink,
@@ -1268,6 +1275,18 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
     },
     notifyRoomDenied(mbox, project, reason) {
       enqueue(mbox, { t: "room-denied", project, reason });
+    },
+    cancelRoomDenied(mbox, project) {
+      for (const e of store.outbox()) {
+        if (e.kind !== "room-denied" || e.toMbox !== mbox) continue;
+        let queued: unknown;
+        try {
+          queued = (JSON.parse(e.payload) as { project?: unknown }).project;
+        } catch {
+          continue;
+        }
+        if (queued === project) store.removeOutbox(e.id);
+      }
     },
     isOnline(link) {
       const c = contactByMbox(link.remote.mbox);

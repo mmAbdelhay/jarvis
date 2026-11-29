@@ -1,5 +1,5 @@
-// Test-only helpers shared by the collab e2e files (collab.e2e.test.ts and
-// collab-peer.e2e.test.ts). Not shipped: electron-builder.yml excludes
+// Test-only helpers shared by the collab e2e files (collab.e2e.test.ts,
+// collab-peer.e2e.test.ts and rooms.e2e.test.ts). Not shipped: electron-builder.yml excludes
 // `*-e2e-support.js*` from the packaged app, like it does the test files.
 //
 // Everything here runs real `node dist/src/daemon-main.js run` daemons under a
@@ -197,6 +197,12 @@ export async function seedConfig(
   home: string,
   github: { apiBase: string; loginBase: string },
   rendezvous?: { url: string },
+  extra: {
+    /** More `agents:` entries, as YAML flow maps keyed by id. */
+    agents?: Record<string, string>;
+    /** More `projects:` entries: name to path. */
+    projects?: Record<string, string>;
+  } = {},
 ): Promise<void> {
   const dir = join(home, ".config", "jarvis");
   await mkdir(dir, { recursive: true });
@@ -205,11 +211,15 @@ export async function seedConfig(
     [
       "agents:",
       "  claude-main: { command: claude-main, model: opus, default: true }",
+      ...Object.entries(extra.agents ?? {}).map(([id, entry]) => `  ${id}: ${entry}`),
       "routing:",
       "  - match: { project: acme }",
       "    agent: claude-main",
       "projects:",
       `  acme: ${JSON.stringify(home)}`,
+      ...Object.entries(extra.projects ?? {}).map(
+        ([name, path]) => `  ${name}: ${JSON.stringify(path)}`,
+      ),
       "brain: { systemPrompt: You are Jarvis., cwd: /tmp }",
       "collab:",
       "  githubClientId: test-client",

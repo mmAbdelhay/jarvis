@@ -159,10 +159,30 @@ function toRequest(r: Omit<PendingRequest, "name"> & { name: string | null }): P
   return name === null ? rest : { ...rest, name };
 }
 
+/** Columns added to existing tables after v5; each is added in place when missing. */
+const LATE_COLUMNS: readonly [table: string, column: string, ddl: string][] = [
+  // An early build of v6 created remote_rooms without `status`.
+  ["remote_rooms", "status", "status TEXT NOT NULL DEFAULT 'joined'"],
+  ["room_bindings", "title", "title TEXT NOT NULL DEFAULT ''"],
+  ["remote_rooms", "role", "role TEXT NOT NULL DEFAULT 'agent'"],
+];
+
+/** Add any LATE_COLUMNS a table lacks (an early build at the current version may miss them). */
+function repairColumns(db: DatabaseSync): void {
+  for (const [table, column, ddl] of LATE_COLUMNS) {
+    const cols = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+    if (cols.length === 0 || cols.some((c) => c.name === column)) continue;
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${ddl}`);
+  }
+}
+
 function migrate(db: DatabaseSync): void {
   const row = db.prepare("PRAGMA user_version").get() as { user_version: number } | undefined;
   const version = row?.user_version ?? 0;
-  if (version >= SCHEMA_VERSION) return;
+  if (version >= SCHEMA_VERSION) {
+    repairColumns(db);
+    return;
+  }
   db.exec("BEGIN");
   try {
     if (version < 1) {
@@ -273,19 +293,7 @@ function migrate(db: DatabaseSync): void {
         );
       `);
     }
-    if (version < 7) {
-      // A v6 database written before remote_rooms.status existed lacks it.
-      const cols = (db.prepare("PRAGMA table_info(remote_rooms)").all() as { name: string }[]).map(
-        (c) => c.name,
-      );
-      if (!cols.includes("status")) {
-        db.exec("ALTER TABLE remote_rooms ADD COLUMN status TEXT NOT NULL DEFAULT 'joined'");
-      }
-      db.exec(`
-        ALTER TABLE room_bindings ADD COLUMN title TEXT NOT NULL DEFAULT '';
-        ALTER TABLE remote_rooms ADD COLUMN role TEXT NOT NULL DEFAULT 'agent';
-      `);
-    }
+    if (version < 7) repairColumns(db);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     db.exec("COMMIT");
   } catch (error) {
