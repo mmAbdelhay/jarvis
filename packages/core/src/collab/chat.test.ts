@@ -5,6 +5,7 @@ import {
   createConversationState,
   validateGroup,
   validateIncomingMessage,
+  validateIncomingReceipt,
 } from "./chat.js";
 
 const ID = "AAAAAAAAAAAAAAAAAAAAAA";
@@ -70,7 +71,71 @@ describe("validateIncomingMessage", () => {
   });
 });
 
+describe("validateIncomingMessage extras", () => {
+  it("normalizes upper-case from and rejects bad at", () => {
+    const r = validateIncomingMessage(msg({ from: "BOB" }), ctx);
+    expect(r.ok && r.msg.from).toBe("bob");
+    for (const at of [-1, 1.5, Number.MAX_SAFE_INTEGER + 2, Number.POSITIVE_INFINITY]) {
+      expect(validateIncomingMessage(msg({ at }), ctx)).toEqual({ ok: false, reason: "malformed" });
+    }
+  });
+});
+
+describe("validateIncomingReceipt", () => {
+  const rc = (o: Record<string, unknown> = {}) => ({
+    conv: conv.id,
+    id: ID,
+    kind: "read",
+    at: now,
+    by: "bob",
+    ...o,
+  });
+  it("accepts and lowercases by", () => {
+    const r = validateIncomingReceipt(rc({ by: "BOB" }), ctx);
+    expect(r).toEqual({ ok: true, receipt: rc() });
+  });
+  it("rejects each reason", () => {
+    const reason = (x: unknown, c = ctx) => {
+      const v = validateIncomingReceipt(x, c);
+      return v.ok ? "ok" : v.reason;
+    };
+    for (const bad of [
+      null,
+      1,
+      rc({ kind: "seen" }),
+      rc({ id: "x" }),
+      rc({ at: -1 }),
+      rc({ by: 3 }),
+    ]) {
+      expect(reason(bad)).toBe("malformed");
+    }
+    expect(reason(rc(), { ...ctx, conv: undefined })).toBe("unknown-conv");
+    expect(reason(rc({ conv: "CCCCCCCCCCCCCCCCCCCCCC" }))).toBe("unknown-conv");
+    expect(reason(rc({ by: "eve" }))).toBe("not-member");
+    expect(reason(rc({ at: now + 120_001 }))).toBe("future");
+    expect(reason(rc({ at: now + 120_000 }))).toBe("ok");
+  });
+});
+
 describe("conversation state", () => {
+  it("keeps same id in two conversations", () => {
+    const s = createConversationState();
+    s.apply({ type: "message", msg: msg() });
+    expect(s.apply({ type: "message", msg: msg({ conv: "CCCCCCCCCCCCCCCCCCCCCC" }) })).toBe(true);
+    s.apply({ type: "receipt", receipt: { conv: conv.id, id: ID, kind: "read", at: 1, by: "me" } });
+    expect(s.unread(conv.id, "me")).toBe(0);
+    expect(s.unread("CCCCCCCCCCCCCCCCCCCCCC", "me")).toBe(1);
+    expect(s.receiptsFor("CCCCCCCCCCCCCCCCCCCCCC", ID).read.size).toBe(0);
+  });
+  it("lowercases by and keeps max lastReadAt", () => {
+    const s = createConversationState();
+    const r = (at: number, by: string) =>
+      s.apply({ type: "receipt", receipt: { conv: conv.id, id: ID, kind: "read", at, by } });
+    r(10, "ME");
+    r(5, "me");
+    expect(s.lastReadAt(conv.id, "me")).toBe(10);
+    expect([...s.receiptsFor(conv.id, ID).read]).toEqual(["me"]);
+  });
   const ev = (m: ChatMessage) => ({ type: "message" as const, msg: m });
   it("orders by (at, id) and dedupes", () => {
     const s = createConversationState();
@@ -109,10 +174,10 @@ describe("conversation state", () => {
     r("delivered", "bob");
     r("delivered", "cy");
     r("read", "bob");
-    const a = s.receiptsFor(ID);
+    const a = s.receiptsFor(conv.id, ID);
     expect([...a.delivered].sort()).toEqual(["bob", "cy"]);
     expect([...a.read]).toEqual(["bob"]);
-    expect(s.receiptsFor("zzz")).toEqual({ delivered: new Set(), read: new Set() });
+    expect(s.receiptsFor(conv.id, "zzz")).toEqual({ delivered: new Set(), read: new Set() });
   });
 });
 
@@ -134,6 +199,7 @@ describe("validateGroup", () => {
     expect(r(["me", "-bob"])).toBe("invalid-login");
     expect(r(["me", "bob-"])).toBe("invalid-login");
     expect(r(["me", "a--b"])).toBe("invalid-login");
+    expect(r(["me", 5 as unknown as string])).toBe("invalid-login");
     expect(r(["me", "a".repeat(40)])).toBe("invalid-login");
     expect(r(["me", "a".repeat(39)])).toBe("ok");
   });
