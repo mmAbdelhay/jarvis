@@ -1,3 +1,4 @@
+import { connect as connectTcp } from "node:net";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -174,6 +175,28 @@ describe("node rendezvous", () => {
       }),
     );
     expect(await c.close()).toBe(4003);
+  });
+
+  it("refuses a mismatching or absent Host header, accepts the right one", async () => {
+    const evil = new WebSocket(url, { headers: { Host: "evil.example" } });
+    sockets.push(evil);
+    await new Promise<void>((resolve) => evil.once("error", () => resolve()));
+    const port = Number(new URL(url).port);
+    const raw = await new Promise<string>((resolve) => {
+      const sock = connectTcp(port, "127.0.0.1", () =>
+        sock.write(
+          "GET /v1/mailbox HTTP/1.0\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n",
+        ),
+      );
+      let out = "";
+      sock.on("data", (d) => {
+        out += d.toString();
+      });
+      sock.on("close", () => resolve(out));
+    });
+    expect(raw).toContain("403");
+    const ok = await login(keyA);
+    expect(ok.frames.some((f) => f.t === "ready")).toBe(true);
   });
 
   it("a malformed send id closes with 4400", async () => {

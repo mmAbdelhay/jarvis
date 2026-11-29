@@ -1,5 +1,5 @@
 // CLI for self-hosting the rendezvous:
-//   node packages/rendezvous/dist/node-main.js [--host 127.0.0.1] [--port 8787] [--ice '<json>']
+//   node packages/rendezvous/dist/node-main.js [--host 127.0.0.1] [--port 8787] [--public-host host:port] [--ice '<json>']
 import { startNodeRendezvous } from "./node.js";
 import type { IceServer } from "./core.js";
 
@@ -10,6 +10,7 @@ function arg(name: string): string | undefined {
 
 const host = arg("host") ?? "127.0.0.1";
 const port = Number(arg("port") ?? 8787);
+const publicHost = arg("public-host");
 const iceJson = arg("ice");
 let iceServers: IceServer[] = [{ urls: "stun:stun.cloudflare.com:3478" }];
 if (iceJson) {
@@ -27,7 +28,7 @@ if (!Number.isInteger(port) || port < 0 || port > 65535) {
   process.exit(2);
 }
 
-const server = await startNodeRendezvous({ host, port, iceServers });
+const server = await startNodeRendezvous({ host, port, iceServers, publicHost });
 console.log(`rendezvous listening on ${server.url}`);
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.on(signal, () => void server.close().then(() => process.exit(0)));

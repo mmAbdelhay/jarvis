@@ -59,17 +59,20 @@ export const CLOSE = {
   tooLarge: 4009,
   badFrame: 4400,
   rateLimited: 4029,
+  internal: 1011,
 } as const;
 
 export function memoryRegistry(now: () => number = Date.now): Registry & { windowCount(): number } {
   const live = new Map<string, Conn>();
   const windows = new Map<string, { start: number; count: number }>();
+  let lastSweep = 0;
   return {
     windowCount: () => windows.size,
     rateLimit(mbox) {
       const t = now();
       // Sweep expired windows so the map cannot grow without bound.
-      if (windows.size > 1000) {
+      if (windows.size > 1000 && t - lastSweep >= WINDOW_MS) {
+        lastSweep = t;
         for (const [key, w] of windows) if (t - w.start >= WINDOW_MS) windows.delete(key);
       }
       let w = windows.get(mbox);
@@ -145,7 +148,11 @@ export function createRendezvousCore(deps: RendezvousDeps): {
       clearTimeout(timer);
       state = "ready";
       mbox = owned;
-      await registry.claim(mbox, conn);
+      try {
+        await registry.claim(mbox, conn);
+      } catch {
+        return fail(CLOSE.internal, "internal error");
+      }
       if (isClosed()) {
         registry.release(mbox, conn);
         return;

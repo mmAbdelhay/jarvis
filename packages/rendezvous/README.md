@@ -7,10 +7,10 @@ relay stores nothing and never looks inside an envelope (only `to` and the
 64 KiB frame cap).
 
 Protocol: server `{t:"challenge",nonce}`; client `{t:"auth",publicSsh,sig}`
-(signature over `"jarvis-rdv-v1\n" + host + "\n" + nonce`, where `host` is the host[:port] of the URL the client dialed, as in the HTTP Host header); server `{t:"ready",mbox,iceServers}`;
+(signature over `"jarvis-rdv-v1\n" + host + "\n" + nonce`, where `host` is the host[:port] of the URL the client dialed. The Node server is configured with `publicHost` / `--public-host` (default: the bound host:port) and refuses upgrades whose Host header is absent or different; the Worker uses its request URL host); server `{t:"ready",mbox,iceServers}`;
 then `{t:"send",to,id,env}` (`id` is a client-chosen 22-char base64url string, else close 4400) answered by `{t:"sent",id}` or `{t:"offline",id}`,
 and incoming `{t:"deliver",env,fromMbox}` (`fromMbox` is the authenticated sender; receivers should check it against `env.from.mbox`). Close codes: 4001 replaced, 4003 bad auth,
-4008 auth timeout, 4009 frame too large, 4029 rate limit (30 sends/min),
+4008 auth timeout, 4009 frame too large (1009 when it exceeds the transport limit of 65 KiB + 1 KiB), 4029 rate limit (30 sends/min),
 4400 malformed frame.
 
 ## Self-host (Node)

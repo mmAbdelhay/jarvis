@@ -14,19 +14,17 @@ export async function startNodeRendezvous(opts: {
   host: string;
   port: number;
   iceServers: IceServer[];
+  /** The host[:port] clients dial; signatures bind to it. Default: the bound host:port. */
+  publicHost?: string;
 }): Promise<{ url: string; close(): Promise<void> }> {
-  const core = createRendezvousCore({
-    now: () => Date.now(),
-    random: (n) => randomFillSync(new Uint8Array(n)),
-    verify: verifySshEd25519,
-    mailboxOf: sshMailbox,
-    iceServers: async () => opts.iceServers,
-  });
+  let core: ReturnType<typeof createRendezvousCore> | undefined;
+  let publicHost = opts.publicHost ?? "";
   const http = createServer((_req, res) => {
     res.writeHead(404).end();
   });
-  // maxPayload is deliberately above the cap: the core measures the frame and
-  // closes with 4009; ws would otherwise close with its own 1009.
+  // maxPayload is the cap plus a small margin: a frame within the margin is
+  // measured by the core and closed with 4009; anything larger is rejected by
+  // ws itself (close 1009) before the core sees it.
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME_BYTES + 1024 });
   http.on("upgrade", (req, socket, head) => {
     const path = new URL(req.url ?? "/", "http://x").pathname;
@@ -35,9 +33,17 @@ export async function startNodeRendezvous(opts: {
       socket.destroy();
       return;
     }
-    wss.handleUpgrade(req, socket, head, (ws) =>
-      core.open(wrap(ws), { host: req.headers.host ?? "" }),
-    );
+    // Signatures bind to the configured public host, never to what the client
+    // claims. A missing or different Host header is refused outright (a
+    // relaying peer could otherwise present the honest relay's challenge
+    // under its own name).
+    if (!core || req.headers.host !== publicHost) {
+      socket.write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+      socket.destroy();
+      return;
+    }
+    const active = core;
+    wss.handleUpgrade(req, socket, head, (ws) => active.open(wrap(ws), { host: publicHost }));
   });
 
   const pings = new Set<WebSocket>();
@@ -65,6 +71,14 @@ export async function startNodeRendezvous(opts: {
     http.listen(opts.port, opts.host, resolve);
   });
   const { port } = http.address() as AddressInfo;
+  if (!publicHost) publicHost = `${opts.host}:${port}`;
+  core = createRendezvousCore({
+    now: () => Date.now(),
+    random: (n) => randomFillSync(new Uint8Array(n)),
+    verify: verifySshEd25519,
+    mailboxOf: sshMailbox,
+    iceServers: async () => opts.iceServers,
+  });
   return {
     url: `ws://${opts.host}:${port}${MAILBOX_PATH}`,
     close: async () => {
