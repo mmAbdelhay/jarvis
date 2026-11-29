@@ -42,6 +42,11 @@ export type PeerUpdate =
   | { presence: Presence }
   | { contacts: Contact[] };
 
+export type RoomJoinReply =
+  | { ok: true; team: string; members: { name: string; token: string }[] }
+  | { ok: false; reason: "no-role" | "no-project" };
+export type RoomReply = Extract<Ctl, { t: "room-joined" | "room-denied" }>;
+
 export type PeerTimers = {
   setInterval(fn: () => void, ms: number): unknown;
   clearInterval(handle: unknown): void;
@@ -69,6 +74,13 @@ export type CollabPeerDeps = {
   /** A non-stranger link was registered or promoted (called synchronously, possibly more than
    *  once per link): the rooms tunnel registers its "partyline" label here. */
   onLink?(link: PeerLink): void;
+  /** The room join exchange over ctl (rooms-host on the serving side, rooms-remote on the joining
+   *  side). `join` answers a contact's room-join; `reply` hands a contact's room-joined or
+   *  room-denied to the member side, which decides whether it asked for it. */
+  rooms?: {
+    join?(contact: Contact, project: string): Promise<RoomJoinReply>;
+    reply?(contact: Contact, msg: RoomReply): void;
+  };
   timers?: PeerTimers;
   /** Test seams; default to the real rendezvous client and PeerLinks. */
   createRendezvous?(opts: { url: string; key: DeviceKey }): RendezvousClient;
@@ -100,6 +112,8 @@ export type CollabPeer = {
   /** True when that contact answered a ping within ONLINE_MS, or its live link is under 10 s old
    *  (no ping round-trip yet). A half-open link fails this. */
   isOnline(link: PeerLink): boolean;
+  /** Sends `room-join` for `project` to the contact at `mbox`, dialling when needed. */
+  requestRoomJoin(mbox: string, project: string): Promise<void>;
 };
 
 const CTL_MAX_BYTES = 16 * 1024;
@@ -126,6 +140,8 @@ const OUTBOX_BACKOFF_MAX_MS = 30 * 60_000;
 const HINTS_MAX = 1000;
 const DRAIN_MAX_MS = 3_000;
 const LOG_EVERY_MS = 60_000;
+const JOIN_WINDOW_MS = 60_000;
+const JOIN_MAX = 10;
 
 type Requester = {
   login: string;
@@ -149,7 +165,40 @@ type Ctl =
     }
   | { t: "ack"; ref: "contact-accept" | "contact-decline"; nonce: string }
   | { t: "ping"; n: number }
-  | { t: "pong"; n: number };
+  | { t: "pong"; n: number }
+  | { t: "room-join"; project: string }
+  | {
+      t: "room-joined";
+      project: string;
+      team: string;
+      members: { name: string; token: string }[];
+    }
+  | { t: "room-denied"; project: string; reason: "no-role" | "no-project" };
+
+/** `host/owner/repo` as projectKeyFromRemote writes it: lowercase, no dot segments. */
+const PROJECT_KEY = /^[a-z0-9._-]+(?:\/[a-z0-9._-]+)+$/;
+const TEAM = /^j-[0-9a-f]{12}$/;
+const MEMBER_NAME = /^[a-z0-9][a-z0-9._-]{0,39}$/;
+const ROOM_TOKEN = /^[0-9a-f]{64}$/;
+const MAX_ROOM_MEMBERS = 8;
+
+function parseProject(v: unknown): string | undefined {
+  if (typeof v !== "string" || v.length > 200 || !PROJECT_KEY.test(v)) return undefined;
+  return v.split("/").some((seg) => seg === "." || seg === "..") ? undefined : v;
+}
+
+function parseRoomMembers(v: unknown): { name: string; token: string }[] | undefined {
+  if (!Array.isArray(v) || v.length < 1 || v.length > MAX_ROOM_MEMBERS) return undefined;
+  const out: { name: string; token: string }[] = [];
+  for (const m of v) {
+    if (!isObject(m) || Object.keys(m).sort().join(",") !== "name,token") return undefined;
+    const { name, token } = m;
+    if (typeof name !== "string" || !MEMBER_NAME.test(name)) return undefined;
+    if (typeof token !== "string" || !ROOM_TOKEN.test(token)) return undefined;
+    out.push({ name, token });
+  }
+  return out;
+}
 
 // C0/C1 controls and bidi/zero-width marks: never shown from a contact's name.
 const DISPLAY_CONTROLS =
@@ -224,6 +273,28 @@ export function parseCtl(text: string): Ctl | undefined {
       const n = j["n"];
       if (typeof n !== "number" || !Number.isSafeInteger(n) || n < 0) return undefined;
       return { t: j["t"], n };
+    }
+    case "room-join": {
+      if (keys !== "project,t") return undefined;
+      const project = parseProject(j["project"]);
+      return project === undefined ? undefined : { t: "room-join", project };
+    }
+    case "room-joined": {
+      if (keys !== "members,project,t,team") return undefined;
+      const project = parseProject(j["project"]);
+      const team = j["team"];
+      const members = parseRoomMembers(j["members"]);
+      if (project === undefined || members === undefined) return undefined;
+      if (typeof team !== "string" || !TEAM.test(team)) return undefined;
+      return { t: "room-joined", project, team, members };
+    }
+    case "room-denied": {
+      if (keys !== "project,reason,t") return undefined;
+      const project = parseProject(j["project"]);
+      const reason = j["reason"];
+      if (project === undefined) return undefined;
+      if (reason !== "no-role" && reason !== "no-project") return undefined;
+      return { t: "room-denied", project, reason };
     }
     default:
       return undefined;
@@ -704,7 +775,50 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
         pushPresenceIfChanged();
         return;
       }
+      case "room-join": {
+        // Contacts only (a stranger link never gets here), active, and not a flood.
+        const c = contactByMbox(link.remote.mbox);
+        if (c?.state !== "active" || !joinAllowed(c.login)) return;
+        let reply: Ctl;
+        try {
+          const r = await deps.rooms?.join?.(c, msg.project);
+          if (r === undefined) return;
+          reply = r.ok
+            ? { t: "room-joined", project: msg.project, team: r.team, members: r.members }
+            : { t: "room-denied", project: msg.project, reason: r.reason };
+        } catch {
+          // Rooms are off or closing. Never log: nothing here may carry a token.
+          reply = { t: "room-denied", project: msg.project, reason: "no-project" };
+        }
+        try {
+          sendOn(link, reply);
+        } catch {
+          // the link is going away; the member asks again
+        }
+        return;
+      }
+      case "room-joined":
+      case "room-denied": {
+        const c = contactByMbox(link.remote.mbox);
+        if (c?.state !== "active") return;
+        deps.rooms?.reply?.(c, msg);
+        return;
+      }
     }
+  }
+
+  const joinTimes = new Map<string, number[]>();
+  /** 10 room-join per minute per contact. */
+  function joinAllowed(login: string): boolean {
+    const now = deps.now();
+    const mine = (joinTimes.get(login) ?? []).filter((t) => now - t < JOIN_WINDOW_MS);
+    if (mine.length >= JOIN_MAX) {
+      joinTimes.set(login, mine);
+      return false;
+    }
+    mine.push(now);
+    joinTimes.set(login, mine);
+    return true;
   }
 
   function ackTo(
@@ -1031,6 +1145,10 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
     },
     idle: () => flushing ?? Promise.resolve(),
     link: (mbox) => getLink(mbox),
+    async requestRoomJoin(mbox, project) {
+      const link = await getLink(mbox);
+      sendOn(link, { t: "room-join", project });
+    },
     isOnline(link) {
       const c = contactByMbox(link.remote.mbox);
       if (!c || live.get(link.remote.mbox) !== link || closedLinks.has(link)) return false;

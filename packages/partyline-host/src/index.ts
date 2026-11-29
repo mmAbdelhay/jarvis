@@ -40,6 +40,12 @@ export type Partyline = {
   addMember(team: string, name: string, token?: string): string;
   removeMember(team: string, name: string): void;
   members(team: string): string[];
+  /** A team's rooms, newest activity first (no tokens: read straight from the room log). */
+  listRooms(
+    team: string,
+  ): Promise<
+    { id: string; opened: string; closed: string | null; lastActivity: string; lastSeq: number }[]
+  >;
   close(): Promise<void>;
 };
 
@@ -310,6 +316,15 @@ export async function createPartyline(opts: PartylineOptions): Promise<Partyline
     },
     members(team) {
       return Object.keys(teams[team]?.members ?? {});
+    },
+    async listRooms(team) {
+      return (await rooms.listRooms(team)).map((r) => ({
+        id: String(r.id),
+        opened: String(r.opened),
+        closed: r.closed === null ? null : String(r.closed),
+        lastActivity: String(r.lastActivity),
+        lastSeq: Number(r.lastSeq),
+      }));
     },
     async close() {
       clearInterval(sweeper);

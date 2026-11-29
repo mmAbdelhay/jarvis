@@ -116,6 +116,8 @@ export const REMOTE_PUSH_POLICY: {
   // (status, contacts, requests, presence), so a "latest" slot would drop
   // one kind in favour of another; each must arrive.
   "collab:update": { kind: "reliable" },
+  // Rooms (A1 Task 6): the whole list each time, with host status; every change must arrive.
+  "rooms:update": { kind: "reliable" },
   // Keyed, unlike the five reliable channels above: a phone that only cares
   // about one pane subscribes to that pane's exit, not every pane's.
   "terminal:exit": { kind: "reliable", keyOf: (payload) => stringField(payload, "paneKey") },

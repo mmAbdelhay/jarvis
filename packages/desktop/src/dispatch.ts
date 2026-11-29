@@ -28,6 +28,7 @@ import {
 } from "@jarvis/core";
 import type { DockerConfig } from "@jarvis/platform";
 import type { CollabService } from "./core/collab-service.js";
+import type { RoomsRemote } from "./core/rooms-remote.js";
 import {
   isFileId,
   isSubscriptionKey,
@@ -324,6 +325,8 @@ export type DispatchDeps = {
   collab: CollabService;
   // Jarvis projects with their git-remote key (collab:projects).
   collabProjects(): Promise<CollabProject[]>;
+  // rooms-remote.ts: room status, join/leave and messages (A1 Task 6).
+  rooms: RoomsRemote;
 };
 
 /** A terminal/session pty resize dimension: a plain positive integer, no
@@ -989,6 +992,34 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
     "collab:decline": async ([input]) =>
       deps.collab.decline({ login: collabString(input, "login") }),
     "collab:presence": () => deps.collab.presence(),
+    "rooms:list": () => deps.rooms.list(),
+    "rooms:join": async ([input]) =>
+      deps.rooms.join({
+        projectKey: collabString(input, "projectKey"),
+        host: collabString(input, "host"),
+      }),
+    "rooms:leave": async ([input]) =>
+      deps.rooms.leave({
+        projectKey: collabString(input, "projectKey"),
+        host: collabString(input, "host"),
+      }),
+    "rooms:messages": async ([input]) => {
+      const o = (input ?? {}) as Record<string, unknown>;
+      const since = o["since"];
+      if (since !== undefined && (typeof since !== "number" || !Number.isSafeInteger(since))) {
+        throw new Error("since must be an integer");
+      }
+      const host = o["host"];
+      if (host !== undefined && (typeof host !== "string" || host === "")) {
+        throw new Error("host must be a string");
+      }
+      return deps.rooms.messages({
+        projectKey: collabString(input, "projectKey"),
+        roomId: collabString(input, "roomId"),
+        ...(host === undefined ? {} : { host }),
+        ...(since === undefined ? {} : { since }),
+      });
+    },
     "remote:status": () => deps.remote.status(),
     "remote:pair": async () => {
       const result = await deps.remote.openPairing();

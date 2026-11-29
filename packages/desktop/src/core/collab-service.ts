@@ -86,6 +86,8 @@ export type CollabService = {
   link(mbox: string): Promise<PeerLink>;
   /** See CollabPeer.isOnline. */
   isOnline(link: PeerLink): boolean;
+  /** Sends room-join to a contact's Jarvis (the member side of the join exchange). */
+  requestRoomJoin(mbox: string, project: string): Promise<void>;
 };
 
 export type CollabServiceDeps = {
@@ -104,6 +106,8 @@ export type CollabServiceDeps = {
   };
   /** A non-stranger PeerLink appeared (registered or promoted). */
   onLink?(link: PeerLink): void;
+  /** The ctl room join exchange; see CollabPeerDeps.rooms. */
+  roomsCtl?: CollabPeerDeps["rooms"];
   log?(line: string): void;
   /** Set when the collab database could not be opened. */
   startupError?: string;
@@ -268,6 +272,7 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
     },
     ...(deps.notifyRequest ? { notifyRequest: deps.notifyRequest } : {}),
     ...(deps.onLink ? { onLink: deps.onLink } : {}),
+    ...(deps.roomsCtl ? { rooms: deps.roomsCtl } : {}),
     ...deps.peer,
   });
 
@@ -549,6 +554,7 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
     },
     link: (mbox) => peer.link(mbox),
     isOnline: (link) => peer.isOnline(link),
+    requestRoomJoin: (mbox, project) => peer.requestRoomJoin(mbox, project),
     async stop() {
       peer.stop();
       await peer.drain();

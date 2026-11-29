@@ -39,6 +39,7 @@ import { createCollabService, randomInviteNonce } from "./collab-service.js";
 import { createRoomsAgents, type RoomsAgents } from "./rooms-agents.js";
 import { createRoomsHost, loadPartylineBundle } from "./rooms-host.js";
 import { createRoomsMember } from "./rooms-member.js";
+import { createRoomsRemote, type RoomsRemote } from "./rooms-remote.js";
 import { createRoomsTunnelHost } from "./rooms-tunnel-host.js";
 import { TabHost } from "./tab-host.js";
 import { handleUtterance, type UtteranceDeps } from "../voice-turn.js";
@@ -2111,6 +2112,16 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       return undefined;
     }
   };
+  /** A Jarvis session is running with this resolved config dir (any agent that shares it counts). */
+  const isConfigDirLive = (configDir: string): boolean =>
+    sessions.list().some((x) => {
+      if (x.state === "done" || x.state === "dead") return false;
+      const agent = registry.get(x.agentId);
+      if (agent === undefined) return false;
+      const verdict = roomsAgents?.eligibility(agent);
+      return verdict?.eligible === true && verdict.configDir === configDir;
+    });
+  let roomsRemote: RoomsRemote | undefined;
   if (roomsOff === undefined) {
     roomsAgents = createRoomsAgents({
       rooms: roomsHost,
@@ -2120,10 +2131,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       platform: platform === "win32" || platform === "darwin" ? platform : "linux",
       allowDefaultDir: () => config.collab?.allowGuardInDefaultClaudeDir === true,
       notify: notifyCollab,
-      isLive: (agentId) =>
-        sessions
-          .list()
-          .some((x) => x.agentId === agentId && x.state !== "done" && x.state !== "dead"),
+      isLive: (configDir) => isConfigDirLive(configDir),
       log: (message) => console.error(message),
     });
     // Sessions start synchronously, so agents of projects that already have a room are prepared
@@ -2147,6 +2155,10 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   const collab = createCollabService({
     rooms: roomsHost,
     onLink: (link) => roomsTunnelHost.attach(link),
+    roomsCtl: {
+      join: (contact, project) => roomsHost.handleJoin(contact, project),
+      reply: (contact, msg) => roomsRemote?.onReply(contact, msg),
+    },
     log: (line) => console.error(`[collab] ${line}`),
     dir: join(homedir(), ".config/jarvis/collab"),
     store: collabStore,
@@ -2162,6 +2174,8 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     push: (update) => {
       // A removed or blocked host contact must not keep a room proxy open.
       if ("contacts" in update) void roomsMember.reconcile().catch(() => undefined);
+      // Host status in the room list follows presence and contacts.
+      if ("contacts" in update || "presence" in update) roomsRemote?.refresh();
       broadcast.send("collab:update", update);
     },
     ...(config.collab?.rendezvousUrl === undefined
@@ -2176,6 +2190,43 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   });
   roomsMemberLink = (mbox) => collab.link(mbox);
   roomsMemberOnline = (link) => collab.isOnline(link);
+  const agentsForRemote = roomsAgents;
+  roomsRemote = createRoomsRemote({
+    store: collabStore,
+    projects: async () =>
+      (
+        await Promise.all(
+          Object.entries(config.projects).map(async ([name, path]) => {
+            const key = await projectKeyOf(path);
+            return key === undefined ? { name, path } : { name, path, key };
+          }),
+        )
+      ).filter((p) => p.name !== ""),
+    member: roomsMember,
+    ...(agentsForRemote === undefined ? {} : { agents: agentsForRemote }),
+    agentList: () => registry.list(),
+    isLive: isConfigDirLive,
+    requestJoin: (mbox, project) => collab.requestRoomJoin(mbox, project),
+    online: async (login) => (await collab.presence())[login] === "online",
+    local: {
+      hosted: (key) => roomsHost.hosted(key),
+      viewerToken: (key) => roomsHost.localMember(key, "jarvis-rooms-view"),
+      port: () => roomsHost.port(),
+    },
+    push: (update) => broadcast.send("rooms:update", update),
+    now: () => Date.now(),
+    log: (line) => console.error(`[collab] ${line}`),
+  });
+  const roomsRemoteRef = roomsRemote;
+  // A session ending frees its config dir: deferred installs run now, and the room list's
+  // "restart agent" hint updates.
+  sessions.onChange(() => {
+    void roomsAgents?.retryDeferred().catch(() => undefined);
+    roomsRemoteRef.refresh();
+  });
+  void roomsRemoteRef.restore().catch((error: unknown) => {
+    console.error(`[collab] rooms restore failed: ${errorMessage(error)}`);
+  });
   // Already signed in from a previous run: reconnect without waiting for the UI.
   void collab.start().catch((error: unknown) => {
     console.error(`[collab] start failed: ${errorMessage(error)}`);
@@ -2184,6 +2235,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   const dispatch = createDispatchTable({
     collab,
     collabProjects,
+    rooms: roomsRemoteRef,
     setup,
     orchestrator,
     sessionStore,
@@ -2517,6 +2569,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       // In-flight collab work finishes (bounded) before its database closes.
       await collab.stop();
       roomsAgents?.close();
+      roomsRemoteRef.close();
       await roomsMember.close().catch((error: unknown) => {
         console.error(`[rooms] member proxy close failed: ${errorMessage(error)}`);
       });

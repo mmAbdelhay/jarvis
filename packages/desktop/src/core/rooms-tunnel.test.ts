@@ -5,11 +5,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Contact, Role } from "@jarvis/core";
 import { createPartyline } from "@jarvis/partyline-host";
-import { type Channel, createSqliteCollabStore, type PeerLink } from "@jarvis/platform";
+import {
+  type Channel,
+  createSqliteCollabStore,
+  createTunnelEnd,
+  type PeerLink,
+} from "@jarvis/platform";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createRoomsHost, type RoomsHost } from "./rooms-host.js";
 import { createRoomsMember, type RoomsMember } from "./rooms-member.js";
-import { createRoomsTunnelHost, type RoomsTunnelHost } from "./rooms-tunnel-host.js";
+import { createRoomsTunnelHost, type RoomsTunnelHost, tunnelLabel } from "./rooms-tunnel-host.js";
 
 const KEY = "github.com/acme/app";
 const KEY2 = "github.com/acme/other";
@@ -171,7 +176,10 @@ describe("rooms tunnel (member proxy and host end)", () => {
   let sides: Side[];
   let linkOf: Map<Side, () => Promise<PeerLink>>;
 
-  const side = (name: string, opts: { maxStreams?: number } = {}): Side => {
+  const side = (
+    name: string,
+    opts: { maxStreams?: number; headerTimeoutMs?: number } = {},
+  ): Side => {
     const store = createSqliteCollabStore(join(dir, `${name}.db`));
     const rooms = createRoomsHost({
       store,
@@ -197,6 +205,7 @@ describe("rooms tunnel (member proxy and host end)", () => {
           { name: "other", key: KEY2 },
         ],
         ...(opts.maxStreams === undefined ? {} : { maxStreams: opts.maxStreams }),
+        ...(opts.headerTimeoutMs === undefined ? {} : { headerTimeoutMs: opts.headerTimeoutMs }),
         connect: (o) => {
           dialed.push(o.port);
           return connect(o);
@@ -229,7 +238,9 @@ describe("rooms tunnel (member proxy and host end)", () => {
   });
 
   /** host serves gaber (guest). The guest's member side dials the host over a link pair. */
-  function pair(opts: { maxStreams?: number; roles?: Record<string, Role> } = {}) {
+  function pair(
+    opts: { maxStreams?: number; headerTimeoutMs?: number; roles?: Record<string, Role> } = {},
+  ) {
     const host = side("host", opts);
     const guest = side("guest");
     host.store.upsertContact(contact("gaber", GM, opts.roles ?? { [KEY]: "agent-chat" }));
@@ -255,6 +266,27 @@ describe("rooms tunnel (member proxy and host end)", () => {
     expect(await initialize(url, "0".repeat(64))).toBe(401);
     expect(host.dialed.length).toBeGreaterThan(0);
     expect(new Set(host.dialed)).toEqual(new Set([host.rooms.port()]));
+  });
+
+  it("destroys a stream that never finishes its request head, before or between requests", async () => {
+    const { host, endG } = pair({ headerTimeoutMs: 150 });
+    await joinRoom(host);
+    const raw = createTunnelEnd({ channel: endG.channel(tunnelLabel(HM)), role: "member" });
+    const resetAfter = (write: string): Promise<number> =>
+      new Promise((resolve) => {
+        const t0 = Date.now();
+        const stream = raw.open();
+        stream.onReset(() => resolve(Date.now() - t0));
+        stream.write(Buffer.from(write));
+      });
+    // A head that never completes.
+    const cut = await resetAfter("GET /mcp HTTP/1.1\r\nHost: x\r\n");
+    expect(cut).toBeGreaterThanOrEqual(100);
+    expect(cut).toBeLessThan(2000);
+    // Nothing at all.
+    expect(await resetAfter("")).toBeLessThan(2000);
+    expect(new Set(host.dialed).size).toBeLessThanOrEqual(1);
+    raw.close();
   });
 
   it("upgrades a websocket to a room stream", async () => {

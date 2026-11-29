@@ -158,6 +158,38 @@ describe("partyline-host", () => {
     expect((await rpc(pl.port, token, "initialize", init)).status).toBe(200);
   });
 
+  it("lists a team's rooms without a token, and no other team's", async () => {
+    const other = await createPartyline({ dbPath: join(dir, "l.db"), host: "127.0.0.1", port: 0 });
+    other.addTeam("t1");
+    other.addTeam("t2");
+    const t1 = other.addMember("t1", "a-b");
+    const t2 = other.addMember("t2", "c-d");
+    const mk = async (tok: string): Promise<string> => {
+      const res = await fetch(`http://127.0.0.1:${other.port}/mcp`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${tok}`,
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "create_room", arguments: {} },
+        }),
+      });
+      return /[0-9a-f]{32}/.exec(await res.text())?.[0] as string;
+    };
+    const r1 = await mk(t1);
+    await mk(t2);
+    expect(await other.listRooms("nope")).toEqual([]);
+    const rooms = await other.listRooms("t1");
+    expect(rooms.map((r) => r.id)).toEqual([r1]);
+    expect(rooms[0]).toMatchObject({ closed: null, lastSeq: 0 });
+    await other.close();
+  });
+
   it("close() resolves fast with a websocket open, and the client sees 1001", async () => {
     const other = await createPartyline({ dbPath: join(dir, "c.db"), host: "127.0.0.1", port: 0 });
     other.addTeam("t1");

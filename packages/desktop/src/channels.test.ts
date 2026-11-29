@@ -50,6 +50,7 @@ describe("the channel table", () => {
       "metrics:update",
       "providers:update",
       "remote:update",
+      "rooms:update",
       "session:output",
       "sessions:update",
       "setup:output",

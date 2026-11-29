@@ -28,6 +28,10 @@ export type RoomsTunnelHostDeps = {
   connect?(options: { host: string; port: number; allowHalfOpen: boolean }): Socket;
   /** Open streams allowed per link (default 1024). */
   maxStreams?: number;
+  /** How long a stream may take to deliver a request's headers (default 10 s); the stream is
+   *  destroyed after that. The gating server never listens, so Node's own header timeout does not
+   *  apply to it. */
+  headerTimeoutMs?: number;
   log?(line: string): void;
 };
 
@@ -77,6 +81,8 @@ function asSocket(stream: TunnelStream): Duplex {
   stream.onReset(() => d.destroy());
   return d;
 }
+
+const HEADER_TIMEOUT_MS = 10_000;
 
 export function createRoomsTunnelHost(deps: RoomsTunnelHostDeps): RoomsTunnelHost {
   const connect = deps.connect ?? ((o) => netConnect(o));
@@ -138,6 +144,17 @@ export function createRoomsTunnelHost(deps: RoomsTunnelHostDeps): RoomsTunnelHos
     sock.once("close", () => entry.streams.delete(tracked));
     const refuse = (): void => void sock.destroy();
 
+    // A stream that never finishes a request head (before the first request, or between keep-alive
+    // requests) is destroyed: no stream may sit open sending a byte a minute.
+    let headerTimer: ReturnType<typeof setTimeout> | undefined;
+    const armHeaderTimer = (): void => {
+      clearTimeout(headerTimer);
+      headerTimer = setTimeout(refuse, deps.headerTimeoutMs ?? HEADER_TIMEOUT_MS);
+      headerTimer.unref();
+    };
+    sock.once("close", () => clearTimeout(headerTimer));
+    armHeaderTimer();
+
     /** The port to forward to, or undefined after refusing the stream. */
     const gateOpen = (): number | undefined => {
       const port = deps.rooms.port();
@@ -152,6 +169,11 @@ export function createRoomsTunnelHost(deps: RoomsTunnelHostDeps): RoomsTunnelHos
     };
 
     const server = createHttpServer((req: IncomingMessage, res: ServerResponse) => {
+      clearTimeout(headerTimer);
+      // The next request on this stream gets the same allowance once this one is answered.
+      res.once("close", () => {
+        if (!sock.destroyed) armHeaderTimer();
+      });
       const target = normalize(req.url);
       const port = gateOpen();
       // Team paths exist only as websocket upgrades.
@@ -184,6 +206,7 @@ export function createRoomsTunnelHost(deps: RoomsTunnelHostDeps): RoomsTunnelHos
     });
 
     server.on("upgrade", (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+      clearTimeout(headerTimer);
       void (async () => {
         const target = normalize(req.url);
         const port = gateOpen();

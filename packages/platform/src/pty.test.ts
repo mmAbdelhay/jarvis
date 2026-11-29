@@ -87,6 +87,19 @@ describe.runIf(!isWindows)("createPtySpawner", () => {
     expect(output).toContain("/tmp/acct|--mcp-config|f.json");
   });
 
+  it("expands ~ in configDir before exporting CLAUDE_CONFIG_DIR, and treats ~/.claude as the default", async () => {
+    const env = { ...process.env };
+    delete env["CLAUDE_CONFIG_DIR"];
+    const spawn = createPtySpawner(env, { extraArgs: () => ["--mcp-config", "f"] });
+    const probe = { command: "/bin/sh", args: ["-c", 'printf "[%s]" "$CLAUDE_CONFIG_DIR"'] };
+    expect(
+      (await collect(spawn(agent({ ...probe, configDir: "~/acct" }), process.cwd()))).output,
+    ).toContain(`[${join(homedir(), "acct")}]`);
+    expect(
+      (await collect(spawn(agent({ ...probe, configDir: "~/.claude" }), process.cwd()))).output,
+    ).toContain("[]");
+  });
+
   it("leaves CLAUDE_CONFIG_DIR alone without room args or for the default dir", async () => {
     const env = { ...process.env };
     delete env["CLAUDE_CONFIG_DIR"];

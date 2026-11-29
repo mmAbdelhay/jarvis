@@ -1200,6 +1200,7 @@ describe("dispatch table: collab", () => {
     settled: vi.fn(),
     link: vi.fn(),
     isOnline: vi.fn(),
+    requestRoomJoin: vi.fn(async () => undefined),
   });
 
   it("collab:status reads the service", async () => {
@@ -1254,6 +1255,53 @@ describe("dispatch table: collab", () => {
       { name: "app", key: "github.com/o/app" },
       { name: "x" },
     ]);
+  });
+
+  describe("rooms channels", () => {
+    const rooms = () => ({
+      list: vi.fn(async () => ({ rooms: [] })),
+      join: vi.fn(async () => ({ ok: true as const })),
+      leave: vi.fn(async () => undefined),
+      messages: vi.fn(async () => ({ messages: [], stale: false, status: "ready" as const })),
+      onReply: vi.fn(),
+      restore: vi.fn(async () => undefined),
+      refresh: vi.fn(),
+      close: vi.fn(),
+    });
+    const key = "github.com/o/app";
+
+    it("rooms:list, join and leave reach rooms-remote; join and leave need strings", async () => {
+      const r = rooms();
+      const table = createDispatchTable(fakeDeps({ rooms: r }));
+      expect(await call(table, "rooms:list")).toEqual({ rooms: [] });
+      await call(table, "rooms:join", { projectKey: key, host: "bob" });
+      expect(r.join).toHaveBeenCalledWith({ projectKey: key, host: "bob" });
+      await call(table, "rooms:leave", { projectKey: key, host: "bob" });
+      expect(r.leave).toHaveBeenCalledWith({ projectKey: key, host: "bob" });
+      await expect(call(table, "rooms:join", { projectKey: key })).rejects.toThrow();
+      await expect(call(table, "rooms:leave", { host: "bob" })).rejects.toThrow();
+    });
+
+    it("rooms:messages passes host and since only when valid", async () => {
+      const r = rooms();
+      const table = createDispatchTable(fakeDeps({ rooms: r }));
+      const roomId = "0".repeat(32);
+      await call(table, "rooms:messages", { projectKey: key, roomId });
+      expect(r.messages).toHaveBeenLastCalledWith({ projectKey: key, roomId });
+      await call(table, "rooms:messages", { projectKey: key, roomId, host: "bob", since: 4 });
+      expect(r.messages).toHaveBeenLastCalledWith({
+        projectKey: key,
+        roomId,
+        host: "bob",
+        since: 4,
+      });
+      for (const bad of [{ since: "1" }, { since: 1.5 }, { host: "" }, { host: 3 }]) {
+        await expect(
+          call(table, "rooms:messages", { projectKey: key, roomId, ...bad }),
+        ).rejects.toThrow();
+      }
+      await expect(call(table, "rooms:messages", { projectKey: key })).rejects.toThrow();
+    });
   });
 
   it("collab:createInvite forwards ttlDays and rejects a non-number", async () => {

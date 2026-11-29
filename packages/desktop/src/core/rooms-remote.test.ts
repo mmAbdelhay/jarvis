@@ -1,0 +1,558 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { AgentConfig, Contact, Role } from "@jarvis/core";
+import { createPartyline } from "@jarvis/partyline-host";
+import { type Channel, createSqliteCollabStore, type PeerLink } from "@jarvis/platform";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { parseCtl, type RoomReply } from "./collab-peer.js";
+import { createRoomsHost, type RoomsHost } from "./rooms-host.js";
+import { createRoomsMember, type RoomsMember } from "./rooms-member.js";
+import {
+  createRoomsRemote,
+  parseMessages,
+  type RoomsRemote,
+  type RoomsUpdate,
+  serverName,
+} from "./rooms-remote.js";
+import { createRoomsTunnelHost, type RoomsTunnelHost } from "./rooms-tunnel-host.js";
+
+const KEY = "github.com/acme/app";
+const HM = "a".repeat(32);
+const GM = "0123456789abcdef0123456789abcdef";
+const ROOM = "0".repeat(32);
+
+const contact = (login: string, mbox: string, roles: Record<string, Role>): Contact => ({
+  login,
+  displayLogin: login,
+  fp: "SHA256:abc",
+  mbox,
+  state: "active",
+  roles,
+  addedAt: 1,
+});
+
+type End = PeerLink & { closed: boolean };
+function linkPair(): [End, End] {
+  const handlers = [new Map<string, (t: string) => void>(), new Map<string, (t: string) => void>()];
+  const closeCbs: [(() => void)[], (() => void)[]] = [[], []];
+  const mk = (i: 0 | 1, remote: PeerLink["remote"], localMbox: string): End => {
+    const end: End = {
+      closed: false,
+      remote,
+      localMbox,
+      channel(label): Channel {
+        return {
+          send(text) {
+            if (end.closed) return;
+            queueMicrotask(() => handlers[1 - i]?.get(label)?.(text));
+          },
+          onMessage(cb) {
+            handlers[i]?.set(label, cb);
+          },
+        };
+      },
+      onClose(cb) {
+        closeCbs[i].push(cb);
+      },
+      close() {
+        if (end.closed) return;
+        end.closed = true;
+        for (const c of closeCbs[i]) c();
+      },
+    };
+    return end;
+  };
+  return [
+    mk(0, { login: "gaber", fp: "f", mbox: GM }, HM),
+    mk(1, { login: "host", fp: "f", mbox: HM }, GM),
+  ];
+}
+
+const headers = (token: string) => ({
+  authorization: `Bearer ${token}`,
+  "content-type": "application/json",
+  accept: "application/json, text/event-stream",
+});
+async function tool(
+  url: string,
+  token: string,
+  name: string,
+  args: Record<string, unknown>,
+): Promise<string> {
+  const res = await fetch(url, {
+    method: "POST",
+    headers: headers(token),
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name, arguments: args },
+    }),
+  });
+  const body = await res.text();
+  const line = body.split("\n").find((l) => l.startsWith("data:")) ?? body;
+  return (JSON.parse(line.replace(/^data:\s*/, "")) as { result: { content: { text: string }[] } })
+    .result.content[0]?.text as string;
+}
+
+describe("parseMessages", () => {
+  const reply = (lines: string[]) =>
+    `[partyline] note\n\n${lines.join("\n")}\n\nLast seq: 9\n\nThis room is closed.`;
+  it("maps lines to {seq, from, text, at} and joins indented continuations", () => {
+    const out = parseMessages(
+      reply([
+        "#1 2026-11-29T10:00:00.000Z alice-agent: hello",
+        "#2 2026-11-29T10:00:01.000Z bob.agent: line one",
+        "    line two",
+        "    ",
+        "    line four",
+      ]),
+      0,
+    );
+    expect(out).toEqual([
+      { seq: 1, from: "alice-agent", text: "hello", at: Date.parse("2026-11-29T10:00:00.000Z") },
+      {
+        seq: 2,
+        from: "bob.agent",
+        text: "line one\nline two\n\nline four",
+        at: Date.parse("2026-11-29T10:00:01.000Z"),
+      },
+    ]);
+  });
+
+  it("drops malformed lines, stale or repeated seqs, bad dates, and caps text", () => {
+    const out = parseMessages(
+      reply([
+        "#3 2026-11-29T10:00:00.000Z a-b: kept",
+        "#3 2026-11-29T10:00:00.000Z a-b: repeated",
+        "#2 2026-11-29T10:00:00.000Z a-b: older",
+        "#4 not-a-date a-b: bad date",
+        "#5 2026-11-29T10:00:00.000Z A B: bad sender",
+        "garbage",
+        `#6 2026-11-29T10:00:00.000Z a-b: ${"x".repeat(9000)}`,
+      ]),
+      2,
+    );
+    expect(out.map((m) => m.seq)).toEqual([3, 6]);
+    expect(out[1]?.text).toHaveLength(8000);
+    expect(Object.keys(out[0] ?? {}).sort()).toEqual(["at", "from", "seq", "text"]);
+  });
+
+  it("returns at most 200 and nothing for an error text", () => {
+    const many = Array.from(
+      { length: 300 },
+      (_, i) => `#${i + 1} 2026-11-29T10:00:00.000Z a-b: m${i}`,
+    );
+    expect(parseMessages(reply(many), 0)).toHaveLength(200);
+    expect(parseMessages("partyline: refused", 0)).toEqual([]);
+  });
+});
+
+describe("rooms join, status and messages", () => {
+  let dir: string;
+  let toClose: { close(): unknown }[];
+  let n = 0;
+
+  type World = {
+    host: {
+      store: ReturnType<typeof createSqliteCollabStore>;
+      rooms: RoomsHost;
+      tunnel: RoomsTunnelHost;
+    };
+    guest: {
+      store: ReturnType<typeof createSqliteCollabStore>;
+      rooms: RoomsHost;
+      member: RoomsMember;
+      remote: RoomsRemote;
+    };
+    endH: End;
+    state: { online: boolean; live: boolean; requests: string[]; mute: boolean };
+    pushes: RoomsUpdate[];
+    logs: string[];
+    agents: {
+      addServer: ReturnType<typeof vi.fn>;
+      removeServer: ReturnType<typeof vi.fn>;
+      prepareAgent: ReturnType<typeof vi.fn>;
+      eligibility: () => { eligible: true; configDir: string };
+    };
+    makeRemote(): RoomsRemote;
+  };
+
+  function world(roles: Record<string, Role> = { [KEY]: "agent-chat" }): World {
+    const id = ++n;
+    const projects = async () => [{ name: "app", key: KEY }];
+    const hostStore = createSqliteCollabStore(join(dir, `h${id}.db`));
+    const guestStore = createSqliteCollabStore(join(dir, `g${id}.db`));
+    const mkRooms = (store: typeof hostStore, name: string) =>
+      createRoomsHost({
+        store,
+        dbPath: join(dir, `${name}${id}`, "rooms.db"),
+        load: async () => ({ createPartyline }),
+        projects,
+        now: () => 5,
+      });
+    const hostRooms = mkRooms(hostStore, "hr");
+    const guestRooms = mkRooms(guestStore, "gr");
+    const tunnel = createRoomsTunnelHost({ store: hostStore, rooms: hostRooms, projects });
+    hostStore.upsertContact(contact("gaber", GM, roles));
+    guestStore.upsertContact(contact("host", HM, {}));
+    const [endH, endG] = linkPair();
+    tunnel.attach(endH);
+    const state = { online: true, live: false, requests: [] as string[], mute: false };
+    const member = createRoomsMember({
+      store: guestStore,
+      link: async () => {
+        if (!state.online) throw new Error("offline");
+        return endG;
+      },
+      isOnline: () => state.online,
+      connectDeadlineMs: 300,
+    });
+    const agents = {
+      addServer: vi.fn(),
+      removeServer: vi.fn(),
+      prepareAgent: vi.fn(async () => undefined),
+      eligibility: () => ({ eligible: true as const, configDir: "/tmp/claude-acme" }),
+    };
+    const pushes: RoomsUpdate[] = [];
+    const logs: string[] = [];
+    // `requestJoin` plays the host's ctl handler: parse what would travel, answer through the
+    // real parser as collab-peer does.
+    let remote!: RoomsRemote;
+    const makeRemote = (): RoomsRemote =>
+      createRoomsRemote({
+        store: guestStore,
+        projects: async () => [{ name: "app", path: "/p/app", key: KEY }],
+        member,
+        agents,
+        agentList: () => [{ id: "claude", command: "claude" } as AgentConfig],
+        isLive: () => state.live,
+        requestJoin: async (mbox, project) => {
+          state.requests.push(`${mbox}:${project}`);
+          if (!state.online) throw new Error("offline");
+          const wireIn = parseCtl(JSON.stringify({ t: "room-join", project }));
+          if (wireIn?.t !== "room-join" || state.mute) return;
+          queueMicrotask(async () => {
+            const c = hostStore.contact("gaber") as Contact;
+            const r = await hostRooms.handleJoin(c, wireIn.project);
+            const out = r.ok
+              ? { t: "room-joined", project, team: r.team, members: r.members }
+              : { t: "room-denied", project, reason: r.reason };
+            const parsed = parseCtl(JSON.stringify(out)) as RoomReply;
+            remote.onReply(guestStore.contact("host") as Contact, parsed);
+          });
+        },
+        online: async () => state.online,
+        local: {
+          hosted: (k) => guestRooms.hosted(k),
+          viewerToken: (k) => guestRooms.localMember(k, "jarvis-rooms-view"),
+          port: () => guestRooms.port(),
+        },
+        push: (u) => pushes.push(u),
+        now: () => 7,
+        log: (l) => logs.push(l),
+        joinTimeoutMs: 500,
+      });
+    remote = makeRemote();
+    toClose.push(
+      { close: () => remote.close() },
+      { close: () => member.close() },
+      { close: () => tunnel.close() },
+      { close: () => hostRooms.close() },
+      { close: () => guestRooms.close() },
+      { close: () => hostStore.close() },
+      { close: () => guestStore.close() },
+    );
+    return {
+      host: { store: hostStore, rooms: hostRooms, tunnel },
+      guest: {
+        store: guestStore,
+        rooms: guestRooms,
+        member,
+        get remote() {
+          return remote;
+        },
+      },
+      endH,
+      state,
+      pushes,
+      logs,
+      agents,
+      makeRemote,
+    };
+  }
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "rooms-remote-"));
+    toClose = [];
+  });
+  afterEach(async () => {
+    for (const c of toClose.reverse()) await c.close();
+  });
+
+  const tokenOf = (w: World): string => w.guest.store.remoteRooms()[0]?.token ?? "";
+
+  it("join over ctl stores the token, wires the agents and gives a usable proxy", async () => {
+    const w = world();
+    const out = await w.guest.remote.join({ projectKey: KEY, host: "host" });
+    expect(out).toEqual({ ok: true });
+    const rows = w.guest.store.remoteRooms();
+    expect(rows).toHaveLength(1);
+    const row = rows[0];
+    expect(row).toMatchObject({ hostLogin: "host", projectKey: KEY, memberName: "gaber-agent" });
+    expect(row?.token).toMatch(/^[0-9a-f]{64}$/);
+    const { url } = await w.guest.member.ensureProxy("host");
+    expect(w.agents.addServer).toHaveBeenCalledWith(
+      KEY,
+      serverName(row?.team ?? "", "host"),
+      url,
+      row?.token,
+    );
+    expect(w.agents.prepareAgent).toHaveBeenCalledWith("claude", "/p/app");
+    // The member-side initialize through the tunnel is a 200 with the stored token.
+    const res = await fetch(url, {
+      method: "POST",
+      headers: headers(row?.token ?? ""),
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: {
+          protocolVersion: "2025-06-18",
+          capabilities: {},
+          clientInfo: { name: "t", version: "0" },
+        },
+      }),
+    });
+    expect(res.status).toBe(200);
+    await res.text();
+    const list = await w.guest.remote.list();
+    expect(list.rooms[0]?.remote).toEqual([
+      { host: "host", team: row?.team, status: "ready", restartAgents: false },
+    ]);
+    expect(w.pushes.at(-1)).toEqual(list);
+  });
+
+  it("denies a contact without the role, stores nothing and wires nothing", async () => {
+    const w = world({});
+    const out = await w.guest.remote.join({ projectKey: KEY, host: "host" });
+    expect(out).toEqual({ ok: false, reason: "no-role" });
+    expect(w.guest.store.remoteRooms()).toEqual([]);
+    expect(w.agents.addServer).not.toHaveBeenCalled();
+    const list = await w.guest.remote.list();
+    expect(list.rooms[0]?.remote[0]).toMatchObject({ host: "host", status: "not-allowed" });
+  });
+
+  it("ignores an answer to a join it never sent", async () => {
+    const w = world();
+    const team = "j-0123456789ab";
+    w.guest.remote.onReply(w.guest.store.contact("host") as Contact, {
+      t: "room-joined",
+      project: KEY,
+      team,
+      members: [{ name: "gaber-agent", token: "b".repeat(64) }],
+    });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(w.guest.store.remoteRooms()).toEqual([]);
+    expect(w.agents.addServer).not.toHaveBeenCalled();
+  });
+
+  it("refuses an unknown contact or project, and times out when the host never answers", async () => {
+    const w = world();
+    await expect(w.guest.remote.join({ projectKey: KEY, host: "nobody" })).rejects.toThrow();
+    await expect(
+      w.guest.remote.join({ projectKey: "github.com/x/y", host: "host" }),
+    ).rejects.toThrow();
+    w.state.mute = true;
+    expect(await w.guest.remote.join({ projectKey: KEY, host: "host" })).toEqual({
+      ok: false,
+      reason: "host-offline",
+    });
+    w.state.online = false;
+    expect(await w.guest.remote.join({ projectKey: KEY, host: "host" })).toEqual({
+      ok: false,
+      reason: "host-offline",
+    });
+  });
+
+  it("reads messages through the proxy, caches them, and serves the cache with stale:true when the host goes offline", async () => {
+    const w = world();
+    await w.guest.remote.join({ projectKey: KEY, host: "host" });
+    const token = tokenOf(w);
+    const { url } = await w.guest.member.ensureProxy("host");
+    const created = await tool(url, token, "create_room", {});
+    const room = /[0-9a-f]{32}/.exec(created)?.[0] as string;
+    await tool(url, token, "post_message", { room, text: "first" });
+    await tool(url, token, "post_message", { room, text: "second\nline" });
+
+    const live = await w.guest.remote.messages({ projectKey: KEY, host: "host", roomId: room });
+    expect(live.stale).toBe(false);
+    expect(live.status).toBe("ready");
+    expect(live.messages.map((m) => [m.seq, m.from, m.text])).toEqual([
+      [1, "gaber-agent", "first"],
+      [2, "gaber-agent", "second\nline"],
+    ]);
+    expect(typeof live.messages[0]?.at).toBe("number");
+    const after = await w.guest.remote.messages({
+      projectKey: KEY,
+      host: "host",
+      roomId: room,
+      since: 1,
+    });
+    expect(after.messages.map((m) => m.seq)).toEqual([2]);
+
+    // The host goes away: link down, presence offline.
+    w.state.online = false;
+    w.endH.close();
+    const t0 = Date.now();
+    const stale = await w.guest.remote.messages({ projectKey: KEY, host: "host", roomId: room });
+    expect(Date.now() - t0).toBeLessThan(3000);
+    expect(stale.stale).toBe(true);
+    expect(stale.status).toBe("host-offline");
+    expect(stale.messages.map((m) => m.text)).toEqual(["first", "second\nline"]);
+    const list = await w.guest.remote.list();
+    expect(list.rooms[0]?.remote[0]?.status).toBe("host-offline");
+  });
+
+  it("a revoked token (401) sets not-allowed, drops the servers, and keeps the cache readable as stale", async () => {
+    const w = world();
+    await w.guest.remote.join({ projectKey: KEY, host: "host" });
+    const token = tokenOf(w);
+    const team = w.guest.store.remoteRooms()[0]?.team ?? "";
+    const { url } = await w.guest.member.ensureProxy("host");
+    const room = /[0-9a-f]{32}/.exec(await tool(url, token, "create_room", {}))?.[0] as string;
+    await tool(url, token, "post_message", { room, text: "kept" });
+    await w.guest.remote.messages({ projectKey: KEY, host: "host", roomId: room });
+
+    await w.host.rooms.revoke("gaber");
+    const out = await w.guest.remote.messages({ projectKey: KEY, host: "host", roomId: room });
+    expect(out.status).toBe("not-allowed");
+    expect(out.stale).toBe(true);
+    expect(out.messages.map((m) => m.text)).toEqual(["kept"]);
+    expect(w.guest.store.remoteRooms()).toEqual([]);
+    expect(w.agents.removeServer).toHaveBeenCalledWith(KEY, serverName(team, "host"));
+    expect((await w.guest.remote.list()).rooms[0]?.remote[0]?.status).toBe("not-allowed");
+    // Still readable on a later call, and joining again clears the status.
+    const again = await w.guest.remote.messages({ projectKey: KEY, host: "host", roomId: room });
+    expect(again).toMatchObject({ stale: true, status: "not-allowed" });
+    expect(await w.guest.remote.join({ projectKey: KEY, host: "host" })).toEqual({ ok: true });
+    expect((await w.guest.remote.list()).rooms[0]?.remote[0]?.status).toBe("ready");
+  });
+
+  it("leave deletes the rows, removes the servers, closes the unused proxy and keeps the cache", async () => {
+    const w = world();
+    await w.guest.remote.join({ projectKey: KEY, host: "host" });
+    const team = w.guest.store.remoteRooms()[0]?.team ?? "";
+    const { port } = await w.guest.member.ensureProxy("host");
+    await w.guest.remote.leave({ projectKey: KEY, host: "host" });
+    expect(w.guest.store.remoteRooms()).toEqual([]);
+    expect(w.agents.removeServer).toHaveBeenCalledWith(KEY, serverName(team, "host"));
+    await expect(fetch(`http://127.0.0.1:${port}/mcp`, { method: "POST" })).rejects.toThrow();
+    expect((await w.guest.remote.list()).rooms[0]?.remote).toEqual([]);
+    await expect(
+      w.guest.remote.messages({ projectKey: KEY, host: "host", roomId: ROOM }),
+    ).rejects.toThrow("Not joined");
+  });
+
+  it("restore re-adds the servers from the stored rows after a restart", async () => {
+    const w = world();
+    await w.guest.remote.join({ projectKey: KEY, host: "host" });
+    const row = w.guest.store.remoteRooms()[0];
+    w.agents.addServer.mockClear();
+    const next = w.makeRemote();
+    await next.restore();
+    const { url } = await w.guest.member.ensureProxy("host");
+    expect(w.agents.addServer).toHaveBeenCalledWith(
+      KEY,
+      serverName(row?.team ?? "", "host"),
+      url,
+      row?.token,
+    );
+    next.close();
+  });
+
+  it("flags restartAgents while a session of an eligible agent is live", async () => {
+    const w = world();
+    await w.guest.remote.join({ projectKey: KEY, host: "host" });
+    w.state.live = true;
+    expect((await w.guest.remote.list()).rooms[0]?.remote[0]?.restartAgents).toBe(true);
+  });
+
+  it("lists hosted rooms and reads local messages with a host member token", async () => {
+    const w = world();
+    // The guest hosts too: a local member (an agent of ours) makes a room and posts.
+    const token = await w.guest.rooms.localMember(KEY, "claude");
+    const port = w.guest.rooms.port();
+    const url = `http://127.0.0.1:${port}/mcp`;
+    const room = /[0-9a-f]{32}/.exec(await tool(url, token, "create_room", {}))?.[0] as string;
+    await tool(url, token, "post_message", { room, text: "local hi" });
+
+    const list = await w.guest.remote.list();
+    const entry = list.rooms[0];
+    expect(entry).toMatchObject({ project: "app", key: KEY });
+    expect(entry?.hosted?.rooms.map((r) => r.id)).toEqual([room]);
+    expect(entry?.hosted?.rooms[0]).toMatchObject({ closed: null, lastSeq: 1 });
+    expect(entry?.hosted?.members).toContain("host.claude");
+
+    const out = await w.guest.remote.messages({ projectKey: KEY, roomId: room });
+    expect(out.stale).toBe(false);
+    expect(out.messages.map((m) => [m.seq, m.from, m.text])).toEqual([
+      [1, "host.claude", "local hi"],
+    ]);
+    // The host's own cache serves it when partyline is not running.
+    await w.guest.rooms.close();
+    const cached = await w.guest.remote.messages({ projectKey: KEY, roomId: room });
+    expect(cached.stale).toBe(true);
+    expect(cached.messages.map((m) => m.text)).toEqual(["local hi"]);
+  });
+
+  it("validates room ids, since and the project", async () => {
+    const w = world();
+    const r = w.guest.remote;
+    await expect(r.messages({ projectKey: KEY, roomId: "nope" })).rejects.toThrow(
+      "Invalid room id",
+    );
+    await expect(r.messages({ projectKey: KEY, roomId: ROOM, since: -1 })).rejects.toThrow();
+    await expect(r.messages({ projectKey: KEY, roomId: ROOM, since: 1.5 })).rejects.toThrow();
+    await expect(r.messages({ projectKey: "github.com/x/y", roomId: ROOM })).rejects.toThrow(
+      "Unknown project",
+    );
+    await expect(r.messages({ projectKey: KEY, host: "host", roomId: ROOM })).rejects.toThrow(
+      "Not joined",
+    );
+    // No team yet: nothing to read and nothing started.
+    expect(await r.messages({ projectKey: KEY, roomId: ROOM })).toEqual({
+      messages: [],
+      stale: false,
+      status: "ready",
+    });
+    expect(w.guest.rooms.port()).toBeUndefined();
+  });
+
+  it("never puts a token in a list, a message result, a push or a log line", async () => {
+    const w = world();
+    await w.guest.remote.join({ projectKey: KEY, host: "host" });
+    const token = tokenOf(w);
+    const { url } = await w.guest.member.ensureProxy("host");
+    const room = /[0-9a-f]{32}/.exec(await tool(url, token, "create_room", {}))?.[0] as string;
+    await tool(url, token, "post_message", { room, text: "hi" });
+    const everything = JSON.stringify([
+      await w.guest.remote.list(),
+      await w.guest.remote.messages({ projectKey: KEY, host: "host", roomId: room }),
+      w.pushes,
+      w.logs,
+    ]);
+    expect(everything).not.toContain(token);
+    expect(everything).not.toMatch(/[0-9a-f]{64}/);
+    // And a revoked read does not leak either.
+    await w.host.rooms.revoke("gaber");
+    const denied = JSON.stringify([
+      await w.guest.remote.messages({ projectKey: KEY, host: "host", roomId: room }),
+      await w.guest.remote.list(),
+      w.pushes,
+      w.logs,
+    ]);
+    expect(denied).not.toContain(token);
+  });
+});

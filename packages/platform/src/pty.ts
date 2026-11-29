@@ -233,6 +233,10 @@ export function sanitizedShellEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
  * TERM of its own, and an agent that finds none falls back to a dumb
  * terminal with no colour and no cursor addressing.
  */
+/** `~` and `~/x` mean the home directory; the agent's own shell never sees the literal tilde. */
+const expandHome = (dir: string): string =>
+  dir === "~" || dir.startsWith("~/") ? join(homedir(), dir.slice(1)) : dir;
+
 export function createPtySpawner(
   /**
    * The environment a child gets — or a function returning it, read at
@@ -268,8 +272,8 @@ export function createPtySpawner(
       TERM,
       ...(extra.length > 0 &&
       agent.configDir !== undefined &&
-      resolve(agent.configDir) !== resolve(homedir(), ".claude")
-        ? { CLAUDE_CONFIG_DIR: agent.configDir }
+      resolve(expandHome(agent.configDir)) !== resolve(homedir(), ".claude")
+        ? { CLAUDE_CONFIG_DIR: expandHome(agent.configDir) }
         : {}),
     };
 

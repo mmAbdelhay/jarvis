@@ -142,6 +142,36 @@ When a contact request arrives, the notification text (`@login wants to
 connect`) is also sent through Expo's push service to your paired phones when
 push notifications are enabled, so Expo sees that text.
 
+### Rooms (partyline) between contacts
+
+A contact whose role on a project is `agent-chat` or higher can join that
+project's room server, an embedded partyline server
+bound to 127.0.0.1 only. What leaves the laptop and what is checked:
+
+- **Tokens**: a member token is 32 random bytes (64 hex characters). It travels
+  only inside the encrypted PeerLink `ctl` channel (`room-join` answered by
+  `room-joined`), is stored in `collab.db` (host: `partyline_members`; member:
+  `remote_rooms`) and written to the agent's `jarvis-rooms.<team>.mcp.json`
+  (mode 0600). It is never logged and never sent to the renderer, a phone or the
+  rendezvous. The ctl parser validates every field of both replies strictly and
+  a contact is limited to 10 `room-join` per minute.
+- **The tunnel**: the member's agents talk to a loopback proxy that carries each
+  connection as a stream over the PeerLink. The host end only ever connects to
+  its own partyline port. Every request and upgrade on a stream is parsed by
+  Node's HTTP parser and checked against the contact's current role, so a role
+  lowered or removed mid-session resets the stream. A stream that does not
+  deliver its request headers within 10 seconds is destroyed.
+- **Request bodies over 1 MiB are reset.** The tunnel buffers at most 1 MiB per
+  stream; partyline itself caps a message at 8000 characters, so a legitimate
+  room never reaches that limit.
+- **Revocation**: removing a contact, blocking one or lowering a role removes
+  their member tokens and resets their open streams at once. On the member side
+  a host that denies a join, or answers 401 to a stored token, marks the room
+  `not-allowed`; the cached history stays readable and is shown as stale.
+- **Guard**: agents get room servers only when the partyline guard hook is
+  installed in their config directory (never the default `~/.claude` unless
+  `collab.allowGuardInDefaultClaudeDir` is set).
+
 ## What a paired phone can do with collaboration
 
 A paired phone acts through its laptop over the existing bridge, and only
@@ -156,6 +186,11 @@ these collaboration channels are open to it:
   to the remote-call audit log.
 - **Pushed to phones**: `collab:update` (status, contacts, requests and
   presence changes).
+- **Rooms**: `rooms:list` (the rooms this laptop hosts, the hosts it joined and
+  each host's status) and `rooms:messages` (a room's messages, read only), plus
+  the pushed `rooms:update`. Both reads are rate-limited and never audited.
+  Joining and leaving a room (`rooms:join`, `rooms:leave`) stay on the laptop.
+  No room member token is ever part of a list, a message result or a push.
 
 Signing in or out of GitHub, creating invite links, setting roles, removing a
 contact and blocking one stay on the laptop only. A phone shows names and

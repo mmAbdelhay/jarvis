@@ -16,7 +16,18 @@ export type PartylineLike = {
   addMember(team: string, name: string, token?: string): string;
   removeMember(team: string, name: string): void;
   members(team: string): string[];
+  /** Optional so an older bundle still loads: then no rooms are listed. */
+  listRooms?(team: string): Promise<HostedRoom[]>;
   close(): Promise<void>;
+};
+
+/** One room of a team hosted here, as partyline's room log summarizes it. */
+export type HostedRoom = {
+  id: string;
+  opened: string;
+  closed: string | null;
+  lastActivity: string;
+  lastSeq: number;
 };
 
 export type PartylineModule = {
@@ -65,6 +76,11 @@ export type RoomsHost = {
   /** Our own agent's member token on the project's team. Starts the server. */
   localMember(projectKey: string, agentId: string): Promise<string>;
   handleJoin(contact: Contact, projectKey: string): Promise<JoinResult>;
+  /** What this Jarvis hosts for a project: its team, the member names (never tokens) and the rooms.
+   *  Undefined when the project has no team yet. Never starts the server. */
+  hosted(
+    projectKey: string,
+  ): Promise<{ team: string; members: string[]; rooms: HostedRoom[] } | undefined>;
   /** Removes every member of `login` (on one project, or all) and emits `revoked` for each. */
   revoke(login: string, projectKey?: string): Promise<void>;
   /** Drops every stored member whose contact is gone, blocked, or below agent-chat on its project. */
@@ -296,6 +312,23 @@ export function createRoomsHost(deps: RoomsHostDeps): RoomsHost {
         CONTACT_AGENT,
       );
       return { ok: true, team, members: [made] };
+    },
+
+    async hosted(projectKey) {
+      const team = deps.store.partylineTeam(projectKey);
+      if (team === undefined) return undefined;
+      const members = deps.store
+        .partylineMembers()
+        .filter((m) => m.team === team)
+        .map((m) => m.name);
+      const pl = running ?? (await starting?.catch(() => undefined));
+      let rooms: HostedRoom[] = [];
+      try {
+        rooms = (await pl?.listRooms?.(team)) ?? [];
+      } catch {
+        // the server is closing: no rooms to show
+      }
+      return { team, members, rooms };
     },
 
     async revoke(login, projectKey) {

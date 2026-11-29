@@ -32,6 +32,7 @@ import type {
 import type { InvitePreview } from "@jarvis/platform";
 import type { IncomingRequest, Presence } from "./core/collab-peer.js";
 import type { AcceptResult, CollabStatus, CollabUpdate } from "./core/collab-service.js";
+import type { JoinOutcome, RoomMessagesResult, RoomsUpdate } from "./core/rooms-remote.js";
 import type { BindChoice, OwnerStatus, RemoteStatus, SetOwnerPasswordResult } from "@jarvis/remote";
 import type { PushRegisterResult, PushRegistration, TerminalPaneInfo } from "@jarvis/wire";
 import {
@@ -110,6 +111,8 @@ export type IpcChannels = {
   "sessions:update": Session[];
   // Collaboration status/contacts. Desktop-only: never forwarded to a phone.
   "collab:update": CollabUpdate;
+  // Rooms (A1): the room list with per-host status. Forwarded to phones (reliable); never a token.
+  "rooms:update": RoomsUpdate;
   "turn:new": Turn;
   "voice:listening": boolean;
   "voice:speaking": boolean;
@@ -860,6 +863,18 @@ export type RendererApi = {
   collabDecline(input: { login: string }): Promise<void>;
   collabPresence(): Promise<Presence>;
   onCollab(cb: (update: CollabUpdate) => void): void;
+  /** Rooms (A1). List and messages are readable by a paired phone; join and leave are desktop-only.
+   *  Member tokens never appear in any of these. */
+  roomsList(): Promise<RoomsUpdate>;
+  roomsJoin(input: { projectKey: string; host: string }): Promise<JoinOutcome>;
+  roomsLeave(input: { projectKey: string; host: string }): Promise<void>;
+  roomsMessages(input: {
+    projectKey: string;
+    host?: string;
+    roomId: string;
+    since?: number;
+  }): Promise<RoomMessagesResult>;
+  onRooms(cb: (update: RoomsUpdate) => void): void;
   /** Registers this device's Expo push token — remote-legal, and acts only
    *  on the calling device: the laptop never learns any device id but the
    *  authenticated one, whatever this call's own arguments carry. */

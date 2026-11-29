@@ -5,7 +5,7 @@ import { type Contact, type ContactState, normalizeLogin, type Role } from "@jar
 
 // Bumped whenever a table shape changes; each bump adds a migration branch
 // in migrate() instead of dropping tables.
-const SCHEMA_VERSION = 5;
+const SCHEMA_VERSION = 6;
 
 export type IssuedInvite = {
   nonce: string;
@@ -49,6 +49,30 @@ export type PartylineMemberRow = {
   createdAt: number;
 };
 
+/** A room we joined on a contact's Jarvis. `token` is a secret: never logged, never sent to the
+ *  renderer or a phone. */
+export type RemoteRoomRow = {
+  hostLogin: string;
+  projectKey: string;
+  team: string;
+  memberName: string;
+  token: string;
+  joinedAt: number;
+};
+
+/** One cached room message. `host` is "" for a room hosted here. */
+export type RoomMessageRow = {
+  host: string;
+  roomId: string;
+  seq: number;
+  sender: string;
+  text: string;
+  at: number;
+};
+
+/** Messages kept per room in the cache. */
+export const ROOM_MESSAGE_CACHE_MAX = 1000;
+
 export type CollabStore = {
   contacts(): Contact[];
   contact(login: string): Contact | undefined;
@@ -86,6 +110,15 @@ export type CollabStore = {
   partylineMembers(): PartylineMemberRow[];
   putPartylineMember(m: PartylineMemberRow): void;
   deletePartylineMember(team: string, name: string): void;
+  /** Rooms joined on contacts' Jarvises (schema v6). */
+  remoteRooms(): RemoteRoomRow[];
+  putRemoteRoom(r: RemoteRoomRow): void;
+  /** Deletes every row of (host, project); the cached messages stay. */
+  deleteRemoteRoom(hostLogin: string, projectKey: string): void;
+  /** Cached messages of a room after `since`, oldest first, at most `limit`. */
+  roomMessages(host: string, roomId: string, since: number, limit: number): RoomMessageRow[];
+  /** Upserts by seq, then keeps only the newest ROOM_MESSAGE_CACHE_MAX of that room. */
+  putRoomMessages(rows: RoomMessageRow[]): void;
   close(): void;
 };
 
@@ -199,6 +232,28 @@ function migrate(db: DatabaseSync): void {
           roomId TEXT NOT NULL,
           createdAt INTEGER NOT NULL,
           PRIMARY KEY (projectKey, roomId)
+        );
+      `);
+    }
+    if (version < 6) {
+      db.exec(`
+        CREATE TABLE remote_rooms (
+          hostLogin TEXT NOT NULL,
+          projectKey TEXT NOT NULL,
+          team TEXT NOT NULL,
+          memberName TEXT NOT NULL,
+          token TEXT NOT NULL,
+          joinedAt INTEGER NOT NULL,
+          PRIMARY KEY (hostLogin, projectKey, memberName)
+        );
+        CREATE TABLE room_messages (
+          host TEXT NOT NULL,
+          roomId TEXT NOT NULL,
+          seq INTEGER NOT NULL,
+          sender TEXT NOT NULL,
+          text TEXT NOT NULL,
+          at INTEGER NOT NULL,
+          PRIMARY KEY (host, roomId, seq)
         );
       `);
     }
@@ -458,6 +513,61 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
     },
     deletePartylineMember(team, name) {
       db.prepare("DELETE FROM partyline_members WHERE team = ? AND name = ?").run(team, name);
+    },
+    remoteRooms() {
+      return db
+        .prepare("SELECT * FROM remote_rooms ORDER BY joinedAt ASC, hostLogin ASC, memberName ASC")
+        .all() as RemoteRoomRow[];
+    },
+    putRemoteRoom(r) {
+      db.prepare(
+        `INSERT INTO remote_rooms (hostLogin, projectKey, team, memberName, token, joinedAt)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(hostLogin, projectKey, memberName) DO UPDATE SET
+           team = excluded.team, token = excluded.token, joinedAt = excluded.joinedAt`,
+      ).run(r.hostLogin, r.projectKey, r.team, r.memberName, r.token, r.joinedAt);
+    },
+    deleteRemoteRoom(hostLogin, projectKey) {
+      db.prepare("DELETE FROM remote_rooms WHERE hostLogin = ? AND projectKey = ?").run(
+        hostLogin,
+        projectKey,
+      );
+    },
+    roomMessages(host, roomId, since, limit) {
+      return db
+        .prepare(
+          `SELECT host, roomId, seq, sender, text, at FROM room_messages
+           WHERE host = ? AND roomId = ? AND seq > ? ORDER BY seq ASC LIMIT ?`,
+        )
+        .all(host, roomId, since, limit) as RoomMessageRow[];
+    },
+    putRoomMessages(rows) {
+      if (rows.length === 0) return;
+      db.exec("BEGIN");
+      try {
+        const put = db.prepare(
+          `INSERT INTO room_messages (host, roomId, seq, sender, text, at) VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT(host, roomId, seq) DO UPDATE SET
+             sender = excluded.sender, text = excluded.text, at = excluded.at`,
+        );
+        const touched = new Map<string, [string, string]>();
+        for (const m of rows) {
+          put.run(m.host, m.roomId, m.seq, m.sender, m.text, m.at);
+          touched.set(`${m.host}\0${m.roomId}`, [m.host, m.roomId]);
+        }
+        const prune = db.prepare(
+          `DELETE FROM room_messages WHERE host = ? AND roomId = ? AND seq <= (
+             SELECT seq FROM room_messages WHERE host = ? AND roomId = ?
+             ORDER BY seq DESC LIMIT 1 OFFSET ?)`,
+        );
+        for (const [host, roomId] of touched.values()) {
+          prune.run(host, roomId, host, roomId, ROOM_MESSAGE_CACHE_MAX);
+        }
+        db.exec("COMMIT");
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
     },
     close() {
       db.close();

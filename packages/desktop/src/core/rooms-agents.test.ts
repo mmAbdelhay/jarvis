@@ -25,7 +25,10 @@ function setup(
     key?: string | undefined;
     electron?: boolean;
     live?: boolean;
+    /** Config dirs a session currently holds (isLive is per resolved dir). */
+    liveDirs?: Set<string>;
     guardOk?: boolean;
+    guard?: { ok: boolean };
   } = {},
 ) {
   const fakeHome = join(tmp, "home");
@@ -54,8 +57,8 @@ function setup(
     allowDefaultDir: () => opts.allow === true,
     notify,
     homedir: () => fakeHome,
-    isLive: () => opts.live === true,
-    guardInstalled: async () => opts.guardOk === true,
+    isLive: (dir) => opts.live === true || opts.liveDirs?.has(dir) === true,
+    guardInstalled: async () => opts.guard?.ok ?? opts.guardOk === true,
     execPath: "/usr/bin/node",
     electron: opts.electron ?? false,
     installGuard,
@@ -192,6 +195,54 @@ describe("prepareAgent", () => {
     expect((await ok.ra.prepareAgent("acme", "/p")).args).toHaveLength(2);
     expect(ok.installGuard).not.toHaveBeenCalled();
     ok.ra.close();
+  });
+
+  it("a session on another config dir does not hold this one (isLive is per resolved dir)", async () => {
+    const other = setup({ liveDirs: new Set([join(tmp, "elsewhere")]) });
+    expect((await other.ra.prepareAgent("acme", "/p")).args).toHaveLength(2);
+    expect(other.installGuard).toHaveBeenCalledTimes(1);
+    const held = setup({ liveDirs: new Set([join(tmp, "claude-acme")]) });
+    // "anth" shares acme's dir: a session of either holds it.
+    expect((await held.ra.prepareAgent("anth", "/p")).reason).toBe("agent-live");
+    expect(held.installGuard).not.toHaveBeenCalled();
+  });
+
+  it("prepares a deferred install again once the session ends", async () => {
+    const dirs = new Set([join(tmp, "claude-acme")]);
+    const { ra, installGuard, agents } = setup({ liveDirs: dirs });
+    expect((await ra.prepareAgent("acme", "/p")).reason).toBe("agent-live");
+    await ra.retryDeferred();
+    expect(installGuard).not.toHaveBeenCalled(); // still live
+    dirs.clear();
+    await ra.retryDeferred();
+    expect(installGuard).toHaveBeenCalledTimes(1);
+    expect(ra.cachedArgs(agents["acme"] as AgentConfig, "/p")).toContain("--mcp-config");
+    await ra.retryDeferred();
+    expect(installGuard).toHaveBeenCalledTimes(1); // nothing left to do
+    ra.close();
+  });
+
+  it("drops cached args when the guard disappears and prepares again", async () => {
+    const guard = { ok: true };
+    const { ra, installGuard, agents } = setup({ guard });
+    await ra.prepareAgent("acme", "/p");
+    const acme = agents["acme"] as AgentConfig;
+    await ra.revalidate();
+    expect(ra.cachedArgs(acme, "/p")).toContain("--mcp-config");
+    expect(installGuard).toHaveBeenCalledTimes(1);
+    guard.ok = false; // someone removed our hooks
+    await ra.revalidate();
+    expect(installGuard).toHaveBeenCalledTimes(2); // reinstalled, cache rebuilt
+    guard.ok = false;
+    const live = setup({ guard, liveDirs: new Set([join(tmp, "claude-acme")]) });
+    guard.ok = true;
+    await live.ra.prepareAgent("acme", "/p");
+    guard.ok = false;
+    await live.ra.revalidate();
+    // A live agent cannot be reinstalled under: no args until its session ends.
+    expect(live.ra.cachedArgs(live.agents["acme"] as AgentConfig, "/p")).toEqual([]);
+    ra.close();
+    live.ra.close();
   });
 
   it("does nothing after close, and an in-flight prepare starts no watcher", async () => {

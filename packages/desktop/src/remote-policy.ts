@@ -228,6 +228,12 @@ export const CHANNEL_POLICY = {
   "collab:approve": "remote",
   "collab:decline": "remote",
   "collab:presence": "remote",
+  // Rooms (A1 Task 6): a phone may list rooms and read messages (never a token); joining and
+  // leaving change which hosts' agents reach this laptop's agents, so they stay on the laptop.
+  "rooms:list": "remote",
+  "rooms:join": "desktop-only",
+  "rooms:leave": "desktop-only",
+  "rooms:messages": "remote",
   "remote:status": "desktop-only",
   "remote:pair": "desktop-only",
   "remote:cancelPair": "desktop-only",
@@ -401,6 +407,8 @@ export const REMOTE_EFFECT = {
   "collab:approve": "mutate",
   "collab:decline": "mutate",
   "collab:acceptInvite": "mutate",
+  "rooms:list": "read",
+  "rooms:messages": "read",
 } as const satisfies Record<RemoteChannel, "read" | "mutate" | "input">;
 
 /** M12 Task 3: how often `channel`'s outcome gets a `remote-call` audit

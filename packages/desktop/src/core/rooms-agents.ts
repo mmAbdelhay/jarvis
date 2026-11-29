@@ -37,8 +37,9 @@ export type RoomsAgentsDeps = {
   allowDefaultDir(): boolean;
   /** `desktop` carries the (sanitized) action; `push` never does. */
   notify(desktop: string, push: string): void;
-  /** True while a Jarvis session of this agent runs; its config dir is then left alone. */
-  isLive?(agentId: string): boolean;
+  /** True while a Jarvis session runs with this (resolved, absolute) config dir, whichever agent
+   *  it belongs to: two agents may share one dir; the dir is then left alone. */
+  isLive?(configDir: string): boolean;
   /** Defaults to os.homedir; the default config dir is `<home>/.claude`. */
   homedir?(): string;
   /** Defaults to process.execPath. */
@@ -64,8 +65,15 @@ export type RoomsAgents = {
    */
   addServer(projectKey: string, name: string, url: string, token: string): void;
   removeServer(projectKey: string, name: string): void;
-  /** The args prepared for this agent and project (sync, for the spawner); empty if none. */
+  /** The args prepared for this agent and project (sync, for the spawner); empty if none. A
+   *  cached entry whose guard has since gone is dropped (checked in the background, at most every
+   *  5 s) and prepared again. */
   cachedArgs(agent: AgentConfig, projectPath: string): string[];
+  /** Prepares again every (agent, project) that was deferred because its agent was live and has no
+   *  live session now. Call when a session ends. */
+  retryDeferred(): Promise<void>;
+  /** Drops cached args whose guard is no longer installed, and prepares those again. */
+  revalidate(): Promise<void>;
   /** Starts tailing a configDir's guard log. Idempotent. */
   watchApprovals(agentId: string, configDir: string): ApprovalWatcher;
   close(): void;
@@ -95,6 +103,10 @@ export function createRoomsAgents(deps: RoomsAgentsDeps): RoomsAgents {
   const defaultDir = resolve(home(), ".claude");
   const extra = new Map<string, Map<string, { url: string; token: string }>>();
   const cache = new Map<string, string[]>();
+  const cacheDirs = new Map<string, string>();
+  /** Prepares that returned `agent-live`: run again once no session holds the config dir. */
+  const deferred = new Map<string, { agentId: string; projectPath: string; configDir: string }>();
+  let lastRevalidate = 0;
   const watchers = new Map<string, ApprovalWatcher>();
   const chains = new Map<string, Promise<unknown>>();
   const install = deps.installGuard ?? platformInstallGuard;
@@ -162,10 +174,16 @@ export function createRoomsAgents(deps: RoomsAgentsDeps): RoomsAgents {
     if (closed) return { args: [], reason: "closed" };
 
     await mkdir(configDir, { recursive: true, mode: 0o700 });
-    if (deps.isLive?.(agentId) === true) {
+    const ck = cacheKey(agentId, projectPath);
+    if (deps.isLive?.(configDir) === true) {
       // Hooks are read at start-up: rewriting them under a running agent is unsafe. Without the
-      // guard already in place the agent must not get room servers; the next prepare installs it.
-      if (!(await guardIsInstalled(configDir))) return { args: [], reason: "agent-live" };
+      // guard already in place the agent must not get room servers; it is prepared again when its
+      // session ends (retryDeferred).
+      if (!(await guardIsInstalled(configDir))) {
+        cache.delete(ck);
+        deferred.set(ck, { agentId, projectPath, configDir });
+        return { args: [], reason: "agent-live" };
+      }
     } else {
       await install({
         configDir,
@@ -196,8 +214,35 @@ export function createRoomsAgents(deps: RoomsAgentsDeps): RoomsAgents {
 
     watchApprovals(agentId, configDir);
     const args = ["--mcp-config", file];
-    cache.set(cacheKey(agentId, projectPath), args);
+    cache.set(ck, args);
+    cacheDirs.set(ck, configDir);
+    deferred.delete(ck);
     return { args };
+  }
+
+  async function retryDeferred(): Promise<void> {
+    for (const [ck, d] of [...deferred]) {
+      if (closed) return;
+      if (deps.isLive?.(d.configDir) === true) continue;
+      deferred.delete(ck);
+      await prepareAgent(d.agentId, d.projectPath).catch((error: unknown) => {
+        deps.log?.(`[rooms] deferred prepare ${d.agentId} failed: ${(error as Error).message}`);
+      });
+    }
+  }
+
+  async function revalidate(): Promise<void> {
+    for (const [ck, configDir] of [...cacheDirs]) {
+      if (closed) return;
+      if (!cache.has(ck) || (await guardIsInstalled(configDir))) continue;
+      cache.delete(ck);
+      cacheDirs.delete(ck);
+      const [agentId, projectPath] = ck.split("\0");
+      if (agentId === undefined || projectPath === undefined) continue;
+      await prepareAgent(agentId, projectPath).catch((error: unknown) => {
+        deps.log?.(`[rooms] re-prepare ${agentId} failed: ${(error as Error).message}`);
+      });
+    }
   }
 
   function watchApprovals(agentId: string, configDir: string): ApprovalWatcher {
@@ -223,7 +268,16 @@ export function createRoomsAgents(deps: RoomsAgentsDeps): RoomsAgents {
       extra.set(projectKey, servers);
     },
     removeServer: (projectKey, name) => void extra.get(projectKey)?.delete(name),
-    cachedArgs: (agent, projectPath) => cache.get(cacheKey(agent.id, projectPath)) ?? [],
+    cachedArgs(agent, projectPath) {
+      const hit = cache.get(cacheKey(agent.id, projectPath));
+      if (hit !== undefined && !closed && Date.now() - lastRevalidate > 5000) {
+        lastRevalidate = Date.now();
+        void revalidate().catch(() => undefined);
+      }
+      return hit ?? [];
+    },
+    retryDeferred,
+    revalidate,
     watchApprovals,
     close() {
       closed = true;

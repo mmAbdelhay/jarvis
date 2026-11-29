@@ -255,6 +255,11 @@ export const INVOKE_CHANNELS = {
   collabApprove: "collab:approve",
   collabDecline: "collab:decline",
   collabPresence: "collab:presence",
+  // A1 Task 6: rooms. List and messages are phone-visible reads; join and leave are desktop-only.
+  roomsList: "rooms:list",
+  roomsJoin: "rooms:join",
+  roomsLeave: "rooms:leave",
+  roomsMessages: "rooms:messages",
 } as const satisfies Record<InvokeKey, string>;
 
 /** Method → channel, for every push. */
@@ -279,6 +284,7 @@ export const PUSH_CHANNELS = {
   onRemoteStatus: "remote:update",
   onTabRename: "workspace:tabRename",
   onCollab: "collab:update",
+  onRooms: "rooms:update",
 } as const satisfies Record<PushKey, string>;
 
 /**
