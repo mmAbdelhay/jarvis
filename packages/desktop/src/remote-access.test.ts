@@ -492,6 +492,27 @@ describe("createRemoteAccess: push sink lifecycle", () => {
     expect(push).toHaveBeenCalledTimes(2);
   });
 
+  it("a collab:update push reaches the phone sink with the sign-in code stripped", async () => {
+    const { remoteAccess, broadcast, emit, push } = harness();
+    await remoteAccess.start(REMOTE_CONFIG);
+    emit({
+      ...CLOSED_STATUS,
+      enabled: true,
+      listening: {
+        host: "127.0.0.1",
+        port: 4100,
+        fingerprint: "ab",
+        certificate: { source: "self-signed", hostname: undefined },
+      },
+    });
+    broadcast.send("collab:update", {
+      state: "signing-in",
+      userCode: "ABCD-1234",
+      verificationUri: "https://github.com/login/device",
+    } as never);
+    expect(push).toHaveBeenCalledWith("collab:update", { state: "signing-in" });
+  });
+
   it("always broadcasts remote:update locally, to the renderer alone", async () => {
     const { remoteAccess, toRenderer, broadcast, emit } = harness();
     await remoteAccess.start(REMOTE_CONFIG);

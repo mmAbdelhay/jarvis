@@ -50,6 +50,23 @@ describe("rendezvous core", () => {
     expect(c.closed()).toBeUndefined();
     send();
     await flush();
+    // Over budget: a `limited` reply with the same id, not a close.
+    expect(c.closed()).toBeUndefined();
+    expect(JSON.parse(c.sent[c.sent.length - 1] ?? "{}")).toEqual({
+      t: "limited",
+      id: "i".repeat(22),
+    });
+  });
+
+  it("a sender that ignores `limited` is closed with 4029 after 60 of them", async () => {
+    const core = makeCore({ t: 1000 });
+    const c = fakeConn();
+    core.open(c.conn, { host: "h" });
+    c.msg(JSON.stringify({ t: "auth", publicSsh: "key", sig: "good" }));
+    await flush();
+    for (let i = 0; i < 30 + 61; i++)
+      c.msg(JSON.stringify({ t: "send", to: "b".repeat(32), id: "i".repeat(22), env: "e" }));
+    await flush();
     expect(c.closed()?.code).toBe(4029);
   });
 

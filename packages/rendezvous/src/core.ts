@@ -40,6 +40,8 @@ export const MAX_FRAME_BYTES = 65536;
 export const SENDS_PER_MINUTE = 30;
 /** The client-chosen id echoed in sent/offline: 22 base64url chars. */
 export const SEND_ID_PATTERN = /^[A-Za-z0-9_-]{22}$/;
+/** `limited` replies tolerated on one socket before it is closed with 4029. */
+const MAX_LIMITED_REPLIES = 60;
 const WINDOW_MS = 60_000;
 const AUTH_TIMEOUT_MS = 10_000;
 const encoder = new TextEncoder();
@@ -119,6 +121,7 @@ export function createRendezvousCore(deps: RendezvousDeps): {
     const nonce = bytesToB64url(deps.random(32));
     let state: "challenge" | "authing" | "ready" | "closed" = "challenge";
     let mbox = "";
+    let limitedReplies = 0;
 
     const isClosed = () => state === "closed";
     const fail = (code: number, reason: string) => {
@@ -171,7 +174,13 @@ export function createRendezvousCore(deps: RendezvousDeps): {
       ) {
         return fail(CLOSE.badFrame, "bad send");
       }
-      if (!(await registry.rateLimit(mbox))) return fail(CLOSE.rateLimited, "rate limit");
+      if (!(await registry.rateLimit(mbox))) {
+        // Over the per-minute budget: say so, so the client can back off
+        // without reconnecting. A sender that ignores it is still cut off.
+        if (++limitedReplies > MAX_LIMITED_REPLIES) return fail(CLOSE.rateLimited, "rate limit");
+        if (!isClosed()) conn.send(JSON.stringify({ t: "limited", id }));
+        return;
+      }
       const delivered = await registry.deliver(
         to,
         JSON.stringify({ t: "deliver", env, fromMbox: mbox }),

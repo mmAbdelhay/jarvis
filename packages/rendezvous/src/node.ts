@@ -16,6 +16,8 @@ export async function startNodeRendezvous(opts: {
   iceServers: IceServer[];
   /** The host[:port] clients dial; signatures bind to it. Default: the bound host:port. */
   publicHost?: string;
+  /** Ping cadence; a socket that misses one pong round is terminated. Tests only. */
+  pingMs?: number;
 }): Promise<{ url: string; close(): Promise<void> }> {
   let core: ReturnType<typeof createRendezvousCore> | undefined;
   let publicHost = opts.publicHost ?? "";
@@ -46,14 +48,26 @@ export async function startNodeRendezvous(opts: {
     wss.handleUpgrade(req, socket, head, (ws) => active.open(wrap(ws), { host: publicHost }));
   });
 
-  const pings = new Set<WebSocket>();
+  // The standard ws liveness pattern: a socket that has not answered the
+  // previous ping by the next round is dead (a NAT dropped it, the laptop slept)
+  // and is terminated so its mailbox is released.
+  const pings = new Map<WebSocket, boolean>();
   const timer = setInterval(() => {
-    for (const ws of pings) if (ws.readyState === ws.OPEN) ws.ping();
-  }, PING_MS);
+    for (const [ws, alive] of pings) {
+      if (ws.readyState !== ws.OPEN) continue;
+      if (!alive) {
+        ws.terminate();
+        continue;
+      }
+      pings.set(ws, false);
+      ws.ping();
+    }
+  }, opts.pingMs ?? PING_MS);
   timer.unref();
 
   function wrap(ws: WebSocket): Conn {
-    pings.add(ws);
+    pings.set(ws, true);
+    ws.on("pong", () => pings.set(ws, true));
     // ws emits "error" for oversize, bad UTF-8, bad opcodes...; unhandled it would
     // crash the whole relay. Drop just that socket.
     ws.on("error", () => ws.terminate());

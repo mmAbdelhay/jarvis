@@ -34,11 +34,18 @@ export type RendezvousClientOpts = {
   sendTimeoutMs?: number;
   /** How long a connection may take to become ready before it is dropped. */
   connectTimeoutMs?: number;
+  /**
+   * No frame and no ping for this long means the socket is dead (the relay
+   * pings every 30 s): it is terminated and reconnected. Default 75 s.
+   */
+  livenessMs?: number;
   /** Reconnect timer; injected for tests. */
   setTimer?: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>;
 };
 
 const MAX_ENV_BYTES = 65536;
+/** Largest relay frame accepted: the envelope cap plus JSON framing, with margin. */
+const MAX_INBOUND_BYTES = 128 * 1024;
 const CLOSE_REPLACED = 4001;
 // Auth / protocol / rate problems: retry only at the slowest cadence.
 const SLOW_CLOSES = new Set([4003, 4008, 4029, 4400]);
@@ -49,6 +56,7 @@ export function createRendezvousClient(opts: RendezvousClientOpts): RendezvousCl
   const random = opts.random ?? Math.random;
   const sendTimeoutMs = opts.sendTimeoutMs ?? 10_000;
   const connectTimeoutMs = opts.connectTimeoutMs ?? 15_000;
+  const livenessMs = opts.livenessMs ?? 75_000;
   const setTimer = opts.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
   // The signature binds to the host[:port] we dial.
   let parsed: URL;
@@ -111,15 +119,24 @@ export function createRendezvousClient(opts: RendezvousClientOpts): RendezvousCl
   function connect(): void {
     if (closed) return;
     setState("connecting");
-    const sock = new Impl(opts.url);
+    const sock = new Impl(opts.url, { maxPayload: MAX_INBOUND_BYTES });
     ws = sock;
     let authed = false;
     const connectTimer = setTimeout(() => sock.terminate(), connectTimeoutMs);
+    // Inbound liveness: any frame or ping proves the path is alive.
+    let liveTimer: ReturnType<typeof setTimeout> | undefined;
+    const touch = (): void => {
+      if (liveTimer) clearTimeout(liveTimer);
+      liveTimer = setTimeout(() => sock.terminate(), livenessMs);
+    };
+    touch();
+    sock.on("ping", touch);
 
     sock.on("error", () => {
       // "close" always follows; reconnect logic lives there.
     });
     sock.on("message", (data: WebSocket.RawData) => {
+      touch();
       let msg: Record<string, unknown>;
       try {
         msg = JSON.parse(data.toString()) as Record<string, unknown>;
@@ -135,12 +152,17 @@ export function createRendezvousClient(opts: RendezvousClientOpts): RendezvousCl
         attempt = 0;
         ice = Array.isArray(msg.iceServers) ? (msg.iceServers as IceServer[]) : [];
         setState("ready");
-      } else if ((msg.t === "sent" || msg.t === "offline") && typeof msg.id === "string") {
+      } else if (
+        (msg.t === "sent" || msg.t === "offline" || msg.t === "limited") &&
+        typeof msg.id === "string"
+      ) {
         const p = pending.get(msg.id);
         if (!p) return;
         clearTimeout(p.timer);
         pending.delete(msg.id);
-        p.resolve(msg.t);
+        // "limited": the relay refused this send over its per-minute budget. It
+        // is "offline" for this send; the connection is fine, so no reconnect.
+        p.resolve(msg.t === "sent" ? "sent" : "offline");
       } else if (
         msg.t === "deliver" &&
         typeof msg.env === "string" &&
@@ -157,6 +179,7 @@ export function createRendezvousClient(opts: RendezvousClientOpts): RendezvousCl
     });
     sock.on("close", (code: number) => {
       clearTimeout(connectTimer);
+      if (liveTimer) clearTimeout(liveTimer);
       if (ws !== sock) return;
       ws = undefined;
       failPending();
@@ -184,6 +207,8 @@ export function createRendezvousClient(opts: RendezvousClientOpts): RendezvousCl
         const timer = setTimeout(() => {
           pending.delete(id);
           resolve("offline");
+          // No answer: the socket is probably dead. Drop it; "close" reconnects.
+          if (ws === sock) sock.terminate();
         }, sendTimeoutMs);
         pending.set(id, { resolve, timer });
         try {

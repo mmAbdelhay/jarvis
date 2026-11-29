@@ -2032,8 +2032,9 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     hostname,
     now: () => Date.now(),
     randomNonce: randomInviteNonce,
-    // Desktop-only: local to this window, never to a paired phone.
-    push: (update) => broadcast.local("collab:update", update),
+    // To the renderer and paired phones; the remote sink strips the GitHub
+    // device-flow code from a signing-in status (remotePushPayload).
+    push: (update) => broadcast.send("collab:update", update),
     ...(config.collab?.rendezvousUrl === undefined
       ? {}
       : { rendezvousUrl: config.collab.rendezvousUrl }),

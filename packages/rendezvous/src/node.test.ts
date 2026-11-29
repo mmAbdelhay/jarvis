@@ -133,12 +133,50 @@ describe("node rendezvous", () => {
     expect(await a.frame("offline")).toEqual({ t: "offline", id: ID("x2") });
   });
 
-  it("the 31st send in a minute closes with 4029", async () => {
+  it("the 31st send in a minute is answered `limited`, the socket stays open", async () => {
     const a = await login(keyA);
     for (let i = 0; i < 31; i++) {
       a.ws.send(JSON.stringify({ t: "send", to: keyB.mbox, id: ID(`i${i}`), env: "e" }));
     }
-    expect(await a.close()).toBe(4029);
+    expect(await a.frame("limited")).toEqual({ t: "limited", id: ID("i30") });
+    expect(a.closed).toBeUndefined();
+  });
+
+  it("a socket that never answers a ping is terminated (dead-socket detection)", async () => {
+    await stop();
+    const server = await startNodeRendezvous({
+      host: "127.0.0.1",
+      port: 0,
+      iceServers: ICE,
+      pingMs: 40,
+    });
+    url = server.url;
+    stop = server.close;
+    const ws = new WebSocket(url, { autoPong: false });
+    sockets.push(ws);
+    const c = new Client(ws);
+    await new Promise<void>((resolve, reject) => {
+      ws.once("open", () => resolve());
+      ws.once("error", reject);
+    });
+    // Two intervals: the first ping goes unanswered, the second round kills it.
+    await c.until(() => (c.closed ? true : undefined));
+    expect(c.closed).toBeDefined();
+  });
+
+  it("a socket that answers pings stays open", async () => {
+    await stop();
+    const server = await startNodeRendezvous({
+      host: "127.0.0.1",
+      port: 0,
+      iceServers: ICE,
+      pingMs: 40,
+    });
+    url = server.url;
+    stop = server.close;
+    const a = await login(keyA);
+    await new Promise((r) => setTimeout(r, 250));
+    expect(a.closed).toBeUndefined();
   });
 
   it("a frame over 64 KiB closes with 4009", async () => {

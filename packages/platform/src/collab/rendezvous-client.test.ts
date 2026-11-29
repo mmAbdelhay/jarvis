@@ -118,6 +118,74 @@ describe("rendezvous client", () => {
     silent.close();
   });
 
+  // A scripted relay: answers auth with ready, then `onFrame` decides.
+  async function scripted(
+    onFrame: (ws: import("ws").WebSocket, msg: Record<string, unknown>) => void,
+  ) {
+    const server = new WebSocketServer({ host: "127.0.0.1", port: 0, autoPong: false });
+    await new Promise((r) => server.once("listening", r));
+    let connections = 0;
+    server.on("connection", (ws) => {
+      connections++;
+      ws.send(JSON.stringify({ t: "challenge", nonce: "n" }));
+      ws.on("message", (data) => {
+        const msg = JSON.parse(data.toString()) as Record<string, unknown>;
+        if (msg.t === "auth") ws.send(JSON.stringify({ t: "ready", mbox: a.mbox, iceServers: [] }));
+        else onFrame(ws, msg);
+      });
+    });
+    const { port } = server.address() as AddressInfo;
+    return {
+      url: `ws://127.0.0.1:${port}/v1/mailbox`,
+      connections: () => connections,
+      close: () => {
+        for (const ws of server.clients) ws.terminate();
+        server.close();
+      },
+    };
+  }
+
+  it("terminates and reconnects a socket that goes silent (inbound liveness)", async () => {
+    const srv = await scripted(() => undefined);
+    const c = mk(srv.url, a, { livenessMs: 80 });
+    await waitReady(c);
+    await until(() => srv.connections() >= 2);
+    srv.close();
+  });
+
+  it("a send that times out drops the socket and reconnects", async () => {
+    const srv = await scripted(() => undefined);
+    const c = mk(srv.url, a, { sendTimeoutMs: 40 });
+    await waitReady(c);
+    expect(await c.send(b.mbox, "x")).toBe("offline");
+    await until(() => srv.connections() >= 2);
+    srv.close();
+  });
+
+  it("`limited` resolves that send offline without reconnecting", async () => {
+    const srv = await scripted((ws, msg) => {
+      if (msg.t === "send") ws.send(JSON.stringify({ t: "limited", id: msg.id }));
+    });
+    const c = mk(srv.url, a);
+    await waitReady(c);
+    expect(await c.send(b.mbox, "x")).toBe("offline");
+    await new Promise((r) => setTimeout(r, 150));
+    expect(srv.connections()).toBe(1);
+    expect(c.state().state).toBe("ready");
+    srv.close();
+  });
+
+  it("drops a relay frame over 128 KiB (maxPayload) and reconnects", async () => {
+    const srv = await scripted((ws, msg) => {
+      if (msg.t === "send") ws.send("x".repeat(200 * 1024));
+    });
+    const c = mk(srv.url, a);
+    await waitReady(c);
+    void c.send(b.mbox, "x");
+    await until(() => srv.connections() >= 2);
+    srv.close();
+  });
+
   it("reconnects after a server restart", async () => {
     const port = Number(new URL(relay.url).port);
     const c = mk(relay.url, a);
