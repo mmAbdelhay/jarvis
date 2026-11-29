@@ -129,7 +129,11 @@ type ToolContext = Partial<
 >;
 
 /** A confirmable action a tool asks for: `prompt` is the question, `run` the action. */
-type Ask = { kind: "invite" | "post"; prompt: string; run: Pending["run"] };
+type Ask = {
+  kind: "invite" | "post" | "send" | "task" | "commit";
+  prompt: string;
+  run: Pending["run"];
+};
 type ToolResult = { context: ToolContext; error?: string; ask?: Ask };
 type Origin = "local" | "remote";
 /** What a tool may know about the turn it runs in. `untrusted`: the brain's context carried text
@@ -293,13 +297,13 @@ export class Orchestrator {
     const origin: Origin = options?.origin ?? "local";
     const key = originKey(options);
     // Any turn ends its own origin's pending confirmation; an explicit yes also runs it. A phone
-    // can only ever confirm a post it asked for itself (invites are laptop-only).
+    // can only ever confirm what it asked for itself (invites are laptop-only).
     const pending = this.#pending.get(key);
     this.#pending.delete(key);
     if (
       pending !== undefined &&
       isExplicitYes(text) &&
-      (origin === "local" || pending.kind === "post")
+      (origin === "local" || pending.kind !== "invite")
     ) {
       const answer =
         this.#now() > pending.expiresAt
@@ -411,12 +415,12 @@ export class Orchestrator {
   // fall-through to unknownTool.
   #handlers(): Record<ToolName, ToolHandler> {
     return {
-      "session.start": async (call, language) => this.#startSession(call, language),
-      "session.send": async (call, language) => this.#sendToSession(call, language),
+      "session.start": async (call, language, turn) => this.#startSession(call, language, turn),
+      "session.send": async (call, language, turn) => this.#sendToSession(call, language, turn),
       "session.kill": async (call, language) => this.#killSession(call, language),
       "git.status": (call, language) => this.#gitStatus(call, language),
       "git.diff": (call, language) => this.#gitDiff(call, language),
-      "git.commit": (call, language) => this.#gitCommit(call, language),
+      "git.commit": (call, language, turn) => this.#gitCommit(call, language, turn),
       "providers.status": (call, language) => this.#providerStatus(call, language),
       "room.create": (call, language, turn) => this.#roomCreate(call, language, turn.origin),
       "room.invite": (call, language, turn) => this.#roomInvite(call, language, turn.origin),
@@ -436,7 +440,16 @@ export class Orchestrator {
     return this.#handlers()[call.name](call, language, turn);
   }
 
-  #startSession(call: ToolCall, language: "ar" | "en"): { context: ToolContext; error?: string } {
+  /**
+   * I3: text the brain will type into a session (or commit with) on an untrusted turn: one clean
+   * line no longer than POST_QUOTE_MAX, exactly what the question shows; undefined when too long.
+   */
+  #quotable(text: string): string | undefined {
+    const clean = cleanPost(text);
+    return [...clean].length > POST_QUOTE_MAX ? undefined : clean;
+  }
+
+  #startSession(call: ToolCall, language: "ar" | "en", turn: TurnInfo): ToolResult {
     const project = stringInput(call.input, "project");
     const projectPath = this.#options.projects[project];
     if (projectPath === undefined) {
@@ -467,20 +480,67 @@ export class Orchestrator {
     // everything after "open acme". Delivery waits for the agent's
     // prompt (see SessionManager.sendWhenReady); an absent or empty task is
     // dropped there rather than checked twice.
-    this.#options.sessions.sendWhenReady(session.id, stringInput(call.input, "task"));
-
-    return {
-      context: {
-        sessionId: session.id,
-        agentId: agent.id,
-        ...(agent.model === undefined ? {} : { model: agent.model }),
-      },
+    const context: ToolContext = {
+      sessionId: session.id,
+      agentId: agent.id,
+      ...(agent.model === undefined ? {} : { model: agent.model }),
     };
+    const task = stringInput(call.input, "task");
+    // I3: on an untrusted turn the session opens, but its task waits for the person's yes.
+    if (turn.untrusted && task.trim() !== "") {
+      const quoted = this.#quotable(task);
+      if (quoted === undefined) return { context, error: ROOM_MESSAGES.taskTooLong(language) };
+      const id = session.id;
+      return {
+        context,
+        ask: {
+          kind: "task",
+          prompt: ROOM_MESSAGES.confirmTask(quoted, project, language),
+          run: async (lang) => {
+            try {
+              this.#options.sessions.sendWhenReady(id, quoted);
+            } catch (error) {
+              return MESSAGES.sendFailed(errorMessage(error), lang);
+            }
+            return ROOM_MESSAGES.sent(project, lang);
+          },
+        },
+      };
+    }
+    this.#options.sessions.sendWhenReady(session.id, task);
+    return { context };
   }
 
-  #sendToSession(call: ToolCall, language: "ar" | "en"): { context: ToolContext; error?: string } {
+  #sendToSession(call: ToolCall, language: "ar" | "en", turn: TurnInfo): ToolResult {
     const sessionId = stringInput(call.input, "sessionId");
     const text = stringInput(call.input, "text");
+    // I3: text typed into a session on an untrusted turn waits for the person's own yes.
+    if (turn.untrusted) {
+      const session = this.#options.sessions.get(sessionId);
+      if (session === undefined) {
+        return { context: {}, error: MESSAGES.unknownSession(sessionId, language) };
+      }
+      const quoted = this.#quotable(text);
+      if (quoted === undefined) return { context: {}, error: ROOM_MESSAGES.taskTooLong(language) };
+      const label = sessionLabel(session);
+      return {
+        context: { sessionId },
+        ask: {
+          kind: "send",
+          prompt: ROOM_MESSAGES.confirmSend(quoted, label, language),
+          run: async (lang) => {
+            try {
+              this.#options.sessions.send(sessionId, quoted);
+            } catch (error) {
+              return this.#isUnknownSession(error, sessionId)
+                ? MESSAGES.unknownSession(sessionId, lang)
+                : MESSAGES.sendFailed(errorMessage(error), lang);
+            }
+            return ROOM_MESSAGES.sent(label, lang);
+          },
+        },
+      };
+    }
     try {
       this.#options.sessions.send(sessionId, text);
     } catch (error) {
@@ -555,10 +615,33 @@ export class Orchestrator {
     };
   }
 
-  async #gitCommit(call: ToolCall, language: "ar" | "en"): Promise<ToolResult> {
+  async #gitCommit(call: ToolCall, language: "ar" | "en", turn: TurnInfo): Promise<ToolResult> {
     const target = this.#repoFor(call, language);
     if ("error" in target) return { context: {}, error: target.error };
+    // I3: a commit on an untrusted turn waits for the person's own yes; nothing is staged first.
+    if (turn.untrusted) {
+      const message = this.#quotable(stringInput(call.input, "message"));
+      if (message === undefined) return { context: {}, error: ROOM_MESSAGES.taskTooLong(language) };
+      return {
+        context: { sessionId: target.sessionId, view: "changes" },
+        ask: {
+          kind: "commit",
+          prompt: ROOM_MESSAGES.confirmCommit(message, target.project, language),
+          run: async (lang) => {
+            const done = await this.#commit(target, message, lang);
+            return done.error ?? "";
+          },
+        },
+      };
+    }
+    return this.#commit(target, stringInput(call.input, "message"), language);
+  }
 
+  async #commit(
+    target: { sessionId: string; repoPath: string; project: string },
+    message: string,
+    language: "ar" | "en",
+  ): Promise<ToolResult> {
     const changes = await this.#options.git.changes(target.repoPath);
     if (!changes.ok) {
       return { context: {}, error: gitFailureText(changes.error, language) };
@@ -588,7 +671,6 @@ export class Orchestrator {
       }
     }
 
-    const message = stringInput(call.input, "message");
     const outcome = await this.#options.git.commit(target.repoPath, message);
     if (!outcome.ok) {
       return { context: {}, error: gitFailureText(outcome.error, language) };
