@@ -30,6 +30,7 @@ export type PeerLink = {
   remote: PeerRemote;
   channel(label: string): Channel;
   onClose(cb: () => void): void;
+  /** Closes the link and every channel on it. Closing any single channel also closes the link. */
   close(): void;
 };
 export type ContactRef = { login: string; fp: string; publicSshKeys(): Promise<string[]> };
@@ -39,7 +40,11 @@ export type PeerLinksDeps = {
   self(): { login: string } | undefined;
   rendezvous: RendezvousClient;
   resolveContact(mbox: string): ContactRef | undefined;
-  /** GitHub signing keys for a non-contact login (only used for an offer). */
+  /**
+   * GitHub signing keys for a non-contact login (only used for an offer). The
+   * resolver should cache positive results: this module caps concurrent lookups
+   * (4) and negatively caches failures for 60 s, but does not cache successes.
+   */
   resolveStranger(login: string): Promise<string[]>;
   now(): number;
   connectTimeoutMs?: number;
@@ -60,6 +65,16 @@ const FRESH_MS = 120_000;
 const REPLAY_MS = 10 * 60_000;
 const REPLAY_MAX = 10_000;
 const MAX_MESSAGE = 256 * 1024;
+const MAX_CONNECTING = 8;
+const MAX_STRANGER_PER_LOGIN = 2;
+const MAX_STRANGER_TOTAL = 4;
+const MAX_STRANGER_LOOKUPS = 4;
+const NEG_CACHE_MS = 60_000;
+const NEG_CACHE_MAX = 1000;
+const MAX_BACKLOG_BYTES = 1024 * 1024;
+const MAX_BACKLOG_MSGS = 1000;
+const MAX_ICE = 32;
+const MAX_CANDIDATE_CHARS = 1024;
 
 type Internal = {
   mbox: string;
@@ -68,6 +83,13 @@ type Internal = {
   role: "offerer" | "answerer";
   /** Signer key verified for this link; used for stranger ice/bye. */
   signerKey: string;
+  /** Id of the offer envelope that started this session; answer/ice/bye must carry it. */
+  session: string;
+  /** ts of that offer; a replacing offer must be newer. */
+  offerTs: number;
+  iceCount: number;
+  /** Labels this side accepts from the remote (ctl plus locally registered). */
+  allowed: Set<string>;
   state: "connecting" | "open" | "closed";
   haveRemote: boolean;
   sdpSent: boolean;
@@ -87,10 +109,18 @@ type ChannelImpl = {
   dc?: RTCDataChannel;
 };
 
-function fingerprintsOf(sdp: string): string[] {
+const FP_LINE = /^a=fingerprint:(\S+) ([0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2})*)$/i;
+
+/** Normalised "alg hex" for every a=fingerprint line; undefined if any such line is malformed. */
+function fingerprintsOf(sdp: string): string[] | undefined {
   const out: string[] = [];
-  for (const m of sdp.matchAll(/^a=fingerprint:(\S+) (\S+)\s*$/gim))
+  for (const line of sdp.split("\n")) {
+    const t = line.replace(/\r$/, "");
+    if (!/^a=fingerprint:/i.test(t)) continue;
+    const m = FP_LINE.exec(t);
+    if (!m) return undefined;
     out.push(`${m[1]} ${m[2]}`.toLowerCase());
+  }
   return out;
 }
 
@@ -115,6 +145,7 @@ export function createPeerLinks(deps: PeerLinksDeps): PeerLinks {
     to: string,
     kind: SignalKind,
     body: Record<string, unknown>,
+    fixed?: { id: string; ts: number },
   ): Promise<"sent" | "offline" | "failed"> => {
     const me = deps.self();
     if (!me) return "failed";
@@ -123,8 +154,8 @@ export function createPeerLinks(deps: PeerLinksDeps): PeerLinks {
       kind,
       from: { login: me.login, fp: key.fp, mbox: key.mbox },
       to,
-      id: randomBytes(16).toString("base64url"),
-      ts: deps.now(),
+      id: fixed?.id ?? randomBytes(16).toString("base64url"),
+      ts: fixed?.ts ?? deps.now(),
       body,
     };
     const b64 = encodeEnvelopeBody(env);
@@ -144,7 +175,9 @@ export function createPeerLinks(deps: PeerLinksDeps): PeerLinks {
     l.state = "closed";
     if (l.timer) clearTimeout(l.timer);
     if (links.get(l.mbox) === l) links.delete(l.mbox);
-    if (links.get(l.mbox) === undefined) pendingHints.delete(l.mbox);
+    // A timed-out offer attempt tells the peer to drop the half-open session.
+    if (reason?.message === "connect-timeout" && l.role === "offerer" && l.sdpSent)
+      void sendEnv(l.mbox, "bye", { session: l.session });
     if (was === "connecting") l.rejectOpen(reason ?? new Error("closed"));
     try {
       void l.pc.close().catch(() => {});
@@ -177,8 +210,26 @@ export function createPeerLinks(deps: PeerLinksDeps): PeerLinks {
   };
 
   const bindChannel = (l: Internal, dc: RTCDataChannel): void => {
+    // Remote-opened labels must be allow-listed; anything else is closed unbound.
+    if (!l.allowed.has(dc.label)) {
+      try {
+        dc.close();
+      } catch {
+        // already closed
+      }
+      return;
+    }
     let ch = l.channels.get(dc.label);
     if (!ch) ch = makeChannel(l, dc.label);
+    else if (ch.dc) {
+      // Both sides opened the same label: keep ours, refuse the duplicate.
+      try {
+        dc.close();
+      } catch {
+        // already closed
+      }
+      return;
+    }
     ch.bind(dc);
     if (dc.label === "ctl") {
       if (dc.readyState === "open") markOpen(l);
@@ -188,17 +239,26 @@ export function createPeerLinks(deps: PeerLinksDeps): PeerLinks {
 
   const makeChannel = (l: Internal, label: string): ChannelImpl => {
     let handler: ((t: string) => void) | undefined;
-    const backlog: string[] = [];
+    let backlog: string[] = [];
+    let backlogBytes = 0;
     const outbox: string[] = [];
     const impl: ChannelImpl = {
       api: {
         send(text) {
           if (impl.dc?.readyState === "open") impl.dc.send(text);
-          else outbox.push(text);
+          else {
+            outbox.push(text);
+            // Non-ctl channels are created lazily on first use.
+            if (!impl.dc && label !== "ctl" && l.state !== "closed")
+              bindChannel(l, l.pc.createDataChannel(label));
+          }
         },
         onMessage(cb) {
           handler = cb;
-          for (const m of backlog.splice(0)) cb(m);
+          const pending = backlog;
+          backlog = [];
+          backlogBytes = 0;
+          for (const m of pending) cb(m);
         },
       },
       bind(dc) {
@@ -211,7 +271,11 @@ export function createPeerLinks(deps: PeerLinksDeps): PeerLinks {
           }
           const text = typeof data === "string" ? data : data.toString("utf8");
           if (handler) handler(text);
-          else backlog.push(text);
+          else {
+            backlog.push(text);
+            backlogBytes += size;
+            if (backlogBytes > MAX_BACKLOG_BYTES || backlog.length > MAX_BACKLOG_MSGS) teardown(l);
+          }
         });
         const flush = (): void => {
           for (const m of outbox.splice(0)) dc.send(m);
@@ -233,6 +297,8 @@ export function createPeerLinks(deps: PeerLinksDeps): PeerLinks {
     role: "offerer" | "answerer",
     signerKey: string,
     lifetimeMs: number,
+    session: string,
+    offerTs: number,
   ): Internal => {
     const pc = new RTCPeerConnection({
       iceServers: rendezvous.iceServers().map((s) => ({ ...s })),
@@ -254,6 +320,10 @@ export function createPeerLinks(deps: PeerLinksDeps): PeerLinks {
       pc,
       role,
       signerKey,
+      session,
+      offerTs,
+      iceCount: 0,
+      allowed: new Set(["ctl"]),
       state: "connecting",
       haveRemote: false,
       sdpSent: false,
@@ -268,11 +338,14 @@ export function createPeerLinks(deps: PeerLinksDeps): PeerLinks {
     l.api = {
       remote,
       channel(label) {
+        if (l.remote.stranger && label !== "ctl") throw new Error("stranger-link");
+        l.allowed.add(label);
         let ch = l.channels.get(label);
         if (!ch) {
           ch = makeChannel(l, label);
-          // The answerer receives "ctl" from the offerer; any other label is ours to create.
-          if (l.state !== "closed" && (l.role === "offerer" || label !== "ctl"))
+          // "ctl" is created by the offerer at negotiation time and received by the
+          // answerer; every other label is created lazily on first send.
+          if (l.state !== "closed" && label === "ctl" && l.role === "offerer")
             bindChannel(l, pc.createDataChannel(label));
         }
         return ch.api;
@@ -283,7 +356,7 @@ export function createPeerLinks(deps: PeerLinksDeps): PeerLinks {
       },
       close() {
         if (l.state === "closed") return;
-        void sendEnv(mbox, "bye", {});
+        void sendEnv(mbox, "bye", { session: l.session });
         teardown(l);
       },
     };
@@ -295,17 +368,65 @@ export function createPeerLinks(deps: PeerLinksDeps): PeerLinks {
     pc.onIceCandidate.subscribe((c) => {
       // Candidates already inside the SDP we sent are not trickled again.
       if (!c || !l.sdpSent) return;
-      void sendEnv(mbox, "ice", { candidate: c.toJSON() });
+      void sendEnv(mbox, "ice", { candidate: c.toJSON(), session: l.session });
     });
     links.set(mbox, l);
     return l;
   };
 
-  const localDtls = (sdp: string): string | undefined => fingerprintsOf(sdp)[0];
+  const localDtls = (sdp: string): string | undefined => fingerprintsOf(sdp)?.[0];
 
   const flushIce = async (l: Internal): Promise<void> => {
     l.haveRemote = true;
     for (const c of l.queuedIce.splice(0)) await l.pc.addIceCandidate(c).catch(() => {});
+  };
+
+  const connectingCount = (exceptMbox: string): number => {
+    let n = 0;
+    for (const l of links.values()) if (l.state === "connecting" && l.mbox !== exceptMbox) n++;
+    return n;
+  };
+
+  /** Caps on concurrent half-open links and on stranger links. `mbox`'s own link is not counted. */
+  const admit = (mbox: string, stranger: boolean, login: string): boolean => {
+    if (connectingCount(mbox) >= MAX_CONNECTING) return false;
+    if (!stranger) return true;
+    let total = 0;
+    let mine = 0;
+    for (const l of links.values()) {
+      if (l.mbox === mbox || l.state === "closed" || !l.remote.stranger) continue;
+      total++;
+      if (l.remote.login.toLowerCase() === login.toLowerCase()) mine++;
+    }
+    return total < MAX_STRANGER_TOTAL && mine < MAX_STRANGER_PER_LOGIN;
+  };
+
+  const negCache = new Map<string, number>();
+  let lookups = 0;
+  const lookupStranger = async (login: string): Promise<string[]> => {
+    const k = login.toLowerCase();
+    const until = negCache.get(k);
+    if (until !== undefined && until > deps.now()) return [];
+    if (lookups >= MAX_STRANGER_LOOKUPS) return [];
+    lookups++;
+    try {
+      const keys = await deps.resolveStranger(login);
+      if (keys.length === 0) failStranger(k);
+      return keys;
+    } catch {
+      failStranger(k);
+      return [];
+    } finally {
+      lookups--;
+    }
+  };
+  const failStranger = (k: string): void => {
+    negCache.delete(k);
+    negCache.set(k, deps.now() + NEG_CACHE_MS);
+    if (negCache.size > NEG_CACHE_MAX) {
+      const oldest = negCache.keys().next().value;
+      if (oldest !== undefined) negCache.delete(oldest);
+    }
   };
 
   const attemptConnect = async (
@@ -313,12 +434,16 @@ export function createPeerLinks(deps: PeerLinksDeps): PeerLinks {
     contact: ContactRef,
     lifetimeMs: number,
   ): Promise<PeerLink> => {
+    const session = randomBytes(16).toString("base64url");
+    const ts = deps.now();
     const l = newLink(
       mbox,
       { login: contact.login, fp: contact.fp, mbox },
       "offerer",
       "",
       lifetimeMs,
+      session,
+      ts,
     );
     try {
       l.api.channel("ctl");
@@ -327,7 +452,7 @@ export function createPeerLinks(deps: PeerLinksDeps): PeerLinks {
       const sdp = l.pc.localDescription?.sdp ?? offer.sdp;
       const dtls = localDtls(sdp);
       if (!dtls) throw new Error("no-fingerprint");
-      const res = await sendEnv(mbox, "offer", { sdp, dtls });
+      const res = await sendEnv(mbox, "offer", { sdp, dtls }, { id: session, ts });
       l.sdpSent = true;
       if (res !== "sent") throw new Error(res === "offline" ? "peer-offline" : "send-failed");
     } catch (e) {
@@ -346,9 +471,13 @@ export function createPeerLinks(deps: PeerLinksDeps): PeerLinks {
     if (inflight) return inflight;
     if (existing && existing.state === "connecting") return existing.opened;
     if (!deps.self()) return Promise.reject(new Error("no-identity"));
+    if (connectingCount(mbox) >= MAX_CONNECTING)
+      return Promise.reject(new Error("too-many-connecting"));
     const contact = deps.resolveContact(mbox) ?? hint;
     if (!contact) return Promise.reject(new Error("unknown-contact"));
-    if (!deps.resolveContact(mbox)) pendingHints.set(mbox, contact);
+    // The hint lives until the whole connect() settles, across retried attempts.
+    const hinted = !deps.resolveContact(mbox);
+    if (hinted) pendingHints.set(mbox, contact);
     // ICE over a freshly negotiated pair occasionally stalls (the answerer starts
     // checking before the offerer has the answer), so retry with a new offer
     // inside the overall deadline.
@@ -364,8 +493,16 @@ export function createPeerLinks(deps: PeerLinksDeps): PeerLinks {
           const msg = e instanceof Error ? e.message : "";
           if (msg === "glare") {
             // We lost the glare tie-break; the peer's offer is being answered.
+            // If that link fails, fall through to another attempt of our own.
             const winner = links.get(mbox);
-            if (winner) return await winner.opened;
+            if (winner) {
+              try {
+                return await winner.opened;
+              } catch {
+                continue;
+              }
+            }
+            continue;
           }
           if (msg !== "connect-timeout" && msg !== "closed") throw e;
           if (closedAll) throw e;
@@ -375,6 +512,7 @@ export function createPeerLinks(deps: PeerLinksDeps): PeerLinks {
     connecting.set(mbox, run);
     const clear = (): void => {
       if (connecting.get(mbox) === run) connecting.delete(mbox);
+      if (hinted && pendingHints.get(mbox) === contact) pendingHints.delete(mbox);
     };
     run.then(clear, clear);
     return run;
@@ -397,12 +535,13 @@ export function createPeerLinks(deps: PeerLinksDeps): PeerLinks {
     let stranger = false;
     let login = env.from.login;
     const contact = deps.resolveContact(env.from.mbox) ?? pendingHints.get(env.from.mbox);
+    if (env.kind === "offer" && !admit(env.from.mbox, !contact, env.from.login)) return;
     if (contact) {
       if (contact.login.toLowerCase() !== env.from.login.toLowerCase()) return;
       keys = await contact.publicSshKeys();
       login = contact.login;
     } else if (env.kind === "offer") {
-      keys = await deps.resolveStranger(env.from.login).catch(() => []);
+      keys = await lookupStranger(env.from.login);
       stranger = true;
     } else if (link?.signerKey && (env.kind === "ice" || env.kind === "bye")) {
       keys = [link.signerKey]; // key verified when this stranger link started
@@ -412,7 +551,10 @@ export function createPeerLinks(deps: PeerLinksDeps): PeerLinks {
     const signer = keys.find(
       (k) => sshFingerprint(k) === env.from.fp && sshMailbox(k) === env.from.mbox,
     );
-    if (!signer) return;
+    if (!signer) {
+      if (stranger) failStranger(env.from.login.toLowerCase());
+      return;
+    }
     if (!verifySsh(signer, envelopeSigningInput(b64), sig)) return;
     if (seen.has(env.id)) return; // raced while awaiting keys
     seen.set(env.id, env.ts > now ? now : env.ts);
@@ -423,23 +565,29 @@ export function createPeerLinks(deps: PeerLinksDeps): PeerLinks {
     const remote: PeerRemote = { login, fp: env.from.fp, mbox: env.from.mbox };
     if (stranger) remote.stranger = true;
 
+    const session = typeof env.body.session === "string" ? env.body.session : undefined;
+    // Everything below acts on the link as it is NOW (state may have changed while awaiting keys).
     if (env.kind === "bye") {
-      if (link) teardown(link);
+      const cur = links.get(env.from.mbox);
+      if (cur && session !== undefined && session === cur.session) teardown(cur);
       return;
     }
     if (env.kind === "ice") {
-      if (!link) return;
+      const cur = links.get(env.from.mbox);
+      if (!cur || session === undefined || session !== cur.session) return;
       const c = env.body.candidate;
       if (typeof c !== "object" || c === null) return;
       const cand = c as { candidate?: unknown; sdpMid?: unknown; sdpMLineIndex?: unknown };
-      if (typeof cand.candidate !== "string") return;
+      if (typeof cand.candidate !== "string" || cand.candidate.length > MAX_CANDIDATE_CHARS) return;
+      if (cur.iceCount >= MAX_ICE) return;
+      cur.iceCount++;
       const init = {
         candidate: cand.candidate,
         sdpMid: typeof cand.sdpMid === "string" ? cand.sdpMid : undefined,
         sdpMLineIndex: typeof cand.sdpMLineIndex === "number" ? cand.sdpMLineIndex : undefined,
       };
-      if (!link.haveRemote) link.queuedIce.push(init);
-      else await link.pc.addIceCandidate(init).catch(() => {});
+      if (!cur.haveRemote) cur.queuedIce.push(init);
+      else await cur.pc.addIceCandidate(init).catch(() => {});
       return;
     }
 
@@ -447,29 +595,43 @@ export function createPeerLinks(deps: PeerLinksDeps): PeerLinks {
     if (typeof sdp !== "string" || typeof dtls !== "string") return;
     const fps = fingerprintsOf(sdp);
     const signed = dtls.toLowerCase();
-    if (fps.length === 0 || fps.some((f) => f !== signed)) return;
+    if (!fps || fps.length === 0 || fps.some((f) => f !== signed)) return;
 
     if (env.kind === "answer") {
-      if (link?.role !== "offerer" || link.state !== "connecting" || link.haveRemote) return;
-      link.signerKey = signer;
+      const cur = links.get(env.from.mbox);
+      if (
+        cur?.role !== "offerer" ||
+        cur.state !== "connecting" ||
+        cur.haveRemote ||
+        session === undefined ||
+        session !== cur.session
+      )
+        return;
+      cur.signerKey = signer;
       try {
-        await link.pc.setRemoteDescription({ type: "answer", sdp });
-        await flushIce(link);
+        await cur.pc.setRemoteDescription({ type: "answer", sdp });
+        await flushIce(cur);
       } catch {
-        teardown(link);
+        teardown(cur);
       }
       return;
     }
 
-    // offer
-    if (link && link.role === "offerer" && link.state === "connecting") {
-      // Glare: the smaller mbox keeps its offer.
-      if (key.mbox < env.from.mbox) return;
-      teardown(link, new Error("glare"));
-    } else if (link) {
-      teardown(link);
+    // offer: the decision, teardown of whatever is there, and newLink are one synchronous step.
+    const cur = links.get(env.from.mbox);
+    if (!admit(env.from.mbox, stranger, login)) return;
+    if (cur) {
+      if (cur.role === "offerer" && cur.state === "connecting") {
+        // Glare: the smaller mbox keeps its offer.
+        if (key.mbox < env.from.mbox) return;
+        teardown(cur, new Error("glare"));
+      } else {
+        // A replay of an older offer must not kill a live session.
+        if (env.ts <= cur.offerTs) return;
+        teardown(cur);
+      }
     }
-    const l = newLink(env.from.mbox, remote, "answerer", signer, timeoutMs);
+    const l = newLink(env.from.mbox, remote, "answerer", signer, timeoutMs, env.id, env.ts);
     try {
       await l.pc.setRemoteDescription({ type: "offer", sdp });
       await flushIce(l);
@@ -478,7 +640,11 @@ export function createPeerLinks(deps: PeerLinksDeps): PeerLinks {
       const asdp = l.pc.localDescription?.sdp ?? answer.sdp;
       const adtls = localDtls(asdp);
       if (!adtls) throw new Error("no-fingerprint");
-      const res = await sendEnv(env.from.mbox, "answer", { sdp: asdp, dtls: adtls });
+      const res = await sendEnv(env.from.mbox, "answer", {
+        sdp: asdp,
+        dtls: adtls,
+        session: env.id,
+      });
       l.sdpSent = true;
       if (res !== "sent") teardown(l);
     } catch {

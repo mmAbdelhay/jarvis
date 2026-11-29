@@ -52,6 +52,34 @@ const tamperDeliver = (inner: RendezvousClient, rewrite: Rewrite): RendezvousCli
   close: () => inner.close(),
 });
 
+/** Records what a client sends and delivers, and lets a test inject deliveries. */
+const spy = (inner: RendezvousClient) => {
+  const sent: string[] = [];
+  const cbs: ((t: string, f: string) => void)[] = [];
+  inner.onDeliver((t, f) => {
+    for (const cb of cbs) cb(t, f);
+  });
+  const client: RendezvousClient = {
+    ...inner,
+    send: (to, t) => {
+      sent.push(t);
+      return inner.send(to, t);
+    },
+    onDeliver: (cb) => {
+      cbs.push(cb);
+      return () => {};
+    },
+  };
+  return {
+    client,
+    sent,
+    deliver: (t: string, from: string) => {
+      for (const cb of cbs) cb(t, from);
+    },
+  };
+};
+const kindsOf = (texts: string[]): string[] => texts.map((t) => parseEnvelope(t)?.env.kind ?? "?");
+
 describe("peer links", () => {
   let dir: string;
   let relay: Relay;
@@ -79,6 +107,8 @@ describe("peer links", () => {
     timeout?: number;
     strangerKeys?: string[];
     maxMessageBytes?: number;
+    resolverCalls?: string[];
+    login2?: string;
   };
   const mkPeer = async (o: Opts): Promise<PeerLinks> => {
     const base = mkClient(o.key);
@@ -97,7 +127,10 @@ describe("peer links", () => {
               publicSshKeys: async () => o.otherKeys ?? [other.key.publicSsh],
             }
           : undefined,
-      resolveStranger: async () => o.strangerKeys ?? [],
+      resolveStranger: async (login) => {
+        o.resolverCalls?.push(login);
+        return o.strangerKeys ?? [];
+      },
       now: o.now ?? Date.now,
       connectTimeoutMs: o.timeout ?? 8000,
       maxMessageBytes: o.maxMessageBytes,
@@ -189,12 +222,23 @@ describe("peer links", () => {
       expect(incoming).toHaveLength(0);
     };
 
-    it("sdp fingerprint rewritten, signed dtls kept (re-signed by the relay's stand-in)", async () => {
-      // Re-signing with a's key isolates the dtls-vs-sdp binding check.
+    it("signed offer whose sdp fingerprint disagrees with the signed dtls", async () => {
+      // The test re-signs with a's key (a relay cannot) to isolate the dtls-vs-sdp check.
       await expectNoLink((c) =>
         tamperDeliver(
           c,
           rewriteOffer((body) => (body.sdp = swapFp(body.sdp as string)), a),
+        ),
+      );
+    }, 20000);
+
+    it("a second, mismatched a=fingerprint line is rejected", async () => {
+      await expectNoLink((c) =>
+        tamperDeliver(
+          c,
+          rewriteOffer((body) => {
+            body.sdp = `${body.sdp as string}\r\na=fingerprint:${FAKE}\r\n`;
+          }, a),
         ),
       );
     }, 20000);
@@ -253,11 +297,21 @@ describe("peer links", () => {
   }, 20000);
 
   it("drops a duplicate id (replayed delivery)", async () => {
-    const { pa, incoming } = await echoPair({}, { wrap: (c) => tamperDeliver(c, (t) => [t, t]) });
+    let bSpy: ReturnType<typeof spy> | undefined;
+    const { pa, incoming } = await echoPair(
+      {},
+      {
+        wrap: (c) => {
+          bSpy = spy(tamperDeliver(c, (t) => [t, t]));
+          return bSpy.client;
+        },
+      },
+    );
     const link = await pa.connect(b.mbox);
     await until(() => incoming.length === 1);
     await sleep(500);
     expect(incoming).toHaveLength(1);
+    expect(kindsOf(bSpy!.sent).filter((k) => k === "answer")).toHaveLength(1);
     expect(link.remote.mbox).toBe(b.mbox);
   }, 20000);
 
@@ -333,5 +387,265 @@ describe("peer links", () => {
     await until(() => got.length === 1);
     // the loser's connect() resolves with the link it answered
     expect(loser!.status).toBe("fulfilled");
+  }, 20000);
+
+  const mkKeys = async (n: number): Promise<DeviceKey[]> => {
+    const out: DeviceKey[] = [];
+    for (let i = 0; i < n; i++) out.push(await loadOrCreateDeviceKey(join(dir, `k${i}`)));
+    return out;
+  };
+
+  it("a hinted connect still works on attempt 2 (hint survives a failed attempt)", async () => {
+    let dropped = false;
+    const pa = await mkPeer({
+      key: a,
+      login: "alice",
+      stranger: true,
+      other: { key: b, login: "bob" },
+      timeout: 4500,
+      wrap: (c) =>
+        tamperDeliver(c, (t) => {
+          if (!dropped && parseEnvelope(t)?.env.kind === "answer") {
+            dropped = true;
+            return [];
+          }
+          return [t];
+        }),
+    });
+    const pb = await mkPeer({ key: b, login: "bob", other: { key: a, login: "alice" } });
+    const incoming: PeerLink[] = [];
+    pb.onIncoming((l) => incoming.push(l));
+    const link = await pa.connect(b.mbox, {
+      login: "bob",
+      fp: b.fp,
+      publicSshKeys: async () => [b.publicSsh],
+    });
+    expect(dropped).toBe(true);
+    expect(link.remote.mbox).toBe(b.mbox);
+    await until(() => incoming.length >= 1);
+  }, 30000);
+
+  describe("replayed signaling cannot kill a live link", () => {
+    it("an older offer and a bye of another session leave the link open", async () => {
+      let bSpy: ReturnType<typeof spy> | undefined;
+      const { pa, incoming } = await echoPair(
+        {},
+        {
+          wrap: (c) => {
+            bSpy = spy(c);
+            return bSpy.client;
+          },
+        },
+      );
+      const link = await pa.connect(b.mbox);
+      await until(() => incoming.length === 1);
+      const got: string[] = [];
+      incoming[0]!.channel("ctl").onMessage((t) => got.push(t));
+      const sign = (kind: "offer" | "bye", ts: number, body: Record<string, unknown>): string => {
+        const env = {
+          v: 1 as const,
+          kind,
+          from: { login: "alice", fp: a.fp, mbox: a.mbox },
+          to: b.mbox,
+          id: Math.random().toString(36).slice(2).padEnd(22, "x").slice(0, 22),
+          ts,
+          body,
+        };
+        const b64 = encodeEnvelopeBody(env);
+        return formatEnvelope(b64, a.sign(envelopeSigningInput(b64)));
+      };
+      // bye for some other session
+      bSpy!.deliver(sign("bye", Date.now(), { session: "not-the-session" }), a.mbox);
+      // bye without a session
+      bSpy!.deliver(sign("bye", Date.now(), {}), a.mbox);
+      // an older offer (valid shape; fingerprint check happens after the ts rule)
+      const fake = `sha-256 ${Array.from({ length: 32 }, () => "AB").join(":")}`;
+      bSpy!.deliver(
+        sign("offer", Date.now() - 60_000, {
+          sdp: `v=0\r\na=fingerprint:${fake}\r\n`,
+          dtls: fake,
+        }),
+        a.mbox,
+      );
+      await sleep(300);
+      link.channel("ctl").send("still-open");
+      await until(() => got.length === 1);
+      expect(got).toEqual(["still-open"]);
+    }, 20000);
+  });
+
+  describe("resource caps", () => {
+    it("at most 2 stranger links per login", async () => {
+      const [k1, k2, k3] = await mkKeys(3);
+      const pb = await mkPeer({
+        key: b,
+        login: "bob",
+        stranger: true,
+        other: { key: a, login: "alice" },
+        strangerKeys: [k1!.publicSsh, k2!.publicSsh, k3!.publicSsh],
+      });
+      const incoming: PeerLink[] = [];
+      pb.onIncoming((l) => incoming.push(l));
+      const mk = (k: DeviceKey, t = 8000): Promise<PeerLinks> =>
+        mkPeer({ key: k, login: "alice", other: { key: b, login: "bob" }, timeout: t });
+      await (await mk(k1!)).connect(b.mbox);
+      await (await mk(k2!)).connect(b.mbox);
+      await expect((await mk(k3!, 1500)).connect(b.mbox)).rejects.toThrow("connect-timeout");
+      expect(incoming).toHaveLength(2);
+    }, 30000);
+
+    it("at most 4 stranger links in total", async () => {
+      const ks = await mkKeys(5);
+      const pb = await mkPeer({
+        key: b,
+        login: "bob",
+        stranger: true,
+        other: { key: a, login: "alice" },
+        strangerKeys: ks.map((k) => k.publicSsh),
+      });
+      const incoming: PeerLink[] = [];
+      pb.onIncoming((l) => incoming.push(l));
+      for (let i = 0; i < 5; i++) {
+        const p = await mkPeer({
+          key: ks[i]!,
+          login: `user${i}`,
+          other: { key: b, login: "bob" },
+          timeout: i < 4 ? 8000 : 1500,
+        });
+        if (i < 4) await p.connect(b.mbox);
+        else await expect(p.connect(b.mbox)).rejects.toThrow("connect-timeout");
+      }
+      expect(incoming).toHaveLength(4);
+    }, 40000);
+
+    it("rejects the 9th concurrent connecting link", async () => {
+      const ks = await mkKeys(9);
+      const base = mkClient(a);
+      await waitReady(base);
+      const p = createPeerLinks({
+        key: a,
+        self: () => ({ login: "alice" }),
+        // offers go nowhere but are reported as sent, so links stay half-open
+        rendezvous: { ...base, send: async () => "sent" },
+        resolveContact: (mbox) => {
+          const k = ks.find((x) => x.mbox === mbox);
+          return k
+            ? { login: "bob", fp: k.fp, publicSshKeys: async () => [k.publicSsh] }
+            : undefined;
+        },
+        resolveStranger: async () => [],
+        now: Date.now,
+        connectTimeoutMs: 20000,
+        rtcConfig: { iceUseIpv6: false, iceInterfaceAddresses: { udp4: "127.0.0.1" } },
+      });
+      peers.push(p);
+      const pending = ks.slice(0, 8).map((k) => p.connect(k.mbox));
+      for (const x of pending) x.catch(() => {});
+      await sleep(200);
+      await expect(p.connect(ks[8]!.mbox)).rejects.toThrow("too-many-connecting");
+      p.closeAll();
+    }, 20000);
+
+    it("negatively caches a failed stranger lookup for the login", async () => {
+      const calls: string[] = [];
+      await mkPeer({
+        key: b,
+        login: "bob",
+        stranger: true,
+        other: { key: a, login: "alice" },
+        strangerKeys: [],
+        resolverCalls: calls,
+      });
+      const pa = await mkPeer({
+        key: a,
+        login: "alice",
+        other: { key: b, login: "bob" },
+        timeout: 2400,
+      });
+      await expect(pa.connect(b.mbox)).rejects.toThrow("connect-timeout");
+      expect(calls).toEqual(["alice"]);
+    }, 20000);
+  });
+
+  describe("inbound memory limits", () => {
+    it("closes an unregistered remote-opened label and delivers a registered one", async () => {
+      const { pa, incoming } = await echoPair();
+      const link = await pa.connect(b.mbox);
+      await until(() => incoming.length === 1);
+      const inc = incoming[0]!;
+      const got: string[] = [];
+      inc.channel("chat").onMessage((t) => got.push(t));
+      link.channel("chat").send("hi");
+      await until(() => got.length === 1);
+      expect(got).toEqual(["hi"]);
+      // "evil" is not registered on b: its channel is closed, nothing is delivered, and
+      // (closing any channel closes the link) a's link goes down.
+      let aClosed = false;
+      link.onClose(() => (aClosed = true));
+      link.channel("evil").send("x");
+      await until(() => aClosed);
+      expect(got).toEqual(["hi"]);
+    }, 20000);
+
+    it("closes the link when an unread backlog grows past 1000 messages", async () => {
+      const { pa, incoming } = await echoPair();
+      const link = await pa.connect(b.mbox);
+      await until(() => incoming.length === 1);
+      let closed = false;
+      incoming[0]!.onClose(() => (closed = true));
+      for (let i = 0; i < 1200; i++) link.channel("ctl").send("m");
+      await until(() => closed);
+    }, 20000);
+
+    it("stranger links only accept ctl", async () => {
+      const pa = await mkPeer({ key: a, login: "alice", other: { key: b, login: "bob" } });
+      const pb = await mkPeer({
+        key: b,
+        login: "bob",
+        stranger: true,
+        other: { key: a, login: "alice" },
+        strangerKeys: [a.publicSsh],
+      });
+      const incoming: PeerLink[] = [];
+      pb.onIncoming((l) => incoming.push(l));
+      await pa.connect(b.mbox);
+      await until(() => incoming.length === 1);
+      expect(() => incoming[0]!.channel("chat")).toThrow("stranger-link");
+      expect(() => incoming[0]!.channel("ctl")).not.toThrow();
+    }, 20000);
+  });
+
+  it("glare with a slow key lookup still ends in one working link", async () => {
+    const slow = (c: DeviceKey, login: string) => ({
+      login,
+      fp: c.fp,
+      publicSshKeys: async () => {
+        await sleep(300);
+        return [c.publicSsh];
+      },
+    });
+    const mkSlow = async (key: DeviceKey, login: string, other: DeviceKey, ol: string) => {
+      const base = mkClient(key);
+      await waitReady(base);
+      const p = createPeerLinks({
+        key,
+        self: () => ({ login }),
+        rendezvous: base,
+        resolveContact: (m) => (m === other.mbox ? slow(other, ol) : undefined),
+        resolveStranger: async () => [],
+        now: Date.now,
+        connectTimeoutMs: 8000,
+        rtcConfig: { iceUseIpv6: false, iceInterfaceAddresses: { udp4: "127.0.0.1" } },
+      });
+      peers.push(p);
+      return p;
+    };
+    const pa = await mkSlow(a, "alice", b, "bob");
+    const pb = await mkSlow(b, "bob", a, "alice");
+    const [ra, rb] = await Promise.all([pa.connect(b.mbox), pb.connect(a.mbox)]);
+    const got: string[] = [];
+    rb.channel("ctl").onMessage((t) => got.push(t));
+    ra.channel("ctl").send("x");
+    await until(() => got.length === 1);
   }, 20000);
 });
