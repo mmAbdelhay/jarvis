@@ -5,7 +5,7 @@ import {
   inviteSigningInput,
   parseInviteUri,
 } from "@jarvis/wire";
-import { type DeviceKey, sshFingerprint, verifySsh } from "./device-key.js";
+import { type DeviceKey, sshFingerprint, sshMailbox, verifySsh } from "./device-key.js";
 import type { GithubClient } from "./github.js";
 import type { CollabStore } from "./store.js";
 
@@ -75,8 +75,10 @@ export function createInviteService(deps: {
         exp,
       });
       const sig = deps.key.sign(inviteSigningInput(payloadB64));
+      const uri = formatInviteUri(payloadB64, sig);
+      if (!parseInviteUri(uri)) throw new Error("Could not build a valid invite for this account");
       deps.store.recordIssuedInvite({ nonce, exp, createdAt: now });
-      return formatInviteUri(payloadB64, sig);
+      return uri;
     },
 
     async preview(raw) {
@@ -108,7 +110,11 @@ export function createInviteService(deps: {
       if (candidates.length === 0) return fail("unknown-key");
       // Verify over the received payload string, never a re-encoding of it.
       const signingInput = inviteSigningInput(signed.payloadB64);
-      if (!candidates.some((k) => verifySsh(k, signingInput, signed.sig)))
+      if (
+        !candidates.some(
+          (k) => sshMailbox(k) === payload.mbox && verifySsh(k, signingInput, signed.sig),
+        )
+      )
         return fail("bad-signature");
       return {
         ok: true,

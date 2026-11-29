@@ -154,6 +154,21 @@ describe("invite service", () => {
     });
   });
 
+  it("bad-signature when mbox does not match the key", async () => {
+    const uri = signed(payload({ mbox: c.mbox }), b);
+    expect(await svc(a, () => selfA).preview(uri)).toEqual({ ok: false, reason: "bad-signature" });
+  });
+
+  it("ok when only a non-first key of several matches", async () => {
+    keys = [c.publicSsh, "ssh-rsa AAAAB3Nza junk", b.publicSsh];
+    expect((await svc(a, () => selfA).preview(signed(payload(), b))).ok).toBe(true);
+  });
+
+  it("issue throws and records nothing when the URI would not parse", () => {
+    expect(() => svc(b, () => ({ login: "not a login!" })).issue()).toThrow();
+    expect(store.issuedInvite("AAAAAAAAAAAAAAAAAAAAAA")).toBeUndefined();
+  });
+
   it("bad-signature when payload bytes are altered after signing", async () => {
     const good = signed(payload(), b);
     const sig = good.split(".").pop() as string;
