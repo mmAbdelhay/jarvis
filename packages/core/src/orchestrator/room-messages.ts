@@ -4,6 +4,20 @@
 export const at = (login: string, language: "ar" | "en"): string =>
   language === "ar" ? `\u2066@${login}\u2069` : `@${login}`;
 
+export const POST_QUOTE_MAX = 300;
+// C0/C1 controls (folded to a space), and bidi, zero-width and BOM marks (dropped).
+// biome-ignore lint/suspicious/noControlCharactersInRegex: folding them is the point
+const QUOTE_FOLD = /[\u0000-\u001f\u007f-\u009f\s]+/g;
+const QUOTE_DROP = /[\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
+
+/** The exact text a post would send, as one safe line: controls folded, bidi/invisible marks
+ *  dropped, at most POST_QUOTE_MAX characters (the last one "…" when cut). */
+export function quotePost(text: string): string {
+  const line = text.replace(QUOTE_DROP, "").replace(QUOTE_FOLD, " ").trim();
+  const chars = Array.from(line);
+  return chars.length <= POST_QUOTE_MAX ? line : `${chars.slice(0, POST_QUOTE_MAX - 1).join("")}…`;
+}
+
 export const ROOM_MESSAGES = {
   unavailable: (language: "ar" | "en"): string =>
     language === "ar" ? "الغرف غير متاحة الآن." : "Rooms aren't available right now.",
@@ -89,10 +103,26 @@ export const ROOM_MESSAGES = {
     language === "ar"
       ? `هل أمنح ${at(login, language)} وصول الوكيل إلى ${project}؟ قل "نعم" للتأكيد.`
       : `Grant ${at(login, language)} agent access to ${project}? Say yes to confirm.`,
-  confirmPost: (title: string, host: string, language: "ar" | "en"): string =>
+  confirmPost: (
+    text: string,
+    title: string,
+    host: string | undefined,
+    language: "ar" | "en",
+  ): string => {
+    const quoted = quotePost(text);
+    if (host === undefined) {
+      return language === "ar"
+        ? `هل أنشر «${quoted}» باسمك في غرفتك "${title}"؟ قل "نعم" للتأكيد.`
+        : `Post "${quoted}" as you to your room "${title}"? Say yes to confirm.`;
+    }
+    return language === "ar"
+      ? `هل أنشر «${quoted}» باسمك في "${title}" لدى ${at(host, language)}؟ قل "نعم" للتأكيد.`
+      : `Post "${quoted}" as you to "${title}" on ${at(host, language)}'s laptop? Say yes to confirm.`;
+  },
+  oneAtATime: (language: "ar" | "en"): string =>
     language === "ar"
-      ? `هل أنشر هذه الرسالة باسمك في "${title}" لدى ${at(host, language)}؟ قل "نعم" للتأكيد.`
-      : `Post this as you to "${title}" on ${at(host, language)}'s laptop? Say yes to confirm.`,
+      ? "لا أستطيع فعل إلا واحد من هذه في كل مرة، فلم أفعل أيًّا منها. اطلب واحدًا مرة أخرى."
+      : "I can only do one of those at a time, so I did none of them — ask again for one.",
   confirmExpired: (language: "ar" | "en"): string =>
     language === "ar"
       ? "انتهت مهلة ذلك الطلب، فلم أفعل شيئًا. اطلبه مرة أخرى."

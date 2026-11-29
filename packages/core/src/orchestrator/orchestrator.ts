@@ -128,9 +128,15 @@ type ToolContext = Partial<
   Pick<Turn, "sessionId" | "agentId" | "model" | "view" | "path" | "confirm">
 >;
 
-type ToolResult = { context: ToolContext; error?: string };
+/** A confirmable action a tool asks for: `prompt` is the question, `run` the action. */
+type Ask = { kind: "invite" | "post"; prompt: string; run: Pending["run"] };
+type ToolResult = { context: ToolContext; error?: string; ask?: Ask };
 type Origin = "local" | "remote";
-type ToolHandler = (call: ToolCall, language: "ar" | "en", origin: Origin) => Promise<ToolResult>;
+/** What a tool may know about the turn it runs in. `untrusted`: the brain's context carried text
+ *  other people (or agents) wrote — running-session summaries — so a request may not be the
+ *  person's own. */
+type TurnInfo = { origin: Origin; untrusted: boolean };
+type ToolHandler = (call: ToolCall, language: "ar" | "en", turn: TurnInfo) => Promise<ToolResult>;
 
 /**
  * An action the brain asked for that needs the person's own yes (I2): letting a contact in, or
@@ -138,7 +144,12 @@ type ToolHandler = (call: ToolCall, language: "ar" | "en", origin: Origin) => Pr
  * the desktop's confirm button, runs it, so text the brain read (a session summary, a room
  * message) can never complete it in the same turn.
  */
-type Pending = { id: string; expiresAt: number; run: (language: "ar" | "en") => Promise<string> };
+type Pending = {
+  id: string;
+  kind: Ask["kind"];
+  expiresAt: number;
+  run: (language: "ar" | "en") => Promise<string>;
+};
 
 const CONFIRM_TTL_MS = 60_000;
 const YES = new Set([
@@ -247,13 +258,23 @@ export type OrchestratorOptions = {
 // `origin` (C1): "remote" for a turn that came from a paired phone (typed or spoken). Room tools
 // that change who may reach this laptop refuse remote turns, and only a local turn can confirm a
 // pending action. Absent means local: every remote path sets it.
-export type HandleOptions = { speakAloud?: boolean; replyTo?: string; origin?: Origin };
+// `device` names the paired phone a remote turn came from: pending confirmations are kept per
+// origin (the laptop, each phone), so one origin's turn never replaces or answers another's.
+export type HandleOptions = {
+  speakAloud?: boolean;
+  replyTo?: string;
+  origin?: Origin;
+  device?: string;
+};
+
+const originKey = (options?: HandleOptions): string =>
+  (options?.origin ?? "local") === "local" ? "local" : `remote:${options?.device ?? ""}`;
 
 export class Orchestrator {
   readonly #options: OrchestratorOptions;
   readonly #turns: Turn[] = [];
   readonly #listeners = new Set<(turn: Turn) => void>();
-  #pending: Pending | undefined;
+  readonly #pending = new Map<string, Pending>();
   #pendingSeq = 0;
 
   constructor(options: OrchestratorOptions) {
@@ -270,10 +291,16 @@ export class Orchestrator {
     });
 
     const origin: Origin = options?.origin ?? "local";
-    // Any turn ends a pending confirmation; only a local, explicit yes also runs it.
-    const pending = this.#pending;
-    this.#pending = undefined;
-    if (pending !== undefined && origin === "local" && isExplicitYes(text)) {
+    const key = originKey(options);
+    // Any turn ends its own origin's pending confirmation; an explicit yes also runs it. A phone
+    // can only ever confirm a post it asked for itself (invites are laptop-only).
+    const pending = this.#pending.get(key);
+    this.#pending.delete(key);
+    if (
+      pending !== undefined &&
+      isExplicitYes(text) &&
+      (origin === "local" || pending.kind === "post")
+    ) {
       const answer =
         this.#now() > pending.expiresAt
           ? ROOM_MESSAGES.confirmExpired(language)
@@ -281,24 +308,41 @@ export class Orchestrator {
       return this.#answer(answer, language, {}, options);
     }
 
+    const brainContext = this.#context();
     let reply: BrainReply;
     try {
-      reply = await this.#options.brain.ask({ text, tools: TOOLS, context: this.#context() });
+      reply = await this.#options.brain.ask({ text, tools: TOOLS, context: brainContext });
     } catch (error) {
       const message = MESSAGES.brainFailed(errorMessage(error), language);
       return this.#answer(message, language, {}, options);
     }
 
+    const turnInfo: TurnInfo = { origin, untrusted: brainContext.sessions.length > 0 };
     let context: ToolContext = {};
-    const notes: string[] = [];
+    const notes: (string | Ask)[] = [];
 
     for (const call of reply.toolCalls ?? []) {
-      const outcome = await this.#runTool(call, language, origin);
+      const outcome = await this.#runTool(call, language, turnInfo);
       if (outcome.error !== undefined) notes.push(outcome.error);
+      if (outcome.ask !== undefined) notes.push(outcome.ask);
       if (Object.keys(outcome.context).length > 0) context = outcome.context;
     }
 
-    const note = notes.join(" ");
+    // One question at a time: two confirmable calls in one reply could hide an injected action
+    // behind the one asked for, so then neither waits for a yes.
+    const asks = notes.filter((n): n is Ask => typeof n !== "string");
+    let said: string[];
+    if (asks.length > 1) {
+      said = [
+        ...notes.filter((n): n is string => typeof n === "string"),
+        ROOM_MESSAGES.oneAtATime(language),
+      ];
+    } else {
+      const ask = asks[0];
+      if (ask !== undefined) context = { ...context, confirm: this.#ask(key, ask) };
+      said = notes.map((n) => (typeof n === "string" ? n : n.prompt));
+    }
+    const note = said.join(" ");
     const spoken = note === "" ? reply.text : `${reply.text} ${note}`.trim();
     return this.#answer(spoken, language, context, options);
   }
@@ -308,9 +352,10 @@ export class Orchestrator {
    * waiting and has not expired. Local only: the channel behind it is desktop-only.
    */
   async confirm(id: string, language: "ar" | "en"): Promise<Turn | undefined> {
-    const pending = this.#pending;
-    if (pending === undefined || pending.id !== id) return undefined;
-    this.#pending = undefined;
+    const found = [...this.#pending].find(([, p]) => p.id === id);
+    if (found === undefined) return undefined;
+    const [key, pending] = found;
+    this.#pending.delete(key);
     const answer =
       this.#now() > pending.expiresAt
         ? ROOM_MESSAGES.confirmExpired(language)
@@ -322,10 +367,12 @@ export class Orchestrator {
     return (this.#options.now ?? Date.now)();
   }
 
-  #ask(run: Pending["run"]): string {
+  #ask(key: string, ask: Ask): string {
     this.#pendingSeq += 1;
     const id = `confirm-${this.#pendingSeq}`;
-    this.#pending = { id, expiresAt: this.#now() + CONFIRM_TTL_MS, run };
+    const now = this.#now();
+    for (const [k, p] of this.#pending) if (now > p.expiresAt) this.#pending.delete(k);
+    this.#pending.set(key, { id, kind: ask.kind, expiresAt: now + CONFIRM_TTL_MS, run: ask.run });
     return id;
   }
 
@@ -371,9 +418,9 @@ export class Orchestrator {
       "git.diff": (call, language) => this.#gitDiff(call, language),
       "git.commit": (call, language) => this.#gitCommit(call, language),
       "providers.status": (call, language) => this.#providerStatus(call, language),
-      "room.create": (call, language, origin) => this.#roomCreate(call, language, origin),
-      "room.invite": (call, language, origin) => this.#roomInvite(call, language, origin),
-      "room.post": (call, language) => this.#roomPost(call, language),
+      "room.create": (call, language, turn) => this.#roomCreate(call, language, turn.origin),
+      "room.invite": (call, language, turn) => this.#roomInvite(call, language, turn.origin),
+      "room.post": (call, language, turn) => this.#roomPost(call, language, turn),
       "room.status": (call, language) => this.#roomStatus(call, language),
     };
   }
@@ -382,11 +429,11 @@ export class Orchestrator {
     return TOOL_NAMES.some((known) => known === name);
   }
 
-  async #runTool(call: ToolCall, language: "ar" | "en", origin: Origin): Promise<ToolResult> {
+  async #runTool(call: ToolCall, language: "ar" | "en", turn: TurnInfo): Promise<ToolResult> {
     if (!this.#isToolName(call.name)) {
       return { context: {}, error: MESSAGES.unknownTool(call.name, language) };
     }
-    return this.#handlers()[call.name](call, language, origin);
+    return this.#handlers()[call.name](call, language, turn);
   }
 
   #startSession(call: ToolCall, language: "ar" | "en"): { context: ToolContext; error?: string } {
@@ -634,7 +681,7 @@ export class Orchestrator {
       return { context: {}, error: ROOM_MESSAGES.alreadyInvited(name, target.project, language) };
     }
     const { rooms, key, project } = target;
-    const confirm = this.#ask(async (lang) => {
+    const run = async (lang: "ar" | "en"): Promise<string> => {
       try {
         const done = await rooms.grantAgentChat({ login, projectKey: key });
         if (done === "not-contact") return ROOM_MESSAGES.notContact(name, lang);
@@ -645,11 +692,14 @@ export class Orchestrator {
       } catch (error) {
         return ROOM_MESSAGES.inviteFailed(errorMessage(error), lang);
       }
-    });
-    return { context: { confirm }, error: ROOM_MESSAGES.confirmInvite(name, project, language) };
+    };
+    return {
+      context: {},
+      ask: { kind: "invite", prompt: ROOM_MESSAGES.confirmInvite(name, project, language), run },
+    };
   }
 
-  async #roomPost(call: ToolCall, language: "ar" | "en"): Promise<ToolResult> {
+  async #roomPost(call: ToolCall, language: "ar" | "en", turn: TurnInfo): Promise<ToolResult> {
     const target = await this.#roomProject(call, language);
     if ("error" in target) return { context: {}, error: target.error };
     const text = stringInput(call.input, "text");
@@ -721,13 +771,19 @@ export class Orchestrator {
       }
       return ROOM_MESSAGES.posted(room.title, lang);
     };
-    // The user's own room posts at once; a contact's room speaks for the person on someone
-    // else's laptop, so it waits for their yes (I2).
-    if (roomHost === undefined) return { context: {}, error: await send(language) };
-    const confirm = this.#ask(send);
+    // A contact's room speaks for the person on someone else's laptop, so it waits for their
+    // yes (I2); so does the user's own room when the brain read untrusted text this turn. A
+    // plain request with nothing else in the prompt posts at once.
+    if (roomHost === undefined && !turn.untrusted) {
+      return { context: {}, error: await send(language) };
+    }
     return {
-      context: { confirm },
-      error: ROOM_MESSAGES.confirmPost(room.title, roomHost, language),
+      context: {},
+      ask: {
+        kind: "post",
+        prompt: ROOM_MESSAGES.confirmPost(text, room.title, roomHost, language),
+        run: send,
+      },
     };
   }
 

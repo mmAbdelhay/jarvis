@@ -487,6 +487,7 @@ describe("dispatch table: sessions and git", () => {
     expect(deps.orchestrator.handle).toHaveBeenCalledWith("hi", "en", {
       speakAloud: false,
       origin: "remote",
+      device: "d1",
     });
   });
 

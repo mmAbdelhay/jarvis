@@ -1514,6 +1514,36 @@ describe("room join over ctl", () => {
     await vi.waitFor(() => expect(lists).toBe(12));
   });
 
+  it("a refused room-list spends none of the contact-wide room-list budget", async () => {
+    const net = new Net();
+    let lists = 0;
+    const a = await mk(net, "alice", {
+      roomsCtl: {
+        join: async () => ({ ok: false, reason: "no-role" }),
+        list: async () => {
+          lists++;
+          return { ok: false, reason: "no-role" };
+        },
+      },
+    });
+    const b = await mk(net, "bob");
+    await befriend(a, b);
+    const mbox = a.node().key.mbox;
+    // 10 answered, 30 refused per project: the refusals must not use up the 30 total.
+    for (let i = 0; i < 40; i++) await b.svc.requestRoomList(mbox, project);
+    await settle();
+    expect(lists).toBe(10);
+    clock.t += 11_000; // past the link's own 10 s message-rate window, inside the 1 min budget
+    for (const other of ["github.com/acme/b", "github.com/acme/c"]) {
+      for (let i = 0; i < 10; i++) await b.svc.requestRoomList(mbox, other);
+    }
+    await vi.waitFor(() => expect(lists).toBe(30));
+    // The contact-wide cap still holds, and its refusal gives back the per-project slot.
+    for (let i = 0; i < 3; i++) await b.svc.requestRoomList(mbox, "github.com/acme/d");
+    await settle();
+    expect(lists).toBe(30);
+  });
+
   it("ignores room-join on a stranger link and replies from a non-contact", async () => {
     const net = new Net();
     let asked = 0;

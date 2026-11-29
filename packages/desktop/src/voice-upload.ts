@@ -229,7 +229,7 @@ export function createVoiceUploadHandler(deps: VoiceUploadDeps): BlobHandler {
           const handled = await deps.utterance({
             wavPath: outputPath,
             targetSessionId: meta.targetSessionId,
-            origin: { kind: "remote", replyTo: meta.turnId },
+            origin: { kind: "remote", replyTo: meta.turnId, deviceId },
           });
           outcomeResult = mapOutcome(handled.outcome);
           logKind = outcomeResult.kind;

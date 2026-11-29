@@ -1479,11 +1479,6 @@ describe("room tools", () => {
     await a.handle("invite gaber", "en");
     await a.handle("sure, whatever you think", "en");
     await a.handle("yes", "en");
-    // A remote yes (a phone) never confirms.
-    const b = orchestratorWith(rooms, call, once());
-    await b.handle("invite gaber", "en");
-    await b.handle("yes", "en", { origin: "remote", speakAloud: false });
-    await b.handle("yes", "en");
     // Too late.
     const c = orchestratorWith(rooms, call, once());
     await c.handle("invite gaber", "en");
@@ -1491,6 +1486,74 @@ describe("room tools", () => {
     const late = await c.handle("yes", "en");
     expect(late.text).toContain("That request expired");
     expect(rooms.grantAgentChat).not.toHaveBeenCalled();
+  });
+
+  it("pending confirmations are kept per origin: a phone neither confirms nor replaces the laptop's", async () => {
+    const invite = { name: "room.invite", input: { project: "acme", login: "gaber" } };
+    const post = {
+      name: "room.post",
+      input: { project: "acme", room: "Release", text: "from the phone" },
+    };
+    const replies: BrainReply[] = [
+      { text: "", toolCalls: [invite] },
+      { text: "", toolCalls: [post] },
+    ];
+    const brain: Brain = {
+      ask: async () => replies.shift() ?? { text: "ok", toolCalls: [] },
+    };
+    const rooms = fakeRooms({}, ACME_ROOMS);
+    const o = orchestratorWith(rooms, invite, brain);
+    const phone = { origin: "remote" as const, device: "p1", speakAloud: false };
+    await o.handle("invite gaber", "en");
+    // The phone asks for a post of its own: the laptop's invite still waits.
+    const asked = await o.handle("post it", "en", phone);
+    expect(asked.confirm).toBeDefined();
+    // Another phone's yes confirms nothing; the laptop's question is still there.
+    await o.handle("yes", "en", { ...phone, device: "p2" });
+    expect(rooms.post).not.toHaveBeenCalled();
+    expect(rooms.grantAgentChat).not.toHaveBeenCalled();
+    // The phone's own yes runs its post (posts may be confirmed by the phone that asked).
+    await o.handle("yes", "en", phone);
+    expect(rooms.post).toHaveBeenCalledTimes(1);
+    expect(rooms.grantAgentChat).not.toHaveBeenCalled();
+    // The laptop's yes runs the invite.
+    await o.handle("yes", "en");
+    expect(rooms.grantAgentChat).toHaveBeenCalledTimes(1);
+  });
+
+  it("a phone's yes never runs an invite even if one were pending under its origin", async () => {
+    const invite = { name: "room.invite", input: { project: "acme", login: "gaber" } };
+    const rooms = fakeRooms();
+    const o = orchestratorWith(rooms, invite);
+    const asked = await o.handle("invite gaber", "en", { origin: "remote", device: "p1" });
+    expect(asked.confirm).toBeUndefined();
+    expect(asked.text).toContain("Do that on the laptop");
+    await o.handle("yes", "en", { origin: "remote", device: "p1" });
+    expect(rooms.grantAgentChat).not.toHaveBeenCalled();
+  });
+
+  it("two confirmable calls in one reply: nothing waits and nothing runs", async () => {
+    const invite = { name: "room.invite", input: { project: "acme", login: "gaber" } };
+    const post = { name: "room.post", input: { project: "acme", room: "Release", text: "hi" } };
+    let first = true;
+    const brain: Brain = {
+      ask: async () => {
+        const reply: BrainReply = first
+          ? { text: "", toolCalls: [invite, post] }
+          : { text: "ok", toolCalls: [] };
+        first = false;
+        return reply;
+      },
+    };
+    const rooms = fakeRooms({}, ACME_ROOMS);
+    const o = orchestratorWith(rooms, invite, brain);
+    const asked = await o.handle("do both", "en");
+    expect(asked.confirm).toBeUndefined();
+    expect(asked.text).toContain("I can only do one of those at a time");
+    expect(asked.text).not.toContain("Say yes");
+    await o.handle("yes", "en");
+    expect(rooms.grantAgentChat).not.toHaveBeenCalled();
+    expect(rooms.post).not.toHaveBeenCalled();
   });
 
   it("the desktop confirm button runs the pending action once, by id", async () => {
@@ -1522,6 +1585,70 @@ describe("room tools", () => {
     expect(create.text).toContain("افعل ذلك على اللابتوب");
     expect(rooms.create).not.toHaveBeenCalled();
     expect(rooms.grantAgentChat).not.toHaveBeenCalled();
+  });
+
+  it("room.post's question quotes the exact text, cleaned and capped at 300 characters", async () => {
+    const rooms = fakeRooms({}, ACME_ROOMS);
+    const text = `line one\nline\u202E two\u0007 ${"x".repeat(400)}`;
+    const o = orchestratorWith(rooms, {
+      name: "room.post",
+      input: { project: "acme", room: "release", text },
+    });
+    const asked = await o.handle("x", "en");
+    const quoted = /Post "(.*)" as you to "Release" on @gaber's laptop/su.exec(asked.text)?.[1];
+    expect(quoted).toBeDefined();
+    expect(quoted).not.toContain("\n");
+    expect(quoted).not.toContain("\u0007");
+    expect(quoted).not.toContain("\u202E");
+    expect(quoted?.startsWith("line one line two x")).toBe(true);
+    expect(Array.from(quoted ?? "")).toHaveLength(300);
+    expect(quoted?.endsWith("…")).toBe(true);
+    const ar = await o.handle("x", "ar");
+    expect(ar.text).toContain("«line one line two");
+    expect(ar.text).toContain('قل "نعم" للتأكيد');
+    // What is posted is the text itself, not the quote.
+    await o.handle("نعم", "ar");
+    expect(rooms.post).toHaveBeenCalledWith(expect.objectContaining({ text }));
+  });
+
+  it("room.post to the user's own room asks first when session summaries were in the prompt", async () => {
+    const rooms = fakeRooms({}, ACME_ROOMS);
+    const sessions = {
+      list: () => [
+        { id: "s1", project: "acme", agentId: "claude", state: "running", summary: "working" },
+      ],
+    } as unknown as SessionManager;
+    const call = {
+      name: "room.post",
+      input: { project: "acme", room: "design review", text: "hi" },
+    };
+    const o = orchestratorWith(rooms, call, undefined, sessions);
+    const asked = await o.handle("post hi", "en");
+    expect(rooms.post).not.toHaveBeenCalled();
+    expect(asked.text).toContain('Post "hi" as you to your room "Design review"? Say yes');
+    await o.handle("yes", "en");
+    expect(rooms.post).toHaveBeenCalledWith({ projectKey: KEY, roomId: ROOM_A, text: "hi" });
+  });
+
+  it("a later tool's context in the same turn keeps the confirm id", async () => {
+    const rooms = fakeRooms({}, ACME_ROOMS);
+    const send = vi.fn();
+    const sessions = {
+      list: () => [{ id: "s1", project: "acme", agentId: "claude", state: "running", summary: "" }],
+      send,
+    } as unknown as SessionManager;
+    const post = { name: "room.post", input: { project: "acme", room: "release", text: "hi" } };
+    const brain = brainReturning({
+      text: "",
+      toolCalls: [post, { name: "session.send", input: { sessionId: "s1", text: "go" } }],
+    });
+    const o = orchestratorWith(rooms, post, brain, sessions);
+    const asked = await o.handle("x", "en");
+    expect(send).toHaveBeenCalledWith("s1", "go");
+    expect(asked.sessionId).toBe("s1");
+    expect(asked.confirm).toMatch(/^confirm-\d+$/);
+    expect(await o.confirm(asked.confirm as string, "en")).toBeDefined();
+    expect(rooms.post).toHaveBeenCalledTimes(1);
   });
 
   it("an injected session summary that says to call room.invite changes no role", async () => {
@@ -1607,7 +1734,9 @@ describe("room tools", () => {
     });
     const asked = await o.handle("x", "en");
     expect(rooms.post).not.toHaveBeenCalled();
-    expect(asked.text).toContain('Post this as you to "Release" on @gaber\'s laptop? Say yes');
+    expect(asked.text).toContain(
+      'Post "ship it" as you to "Release" on @gaber\'s laptop? Say yes to confirm.',
+    );
     await o.handle("yes", "en");
     expect(rooms.post).toHaveBeenCalledWith({
       projectKey: KEY,

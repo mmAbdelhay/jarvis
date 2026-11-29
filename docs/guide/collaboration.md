@@ -63,10 +63,14 @@ already running keeps its old room list until you restart it.
 You can also ask Jarvis by voice or text to create a room, invite a contact,
 post to a room or report on one. Inviting a contact, and posting to a room a
 contact hosts, are never done in one go: Jarvis asks first ("Grant @gaber agent
-access to …? Say yes to confirm") and only acts on a plain "yes" (or "نعم")
-said or typed on the laptop within a minute, or on the Confirm button under
-its answer. Anything else cancels. Creating rooms and inviting people through
-Jarvis only work on the laptop, not from a paired phone.
+access to …? Say yes to confirm"; for a post it reads back the exact text and
+the room) and only acts on a plain "yes" (or "نعم") within a minute, or on the
+Confirm button under its answer. Anything else cancels. Posting to your own
+room is asked about too while agent sessions are running, since their
+summaries are in what Jarvis reads. Jarvis does one such action at a time: ask
+for two at once and it does neither. Creating rooms and inviting people through
+Jarvis only work on the laptop; a post asked for from a paired phone is
+confirmed with a "yes" from that same phone.
 
 ## Rendezvous
 

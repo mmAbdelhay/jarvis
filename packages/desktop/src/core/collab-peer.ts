@@ -927,9 +927,15 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
    * 10 room-list per minute per (contact, project), apart from joins: a refresh never blocks a
    * join, and one busy project never starves another. A contact-wide cap bounds made-up projects.
    */
-  const listAllowed = (login: string, project: string): boolean =>
-    withinBudget(listTotalTimes, login, LIST_TOTAL_MAX) &&
-    withinBudget(listTimes, `${login}\n${project}`, LIST_MAX);
+  const listAllowed = (login: string, project: string): boolean => {
+    const pair = `${login}\n${project}`;
+    // A refusal spends nothing: the per-project check goes first, and its slot is given back
+    // when the contact-wide cap refuses.
+    if (!withinBudget(listTimes, pair, LIST_MAX)) return false;
+    if (withinBudget(listTotalTimes, login, LIST_TOTAL_MAX)) return true;
+    listTimes.get(pair)?.pop();
+    return false;
+  };
 
   function ackTo(
     link: PeerLink,

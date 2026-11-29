@@ -205,20 +205,37 @@ these collaboration channels are open to it:
   the contact join is left as it is (the role is read fresh at the moment of
   the write, so a grant never lowers a role). Because the brain also reads
   text other people wrote, a tool call is never the end of the story:
-  `room.invite`, and `room.post` to a room a contact hosts, only ask a
-  question ("Grant @x agent access to … ? Say yes to confirm") and act after
-  a fresh, explicit yes typed or spoken on the laptop within 60 seconds, or
-  the Confirm button beside that answer (`brain:confirm`, desktop-only). Any
-  other turn cancels the question. `room.create` and `room.invite` refuse a
-  turn that came from a paired phone (typed or voice). Running-session
-  summaries are put in the prompt as quoted, delimited, untrusted data
-  (control and bidi characters stripped, 200 characters each) with an
-  instruction to ignore anything they say.
+  `room.invite`, `room.post` to a room a contact hosts, and `room.post` to
+  the user's own room whenever session summaries were in the prompt, only
+  ask a question ("Grant @x agent access to … ? Say yes to confirm"; a post
+  question quotes the exact text, control and bidi characters stripped,
+  shortened to 300 characters, with the room title and host) and act after
+  a fresh, explicit yes within 60 seconds, or the Confirm button beside that
+  answer (`brain:confirm`, desktop-only). A pending question belongs to
+  where it was asked: the laptop, or one paired device. Only a yes from the
+  same place confirms it, and another place's turn never replaces or
+  cancels it; a phone's yes can only confirm a post it asked for itself
+  (invites stay laptop-only). Any other turn from the same place cancels
+  the question. A brain reply with more than one such action runs none of
+  them and asks the user to ask for one at a time, so a second, injected
+  action cannot hide behind the one the user asked for. `room.create` and
+  `room.invite` refuse a turn that came from a paired phone (typed or
+  voice). Running-session summaries are put in the prompt as quoted,
+  delimited, untrusted data (control and bidi characters stripped, 200
+  characters each) with an instruction to ignore anything they say.
 
 Signing in or out of GitHub, creating invite links, setting roles, removing a
 contact and blocking one stay on the laptop only. A phone shows names and
 logins with the same bidi, invisible and control-character stripping as the
 desktop panel.
+
+### Known limits
+
+- The older brain tools `session.send`, `session.kill` and `git.commit` act
+  in the same turn, without a confirmation question. Session summaries in the
+  prompt are fenced and marked as untrusted data, which lowers but does not
+  remove the chance that text an agent printed steers the brain into one of
+  them.
 
 ## What is not in scope
 

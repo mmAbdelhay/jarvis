@@ -309,7 +309,7 @@ describe("remote-voice.integration: laptop, everything real but the socket, the 
       {
         text: "open acme",
         language: "en",
-        options: { speakAloud: false, replyTo: turnA, origin: "remote" },
+        options: { speakAloud: false, replyTo: turnA, origin: "remote", device: DEVICE.id },
       },
     ]);
     expect(
@@ -387,7 +387,7 @@ describe("remote-voice.integration: laptop, everything real but the socket, the 
     expect(h.orchestratorCalls.at(-1)).toEqual({
       text: "hi",
       language: "en",
-      options: { speakAloud: false, origin: "remote" },
+      options: { speakAloud: false, origin: "remote", device: DEVICE.id },
     });
 
     // 7. voice:target stays desktop-only.

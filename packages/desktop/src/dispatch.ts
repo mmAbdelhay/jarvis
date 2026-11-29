@@ -412,7 +412,11 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
       // C1: and it is marked remote, so the brain's room tools that change who may reach this
       // laptop refuse it and it can never confirm a pending action.
       if (origin.kind === "remote") {
-        await orchestrator.handle(text, language, { speakAloud: false, origin: "remote" });
+        await orchestrator.handle(text, language, {
+          speakAloud: false,
+          origin: "remote",
+          device: origin.deviceId,
+        });
       } else {
         await orchestrator.handle(text, language);
       }
