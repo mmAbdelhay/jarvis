@@ -25,6 +25,7 @@ import { createHash } from "node:crypto";
 import { basename, join, relative, sep } from "node:path";
 import { COEDIT_MAX_SELECTIONS, minimalReplace } from "@jarvis/core";
 import * as Y from "yjs";
+import { diffText } from "./diff.js";
 import {
   chunkUpdate,
   createReassembler,
@@ -46,6 +47,9 @@ import type {
 
 export type ControllerDeps = {
   send(text: string): void;
+  /** The extension's global storage directory: the last resort for text that could not be put
+   *  in an "unsynced changes" editor. */
+  storageDir?: string;
   /** Trailing delay before a selection change is sent (default 40 ms). */
   cursorDelayMs?: number;
   log?(line: string): void;
@@ -65,6 +69,8 @@ const PULL = Symbol("pull");
 const MAX_OPEN_REPORT = 256;
 /** Consecutive failed applyEdits before a file is let go (a read-only or vanished buffer). */
 const MAX_APPLY_FAILURES = 8;
+/** Attempts to append to an "unsynced changes" editor before the text goes to a file instead. */
+const UNSYNCED_ATTEMPTS = 3;
 /** One colour per seat; the owner is 0. Readable on light and dark themes. */
 export const COLORS = ["#e5534b", "#3b82f6", "#16a34a", "#d97706"];
 
@@ -103,7 +109,13 @@ type Binding = {
   rev: number;
   /** Bound again after a reset: how to treat the changes the user had not had confirmed. */
   rebase?: Rebase;
+  /** A reset arrived while an edit to the buffer was in flight. That edit may still land, so
+   *  the rebind waits for it (else its text would look like the user's own change). */
+  resetting?: { hash: string | undefined };
 };
+
+/** The one "unsynced changes" editor of a shared file, and the queue of snapshots for it. */
+type Unsynced = { chain: Promise<void>; doc?: TextDocument; path?: string };
 
 type Rebase = {
   /** adoc's text: what the buffer's unconfirmed changes are relative to. */
@@ -169,6 +181,8 @@ export function createController(vscode: VscodeApi, deps: ControllerDeps): Contr
   const byPath = new Map<string, Binding>();
   const autoOpened = new Set<string>();
   const reasm = createReassembler();
+  const unsynced = new Map<string, Unsynced>();
+  let lastFileTs = 0;
   let clientId = newClientId();
   let live = false;
   let disposed = false;
@@ -367,7 +381,7 @@ export function createController(vscode: VscodeApi, deps: ControllerDeps): Contr
   }
 
   function initialSync(b: Binding): void {
-    if (b.dead || b.inFlight) return;
+    if (b.dead || b.inFlight || b.resetting) return;
     const pending = Y.encodeStateAsUpdate(b.ydoc, Y.encodeStateVector(b.edoc));
     Y.applyUpdate(b.edoc, pending, PULL);
     pulled(b);
@@ -394,6 +408,18 @@ export function createController(vscode: VscodeApi, deps: ControllerDeps): Contr
     apply(b, [{ start: r.index, end: r.index + r.remove, text: r.insert }], plan, undefined);
   }
 
+  /** Binds `b`'s buffer again after a reset, carrying what the user had not had confirmed. */
+  function rebind(b: Binding): void {
+    if (b.dead || b.resetting === undefined) return;
+    const hash = b.resetting.hash;
+    // Not synced yet: the buffer still has the earlier round's base (or none on a first bind).
+    const prior = b.synced
+      ? { agreed: b.adoc.getText(TEXT).toString(), known: knownText(b) }
+      : b.rebase;
+    unbind(b, false);
+    bind(b.session, b.rel, b.doc, prior === undefined ? undefined : { ...prior, hash });
+  }
+
   /** After a reset. The user's unconfirmed changes are `current` against `agreed`; the new doc's
    *  text is `target`. They are re-applied only when that is exact:
    *  - the daemon rebuilt from exactly the text this editor knew (the hash matches) and the
@@ -406,7 +432,7 @@ export function createController(vscode: VscodeApi, deps: ControllerDeps): Contr
     if (rb.kept !== undefined) {
       if (current !== rb.kept && current !== rb.agreed) {
         rb.kept = current;
-        void keepUnsynced(b.rel, current);
+        keepUnsynced(b, current);
       }
       return target;
     }
@@ -417,41 +443,135 @@ export function createController(vscode: VscodeApi, deps: ControllerDeps): Contr
     }
     if (target === rb.agreed) return current;
     rb.kept = current;
-    void keepUnsynced(b.rel, current);
+    keepUnsynced(b, current);
     return target;
   }
 
-  /** Opens the user's text in a new untitled editor and says why. */
-  async function keepUnsynced(rel: string, text: string): Promise<void> {
-    const name = basename(rel);
-    let uri = vscode.Uri.from({ scheme: "untitled", path: `Your unsynced changes (${name})` });
-    for (let n = 2; ; n++) {
-      const taken = vscode.workspace.textDocuments.find(
-        (d) => d.uri.scheme === "untitled" && d.uri.fsPath === uri.fsPath,
-      );
-      if (taken === undefined || taken.getText() === "") break;
-      uri = vscode.Uri.from({ scheme: "untitled", path: `Your unsynced changes ${n} (${name})` });
+  /** Keeps a snapshot of the user's text that could not be shared. Snapshots of one file are
+   *  queued, in order, and appended to that file's single "unsynced changes" editor, each under
+   *  a header with its time; never lost: when the editor cannot take it, it goes to a file. */
+  function keepUnsynced(b: Binding, text: string): void {
+    const k = keyOf(b.session.sid, b.rel);
+    let u = unsynced.get(k);
+    if (u === undefined) {
+      u = { chain: Promise.resolve() };
+      unsynced.set(k, u);
     }
-    void vscode.window.showWarningMessage(
-      `Jarvis could not put your latest edits to ${rel} back after the shared document was ` +
-        `rebuilt: it changed meanwhile. The shared text is kept; your text is in ` +
-        `"${uri.fsPath}", unsaved.`,
-      { modal: false },
+    const entry = u;
+    const rel = b.rel;
+    const snapshot = `----- Your text of ${rel}, not shared (${new Date().toISOString()}) -----\n${text}`;
+    entry.chain = entry.chain.then(
+      () => saveUnsynced(entry, rel, snapshot),
+      () => saveUnsynced(entry, rel, snapshot),
     );
+  }
+
+  async function saveUnsynced(u: Unsynced, rel: string, snapshot: string): Promise<void> {
+    let fresh = false;
+    let landed = false;
     try {
-      const doc = await vscode.workspace.openTextDocument(uri);
-      const we = new vscode.WorkspaceEdit();
-      const at = doc.positionAt(doc.getText().length);
-      we.replace(doc.uri, new vscode.Range(at, at), text);
-      await vscode.workspace.applyEdit(we);
-      await vscode.window.showTextDocument(doc, { preview: false });
+      if (u.doc === undefined || u.doc.isClosed) {
+        u.path = unsyncedName(u, rel);
+        u.doc = await vscode.workspace.openTextDocument(
+          vscode.Uri.from({ scheme: "untitled", path: u.path }),
+        );
+        fresh = true;
+      }
+      landed = await appendTo(u.doc, snapshot);
     } catch {
-      log(`could not open the unsynced changes of ${rel}`);
+      landed = false;
+    }
+    if (!landed) {
+      await saveUnsyncedFile(rel, snapshot);
+      return;
+    }
+    if (fresh) {
+      void vscode.window.showWarningMessage(
+        `Jarvis could not put your latest edits to ${rel} back after the shared document was ` +
+          `rebuilt: it changed meanwhile. The shared text is kept; your text is in ` +
+          `"${u.path}", unsaved.`,
+        { modal: false },
+      );
+    }
+    try {
+      await vscode.window.showTextDocument(u.doc as TextDocument, { preview: false });
+    } catch {
+      log(`could not show the unsynced changes of ${rel}`);
     }
   }
 
+  /** A name no open untitled editor (or another file's unsynced editor) has. */
+  function unsyncedName(u: Unsynced, rel: string): string {
+    const name = basename(rel);
+    const taken = new Set(
+      vscode.workspace.textDocuments
+        .filter((d) => d.uri.scheme === "untitled")
+        .map((d) => d.uri.fsPath),
+    );
+    for (const other of unsynced.values()) {
+      if (other !== u && other.path !== undefined && !(other.doc?.isClosed ?? false))
+        taken.add(other.path);
+    }
+    for (let n = 1; ; n++) {
+      const path =
+        n === 1 ? `Your unsynced changes (${name})` : `Your unsynced changes ${n} (${name})`;
+      if (!taken.has(path)) return path;
+    }
+  }
+
+  /** Appends at the end of `doc`, against its current version each time (the user may be typing
+   *  in it); false after the last attempt failed. */
+  async function appendTo(doc: TextDocument, snapshot: string): Promise<boolean> {
+    for (let i = 0; i < UNSYNCED_ATTEMPTS; i++) {
+      if (doc.isClosed) return false;
+      const cur = doc.getText();
+      const gap = cur === "" || cur.endsWith("\n") ? "" : "\n";
+      const at = doc.positionAt(cur.length);
+      const we = new vscode.WorkspaceEdit();
+      we.replace(doc.uri, new vscode.Range(at, at), gap + snapshot);
+      let ok = false;
+      try {
+        ok = await vscode.workspace.applyEdit(we);
+      } catch {
+        ok = false;
+      }
+      if (ok) return true;
+    }
+    return false;
+  }
+
+  /** The last resort: a file in the extension's storage, and a warning naming it. */
+  async function saveUnsyncedFile(rel: string, snapshot: string): Promise<void> {
+    const ts = Math.max(Date.now(), lastFileTs + 1);
+    lastFileTs = ts;
+    const name = `unsynced-${rel.replace(/[^A-Za-z0-9._-]/g, "_")}-${ts}.txt`;
+    const dir = deps.storageDir;
+    if (dir !== undefined) {
+      const path = join(dir, name);
+      try {
+        await vscode.workspace.fs.writeFile(
+          vscode.Uri.file(path),
+          new TextEncoder().encode(snapshot),
+        );
+        void vscode.window.showWarningMessage(
+          `Jarvis could not put your latest edits to ${rel} back after the shared document was ` +
+            `rebuilt, nor open an editor for them. The shared text is kept; your text is saved ` +
+            `in ${path}.`,
+          { modal: false },
+        );
+        return;
+      } catch {
+        log(`could not save the unsynced changes of ${rel}`);
+      }
+    }
+    void vscode.window.showErrorMessage(
+      `Jarvis could not keep your unsynced edits to ${rel} anywhere. Copy them from the ` +
+        "editor's undo history before closing it.",
+    );
+  }
+
   function flush(b: Binding): void {
-    if (b.dead || !b.synced || b.inFlight) return;
+    if (b.dead || !b.synced || b.inFlight || b.resetting) return;
     const pending = Y.encodeStateAsUpdate(b.ydoc, Y.encodeStateVector(b.edoc));
     // Where the pending changes land, measured on a scratch copy of what the editor shows.
     const scratch = new Y.Doc();
@@ -526,6 +646,10 @@ export function createController(vscode: VscodeApi, deps: ControllerDeps): Contr
         return;
       }
       b.inFlight = undefined;
+      if (b.resetting) {
+        rebind(b);
+        return;
+      }
       b.failures += 1;
       if (b.failures > MAX_APPLY_FAILURES || b.doc.isClosed) {
         log(`gave up applying shared edits to ${b.rel}`);
@@ -550,6 +674,11 @@ export function createController(vscode: VscodeApi, deps: ControllerDeps): Contr
     }
     b.synced = true;
     b.rebase = undefined;
+    if (b.resetting) {
+      // The edit landed: what it showed is now agreed, and the reset proceeds from there.
+      rebind(b);
+      return;
+    }
     // After a reset the buffer may now hold the user's re-applied changes: they go out as one
     // local edit. Otherwise never expected; the editor's text is what the user sees, so it wins.
     if (b.edoc.getText(TEXT).toString() !== b.doc.getText()) replaceLocal(b, b.doc.getText());
@@ -559,12 +688,16 @@ export function createController(vscode: VscodeApi, deps: ControllerDeps): Contr
 
   // ---- editor to shared ----
 
+  /** The buffer's text as local edits to edoc: only what differs, so text both have keeps its
+   *  items (and others' concurrent edits in it stay put). */
   function replaceLocal(b: Binding, text: string): void {
     const yt = b.edoc.getText(TEXT);
-    const r = minimalReplace(yt.toString(), text);
+    const edits = diffText(yt.toString(), text);
     b.edoc.transact(() => {
-      if (r.remove > 0) yt.delete(r.index, r.remove);
-      if (r.insert !== "") yt.insert(r.index, r.insert);
+      for (const e of edits.reverse()) {
+        if (e.end > e.start) yt.delete(e.start, e.end - e.start);
+        if (e.text !== "") yt.insert(e.start, e.text);
+      }
     }, LOCAL);
   }
 
@@ -576,8 +709,9 @@ export function createController(vscode: VscodeApi, deps: ControllerDeps): Contr
       commit(b);
       return;
     }
-    // Before the first sync the shared text is about to replace this buffer anyway.
-    if (!b.synced) return;
+    // Before the first sync the shared text is about to replace this buffer anyway. Waiting to
+    // rebind after a reset: the change is in the buffer, which the rebind takes as it is.
+    if (!b.synced || b.resetting) return;
     const yt = b.edoc.getText(TEXT);
     b.edoc.transact(() => {
       for (const c of [...changes].sort((x, y) => y.rangeOffset - x.rangeOffset)) {
@@ -668,18 +802,10 @@ export function createController(vscode: VscodeApi, deps: ControllerDeps): Contr
         // old one is retired for that doc).
         const b = bindings.get(keyOf(f.sid, f.doc));
         if (b === undefined) return;
-        // Not synced yet: the buffer still has the earlier round's base (or none on a first bind).
-        const prior = b.synced
-          ? { agreed: b.adoc.getText(TEXT).toString(), known: knownText(b) }
-          : b.rebase;
-        const rebase =
-          prior === undefined
-            ? undefined
-            : { ...prior, ...(f.h === undefined ? { hash: undefined } : { hash: f.h }) };
         clientId = newClientId();
         reasm.clear(keyOf(f.sid, f.doc));
-        unbind(b, false);
-        bind(b.session, b.rel, b.doc, rebase);
+        b.resetting = { hash: f.h };
+        if (b.inFlight === undefined) rebind(b);
         return;
       }
       case "error": {

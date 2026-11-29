@@ -210,7 +210,12 @@ Jarvis's editor with up to three contacts whose role on that project's key is
   editor re-applies its unconfirmed edits only when its confirmed text hashes the
   same and the edits do not touch remote ones; otherwise it keeps the shared text
   and puts the user's own text in an unsaved "Your unsynced changes" editor with
-  a warning, so nothing is dropped or duplicated silently. Frames
+  a warning, so nothing is dropped or duplicated silently. Each shared file has
+  one such editor; later snapshots are appended to it (each under a header with
+  its time), and one it refuses three times goes to an
+  `unsynced-<file>-<time>.txt` file in the extension's storage, with a warning
+  naming the path. An update with missing history (made against a document
+  since rebuilt) is answered stale. Frames
   are capped at 256 KiB and rate-limited (200 per second per contact; over it,
   a kick); cursors are relayed at most 20 per second per person, and state
   vectors answered at most once a second per person and file (a participant's

@@ -924,7 +924,9 @@ export function createCoedit(deps: CoeditDeps): Coedit {
     od.goodStale = false;
   }
 
-  type ApplyResult = "ok" | "stale" | EditRefusal | "threw";
+  /** `missing-history`: part of the update depended on history this doc does not have and was
+   *  dropped; the sender is told it was not taken (stale), never "ok". */
+  type ApplyResult = "ok" | "stale" | "missing-history" | EditRefusal | "threw";
 
   /** Applies an update from `login` (a participant, or the owner's own editor via `conn`). */
   function applyFrom(
@@ -964,7 +966,6 @@ export function createCoedit(deps: CoeditDeps): Coedit {
       recover(o, od);
       return "threw";
     }
-    if (r.pending) log("dropped an update with missing history");
     // The estimate is an upper bound; past the cap, measure, and undo the update when it is over.
     if (od.size.estimate > COEDIT_MAX_DOC_BYTES) {
       const exact = od.size.measure();
@@ -976,6 +977,10 @@ export function createCoedit(deps: CoeditDeps): Coedit {
         rebuild(o, od, "good");
         return "too-large";
       }
+    }
+    if (r.pending) {
+      log("dropped an update with missing history");
+      return "missing-history";
     }
     return "ok";
   }
@@ -1076,7 +1081,7 @@ export function createCoedit(deps: CoeditDeps): Coedit {
       const bytes = person.reasm.push(od.rel, f);
       if (bytes === undefined) return;
       const r = bytes === "bad" ? "refused" : applyFrom(o, od, bytes, login, person);
-      if (r !== "ok" && r !== "stale") {
+      if (r !== "ok" && r !== "stale" && r !== "missing-history") {
         log(`refused an update from @${login} (${r})`);
         dropSeat(o, login, "kicked");
       }
@@ -1130,11 +1135,15 @@ export function createCoedit(deps: CoeditDeps): Coedit {
     for (const [sid, inv] of invitations) if (inv.expiresAt <= t) invitations.delete(sid);
   }
 
-  /** At accept time the inviter must still be an active contact, at the same mailbox, with at
+  /** At accept time the inviter must still be an active contact, at the same mailbox and login, with at
    *  least chat on the project (R-B4-5): a contact removed or demoted since is not joined. */
   function inviterStillMay(inv: Invitation): boolean {
     const c = activeContact(inv.ownerMbox);
-    return c !== undefined && decide(roleFor(c, inv.projectKey), "chat") === "allow";
+    return (
+      c !== undefined &&
+      c.login === inv.owner &&
+      decide(roleFor(c, inv.projectKey), "chat") === "allow"
+    );
   }
 
   function onInvite(c: Contact, f: CoeditFrame & { t: "invite" }): void {
@@ -1376,14 +1385,16 @@ export function createCoedit(deps: CoeditDeps): Coedit {
         refuseEditor(conn, j.sid, f.doc, "too-large");
         return;
       }
-      if (!applyChecked(jd.doc, bytes as Uint8Array, conn).ok) {
+      const applied = applyChecked(jd.doc, bytes as Uint8Array, conn);
+      if (!applied.ok) {
         // Our copy may hold part of the update: start it over from the owner's state.
         log("a local editor update broke the doc; resyncing");
         replaceJoinedDoc(j, f.doc, jd, true);
         conn.peer.close();
         return;
       }
-      ack(true);
+      // Part of it needed history this copy lacks and was dropped: not taken as sent.
+      ack(!applied.pending);
       return;
     }
     if (f.who !== undefined || f.color !== undefined) return;
@@ -1447,7 +1458,7 @@ export function createCoedit(deps: CoeditDeps): Coedit {
         if (o.problems.delete(od.rel)) changed();
         return;
       }
-      if (r === "stale") return;
+      if (r === "stale" || r === "missing-history") return;
       // The owner's own edit is never dropped silently: the editor and the panel both say so.
       const reason: EditRefusal = r === "threw" ? "error" : r;
       log(`refused an update from the local editor (${reason})`);

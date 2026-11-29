@@ -108,6 +108,8 @@ export function fakeVscode(opts: { files?: Record<string, string>; folders?: str
   /** When set, applyEdit waits for it before applying (to let a test type in between). */
   let gate: Promise<void> | undefined;
   const applied: Replace[][] = [];
+  /** When it says so, applyEdit on that document fails (a read-only or busy buffer). */
+  let refuse: ((doc: FakeDoc) => boolean) | undefined;
 
   function change(doc: FakeDoc, edits: { start: number; end: number; text: string }[]): void {
     const sorted = [...edits].sort((x, y) => y.start - x.start);
@@ -150,6 +152,7 @@ export function fakeVscode(opts: { files?: Record<string, string>; folders?: str
         for (const { d, v } of versions) if (d === undefined || d.version !== v) return false;
         const doc = versions[0]?.d;
         if (doc === undefined) return true;
+        if (refuse?.(doc)) return false;
         applied.push(e.replaces);
         change(
           doc,
@@ -279,6 +282,9 @@ export function fakeVscode(opts: { files?: Record<string, string>; folders?: str
     select(editor: FakeEditor, anchor: number, active?: number): void {
       editor.select(anchor, active);
       selection.fire({ textEditor: editor });
+    },
+    refuseEdits(fn: ((doc: FakeDoc) => boolean) | undefined): void {
+      refuse = fn;
     },
     hold(): () => void {
       let release!: () => void;

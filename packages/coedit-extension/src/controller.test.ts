@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import { autoOpenRefused, createController, rebaseText } from "./controller.js";
-import { fakeVscode } from "./fake-vscode.js";
+import { type FakeDoc, fakeVscode } from "./fake-vscode.js";
 import { chunkUpdate, fromB64, parseFromDaemon, toB64 } from "./frames.js";
 
 const SID = "S".repeat(22);
@@ -16,97 +16,134 @@ const sha256 = (t: string) => createHash("sha256").update(t, "utf8").digest("hex
 const clientsOf = (u: Uint8Array) => new Set(Y.decodeUpdate(u).structs.map((x) => x.id.client));
 
 /** The daemon end: one shared Y.Doc per file, answering `sv`, taking `up` and acknowledging it
- *  (or answering stale for an update made against a doc it has since rebuilt), like
- *  collab-coedit. `hold()` delays everything sent to the editor, in order (latency). */
-function harness(opts: Parameters<typeof fakeVscode>[0] = {}) {
-  const vs = fakeVscode(opts);
-  const sent: Frame[] = [];
+ *  (or answering stale for an update made against a doc it has since rebuilt), relaying it to
+ *  the other editors, like collab-coedit. Each editor's `hold()` delays everything sent to it, in
+ *  order (latency). */
+function daemon() {
   const server = new Map<string, Y.Doc>();
   const retired = new Map<string, Set<number>>();
   const revs = new Map<string, number>();
-  /** Files the editor asked for with `sv` since the last rebuild (the daemon's `subs`). */
-  const subs = new Set<string>();
-  let held: object[] | undefined;
-  const ctl = createController(vs.api, {
-    send: (text) => {
-      const f = JSON.parse(text) as Frame;
-      sent.push(f);
-      const rel = String(f.doc);
-      const doc = server.get(rel);
-      if (f.t === "sv" && doc) {
-        subs.add(rel);
-        const diff = Y.encodeStateAsUpdate(doc, fromB64(String(f.d)));
-        for (const c of chunkUpdate(diff)) deliver({ t: "up", sid: SID, doc: f.doc, ...c });
-      }
-      if (f.t === "up" && doc) {
-        const u = fromB64(String(f.d));
-        const stale = [...clientsOf(u)].some((id) => retired.get(rel)?.has(id));
-        if (!stale) {
-          Y.applyUpdate(doc, u, "editor");
-          revs.set(rel, (revs.get(rel) ?? 0) + 1);
-        }
-        deliver({ t: "ack", sid: SID, doc: rel, rev: revs.get(rel) ?? 0, ok: !stale });
-      }
-    },
-    cursorDelayMs: 0,
-  });
-  const deliver = (f: object) => {
-    if (held !== undefined) held.push(f);
-    else queueMicrotask(() => ctl.message(JSON.stringify(f)));
+  type Conn = { subs: Set<string>; deliver(f: object): void };
+  const conns: Conn[] = [];
+  const relay = (rel: string, u: Uint8Array, except?: Conn) => {
+    for (const c of conns) {
+      if (c === except || !c.subs.has(rel)) continue;
+      for (const ch of chunkUpdate(u)) c.deliver({ t: "up", sid: SID, doc: rel, ...ch });
+    }
   };
-  ctl.connected();
+  function connect(opts: Parameters<typeof fakeVscode>[0] = {}) {
+    const vs = fakeVscode(opts);
+    const sent: Frame[] = [];
+    let held: object[] | undefined;
+    const conn: Conn = {
+      /** Files this editor asked for with `sv` since the last rebuild (the daemon's `subs`). */
+      subs: new Set<string>(),
+      deliver(f) {
+        if (held !== undefined) held.push(f);
+        else queueMicrotask(() => ctl.message(JSON.stringify(f)));
+      },
+    };
+    conns.push(conn);
+    const ctl = createController(vs.api, {
+      send: (text) => {
+        const f = JSON.parse(text) as Frame;
+        sent.push(f);
+        const rel = String(f.doc);
+        const doc = server.get(rel);
+        if (f.t === "sv" && doc) {
+          conn.subs.add(rel);
+          const diff = Y.encodeStateAsUpdate(doc, fromB64(String(f.d)));
+          for (const c of chunkUpdate(diff)) conn.deliver({ t: "up", sid: SID, doc: f.doc, ...c });
+        }
+        if (f.t === "up" && doc) {
+          const u = fromB64(String(f.d));
+          let stale = [...clientsOf(u)].some((id) => retired.get(rel)?.has(id));
+          if (!stale) {
+            // Like the daemon: what integrates is kept and relayed; an update missing history
+            // (made against a doc since rebuilt) leaves the rest pending, dropped, answered stale.
+            const before = Y.encodeStateVector(doc);
+            Y.applyUpdate(doc, u, "editor");
+            if (doc.store.pendingStructs !== null || doc.store.pendingDs !== null) {
+              doc.store.pendingStructs = null;
+              doc.store.pendingDs = null;
+              stale = true;
+            }
+            const took = Y.encodeStateAsUpdate(doc, before);
+            if (!stale || !Buffer.from(Y.encodeStateVector(doc)).equals(Buffer.from(before))) {
+              revs.set(rel, (revs.get(rel) ?? 0) + 1);
+              relay(rel, took, conn);
+            }
+          }
+          conn.deliver({ t: "ack", sid: SID, doc: rel, rev: revs.get(rel) ?? 0, ok: !stale });
+        }
+      },
+      cursorDelayMs: 0,
+      storageDir: "/storage",
+    });
+    ctl.connected();
+    return {
+      vs,
+      ctl,
+      sent,
+      deliver: (f: object) => conn.deliver(f),
+      hold(): () => void {
+        held ??= [];
+        return () => {
+          const queued = held ?? [];
+          held = undefined;
+          for (const f of queued) conn.deliver(f);
+        };
+      },
+      sessions(
+        role: "owner" | "participant",
+        root: string,
+        files: string[],
+        peers = [] as object[],
+      ) {
+        conn.deliver({
+          t: "sessions",
+          sessions: [
+            {
+              sid: SID,
+              root,
+              files,
+              role,
+              me: { login: "me", color: role === "owner" ? 0 : 1 },
+              peers,
+            },
+          ],
+        });
+      },
+    };
+  }
   return {
-    vs,
-    ctl,
-    sent,
     server,
-    deliver,
-    hold(): () => void {
-      held ??= [];
-      return () => {
-        const queued = held ?? [];
-        held = undefined;
-        for (const f of queued) deliver(f);
-      };
-    },
-    /** The daemon rebuilds `rel` from its text (or `text`), retiring the old client ids. */
+    connect,
+    /** The daemon rebuilds `rel` from its text (or `text`), retiring the old client ids; the
+     *  editors that asked for it are told (`reset`). */
     rebuild(rel: string, opts: { text?: string; hash?: string | null } = {}): void {
       const old = server.get(rel);
       if (!old) throw new Error(rel);
       const ids = retired.get(rel) ?? new Set<number>();
-      for (const id of Y.encodeStateVector(old).length ? clientsOf(Y.encodeStateAsUpdate(old)) : [])
-        ids.add(id);
+      for (const id of clientsOf(Y.encodeStateAsUpdate(old))) ids.add(id);
       retired.set(rel, ids);
       const text = opts.text ?? old.getText("t").toString();
       const fresh = new Y.Doc();
       fresh.getText("t").insert(0, text);
       server.set(rel, fresh);
-      subs.delete(rel);
       const h = opts.hash === undefined ? sha256(text) : opts.hash;
-      deliver(
-        h === null ? { t: "reset", sid: SID, doc: rel } : { t: "reset", sid: SID, doc: rel, h },
-      );
+      for (const c of conns) {
+        if (!c.subs.delete(rel)) continue;
+        c.deliver(
+          h === null ? { t: "reset", sid: SID, doc: rel } : { t: "reset", sid: SID, doc: rel, h },
+        );
+      }
     },
     share(rel: string, text: string): Y.Doc {
       const d = new Y.Doc();
       d.getText("t").insert(0, text);
       server.set(rel, d);
       return d;
-    },
-    sessions(role: "owner" | "participant", root: string, files: string[], peers = [] as object[]) {
-      deliver({
-        t: "sessions",
-        sessions: [
-          {
-            sid: SID,
-            root,
-            files,
-            role,
-            me: { login: "me", color: role === "owner" ? 0 : 1 },
-            peers,
-          },
-        ],
-      });
     },
     /** Another person edits the shared doc; the daemon relays the update. */
     remote(rel: string, edit: (t: Y.Text) => void): void {
@@ -116,13 +153,19 @@ function harness(opts: Parameters<typeof fakeVscode>[0] = {}) {
       Y.applyUpdate(other, Y.encodeStateAsUpdate(doc));
       const before = Y.encodeStateVector(doc);
       edit(other.getText("t"));
-      Y.applyUpdate(doc, Y.encodeStateAsUpdate(other, before));
       const diff = Y.encodeStateAsUpdate(other, before);
-      if (!subs.has(rel)) return;
-      for (const c of chunkUpdate(diff)) deliver({ t: "up", sid: SID, doc: rel, ...c });
+      Y.applyUpdate(doc, diff);
+      relay(rel, diff);
     },
     text: (rel: string) => server.get(rel)?.getText("t").toString(),
   };
+}
+
+/** One editor on its own daemon. */
+function harness(opts: Parameters<typeof fakeVscode>[0] = {}) {
+  const d = daemon();
+  const e = d.connect(opts);
+  return { ...d, ...e };
 }
 
 describe("controller (owner)", () => {
@@ -568,8 +611,16 @@ async function ownerOn(text: string) {
   return { h, doc };
 }
 
-const untitled = (h: ReturnType<typeof harness>) =>
+const untitled = (h: { vs: ReturnType<typeof fakeVscode> }) =>
   h.vs.docs.filter((d) => d.uri.scheme === "untitled");
+
+const HEADER = /^----- Your text of .+, not shared \(.+\) -----\n/m;
+/** The user's texts kept aside in an "unsynced changes" editor or file, oldest first. */
+function snapshots(all: string): string[] {
+  const parts = all.split(HEADER).slice(1);
+  // A separating newline is added only when a snapshot did not end with one.
+  return parts.map((p, i) => (i < parts.length - 1 && p.endsWith("\n") ? p.slice(0, -1) : p));
+}
 
 describe("controller (reset re-apply, fix round 3)", () => {
   it("D1: an accepted edit and one typed in the reset window are each applied once", async () => {
@@ -637,7 +688,7 @@ describe("controller (reset re-apply, fix round 3)", () => {
     expect(h.text("a.ts")).toBe("HELLO world");
     const kept = untitled(h);
     expect(kept).toHaveLength(1);
-    expect(kept[0]?.getText()).toBe("hexllo world");
+    expect(snapshots(kept[0]?.getText() ?? "")).toEqual(["hexllo world"]);
     expect(kept[0]?.uri.fsPath).toBe("Your unsynced changes (a.ts)");
     expect(h.vs.messages.some((m) => m.level === "warning" && /unsynced/.test(m.text))).toBe(true);
   });
@@ -664,7 +715,7 @@ describe("controller (reset re-apply, fix round 3)", () => {
     await tick(12);
     expect(doc.getText()).toBe("hello world!");
     expect(h.text("a.ts")).toBe("hello world!");
-    expect(untitled(h)[0]?.getText()).toBe("xhello world");
+    expect(snapshots(untitled(h)[0]?.getText() ?? "")).toEqual(["xhello world"]);
   });
 
   it("keeps the buffer as one local edit when the hash is unknown but nothing changed", async () => {
@@ -678,56 +729,287 @@ describe("controller (reset re-apply, fix round 3)", () => {
     expect(h.text("a.ts")).toBe("hello!");
     expect(untitled(h)).toHaveLength(0);
   });
+});
 
-  it("fuzz: local and remote edits around resets converge without a duplicated insert", async () => {
-    let seed = 7;
-    const rnd = (n: number) => {
-      seed = (seed * 1103515245 + 12345) % 2147483648;
-      return seed % n;
-    };
-    for (let round = 0; round < 40; round++) {
-      const { h, doc } = await ownerOn("0123456789");
-      let token = 0;
-      const inserted: string[] = [];
-      let release: (() => void) | undefined;
-      for (let step = 0; step < 24; step++) {
-        const op = rnd(10);
-        if (op < 4) {
-          const at = rnd(doc.getText().length + 1);
-          const tok = `<L${token++}>`;
-          inserted.push(tok);
-          h.vs.type(doc, at, at, tok);
-        } else if (op < 6) {
-          const tok = `<R${token++}>`;
-          inserted.push(tok);
-          h.remote("a.ts", (t) => t.insert(rnd(t.length + 1), tok));
-        } else if (op < 7) {
-          const len = doc.getText().length;
-          const at = rnd(len);
-          if (len > 0) h.vs.type(doc, at, Math.min(len, at + 1 + rnd(2)), "");
-        } else if (op < 8) {
-          h.rebuild("a.ts");
-        } else if (op < 9) {
-          if (release === undefined) release = h.hold();
-          else {
-            release();
-            release = undefined;
-          }
-        } else {
-          await tick(rnd(4));
-        }
-      }
-      release?.();
-      await tick(30);
-      const text = h.text("a.ts") ?? "";
-      expect(doc.getText()).toBe(text);
-      for (const tok of inserted) {
-        expect(text.split(tok).length - 1, `${tok} in ${text}`).toBeLessThanOrEqual(1);
-      }
-      for (const kept of untitled(h)) {
-        for (const tok of inserted)
-          expect(kept.getText().split(tok).length - 1).toBeLessThanOrEqual(1);
-      }
+/** Starts the R1 situation: the user's edit overlaps a remote one made in the reset window, so
+ *  the shared text wins and the user's text is kept aside. Returns before the frames land. */
+async function r1(gateEdits = false) {
+  const { h, doc } = await ownerOn("hello world");
+  const gate = h.hold();
+  h.rebuild("a.ts");
+  h.vs.type(doc, 2, 2, "x");
+  h.remote("a.ts", (t) => {
+    t.delete(0, 5);
+    t.insert(0, "HELLO");
+  });
+  const edits = gateEdits ? h.vs.hold() : undefined;
+  gate();
+  return { h, doc, edits };
+}
+
+const warnings = (h: { vs: ReturnType<typeof fakeVscode> }) =>
+  h.vs.messages.filter((m) => m.level === "warning" && /unsynced|saved in/.test(m.text));
+
+const files = (h: { vs: ReturnType<typeof fakeVscode> }) =>
+  [...h.vs.disk].filter(([p]) => p.startsWith("/storage/unsynced-"));
+
+describe("controller (unsynced changes, fix round 4)", () => {
+  it("typing while the shared text is applied keeps every snapshot in one editor", async () => {
+    const { h, doc, edits } = await r1(true);
+    await tick(12);
+    // The shared text's apply and the first snapshot's append both wait; the user types on.
+    h.vs.type(doc, doc.getText().length, doc.getText().length, "<A>");
+    edits?.();
+    await tick(6);
+    const again = h.vs.hold();
+    await tick(6);
+    h.vs.type(doc, doc.getText().length, doc.getText().length, "<B>");
+    again();
+    await tick(30);
+    expect(doc.getText()).toBe(h.text("a.ts"));
+    const kept = untitled(h);
+    expect(kept).toHaveLength(1);
+    expect(warnings(h)).toHaveLength(1);
+    const snaps = snapshots(kept[0]?.getText() ?? "");
+    expect(snaps.length).toBeGreaterThanOrEqual(2);
+    expect(snaps[0]).toBe("hexllo world");
+    for (const tok of ["<A>", "<B>"]) {
+      expect(h.text("a.ts")?.includes(tok) || snaps.some((x) => x.includes(tok)), tok).toBe(true);
     }
   });
+
+  it("retries an append the unsynced editor refused, against its current version", async () => {
+    let refused = 0;
+    const { h } = await r1();
+    h.vs.refuseEdits((d) => d.uri.scheme === "untitled" && refused++ < 2);
+    await tick(30);
+    expect(refused).toBe(3);
+    expect(snapshots(untitled(h)[0]?.getText() ?? "")).toEqual(["hexllo world"]);
+    expect(files(h)).toEqual([]);
+  });
+
+  it("writes the text to a file in its storage when the editor keeps refusing, and says where", async () => {
+    const { h } = await r1();
+    h.vs.refuseEdits((d) => d.uri.scheme === "untitled");
+    await tick(30);
+    const saved = files(h);
+    expect(saved).toHaveLength(1);
+    const [path, bytes] = saved[0] as [string, Uint8Array];
+    expect(path).toMatch(/^\/storage\/unsynced-a\.ts-\d+\.txt$/);
+    expect(snapshots(new TextDecoder().decode(bytes))).toEqual(["hexllo world"]);
+    expect(h.vs.messages.some((m) => m.level === "warning" && m.text.includes(path))).toBe(true);
+  });
+
+  it("appends later snapshots to the same editor, even one the user typed in", async () => {
+    const { h, doc } = await r1();
+    await tick(30);
+    const [kept] = untitled(h);
+    h.vs.type(kept as FakeDoc, 0, 0, "note\n");
+    // A second overlapping round.
+    const gate = h.hold();
+    h.rebuild("a.ts");
+    h.vs.type(doc, 1, 1, "y");
+    h.remote("a.ts", (t) => t.insert(1, "Z"));
+    gate();
+    await tick(30);
+    expect(untitled(h)).toHaveLength(1);
+    expect(kept?.getText().startsWith("note\n")).toBe(true);
+    expect(snapshots(kept?.getText() ?? "")).toEqual(["hexllo world", "HyELLO world"]);
+  });
+});
+
+describe("controller (reset races, fix round 4)", () => {
+  it("a reset waits for the edit in flight: once it lands, its text is not taken as the user's", async () => {
+    const { h, doc } = await ownerOn("hello");
+    const edits = h.vs.hold();
+    h.remote("a.ts", (t) => t.insert(0, "R"));
+    await tick(4);
+    // Arrives while that edit is in flight, so the new doc's text differs from what it shows.
+    h.remote("a.ts", (t) => t.insert(6, "S"));
+    h.rebuild("a.ts");
+    await tick(4);
+    const frames = h.hold();
+    edits();
+    await tick(4);
+    h.vs.type(doc, 0, 0, "!");
+    frames();
+    await tick(20);
+    expect(doc.getText()).toBe("!RhelloS");
+    expect(h.text("a.ts")).toBe("!RhelloS");
+    expect(untitled(h)).toHaveLength(0);
+  });
+
+  it("re-applied text is shared as fine edits: a concurrent remote insert stays where it was made", async () => {
+    const { h, doc } = await ownerOn("abcdef");
+    const frames = h.hold();
+    h.rebuild("a.ts");
+    h.vs.type(doc, 1, 1, "X");
+    h.vs.type(doc, 5, 5, "Y");
+    frames();
+    const state = h.hold();
+    await tick(4);
+    // The new state is on its way; someone inserts between c and d, so this editor re-applies
+    // its edits around their insert without having seen it.
+    h.remote("a.ts", (t) => t.insert(3, "Z"));
+    state();
+    await tick(20);
+    expect(h.text("a.ts")).toBe("aXbcZdYef");
+    expect(doc.getText()).toBe("aXbcZdYef");
+  });
+});
+
+/** Fuzz tokens: three code points no other token or the base text uses, so a diff can match
+ *  a token's text only with itself, and a split or a second copy shows. */
+const TOKEN_BASE = 0x4e00;
+const tokenOf = (n: number): string =>
+  String.fromCharCode(TOKEN_BASE + 3 * n, TOKEN_BASE + 3 * n + 1, TOKEN_BASE + 3 * n + 2);
+const tokenPart = (ch: string | undefined): number => {
+  const c = ch === undefined ? -1 : ch.charCodeAt(0) - TOKEN_BASE;
+  return c >= 0 && c < 3 * 100_000 ? c % 3 : -1;
+};
+
+/** Positions of `text` outside every token. */
+function boundaries(text: string): number[] {
+  const out: number[] = [];
+  for (let i = 0; i <= text.length; i++) {
+    const part = tokenPart(text[i - 1]);
+    if (part !== 0 && part !== 1) out.push(i);
+  }
+  return out;
+}
+
+type FuzzCase = { editors: number; remote: boolean; doubleReset: boolean };
+
+async function fuzzRound(cfg: FuzzCase, rnd: (n: number) => number): Promise<void> {
+  const fast = async (n: number) => {
+    for (let i = 0; i < n; i++) await new Promise((r) => setImmediate(r));
+  };
+  const d = daemon();
+  d.share("a.ts", "0123456789");
+  const eds = Array.from({ length: cfg.editors }, () => {
+    const e = d.connect();
+    const doc = e.vs.open("/p/a.ts", "0123456789");
+    e.sessions("owner", "/p", ["a.ts"]);
+    return {
+      ...e,
+      doc,
+      frames: undefined as (() => void) | undefined,
+      edits: undefined as (() => void) | undefined,
+    };
+  });
+  await fast(12);
+  const local: string[] = [];
+  const all: string[] = [];
+  const deleted = new Set<string>();
+  let token = 0;
+  const pick = <T>(xs: T[]): T => xs[rnd(xs.length)] as T;
+  for (let step = 0; step < 30; step++) {
+    const e = pick(eds);
+    const op = rnd(13);
+    if (op < 4) {
+      const at = pick(boundaries(e.doc.getText()));
+      const tok = tokenOf(token++);
+      local.push(tok);
+      all.push(tok);
+      e.vs.type(e.doc, at, at, tok);
+    } else if (op < 6 && cfg.remote) {
+      const tok = tokenOf(token++);
+      all.push(tok);
+      d.remote("a.ts", (t) => t.insert(pick(boundaries(t.toString())), tok));
+    } else if (op === 6) {
+      const text = e.doc.getText();
+      const toks = [...text]
+        .filter((ch) => tokenPart(ch) === 0)
+        .map((ch) => tokenOf((ch.charCodeAt(0) - TOKEN_BASE) / 3));
+      if (toks.length > 0 && rnd(2) === 0) {
+        const tok = pick(toks);
+        const at = text.indexOf(tok);
+        deleted.add(tok);
+        e.vs.type(e.doc, at, at + tok.length, "");
+      } else {
+        const digits = boundaries(text).filter((i) => /[0-9]/.test(text[i] ?? ""));
+        if (digits.length > 0) {
+          const at = pick(digits);
+          e.vs.type(e.doc, at, at + 1, "");
+        }
+      }
+    } else if (op === 7) {
+      d.rebuild("a.ts");
+      if (cfg.doubleReset && rnd(2) === 0) {
+        await fast(rnd(3));
+        d.rebuild("a.ts");
+      }
+    } else if (op === 8) {
+      if (e.frames === undefined) e.frames = e.hold();
+      else {
+        e.frames();
+        e.frames = undefined;
+      }
+    } else if (op === 9) {
+      if (e.edits === undefined) e.edits = e.vs.hold();
+      else {
+        e.edits();
+        e.edits = undefined;
+      }
+    } else if (op === 10) {
+      const kept = untitled(e)[0];
+      if (kept !== undefined) e.vs.type(kept, 0, 0, "z\n");
+    } else if (op === 11) {
+      e.vs.refuseEdits(rnd(3) === 0 ? (x) => x.uri.scheme === "untitled" : undefined);
+    } else {
+      await fast(rnd(6));
+    }
+  }
+  for (const e of eds) {
+    e.frames?.();
+    e.edits?.();
+    e.vs.refuseEdits(undefined);
+  }
+  await fast(120);
+  const shared = d.text("a.ts") ?? "";
+  const kept: string[] = [];
+  for (const e of eds) {
+    expect(e.doc.getText()).toBe(shared);
+    for (const u of untitled(e)) kept.push(...snapshots(u.getText()));
+    for (const [, bytes] of files(e)) kept.push(...snapshots(new TextDecoder().decode(bytes)));
+  }
+  const count = (text: string, tok: string) => text.split(tok).length - 1;
+  for (const tok of all) {
+    expect(count(shared, tok), `${tok} twice in ${shared}`).toBeLessThanOrEqual(1);
+    for (const k of kept)
+      expect(count(k, tok), `${tok} twice in a snapshot`).toBeLessThanOrEqual(1);
+  }
+  for (const tok of local) {
+    if (deleted.has(tok)) continue;
+    const found = shared.includes(tok) || kept.some((k) => k.includes(tok));
+    expect(found, `${tok} lost: shared ${shared}, kept ${JSON.stringify(kept)}`).toBe(true);
+  }
+}
+
+describe("controller (fuzz, fix round 4)", () => {
+  const cases: [string, FuzzCase, number][] = [
+    ["owner alone", { editors: 1, remote: false, doubleReset: false }, 11],
+    ["with remote edits", { editors: 1, remote: true, doubleReset: false }, 23],
+    ["two editors", { editors: 2, remote: true, doubleReset: false }, 37],
+    ["reset during reset", { editors: 1, remote: true, doubleReset: true }, 41],
+  ];
+  it.each(cases)(
+    "%s: 600 rounds converge, nothing duplicated, no local text lost",
+    async (_name, cfg, start) => {
+      let seed = start;
+      const rnd = (n: number) => {
+        seed = (seed * 1103515245 + 12345) % 2147483648;
+        return Math.floor((seed / 2147483648) * n);
+      };
+      for (let round = 0; round < 600; round++) {
+        const at = seed;
+        try {
+          await fuzzRound(cfg, rnd);
+        } catch (e) {
+          throw new Error(`round ${round} (seed ${at}): ${(e as Error).message}`);
+        }
+      }
+    },
+    240_000,
+  );
 });

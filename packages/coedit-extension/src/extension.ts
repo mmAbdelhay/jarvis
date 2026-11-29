@@ -23,7 +23,11 @@ export function activate(context: Context): void {
   }
   const vscode = require("vscode") as VscodeApi;
   const log = (line: string): void => console.error(`jarvis-coedit: ${line}`);
-  const ctl = createController(vscode, { send: (text) => void client?.send(text), log });
+  const ctl = createController(vscode, {
+    send: (text) => void client?.send(text),
+    storageDir: context.globalStorageUri.fsPath,
+    log,
+  });
   controller = ctl;
   client = startClient({
     endpointFile: join(context.globalStorageUri.fsPath, "endpoint.json"),

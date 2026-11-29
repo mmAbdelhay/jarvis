@@ -1700,3 +1700,76 @@ describe("coedit: fix round 3", () => {
     expect(e.got.filter((f) => f.t === "reset")).toHaveLength(1);
   });
 });
+
+describe("coedit: fix round 4", () => {
+  /** An update that depends on an earlier one from the same client, which is never sent. */
+  function gapped(base: Uint8Array): string {
+    const other = new Y.Doc();
+    Y.applyUpdate(other, base);
+    other.getText("t").insert(0, "a");
+    return edit(other, (t) => t.insert(1, "b"));
+  }
+
+  it("answers an editor update with missing history as not taken, without a problem", async () => {
+    const { c, sid } = await started();
+    const e = editor(c);
+    const ed = e.bind(sid, "src/a.ts");
+    e.pump();
+    e.send({ t: "up", sid, doc: "src/a.ts", d: gapped(Y.encodeStateAsUpdate(ed)) });
+    expect(e.got.filter((f) => f.t === "ack")).toEqual([
+      { t: "ack", sid, doc: "src/a.ts", rev: expect.any(Number), ok: false },
+    ]);
+    expect(e.got.filter((f) => f.t === "error")).toEqual([]);
+    expect(c.status().owned[0]?.problems).toEqual([]);
+  });
+
+  it("does not kick a participant for an update with missing history", async () => {
+    const { c, bob, sid } = await joined();
+    const base = participantDocs(bob.sent).get("src/a.ts") as Y.Doc;
+    bob.deliver({ t: "up", sid, doc: "src/a.ts", d: gapped(Y.encodeStateAsUpdate(base)) });
+    expect(bob.of("kicked")).toEqual([]);
+    expect(c.status().owned[0]?.participants.map((p) => p.login)).toEqual(["bob"]);
+  });
+
+  it("participant: answers its editor's update with missing history as not taken", async () => {
+    const sid = "s".repeat(22);
+    const bob = make({
+      self: () => "bob",
+      projects: async () => [{ name: "m", path: root, key: KEY }],
+    });
+    contacts = [contact("alice", AM, { [KEY]: "chat" })];
+    const fromAlice = rawLink({ login: "alice", mbox: AM }, BM);
+    bob.attach(fromAlice.link);
+    fromAlice.deliver({ t: "invite", sid, project: KEY, files: ["src/a.ts"] });
+    const joining = bob.join({ sid });
+    await vi.waitFor(() => expect(fromAlice.of("join")).toHaveLength(1));
+    fromAlice.deliver({ t: "joined", sid, files: ["src/a.ts"], color: 1, peers: [] });
+    expect(await joining).toEqual({ ok: true });
+    const a = new Y.Doc();
+    a.getText("t").insert(0, "hello\n");
+    fromAlice.deliver({ t: "up", sid, doc: "src/a.ts", d: toB64(Y.encodeStateAsUpdate(a)) });
+    const e = editor(bob);
+    e.bind(sid, "src/a.ts");
+    e.pump();
+    e.send({ t: "up", sid, doc: "src/a.ts", d: gapped(Y.encodeStateAsUpdate(a)) });
+    expect(e.got.filter((f) => f.t === "ack")).toEqual([
+      { t: "ack", sid, doc: "src/a.ts", rev: expect.any(Number), ok: false },
+    ]);
+  });
+
+  it("join refuses when the inviter's mailbox now belongs to another login", async () => {
+    const sid = "s".repeat(22);
+    const bob = make({
+      self: () => "bob",
+      projects: async () => [{ name: "m", path: root, key: KEY }],
+    });
+    contacts = [contact("alice", AM, { [KEY]: "chat" })];
+    const fromAlice = rawLink({ login: "alice", mbox: AM }, BM);
+    bob.attach(fromAlice.link);
+    fromAlice.deliver({ t: "invite", sid, project: KEY, files: ["src/a.ts"] });
+    expect(bob.status().invitations).toHaveLength(1);
+    contacts = [contact("mallory", AM, { [KEY]: "live-edit" })];
+    expect(await bob.join({ sid })).toEqual({ ok: false, reason: "not-invited" });
+    expect(fromAlice.of("join")).toEqual([]);
+  });
+});
