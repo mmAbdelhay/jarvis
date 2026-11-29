@@ -4607,3 +4607,15 @@
 .settings-add--danger { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 35%, transparent); }
 .settings-add--danger:hover { border-color: var(--bad); }
 
+
+/* Rooms panel (A2): list rows stay one line; message bodies wrap and keep their newlines. */
+.rooms-room { cursor: pointer; min-width: 0; }
+.rooms-room--on { background: var(--surface); }
+.rooms-room-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.rooms-status--ready { color: var(--good); }
+.rooms-status--host-offline { color: var(--text-muted); }
+.rooms-status--not-allowed { color: var(--bad); }
+.rooms-messages { max-height: 360px; overflow-y: auto; }
+.rooms-message { padding: 2px 0; }
+.rooms-message-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.rooms-post textarea { width: 100%; box-sizing: border-box; resize: vertical; }

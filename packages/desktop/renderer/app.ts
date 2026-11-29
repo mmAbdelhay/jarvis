@@ -29,6 +29,7 @@ import {
   setPrayerSnapshot,
 } from "./prayer.js";
 import { renderCollabSettings } from "./collab-settings.js";
+import { renderRoomsPanel } from "./rooms-panel.js";
 import { initRemoteStatus } from "./remote-status.js";
 import {
   detectLanguage,
@@ -451,6 +452,12 @@ function wireNav(): void {
     if (collabRoot !== null) renderCollabSettings(collabRoot, window.jarvis);
   } catch {
     // The Collaboration section is absent from a minimal test harness.
+  }
+  try {
+    const roomsRoot = document.getElementById("settings-section-rooms");
+    if (roomsRoot !== null) renderRoomsPanel(roomsRoot, window.jarvis);
+  } catch {
+    // The Rooms section is absent from a minimal test harness.
   }
 
   window.jarvis.onWorkspace((state) => renderWorkspace(state));
