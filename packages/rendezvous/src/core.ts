@@ -17,8 +17,10 @@ export type Conn = {
 /** Where live sockets are kept. The default is an in-memory map. */
 export type Registry = {
   /** Make `conn` the live socket for `mbox`; the previous one is closed with 4001. */
-  claim(mbox: string, conn: Conn): void;
+  claim(mbox: string, conn: Conn): void | Promise<void>;
   release(mbox: string, conn: Conn): void;
+  /** Counts one send for `mbox`; false once it is over 30 in the current minute. */
+  rateLimit(mbox: string): boolean | Promise<boolean>;
   /** True when the target had a live socket and the frame was handed to it. */
   deliver(mbox: string, text: string): boolean | Promise<boolean>;
 };
@@ -36,6 +38,8 @@ export type RendezvousDeps = {
 
 export const MAX_FRAME_BYTES = 65536;
 export const SENDS_PER_MINUTE = 30;
+/** The client-chosen id echoed in sent/offline: 22 base64url chars. */
+export const SEND_ID_PATTERN = /^[A-Za-z0-9_-]{22}$/;
 const WINDOW_MS = 60_000;
 const AUTH_TIMEOUT_MS = 10_000;
 const encoder = new TextEncoder();
@@ -57,9 +61,25 @@ export const CLOSE = {
   rateLimited: 4029,
 } as const;
 
-export function memoryRegistry(): Registry {
+export function memoryRegistry(now: () => number = Date.now): Registry & { windowCount(): number } {
   const live = new Map<string, Conn>();
+  const windows = new Map<string, { start: number; count: number }>();
   return {
+    windowCount: () => windows.size,
+    rateLimit(mbox) {
+      const t = now();
+      // Sweep expired windows so the map cannot grow without bound.
+      if (windows.size > 1000) {
+        for (const [key, w] of windows) if (t - w.start >= WINDOW_MS) windows.delete(key);
+      }
+      let w = windows.get(mbox);
+      if (!w || t - w.start >= WINDOW_MS) {
+        w = { start: t, count: 0 };
+        windows.set(mbox, w);
+      }
+      w.count += 1;
+      return w.count <= SENDS_PER_MINUTE;
+    },
     claim(mbox, conn) {
       const old = live.get(mbox);
       live.set(mbox, conn);
@@ -88,22 +108,11 @@ function parse(text: string): Record<string, unknown> | undefined {
   }
 }
 
-export function createRendezvousCore(deps: RendezvousDeps): { open(conn: Conn): void } {
-  const registry = deps.registry ?? memoryRegistry();
-  const windows = new Map<string, { start: number; count: number }>();
-
-  function allowSend(mbox: string): boolean {
-    const now = deps.now();
-    let w = windows.get(mbox);
-    if (!w || now - w.start >= WINDOW_MS) {
-      w = { start: now, count: 0 };
-      windows.set(mbox, w);
-    }
-    w.count += 1;
-    return w.count <= SENDS_PER_MINUTE;
-  }
-
-  function open(conn: Conn): void {
+export function createRendezvousCore(deps: RendezvousDeps): {
+  open(conn: Conn, ctx: { host: string }): void;
+} {
+  const registry = deps.registry ?? memoryRegistry(deps.now);
+  function open(conn: Conn, ctx: { host: string }): void {
     const nonce = bytesToB64url(deps.random(32));
     let state: "challenge" | "authing" | "ready" | "closed" = "challenge";
     let mbox = "";
@@ -127,7 +136,8 @@ export function createRendezvousCore(deps: RendezvousDeps): { open(conn: Conn): 
       state = "authing";
       const owned = await deps.mailboxOf(publicSsh);
       const ok =
-        owned !== undefined && (await deps.verify(publicSsh, `jarvis-rdv-v1\n${nonce}`, sig));
+        owned !== undefined &&
+        (await deps.verify(publicSsh, `jarvis-rdv-v1\n${ctx.host}\n${nonce}`, sig));
       if (isClosed()) return;
       if (!ok || owned === undefined) return fail(CLOSE.badAuth, "bad signature");
       const ice = await deps.iceServers();
@@ -135,20 +145,32 @@ export function createRendezvousCore(deps: RendezvousDeps): { open(conn: Conn): 
       clearTimeout(timer);
       state = "ready";
       mbox = owned;
-      registry.claim(mbox, conn);
+      await registry.claim(mbox, conn);
+      if (isClosed()) {
+        registry.release(mbox, conn);
+        return;
+      }
       conn.send(JSON.stringify({ t: "ready", mbox, iceServers: ice }));
     };
 
     const send = async (frame: Record<string, unknown>) => {
       const { to, id, env } = frame;
-      if (typeof to !== "string" || !MAILBOX_PATTERN.test(to) || env === undefined) {
+      if (
+        typeof to !== "string" ||
+        !MAILBOX_PATTERN.test(to) ||
+        typeof id !== "string" ||
+        !SEND_ID_PATTERN.test(id) ||
+        env === undefined
+      ) {
         return fail(CLOSE.badFrame, "bad send");
       }
-      if (!allowSend(mbox)) return fail(CLOSE.rateLimited, "rate limit");
-      const echo = typeof id === "string" ? id : "";
-      const delivered = await registry.deliver(to, JSON.stringify({ t: "deliver", env }));
+      if (!(await registry.rateLimit(mbox))) return fail(CLOSE.rateLimited, "rate limit");
+      const delivered = await registry.deliver(
+        to,
+        JSON.stringify({ t: "deliver", env, fromMbox: mbox }),
+      );
       if (isClosed()) return;
-      conn.send(JSON.stringify({ t: delivered ? "sent" : "offline", id: echo }));
+      conn.send(JSON.stringify({ t: delivered ? "sent" : "offline", id }));
     };
 
     conn.onMessage((text) => {

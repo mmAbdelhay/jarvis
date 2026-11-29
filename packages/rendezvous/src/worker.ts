@@ -11,12 +11,20 @@
 //                    it can kick the old one (4001) and route deliveries.
 // A DO cannot hand a socket to another DO, so "holds the live socket" means
 // "knows the Gateway that does"; deliveries hop Gateway -> Mailbox -> Gateway.
-// Rate limits are per Gateway instance here (a reconnect resets them); the
-// Node adapter keeps them per mailbox. Nothing is persisted.
-import { type Conn, CLOSE, createRendezvousCore, type IceServer, type Registry } from "./core.js";
+// The 30 sends/min window lives in the sender's Mailbox DO, so it is per
+// mailbox like on Node. Nothing is persisted.
+import {
+  CLOSE,
+  type Conn,
+  createRendezvousCore,
+  type IceServer,
+  type Registry,
+  SENDS_PER_MINUTE,
+} from "./core.js";
 import { sshMailbox, verifySshEd25519 } from "./verify.js";
 
-// Minimal hand-written slice of the Workers runtime types.
+// Minimal hand-written slice of the Workers runtime types (real signatures:
+// DO fetch takes a Request and returns a Response).
 export interface CfWebSocket {
   accept(): void;
   send(text: string): void;
@@ -25,21 +33,14 @@ export interface CfWebSocket {
   addEventListener(type: "close", cb: () => void): void;
 }
 export interface CfStub {
-  fetch(
-    input: string,
-    init?: { method?: string; body?: string; headers?: Record<string, string> },
-  ): Promise<CfResponse>;
-}
-export interface CfResponse {
-  status: number;
-  text(): Promise<string>;
+  fetch(request: Request): Promise<Response>;
 }
 export interface DurableObjectNamespace {
   idFromName(name: string): unknown;
   get(id: unknown): CfStub;
 }
 export interface DurableObjectState {
-  readonly id: { toString(): string };
+  readonly id: unknown;
 }
 export interface CfLike {
   WebSocketPair: new () => { 0: CfWebSocket; 1: CfWebSocket };
@@ -53,6 +54,8 @@ export interface Env {
 
 declare const WebSocketPair: CfLike["WebSocketPair"];
 const STUN: IceServer = { urls: "stun:stun.cloudflare.com:3478" };
+const GATEWAY_NAME_HEADER = "x-gateway-name";
+const WINDOW_MS = 60_000;
 
 /** STUN always; Cloudflare TURN credentials when the key secrets are set. */
 async function iceServers(env: Env): Promise<IceServer[]> {
@@ -66,7 +69,8 @@ async function iceServers(env: Env): Promise<IceServer[]> {
           authorization: `Bearer ${env.TURN_KEY_API_TOKEN}`,
           "content-type": "application/json",
         },
-        body: JSON.stringify({ ttl: 86400 }),
+        // Short-lived: any authenticated key receives these credentials.
+        body: JSON.stringify({ ttl: 3600 }),
       },
     );
     const json = (await res.json()) as { iceServers?: IceServer };
@@ -89,44 +93,52 @@ function wrap(ws: CfWebSocket): Conn {
   };
 }
 
+const post = (url: string, body = "") => new Request(url, { method: "POST", body });
+
 /** One per client connection: terminates the WebSocket and runs the core. */
 export class Gateway {
   private conn?: Conn;
   constructor(
-    private readonly state: DurableObjectState,
+    _state: DurableObjectState,
     private readonly env: Env,
   ) {}
 
-  async fetch(url: string, init?: { method?: string; body?: string }): Promise<Response> {
-    const path = new URL(url).pathname;
+  async fetch(request: Request): Promise<Response> {
+    const path = new URL(request.url).pathname;
     // Internal calls from a Mailbox DO.
     if (path === "/push") {
-      this.conn?.send(init?.body ?? "");
-      return new Response(this.conn ? "1" : "0");
+      const conn = this.conn;
+      if (!conn) return new Response("0");
+      conn.send(await request.text());
+      return new Response("1");
     }
     if (path === "/kick") {
       this.conn?.close(CLOSE.replaced, "replaced by a newer connection");
       return new Response("ok");
     }
-    const pair = new WebSocketPair();
-    pair[1].accept();
-    const self = this.state.id.toString();
+    // The Worker picked this Gateway's name and passes it through.
+    const self = request.headers.get(GATEWAY_NAME_HEADER) ?? "";
     const mailboxOf = (mbox: string) => this.env.MAILBOX.get(this.env.MAILBOX.idFromName(mbox));
     const registry: Registry = {
-      claim: (mbox, conn) => {
-        this.conn = conn;
-        void mailboxOf(mbox).fetch("https://mailbox/claim", { method: "POST", body: self });
+      claim: async (mbox) => {
+        await mailboxOf(mbox).fetch(post("https://mailbox/claim", self));
       },
       release: (mbox) => {
-        void mailboxOf(mbox).fetch("https://mailbox/release", { method: "POST", body: self });
+        void mailboxOf(mbox).fetch(post("https://mailbox/release", self));
       },
+      rateLimit: async (mbox) =>
+        (await (await mailboxOf(mbox).fetch(post("https://mailbox/rate"))).text()) === "1",
       deliver: async (mbox, text) =>
-        (await (
-          await mailboxOf(mbox).fetch("https://mailbox/deliver", { method: "POST", body: text })
-        ).text()) === "1",
+        (await (await mailboxOf(mbox).fetch(post("https://mailbox/deliver", text))).text()) === "1",
     };
+    const pair = new WebSocketPair();
+    pair[1].accept();
     const socket = wrap(pair[1]);
     this.conn = socket;
+    // A closed socket must answer "offline" to /push.
+    socket.onClose(() => {
+      if (this.conn === socket) this.conn = undefined;
+    });
     createRendezvousCore({
       now: () => Date.now(),
       random: (n) => crypto.getRandomValues(new Uint8Array(n)),
@@ -134,44 +146,46 @@ export class Gateway {
       mailboxOf: sshMailbox,
       iceServers: () => iceServers(this.env),
       registry,
-    }).open(socket);
+    }).open(socket, { host: new URL(request.url).host });
     // `webSocket` is a Workers-only ResponseInit field.
     return new Response(null, { status: 101, webSocket: pair[0] } as ResponseInit);
   }
 }
 
-/** One per mailbox: knows which Gateway currently holds the live socket. */
+/** One per mailbox: knows the live Gateway and counts that mailbox's sends. */
 export class Mailbox {
   private gateway?: string;
+  private window = { start: 0, count: 0 };
   constructor(
     _state: DurableObjectState,
     private readonly env: Env,
   ) {}
 
-  private stub(id: string): CfStub {
-    return this.env.GATEWAY.get(this.env.GATEWAY.idFromName(id));
+  private stub(name: string): CfStub {
+    return this.env.GATEWAY.get(this.env.GATEWAY.idFromName(name));
   }
 
-  async fetch(url: string, init?: { method?: string; body?: string }): Promise<Response> {
-    const path = new URL(url).pathname;
-    const body = init?.body ?? "";
+  async fetch(request: Request): Promise<Response> {
+    const path = new URL(request.url).pathname;
+    const body = await request.text();
     if (path === "/claim") {
       const old = this.gateway;
       this.gateway = body;
-      if (old && old !== body)
-        await this.stub(old).fetch("https://gateway/kick", { method: "POST" });
+      if (old && old !== body) await this.stub(old).fetch(post("https://gateway/kick"));
       return new Response("ok");
     }
     if (path === "/release") {
       if (this.gateway === body) this.gateway = undefined;
       return new Response("ok");
     }
+    if (path === "/rate") {
+      const now = Date.now();
+      if (now - this.window.start >= WINDOW_MS) this.window = { start: now, count: 0 };
+      this.window.count += 1;
+      return new Response(this.window.count <= SENDS_PER_MINUTE ? "1" : "0");
+    }
     if (path === "/deliver" && this.gateway) {
-      const res = await this.stub(this.gateway).fetch("https://gateway/push", {
-        method: "POST",
-        body,
-      });
-      return new Response(await res.text());
+      return this.stub(this.gateway).fetch(post("https://gateway/push", body));
     }
     return new Response("0");
   }
@@ -184,9 +198,10 @@ export default {
     if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") {
       return new Response("expected websocket", { status: 426 });
     }
-    // Gateway ids are random names, so every connection gets its own DO.
+    // Every connection gets its own Gateway DO, named by a random id.
     const name = crypto.randomUUID();
-    const stub = env.GATEWAY.get(env.GATEWAY.idFromName(name));
-    return (await stub.fetch(request.url)) as unknown as Response;
+    const headers = new Headers(request.headers);
+    headers.set(GATEWAY_NAME_HEADER, name);
+    return env.GATEWAY.get(env.GATEWAY.idFromName(name)).fetch(new Request(request, { headers }));
   },
 };

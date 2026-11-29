@@ -27,7 +27,7 @@ export async function startNodeRendezvous(opts: {
   });
   // maxPayload is deliberately above the cap: the core measures the frame and
   // closes with 4009; ws would otherwise close with its own 1009.
-  const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME_BYTES * 4 });
+  const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME_BYTES + 1024 });
   http.on("upgrade", (req, socket, head) => {
     const path = new URL(req.url ?? "/", "http://x").pathname;
     if (path !== MAILBOX_PATH) {
@@ -35,7 +35,9 @@ export async function startNodeRendezvous(opts: {
       socket.destroy();
       return;
     }
-    wss.handleUpgrade(req, socket, head, (ws) => core.open(wrap(ws)));
+    wss.handleUpgrade(req, socket, head, (ws) =>
+      core.open(wrap(ws), { host: req.headers.host ?? "" }),
+    );
   });
 
   const pings = new Set<WebSocket>();
@@ -46,6 +48,9 @@ export async function startNodeRendezvous(opts: {
 
   function wrap(ws: WebSocket): Conn {
     pings.add(ws);
+    // ws emits "error" for oversize, bad UTF-8, bad opcodes...; unhandled it would
+    // crash the whole relay. Drop just that socket.
+    ws.on("error", () => ws.terminate());
     ws.on("close", () => pings.delete(ws));
     return {
       send: (text) => ws.send(text),

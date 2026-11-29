@@ -7,9 +7,9 @@ relay stores nothing and never looks inside an envelope (only `to` and the
 64 KiB frame cap).
 
 Protocol: server `{t:"challenge",nonce}`; client `{t:"auth",publicSsh,sig}`
-(signature over `"jarvis-rdv-v1\n"+nonce`); server `{t:"ready",mbox,iceServers}`;
-then `{t:"send",to,id,env}` answered by `{t:"sent",id}` or `{t:"offline",id}`,
-and incoming `{t:"deliver",env}`. Close codes: 4001 replaced, 4003 bad auth,
+(signature over `"jarvis-rdv-v1\n" + host + "\n" + nonce`, where `host` is the host[:port] of the URL the client dialed, as in the HTTP Host header); server `{t:"ready",mbox,iceServers}`;
+then `{t:"send",to,id,env}` (`id` is a client-chosen 22-char base64url string, else close 4400) answered by `{t:"sent",id}` or `{t:"offline",id}`,
+and incoming `{t:"deliver",env,fromMbox}` (`fromMbox` is the authenticated sender; receivers should check it against `env.from.mbox`). Close codes: 4001 replaced, 4003 bad auth,
 4008 auth timeout, 4009 frame too large, 4029 rate limit (30 sends/min),
 4400 malformed frame.
 
@@ -49,4 +49,6 @@ new_classes = ["Gateway", "Mailbox"]
 ```
 
 Optional secrets `TURN_KEY_ID` and `TURN_KEY_API_TOKEN` add Cloudflare TURN
-credentials to the `iceServers` in `ready`.
+credentials (TTL 1 h) to the `iceServers` in `ready`. Note that any
+authenticated key receives them, which is a cost-abuse risk; consider
+allow-listing keys later.

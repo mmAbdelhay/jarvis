@@ -7,6 +7,7 @@ import WebSocket from "ws";
 import { startNodeRendezvous } from "./node.js";
 
 type Frame = Record<string, unknown>;
+const ID = (n: string) => n.padEnd(22, "_");
 const ICE = [{ urls: "stun:stun.example:3478" }];
 
 class Client {
@@ -49,6 +50,7 @@ describe("node rendezvous", () => {
   let dir: string;
   let url: string;
   let stop: () => Promise<void>;
+  const HOST = () => new URL(url).host;
   let keyA: DeviceKey;
   let keyB: DeviceKey;
   const sockets: WebSocket[] = [];
@@ -85,7 +87,7 @@ describe("node rendezvous", () => {
       JSON.stringify({
         t: "auth",
         publicSsh: key.publicSsh,
-        sig: key.sign(`jarvis-rdv-v1\n${ch.nonce as string}`),
+        sig: key.sign(`jarvis-rdv-v1\n${HOST()}\n${ch.nonce as string}`),
       }),
     );
     await c.frame("ready");
@@ -106,7 +108,7 @@ describe("node rendezvous", () => {
       JSON.stringify({
         t: "auth",
         publicSsh: keyA.publicSsh,
-        sig: keyB.sign(`jarvis-rdv-v1\n${ch.nonce as string}`),
+        sig: keyB.sign(`jarvis-rdv-v1\n${HOST()}\n${ch.nonce as string}`),
       }),
     );
     expect(await c.close()).toBe(4003);
@@ -115,28 +117,32 @@ describe("node rendezvous", () => {
   it("send to an online peer delivers and acks sent", async () => {
     const a = await login(keyA);
     const b = await login(keyB);
-    a.ws.send(JSON.stringify({ t: "send", to: keyB.mbox, id: "x1", env: "opaque.sig" }));
-    expect(await a.frame("sent")).toEqual({ t: "sent", id: "x1" });
-    expect(await b.frame("deliver")).toEqual({ t: "deliver", env: "opaque.sig" });
+    a.ws.send(JSON.stringify({ t: "send", to: keyB.mbox, id: ID("x1"), env: "opaque.sig" }));
+    expect(await a.frame("sent")).toEqual({ t: "sent", id: ID("x1") });
+    expect(await b.frame("deliver")).toEqual({
+      t: "deliver",
+      env: "opaque.sig",
+      fromMbox: keyA.mbox,
+    });
   });
 
   it("send to an offline peer answers offline", async () => {
     const a = await login(keyA);
-    a.ws.send(JSON.stringify({ t: "send", to: keyB.mbox, id: "x2", env: "e" }));
-    expect(await a.frame("offline")).toEqual({ t: "offline", id: "x2" });
+    a.ws.send(JSON.stringify({ t: "send", to: keyB.mbox, id: ID("x2"), env: "e" }));
+    expect(await a.frame("offline")).toEqual({ t: "offline", id: ID("x2") });
   });
 
   it("the 31st send in a minute closes with 4029", async () => {
     const a = await login(keyA);
     for (let i = 0; i < 31; i++) {
-      a.ws.send(JSON.stringify({ t: "send", to: keyB.mbox, id: `i${i}`, env: "e" }));
+      a.ws.send(JSON.stringify({ t: "send", to: keyB.mbox, id: ID(`i${i}`), env: "e" }));
     }
     expect(await a.close()).toBe(4029);
   });
 
   it("a frame over 64 KiB closes with 4009", async () => {
     const a = await login(keyA);
-    a.ws.send(JSON.stringify({ t: "send", to: keyB.mbox, id: "big", env: "x".repeat(65536) }));
+    a.ws.send(JSON.stringify({ t: "send", to: keyB.mbox, id: ID("big"), env: "x".repeat(65536) }));
     expect(await a.close()).toBe(4009);
   });
 
@@ -151,10 +157,41 @@ describe("node rendezvous", () => {
     const a = await login(keyA);
     const b = await login(keyB);
     const env = { anything: [1, { goes: null }], v: 99 };
-    a.ws.send(JSON.stringify({ t: "send", to: keyB.mbox, id: "o", env }));
-    expect(await b.frame("deliver")).toEqual({ t: "deliver", env });
-    a.ws.send(JSON.stringify({ t: "send", to: "NOT-A-MAILBOX", id: "p", env }));
+    a.ws.send(JSON.stringify({ t: "send", to: keyB.mbox, id: ID("o"), env }));
+    expect(await b.frame("deliver")).toEqual({ t: "deliver", env, fromMbox: keyA.mbox });
+    a.ws.send(JSON.stringify({ t: "send", to: "NOT-A-MAILBOX", id: ID("p"), env }));
     expect(await a.close()).toBe(4400);
+  });
+
+  it("a signature over a different host closes with 4003", async () => {
+    const c = await connect();
+    const ch = await c.frame("challenge");
+    c.ws.send(
+      JSON.stringify({
+        t: "auth",
+        publicSsh: keyA.publicSsh,
+        sig: keyA.sign(`jarvis-rdv-v1\nevil.example\n${ch.nonce as string}`),
+      }),
+    );
+    expect(await c.close()).toBe(4003);
+  });
+
+  it("a malformed send id closes with 4400", async () => {
+    const a = await login(keyA);
+    a.ws.send(JSON.stringify({ t: "send", to: keyB.mbox, id: "short", env: "e" }));
+    expect(await a.close()).toBe(4400);
+  });
+
+  it("survives a >256 KiB frame and invalid UTF-8, and still serves new clients", async () => {
+    const big = await login(keyA);
+    big.ws.send("x".repeat(300 * 1024));
+    await big.close();
+    const bad = await connect();
+    await bad.frame("challenge");
+    bad.ws.send(Buffer.from([0xff, 0xfe, 0xfd]), { binary: false });
+    await bad.close();
+    const ok = await login(keyB);
+    expect(ok.frames.some((f) => f.t === "ready")).toBe(true);
   });
 
   it("unknown frames close with 4400, other paths 404", async () => {

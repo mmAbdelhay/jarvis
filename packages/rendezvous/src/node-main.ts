@@ -11,9 +11,16 @@ function arg(name: string): string | undefined {
 const host = arg("host") ?? "127.0.0.1";
 const port = Number(arg("port") ?? 8787);
 const iceJson = arg("ice");
-const iceServers: IceServer[] = iceJson
-  ? (JSON.parse(iceJson) as IceServer[])
-  : [{ urls: "stun:stun.cloudflare.com:3478" }];
+let iceServers: IceServer[] = [{ urls: "stun:stun.cloudflare.com:3478" }];
+if (iceJson) {
+  try {
+    iceServers = JSON.parse(iceJson) as IceServer[];
+    if (!Array.isArray(iceServers)) throw new Error("not an array");
+  } catch (error) {
+    console.error(`invalid --ice JSON (expected an array of RTCIceServer): ${String(error)}`);
+    process.exit(2);
+  }
+}
 
 if (!Number.isInteger(port) || port < 0 || port > 65535) {
   console.error(`invalid --port ${arg("port")}`);

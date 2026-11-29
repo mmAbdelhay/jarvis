@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type Conn, createRendezvousCore } from "./core.js";
+import { type Conn, createRendezvousCore, memoryRegistry } from "./core.js";
 
 function fakeConn() {
   const sent: string[] = [];
@@ -36,10 +36,11 @@ describe("rendezvous core", () => {
     const clock = { t: 1000 };
     const core = makeCore(clock);
     const c = fakeConn();
-    core.open(c.conn);
+    core.open(c.conn, { host: "h" });
     c.msg(JSON.stringify({ t: "auth", publicSsh: "key", sig: "good" }));
     await flush();
-    const send = () => c.msg(JSON.stringify({ t: "send", to: "b".repeat(32), id: "i", env: "e" }));
+    const send = () =>
+      c.msg(JSON.stringify({ t: "send", to: "b".repeat(32), id: "i".repeat(22), env: "e" }));
     for (let i = 0; i < 30; i++) send();
     await flush();
     expect(c.closed()).toBeUndefined();
@@ -62,7 +63,7 @@ describe("rendezvous core", () => {
       authTimeoutMs: 20,
     });
     const c = fakeConn();
-    core.open(c.conn);
+    core.open(c.conn, { host: "h" });
     await new Promise((r) => setTimeout(r, 60));
     expect(c.closed()?.code).toBe(4008);
   });
@@ -70,9 +71,19 @@ describe("rendezvous core", () => {
   it("rejects an unparseable public key with 4003", async () => {
     const core = makeCore({ t: 0 });
     const c = fakeConn();
-    core.open(c.conn);
+    core.open(c.conn, { host: "h" });
     c.msg(JSON.stringify({ t: "auth", publicSsh: "garbage", sig: "good" }));
     await flush();
     expect(c.closed()?.code).toBe(4003);
+  });
+
+  it("prunes expired rate-limit windows so memory stays bounded", () => {
+    const clock = { t: 0 };
+    const reg = memoryRegistry(() => clock.t);
+    for (let i = 0; i < 1500; i++) reg.rateLimit(`m${i}`);
+    expect(reg.windowCount()).toBe(1500);
+    clock.t += 61_000;
+    reg.rateLimit("fresh");
+    expect(reg.windowCount()).toBe(1);
   });
 });
