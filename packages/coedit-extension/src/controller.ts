@@ -12,6 +12,9 @@
 // - Only once the editor reports that exact text are they merged into edoc.
 // - If the user typed first, the edit fails and is recomputed. The keystroke is already in
 //   edoc, and Yjs merges the two.
+//
+// All edoc's of one daemon connection author under one Yjs client id (set after the first pull,
+// so Yjs never sees "its own" structs arrive remotely). The daemon counts client ids per person.
 import { join, relative, sep } from "node:path";
 import { COEDIT_MAX_SELECTIONS, minimalReplace } from "@jarvis/core";
 import * as Y from "yjs";
@@ -24,6 +27,7 @@ import {
   toB64,
 } from "./frames.js";
 import type {
+  TextDocumentWillSaveEvent,
   DecorationOptions,
   DecorationType,
   Disposable,
@@ -77,9 +81,36 @@ type Binding = {
   cursorTimer?: ReturnType<typeof setTimeout>;
   sentCursor: boolean;
   dead: boolean;
+  /** Participant: the user agreed to save the shared text to their own disk. */
+  saveOk: boolean;
+  /** Participant: the file's bytes on disk just before a save (null: it did not exist). */
+  original?: Promise<Uint8Array | null>;
 };
 
 const keyOf = (sid: string, rel: string): string => `${sid}\0${rel}`;
+
+/** A random Yjs client id (uint32, like Yjs' own). */
+const newClientId = (): number => globalThis.crypto.getRandomValues(new Uint32Array(1))[0] ?? 1;
+
+/** Shared files a participant's editor does not open by itself: editor and CI configuration,
+ *  and manifests whose tasks or scripts run on open or save. */
+export function autoOpenRefused(rel: string): boolean {
+  const parts = rel.split("/");
+  const name = parts.at(-1) ?? "";
+  return (
+    parts.slice(0, -1).some((p) => p === ".vscode" || p === ".github") ||
+    name === "package.json" ||
+    name === "tasks.json" ||
+    name === "settings.json"
+  );
+}
+
+const REFUSAL_TEXT: Record<string, string> = {
+  "too-large": "the shared file would grow past its size limit",
+  claims: "this editor is using too many connections to the session",
+  refused: "the edit was refused",
+  error: "the shared document hit an error",
+};
 
 export function createController(vscode: VscodeApi, deps: ControllerDeps): Controller {
   const log = deps.log ?? (() => undefined);
@@ -88,6 +119,7 @@ export function createController(vscode: VscodeApi, deps: ControllerDeps): Contr
   const byPath = new Map<string, Binding>();
   const autoOpened = new Set<string>();
   const reasm = createReassembler();
+  let clientId = newClientId();
   let live = false;
   let disposed = false;
   let openTimer: ReturnType<typeof setTimeout> | undefined;
@@ -176,6 +208,7 @@ export function createController(vscode: VscodeApi, deps: ControllerDeps): Contr
       cursors: new Map(),
       sentCursor: false,
       dead: false,
+      saveOk: false,
     };
     b.ydoc.on("update", (u: Uint8Array, origin: unknown) => {
       if (origin === REMOTE || b.dead) return;
@@ -230,6 +263,10 @@ export function createController(vscode: VscodeApi, deps: ControllerDeps): Contr
     for (const rel of session.files) {
       const abs = absOf(session, rel);
       if (!inWorkspace(abs)) continue;
+      if (autoOpenRefused(rel)) {
+        log(`not opening ${rel} by itself (open it yourself to edit it live)`);
+        continue;
+      }
       try {
         const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(abs));
         const current = sessions.get(session.sid);
@@ -259,6 +296,7 @@ export function createController(vscode: VscodeApi, deps: ControllerDeps): Contr
     if (b.dead || b.inFlight) return;
     const pending = Y.encodeStateAsUpdate(b.ydoc, Y.encodeStateVector(b.edoc));
     Y.applyUpdate(b.edoc, pending, PULL);
+    b.edoc.clientID = clientId;
     const target = b.edoc.getText(TEXT).toString();
     const current = b.doc.getText();
     if (current === target) {
@@ -482,6 +520,26 @@ export function createController(vscode: VscodeApi, deps: ControllerDeps): Contr
       case "sessions":
         onSessions(f.sessions);
         return;
+      case "reset": {
+        // The daemon rebuilt this doc: drop ours and bind again under a fresh client id (the
+        // old one is retired for that doc).
+        const b = bindings.get(keyOf(f.sid, f.doc));
+        if (b === undefined) return;
+        clientId = newClientId();
+        unbind(b, false);
+        bind(b.session, b.rel, b.doc);
+        return;
+      }
+      case "error": {
+        const b = bindings.get(keyOf(f.sid, f.doc));
+        if (b === undefined) return;
+        unbind(b, true);
+        void vscode.window.showErrorMessage(
+          `Jarvis could not share your edit to ${f.doc}: ${REFUSAL_TEXT[f.reason] ?? f.reason}. ` +
+            "It is no longer live here; close and reopen the file to share it again.",
+        );
+        return;
+      }
       case "end": {
         for (const b of [...bindings.values()]) if (b.session.sid === f.sid) unbind(b, false);
         sessions.delete(f.sid);
@@ -514,6 +572,56 @@ export function createController(vscode: VscodeApi, deps: ControllerDeps): Contr
     }
   }
 
+  // ---- participant saves ----
+  //
+  // A participant's bound buffer holds the owner's text; saving it would write that over the
+  // participant's own checkout. VS Code cannot cancel a save from an extension, so the bytes on
+  // disk are read before the save lands and put back unless the user says to keep the save.
+
+  function onWillSave(e: TextDocumentWillSaveEvent): void {
+    const b = byPath.get(e.document.uri.fsPath);
+    if (b === undefined || b.doc !== e.document || b.dead) return;
+    if (b.session.role !== "participant" || b.saveOk) return;
+    const original = Promise.resolve(vscode.workspace.fs.readFile(e.document.uri)).then(
+      (bytes) => bytes,
+      () => null,
+    );
+    b.original = original;
+    e.waitUntil(original.then(() => undefined));
+  }
+
+  async function onDidSave(doc: TextDocument): Promise<void> {
+    const b = byPath.get(doc.uri.fsPath);
+    if (b === undefined || b.doc !== doc || b.original === undefined) return;
+    const original = b.original;
+    b.original = undefined;
+    const keep = "Keep it on my disk";
+    const owner = b.session.peers.find((p) => p.color === 0)?.login;
+    const choice = await vscode.window.showWarningMessage(
+      `You saved ${owner === undefined ? "the" : `@${owner}'s`} live version of ${b.rel} ` +
+        "over your own copy. Keep it?",
+      { modal: true },
+      keep,
+    );
+    if (choice === keep) {
+      b.saveOk = true;
+      return;
+    }
+    // Unbound first: when the editor reloads the restored file, nothing is sent to the session.
+    unbind(b, true);
+    const bytes = await original;
+    try {
+      if (bytes === null) await vscode.workspace.fs.delete(doc.uri);
+      else await vscode.workspace.fs.writeFile(doc.uri, bytes);
+    } catch {
+      log(`could not restore ${b.rel}`);
+      return;
+    }
+    void vscode.window.showInformationMessage(
+      `Put your own ${b.rel} back on disk; it is no longer live here.`,
+    );
+  }
+
   // ---- open files (for "share what I have open") ----
 
   function reportOpen(): void {
@@ -542,6 +650,8 @@ export function createController(vscode: VscodeApi, deps: ControllerDeps): Contr
       const b = byPath.get(doc.uri.fsPath);
       if (b !== undefined && b.doc === doc) unbind(b, true);
     }),
+    vscode.workspace.onWillSaveTextDocument(onWillSave),
+    vscode.workspace.onDidSaveTextDocument((doc) => void onDidSave(doc)),
     vscode.window.onDidChangeTextEditorSelection((e) => onSelection(e.textEditor)),
     vscode.window.onDidChangeVisibleTextEditors(() => {
       for (const b of bindings.values()) render(b);
@@ -558,6 +668,7 @@ export function createController(vscode: VscodeApi, deps: ControllerDeps): Contr
     message,
     connected() {
       live = true;
+      clientId = newClientId();
       reportOpen();
     },
     disconnected() {

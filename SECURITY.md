@@ -181,7 +181,11 @@ Jarvis's editor with up to three contacts whose role on that project's key is
 
 - **Who**: an invitation, a join and every relayed frame re-check the contact's
   current role; lowering or removing it, removing or blocking the contact kicks
-  them at once. Invitations expire after 10 minutes and at most 8 are kept.
+  them at once. Invitations expire after 10 minutes and at most 8 are kept; an
+  invitation is only taken from a contact we gave `live-edit` on that project
+  ourselves, and notifies once per session and at most once per contact every
+  30 seconds. A repeated join is ignored. A contact whose mailbox changed loses
+  their seat, and nothing more goes to the old mailbox.
 - **What is shared**: only the files the owner picked (or had open), each a
   relative path inside the project (no `..`, no absolute path, nothing under
   `.git`, not git-ignored), a regular file and not a symlink, whose real path
@@ -190,19 +194,35 @@ Jarvis's editor with up to three contacts whose role on that project's key is
 - **What is accepted**: every update from a contact is decoded and checked
   before it touches the document: text inserts and deletions in the shared
   file's text only, no pending or foreign structures, Yjs client ids claimed
-  per person (a forged one is a kick), at most 4 MiB per document and 16 MiB per
-  session. Frames are capped at 256 KiB and rate-limited (200 per second per
-  contact; over it, a kick).
-- **Disk**: only the owner's daemon writes, debounced, atomically, after
-  checking the real path is still inside the project. A participant's daemon
-  never writes the shared text to its own disk. A file changed on disk outside
+  per person (a forged one is a kick). After every update the document's encoded
+  size, history included, must stay under 4 MiB (else the update is undone and
+  its sender kicked), and a document whose history outweighs its text four
+  times is rebuilt from its text, so insert/delete churn stays bounded. A Yjs
+  error on any remote update kicks the sender and restores the document from
+  its last good state; rebuilt documents retire their old client ids. Frames
+  are capped at 256 KiB and rate-limited (200 per second per contact; over it,
+  a kick); cursors are relayed at most 20 per second per person, and state
+  vectors answered at most once a second per person and file. A participant
+  takes the owner's full state up to a 16 MiB sanity cap, and leaves when the
+  owner's file list differs from the invitation.
+- **Disk**: only the owner's daemon writes, debounced, atomically (temp file,
+  fsync, rename; the file's current mode kept), after checking the real path is
+  still exactly the file shared at start. A directory swapped for a symlink
+  stops that file's sharing before anything is read or written through it. One
+  file shared under two names is shared once. A participant's daemon never
+  writes the shared text to its own disk; its editor does not open `.vscode/`,
+  `.github/`, `package.json`, `tasks.json` or `settings.json` by itself, and a
+  save of a live buffer puts the participant's own file back unless they
+  confirm. A file changed on disk outside
   the session is merged three-way and reported as a conflict.
 - **The editor socket**: the daemon talks to the jarvis-coedit extension over a
   WebSocket on 127.0.0.1 only, on a fresh port each start, refusing any request
   whose Host is not loopback or that carries a non-loopback Origin. The first frame
   must carry a 32-byte random secret written (0600, atomically) into the
   extension's own storage under Jarvis's code-server profile; anything else
-  closes the socket. The extension is installed offline from the bundled
+  closes the socket. At most 4 sockets may wait for that frame, for 5 seconds,
+  apart from the 8 authenticated ones. The owner's own refused edits are shown in
+  the editor and the Live session panel, never dropped silently. The extension is installed offline from the bundled
   `.vsix` and needs no network.
 
 

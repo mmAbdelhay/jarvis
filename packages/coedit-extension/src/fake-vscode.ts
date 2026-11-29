@@ -10,6 +10,7 @@ import type {
   Selection,
   TextDocument,
   TextDocumentChangeEvent,
+  TextDocumentWillSaveEvent,
   TextEditor,
   Uri,
   VscodeApi,
@@ -95,6 +96,13 @@ export function fakeVscode(opts: { files?: Record<string, string>; folders?: str
   const closedE = emitter<TextDocument>();
   const selection = emitter<{ textEditor: TextEditor }>();
   const visible = emitter<readonly TextEditor[]>();
+  const willSave = emitter<TextDocumentWillSaveEvent>();
+  const didSave = emitter<TextDocument>();
+  /** What is on disk (the save guard reads and restores it). */
+  const disk = new Map<string, Uint8Array>();
+  const messages: { level: "error" | "info" | "warning"; text: string }[] = [];
+  /** The button the user clicks on the next modal warning (undefined: dismissed). */
+  const answers: (string | undefined)[] = [];
   const types: { key: string; options: DecorationRenderOptions }[] = [];
   /** When set, applyEdit waits for it before applying (to let a test type in between). */
   let gate: Promise<void> | undefined;
@@ -160,6 +168,21 @@ export function fakeVscode(opts: { files?: Record<string, string>; folders?: str
       onDidChangeTextDocument: changed.event,
       onDidOpenTextDocument: opened.event,
       onDidCloseTextDocument: closedE.event,
+      onWillSaveTextDocument: willSave.event,
+      onDidSaveTextDocument: didSave.event,
+      fs: {
+        async readFile(uri) {
+          const b = disk.get(uri.fsPath);
+          if (b === undefined) throw new Error("ENOENT");
+          return b;
+        },
+        async writeFile(uri, content) {
+          disk.set(uri.fsPath, content);
+        },
+        async delete(uri) {
+          disk.delete(uri.fsPath);
+        },
+      },
     },
     window: {
       get visibleTextEditors() {
@@ -181,6 +204,18 @@ export function fakeVscode(opts: { files?: Record<string, string>; folders?: str
       },
       onDidChangeTextEditorSelection: selection.event,
       onDidChangeVisibleTextEditors: visible.event,
+      async showErrorMessage(text) {
+        messages.push({ level: "error", text });
+        return undefined;
+      },
+      async showInformationMessage(text) {
+        messages.push({ level: "info", text });
+        return undefined;
+      },
+      async showWarningMessage(text) {
+        messages.push({ level: "warning", text });
+        return answers.shift();
+      },
     },
   };
 
@@ -190,6 +225,17 @@ export function fakeVscode(opts: { files?: Record<string, string>; folders?: str
     editors,
     types,
     applied,
+    disk,
+    messages,
+    answers,
+    /** Saves like VS Code: will-save participants first (awaited), then the write, then did-save. */
+    async save(doc: FakeDoc, reason = 1): Promise<void> {
+      const waits: PromiseLike<unknown>[] = [];
+      willSave.fire({ document: doc, reason, waitUntil: (t) => waits.push(t) });
+      await Promise.all(waits);
+      disk.set(doc.uri.fsPath, new TextEncoder().encode(doc.text));
+      didSave.fire(doc);
+    },
     /** Opens a document as if the user did (fires onDidOpenTextDocument). */
     open(path: string, text: string): FakeDoc {
       const d = new FakeDoc(path, text);

@@ -56,6 +56,13 @@ export type DecorationRenderOptions = {
   after?: { color?: string; backgroundColor?: string; margin?: string; fontWeight?: string };
 };
 
+export type TextDocumentWillSaveEvent = {
+  readonly document: TextDocument;
+  /** 1 manual, 2 after delay (auto save), 3 focus out. */
+  readonly reason: number;
+  waitUntil(thenable: Thenable<unknown>): void;
+};
+
 export type VscodeApi = {
   Range: new (start: Position, end: Position) => Range;
   WorkspaceEdit: new () => WorkspaceEdit;
@@ -68,6 +75,13 @@ export type VscodeApi = {
     onDidChangeTextDocument: Event<TextDocumentChangeEvent>;
     onDidOpenTextDocument: Event<TextDocument>;
     onDidCloseTextDocument: Event<TextDocument>;
+    onWillSaveTextDocument: Event<TextDocumentWillSaveEvent>;
+    onDidSaveTextDocument: Event<TextDocument>;
+    fs: {
+      readFile(uri: Uri): Thenable<Uint8Array>;
+      writeFile(uri: Uri, content: Uint8Array): Thenable<void>;
+      delete(uri: Uri): Thenable<void>;
+    };
   };
   window: {
     readonly visibleTextEditors: readonly TextEditor[];
@@ -76,6 +90,13 @@ export type VscodeApi = {
     onDidChangeTextEditorSelection: Event<{ textEditor: TextEditor }>;
     onDidChangeVisibleTextEditors: Event<readonly TextEditor[]>;
     setStatusBarMessage?(text: string, hideAfterTimeout: number): Disposable;
+    showErrorMessage(message: string, ...items: string[]): Thenable<string | undefined>;
+    showInformationMessage(message: string, ...items: string[]): Thenable<string | undefined>;
+    showWarningMessage(
+      message: string,
+      options: { modal: boolean },
+      ...items: string[]
+    ): Thenable<string | undefined>;
   };
 };
 

@@ -69,7 +69,15 @@ const JOIN_COPY: Record<string, string> = {
   "not-invited": "You're no longer invited.",
   "no-role": "You no longer have the live-edit role for this project.",
   full: "The session is full.",
+  mismatch: "The owner's files didn't match the invitation, so you left.",
   unknown: "The owner refused.",
+};
+
+const PROBLEM_COPY: Record<string, string> = {
+  "too-large": "too large",
+  claims: "too many editor connections",
+  refused: "refused",
+  error: "document error",
 };
 
 function el<K extends keyof HTMLElementTagNameMap>(
@@ -204,6 +212,17 @@ export function renderCoeditPanel(root: HTMLElement, api: Api): () => void {
           "div",
           "settings-note settings-note--warning",
           `Changed on disk: ${o.conflicts.slice(0, MAX_LISTED_FILES).map(path).join(", ")}`,
+        ),
+      );
+    if (o.problems.length > 0)
+      box.append(
+        el(
+          "div",
+          "settings-note settings-note--warning",
+          `Your edits weren't shared: ${o.problems
+            .slice(0, MAX_LISTED_FILES)
+            .map((p) => `${path(p.file)} (${PROBLEM_COPY[p.reason] ?? "refused"})`)
+            .join(", ")}`,
         ),
       );
     for (const p of o.participants) {

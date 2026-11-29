@@ -20,7 +20,10 @@ export type CoeditSocketDeps = {
   helloTimeoutMs?: number;
   /** Largest frame accepted from an editor (default 300 KiB: a 256 KiB frame plus slack). */
   maxPayload?: number;
+  /** Authenticated editors at once (default 8). */
   maxClients?: number;
+  /** Sockets still waiting for their hello (default 4); they never count toward maxClients. */
+  maxPending?: number;
   log?(line: string): void;
 };
 
@@ -56,6 +59,9 @@ export async function startCoeditSocket(deps: CoeditSocketDeps): Promise<CoeditS
     maxPayload: deps.maxPayload ?? 300 * 1024,
   });
   const live = new Set<import("ws").WebSocket>();
+  const pending = new Set<import("ws").WebSocket>();
+  let authed = 0;
+  const maxClients = deps.maxClients ?? 8;
 
   const allowed = (req: IncomingMessage): boolean =>
     LOOPBACK_ADDR.has(req.socket.remoteAddress ?? "") &&
@@ -63,12 +69,13 @@ export async function startCoeditSocket(deps: CoeditSocketDeps): Promise<CoeditS
     loopbackOrigin(req.headers.origin);
 
   http.on("upgrade", (req, socket, head) => {
-    if (!allowed(req) || live.size >= (deps.maxClients ?? 8)) {
+    if (!allowed(req) || pending.size >= (deps.maxPending ?? 4) || authed >= maxClients) {
       socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
       return;
     }
     wss.handleUpgrade(req, socket, head, (ws) => {
       live.add(ws);
+      pending.add(ws);
       let handler: CoeditSocketHandler | undefined;
       const timer = setTimeout(() => ws.close(UNAUTHORIZED), deps.helloTimeoutMs ?? 5_000);
       timer.unref();
@@ -93,11 +100,17 @@ export async function startCoeditSocket(deps: CoeditSocketDeps): Promise<CoeditS
           typeof (hello as { secret?: unknown }).secret === "string"
             ? (hello as { secret: string }).secret
             : undefined;
+        pending.delete(ws);
         if (given === undefined || !timingSafeEqual(digest(given), want)) {
           deps.log?.("coedit socket: refused a client with a wrong secret");
           ws.close(UNAUTHORIZED);
           return;
         }
+        if (authed >= maxClients) {
+          ws.close(UNAUTHORIZED);
+          return;
+        }
+        authed++;
         ws.send(JSON.stringify({ t: "ready" }));
         handler = deps.onClient({
           send: (t) => {
@@ -109,6 +122,8 @@ export async function startCoeditSocket(deps: CoeditSocketDeps): Promise<CoeditS
       ws.on("close", () => {
         clearTimeout(timer);
         live.delete(ws);
+        pending.delete(ws);
+        if (handler !== undefined) authed--;
         handler?.closed();
         handler = undefined;
       });

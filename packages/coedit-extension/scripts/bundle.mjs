@@ -9,7 +9,8 @@ import { build } from "esbuild";
 import { buildVsix } from "../src/zip.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-const dist = join(root, "dist");
+// An output directory may be given (the vsix smoke test packs into a scratch dir).
+const dist = process.argv[2] ?? join(root, "dist");
 await mkdir(dist, { recursive: true });
 const coreCoedit = join(root, "..", "core", "src", "collab", "coedit.ts");
 const out = await build({

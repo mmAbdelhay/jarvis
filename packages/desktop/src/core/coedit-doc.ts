@@ -41,28 +41,91 @@ export function checkUpdate(update: Uint8Array): UpdateCheck {
 }
 
 /** Applies a checked update. Structs whose dependencies are missing are not kept waiting: a
- *  relay over ordered channels never produces them, so they are dropped and reported. */
+ *  relay over ordered channels never produces them, so they are dropped and reported. A throw
+ *  from Yjs is caught: the doc may then hold part of the update, and the caller must rebuild it
+ *  (`threw`). */
 export function applyChecked(
   doc: Y.Doc,
   update: Uint8Array,
   origin: unknown,
-): { pending: boolean } {
-  Y.applyUpdate(doc, update, origin);
+): { ok: true; pending: boolean } | { ok: false; threw: true } {
+  try {
+    Y.applyUpdate(doc, update, origin);
+  } catch {
+    return { ok: false, threw: true };
+  }
   const pending = doc.store.pendingStructs !== null || doc.store.pendingDs !== null;
   if (pending) {
     doc.store.pendingStructs = null;
     doc.store.pendingDs = null;
   }
-  return { pending };
+  return { ok: true, pending };
+}
+
+/** Bytes of a doc's full encoded state, or undefined when Yjs throws. */
+export function encodedSize(doc: Y.Doc): number | undefined {
+  try {
+    return Y.encodeStateAsUpdate(doc).byteLength;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Keeps an upper estimate of a doc's encoded size cheap: every update adds its own length,
+ *  and the exact size is measured only when the estimate nears the cap (or on `measure`). */
+export type SizeTracker = {
+  /** Room for `bytes` more under `cap`, measuring exactly when the estimate says no. */
+  fits(bytes: number, cap: number): boolean;
+  /** Call from the doc's "update" handler. */
+  grew(bytes: number): void;
+  measure(): number | undefined;
+  /** The exact size, measured by the caller. */
+  set(bytes: number): void;
+  readonly estimate: number;
+};
+
+export function sizeTracker(doc: Y.Doc): SizeTracker {
+  let est = encodedSize(doc) ?? 0;
+  return {
+    fits(bytes, cap) {
+      if (est + bytes <= cap) return true;
+      const exact = encodedSize(doc);
+      if (exact === undefined) return false;
+      est = exact;
+      return est + bytes <= cap;
+    },
+    grew(bytes) {
+      est += bytes;
+    },
+    measure() {
+      const exact = encodedSize(doc);
+      if (exact !== undefined) est = exact;
+      return exact;
+    },
+    set(bytes) {
+      est = bytes;
+    },
+    get estimate() {
+      return est;
+    },
+  };
+}
+
+/** A doc compacts when its history outweighs its text this many times (and the minimum). */
+export const COMPACT_RATIO = 4;
+export const COMPACT_MIN_BYTES = 64 * 1024;
+
+export function needsCompaction(encoded: number, textChars: number): boolean {
+  return encoded > COMPACT_MIN_BYTES && encoded > COMPACT_RATIO * Math.max(textChars, 1);
+}
+
+/** The Yjs client ids present in a doc (its state vector's keys). */
+export function clientsOf(doc: Y.Doc): Set<number> {
+  return new Set(doc.store.clients.keys());
 }
 
 export function textOf(doc: Y.Doc): Y.Text {
   return doc.getText(TEXT_KEY);
-}
-
-/** Room left under the doc cap for an update that inserts `inserted` characters. */
-export function fitsDocCap(doc: Y.Doc, inserted: number, updateBytes: number): boolean {
-  return textOf(doc).length + inserted + updateBytes <= COEDIT_MAX_DOC_BYTES;
 }
 
 export const toB64 = (u: Uint8Array): string => Buffer.from(u).toString("base64");
@@ -84,7 +147,7 @@ export function chunkUpdate(update: Uint8Array): UpChunk[] {
 
 /** Puts chunked `up` frames back together, per doc. Parts must arrive in order; anything else
  *  (a gap, a changed count, too many bytes) throws the partial update away. */
-export function createReassembler(): {
+export function createReassembler(maxBytes: number = COEDIT_MAX_DOC_BYTES): {
   push(doc: string, c: UpChunk): Uint8Array | undefined | "bad";
   clear(): void;
 } {
@@ -110,7 +173,7 @@ export function createReassembler(): {
       cur.parts.push(bytes);
       cur.bytes += bytes.byteLength;
       cur.next += 1;
-      if (cur.bytes > COEDIT_MAX_DOC_BYTES + COEDIT_CHUNK_BYTES) {
+      if (cur.bytes > maxBytes + COEDIT_CHUNK_BYTES) {
         open.delete(doc);
         return "bad";
       }

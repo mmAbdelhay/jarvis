@@ -52,6 +52,7 @@ const owned: CoeditStatus = {
         { login: "carol", state: "invited", color: 2 },
       ],
       conflicts: ["b.md"],
+      problems: [],
     },
   ],
   joined: [],
@@ -135,6 +136,17 @@ describe("Live session panel", () => {
     buttonNamed("End session").click();
     await flush();
     expect(api.coeditEnd).toHaveBeenCalledWith({ sid: "s1" });
+  });
+
+  it("says when the owner's own edits were not shared", async () => {
+    const first = owned.owned[0] as CoeditStatus["owned"][number];
+    const { api } = makeApi({
+      ...owned,
+      owned: [{ ...first, problems: [{ file: "src/a.ts", reason: "too-large" }] }],
+    });
+    dispose = renderCoeditPanel(root, api);
+    await flush();
+    expect(root.textContent).toContain("Your edits weren't shared: src/a.ts (too large)");
   });
 
   it("refuses to send an invite for something that is not a GitHub login", async () => {

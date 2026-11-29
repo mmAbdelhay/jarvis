@@ -12,7 +12,9 @@ afterEach(async () => {
   open = [];
 });
 
-async function server(opts: { helloTimeoutMs?: number } = {}) {
+async function server(
+  opts: { helloTimeoutMs?: number; maxClients?: number; maxPending?: number } = {},
+) {
   const dir = mkdtempSync(join(tmpdir(), "coedit-sock-"));
   const endpointFile = join(dir, "User", "globalStorage", "jarvis.jarvis-coedit", "endpoint.json");
   const got: string[] = [];
@@ -93,6 +95,35 @@ describe("coedit editor socket", () => {
     const { endpoint } = await server({ helloTimeoutMs: 50 });
     const ws = await connect(endpoint.port);
     expect(await closeOf(ws)).toBe(4401);
+  });
+
+  it("keeps unauthenticated sockets out of the editors' seats, under their own cap", async () => {
+    const { endpoint } = await server({ maxClients: 1 });
+    const idle = [
+      await connect(endpoint.port),
+      await connect(endpoint.port),
+      await connect(endpoint.port),
+    ];
+    const ws = await connect(endpoint.port);
+    const ready = firstMessage(ws);
+    ws.send(JSON.stringify({ t: "hello", secret: endpoint.secret }));
+    expect(JSON.parse(await ready)).toEqual({ t: "ready" });
+    // The only seat is taken: a further connection is refused even with room for a pending one.
+    await expect(connect(endpoint.port)).rejects.toThrow(/403/);
+    for (const s of idle) s.close();
+    ws.close();
+  });
+
+  it("refuses a fifth socket that has not said hello yet", async () => {
+    const { endpoint } = await server();
+    const idle = await Promise.all([1, 2, 3, 4].map(() => connect(endpoint.port)));
+    await expect(connect(endpoint.port)).rejects.toThrow(/403/);
+    const gone = closeOf(idle[0] as WebSocket);
+    idle[0]?.close();
+    await gone;
+    await new Promise((r) => setTimeout(r, 20));
+    const again = await connect(endpoint.port);
+    for (const s of [...idle, again]) s.close();
   });
 
   it("refuses a non-loopback Origin and a foreign Host header", async () => {

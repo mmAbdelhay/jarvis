@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
-import { createController } from "./controller.js";
+import { autoOpenRefused, createController } from "./controller.js";
 import { fakeVscode } from "./fake-vscode.js";
 import { chunkUpdate, fromB64, parseFromDaemon, toB64 } from "./frames.js";
 
@@ -340,5 +340,157 @@ describe("parseFromDaemon", () => {
   it("refuses non-JSON and unknown frames", () => {
     expect(parseFromDaemon("{")).toBeUndefined();
     expect(parseFromDaemon(JSON.stringify({ t: "invite", sid: SID }))).toBeUndefined();
+  });
+});
+
+const clientsIn = (sent: Frame[], doc?: string): Set<number> => {
+  const out = new Set<number>();
+  for (const f of sent) {
+    if (f.t !== "up" || (doc !== undefined && f.doc !== doc)) continue;
+    for (const s of Y.decodeUpdate(fromB64(String(f.d))).structs) out.add(s.id.client);
+  }
+  return out;
+};
+
+describe("controller (fix round)", () => {
+  it("authors every binding of one connection under one client id, also after a rebind", async () => {
+    const h = harness();
+    h.share("a.ts", "a\n");
+    h.share("b.ts", "b\n");
+    const a = h.vs.open("/p/a.ts", "a\n");
+    const b = h.vs.open("/p/b.ts", "b\n");
+    h.sessions("owner", "/p", ["a.ts", "b.ts"]);
+    await tick();
+    h.vs.type(a, 0, 0, "1");
+    h.vs.type(b, 0, 0, "2");
+    await tick();
+    h.vs.close(a);
+    const again = h.vs.open("/p/a.ts", h.text("a.ts") ?? "");
+    await tick();
+    h.vs.type(again, 0, 0, "3");
+    await tick();
+    expect(h.text("a.ts")).toBe("31a\n");
+    expect(h.text("b.ts")).toBe("2b\n");
+    expect(clientsIn(h.sent).size).toBe(1);
+  });
+
+  it("binds again under a fresh client id when the daemon resets a doc", async () => {
+    const h = harness();
+    h.share("a.ts", "hello\n");
+    const doc = h.vs.open("/p/a.ts", "hello\n");
+    h.sessions("owner", "/p", ["a.ts"]);
+    await tick();
+    h.vs.type(doc, 0, 0, "x");
+    await tick();
+    const before = clientsIn(h.sent);
+    // The daemon compacted: a new doc with the same text.
+    const fresh = new Y.Doc();
+    fresh.getText("t").insert(0, h.text("a.ts") ?? "");
+    h.server.set("a.ts", fresh);
+    const n = h.sent.length;
+    h.deliver({ t: "reset", sid: SID, doc: "a.ts" });
+    await tick();
+    expect(h.sent.slice(n).find((f) => f.t === "sv")).toMatchObject({ doc: "a.ts" });
+    h.vs.type(doc, 0, 0, "y");
+    await tick();
+    expect(h.text("a.ts")).toBe("yxhello\n");
+    const after = clientsIn(h.sent.slice(n));
+    expect(after.size).toBe(1);
+    expect([...after].some((id) => before.has(id))).toBe(false);
+  });
+
+  it("shows the daemon's refusal and stops sharing that file", async () => {
+    const h = harness();
+    h.share("a.ts", "hello\n");
+    const doc = h.vs.open("/p/a.ts", "hello\n");
+    h.sessions("owner", "/p", ["a.ts"]);
+    await tick();
+    h.deliver({ t: "error", sid: SID, doc: "a.ts", reason: "claims" });
+    await tick();
+    expect(h.vs.messages[0]).toMatchObject({ level: "error" });
+    expect(h.vs.messages[0]?.text).toContain("a.ts");
+    const n = h.sent.filter((f) => f.t === "up").length;
+    h.vs.type(doc, 0, 0, "x");
+    await tick();
+    expect(h.sent.filter((f) => f.t === "up").length).toBe(n);
+  });
+
+  it("does not open editor, CI or manifest files by itself as a participant", async () => {
+    const files = ["a.ts", ".vscode/tasks.json", ".github/workflows/ci.yml", "package.json"];
+    const h = harness({
+      files: Object.fromEntries(files.map((f) => [`/q/${f}`, "x\n"])),
+      folders: ["/q"],
+    });
+    for (const f of files) h.share(f, "x\n");
+    h.sessions("participant", "/q", files);
+    await tick(10);
+    expect(h.vs.docs.map((d) => d.uri.fsPath)).toEqual(["/q/a.ts"]);
+    expect(autoOpenRefused("sub/settings.json")).toBe(true);
+    expect(autoOpenRefused("src/github.ts")).toBe(false);
+  });
+
+  it("puts a participant's own file back after a save they did not confirm", async () => {
+    const h = harness({ files: { "/q/a.ts": "mine\n" }, folders: ["/q"] });
+    h.vs.disk.set("/q/a.ts", new TextEncoder().encode("mine\n"));
+    h.share("a.ts", "shared\n");
+    h.sessions("participant", "/q", ["a.ts"]);
+    await tick(10);
+    const doc = h.vs.docs[0];
+    if (doc === undefined) throw new Error("not opened");
+    expect(doc.getText()).toBe("shared\n");
+    h.vs.answers.push(undefined);
+    await h.vs.save(doc);
+    await tick();
+    expect(h.vs.messages.map((m) => m.level)).toEqual(["warning", "info"]);
+    expect(new TextDecoder().decode(h.vs.disk.get("/q/a.ts"))).toBe("mine\n");
+    const n = h.sent.filter((f) => f.t === "up").length;
+    h.vs.type(doc, 0, 0, "z");
+    await tick();
+    expect(h.sent.filter((f) => f.t === "up").length).toBe(n);
+  });
+
+  it("keeps a confirmed save and asks only once per binding; owners are never asked", async () => {
+    const h = harness({ files: { "/q/a.ts": "mine\n" }, folders: ["/q"] });
+    h.vs.disk.set("/q/a.ts", new TextEncoder().encode("mine\n"));
+    h.share("a.ts", "shared\n");
+    h.sessions("participant", "/q", ["a.ts"]);
+    await tick(10);
+    const doc = h.vs.docs[0];
+    if (doc === undefined) throw new Error("not opened");
+    h.vs.answers.push("Keep it on my disk");
+    await h.vs.save(doc);
+    await tick();
+    await h.vs.save(doc, 2);
+    await tick();
+    expect(h.vs.messages.map((m) => m.level)).toEqual(["warning"]);
+    expect(new TextDecoder().decode(h.vs.disk.get("/q/a.ts"))).toBe("shared\n");
+    h.vs.type(doc, 0, 0, "z");
+    await tick();
+    expect(h.text("a.ts")).toBe("zshared\n");
+
+    const o = harness();
+    o.share("b.ts", "b\n");
+    const ob = o.vs.open("/p/b.ts", "b\n");
+    o.sessions("owner", "/p", ["b.ts"]);
+    await tick();
+    await o.vs.save(ob);
+    expect(o.vs.messages).toEqual([]);
+  });
+});
+
+describe("parseFromDaemon (fix round)", () => {
+  it("accepts reset and strict error frames only", () => {
+    const reset = { t: "reset", sid: SID, doc: "a.ts" };
+    expect(parseFromDaemon(JSON.stringify(reset))).toEqual(reset);
+    const err = { t: "error", sid: SID, doc: "a.ts", reason: "too-large" };
+    expect(parseFromDaemon(JSON.stringify(err))).toEqual(err);
+    for (const bad of [
+      { ...err, reason: "<b>x</b>" },
+      { ...err, doc: "../x" },
+      { ...err, extra: 1 },
+      { t: "error", sid: SID, doc: "a.ts" },
+    ]) {
+      expect(parseFromDaemon(JSON.stringify(bad))).toBeUndefined();
+    }
   });
 });

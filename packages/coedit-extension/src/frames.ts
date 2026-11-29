@@ -3,9 +3,9 @@
 import {
   COEDIT_CHUNK_BYTES,
   COEDIT_MAX_CHUNKS,
-  COEDIT_MAX_DOC_BYTES,
   COEDIT_MAX_FILES,
   COEDIT_MAX_PEOPLE,
+  COEDIT_MAX_SYNC_BYTES,
   type CoeditFrame,
   type CoeditPeer,
   parseCoeditFrame,
@@ -24,7 +24,12 @@ export type EditorSession = {
 export type FromDaemon =
   | { t: "ready" }
   | { t: "sessions"; sessions: EditorSession[] }
-  | Extract<CoeditFrame, { t: "up" | "cur" | "end" }>;
+  | Extract<CoeditFrame, { t: "up" | "cur" | "end" | "reset" }>
+  /** The daemon did not take this editor's edit to `doc` (it stays unshared). */
+  | { t: "error"; sid: string; doc: string; reason: EditRefusal };
+
+export type EditRefusal = "too-large" | "claims" | "refused" | "error";
+const REFUSALS: readonly string[] = ["too-large", "claims", "refused", "error"];
 
 const MAX_SESSIONS = 16;
 const MAX_ROOT_CHARS = 4096;
@@ -84,8 +89,18 @@ export function parseFromDaemon(text: string): FromDaemon | undefined {
     }
     return { t: "sessions", sessions: out };
   }
+  if (o.t === "error") {
+    const keys = Object.keys(o);
+    if (keys.length !== 4 || !["t", "sid", "doc", "reason"].every((k) => k in o)) return undefined;
+    if (typeof o.sid !== "string" || !SID.test(o.sid)) return undefined;
+    if (!validateSharedPath(o.doc).ok || typeof o.reason !== "string") return undefined;
+    if (!REFUSALS.includes(o.reason)) return undefined;
+    return { t: "error", sid: o.sid, doc: o.doc as string, reason: o.reason as EditRefusal };
+  }
   const f = parseCoeditFrame(text);
-  return f !== undefined && (f.t === "up" || f.t === "cur" || f.t === "end") ? f : undefined;
+  return f !== undefined && (f.t === "up" || f.t === "cur" || f.t === "end" || f.t === "reset")
+    ? f
+    : undefined;
 }
 
 export const toB64 = (u: Uint8Array): string => Buffer.from(u).toString("base64");
@@ -104,7 +119,8 @@ export function chunkUpdate(update: Uint8Array): UpChunk[] {
   return out;
 }
 
-/** Joins chunked `up` frames per doc key; a gap or an oversized total drops the partial. */
+/** Joins chunked `up` frames per doc key; a gap or an oversized total drops the partial. A full
+ *  state may exceed the 4 MiB edit cap, so the sanity cap is COEDIT_MAX_SYNC_BYTES. */
 export function createReassembler(): { push(key: string, c: UpChunk): Uint8Array | undefined } {
   const open = new Map<string, { of: number; parts: Uint8Array[]; bytes: number }>();
   return {
@@ -126,7 +142,7 @@ export function createReassembler(): { push(key: string, c: UpChunk): Uint8Array
       }
       cur.parts.push(bytes);
       cur.bytes += bytes.byteLength;
-      if (cur.bytes > COEDIT_MAX_DOC_BYTES + COEDIT_CHUNK_BYTES) {
+      if (cur.bytes > COEDIT_MAX_SYNC_BYTES + COEDIT_CHUNK_BYTES) {
         open.delete(key);
         return undefined;
       }

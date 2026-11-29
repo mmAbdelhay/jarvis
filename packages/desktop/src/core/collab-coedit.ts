@@ -16,10 +16,12 @@ import type { Stats } from "node:fs";
 import { lstat, readFile, realpath } from "node:fs/promises";
 import { isAbsolute, relative, sep } from "node:path";
 import {
+  COEDIT_MAX_DOC_BYTES,
   COEDIT_MAX_FILES,
   COEDIT_MAX_FRAME_BYTES,
   COEDIT_MAX_FRAMES_PER_SEC,
   COEDIT_MAX_PEOPLE,
+  COEDIT_MAX_SYNC_BYTES,
   COEDIT_WRITE_DEBOUNCE_MS,
   type CoeditFrame,
   type CoeditParticipant,
@@ -44,11 +46,15 @@ import {
   applyChecked,
   checkUpdate,
   chunkUpdate,
+  clientsOf,
   createReassembler,
-  fitsDocCap,
   fromB64,
   minimalReplace,
+  needsCompaction,
+  type SizeTracker,
+  sizeTracker,
   textOf,
+  toB64,
 } from "./coedit-doc.js";
 
 export const COEDIT_LABEL = "coedit";
@@ -65,6 +71,13 @@ const MAX_INVITATIONS = 8;
 const JOIN_TIMEOUT_MS = 20_000;
 /** The owner relays for up to four people, so its frames may come four times as fast. */
 const OWNER_FRAMES_PER_SEC = COEDIT_MAX_FRAMES_PER_SEC * COEDIT_MAX_PEOPLE;
+/** Cursor frames one person (or one editor) may send a second; the rest are dropped. */
+const CURSORS_PER_SEC = 20;
+/** A person may ask for one doc's state once a second. */
+const SV_INTERVAL_MS = 1_000;
+/** One invitation notification per contact in this window; repeats for a session never notify. */
+const INVITE_NOTIFY_MS = 30_000;
+const MAX_INVITE_NOTES = 256;
 
 export type CoeditFs = {
   realpath(p: string): Promise<string>;
@@ -103,6 +116,8 @@ export type CoeditDeps = {
   log?(line: string): void;
 };
 
+/** Why the owner's own edit could not be shared. */
+export type EditRefusal = "too-large" | "claims" | "refused" | "error";
 export type CoeditOwnedStatus = {
   sid: string;
   project: string;
@@ -111,6 +126,8 @@ export type CoeditOwnedStatus = {
   participants: CoeditParticipant[];
   /** Shared files changed on disk outside the session (merged, or no longer saved). */
   conflicts: string[];
+  /** Shared files where an edit made in this laptop's editor was refused (not shared). */
+  problems: { file: string; reason: EditRefusal }[];
 };
 export type CoeditJoinedStatus = {
   sid: string;
@@ -166,6 +183,7 @@ export type JoinReason =
   | "not-invited"
   | "no-role"
   | "full"
+  | "mismatch"
   | "unknown";
 
 /** One local editor connection (already authenticated by the socket). */
@@ -200,6 +218,7 @@ type EditorConn = {
   cursors: Set<string>;
   reasm: ReturnType<typeof createReassembler>;
   open: string[];
+  cursors20: CoeditRateLimiter;
 };
 
 type OwnedDoc = {
@@ -214,9 +233,25 @@ type OwnedDoc = {
   timer?: ReturnType<typeof setTimeout>;
   dirtySince?: number;
   chain: Promise<void>;
+  size: SizeTracker;
+  /** The last encoded state known to be good (load, rebuild, each poll tick). */
+  good: Uint8Array;
+  goodStale: boolean;
+  /** Yjs client ids of earlier lineages of this doc: updates still using them are stale. */
+  retired: Set<number>;
 };
 
-type Person = { login: string; mbox: string; reasm: ReturnType<typeof createReassembler> };
+type Person = {
+  login: string;
+  mbox: string;
+  reasm: ReturnType<typeof createReassembler>;
+  /** Doc -> when this person last asked for its state. */
+  svAt: Map<string, number>;
+  cursors: CoeditRateLimiter;
+};
+
+/** Who introduced a Yjs client id; `via` is the local editor connection for the owner's own. */
+type Claim = { login: string; via?: EditorConn; released: boolean };
 
 type Owned = {
   session: CoeditSession;
@@ -228,9 +263,10 @@ type Owned = {
   people: Map<string, Person>;
   /** Mailbox of every invited or joined login. */
   mboxes: Map<string, string>;
-  /** Yjs client id -> the login that introduced it. */
-  claims: Map<number, string>;
+  /** Yjs client id -> who introduced it. Released claims stay owned but no longer count. */
+  claims: Map<number, Claim>;
   conflicts: Set<string>;
+  problems: Map<string, EditRefusal>;
   poll?: ReturnType<typeof setInterval>;
   ended: boolean;
 };
@@ -245,6 +281,8 @@ type Invitation = {
   expiresAt: number;
 };
 
+type JoinedDoc = { doc: Y.Doc; size: SizeTracker; retired: Set<number> };
+
 /** A session we joined as a participant: docs mirrored from the owner, never written to disk. */
 type Joined = {
   sid: string;
@@ -257,7 +295,7 @@ type Joined = {
   files: string[];
   color: number;
   peers: CoeditPeer[];
-  docs: Map<string, Y.Doc>;
+  docs: Map<string, JoinedDoc>;
   /** Docs whose initial state has arrived. */
   ready: Set<string>;
   reasm: ReturnType<typeof createReassembler>;
@@ -266,6 +304,9 @@ type Joined = {
   settle?: (r: { ok: true } | { ok: false; reason: JoinReason }) => void;
   timer?: ReturnType<typeof setTimeout>;
 };
+
+const sameFiles = (a: readonly string[], b: readonly string[]): boolean =>
+  a.length === b.length && [...a].sort().join("\0") === [...b].sort().join("\0");
 
 const LOAD = Symbol("load");
 const FROM_OWNER = Symbol("owner");
@@ -303,6 +344,9 @@ export function createCoedit(deps: CoeditDeps): Coedit {
   const attached = new WeakSet<PeerLink>();
   /** Frames from each contact's mailbox to our owned sessions. */
   const inbound = new Map<string, CoeditRateLimiter>();
+  /** Invitation notifications already shown: per (contact, session), and per contact's last. */
+  const invitesNoted = new Set<string>();
+  const inviteNotedAt = new Map<string, number>();
   let closed = false;
 
   // ---- plumbing ----
@@ -331,6 +375,11 @@ export function createCoedit(deps: CoeditDeps): Coedit {
     } catch {
       // A dead editor socket is cleaned up by its close.
     }
+  }
+
+  /** Tells a local editor its edit to `doc` was not taken (it shows the error and unbinds). */
+  function refuseEditor(conn: EditorConn, sid: string, doc: string, reason: EditRefusal): void {
+    sendEditor(conn, { t: "error", sid, doc, reason });
   }
 
   const upFrames = (sid: string, doc: string, update: Uint8Array): CoeditFrame[] =>
@@ -509,52 +558,73 @@ export function createCoedit(deps: CoeditDeps): Coedit {
       );
   }
 
-  /** Reads the file when it changed since we last saw it; false when it is gone. */
-  async function readDisk(o: Owned, od: OwnedDoc): Promise<boolean> {
+  const insideRoot = (o: Owned, real: string): boolean => {
+    const inside = relative(o.rootReal, real);
+    return inside !== "" && !inside.startsWith("..") && !isAbsolute(inside);
+  };
+
+  /** True while the shared path still resolves to exactly the file loaded at start, inside the
+   *  project: a parent directory swapped for a symlink makes it gone, never read through. */
+  async function stillResolves(o: Owned, od: OwnedDoc): Promise<boolean> {
+    let real: string;
+    try {
+      real = await fs.realpath(od.abs);
+    } catch (e) {
+      if (errCode(e) === "ENOENT") markGone(o, od, "was deleted");
+      return false;
+    }
+    if (real !== od.abs || !insideRoot(o, real)) {
+      markGone(o, od, "was moved");
+      return false;
+    }
+    return true;
+  }
+
+  /** Reads the file when it changed since we last saw it. Returns its current stat, or
+   *  undefined when it is gone or could not be checked. */
+  async function readDisk(
+    o: Owned,
+    od: OwnedDoc,
+  ): Promise<Awaited<ReturnType<CoeditFs["lstat"]>> | undefined> {
+    if (od.gone || !(await stillResolves(o, od))) return undefined;
     let st: Awaited<ReturnType<CoeditFs["lstat"]>>;
     try {
       st = await fs.lstat(od.abs);
     } catch (e) {
       if (errCode(e) === "ENOENT") markGone(o, od, "was deleted");
-      return false;
+      return undefined;
     }
     if (!st.isFile() || st.isSymbolicLink()) {
       markGone(o, od, "was replaced");
-      return false;
+      return undefined;
     }
-    if (st.mtimeMs === od.stat.mtimeMs && st.size === od.stat.size) return true;
+    if (st.mtimeMs === od.stat.mtimeMs && st.size === od.stat.size) return st;
     let bytes: Uint8Array;
     try {
       bytes = await fs.readFile(od.abs);
     } catch {
-      return false;
+      return undefined;
     }
-    if (od.gone) return false;
+    if (od.gone) return undefined;
     if (textFileRejection(bytes) !== undefined) {
       markGone(o, od, "stopped being a shareable text file");
-      return false;
+      return undefined;
     }
     od.stat = { mtimeMs: st.mtimeMs, size: st.size };
     mergeDisk(o, od, new TextDecoder().decode(bytes));
-    return true;
+    return st;
   }
 
   async function writeNow(o: Owned, od: OwnedDoc): Promise<void> {
     if (od.gone) return;
-    if (!(await readDisk(o, od))) return;
+    const before = await readDisk(o, od);
+    if (before === undefined) return;
+    // The file's own mode as it is now (chmod during the session is kept).
+    od.mode = before.mode & 0o777;
     const text = textOf(od.doc).toString();
     if (text === od.lastDisk) return;
-    // The path must still resolve to itself inside the project (no directory swapped for a link).
-    let real: string;
-    try {
-      real = await fs.realpath(od.abs);
-    } catch {
-      return markGone(o, od, "was moved");
-    }
-    const inside = relative(o.rootReal, real);
-    if (real !== od.abs || inside.startsWith("..") || isAbsolute(inside)) {
-      return markGone(o, od, "was moved");
-    }
+    // Checked again right before the write: no directory swapped for a link since the read.
+    if (!(await stillResolves(o, od))) return;
     try {
       await fs.writeAtomic(od.abs, text, od.mode);
       od.lastDisk = text;
@@ -588,7 +658,20 @@ export function createCoedit(deps: CoeditDeps): Coedit {
 
   // ---- owner: relay ----
 
+  /** A joined person whose contact changed mailbox (or stopped being active) loses the seat:
+   *  nothing more is relayed to the old mailbox. */
+  function seated(o: Owned, p: Person): boolean {
+    const c = deps.store.contact(p.login);
+    if (c?.state === "active" && c.mbox === p.mbox) return true;
+    queueMicrotask(() => {
+      if (o.people.get(p.login) === p) dropSeat(o, p.login);
+    });
+    return false;
+  }
+
   function onOwnedUpdate(o: Owned, od: OwnedDoc, update: Uint8Array, origin: unknown): void {
+    od.size.grew(update.byteLength);
+    od.goodStale = true;
     if (o.ended) return;
     const k = key(o.session.sid, od.rel);
     const frames = upFrames(o.session.sid, od.rel, update);
@@ -596,7 +679,7 @@ export function createCoedit(deps: CoeditDeps): Coedit {
       if (conn !== origin && conn.subs.has(k)) for (const f of frames) sendEditor(conn, f);
     }
     for (const p of o.people.values()) {
-      if (p !== origin) for (const f of frames) sendLink(p.mbox, f);
+      if (p !== origin && seated(o, p)) for (const f of frames) sendLink(p.mbox, f);
     }
     if (origin !== LOAD) scheduleWrite(o, od);
   }
@@ -604,7 +687,7 @@ export function createCoedit(deps: CoeditDeps): Coedit {
   function relayCursor(o: Owned, frame: CoeditFrame & { t: "cur" }, from: unknown): void {
     const k = key(o.session.sid, frame.doc);
     for (const conn of editors) if (conn !== from && conn.subs.has(k)) sendEditor(conn, frame);
-    for (const p of o.people.values()) if (p !== from) sendLink(p.mbox, frame);
+    for (const p of o.people.values()) if (p !== from && seated(o, p)) sendLink(p.mbox, frame);
   }
 
   function broadcastPeers(o: Owned): void {
@@ -620,7 +703,7 @@ export function createCoedit(deps: CoeditDeps): Coedit {
     o.mboxes.delete(login);
     const person = o.people.get(login);
     o.people.delete(login);
-    for (const [id, who] of o.claims) if (who === login) o.claims.delete(id);
+    for (const [id, claim] of o.claims) if (claim.login === login) o.claims.delete(id);
     if (reason !== undefined && mbox !== undefined) {
       sendLink(mbox, { t: "kicked", sid: o.session.sid, reason });
     }
@@ -628,29 +711,136 @@ export function createCoedit(deps: CoeditDeps): Coedit {
     changed();
   }
 
-  /** Applies an update from `login` (a participant, or the owner's own editor). */
+  function newOwnedDoc(o: Owned, od: OwnedDoc, build: (doc: Y.Doc) => void): Y.Doc {
+    const doc = new Y.Doc();
+    build(doc);
+    o.claims.set(doc.clientID, { login: o.session.owner, released: false });
+    doc.on("update", (u: Uint8Array, origin: unknown) => onOwnedUpdate(o, od, u, origin));
+    return doc;
+  }
+
+  /** Replaces a doc with a fresh one holding `from` (its text, to drop history; or the last good
+   *  state, after Yjs threw). Everyone who has the doc is told to drop theirs: participants get
+   *  the new full state right behind the `reset`, local editors ask again with `sv`. Updates
+   *  still made against the old doc carry retired client ids and are dropped as stale. */
+  function rebuild(o: Owned, od: OwnedDoc, from: "text" | "good"): void {
+    const old = od.doc;
+    let text: string;
+    try {
+      text = textOf(old).toString();
+    } catch {
+      text = od.lastDisk;
+    }
+    for (const id of clientsOf(old)) od.retired.add(id);
+    let doc: Y.Doc | undefined;
+    if (from === "good") {
+      try {
+        doc = newOwnedDoc(o, od, (d) => Y.applyUpdate(d, od.good, LOAD));
+      } catch {
+        doc = undefined;
+      }
+    }
+    doc ??= newOwnedDoc(o, od, (d) => d.transact(() => textOf(d).insert(0, text), LOAD));
+    od.doc = doc;
+    old.destroy();
+    for (const id of clientsOf(doc)) od.retired.delete(id);
+    od.size = sizeTracker(doc);
+    od.good = Y.encodeStateAsUpdate(doc);
+    od.goodStale = false;
+    const sid = o.session.sid;
+    const k = key(sid, od.rel);
+    for (const conn of editors) {
+      if (!conn.subs.delete(k)) continue;
+      conn.reasm.clear();
+      sendEditor(conn, { t: "reset", sid, doc: od.rel });
+    }
+    const frames = upFrames(sid, od.rel, od.good);
+    for (const p of o.people.values()) {
+      if (!seated(o, p)) continue;
+      sendLink(p.mbox, { t: "reset", sid, doc: od.rel });
+      for (const f of frames) sendLink(p.mbox, f);
+    }
+    if (textOf(doc).toString() !== text) scheduleWrite(o, od);
+    log(from === "text" ? `compacted ${od.rel}` : `restored ${od.rel} after a bad update`);
+  }
+
+  /** Each poll tick: remember the doc as good, or compact it when history dominates. */
+  function maintain(o: Owned, od: OwnedDoc): void {
+    if (od.gone || o.ended || !od.goodStale) return;
+    let enc: Uint8Array;
+    try {
+      enc = Y.encodeStateAsUpdate(od.doc);
+    } catch {
+      rebuild(o, od, "good");
+      return;
+    }
+    od.size.set(enc.byteLength);
+    if (needsCompaction(enc.byteLength, textOf(od.doc).length)) {
+      rebuild(o, od, "text");
+      return;
+    }
+    od.good = enc;
+    od.goodStale = false;
+  }
+
+  type ApplyResult = "ok" | "stale" | EditRefusal | "threw";
+
+  /** Applies an update from `login` (a participant, or the owner's own editor via `conn`). */
   function applyFrom(
     o: Owned,
     od: OwnedDoc,
     bytes: Uint8Array,
     login: string,
     origin: unknown,
-  ): boolean {
+    conn?: EditorConn,
+  ): ApplyResult {
     const check = checkUpdate(bytes);
-    if (!check.ok) return false;
+    if (!check.ok) return "refused";
+    for (const id of check.clients) if (od.retired.has(id)) return "stale";
     let mine = 0;
-    for (const [, who] of o.claims) if (who === login) mine++;
+    for (const claim of o.claims.values()) if (claim.login === login && !claim.released) mine++;
     for (const id of check.clients) {
-      const who = o.claims.get(id);
-      if (who !== undefined && who !== login) return false;
-      if (who === undefined) {
-        if (++mine > MAX_CLAIMS_PER_PERSON) return false;
+      const claim = o.claims.get(id);
+      if (claim !== undefined && claim.login !== login) return "claims";
+      if (claim === undefined || claim.released) {
+        if (++mine > MAX_CLAIMS_PER_PERSON) return "claims";
       }
     }
-    if (!fitsDocCap(od.doc, check.inserted, bytes.byteLength)) return false;
-    for (const id of check.clients) if (!o.claims.has(id)) o.claims.set(id, login);
-    if (applyChecked(od.doc, bytes, origin).pending) log("dropped an update with missing history");
-    return true;
+    if (!od.size.fits(bytes.byteLength, COEDIT_MAX_DOC_BYTES)) return "too-large";
+    for (const id of check.clients) {
+      const claim = o.claims.get(id);
+      if (claim === undefined || claim.released) {
+        o.claims.set(
+          id,
+          conn === undefined ? { login, released: false } : { login, via: conn, released: false },
+        );
+      }
+    }
+    const r = applyChecked(od.doc, bytes, origin);
+    if (!r.ok) {
+      rebuild(o, od, "good");
+      return "threw";
+    }
+    if (r.pending) log("dropped an update with missing history");
+    // The estimate is an upper bound; past the cap, measure, and undo the update when it is over.
+    if (od.size.estimate > COEDIT_MAX_DOC_BYTES) {
+      const exact = od.size.measure();
+      if (exact === undefined || exact > COEDIT_MAX_DOC_BYTES) {
+        rebuild(o, od, "good");
+        return "too-large";
+      }
+    }
+    return "ok";
+  }
+
+  /** The full state of a doc, rebuilding it from the last good state when Yjs throws. */
+  function fullState(o: Owned, od: OwnedDoc): Uint8Array {
+    try {
+      return Y.encodeStateAsUpdate(od.doc);
+    } catch {
+      rebuild(o, od, "good");
+      return od.good;
+    }
   }
 
   function handleOwned(o: Owned, link: PeerLink, c: Contact, f: CoeditFrame): void {
@@ -658,6 +848,8 @@ export function createCoedit(deps: CoeditDeps): Coedit {
     const sid = o.session.sid;
     const role = roleFor(c, o.session.projectKey);
     if (f.t === "join") {
+      // A repeated join from the same seat gets nothing: no second full state, no notification.
+      if (o.people.get(login)?.mbox === link.remote.mbox) return;
       const r = o.session.join(login, role);
       if (!r.ok) {
         link.channel(COEDIT_LABEL).send(JSON.stringify({ t: "denied", sid, reason: r.reason }));
@@ -668,7 +860,13 @@ export function createCoedit(deps: CoeditDeps): Coedit {
         dropSeat(o, login);
         return;
       }
-      const person: Person = { login, mbox: link.remote.mbox, reasm: createReassembler() };
+      const person: Person = {
+        login,
+        mbox: link.remote.mbox,
+        reasm: createReassembler(),
+        svAt: new Map(),
+        cursors: createCoeditRateLimiter({ perSec: CURSORS_PER_SEC }),
+      };
       o.people.set(login, person);
       sendLink(person.mbox, {
         t: "joined",
@@ -678,8 +876,7 @@ export function createCoedit(deps: CoeditDeps): Coedit {
         peers: ownedPeers(o),
       });
       for (const od of o.docs.values()) {
-        for (const fr of upFrames(sid, od.rel, Y.encodeStateAsUpdate(od.doc)))
-          sendLink(person.mbox, fr);
+        for (const fr of upFrames(sid, od.rel, fullState(o, od))) sendLink(person.mbox, fr);
       }
       broadcastPeers(o);
       deps.notify(`@${c.displayLogin} joined your live session`);
@@ -704,10 +901,16 @@ export function createCoedit(deps: CoeditDeps): Coedit {
       return;
     }
     if (f.t === "sv") {
+      const t = now();
+      const last = person.svAt.get(od.rel);
+      if (last !== undefined && t - last < SV_INTERVAL_MS) return;
+      person.svAt.set(od.rel, t);
       let diff: Uint8Array;
       try {
         diff = Y.encodeStateAsUpdate(od.doc, fromB64(f.d));
       } catch {
+        log(`refused a state vector from @${login}`);
+        dropSeat(o, login, "kicked");
         return;
       }
       for (const fr of upFrames(sid, od.rel, diff)) sendLink(person.mbox, fr);
@@ -716,13 +919,15 @@ export function createCoedit(deps: CoeditDeps): Coedit {
     if (f.t === "up") {
       const bytes = person.reasm.push(od.rel, f);
       if (bytes === undefined) return;
-      if (bytes === "bad" || !applyFrom(o, od, bytes, login, person)) {
-        log(`refused an update from @${login}`);
+      const r = bytes === "bad" ? "refused" : applyFrom(o, od, bytes, login, person);
+      if (r !== "ok" && r !== "stale") {
+        log(`refused an update from @${login} (${r})`);
         dropSeat(o, login, "kicked");
       }
       return;
     }
     if (f.who !== undefined || f.color !== undefined) return;
+    if (!person.cursors.take(now())) return;
     const color = o.session.participants().find((p) => p.login === login)?.color ?? 0;
     relayCursor(o, { t: "cur", sid, doc: f.doc, sel: f.sel, who: login, color }, person);
   }
@@ -771,6 +976,8 @@ export function createCoedit(deps: CoeditDeps): Coedit {
 
   function onInvite(c: Contact, f: CoeditFrame & { t: "invite" }): void {
     if (joinedSessions.has(f.sid)) return;
+    // Only someone we gave live-edit on that project may invite us to it.
+    if (decide(roleFor(c, f.project), "live-edit") !== "allow") return;
     pruneInvitations();
     invitations.delete(f.sid);
     invitations.set(f.sid, {
@@ -787,7 +994,15 @@ export function createCoedit(deps: CoeditDeps): Coedit {
       if (oldest === undefined) break;
       invitations.delete(oldest);
     }
-    deps.notify(`@${c.displayLogin} invited you to a live session on ${f.project}`);
+    const t = now();
+    const once = `${c.mbox}\0${f.sid}`;
+    const last = inviteNotedAt.get(c.mbox);
+    if (!invitesNoted.has(once) && (last === undefined || t - last >= INVITE_NOTIFY_MS)) {
+      if (invitesNoted.size >= MAX_INVITE_NOTES) invitesNoted.clear();
+      invitesNoted.add(once);
+      inviteNotedAt.set(c.mbox, t);
+      deps.notify(`@${c.displayLogin} invited you to a live session on ${f.project}`);
+    }
     changed();
   }
 
@@ -797,7 +1012,7 @@ export function createCoedit(deps: CoeditDeps): Coedit {
     j.state = "gone";
     clearTimeout(j.timer);
     joinedSessions.delete(j.sid);
-    for (const d of j.docs.values()) d.destroy();
+    for (const d of j.docs.values()) d.doc.destroy();
     j.reasm.clear();
     for (const conn of editors) {
       sendEditor(conn, { t: "end", sid: j.sid });
@@ -829,16 +1044,21 @@ export function createCoedit(deps: CoeditDeps): Coedit {
     switch (f.t) {
       case "joined": {
         if (j.state !== "joining") return;
+        // The files must be exactly the ones we were invited to.
+        if (!sameFiles(f.files, j.files)) {
+          sendLink(j.ownerMbox, { t: "leave", sid: j.sid });
+          j.state = "gone";
+          clearTimeout(j.timer);
+          joinedSessions.delete(j.sid);
+          j.settle?.({ ok: false, reason: "mismatch" });
+          changed();
+          return;
+        }
         j.state = "joined";
         clearTimeout(j.timer);
-        j.files = f.files;
         j.color = f.color;
         j.peers = f.peers;
-        for (const rel of f.files) {
-          const doc = new Y.Doc();
-          doc.on("update", (u: Uint8Array, origin: unknown) => onJoinedUpdate(j, rel, u, origin));
-          j.docs.set(rel, doc);
-        }
+        for (const rel of j.files) j.docs.set(rel, newJoinedDoc(j, rel));
         j.settle?.({ ok: true });
         if (isReady(j)) sessionsChanged();
         changed();
@@ -864,18 +1084,35 @@ export function createCoedit(deps: CoeditDeps): Coedit {
         sessionsChanged();
         changed();
         return;
+      case "reset": {
+        if (j.state !== "joined") return;
+        const jd = j.docs.get(f.doc);
+        if (jd === undefined) return;
+        // The owner rebuilt this doc; its new full state follows.
+        replaceJoinedDoc(j, f.doc, jd);
+        return;
+      }
       case "up": {
         if (j.state !== "joined") return;
-        const doc = j.docs.get(f.doc);
-        if (doc === undefined) return;
+        const jd = j.docs.get(f.doc);
+        if (jd === undefined) return;
         const bytes = j.reasm.push(f.doc, f);
         if (bytes === undefined) return;
         const check = bytes === "bad" ? undefined : checkUpdate(bytes);
-        if (bytes === "bad" || !check?.ok || !fitsDocCap(doc, check.inserted, bytes.byteLength)) {
+        // A full state from the owner may be larger than the edit cap: a sanity cap applies.
+        if (
+          bytes === "bad" ||
+          !check?.ok ||
+          !jd.size.fits(bytes.byteLength, COEDIT_MAX_SYNC_BYTES)
+        ) {
           log("refused an update from the owner");
           return;
         }
-        applyChecked(doc, bytes, FROM_OWNER);
+        if (!applyChecked(jd.doc, bytes, FROM_OWNER).ok) {
+          sendLink(j.ownerMbox, { t: "leave", sid: j.sid });
+          teardownJoined(j, `Left @${j.ownerDisplay}'s live session: it sent a broken update`);
+          return;
+        }
         const before = isReady(j);
         j.ready.add(f.doc);
         if (!before && isReady(j)) {
@@ -895,18 +1132,48 @@ export function createCoedit(deps: CoeditDeps): Coedit {
     }
   }
 
+  function newJoinedDoc(j: Joined, rel: string, retired = new Set<number>()): JoinedDoc {
+    const doc = new Y.Doc();
+    const jd: JoinedDoc = { doc, size: sizeTracker(doc), retired };
+    doc.on("update", (u: Uint8Array, origin: unknown) => {
+      jd.size.grew(u.byteLength);
+      onJoinedUpdate(j, rel, u, origin);
+    });
+    return jd;
+  }
+
+  /** Swaps a joined doc for an empty one and tells local editors to bind again. `resync` asks
+   *  the owner for the full state (after our own copy broke); after an owner's `reset` the
+   *  full state is already on its way. */
+  function replaceJoinedDoc(j: Joined, rel: string, old: JoinedDoc, resync = false): void {
+    const retired = new Set(old.retired);
+    if (!resync) for (const id of clientsOf(old.doc)) retired.add(id);
+    old.doc.destroy();
+    j.docs.set(rel, newJoinedDoc(j, rel, retired));
+    j.reasm.clear();
+    const k = key(j.sid, rel);
+    for (const conn of editors) {
+      if (!conn.subs.delete(k)) continue;
+      conn.reasm.clear();
+      sendEditor(conn, { t: "reset", sid: j.sid, doc: rel });
+    }
+    if (resync)
+      sendLink(j.ownerMbox, { t: "sv", sid: j.sid, doc: rel, d: toB64(new Uint8Array([0])) });
+  }
+
   function editorJoined(j: Joined, conn: EditorConn, f: CoeditFrame): void {
     if (j.state !== "joined") return;
     if (f.t !== "sv" && f.t !== "up" && f.t !== "cur") return;
-    const doc = j.docs.get(f.doc);
-    if (doc === undefined) return;
+    const jd = j.docs.get(f.doc);
+    if (jd === undefined) return;
     const k = key(j.sid, f.doc);
     if (f.t === "sv") {
       conn.subs.add(k);
       let diff: Uint8Array;
       try {
-        diff = Y.encodeStateAsUpdate(doc, fromB64(f.d));
+        diff = Y.encodeStateAsUpdate(jd.doc, fromB64(f.d));
       } catch {
+        conn.peer.close();
         return;
       }
       for (const fr of upFrames(j.sid, f.doc, diff)) sendEditor(conn, fr);
@@ -916,14 +1183,25 @@ export function createCoedit(deps: CoeditDeps): Coedit {
       const bytes = conn.reasm.push(k, f);
       if (bytes === undefined) return;
       const check = bytes === "bad" ? undefined : checkUpdate(bytes);
-      if (bytes === "bad" || !check?.ok || !fitsDocCap(doc, check.inserted, bytes.byteLength)) {
-        log("refused an update from the local editor");
+      if (!check?.ok) {
+        refuseEditor(conn, j.sid, f.doc, "refused");
         return;
       }
-      applyChecked(doc, bytes, conn);
+      for (const id of check.clients) if (jd.retired.has(id)) return;
+      if (!jd.size.fits((bytes as Uint8Array).byteLength, COEDIT_MAX_DOC_BYTES)) {
+        refuseEditor(conn, j.sid, f.doc, "too-large");
+        return;
+      }
+      if (!applyChecked(jd.doc, bytes as Uint8Array, conn).ok) {
+        // Our copy may hold part of the update: start it over from the owner's state.
+        log("a local editor update broke the doc; resyncing");
+        replaceJoinedDoc(j, f.doc, jd, true);
+        conn.peer.close();
+      }
       return;
     }
     if (f.who !== undefined || f.color !== undefined) return;
+    if (!conn.cursors20.take(now())) return;
     if (f.sel.length > 0) conn.cursors.add(k);
     else conn.cursors.delete(k);
     sendLink(j.ownerMbox, { t: "cur", sid: j.sid, doc: f.doc, sel: f.sel });
@@ -966,6 +1244,7 @@ export function createCoedit(deps: CoeditDeps): Coedit {
       try {
         diff = Y.encodeStateAsUpdate(od.doc, fromB64(f.d));
       } catch {
+        conn.peer.close();
         return;
       }
       for (const fr of upFrames(sid, f.doc, diff)) sendEditor(conn, fr);
@@ -974,12 +1253,23 @@ export function createCoedit(deps: CoeditDeps): Coedit {
     if (f.t === "up") {
       const bytes = conn.reasm.push(k, f);
       if (bytes === undefined) return;
-      if (bytes === "bad" || !applyFrom(o, od, bytes, o.session.owner, conn)) {
-        log("refused an update from the local editor");
+      const r = bytes === "bad" ? "refused" : applyFrom(o, od, bytes, o.session.owner, conn, conn);
+      if (r === "ok") {
+        if (o.problems.delete(od.rel)) changed();
+        return;
       }
+      if (r === "stale") return;
+      // The owner's own edit is never dropped silently: the editor and the panel both say so.
+      const reason: EditRefusal = r === "threw" ? "error" : r;
+      log(`refused an update from the local editor (${reason})`);
+      o.problems.set(od.rel, reason);
+      refuseEditor(conn, sid, od.rel, reason);
+      changed();
+      if (r === "threw") conn.peer.close();
       return;
     }
     if (f.who !== undefined || f.color !== undefined) return;
+    if (!conn.cursors20.take(now())) return;
     if (f.sel.length > 0) conn.cursors.add(k);
     else conn.cursors.delete(k);
     relayCursor(o, { t: "cur", sid, doc: f.doc, sel: f.sel, who: o.session.owner, color: 0 }, conn);
@@ -1048,6 +1338,7 @@ export function createCoedit(deps: CoeditDeps): Coedit {
           files: [...o.session.files],
           participants: o.session.participants(),
           conflicts: [...o.conflicts],
+          problems: [...o.problems].map(([file, reason]) => ({ file, reason })),
         })),
       joined: [...joinedSessions.values()]
         .filter((j) => j.state === "joined")
@@ -1134,9 +1425,14 @@ export function createCoedit(deps: CoeditDeps): Coedit {
             if (rel !== undefined && validateSharedPath(rel).ok) wanted.add(rel);
           }
         }
-        for (const rel of [...wanted].slice(0, COEDIT_MAX_FILES)) {
+        const seen = new Set<string>();
+        for (const rel of wanted) {
+          if (loaded.length >= COEDIT_MAX_FILES) break;
           const r = await loadFile(rootReal, rel);
-          if (r.ok) loaded.push(r);
+          if (r.ok && !seen.has(r.abs)) {
+            seen.add(r.abs);
+            loaded.push(r);
+          }
         }
         if (loaded.length === 0) return { ok: false, reason: "no-files" };
       } else {
@@ -1144,9 +1440,13 @@ export function createCoedit(deps: CoeditDeps): Coedit {
         if (unique.length === 0 || unique.length > COEDIT_MAX_FILES) {
           return { ok: false, reason: "no-files" };
         }
+        const seen = new Set<string>();
         for (const rel of unique) {
           const r = await loadFile(rootReal, rel);
           if (!r.ok) return { ok: false, reason: "file-refused", file: rel, why: r.why };
+          // Two names for one file (through a linked directory) would write it twice: one wins.
+          if (seen.has(r.abs)) continue;
+          seen.add(r.abs);
           loaded.push(r);
         }
       }
@@ -1173,28 +1473,33 @@ export function createCoedit(deps: CoeditDeps): Coedit {
         mboxes: new Map(),
         claims: new Map(),
         conflicts: new Set(),
+        problems: new Map(),
         ended: false,
       };
       for (const l of loaded) {
-        const doc = new Y.Doc();
-        const od: OwnedDoc = {
+        const od = {
           rel: l.rel,
           abs: l.abs,
-          doc,
           lastDisk: l.text,
           mode: l.mode,
           stat: l.stat,
           gone: false,
           chain: Promise.resolve(),
-        };
-        o.claims.set(doc.clientID, o.session.owner);
-        doc.on("update", (u: Uint8Array, origin: unknown) => onOwnedUpdate(o, od, u, origin));
-        doc.transact(() => textOf(doc).insert(0, l.text), LOAD);
+          retired: new Set<number>(),
+        } as Partial<OwnedDoc> as OwnedDoc;
+        od.doc = newOwnedDoc(o, od, (d) => d.transact(() => textOf(d).insert(0, l.text), LOAD));
+        od.size = sizeTracker(od.doc);
+        od.good = Y.encodeStateAsUpdate(od.doc);
+        od.goodStale = false;
         o.docs.set(l.rel, od);
       }
       o.poll = setInterval(() => {
         for (const od of o.docs.values()) {
-          if (!od.gone && !o.ended) void queue(od, async () => void (await readDisk(o, od)));
+          if (od.gone || o.ended) continue;
+          void queue(od, async () => {
+            await readDisk(o, od);
+            maintain(o, od);
+          });
         }
       }, pollMs);
       o.poll.unref?.();
@@ -1294,7 +1599,7 @@ export function createCoedit(deps: CoeditDeps): Coedit {
         peers: [],
         docs: new Map(),
         ready: new Set(),
-        reasm: createReassembler(),
+        reasm: createReassembler(COEDIT_MAX_SYNC_BYTES),
         limiter: createCoeditRateLimiter({ perSec: OWNER_FRAMES_PER_SEC }),
         state: "joining",
       };
@@ -1332,6 +1637,7 @@ export function createCoedit(deps: CoeditDeps): Coedit {
         cursors: new Set(),
         reasm: createReassembler(),
         open: [],
+        cursors20: createCoeditRateLimiter({ perSec: CURSORS_PER_SEC }),
       };
       editors.add(conn);
       sendEditor(conn, { t: "sessions", sessions: editorSessions() });
@@ -1355,6 +1661,10 @@ export function createCoedit(deps: CoeditDeps): Coedit {
         },
         closed() {
           if (!editors.delete(conn)) return;
+          // The client ids this editor introduced stay the owner's but stop counting.
+          for (const o of owned.values()) {
+            for (const claim of o.claims.values()) if (claim.via === conn) claim.released = true;
+          }
           for (const k of conn.cursors) {
             const [sid, doc] = k.split("\0") as [string, string];
             const o = owned.get(sid);

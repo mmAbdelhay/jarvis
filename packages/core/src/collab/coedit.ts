@@ -9,14 +9,17 @@ export const COEDIT_MAX_FILE_BYTES = 1024 * 1024;
 /** Whole JSON frame on the wire (PeerLink also closes a link above 256 KiB). */
 export const COEDIT_MAX_FRAME_BYTES = 256 * 1024;
 export const COEDIT_MAX_FRAMES_PER_SEC = 200;
+/** Encoded Yjs state of one shared doc (text plus history), checked after every update. */
 export const COEDIT_MAX_DOC_BYTES = 4 * 1024 * 1024;
+/** Sanity cap on a doc's full state as a participant receives it from the owner. */
+export const COEDIT_MAX_SYNC_BYTES = 16 * 1024 * 1024;
 /** People in one session, the owner included. */
 export const COEDIT_MAX_PEOPLE = 4;
 export const COEDIT_MAX_FILES = 64;
 export const COEDIT_WRITE_DEBOUNCE_MS = 300;
 /** Raw update bytes per `up` chunk (base64 adds a third; well under the frame cap). */
 export const COEDIT_CHUNK_BYTES = 128 * 1024;
-export const COEDIT_MAX_CHUNKS = Math.ceil(COEDIT_MAX_DOC_BYTES / COEDIT_CHUNK_BYTES) + 1;
+export const COEDIT_MAX_CHUNKS = Math.ceil(COEDIT_MAX_SYNC_BYTES / COEDIT_CHUNK_BYTES) + 1;
 export const COEDIT_MAX_SELECTIONS = 8;
 const MAX_PATH_CHARS = 512;
 const MAX_RELPOS_CHARS = 256;
@@ -159,6 +162,8 @@ export type CoeditFrame =
   | { t: "end"; sid: string }
   | { t: "peers"; sid: string; peers: CoeditPeer[] }
   | { t: "sv"; sid: string; doc: string; d: string }
+  /** Owner: this doc was rebuilt (compacted or restored); drop yours and ask again with `sv`. */
+  | { t: "reset"; sid: string; doc: string }
   | { t: "up"; sid: string; doc: string; d: string; part?: number; of?: number }
   | { t: "cur"; sid: string; doc: string; sel: Selection[]; who?: string; color?: number };
 
@@ -257,6 +262,10 @@ export function parseCoeditFrame(text: string): CoeditFrame | undefined {
       if (!keysAre(o, ["t", "sid", "reason"]) || typeof o.reason !== "string") return undefined;
       return KICK.includes(o.reason)
         ? { t: "kicked", sid, reason: o.reason as KickReason }
+        : undefined;
+    case "reset":
+      return keysAre(o, ["t", "sid", "doc"]) && isDoc(o.doc)
+        ? { t: "reset", sid, doc: o.doc }
         : undefined;
     case "sv":
       if (!keysAre(o, ["t", "sid", "doc", "d"]) || !isDoc(o.doc)) return undefined;
