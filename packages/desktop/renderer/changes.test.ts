@@ -204,6 +204,7 @@ function stubJarvis(overrides: Partial<RendererApi>): RendererApi {
     collabAcceptInvite: vi.fn(async () => ({ ok: false as const, reason: "malformed" as const })),
     collabContacts: vi.fn(async () => []),
     collabSetRole: vi.fn(async () => {}),
+    collabProjects: vi.fn(async () => []),
     collabRemoveContact: vi.fn(async () => {}),
     collabBlock: vi.fn(async () => {}),
     collabRequests: vi.fn(async () => []),

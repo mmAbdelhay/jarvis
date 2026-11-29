@@ -72,7 +72,9 @@ import {
   ProviderStatusStore,
   SessionManager,
   greetingText,
+  projectKeyFromRemote,
   scanDirtyProjects,
+  type CollabProject,
 } from "@jarvis/core";
 import type { Session as CoreSession, TabKind, WorkspaceTab } from "@jarvis/core";
 import {
@@ -94,6 +96,7 @@ import {
   createFaviconStore,
   createFsImportDeps,
   createGitProvider,
+  gitOriginUrl,
   createHeadlampManager,
   defaultHeadlampBinary,
   defaultHistoryPath,
@@ -2068,6 +2071,18 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
 
   const dispatch = createDispatchTable({
     collab,
+    collabProjects: () =>
+      Promise.all(
+        Object.entries(config.projects).map(async ([name, path]): Promise<CollabProject> => {
+          try {
+            const remote = await gitOriginUrl(path);
+            const key = remote === undefined ? undefined : projectKeyFromRemote(remote);
+            return key === undefined ? { name } : { name, key };
+          } catch {
+            return { name };
+          }
+        }),
+      ),
     setup,
     orchestrator,
     sessionStore,
