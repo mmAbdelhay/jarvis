@@ -13,6 +13,11 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 // config instead of failing prebuild on a missing path.
 const GOOGLE_SERVICES_FILE = "./google-services.json";
 const HAS_GOOGLE_SERVICES = existsSync(join(HERE, "google-services.json"));
+// B2 Task 4: `collab.iosScreenShare` — the iOS ReplayKit screen-share
+// extension (plugins/ios-screen-share.cjs). Off unless the build sets
+// JARVIS_IOS_SCREEN_SHARE=1; it adds an app extension target and an app
+// group, so it needs those provisioned on the Apple developer account.
+const IOS_SCREEN_SHARE = process.env.JARVIS_IOS_SCREEN_SHARE === "1";
 
 // Shared by expo-audio / the infoPlist and the react-native-webrtc plugin
 // (B2 calls): that plugin overwrites both Info.plist keys from its own
@@ -136,6 +141,7 @@ const config: ExpoConfig = {
       "@config-plugins/react-native-webrtc",
       { cameraPermission: CAMERA_TEXT, microphonePermission: MICROPHONE_TEXT },
     ],
+    ["./plugins/ios-screen-share.cjs", { enabled: IOS_SCREEN_SHARE }],
   ],
   extra: {
     router: {
@@ -144,6 +150,8 @@ const config: ExpoConfig = {
     eas: {
       projectId: "508ab972-df39-4a66-958a-b998cd614d78",
     },
+    // Read at runtime by call-store.ts's screenShareSupported.
+    collab: { iosScreenShare: IOS_SCREEN_SHARE },
   },
   owner: "mmabdelhay",
 };

@@ -157,6 +157,8 @@ and dashboard store together. `e2e-session.test.ts` drives the real session stor
   WebRTC adapter; `native-webrtc.ts` (react-native-webrtc) and
   `app/call.tsx` are never run. Real media, ICE through NAT, the OS's
   camera/microphone prompts and Android screen capture are manual-pass only.
+  `ios-screen-share-plugin.test.ts` pins the iOS extension's Info.plist and
+  entitlements, but its Xcode target and Swift handler only build on a Mac.
 - Everything the desktop side's blind spots above already name — a real
   socket close code arriving from a real TLS stack, an app actually
   backgrounded and resumed, a phone on a real LAN reaching a real laptop —

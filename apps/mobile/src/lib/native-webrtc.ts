@@ -8,7 +8,13 @@ import type {
   MediaStreamTrack as RnMediaStreamTrack,
   RTCPeerConnection as RnPeerConnection,
 } from "react-native-webrtc";
-import type { CallMedia, RtcPeer, RtcStream, RtcTrack } from "./call-store";
+import {
+  type CallMedia,
+  type RtcPeer,
+  type RtcStream,
+  type RtcTrack,
+  screenShareSupported,
+} from "./call-store";
 
 declare function require(id: string): unknown;
 
@@ -93,9 +99,22 @@ function wrapPeer(pc: RnPeerConnection): RtcPeer {
   };
 }
 
-/** `platform` is react-native's Platform.OS. Screen share is Android only for
- *  now; iOS needs the ReplayKit extension (Task 4, behind collab.iosScreenShare). */
-export function createNativeCallMedia(platform: string): CallMedia {
+export type NativeCallMediaOptions = {
+  /** react-native's Platform.OS. */
+  platform: string;
+  /** Constants.expoConfig.extra — carries the `collab.iosScreenShare` build flag. */
+  extra: unknown;
+  /** iOS: opens the system broadcast picker (ScreenCapturePickerView). */
+  showBroadcastPicker?: () => void;
+};
+
+/** Screen share: Android through MediaProjection; iOS through the ReplayKit
+ *  extension (plugins/ios-screen-share.cjs), only in a build that has it. */
+export function createNativeCallMedia(options: NativeCallMediaOptions): CallMedia {
+  const { platform, extra, showBroadcastPicker } = options;
+  const canShare =
+    screenShareSupported(platform, extra) &&
+    (platform !== "ios" || showBroadcastPicker !== undefined);
   return {
     async getUserMedia(c) {
       const video = c.video === false ? false : { ...c.video, facingMode: "user" };
@@ -105,9 +124,13 @@ export function createNativeCallMedia(platform: string): CallMedia {
       })) as unknown as RtcStream;
     },
     async getDisplayMedia() {
-      return (await load().mediaDevices.getDisplayMedia()) as unknown as RtcStream;
+      const stream = (await load().mediaDevices.getDisplayMedia()) as unknown as RtcStream;
+      // iOS: the track is already listening for the extension; the user now
+      // picks "Jarvis" in the system sheet to start the broadcast.
+      if (platform === "ios") showBroadcastPicker?.();
+      return stream;
     },
-    canShareScreen: () => platform === "android",
+    canShareScreen: () => canShare,
     createPeer(iceServers) {
       const { RTCPeerConnection } = load();
       return wrapPeer(new RTCPeerConnection({ iceServers }));

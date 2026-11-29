@@ -13,6 +13,7 @@ import {
   type RtcPeer,
   type RtcStream,
   type RtcTrack,
+  screenShareSupported,
   VIDEO_HD,
   VIDEO_LOW,
 } from "./call-store";
@@ -327,6 +328,17 @@ async function inCall(opts: Parameters<typeof fakeMedia>[0] = {}) {
   await accepting;
   return env;
 }
+
+describe("screenShareSupported", () => {
+  it("is Android, or iOS only when the build turned the ReplayKit extension on", () => {
+    expect(screenShareSupported("android", undefined)).toBe(true);
+    expect(screenShareSupported("ios", undefined)).toBe(false);
+    expect(screenShareSupported("ios", { collab: { iosScreenShare: false } })).toBe(false);
+    expect(screenShareSupported("ios", { collab: { iosScreenShare: "true" } })).toBe(false);
+    expect(screenShareSupported("ios", { collab: { iosScreenShare: true } })).toBe(true);
+    expect(screenShareSupported("web", { collab: { iosScreenShare: true } })).toBe(false);
+  });
+});
 
 describe("parsing", () => {
   it("drops malformed events and caps SDP and ICE sizes", () => {

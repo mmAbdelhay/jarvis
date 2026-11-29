@@ -61,8 +61,12 @@ daemons only pass the setup messages, each signed by the device key.
   app to the background hangs up.
 - **Do not disturb** (the Calls settings section on the desktop, the switch on
   the phone's Calls screen) declines every ring as "unavailable".
-- Screen share works on the desktop and on Android. iOS needs the ReplayKit
-  broadcast extension (off by default).
+- Screen share works on the desktop and on Android. On iOS it needs the
+  ReplayKit broadcast extension, which is off by default (`collab.iosScreenShare`):
+  build with `JARVIS_IOS_SCREEN_SHARE=1`. That adds the extension target
+  `JarvisScreenShare` (`dev.jarvis.mobile.JarvisScreenShare`) and the app group
+  `group.dev.jarvis.mobile`, which must both be allowed on the Apple developer
+  account. **Share screen** then opens the system broadcast sheet; pick Jarvis.
 - `react-native-webrtc` is native code: the phone needs a new development
   build or EAS build before calls work; Expo Go cannot run it.
 

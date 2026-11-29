@@ -2,10 +2,14 @@
 // src/lib/call-store.ts (unit-tested); this file only draws its state and
 // forwards taps. Calls start only from a tap on this screen — never from a
 // route parameter or deep link. Leaving the screen hangs up (store.close).
+import Constants from "expo-constants";
 import { useFocusEffect } from "expo-router";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import {
   AppState,
+  findNodeHandle,
+  type HostComponent,
+  NativeModules,
   Platform,
   RefreshControl,
   ScrollView,
@@ -14,16 +18,26 @@ import {
   Text,
   TouchableOpacity,
   View,
+  type ViewProps,
 } from "react-native";
-import { RTCView } from "react-native-webrtc";
+import { RTCView, ScreenCapturePickerView } from "react-native-webrtc";
 import { WidePanel } from "@/components/WidePanel";
 import { WideShell } from "@/components/WideShell";
-import { type CallScreenState, createCallStore, END_KEY, type ActiveCall } from "@/lib/call-store";
+import {
+  type ActiveCall,
+  type CallScreenState,
+  createCallStore,
+  END_KEY,
+  screenShareSupported,
+} from "@/lib/call-store";
 import { type Language, t } from "@/lib/i18n";
 import { useLanguage } from "@/lib/language-context";
 import { createNativeCallMedia } from "@/lib/native-webrtc";
 import { useRpcClient } from "@/lib/rpc-context";
 import { theme } from "@/lib/theme";
+
+// Typed `HostComponent<unknown>` by the package; it is an RPSystemBroadcastPickerView.
+const BroadcastPicker = ScreenCapturePickerView as unknown as HostComponent<ViewProps>;
 
 export default function CallRoute() {
   const language = useLanguage();
@@ -39,11 +53,26 @@ export default function CallRoute() {
 function CallScreen() {
   const language = useLanguage();
   const client = useRpcClient();
-  const store = useMemo(
-    () =>
-      createCallStore({ client, media: createNativeCallMedia(Platform.OS), appState: AppState }),
-    [client],
-  );
+  const extra = Constants.expoConfig?.extra;
+  // iOS screen share (build flag collab.iosScreenShare): the ReplayKit
+  // broadcast is started from the system picker, opened through this view.
+  const iosPicker = Platform.OS === "ios" && screenShareSupported("ios", extra);
+  const pickerRef = useRef(null);
+  const store = useMemo(() => {
+    const showBroadcastPicker = () => {
+      const tag = findNodeHandle(pickerRef.current);
+      const manager = NativeModules.ScreenCapturePickerViewManager as
+        | { show(tag: number): void }
+        | undefined;
+      if (tag !== null) manager?.show(tag);
+    };
+    const media = createNativeCallMedia({
+      platform: Platform.OS,
+      extra,
+      ...(iosPicker ? { showBroadcastPicker } : {}),
+    });
+    return createCallStore({ client, media, appState: AppState });
+  }, [client, extra, iosPicker]);
   const [view, setView] = useState<CallScreenState>(store.get());
   const [refreshing, setRefreshing] = useState(false);
 
@@ -65,8 +94,15 @@ function CallScreen() {
     setTimeout(() => setRefreshing(false), 250);
   }, [store]);
 
+  const picker = iosPicker ? <BroadcastPicker ref={pickerRef} style={styles.picker} /> : null;
+
   if (view.active !== undefined) {
-    return <ActiveCallView active={view.active} state={view} language={language} store={store} />;
+    return (
+      <>
+        <ActiveCallView active={view.active} state={view} language={language} store={store} />
+        {picker}
+      </>
+    );
   }
 
   return (
@@ -292,5 +328,6 @@ const styles = StyleSheet.create({
   },
   buttonText: { color: theme.colors.primaryText, fontWeight: theme.font.weight.bold },
   disabled: { opacity: 0.4 },
+  picker: { width: 0, height: 0, opacity: 0 },
   error: { color: theme.colors.danger },
 });

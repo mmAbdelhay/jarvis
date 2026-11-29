@@ -81,13 +81,26 @@ export type IceServerConfig = { urls: string | string[]; username?: string; cred
 
 export type CallMedia = {
   getUserMedia(constraints: { audio: boolean; video: false | VideoQuality }): Promise<RtcStream>;
-  /** Android only (MediaProjection). */
+  /** Android: MediaProjection. iOS: the ReplayKit extension, only when the build has it. */
   getDisplayMedia(): Promise<RtcStream>;
   canShareScreen(): boolean;
   createPeer(iceServers: IceServerConfig[]): RtcPeer;
   newStream(tracks: RtcTrack[]): RtcStream;
   onEnded(track: RtcTrack, fn: () => void): void;
 };
+
+/** R-B2-3: Android always; iOS only in a build with `collab.iosScreenShare`
+ *  (app.config.ts `extra`), which adds the ReplayKit broadcast extension. */
+export function screenShareSupported(platform: string, extra: unknown): boolean {
+  if (platform === "android") return true;
+  if (platform !== "ios" || typeof extra !== "object" || extra === null) return false;
+  const collab = (extra as { collab?: unknown }).collab;
+  return (
+    typeof collab === "object" &&
+    collab !== null &&
+    (collab as { iosScreenShare?: unknown }).iosScreenShare === true
+  );
+}
 
 // ---- Wire shapes (mirroring collab-calls.ts) ----
 
