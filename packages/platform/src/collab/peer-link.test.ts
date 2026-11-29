@@ -7,7 +7,8 @@ import {
   formatEnvelope,
   parseEnvelope,
 } from "@jarvis/wire";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { RTCPeerConnection } from "werift";
 import { type DeviceKey, loadOrCreateDeviceKey } from "./device-key.js";
 import { createPeerLinks, type PeerLink, type PeerLinks } from "./peer-link.js";
 import { createRendezvousClient, type RendezvousClient } from "./rendezvous-client.js";
@@ -78,6 +79,25 @@ const spy = (inner: RendezvousClient) => {
     },
   };
 };
+const signedEnv = (
+  key: DeviceKey,
+  login: string,
+  to: string,
+  kind: "ice" | "bye" | "offer",
+  body: Record<string, unknown>,
+): string => {
+  const env = {
+    v: 1 as const,
+    kind,
+    from: { login, fp: key.fp, mbox: key.mbox },
+    to,
+    id: Math.random().toString(36).slice(2).padEnd(22, "x").slice(0, 22),
+    ts: Date.now(),
+    body,
+  };
+  const b64 = encodeEnvelopeBody(env);
+  return formatEnvelope(b64, key.sign(envelopeSigningInput(b64)));
+};
 const kindsOf = (texts: string[]): string[] => texts.map((t) => parseEnvelope(t)?.env.kind ?? "?");
 
 describe("peer links", () => {
@@ -108,6 +128,7 @@ describe("peer links", () => {
     strangerKeys?: string[];
     maxMessageBytes?: number;
     resolverCalls?: string[];
+    resolver?: (login: string) => Promise<string[]>;
     login2?: string;
   };
   const mkPeer = async (o: Opts): Promise<PeerLinks> => {
@@ -129,6 +150,7 @@ describe("peer links", () => {
           : undefined,
       resolveStranger: async (login) => {
         o.resolverCalls?.push(login);
+        if (o.resolver) return o.resolver(login);
         return o.strangerKeys ?? [];
       },
       now: o.now ?? Date.now,
@@ -238,6 +260,18 @@ describe("peer links", () => {
           c,
           rewriteOffer((body) => {
             body.sdp = `${body.sdp as string}\r\na=fingerprint:${FAKE}\r\n`;
+          }, a),
+        ),
+      );
+    }, 20000);
+
+    it("a malformed a=fingerprint line is rejected even next to a correct one", async () => {
+      // If the malformed line were ignored, the remaining (genuine) fingerprint would match.
+      await expectNoLink((c) =>
+        tamperDeliver(
+          c,
+          rewriteOffer((body) => {
+            body.sdp = `${body.sdp as string}\r\na=fingerprint:sha-256 not-hex-at-all\r\n`;
           }, a),
         ),
       );
@@ -376,7 +410,7 @@ describe("peer links", () => {
       expect(inA).toHaveLength(1);
       expect(inB).toHaveLength(0);
     }
-    // the losing connect() either rejected (glare) or is the same link
+    // the loser's connect() resolves with the link it answered
     const winner = smaller === "a" ? la : lb;
     const loser = smaller === "a" ? lb : la;
     const wl = (winner as PromiseFulfilledResult<PeerLink>).value;
@@ -647,5 +681,134 @@ describe("peer links", () => {
     rb.channel("ctl").onMessage((t) => got.push(t));
     ra.channel("ctl").send("x");
     await until(() => got.length === 1);
+  }, 20000);
+
+  it("a bogus offer claiming a login does not block that login's real offer", async () => {
+    const [mallory] = await mkKeys(1);
+    const pb = await mkPeer({
+      key: b,
+      login: "bob",
+      stranger: true,
+      other: { key: a, login: "alice" },
+      strangerKeys: [a.publicSsh],
+    });
+    const incoming: PeerLink[] = [];
+    pb.onIncoming((l) => incoming.push(l));
+    const pm = await mkPeer({
+      key: mallory!,
+      login: "alice",
+      other: { key: b, login: "bob" },
+      timeout: 1200,
+    });
+    await expect(pm.connect(b.mbox)).rejects.toThrow("connect-timeout");
+    const pa = await mkPeer({ key: a, login: "alice", other: { key: b, login: "bob" } });
+    await pa.connect(b.mbox);
+    await until(() => incoming.length === 1);
+    expect(incoming[0]!.remote.mbox).toBe(a.mbox);
+  }, 30000);
+
+  it("saturated stranger lookups drop the envelope without caching a failure", async () => {
+    const ks = await mkKeys(4);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    const pb = await mkPeer({
+      key: b,
+      login: "bob",
+      stranger: true,
+      other: { key: a, login: "alice" },
+      resolver: async (login) => {
+        if (login.startsWith("slow")) await gate;
+        return [a.publicSsh];
+      },
+    });
+    const incoming: PeerLink[] = [];
+    pb.onIncoming((l) => incoming.push(l));
+    for (let i = 0; i < 4; i++) {
+      const p = await mkPeer({
+        key: ks[i]!,
+        login: `slow${i}`,
+        other: { key: b, login: "bob" },
+        timeout: 1500,
+      });
+      p.connect(b.mbox).catch(() => {});
+    }
+    await sleep(400); // four lookups are in flight; alice's is skipped
+    const pa = await mkPeer({
+      key: a,
+      login: "alice",
+      other: { key: b, login: "bob" },
+      timeout: 9000,
+    });
+    const connected = pa.connect(b.mbox);
+    await sleep(600);
+    release();
+    await connected;
+    expect(incoming.some((l) => l.remote.mbox === a.mbox)).toBe(true);
+  }, 30000);
+
+  it("both sides opening the same new label at once keeps the link and delivers both ways", async () => {
+    const { pa, incoming } = await echoPair();
+    const link = await pa.connect(b.mbox);
+    await until(() => incoming.length === 1);
+    const inc = incoming[0]!;
+    const gotA: string[] = [];
+    const gotB: string[] = [];
+    link.channel("chat").onMessage((t) => gotA.push(t));
+    inc.channel("chat").onMessage((t) => gotB.push(t));
+    let closed = false;
+    link.onClose(() => (closed = true));
+    inc.onClose(() => (closed = true));
+    link.channel("chat").send("from-a");
+    inc.channel("chat").send("from-b");
+    await until(() => gotA.length === 1 && gotB.length === 1);
+    expect(gotA).toEqual(["from-b"]);
+    expect(gotB).toEqual(["from-a"]);
+    await sleep(300);
+    link.channel("chat").send("again-a");
+    inc.channel("chat").send("again-b");
+    await until(() => gotA.length === 2 && gotB.length === 2);
+    expect(closed).toBe(false);
+  }, 20000);
+
+  it("caps accepted ICE candidates per session and their length", async () => {
+    let aSpy: ReturnType<typeof spy> | undefined;
+    let bSpy: ReturnType<typeof spy> | undefined;
+    const { pa, incoming } = await echoPair(
+      {
+        wrap: (c) => {
+          aSpy = spy(c);
+          return aSpy.client;
+        },
+      },
+      {
+        wrap: (c) => {
+          bSpy = spy(c);
+          return bSpy.client;
+        },
+      },
+    );
+    await pa.connect(b.mbox);
+    await until(() => incoming.length === 1);
+    const offers = aSpy!.sent.map((t) => parseEnvelope(t)).filter((p) => p?.env.kind === "offer");
+    const session = offers[offers.length - 1]!.env.id;
+    const calls = vi.spyOn(RTCPeerConnection.prototype, "addIceCandidate");
+    try {
+      const cand = (c: string): string =>
+        signedEnv(a, "alice", b.mbox, "ice", {
+          session,
+          candidate: { candidate: c, sdpMid: "0", sdpMLineIndex: 0 },
+        });
+      const good = "candidate:1 1 udp 2113937151 127.0.0.1 9 typ host";
+      bSpy!.deliver(cand(`${good} ${"x".repeat(1100)}`), a.mbox);
+      await sleep(200);
+      expect(calls).toHaveBeenCalledTimes(0);
+      for (let i = 0; i < 40; i++) bSpy!.deliver(cand(good), a.mbox);
+      await sleep(500);
+      expect(calls).toHaveBeenCalledTimes(32);
+    } finally {
+      calls.mockRestore();
+    }
   }, 20000);
 });

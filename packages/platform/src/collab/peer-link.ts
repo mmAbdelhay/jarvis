@@ -105,7 +105,7 @@ type Internal = {
 
 type ChannelImpl = {
   api: Channel;
-  bind(dc: RTCDataChannel): void;
+  bind(dc: RTCDataChannel, primary: boolean): void;
   dc?: RTCDataChannel;
 };
 
@@ -219,18 +219,12 @@ export function createPeerLinks(deps: PeerLinksDeps): PeerLinks {
       }
       return;
     }
-    let ch = l.channels.get(dc.label);
-    if (!ch) ch = makeChannel(l, dc.label);
-    else if (ch.dc) {
-      // Both sides opened the same label: keep ours, refuse the duplicate.
-      try {
-        dc.close();
-      } catch {
-        // already closed
-      }
-      return;
-    }
-    ch.bind(dc);
+    const ch = l.channels.get(dc.label) ?? makeChannel(l, dc.label);
+    // Both sides opened the same label at once: the smaller mbox keeps its own
+    // channel for sending, the other adopts the received one. The loser stays
+    // receive-only on the other, so nothing already in flight is lost.
+    const adopt = ch.dc !== undefined && !(key.mbox < l.mbox);
+    ch.bind(dc, ch.dc === undefined || adopt);
     if (dc.label === "ctl") {
       if (dc.readyState === "open") markOpen(l);
       else dc.stateChanged.subscribe((s) => s === "open" && markOpen(l));
@@ -261,8 +255,8 @@ export function createPeerLinks(deps: PeerLinksDeps): PeerLinks {
           for (const m of pending) cb(m);
         },
       },
-      bind(dc) {
-        impl.dc = dc;
+      bind(dc, primary) {
+        if (primary) impl.dc = dc;
         dc.onMessage.subscribe((data) => {
           const size = typeof data === "string" ? Buffer.byteLength(data) : data.byteLength;
           if (size > maxMessage) {
@@ -278,12 +272,14 @@ export function createPeerLinks(deps: PeerLinksDeps): PeerLinks {
           }
         });
         const flush = (): void => {
+          if (impl.dc !== dc) return;
           for (const m of outbox.splice(0)) dc.send(m);
         };
         if (dc.readyState === "open") flush();
         dc.stateChanged.subscribe((s) => {
           if (s === "open") flush();
-          if (s === "closed") teardown(l);
+          // Only the channel we send on ties the link's life; a discarded duplicate does not.
+          if (s === "closed" && impl.dc === dc) teardown(l);
         });
       },
     };
@@ -403,11 +399,17 @@ export function createPeerLinks(deps: PeerLinksDeps): PeerLinks {
 
   const negCache = new Map<string, number>();
   let lookups = 0;
-  const lookupStranger = async (login: string): Promise<string[]> => {
+  /**
+   * undefined = lookup skipped (cached failure or saturated): the envelope is
+   * dropped and nothing is cached. Only a lookup that actually ran and returned
+   * nothing, or threw, is negatively cached. A key mismatch is never cached: an
+   * attacker could otherwise claim someone else's login to block them.
+   */
+  const lookupStranger = async (login: string): Promise<string[] | undefined> => {
     const k = login.toLowerCase();
     const until = negCache.get(k);
-    if (until !== undefined && until > deps.now()) return [];
-    if (lookups >= MAX_STRANGER_LOOKUPS) return [];
+    if (until !== undefined && until > deps.now()) return undefined;
+    if (lookups >= MAX_STRANGER_LOOKUPS) return undefined;
     lookups++;
     try {
       const keys = await deps.resolveStranger(login);
@@ -434,6 +436,9 @@ export function createPeerLinks(deps: PeerLinksDeps): PeerLinks {
     contact: ContactRef,
     lifetimeMs: number,
   ): Promise<PeerLink> => {
+    const stale = links.get(mbox);
+    if (stale?.state === "open") return stale.opened;
+    if (stale) teardown(stale);
     const session = randomBytes(16).toString("base64url");
     const ts = deps.now();
     const l = newLink(
@@ -494,6 +499,7 @@ export function createPeerLinks(deps: PeerLinksDeps): PeerLinks {
           if (msg === "glare") {
             // We lost the glare tie-break; the peer's offer is being answered.
             // If that link fails, fall through to another attempt of our own.
+            await new Promise((r) => setTimeout(r, 200 + Math.random() * 300));
             const winner = links.get(mbox);
             if (winner) {
               try {
@@ -541,7 +547,9 @@ export function createPeerLinks(deps: PeerLinksDeps): PeerLinks {
       keys = await contact.publicSshKeys();
       login = contact.login;
     } else if (env.kind === "offer") {
-      keys = await lookupStranger(env.from.login);
+      const found = await lookupStranger(env.from.login);
+      if (found === undefined) return;
+      keys = found;
       stranger = true;
     } else if (link?.signerKey && (env.kind === "ice" || env.kind === "bye")) {
       keys = [link.signerKey]; // key verified when this stranger link started
@@ -551,10 +559,7 @@ export function createPeerLinks(deps: PeerLinksDeps): PeerLinks {
     const signer = keys.find(
       (k) => sshFingerprint(k) === env.from.fp && sshMailbox(k) === env.from.mbox,
     );
-    if (!signer) {
-      if (stranger) failStranger(env.from.login.toLowerCase());
-      return;
-    }
+    if (!signer) return;
     if (!verifySsh(signer, envelopeSigningInput(b64), sig)) return;
     if (seen.has(env.id)) return; // raced while awaiting keys
     seen.set(env.id, env.ts > now ? now : env.ts);
@@ -608,6 +613,7 @@ export function createPeerLinks(deps: PeerLinksDeps): PeerLinks {
       )
         return;
       cur.signerKey = signer;
+      cur.offerTs = env.ts; // one clock (the peer's) for the replacement rule
       try {
         await cur.pc.setRemoteDescription({ type: "answer", sdp });
         await flushIce(cur);
