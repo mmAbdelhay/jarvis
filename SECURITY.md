@@ -395,6 +395,44 @@ in the sender's `collab.db` outbox until both are online. What is checked:
   chunk order. File bytes never reach the renderer or the phone. Only the saved
   path on the laptop is shown.
 
+### Calls between contacts
+
+Any **active contact** can call you (audio, video, screen share); roles do not
+gate calls. Calls are signalled over the contact's encrypted PeerLink (`call`
+label); the media itself goes directly between the devices that hold the call
+(the laptop window or a paired phone), never through the daemon or the
+rendezvous. What is checked and what is exposed:
+
+- **IP exposure**: placing or accepting a call sends that device's ICE
+  candidates (its local and public IP addresses) to the contact, and theirs to
+  you. Declining, ignoring or Do Not Disturb (`call:setDnd`) never answers, so
+  a ring alone reveals nothing beyond the PeerLink the two laptops already
+  share. With TURN servers configured on the rendezvous, candidates may be
+  relayed, but the device's own candidates are still offered. Only accept
+  calls from people who may know where you are.
+- **Fingerprint signing**: an offer or answer is passed to a device only when
+  its DTLS fingerprint is signed by the contact's device key and matches every
+  `a=fingerprint` line of the SDP, so neither the rendezvous nor a forwarding
+  member can splice in their own media endpoint.
+- **Owner-device binding**: the first device that accepts (or places) a call
+  gets a random owner token; every media event carries it, and only that device
+  acts on it. A call:* request from another device is refused (`not-owner`).
+  The owning device must report its state every 10 s; after 30 s of silence
+  the call ends (a phone sharing its screen in the background gets at most 2 h
+  while its authenticated bridge socket stays up). A phone may start only 1:1
+  calls; group calls start on the laptop.
+- **Limits**: frames from a contact are parsed strictly and rate-limited (200
+  per 10 s, 5 rings per minute, 2 offers/answers and a capped number of ICE
+  candidates per session); an ended call id is remembered so a replayed ring
+  never rings again. Screen sharing in a group waits for the creator's grant.
+- **No recording**: Jarvis never records or stores call media. The call
+  history in `collab.db` holds only who, when, kind, duration and how it ended.
+- **Notifications**: the desktop notification and the phone push say only
+  "@login is calling"; Expo's push service sees that text when push is on.
+- **Desktop only**: the Electron media gate and screen picker
+  (`call:armMedia`, `call:screenSources`, `call:pickScreen`) are never a
+  phone's.
+
 ## What a paired phone can do with collaboration
 
 A paired phone acts through its laptop over the existing bridge, and only
@@ -439,8 +477,8 @@ these collaboration channels are open to it:
   answer (`brain:confirm`, desktop-only). A pending question belongs to
   where it was asked: the laptop, or one paired device. Only a yes from the
   same place confirms it, and another place's turn never replaces or
-  cancels it; a phone's yes can only confirm a post it asked for itself
-  (invites stay laptop-only). Any other turn from the same place cancels
+  cancels it; a phone's yes can confirm a post, a session message, a
+  session task or a commit it asked for itself (invites stay laptop-only). Any other turn from the same place cancels
   the question. A brain reply with more than one such action runs none of
   them and asks the user to ask for one at a time, so a second, injected
   action cannot hide behind the one the user asked for. `room.create` and
@@ -466,6 +504,13 @@ these collaboration channels are open to it:
   an `editedDiff` from a remote origin. Messaging a contact's agent
   (`work:sendMessage`), proposing an edit (`work:proposeEdit`) and starting a
   share (`work:shareStart`) stay on the laptop.
+- **Calls**: `call:start` (1:1 only from a phone), `call:accept`,
+  `call:decline`, `call:hangup` and `call:setDnd` (mutations, always
+  audited), `call:signal` and `call:state` (the call's own SDP/ICE and media
+  state, counted as input and capped per session), `call:status` (read), and
+  the pushed `call:event` (delivered reliably, in order; media events carry the
+  owner token, so only the device holding the call acts on them). See "Calls
+  between contacts" above.
 - **Live co-editing**: `coedit:status` (read, never audited) and `coedit:end`
   (ends a session this laptop owns; audited as a mutation), plus the pushed
   `coedit:update` (logins, project keys and shared paths, never file contents).
@@ -478,11 +523,14 @@ desktop panel.
 
 ### Known limits
 
-- The older brain tools `session.send`, `session.kill` and `git.commit` act
-  in the same turn, without a confirmation question. Session summaries in the
-  prompt are fenced and marked as untrusted data, which lowers but does not
-  remove the chance that text an agent printed steers the brain into one of
-  them.
+- Whenever session summaries were in the prompt, the brain tools
+  `session.send`, a `session.start` that carries a task, and `git.commit` ask
+  first and act only after a fresh yes, like `room.post` (the message or task
+  is quoted cleaned and capped at 300 characters; a commit stages nothing
+  before the yes; a started session runs at once and only its task waits).
+  `session.kill` still acts in the same turn. Session summaries in the prompt
+  are fenced and marked as untrusted data, which lowers but does not remove
+  the chance that text an agent printed steers the brain.
 
 ## What is not in scope
 
