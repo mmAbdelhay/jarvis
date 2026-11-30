@@ -61,6 +61,7 @@ const contact = (login: string): Contact => ({
 
 function makeApi(initial: RoomsUpdate = update()) {
   let push: ((u: RoomsUpdate) => void) | undefined;
+  let pushCollab: ((u: unknown) => void) | undefined;
   const messages: RoomMessagesResult = {
     messages: [
       {
@@ -103,12 +104,20 @@ function makeApi(initial: RoomsUpdate = update()) {
     roomsCreate: vi.fn(async (_i: { projectKey: string; title: string }) => ({ roomId: R1 })),
     roomsJoin: vi.fn(async (_i: { projectKey: string; host: string }) => ({ ok: true as const })),
     roomsLeave: vi.fn(async (_i: { projectKey: string; host: string }) => undefined),
-    collabContacts: vi.fn(async () => [contact("gaber"), contact("sara")]),
+    collabContacts: vi.fn(async (): Promise<Contact[]> => [contact("gaber"), contact("sara")]),
     onRooms: vi.fn((cb: (u: RoomsUpdate) => void) => {
       push = cb;
     }),
+    onCollab: vi.fn((cb: (u: unknown) => void) => {
+      pushCollab = cb;
+    }),
   };
-  return { api: api as unknown as Api & typeof api, push: (u: RoomsUpdate) => push?.(u), messages };
+  return {
+    api: api as unknown as Api & typeof api,
+    push: (u: RoomsUpdate) => push?.(u),
+    pushCollab: (u: unknown) => pushCollab?.(u),
+    messages,
+  };
 }
 
 const flush = async () => {
@@ -184,6 +193,33 @@ describe("rooms panel list", () => {
     byText("button", "Leave").click();
     await flush();
     expect(api.roomsLeave).toHaveBeenCalledWith({ projectKey: KEY, host: "gaber" });
+  });
+
+  it("shows a Join button for a contact that arrives after mount", async () => {
+    const h = makeApi();
+    h.api.collabContacts.mockResolvedValueOnce([]);
+    dispose = renderRoomsPanel(root, h.api);
+    await flush();
+    expect(root.textContent).not.toContain("Join @");
+    // Collab became ready (a status push): the contacts are read again.
+    h.api.collabContacts.mockResolvedValueOnce([contact("sara")]);
+    h.pushCollab({ state: "signed-in", login: "me" });
+    await flush();
+    expect(byText("button", "Join @sara's rooms")).toBeTruthy();
+    // A push that carries the list is used directly.
+    h.pushCollab({ contacts: [contact("sara"), contact("omar")] });
+    expect(byText("button", "Join @omar's rooms")).toBeTruthy();
+  });
+
+  it("says 1 member, not 1 members", async () => {
+    const base = update();
+    const hosted = base.rooms[0]?.hosted;
+    if (hosted) hosted.members = ["host.user"];
+    const h = await mount(base);
+    expect(roomRow("design-sync").textContent).toContain("1 member ·");
+    if (hosted) hosted.members = ["host.user", "bob-agent", "bob-user"];
+    h.push(base);
+    expect(roomRow("design-sync").textContent).toContain("3 members ·");
   });
 
   it.each([
