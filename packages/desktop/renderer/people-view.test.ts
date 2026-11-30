@@ -116,6 +116,24 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("people view", () => {
+  it("opens the project's Room tab from a room row", async () => {
+    const { root, opts } = build({
+      roomsList: vi.fn(async () => ({
+        rooms: [
+          {
+            project: "shared",
+            key: "k1",
+            hosted: { team: "t", members: [], rooms: [{ id: "r", title: "Auth refactor" }] },
+            remote: [],
+          },
+        ],
+      })),
+    });
+    await flush();
+    rowFor(root, "Auth refactor").click();
+    expect(opts.onOpenRoom).toHaveBeenCalledWith("shared");
+  });
+
   it("renders the sections and filters them by search", async () => {
     const { root, api } = build({
       chatList: vi.fn(async () => [

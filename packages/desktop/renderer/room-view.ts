@@ -8,6 +8,7 @@ import { icon } from "./collab-icons.js";
 import { avatar, bdi, presenceDot } from "./collab-ui.js";
 import { clock, el, pathBdi } from "./people-shared.js";
 import { type RoomSummary, setRoomSummaries } from "./room-summary.js";
+import { currentView, onViewChange } from "./views.js";
 
 // The Workspace's Room tab (design/collab/Room.dc.html): the selected project's room, drawn by
 // the renderer. The module subscribes to onRooms / onCollab exactly once (pushes cannot be
@@ -44,11 +45,14 @@ const TITLE_MAX = 80;
 const MESSAGE_MAX = 8000;
 const NAME_MAX = 40;
 const CHIPS_MAX = 6;
+const JOIN_MAX = 3;
+const MESSAGES_KEPT = 500;
 const SEEN_STORE = "jarvis.rooms.seen";
 
 type Cand = { host?: string; roomId: string; title: string; closed: boolean; lastSeq: number };
 type Sel = { host?: string; roomId: string };
 const roomKey = (s: Sel): string => `${s.host ?? ""}\n${s.roomId}`;
+const seenKey = (projectKey: string, s: Sel): string => `${projectKey}\n${roomKey(s)}`;
 
 /** File paths an agent mentions, only the simple relative ones: `dir/file.ext` tokens. */
 const PATH_TOKEN = /^(?:[\w.@-]{1,60}\/){1,12}[\w.@-]{1,60}\.[A-Za-z0-9]{1,8}$/;
@@ -174,6 +178,8 @@ export function mountRoomView(host: HTMLElement, api: RoomApi): RoomViewHandle {
   let detail: { stale: boolean; status: RoomStatus } = { stale: false, status: "ready" };
   let error: string | undefined;
   let sending = false;
+  let joinMore = false;
+  let lastProject: string | undefined;
   let polling = false;
   const drafts = new Map<string, string>();
   const seen = readSeen();
@@ -219,34 +225,55 @@ export function mountRoomView(host: HTMLElement, api: RoomApi): RoomViewHandle {
   const keyOf = (project: string | undefined): string | undefined =>
     project === undefined ? undefined : projects?.get(project);
 
+  /** The only writer of `seen`: every change is persisted. */
+  function setSeen(k: string, seq: number): void {
+    if (seen.get(k) === seq) return;
+    seen.set(k, seq);
+    writeSeen(seen);
+  }
+
   function summarise(): void {
     if (rooms === undefined) return;
     const next = new Map<string, RoomSummary>();
+    const live = new Set<string>();
     for (const e of rooms) {
       const cands = candidatesOf(e);
       if (cands.length === 0) continue;
       let messagesTotal = 0;
       let unread = 0;
       for (const c of cands) {
-        const k = roomKey(c);
-        // First sight, or the room on screen: nothing is "new" yet.
-        if (!seen.has(k) || (shown === e.project && sel !== undefined && roomKey(sel) === k)) {
-          seen.set(k, c.lastSeq);
-        }
+        const k = seenKey(e.key, c);
+        live.add(k);
+        // First sight, or the room really on screen: nothing is "new" yet.
+        const onScreen =
+          onScreenNow() && shown === e.project && sel !== undefined && seenKey(e.key, sel) === k;
+        if (!seen.has(k) || onScreen) setSeen(k, c.lastSeq);
         const base = seen.get(k);
         messagesTotal += c.lastSeq;
         unread += Math.max(0, c.lastSeq - (base ?? c.lastSeq));
       }
       next.set(e.project, { rooms: cands.length, messages: messagesTotal, unread });
     }
+    // Rooms no longer listed (left, closed away) stop taking space in storage.
+    let pruned = false;
+    for (const k of [...seen.keys()]) {
+      if (!live.has(k)) {
+        seen.delete(k);
+        pruned = true;
+      }
+    }
+    if (pruned) writeSeen(seen);
     setRoomSummaries(next);
   }
 
-  function markSeen(s: Sel, seq: number): void {
-    const k = roomKey(s);
+  /** On screen means the Workspace route is up, a Room tab is shown and the window is visible. */
+  const onScreenNow = (): boolean =>
+    shown !== undefined && currentView() === "workspace" && !document.hidden;
+
+  function markSeen(s: Sel & { projectKey: string }, seq: number): void {
+    const k = seenKey(s.projectKey, s);
     if ((seen.get(k) ?? 0) >= seq) return;
-    seen.set(k, seq);
-    writeSeen(seen);
+    setSeen(k, seq);
     summarise();
   }
 
@@ -266,8 +293,9 @@ export function mountRoomView(host: HTMLElement, api: RoomApi): RoomViewHandle {
   function joinButtons(key: string, entry: RoomsListEntry | undefined): HTMLElement[] {
     const joined = new Set((entry?.remote ?? []).map((r) => r.host.toLowerCase()));
     const out: HTMLElement[] = [];
-    for (const c of contacts) {
-      if (c.state !== "active" || joined.has(c.login.toLowerCase())) continue;
+    const open = contacts.filter((c) => c.state === "active" && !joined.has(c.login.toLowerCase()));
+    const shownContacts = joinMore ? open : open.slice(0, JOIN_MAX);
+    for (const c of shownContacts) {
       const b = el("button", "people-btn");
       b.type = "button";
       b.append(icon("users", 15), T().joinRooms(`@${cleanText(c.displayLogin, NAME_MAX)}`));
@@ -278,6 +306,15 @@ export function mountRoomView(host: HTMLElement, api: RoomApi): RoomViewHandle {
         }, T().couldNotJoin("?")),
       );
       out.push(b);
+    }
+    if (open.length > JOIN_MAX && !joinMore) {
+      const more = el("button", "people-btn", T().moreContacts(open.length - JOIN_MAX));
+      more.type = "button";
+      more.addEventListener("click", () => {
+        joinMore = true;
+        render();
+      });
+      out.push(more);
     }
     return out;
   }
@@ -475,13 +512,7 @@ export function mountRoomView(host: HTMLElement, api: RoomApi): RoomViewHandle {
     for (const w of rows) {
       const r = el("div", "room-member");
       const self = w.mine || w.login === "me";
-      const hostLogin = cur.host?.toLowerCase();
-      const isOnline =
-        self ||
-        presence[w.login.toLowerCase()] === "online" ||
-        (hostLogin !== undefined &&
-          w.login.toLowerCase() === hostLogin &&
-          presence[hostLogin] === "online");
+      const isOnline = self || presence[w.login.toLowerCase()] === "online";
       if (w.agent) {
         const bot = el("span", "room-bot room-bot--sm");
         bot.append(icon("robot", 13));
@@ -499,15 +530,11 @@ export function mountRoomView(host: HTMLElement, api: RoomApi): RoomViewHandle {
       else if (w.agent === false && !w.mine) r.append(presenceDot(isOnline ? "online" : "offline"));
       memberBox.append(r);
     }
-    const joins = joinButtons(entry.key, entry);
-    side.replaceChildren(taskBox, memberBox, ...joins);
+    side.replaceChildren(taskBox, memberBox);
   }
 
-  function renderComposer(cur: Cand, remoteStatus: RoomStatus | undefined): void {
+  function renderComposer(cur: Cand, offline: boolean, notAllowed: boolean): void {
     const t = T();
-    const notAllowed = remoteStatus === "not-allowed" || detail.status === "not-allowed";
-    const offline =
-      remoteStatus === "host-offline" || detail.stale || detail.status === "host-offline";
     const who = cur.host === undefined ? "" : `@${cleanText(cur.host, NAME_MAX)}`;
     const blocked = notAllowed || offline;
     input.disabled = blocked;
@@ -550,8 +577,13 @@ export function mountRoomView(host: HTMLElement, api: RoomApi): RoomViewHandle {
         ? undefined
         : entry.remote.find((r) => r.host.toLowerCase() === current.host?.toLowerCase());
     const remoteStatus = remote?.status;
-    const offline = remoteStatus === "host-offline" || (current.host !== undefined && detail.stale);
-    const notAllowed = remoteStatus === "not-allowed" || detail.status === "not-allowed";
+    // A room hosted here is never "host offline" or "not allowed".
+    const remoteRoom = current.host !== undefined;
+    const offline =
+      remoteRoom &&
+      (remoteStatus === "host-offline" || detail.stale || detail.status === "host-offline");
+    const notAllowed =
+      remoteRoom && (remoteStatus === "not-allowed" || detail.status === "not-allowed");
     const me = remote?.me;
     const t = T();
     const banners: HTMLElement[] = [];
@@ -563,7 +595,7 @@ export function mountRoomView(host: HTMLElement, api: RoomApi): RoomViewHandle {
     renderRoomHead(cands, current, entry, remoteStatus, offline || notAllowed);
     renderStream(current, me);
     renderSide(current, entry, me);
-    renderComposer(current, remoteStatus);
+    renderComposer(current, offline, notAllowed);
   }
 
   async function load(s: Sel & { projectKey: string }, since: number): Promise<void> {
@@ -578,15 +610,27 @@ export function mountRoomView(host: HTMLElement, api: RoomApi): RoomViewHandle {
     ]);
     if (disposed || sel !== s) return;
     const last = messages.at(-1)?.seq ?? 0;
-    messages = since === 0 ? m.messages : [...messages, ...m.messages.filter((x) => x.seq > last)];
-    tasks = tk.tasks;
+    const fresh = since === 0 ? m.messages : m.messages.filter((x) => x.seq > last);
+    const nextTasks = JSON.stringify(tk.tasks);
     const known = new Map(people.map((p) => [p.name, p]));
     for (const p of [...m.people, ...tk.people]) known.set(p.name, p);
-    people = [...known.values()].slice(-200);
-    detail = { stale: m.stale, status: m.status };
+    const nextPeople = [...known.values()].slice(-200);
+    const unchanged =
+      since > 0 &&
+      fresh.length === 0 &&
+      nextTasks === JSON.stringify(tasks) &&
+      nextPeople.length === people.length &&
+      detail.stale === m.stale &&
+      detail.status === m.status;
+    if (!unchanged) {
+      messages = (since === 0 ? fresh : [...messages, ...fresh]).slice(-MESSAGES_KEPT);
+      tasks = tk.tasks;
+      people = nextPeople;
+      detail = { stale: m.stale, status: m.status };
+    }
     const top = messages.at(-1)?.seq;
-    if (top !== undefined && shown !== undefined) markSeen(s, top);
-    render();
+    if (top !== undefined && onScreenNow()) markSeen(s, top);
+    if (!unchanged) render();
   }
 
   function select(projectKey: string, cand: Sel): void {
@@ -724,10 +768,12 @@ export function mountRoomView(host: HTMLElement, api: RoomApi): RoomViewHandle {
   return {
     show(project) {
       if (disposed) return;
-      const changed = project !== shown;
+      const wasShown = shown !== undefined;
       shown = project;
       host.hidden = project === undefined;
       if (project === undefined) return;
+      const changed = project !== lastProject;
+      lastProject = project;
       if (changed) {
         if (sel !== undefined) {
           if (input.value === "") drafts.delete(roomKey(sel));
@@ -742,10 +788,15 @@ export function mountRoomView(host: HTMLElement, api: RoomApi): RoomViewHandle {
         loadProjects();
         loadContacts();
         loadPresence();
+        joinMore = false;
         api
           .roomsList()
           .then(applyList)
           .catch(() => undefined);
+      } else if (!wasShown && sel !== undefined) {
+        // Back on screen: what arrived meanwhile is read now, and counts as seen.
+        load(sel, messages.at(-1)?.seq ?? 0).catch(() => undefined);
+        summarise();
       }
       render();
     },
@@ -768,5 +819,13 @@ export function installRoomView(handle: RoomViewHandle): void {
 
 export function showRoom(project: string | undefined): void {
   wanted = project;
-  mounted?.show(project);
+  syncRoomView();
 }
+
+/** Re-applies the wish against the current route: the Room is on screen only while the
+ *  Workspace route is. views.ts calls this from showView. */
+export function syncRoomView(): void {
+  mounted?.show(currentView() === "workspace" ? wanted : undefined);
+}
+
+onViewChange(syncRoomView);

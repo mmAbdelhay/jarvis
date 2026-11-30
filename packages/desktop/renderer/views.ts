@@ -32,6 +32,12 @@ const NAV: Record<ViewName, string> = {
 
 let view: ViewName = "dashboard";
 
+/** Things that depend on which route is up (the Room tab's "on screen" rule). Never removed. */
+const viewListeners: Array<() => void> = [];
+export function onViewChange(cb: () => void): void {
+  viewListeners.push(cb);
+}
+
 export function currentView(): ViewName {
   return view;
 }
@@ -57,6 +63,7 @@ export function showView(name: ViewName): void {
   }
 
   syncHostedView();
+  for (const cb of viewListeners) cb();
 }
 
 /**

@@ -1036,6 +1036,7 @@ export const MESSAGES = {
         : "restart agent to pick up room changes",
       roomPicker: ar ? "الغرفة" : "Room",
       closed: ar ? "مغلقة" : "closed",
+      moreContacts: (n: number): string => (ar ? `${n} أخرى…` : `${n} more…`),
       untitled: ar ? "غرفة بلا عنوان" : "Untitled room",
       noMessages: ar ? "لا رسائل بعد." : "No messages yet.",
       agentTag: ar ? "وكيل" : "AGENT",

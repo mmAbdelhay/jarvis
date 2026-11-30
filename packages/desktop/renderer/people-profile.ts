@@ -52,14 +52,18 @@ export function createProfile(ctx: Ctx): { el: HTMLElement; render(): void } {
     });
   };
 
-  const sharedRooms = (login: string): string[] => {
-    const out: string[] = [];
+  const sharedRooms = (login: string): Array<{ title: string; project: string }> => {
+    const out: Array<{ title: string; project: string }> = [];
     for (const e of s.rooms) {
       if (e.hosted?.members.some((m) => lc(m) === login)) {
-        for (const r of e.hosted.rooms) out.push(r.title || e.project);
+        for (const r of e.hosted.rooms)
+          out.push({ title: r.title || e.project, project: e.project });
       }
       for (const remote of e.remote) {
-        if (lc(remote.host) === login) for (const r of remote.rooms) out.push(r.title || e.project);
+        if (lc(remote.host) === login) {
+          for (const r of remote.rooms)
+            out.push({ title: r.title || e.project, project: e.project });
+        }
       }
     }
     return out;
@@ -196,10 +200,10 @@ export function createProfile(ctx: Ctx): { el: HTMLElement; render(): void } {
       row.type = "button";
       const glyph = el("span");
       glyph.append(icon("hash", 15));
-      const name = bdi(cleanText(r, 60));
+      const name = bdi(cleanText(r.title, 60));
       name.classList.add("people-ellipsis");
       row.append(glyph, name);
-      row.addEventListener("click", () => ctx.opts.onOpenRoom?.());
+      row.addEventListener("click", () => ctx.opts.onOpenRoom?.(r.project));
       together.append(row);
     }
     if (any) root.append(together);

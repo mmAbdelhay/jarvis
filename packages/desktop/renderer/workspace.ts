@@ -1635,6 +1635,8 @@ async function openDocker(): Promise<void> {
 /** Opens the project's Room tab, or activates the one it already has. One per
  *  project: the tab shows that project's rooms, so a second would repeat it. */
 export async function openRoom(project: string = selectedProject()): Promise<void> {
+  // Opened from elsewhere (a dashboard chip, People): the switcher follows the project first.
+  if (project !== selectedProject()) await selectProjectChrome(project);
   const existing = latest.tabs.find((tab) => tab.kind === "room" && tab.project === project);
   if (existing !== undefined) {
     void window.jarvis.activateTab(existing.id);

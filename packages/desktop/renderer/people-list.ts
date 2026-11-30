@@ -97,7 +97,7 @@ export function createList(ctx: Ctx): PeopleList {
   };
 
   const roomRow = (title: string, project: string, hostedBy: Array<Node | string>): HTMLElement => {
-    const row = rowShell(false, () => ctx.opts.onOpenRoom?.());
+    const row = rowShell(false, () => ctx.opts.onOpenRoom?.(project));
     const glyph = el("span", "people-ibtn");
     glyph.append(icon("hash", 15));
     row.append(

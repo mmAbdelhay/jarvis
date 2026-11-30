@@ -413,10 +413,9 @@ function wireNav(): void {
           // The empty state's two buttons pass nothing; the "+" opens on the invite side.
           onAddPerson: (focus) => addPerson?.open(focus),
           onOpenInbox: openInbox,
-          // Rooms open in Settings until the Room view lands.
-          onOpenRoom: () => {
-            document.getElementById("nav-settings")?.click();
-            document.getElementById("settings-nav-rooms")?.click();
+          onOpenRoom: (project) => {
+            void openRoom(project);
+            showView("workspace");
           },
         });
       } catch (error) {
@@ -891,15 +890,15 @@ function layoutLinks(): void {
   });
 }
 
+onRoomSummary(() => {
+  for (const [project, node] of projectNodes) updateRoomChip(node, project);
+});
+
 /** A project's node: its name, status dot, per-project count badge, one
  *  status line, and the four places you would go next (board 0's PROJECTS
  *  card: Terminal / Editor / Browser / Docker). Built once per project and
  *  cached in `projectNodes`; every later call only updates the three
  *  sub-elements that actually change (updateNode). */
-onRoomSummary(() => {
-  for (const [project, node] of projectNodes) updateRoomChip(node, project);
-});
-
 function getOrBuildNode(project: string): HTMLElement {
   let node = projectNodes.get(project);
   if (node === undefined) {

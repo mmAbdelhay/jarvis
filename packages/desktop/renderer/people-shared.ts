@@ -50,8 +50,8 @@ export type PeopleOpts = {
   /** The "+" button and the empty state's invite buttons; `paste` focuses the paste side. */
   onAddPerson(focus?: "create" | "paste"): void;
   onOpenInbox(): void;
-  /** A room row was chosen; rooms open elsewhere until the Room view lands. */
-  onOpenRoom?(): void;
+  /** A room row was chosen: opens that Jarvis project's Room tab. */
+  onOpenRoom?(project: string): void;
 };
 
 export type Selection = { kind: "direct"; login: string } | { kind: "group"; conv: string };

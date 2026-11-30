@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { roomSummary } from "./room-summary.js";
+import { showView } from "./views.js";
 import {
   type RoomApi,
   candidatesOf,
@@ -430,6 +431,68 @@ describe("room view", () => {
     const title = host.querySelector(".room-title")?.textContent ?? "";
     expect(title).not.toContain("‮");
     expect([...title].length).toBeLessThanOrEqual(80);
+  });
+});
+
+describe("unread while away and persistence", () => {
+  const list = (seq: number) => ({
+    rooms: [entry({ hosted: hosted([{ id: "r1", title: "T", lastSeq: seq }]) })],
+  });
+
+  it("counts new messages while another route is up, clears them on return", async () => {
+    const { api, handlers } = build({ roomsList: vi.fn(async () => list(2)) });
+    installRoomView(mountRoomView(host, api));
+    showView("workspace");
+    showRoom("shared");
+    await flush();
+    expect(roomSummary("shared")?.unread).toBe(0);
+
+    showView("dashboard");
+    handlers.rooms?.(list(6));
+    expect(roomSummary("shared")?.unread).toBe(4);
+
+    showView("workspace");
+    await flush();
+    expect(roomSummary("shared")?.unread).toBe(0);
+    showRoom(undefined);
+    showView("dashboard");
+  });
+
+  it("persists the seen baseline and restores it after a remount", async () => {
+    const { api } = build({ roomsList: vi.fn(async () => list(2)) });
+    const first = mountRoomView(host, api);
+    await flush();
+    first.dispose();
+    const stored = localStorage.getItem("jarvis.rooms.seen");
+    expect(stored).toContain("github.com/o/shared");
+
+    const second = build({ roomsList: vi.fn(async () => list(5)) });
+    mountRoomView(host, second.api);
+    await flush();
+    expect(roomSummary("shared")?.unread).toBe(3);
+  });
+
+  it("prunes seen keys for rooms that are no longer listed", async () => {
+    const { api, handlers } = build({ roomsList: vi.fn(async () => list(2)) });
+    mountRoomView(host, api);
+    await flush();
+    handlers.rooms?.({ rooms: [] });
+    expect(localStorage.getItem("jarvis.rooms.seen")).toBe("{}");
+  });
+
+  it("shows at most three Join buttons and a more button", async () => {
+    const { api } = build({
+      roomsList: vi.fn(async () => ({ rooms: [entry()] })),
+      collabContacts: vi.fn(async () => ["a", "b", "c", "d", "e"].map(contact)),
+    });
+    mountRoomView(host, api).show("shared");
+    await flush();
+    const joins = () =>
+      [...host.querySelectorAll("button")].filter((b) => b.textContent?.includes("Join @"));
+    expect(joins()).toHaveLength(3);
+    const more = [...host.querySelectorAll("button")].find((b) => b.textContent === "2 more…");
+    more?.click();
+    expect(joins()).toHaveLength(5);
   });
 });
 
