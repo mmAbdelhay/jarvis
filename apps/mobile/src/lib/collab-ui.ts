@@ -2,6 +2,8 @@
 // Room): avatar initials and tint, short times. The desktop's renderer/collab-ui.ts is the
 // counterpart; the phone keeps its own copy (it imports no desktop code).
 
+import { type Language, t } from "./i18n";
+import { sessionDateLabel } from "./session-date-groups";
 import { theme } from "./theme";
 
 export type Tint = { bg: string; fg: string };
@@ -35,4 +37,16 @@ export function elapsed(ms: number): string {
   const s = total % 60;
   const mmss = `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
   return h > 0 ? `${h}:${mmss}` : mmss;
+}
+
+/** "Today 18:40", "Yesterday 18:40", else "D/M 18:40" (chat day separators, call history). */
+export function dayTime(at: number, nowMs: number, language: Language): string {
+  const label = sessionDateLabel(at, nowMs);
+  const day =
+    label.kind === "today"
+      ? t(language, "collab.today")
+      : label.kind === "yesterday"
+        ? t(language, "collab.yesterday")
+        : `${new Date(at).getDate()}/${new Date(at).getMonth() + 1}`;
+  return `${day} ${hhmm(at)}`;
 }

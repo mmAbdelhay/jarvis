@@ -1,0 +1,573 @@
+// The Inbox (Phone-Inbox.dc.html): everything waiting for the owner, one card each — connect
+// requests (Approve/Decline), proposed edits (review the diff; a sensitive one needs the
+// explicit "I read the change" toggle before Apply; a .git edit is shown refused, with no
+// Apply), messages to the agent, live-session invitations (joining stays on the laptop) and
+// missed calls. Every name, title, path and message is a contact's text, shown in <Text>.
+
+import { useFocusEffect, useRouter } from "expo-router";
+import { type ReactNode, useCallback, useMemo, useState } from "react";
+import {
+  AppState,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Switch,
+  Text,
+  TouchableOpacity,
+  View,
+} from "react-native";
+import { Avatar } from "@/components/Avatar";
+import { WidePanel } from "@/components/WidePanel";
+import { WideShell } from "@/components/WideShell";
+import { END_KEY } from "@/lib/call-store";
+import { dayTime } from "@/lib/collab-ui";
+import { type CollabState, createCollabStore } from "@/lib/collab-store";
+import { type Language, t } from "@/lib/i18n";
+import { editGate, type InboxItem, inboxCount, inboxItems } from "@/lib/inbox-model";
+import { useLanguage } from "@/lib/language-context";
+import { useRpcClient } from "@/lib/rpc-context";
+import { theme } from "@/lib/theme";
+import { useInbox } from "@/lib/use-inbox";
+import { diffLines } from "@/lib/work-diff";
+import {
+  createWorkStore,
+  type WorkBody,
+  type WorkCard,
+  type WorkState,
+  type WorkStore,
+} from "@/lib/work-store";
+
+export default function InboxRoute() {
+  const language = useLanguage();
+  return (
+    <WideShell>
+      <WidePanel title={t(language, "inbox.title")}>
+        <InboxScreen />
+      </WidePanel>
+    </WideShell>
+  );
+}
+
+function InboxScreen() {
+  const language = useLanguage();
+  const router = useRouter();
+  const client = useRpcClient();
+  const collab = useMemo(() => createCollabStore({ client, appState: AppState }), [client]);
+  const work = useMemo(() => createWorkStore({ client, appState: AppState }), [client]);
+  const [collabView, setCollabView] = useState<CollabState>(collab.get());
+  const [workView, setWorkView] = useState<WorkState>(work.get());
+  const inbox = useInbox();
+  const [refreshing, setRefreshing] = useState(false);
+  const [now, setNow] = useState(Date.now());
+  const { refresh: refreshInbox } = inbox;
+
+  useFocusEffect(
+    useCallback(() => {
+      const offCollab = collab.subscribe(setCollabView);
+      const offWork = work.subscribe(setWorkView);
+      collab.open();
+      work.open();
+      setCollabView(collab.get());
+      setWorkView(work.get());
+      setNow(Date.now());
+      refreshInbox();
+      return () => {
+        offCollab();
+        offWork();
+        collab.close();
+        work.close();
+      };
+    }, [collab, work, refreshInbox]),
+  );
+
+  const refresh = useCallback(() => {
+    setRefreshing(true);
+    collab.refresh();
+    work.refresh();
+    refreshInbox();
+    setNow(Date.now());
+    setTimeout(() => setRefreshing(false), 250);
+  }, [collab, work, refreshInbox]);
+
+  const sources = {
+    requests: collabView.requests,
+    cards: workView.cards,
+    invitations: inbox.invitations,
+  };
+  const count = inboxCount(sources);
+  const items = inboxItems({ ...sources, history: inbox.history });
+  const error = collabView.requestError ?? workView.error;
+
+  return (
+    <ScrollView
+      style={styles.container}
+      contentContainerStyle={styles.content}
+      refreshControl={
+        <RefreshControl
+          refreshing={refreshing}
+          onRefresh={refresh}
+          tintColor={theme.colors.primary}
+        />
+      }
+    >
+      <View style={styles.head}>
+        <Text style={styles.title} accessibilityRole="header">
+          {t(language, "inbox.title")}
+        </Text>
+        <Text style={styles.muted}>
+          {count === 0
+            ? t(language, "inbox.none")
+            : t(language, count === 1 ? "inbox.waiting1" : "inbox.waiting", {
+                count: String(count),
+              })}
+        </Text>
+      </View>
+      {error !== undefined && (
+        <Text selectable style={styles.error}>
+          {t(language, error)}
+        </Text>
+      )}
+      {items.length === 0 && <Text style={styles.empty}>{t(language, "inbox.empty")}</Text>}
+      {items.map((item) => (
+        <Item
+          key={item.key}
+          item={item}
+          language={language}
+          now={now}
+          collabBusy={collabView.busy}
+          work={work}
+          workView={workView}
+          onApprove={(login) => void collab.approve(login)}
+          onDecline={(login) => void collab.decline(login)}
+          onCallBack={(login, kind) =>
+            router.push({ pathname: "/call", params: { to: login, kind } })
+          }
+        />
+      ))}
+    </ScrollView>
+  );
+}
+
+function Item(props: {
+  item: InboxItem;
+  language: Language;
+  now: number;
+  collabBusy: readonly string[];
+  work: WorkStore;
+  workView: WorkState;
+  onApprove(login: string): void;
+  onDecline(login: string): void;
+  onCallBack(login: string, kind: "audio" | "video"): void;
+}) {
+  const { item, language } = props;
+  switch (item.kind) {
+    case "request": {
+      const r = item.request;
+      const busy = props.collabBusy.includes(r.login);
+      return (
+        <Card login={r.login} name={r.name}>
+          <Kind text={t(language, "inbox.kind.request")} />
+          <Text style={styles.strong}>
+            {t(language, "collab.request", { login: r.displayLogin })}
+          </Text>
+          {r.name !== undefined && (
+            <Text style={styles.small}>{t(language, "collab.nameGiven", { name: r.name })}</Text>
+          )}
+          <Actions>
+            <Btn
+              good
+              label={t(language, "collab.approve")}
+              disabled={busy}
+              onPress={() => props.onApprove(r.login)}
+            />
+            <Btn
+              label={t(language, "collab.decline")}
+              disabled={busy}
+              onPress={() => props.onDecline(r.login)}
+            />
+          </Actions>
+        </Card>
+      );
+    }
+    case "edit":
+      return (
+        <EditItem
+          card={item.card}
+          refused={item.refused}
+          body={props.workView.bodies[item.card.id]}
+          busy={props.workView.busy.includes(item.card.id)}
+          language={language}
+          work={props.work}
+        />
+      );
+    case "agent":
+      return (
+        <AgentItem
+          card={item.card}
+          body={props.workView.bodies[item.card.id]}
+          busy={props.workView.busy.includes(item.card.id)}
+          language={language}
+          work={props.work}
+        />
+      );
+    case "invite": {
+      const i = item.invitation;
+      return (
+        <Card login={i.owner}>
+          <Kind text={t(language, "inbox.kind.invite")} />
+          <Text style={styles.strong}>
+            {t(language, "inbox.invite", { login: i.owner, project: i.project })}
+          </Text>
+          <Text style={styles.small}>
+            {t(language, "coedit.files", { count: String(i.files) })}
+          </Text>
+          <Text style={styles.note}>{t(language, "inbox.joinOnLaptop")}</Text>
+        </Card>
+      );
+    }
+    case "call": {
+      const row = item.row;
+      const missed = row.outcome !== "declined";
+      return (
+        <Card login={row.peer}>
+          <View style={styles.flex}>
+            <Kind
+              text={t(language, missed ? "inbox.kind.missed" : "inbox.kind.declined")}
+              color={theme.colors.danger}
+            />
+            <Text style={styles.body}>
+              {t(language, row.kind === "video" ? "inbox.videoFrom" : "inbox.audioFrom", {
+                login: row.peer,
+              })}
+            </Text>
+            <Text style={styles.time}>
+              {dayTime(row.endedAt, props.now, language)} · {t(language, END_KEY[row.outcome])}
+            </Text>
+          </View>
+          <TouchableOpacity
+            style={styles.callBack}
+            accessibilityRole="button"
+            accessibilityLabel={t(language, "inbox.callBack", { login: row.peer })}
+            onPress={() => props.onCallBack(row.peer, row.kind)}
+          >
+            <Text style={styles.callBackIcon}>✆</Text>
+          </TouchableOpacity>
+        </Card>
+      );
+    }
+  }
+}
+
+function EditItem(props: {
+  card: WorkCard;
+  refused: boolean;
+  body: WorkBody | undefined;
+  busy: boolean;
+  language: Language;
+  work: WorkStore;
+}) {
+  const { card, language } = props;
+  const [open, setOpen] = useState(false);
+  const [ack, setAck] = useState(false);
+  const sensitive = (card.sensitive?.length ?? 0) > 0;
+  const gate = editGate(card, props.body, ack);
+  const diff = props.body?.diff === undefined ? undefined : diffLines(props.body.diff);
+  const files = card.paths?.length ?? 0;
+  const kind = props.refused
+    ? t(language, "inbox.kind.refused")
+    : sensitive
+      ? t(language, "inbox.kind.editSensitive")
+      : t(language, "inbox.kind.edit");
+  return (
+    <Card login={card.login}>
+      <Kind
+        text={kind}
+        color={props.refused ? theme.colors.danger : sensitive ? theme.colors.warning : undefined}
+      />
+      <Text style={styles.strong}>{card.title ?? t(language, "inbox.untitledEdit")}</Text>
+      <Text style={styles.small}>
+        @{card.login} · <Text style={styles.mono}>{card.projectName}</Text> ·{" "}
+        {t(language, files === 1 ? "inbox.file1" : "inbox.files", { count: String(files) })}
+        {!props.refused && (
+          <Text style={styles.link} accessibilityRole="button" onPress={() => setOpen((v) => !v)}>
+            {" · "}
+            {t(language, open ? "inbox.hideDiff" : "inbox.reviewDiff")}
+          </Text>
+        )}
+      </Text>
+      {props.refused && <Text style={styles.error}>{t(language, "inbox.refusedGit")}</Text>}
+      {(open || props.refused) && card.paths !== undefined && (
+        <Text style={styles.paths}>{card.paths.join("\n")}</Text>
+      )}
+      {sensitive && !props.refused && (
+        <Text style={styles.warn}>
+          {`${t(language, "work.sensitive")}\n${(card.sensitive ?? []).join("\n")}`}
+        </Text>
+      )}
+      {open && diff !== undefined && !props.refused && (
+        <ScrollView horizontal style={styles.diff}>
+          <View>
+            {diff.lines.map((line, i) => (
+              <Text
+                // biome-ignore lint/suspicious/noArrayIndexKey: a static, read-only listing.
+                key={i}
+                selectable
+                style={[
+                  styles.diffLine,
+                  line.kind === "add" && styles.add,
+                  line.kind === "del" && styles.del,
+                  (line.kind === "head" || line.kind === "hunk") && styles.diffMeta,
+                ]}
+              >
+                {line.text}
+              </Text>
+            ))}
+            {diff.more > 0 && <Text style={styles.diffMeta}>{`… +${diff.more}`}</Text>}
+          </View>
+        </ScrollView>
+      )}
+      {gate.kind === "truncated" && (
+        <Text style={styles.error}>{t(language, "work.truncated")}</Text>
+      )}
+      {card.detail !== undefined && !props.refused && (
+        <Text selectable style={styles.error}>
+          {card.detail}
+        </Text>
+      )}
+      {card.state === "pending" && !props.refused && sensitive && (
+        <View style={styles.ack}>
+          <Switch
+            value={ack}
+            onValueChange={setAck}
+            accessibilityLabel={t(language, "inbox.ack")}
+            trackColor={{ true: theme.colors.warning, false: theme.colors.border }}
+          />
+          <Text style={styles.ackText}>{t(language, "inbox.ack")}</Text>
+        </View>
+      )}
+      {card.state === "pending" && (
+        <Actions>
+          {!props.refused && (
+            <Btn
+              good
+              label={t(language, "work.apply")}
+              disabled={props.busy || gate.kind !== "ready"}
+              onPress={() => {
+                if (gate.kind !== "ready") return;
+                void props.work.approve(
+                  card.id,
+                  gate.confirmSensitive ? { confirmSensitive: true } : undefined,
+                );
+              }}
+            />
+          )}
+          <Btn
+            label={t(language, "work.reject")}
+            disabled={props.busy}
+            onPress={() => void props.work.reject(card.id)}
+          />
+        </Actions>
+      )}
+      {card.state === "applying" && (
+        <Text style={styles.small}>{t(language, "work.state.applying")}</Text>
+      )}
+    </Card>
+  );
+}
+
+function AgentItem(props: {
+  card: WorkCard;
+  body: WorkBody | undefined;
+  busy: boolean;
+  language: Language;
+  work: WorkStore;
+}) {
+  const { card, body, language, busy, work } = props;
+  const reply =
+    card.replyRev !== undefined && body?.replyRev === card.replyRev ? body.reply : undefined;
+  return (
+    <Card login={card.login}>
+      <Kind text={t(language, "inbox.kind.agent")} />
+      <Text style={styles.small}>
+        @{card.login} · <Text style={styles.mono}>{card.projectName}</Text>
+      </Text>
+      {body?.text !== undefined && (
+        <Text selectable style={styles.quote}>
+          “{body.text}”
+        </Text>
+      )}
+      {card.state === "pending" && card.guardBlocked === true && (
+        <Text style={styles.error}>{t(language, "work.guardBlocked")}</Text>
+      )}
+      {(card.state === "waiting-reply" || card.state === "waiting-idle") && (
+        <Text style={styles.small}>{t(language, "work.waiting")}</Text>
+      )}
+      {card.state === "reply-ready" && (
+        <>
+          <Text style={styles.label}>{t(language, "work.agentReply")}</Text>
+          <Text selectable style={styles.quote}>
+            {reply ?? ""}
+          </Text>
+          {card.replyMore === true && (
+            <Text style={styles.small}>{t(language, "work.replyMore")}</Text>
+          )}
+        </>
+      )}
+      <Actions>
+        {card.state === "pending" && (
+          <Btn
+            good
+            label={t(language, "inbox.letAgentAnswer")}
+            disabled={busy || card.guardBlocked === true}
+            onPress={() => void work.approve(card.id)}
+          />
+        )}
+        {card.state === "reply-ready" && (
+          <Btn
+            good
+            label={t(language, "work.sendReply")}
+            disabled={busy || reply === undefined}
+            onPress={() => void work.sendReply(card.id)}
+          />
+        )}
+        {card.state === "reply-ready" && card.replyMore === true && (
+          <Btn
+            label={t(language, "work.refreshReply")}
+            disabled={busy}
+            onPress={() => void work.refreshReply(card.id)}
+          />
+        )}
+        {card.state !== "applying" && (
+          <Btn
+            label={t(language, card.state === "pending" ? "work.reject" : "work.decline")}
+            disabled={busy}
+            onPress={() => void work.reject(card.id)}
+          />
+        )}
+      </Actions>
+    </Card>
+  );
+}
+
+function Card(props: { login: string; name?: string; children: ReactNode }) {
+  return (
+    <View style={styles.item}>
+      <Avatar login={props.login} name={props.name} size={40} />
+      <View style={styles.flex}>{props.children}</View>
+    </View>
+  );
+}
+
+function Kind(props: { text: string; color?: string }) {
+  return (
+    <Text style={[styles.kind, props.color !== undefined && { color: props.color }]}>
+      {props.text}
+    </Text>
+  );
+}
+
+function Actions(props: { children: ReactNode }) {
+  return <View style={styles.actions}>{props.children}</View>;
+}
+
+function Btn(props: { label: string; onPress(): void; disabled: boolean; good?: boolean }) {
+  return (
+    <TouchableOpacity
+      style={[styles.btn, props.good && styles.btnGood, props.disabled && styles.disabled]}
+      disabled={props.disabled}
+      accessibilityRole="button"
+      accessibilityState={{ disabled: props.disabled }}
+      onPress={props.onPress}
+    >
+      <Text style={[styles.btnText, props.good && styles.btnGoodText]}>{props.label}</Text>
+    </TouchableOpacity>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1, backgroundColor: theme.colors.ground },
+  content: { paddingHorizontal: 12, paddingBottom: 24, gap: 10 },
+  head: { paddingHorizontal: 4, paddingTop: 18, paddingBottom: 8 },
+  title: {
+    color: theme.colors.text,
+    fontFamily: theme.font.bold,
+    fontSize: 26,
+    fontWeight: theme.font.weight.bold,
+  },
+  muted: { color: theme.colors.textMuted, fontFamily: theme.font.body, fontSize: 13 },
+  empty: { color: theme.colors.textMuted, fontFamily: theme.font.body, fontSize: 14, padding: 4 },
+  item: {
+    backgroundColor: theme.colors.surface,
+    borderRadius: 16,
+    padding: 14,
+    flexDirection: "row",
+    gap: 12,
+  },
+  flex: { flex: 1, minWidth: 0, gap: 2 },
+  kind: {
+    color: theme.colors.textMuted,
+    fontFamily: theme.font.bold,
+    fontSize: 11,
+    letterSpacing: 0.9,
+    textTransform: "uppercase",
+  },
+  strong: { color: theme.colors.text, fontFamily: theme.font.bold, fontSize: 14 },
+  body: { color: theme.colors.text, fontFamily: theme.font.body, fontSize: 14 },
+  small: { color: theme.colors.textMuted, fontFamily: theme.font.body, fontSize: 12.5 },
+  note: { color: theme.colors.textDim, fontFamily: theme.font.body, fontSize: 12.5, marginTop: 6 },
+  quote: { color: theme.colors.textSecondary, fontFamily: theme.font.body, fontSize: 14 },
+  label: {
+    color: theme.colors.textMuted,
+    fontFamily: theme.font.semibold,
+    fontSize: 12,
+    marginTop: 6,
+  },
+  mono: { fontFamily: theme.font.mono },
+  link: { color: theme.colors.accentText, fontFamily: theme.font.bold },
+  time: { color: theme.colors.textDim, fontFamily: theme.font.mono, fontSize: 11.5 },
+  error: { color: theme.colors.danger, fontFamily: theme.font.body, fontSize: 12.5 },
+  warn: { color: theme.colors.warning, fontFamily: theme.font.body, fontSize: 12.5, marginTop: 4 },
+  paths: {
+    color: theme.colors.textSecondary,
+    fontFamily: theme.font.mono,
+    fontSize: 12,
+    marginTop: 4,
+  },
+  diff: {
+    marginTop: 8,
+    backgroundColor: theme.colors.terminalGround,
+    borderRadius: 10,
+    padding: 10,
+    maxHeight: 320,
+  },
+  diffLine: { color: theme.colors.textSecondary, fontFamily: theme.font.mono, fontSize: 12 },
+  diffMeta: { color: theme.colors.textDim, fontFamily: theme.font.mono, fontSize: 12 },
+  add: { color: theme.colors.success },
+  del: { color: theme.colors.danger },
+  ack: { flexDirection: "row", alignItems: "center", gap: 10, marginTop: 10 },
+  ackText: { color: theme.colors.text, fontFamily: theme.font.semibold, fontSize: 14, flex: 1 },
+  actions: { flexDirection: "row", gap: 8, marginTop: 10 },
+  btn: {
+    flex: 1,
+    height: 44,
+    borderRadius: 12,
+    backgroundColor: theme.colors.selected,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 8,
+  },
+  btnGood: { backgroundColor: theme.colors.successQuiet },
+  btnText: { color: theme.colors.text, fontFamily: theme.font.bold, fontSize: 14 },
+  btnGoodText: { color: theme.colors.success },
+  disabled: { opacity: 0.4 },
+  callBack: {
+    width: 44,
+    height: 44,
+    borderRadius: 12,
+    backgroundColor: theme.colors.selected,
+    alignItems: "center",
+    justifyContent: "center",
+    alignSelf: "center",
+  },
+  callBackIcon: { color: theme.colors.text, fontSize: 18 },
+});

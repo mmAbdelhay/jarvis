@@ -1619,6 +1619,47 @@ export const STRINGS = {
   },
   "people.noMatch": { en: "Nothing matches “{query}”.", ar: "لا شيء يطابق «{query}»." },
   "people.loading": { en: "Loading…", ar: "جارٍ التحميل…" },
+  // Inbox (design/collab/Phone-Inbox.dc.html).
+  "collab.today": { en: "Today", ar: "اليوم" },
+  "collab.yesterday": { en: "Yesterday", ar: "أمس" },
+  "inbox.title": { en: "Inbox", ar: "الوارد" },
+  "inbox.waiting": { en: "{count} waiting for you", ar: "{count} بانتظارك" },
+  "inbox.waiting1": { en: "1 waiting for you", ar: "عنصر واحد بانتظارك" },
+  "inbox.none": { en: "Nothing waiting for you", ar: "لا شيء بانتظارك" },
+  "inbox.empty": {
+    en: "You're all caught up. Requests, proposed edits and missed calls show up here.",
+    ar: "لا جديد. تظهر هنا طلبات الاتصال والتعديلات المقترحة والمكالمات الفائتة.",
+  },
+  "inbox.kind.request": { en: "Connect request", ar: "طلب اتصال" },
+  "inbox.kind.edit": { en: "Proposed edit", ar: "تعديل مقترح" },
+  "inbox.kind.editSensitive": { en: "Proposed edit · sensitive", ar: "تعديل مقترح · حساس" },
+  "inbox.kind.refused": { en: "Proposed edit · refused", ar: "تعديل مقترح · مرفوض" },
+  "inbox.kind.agent": { en: "Message to your agent", ar: "رسالة إلى وكيلك" },
+  "inbox.kind.invite": { en: "Live session invite", ar: "دعوة إلى جلسة مباشرة" },
+  "inbox.kind.missed": { en: "Missed call", ar: "مكالمة فائتة" },
+  "inbox.kind.declined": { en: "Declined call", ar: "مكالمة مرفوضة" },
+  "inbox.untitledEdit": { en: "Untitled change", ar: "تغيير بلا عنوان" },
+  "inbox.file1": { en: "1 file", ar: "ملف واحد" },
+  "inbox.files": { en: "{count} files", ar: "{count} ملفات" },
+  "inbox.reviewDiff": { en: "Review diff ›", ar: "راجع التغييرات ›" },
+  "inbox.hideDiff": { en: "Hide diff", ar: "إخفاء التغييرات" },
+  "inbox.refusedGit": {
+    en: "Refused: this edit touches the .git folder, so it can't be applied.",
+    ar: "مرفوض: هذا التعديل يمس مجلد .git لذا لا يمكن تطبيقه.",
+  },
+  "inbox.ack": { en: "I read the change", ar: "قرأتُ التغيير" },
+  "inbox.letAgentAnswer": { en: "Let agent answer", ar: "دع الوكيل يجيب" },
+  "inbox.invite": {
+    en: "@{login} invited you to edit {project}",
+    ar: "\u2066@{login}\u2069 دعاك لتحرير {project}",
+  },
+  "inbox.joinOnLaptop": {
+    en: "Join this live session on your laptop.",
+    ar: "انضم إلى هذه الجلسة المباشرة من حاسوبك.",
+  },
+  "inbox.videoFrom": { en: "Video call from @{login}", ar: "مكالمة فيديو من \u2066@{login}\u2069" },
+  "inbox.audioFrom": { en: "Voice call from @{login}", ar: "مكالمة صوتية من \u2066@{login}\u2069" },
+  "inbox.callBack": { en: "Call @{login} back", ar: "عاود الاتصال بـ \u2066@{login}\u2069" },
 } as const satisfies Record<string, Record<Language, string>>;
 
 export type MessageKey = keyof typeof STRINGS;
