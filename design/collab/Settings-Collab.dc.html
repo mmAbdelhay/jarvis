@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Settings — Collaboration</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0b0d12}
+*{box-sizing:border-box}
+a{color:#8cbeff}a:hover{color:#f4f5f7}
+.app{font-family:Manrope,system-ui,sans-serif;font-size:13px;line-height:1.45;color:#f4f5f7;background:#0b0d12;width:100%;height:900px;display:flex;flex-direction:column;overflow:hidden}
+.mono{font-family:'JetBrains Mono',ui-monospace,monospace}
+.top{height:52px;flex:none;display:flex;align-items:center;gap:28px;padding:0 20px;border-bottom:1px solid #1a1e2b}
+.brand{font-weight:800;letter-spacing:.34em;font-size:13px}
+.tab{color:#9aa1b2;text-decoration:none;font-weight:600;padding:0 10px;height:52px;display:flex;align-items:center}
+.tab.on{color:#f4f5f7;box-shadow:inset 0 -2px 0 #5ca3ff}
+.nav a{display:block;padding:8px 12px;border-radius:9px;color:#c9d0e0;text-decoration:none;font-weight:600}
+.nav a.on{background:#1e2433;color:#f4f5f7}
+.sec-card{background:#10131b;border-radius:14px;padding:18px 20px;display:flex;flex-direction:column;gap:14px}
+.r{display:flex;align-items:center;gap:16px;min-height:40px}
+.r .k{flex:1}
+.k b{display:block;font-weight:700}
+.k span{color:#9aa1b2;font-size:12px}
+.btn{height:32px;padding:0 12px;border-radius:9px;border:0;background:#1e2433;color:#f4f5f7;font:inherit;font-weight:700;display:inline-flex;align-items:center;gap:7px;white-space:nowrap}
+.btn.bad{background:#351b20;color:#ff6b6b}
+.sel{height:34px;min-width:180px;border-radius:9px;background:#0e1119;padding:0 12px;display:flex;align-items:center;justify-content:space-between;gap:10px;color:#f4f5f7}
+.sw{width:38px;height:22px;border-radius:11px;background:#3a4152;position:relative;flex:none;border:0}
+.sw.on{background:#5ca3ff}
+.sw::after{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:#f4f5f7}
+.sw.on::after{left:19px}
+.lbl{font-size:11px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;color:#9aa1b2}
+.mut{color:#9aa1b2}.dim{color:#7c8598}.sec{color:#c9d0e0}
+</style>
+</helmet>
+<div class="app">
+  <header class="top">
+    <div class="brand">JARVIS</div>
+    <nav style="display:flex;gap:2px;flex:1" aria-label="Main"><a class="tab" href="#">Dashboard</a><a class="tab" href="#">People</a><a class="tab" href="#">Changes</a><a class="tab" href="#">Session</a><a class="tab" href="#">Workspace</a><a class="tab on" href="#" aria-current="page">Settings</a></nav>
+  </header>
+  <div style="flex:1;display:grid;grid-template-columns:260px minmax(0,1fr);min-height:0">
+    <aside class="nav" style="background:#0e1119;padding:20px 14px;display:flex;flex-direction:column;gap:2px">
+      <div style="font-weight:800;font-size:17px;padding:0 12px 12px">Settings</div>
+      <a href="#">General</a><a href="#">Agents</a><a href="#">Projects</a><a href="#">Voice</a><a href="#">Remote access</a><a href="#" class="on" aria-current="page">Collaboration</a>
+      <div class="dim" style="font-size:12px;padding:16px 12px 0">Rooms, chat, calls and live sessions moved to <a href="#">People</a> and <a href="#">Workspace</a>.</div>
+    </aside>
+    <main style="overflow:hidden;padding:24px 32px">
+      <div style="max-width:760px;display:flex;flex-direction:column;gap:16px">
+        <h1 style="margin:0;font-size:20px;font-weight:800">Collaboration</h1>
+
+        <section class="sec-card" aria-labelledby="s1">
+          <span id="s1" class="lbl">Identity</span>
+          <div class="r"><span style="width:36px;height:36px;border-radius:50%;background:#173a31;color:#7fe0c0;display:flex;align-items:center;justify-content:center;font-weight:800">A</span><div class="k"><b>@alice · Alice Test</b><span style="color:#3ecf8e;font-weight:700">Signed in with GitHub · key published and verified</span></div><button class="btn">Sign out</button></div>
+          <div class="r"><div class="k"><b>Device key</b><span class="mono">SHA256:Hn2c…7aLp</span></div><button class="btn">Copy fingerprint</button><button class="btn">Rotate key</button></div>
+        </section>
+
+        <section class="sec-card" aria-labelledby="s2">
+          <span id="s2" class="lbl">Network</span>
+          <div class="r"><div class="k"><b>Rendezvous server</b><span>Helps two Jarvis apps find each other. Messages stay end-to-end between devices.</span></div><div class="sel mono" style="font-size:12px">rv.jarvis.dev <span style="width:7px;height:7px;border-radius:50%;background:#3ecf8e" aria-label="reachable"></span></div></div>
+        </section>
+
+        <section class="sec-card" aria-labelledby="s3">
+          <span id="s3" class="lbl">Defaults</span>
+          <div class="r"><div class="k"><b>Role for new contacts</b><span>Applies to every project until you change it per person.</span></div><div class="sel">chat <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#9aa1b2" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg></div></div>
+          <div class="r"><div class="k"><b>Ask me before</b><span>Proposed edits, messages to my agent, room joins</span></div><div class="sel">Always ask <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#9aa1b2" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg></div></div>
+        </section>
+
+        <section class="sec-card" aria-labelledby="s4">
+          <span id="s4" class="lbl">Do Not Disturb &amp; notifications</span>
+          <div class="r"><div class="k"><b>Do Not Disturb on a schedule</b><span class="mono">22:00 – 08:00</span></div><button class="sw on" role="switch" aria-checked="true" aria-label="Do Not Disturb schedule"></button></div>
+          <div class="r"><div class="k"><b>Let calls from contacts with live-edit ring during DND</b></div><button class="sw" role="switch" aria-checked="false" aria-label="Allow live-edit contacts to ring"></button></div>
+          <div class="r"><div class="k"><b>System notifications</b><span>Messages, calls, Inbox items</span></div><button class="sw on" role="switch" aria-checked="true" aria-label="System notifications"></button></div>
+        </section>
+
+        <section class="sec-card" aria-labelledby="s5">
+          <span id="s5" class="lbl">Blocked</span>
+          <div class="r"><div class="k"><b>No one blocked</b><span>Block and Unblock live on each person's profile in People.</span></div></div>
+        </section>
+      </div>
+    </main>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

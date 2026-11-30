@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Empty and first-run states</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0b0d12}
+*{box-sizing:border-box}
+a{color:#8cbeff}a:hover{color:#f4f5f7}
+.app{font-family:Manrope,system-ui,sans-serif;font-size:13px;line-height:1.45;color:#f4f5f7;background:#0b0d12;width:100%;min-height:900px;padding:32px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-auto-rows:400px;gap:24px}
+.mono{font-family:'JetBrains Mono',ui-monospace,monospace}
+.card{background:#10131b;border-radius:14px;display:flex;flex-direction:column;overflow:hidden}
+.cap{font-size:11px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;color:#9aa1b2;padding:14px 16px 0}
+.body{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:12px;padding:20px 28px}
+.ico{width:48px;height:48px;border-radius:14px;background:#151826;color:#c9d0e0;display:flex;align-items:center;justify-content:center}
+.h{font-size:16px;font-weight:800;margin:0}
+.btn{height:36px;padding:0 14px;border-radius:9px;border:0;background:#1e2433;color:#f4f5f7;font:inherit;font-weight:700;display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
+.btn.pri{background:#f4f5f7;color:#0b0d12}.btn.bad{background:#351b20;color:#ff6b6b}
+.av{width:32px;height:32px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-weight:800;font-size:12px;position:relative;flex:none}
+.a-al{background:#173a31;color:#7fe0c0}.a-bo{background:#30264a;color:#c9b0ff}.a-sa{background:#3d2c1c;color:#f2bd8c}
+.dot{position:absolute;right:-2px;bottom:-2px;width:11px;height:11px;border-radius:50%;border:2.5px solid #10131b}
+.mut{color:#9aa1b2}.dim{color:#7c8598}.sec{color:#c9d0e0}
+</style>
+</helmet>
+<div class="app">
+  <section class="card" aria-label="Not signed in">
+    <div class="cap">People · not signed in to GitHub</div>
+    <div class="body">
+      <div class="ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg></div>
+      <h2 class="h">Sign in with GitHub to collaborate</h2>
+      <p class="mut" style="margin:0;max-width:300px">Jarvis publishes this device's key on your GitHub account so people can check it's really you. No Jarvis account, no server.</p>
+      <button class="btn pri">Sign in with GitHub</button>
+    </div>
+  </section>
+
+  <section class="card" aria-label="No contacts yet">
+    <div class="cap">People · no contacts yet</div>
+    <div class="body">
+      <div class="ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM19 8v6M22 11h-6"></path></svg></div>
+      <h2 class="h">No one here yet</h2>
+      <p class="mut" style="margin:0;max-width:300px">Invite a teammate with a link, or paste one they sent you. Signed in as <span class="sec">@alice</span> <span style="color:#3ecf8e">· verified</span>.</p>
+      <div style="display:flex;gap:8px"><button class="btn pri">Create invite link</button><button class="btn">Paste invite</button></div>
+    </div>
+  </section>
+
+  <section class="card" aria-label="Contact offline">
+    <div class="cap">Chat · contact offline</div>
+    <div style="display:flex;align-items:center;gap:10px;padding:14px 16px">
+      <span class="av a-sa">S<span class="dot" style="background:#3a4152"></span></span>
+      <div style="flex:1;text-align:left"><div style="font-weight:800">@sara</div><div class="dim" style="font-size:12px">Offline · seen 2h ago</div></div>
+      <button class="btn" disabled="" aria-disabled="true" title="@sara is offline" style="opacity:.45;width:36px;padding:0;justify-content:center" aria-label="Voice call unavailable, @sara is offline"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7l.7 2.7-1.8 3.4a16 16 0 0 0 6 6l3.4-1.8 2.7.7a2 2 0 0 1 1.7 2z"></path></svg></button>
+    </div>
+    <div style="flex:1;padding:8px 16px;display:flex;flex-direction:column;gap:6px;justify-content:flex-end">
+      <div style="align-self:flex-end;background:#1b2740;border-radius:14px 14px 4px 14px;padding:9px 13px;font-size:14px">Can you review the refresh flow later?</div>
+      <div class="mono dim" style="align-self:flex-end;font-size:11px;display:flex;gap:4px;align-items:center"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"></path></svg>Sent · waiting for @sara</div>
+    </div>
+    <div style="margin:12px 16px 16px;background:#151826;border-radius:9px;padding:10px 12px;font-size:12px" class="sec">@sara is offline. Messages queue and deliver when she's back. Calls are off until then.</div>
+  </section>
+
+  <section class="card" aria-label="Host offline">
+    <div class="cap">Room · host offline</div>
+    <div style="margin:14px 16px 0;background:#151826;border-radius:9px;padding:10px 12px;display:flex;align-items:center;gap:8px">
+      <span style="width:8px;height:8px;border-radius:50%;background:#3a4152;box-shadow:0 0 0 2px #7c8598"></span>
+      <span style="font-weight:700">host offline — read-only history</span>
+    </div>
+    <div class="dim" style="padding:6px 16px;font-size:12px">Auth refactor · hosted by @alice · cached 11:42</div>
+    <div style="flex:1;padding:8px 16px;display:flex;flex-direction:column;gap:12px;opacity:.85">
+      <div style="display:flex;gap:10px"><span class="av a-al" style="width:24px;height:24px;font-size:10px">A</span><div style="text-align:left"><div style="font-weight:800;font-size:12.5px">@alice</div><div class="sec" style="font-size:12.5px">Kicking off: I will take the token refresh, can your agent take the login form?</div></div></div>
+      <div style="display:flex;gap:10px"><span class="av a-bo" style="width:24px;height:24px;font-size:10px">B</span><div style="text-align:left"><div style="font-weight:800;font-size:12.5px">@bob</div><div class="sec" style="font-size:12.5px">On it — my agent is starting the login form now.</div></div></div>
+    </div>
+    <div style="margin:0 16px 16px;background:#0e1119;border-radius:9px;height:40px;display:flex;align-items:center;padding:0 12px" class="dim">Posting is off until @alice is back online</div>
+  </section>
+
+  <section class="card" aria-label="Blocked contact">
+    <div class="cap">Profile · blocked</div>
+    <div class="body">
+      <span class="av a-bo" style="width:56px;height:56px;font-size:20px;opacity:.6">B</span>
+      <h2 class="h">@bob is blocked</h2>
+      <p class="mut" style="margin:0;max-width:300px">He can't message you, call you or join your rooms. He isn't told he's blocked. Your chat history stays.</p>
+      <div style="display:flex;gap:8px"><button class="btn">Unblock</button><button class="btn bad">Remove contact</button></div>
+    </div>
+  </section>
+
+  <section class="card" aria-label="Status menu">
+    <div class="cap">Top bar · my status</div>
+    <div class="body" style="align-items:stretch;text-align:left">
+      <div style="background:#151826;border-radius:14px;padding:6px;display:flex;flex-direction:column;gap:2px;box-shadow:0 16px 40px rgba(0,0,0,.4)">
+        <div style="display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:9px"><span style="width:8px;height:8px;border-radius:50%;background:#3ecf8e"></span><span style="flex:1;font-weight:700">Online</span></div>
+        <div style="display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:9px;background:#1e2433"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#f5b93f" stroke-width="2.4" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z"></path></svg><span style="flex:1;font-weight:700">Do Not Disturb</span><span class="dim" style="font-size:12px">for 1 hour</span></div>
+        <div class="dim" style="padding:6px 10px 8px;font-size:12px">Calls don't ring and toasts wait. Missed calls go to the Inbox.</div>
+      </div>
+    </div>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

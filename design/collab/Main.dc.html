@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>People — chat with Bob</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0b0d12}
+*{box-sizing:border-box}
+a{color:#8cbeff}a:hover{color:#f4f5f7}
+.app{font-family:Manrope,system-ui,sans-serif;font-size:13px;line-height:1.45;color:#f4f5f7;background:#0b0d12;width:100%;height:900px;display:flex;flex-direction:column;overflow:hidden}
+.mono{font-family:'JetBrains Mono',ui-monospace,monospace}
+.top{height:52px;flex:none;display:flex;align-items:center;gap:28px;padding:0 20px;border-bottom:1px solid #1a1e2b}
+.brand{font-weight:800;letter-spacing:.34em;font-size:13px}
+.tabs{display:flex;gap:2px;flex:1}
+.tab{color:#9aa1b2;text-decoration:none;font-weight:600;padding:0 10px;height:52px;display:flex;align-items:center}
+.tab.on{color:#f4f5f7;box-shadow:inset 0 -2px 0 #5ca3ff}
+.tr{display:flex;align-items:center;gap:12px}
+.stack{display:flex;padding-left:6px}.stack .av{margin-left:-6px;box-shadow:0 0 0 2px #0b0d12}
+.av{width:32px;height:32px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-weight:800;font-size:12px;position:relative;flex:none}
+.av.sm{width:24px;height:24px;font-size:10px}.av.lg{width:64px;height:64px;font-size:22px}
+.a-al{background:#173a31;color:#7fe0c0}.a-bo{background:#30264a;color:#c9b0ff}.a-sa{background:#3d2c1c;color:#f2bd8c}
+.dot{position:absolute;right:-2px;bottom:-2px;width:11px;height:11px;border-radius:50%;border:2.5px solid #10131b}
+.on-d{background:#3ecf8e}.off-d{background:#3a4152}.con-d{background:#f5b93f}
+.ibtn{width:32px;height:32px;border-radius:9px;border:0;background:transparent;color:#c9d0e0;display:inline-flex;align-items:center;justify-content:center;position:relative;cursor:pointer;flex:none}
+.ibtn.f{background:#151826}
+.badge{position:absolute;top:0;right:-2px;min-width:16px;height:16px;padding:0 4px;border-radius:8px;background:#f5b93f;color:#0b0d12;font-size:10px;font-weight:800;display:flex;align-items:center;justify-content:center}
+.btn{height:32px;padding:0 12px;border-radius:9px;border:0;background:#151826;color:#f4f5f7;font:inherit;font-weight:700;display:inline-flex;align-items:center;gap:7px;cursor:pointer;white-space:nowrap}
+.btn.pri{background:#f4f5f7;color:#0b0d12}.btn.good{background:#143226;color:#3ecf8e}.btn.bad{background:#351b20;color:#ff6b6b}.btn.ghost{background:transparent;color:#c9d0e0}
+.lbl{font-size:11px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;color:#9aa1b2}
+.mut{color:#9aa1b2}.dim{color:#7c8598}.sec{color:#c9d0e0}
+.kbd{font-family:'JetBrains Mono',monospace;font-size:11px;color:#9aa1b2;background:#151826;border-radius:5px;padding:1px 6px}
+.status{display:flex;align-items:center;gap:7px;font-weight:600;color:#c9d0e0;background:#10131b;border:0;border-radius:9px;height:32px;padding:0 10px;font:inherit;font-weight:600}
+.row{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:9px;color:#f4f5f7;text-decoration:none}
+.row.sel{background:#1e2433}
+.unread{min-width:20px;height:20px;border-radius:10px;background:#f4f5f7;color:#0b0d12;font-size:11px;font-weight:800;display:flex;align-items:center;justify-content:center;padding:0 6px}
+.msg{max-width:520px;padding:9px 13px;border-radius:14px;font-size:14px;unicode-bidi:plaintext}
+.me{background:#1b2740;border-bottom-right-radius:4px;align-self:flex-end}
+.th{background:#151826;border-bottom-left-radius:4px}
+.rc{font-family:'JetBrains Mono',monospace;font-size:11px;color:#7c8598;display:flex;align-items:center;gap:4px;align-self:flex-end}
+.seg{display:flex;background:#0e1119;border-radius:9px;padding:3px;gap:2px}
+.seg span{flex:1;text-align:center;font-size:11px;font-weight:700;color:#9aa1b2;padding:5px 0;border-radius:6px}
+.seg span.on{background:#1e2433;color:#f4f5f7;box-shadow:inset 0 0 0 1px #2b4a7a}
+</style>
+</helmet>
+<div class="app">
+  <header class="top">
+    <div class="brand">JARVIS</div>
+    <nav class="tabs" aria-label="Main">
+      <a class="tab" href="#">Dashboard</a><a class="tab on" href="#" aria-current="page">People</a><a class="tab" href="#">Changes</a><a class="tab" href="#">Session</a><a class="tab" href="#">Workspace</a><a class="tab" href="#">Settings</a>
+    </nav>
+    <div class="tr">
+      <div class="stack" title="Online: @bob">
+        <span class="av sm a-bo" aria-label="@bob online">B</span>
+      </div>
+      <button class="ibtn" aria-label="Inbox, 3 waiting"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.9 1.9 0 0 0 3.4 0"></path></svg><span class="badge">3</span></button>
+      <button class="status" aria-label="My status: Online"><span style="width:8px;height:8px;border-radius:50%;background:#3ecf8e"></span>Online</button>
+      <span class="mono sec" style="font-size:13px">11:36</span>
+    </div>
+  </header>
+
+  <div style="flex:1;display:grid;grid-template-columns:272px minmax(0,1fr) 320px;min-height:0">
+    <!-- contacts -->
+    <aside style="background:#0e1119;display:flex;flex-direction:column;gap:14px;padding:16px 12px;min-height:0">
+      <div style="display:flex;gap:8px;align-items:center">
+        <label style="flex:1;display:flex;align-items:center;gap:8px;height:34px;border-radius:9px;background:#151826;padding:0 10px;color:#9aa1b2">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m21 21-4.3-4.3"></path></svg>
+          <input placeholder="Find person or room" aria-label="Find person or room" style="all:unset;flex:1;font-size:13px;color:#f4f5f7;min-width:0">
+          <span class="kbd">⌘K</span>
+        </label>
+        <button class="ibtn f" aria-label="Add person"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg></button>
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:2px">
+        <div class="lbl" style="padding:4px 10px 6px">Direct</div>
+        <a class="row sel" href="#" aria-current="true">
+          <span class="av a-bo">B<span class="dot on-d" style="border-color:#1e2433"></span></span>
+          <span style="flex:1;min-width:0"><span style="display:block;font-weight:700">Bob Test</span><span class="mut" style="font-size:12px">online · on <span class="mono">shared</span></span></span>
+        </a>
+        <a class="row" href="#">
+          <span class="av a-sa">S<span class="dot off-d" style="border-color:#0e1119"></span></span>
+          <span style="flex:1;min-width:0"><span style="display:block;font-weight:700">@sara</span><span class="dim" style="font-size:12px">offline · seen 2h ago</span></span>
+          <span class="unread" aria-label="1 unread">1</span>
+        </a>
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:2px">
+        <div class="lbl" style="padding:4px 10px 6px">Groups</div>
+        <a class="row" href="#">
+          <span class="stack" style="padding-left:6px"><span class="av sm a-bo" style="box-shadow:0 0 0 2px #0e1119">B</span><span class="av sm a-sa" style="box-shadow:0 0 0 2px #0e1119">S</span></span>
+          <span style="flex:1;min-width:0"><span style="display:block;font-weight:700">Shared pairing</span><span class="dim" style="font-size:12px">3 people · 1 online</span></span>
+          <span class="unread" aria-label="2 unread">2</span>
+        </a>
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:2px">
+        <div class="lbl" style="padding:4px 10px 6px">Rooms</div>
+        <a class="row" href="#">
+          <span class="ibtn f" style="width:32px;height:32px" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 9h16M4 15h16M10 3 8 21M16 3l-2 18"></path></svg></span>
+          <span style="flex:1;min-width:0"><span style="display:block;font-weight:700">Auth refactor</span><span class="dim" style="font-size:12px"><span class="mono">shared</span> · hosted by you</span></span>
+        </a>
+      </div>
+
+      <div style="margin-top:auto;display:flex;align-items:center;justify-content:space-between;background:#151826;border-radius:9px;padding:10px 12px">
+        <span class="sec" style="font-size:12px">1 connect request waiting</span>
+        <a href="#" style="font-weight:700;font-size:12px">Open inbox</a>
+      </div>
+    </aside>
+
+    <!-- conversation -->
+    <main style="display:flex;flex-direction:column;min-width:0;min-height:0">
+      <div style="height:60px;flex:none;display:flex;align-items:center;gap:12px;padding:0 20px;border-bottom:1px solid #1a1e2b">
+        <span class="av a-bo">B<span class="dot on-d" style="border-color:#0b0d12"></span></span>
+        <div style="flex:1;min-width:0"><div style="font-weight:800;font-size:15px">Bob Test <span class="mut" style="font-weight:500">@bob</span></div><div class="mut" style="font-size:12px">Online · working on <span class="mono">shared</span> · role <span class="sec">live-edit</span></div></div>
+        <button class="btn" aria-label="Ask Bob's agent"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3" y="8" width="18" height="12" rx="3"></rect><path d="M12 8V4M8 13v2M16 13v2"></path></svg>Ask agent</button>
+        <button class="btn"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m16 18 6-6-6-6M8 6l-6 6 6 6"></path></svg>Propose edit</button>
+        <span style="width:1px;height:20px;background:#1f2433"></span>
+        <button class="ibtn f" aria-label="Voice call"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z"></path></svg></button>
+        <button class="ibtn f" aria-label="Video call"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="6" width="14" height="12" rx="2"></rect><path d="m16 10 6-4v12l-6-4"></path></svg></button>
+        <button class="ibtn" aria-label="Hide profile panel" style="background:#1e2433"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"></rect><path d="M15 3v18"></path></svg></button>
+      </div>
+
+      <div style="flex:1;overflow:hidden;display:flex;flex-direction:column;gap:6px;padding:20px 28px;max-width:1180px;width:100%;margin:0 auto">
+        <div style="display:flex;align-items:center;gap:12px;margin:4px 0 10px"><span style="flex:1;height:1px;background:#1a1e2b"></span><span class="lbl">Today</span><span style="flex:1;height:1px;background:#1a1e2b"></span></div>
+
+        <div class="msg me" dir="auto">Hi Bob 👋 ready to pair on the shared project?</div>
+        <div class="msg me" dir="auto">السلام عليكم — Arabic works too 🚀</div>
+        <div class="rc"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 7 17l-5-5M22 10l-7.5 7.5L13 16"></path></svg>Read · 11:31</div>
+
+        <div style="display:flex;gap:10px;align-items:flex-end;margin-top:8px">
+          <span class="av sm a-bo">B</span>
+          <div style="display:flex;flex-direction:column;gap:6px">
+            <div class="msg th" dir="auto">وعليكم السلام! Yes — open a live session and I will join 🙌</div>
+            <div style="display:flex;align-items:center;gap:12px;background:#151826;border-radius:14px;padding:12px 14px;width:340px">
+              <span class="ibtn" style="background:#1e2433;color:#c9d0e0" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6"></path></svg></span>
+              <div style="flex:1;min-width:0"><div class="mono" style="font-size:12.5px">login-form-spec.md</div><div class="dim" style="font-size:12px">12 KB · Markdown</div></div>
+              <button class="btn" style="height:30px">Save</button>
+            </div>
+          </div>
+        </div>
+        <div class="dim mono" style="font-size:11px;padding-left:34px">11:33</div>
+
+        <div style="align-self:flex-end;width:460px;background:#151826;border-radius:14px;overflow:hidden;margin-top:8px">
+          <div style="display:flex;align-items:center;gap:8px;padding:8px 12px;background:#1e2433">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#9aa1b2" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m16 18 6-6-6-6M8 6l-6 6 6 6"></path></svg>
+            <span class="mono sec" style="font-size:12px;flex:1">src/auth/refresh.ts <span class="dim">:12–17</span></span>
+            <button class="ibtn" style="width:28px;height:28px" aria-label="Copy snippet"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg></button>
+          </div>
+          <pre class="mono" style="margin:0;padding:12px 14px;font-size:12px;line-height:1.6;color:#c9d0e0;background:#07090e;white-space:pre"><span class="dim">12</span>  export async function refresh(t: Token) {
+<span class="dim">13</span>    if (!t.expiresSoon()) return t;
+<span class="dim">14</span>    const next = await api.post('/auth/refresh', {
+<span class="dim">15</span>      token: t.refresh,
+<span class="dim">16</span>    });
+<span class="dim">17</span>    return Token.from(next);</pre>
+        </div>
+        <div class="msg me" dir="auto">This is the part I'm taking. Your agent can start the login form.</div>
+        <div class="rc"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 7 17l-5-5M22 10l-7.5 7.5L13 16"></path></svg>Delivered · 11:35</div>
+
+        <div style="align-self:center;display:flex;align-items:center;gap:8px;color:#9aa1b2;font-size:12px;background:#10131b;border-radius:20px;padding:6px 14px;margin-top:10px">
+          <span style="width:7px;height:7px;border-radius:50%;background:#5ca3ff"></span><bdi>@bob</bdi> joined your live session · <span class="mono">README.md</span> · 11:36
+        </div>
+      </div>
+
+      <div style="padding:0 28px 18px;max-width:1180px;width:100%;margin:0 auto">
+        <div style="background:#10131b;border-radius:14px;padding:10px;display:flex;align-items:flex-end;gap:8px;box-shadow:0 0 0 1px #2b4a7a">
+          <button class="ibtn" aria-label="Attach file"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m21.4 11.1-9.2 9.2a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5"></path></svg></button>
+          <button class="ibtn" aria-label="Insert code snippet"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m16 18 6-6-6-6M8 6l-6 6 6 6"></path></svg></button>
+          <textarea rows="1" dir="auto" aria-label="Message @bob" placeholder="Message @bob" style="all:unset;flex:1;min-height:32px;padding:6px 4px;font-size:14px;color:#f4f5f7"></textarea>
+          <span class="dim" style="font-size:11px;align-self:center">⏎ send · ⇧⏎ new line</span>
+          <button class="btn pri" aria-label="Send"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 2 11 13M22 2l-7 20-4-9-9-4z"></path></svg>Send</button>
+        </div>
+      </div>
+    </main>
+
+    <!-- profile -->
+    <aside style="background:#10131b;display:flex;flex-direction:column;gap:20px;padding:20px 18px;overflow:hidden">
+      <div style="display:flex;gap:14px;align-items:center">
+        <span class="av lg a-bo">B<span class="dot on-d" style="width:16px;height:16px;border-width:3px"></span></span>
+        <div><div style="font-weight:800;font-size:17px">Bob Test</div><div class="mut">@bob · Online</div></div>
+      </div>
+      <div style="background:#151826;border-radius:9px;padding:10px 12px;display:flex;flex-direction:column;gap:8px">
+        <div style="display:flex;align-items:center;gap:7px;color:#3ecf8e;font-weight:700"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10zM9 12l2 2 4-4"></path></svg>Verified on GitHub</div>
+        <div style="display:flex;align-items:center;gap:6px"><span class="lbl" style="font-size:10px">Key</span><span class="mono sec" style="font-size:12px;flex:1">SHA256:q3Yx…k9fK2</span><button class="ibtn" style="width:28px;height:28px" aria-label="Copy full fingerprint"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg></button></div>
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:10px">
+        <div style="display:flex;justify-content:space-between;align-items:baseline"><span class="lbl">Role per project</span><a href="#" style="font-size:12px;font-weight:700">Add project</a></div>
+        <div style="display:flex;flex-direction:column;gap:6px">
+          <div style="display:flex;justify-content:space-between"><span class="mono" style="font-size:12.5px">shared</span><span class="sec" style="font-size:12px;font-weight:700">live-edit</span></div>
+          <div class="seg" role="radiogroup" aria-label="Role on shared"><span>none</span><span>view</span><span>chat</span><span>agent</span><span>edits</span><span class="on">live</span></div>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:6px">
+          <div style="display:flex;justify-content:space-between"><span class="mono" style="font-size:12.5px">jarvis</span><span class="sec" style="font-size:12px;font-weight:700">viewer</span></div>
+          <div class="seg" role="radiogroup" aria-label="Role on jarvis"><span>none</span><span class="on">view</span><span>chat</span><span>agent</span><span>edits</span><span>live</span></div>
+        </div>
+        <div class="dim" style="font-size:12px">Lowering a role applies at once. Live-edit lets Bob co-edit in your live sessions.</div>
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:8px">
+        <span class="lbl">Together</span>
+        <a href="#" class="row" style="background:#151826;padding:9px 10px"><span style="width:8px;height:8px;border-radius:50%;background:#5ca3ff;flex:none"></span><span style="flex:1"><span style="display:block;font-weight:700">Live session</span><span class="mut" style="font-size:12px"><span class="mono">README.md</span> · <bdi>@bob</bdi> editing</span></span></a>
+        <a href="#" class="row" style="background:#151826;padding:9px 10px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#9aa1b2" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 9h16M4 15h16M10 3 8 21M16 3l-2 18"></path></svg><span style="flex:1"><span style="display:block;font-weight:700">Auth refactor</span><span class="mut" style="font-size:12px">room · <span class="mono">shared</span> · 2 members</span></span></a>
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:6px">
+        <span class="lbl">Calls</span>
+        <div style="display:flex;justify-content:space-between;font-size:12.5px"><span class="sec">Outgoing voice · 4 min</span><span class="mono dim" style="font-size:11px">Today 10:05</span></div>
+        <div style="display:flex;justify-content:space-between;font-size:12.5px"><span style="color:#ff6b6b">Missed video</span><span class="mono dim" style="font-size:11px">Yesterday 18:40</span></div>
+      </div>
+
+      <div style="margin-top:auto;display:flex;gap:8px">
+        <button class="btn" style="flex:1;justify-content:center">Remove</button>
+        <button class="btn bad" style="flex:1;justify-content:center">Block</button>
+      </div>
+    </aside>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

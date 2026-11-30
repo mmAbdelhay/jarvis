@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Editor — live session, owner</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0b0d12}
+*{box-sizing:border-box}
+a{color:#8cbeff}a:hover{color:#f4f5f7}
+.app{font-family:Manrope,system-ui,sans-serif;font-size:13px;line-height:1.45;color:#f4f5f7;background:#0b0d12;width:100%;height:900px;display:flex;flex-direction:column;overflow:hidden}
+.mono{font-family:'JetBrains Mono',ui-monospace,monospace}
+.top{height:52px;flex:none;display:flex;align-items:center;gap:28px;padding:0 20px;border-bottom:1px solid #1a1e2b}
+.brand{font-weight:800;letter-spacing:.34em;font-size:13px}
+.tab{color:#9aa1b2;text-decoration:none;font-weight:600;padding:0 10px;height:52px;display:flex;align-items:center}
+.tab.on{color:#f4f5f7;box-shadow:inset 0 -2px 0 #5ca3ff}
+.stab{color:#9aa1b2;text-decoration:none;font-weight:700;padding:0 12px;height:32px;display:flex;align-items:center;border-radius:9px}
+.stab.on{background:#1e2433;color:#f4f5f7}
+.av{width:28px;height:28px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-weight:800;font-size:11px;position:relative;flex:none}
+.a-al{background:#173a31;color:#7fe0c0}.a-bo{background:#30264a;color:#c9b0ff}
+.btn{height:32px;padding:0 12px;border-radius:9px;border:0;background:#1e2433;color:#f4f5f7;font:inherit;font-weight:700;display:inline-flex;align-items:center;gap:7px;white-space:nowrap}
+.btn.bad{background:#351b20;color:#ff6b6b}.btn.sm{height:28px;padding:0 10px;font-size:12px}
+.lbl{font-size:11px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;color:#9aa1b2}
+.mut{color:#9aa1b2}.dim{color:#7c8598}.sec{color:#c9d0e0}
+.file{font-family:'JetBrains Mono',monospace;font-size:12px;background:#151826;border-radius:7px;padding:3px 9px;color:#c9d0e0;display:inline-flex;align-items:center;gap:6px}
+.code{font-family:'JetBrains Mono',monospace;font-size:13px;line-height:22px;display:grid;grid-template-columns:52px 1fr}
+.code .n{color:#5c6478;text-align:right;padding-right:18px}
+.code .l{color:#c9d0e0;white-space:pre;position:relative}
+.cur{position:relative;display:inline-block;width:2px;height:18px;vertical-align:-4px}
+.flag{position:absolute;bottom:18px;left:0;font-family:Manrope,sans-serif;font-size:10.5px;font-weight:800;padding:1px 6px;border-radius:4px 4px 4px 0;white-space:nowrap}
+</style>
+</helmet>
+<div class="app">
+  <header class="top">
+    <div class="brand">JARVIS</div>
+    <nav style="display:flex;gap:2px;flex:1" aria-label="Main"><a class="tab" href="#">Dashboard</a><a class="tab" href="#">People</a><a class="tab" href="#">Changes</a><a class="tab" href="#">Session</a><a class="tab on" href="#" aria-current="page">Workspace</a><a class="tab" href="#">Settings</a></nav>
+  </header>
+  <div style="height:52px;flex:none;display:flex;align-items:center;gap:6px;padding:0 20px">
+    <span class="mono" style="margin-right:14px">shared</span>
+    <a class="stab on" href="#" aria-current="page">Editor</a><a class="stab" href="#">Room</a><a class="stab" href="#">Terminal</a><a class="stab" href="#">Database</a><a class="stab" href="#">API</a><a class="stab" href="#">Docker</a>
+  </div>
+
+  <!-- presence strip: owner -->
+  <section aria-label="Live session" style="margin:0 20px 12px;background:#10131b;border-radius:14px;padding:10px 14px;display:flex;align-items:center;gap:14px;flex-wrap:wrap">
+    <span style="display:flex;align-items:center;gap:8px;font-weight:800"><span style="width:9px;height:9px;border-radius:50%;background:#5ca3ff;box-shadow:0 0 0 4px #14203a"></span>Live session</span>
+    <span style="width:1px;height:22px;background:#1f2433"></span>
+    <div style="display:flex;align-items:center;gap:8px;background:#151826;border-radius:9px;padding:3px 4px 3px 4px">
+      <span class="av a-bo" style="box-shadow:0 0 0 2px #c9b0ff">B</span>
+      <span style="font-size:12.5px"><span style="font-weight:700">@bob</span> <span class="mut">editing <span class="mono">README.md</span></span></span>
+      <button class="btn bad sm" aria-label="Kick @bob from the live session">Kick</button>
+    </div>
+    <span style="width:1px;height:22px;background:#1f2433"></span>
+    <span class="lbl">Shared</span>
+    <span class="file">README.md</span><span class="file">src/auth/refresh.ts</span>
+    <button class="btn sm" style="background:transparent;color:#8cbeff">+ Share file</button>
+    <span style="flex:1"></span>
+    <button class="btn sm">Invite</button>
+    <button class="btn bad sm">Stop sharing</button>
+  </section>
+
+  <!-- embedded editor -->
+  <div style="flex:1;margin:0 20px 20px;border-radius:14px;overflow:hidden;display:grid;grid-template-columns:220px minmax(0,1fr);background:#07090e;min-height:0">
+    <div style="background:#0e1119;padding:12px 0;font-size:12.5px">
+      <div class="lbl" style="padding:0 14px 8px;font-size:10px">Explorer</div>
+      <div style="padding:4px 14px" class="mut mono">› .vscode</div>
+      <div style="padding:4px 14px" class="mut mono">⌄ src/auth</div>
+      <div style="padding:4px 28px;display:flex;justify-content:space-between" class="mono sec">refresh.ts<span style="width:7px;height:7px;border-radius:50%;background:#5ca3ff;align-self:center" aria-label="shared live"></span></div>
+      <div style="padding:4px 14px;display:flex;justify-content:space-between;background:#1e2433" class="mono">README.md<span style="display:flex;gap:4px;align-items:center"><span class="av a-bo" style="width:16px;height:16px;font-size:8px">B</span></span></div>
+    </div>
+    <div style="display:flex;flex-direction:column;min-width:0">
+      <div style="height:36px;display:flex;align-items:center;background:#0e1119">
+        <span class="mono" style="padding:0 16px;height:36px;display:flex;align-items:center;background:#07090e;font-size:12.5px;gap:8px">README.md <span class="dim" style="font-family:Manrope;font-size:11px">· live</span></span>
+        <span class="mono mut" style="padding:0 16px;font-size:12.5px">refresh.ts</span>
+      </div>
+      <div class="code" style="padding:14px 0">
+        <span class="n">1</span><span class="l" style="color:#8cbeff"># shared project (alice)</span>
+        <span class="n">2</span><span class="l"> </span>
+        <span class="n">3</span><span class="l">hello from alice<span class="cur" style="background:#7fe0c0"></span></span>
+        <span class="n">4</span><span class="l"> </span>
+        <span class="n">5</span><span class="l" style="color:#8cbeff">## Login form — added by @bob's agent</span>
+        <span class="n">6</span><span class="l">Email + password, remember me, error st<span class="cur" style="background:#c9b0ff"><span class="flag" style="background:#c9b0ff;color:#0b0d12">bob</span></span></span>
+        <span class="n">7</span><span class="l"> </span>
+      </div>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

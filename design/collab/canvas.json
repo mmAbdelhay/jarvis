@@ -1,0 +1,157 @@
+{
+  "artboards": [
+    {
+      "file": "Main.dc.html",
+      "x": 0,
+      "y": 0,
+      "w": 1440,
+      "h": 900,
+      "title": "01 People — 1:1 chat + profile",
+      "expand": "fill"
+    },
+    {
+      "file": "People-Group.dc.html",
+      "x": 1520,
+      "y": 0,
+      "w": 1440,
+      "h": 900,
+      "title": "02 People — group chat",
+      "expand": "fill"
+    },
+    {
+      "file": "Add-Person.dc.html",
+      "x": 3040,
+      "y": 0,
+      "w": 1440,
+      "h": 900,
+      "title": "04 Add person — invite + verify",
+      "expand": "fill"
+    },
+    {
+      "file": "Inbox.dc.html",
+      "x": 4560,
+      "y": 0,
+      "w": 1440,
+      "h": 900,
+      "title": "05 Inbox — proposed edit review",
+      "expand": "fill"
+    },
+    {
+      "file": "Room.dc.html",
+      "x": 0,
+      "y": 1020,
+      "w": 1440,
+      "h": 900,
+      "title": "06 Workspace → Room",
+      "expand": "fill"
+    },
+    {
+      "file": "Editor-Owner.dc.html",
+      "x": 1520,
+      "y": 1020,
+      "w": 1440,
+      "h": 900,
+      "title": "07a Editor — live session (owner)",
+      "expand": "fill"
+    },
+    {
+      "file": "Editor-Participant.dc.html",
+      "x": 3040,
+      "y": 1020,
+      "w": 1440,
+      "h": 900,
+      "title": "07b Editor — participant + save guard",
+      "expand": "fill"
+    },
+    {
+      "file": "Calls.dc.html",
+      "x": 4560,
+      "y": 1020,
+      "w": 1440,
+      "h": 900,
+      "title": "08 Calls — ring, in-call, pill",
+      "expand": "fill"
+    },
+    {
+      "file": "Empty-States.dc.html",
+      "x": 0,
+      "y": 2040,
+      "w": 1440,
+      "h": 900,
+      "title": "09 Empty + first-run states",
+      "expand": "fill"
+    },
+    {
+      "file": "Settings-Collab.dc.html",
+      "x": 1520,
+      "y": 2040,
+      "w": 1440,
+      "h": 900,
+      "title": "10 Settings → Collaboration (slim)",
+      "expand": "fill"
+    },
+    {
+      "file": "Components.dc.html",
+      "x": 3040,
+      "y": 2040,
+      "w": 1440,
+      "h": 1240,
+      "title": "Component sheet"
+    },
+    {
+      "file": "Phone-People.dc.html",
+      "x": 0,
+      "y": 3400,
+      "w": 390,
+      "h": 844,
+      "title": "Phone — People"
+    },
+    {
+      "file": "Phone-Chat.dc.html",
+      "x": 470,
+      "y": 3400,
+      "w": 390,
+      "h": 844,
+      "title": "Phone — Chat"
+    },
+    {
+      "file": "Phone-Call.dc.html",
+      "x": 940,
+      "y": 3400,
+      "w": 390,
+      "h": 844,
+      "title": "Phone — Incoming / in-call",
+      "is_interactive": true
+    },
+    {
+      "file": "Phone-Inbox.dc.html",
+      "x": 1410,
+      "y": 3400,
+      "w": 390,
+      "h": 844,
+      "title": "Phone — Inbox"
+    },
+    {
+      "file": "Phone-Room.dc.html",
+      "x": 1880,
+      "y": 3400,
+      "w": 390,
+      "h": 844,
+      "title": "Phone — Room"
+    }
+  ],
+  "annotations": [
+    {
+      "id": "nav",
+      "x": -720,
+      "y": 0,
+      "w": 620,
+      "text": "NAVIGATION — where everything lives\n\nPeople (new top tab, ⌘K jump): contacts + groups, 1:1/group chat, call buttons in the header, profile panel (identity, per-project roles, shared rooms, live session, call history, Remove/Block/Unblock). Add person = the + button at the top of the list.\n\nWorkspace → Room tab (beside Editor/Terminal): the project's agent room, with the stream, tasks and members. The Dashboard project card shows a room chip.\n\nWorkspace → Editor: live-session presence strip (share, invite, kick, shared files; participant sees “Editing with @alice”).\n\nInbox (bell in the top bar, ⌘⇧A, amber badge): connect requests, proposed diffs (full review), agent-chat asks, room joins, missed calls.\n\nCalls: ringing toast top-right, in-call window, then a pill in the top bar when minimized.\n\nTop bar: online contacts stack + my status (Online / Do Not Disturb).\n\nSettings → Collaboration keeps only configuration: GitHub sign-in, device key, rendezvous server, DND defaults, default roles, notifications.",
+      "size": 24,
+      "fill": "blue"
+    }
+  ],
+  "launch": {
+    "view": "canvas"
+  }
+}

@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Editor — participant and save guard</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0b0d12}
+*{box-sizing:border-box}
+a{color:#8cbeff}a:hover{color:#f4f5f7}
+.app{font-family:Manrope,system-ui,sans-serif;font-size:13px;line-height:1.45;color:#f4f5f7;background:#0b0d12;width:100%;height:900px;display:flex;flex-direction:column;overflow:hidden;position:relative}
+.mono{font-family:'JetBrains Mono',ui-monospace,monospace}
+.top{height:52px;flex:none;display:flex;align-items:center;gap:28px;padding:0 20px;border-bottom:1px solid #1a1e2b}
+.brand{font-weight:800;letter-spacing:.34em;font-size:13px}
+.tab{color:#9aa1b2;text-decoration:none;font-weight:600;padding:0 10px;height:52px;display:flex;align-items:center}
+.tab.on{color:#f4f5f7;box-shadow:inset 0 -2px 0 #5ca3ff}
+.stab{color:#9aa1b2;text-decoration:none;font-weight:700;padding:0 12px;height:32px;display:flex;align-items:center;border-radius:9px}
+.stab.on{background:#1e2433;color:#f4f5f7}
+.av{width:28px;height:28px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-weight:800;font-size:11px;position:relative;flex:none}
+.a-al{background:#173a31;color:#7fe0c0}.a-sa{background:#3d2c1c;color:#f2bd8c}
+.btn{height:32px;padding:0 12px;border-radius:9px;border:0;background:#1e2433;color:#f4f5f7;font:inherit;font-weight:700;display:inline-flex;align-items:center;gap:7px;white-space:nowrap}
+.btn.pri{background:#f4f5f7;color:#0b0d12}.btn.sm{height:28px;padding:0 10px;font-size:12px}
+.lbl{font-size:11px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;color:#9aa1b2}
+.mut{color:#9aa1b2}.dim{color:#7c8598}.sec{color:#c9d0e0}
+.file{font-family:'JetBrains Mono',monospace;font-size:12px;background:#151826;border-radius:7px;padding:3px 9px;color:#c9d0e0;text-decoration:none}
+.file.on{background:#1e2433;color:#f4f5f7;box-shadow:inset 0 0 0 1px #2b4a7a}
+.code{font-family:'JetBrains Mono',monospace;font-size:13px;line-height:22px;display:grid;grid-template-columns:52px 1fr}
+.code .n{color:#5c6478;text-align:right;padding-right:18px}
+.code .l{color:#c9d0e0;white-space:pre}
+.cur{position:relative;display:inline-block;width:2px;height:18px;vertical-align:-4px}
+.flag{position:absolute;bottom:18px;left:0;font-family:Manrope,sans-serif;font-size:10.5px;font-weight:800;padding:1px 6px;border-radius:4px 4px 4px 0;white-space:nowrap}
+</style>
+</helmet>
+<div class="app">
+  <header class="top">
+    <div class="brand">JARVIS</div>
+    <nav style="display:flex;gap:2px;flex:1" aria-label="Main"><a class="tab" href="#">Dashboard</a><a class="tab" href="#">People</a><a class="tab" href="#">Changes</a><a class="tab" href="#">Session</a><a class="tab on" href="#" aria-current="page">Workspace</a><a class="tab" href="#">Settings</a></nav>
+    <span class="mut" style="font-size:12px">signed in as <span style="color:#f4f5f7;font-weight:700">@bob</span></span>
+  </header>
+  <div style="height:52px;flex:none;display:flex;align-items:center;gap:6px;padding:0 20px">
+    <span class="mono" style="margin-right:14px">shared</span>
+    <a class="stab on" href="#" aria-current="page">Editor</a><a class="stab" href="#">Room</a><a class="stab" href="#">Terminal</a>
+  </div>
+
+  <!-- presence strip: participant -->
+  <section aria-label="Live session" style="margin:0 20px 12px;background:#10131b;border-radius:14px;padding:10px 14px;display:flex;align-items:center;gap:14px;flex-wrap:wrap">
+    <span style="display:flex;align-items:center;gap:8px"><span style="width:9px;height:9px;border-radius:50%;background:#5ca3ff;box-shadow:0 0 0 4px #14203a"></span><span class="av a-al" style="box-shadow:0 0 0 2px #7fe0c0">A</span><span style="font-weight:800">Editing with @alice</span></span>
+    <span style="width:1px;height:22px;background:#1f2433"></span>
+    <span class="lbl">Shared files</span>
+    <a class="file on" href="#">README.md</a><a class="file" href="#">src/auth/refresh.ts</a>
+    <span style="width:1px;height:22px;background:#1f2433"></span>
+    <span class="lbl">Also here</span><span class="av a-sa" title="@sara viewing">S</span>
+    <span style="flex:1"></span>
+    <span class="dim" style="font-size:12px">Your own copy on disk is untouched</span>
+    <button class="btn sm">Leave</button>
+  </section>
+
+  <div style="flex:1;margin:0 20px 20px;border-radius:14px;overflow:hidden;background:#07090e;display:flex;flex-direction:column;min-height:0">
+    <div style="height:36px;display:flex;align-items:center;background:#0e1119"><span class="mono" style="padding:0 16px;height:36px;display:flex;align-items:center;background:#07090e;font-size:12.5px">README.md <span class="dim" style="font-family:Manrope;font-size:11px;margin-left:8px">· @alice's live version</span></span></div>
+    <div class="code" style="padding:14px 0">
+      <span class="n">1</span><span class="l" style="color:#8cbeff"># shared project (alice)</span>
+      <span class="n">2</span><span class="l"> </span>
+      <span class="n">3</span><span class="l">hello from alice<span class="cur" style="background:#7fe0c0"><span class="flag" style="background:#7fe0c0;color:#0b0d12">alice</span></span></span>
+      <span class="n">4</span><span class="l"> </span>
+      <span class="n">5</span><span class="l" style="color:#8cbeff">## Login form — added by @bob's agent</span>
+      <span class="n">6</span><span class="l">Email + password, remember me, error states.<span class="cur" style="background:#c9b0ff"></span></span>
+    </div>
+  </div>
+
+  <div style="position:absolute;inset:0;background:rgba(7,9,14,.7);display:flex;align-items:center;justify-content:center">
+    <section role="alertdialog" aria-labelledby="gt" aria-describedby="gd" style="width:480px;max-width:calc(100% - 32px);background:#151826;border-radius:14px;padding:22px;display:flex;flex-direction:column;gap:14px;box-shadow:0 24px 64px rgba(0,0,0,.55)">
+      <div style="display:flex;gap:12px;align-items:flex-start">
+        <span style="width:36px;height:36px;border-radius:9px;background:#382e17;color:#f5b93f;display:flex;align-items:center;justify-content:center;flex:none"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4M12 17h.01"></path></svg></span>
+        <div><h2 id="gt" style="margin:0;font-size:16px;font-weight:800">Keep @alice's version on your disk?</h2>
+          <p id="gd" class="sec" style="margin:6px 0 0">You saved <bdi>@alice</bdi>'s live version over your own copy of <span class="mono">README.md</span>. Cancel puts your own file back.</p></div>
+      </div>
+      <div style="background:#0e1119;border-radius:9px;padding:10px 12px;display:grid;grid-template-columns:auto 1fr;gap:4px 14px;font-size:12px">
+        <span class="dim">Your copy</span><span class="mono sec">README.md · 3 lines · 10:12</span>
+        <span class="dim">Live version</span><span class="mono sec">README.md · 6 lines · now</span>
+      </div>
+      <div style="display:flex;gap:8px;justify-content:flex-end">
+        <button class="btn">Cancel — put mine back</button>
+        <button class="btn pri" style="box-shadow:0 0 0 2px #151826,0 0 0 4px #5ca3ff">Keep live version</button>
+      </div>
+    </section>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>
