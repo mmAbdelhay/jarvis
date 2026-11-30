@@ -1505,7 +1505,9 @@ describe("People call button", () => {
   it("reaches CallWindow.start (media, heartbeat), not callStart directly", async () => {
     const start = vi.fn(async () => undefined);
     let peopleOpts: { startCall(l: string[], k: "audio" | "video"): Promise<void> } | undefined;
-    vi.doMock("./call-window.js", () => ({ createCallWindow: () => ({ start, dispose: vi.fn() }) }));
+    vi.doMock("./call-window.js", () => ({
+      createCallWindow: () => ({ start, dispose: vi.fn() }),
+    }));
     vi.doMock("./people-view.js", () => ({
       mountPeopleView: (_root: HTMLElement, _api: unknown, opts: typeof peopleOpts) => {
         peopleOpts = opts;

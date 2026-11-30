@@ -272,10 +272,7 @@ export function mountRoomView(host: HTMLElement, api: RoomApi): RoomViewHandle {
 
   /** On screen means the Workspace route is up, a Room tab is shown and the window is visible. */
   const onScreenNow = (): boolean =>
-    shown !== undefined &&
-    currentView() === "workspace" &&
-    !document.hidden &&
-    !hasOpenModal();
+    shown !== undefined && currentView() === "workspace" && !document.hidden && !hasOpenModal();
 
   function markSeen(s: Sel & { projectKey: string }, seq: number): void {
     const k = seenKey(s.projectKey, s);

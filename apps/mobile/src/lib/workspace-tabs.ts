@@ -232,7 +232,10 @@ export function workspaceLayout(kind: LayoutClass, paneKey: string | undefined):
 
 /** The phone route a laptop tab opens (the Room tab opens the Rooms screen); undefined when it opens
  *  another way (a terminal, a browser). */
-export function laptopTabRoute(project: string, kind: MobileWorkspaceTab["kind"]): string | undefined {
+export function laptopTabRoute(
+  project: string,
+  kind: MobileWorkspaceTab["kind"],
+): string | undefined {
   const p = encodeURIComponent(project);
   if (kind === "room") return "/rooms";
   if (kind === "editor" || kind === "database" || kind === "cluster") return `/sidecars/${p}`;

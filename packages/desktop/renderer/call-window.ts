@@ -1020,7 +1020,8 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
   /** The brief text the pill shows: the ended/lost banner, or an error while the window is minimized. */
   function pillNote(): { text: string; error: boolean } | undefined {
     if (banner !== undefined) return { text: banner, error: false };
-    if (error !== undefined && active !== undefined && minimized) return { text: error, error: true };
+    if (error !== undefined && active !== undefined && minimized)
+      return { text: error, error: true };
     return undefined;
   }
 
@@ -1030,7 +1031,9 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
     const note = pillNote();
     if (note !== undefined) {
       pill.hidden = false;
-      pill.className = note.error ? "call-pill call-pill--note call-pill--bad" : "call-pill call-pill--note";
+      pill.className = note.error
+        ? "call-pill call-pill--note call-pill--bad"
+        : "call-pill call-pill--note";
       pill.setAttribute("aria-label", note.text);
       pill.replaceChildren(el("bdi", "call-pill-text", note.text));
     } else if (active !== undefined && minimized) {
@@ -1084,9 +1087,7 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
     renderPill();
     // The native view paints over the DOM: hide it while the toast, the window or an error is up (banners and the other-device state live in the pill).
     const want =
-      active !== undefined
-        ? !minimized
-        : incoming() !== undefined || error !== undefined;
+      active !== undefined ? !minimized : incoming() !== undefined || error !== undefined;
     if (want !== held) {
       held = want;
       setHold(want);
