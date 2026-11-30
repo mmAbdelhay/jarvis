@@ -5,6 +5,7 @@ import type { RendererApi } from "../src/ipc.js";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
 import { cleanText } from "./collab-text.js";
 import { icon } from "./collab-icons.js";
+import { createPresenceCache } from "./collab-presence.js";
 import { hasOpenModal } from "./collab-modal.js";
 import { avatar, bdi, presenceDot } from "./collab-ui.js";
 import { clock, el, pathBdi } from "./people-shared.js";
@@ -173,6 +174,7 @@ export function mountRoomView(host: HTMLElement, api: RoomApi): RoomViewHandle {
   let rooms: RoomsListEntry[] | undefined;
   let contacts: Contact[] = [];
   let presence: Record<string, string> = {};
+  const presenceCache = createPresenceCache(() => api.collabPresence());
   let sel: (Sel & { projectKey: string }) | undefined;
   let messages: RoomMessage[] = [];
   let tasks: RoomTask[] = [];
@@ -735,13 +737,14 @@ export function mountRoomView(host: HTMLElement, api: RoomApi): RoomViewHandle {
   }
 
   function loadPresence(): void {
-    api
-      .collabPresence()
-      .then((p) => {
-        presence = Object.fromEntries(Object.entries(p).map(([k, v]) => [k.toLowerCase(), v]));
-        if (shown !== undefined) render();
-      })
+    presenceCache
+      .get()
+      .then(applyPresence)
       .catch(() => undefined);
+  }
+  function applyPresence(p: Record<string, string>): void {
+    presence = Object.fromEntries(Object.entries(p).map(([k, v]) => [k.toLowerCase(), v]));
+    if (shown !== undefined) render();
   }
 
   function loadContacts(): void {
@@ -758,11 +761,18 @@ export function mountRoomView(host: HTMLElement, api: RoomApi): RoomViewHandle {
   api.onRooms(applyList);
   api.onCollab((update) => {
     if (disposed) return;
+    if ("presence" in update) {
+      // The push carries the map: no read at all.
+      presenceCache.note(update.presence);
+      applyPresence(update.presence);
+      return;
+    }
     if ("contacts" in update) {
       contacts = update.contacts;
       if (shown !== undefined) render();
     } else {
       loadContacts();
+      if (!("requests" in update)) presenceCache.invalidate();
     }
     loadPresence();
   });

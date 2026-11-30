@@ -195,6 +195,19 @@ describe("people view", () => {
     expect(root.querySelector(".people-msg")?.textContent).toBe("hi");
   });
 
+  it("a presence push uses its payload: no presence or contacts read", async () => {
+    const { root, api, handlers } = build();
+    await flush();
+    const presenceCalls = api.collabPresence.mock.calls.length;
+    const contactCalls = api.collabContacts.mock.calls.length;
+    handlers.collab?.({ presence: { bob: "offline" } });
+    handlers.collab?.({ requests: [] });
+    await flush();
+    expect(api.collabPresence.mock.calls.length).toBe(presenceCalls);
+    expect(api.collabContacts.mock.calls.length).toBe(contactCalls + 1);
+    expect(root).toBeDefined();
+  });
+
   it("does not mark messages read while the window is hidden or the Inbox is open", async () => {
     Object.defineProperty(document, "hidden", { value: true, configurable: true });
     try {
@@ -618,9 +631,8 @@ describe("people view", () => {
       { name: "shared", key: "k1" },
       { name: "other", key: "k2" },
     ];
-    // A contacts push re-renders; projects load again on a later mount only, so drive the state
-    // through the api the view already holds.
-    handlers.collab?.({ presence: {} });
+    // A requests push refetches contacts, which reloads projects (a presence push carries its own map).
+    handlers.collab?.({ requests: [] });
     await flush();
     expect(root.querySelector<HTMLTextAreaElement>(".people-pop textarea")?.value).toBe("typed");
     expect(root.querySelectorAll(".people-pop option").length).toBe(2);

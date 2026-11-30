@@ -26,6 +26,7 @@ import {
   selKey,
   selectedConv,
 } from "./people-shared.js";
+import { createPresenceCache } from "./collab-presence.js";
 import { hasOpenModal } from "./collab-modal.js";
 import { type PeopleOutgoing, createOutgoing } from "./people-outgoing.js";
 import { type PeopleShares, createShares } from "./people-share.js";
@@ -39,6 +40,11 @@ export function mountPeopleView(root: HTMLElement, api: PeopleApi, opts: PeopleO
   // Messages count as read only while they can be seen: not behind the Inbox, not in a hidden window.
   const visible = (): boolean =>
     root.closest("[hidden]") === null && !document.hidden && !hasOpenModal();
+
+  const presenceCache = createPresenceCache(() => api.collabPresence());
+  const applyPresence = (v: Record<string, string>): void => {
+    s.presence = Object.fromEntries(Object.entries(v).map(([k, st]) => [lc(k), st]));
+  };
 
   const guard = async <V>(p: Promise<V>, apply: (v: V) => void): Promise<void> => {
     try {
@@ -135,9 +141,7 @@ export function mountPeopleView(root: HTMLElement, api: PeopleApi, opts: PeopleO
       guard(api.collabStatus(), (v) => {
         s.status = v;
       }),
-      guard(api.collabPresence(), (v) => {
-        s.presence = Object.fromEntries(Object.entries(v).map(([k, st]) => [lc(k), st]));
-      }),
+      guard(presenceCache.get(), applyPresence),
       guard(api.collabRequests(), (v) => {
         s.requestCount = v.length;
       }),
@@ -272,13 +276,25 @@ export function mountPeopleView(root: HTMLElement, api: PeopleApi, opts: PeopleO
   });
   // One onCollab (watchContacts owns it). A push or the view coming back into sight refetches
   // contacts; presence, requests and chats ride along.
-  watchContacts(root, api, (contacts) => {
-    s.contacts = contacts;
-    void Promise.all([loadMeta(), loadProjects()]).then(() => {
-      render();
-      if (s.selection !== undefined) void ctx.loadThread();
-    });
-  });
+  watchContacts(
+    root,
+    api,
+    (contacts) => {
+      s.contacts = contacts;
+      void Promise.all([loadMeta(), loadProjects()]).then(() => {
+        render();
+        if (s.selection !== undefined) void ctx.loadThread();
+      });
+    },
+    (update) => {
+      // A presence push carries the map: use it, no contacts or presence read.
+      if ("presence" in update) {
+        presenceCache.note(update.presence);
+        applyPresence(update.presence);
+        render();
+      } else if (!("contacts" in update) && !("requests" in update)) presenceCache.invalidate();
+    },
+  );
 
   render();
   void Promise.all([loadMeta(), loadRooms(), loadProjects()]).then(render);

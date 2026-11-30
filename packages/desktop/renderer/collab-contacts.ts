@@ -14,6 +14,8 @@ export function watchContacts(
   root: HTMLElement,
   api: Api,
   onList: (contacts: Contact[]) => void,
+  /** Every push, before it is acted on. A presence push is then not worth a contacts read. */
+  onUpdate?: (update: CollabUpdate) => void,
 ): () => void {
   let stopped = false;
   let inFlight = false;
@@ -44,7 +46,9 @@ export function watchContacts(
 
   api.onCollab((update: CollabUpdate) => {
     if (stopped) return;
+    onUpdate?.(update);
     if ("contacts" in update) deliver(update.contacts);
+    else if ("presence" in update && onUpdate !== undefined) return;
     else refetch();
   });
 

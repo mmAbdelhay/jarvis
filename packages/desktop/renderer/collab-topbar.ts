@@ -126,8 +126,11 @@ export function mountCollabTopbar(api: Api, opts: { onInbox: () => void }): void
     invitations = s.invitations;
     renderInbox();
   });
-  // A call push carries no DND flag; re-read the status, which is cheap.
-  api.onCall(readCalls);
+  // A call push carries no DND flag; re-read the status unless it is media plumbing. Pairing and
+  // signalling are media plumbing and arrive in bursts.
+  api.onCall((event) => {
+    if (event.type !== "pair" && event.type !== "signal") readCalls();
+  });
 
   renderStack();
   renderInbox();
