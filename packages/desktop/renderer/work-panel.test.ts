@@ -224,6 +224,41 @@ describe("renderWorkPanel", () => {
     confirm.mockRestore();
   });
 
+  it("I2: cancelling the second sensitive confirm keeps the card pending and the edited diff", async () => {
+    const edit = card({ kind: "edit", title: "t", paths: ["a"] });
+    const { root, api } = await mount({ cards: [edit] }, [], { "card-1": { diff: DIFF } });
+    api.workApprove.mockImplementation(
+      async () => ({ ok: false, reason: "confirm-sensitive" }) as never,
+    );
+    buttonNamed(root, "Edit diff")?.click();
+    const edited = DIFF.replace("+new", "+#!/bin/sh");
+    const box = root.querySelector("textarea.work-diff-edit") as HTMLTextAreaElement;
+    box.value = edited;
+    box.dispatchEvent(new Event("input"));
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    buttonNamed(root, "Apply")?.click();
+    for (let i = 0; i < 4; i++) await settle();
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(api.workApprove).toHaveBeenCalledTimes(1);
+    expect(api.workApprove).toHaveBeenCalledWith({ id: "card-1", editedDiff: edited });
+    expect((root.querySelector("textarea.work-diff-edit") as HTMLTextAreaElement).value).toBe(
+      edited,
+    );
+    expect(buttonNamed(root, "Apply")?.disabled).toBe(false);
+    expect(buttonNamed(root, "Discard edits")).toBeDefined();
+    expect(root.querySelector(".work-error")?.textContent).toBe("");
+    // Confirmed the next time: the same edited diff goes, with the confirmation.
+    confirm.mockReturnValue(true);
+    buttonNamed(root, "Apply")?.click();
+    for (let i = 0; i < 4; i++) await settle();
+    expect(api.workApprove).toHaveBeenLastCalledWith({
+      id: "card-1",
+      editedDiff: edited,
+      confirmSensitive: true,
+    });
+    confirm.mockRestore();
+  });
+
   it("C1: says when a room guard holds a message back, and which sessions a room instructs", async () => {
     const targets = [
       { id: "s-1", label: "guarded", roomGuard: true as const },

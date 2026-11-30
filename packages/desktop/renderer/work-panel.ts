@@ -107,6 +107,8 @@ const OPEN = new Set(["pending", "waiting-idle", "waiting-reply", "reply-ready",
 /** C1: the same words as collab-work.ts GUARD_BLOCKED_TEXT (the renderer imports no core values). */
 const GUARD_BLOCKED_TEXT = "This session is blocked by a room guard";
 
+/** The reason of an action the owner called off at a confirm (never shown as an error). */
+const CANCELLED = "cancelled-by-owner";
 /** I2: the extra confirmation before a diff touching sensitive paths is applied. */
 const SENSITIVE_CONFIRM =
   "This diff changes files that can run code or change how the repository behaves " +
@@ -178,7 +180,8 @@ export function renderWorkPanel(root: HTMLElement, api: Api): () => void {
     }
     try {
       const result = await call();
-      if (!result.ok) showError(reasonText(result.reason ?? ""));
+      // A confirm the owner cancelled is not an error: nothing happened.
+      if (!result.ok && result.reason !== CANCELLED) showError(reasonText(result.reason ?? ""));
       return result.ok;
     } catch {
       showError("That didn't work.");
@@ -316,7 +319,8 @@ export function renderWorkPanel(root: HTMLElement, api: Api): () => void {
           void act(card.id, async () => {
             const first = await api.workApprove(input);
             if (first.ok || first.reason !== "confirm-sensitive") return first;
-            if (!window.confirm(SENSITIVE_CONFIRM)) return { ok: true };
+            // Cancelled: the card stays pending and the owner's edited diff stays.
+            if (!window.confirm(SENSITIVE_CONFIRM)) return { ok: false, reason: CANCELLED };
             return api.workApprove({ ...input, confirmSensitive: true });
           }).then((ok) => {
             if (ok) editing.delete(card.id);
