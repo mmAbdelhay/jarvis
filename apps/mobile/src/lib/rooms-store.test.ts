@@ -387,6 +387,13 @@ describe("rooms parsing", () => {
     const agent = t("ar", "rooms.agent");
     expect(displayName("host.user", undefined, undefined, me)).toBe("me");
     expect(displayName("host.user", "gaber", "me-user", me)).toBe("@gaber");
+    expect(displayName("host.claude", "gaber", "me-user", me)).toBe("@gaber's agent");
+    expect(
+      displayName("host.claude", "gaber", "me-user", me, people, agent, (login) =>
+        t("ar", "rooms.hostAgent", { login }),
+      ),
+    ).toBe(t("ar", "rooms.hostAgent", { login: "gaber" }));
+    expect(displayName("host.claude", undefined, undefined, me)).toBe("host.claude");
     expect(displayName("me-user", "gaber", "me-user", me)).toBe("me");
     expect(displayName("sara-user", "gaber", "me-user", me, people)).toBe("@Sara");
     expect(displayName("sara-agent-1a2b3c", "gaber", "me-user", me, people, agent)).toBe(

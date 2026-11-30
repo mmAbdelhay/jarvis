@@ -168,6 +168,12 @@ describe("displayName", () => {
     expect(displayName("host.claude", undefined)).toBe("host.claude");
   });
 
+  it("names the host's person and agents after the host in a contact's room", () => {
+    expect(displayName("host.user", "alice", "bob-user")).toBe("@alice");
+    expect(displayName("host.claude", "alice", "bob-user")).toBe("@alice's agent");
+    expect(displayName("host.codex-1a2b3c", "alice", "bob-user")).toBe("@alice's agent");
+  });
+
   it("never guesses a person from a -user suffix", () => {
     expect(displayName("evil-user", undefined)).toBe("evil-user");
     expect(displayName("gaber-agent", undefined)).toBe("gaber-agent");

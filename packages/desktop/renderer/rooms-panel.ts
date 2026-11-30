@@ -54,9 +54,10 @@ function body(raw: string): string {
   return raw.replace(DROP_PATTERN, "").replace(BODY_CONTROLS, "");
 }
 
-/** R-A2-1 names: `host.user` is the hosting Jarvis's person; a contact's person and agent are
- *  resolved by the daemon (memberName(), which may hash) into `people`. `host` is set when
- *  viewing a contact's room; `me` is our person's member name there. Anything else shows raw. */
+/** R-A2-1 names: `host.user` is the hosting Jarvis's person and `host.<agent>` its agents; a
+ *  contact's person and agent are resolved by the daemon (memberName(), which may hash) into
+ *  `people`. `host` is set when viewing a contact's room (its members then read `@host` and
+ *  `@host's agent`); `me` is our person's member name there. Anything else shows raw. */
 export function displayName(
   sender: string,
   host: string | undefined,
@@ -65,6 +66,8 @@ export function displayName(
 ): string {
   if (me !== undefined && sender === me) return "me";
   if (sender === "host.user") return host === undefined ? "me" : `@${line(host, 40)}`;
+  // A login never contains a dot, so only the host's own agents are named `host.<id>`.
+  if (host !== undefined && sender.startsWith("host.")) return `@${line(host, 40)}'s agent`;
   const p = people.find((x) => x.name === sender);
   if (p !== undefined) {
     const who = `@${line(p.login, 40)}`;
