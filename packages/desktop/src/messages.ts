@@ -1324,15 +1324,13 @@ export const MESSAGES = {
     };
   },
 
-  // The Inbox sheet (design/collab/Inbox.dc.html): everything waiting on this person.
+  // The Editor tab's live-session strip (design/collab/Editor-*.dc.html).
   coeditUi: (language: "ar" | "en") => {
     const ar = language === "ar";
     return {
       label: ar ? "جلسة مباشرة" : "Live session",
       aria: ar ? "جلسة التحرير المباشر" : "Live editing session",
       editing: ar ? "يحرّر" : "editing",
-      editingFile: (who: string, file: string): string =>
-        ar ? `${who} يحرّر ${file}` : `${who} editing ${file}`,
       invited: ar ? "مدعو" : "invited",
       invitedUnanswered: ar ? "مدعو، لم يردّ بعد" : "invited, no answer yet",
       kick: ar ? "طرد" : "Kick",
@@ -1359,21 +1357,16 @@ export const MESSAGES = {
       shareChosen: ar ? "شارك هذه المسارات" : "Share these paths",
       pathsPlaceholder: ar ? "مسار في كل سطر" : "one path per line",
       tooMany: (n: number): string => (ar ? `${n} ملفًا كحد أقصى.` : `At most ${n} files.`),
-      editingWith: (who: string): string => (ar ? `تحرّر مع ${who}` : `Editing with ${who}`),
+      editingWith: ar ? "تحرّر مع " : "Editing with ",
       alsoHere: ar ? "موجودون أيضًا" : "Also here",
       syncing: ar ? "جارٍ المزامنة…" : "syncing…",
       untouched: ar ? "نسختك على القرص لم تتغير" : "Your own copy on disk is untouched",
       leave: ar ? "مغادرة" : "Leave",
-      invitesYou: (who: string): string =>
-        ar ? `${who} يدعوك للتحرير` : `${who} invites you to edit`,
+      invitesYou: ar ? " يدعوك للتحرير" : " invites you to edit",
       files: (n: number): string => (ar ? `${n} ملفات` : n === 1 ? "1 file" : `${n} files`),
       join: ar ? "انضمام" : "Join",
-      changedOnDisk: (list: string): string =>
-        ar ? `تغيّرت على القرص: ${list}` : `Changed on disk: ${list}`,
-      notShared: (list: string): string =>
-        ar ? `تعديلات لم تُشارَك: ${list}` : `Some edits weren't shared: ${list}`,
-      waiting: (list: string): string =>
-        ar ? `تعديلات بانتظار المالك: ${list}` : `Edits waiting: ${list}`,
+      changedOnDisk: ar ? "تغيّرت على القرص: " : "Changed on disk: ",
+      notShared: ar ? "تعديلات لم تُشارَك: " : "Some edits weren't shared: ",
       openHint: ar
         ? "تعذّر الفتح. افتح محرر Jarvis؛ تُفتح الملفات المشتركة تلقائيًا."
         : "Couldn't open it. Open Jarvis's editor; shared files open automatically.",
@@ -1454,6 +1447,7 @@ export const MESSAGES = {
           },
     };
   },
+  // The Inbox sheet (design/collab/Inbox.dc.html): everything waiting on this person.
   inboxUi: (language: "ar" | "en") => {
     const ar = language === "ar";
     return {

@@ -255,7 +255,7 @@ describe("participant strip", () => {
     const here = [...t.host.querySelectorAll(".collab-av[aria-label]")].map((a) =>
       a.getAttribute("aria-label"),
     );
-    expect(here).toEqual(["@alice", "@sara"]);
+    expect(here).toEqual(["@sara"]);
     expect(t.host.textContent).not.toContain("@bob");
     buttonByText(t.host, "Leave").click();
     expect(t.api.coeditLeave).toHaveBeenCalledWith({ sid: "j1" });

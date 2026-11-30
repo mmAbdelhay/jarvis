@@ -158,8 +158,8 @@ export function mountCoeditStrip(
         () => {
           if (!window.confirm(t.confirmKick(who(p.login)))) return;
           run(async () => {
-            await api.coeditKick({ sid: o.sid, login: p.login });
-            return undefined;
+            const r = await api.coeditKick({ sid: o.sid, login: p.login });
+            return r.ok ? undefined : t.kickFailed;
           }, t.kickFailed);
         },
         "people-btn people-btn--danger coedit-btn",
@@ -182,8 +182,8 @@ export function mountCoeditStrip(
         () => {
           if (!window.confirm(t.confirmStop)) return;
           run(async () => {
-            await api.coeditEnd({ sid: o.sid });
-            return undefined;
+            const r = await api.coeditEnd({ sid: o.sid });
+            return r.ok ? undefined : t.endFailed;
           }, t.endFailed);
         },
         "people-btn people-btn--danger coedit-btn",
@@ -303,12 +303,12 @@ export function mountCoeditStrip(
     const head = el("span", "coedit-title");
     head.append(el("span", "coedit-live"), avatar(cleanText(j.owner, LOGIN_MAX), { size: "sm" }));
     const text = el("span");
-    text.append(bdi(t.editingWith(who(j.owner))));
+    text.append(t.editingWith, bdi(who(j.owner)));
     head.append(text);
     sec.append(head);
     if (!j.ready) sec.append(el("span", "coedit-note", t.syncing));
     sec.append(sep(), lbl(t.sharedFiles), ...fileChips(j.sid, j.files));
-    const others = alsoHere(j);
+    const others = alsoHere(j).filter((l) => lc(l) !== lc(j.owner));
     if (others.length > 0) {
       sec.append(sep(), lbl(t.alsoHere));
       for (const login of others) {
@@ -337,7 +337,7 @@ export function mountCoeditStrip(
     const head = el("span", "coedit-title");
     head.append(el("span", "coedit-live"), avatar(cleanText(i.owner, LOGIN_MAX), { size: "sm" }));
     const text = el("span");
-    text.append(bdi(t.invitesYou(who(i.owner))));
+    text.append(bdi(who(i.owner)), t.invitesYou);
     head.append(text, el("span", "coedit-note", ` · ${t.files(i.files.length)}`));
     sec.append(head, el("span", "coedit-grow"));
     sec.append(
@@ -356,33 +356,25 @@ export function mountCoeditStrip(
     return sec;
   };
 
+  const pathList = (prefix: string, files: readonly string[]): HTMLElement => {
+    const box = el("div", "coedit-warn");
+    box.append(prefix);
+    files.slice(0, MAX_LISTED_FILES).forEach((f, n) => {
+      if (n > 0) box.append(", ");
+      box.append(pathBdi(f, PATH_MAX));
+    });
+    return box;
+  };
+
   const notes = (o: CoeditStatus["owned"][number]): HTMLElement[] => {
     const t = T();
     const out: HTMLElement[] = [];
-    if (o.conflicts.length > 0)
-      out.push(
-        el(
-          "div",
-          "coedit-warn",
-          t.changedOnDisk(
-            o.conflicts
-              .slice(0, MAX_LISTED_FILES)
-              .map((f) => cleanText(f, PATH_MAX))
-              .join(", "),
-          ),
-        ),
-      );
+    if (o.conflicts.length > 0) out.push(pathList(t.changedOnDisk, o.conflicts));
     if (o.problems.length > 0)
       out.push(
-        el(
-          "div",
-          "coedit-warn",
-          t.notShared(
-            o.problems
-              .slice(0, MAX_LISTED_FILES)
-              .map((p) => cleanText(p.file, PATH_MAX))
-              .join(", "),
-          ),
+        pathList(
+          t.notShared,
+          o.problems.map((p) => p.file),
         ),
       );
     return out;
@@ -394,7 +386,9 @@ export function mountCoeditStrip(
     const project = currentView() === "workspace" ? shown : undefined;
     if (project !== undefined) {
       const key = keyOf(project);
-      const owned = status.owned.filter((o) => o.project === project);
+      const owned = status.owned.filter((o) =>
+        key !== undefined ? lc(o.projectKey) === lc(key) : o.project === project,
+      );
       for (const o of owned) {
         children.push(ownedStrip(o), ...notes(o));
         if (picking) children.push(invitePicker(o));
