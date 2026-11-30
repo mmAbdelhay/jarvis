@@ -76,6 +76,7 @@ function build(over: Record<string, unknown> = {}) {
     workSendMessage: vi.fn(async () => ({ ok: true })),
     workProposeEdit: vi.fn(async () => ({ ok: true })),
     workCards: vi.fn(async () => ({ cards: [], outgoing: [], shares: [], viewing: [] })),
+    workBody: vi.fn(async () => undefined),
     workShareStart: vi.fn(async () => ({ ok: true })),
     workShareStop: vi.fn(async () => ({ ok: true })),
     workViewing: vi.fn(async () => []),
@@ -723,5 +724,65 @@ describe("read-only sharing", () => {
     await flush();
     expect(root.querySelector(".people-profile")?.textContent).toContain("Read-only sharing");
     expect(root.querySelector(".people-profile")?.textContent).toContain("Build log");
+  });
+});
+
+describe("outgoing work", () => {
+  const out = (over: Record<string, unknown> = {}) => ({
+    id: "o1",
+    kind: "agent-msg" as const,
+    login: "bob",
+    project: "shared",
+    state: "sent" as const,
+    at: NOW,
+    ...over,
+  });
+  const openBob = async (over: Record<string, unknown> = {}) => {
+    const h = build(over);
+    await flush();
+    rowFor(h.root, "Bob Test").click();
+    await flush();
+    return h;
+  };
+  const snap = (outgoing: unknown[]) => ({ cards: [], outgoing, shares: [], viewing: [] });
+
+  it("shows what I sent a contact's agent, then its reply as text", async () => {
+    let reply: string | undefined;
+    const { root, handlers, api } = await openBob({
+      workBody: vi.fn(async () => ({
+        id: "o1",
+        text: "please run tests",
+        ...(reply === undefined ? {} : { reply }),
+      })),
+    });
+    handlers.work?.(snap([out()]));
+    await flush();
+    const card = () => root.querySelector(".people-out-card") as HTMLElement;
+    expect(api.workBody).toHaveBeenCalledWith({ id: "o1" });
+    expect(card().textContent).toContain("please run tests");
+    expect(card().textContent).toContain("agent");
+    expect(card().textContent).toContain("sent");
+    reply = "<b>done</b> \u202E ok";
+    handlers.work?.(snap([out({ state: "replied", hasReply: true })]));
+    await flush();
+    expect(card().textContent).toContain("replied");
+    expect(root.querySelector(".people-out-reply")?.textContent).toBe("<b>done</b>  ok");
+    expect(root.querySelector(".people-out-reply b")).toBeNull();
+  });
+
+  it("shows an edit proposal and ignores other contacts' items", async () => {
+    const { root, handlers } = await openBob();
+    handlers.work?.(
+      snap([
+        out({ id: "e1", kind: "edit", title: "Fix typo", state: "applied" }),
+        out({ id: "x", login: "sara" }),
+      ]),
+    );
+    await flush();
+    const cards = root.querySelectorAll(".people-out-card");
+    expect(cards).toHaveLength(1);
+    expect(cards[0]?.textContent).toContain("Edit for");
+    expect(cards[0]?.textContent).toContain("Fix typo");
+    expect(cards[0]?.textContent).toContain("applied");
   });
 });

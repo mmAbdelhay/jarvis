@@ -5,7 +5,14 @@ import type { ChatMessageView, ChatSummary } from "../src/core/collab-chat.js";
 import type { CoeditOwnedStatus } from "../src/core/collab-coedit.js";
 import type { TransferView } from "../src/core/collab-files.js";
 import type { CollabStatus } from "../src/core/collab-service.js";
-import type { WorkShare, WorkViewing, WorkViewingText } from "../src/core/collab-work.js";
+import type {
+  WorkBody,
+  WorkOutgoing,
+  WorkShare,
+  WorkViewing,
+  WorkViewingText,
+} from "../src/core/collab-work.js";
+import type { PeopleOutgoing } from "./people-outgoing.js";
 import type { PeopleShares } from "./people-share.js";
 import type { RoomsListEntry } from "../src/core/rooms-remote.js";
 import type { RendererApi } from "../src/ipc.js";
@@ -43,6 +50,7 @@ export type PeopleApi = Pick<
   | "workSendMessage"
   | "workProposeEdit"
   | "workCards"
+  | "workBody"
   | "workShareStart"
   | "workShareStop"
   | "workViewing"
@@ -90,6 +98,9 @@ export type PeopleState = {
   viewing: WorkViewing[];
   viewerOpen: Set<string>;
   viewText: Map<string, WorkViewingText>;
+  /** What I sent contacts, and the fetched text of those messages (keyed id + state). */
+  outgoing: WorkOutgoing[];
+  outBodies: Map<string, WorkBody>;
 };
 
 export const newState = (): PeopleState => ({
@@ -113,11 +124,14 @@ export const newState = (): PeopleState => ({
   viewing: [],
   viewerOpen: new Set(),
   viewText: new Map(),
+  outgoing: [],
+  outBodies: new Map(),
 });
 
 /** What the modules need from the view that composes them. */
 export type Ctx = {
   readonly shares: PeopleShares;
+  readonly outgoing: PeopleOutgoing;
   api: PeopleApi;
   opts: PeopleOpts;
   s: PeopleState;

@@ -7,7 +7,7 @@
 // is untrusted: textContent only, bidi/invisible marks dropped (cleanText), logins in <bdi>,
 // bubbles dir="auto".
 import type { ChatUpdate } from "../src/core/collab-chat.js";
-import type { WorkShare, WorkViewing } from "../src/core/collab-work.js";
+import type { WorkOutgoing, WorkShare, WorkViewing } from "../src/core/collab-work.js";
 import { icon } from "./collab-icons.js";
 import { watchContacts } from "./collab-contacts.js";
 import { createList } from "./people-list.js";
@@ -26,6 +26,7 @@ import {
   selKey,
   selectedConv,
 } from "./people-shared.js";
+import { type PeopleOutgoing, createOutgoing } from "./people-outgoing.js";
 import { type PeopleShares, createShares } from "./people-share.js";
 import { createThread } from "./people-thread.js";
 
@@ -45,6 +46,7 @@ export function mountPeopleView(root: HTMLElement, api: PeopleApi, opts: PeopleO
   };
 
   let shares!: PeopleShares;
+  let outgoing!: PeopleOutgoing;
   let list!: ReturnType<typeof createList>;
   let thread!: ReturnType<typeof createThread>;
   let profile!: ReturnType<typeof createProfile>;
@@ -56,6 +58,9 @@ export function mountPeopleView(root: HTMLElement, api: PeopleApi, opts: PeopleO
   const ctx: Ctx = {
     get shares() {
       return shares;
+    },
+    get outgoing() {
+      return outgoing;
     },
     api,
     opts,
@@ -115,6 +120,7 @@ export function mountPeopleView(root: HTMLElement, api: PeopleApi, opts: PeopleO
   };
 
   shares = createShares(ctx);
+  outgoing = createOutgoing(ctx);
   list = createList(ctx);
   thread = createThread(ctx);
   profile = createProfile(ctx);
@@ -237,13 +243,22 @@ export function mountPeopleView(root: HTMLElement, api: PeopleApi, opts: PeopleO
     void loadRooms().then(render);
   });
   // Read-only shares: subscribed once; open viewers re-read their text on every push.
-  const applyWork = (next: { shares?: WorkShare[]; viewing?: WorkViewing[] }): void => {
+  const applyWork = (next: {
+    shares?: WorkShare[];
+    viewing?: WorkViewing[];
+    outgoing?: WorkOutgoing[];
+  }): void => {
     shares.set(next);
+    if (next.outgoing !== undefined) outgoing.set(next.outgoing);
     void shares.refresh();
   };
-  api.onWork((snap) => applyWork({ shares: snap.shares, viewing: snap.viewing }));
+  api.onWork((snap) =>
+    applyWork({ shares: snap.shares, viewing: snap.viewing, outgoing: snap.outgoing }),
+  );
   api.onWorkViewing((u) => applyWork({ viewing: u.viewing }));
-  void guard(api.workCards(), (snap) => applyWork({ shares: snap.shares, viewing: snap.viewing }));
+  void guard(api.workCards(), (snap) =>
+    applyWork({ shares: snap.shares, viewing: snap.viewing, outgoing: snap.outgoing }),
+  );
   api.onCall((event) => {
     // Only a finished call changes the history; signals and pairing are media plumbing.
     if (event.type !== "ended" && event.type !== "history") return;

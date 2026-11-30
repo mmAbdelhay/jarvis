@@ -557,7 +557,9 @@ export function createThread(ctx: Ctx): PeopleThread {
         thread.append(line);
       }
     }
-    if (sel.kind === "direct") thread.append(...ctx.shares.cards(sel.login));
+    if (sel.kind === "direct") {
+      thread.append(...ctx.outgoing.cards(sel.login), ...ctx.shares.cards(sel.login));
+    }
     const key = selKey(sel);
     const count = items.length;
     if (key !== lastKey || count > lastCount || wasNearBottom)
