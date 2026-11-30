@@ -108,6 +108,26 @@ describe("Add person", () => {
     expect(radios[2]?.getAttribute("aria-checked")).toBe("true");
   });
 
+  it("after a link exists, Copy is primary and Create becomes the secondary 'Create a new link'", async () => {
+    const api = build();
+    mountTracked(api).open();
+    await flush();
+    const create = () => dialog().querySelector<HTMLElement>('[data-k="create"]') as HTMLElement;
+    const copy = () => dialog().querySelector<HTMLElement>('[data-k="copy"]') as HTMLElement;
+    expect(create().textContent).toBe("Create invite link");
+    expect(create().classList.contains("people-btn--pri")).toBe(true);
+    expect(copy().hidden).toBe(true);
+    await makeLink();
+    expect(create().hidden).toBe(false);
+    expect(create().textContent).toBe("Create a new link");
+    expect(create().classList.contains("people-btn--pri")).toBe(false);
+    expect(copy().hidden).toBe(false);
+    expect(copy().classList.contains("people-btn--pri")).toBe(true);
+    create().click();
+    await flush();
+    expect(api.collabCreateInvite).toHaveBeenCalledTimes(2);
+  });
+
   it("changing expiry after creating clears the link and needs another explicit create", async () => {
     const api = build();
     mountTracked(api).open();

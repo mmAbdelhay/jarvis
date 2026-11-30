@@ -197,7 +197,12 @@ export function mountAddPerson(api: AddPersonApi): AddPerson {
     field.append(link);
 
     const uri = invite?.uri;
-    const makeButton = btn(t.createLink, create, "people-btn people-btn--pri addp-wide");
+    const hasLink = invite !== undefined;
+    const makeButton = btn(
+      hasLink ? t.createNewLink : t.createLink,
+      create,
+      hasLink ? "people-btn addp-wide" : "people-btn people-btn--pri addp-wide",
+    );
     makeButton.dataset["k"] = "create";
     makeButton.disabled = creating;
     copyButton = btn(
@@ -225,7 +230,6 @@ export function mountAddPerson(api: AddPersonApi): AddPerson {
     copyButton.append(icon("copy", 15), copied ? t.copied : t.copyLink);
     copyButton.disabled = uri === undefined;
     copyButton.hidden = uri === undefined;
-    makeButton.hidden = uri !== undefined;
 
     const note = el("span", "addp-note");
     if (invite !== undefined) {
@@ -233,7 +237,7 @@ export function mountAddPerson(api: AddPersonApi): AddPerson {
       note.append(before, el("span", "mono", when(invite.exp)), after);
     }
     const box = el("div", "addp-linkbox");
-    box.append(field, makeButton, copyButton, note);
+    box.append(field, ...(hasLink ? [copyButton, makeButton] : [makeButton, copyButton]), note);
 
     const parts: HTMLElement[] = [head, expiry, box];
     if (leftError !== undefined) {

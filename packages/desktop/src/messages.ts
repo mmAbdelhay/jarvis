@@ -1369,6 +1369,7 @@ export const MESSAGES = {
       copied: ar ? "تم النسخ" : "Copied",
       creating: ar ? "جارٍ إنشاء الرابط…" : "Creating the link…",
       createLink: ar ? "إنشاء رابط دعوة" : "Create invite link",
+      createNewLink: ar ? "إنشاء رابط جديد" : "Create a new link",
       thatPerson: ar ? "ذلك الشخص" : "that person",
       signedNote: (when: string): string =>
         ar ? `موقّع بمفتاح جهازك · ينتهي ${when}` : `Signed with your device key · expires ${when}`,
