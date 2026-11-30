@@ -302,6 +302,18 @@ describe("rooms-store", () => {
     expect(store.get().messages).toHaveLength(1);
   });
 
+  it("a host-offline room is read-only: post sends nothing", async () => {
+    const { store, socket } = await openLoaded();
+    store.select(SEL);
+    await flush();
+    await answer(socket, "rooms:messages", messages([], { stale: true, status: "host-offline" }));
+    await answer(socket, "rooms:tasks", { tasks: [], stale: true, status: "host-offline" });
+    store.setDraft("hello");
+    expect(await store.post("hello")).toBe(false);
+    expect(reqs(socket, "rooms:post")).toHaveLength(0);
+    expect(store.get()).toMatchObject({ posting: false, draft: "hello" });
+  });
+
   it("a too-long post is refused locally", async () => {
     const { store, socket } = await openLoaded();
     store.select(SEL);

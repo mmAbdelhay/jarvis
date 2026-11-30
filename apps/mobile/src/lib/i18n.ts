@@ -979,7 +979,6 @@ export const STRINGS = {
   "rooms.agent": { en: "agent", ar: "وكيل" },
   "rooms.hostAgent": { en: "@{login}'s agent", ar: "وكيل \u2066@{login}\u2069" },
   "rooms.back": { en: "All rooms", ar: "كل الغرف" },
-  "rooms.tasks": { en: "Tasks ({count})", ar: "المهام ({count})" },
   "rooms.blocked": { en: "blocked", ar: "متوقفة" },
   "rooms.task.open": { en: "open", ar: "مفتوحة" },
   "rooms.task.claimed": { en: "claimed", ar: "قيد التنفيذ" },
@@ -1685,6 +1684,25 @@ export const STRINGS = {
   "call.you": { en: "You", ar: "أنت" },
   "call.tag.muted": { en: "muted", ar: "مكتوم" },
   "call.tag.camOff": { en: "camera off", ar: "الكاميرا مطفأة" },
+  // Room (design/collab/Phone-Room.dc.html).
+  "rooms.seg.stream": { en: "Stream", ar: "المجرى" },
+  "rooms.seg.tasks": { en: "Tasks {count}", ar: "المهام {count}" },
+  "rooms.seg.members": { en: "Members {count}", ar: "الأعضاء {count}" },
+  "rooms.tag.agent": { en: "AGENT", ar: "وكيل آلي" },
+  "rooms.hostedByYou": { en: "hosted by you", ar: "تستضيفها أنت" },
+  "rooms.hostedByLine": { en: "hosted by @{host}", ar: "يستضيفها \u2066@{host}\u2069" },
+  "rooms.hostOnline": { en: "online", ar: "متصل" },
+  "rooms.hostOffline": { en: "offline", ar: "غير متصل" },
+  "rooms.postAsMe": { en: "Post as me", ar: "النشر باسمي" },
+  "rooms.postTo": { en: "Post to {title}", ar: "انشر في {title}" },
+  "rooms.readOnly": {
+    en: "Read-only while the host is offline",
+    ar: "للقراءة فقط ما دام المضيف غير متصل",
+  },
+  "rooms.noTasks": { en: "No tasks yet.", ar: "لا مهام بعد." },
+  "rooms.col.doing": { en: "Doing", ar: "قيد العمل" },
+  "rooms.col.todo": { en: "To do", ar: "للتنفيذ" },
+  "rooms.col.done": { en: "Done", ar: "منجز" },
 } as const satisfies Record<string, Record<Language, string>>;
 
 export type MessageKey = keyof typeof STRINGS;
