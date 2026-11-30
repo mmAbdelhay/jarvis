@@ -169,7 +169,7 @@ export function createThread(ctx: Ctx): PeopleThread {
     return ctx.loadThread();
   };
   const call = (logins: string[], kind: "audio" | "video"): void => {
-    ctx.api.callStart({ logins, kind }).then(clearError, () => ctx.fail(T().failed));
+    ctx.opts.startCall(logins, kind).then(clearError, () => ctx.fail(T().failed));
   };
 
   // ---- popovers (built once per open) ------------------------------------------------------

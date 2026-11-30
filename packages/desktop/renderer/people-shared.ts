@@ -68,6 +68,8 @@ export type PeopleOpts = {
   /** The "+" button and the empty state's invite buttons; `paste` focuses the paste side. */
   onAddPerson(focus?: "create" | "paste"): void;
   onOpenInbox(): void;
+  /** Places a call through the call window (media, heartbeat, hold); rejects on failure. */
+  startCall(logins: string[], kind: "audio" | "video"): Promise<void>;
   /** A room row was chosen: opens that Jarvis project's Room tab. */
   onOpenRoom?(project: string): void;
 };

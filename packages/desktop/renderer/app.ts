@@ -29,7 +29,7 @@ import {
   renderPrayer,
   setPrayerSnapshot,
 } from "./prayer.js";
-import { createCallWindow } from "./call-window.js";
+import { type CallWindow, createCallWindow } from "./call-window.js";
 import { renderCollabSettings } from "./collab-settings.js";
 import { mountCollabTopbar } from "./collab-topbar.js";
 import { mountAddPerson } from "./add-person.js";
@@ -220,6 +220,7 @@ function presenceText(
   };
 }
 
+let calls: CallWindow | undefined;
 let listening = false;
 let speaking = false;
 let thinking = false;
@@ -418,6 +419,8 @@ function wireNav(): void {
           // The empty state's two buttons pass nothing; the "+" opens on the invite side.
           onAddPerson: (focus) => addPerson?.open(focus),
           onOpenInbox: openInbox,
+          // The call window is created later (wireNav); looked up when the button is pressed.
+          startCall: (logins, kind) => calls?.start(logins, kind) ?? Promise.resolve(),
           onOpenRoom: (project) => {
             void openRoom(project);
             showView("workspace");
@@ -530,7 +533,7 @@ function wireNav(): void {
     const callRoot = document.createElement("div");
     callRoot.id = "call-root";
     document.body.append(callRoot);
-    createCallWindow(callRoot, {
+    calls = createCallWindow(callRoot, {
       api: window.jarvis,
       devices: navigator.mediaDevices,
       createPeer: (config) => new RTCPeerConnection(config),

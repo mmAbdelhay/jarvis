@@ -41,6 +41,7 @@ async function loadApp(
     language: "en",
   }),
   getSessionLog: (sessionId: string) => Promise<string> = async () => "",
+  extraHtml = "",
 ): Promise<Callbacks> {
   vi.resetModules();
   FakeTerminal.last = undefined;
@@ -144,6 +145,7 @@ async function loadApp(
         <table><thead><tr><th data-sort="project"></th><th data-sort="lastActivityAt"></th></tr></thead><tbody id="session-table-body"></tbody></table>
       </div>
     </div>
+    ${extraHtml}
   `;
 
   const callbacks: Callbacks = {};
@@ -1491,5 +1493,28 @@ describe("the running-sessions indicator", () => {
 
     // The table is what settled — no terminal to describe.
     expect(jarvis.resizeSession).not.toHaveBeenCalled();
+  });
+});
+
+describe("People call button", () => {
+  afterEach(() => {
+    vi.doUnmock("./people-view.js");
+    vi.doUnmock("./call-window.js");
+  });
+
+  it("reaches CallWindow.start (media, heartbeat), not callStart directly", async () => {
+    const start = vi.fn(async () => undefined);
+    let peopleOpts: { startCall(l: string[], k: "audio" | "video"): Promise<void> } | undefined;
+    vi.doMock("./call-window.js", () => ({ createCallWindow: () => ({ start, dispose: vi.fn() }) }));
+    vi.doMock("./people-view.js", () => ({
+      mountPeopleView: (_root: HTMLElement, _api: unknown, opts: typeof peopleOpts) => {
+        peopleOpts = opts;
+      },
+    }));
+    await loadApp(undefined, undefined, undefined, '<div id="people-root"></div>');
+    expect(peopleOpts).toBeDefined();
+    await peopleOpts?.startCall(["bob"], "video");
+    expect(start).toHaveBeenCalledWith(["bob"], "video");
+    expect((jarvisApi() as unknown as { callStart?: unknown }).callStart).toBeUndefined();
   });
 });

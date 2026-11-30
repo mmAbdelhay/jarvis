@@ -102,7 +102,12 @@ function build(over: Record<string, unknown> = {}) {
     }),
     ...over,
   };
-  const opts = { onAddPerson: vi.fn(), onOpenInbox: vi.fn(), onOpenRoom: vi.fn() };
+  const opts = {
+    onAddPerson: vi.fn(),
+    onOpenInbox: vi.fn(),
+    onOpenRoom: vi.fn(),
+    startCall: vi.fn(async () => undefined),
+  };
   const root = document.getElementById("people-root") as HTMLElement;
   mountPeopleView(root, api as unknown as PeopleApi, opts);
   return { api, opts, root, handlers };
@@ -222,7 +227,7 @@ describe("people view", () => {
   });
 
   it("disables the call buttons for an offline contact", async () => {
-    const { root, api } = build();
+    const { root, api, opts } = build();
     await flush();
     rowFor(root, "@sara").click();
     await flush();
@@ -234,7 +239,8 @@ describe("people view", () => {
     const voice = byLabel(root, "Voice call");
     expect(voice.disabled).toBe(false);
     voice.click();
-    expect(api.callStart).toHaveBeenCalledWith({ logins: ["bob"], kind: "audio" });
+    expect(opts.startCall).toHaveBeenCalledWith(["bob"], "audio");
+    expect(api.callStart).not.toHaveBeenCalled();
   });
 
   it("Block asks for a confirm; a blocked contact shows Unblock", async () => {
