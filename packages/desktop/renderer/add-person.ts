@@ -66,7 +66,7 @@ function claimedLogin(uri: string): string {
   } catch {
     // Unreadable: the generic wording below.
   }
-  return "that person";
+  return T().thatPerson;
 }
 
 const when = (ms: number): string =>
@@ -88,6 +88,7 @@ export function mountAddPerson(api: AddPersonApi): AddPerson {
 
   let expiryIdx = DEFAULT_EXPIRY;
   let invite: { uri: string; exp: number } | undefined;
+  let creating = false;
   let leftError: string | undefined;
   let copied = false;
   let copiedTimer: ReturnType<typeof setTimeout> | undefined;
@@ -133,10 +134,12 @@ export function mountAddPerson(api: AddPersonApi): AddPerson {
   };
 
   // --- left: create ---------------------------------------------------------------------------
+  /** Only ever called from the Create invite link button: opening or resizing never mints one. */
   const create = (): void => {
     const seq = ++createSeq;
     invite = undefined;
     leftError = undefined;
+    creating = true;
     renderLeft();
     api
       .collabCreateInvite({ ttlDays: EXPIRY_DAYS[expiryIdx] ?? 7 })
@@ -151,7 +154,9 @@ export function mountAddPerson(api: AddPersonApi): AddPerson {
         },
       )
       .finally(() => {
-        if (seq === createSeq) renderLeft();
+        if (seq !== createSeq) return;
+        creating = false;
+        renderLeft();
       });
   };
 
@@ -172,7 +177,12 @@ export function mountAddPerson(api: AddPersonApi): AddPerson {
       b.addEventListener("click", () => {
         if (i === expiryIdx) return;
         expiryIdx = i;
-        create();
+        // A shown link was made for the old expiry: drop it, and make the next one on request.
+        createSeq++;
+        invite = undefined;
+        creating = false;
+        leftError = undefined;
+        renderLeft();
       });
       seg.append(b);
     });
@@ -180,13 +190,16 @@ export function mountAddPerson(api: AddPersonApi): AddPerson {
     expiry.append(el("span", "addp-field-label", t.expiryLabel), seg);
 
     const link = el("div", "addp-link");
-    link.textContent = invite?.uri ?? (leftError === undefined ? t.creating : "");
+    link.textContent = invite?.uri ?? (creating ? t.creating : "");
     if (invite !== undefined) link.title = invite.uri;
     link.setAttribute("aria-label", t.linkAria);
     const field = el("div", "addp-field");
     field.append(link);
 
     const uri = invite?.uri;
+    const makeButton = btn(t.createLink, create, "people-btn people-btn--pri addp-wide");
+    makeButton.dataset["k"] = "create";
+    makeButton.disabled = creating;
     copyButton = btn(
       "",
       () => {
@@ -211,6 +224,8 @@ export function mountAddPerson(api: AddPersonApi): AddPerson {
     copyButton.dataset["k"] = "copy";
     copyButton.append(icon("copy", 15), copied ? t.copied : t.copyLink);
     copyButton.disabled = uri === undefined;
+    copyButton.hidden = uri === undefined;
+    makeButton.hidden = uri !== undefined;
 
     const note = el("span", "addp-note");
     if (invite !== undefined) {
@@ -218,7 +233,7 @@ export function mountAddPerson(api: AddPersonApi): AddPerson {
       note.append(before, el("span", "mono", when(invite.exp)), after);
     }
     const box = el("div", "addp-linkbox");
-    box.append(field, copyButton, note);
+    box.append(field, makeButton, copyButton, note);
 
     const parts: HTMLElement[] = [head, expiry, box];
     if (leftError !== undefined) {
@@ -425,11 +440,15 @@ export function mountAddPerson(api: AddPersonApi): AddPerson {
       input.value = "";
       renderRight();
       expiryIdx = DEFAULT_EXPIRY;
-      create();
+      invite = undefined;
+      creating = false;
+      leftError = undefined;
+      createSeq++;
+      renderLeft();
       modal.show(
         focus === "paste"
           ? input
-          : (dialog.querySelector<HTMLElement>(".addp-seg-btn--on") ?? null),
+          : (dialog.querySelector<HTMLElement>('[data-k="create"]') ?? null),
       );
     },
     close: () => modal.hide(),

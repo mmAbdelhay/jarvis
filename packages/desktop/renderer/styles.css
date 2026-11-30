@@ -56,6 +56,9 @@
   --bad-quiet: #351b20;
   --selected: #1e2433;
   --disabled-dot: #3a4152;
+  /* Modal scrim and shadow (Add person dialog, Inbox). */
+  --scrim: rgba(7, 9, 14, 0.72);
+  --shadow-modal: 0 24px 64px rgba(0, 0, 0, 0.5);
   /* Avatar tints (design/collab/Components.dc.html): identity, never state. */
   --tint-0-bg: #173a31;
   --tint-0-fg: #7fe0c0;
@@ -4947,9 +4950,9 @@ textarea.collab-control { resize: vertical; }
 
 /* ---- Add person dialog (design/collab/Add-Person.dc.html) ---- */
 /* No display on the base rule: `:not([hidden])` keeps the UA [hidden] rule in charge. */
-.addp-scrim { position: fixed; inset: 48px 0 0 0; z-index: 60; background: rgba(7, 9, 14, 0.72); align-items: flex-start; justify-content: center; padding-top: 72px; overflow-y: auto; }
+.addp-scrim { position: fixed; inset: 48px 0 0 0; z-index: 60; background: var(--scrim); align-items: flex-start; justify-content: center; padding-top: 72px; overflow-y: auto; }
 .addp-scrim:not([hidden]) { display: flex; }
-.addp { width: 880px; max-width: calc(100% - 32px); background: var(--surface-alt); border-radius: var(--r-panel); box-shadow: 0 24px 64px rgba(0, 0, 0, 0.5); overflow: hidden; }
+.addp { width: 880px; max-width: calc(100% - 32px); background: var(--surface-alt); border-radius: var(--r-panel); box-shadow: var(--shadow-modal); overflow: hidden; }
 .addp:focus { outline: none; }
 .addp-head { display: flex; align-items: center; gap: 10px; padding: 18px 22px; }
 .addp-title { margin: 0; flex: 1; font-size: 17px; font-weight: 800; }
@@ -4962,7 +4965,7 @@ textarea.collab-control { resize: vertical; }
 .addp-field-group { display: flex; flex-direction: column; gap: 6px; }
 .addp-field-label { font-size: 12px; font-weight: 700; color: var(--text-secondary); }
 .addp-seg { display: flex; background: var(--surface-dim); border-radius: var(--r-control); padding: 3px; gap: 2px; }
-.addp-seg-btn { flex: 1; border: 0; background: transparent; color: var(--text-muted); font: inherit; font-size: 12px; font-weight: 700; padding: 6px 0; border-radius: 6px; cursor: pointer; }
+.addp-seg-btn { flex: 1; border: 0; background: transparent; color: var(--text-muted); font: inherit; font-size: 12px; font-weight: 700; padding: 6px 0; border-radius: var(--r-control); cursor: pointer; }
 .addp-seg-btn--on { background: var(--selected); color: var(--text); }
 .addp-seg-btn:focus-visible, .addp-x:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .addp-linkbox { display: flex; flex-direction: column; gap: 8px; }
@@ -5054,3 +5057,4 @@ textarea.collab-control { resize: vertical; }
 .inbox-apply { height: 36px; }
 .inbox-apply:disabled { opacity: 0.5; cursor: default; }
 @media (max-width: 900px) { .inbox-panel { grid-template-columns: 300px minmax(0, 1fr); } }
+.inbox-reply { margin: 8px 0 0; padding: 8px 10px; max-height: 120px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 12.5px; color: var(--text-secondary); background: var(--surface-dim); border-radius: var(--r-control); }

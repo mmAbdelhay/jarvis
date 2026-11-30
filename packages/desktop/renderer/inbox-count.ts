@@ -8,7 +8,7 @@
 export type InboxSources = {
   /** Contact requests waiting for approval. */
   requests?: readonly unknown[];
-  /** Work cards; only the pending ones wait on the user. */
+  /** Work cards; only pending ones and replies ready to review wait on the user. */
   cards?: readonly { state: string }[];
   /** Live co-edit invitations; one past its `expiresAt` is gone. */
   invitations?: readonly { expiresAt?: number }[];
@@ -18,8 +18,12 @@ export type InboxSources = {
 export const invitationLive = (inv: { expiresAt?: number }, now: number): boolean =>
   inv.expiresAt === undefined || inv.expiresAt > now;
 
+/** A card that waits on the user: a proposal or message to decide on, or a reply to review. */
+export const waitingCard = (card: { state: string }): boolean =>
+  card.state === "pending" || card.state === "reply-ready";
+
 export function inboxCount(sources: InboxSources, now: number = Date.now()): number {
-  const pending = (sources.cards ?? []).filter((c) => c.state === "pending").length;
+  const pending = (sources.cards ?? []).filter(waitingCard).length;
   const live = (sources.invitations ?? []).filter((i) => invitationLive(i, now)).length;
   return (sources.requests?.length ?? 0) + pending + live;
 }

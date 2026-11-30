@@ -7,7 +7,7 @@
 // textContent only, logins in <bdi>. The board's "Room join" item and Rooms chip have no backend
 // and are left out.
 import type { CollabUpdate } from "../src/core/collab-service.js";
-import type { WorkCard } from "../src/core/collab-work.js";
+import type { WorkBody, WorkCard } from "../src/core/collab-work.js";
 import type { RendererApi } from "../src/ipc.js";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
 import { cleanText } from "./chat-panel.js";
@@ -38,6 +38,8 @@ export type InboxApi = Pick<
   | "workBody"
   | "workApprove"
   | "workReject"
+  | "workSendReply"
+  | "workRefreshReply"
   | "coeditStatus"
   | "coeditJoin"
   | "callStatus"
@@ -71,7 +73,7 @@ export function mountInbox(api: InboxApi): Inbox {
   let expiryTimer: ReturnType<typeof setTimeout> | undefined;
   const busy = new Set<string>();
   /** Message text of agent cards, fetched once per card. */
-  const texts = new Map<string, string | undefined>();
+  const bodies = new Map<string, { key: string; body: WorkBody | undefined }>();
   const fetching = new Set<string>();
   /** The session picked on an agent card with more than one. */
   const picked = new Map<string, string>();
@@ -174,22 +176,33 @@ export function mountInbox(api: InboxApi): Inbox {
   void load();
 
   // --- rows -----------------------------------------------------------------------------------
-  const agentText = (card: WorkCard): string | undefined => {
-    if (!texts.has(card.id) && !fetching.has(card.id)) {
-      fetching.add(card.id);
+  /**
+   * The body of an agent card, fetched again when its state, reply flag or reply revision
+   * changes (a new reply revision is new text). The previous body is shown while it loads.
+   */
+  const agentBody = (card: WorkCard): WorkBody | undefined => {
+    const key = `${card.state}:${card.hasReply === true}:${card.replyRev ?? 0}`;
+    const have = bodies.get(card.id);
+    if (have?.key !== key && !fetching.has(`${card.id}\n${key}`)) {
+      fetching.add(`${card.id}\n${key}`);
       api
         .workBody({ id: card.id })
-        .then((b) => texts.set(card.id, b?.text))
-        .catch(() => texts.set(card.id, undefined))
+        .then((b) => bodies.set(card.id, { key, body: b }))
+        .catch(() => bodies.set(card.id, { key, body: undefined }))
         .finally(() => {
-          fetching.delete(card.id);
+          fetching.delete(`${card.id}\n${key}`);
           render(true);
         });
     }
-    return texts.get(card.id);
+    return have?.body;
+  };
+  /** The frozen reply, only when it is the revision the card names (never a stale one). */
+  const replyOf = (card: WorkCard): string | undefined => {
+    const body = agentBody(card);
+    return body?.replyRev !== undefined && body.replyRev === card.replyRev ? body.reply : undefined;
   };
 
-  const row = (item: Item, now: number): HTMLElement => {
+  const row = (item: Item): HTMLElement => {
     const t = T();
     const box = el("div", `inbox-item${item.key === selected ? " inbox-item--sel" : ""}`);
     box.dataset["k"] = `item:${item.key}`;
@@ -264,12 +277,61 @@ export function mountInbox(api: InboxApi): Inbox {
       }
       case "agent": {
         const c = item.card;
-        kind.textContent = t.agentMessage;
-        const q = el("div", "inbox-quote", cleanText(agentText(c) ?? "", 400));
+        const q = el("div", "inbox-quote", cleanText(agentBody(c)?.text ?? "", 400));
         q.dir = "auto";
+        kind.textContent = c.state === "reply-ready" ? t.agentReply : t.agentMessage;
         text.append(kind, q);
         sub.append(login(c.login), " · ", pathBdi(c.projectName, 80));
         text.append(sub);
+        if (c.state === "reply-ready") {
+          const reply = replyOf(c);
+          const pre = el(
+            "pre",
+            "inbox-reply",
+            reply === undefined ? t.loadingReply : cleanText(reply, 600),
+          );
+          pre.dir = "auto";
+          text.append(pre);
+          if (c.replyMore === true) text.append(el("div", "inbox-note", t.replyMore));
+          if (c.replyMore === true) {
+            actions.append(
+              stop(
+                btn(t.refreshReply, () => run(item.key, () => api.workRefreshReply({ id: c.id }))),
+              ),
+            );
+          }
+          const rev = c.replyRev;
+          const send = stop(
+            btn(
+              t.sendReply,
+              () => {
+                if (rev !== undefined && reply !== undefined) {
+                  run(item.key, () => api.workSendReply({ id: c.id, rev }));
+                }
+              },
+              "people-btn inbox-btn-good",
+            ),
+          );
+          send.disabled = send.disabled || reply === undefined || rev === undefined;
+          actions.append(
+            send,
+            stop(btn(t.decline, () => run(item.key, () => api.workReject({ id: c.id })))),
+          );
+          text.append(actions);
+          box.append(avatar(c.login), text);
+          break;
+        }
+        if (c.state !== "pending") {
+          text.append(
+            el("div", "inbox-note", c.state === "waiting-idle" ? t.waitingIdle : t.waitingReply),
+          );
+          actions.append(
+            stop(btn(t.decline, () => run(item.key, () => api.workReject({ id: c.id })))),
+          );
+          text.append(actions);
+          box.append(avatar(c.login), text);
+          break;
+        }
         if (c.guardBlocked === true) {
           text.append(el("div", "inbox-note inbox-note--warn", t.guardBlocked));
         }
@@ -366,7 +428,6 @@ export function mountInbox(api: InboxApi): Inbox {
         break;
       }
     }
-    void now;
     return box;
   };
 
@@ -396,9 +457,14 @@ export function mountInbox(api: InboxApi): Inbox {
       text.append(sub);
       head.append(avatar(item.card.login), text);
       const body = el("div", "inbox-main-body");
-      const pre = el("pre", "inbox-message", agentText(item.card) ?? "");
+      const pre = el("pre", "inbox-message", agentBody(item.card)?.text ?? "");
       pre.dir = "auto";
       body.append(pre);
+      if (item.card.state === "reply-ready") {
+        const reply = el("pre", "inbox-message", replyOf(item.card) ?? t.loadingReply);
+        reply.dir = "auto";
+        body.append(el("div", "inbox-hint", t.agentReply), reply);
+      }
       return [head, body];
     }
     return [el("div", "inbox-empty", t.noDetail)];
@@ -412,7 +478,10 @@ export function mountInbox(api: InboxApi): Inbox {
     lastShape = shape;
     const t = T();
     const all = buildItems(data, now);
-    review.prune(new Set(data.cards.map((c) => c.id)));
+    const live = new Set(data.cards.map((c) => c.id));
+    review.prune(live);
+    for (const id of bodies.keys()) if (!live.has(id)) bodies.delete(id);
+    for (const id of picked.keys()) if (!live.has(id)) picked.delete(id);
     const items = visibleItems(all);
     if (!items.some((i) => i.key === selected)) selected = items[0]?.key;
 
@@ -454,7 +523,7 @@ export function mountInbox(api: InboxApi): Inbox {
     const list = el("div", "inbox-list");
     list.setAttribute("role", "list");
     if (items.length === 0) list.append(el("div", "inbox-empty", t.nothing));
-    for (const item of items) list.append(row(item, now));
+    for (const item of items) list.append(row(item));
     const parts: HTMLElement[] = [head, chips];
     if (error !== undefined) {
       const err = el("div", "people-error", error);
@@ -478,6 +547,7 @@ export function mountInbox(api: InboxApi): Inbox {
 
   // --- keys -----------------------------------------------------------------------------------
   function onKey(event: KeyboardEvent): void {
+    if (!modal.isTop()) return;
     if (event.defaultPrevented || event.repeat) return;
     if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
     const target = event.target;

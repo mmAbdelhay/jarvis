@@ -10,7 +10,16 @@ export type Modal = {
   show(initialFocus?: HTMLElement | null): void;
   hide(): void;
   isOpen(): boolean;
+  /** Open and on top: the only modal whose keys (Esc, Tab, shortcuts) count. */
+  isTop(): boolean;
 };
+
+/**
+ * Open modals, topmost last. Opening one closes the others first (two sheets over each other
+ * only ever confuse focus and the hosted-view hold), so in practice it holds one; the stack
+ * still decides whose keys count, so a modal that is not on top never reacts.
+ */
+const stack: Modal[] = [];
 
 /**
  * `host` is the full-size scrim/sheet element (toggled with `hidden`), `dialog` the element that
@@ -37,6 +46,7 @@ export function createModal(opts: {
     );
 
   const onKey = (event: KeyboardEvent): void => {
+    if (stack.at(-1) !== self) return;
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
@@ -68,6 +78,8 @@ export function createModal(opts: {
   function hide(): void {
     if (!open) return;
     open = false;
+    const at = stack.indexOf(self);
+    if (at >= 0) stack.splice(at, 1);
     document.removeEventListener("keydown", onKey, true);
     host.hidden = true;
     setHostedOverlay(opts.hostKey, false);
@@ -77,10 +89,12 @@ export function createModal(opts: {
     opts.onClose?.();
   }
 
-  return {
+  const self: Modal = {
     show(initialFocus) {
       if (open) return;
+      for (const other of [...stack]) other.hide();
       open = true;
+      stack.push(self);
       const active = document.activeElement;
       opener = active instanceof HTMLElement && !host.contains(active) ? active : null;
       host.hidden = false;
@@ -91,7 +105,9 @@ export function createModal(opts: {
     },
     hide,
     isOpen: () => open,
+    isTop: () => open && stack.at(-1) === self,
   };
+  return self;
 }
 
 /**

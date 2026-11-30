@@ -66,6 +66,17 @@ export function splitFiles(diff: string): FileDiff[] {
   return files.map((f) => ({ ...f, text: f.text.replace(/\n\n$/, "\n") }));
 }
 
+/**
+ * Where the service found something sensitive in an edited diff but the card named nothing: the
+ * paths the reviewer's edit added are the ones in question; all of them if none were added.
+ */
+function addedPaths(card: WorkCard, diff: string): string[] {
+  const all = splitFiles(diff).map((f) => f.path);
+  const known = new Set(card.paths ?? []);
+  const added = all.filter((p) => !known.has(p));
+  return added.length > 0 ? added : all;
+}
+
 export const totals = (files: readonly FileDiff[]): { add: number; del: number } => ({
   add: files.reduce((n, f) => n + f.add, 0),
   del: files.reduce((n, f) => n + f.del, 0),
@@ -120,14 +131,16 @@ export function createReview(api: ReviewApi, hooks: ReviewHooks): Review {
       const draft = editing.get(card.id);
       const isEditing = draft !== undefined;
       const current = (): string | undefined => editing.get(card.id) ?? original;
-      const refused = touchesGit(card, original);
+      const refusedOriginal = touchesGit(card, original);
+      // An edit that adds a .git path is refused too, but can still be discarded.
+      const refused = refusedOriginal || (draft !== undefined && touchesGit({}, draft));
       const files = original === undefined ? [] : splitFiles(original);
       const sensitiveNames = [...(card.sensitive ?? [])];
       const confirmNames =
         sensitiveNames.length > 0
           ? sensitiveNames
           : needConfirm.has(card.id)
-            ? splitFiles(current() ?? "").map((f) => f.path)
+            ? addedPaths(card, current() ?? "")
             : [];
       const gated = confirmNames.length > 0 && !refused;
       const sensitiveSet = new Set(sensitiveNames);
@@ -187,6 +200,8 @@ export function createReview(api: ReviewApi, hooks: ReviewHooks): Review {
           editing.set(card.id, area.value);
           if (ticks.get(card.id) !== area.value) ticks.delete(card.id);
           paint();
+          // The edit just started (or stopped) reaching into .git: the pane changes shape.
+          if (touchesGit({}, area.value) !== refused) hooks.changed();
           sync();
         });
         main.append(view.element);
@@ -244,7 +259,7 @@ export function createReview(api: ReviewApi, hooks: ReviewHooks): Review {
       );
       foot.append(label, reject);
       const apply = btn("", () => void doApply(), "people-btn inbox-btn-good inbox-apply");
-      if (!refused) {
+      if (!refusedOriginal) {
         foot.append(
           btn(
             isEditing ? t.discardEdits : t.editDiff,
@@ -255,9 +270,9 @@ export function createReview(api: ReviewApi, hooks: ReviewHooks): Review {
             },
             "people-btn inbox-edit",
           ),
-          apply,
         );
       }
+      if (!refused) foot.append(apply);
 
       function sync(): void {
         const diff = current();

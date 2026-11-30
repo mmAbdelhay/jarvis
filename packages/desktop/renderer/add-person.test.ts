@@ -39,6 +39,10 @@ const mountTracked = (api: unknown): AddPerson => {
 };
 const dialog = (): HTMLElement => document.querySelector(".addp") as HTMLElement;
 const text = (): string => dialog().textContent ?? "";
+const makeLink = async (): Promise<void> => {
+  (dialog().querySelector('[data-k="create"]') as HTMLButtonElement).click();
+  await flush();
+};
 const paste = async (value: string): Promise<void> => {
   const input = document.getElementById("addp-paste") as HTMLInputElement;
   input.value = value;
@@ -76,11 +80,26 @@ describe("Add person", () => {
     expect(label?.textContent).toBe("Add person");
   });
 
-  it("creates a 7 day invite on open and shows the link, the note and the expiry choice", async () => {
+  it("opening, switching expiry or switching to paste never mints an invite", async () => {
     const api = build();
     const ap = mountTracked(api);
     ap.open();
     await flush();
+    expect(api.collabCreateInvite).not.toHaveBeenCalled();
+    expect(dialog().querySelector(".addp-link")?.textContent).toBe("");
+    (dialog().querySelectorAll('[role="radio"]')[0] as HTMLElement).click();
+    ap.close();
+    ap.open("paste");
+    await flush();
+    expect(api.collabCreateInvite).not.toHaveBeenCalled();
+  });
+
+  it("creates a 7 day invite on request and shows the link, the note and the expiry choice", async () => {
+    const api = build();
+    mountTracked(api).open();
+    await flush();
+    await makeLink();
+    expect(api.collabCreateInvite).toHaveBeenCalledTimes(1);
     expect(api.collabCreateInvite).toHaveBeenCalledWith({ ttlDays: 7 });
     expect(dialog().querySelector(".addp-link")?.textContent).toBe("jarvis://invite/me#abc");
     expect(text()).toContain("Signed with your device key · expires");
@@ -89,17 +108,22 @@ describe("Add person", () => {
     expect(radios[2]?.getAttribute("aria-checked")).toBe("true");
   });
 
-  it("offers 1 hour and 24 hours as fractional and whole days and recreates the invite", async () => {
+  it("changing expiry after creating clears the link and needs another explicit create", async () => {
     const api = build();
     mountTracked(api).open();
     await flush();
     const radios = () => [...dialog().querySelectorAll<HTMLElement>('[role="radio"]')];
     radios()[0]?.click();
-    await flush();
+    await makeLink();
     expect(api.collabCreateInvite).toHaveBeenLastCalledWith({ ttlDays: 1 / 24 });
     radios()[1]?.click();
     await flush();
+    expect(api.collabCreateInvite).toHaveBeenCalledTimes(1);
+    expect(dialog().querySelector(".addp-link")?.textContent).toBe("");
+    expect((dialog().querySelector('[data-k="create"]') as HTMLElement).hidden).toBe(false);
+    await makeLink();
     expect(api.collabCreateInvite).toHaveBeenLastCalledWith({ ttlDays: 1 });
+    expect(api.collabCreateInvite).toHaveBeenCalledTimes(2);
   });
 
   it("the copy button writes the link to the clipboard and says so", async () => {
@@ -108,6 +132,7 @@ describe("Add person", () => {
     const ap = mountTracked(build());
     ap.open();
     await flush();
+    await makeLink();
     (dialog().querySelector('[data-k="copy"]') as HTMLButtonElement).click();
     await flush();
     expect(writeText).toHaveBeenCalledWith("jarvis://invite/me#abc");
@@ -121,6 +146,7 @@ describe("Add person", () => {
     });
     mountTracked(build()).open();
     await flush();
+    await makeLink();
     (dialog().querySelector('[data-k="copy"]') as HTMLButtonElement).click();
     await flush();
     expect(dialog().querySelector(".people-error")?.textContent).toBe("Couldn't copy.");
@@ -130,6 +156,7 @@ describe("Add person", () => {
     const api = build({ collabCreateInvite: vi.fn(async () => Promise.reject(new Error("x"))) });
     mountTracked(api).open();
     await flush();
+    await makeLink();
     expect(dialog().querySelector(".people-error")?.textContent).toBe("Couldn't create an invite.");
     expect((dialog().querySelector('[data-k="copy"]') as HTMLButtonElement).disabled).toBe(true);
   });
@@ -269,6 +296,7 @@ describe("Add person", () => {
     });
     const ap = mountTracked(api as never);
     ap.open();
+    (dialog().querySelector('[data-k="create"]') as HTMLButtonElement).click();
     ap.close();
     resolve({ uri: "late", exp: EXP });
     await flush();

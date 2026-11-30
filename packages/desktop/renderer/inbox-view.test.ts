@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mountAddPerson } from "./add-person.js";
 import { type Inbox, type InboxApi, mountInbox, wireInboxChord } from "./inbox-view.js";
 import { showView } from "./views.js";
 
@@ -106,6 +107,8 @@ function build(
     workBody: vi.fn(async ({ id }: { id: string }) => ({ id, ...(bodies[id] ?? {}) })),
     workApprove: vi.fn(async () => ({ ok: true as const })),
     workReject: vi.fn(async () => ({ ok: true as const })),
+    workSendReply: vi.fn(async () => ({ ok: true as const })),
+    workRefreshReply: vi.fn(async () => ({ ok: true as const })),
     coeditStatus: vi.fn(async () => ({ owned: [], joined: [], invitations: state.invitations })),
     coeditJoin: vi.fn(async () => ({ ok: true as const })),
     callStatus: vi.fn(async () => ({ dnd: false, calls: [], history: state.history })),
@@ -285,6 +288,87 @@ describe("Inbox list", () => {
   });
 });
 
+describe("Inbox reply review", () => {
+  const ready = (over: Record<string, unknown> = {}) =>
+    agent("r1", { state: "reply-ready", hasReply: true, replyRev: 2, ...over });
+
+  it("lists a ready reply, counts it, and sends exactly the revision on screen", async () => {
+    const { api } = await open({
+      cards: [ready()],
+      bodies: { r1: { text: "Which test?", reply: "Run auth.test.ts", replyRev: 2 } as never },
+    });
+    await flush();
+    expect(document.querySelector(".inbox-head")?.textContent).toContain("1 waiting");
+    expect(items()[0]?.textContent).toContain("Your agent's reply");
+    expect(items()[0]?.querySelector(".inbox-reply")?.textContent).toBe("Run auth.test.ts");
+    buttonNamed(sheet(), "Send reply")?.click();
+    await flush();
+    expect(api.workSendReply).toHaveBeenCalledWith({ id: "r1", rev: 2 });
+  });
+
+  it("keeps Send reply off while the body is not the card's revision", async () => {
+    const { api } = await open({
+      cards: [ready()],
+      bodies: { r1: { text: "q", reply: "old", replyRev: 1 } as never },
+    });
+    await flush();
+    const send = buttonNamed(sheet(), "Send reply") as HTMLButtonElement;
+    expect(send.disabled).toBe(true);
+    expect(items()[0]?.textContent).not.toContain("old");
+    send.click();
+    expect(api.workSendReply).not.toHaveBeenCalled();
+  });
+
+  it("offers Refresh reply only when the agent added more, and Decline rejects", async () => {
+    const { api } = await open({
+      cards: [ready({ replyMore: true })],
+      bodies: { r1: { text: "q", reply: "r", replyRev: 2 } as never },
+    });
+    await flush();
+    buttonNamed(sheet(), "Refresh reply")?.click();
+    await flush();
+    expect(api.workRefreshReply).toHaveBeenCalledWith({ id: "r1" });
+    buttonNamed(sheet(), "Decline")?.click();
+    await flush();
+    expect(api.workReject).toHaveBeenCalledWith({ id: "r1" });
+  });
+
+  it("has no Refresh button without replyMore", async () => {
+    await open({
+      cards: [ready()],
+      bodies: { r1: { text: "q", reply: "r", replyRev: 2 } as never },
+    });
+    await flush();
+    expect(buttonNamed(sheet(), "Refresh reply")).toBeUndefined();
+  });
+
+  it("fetches the body again when the reply revision changes", async () => {
+    const { api, handlers } = await open({
+      cards: [ready()],
+      bodies: { r1: { text: "q", reply: "r", replyRev: 2 } as never },
+    });
+    await flush();
+    const before = api.workBody.mock.calls.length;
+    handlers.work?.({ cards: [ready({ replyRev: 3 })], outgoing: [], shares: [], viewing: [] });
+    await flush();
+    expect(api.workBody.mock.calls.length).toBeGreaterThan(before);
+  });
+
+  it("shows a working agent with Decline only, uncounted", async () => {
+    const { api } = await open({
+      cards: [agent("w1", { state: "waiting-reply" })],
+      bodies: { w1: { text: "q" } },
+    });
+    await flush();
+    expect(items()[0]?.textContent).toContain("Waiting for your agent's reply");
+    expect(document.querySelector(".inbox-head")?.textContent).toContain("0 waiting");
+    expect(buttonNamed(sheet(), "Let agent answer")).toBeUndefined();
+    buttonNamed(sheet(), "Decline")?.click();
+    await flush();
+    expect(api.workReject).toHaveBeenCalledWith({ id: "w1" });
+  });
+});
+
 describe("Inbox review", () => {
   const pending = (over: Record<string, unknown> = {}) =>
     edit("e1", {
@@ -398,6 +482,30 @@ describe("Inbox review", () => {
     area.dispatchEvent(new Event("input", { bubbles: true }));
     expect((main().querySelector(".inbox-confirm input") as HTMLInputElement).checked).toBe(false);
     expect((main().querySelector(".inbox-apply") as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("a case-varied or dotted .git path is refused, and a draft that adds one loses Apply", async () => {
+    await open({
+      cards: [edit("e1", { paths: ["README.md"] })],
+      bodies: {
+        e1: {
+          diff: GIT_DIFF.replaceAll(".git/", ".GIT./"),
+        },
+      },
+    });
+    await flush();
+    expect(main().querySelector(".inbox-apply")).toBeNull();
+  });
+
+  it("an edited draft reaching into .git drops Apply but keeps Discard edits", async () => {
+    await open({ cards: [edit("e1")], bodies: { e1: { diff: PLAIN_DIFF } } });
+    await flush();
+    buttonNamed(main(), "Edit diff")?.click();
+    const area = main().querySelector("textarea") as HTMLTextAreaElement;
+    area.value = GIT_DIFF;
+    area.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(main().querySelector(".inbox-apply")).toBeNull();
+    expect(buttonNamed(main(), "Discard edits")).toBeDefined();
   });
 
   it("keeps Apply off until the diff body has loaded", async () => {
@@ -544,6 +652,43 @@ describe("Inbox sheet", () => {
       new KeyboardEvent("keydown", { key: "A", ctrlKey: true, shiftKey: true, bubbles: true }),
     );
     expect(inbox.isOpen()).toBe(false);
+  });
+
+  it("J/K/A/R do nothing after the sheet closes", async () => {
+    const { api, inbox } = await open({
+      cards: [edit("e1")],
+      bodies: { e1: { diff: PLAIN_DIFF } },
+    });
+    await flush();
+    inbox.close();
+    key("a");
+    key("r");
+    await flush();
+    expect(api.workApprove).not.toHaveBeenCalled();
+    expect(api.workReject).not.toHaveBeenCalled();
+  });
+
+  it("opening the inbox while Add person is open closes Add person first, and back", async () => {
+    showView("workspace");
+    const ap = mountAddPerson({
+      collabCreateInvite: vi.fn(),
+      collabPreviewInvite: vi.fn(),
+      collabAcceptInvite: vi.fn(),
+    } as never);
+    const b = build();
+    const inbox = mountInbox(b.api as unknown as InboxApi);
+    opened.push(inbox);
+    ap.open();
+    expect(hostCalls.at(-1)).toBe(false);
+    inbox.open();
+    expect(ap.isOpen()).toBe(false);
+    expect(inbox.isOpen()).toBe(true);
+    expect(hostCalls.at(-1)).toBe(false);
+    ap.open();
+    expect(inbox.isOpen()).toBe(false);
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(ap.isOpen()).toBe(false);
+    expect(hostCalls.at(-1)).toBe(true);
   });
 
   it("registers each push listener once however often it opens", async () => {

@@ -5,7 +5,7 @@
 import type { CoeditInvitation } from "../src/core/collab-coedit.js";
 import type { WorkCard } from "../src/core/collab-work.js";
 import type { IncomingRequest } from "../src/core/collab-peer.js";
-import { inboxCount, invitationLive } from "./inbox-count.js";
+import { inboxCount, invitationLive, waitingCard } from "./inbox-count.js";
 
 export type CallRow = {
   call: string;
@@ -45,7 +45,9 @@ const MISSED = new Set(["missed", "cancelled", "no-answer", "declined"]);
 
 /** Whether a diff (or the paths a card names) reaches into `.git`; such a diff is never applied. */
 export function touchesGit(card: { paths?: readonly string[] }, diff: string | undefined): boolean {
-  const isGit = (path: string): boolean => path.split("/").includes(".git");
+  // The server's rule (core collab/work.ts pathProblem): any case, trailing dots and spaces ignored.
+  const isGit = (path: string): boolean =>
+    path.split("/").some((seg) => seg.toLowerCase().replace(/[. ]+$/, "") === ".git");
   if ((card.paths ?? []).some(isGit)) return true;
   if (diff === undefined) return false;
   for (const line of diff.split("\n")) {
@@ -55,13 +57,17 @@ export function touchesGit(card: { paths?: readonly string[] }, diff: string | u
   return false;
 }
 
+/** Approved messages the agent has not answered yet: shown, with Decline, but nothing waits on you. */
+const WORKING = new Set(["waiting-idle", "waiting-reply"]);
 const REFUSED = /^refused: (.*)$/;
 
 /** Every item the sheet lists, newest first within kind groups the board shows top to bottom. */
 export function buildItems(data: InboxSourceData, now: number): Item[] {
   const items: Item[] = [];
   for (const card of data.cards) {
-    if (card.state === "pending") {
+    if (card.kind === "agent-msg" && (waitingCard(card) || WORKING.has(card.state))) {
+      items.push({ key: `card:${card.id}`, at: card.at, kind: "agent", card });
+    } else if (card.state === "pending") {
       items.push({
         key: `card:${card.id}`,
         at: card.at,
@@ -140,6 +146,12 @@ export function matches(item: Item, filter: Filter): boolean {
   }
 }
 
+/** Whether the badge counts this item (notices, missed calls and working agents are listed only). */
+function countsAsWaiting(item: Item): boolean {
+  if (item.kind === "notice" || item.kind === "call") return false;
+  return item.kind !== "agent" || waitingCard(item.card);
+}
+
 /**
  * The chip counts. All is the badge's own number; the others count their waiting items, and
  * Calls the listed missed calls (nothing waits on those). Notices are listed under Edits but
@@ -151,7 +163,7 @@ export function chipCounts(
   now: number,
 ): Record<Filter, number> {
   const waiting = (f: Filter): number =>
-    items.filter((i) => i.kind !== "notice" && i.kind !== "call" && matches(i, f)).length;
+    items.filter((i) => countsAsWaiting(i) && matches(i, f)).length;
   return {
     all: inboxCount(data, now),
     edits: waiting("edits"),

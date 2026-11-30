@@ -21,7 +21,10 @@ describe("inboxCount", () => {
     expect(inboxCount({ invitations }, 500)).toBe(3);
   });
   it("does not count missed calls or finished cards", () => {
-    expect(inboxCount({ cards: [{ state: "failed" }, { state: "reply-ready" }] })).toBe(0);
+    expect(inboxCount({ cards: [{ state: "failed" }, { state: "waiting-reply" }] })).toBe(0);
+  });
+  it("counts a reply ready to review like a pending card", () => {
+    expect(inboxCount({ cards: [{ state: "reply-ready" }, { state: "pending" }] })).toBe(2);
   });
   it("names the next invitation to lapse", () => {
     expect(

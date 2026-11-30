@@ -1198,6 +1198,8 @@ export const MESSAGES = {
       copyLink: ar ? "نسخ رابط الدعوة" : "Copy invite link",
       copied: ar ? "تم النسخ" : "Copied",
       creating: ar ? "جارٍ إنشاء الرابط…" : "Creating the link…",
+      createLink: ar ? "إنشاء رابط دعوة" : "Create invite link",
+      thatPerson: ar ? "ذلك الشخص" : "that person",
       signedNote: (when: string): string =>
         ar ? `موقّع بمفتاح جهازك · ينتهي ${when}` : `Signed with your device key · expires ${when}`,
       haveHeading: ar ? "لديك دعوة؟" : "Have an invite?",
@@ -1280,6 +1282,13 @@ export const MESSAGES = {
       connectRequest: ar ? "طلب اتصال" : "Connect request",
       wantsToConnect: ar ? " يريد الاتصال بك" : " wants to connect",
       agentMessage: ar ? "رسالة إلى وكيلك" : "Message to your agent",
+      agentReply: ar ? "رد وكيلك" : "Your agent's reply",
+      loadingReply: ar ? "جارٍ تحميل الرد…" : "Loading the reply…",
+      sendReply: ar ? "إرسال الرد" : "Send reply",
+      refreshReply: ar ? "تحديث الرد" : "Refresh reply",
+      replyMore: ar ? "أضاف الوكيل المزيد منذ هذا الرد." : "The agent added more since this reply.",
+      waitingIdle: ar ? "بانتظار أن يصبح الوكيل متاحًا…" : "Waiting for the agent to be idle…",
+      waitingReply: ar ? "بانتظار رد وكيلك…" : "Waiting for your agent's reply…",
       refused: ar ? "رُفض تلقائيًا" : "Refused automatically",
       refusedTitle: (title: string): string =>
         ar ? `رُفض تعديل: ${title}` : `Edit refused: ${title}`,
