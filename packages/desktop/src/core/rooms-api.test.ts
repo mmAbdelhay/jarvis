@@ -70,6 +70,36 @@ describe("parseTasks", () => {
   });
 });
 
+describe("replies relabelled by a member proxy", () => {
+  it("reads a labelled add_task reply, like create_room and post_message", async () => {
+    const reply = (text: string) =>
+      createRoomsApi({
+        fetch: async () =>
+          new Response(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: 1,
+              result: { content: [{ type: "text", text }] },
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          ),
+      });
+    const room = "a".repeat(32);
+    expect(
+      await reply("[partyline] Added task #3. Board: …").addTask("http://x/mcp", "t", room, "x"),
+    ).toEqual({ kind: "ok", value: 3 });
+    expect(await reply("Added task #4.").addTask("http://x/mcp", "t", room, "x")).toEqual({
+      kind: "ok",
+      value: 4,
+    });
+    expect(
+      await reply("[partyline]Added task #5.").addTask("http://x/mcp", "t", room, "x"),
+    ).toEqual({
+      kind: "refused",
+    });
+  });
+});
+
 describe("rooms api against a real partyline", () => {
   let pl: Partyline;
   let api: RoomsApi;

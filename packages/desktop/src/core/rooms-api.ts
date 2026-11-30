@@ -303,7 +303,7 @@ export function createRoomsApi(opts: { fetch?: typeof fetch; timeoutMs?: number 
       checkRoom(roomId);
       const r = await call(url, token, "add_task", { room: roomId, title });
       return map(r, (text) => {
-        const n = Number(/^Added task #(\d{1,9})\./.exec(text)?.[1]);
+        const n = Number(/^(?:\[partyline\] )?Added task #(\d{1,9})\./.exec(text)?.[1]);
         return Number.isSafeInteger(n) && n > 0 ? n : undefined;
       });
     },
