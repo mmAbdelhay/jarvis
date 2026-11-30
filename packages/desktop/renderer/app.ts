@@ -15,6 +15,7 @@ import { showView, syncHostedView } from "./views.js";
 import {
   initWorkspace,
   NEW_TAB_URL,
+  openRoom,
   refreshWorkspaceProjects,
   renderWorkspace,
   reportWorkspaceBounds,
@@ -37,6 +38,8 @@ import { mountCollabTopbar } from "./collab-topbar.js";
 import { mountAddPerson } from "./add-person.js";
 import { type Inbox, mountInbox, wireInboxChord } from "./inbox-view.js";
 import { mountPeopleView } from "./people-view.js";
+import { onRoomSummary, roomCount, roomSummary } from "./room-summary.js";
+import { installRoomView, mountRoomView } from "./room-view.js";
 import { renderWorkPanel } from "./work-panel.js";
 import { renderRoomsPanel } from "./rooms-panel.js";
 import { initRemoteStatus } from "./remote-status.js";
@@ -117,6 +120,7 @@ type ProjectNode = {
   el: HTMLElement;
   count: HTMLElement;
   status: HTMLElement;
+  room: HTMLButtonElement;
 };
 const projectNodes = new Map<string, ProjectNode>();
 
@@ -377,6 +381,15 @@ function wireNav(): void {
       inbox = mountInbox(window.jarvis);
     } catch (error) {
       console.error(`inbox did not initialise: ${String(error)}`);
+    }
+    // The Room tab's view: mounted once, shown and hidden by the Workspace (see room-view.ts).
+    const roomRoot = document.getElementById("workspace-room");
+    if (roomRoot !== null) {
+      try {
+        installRoomView(mountRoomView(roomRoot, window.jarvis));
+      } catch (error) {
+        console.error(`room view did not initialise: ${String(error)}`);
+      }
     }
     try {
       addPerson = mountAddPerson(window.jarvis);
@@ -883,6 +896,10 @@ function layoutLinks(): void {
  *  card: Terminal / Editor / Browser / Docker). Built once per project and
  *  cached in `projectNodes`; every later call only updates the three
  *  sub-elements that actually change (updateNode). */
+onRoomSummary(() => {
+  for (const [project, node] of projectNodes) updateRoomChip(node, project);
+});
+
 function getOrBuildNode(project: string): HTMLElement {
   let node = projectNodes.get(project);
   if (node === undefined) {
@@ -915,6 +932,17 @@ function buildNode(project: string): ProjectNode {
   const count = document.createElement("span");
   count.className = "node__count mono";
   head.append(count);
+
+  // "Room · N": a way into the project's Room tab, shown only when the project has a room.
+  const room = document.createElement("button");
+  room.type = "button";
+  room.className = "node__room mono";
+  room.hidden = true;
+  room.addEventListener("click", () => {
+    void openRoom(project);
+    showView("workspace");
+  });
+  head.append(room);
   el.append(head);
 
   const status = document.createElement("div");
@@ -939,10 +967,23 @@ function buildNode(project: string): ProjectNode {
   }
   el.append(actions);
 
-  return { el, count, status };
+  return { el, count, status, room };
+}
+
+/** The "Room · N" chip: N is the unread count, else the message count, else no number. */
+function updateRoomChip(node: ProjectNode, project: string): void {
+  const rooms = roomSummary(project);
+  node.room.hidden = rooms === undefined;
+  if (rooms === undefined) return;
+  const n = roomCount(project);
+  const label = MESSAGES.roomUi(PRIMARY_LANGUAGE).room;
+  node.room.textContent = n > 0 ? `${label} · ${n}` : label;
+  node.room.setAttribute("aria-label", node.room.textContent);
+  node.room.title = MESSAGES.roomUi(PRIMARY_LANGUAGE).openRoomTip;
 }
 
 function updateNode(node: ProjectNode, project: string): void {
+  updateRoomChip(node, project);
   const status = projectStatus(project);
   node.el.className = `node ${status}`;
 

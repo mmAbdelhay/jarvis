@@ -165,6 +165,7 @@ async function loadApp(
     openApiTab: vi.fn(async () => ({ ok: true, value: undefined })),
     openTab: vi.fn(async () => undefined),
     openDockerTab: vi.fn(async () => ({ ok: true, value: undefined })),
+    openRoomTab: vi.fn(async () => ({ ok: true, value: undefined })),
     onSessions: (cb: (sessions: Session[]) => void) => {
       callbacks.onSessions = cb;
     },

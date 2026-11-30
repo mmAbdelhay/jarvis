@@ -97,6 +97,7 @@ function stubJarvis(overrides: Partial<RendererApi>): RendererApi {
     terminalChips: vi.fn(async () => undefined),
     setDevTools: vi.fn(async () => {}),
     openDockerTab: vi.fn(async () => notStubbed),
+    openRoomTab: vi.fn(async () => notStubbed),
     dockerNames: vi.fn(async () => notStubbed),
     dockerView: vi.fn(async () => notStubbed),
     dockerContainers: vi.fn(async () => notStubbed),

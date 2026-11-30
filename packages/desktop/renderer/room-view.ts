@@ -1,0 +1,772 @@
+import type { Contact } from "@jarvis/core";
+import type { RoomMessage, RoomTask } from "../src/core/rooms-api.js";
+import type { RoomPerson, RoomStatus, RoomsListEntry } from "../src/core/rooms-remote.js";
+import type { RendererApi } from "../src/ipc.js";
+import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
+import { cleanText } from "./chat-panel.js";
+import { icon } from "./collab-icons.js";
+import { avatar, bdi, presenceDot } from "./collab-ui.js";
+import { clock, el, pathBdi } from "./people-shared.js";
+import { type RoomSummary, setRoomSummaries } from "./room-summary.js";
+
+// The Workspace's Room tab (design/collab/Room.dc.html): the selected project's room, drawn by
+// the renderer. The module subscribes to onRooms / onCollab exactly once (pushes cannot be
+// removed) and re-renders per shown project; switching tabs never stacks listeners.
+//
+// Everything from a room (titles, names, messages, task titles) is someone else's writing:
+// it is assigned with textContent and passed through cleanText with a cap.
+
+export type RoomApi = Pick<
+  RendererApi,
+  | "roomsList"
+  | "roomsMessages"
+  | "roomsTasks"
+  | "roomsPost"
+  | "roomsCreate"
+  | "roomsJoin"
+  | "collabContacts"
+  | "collabPresence"
+  | "collabProjects"
+  | "onRooms"
+  | "onCollab"
+>;
+
+export type RoomViewHandle = {
+  /** The Jarvis project whose Room tab is on screen, or undefined when none is. */
+  show(project: string | undefined): void;
+  dispose(): void;
+};
+
+const T = () => MESSAGES.roomUi(PRIMARY_LANGUAGE);
+const POLL_MS = 5_000;
+const MAX_POST = 8000;
+const TITLE_MAX = 80;
+const MESSAGE_MAX = 8000;
+const NAME_MAX = 40;
+const CHIPS_MAX = 6;
+const SEEN_STORE = "jarvis.rooms.seen";
+
+type Cand = { host?: string; roomId: string; title: string; closed: boolean; lastSeq: number };
+type Sel = { host?: string; roomId: string };
+const roomKey = (s: Sel): string => `${s.host ?? ""}\n${s.roomId}`;
+
+/** File paths an agent mentions, only the simple relative ones: `dir/file.ext` tokens. */
+const PATH_TOKEN = /^(?:[\w.@-]{1,60}\/){1,12}[\w.@-]{1,60}\.[A-Za-z0-9]{1,8}$/;
+export function pathsIn(text: string): string[] {
+  const found: string[] = [];
+  for (const raw of text.slice(0, MESSAGE_MAX).split(/\s+/)) {
+    const token = raw.replace(/^[([{<"'`]+|[)\]}>"'`,;:.!?]+$/g, "");
+    if (!PATH_TOKEN.test(token) || token.split("/").some((s) => s === ".." || s === ".")) continue;
+    if (!found.includes(token)) found.push(token);
+    if (found.length >= CHIPS_MAX) break;
+  }
+  return found;
+}
+
+export type Who = { label: string; login: string; agent: boolean; mine: boolean };
+
+/** Who a member name is. `host.user` is the hosting Jarvis's person and `host.<agent>` its
+ *  agents; contacts' people and agents are resolved by the daemon into `people`. */
+export function whoIs(
+  from: string,
+  host: string | undefined,
+  me: string | undefined,
+  people: readonly RoomPerson[],
+): Who {
+  const t = T();
+  const at = (login: string): string => `@${cleanText(login, NAME_MAX)}`;
+  if (me !== undefined && from === me)
+    return { label: t.me, login: "me", agent: false, mine: true };
+  if (from === "host.user") {
+    return host === undefined
+      ? { label: t.me, login: "me", agent: false, mine: true }
+      : { label: at(host), login: host, agent: false, mine: false };
+  }
+  if (from.startsWith("host.")) {
+    return host === undefined
+      ? { label: t.myAgent, login: "me", agent: true, mine: true }
+      : { label: t.agentOf(at(host)), login: host, agent: true, mine: false };
+  }
+  const p = people.find((x) => x.name === from);
+  if (p !== undefined) {
+    const agent = p.kind === "agent";
+    return {
+      label: agent ? t.agentOf(at(p.login)) : at(p.login),
+      login: p.login,
+      agent,
+      mine: false,
+    };
+  }
+  const raw = cleanText(from, NAME_MAX);
+  return { label: raw, login: raw, agent: false, mine: false };
+}
+
+/** Tasks in the board's three groups: claimed = Doing, open = To do, done/confirmed = Done. */
+export function groupTasks(tasks: readonly RoomTask[]): {
+  doing: RoomTask[];
+  todo: RoomTask[];
+  done: RoomTask[];
+} {
+  return {
+    doing: tasks.filter((x) => x.status === "claimed"),
+    todo: tasks.filter((x) => x.status === "open"),
+    done: tasks.filter((x) => x.status === "done" || x.status === "confirmed"),
+  };
+}
+
+/** The rooms a project has: hosted here first, then each joined host's. */
+export function candidatesOf(entry: RoomsListEntry | undefined): Cand[] {
+  if (entry === undefined) return [];
+  const out: Cand[] = [];
+  for (const r of entry.hosted?.rooms ?? []) {
+    out.push({ roomId: r.id, title: r.title, closed: r.closed !== null, lastSeq: r.lastSeq });
+  }
+  for (const remote of entry.remote) {
+    for (const r of remote.rooms) {
+      out.push({
+        host: remote.host,
+        roomId: r.id,
+        title: r.title,
+        closed: r.closed,
+        lastSeq: r.lastSeq,
+      });
+    }
+  }
+  return out;
+}
+
+function reason(error: unknown, fallback: string): string {
+  const raw = error instanceof Error ? error.message : "";
+  const text = raw.replace(/^Error invoking remote method '[^']*': (?:Error: )?/, "");
+  return text === "" ? fallback : cleanText(text, 300);
+}
+
+function readSeen(): Map<string, number> {
+  try {
+    const raw = JSON.parse(localStorage.getItem(SEEN_STORE) ?? "{}") as Record<string, unknown>;
+    return new Map(
+      Object.entries(raw).filter((e): e is [string, number] => typeof e[1] === "number"),
+    );
+  } catch {
+    return new Map();
+  }
+}
+
+function writeSeen(seen: Map<string, number>): void {
+  try {
+    localStorage.setItem(SEEN_STORE, JSON.stringify(Object.fromEntries(seen)));
+  } catch {
+    // Storage can be unavailable; unread then restarts from now on next launch.
+  }
+}
+
+export function mountRoomView(host: HTMLElement, api: RoomApi): RoomViewHandle {
+  let disposed = false;
+  let shown: string | undefined;
+  let projects: Map<string, string | undefined> | undefined;
+  let rooms: RoomsListEntry[] | undefined;
+  let contacts: Contact[] = [];
+  let presence: Record<string, string> = {};
+  let sel: (Sel & { projectKey: string }) | undefined;
+  let messages: RoomMessage[] = [];
+  let tasks: RoomTask[] = [];
+  let people: RoomPerson[] = [];
+  let detail: { stale: boolean; status: RoomStatus } = { stale: false, status: "ready" };
+  let error: string | undefined;
+  let sending = false;
+  let polling = false;
+  const drafts = new Map<string, string>();
+  const seen = readSeen();
+
+  // Fixed skeleton: the composer and the create-title input are created once so a push never
+  // drops what is being typed.
+  const errorLine = el("div", "room-error");
+  errorLine.hidden = true;
+  const stateBox = el("div", "room-state");
+  const roomBox = el("div", "room-main");
+  const headBox = el("div", "room-head");
+  const bannerBox = el("div", "room-banners");
+  const stream = el("div", "room-stream");
+  stream.setAttribute("role", "log");
+  const composer = el("div", "room-composer");
+  const input = el("textarea", "room-input");
+  input.rows = 1;
+  input.dir = "auto";
+  const postAs = el("span", "room-seg-on", T().postAsMe);
+  const seg = el("div", "room-seg");
+  seg.setAttribute("role", "radiogroup");
+  seg.setAttribute("aria-label", T().postAsMe);
+  postAs.setAttribute("role", "radio");
+  postAs.setAttribute("aria-checked", "true");
+  seg.append(postAs);
+  const postBtn = el("button", "people-btn people-btn--pri", T().post);
+  postBtn.type = "button";
+  const postError = el("div", "room-post-error");
+  const bar = el("div", "room-composer-bar");
+  bar.append(seg, el("span", "room-grow"), postBtn);
+  composer.append(input, bar, postError);
+  const side = el("aside", "room-side");
+  const main = el("div", "room-col");
+  main.append(headBox, bannerBox, stream, composer);
+  roomBox.append(main, side);
+  const titleInput = el("input", "room-title-input");
+  titleInput.type = "text";
+  titleInput.maxLength = TITLE_MAX;
+  titleInput.dir = "auto";
+  host.replaceChildren(errorLine, stateBox, roomBox);
+
+  const entryFor = (key: string): RoomsListEntry | undefined => rooms?.find((r) => r.key === key);
+  const keyOf = (project: string | undefined): string | undefined =>
+    project === undefined ? undefined : projects?.get(project);
+
+  function summarise(): void {
+    if (rooms === undefined) return;
+    const next = new Map<string, RoomSummary>();
+    for (const e of rooms) {
+      const cands = candidatesOf(e);
+      if (cands.length === 0) continue;
+      let messagesTotal = 0;
+      let unread = 0;
+      for (const c of cands) {
+        const k = roomKey(c);
+        // First sight, or the room on screen: nothing is "new" yet.
+        if (!seen.has(k) || (shown === e.project && sel !== undefined && roomKey(sel) === k)) {
+          seen.set(k, c.lastSeq);
+        }
+        const base = seen.get(k);
+        messagesTotal += c.lastSeq;
+        unread += Math.max(0, c.lastSeq - (base ?? c.lastSeq));
+      }
+      next.set(e.project, { rooms: cands.length, messages: messagesTotal, unread });
+    }
+    setRoomSummaries(next);
+  }
+
+  function markSeen(s: Sel, seq: number): void {
+    const k = roomKey(s);
+    if ((seen.get(k) ?? 0) >= seq) return;
+    seen.set(k, seq);
+    writeSeen(seen);
+    summarise();
+  }
+
+  const fail = (text: string): void => {
+    if (disposed) return;
+    error = text;
+    render();
+  };
+
+  const act = (run: () => Promise<unknown>, message: string): void => {
+    error = undefined;
+    run()
+      .then(() => api.roomsList().then(applyList))
+      .catch((e: unknown) => fail(reason(e, message)));
+  };
+
+  function joinButtons(key: string, entry: RoomsListEntry | undefined): HTMLElement[] {
+    const joined = new Set((entry?.remote ?? []).map((r) => r.host.toLowerCase()));
+    const out: HTMLElement[] = [];
+    for (const c of contacts) {
+      if (c.state !== "active" || joined.has(c.login.toLowerCase())) continue;
+      const b = el("button", "people-btn");
+      b.type = "button";
+      b.append(icon("users", 15), T().joinRooms(`@${cleanText(c.displayLogin, NAME_MAX)}`));
+      b.addEventListener("click", () =>
+        act(async () => {
+          const out = await api.roomsJoin({ projectKey: key, host: c.login });
+          if (!out.ok) throw new Error(T().couldNotJoin(out.reason));
+        }, T().couldNotJoin("?")),
+      );
+      out.push(b);
+    }
+    return out;
+  }
+
+  function create(key: string): void {
+    const title = cleanText(titleInput.value, TITLE_MAX).trim();
+    if (title === "") {
+      fail(T().giveTitle);
+      return;
+    }
+    error = undefined;
+    api
+      .roomsCreate({ projectKey: key, title })
+      .then(async ({ roomId }) => {
+        titleInput.value = "";
+        applyList(await api.roomsList());
+        select(key, { roomId });
+      })
+      .catch((e: unknown) => fail(reason(e, T().couldNotCreate)));
+  }
+
+  function banner(text: string, tone: "off" | "warn" | "note"): HTMLElement {
+    const b = el("div", `room-banner room-banner--${tone}`);
+    if (tone === "off") b.append(el("span", "room-offline-dot"));
+    b.append(el("span", "room-banner-text", text));
+    return b;
+  }
+
+  function renderState(key: string | undefined, entry: RoomsListEntry | undefined): void {
+    const t = T();
+    const kids: HTMLElement[] = [];
+    if (projects === undefined || rooms === undefined) {
+      kids.push(el("div", "room-note", t.loading));
+    } else if (key === undefined) {
+      kids.push(el("div", "room-note", t.noRemote));
+    } else {
+      kids.push(el("div", "room-empty-title", t.noRoomTitle), el("div", "room-note", t.noRoomHint));
+      for (const remote of entry?.remote ?? []) {
+        const who = `@${cleanText(remote.host, NAME_MAX)}`;
+        if (remote.status === "host-offline") kids.push(banner(t.hostOffline, "off"));
+        else if (remote.status === "not-allowed") kids.push(banner(t.notAllowed(who), "warn"));
+      }
+      titleInput.placeholder = t.titlePlaceholder;
+      const row = el("div", "room-create");
+      const go = el("button", "people-btn people-btn--pri", t.createRoom);
+      go.type = "button";
+      go.addEventListener("click", () => create(key));
+      row.append(titleInput, go);
+      kids.push(row, ...joinButtons(key, entry));
+    }
+    stateBox.replaceChildren(...kids);
+  }
+
+  function renderRoomHead(
+    cands: Cand[],
+    cur: Cand,
+    entry: RoomsListEntry,
+    remoteStatus: RoomStatus | undefined,
+    offline: boolean,
+  ): void {
+    const t = T();
+    const title = cleanText(cur.title, TITLE_MAX) || t.untitled;
+    const left = el("div", "room-head-text");
+    left.append(Object.assign(bdi(title), { className: "room-title" }));
+    const sub = el("div", "room-sub");
+    const dot = el("span", "room-live-dot");
+    if (cur.host === undefined || (!offline && remoteStatus !== "not-allowed")) {
+      dot.classList.add("room-live-dot--on");
+    }
+    sub.append(dot);
+    if (cur.host === undefined) {
+      sub.append(`${t.hostedByYou} · ${t.online}`);
+    } else {
+      sub.append(t.hostedBy(`@${cleanText(cur.host, NAME_MAX)}`));
+      sub.append(` · ${offline ? t.offline : t.online}`);
+    }
+    sub.append(" · ", pathBdi(entry.key, 120));
+    left.append(sub);
+    const kids: HTMLElement[] = [left];
+    if (cands.length > 1) {
+      const sw = el("select", "room-switcher");
+      sw.setAttribute("aria-label", t.roomPicker);
+      for (const c of cands) {
+        const o = el("option");
+        o.value = roomKey(c);
+        o.textContent = `${cleanText(c.title, 40) || t.untitled}${
+          c.host === undefined ? "" : ` · @${cleanText(c.host, 30)}`
+        }${c.closed ? ` · ${t.closed}` : ""}`;
+        sw.append(o);
+      }
+      sw.value = roomKey(cur);
+      sw.addEventListener("change", () => {
+        const next = cands.find((c) => roomKey(c) === sw.value);
+        if (next !== undefined) select(entry.key, next);
+      });
+      kids.push(sw);
+    }
+    headBox.replaceChildren(...kids);
+  }
+
+  function messageRow(m: RoomMessage, hostLogin: string | undefined, me: string | undefined) {
+    const t = T();
+    const w = whoIs(m.from, hostLogin, me, people);
+    const text = cleanText(m.text, MESSAGE_MAX);
+    const row = el("div", `room-msg${w.agent ? " room-msg--agent" : ""}`);
+    if (w.agent) {
+      const bot = el("span", "room-bot");
+      bot.append(icon("robot", 17));
+      row.append(bot);
+    } else {
+      row.append(avatar(w.login, { size: "md" }));
+    }
+    const body = el("div", "room-msg-body");
+    const head = el("div", "room-msg-head");
+    const name = bdi(w.label);
+    name.className = w.agent ? "room-name room-name--agent mono" : "room-name";
+    head.append(name);
+    if (w.agent) head.append(el("span", "room-tag", t.agentTag));
+    head.append(el("span", "room-time mono", clock(m.at)));
+    const content = el("div", "room-msg-text", text);
+    content.dir = "auto";
+    body.append(head, content);
+    if (w.agent) {
+      const files = pathsIn(text);
+      if (files.length > 0) {
+        const chips = el("div", "room-chips");
+        for (const f of files) {
+          const chip = el("span", "room-chip");
+          chip.append(pathBdi(f, 120));
+          chips.append(chip);
+        }
+        body.append(chips);
+      }
+    }
+    row.append(body);
+    return row;
+  }
+
+  function renderStream(cur: Cand, me: string | undefined): void {
+    const nearBottom = stream.scrollHeight - stream.scrollTop - stream.clientHeight < 60;
+    const kids =
+      messages.length === 0
+        ? [el("div", "room-note", T().noMessages)]
+        : messages.map((m) => messageRow(m, cur.host, me));
+    const before = stream.scrollTop;
+    stream.replaceChildren(...kids);
+    stream.scrollTop = nearBottom ? stream.scrollHeight : before;
+  }
+
+  function taskCard(task: RoomTask, hostLogin: string | undefined, me: string | undefined) {
+    const t = T();
+    const card = el("div", "room-task");
+    const doneTask = task.status === "done" || task.status === "confirmed";
+    const title = el(
+      "span",
+      doneTask ? "room-task-title room-task-title--done" : "room-task-title",
+      `#${task.number} ${cleanText(task.title, 120)}`,
+    );
+    title.dir = "auto";
+    const meta = el("span", "room-task-meta");
+    if (task.holder === undefined) {
+      meta.append(t.unclaimed);
+    } else {
+      meta.append(bdi(whoIs(task.holder, hostLogin, me, people).label));
+    }
+    if (task.blocked) meta.append(` · ${t.blocked}`);
+    card.append(title, meta);
+    return card;
+  }
+
+  function renderSide(cur: Cand, entry: RoomsListEntry, me: string | undefined): void {
+    const t = T();
+    const g = groupTasks(tasks);
+    const taskBox = el("div", "room-section");
+    taskBox.append(el("span", "room-lbl", t.tasks));
+    if (tasks.length === 0) taskBox.append(el("div", "room-note", t.noTasks));
+    for (const [label, list] of [
+      [t.doing, g.doing],
+      [t.todo, g.todo],
+      [t.done, g.done],
+    ] as const) {
+      if (list.length === 0) continue;
+      taskBox.append(el("span", "room-group", `${label.toUpperCase()} · ${list.length}`));
+      for (const task of list) taskBox.append(taskCard(task, cur.host, me));
+    }
+
+    // Members: whoever the room names — its own team, authors and task holders.
+    const names = new Set<string>(cur.host === undefined ? (entry.hosted?.members ?? []) : []);
+    for (const m of messages) names.add(m.from);
+    for (const task of tasks) if (task.holder !== undefined) names.add(task.holder);
+    for (const p of people) names.add(p.name);
+    const rows = [...names].map((n) => whoIs(n, cur.host, me, people));
+    const memberBox = el("div", "room-section");
+    memberBox.append(el("span", "room-lbl", `${t.members} · ${rows.length}`));
+    for (const w of rows) {
+      const r = el("div", "room-member");
+      const self = w.mine || w.login === "me";
+      const hostLogin = cur.host?.toLowerCase();
+      const isOnline =
+        self ||
+        presence[w.login.toLowerCase()] === "online" ||
+        (hostLogin !== undefined &&
+          w.login.toLowerCase() === hostLogin &&
+          presence[hostLogin] === "online");
+      if (w.agent) {
+        const bot = el("span", "room-bot room-bot--sm");
+        bot.append(icon("robot", 13));
+        r.append(bot);
+      } else {
+        r.append(avatar(w.login, { size: "sm", presence: isOnline ? "online" : "offline" }));
+      }
+      const label = el("span", "room-member-name");
+      label.append(bdi(w.label));
+      if (!w.agent && cur.host !== undefined && w.login.toLowerCase() === cur.host.toLowerCase()) {
+        label.append(el("span", "room-dim", ` · ${t.host}`));
+      }
+      r.append(label);
+      if (w.agent) r.append(el("span", "room-tag", t.agentTag));
+      else if (w.agent === false && !w.mine) r.append(presenceDot(isOnline ? "online" : "offline"));
+      memberBox.append(r);
+    }
+    const joins = joinButtons(entry.key, entry);
+    side.replaceChildren(taskBox, memberBox, ...joins);
+  }
+
+  function renderComposer(cur: Cand, remoteStatus: RoomStatus | undefined): void {
+    const t = T();
+    const notAllowed = remoteStatus === "not-allowed" || detail.status === "not-allowed";
+    const offline =
+      remoteStatus === "host-offline" || detail.stale || detail.status === "host-offline";
+    const who = cur.host === undefined ? "" : `@${cleanText(cur.host, NAME_MAX)}`;
+    const blocked = notAllowed || offline;
+    input.disabled = blocked;
+    postBtn.disabled = blocked || sending;
+    input.placeholder = notAllowed
+      ? t.notAllowedPosting
+      : offline
+        ? t.postingOff(who)
+        : t.postTo(cleanText(cur.title, TITLE_MAX) || t.untitled);
+    input.setAttribute("aria-label", input.placeholder);
+    composer.classList.toggle("room-composer--off", blocked);
+  }
+
+  function render(): void {
+    if (disposed) return;
+    errorLine.textContent = error ?? "";
+    errorLine.hidden = error === undefined;
+    const key = keyOf(shown);
+    const entry = key === undefined ? undefined : entryFor(key);
+    const cands = candidatesOf(entry);
+    const hasRoom = key !== undefined && entry !== undefined && cands.length > 0;
+    stateBox.hidden = hasRoom;
+    roomBox.hidden = !hasRoom;
+    if (key === undefined || entry === undefined || cands.length === 0) {
+      renderState(key, entry);
+      return;
+    }
+    const current =
+      cands.find((c) => sel !== undefined && roomKey(c) === roomKey(sel)) ??
+      cands.find((c) => !c.closed) ??
+      cands[0];
+    if (current === undefined) return;
+    if (sel === undefined || roomKey(sel) !== roomKey(current)) {
+      // First room for this project (or the chosen one is gone): select it and read it.
+      select(key, current);
+      return;
+    }
+    const remote =
+      current.host === undefined
+        ? undefined
+        : entry.remote.find((r) => r.host.toLowerCase() === current.host?.toLowerCase());
+    const remoteStatus = remote?.status;
+    const offline = remoteStatus === "host-offline" || (current.host !== undefined && detail.stale);
+    const notAllowed = remoteStatus === "not-allowed" || detail.status === "not-allowed";
+    const me = remote?.me;
+    const t = T();
+    const banners: HTMLElement[] = [];
+    const who = current.host === undefined ? "" : `@${cleanText(current.host, NAME_MAX)}`;
+    if (notAllowed) banners.push(banner(t.notAllowed(who), "warn"));
+    else if (offline) banners.push(banner(t.hostOffline, "off"));
+    if (remote?.restartAgents === true) banners.push(banner(t.restartAgents, "note"));
+    bannerBox.replaceChildren(...banners);
+    renderRoomHead(cands, current, entry, remoteStatus, offline || notAllowed);
+    renderStream(current, me);
+    renderSide(current, entry, me);
+    renderComposer(current, remoteStatus);
+  }
+
+  async function load(s: Sel & { projectKey: string }, since: number): Promise<void> {
+    const where = {
+      projectKey: s.projectKey,
+      ...(s.host === undefined ? {} : { host: s.host }),
+      roomId: s.roomId,
+    };
+    const [m, tk] = await Promise.all([
+      api.roomsMessages(since === 0 ? where : { ...where, since }),
+      api.roomsTasks(where),
+    ]);
+    if (disposed || sel !== s) return;
+    const last = messages.at(-1)?.seq ?? 0;
+    messages = since === 0 ? m.messages : [...messages, ...m.messages.filter((x) => x.seq > last)];
+    tasks = tk.tasks;
+    const known = new Map(people.map((p) => [p.name, p]));
+    for (const p of [...m.people, ...tk.people]) known.set(p.name, p);
+    people = [...known.values()].slice(-200);
+    detail = { stale: m.stale, status: m.status };
+    const top = messages.at(-1)?.seq;
+    if (top !== undefined && shown !== undefined) markSeen(s, top);
+    render();
+  }
+
+  function select(projectKey: string, cand: Sel): void {
+    if (sel !== undefined) {
+      if (input.value === "") drafts.delete(roomKey(sel));
+      else drafts.set(roomKey(sel), input.value);
+    }
+    const next = {
+      projectKey,
+      roomId: cand.roomId,
+      ...(cand.host === undefined ? {} : { host: cand.host }),
+    };
+    sel = next;
+    input.value = drafts.get(roomKey(next)) ?? "";
+    messages = [];
+    tasks = [];
+    people = [];
+    detail = { stale: false, status: "ready" };
+    postError.textContent = "";
+    render();
+    load(next, 0).catch((e: unknown) => fail(reason(e, T().couldNotRead)));
+  }
+
+  function send(): void {
+    const s = sel;
+    if (s === undefined || sending || input.disabled) return;
+    const text = input.value;
+    if (text.trim() === "") return;
+    if (text.length > MAX_POST) {
+      postError.textContent = T().tooLong(MAX_POST);
+      return;
+    }
+    sending = true;
+    postBtn.disabled = true;
+    postError.textContent = "";
+    api
+      .roomsPost({
+        projectKey: s.projectKey,
+        ...(s.host === undefined ? {} : { host: s.host }),
+        roomId: s.roomId,
+        text,
+      })
+      .then(() => {
+        if (sel === s && input.value === text) input.value = "";
+        return load(s, messages.at(-1)?.seq ?? 0);
+      })
+      .catch((e: unknown) => {
+        // Nothing is queued: the text stays in the box for another try.
+        postError.textContent = reason(e, T().couldNotSend);
+      })
+      .finally(() => {
+        sending = false;
+        if (!disposed) render();
+      });
+  }
+  postBtn.addEventListener("click", send);
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      send();
+    }
+  });
+
+  function applyList(update: { rooms: RoomsListEntry[] }): void {
+    if (disposed) return;
+    rooms = update.rooms;
+    summarise();
+    render();
+  }
+
+  function loadProjects(): void {
+    api
+      .collabProjects()
+      .then((list) => {
+        if (disposed) return;
+        projects = new Map(list.map((p) => [p.name, p.key]));
+        render();
+      })
+      .catch(() => undefined);
+  }
+
+  function loadPresence(): void {
+    api
+      .collabPresence()
+      .then((p) => {
+        presence = Object.fromEntries(Object.entries(p).map(([k, v]) => [k.toLowerCase(), v]));
+        if (shown !== undefined) render();
+      })
+      .catch(() => undefined);
+  }
+
+  function loadContacts(): void {
+    api
+      .collabContacts()
+      .then((list) => {
+        contacts = list;
+        if (shown !== undefined) render();
+      })
+      .catch(() => undefined);
+  }
+
+  // One subscription each, for the life of the app.
+  api.onRooms(applyList);
+  api.onCollab((update) => {
+    if (disposed) return;
+    if ("contacts" in update) {
+      contacts = update.contacts;
+      if (shown !== undefined) render();
+    } else {
+      loadContacts();
+    }
+    loadPresence();
+  });
+  api
+    .roomsList()
+    .then(applyList)
+    .catch(() => fail(T().couldNotRead));
+  loadProjects();
+  loadContacts();
+  loadPresence();
+  render();
+
+  // No socket to the room: the one on screen is read again every few seconds while visible.
+  const timer = setInterval(() => {
+    const s = sel;
+    if (disposed || polling || s === undefined || shown === undefined || document.hidden) return;
+    polling = true;
+    load(s, messages.at(-1)?.seq ?? 0)
+      .catch(() => undefined)
+      .finally(() => {
+        polling = false;
+      });
+  }, POLL_MS);
+
+  return {
+    show(project) {
+      if (disposed) return;
+      const changed = project !== shown;
+      shown = project;
+      host.hidden = project === undefined;
+      if (project === undefined) return;
+      if (changed) {
+        if (sel !== undefined) {
+          if (input.value === "") drafts.delete(roomKey(sel));
+          else drafts.set(roomKey(sel), input.value);
+        }
+        sel = undefined;
+        messages = [];
+        tasks = [];
+        people = [];
+        detail = { stale: false, status: "ready" };
+        error = undefined;
+        loadProjects();
+        loadContacts();
+        loadPresence();
+        api
+          .roomsList()
+          .then(applyList)
+          .catch(() => undefined);
+      }
+      render();
+    },
+    dispose() {
+      disposed = true;
+      clearInterval(timer);
+    },
+  };
+}
+
+// The workspace calls these without knowing whether the app mounted the view (tests, a failed
+// mount): they are no-ops until it did, and remember the wish so a late mount catches up.
+let mounted: RoomViewHandle | undefined;
+let wanted: string | undefined;
+
+export function installRoomView(handle: RoomViewHandle): void {
+  mounted = handle;
+  handle.show(wanted);
+}
+
+export function showRoom(project: string | undefined): void {
+  wanted = project;
+  mounted?.show(project);
+}
