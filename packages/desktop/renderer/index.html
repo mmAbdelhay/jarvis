@@ -23,6 +23,7 @@
     <div class="brand">JARVIS</div>
     <div class="nav">
       <button id="nav-dashboard" class="nav-btn nav-btn--on" type="button">Dashboard</button>
+      <button id="nav-people" class="nav-btn" type="button">People</button>
       <button id="nav-changes" class="nav-btn" type="button">Changes</button>
       <button id="nav-session" class="nav-btn" type="button">Session</button>
       <button id="nav-workspace" class="nav-btn" type="button">Workspace</button>
@@ -51,6 +52,16 @@
          under a wordmark in the middle of the screen. It is ambient
          information about the app, which is what this strip is for. -->
     <div class="pill"><span class="pill-dot"></span><span id="voice-state">Online</span></div>
+    <!-- Collab: who is online (up to 3 + N), the inbox bell with its count,
+         and my status (Online / Do Not Disturb). collab-topbar.ts fills them. -->
+    <div id="presence-stack" class="presence-stack" hidden></div>
+    <button id="inbox-button" class="icon-btn inbox-button" type="button" aria-label="Inbox">
+      <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.9 1.9 0 0 0 3.4 0"></path></svg>
+      <span id="inbox-badge" class="collab-badge inbox-badge" hidden></span>
+    </button>
+    <button id="my-status" class="my-status" type="button" aria-label="My status: Online" aria-pressed="false">
+      <span class="my-status-dot" aria-hidden="true"></span><span id="my-status-label">Online</span>
+    </button>
     <span class="topbar-divider" aria-hidden="true"></span>
     <!-- What is running, from wherever you are. The dashboard lists the
          sessions, but this strip is the only thing on screen in every view,
@@ -589,6 +600,11 @@
       <div id="workspace-docker" class="workspace-docker" hidden></div>
     </div>
 
+  </div>
+
+  <div class="main main--people" id="view-people" hidden>
+    <!-- Filled by the People view (Task 2); mounted once. -->
+    <div id="people-root" class="people-root"></div>
   </div>
 
   <div class="main main--settings" id="view-settings" hidden>

@@ -1,0 +1,160 @@
+// The three collab controls in the top bar: who is online, the inbox bell, and my status
+// (Online / Do Not Disturb). Mount ONCE: on* pushes cannot be unsubscribed. Presence is not
+// polled here; collab-settings already asks on a timer, and the result arrives as a push.
+import type { Contact } from "@jarvis/core";
+import type { CollabUpdate } from "../src/core/collab-service.js";
+import type { RendererApi } from "../src/ipc.js";
+import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
+import { avatar, setBadge } from "./collab-ui.js";
+import { inboxCount } from "./inbox-count.js";
+
+type Api = Pick<
+  RendererApi,
+  | "collabContacts"
+  | "collabPresence"
+  | "collabRequests"
+  | "workCards"
+  | "coeditStatus"
+  | "callStatus"
+  | "callSetDnd"
+  | "onCollab"
+  | "onCall"
+  | "onWork"
+  | "onCoedit"
+>;
+
+const MAX_AVATARS = 3;
+
+export function mountCollabTopbar(api: Api, opts: { onInbox: () => void }): void {
+  const stack = document.getElementById("presence-stack");
+  const inbox = document.getElementById("inbox-button");
+  const inboxBadge = document.getElementById("inbox-badge");
+  const status = document.getElementById("my-status");
+  const statusLabel = document.getElementById("my-status-label");
+
+  let contacts: Contact[] = [];
+  let presence: Record<string, string> = {};
+  let requests: readonly unknown[] = [];
+  let cards: readonly { state: string }[] = [];
+  let invitations: readonly unknown[] = [];
+  let dnd = false;
+  const lang = PRIMARY_LANGUAGE;
+
+  const renderStack = (): void => {
+    if (stack === null) return;
+    const online = contacts.filter((c) => c.state === "active" && presence[c.login] === "online");
+    stack.hidden = online.length === 0;
+    stack.replaceChildren();
+    if (online.length === 0) return;
+    for (const c of online.slice(0, MAX_AVATARS)) {
+      stack.append(avatar(c.login, { name: c.name, size: "sm" }));
+    }
+    const more = online.length - MAX_AVATARS;
+    if (more > 0) {
+      const extra = document.createElement("span");
+      extra.className = "presence-more";
+      extra.textContent = `+${more}`;
+      stack.append(extra);
+    }
+    stack.title = MESSAGES.presenceStackLabel(
+      online.map((c) => `@${c.displayLogin}`).join(", "),
+      lang,
+    );
+  };
+
+  const renderInbox = (): void => {
+    const n = inboxCount({ requests, cards, invitations });
+    if (inboxBadge !== null) setBadge(inboxBadge, n);
+    inbox?.setAttribute("aria-label", MESSAGES.inboxButtonLabel(n, lang));
+  };
+
+  const renderStatus = (): void => {
+    if (status === null) return;
+    const label = dnd ? MESSAGES.statusDnd(lang) : MESSAGES.statusOnline(lang);
+    if (statusLabel !== null) statusLabel.textContent = label;
+    status.classList.toggle("my-status--dnd", dnd);
+    status.setAttribute("aria-pressed", String(dnd));
+    status.setAttribute("aria-label", MESSAGES.statusButtonLabel(label, lang));
+  };
+
+  const readCalls = (): void => {
+    api
+      .callStatus()
+      .then((s) => {
+        dnd = s.dnd;
+        renderStatus();
+      })
+      .catch(() => undefined);
+  };
+
+  inbox?.addEventListener("click", opts.onInbox);
+  status?.addEventListener("click", () => {
+    api
+      .callSetDnd({ on: !dnd })
+      .then((s) => {
+        dnd = s.dnd;
+        renderStatus();
+      })
+      .catch(() => undefined);
+  });
+
+  api.onCollab((update: CollabUpdate) => {
+    if ("contacts" in update) contacts = update.contacts;
+    else if ("requests" in update) requests = update.requests;
+    else if ("presence" in update) presence = update.presence;
+    else return;
+    renderStack();
+    renderInbox();
+  });
+  api.onWork((snapshot) => {
+    cards = snapshot.cards;
+    renderInbox();
+  });
+  api.onCoedit((s) => {
+    invitations = s.invitations;
+    renderInbox();
+  });
+  // A call push carries no DND flag; re-read the status, which is cheap.
+  api.onCall(readCalls);
+
+  renderStack();
+  renderInbox();
+  renderStatus();
+
+  api
+    .collabContacts()
+    .then((list) => {
+      contacts = list;
+      renderStack();
+    })
+    .catch(() => undefined);
+  api
+    .collabPresence()
+    .then((p) => {
+      presence = p;
+      renderStack();
+    })
+    .catch(() => undefined);
+  api
+    .collabRequests()
+    .then((list) => {
+      requests = list;
+      renderInbox();
+    })
+    .catch(() => undefined);
+  api
+    .workCards()
+    .then((s) => {
+      cards = s.cards;
+      renderInbox();
+    })
+    .catch(() => undefined);
+  api
+    .coeditStatus()
+    .then((s) => {
+      invitations = s.invitations;
+      renderInbox();
+    })
+    .catch(() => undefined);
+  readCalls();
+}

@@ -312,6 +312,8 @@ export function applyStaticChrome(): void {
   if (navDashboard !== null) navDashboard.textContent = MESSAGES.navDashboard(PRIMARY_LANGUAGE);
   const navChanges = document.getElementById("nav-changes");
   if (navChanges !== null) navChanges.textContent = MESSAGES.navChanges(PRIMARY_LANGUAGE);
+  const navPeople = document.getElementById("nav-people");
+  if (navPeople !== null) navPeople.textContent = MESSAGES.navPeople(PRIMARY_LANGUAGE);
   const navSession = document.getElementById("nav-session");
   if (navSession !== null) navSession.textContent = MESSAGES.navSession(PRIMARY_LANGUAGE);
   const sessionTitle = document.getElementById("session-title");

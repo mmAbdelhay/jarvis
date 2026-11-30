@@ -10,10 +10,11 @@
  * showView rather than beside its call sites, where the next route added
  * would forget it.
  */
-export type ViewName = "dashboard" | "changes" | "session" | "workspace" | "settings";
+export type ViewName = "dashboard" | "people" | "changes" | "session" | "workspace" | "settings";
 
 const VIEWS: Record<ViewName, string> = {
   dashboard: "view-dashboard",
+  people: "view-people",
   changes: "view-changes",
   session: "view-session",
   workspace: "view-workspace",
@@ -22,6 +23,7 @@ const VIEWS: Record<ViewName, string> = {
 
 const NAV: Record<ViewName, string> = {
   dashboard: "nav-dashboard",
+  people: "nav-people",
   changes: "nav-changes",
   session: "nav-session",
   workspace: "nav-workspace",
@@ -44,7 +46,7 @@ export function showView(name: ViewName): void {
       document.getElementById(id) ??
       (candidate === "dashboard"
         ? document.querySelector(
-            ".main:not(.main--changes):not(.main--session):not(.main--workspace):not(.main--settings)",
+            ".main:not(.main--people):not(.main--changes):not(.main--session):not(.main--workspace):not(.main--settings)",
           )
         : null);
     if (element instanceof HTMLElement) element.hidden = candidate !== name;

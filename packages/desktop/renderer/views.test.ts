@@ -7,11 +7,13 @@ import { currentView, showView } from "./views.js";
 function layout(): void {
   document.body.innerHTML = `
     <button id="nav-dashboard"></button>
+    <button id="nav-people"></button>
     <button id="nav-changes"></button>
     <button id="nav-session"></button>
     <button id="nav-workspace"></button>
     <button id="nav-settings"></button>
     <div id="view-dashboard"></div>
+    <div id="view-people" hidden></div>
     <div id="view-changes" hidden></div>
     <div id="view-session" hidden></div>
     <div id="view-workspace" hidden></div>
@@ -46,6 +48,20 @@ describe("showView", () => {
     expect(document.getElementById("view-changes")?.hasAttribute("hidden")).toBe(true);
     expect(document.getElementById("view-session")?.hasAttribute("hidden")).toBe(true);
     expect(document.getElementById("view-settings")?.hasAttribute("hidden")).toBe(true);
+  });
+
+  it("shows People and hides every other route, including Workspace's hosted view", () => {
+    const calls = stubBridge();
+    showView("workspace");
+
+    showView("people");
+
+    expect(document.getElementById("view-people")?.hasAttribute("hidden")).toBe(false);
+    expect(document.getElementById("view-workspace")?.hasAttribute("hidden")).toBe(true);
+    expect(document.getElementById("view-dashboard")?.hasAttribute("hidden")).toBe(true);
+    expect(document.getElementById("nav-people")?.classList.contains("nav-btn--on")).toBe(true);
+    expect(currentView()).toBe("people");
+    expect(calls[calls.length - 1]).toBe(false);
   });
 
   it("shows Settings and hides every other route, including Workspace's hosted view", () => {

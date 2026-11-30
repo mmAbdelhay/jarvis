@@ -19,6 +19,7 @@ const htmlSource = readFileSync(fileURLToPath(new URL("./index.html", import.met
 
 const ROUTE_IDS = [
   "view-dashboard",
+  "view-people",
   "view-changes",
   "view-session",
   "view-workspace",

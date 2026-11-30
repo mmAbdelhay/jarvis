@@ -33,6 +33,7 @@ import { createCallWindow } from "./call-window.js";
 import { renderCallSettings } from "./call-settings.js";
 import { renderChatPanel } from "./chat-panel.js";
 import { type CallStarter, renderCollabSettings } from "./collab-settings.js";
+import { mountCollabTopbar } from "./collab-topbar.js";
 import { renderWorkPanel } from "./work-panel.js";
 import { renderRoomsPanel } from "./rooms-panel.js";
 import { initRemoteStatus } from "./remote-status.js";
@@ -356,6 +357,21 @@ function wireNav(): void {
     showView("dashboard");
     releaseVoice();
   });
+  document.getElementById("nav-people")?.addEventListener("click", () => {
+    releaseVoice();
+    showView("people");
+  });
+  try {
+    // The inbox opens People until the Inbox view lands (Task 3). Mounted once.
+    mountCollabTopbar(window.jarvis, {
+      onInbox: () => {
+        releaseVoice();
+        showView("people");
+      },
+    });
+  } catch {
+    // The top bar's collab controls are absent from a minimal test harness.
+  }
   document.getElementById("nav-changes")?.addEventListener("click", () => {
     releaseVoice();
     // With no session chosen yet, the most recently active one is the one

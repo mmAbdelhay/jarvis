@@ -56,6 +56,13 @@
   --bad-quiet: #351b20;
   --selected: #1e2433;
   --disabled-dot: #3a4152;
+  /* Avatar tints (design/collab/Components.dc.html): identity, never state. */
+  --tint-0-bg: #173a31;
+  --tint-0-fg: #7fe0c0;
+  --tint-1-bg: #30264a;
+  --tint-1-fg: #c9b0ff;
+  --tint-2-bg: #3d2c1c;
+  --tint-2-fg: #f2bd8c;
   --del: var(--bad);
   --amber: var(--warn);
 
@@ -200,6 +207,7 @@
   .topbar .pill,
   .topbar .prayer-chip,
   .topbar .topbar-metrics,
+  .topbar .presence-stack,
   .topbar .topbar-danger-dot {
     -webkit-app-region: no-drag;
   }
@@ -4740,3 +4748,78 @@ textarea.collab-control { resize: vertical; }
 .chat-unread { min-width: 18px; padding: 0 6px; border-radius: 999px; background: var(--accent); color: var(--ground); font-size: 11px; font-weight: 700; text-align: center; }
 .chat-preview { flex-basis: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-open { display: flex; flex-direction: column; gap: var(--s2); }
+
+/* Collab primitives (design/collab/Components.dc.html): avatar, presence dot, count badge. */
+.collab-av {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 800;
+  font-size: 12px;
+  position: relative;
+  flex: none;
+}
+.collab-av--sm { width: 24px; height: 24px; font-size: 10px; }
+.collab-av--lg { width: 64px; height: 64px; font-size: 22px; }
+.collab-av--t0 { background: var(--tint-0-bg); color: var(--tint-0-fg); }
+.collab-av--t1 { background: var(--tint-1-bg); color: var(--tint-1-fg); }
+.collab-av--t2 { background: var(--tint-2-bg); color: var(--tint-2-fg); }
+.collab-dot {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  border: 2.5px solid var(--surface);
+}
+.collab-dot--online { background: var(--good); }
+.collab-dot--connecting { background: var(--warn); }
+.collab-dot--offline { background: var(--disabled-dot); }
+.collab-badge {
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--warn);
+  color: var(--ground);
+  font-size: 10px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.collab-badge[hidden] { display: none; }
+
+/* Top bar: online stack, inbox bell, my status. */
+.presence-stack { display: flex; align-items: center; padding-inline-start: 6px; }
+.presence-stack[hidden] { display: none; }
+.presence-stack .collab-av { margin-inline-start: -6px; box-shadow: 0 0 0 2px var(--ground); }
+.presence-more { margin-inline-start: 6px; font-size: 11px; font-weight: 700; color: var(--text-muted); }
+.inbox-button { position: relative; color: var(--text-secondary); }
+.inbox-badge { position: absolute; top: -4px; inset-inline-end: -4px; }
+.my-status {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--r-control);
+  background: var(--surface);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.my-status-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--good); }
+.my-status--dnd .my-status-dot { background: var(--bad); }
+
+/* People route: NO display in the base rule (view-display-css.test.ts discipline). */
+.main--people { flex-direction: column; padding: 0; gap: 0; overflow: hidden; min-height: 0; }
+.main--people:not([hidden]) { display: flex; }
+.people-root { flex: 1; min-height: 0; display: flex; }
