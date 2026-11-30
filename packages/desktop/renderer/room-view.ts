@@ -29,6 +29,7 @@ export type RoomApi = Pick<
   | "roomsJoin"
   | "roomsLeave"
   | "collabContacts"
+  | "collabStatus"
   | "collabPresence"
   | "collabProjects"
   | "onRooms"
@@ -79,14 +80,18 @@ export function whoIs(
   host: string | undefined,
   me: string | undefined,
   people: readonly RoomPerson[],
+  myLogin?: string,
 ): Who {
   const t = T();
   const at = (login: string): string => `@${cleanText(login, NAME_MAX)}`;
-  if (me !== undefined && from === me)
-    return { label: t.me, login: "me", agent: false, mine: true };
+  const mineWho = (): Who =>
+    myLogin === undefined || myLogin === ""
+      ? { label: t.me, login: "me", agent: false, mine: true }
+      : { label: at(myLogin), login: myLogin, agent: false, mine: true };
+  if (me !== undefined && from === me) return mineWho();
   if (from === "host.user") {
     return host === undefined
-      ? { label: t.me, login: "me", agent: false, mine: true }
+      ? mineWho()
       : { label: at(host), login: host, agent: false, mine: false };
   }
   if (from.startsWith("host.")) {
@@ -100,6 +105,18 @@ export function whoIs(
     return {
       label: agent ? t.agentOf(at(p.login)) : at(p.login),
       login: p.login,
+      agent,
+      mine: false,
+    };
+  }
+  // A contact's member names are `<login>-user` / `<login>-agent` even when the daemon did not
+  // resolve them (contact removed, or not yet read).
+  const m = /^(.+)-(user|agent)$/.exec(from);
+  if (m?.[1] !== undefined && m[2] !== undefined) {
+    const agent = m[2] === "agent";
+    return {
+      label: agent ? t.agentOf(at(m[1])) : at(m[1]),
+      login: m[1],
       agent,
       mine: false,
     };
@@ -173,6 +190,7 @@ export function mountRoomView(host: HTMLElement, api: RoomApi): RoomViewHandle {
   let projects: Map<string, string | undefined> | undefined;
   let rooms: RoomsListEntry[] | undefined;
   let contacts: Contact[] = [];
+  let myLogin: string | undefined;
   let presence: Record<string, string> = {};
   const presenceCache = createPresenceCache(() => api.collabPresence());
   let sel: (Sel & { projectKey: string }) | undefined;
@@ -438,7 +456,7 @@ export function mountRoomView(host: HTMLElement, api: RoomApi): RoomViewHandle {
 
   function messageRow(m: RoomMessage, hostLogin: string | undefined, me: string | undefined) {
     const t = T();
-    const w = whoIs(m.from, hostLogin, me, people);
+    const w = whoIs(m.from, hostLogin, me, people, myLogin);
     const text = cleanText(m.text, MESSAGE_MAX);
     const row = el("div", `room-msg${w.agent ? " room-msg--agent" : ""}`);
     if (w.agent) {
@@ -453,6 +471,7 @@ export function mountRoomView(host: HTMLElement, api: RoomApi): RoomViewHandle {
     const name = bdi(w.label);
     name.className = w.agent ? "room-name room-name--agent mono" : "room-name";
     head.append(name);
+    if (w.mine && !w.agent && w.login !== "me") head.append(el("span", "room-dim", t.you));
     if (w.agent) head.append(el("span", "room-tag", t.agentTag));
     head.append(el("span", "room-time mono", clock(m.at)));
     const content = el("div", "room-msg-text", text);
@@ -499,7 +518,7 @@ export function mountRoomView(host: HTMLElement, api: RoomApi): RoomViewHandle {
     if (task.holder === undefined) {
       meta.append(t.unclaimed);
     } else {
-      meta.append(bdi(whoIs(task.holder, hostLogin, me, people).label));
+      meta.append(bdi(whoIs(task.holder, hostLogin, me, people, myLogin).label));
     }
     if (task.blocked) meta.append(` · ${t.blocked}`);
     card.append(title, meta);
@@ -527,7 +546,7 @@ export function mountRoomView(host: HTMLElement, api: RoomApi): RoomViewHandle {
     for (const m of messages) names.add(m.from);
     for (const task of tasks) if (task.holder !== undefined) names.add(task.holder);
     for (const p of people) names.add(p.name);
-    const rows = [...names].map((n) => whoIs(n, cur.host, me, people));
+    const rows = [...names].map((n) => whoIs(n, cur.host, me, people, myLogin));
     const memberBox = el("div", "room-section");
     memberBox.append(el("span", "room-lbl", `${t.members} · ${rows.length}`));
     for (const w of rows) {
@@ -543,9 +562,12 @@ export function mountRoomView(host: HTMLElement, api: RoomApi): RoomViewHandle {
       }
       const label = el("span", "room-member-name");
       label.append(bdi(w.label));
-      if (!w.agent && cur.host !== undefined && w.login.toLowerCase() === cur.host.toLowerCase()) {
-        label.append(el("span", "room-dim", ` · ${t.host}`));
-      }
+      const hostsIt =
+        cur.host === undefined
+          ? w.mine && !w.agent
+          : w.login.toLowerCase() === cur.host.toLowerCase();
+      if (w.mine && !w.agent && w.login !== "me") label.append(el("span", "room-dim", ` ${t.you}`));
+      if (!w.agent && hostsIt) label.append(el("span", "room-dim", ` · ${t.host}`));
       r.append(label);
       if (w.agent) r.append(el("span", "room-tag", t.agentTag));
       else if (w.agent === false && !w.mine) r.append(presenceDot(isOnline ? "online" : "offline"));
@@ -756,8 +778,27 @@ export function mountRoomView(host: HTMLElement, api: RoomApi): RoomViewHandle {
 
   // One subscription each, for the life of the app.
   api.onRooms(applyList);
+  function loadMe(): void {
+    api
+      .collabStatus()
+      .then((st) => {
+        const next = st.state === "signed-in" ? st.login : undefined;
+        if (next === myLogin) return;
+        myLogin = next;
+        if (shown !== undefined) render();
+      })
+      .catch(() => undefined);
+  }
   api.onCollab((update) => {
     if (disposed) return;
+    if ("state" in update) {
+      const next = update.state === "signed-in" ? update.login : undefined;
+      if (next !== myLogin) {
+        myLogin = next;
+        if (shown !== undefined) render();
+      }
+      return;
+    }
     if ("presence" in update) {
       // The push carries the map: no read at all.
       presenceCache.note(update.presence);
@@ -779,6 +820,7 @@ export function mountRoomView(host: HTMLElement, api: RoomApi): RoomViewHandle {
     .catch(() => fail(T().couldNotRead));
   loadProjects();
   loadContacts();
+  loadMe();
   loadPresence();
   render();
 

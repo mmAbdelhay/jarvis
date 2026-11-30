@@ -82,6 +82,14 @@ function build(over: Record<string, unknown> = {}) {
     roomsCreate: vi.fn(async () => ({ roomId: "new" })),
     roomsJoin: vi.fn(async () => ({ ok: true as const })),
     roomsLeave: vi.fn(async () => undefined),
+    collabStatus: vi.fn(async () => ({
+      state: "signed-in",
+      login: "carol",
+      avatarUrl: "",
+      fp: "f",
+      keyPublished: true,
+      rendezvous: "ok",
+    })),
     collabContacts: vi.fn(async () => [contact("alice")]),
     collabPresence: vi.fn(async () => ({ alice: "online" })),
     collabProjects: vi.fn(async () => [
@@ -166,6 +174,39 @@ describe("pure helpers", () => {
       login: "alice",
     });
     expect(whoIs("me-1", "alice", "me-1", people).mine).toBe(true);
+  });
+
+  it("shows my login, and maps member names to people and agents", () => {
+    expect(whoIs("host.user", undefined, undefined, [], "carol")).toMatchObject({
+      label: "@carol",
+      login: "carol",
+      mine: true,
+    });
+    expect(whoIs("me-1", "alice", "me-1", [], "carol").label).toBe("@carol");
+    expect(whoIs("bob-agent", "alice", undefined, [])).toMatchObject({
+      label: "@bob's agent",
+      agent: true,
+      login: "bob",
+    });
+    expect(whoIs("bob-user", "alice", undefined, [])).toMatchObject({
+      label: "@bob",
+      agent: false,
+    });
+  });
+
+  it("renders my own row and posts with my login, '(you)' and the host mark", async () => {
+    const { api } = build();
+    const view = mountRoomView(host, api);
+    view.show("shared");
+    await vi.waitFor(() => expect(host.textContent).toContain("@carol"));
+    expect(host.textContent).not.toMatch(/\bme\b/);
+    const me = [...host.querySelectorAll(".room-member")].find((r) =>
+      r.textContent?.includes("@carol"),
+    );
+    expect(me?.textContent).toContain("(you)");
+    expect(me?.textContent).toContain("host");
+    expect(me?.querySelector(".collab-av")?.textContent).toBe("C");
+    view.dispose();
   });
 });
 

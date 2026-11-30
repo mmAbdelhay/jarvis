@@ -1138,6 +1138,7 @@ export const MESSAGES = {
       noMessages: ar ? "لا رسائل بعد." : "No messages yet.",
       agentTag: ar ? "وكيل" : "AGENT",
       me: ar ? "أنا" : "me",
+      you: ar ? "(أنت)" : "(you)",
       myAgent: ar ? "وكيلي" : "my agent",
       agentOf: (who: string): string => (ar ? `وكيل ${who}` : `${who}'s agent`),
       postAsMe: ar ? "انشر باسمي" : "Post as me",
