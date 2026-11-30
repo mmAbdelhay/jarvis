@@ -45,6 +45,8 @@ const FIND_PLAYING_VIDEO =
 export type ElectronViewOptions = {
   /** Asked on every popup, so the setting is read where it is used. */
   allowPopups(): boolean;
+  /** The host OS (read at the edge, in main.ts). */
+  platform: NodeJS.Platform;
   /** A key the focused view would swallow that the main renderer handles (Inbox, ringing call). */
   onHostKey?(key: HostKey): void;
 };
@@ -132,7 +134,7 @@ export function createElectronViewFactory(
       const forwarded = hostedKeyToForward(
         input,
         { kind, visible: view.getVisible() },
-        process.platform,
+        options.platform,
       );
       if (forwarded !== undefined) {
         event.preventDefault();

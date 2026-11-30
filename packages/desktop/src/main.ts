@@ -251,6 +251,7 @@ function createDesktopHost(client: CoreClient) {
   const views = new ViewReconciler(
     createElectronViewFactory(window, {
       allowPopups: () => client.hostConfig().allowPopups,
+      platform: process.platform,
       // toWindow is bound below; a key can only arrive once the window is running.
       onHostKey: (key) => toWindow("workspace:hostKey", key),
     }),
