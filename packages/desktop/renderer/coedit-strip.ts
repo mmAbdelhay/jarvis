@@ -2,9 +2,8 @@ import type { CollabProject, Contact } from "@jarvis/core";
 import type { CoeditStatus } from "../src/core/collab-coedit.js";
 import type { RendererApi } from "../src/ipc.js";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
-import { alsoHere } from "./coedit-panel.js";
 import { avatar, bdi } from "./collab-ui.js";
-import { cleanText } from "./chat-panel.js";
+import { alsoHere, cleanText } from "./collab-text.js";
 import { el, pathBdi } from "./people-shared.js";
 import { currentView, onViewChange } from "./views.js";
 

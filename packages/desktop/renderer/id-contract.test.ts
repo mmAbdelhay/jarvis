@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
@@ -107,5 +107,30 @@ describe("collab-topbar.ts id contract", () => {
 
   it.each(ids)('index.html has an element with id="%s"', (id) => {
     expect(htmlSource).toContain(`id="${id}"`);
+  });
+});
+
+describe("Settings after the collab redesign", () => {
+  const removed = ["coedit", "work", "calls", "people-chat", "rooms"];
+
+  it("has no nav link or section for the panels that moved to People and Workspace", () => {
+    for (const name of removed) {
+      expect(htmlSource).not.toContain(`settings-nav-${name}"`);
+      expect(htmlSource).not.toContain(`settings-section-${name}"`);
+    }
+  });
+
+  it("keeps the Collaboration link and section", () => {
+    expect(htmlSource).toContain('id="settings-nav-collab"');
+    expect(htmlSource).toContain('id="settings-section-collab"');
+  });
+
+  it("no source refers to a removed section id", () => {
+    const dir = fileURLToPath(new URL(".", import.meta.url));
+    const pattern = new RegExp(`settings-(nav|section)-(${removed.join("|")})\\b`);
+    const offenders = readdirSync(dir)
+      .filter((f) => f.endsWith(".ts") && f !== "id-contract.test.ts")
+      .filter((f) => pattern.test(readFileSync(`${dir}${f}`, "utf8")));
+    expect(offenders).toEqual([]);
   });
 });

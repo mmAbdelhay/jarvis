@@ -996,10 +996,62 @@ export const MESSAGES = {
     language === "ar" ? "المتصفح" : "Browser",
   dashboardActionDocker: (language: "ar" | "en"): string => (language === "ar" ? "دوكر" : "Docker"),
 
-  // Settings → People chat (B1): contacts' conversations, apart from the older Chat config
-  // section, so the two never share a name in the section nav.
-  peopleChatTitle: (language: "ar" | "en"): string =>
-    language === "ar" ? "محادثات الأشخاص" : "People chat",
+  // Settings → Collaboration (collab-settings.ts): identity, network, Do Not Disturb, blocked.
+  collabSettingsUi: (language: "ar" | "en") => {
+    const ar = language === "ar";
+    return {
+      title: ar ? "التعاون" : "Collaboration",
+      identity: ar ? "الهوية" : "Identity",
+      loading: ar ? "جارٍ التحميل…" : "Loading…",
+      unconfigured: ar
+        ? "أضف collab.githubClientId إلى jarvis.yaml، راجع دليل التعاون"
+        : "Add collab.githubClientId to jarvis.yaml — see Collaboration guide",
+      signIn: ar ? "تسجيل الدخول عبر GitHub" : "Sign in with GitHub",
+      signInFailed: ar ? "تعذّر بدء تسجيل الدخول." : "Couldn't start sign-in.",
+      enterCode: ar ? "أدخل الرمز" : "Enter code",
+      at: ar ? "في" : "at",
+      cancel: ar ? "إلغاء" : "Cancel",
+      cancelFailed: ar ? "تعذّر الإلغاء." : "Couldn't cancel.",
+      verified: ar
+        ? "تم تسجيل الدخول عبر GitHub · المفتاح منشور وموثّق"
+        : "Signed in with GitHub · key published and verified",
+      notPublished: ar
+        ? "المفتاح غير منشور؛ قد يكون مرتبطًا بحساب GitHub آخر"
+        : "Key not published — it may be attached to another GitHub account",
+      signOut: ar ? "تسجيل الخروج" : "Sign out",
+      signOutFailed: ar ? "تعذّر تسجيل الخروج." : "Couldn't sign out.",
+      deviceKey: ar ? "مفتاح الجهاز" : "Device key",
+      copy: ar ? "نسخ" : "Copy",
+      copyFailed: ar ? "تعذّر النسخ إلى الحافظة." : "Couldn't copy to the clipboard.",
+      network: ar ? "الشبكة" : "Network",
+      rendezvous: {
+        ready: ar ? "متصل" : "Online",
+        connecting: ar ? "جارٍ الاتصال…" : "Connecting…",
+        offline: ar
+          ? "غير متصل: تعذّر الوصول إلى خادم الالتقاء"
+          : "Offline — can't reach the rendezvous",
+        unconfigured: ar ? "لا يوجد خادم التقاء مضبوط" : "No rendezvous configured",
+        replaced: ar
+          ? "نسخة أخرى من Jarvis تستخدم هذه الهوية"
+          : "Another Jarvis is using this identity on the rendezvous",
+      },
+      dnd: ar ? "عدم الإزعاج" : "Do Not Disturb",
+      dndNote: ar
+        ? "بلا رنين، ويسمع المتصلون أنك غير متاح."
+        : "No ringing; callers hear that you are unavailable.",
+      dndFailed: ar ? "تعذّر تغيير عدم الإزعاج." : "Couldn't change Do Not Disturb.",
+      blocked: ar ? "المحظورون" : "Blocked",
+      noBlocked: ar ? "لا أحد محظور." : "Nobody is blocked.",
+      unblock: ar ? "إلغاء الحظر" : "Unblock",
+      unblockFailed: ar ? "تعذّر إلغاء الحظر." : "Couldn't unblock.",
+      statusFailed: ar ? "تعذّرت قراءة حالة التعاون." : "Couldn't read collaboration status.",
+      moved: ar
+        ? "انتقلت الغرف والمحادثات والمكالمات والجلسات المباشرة إلى الأشخاص ومساحة العمل"
+        : "Rooms, chat, calls and live sessions moved to People and Workspace",
+      people: ar ? "الأشخاص" : "People",
+      workspace: ar ? "مساحة العمل" : "Workspace",
+    };
+  },
 
   // The Workspace Room tab (room-view.ts). Logins, titles and paths are wrapped in <bdi> there.
   roomUi: (language: "ar" | "en") => {

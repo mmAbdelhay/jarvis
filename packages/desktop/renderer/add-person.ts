@@ -6,7 +6,7 @@
 // "Starting role" row on the board have no backend and are left out.
 import type { RendererApi } from "../src/ipc.js";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
-import { cleanText } from "./chat-panel.js";
+import { cleanText } from "./collab-text.js";
 import { avatar, bdi } from "./collab-ui.js";
 import { icon } from "./collab-icons.js";
 import { createModal, rebuildKeepFocus } from "./collab-modal.js";

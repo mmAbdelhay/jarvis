@@ -29,11 +29,8 @@ import {
   renderPrayer,
   setPrayerSnapshot,
 } from "./prayer.js";
-import { renderCoeditPanel } from "./coedit-panel.js";
 import { createCallWindow } from "./call-window.js";
-import { renderCallSettings } from "./call-settings.js";
-import { renderChatPanel } from "./chat-panel.js";
-import { type CallStarter, renderCollabSettings } from "./collab-settings.js";
+import { renderCollabSettings } from "./collab-settings.js";
 import { mountCollabTopbar } from "./collab-topbar.js";
 import { mountAddPerson } from "./add-person.js";
 import { type Inbox, mountInbox, wireInboxChord } from "./inbox-view.js";
@@ -41,8 +38,6 @@ import { mountPeopleView } from "./people-view.js";
 import { onRoomSummary, roomCount, roomSummary } from "./room-summary.js";
 import { installRoomView, mountRoomView } from "./room-view.js";
 import { installCoeditStrip, mountCoeditStrip } from "./coedit-strip.js";
-import { renderWorkPanel } from "./work-panel.js";
-import { renderRoomsPanel } from "./rooms-panel.js";
 import { initRemoteStatus } from "./remote-status.js";
 import {
   detectLanguage,
@@ -531,12 +526,11 @@ function wireNav(): void {
     // The topbar indicator's own markup is absent in this harness.
   }
   // B2: the call toast and overlay live in their own root above everything.
-  let calls: CallStarter | undefined;
   try {
     const callRoot = document.createElement("div");
     callRoot.id = "call-root";
     document.body.append(callRoot);
-    calls = createCallWindow(callRoot, {
+    createCallWindow(callRoot, {
       api: window.jarvis,
       devices: navigator.mediaDevices,
       createPeer: (config) => new RTCPeerConnection(config),
@@ -547,41 +541,10 @@ function wireNav(): void {
   }
   try {
     const collabRoot = document.getElementById("settings-section-collab");
-    if (collabRoot !== null) renderCollabSettings(collabRoot, window.jarvis, calls);
+    if (collabRoot !== null)
+      renderCollabSettings(collabRoot, window.jarvis, { openView: (name) => showView(name) });
   } catch {
     // The Collaboration section is absent from a minimal test harness.
-  }
-  try {
-    const coeditRoot = document.getElementById("settings-section-coedit");
-    if (coeditRoot !== null) renderCoeditPanel(coeditRoot, window.jarvis);
-  } catch {
-    // The Live session section is absent from a minimal test harness.
-  }
-  try {
-    const workRoot = document.getElementById("settings-section-work");
-    if (workRoot !== null) renderWorkPanel(workRoot, window.jarvis);
-  } catch {
-    // The Working together section is absent from a minimal test harness.
-  }
-  try {
-    const callsRoot = document.getElementById("settings-section-calls");
-    if (callsRoot !== null) renderCallSettings(callsRoot, window.jarvis);
-  } catch {
-    // The Calls section is absent from a minimal test harness.
-  }
-  try {
-    const chatRoot = document.getElementById("settings-section-people-chat");
-    if (chatRoot !== null) renderChatPanel(chatRoot, window.jarvis);
-    const chatNav = document.getElementById("settings-nav-people-chat");
-    if (chatNav !== null) chatNav.textContent = MESSAGES.peopleChatTitle(PRIMARY_LANGUAGE);
-  } catch {
-    // The Chat section is absent from a minimal test harness.
-  }
-  try {
-    const roomsRoot = document.getElementById("settings-section-rooms");
-    if (roomsRoot !== null) renderRoomsPanel(roomsRoot, window.jarvis);
-  } catch {
-    // The Rooms section is absent from a minimal test harness.
   }
 
   window.jarvis.onWorkspace((state) => renderWorkspace(state));

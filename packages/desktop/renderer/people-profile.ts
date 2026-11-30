@@ -1,7 +1,7 @@
 // The People view's right column: who they are, roles per project, what you share, calls, and
 // Remove / Block / Unblock. The group variant lists its members.
 import type { Role } from "@jarvis/core";
-import { cleanText } from "./chat-panel.js";
+import { cleanText } from "./collab-text.js";
 import { icon } from "./collab-icons.js";
 import { avatar, bdi } from "./collab-ui.js";
 import {

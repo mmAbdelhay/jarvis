@@ -3,7 +3,7 @@ import type { RoomMessage, RoomTask } from "../src/core/rooms-api.js";
 import type { RoomPerson, RoomStatus, RoomsListEntry } from "../src/core/rooms-remote.js";
 import type { RendererApi } from "../src/ipc.js";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
-import { cleanText } from "./chat-panel.js";
+import { cleanText } from "./collab-text.js";
 import { icon } from "./collab-icons.js";
 import { avatar, bdi, presenceDot } from "./collab-ui.js";
 import { clock, el, pathBdi } from "./people-shared.js";

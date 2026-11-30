@@ -11,7 +11,7 @@
 import type { WorkBody, WorkCard } from "../src/core/collab-work.js";
 import type { RendererApi } from "../src/ipc.js";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
-import { cleanText } from "./chat-panel.js";
+import { cleanText } from "./collab-text.js";
 import { icon } from "./collab-icons.js";
 import { avatar, bdi } from "./collab-ui.js";
 import { touchesGit } from "./inbox-items.js";

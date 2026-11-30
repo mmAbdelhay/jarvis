@@ -1,6 +1,7 @@
 // The three collab controls in the top bar: who is online, the inbox bell, and my status
 // (Available / Do Not Disturb). Mount ONCE: on* pushes cannot be unsubscribed. Presence is not
 // polled here; collab-settings already asks on a timer, and the result arrives as a push.
+import { DND_EVENT, announceDnd } from "./collab-settings.js";
 import type { Contact } from "@jarvis/core";
 import type { CollabUpdate } from "../src/core/collab-service.js";
 import type { RendererApi } from "../src/ipc.js";
@@ -94,14 +95,16 @@ export function mountCollabTopbar(api: Api, opts: { onInbox: () => void }): void
       .catch(() => undefined);
   };
 
+  // The Settings toggle and this pill share one state; either one announces a change.
+  document.addEventListener(DND_EVENT, (e) => {
+    dnd = (e as CustomEvent<boolean>).detail === true;
+    renderStatus();
+  });
   inbox?.addEventListener("click", opts.onInbox);
   status?.addEventListener("click", () => {
     api
       .callSetDnd({ on: !dnd })
-      .then((s) => {
-        dnd = s.dnd;
-        renderStatus();
-      })
+      .then((s) => announceDnd(s.dnd))
       .catch(() => undefined);
   });
 

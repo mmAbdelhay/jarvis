@@ -3,7 +3,7 @@
 // (the picker once per open) so a push never drops what is being typed or ticked.
 import type { Contact } from "@jarvis/core";
 import type { ChatSummary } from "../src/core/collab-chat.js";
-import { cleanText } from "./chat-panel.js";
+import { cleanText } from "./collab-text.js";
 import { icon } from "./collab-icons.js";
 import { avatar, badge, bdi } from "./collab-ui.js";
 import {

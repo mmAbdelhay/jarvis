@@ -5,7 +5,7 @@ import type { Contact } from "@jarvis/core";
 import type { ChatMessageView } from "../src/core/collab-chat.js";
 import type { TransferView } from "../src/core/collab-files.js";
 import { PRIMARY_LANGUAGE } from "../src/messages.js";
-import { cleanText, formatSize } from "./chat-panel.js";
+import { REASONS, cleanText, formatSize } from "./collab-text.js";
 import { icon } from "./collab-icons.js";
 import { avatar, bdi } from "./collab-ui.js";
 import {
@@ -30,7 +30,6 @@ import {
   selKey,
   selectedConv,
 } from "./people-shared.js";
-import { REASONS } from "./work-panel.js";
 
 const MAX_TEXT_BYTES = 16 * 1024;
 const MAX_SNIPPET_LINES = 200;

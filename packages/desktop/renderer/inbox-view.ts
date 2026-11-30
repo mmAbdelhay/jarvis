@@ -10,7 +10,7 @@ import type { CollabUpdate } from "../src/core/collab-service.js";
 import type { WorkBody, WorkCard } from "../src/core/collab-work.js";
 import type { RendererApi } from "../src/ipc.js";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
-import { cleanText } from "./chat-panel.js";
+import { REASONS, cleanText } from "./collab-text.js";
 import { icon } from "./collab-icons.js";
 import { createModal, rebuildKeepFocus } from "./collab-modal.js";
 import { avatar, bdi } from "./collab-ui.js";
@@ -26,7 +26,6 @@ import {
 } from "./inbox-items.js";
 import { type ActResult, createReview } from "./inbox-review.js";
 import { btn, clock, el, pathBdi } from "./people-shared.js";
-import { REASONS } from "./work-panel.js";
 import { hostPlatform, keyLabel, matchChord } from "./keys.js";
 
 export type InboxApi = Pick<

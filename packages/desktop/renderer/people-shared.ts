@@ -8,7 +8,7 @@ import type { CollabStatus } from "../src/core/collab-service.js";
 import type { RoomsListEntry } from "../src/core/rooms-remote.js";
 import type { RendererApi } from "../src/ipc.js";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
-import { cleanText } from "./chat-panel.js";
+import { cleanText } from "./collab-text.js";
 import { icon } from "./collab-icons.js";
 import type { IconName } from "./collab-icons.js";
 
