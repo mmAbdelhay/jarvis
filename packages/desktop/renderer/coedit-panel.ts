@@ -269,7 +269,17 @@ export function renderCoeditPanel(root: HTMLElement, api: Api): () => void {
     for (const p of o.participants) {
       const row = el("div", "settings-row");
       row.append(el("bdi", undefined, who(p.login)));
-      row.append(el("span", "settings-note", p.state === "joined" ? "editing" : "invited"));
+      row.append(
+        el(
+          "span",
+          "settings-note",
+          p.state === "joined"
+            ? "editing"
+            : p.unanswered === true
+              ? `invited — ${who(p.login)} must allow you (chat) on this project to see invites`
+              : "invited",
+        ),
+      );
       row.append(
         button(
           "Kick",

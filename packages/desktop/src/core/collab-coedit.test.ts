@@ -375,6 +375,19 @@ describe("coedit host: invite and join", () => {
     expect(await c.invite({ sid, login: "mallory" })).toEqual({ ok: false, reason: "no-contact" });
   });
 
+  it("flags an invitation with no join after a while, and clears it on join", async () => {
+    const timing = { debounceMs: 20, maxWaitMs: 80, pollMs: 25, inviteUnansweredMs: 30 };
+    const { c, bob, sid } = await started({ timing });
+    expect(await c.invite({ sid, login: "bob" })).toEqual({ ok: true });
+    expect(c.status().owned[0]?.participants[0]?.unanswered).toBeUndefined();
+    await vi.waitFor(() => expect(c.status().owned[0]?.participants[0]?.unanswered).toBe(true));
+    bob.deliver({ t: "join", sid });
+    await vi.waitFor(() => expect(bob.of("joined")).toHaveLength(1));
+    expect(c.status().owned[0]?.participants).toEqual([
+      { login: "bob", state: "joined", color: 1 },
+    ]);
+  });
+
   it("sends joined and the full state of every doc", async () => {
     const { c, bob, sid } = await joined();
     expect(bob.of("joined")[0]).toMatchObject({

@@ -115,6 +115,30 @@ describe("Live session panel", () => {
     expect(root.textContent).toContain("already being shared");
   });
 
+  it("tells the owner what an unanswered invitation needs", async () => {
+    const o = owned.owned[0] as CoeditStatus["owned"][number];
+    const { api } = makeApi({
+      ...owned,
+      owned: [
+        {
+          ...o,
+          participants: [
+            { login: "bob", state: "invited", color: 1, unanswered: true },
+            { login: "carol", state: "invited", color: 2 },
+          ],
+        },
+      ],
+    });
+    dispose = renderCoeditPanel(root, api);
+    await flush();
+    const rowOf = (login: string) =>
+      [...root.querySelectorAll(".settings-row")].find((r) => r.textContent?.includes(login));
+    expect(rowOf("@bob")?.textContent).toContain(
+      "invited — @bob must allow you (chat) on this project to see invites",
+    );
+    expect(rowOf("@carol")?.textContent).not.toContain("must allow");
+  });
+
   it("lists an owned session's files, participants and conflicts with invite, kick and end", async () => {
     const { api } = makeApi(owned);
     dispose = renderCoeditPanel(root, api);
