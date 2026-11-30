@@ -1668,6 +1668,23 @@ export const STRINGS = {
     en: "@{login} is offline. Calls are off until they're back online.",
     ar: "\u2066@{login}\u2069 غير متصل. المكالمات متوقفة حتى يعود متصلًا.",
   },
+  // Call (design/collab/Phone-Call.dc.html).
+  "call.ring.video": { en: "Incoming video call", ar: "مكالمة فيديو واردة" },
+  "call.ring.audio": { en: "Incoming voice call", ar: "مكالمة صوتية واردة" },
+  "call.ringingFor": { en: "Ringing · {time}", ar: "يرن · {time}" },
+  "call.confirm.video": {
+    en: "Start a video call with @{login}?",
+    ar: "بدء مكالمة فيديو مع \u2066@{login}\u2069؟",
+  },
+  "call.confirm.audio": {
+    en: "Start a voice call with @{login}?",
+    ar: "بدء مكالمة صوتية مع \u2066@{login}\u2069؟",
+  },
+  "call.start": { en: "Start call", ar: "ابدأ المكالمة" },
+  "call.cancel": { en: "Cancel", ar: "إلغاء" },
+  "call.you": { en: "You", ar: "أنت" },
+  "call.tag.muted": { en: "muted", ar: "مكتوم" },
+  "call.tag.camOff": { en: "camera off", ar: "الكاميرا مطفأة" },
 } as const satisfies Record<string, Record<Language, string>>;
 
 export type MessageKey = keyof typeof STRINGS;
