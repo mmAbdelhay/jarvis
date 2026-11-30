@@ -820,6 +820,42 @@ describe("collab sqlite store", () => {
       s.close();
     });
 
+    it("migrates a v5 database that already has the v6 tables", () => {
+      const file = make(5);
+      const raw = new DatabaseSync(file);
+      raw.exec(V6);
+      raw.close();
+      createSqliteCollabStore(file).close();
+      const again = new DatabaseSync(file);
+      expect(again.prepare("PRAGMA user_version").get()).toEqual({ user_version: 9 });
+      again.close();
+    });
+
+    it("never rebuilds call_history in a database from a newer build", () => {
+      const file = make(8, true);
+      createSqliteCollabStore(file).close();
+      const raw = new DatabaseSync(file);
+      raw.exec(`
+        DROP TABLE call_history;
+        CREATE TABLE call_history (call TEXT PRIMARY KEY, caller TEXT NOT NULL,
+          direction TEXT NOT NULL, peer TEXT NOT NULL, members TEXT NOT NULL,
+          kind TEXT NOT NULL, outcome TEXT NOT NULL,
+          startedAt INTEGER NOT NULL, endedAt INTEGER NOT NULL);
+        PRAGMA user_version = 10;
+      `);
+      raw.close();
+      createSqliteCollabStore(file).close();
+      const again = new DatabaseSync(file);
+      const pk = (
+        again.prepare("PRAGMA table_info(call_history)").all() as { name: string; pk: number }[]
+      )
+        .filter((c) => c.pk > 0)
+        .map((c) => c.name);
+      expect(pk).toEqual(["call"]);
+      expect(again.prepare("PRAGMA user_version").get()).toEqual({ user_version: 10 });
+      again.close();
+    });
+
     it("adds seq and readSeq to chat tables an early build created without them", () => {
       const file = make(7, true);
       const raw = new DatabaseSync(file);

@@ -35,11 +35,21 @@ import { createBroadcaster, type Broadcaster, type PushSink } from "../broadcast
 import { createHostLink, type DesktopHost } from "./host-link.js";
 import { faviconIntake, type FaviconIntake } from "./favicon-intake.js";
 import { createDispatchTable, type DispatchTable, remoteCallOrigin } from "../dispatch.js";
+import { withCollabAudit } from "../collab-audit.js";
 import { createCollabCalls } from "./collab-calls.js";
 import { type ChatService, createChatService } from "./collab-chat.js";
 import { createFilesService, type FilesService } from "./collab-files.js";
 import { createCollabService, randomInviteNonce } from "./collab-service.js";
-import { createRoomsAgents, type RoomsAgents } from "./rooms-agents.js";
+import {
+  agentConfigDir,
+  createRoomsAgents,
+  guardMarked,
+  guardPresent,
+  markGuardSession,
+  markRoomCallers,
+  sweepRoomConfigs,
+  type RoomsAgents,
+} from "./rooms-agents.js";
 import { createRoomsHost, loadPartylineBundle } from "./rooms-host.js";
 import { createRoomsMember } from "./rooms-member.js";
 import { createRoomsRemote, type RoomsRemote } from "./rooms-remote.js";
@@ -59,7 +69,7 @@ import {
   TRANSCRIBE_TIMEOUT_MS,
   type VoiceUploadDeps,
 } from "../voice-upload.js";
-import { createBridge, PUSH_TTL_SECONDS } from "@jarvis/remote";
+import { createAuditLog, createBridge, PUSH_TTL_SECONDS } from "@jarvis/remote";
 import {
   buildWebManifest,
   createSidecarProxy,
@@ -1464,6 +1474,11 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
         if (!providerAgentListsEqual(previousAgents, nextAgents)) {
           providers.replaceAgents(nextAgents);
         }
+        // I4: a removed project or agent (or one that no longer carries the guard) keeps no
+        // room MCP config with a member token in it.
+        void roomsAgents?.retain(Object.values(config.projects)).catch((error: unknown) => {
+          console.error(`[rooms] cleanup after save failed: ${errorMessage(error)}`);
+        });
         void applyFromDisk().catch((error: unknown) => {
           console.error(`remote bridge: apply after save failed: ${errorMessage(error)}`);
         });
@@ -2133,6 +2148,22 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     store: collabStore,
     link: (mbox) => roomsMemberLink(mbox),
     isOnline: (link) => roomsMemberOnline(link),
+    // Any tool call to a contact's room server marks the guard of every live session that has
+    // that server (the request does not say which session sent it; marking more is the safe side),
+    // whatever the host's reply turns out to be.
+    onToolCall: async (hostLogin, token) => {
+      await markRoomCallers({
+        hostLogin,
+        token,
+        rooms: collabStore.remoteRooms(),
+        sessions: sessions.list(),
+        guardDir: (id) => {
+          const dir = workGuardDir(id);
+          return dir !== undefined && guardPresent(dir) ? dir : undefined;
+        },
+        projectKey: projectKeyOf,
+      });
+    },
     log: (line) => console.error(`[collab] ${line}`),
   });
   const projectKeyOf = async (path: string): Promise<string | undefined> => {
@@ -2219,6 +2250,12 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   // the collab service built just below, so the link is bound once that exists.
   let workLink: (mbox: string) => ReturnType<typeof collab.link> = () =>
     Promise.reject(new Error("collab-not-ready"));
+  /** The config dir of a session's Claude Code agent, where its room guard would live. */
+  const workGuardDir = (sessionId: string): string | undefined => {
+    const session = sessions.list().find((s) => s.id === sessionId);
+    const agent = session === undefined ? undefined : registry.get(session.agentId);
+    return agent !== undefined && isClaudeAgent(agent) ? agentConfigDir(agent) : undefined;
+  };
   const work = createWorkService({
     contacts: () => collabStore.contacts(),
     link: (mbox) => workLink(mbox),
@@ -2267,6 +2304,22 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       backlog: (paneKey) => shells.snapshot(paneKey).text,
       onOutput: (listener) =>
         shells.onOutput((o) => listener({ paneKey: o.paneKey, chunk: o.chunk })),
+    },
+    // C1: the partyline room guard of a session's Claude Code agent, by Jarvis session id
+    // (which is Claude Code's own session id, pty.ts --session-id).
+    guard: {
+      installed: (id) => {
+        const dir = workGuardDir(id);
+        return dir !== undefined && guardPresent(dir);
+      },
+      marked: (id) => {
+        const dir = workGuardDir(id);
+        return dir !== undefined && guardPresent(dir) && guardMarked(dir, id);
+      },
+      mark: (id) => {
+        const dir = workGuardDir(id);
+        if (dir !== undefined) markGuardSession(dir, id);
+      },
     },
     applyDiff: (projectPath, diff) => applyContactDiff(projectPath, diff),
     notify: (body) => notifyCollab(body),
@@ -2444,15 +2497,48 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     const c = collabStore.contact(login);
     if (c?.state === "active") collab.notifyRoomDenied(c.mbox, projectKey, "no-role");
   });
-  void roomsRemoteRef.restore().catch((error: unknown) => {
-    console.error(`[collab] rooms restore failed: ${errorMessage(error)}`);
-  });
+  // I4 after a restart: room MCP configs an earlier run left for teams or servers no longer served.
+  const sweepRoomFiles = async (): Promise<void> => {
+    const agents = registry.list();
+    if (roomsAgents === undefined) {
+      await sweepRoomConfigs({
+        configDirs: agents.filter((a) => isClaudeAgent(a)).map((a) => agentConfigDir(a)),
+        allowed: () => undefined,
+        log: (message) => console.error(message),
+      });
+      return;
+    }
+    const teams = new Map<string, string>();
+    for (const path of Object.values(config.projects)) {
+      const key = await projectKeyOf(path);
+      const team = key === undefined ? undefined : collabStore.partylineTeam(key);
+      if (key !== undefined && team !== undefined) teams.set(team, key);
+    }
+    await roomsAgents.sweep(agents, teams);
+  };
+  void roomsRemoteRef
+    .restore()
+    .catch((error: unknown) => {
+      console.error(`[collab] rooms restore failed: ${errorMessage(error)}`);
+    })
+    .then(() => sweepRoomFiles())
+    .catch((error: unknown) => {
+      console.error(`[rooms] sweep failed: ${errorMessage(error)}`);
+    });
   // Already signed in from a previous run: reconnect without waiting for the UI.
   void collab.start().catch((error: unknown) => {
     console.error(`[collab] start failed: ${errorMessage(error)}`);
   });
 
-  const dispatch = createDispatchTable({
+  // Slice-1 M2: contact-facing actions get a line in collab/audit.log (collab-audit.ts).
+  const collabAudit = createAuditLog({
+    fs: nodeFs,
+    path: join(homedir(), ".config/jarvis/collab/audit.log"),
+    now: Date.now,
+    enforceFileModes: remoteEnforceFileModes,
+    onError: (detail) => console.error(`[collab] audit log failed: ${detail}`),
+  });
+  const dispatchTable = createDispatchTable({
     collab,
     collabProjects,
     rooms: roomsRemoteRef,
@@ -2526,6 +2612,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     // Phase 1: remote:openWebClient's system browser (dispatch.ts).
     openExternal: (url) => host.openExternal(url),
   });
+  const dispatch = withCollabAudit(dispatchTable, (event) => collabAudit.record(event));
 
   // The desktop side of handleUtterance's UtteranceDeps: everything after
   // transcribe() itself lives in voice-turn.ts now, shared with the

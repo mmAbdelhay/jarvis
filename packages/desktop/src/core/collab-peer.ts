@@ -82,8 +82,9 @@ export type CollabPeerDeps = {
   /** A new contact request card appeared: desktop notification and phone push. */
   notifyRequest?(displayLogin: string): void;
   log?(line: string): void;
-  /** A non-stranger link was registered or promoted (called synchronously, possibly more than
-   *  once per link): the rooms tunnel registers its "partyline" label here. */
+  /** A link to an ACTIVE contact was registered or promoted (called synchronously, once per
+   *  link): the rooms tunnel registers its "partyline" label here. A link to a pending or
+   *  blocked contact, or one dialled on a hint, is held back until the contact is active. */
   onLink?(link: PeerLink): void;
   /** The room join exchange over ctl (rooms-host on the serving side, rooms-remote on the joining
    *  side). `join` answers a contact's room-join; `reply` hands a contact's room-joined or
@@ -406,6 +407,10 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
   const connecting = new Map<string, Promise<PeerLink>>();
   const wired = new WeakSet<PeerLink>();
   const released = new WeakSet<PeerLink>();
+  /** Open links we dialled on a hint (stranger links, so not in `live`): reused for retries. */
+  const hintedOut = new Map<string, PeerLink>();
+  /** Links already handed to onLink (Slice-1 I1: only once their peer is an active contact). */
+  const notified = new WeakSet<PeerLink>();
   const lastPong = new Map<string, number>();
   const strangerTimers = new Set<unknown>();
   /** Keys for a peer that is no longer a contact (a decline we still owe). */
@@ -575,10 +580,16 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
     return link.remote.stranger === true && contactByMbox(link.remote.mbox)?.state !== "active";
   }
   function promote(link: PeerLink): void {
-    if (!link.remote.stranger || isStranger(link) || closedLinks.has(link)) return;
-    if (!live.has(link.remote.mbox)) live.set(link.remote.mbox, link);
-    // The peer is an active contact now: the link may carry any channel from here on.
-    links?.promote(link.remote.mbox);
+    if (isStranger(link) || closedLinks.has(link)) return;
+    if (link.remote.stranger) {
+      if (!live.has(link.remote.mbox)) live.set(link.remote.mbox, link);
+      // The peer is an active contact now: the link may carry any channel from here on.
+      links?.promote(link.remote.mbox);
+    }
+    // Slice-1 I1: feature channels only for an active contact (a pending or blocked one, or
+    // a link dialled for a decline, carries ctl alone).
+    if (notified.has(link) || contactByMbox(link.remote.mbox)?.state !== "active") return;
+    notified.add(link);
     notifyLink(link);
   }
   function notifyLink(link: PeerLink): void {
@@ -602,7 +613,7 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
     wired.add(link);
     if (!link.remote.stranger) {
       live.set(link.remote.mbox, link);
-      notifyLink(link);
+      promote(link);
     }
     lastUse.set(link, deps.now());
     openedAt.set(link, deps.now());
@@ -652,6 +663,8 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
   function getLink(mbox: string): Promise<PeerLink> {
     const existing = live.get(mbox);
     if (existing) return Promise.resolve(existing);
+    const out = hintedOut.get(mbox);
+    if (out && !closedLinks.has(out) && isStranger(out)) return Promise.resolve(out);
     const pending = connecting.get(mbox);
     if (pending) return pending;
     if (!links) return Promise.reject(new Error("not-started"));
@@ -670,6 +683,12 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
       .then((link) => {
         register(link);
         promote(link);
+        if (isStranger(link) && !closedLinks.has(link)) {
+          hintedOut.set(mbox, link);
+          link.onClose(() => {
+            if (hintedOut.get(mbox) === link) hintedOut.delete(mbox);
+          });
+        }
         lastUse.set(link, deps.now());
         return link;
       })
@@ -811,8 +830,9 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
   // ---- ctl handling ----------------------------------------------------
 
   async function handle(link: PeerLink, msg: Ctl): Promise<void> {
-    // A stranger link carries a contact-request and nothing else.
-    if (isStranger(link) && msg.t !== "contact-request") return;
+    // A stranger link carries a contact-request and nothing else, except the ack of what we sent
+    // over it (a decline dialled on a hint): an ack only clears our outbox to that same mailbox.
+    if (isStranger(link) && msg.t !== "contact-request" && msg.t !== "ack") return;
     promote(link);
     // Anything a contact sends keeps the link warm: the side that never polls
     // presence must not close it from under the one that does.
@@ -842,6 +862,7 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
         if (msg.t === "contact-accept") {
           store.upsertContact({ ...c, state: "active" });
           store.removeOutboxFor(c.mbox, "contact-request");
+          promote(link);
         } else {
           store.removeContact(c.login);
           store.removeOutboxFor(c.mbox);
@@ -1170,6 +1191,7 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
     rv?.close();
     rv = undefined;
     live.clear();
+    hintedOut.clear();
     connecting.clear();
     lastPong.clear();
     keyChecked.clear();
@@ -1444,6 +1466,18 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
         store.deleteSentNonce(mbox);
         live.get(mbox)?.close();
         live.delete(mbox);
+        hintedOut.get(mbox)?.close();
+        hintedOut.delete(mbox);
+        hints.delete(mbox);
+        // A dial still in flight lands after this: close what it brings (Slice-1 I1, M4).
+        connecting.get(mbox)?.then(
+          (link) => {
+            if (contactByMbox(mbox)?.state === "active") return;
+            if (live.get(mbox) === link) live.delete(mbox);
+            link.close();
+          },
+          () => undefined,
+        );
       }
       lastPong.delete(normalizeLogin(login));
       pushRequests();

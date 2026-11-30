@@ -64,6 +64,7 @@ function harness(init: {
   contacts: Contact[];
   sessions?: WorkSession[];
   applyDiff?: WorkDeps["applyDiff"];
+  guard?: WorkDeps["guard"];
 }) {
   let now = 1_000;
   let timerSeq = 0;
@@ -161,6 +162,7 @@ function harness(init: {
     },
     newId: () => `card-${String(++ids).padStart(4, "0")}`,
     log: () => {},
+    ...(init.guard ? { guard: init.guard } : {}),
   };
   const service = createWorkService(deps);
   const advance = async (ms: number) => {
@@ -233,12 +235,14 @@ async function setup(
   role: Role | undefined,
   sessions = [SESSION, OTHER_SESSION],
   applyDiff?: WorkDeps["applyDiff"],
+  guard?: WorkDeps["guard"],
 ) {
   const bob = contact("bob", role ? { [KEY]: role } : {});
   const h = harness({
     contacts: [bob],
     sessions: sessions.map((x) => ({ ...x })),
     ...(applyDiff ? { applyDiff } : {}),
+    ...(guard ? { guard } : {}),
   });
   const inbound = fakeLink(bob);
   h.service.attach(inbound.link);
@@ -311,7 +315,9 @@ describe("work: agent messages", () => {
     const nonce = nonceOf(h.writes);
     expect(h.writes[0]?.id).toBe("s-app");
     expect(nonce).toMatch(/^[0-9a-f]{16}$/);
-    expect(pasted.startsWith(`\u001b[200~[Message from @bob via Jarvis #${nonce} `)).toBe(true);
+    expect(
+      pasted.startsWith(`\u001b[200~[partyline relay: message from @bob via Jarvis #${nonce} `),
+    ).toBe(true);
     expect(pasted.endsWith(`[End of message #${nonce}]\u001b[201~`)).toBe(true);
     expect(pasted.match(/\[End of message/g)).toHaveLength(1);
     await h.advance(200);
@@ -609,6 +615,94 @@ describe("work: agent messages", () => {
     expect(h.writes[0]?.id).toBe("s-app");
   });
 
+  /** A fake room guard: every session has one; `marks` are the sessions a room instructs. */
+  const fakeGuard = (marks: Set<string>, order?: string[]) => ({
+    installed: () => true,
+    marked: (id: string) => marks.has(id),
+    mark: (id: string) => {
+      marks.add(id);
+      order?.push(`mark:${id}`);
+    },
+  });
+
+  it("C1: live-edit never auto-delivers into a guard-marked session; the owner decides", async () => {
+    const marks = new Set(["s-app"]);
+    const { h, inbound } = await setup("live-edit", [SESSION], undefined, fakeGuard(marks));
+    inbound.deliver(msg());
+    await flush();
+    const [card] = h.service.cards();
+    expect(card).toMatchObject({
+      state: "pending",
+      guardBlocked: true,
+      targets: [{ id: "s-app", roomGuard: true }],
+    });
+    expect(h.writes).toEqual([]);
+    expect(h.notes.at(-1)).toBe("@bob wants to message your agent in app");
+    // The owner may still send it there; it then goes in with the mark kept.
+    expect(await h.service.approve({ id: card?.id, sessionId: "s-app" })).toEqual({ ok: true });
+    expect(h.writes[0]?.id).toBe("s-app");
+    expect(h.service.cards()[0]).not.toHaveProperty("guardBlocked");
+  });
+
+  it("C1: the contact may not pick a guard-marked session, even when another is free", async () => {
+    const marks = new Set(["s-two"]);
+    const two = { ...SESSION, id: "s-two", lastActivityAt: 1 };
+    const { h, inbound } = await setup("live-edit", [SESSION, two], undefined, fakeGuard(marks));
+    inbound.deliver(msg({ session: "s-two" }));
+    await flush();
+    expect(h.service.cards()[0]).toMatchObject({ state: "pending", guardBlocked: true });
+    expect(h.writes).toEqual([]);
+  });
+
+  it("C1: a session with a guard is marked before the envelope goes in", async () => {
+    const marks = new Set<string>();
+    const order: string[] = [];
+    const { h, inbound } = await setup("live-edit", [SESSION], undefined, fakeGuard(marks, order));
+    const write = h.deps.sessions.write;
+    h.deps.sessions.write = (id, data) => {
+      order.push(`write:${id}`);
+      write(id, data);
+    };
+    inbound.deliver(msg());
+    await flush();
+    expect(marks.has("s-app")).toBe(true);
+    expect(order[0]).toBe("mark:s-app");
+    expect(order).toContain("write:s-app");
+  });
+
+  it("C1: a held live-edit message goes back to the owner when a room marks the session first", async () => {
+    const marks = new Set<string>();
+    const { h, inbound } = await setup("live-edit", [SESSION], undefined, fakeGuard(marks));
+    h.output("s-app", "busy");
+    inbound.deliver(msg());
+    await flush();
+    expect(h.service.cards()[0]?.state).toBe("waiting-idle");
+    marks.add("s-app");
+    await h.advance(IDLE_QUIET_MS * 2);
+    expect(h.service.cards()[0]).toMatchObject({ state: "pending", guardBlocked: true });
+    expect(h.writes).toEqual([]);
+  });
+
+  it("C1: a guard that cannot be read counts as marked; a failed mark injects nothing", async () => {
+    const broken = {
+      installed: () => true,
+      marked: () => {
+        throw new Error("EACCES");
+      },
+      mark: () => {
+        throw new Error("EACCES");
+      },
+    };
+    const { h, inbound } = await setup("live-edit", [SESSION], undefined, broken);
+    inbound.deliver(msg());
+    await flush();
+    const [card] = h.service.cards();
+    expect(card).toMatchObject({ state: "pending", guardBlocked: true });
+    expect(await h.service.approve({ id: card?.id })).toEqual({ ok: true });
+    expect(h.writes).toEqual([]);
+    expect(h.service.cards()[0]?.state).toBe("failed");
+  });
+
   it("live-edit still asks when no session is live; approving starts one and injects once it is idle", async () => {
     const { h, inbound } = await setup("live-edit", [OTHER_SESSION]);
     inbound.deliver(msg());
@@ -798,6 +892,37 @@ describe("work: proposed edits", () => {
     expect(h.service.cards()[0]).toMatchObject({
       paths: [".husky/pre-commit"],
       sensitive: [".husky/pre-commit"],
+    });
+  });
+
+  it("I2: a sensitive diff needs the desktop's extra confirmation and is never applied from a phone", async () => {
+    const { h, inbound } = await setup("propose-edits");
+    inbound.deliver(propose({ diff: DIFF.replaceAll("src/a.ts", "CLAUDE.md") }));
+    await flush();
+    const id = h.service.cards()[0]?.id;
+    expect(h.service.cards()[0]?.sensitive).toEqual(["CLAUDE.md"]);
+    expect(await h.service.approve({ id, confirmSensitive: true }, { remote: true })).toEqual({
+      ok: false,
+      reason: "sensitive-desktop-only",
+    });
+    expect(await h.service.approve({ id })).toEqual({ ok: false, reason: "confirm-sensitive" });
+    expect(h.applied).toEqual([]);
+    expect(await h.service.approve({ id, confirmSensitive: true })).toEqual({ ok: true });
+    expect(h.applied).toHaveLength(1);
+  });
+
+  it("I2: an owner's edit that adds a sensitive path needs the confirmation too", async () => {
+    const { h, inbound } = await setup("propose-edits");
+    inbound.deliver(propose());
+    await flush();
+    const id = h.service.cards()[0]?.id;
+    const edited = DIFF.replaceAll("src/a.ts", ".vscode/tasks.json");
+    expect(await h.service.approve({ id, editedDiff: edited })).toEqual({
+      ok: false,
+      reason: "confirm-sensitive",
+    });
+    expect(await h.service.approve({ id, editedDiff: edited, confirmSensitive: true })).toEqual({
+      ok: true,
     });
   });
 

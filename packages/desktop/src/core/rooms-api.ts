@@ -268,18 +268,19 @@ export function createRoomsApi(opts: { fetch?: typeof fetch; timeoutMs?: number 
     return value === undefined ? { kind: "refused" } : { kind: "ok", value };
   }
 
+  // Through a member proxy every reply text carries the "[partyline] " label (rooms-relabel).
   return {
     call,
     async createRoom(url, token) {
       const r = await call(url, token, "create_room", {});
-      return map(r, (text) => /^Room ID: ([0-9a-f]{32})\b/.exec(text)?.[1]);
+      return map(r, (text) => /^(?:\[partyline\] )?Room ID: ([0-9a-f]{32})\b/.exec(text)?.[1]);
     },
     async post(url, token, roomId, text) {
       checkRoom(roomId);
       const body = checkPostText(text);
       const r = await call(url, token, "post_message", { room: roomId, text: body });
       return map(r, (reply) => {
-        const seq = Number(/^Posted as #(\d{1,15}) /.exec(reply)?.[1]);
+        const seq = Number(/^(?:\[partyline\] )?Posted as #(\d{1,15}) /.exec(reply)?.[1]);
         return Number.isSafeInteger(seq) && seq > 0 ? seq : undefined;
       });
     },
@@ -302,7 +303,7 @@ export function createRoomsApi(opts: { fetch?: typeof fetch; timeoutMs?: number 
       checkRoom(roomId);
       const r = await call(url, token, "add_task", { room: roomId, title });
       return map(r, (text) => {
-        const n = Number(/^Added task #(\d{1,9})\./.exec(text)?.[1]);
+        const n = Number(/^(?:\[partyline\] )?Added task #(\d{1,9})\./.exec(text)?.[1]);
         return Number.isSafeInteger(n) && n > 0 ? n : undefined;
       });
     },

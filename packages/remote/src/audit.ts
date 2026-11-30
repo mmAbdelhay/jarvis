@@ -126,6 +126,18 @@ export type AuditEvent =
   | {
       kind: "signed-out-all";
       reason: "password-changed" | "passkey-deleted" | "signed-out-everywhere";
+    }
+  // Collaboration (Slice-1 M2): a contact-facing action taken on this Jarvis, written to
+  // collab/audit.log by the desktop core (collab-audit.ts). The channel, who asked (the
+  // desktop or `remote:<deviceId>`), the contact login(s) and the action's own bounded id
+  // (a card, coedit session, transfer or call id) — never a message, diff, path or token.
+  | {
+      kind: "collab";
+      channel: string;
+      origin: string;
+      outcome: "ok" | "refused" | "error";
+      login?: string;
+      id?: string;
     };
 
 export type AuditLog = { record(event: AuditEvent): void; flushed(): Promise<void> };

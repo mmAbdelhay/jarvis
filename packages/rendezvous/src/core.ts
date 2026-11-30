@@ -113,11 +113,14 @@ function parse(text: string): Record<string, unknown> | undefined {
   }
 }
 
+/** `onReady` runs once, when the socket has proved its mailbox (an adapter's unauthenticated cap). */
+export type OpenContext = { host: string; onReady?: () => void };
+
 export function createRendezvousCore(deps: RendezvousDeps): {
-  open(conn: Conn, ctx: { host: string }): void;
+  open(conn: Conn, ctx: OpenContext): void;
 } {
   const registry = deps.registry ?? memoryRegistry(deps.now);
-  function open(conn: Conn, ctx: { host: string }): void {
+  function open(conn: Conn, ctx: OpenContext): void {
     const nonce = bytesToB64url(deps.random(32));
     let state: "challenge" | "authing" | "ready" | "closed" = "challenge";
     let mbox = "";
@@ -160,6 +163,7 @@ export function createRendezvousCore(deps: RendezvousDeps): {
         registry.release(mbox, conn);
         return;
       }
+      ctx.onReady?.();
       conn.send(JSON.stringify({ t: "ready", mbox, iceServers: ice }));
     };
 

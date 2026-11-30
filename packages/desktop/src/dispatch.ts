@@ -340,7 +340,8 @@ export type DispatchDeps = {
   // built from the bridge's own status.
   openExternal(url: string): Promise<void>;
   // collab-service.ts — the owner's GitHub identity, invites and contacts.
-  // Every collab:* channel is desktop-only by policy.
+  // Sign-in, invites, roles, remove and block are desktop-only by policy; status, contacts,
+  // requests, presence and invite preview/accept are also a paired phone's (remote-policy.ts).
   collab: CollabService;
   // Jarvis projects with their git-remote key (collab:projects).
   collabProjects(): Promise<CollabProject[]>;
@@ -1137,7 +1138,7 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
       if (origin.kind === "remote" && edited !== undefined) {
         throw new Error("editing a diff is desktop-only");
       }
-      return deps.work.approve(input);
+      return deps.work.approve(input, { remote: origin.kind === "remote" });
     },
     "work:reject": ([input]) => deps.work.reject(input),
     "work:sendReply": ([input]) => deps.work.sendReply(input),

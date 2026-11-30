@@ -48,6 +48,8 @@ export type WorkCard = {
   paths?: string[];
   sensitive?: string[];
   detail?: string;
+  /** C1: live-edit held this message back: the session is acting on a room's instructions. */
+  guardBlocked?: true;
 };
 
 /** A card's bodies from `work:body`: text and reply cleaned; the diff as sent (capped), revealed when shown. */
@@ -184,6 +186,7 @@ export function parseCard(v: unknown): WorkCard | undefined {
   if (v.hasReply === true) card.hasReply = true;
   if (isRevision(v.replyRev)) card.replyRev = v.replyRev;
   if (v.replyMore === true) card.replyMore = true;
+  if (v.guardBlocked === true) card.guardBlocked = true;
   if (typeof v.title === "string") card.title = clean(v.title, 120);
   const paths = pathList(v.paths);
   if (paths !== undefined) card.paths = paths;
@@ -279,6 +282,7 @@ const REASON_KEY: Record<string, MessageKey> = {
   "not-claude": "work.fail.not-claude",
   offline: "work.fail.offline",
   stale: "work.fail.stale",
+  "sensitive-desktop-only": "work.sensitiveLaptop",
 };
 
 /** The i18n key for a laptop refusal code. */

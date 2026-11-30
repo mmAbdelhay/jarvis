@@ -179,6 +179,55 @@ describe("node rendezvous", () => {
     expect(a.closed).toBeUndefined();
   });
 
+  async function restart(caps: { maxUnauthenticated?: number; maxUnauthenticatedPerIp?: number }) {
+    await stop();
+    const server = await startNodeRendezvous({
+      host: "127.0.0.1",
+      port: 0,
+      iceServers: ICE,
+      ...caps,
+    });
+    url = server.url;
+    stop = server.close;
+  }
+  async function refused(): Promise<string> {
+    const ws = new WebSocket(url);
+    sockets.push(ws);
+    return (await new Promise<Error>((resolve) => ws.once("error", resolve))).message;
+  }
+  async function authenticate(c: Client, key: DeviceKey): Promise<void> {
+    const ch = await c.frame("challenge");
+    c.ws.send(
+      JSON.stringify({
+        t: "auth",
+        publicSsh: key.publicSsh,
+        sig: key.sign(`jarvis-rdv-v1\n${HOST()}\n${ch.nonce as string}`),
+      }),
+    );
+    await c.frame("ready");
+  }
+
+  it("caps unauthenticated sockets per address; authenticating or closing frees a slot", async () => {
+    await restart({ maxUnauthenticatedPerIp: 2 });
+    const one = await connect();
+    const two = await connect();
+    expect(await refused()).toContain("503");
+    await authenticate(one, keyA);
+    const three = await connect();
+    expect(await refused()).toContain("503");
+    two.ws.close();
+    await two.close();
+    await new Promise((r) => setTimeout(r, 50));
+    await authenticate(await connect(), keyB);
+    expect(three.closed).toBeUndefined();
+  });
+
+  it("caps unauthenticated sockets in total", async () => {
+    await restart({ maxUnauthenticated: 1 });
+    await connect();
+    expect(await refused()).toContain("503");
+  });
+
   it("a frame over 64 KiB closes with 4009", async () => {
     const a = await login(keyA);
     a.ws.send(JSON.stringify({ t: "send", to: keyB.mbox, id: ID("big"), env: "x".repeat(65536) }));

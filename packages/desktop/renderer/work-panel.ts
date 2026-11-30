@@ -96,10 +96,23 @@ const REASONS: Record<string, string> = {
   empty: "The reply is empty.",
   stale: "The reply changed since you reviewed it. Review it again before sending.",
   "no-change": "There is nothing newer from the agent.",
+  "confirm-sensitive": "This diff touches files that can run code. Confirm to apply it.",
+  "sensitive-desktop-only":
+    "A diff touching files that can run code is applied only on the desktop.",
 };
 const reasonText = (reason: string): string => REASONS[reason] ?? "That didn't work.";
 
 const OPEN = new Set(["pending", "waiting-idle", "waiting-reply", "reply-ready", "applying"]);
+
+/** C1: the same words as collab-work.ts GUARD_BLOCKED_TEXT (the renderer imports no core values). */
+const GUARD_BLOCKED_TEXT = "This session is blocked by a room guard";
+
+/** The reason of an action the owner called off at a confirm (never shown as an error). */
+const CANCELLED = "cancelled-by-owner";
+/** I2: the extra confirmation before a diff touching sensitive paths is applied. */
+const SENSITIVE_CONFIRM =
+  "This diff changes files that can run code or change how the repository behaves " +
+  "(hooks, scripts, agent or editor settings, CI). Apply it anyway?";
 
 const STATE_TEXT: Record<string, string> = {
   "waiting-idle": "Waiting for the agent to be idle…",
@@ -167,7 +180,8 @@ export function renderWorkPanel(root: HTMLElement, api: Api): () => void {
     }
     try {
       const result = await call();
-      if (!result.ok) showError(reasonText(result.reason ?? ""));
+      // A confirm the owner cancelled is not an error: nothing happened.
+      if (!result.ok && result.reason !== CANCELLED) showError(reasonText(result.reason ?? ""));
       return result.ok;
     } catch {
       showError("That didn't work.");
@@ -196,6 +210,11 @@ export function renderWorkPanel(root: HTMLElement, api: Api): () => void {
     if (card.kind === "agent-msg") {
       box.append(el("pre", "work-card-text", body?.text ?? ""));
       if (card.state === "pending") {
+        if (card.guardBlocked === true) {
+          box.append(
+            el("div", "settings-note work-guard work-sensitive", `${GUARD_BLOCKED_TEXT}.`),
+          );
+        }
         const targets = card.targets ?? [];
         let target: HTMLSelectElement | undefined;
         if (targets.length > 0) {
@@ -205,6 +224,17 @@ export function renderWorkPanel(root: HTMLElement, api: Api): () => void {
           );
           target.addEventListener("change", () => picked.set(card.id, target?.value ?? ""));
           box.append(target);
+          // C1: say which sessions a room is instructing before the owner picks one.
+          const guarded = targets.filter((t) => t.roomGuard === true);
+          if (guarded.length > 0) {
+            box.append(
+              el(
+                "div",
+                "settings-note work-guard",
+                `${GUARD_BLOCKED_TEXT}: ${guarded.map((t) => t.label).join(", ")}`,
+              ),
+            );
+          }
         } else {
           box.append(el("div", "settings-note", "Approving starts this project's agent."));
         }
@@ -260,7 +290,7 @@ export function renderWorkPanel(root: HTMLElement, api: Api): () => void {
           el(
             "div",
             "settings-note work-sensitive",
-            `Can run code or change how the repository behaves: ${card.sensitive.join(", ")}`,
+            `⚠ Warning — can run code or change how the repository behaves: ${card.sensitive.join(", ")}`,
           ),
         );
       }
@@ -278,11 +308,21 @@ export function renderWorkPanel(root: HTMLElement, api: Api): () => void {
         applyBlocked = diff.truncated || body?.diff === undefined;
         const applyButton = button("Apply", () => {
           const edited = editing.get(card.id);
-          void act(card.id, () =>
-            api.workApprove(
-              edited === undefined ? { id: card.id } : { id: card.id, editedDiff: edited },
-            ),
-          ).then((ok) => {
+          const input: { id: string; editedDiff?: string; confirmSensitive?: true } =
+            edited === undefined ? { id: card.id } : { id: card.id, editedDiff: edited };
+          // I2: sensitive paths need the owner's extra confirmation, asked up front when the
+          // card names them, or when the service finds them in an edited diff.
+          if ((card.sensitive?.length ?? 0) > 0) {
+            if (!window.confirm(SENSITIVE_CONFIRM)) return;
+            input.confirmSensitive = true;
+          }
+          void act(card.id, async () => {
+            const first = await api.workApprove(input);
+            if (first.ok || first.reason !== "confirm-sensitive") return first;
+            // Cancelled: the card stays pending and the owner's edited diff stays.
+            if (!window.confirm(SENSITIVE_CONFIRM)) return { ok: false, reason: CANCELLED };
+            return api.workApprove({ ...input, confirmSensitive: true });
+          }).then((ok) => {
             if (ok) editing.delete(card.id);
           });
         });

@@ -396,8 +396,9 @@ function migrate(db: DatabaseSync): void {
   const version = row?.user_version ?? 0;
   if (version >= SCHEMA_VERSION) {
     repairColumns(db);
-    // An early build at this version may have keyed call_history by `call` alone.
-    if (!hasTable(db, "call_history")) return;
+    // An early build at this version may have keyed call_history by `call` alone. A newer
+    // build's database (version above ours) is never rebuilt: its key is its own.
+    if (version > SCHEMA_VERSION || !hasTable(db, "call_history")) return;
     db.exec("BEGIN");
     try {
       guardCallHistoryColumns(db);
@@ -497,7 +498,7 @@ function migrate(db: DatabaseSync): void {
     }
     if (version < 6) {
       db.exec(`
-        CREATE TABLE remote_rooms (
+        CREATE TABLE IF NOT EXISTS remote_rooms (
           hostLogin TEXT NOT NULL,
           projectKey TEXT NOT NULL,
           team TEXT NOT NULL,
@@ -507,7 +508,7 @@ function migrate(db: DatabaseSync): void {
           status TEXT NOT NULL DEFAULT 'joined',
           PRIMARY KEY (hostLogin, projectKey, memberName)
         );
-        CREATE TABLE room_messages (
+        CREATE TABLE IF NOT EXISTS room_messages (
           host TEXT NOT NULL,
           roomId TEXT NOT NULL,
           seq INTEGER NOT NULL,

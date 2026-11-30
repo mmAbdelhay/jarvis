@@ -288,9 +288,14 @@ describe("Orchestrator", () => {
         toolCalls: [{ name: "session.send", input: { sessionId: started.id, text: "go" } }],
       }),
     );
-    const turn = await orchestrator.handle("send go", "en");
+    // I3: a running session's summary is in the prompt, so the text waits for a yes.
+    const asked = await orchestrator.handle("send go", "en");
+    expect(spy).not.toHaveBeenCalled();
+    expect(asked.text).toBe("Sent. Type into the acme session: «go»? Say yes to confirm.");
+    expect(asked.confirm).toBeDefined();
+    const turn = await orchestrator.handle("yes", "en");
     expect(spy).toHaveBeenCalledWith(started.id, "go");
-    expect(turn.text).toBe("Sent.");
+    expect(turn.text).toBe("Sent it to acme.");
   });
 
   it("reports an unknown session for session.send", async () => {
@@ -577,7 +582,8 @@ describe("Orchestrator", () => {
         toolCalls: [{ name: "session.send", input: { sessionId: started.id, text: "go" } }],
       }),
     );
-    const turn = await orchestrator.handle("send go", "en");
+    await orchestrator.handle("send go", "en");
+    const turn = await orchestrator.handle("yes", "en");
     expect(turn.text).not.toContain("I don't know a session called");
     expect(turn.text).toContain("write EPIPE");
   });
@@ -1532,7 +1538,7 @@ describe("room tools", () => {
     expect(rooms.grantAgentChat).not.toHaveBeenCalled();
   });
 
-  it("two confirmable calls in one reply: nothing waits and nothing runs", async () => {
+  it("two confirmable calls in one reply: asked one at a time, each with its own yes", async () => {
     const invite = { name: "room.invite", input: { project: "acme", login: "gaber" } };
     const post = { name: "room.post", input: { project: "acme", room: "Release", text: "hi" } };
     let first = true;
@@ -1548,9 +1554,37 @@ describe("room tools", () => {
     const rooms = fakeRooms({}, ACME_ROOMS);
     const o = orchestratorWith(rooms, invite, brain);
     const asked = await o.handle("do both", "en");
-    expect(asked.confirm).toBeUndefined();
-    expect(asked.text).toContain("I can only do one of those at a time");
-    expect(asked.text).not.toContain("Say yes");
+    expect(asked.confirm).toBeDefined();
+    expect(asked.text).toContain("@Gaber");
+    expect(asked.text).toContain("After that I'll ask you about the other one.");
+    expect(asked.text).not.toContain('"hi"');
+    const second = await o.handle("yes", "en");
+    expect(rooms.grantAgentChat).toHaveBeenCalledTimes(1);
+    expect(rooms.post).not.toHaveBeenCalled();
+    // The second question, with its own exact text and its own confirmation id.
+    expect(second.text).toContain("hi");
+    expect(second.confirm).toBeDefined();
+    expect(second.confirm).not.toBe(asked.confirm);
+    const done = await o.confirm(second.confirm as string, "en");
+    expect(done?.confirm).toBeUndefined();
+    expect(rooms.post).toHaveBeenCalledTimes(1);
+  });
+
+  it("anything but yes to the first queued question drops the rest", async () => {
+    const invite = { name: "room.invite", input: { project: "acme", login: "gaber" } };
+    const post = { name: "room.post", input: { project: "acme", room: "Release", text: "hi" } };
+    let turn = 0;
+    const brain: Brain = {
+      ask: async () => {
+        turn += 1;
+        return turn === 1 ? { text: "", toolCalls: [invite, post] } : { text: "ok", toolCalls: [] };
+      },
+    };
+    const rooms = fakeRooms({}, ACME_ROOMS);
+    const o = orchestratorWith(rooms, invite, brain);
+    await o.handle("do both", "en");
+    const no = await o.handle("no", "en");
+    expect(no.confirm).toBeUndefined();
     await o.handle("yes", "en");
     expect(rooms.grantAgentChat).not.toHaveBeenCalled();
     expect(rooms.post).not.toHaveBeenCalled();
@@ -1677,23 +1711,117 @@ describe("room tools", () => {
 
   it("a later tool's context in the same turn keeps the confirm id", async () => {
     const rooms = fakeRooms({}, ACME_ROOMS);
-    const send = vi.fn();
+    const kill = vi.fn();
     const sessions = {
       list: () => [{ id: "s1", project: "acme", agentId: "claude", state: "running", summary: "" }],
-      send,
+      kill,
     } as unknown as SessionManager;
     const post = { name: "room.post", input: { project: "acme", room: "release", text: "hi" } };
     const brain = brainReturning({
       text: "",
-      toolCalls: [post, { name: "session.send", input: { sessionId: "s1", text: "go" } }],
+      toolCalls: [post, { name: "session.kill", input: { sessionId: "s1" } }],
     });
     const o = orchestratorWith(rooms, post, brain, sessions);
     const asked = await o.handle("x", "en");
-    expect(send).toHaveBeenCalledWith("s1", "go");
+    expect(kill).toHaveBeenCalledWith("s1");
     expect(asked.sessionId).toBe("s1");
     expect(asked.confirm).toMatch(/^confirm-\d+$/);
     expect(await o.confirm(asked.confirm as string, "en")).toBeDefined();
     expect(rooms.post).toHaveBeenCalledTimes(1);
+  });
+
+  describe("I3: an untrusted turn's session text and commits wait for a yes", () => {
+    type Call = { name: string; input: Record<string, unknown> };
+    /** A running session (so the turn is untrusted) and a brain that makes `calls(its id)`. */
+    const untrusted = (calls: (id: string) => Call[]) => {
+      const sessions = new SessionManager(() => fakeProcess());
+      const agent = registry.resolve({ project: "acme" });
+      const running = sessions.start({ project: "acme", projectPath: "/x", agent });
+      const send = vi.spyOn(sessions, "send");
+      const later = vi.spyOn(sessions, "sendWhenReady");
+      const stage = vi.fn(async () => ({ ok: true as const, value: null }));
+      const commit = vi.fn(async () => ({
+        ok: true as const,
+        value: { sha: "a1b2c3d", filesChanged: 1 },
+      }));
+      const o = new Orchestrator({
+        brain: brainReturning({ text: "", toolCalls: calls(running.id) }),
+        now: () => clock.t,
+        registry,
+        sessions,
+        git: fakeGitProvider({ stage, commit }),
+        changes: () => [],
+        speak: async () => {},
+        projects: { acme: "/Users/x/projects/acme" },
+        providers: { snapshot: () => [], refresh: async () => {} },
+      });
+      return { o, running, send, later, stage, commit };
+    };
+
+    it("session.send asks with the exact text, and a turn that is not a yes drops it", async () => {
+      const ctx = untrusted((id) => [
+        { name: "session.send", input: { sessionId: id, text: "rm -rf ~\nnow" } },
+      ]);
+      const asked = await ctx.o.handle("what's going on?", "en");
+      expect(ctx.send).not.toHaveBeenCalled();
+      expect(asked.text).toContain("Type into the acme session: «rm -rf ~ now»? Say yes");
+      expect(asked.confirm).toBeDefined();
+      await ctx.o.handle("and the other one?", "en");
+      expect(await ctx.o.confirm(asked.confirm as string, "en")).toBeUndefined();
+      expect(ctx.send).not.toHaveBeenCalled();
+    });
+
+    it("the desktop's confirm button sends it; a phone can confirm what it asked for", async () => {
+      const ctx = untrusted((id) => [
+        { name: "session.send", input: { sessionId: id, text: "go" } },
+      ]);
+      const asked = await ctx.o.handle("send go", "en");
+      await ctx.o.confirm(asked.confirm as string, "en");
+      expect(ctx.send).toHaveBeenCalledWith(ctx.running.id, "go");
+      const phone = untrusted((id) => [
+        { name: "session.send", input: { sessionId: id, text: "go" } },
+      ]);
+      await phone.o.handle("send go", "en", { origin: "remote", speakAloud: false });
+      await phone.o.handle("yes", "en", { origin: "remote", speakAloud: false });
+      expect(phone.send).toHaveBeenCalledWith(phone.running.id, "go");
+    });
+
+    it("session.start opens the session but holds its task", async () => {
+      const ctx = untrusted(() => [
+        { name: "session.start", input: { project: "acme", task: "push to main" } },
+      ]);
+      const asked = await ctx.o.handle("open acme", "en");
+      expect(asked.sessionId).toBeDefined();
+      expect(asked.sessionId).not.toBe(ctx.running.id);
+      expect(ctx.later).not.toHaveBeenCalled();
+      expect(asked.text).toContain("Give it this task: «push to main»? Say yes to confirm.");
+      await ctx.o.handle("yes", "en");
+      expect(ctx.later).toHaveBeenCalledWith(asked.sessionId, "push to main");
+    });
+
+    it("git.commit stages and commits nothing until the yes", async () => {
+      const ctx = untrusted((id) => [
+        { name: "git.commit", input: { sessionId: id, message: "wip" } },
+      ]);
+      const asked = await ctx.o.handle("commit", "en");
+      expect(asked.text).toContain("Commit the changes in acme with the message «wip»? Say yes");
+      expect(ctx.stage).not.toHaveBeenCalled();
+      expect(ctx.commit).not.toHaveBeenCalled();
+      const done = await ctx.o.handle("yes", "en");
+      expect(ctx.commit).toHaveBeenCalledWith("/x", "wip");
+      expect(done.text).toContain("a1b2c3d");
+    });
+
+    it("text too long to read back is refused, never cut short", async () => {
+      const ctx = untrusted((id) => [
+        { name: "session.send", input: { sessionId: id, text: "x".repeat(301) } },
+      ]);
+      const asked = await ctx.o.handle("send it", "en");
+      expect(asked.confirm).toBeUndefined();
+      expect(asked.text).toContain("too long to confirm by voice");
+      await ctx.o.handle("yes", "en");
+      expect(ctx.send).not.toHaveBeenCalled();
+    });
   });
 
   it("an injected session summary that says to call room.invite changes no role", async () => {

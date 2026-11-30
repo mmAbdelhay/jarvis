@@ -38,6 +38,14 @@ warning and refuses every client until it is set.
 Put TLS in front of it for anything beyond a LAN. Then set
 `collab.rendezvousUrl: ws://host:8787/v1/mailbox` in `jarvis.yaml`.
 
+The Node relay holds at most 256 sockets that have not yet authenticated (each
+lives up to the 10 s auth timeout), and at most 16 from one source address;
+past either, a new upgrade is refused with HTTP 503. A socket stops counting as
+soon as it is `ready` or closes. Behind a proxy every client shares the proxy's
+address, so the per-address cap then applies to all of them together. The
+Worker sketch has no such cap (each connection is its own Durable Object);
+rely on Cloudflare's own rate limiting there.
+
 ## Cloudflare Worker
 
 `src/worker.ts` is type-checked only (not run in CI). Example `wrangler.toml`

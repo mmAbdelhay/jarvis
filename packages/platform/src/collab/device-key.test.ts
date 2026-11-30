@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, stat } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -59,4 +59,17 @@ describe("device key", () => {
     expect((await stat(dir)).mode & 0o777).toBe(0o700);
     expect((await stat(join(dir, "device-key.pem"))).mode & 0o777).toBe(0o600);
   });
+
+  it.skipIf(process.platform === "win32")(
+    "re-tightens an existing key to 0600 on load",
+    async () => {
+      const dir = await tmp();
+      const one = await loadOrCreateDeviceKey(dir);
+      const file = join(dir, "device-key.pem");
+      await chmod(file, 0o644);
+      const two = await loadOrCreateDeviceKey(dir);
+      expect(two.fp).toBe(one.fp);
+      expect((await stat(file)).mode & 0o777).toBe(0o600);
+    },
+  );
 });

@@ -87,7 +87,15 @@ export type WorkCardState =
   | "ended";
 
 /** A live Claude Code session a pending message could go to, most recent first. */
-export type WorkTarget = { id: string; label: string };
+export type WorkTarget = {
+  id: string;
+  label: string;
+  /** C1: the session is acting on a room's instructions (its room guard's mark is set). */
+  roomGuard?: true;
+};
+
+/** C1: shown on a card whose live-edit message was held back by a room guard. */
+export const GUARD_BLOCKED_TEXT = "This session is blocked by a room guard";
 
 /**
  * An incoming request, as the owner's desktop and phone see it. I7: light —
@@ -115,6 +123,11 @@ export type WorkCard = {
   replyRev?: number;
   /** agent-msg: the agent wrote more after the reply was frozen; Refresh shows it. */
   replyMore?: boolean;
+  /**
+   * agent-msg, pending: C1 — live-edit would have delivered it, but the session
+   * is guard-marked (acting on a room's instructions), so the owner decides.
+   */
+  guardBlocked?: true;
   /** edit */
   title?: string;
   paths?: string[];
@@ -222,6 +235,17 @@ export type WorkDeps = {
     backlog(paneKey: string): string;
     onOutput(listener: (output: { paneKey: string; chunk: string }) => void): () => void;
   };
+  /**
+   * C1: the partyline room guard of a session's agent. Absent: no session has one.
+   * `installed`: the agent runs with the guard. `marked`: the guard's "instructed
+   * by a room" mark is set for the session. `mark`: sets (keeps) that mark, so
+   * the contact's text is weighed like a room's; throws when it cannot.
+   */
+  guard?: {
+    installed(sessionId: string): boolean;
+    marked(sessionId: string): boolean;
+    mark(sessionId: string): void;
+  };
   /** R-B3-3: validate again, confine, `git apply --check`, then `git apply`. Never commits. */
   applyDiff(projectPath: string, diff: string): Promise<ApplyResult>;
   /** The desktop notification (and phone push). Never carries a contact's text. */
@@ -245,7 +269,12 @@ export type WorkService = {
   outgoing(): WorkOutgoing[];
   /** I7: one card's or outgoing item's bodies; undefined for an unknown id. */
   body(input: unknown): WorkBody | undefined;
-  approve(input: unknown): Promise<WorkResult>;
+  /**
+   * `remote`: the call came from a paired phone. I2: a diff touching a
+   * sensitive path is never applied from a phone, and on the desktop only with
+   * `confirmSensitive: true` (the owner's extra confirmation).
+   */
+  approve(input: unknown, from?: { remote?: boolean }): Promise<WorkResult>;
   reject(input: unknown): Promise<WorkResult>;
   /** `{id, rev}`: sends the reply revision the owner reviewed; `stale` when it moved. */
   sendReply(input: unknown): Promise<WorkResult>;
@@ -285,6 +314,8 @@ type CardEntry = {
   latest?: string;
   /** waiting-idle: when the hold started. */
   heldAt?: number;
+  /** Delivered by live-edit without the owner's approval. */
+  auto?: boolean;
 };
 
 const BODY_KEYS = ["text", "reply", "diff"] as const;
@@ -356,11 +387,24 @@ export function createWorkService(deps: WorkDeps): WorkService {
     return c === undefined ? "deny" : decide(roleFor(c, project), action);
   };
 
+  /** C1: a session acting on a room's instructions; a guard that cannot be read counts as marked. */
+  const guardMarked = (sessionId: string): boolean => {
+    if (deps.guard === undefined) return false;
+    try {
+      return deps.guard.marked(sessionId);
+    } catch {
+      return true;
+    }
+  };
   const targetsFor = (projectName: string): WorkTarget[] =>
-    liveSessionsFor(projectName).map((s) => ({
-      id: s.id,
-      label: cleanTitle(s.summary ?? "") || s.id.slice(0, 8),
-    }));
+    liveSessionsFor(projectName).map((s) => {
+      const target: WorkTarget = {
+        id: s.id,
+        label: cleanTitle(s.summary ?? "") || s.id.slice(0, 8),
+      };
+      if (guardMarked(s.id)) target.roomGuard = true;
+      return target;
+    });
   const snapshot = (): WorkSnapshot => ({
     cards: [...cards.values()]
       .map((e) => {
@@ -510,6 +554,23 @@ export function createWorkService(deps: WorkDeps): WorkService {
 
   /** R-B3-1: the message goes in as one bracketed paste, then Enter. */
   function inject(entry: CardEntry, sessionId: string): void {
+    // C1: live-edit never puts a contact's text into a session a room is instructing.
+    if (entry.auto === true && guardMarked(sessionId)) {
+      holdForOwner(entry);
+      return;
+    }
+    // C1: a session with a room guard gets (keeps) the guard's mark first, so the
+    // contact's text is weighed like a room's and the paste cannot lift it.
+    try {
+      if (deps.guard?.installed(sessionId) === true) deps.guard.mark(sessionId);
+    } catch (e) {
+      deps.log(`work: room guard mark failed: ${e instanceof Error ? e.message : "error"}`);
+      stopCapture(entry);
+      entry.heldAt = undefined;
+      entry.card.state = "failed";
+      entry.card.detail = "the room guard could not be updated";
+      return;
+    }
     const nonce = envelopeNonce();
     const envelope = buildEnvelope(entry.card.login, entry.body.text ?? "", nonce);
     stopCapture(entry);
@@ -552,6 +613,17 @@ export function createWorkService(deps: WorkDeps): WorkService {
     // Nothing drawn yet (a session just started) is not a prompt.
     if (tail.trim() === "") return false;
     return !looksBusy(tail) && !looksLikePrompt(tail);
+  }
+
+  /** C1: back to the owner, who must approve; the card says why. */
+  function holdForOwner(entry: CardEntry): void {
+    stopCapture(entry);
+    entry.auto = false;
+    entry.heldAt = undefined;
+    delete entry.card.sessionId;
+    entry.card.state = "pending";
+    entry.card.guardBlocked = true;
+    deps.notify(`@${entry.card.login} wants to message your agent in ${entry.card.projectName}`);
   }
 
   /** Approved: held until the session is idle, then injected. */
@@ -648,7 +720,11 @@ export function createWorkService(deps: WorkDeps): WorkService {
     const live = liveSessionsFor(project.name);
     const target =
       frame.session === undefined ? live[0] : (live.find((s) => s.id === frame.session) ?? live[0]);
-    if (decision === "allow" && target !== undefined) {
+    // C1: never into a session a room is instructing, whoever picked it.
+    const blocked = target !== undefined && guardMarked(target.id);
+    if (blocked) entry.card.guardBlocked = true;
+    if (decision === "allow" && target !== undefined && !blocked) {
+      entry.auto = true;
       deliver(entry, target.id);
       deps.notify(`@${contact.login} messaged your agent in ${project.name}`);
     } else {
@@ -835,7 +911,7 @@ export function createWorkService(deps: WorkDeps): WorkService {
         at: deps.now(),
         title: title === "" ? "(untitled)" : title,
         paths: check.paths,
-        sensitive: sensitivePaths(check.paths),
+        sensitive: sensitivePaths(check.paths, check.executable),
       },
     };
     cards.set(entry.card.id, entry);
@@ -863,6 +939,7 @@ export function createWorkService(deps: WorkDeps): WorkService {
   async function approveEdit(
     entry: CardEntry,
     input: Record<string, unknown>,
+    remote: boolean,
   ): Promise<WorkResult> {
     const card = entry.card;
     const edited = input["editedDiff"];
@@ -870,6 +947,11 @@ export function createWorkService(deps: WorkDeps): WorkService {
     const diff = edited ?? entry.body.diff ?? "";
     const check = validateDiff(diff);
     if (!check.ok) return { ok: false, reason: check.reason };
+    // I2: what is applied is checked, not what was proposed (an edit may add paths).
+    if (sensitivePaths(check.paths, check.executable).length > 0) {
+      if (remote) return { ok: false, reason: "sensitive-desktop-only" };
+      if (input["confirmSensitive"] !== true) return { ok: false, reason: "confirm-sensitive" };
+    }
     const project = await projectFor(card.project);
     if (project === undefined || project.name !== card.projectName) {
       return { ok: false, reason: "unknown-project" };
@@ -900,7 +982,7 @@ export function createWorkService(deps: WorkDeps): WorkService {
       card.state = "applied";
       if (edited !== undefined) entry.body.diff = diff;
       card.paths = result.paths;
-      card.sensitive = sensitivePaths(result.paths);
+      card.sensitive = sensitivePaths(result.paths, check.executable);
       push();
       await send(entry.mbox, {
         type: "edit-result",
@@ -1029,12 +1111,12 @@ export function createWorkService(deps: WorkDeps): WorkService {
       return out;
     },
 
-    async approve(input) {
+    async approve(input, from) {
       const entry = cardArg(input);
       if (!entry || !isObject(input)) return { ok: false, reason: "unknown-card" };
       const card = entry.card;
       if (card.state !== "pending") return { ok: false, reason: "not-pending" };
-      if (card.kind === "edit") return approveEdit(entry, input);
+      if (card.kind === "edit") return approveEdit(entry, input, from?.remote === true);
       if (allowed(card.login, card.project, "message-agent") === "deny") {
         expire(entry);
         push();
@@ -1048,6 +1130,7 @@ export function createWorkService(deps: WorkDeps): WorkService {
       if (asked !== undefined && typeof asked !== "string") {
         return { ok: false, reason: "invalid" };
       }
+      entry.auto = false;
       const live = liveSessionsFor(project.name);
       if (asked !== undefined) {
         // Only a live Claude Code session of this card's own project.
@@ -1069,6 +1152,7 @@ export function createWorkService(deps: WorkDeps): WorkService {
         lastOutput.set(started.id, deps.now());
         deliver(entry, started.id);
       }
+      delete card.guardBlocked;
       push();
       return { ok: true };
     },

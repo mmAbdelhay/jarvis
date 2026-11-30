@@ -99,7 +99,9 @@ function CardView(props: {
   const done = DONE_KEY[card.state];
   const diff = body?.diff === undefined ? undefined : diffLines(body.diff);
   // I6: Apply only what the owner can see in full, once the body is here.
-  const applyBlocked = card.kind === "edit" && (diff === undefined || diff.truncated);
+  // I2: a diff touching sensitive paths is applied only on the laptop.
+  const sensitive = card.kind === "edit" && (card.sensitive?.length ?? 0) > 0;
+  const applyBlocked = card.kind === "edit" && (diff === undefined || diff.truncated || sensitive);
   // Only the reply revision the card names is shown and can be sent.
   const reply =
     card.replyRev !== undefined && body?.replyRev === card.replyRev ? body.reply : undefined;
@@ -122,6 +124,12 @@ function CardView(props: {
         <Text style={styles.error}>
           {`${t(language, "work.sensitive")}\n${card.sensitive.join("\n")}`}
         </Text>
+      )}
+      {sensitive && card.state === "pending" && (
+        <Text style={styles.error}>{t(language, "work.sensitiveLaptop")}</Text>
+      )}
+      {card.kind === "agent-msg" && card.state === "pending" && card.guardBlocked === true && (
+        <Text style={styles.error}>{t(language, "work.guardBlocked")}</Text>
       )}
       {card.kind === "edit" && diff !== undefined && <DiffView {...diff} />}
       {card.kind === "edit" && card.state === "pending" && diff?.truncated === true && (

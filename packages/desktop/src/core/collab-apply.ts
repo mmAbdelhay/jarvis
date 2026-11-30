@@ -16,6 +16,9 @@
 // first, and a failed apply puts each one back and removes the files and
 // directories the patch created (fix round 2). A copy, not `git checkout`,
 // so the owner's own uncommitted edits to those files survive the rollback.
+// A backed-up file the patch turned into a directory (delete `d`, create
+// `d/x`) is removed recursively before it is restored; when a restore still
+// fails, the backups are kept and their directory is named in the detail (M1).
 import {
   chmod,
   copyFile,
@@ -101,7 +104,9 @@ async function rollback(root: string, saved: Saved[]): Promise<boolean> {
     const target = join(root, s.rel);
     try {
       await mkdir(dirname(target), { recursive: true });
-      await rm(target, { force: true });
+      // A file the patch replaced with a directory: everything in it is the patch's.
+      const now = await lstat(target).catch(() => undefined);
+      await rm(target, { force: true, recursive: now?.isDirectory() === true });
       await copyFile(s.backup, target);
       if (s.mode !== undefined) await chmod(target, s.mode);
     } catch {
@@ -121,6 +126,7 @@ export async function applyContactDiff(projectPath: string, diff: string): Promi
     return { ok: false, reason: "not-a-repo" };
   }
   const dir = await mkdtemp(join(tmpdir(), "jarvis-patch-"));
+  let keepBackups = false;
   try {
     const file = join(dir, "contact.patch");
     await writeFile(file, diff, { mode: 0o600 });
@@ -144,11 +150,12 @@ export async function applyContactDiff(projectPath: string, diff: string): Promi
     const applied = await gitApplyPatch(root, file, { check: false });
     if (!applied.ok) {
       const restored = await rollback(root, saved);
-      const note = restored ? "" : " (some files could not be restored)";
+      keepBackups = !restored;
+      const note = restored ? "" : ` (some files could not be restored; backups kept in ${dir})`;
       return { ok: false, reason: "does-not-apply", detail: `${applied.detail}${note}` };
     }
     return { ok: true, paths: check.paths };
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    if (!keepBackups) await rm(dir, { recursive: true, force: true });
   }
 }

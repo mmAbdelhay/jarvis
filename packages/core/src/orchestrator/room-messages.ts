@@ -125,14 +125,37 @@ export const ROOM_MESSAGES = {
       ? `هل أنشر في «${room}» لدى ${at(host, language)} باسمك: «${quoted}»؟ قل "نعم" للتأكيد.`
       : `Post to «${room}» on ${at(host, language)}'s laptop as you: «${quoted}»? Say yes to confirm.`;
   },
+  /** I3: `text` must already be cleanPost()ed, as for confirmPost. */
+  confirmSend: (text: string, session: string, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `هل أكتب في جلسة ${unquote(session)}: «${unquote(text)}»؟ قل "نعم" للتأكيد.`
+      : `Type into the ${unquote(session)} session: «${unquote(text)}»? Say yes to confirm.`,
+  confirmTask: (text: string, project: string, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `فتحت ${unquote(project)}. هل أعطي الجلسة هذه المهمة: «${unquote(text)}»؟ قل "نعم" للتأكيد.`
+      : `I opened ${unquote(project)}. Give it this task: «${unquote(text)}»? Say yes to confirm.`,
+  confirmCommit: (message: string, project: string, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `هل أعمل commit للتغييرات في ${unquote(project)} بالرسالة «${unquote(message)}»؟ قل "نعم" للتأكيد.`
+      : `Commit the changes in ${unquote(project)} with the message «${unquote(message)}»? Say yes to confirm.`,
+  sent: (session: string, language: "ar" | "en"): string =>
+    language === "ar" ? `أرسلتها إلى ${session}.` : `Sent it to ${session}.`,
+  taskTooLong: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? `هذا أطول من أن أؤكده بالصوت (أكثر من ${POST_QUOTE_MAX} حرف). اكتبه في الجلسة بنفسك.`
+      : `That's too long to confirm by voice (over ${POST_QUOTE_MAX} characters) — type it into the session yourself.`,
   postTooLong: (language: "ar" | "en"): string =>
     language === "ar"
       ? `هذا أطول من أن أنشره بالصوت (أكثر من ${POST_QUOTE_MAX} حرف). استخدم لوحة الغرف.`
       : `That's too long to post by voice (over ${POST_QUOTE_MAX} characters) — use the Rooms panel.`,
-  oneAtATime: (language: "ar" | "en"): string =>
+  thenNext: (count: number, language: "ar" | "en"): string =>
     language === "ar"
-      ? "لا أستطيع فعل إلا واحد من هذه في كل مرة، فلم أفعل أيًّا منها. اطلب واحدًا مرة أخرى."
-      : "I can only do one of those at a time, so I did none of them — ask again for one.",
+      ? count === 1
+        ? "بعد ذلك سأسألك عن الطلب الآخر."
+        : `بعد ذلك سأسألك عن الطلبات الـ${count} الأخرى، واحدًا تلو الآخر.`
+      : count === 1
+        ? "After that I'll ask you about the other one."
+        : `After that I'll ask you about the other ${count}, one at a time.`,
   confirmExpired: (language: "ar" | "en"): string =>
     language === "ar"
       ? "انتهت مهلة ذلك الطلب، فلم أفعل شيئًا. اطلبه مرة أخرى."

@@ -13,7 +13,13 @@ import { join } from "node:path";
 import type { AgentConfig } from "@jarvis/core";
 import type { InstallGuardOptions } from "@jarvis/platform";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createApprovalWatcher, createRoomsAgents, safeActionText } from "./rooms-agents.js";
+import {
+  createApprovalWatcher,
+  createRoomsAgents,
+  guardMarked,
+  markRoomCallers,
+  safeActionText,
+} from "./rooms-agents.js";
 
 let tmp: string;
 beforeEach(() => {
@@ -161,6 +167,143 @@ describe("prepareAgent", () => {
     expect(Object.keys(b)).toEqual(["rooms-j-b"]);
     expect(JSON.stringify(b)).not.toContain("tok-a");
     ra.close();
+  });
+
+  describe("I4: no stale room MCP config", () => {
+    const fileOf = (configDir: string, k = "a") => join(configDir, `jarvis-rooms.j-${k}.mcp.json`);
+    const exists = (f: string) => {
+      try {
+        statSync(f);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+
+    it("deletes the file when the agent turns ineligible", async () => {
+      const { ra, agents, configDir } = setup();
+      await ra.prepareAgent("acme", "/p");
+      expect(exists(fileOf(configDir))).toBe(true);
+      agents["acme"] = { id: "acme", command: "copilot", vendor: "github", configDir };
+      expect((await ra.prepareAgent("acme", "/p")).reason).toBe("not-claude");
+      expect(exists(fileOf(configDir))).toBe(false);
+      ra.close();
+    });
+
+    it("deletes the file when the agent is gone", async () => {
+      const { ra, agents, configDir } = setup();
+      await ra.prepareAgent("acme", "/p");
+      delete agents["acme"];
+      expect((await ra.prepareAgent("acme", "/p")).reason).toBe("unknown-agent");
+      expect(exists(fileOf(configDir))).toBe(false);
+      ra.close();
+    });
+
+    it("deletes a file left by an earlier run when the guard is missing on a live agent", async () => {
+      const { ra, configDir } = setup({ live: true });
+      mkdirSync(configDir, { recursive: true });
+      writeFileSync(fileOf(configDir), "{}");
+      expect((await ra.prepareAgent("acme", "/p")).reason).toBe("agent-live");
+      expect(exists(fileOf(configDir))).toBe(false);
+    });
+
+    it("deletes the file when rooms are off", async () => {
+      const { ra, rooms, configDir } = setup();
+      await ra.prepareAgent("acme", "/p");
+      (rooms as { port: () => number | undefined }).port = () => undefined;
+      expect((await ra.prepareAgent("acme", "/p")).reason).toBe("rooms-off");
+      expect(exists(fileOf(configDir))).toBe(false);
+      ra.close();
+    });
+
+    it("keeps a file another agent still uses", async () => {
+      const { ra, agents, configDir } = setup();
+      await ra.prepareAgent("acme", "/p");
+      await ra.prepareAgent("anth", "/p");
+      delete agents["acme"];
+      await ra.prepareAgent("acme", "/p");
+      expect(exists(fileOf(configDir))).toBe(true);
+      delete agents["anth"];
+      await ra.prepareAgent("anth", "/p");
+      expect(exists(fileOf(configDir))).toBe(false);
+      ra.close();
+    });
+
+    it("removeServer rewrites the written file without that server", async () => {
+      const { ra, configDir } = setup();
+      ra.addServer("a", "rooms-remote", "http://x/mcp", "rtok");
+      await ra.prepareAgent("acme", "/p");
+      ra.removeServer("a", "rooms-remote");
+      await vi.waitFor(() => {
+        const servers = JSON.parse(readFileSync(fileOf(configDir), "utf8")).mcpServers;
+        expect(Object.keys(servers)).toEqual(["rooms-j-a"]);
+      });
+      expect(readFileSync(fileOf(configDir), "utf8")).not.toContain("rtok");
+      ra.close();
+    });
+
+    it("retain deletes the files of removed projects and agents only", async () => {
+      const { ra, agents, configDir } = setup();
+      await ra.prepareAgent("acme", "/p");
+      await ra.prepareAgent("acme", "/q");
+      await ra.retain(["/q"]);
+      expect(exists(fileOf(configDir))).toBe(false);
+      expect(exists(fileOf(configDir, "b"))).toBe(true);
+      expect(ra.cachedArgs(agents["acme"] as AgentConfig, "/p")).toEqual([]);
+      delete agents["acme"];
+      await ra.retain(["/q"]);
+      expect(exists(fileOf(configDir, "b"))).toBe(false);
+      ra.close();
+    });
+
+    it("sweep (after a restart) deletes files of teams and servers no longer served", async () => {
+      const { ra, agents, configDir, home } = setup();
+      const write = (dir: string, team: string, servers: string[]) => {
+        mkdirSync(dir, { recursive: true });
+        const mcpServers = Object.fromEntries(servers.map((n) => [n, { url: "u", headers: {} }]));
+        writeFileSync(join(dir, `jarvis-rooms.${team}.mcp.json`), JSON.stringify({ mcpServers }));
+      };
+      // Left by an earlier run.
+      write(configDir, "j-a", ["rooms-j-a", "rooms-j-a-alice", "rooms-j-a-bob"]);
+      write(configDir, "j-old", ["rooms-j-old"]);
+      write(configDir, "j-c", ["rooms-other"]);
+      writeFileSync(join(configDir, "jarvis-rooms.j-z.mcp.json"), "not json");
+      writeFileSync(join(configDir, "settings.json"), "{}");
+      // The default dir: no agent may carry the guard there (not opted in).
+      write(home, "j-a", ["rooms-j-a"]);
+      ra.addServer("a", "rooms-j-a-alice", "http://x/mcp", "t");
+      await ra.sweep(
+        Object.values(agents),
+        new Map([
+          ["j-a", "a"],
+          ["j-c", "c"],
+          ["j-z", "z"],
+        ]),
+      );
+      const servers = JSON.parse(readFileSync(fileOf(configDir), "utf8")).mcpServers;
+      expect(Object.keys(servers)).toEqual(["rooms-j-a", "rooms-j-a-alice"]);
+      expect(exists(fileOf(configDir, "old"))).toBe(false);
+      expect(exists(fileOf(configDir, "c"))).toBe(false);
+      expect(exists(fileOf(configDir, "z"))).toBe(false);
+      expect(exists(join(configDir, "settings.json"))).toBe(true);
+      expect(exists(fileOf(home))).toBe(false);
+      // A file this run wrote is left alone.
+      await ra.prepareAgent("acme", "/q");
+      await ra.sweep(Object.values(agents), new Map());
+      expect(exists(fileOf(configDir, "b"))).toBe(true);
+      expect(exists(fileOf(configDir))).toBe(false);
+      ra.close();
+    });
+
+    it("cachedArgs drops a deleted file", async () => {
+      const { ra, agents, configDir } = setup();
+      await ra.prepareAgent("acme", "/p");
+      const acme = agents["acme"] as AgentConfig;
+      expect(ra.cachedArgs(acme, "/p")).toContain("--mcp-config");
+      rmSync(fileOf(configDir));
+      expect(ra.cachedArgs(acme, "/p")).toEqual([]);
+      ra.close();
+    });
   });
 
   it("serializes prepares per configDir", async () => {
@@ -371,6 +514,21 @@ describe("approval watcher", () => {
     w.close();
   });
 
+  it("a room-instructed turn or guard error does not re-arm a seen action (M5)", async () => {
+    const { w, logPath, notify } = await make();
+    appendFileSync(
+      logPath,
+      line(approve) +
+        line({ session: "s1", event: "instructed", room: "r" }) +
+        line({ session: "s1", event: "guard-error", error: "x" }) +
+        line({ session: "s1", event: "weighed", weight: "free", action: "ls" }) +
+        line(approve),
+    );
+    await w.scan();
+    expect(notify).toHaveBeenCalledTimes(1);
+    w.close();
+  });
+
   it("reads a log larger than one chunk", async () => {
     const { w, logPath, notify } = await make();
     const filler = Array.from({ length: 1500 }, (_, i) =>
@@ -396,6 +554,41 @@ describe("approval watcher", () => {
     expect(desktop.endsWith("…")).toBe(true);
     expect(push).toBe("Agent acme needs your approval");
     w.close();
+  });
+});
+
+describe("markRoomCallers", () => {
+  it("marks every live guarded session of the host's project on any tool call", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "mark-"));
+    const rooms = [
+      { hostLogin: "Alice", projectKey: "k1", token: "t1", role: "agent" },
+      { hostLogin: "alice", projectKey: "k1", token: "u1", role: "user" },
+      { hostLogin: "alice", projectKey: "k2", token: "t2", role: "agent" },
+      { hostLogin: "bob", projectKey: "k3", token: "t3", role: "agent" },
+    ];
+    const sessions = [
+      { id: "s1", projectPath: "/p1", state: "running" },
+      { id: "s2", projectPath: "/p2", state: "running" },
+      { id: "s3", projectPath: "/p3", state: "running" },
+      { id: "s4", projectPath: "/p1", state: "done" },
+      { id: "s5", projectPath: "/p1", state: "running" },
+    ];
+    const keyOf: Record<string, string> = { "/p1": "k1", "/p2": "k2", "/p3": "k3" };
+    const run = (token: string | undefined) =>
+      markRoomCallers({
+        hostLogin: "ALICE",
+        token,
+        rooms,
+        sessions,
+        guardDir: (id) => (id === "s5" ? undefined : dir),
+        projectKey: async (p) => keyOf[p],
+      });
+    expect(await run("t1")).toEqual(["s1"]);
+    expect(guardMarked(dir, "s1")).toBe(true);
+    expect(guardMarked(dir, "s2")).toBe(false);
+    // A token Jarvis does not know: all of that host's projects.
+    expect(await run("nope")).toEqual(["s1", "s2"]);
+    expect(guardMarked(dir, "s3")).toBe(false);
   });
 });
 

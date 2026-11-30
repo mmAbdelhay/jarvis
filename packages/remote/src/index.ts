@@ -8,6 +8,7 @@
 // never open a port.
 export * from "./address.js";
 export { createBridge, IDLE_DISABLE_MAX_MINUTES } from "./bridge.js";
+export { createAuditLog, type AuditEvent, type AuditLog } from "./audit.js";
 export type {
   Bridge,
   BridgeConfig,

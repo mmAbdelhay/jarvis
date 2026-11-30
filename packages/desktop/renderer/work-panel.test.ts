@@ -211,6 +211,64 @@ describe("renderWorkPanel", () => {
     expect(buttonNamed(root, "Apply")?.disabled).toBe(false);
   });
 
+  it("I2: Apply of a sensitive diff asks for confirmation first and sends it along", async () => {
+    const edit = card({ kind: "edit", title: "t", paths: ["CLAUDE.md"], sensitive: ["CLAUDE.md"] });
+    const { root, api } = await mount({ cards: [edit] }, [], { "card-1": { diff: DIFF } });
+    expect(root.querySelector(".work-sensitive")?.textContent).toContain("Warning");
+    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false);
+    buttonNamed(root, "Apply")?.click();
+    expect(api.workApprove).not.toHaveBeenCalled();
+    confirm.mockReturnValueOnce(true);
+    buttonNamed(root, "Apply")?.click();
+    expect(api.workApprove).toHaveBeenCalledWith({ id: "card-1", confirmSensitive: true });
+    confirm.mockRestore();
+  });
+
+  it("I2: cancelling the second sensitive confirm keeps the card pending and the edited diff", async () => {
+    const edit = card({ kind: "edit", title: "t", paths: ["a"] });
+    const { root, api } = await mount({ cards: [edit] }, [], { "card-1": { diff: DIFF } });
+    api.workApprove.mockImplementation(
+      async () => ({ ok: false, reason: "confirm-sensitive" }) as never,
+    );
+    buttonNamed(root, "Edit diff")?.click();
+    const edited = DIFF.replace("+new", "+#!/bin/sh");
+    const box = root.querySelector("textarea.work-diff-edit") as HTMLTextAreaElement;
+    box.value = edited;
+    box.dispatchEvent(new Event("input"));
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    buttonNamed(root, "Apply")?.click();
+    for (let i = 0; i < 4; i++) await settle();
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(api.workApprove).toHaveBeenCalledTimes(1);
+    expect(api.workApprove).toHaveBeenCalledWith({ id: "card-1", editedDiff: edited });
+    expect((root.querySelector("textarea.work-diff-edit") as HTMLTextAreaElement).value).toBe(
+      edited,
+    );
+    expect(buttonNamed(root, "Apply")?.disabled).toBe(false);
+    expect(buttonNamed(root, "Discard edits")).toBeDefined();
+    expect(root.querySelector(".work-error")?.textContent).toBe("");
+    // Confirmed the next time: the same edited diff goes, with the confirmation.
+    confirm.mockReturnValue(true);
+    buttonNamed(root, "Apply")?.click();
+    for (let i = 0; i < 4; i++) await settle();
+    expect(api.workApprove).toHaveBeenLastCalledWith({
+      id: "card-1",
+      editedDiff: edited,
+      confirmSensitive: true,
+    });
+    confirm.mockRestore();
+  });
+
+  it("C1: says when a room guard holds a message back, and which sessions a room instructs", async () => {
+    const targets = [
+      { id: "s-1", label: "guarded", roomGuard: true as const },
+      { id: "s-2", label: "free" },
+    ];
+    const { root } = await mount({ cards: [card({ guardBlocked: true, targets })] });
+    expect(root.textContent).toContain("This session is blocked by a room guard.");
+    expect(root.textContent).toContain("This session is blocked by a room guard: guarded");
+  });
+
   it("shows a refusal as a short reason", async () => {
     const { root, api } = await mount({ cards: [card({})] });
     api.workApprove.mockResolvedValueOnce({ ok: false, reason: "no-role" } as never);

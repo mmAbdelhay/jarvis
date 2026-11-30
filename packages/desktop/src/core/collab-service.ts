@@ -37,6 +37,8 @@ import {
 
 const DAY_MS = 86_400_000;
 const TOKEN_FILE = "github-token.json";
+/** A rooms revoke that takes longer is given up on (logged); the local effects already ran. */
+const REVOKE_TIMEOUT_MS = 5_000;
 
 export type CollabStatus =
   | { state: "unconfigured"; error?: string }
@@ -260,6 +262,8 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
   };
   let attempt: Attempt | undefined;
   let generation = 0;
+  /** Slice-1 I2: set by stop() (daemon shutdown); nothing signs in or connects after it. */
+  let stopped = false;
 
   // Any contact or role change may take someone's right to a room away.
   const reconcileRooms = (): void => {
@@ -270,6 +274,38 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
   const pushContacts = (): void => {
     reconcileRooms();
     deps.push({ contacts: deps.store.contacts() });
+  };
+  /**
+   * Slice-1 I3: rooms.revoke runs AFTER the local effects of a block/remove/role change (links
+   * closed, features told, contacts pushed), bounded, and never throws: a hung or failing
+   * partyline must not leave a blocked contact connected.
+   */
+  /** Features drop the contact's access; one that throws must not stop the rest. */
+  const roleChanged = (login: string, projectId?: string): void => {
+    try {
+      if (projectId === undefined) deps.onRoleChanged?.(login);
+      else deps.onRoleChanged?.(login, projectId);
+    } catch (e) {
+      deps.log?.(`collab role change failed: ${e instanceof Error ? e.message : "error"}`);
+    }
+  };
+  const revokeRooms = async (login: string, projectId?: string): Promise<void> => {
+    const rooms = deps.rooms;
+    if (!rooms) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        projectId === undefined ? rooms.revoke(login) : rooms.revoke(login, projectId),
+        new Promise<void>((_, reject) => {
+          timer = setTimeout(() => reject(new Error("timed out")), REVOKE_TIMEOUT_MS);
+          timer.unref?.();
+        }),
+      ]);
+    } catch (e) {
+      deps.log?.(`rooms revoke failed: ${e instanceof Error ? e.message : "error"}`);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   };
 
   const peer = createCollabPeer({
@@ -386,7 +422,7 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
       profile = next;
       tokenRevoked = false;
       attempt = undefined;
-      void peer.start();
+      if (!stopped) void peer.start();
       deps.push(await currentStatus());
     } catch (error) {
       if (wroteToken) await removeToken();
@@ -401,6 +437,7 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
 
     async signIn() {
       if (!deps.github) return { state: "unconfigured" };
+      if (stopped) return { state: "signed-out" };
       const github = deps.github;
       if (attempt) {
         await attempt.started;
@@ -536,24 +573,24 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
 
     async setRole({ login, projectId, role }) {
       deps.store.setRole(login, projectId, role ?? undefined);
-      if (decide(role ?? undefined, "join-room") !== "allow") {
-        await deps.rooms?.revoke(login, projectId);
-      } else {
+      const allowed = decide(role ?? undefined, "join-room") === "allow";
+      if (allowed) {
         // Access given back before an earlier denial went out: it must not arrive late.
         const c = deps.store.contact(login);
         if (c) peer.cancelRoomDenied(c.mbox, projectId);
       }
-      deps.onRoleChanged?.(normalizeLogin(login), projectId);
+      roleChanged(normalizeLogin(login), projectId);
       pushContacts();
+      if (!allowed) await revokeRooms(login, projectId);
     },
 
     async removeContact({ login }) {
       const existing = deps.store.contact(login);
       deps.store.removeContact(login);
-      await deps.rooms?.revoke(login);
-      deps.onRoleChanged?.(normalizeLogin(login));
+      roleChanged(normalizeLogin(login));
       peer.forget(login, existing?.mbox);
       pushContacts();
+      await revokeRooms(login);
     },
 
     async block({ login }) {
@@ -561,10 +598,10 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
       if (!existing) return;
       const outcome = transition(existing.state, "block");
       if (outcome === "blocked") deps.store.upsertContact({ ...existing, state: "blocked" });
-      await deps.rooms?.revoke(login);
-      deps.onRoleChanged?.(normalizeLogin(login));
+      roleChanged(normalizeLogin(login));
       peer.forget(login, existing.mbox);
       pushContacts();
+      await revokeRooms(login);
     },
 
     async requests() {
@@ -577,7 +614,7 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
     },
     async start() {
       await ready();
-      if (profile) await peer.start();
+      if (profile && !stopped) await peer.start();
     },
     link: (mbox) => peer.link(mbox),
     isOnline: (link) => peer.isOnline(link),
@@ -598,6 +635,12 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
     requestRoomList: (mbox, project) => peer.requestRoomList(mbox, project),
     notifyRoomDenied: (mbox, project, reason) => peer.notifyRoomDenied(mbox, project, reason),
     async stop() {
+      stopped = true;
+      // An in-flight sign-in must not finish (and connect) after shutdown.
+      const mine = attempt;
+      attempt = undefined;
+      mine?.abort.abort();
+      mine?.begin();
       peer.stop();
       await peer.drain();
     },

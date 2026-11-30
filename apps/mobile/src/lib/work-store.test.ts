@@ -129,6 +129,12 @@ describe("work-store parsing", () => {
     expect(parseCard({ ...CARD, state: "ended" })?.state).toBe("ended");
   });
 
+  it("keeps the room-guard hold flag only when it is exactly true", () => {
+    expect(parseCard({ ...CARD, guardBlocked: true })?.guardBlocked).toBe(true);
+    expect(parseCard({ ...CARD, guardBlocked: "yes" })).not.toHaveProperty("guardBlocked");
+    expect(t("en", reasonKey("sensitive-desktop-only"))).toContain("laptop");
+  });
+
   it("drops a malformed card and refuses a malformed snapshot", () => {
     expect(parseCard({ ...CARD, id: "../x" })).toBeUndefined();
     expect(parseCard({ ...CARD, state: "owned" })).toBeUndefined();

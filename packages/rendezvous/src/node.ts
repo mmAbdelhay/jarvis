@@ -9,6 +9,10 @@ import { sshMailbox, verifySshEd25519 } from "./verify.js";
 
 export const MAILBOX_PATH = "/v1/mailbox";
 const PING_MS = 30_000;
+/** Sockets that have not yet authenticated (each holds a 10 s auth timer), in all... */
+export const MAX_UNAUTHENTICATED = 256;
+/** ...and from one source address. Beyond either, a new upgrade is refused with 503. */
+export const MAX_UNAUTHENTICATED_PER_IP = 16;
 
 export async function startNodeRendezvous(opts: {
   host: string;
@@ -18,7 +22,14 @@ export async function startNodeRendezvous(opts: {
   publicHost?: string;
   /** Ping cadence; a socket that misses one pong round is terminated. Tests only. */
   pingMs?: number;
+  /** Unauthenticated-socket caps; default MAX_UNAUTHENTICATED(_PER_IP). Tests only. */
+  maxUnauthenticated?: number;
+  maxUnauthenticatedPerIp?: number;
 }): Promise<{ url: string; close(): Promise<void> }> {
+  const maxPending = opts.maxUnauthenticated ?? MAX_UNAUTHENTICATED;
+  const maxPendingPerIp = opts.maxUnauthenticatedPerIp ?? MAX_UNAUTHENTICATED_PER_IP;
+  let pending = 0;
+  const pendingByIp = new Map<string, number>();
   let core: ReturnType<typeof createRendezvousCore> | undefined;
   let publicHost = opts.publicHost ?? "";
   const http = createServer((_req, res) => {
@@ -44,8 +55,31 @@ export async function startNodeRendezvous(opts: {
       socket.destroy();
       return;
     }
+    // An unauthenticated socket costs a timer and memory for up to the auth timeout; cap
+    // how many can be held open at once, overall and per source address.
+    const ip = req.socket.remoteAddress ?? "";
+    const fromIp = pendingByIp.get(ip) ?? 0;
+    if (pending >= maxPending || fromIp >= maxPendingPerIp) {
+      socket.write("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n");
+      socket.destroy();
+      return;
+    }
+    pending += 1;
+    pendingByIp.set(ip, fromIp + 1);
+    let counted = true;
+    const settle = () => {
+      if (!counted) return;
+      counted = false;
+      pending -= 1;
+      const left = (pendingByIp.get(ip) ?? 1) - 1;
+      if (left > 0) pendingByIp.set(ip, left);
+      else pendingByIp.delete(ip);
+    };
+    socket.once("close", settle);
     const active = core;
-    wss.handleUpgrade(req, socket, head, (ws) => active.open(wrap(ws), { host: publicHost }));
+    wss.handleUpgrade(req, socket, head, (ws) =>
+      active.open(wrap(ws), { host: publicHost, onReady: settle }),
+    );
   });
 
   // The standard ws liveness pattern: a socket that has not answered the

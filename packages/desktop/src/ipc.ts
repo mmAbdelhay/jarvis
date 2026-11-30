@@ -128,7 +128,8 @@ export type VoiceNotice = { text: string; language: "ar" | "en" };
 export type IpcChannels = {
   "metrics:update": SystemMetrics;
   "sessions:update": Session[];
-  // Collaboration status/contacts. Desktop-only: never forwarded to a phone.
+  // Collaboration status, contacts, requests and presence. Forwarded to phones (reliable); a
+  // signing-in status is reduced to its state so the device-flow code stays on the laptop.
   "collab:update": CollabUpdate;
   // Rooms (A1): the room list with per-host status. Forwarded to phones (reliable); never a token.
   "rooms:update": RoomsUpdate;
@@ -877,8 +878,10 @@ export type RendererApi = {
   /** Pushed on every bridge state change (remote-access.ts's `onStatus`),
    *  local to this window only. */
   onRemoteStatus(cb: (status: RemoteStatus) => void): void;
-  /** Collaboration (C0a), all desktop-only. Sign-in progress and contact
-   *  changes arrive on onCollab. */
+  /** Collaboration (C0a). Sign-in, sign-out, invites, roles, projects, remove and block are
+   *  desktop-only; status, contacts, requests (approve/decline), presence and previewing or
+   *  accepting an invite are usable by a paired phone (remote-policy.ts). Sign-in progress
+   *  and contact changes arrive on onCollab. */
   collabStatus(): Promise<CollabStatus>;
   collabSignIn(): Promise<CollabStatus>;
   collabCancelSignIn(): Promise<void>;
@@ -939,7 +942,13 @@ export type RendererApi = {
   /** B3, working together. Cards, approve/reject and sendReply reach a paired phone;
    *  sendMessage, editing a diff and starting a share are desktop-only. */
   workCards(): Promise<WorkSnapshot>;
-  workApprove(input: { id: string; sessionId?: string; editedDiff?: string }): Promise<WorkResult>;
+  workApprove(input: {
+    id: string;
+    sessionId?: string;
+    editedDiff?: string;
+    /** I2: the owner confirmed applying a diff that touches sensitive paths (desktop only). */
+    confirmSensitive?: boolean;
+  }): Promise<WorkResult>;
   workReject(input: { id: string }): Promise<WorkResult>;
   /** `rev`: the reply revision the owner reviewed; a newer one is refused as `stale`. */
   workSendReply(input: { id: string; rev: number }): Promise<WorkResult>;

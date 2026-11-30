@@ -116,6 +116,31 @@ describe("applyContactDiff", () => {
     await expect(stat(join(dir, "d"))).rejects.toThrow();
   });
 
+  it("restores a file the patch turned into a directory (delete d + create d/x + n + n/z, M1)", async () => {
+    const dir = await repo();
+    await writeFile(join(dir, "d"), "tracked\n");
+    git(dir, "add", "d");
+    git(dir, "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-qm", "d");
+    const before = await tree(dir);
+    const deleteD = [
+      "diff --git a/d b/d",
+      "deleted file mode 100644",
+      "--- a/d",
+      "+++ /dev/null",
+      "@@ -1 +0,0 @@",
+      "-tracked",
+      "",
+    ].join("\n");
+    const diff =
+      deleteD + newFile("d/x", "inner") + newFile("n", "file") + newFile("n/z", "nested");
+    const r = await applyContactDiff(dir, diff);
+    expect(r).toMatchObject({ ok: false, reason: "does-not-apply" });
+    if (!r.ok) expect(r.detail ?? "").not.toContain("could not be restored");
+    expect(await tree(dir)).toEqual(before);
+    expect((await stat(join(dir, "d"))).isFile()).toBe(true);
+    expect(git(dir, "status", "--porcelain")).toBe("");
+  });
+
   it("applies a plain rename", async () => {
     const dir = await repo();
     const rename =
