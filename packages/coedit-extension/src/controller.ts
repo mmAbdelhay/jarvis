@@ -251,6 +251,8 @@ export function createController(vscode: VscodeApi, deps: ControllerDeps): Contr
   const byPath = new Map<string, Binding>();
   const realCache = new Map<string, string>();
   const autoOpened = new Set<string>();
+  /** Sessions whose participant was already warned that auto save is on. */
+  const autoSaveWarned = new Set<string>();
   const reasm = createReassembler();
   const unsynced = new Map<string, Unsynced>();
   let lastFileTs = 0;
@@ -386,6 +388,34 @@ export function createController(vscode: VscodeApi, deps: ControllerDeps): Contr
     bindings.set(k, b);
     byPath.set(at, b);
     send({ t: "sv", sid: session.sid, doc: rel, g, d: toB64(Y.encodeStateVector(b.ydoc)) });
+    if (session.role === "participant") warnAutoSave(session);
+  }
+
+  /** A participant's bound buffer holds the owner's text, so the editor's auto save would write
+   *  it over the participant's own file with no one pressing save. The extension's manifest makes
+   *  "off" the default (code-server's own default is afterDelay); this covers a user who turned
+   *  auto save on: one warning per session, with a button that turns it off. */
+  function warnAutoSave(session: EditorSession): void {
+    if (autoSaveWarned.has(session.sid)) return;
+    autoSaveWarned.add(session.sid);
+    const files = vscode.workspace.getConfiguration("files");
+    const mode = files.get<string>("autoSave");
+    if (mode === undefined || mode === "off") return;
+    const off = "Turn off auto save";
+    const owner = session.peers.find((p) => p.color === 0)?.login;
+    void Promise.resolve(
+      vscode.window.showWarningMessage(
+        `Auto save is on, so the live files you edit with ${owner === undefined ? "the owner" : `@${owner}`} ` +
+          "would be saved over your own copies. Turn auto save off?",
+        { modal: false },
+        off,
+      ),
+    ).then(
+      (choice) => {
+        if (choice === off) void Promise.resolve(files.update("autoSave", "off", true));
+      },
+      () => undefined,
+    );
   }
 
   /** `carried`: a rebind takes the buffer's unconfirmed text along. `gone`: the daemon is gone,

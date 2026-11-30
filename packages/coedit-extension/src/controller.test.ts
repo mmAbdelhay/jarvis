@@ -886,6 +886,42 @@ describe("controller (fix round)", () => {
   });
 });
 
+describe("controller (auto save)", () => {
+  it("warns a participant once per session when auto save is on, and turns it off on request", async () => {
+    const h = harness({
+      files: { "/q/a.ts": "mine\n", "/q/b.ts": "b\n" },
+      folders: ["/q"],
+      autoSave: "afterDelay",
+    });
+    h.share("a.ts", "shared\n");
+    h.share("b.ts", "b\n");
+    h.vs.answers.push("Turn off auto save");
+    h.sessions("participant", "/q", ["a.ts", "b.ts"], [{ login: "alice", color: 0 }]);
+    await tick(10);
+    const warnings = h.vs.messages.filter((m) => m.level === "warning");
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]?.text).toContain("@alice");
+    expect(warnings[0]?.text).toContain("Auto save is on");
+    expect(h.vs.configUpdates).toEqual([{ key: "files.autoSave", value: "off", global: true }]);
+  });
+
+  it("does not warn when auto save is off, nor an owner whose auto save is on", async () => {
+    const p = harness({ files: { "/q/a.ts": "mine\n" }, folders: ["/q"] });
+    p.share("a.ts", "shared\n");
+    p.sessions("participant", "/q", ["a.ts"]);
+    await tick(10);
+    expect(p.vs.messages).toEqual([]);
+
+    const o = harness({ autoSave: "afterDelay" });
+    o.share("b.ts", "b\n");
+    o.vs.open("/p/b.ts", "b\n");
+    o.sessions("owner", "/p", ["b.ts"]);
+    await tick();
+    expect(o.vs.messages).toEqual([]);
+    expect(o.vs.configUpdates).toEqual([]);
+  });
+});
+
 describe("parseFromDaemon (fix round)", () => {
   it("accepts reset and strict error frames only", () => {
     const reset = { t: "reset", sid: SID, doc: "a.ts" };

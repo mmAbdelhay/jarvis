@@ -88,8 +88,14 @@ export class FakeEditor implements TextEditor {
   }
 }
 
-export function fakeVscode(opts: { files?: Record<string, string>; folders?: string[] } = {}) {
+export function fakeVscode(
+  opts: { files?: Record<string, string>; folders?: string[]; autoSave?: string } = {},
+) {
   const files = new Map(Object.entries(opts.files ?? {}));
+  /** Settings by full key; `files.autoSave` is "off" unless a test says otherwise. */
+  const config = new Map<string, unknown>([["files.autoSave", opts.autoSave ?? "off"]]);
+  /** Every setting the extension wrote, in order. */
+  const configUpdates: { key: string; value: unknown; global: boolean }[] = [];
   const docs: FakeDoc[] = [];
   const editors: FakeEditor[] = [];
   const changed = emitter<TextDocumentChangeEvent>();
@@ -190,6 +196,15 @@ export function fakeVscode(opts: { files?: Record<string, string>; folders?: str
       onDidCloseTextDocument: closedE.event,
       onWillSaveTextDocument: willSave.event,
       onDidSaveTextDocument: didSave.event,
+      getConfiguration(section: string) {
+        return {
+          get: <T>(key: string) => config.get(`${section}.${key}`) as T | undefined,
+          async update(key: string, value: unknown, global: boolean) {
+            config.set(`${section}.${key}`, value);
+            configUpdates.push({ key: `${section}.${key}`, value, global });
+          },
+        };
+      },
       fs: {
         async readFile(uri) {
           const b = disk.get(uri.fsPath);
@@ -260,6 +275,7 @@ export function fakeVscode(opts: { files?: Record<string, string>; folders?: str
     messages,
     answers,
     status,
+    configUpdates,
     statusVisible: () => showing > 0,
     /** Saves like VS Code: will-save participants first (awaited), then the write, then did-save. */
     async save(doc: FakeDoc, reason = 1): Promise<void> {

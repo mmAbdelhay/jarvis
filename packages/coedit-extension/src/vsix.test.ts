@@ -46,6 +46,9 @@ describe.skipIf(!existsSync(UNZIP))("the built jarvis-coedit.vsix", () => {
       extensionKind: ["workspace"],
       // Restricted Mode (an untrusted folder) must not disable live co-editing.
       capabilities: { untrustedWorkspaces: { supported: true } },
+      // code-server defaults to auto save after a delay, which would write a participant's live
+      // buffer (the owner's text) over their own file with no one pressing save.
+      contributes: { configurationDefaults: { "files.autoSave": "off" } },
     });
     expect((pkg.engines as { vscode?: string }).vscode).toMatch(/^\^1\.\d+\.\d+$/);
     expect(pkg.version).toMatch(/^\d+\.\d+\.\d+$/);

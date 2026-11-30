@@ -77,6 +77,11 @@ export type VscodeApi = {
     onDidCloseTextDocument: Event<TextDocument>;
     onWillSaveTextDocument: Event<TextDocumentWillSaveEvent>;
     onDidSaveTextDocument: Event<TextDocument>;
+    /** `update(…, true)` writes the user (global) setting. */
+    getConfiguration(section: string): {
+      get<T>(key: string): T | undefined;
+      update(key: string, value: unknown, global: boolean): Thenable<void>;
+    };
     fs: {
       readFile(uri: Uri): Thenable<Uint8Array>;
       writeFile(uri: Uri, content: Uint8Array): Thenable<void>;
