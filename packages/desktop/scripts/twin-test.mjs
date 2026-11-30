@@ -23,7 +23,9 @@ const { fakeGithub, seedConfig } = await import(
 );
 const { startNodeRendezvous } = await import("@jarvis/rendezvous/node");
 
-const root = process.env.TWIN_ROOT ?? "/tmp/jt";
+// The real path: on macOS /tmp is a symlink to /private/tmp, and a project reached through a
+// symlink is not what a user's checkout under /Users looks like.
+const root = process.env.TWIN_ROOT ?? (process.platform === "darwin" ? "/private/tmp/jt" : "/tmp/jt");
 const users = { alice: "Alice Test", bob: "Bob Test" };
 const github = await fakeGithub(users);
 const rendezvous = await startNodeRendezvous({ host: "127.0.0.1", port: 0, iceServers: [] });
