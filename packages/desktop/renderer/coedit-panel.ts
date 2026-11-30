@@ -183,7 +183,7 @@ export function renderCoeditPanel(root: HTMLElement, api: Api): () => void {
     const keyed = projects.filter((p) => p.key !== undefined);
     if (project === undefined || !keyed.some((p) => p.name === project)) project = keyed[0]?.name;
     const row = el("div", "settings-row");
-    const select = el("select");
+    const select = el("select", "collab-control");
     for (const p of keyed) {
       const opt = el("option", undefined, clean(p.name, MAX_PATH_CHARS));
       opt.value = p.name;
@@ -194,7 +194,7 @@ export function renderCoeditPanel(root: HTMLElement, api: Api): () => void {
       project = select.value;
     });
     row.append(select);
-    const area = el("textarea", "mono");
+    const area = el("textarea", "mono collab-control");
     area.rows = 3;
     area.placeholder = "paths, one per line — empty shares the files open in the editor";
     area.value = paths;
@@ -294,7 +294,7 @@ export function renderCoeditPanel(root: HTMLElement, api: Api): () => void {
       box.append(row);
     }
     const inv = el("div", "settings-row");
-    const input = el("input", "mono");
+    const input = el("input", "mono collab-control");
     input.type = "text";
     input.autocomplete = "off";
     input.placeholder = "GitHub login of a contact";

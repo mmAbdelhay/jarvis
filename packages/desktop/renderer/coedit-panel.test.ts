@@ -105,6 +105,15 @@ describe("Live session panel", () => {
     expect(api.coeditStart).toHaveBeenCalledWith({ project: "app", files: ["src/a.ts", "b.md"] });
   });
 
+  it("gives the project select, the paths box and the invite input the themed class (UI-9)", async () => {
+    const { api } = makeApi(owned);
+    dispose = renderCoeditPanel(root, api);
+    await flush();
+    const controls = [...root.querySelectorAll("select, input, textarea")];
+    expect(controls.map((c) => c.tagName).sort()).toEqual(["INPUT", "SELECT", "TEXTAREA"]);
+    for (const c of controls) expect(c.classList.contains("collab-control")).toBe(true);
+  });
+
   it("shows why a start was refused", async () => {
     const { api } = makeApi();
     api.coeditStart.mockResolvedValueOnce({ ok: false, reason: "already-sharing" });

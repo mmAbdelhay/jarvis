@@ -143,11 +143,11 @@ export function renderRoomsPanel(root: HTMLElement, api: Api): () => void {
   const head = el("div", "lbl", "Rooms");
   const errorLine = el("div", "settings-note settings-note--warning");
   const projectRow = el("div", "settings-row rooms-project");
-  const projectSelect = el("select");
+  const projectSelect = el("select", "collab-control");
   projectRow.append(el("span", "settings-note", "Project"), projectSelect);
   const listBox = el("div", "rooms-list");
   const createBox = el("div", "settings-row rooms-create");
-  const titleInput = el("input");
+  const titleInput = el("input", "collab-control");
   titleInput.type = "text";
   titleInput.maxLength = TITLE_MAX;
   titleInput.placeholder = "Room title";
@@ -157,7 +157,7 @@ export function renderRoomsPanel(root: HTMLElement, api: Api): () => void {
   );
   const detailBox = el("div", "rooms-detail");
   const post = el("div", "rooms-post");
-  const postBox = el("textarea");
+  const postBox = el("textarea", "collab-control");
   postBox.rows = 2;
   postBox.placeholder = "post as me…";
   const sendButton = button("Send", () => send());

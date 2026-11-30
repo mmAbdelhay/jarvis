@@ -34,7 +34,7 @@ function kindOf(line: string): string {
 export function renderWorkDiff(diff: string, opts: { editable?: boolean } = {}): WorkDiffView {
   if (opts.editable) {
     const box = document.createElement("textarea");
-    box.className = "work-diff-edit";
+    box.className = "work-diff-edit collab-control";
     box.spellcheck = false;
     box.value = diff;
     const wrap = document.createElement("div");
