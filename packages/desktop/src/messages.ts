@@ -1448,6 +1448,104 @@ export const MESSAGES = {
     };
   },
   // The Inbox sheet (design/collab/Inbox.dc.html): everything waiting on this person.
+  // The call toast, in-call window and top-bar pill (renderer/call-window.ts).
+  callUi: (language: "ar" | "en") => {
+    const ar = language === "ar";
+    return {
+      incomingVoice: ar ? "مكالمة صوتية واردة" : "Incoming voice call",
+      incomingVideo: ar ? "مكالمة فيديو واردة" : "Incoming video call",
+      ringing: (clock: string): string => (ar ? `يرن · ${clock}` : `ringing · ${clock}`),
+      accept: ar ? "قبول" : "Accept",
+      decline: ar ? "رفض" : "Decline",
+      keyHint: (mod: string): string =>
+        ar ? `${mod}⏎ للقبول · Esc للرفض` : `${mod}⏎ accept · Esc decline`,
+      toastLabel: (name: string): string =>
+        ar ? `مكالمة واردة من ${name}` : `Incoming call from ${name}`,
+      windowLabel: ar ? "مكالمة" : "Call",
+      title: (names: string): string => (ar ? `مكالمة · ${names}` : `Call · ${names}`),
+      you: ar ? "أنت" : "You",
+      youSharing: ar ? "تشارك شاشتك" : "You are sharing your screen",
+      sharing: (name: string): string =>
+        ar ? `${name} يشارك شاشته` : `${name} is sharing their screen`,
+      screenOf: (name: string): string => (ar ? `شاشة ${name}` : `${name}'s screen`),
+      cameraOff: ar ? "الكاميرا متوقفة" : "camera off",
+      muted: ar ? "مكتوم" : "muted",
+      connectionFailed: ar ? "فشل الاتصال" : "connection failed",
+      ringingMember: ar ? "يرن…" : "ringing…",
+      connecting: ar ? "جارٍ الاتصال…" : "connecting…",
+      mute: ar ? "كتم" : "Mute",
+      unmute: ar ? "إلغاء الكتم" : "Unmute",
+      cameraOn: ar ? "تشغيل الكاميرا" : "Camera on",
+      cameraOffAction: ar ? "إيقاف الكاميرا" : "Camera off",
+      shareScreen: ar ? "مشاركة الشاشة" : "Share screen",
+      stopSharing: ar ? "إيقاف المشاركة" : "Stop sharing",
+      shareBlocked: (name: string): string =>
+        ar
+          ? `مشاركة الشاشة: ${name} يشارك، ولا يشارك أكثر من شخص في كل مرة`
+          : `Share screen: ${name} is sharing, one sharer at a time`,
+      hangUp: ar ? "إنهاء المكالمة" : "Hang up",
+      minimize: ar ? "تصغير إلى الشريط العلوي" : "Minimize to top bar",
+      pillLabel: (names: string, clock: string): string =>
+        ar ? `العودة إلى المكالمة مع ${names}، ${clock}` : `Return to call with ${names}, ${clock}`,
+      pillRinging: (names: string): string =>
+        ar ? `مكالمة واردة من ${names}` : `Incoming call from ${names}`,
+      micOn: ar ? "الميكروفون يعمل" : "Microphone on",
+      micOff: ar ? "الميكروفون مكتوم" : "Microphone muted",
+      elsewhere: ar ? "في مكالمة على جهاز آخر" : "In a call on another device",
+      choose: ar ? "اختر ما تشاركه" : "Choose what to share",
+      cancel: ar ? "إلغاء" : "Cancel",
+      listFailed: ar ? "تعذّر عرض شاشاتك ونوافذك." : "Couldn't list your screens and windows.",
+      shareFailed: ar
+        ? "تعذّرت مشاركة تلك الشاشة. تحقق من إذن تسجيل الشاشة."
+        : "Couldn't share that screen. Check screen-recording permission.",
+      lost: ar
+        ? "انتهت المكالمة — فُقد الاتصال بـ Jarvis"
+        : "Call ended — lost the connection to Jarvis",
+      permissionVideo: ar
+        ? "لا يستطيع Jarvis استخدام الكاميرا أو الميكروفون. اسمح بذلك في إعدادات الخصوصية في نظامك ثم حاول مجددًا."
+        : "Jarvis can't use the camera or microphone. Allow it in your system's privacy settings and try again.",
+      permissionAudio: ar
+        ? "لا يستطيع Jarvis استخدام الميكروفون. اسمح بذلك في إعدادات الخصوصية في نظامك ثم حاول مجددًا."
+        : "Jarvis can't use the microphone. Allow it in your system's privacy settings and try again.",
+      ended: {
+        completed: ar ? "انتهت المكالمة" : "Call ended",
+        cancelled: ar ? "أُلغيت المكالمة" : "Call cancelled",
+        declined: ar ? "رُفضت المكالمة" : "Call declined",
+        missed: ar ? "مكالمة فائتة" : "Missed call",
+        "no-answer": ar ? "لا يوجد رد" : "No answer",
+        busy: ar ? "مشغول — هم في مكالمة أخرى" : "Busy — they're on another call",
+        failed: ar ? "فشلت المكالمة — تعذّر التحقق" : "Call failed — couldn't be verified",
+      },
+      errors: {
+        "not-signed-in": ar
+          ? "سجّل الدخول إلى GitHub في إعدادات التعاون لإجراء مكالمات."
+          : "Sign in to GitHub in Collaboration settings to make calls.",
+        "not-a-contact": ar
+          ? "هذا الشخص ليس جهة اتصال نشطة."
+          : "That person is not an active contact.",
+        busy: ar ? "أنت في مكالمة بالفعل." : "You're already in a call.",
+        "unknown-call": ar ? "انتهت تلك المكالمة." : "That call has ended.",
+        "not-owner": ar
+          ? "يُرد على هذه المكالمة من جهاز آخر."
+          : "This call is answered on another device.",
+        "bad-state": ar
+          ? "لم يعد بالإمكان الرد على تلك المكالمة."
+          : "That call can't be answered any more.",
+        "unknown-session": ar
+          ? "أُعيد ضبط الاتصال؛ حاول مجددًا."
+          : "The connection was reset; try again.",
+        "bad-sdp": ar ? "تعذّر إعداد الاتصال." : "The connection couldn't be set up.",
+        "ice-limit": ar ? "تعذّر إعداد الاتصال." : "The connection couldn't be set up.",
+        "screen-busy": ar ? "شخص آخر يشارك شاشته." : "Someone else is sharing their screen.",
+        "share-unreachable": ar
+          ? "تعذّر الوصول إلى مضيف المكالمة لبدء المشاركة."
+          : "Couldn't reach the call host to start sharing.",
+        "rate-limited": ar
+          ? "تغييرات كثيرة دفعة واحدة؛ حاول بعد لحظة."
+          : "Too many changes at once; try again in a moment.",
+      },
+    };
+  },
   inboxUi: (language: "ar" | "en") => {
     const ar = language === "ar";
     return {

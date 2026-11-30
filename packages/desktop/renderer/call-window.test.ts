@@ -132,6 +132,8 @@ function view(over: Partial<CallView> = {}): CallView {
   };
 }
 
+const windows: { dispose(): void }[] = [];
+
 function setup() {
   return setupWith({ dnd: false, calls: [], history: [] });
 }
@@ -183,7 +185,14 @@ function setupWith(status: { dnd: boolean; calls: CallView[]; history: [] }) {
   const host = new EventTarget();
   const root = document.createElement("div");
   document.body.append(root);
+  const pill = document.createElement("button");
+  pill.id = "call-pill";
+  pill.hidden = true;
+  document.body.append(pill);
+  const hold = vi.fn();
   const deps = {
+    pill,
+    setHold: hold,
     api,
     devices,
     createPeer: (config: { iceServers?: unknown }) => {
@@ -194,13 +203,16 @@ function setupWith(status: { dnd: boolean; calls: CallView[]; history: [] }) {
     host,
   } as unknown as CallWindowDeps;
   const win = createCallWindow(root, deps);
+  windows.push(win);
   const emit = (e: CallEvent) => push!(e);
   const click = (label: string) => {
-    const b = [...root.querySelectorAll("button")].find((x) => x.textContent === label);
+    const b = [...root.querySelectorAll("button")].find(
+      (x) => x.textContent === label || x.getAttribute("aria-label") === label,
+    );
     if (b === undefined) throw new Error(`no "${label}" button in: ${root.textContent}`);
     b.click();
   };
-  return { api, devices, tracks, peers, host, root, win, emit, click };
+  return { api, devices, tracks, peers, host, root, win, emit, click, pill, hold };
 }
 
 const flush = async () => {
@@ -233,6 +245,7 @@ beforeEach(() => {
   document.body.replaceChildren();
 });
 afterEach(() => {
+  for (const w of windows.splice(0)) w.dispose();
   vi.useRealTimers();
 });
 
@@ -240,8 +253,8 @@ describe("incoming call toast", () => {
   it("shows the caller and never touches media until a click", async () => {
     const t = setup();
     t.emit({ type: "update", call: view() });
-    expect(t.root.textContent).toContain("@alice is calling");
-    expect(t.root.textContent).toContain("Video call");
+    expect(t.root.textContent).toContain("@alice");
+    expect(t.root.textContent).toContain("Incoming video call");
     expect(t.api.callArmMedia).not.toHaveBeenCalled();
     expect(t.devices.getUserMedia).not.toHaveBeenCalled();
     // Pairing events for someone else's device are no reason to open media either.
@@ -273,7 +286,8 @@ describe("incoming call toast", () => {
       type: "update",
       call: view({ members: ["alice", "bob", "me"], kind: "audio" }),
     });
-    expect(t.root.textContent).toContain("Voice call with @bob");
+    expect(t.root.textContent).toContain("Incoming voice call");
+    expect(t.root.textContent).toContain("@bob");
     expect(t.root.querySelector("b")).toBeNull();
   });
 });
@@ -308,7 +322,7 @@ describe("accepting", () => {
     expect(t.devices.getUserMedia).not.toHaveBeenCalled();
     expect(t.api.callAccept).not.toHaveBeenCalled();
     expect(t.root.textContent).toContain("can't use the camera or microphone");
-    expect(t.root.textContent).toContain("@alice is calling");
+    expect(t.root.textContent).toContain("Incoming video call");
   });
 
   it("survives getUserMedia rejecting", async () => {
@@ -786,5 +800,237 @@ describe("placing a call", () => {
     expect(t.api.callHangup).toHaveBeenCalledWith({ call: CALL });
     expect(t.root.textContent).toContain("can't use the camera or microphone");
     expect(t.root.querySelector(".call-overlay")).toBeNull();
+  });
+});
+
+/** What the daemon pushes once the accept went through. */
+const live = () =>
+  view({ phase: "connected", owner: OWNER, status: { alice: "joined", me: "joined" } });
+
+describe("call hold on the native view", () => {
+  const last = (t: ReturnType<typeof setup>) => t.hold.mock.calls.at(-1)?.[0];
+
+  it("holds while ringing and releases on decline", () => {
+    const t = setup();
+    t.emit({ type: "update", call: view() });
+    expect(last(t)).toBe(true);
+    t.click("Decline");
+    expect(last(t)).toBe(false);
+    expect(t.hold).toHaveBeenCalledTimes(2);
+  });
+
+  it("holds through accept, releases on minimize, holds again on restore, releases on hang up", async () => {
+    const t = await accepted();
+    t.emit({ type: "update", call: live() });
+    expect(last(t)).toBe(true);
+    t.click("Minimize to top bar");
+    expect(last(t)).toBe(false);
+    t.pill.click();
+    expect(last(t)).toBe(true);
+    t.click("Hang up");
+    expect(last(t)).toBe(false);
+  });
+
+  it("releases when the call ends", async () => {
+    const t = await accepted();
+    t.emit({ type: "ended", call: CALL, reason: "completed" });
+    expect(last(t)).toBe(false);
+  });
+
+  it("releases when the caller gives up while ringing", () => {
+    const t = setup();
+    t.emit({ type: "update", call: view() });
+    t.emit({ type: "ended", call: CALL, reason: "cancelled" });
+    expect(last(t)).toBe(false);
+  });
+
+  it("releases when the daemon is lost mid-call", async () => {
+    vi.useFakeTimers();
+    const t = await accepted();
+    t.emit({ type: "update", call: live() });
+    t.api.callState.mockRejectedValueOnce(new Error("gone"));
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(last(t)).toBe(false);
+  });
+
+  it("keeps holding while a failed accept leaves the toast up, then releases on decline", async () => {
+    const t = setup();
+    t.api.callArmMedia.mockResolvedValueOnce(false);
+    t.emit({ type: "update", call: view() });
+    t.click("Accept");
+    await flush();
+    expect(last(t)).toBe(true);
+    t.click("Decline");
+    expect(last(t)).toBe(false);
+  });
+
+  it("releases when the window is disposed during a call", async () => {
+    const t = await accepted();
+    t.win.dispose();
+    expect(last(t)).toBe(false);
+  });
+});
+
+describe("top-bar pill", () => {
+  it("shows only while minimized during a call, and restores on click", async () => {
+    const t = await accepted();
+    expect(t.pill.hidden).toBe(true);
+    t.click("Minimize to top bar");
+    expect(t.pill.hidden).toBe(false);
+    expect(t.root.querySelector<HTMLElement>(".call-overlay")?.hidden).toBe(true);
+    expect(t.pill.textContent).toMatch(/\d:\d\d/);
+    expect(t.pill.getAttribute("aria-label")).toContain("alice");
+    t.pill.click();
+    expect(t.pill.hidden).toBe(true);
+    expect(t.root.querySelector<HTMLElement>(".call-overlay")?.hidden).toBe(false);
+  });
+
+  it("is hidden while ringing and after the call ends", async () => {
+    const t = setup();
+    t.emit({ type: "update", call: view() });
+    expect(t.pill.hidden).toBe(true);
+    t.click("Accept");
+    await flush();
+    t.click("Minimize to top bar");
+    t.emit({ type: "ended", call: CALL, reason: "completed" });
+    expect(t.pill.hidden).toBe(true);
+  });
+
+  it("keeps remote video elements mounted while minimized (their audio keeps playing)", async () => {
+    const t = await accepted();
+    t.emit(pair(1));
+    await flush();
+    t.click("Minimize to top bar");
+    expect(t.root.querySelectorAll("video").length).toBe(2);
+  });
+
+  it("pulses while ringing when the toast is hidden", () => {
+    vi.useFakeTimers();
+    const t = setup();
+    t.emit({ type: "update", call: view() });
+    expect(t.pill.hidden).toBe(true);
+    t.root.hidden = true;
+    vi.advanceTimersByTime(1000);
+    expect(t.pill.hidden).toBe(false);
+    expect(t.pill.classList.contains("call-pill--ringing")).toBe(true);
+    t.root.hidden = false;
+    vi.advanceTimersByTime(1000);
+    expect(t.pill.hidden).toBe(true);
+  });
+});
+
+describe("clock", () => {
+  it("counts the ring and the call, with a single interval cleared at the end", async () => {
+    vi.useFakeTimers();
+    const t = setup();
+    t.emit({ type: "update", call: view() });
+    expect(t.root.textContent).toContain("ringing · 0:00");
+    vi.advanceTimersByTime(7000);
+    expect(t.root.textContent).toContain("ringing · 0:07");
+    expect(vi.getTimerCount()).toBe(1);
+    t.click("Accept");
+    await vi.advanceTimersByTimeAsync(65_000);
+    expect(t.root.querySelector(".call-head .call-clock")?.textContent).toBe("1:05");
+    t.emit({ type: "ended", call: CALL, reason: "completed" });
+    // only the 5 s banner timer may remain; the clock interval is gone
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("clears the interval when disposed", async () => {
+    vi.useFakeTimers();
+    const t = await accepted();
+    t.win.dispose();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe("keyboard while ringing", () => {
+  const key = (init: KeyboardEventInit) => {
+    const e = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+    document.dispatchEvent(e);
+    return e;
+  };
+
+  it("Cmd+Enter accepts and Esc declines", async () => {
+    const t = setup();
+    t.emit({ type: "update", call: view() });
+    key({ key: "Escape" });
+    await flush();
+    expect(t.api.callDecline).toHaveBeenCalledWith({ call: CALL });
+    const u = setup();
+    u.emit({ type: "update", call: view() });
+    key({ key: "Enter", metaKey: true });
+    await flush();
+    expect(u.api.callAccept).toHaveBeenCalledWith({ call: CALL });
+  });
+
+  it("ignores the keys while a text input has focus", async () => {
+    const t = setup();
+    t.emit({ type: "update", call: view() });
+    const input = document.createElement("input");
+    document.body.append(input);
+    input.focus();
+    key({ key: "Escape" });
+    key({ key: "Enter", metaKey: true });
+    await flush();
+    expect(t.api.callDecline).not.toHaveBeenCalled();
+    expect(t.api.callAccept).not.toHaveBeenCalled();
+  });
+
+  it("ignores the keys while a collab modal is open", async () => {
+    const { createModal } = await import("./collab-modal.js");
+    const host = document.createElement("div");
+    const dialog = document.createElement("div");
+    host.append(dialog);
+    document.body.append(host);
+    const modal = createModal({ host, dialog, hostKey: "test" });
+    const t = setup();
+    t.emit({ type: "update", call: view() });
+    modal.show();
+    key({ key: "Enter", metaKey: true });
+    await flush();
+    expect(t.api.callAccept).not.toHaveBeenCalled();
+    modal.hide();
+  });
+
+  it("does nothing when nothing is ringing, or during a call", async () => {
+    const t = setup();
+    key({ key: "Escape" });
+    const u = await accepted();
+    key({ key: "Escape" });
+    await flush();
+    expect(t.api.callDecline).not.toHaveBeenCalled();
+    expect(u.api.callDecline).not.toHaveBeenCalled();
+  });
+});
+
+describe("in-call window", () => {
+  it("titles the call, shows an avatar when the camera is off and the sharer's stage", async () => {
+    const t = await accepted("audio");
+    t.emit(pair(1));
+    await flush();
+    t.emit({
+      type: "update",
+      call: view({
+        phase: "connected",
+        owner: OWNER,
+        status: { alice: "joined", me: "joined" },
+        media: { alice: { mic: true, cam: false, screen: false } },
+      }),
+    });
+    expect(t.root.querySelector(".call-title")?.textContent).toBe("Call · @alice");
+    expect(t.root.querySelector(".call-tile--novideo .collab-av")).not.toBeNull();
+    t.emit({
+      type: "update",
+      call: view({
+        phase: "connected",
+        owner: OWNER,
+        status: { alice: "joined", me: "joined" },
+        media: { alice: { mic: true, cam: false, screen: true } },
+      }),
+    });
+    expect(t.root.querySelector(".call-tile--stage")).not.toBeNull();
+    expect(t.root.querySelector(".call-chip")?.textContent).toContain("is sharing their screen");
   });
 });

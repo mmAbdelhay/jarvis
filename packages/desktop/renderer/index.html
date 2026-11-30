@@ -62,6 +62,8 @@
     <button id="my-status" class="my-status" type="button" aria-label="My status: Available" aria-pressed="false">
       <span class="my-status-dot" aria-hidden="true"></span><span id="my-status-label">Available</span>
     </button>
+    <!-- The minimized call (and a ringing call whose toast is hidden); call-window.ts fills it. -->
+    <button id="call-pill" class="call-pill" type="button" hidden></button>
     <span class="topbar-divider" aria-hidden="true"></span>
     <!-- What is running, from wherever you are. The dashboard lists the
          sessions, but this strip is the only thing on screen in every view,

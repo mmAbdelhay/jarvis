@@ -1,7 +1,13 @@
-import type { CallEndReason, CallKind, IceCandidate } from "@jarvis/core";
+import type { CallKind, IceCandidate } from "@jarvis/core";
 import type { ScreenSource } from "../src/call-media.js";
 import type { CallError, CallEvent, CallView } from "../src/core/collab-calls.js";
 import type { RendererApi } from "../src/ipc.js";
+import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
+import { hasOpenModal } from "./collab-modal.js";
+import { icon, type IconName } from "./collab-icons.js";
+import { avatar } from "./collab-ui.js";
+import { hostPlatform } from "./keys.js";
+import { setHostedOverlay } from "./views.js";
 
 // B2: the desktop's half of a call. Media runs here, in the renderer: one
 // RTCPeerConnection per other participant (a full mesh of up to 4). The
@@ -46,6 +52,10 @@ export type CallWindowDeps = {
   createPeer(config: RTCConfiguration): RTCPeerConnection;
   /** Where "pagehide"/"beforeunload" fire: the window. */
   host: Pick<EventTarget, "addEventListener" | "removeEventListener">;
+  /** The top-bar pill (`#call-pill`); looked up by id when omitted. */
+  pill?: HTMLElement | null;
+  /** Holds the native workspace view hidden (views.ts `setHostedOverlay("call", open)`). */
+  setHold?: (open: boolean) => void;
 };
 
 export type CallWindow = {
@@ -73,36 +83,7 @@ const MAX_ICE = 64;
 const MAX_BUFFERED = 64;
 const BANNER_MS = 5_000;
 
-const END_COPY: Record<CallEndReason, string> = {
-  completed: "Call ended",
-  cancelled: "Call cancelled",
-  declined: "Call declined",
-  missed: "Missed call",
-  "no-answer": "No answer",
-  busy: "Busy — they're on another call",
-  failed: "Call failed — couldn't be verified",
-};
-
-const ERROR_COPY: Record<CallError, string> = {
-  "not-signed-in": "Sign in to GitHub in Collaboration settings to make calls.",
-  "not-a-contact": "That person is not an active contact.",
-  busy: "You're already in a call.",
-  "unknown-call": "That call has ended.",
-  "not-owner": "This call is answered on another device.",
-  "bad-state": "That call can't be answered any more.",
-  "unknown-session": "The connection was reset; try again.",
-  "bad-sdp": "The connection couldn't be set up.",
-  "ice-limit": "The connection couldn't be set up.",
-  "screen-busy": "Someone else is sharing their screen.",
-  "share-unreachable": "Couldn't reach the call host to start sharing.",
-  "rate-limited": "Too many changes at once; try again in a moment.",
-};
-const LOST_COPY = "Call ended — lost the connection to Jarvis";
-
-const PERMISSION_COPY =
-  "Jarvis can't use the camera or microphone. Allow it in your system's privacy settings and try again.";
-const PERMISSION_COPY_AUDIO =
-  "Jarvis can't use the microphone. Allow it in your system's privacy settings and try again.";
+const T = MESSAGES.callUi(PRIMARY_LANGUAGE);
 
 type Peer = {
   with: string;
@@ -164,6 +145,20 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
   let bannerTimer: ReturnType<typeof setTimeout> | undefined;
   let heartbeat: ReturnType<typeof setInterval> | undefined;
   let disposed = false;
+  /** The in-call window is minimized to the top-bar pill. */
+  let minimized = false;
+  /** When this window joined the live call (the elapsed clock counts from here). */
+  let activeSince: number | undefined;
+  /** When each ringing call first showed up here (the ringing clock; no clock-skew with the peer). */
+  const ringStart = new Map<string, number>();
+  /** Calls I declined: gone from the toast at once, whatever the daemon's push says. */
+  const declined = new Set<string>();
+  let held = false;
+  let clockTimer: ReturnType<typeof setInterval> | undefined;
+  let clocks: { el: HTMLElement; since: number; fmt: (t: string) => string }[] = [];
+  const setHold = deps.setHold ?? ((open: boolean) => setHostedOverlay("call", open));
+  const pillEl = (): HTMLElement | null =>
+    deps.pill !== undefined ? deps.pill : root.ownerDocument.getElementById("call-pill");
   const localVideo = el("video", "call-video call-video--self");
   localVideo.autoplay = true;
   localVideo.muted = true;
@@ -189,7 +184,7 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
   };
 
   async function openMedia(audio: boolean, video: boolean): Promise<MediaStream | undefined> {
-    const copy = video ? PERMISSION_COPY : PERMISSION_COPY_AUDIO;
+    const copy = video ? T.permissionVideo : T.permissionAudio;
     let armed = false;
     try {
       armed = await api.callArmMedia({ audio, video });
@@ -222,7 +217,7 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
   function lost(): void {
     if (active === undefined) return;
     teardown();
-    showBanner(LOST_COPY);
+    showBanner(T.lost);
     render();
   }
 
@@ -269,9 +264,11 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
     cam = camTrack !== undefined;
     localVideo.srcObject = stream;
     active = { call, owner, kind };
-    const held = buffered;
+    minimized = false;
+    activeSince = Date.now();
+    const queued = buffered;
     buffered = [];
-    for (const e of held) onEvent(e);
+    for (const e of queued) onEvent(e);
     startHeartbeat(call);
     sendState();
   }
@@ -306,7 +303,7 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
         if (!r.ok || disposed) {
           stopStream(stream);
           buffered = [];
-          if (!r.ok) setError(ERROR_COPY[r.error]);
+          if (!r.ok) setError(T.errors[r.error]);
           return;
         }
         join(r.call, r.owner, kind, stream);
@@ -315,7 +312,7 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
       const r = await daemonCall(run);
       if (!r.ok) {
         buffered = [];
-        setError(ERROR_COPY[r.error]);
+        setError(T.errors[r.error]);
         return;
       }
       // The call exists now: the daemon's liveness check starts once it connects, which may
@@ -353,6 +350,8 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
     low = false;
     picker = undefined;
     active = undefined;
+    minimized = false;
+    activeSince = undefined;
     buffered = [];
   }
 
@@ -527,11 +526,17 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
     render();
   }
 
+  function forget(call: string): void {
+    views.delete(call);
+    ringStart.delete(call);
+    declined.delete(call);
+  }
+
   function onEvent(e: CallEvent): void {
     if (disposed) return;
     switch (e.type) {
       case "update":
-        if (e.call.phase === "ended") views.delete(e.call.call);
+        if (e.call.phase === "ended") forget(e.call.call);
         else views.set(e.call.call, e.call);
         render();
         return;
@@ -547,10 +552,10 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
         else onSignal(e);
         return;
       case "ended":
-        views.delete(e.call);
+        forget(e.call);
         if (active?.call === e.call) {
           teardown();
-          showBanner(END_COPY[e.reason]);
+          showBanner(T.ended[e.reason]);
         }
         render();
         return;
@@ -617,7 +622,7 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
       picker = await api.callScreenSources();
     } catch {
       picker = undefined;
-      setError("Couldn't list your screens and windows.");
+      setError(T.listFailed);
       return;
     }
     render();
@@ -642,7 +647,7 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
       }
     }
     if (track === undefined) {
-      setError("Couldn't share that screen. Check screen-recording permission.");
+      setError(T.shareFailed);
       return;
     }
     if (active === undefined) {
@@ -660,7 +665,7 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
     }
     if (!r.ok) {
       track.stop();
-      setError(ERROR_COPY[r.error]);
+      setError(T.errors[r.error]);
       return;
     }
     const shared = track;
@@ -674,9 +679,48 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
 
   // ---- rendering (textContent only) ----
 
+  const iso = (name: string): string => `⁨${name}⁩`;
+  const handles = (logins: string[]): string => logins.map((m) => `@${m}`).join(", ");
+
+  /** m:ss, or h:mm:ss past an hour. */
+  const clockText = (ms: number): string => {
+    const total = Math.max(0, Math.floor(ms / 1000));
+    const sec = String(total % 60).padStart(2, "0");
+    const min = Math.floor(total / 60);
+    if (min < 60) return `${min}:${sec}`;
+    return `${Math.floor(min / 60)}:${String(min % 60).padStart(2, "0")}:${sec}`;
+  };
+
+  /** A text node that follows the clock: registered so the one interval can update it. */
+  const clockEl = (
+    className: string,
+    since: number,
+    fmt: (t: string) => string = (t) => t,
+  ): HTMLElement => {
+    const node = el("span", className, fmt(clockText(Date.now() - since)));
+    clocks.push({ el: node, since, fmt });
+    return node;
+  };
+
   const button = (label: string, onClick: () => void, extra = ""): HTMLButtonElement => {
     const b = el("button", `call-btn${extra}`, label);
     b.type = "button";
+    b.addEventListener("click", onClick);
+    return b;
+  };
+
+  /** A round icon-only control; its name is the aria-label (and tooltip). */
+  const control = (
+    glyph: IconName,
+    label: string,
+    onClick: () => void,
+    extra = "",
+  ): HTMLButtonElement => {
+    const b = el("button", `call-ctl${extra}`);
+    b.type = "button";
+    b.setAttribute("aria-label", label);
+    b.title = label;
+    b.append(icon(glyph, 18));
     b.addEventListener("click", onClick);
     return b;
   };
@@ -692,13 +736,12 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
   function strandedBox(v: CallView): HTMLElement {
     const box = el("div", "call-toast");
     box.setAttribute("role", "status");
-    const list = others(v).map((m) => `@${m}`);
-    box.append(el("bdi", "call-toast-title", "In a call on another device"));
-    box.append(el("div", "call-note", list.join(", ")));
+    box.append(el("bdi", "call-toast-title", T.elsewhere));
+    box.append(el("bdi", "call-note", handles(others(v))));
     const actions = el("div", "call-actions");
     actions.append(
       button(
-        "Hang up",
+        T.hangUp,
         () => void api.callHangup({ call: v.call }).catch(noop),
         " call-btn--danger",
       ),
@@ -711,81 +754,195 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
     for (const v of views.values()) {
       if (v.direction !== "in" || v.phase !== "ringing" || v.owner !== undefined) continue;
       if (v.status[v.self] !== "ringing" || v.call === active?.call) continue;
+      if (declined.has(v.call)) continue;
       return v;
     }
     return undefined;
   }
 
+  const busy = (): boolean => pending > 0 || active !== undefined;
+  const acceptCall = (v: CallView): void => {
+    if (busy()) return;
+    void begin(v.kind, () => api.callAccept({ call: v.call }), true);
+  };
+  const declineCall = (v: CallView): void => {
+    declined.add(v.call);
+    void api.callDecline({ call: v.call }).catch(noop);
+    render();
+  };
+
   function toast(v: CallView): HTMLElement {
-    const box = el("div", "call-toast");
+    const box = el("section", "call-toast call-toast--ring");
     box.setAttribute("role", "alertdialog");
-    box.append(el("bdi", "call-toast-title", `@${v.caller} is calling`));
+    box.setAttribute("aria-label", T.toastLabel(iso(`@${v.caller}`)));
+    const head = el("div", "call-toast-head");
+    const av = avatar(v.caller, { size: "lg" });
+    av.classList.add("call-ring");
+    const text = el("div", "call-toast-text");
+    text.append(el("bdi", "call-toast-title", `@${v.caller}`));
+    text.append(el("div", "call-note", v.kind === "video" ? T.incomingVideo : T.incomingVoice));
     const rest = others(v).filter((m) => m !== v.caller);
-    const kind = v.kind === "video" ? "Video call" : "Voice call";
-    box.append(
-      el(
-        "div",
-        "call-note",
-        rest.length > 0 ? `${kind} with ${rest.map((m) => `@${m}`).join(", ")}` : kind,
-      ),
-    );
-    const busy = pending > 0 || active !== undefined;
-    const accept = button(
-      "Accept",
-      () => void begin(v.kind, () => api.callAccept({ call: v.call }), true),
-    );
-    accept.disabled = busy;
-    const decline = button(
-      "Decline",
-      () => void api.callDecline({ call: v.call }).catch(noop),
-      " call-btn--danger",
-    );
-    const actions = el("div", "call-actions");
-    actions.append(accept, decline);
-    box.append(actions);
+    if (rest.length > 0) text.append(el("bdi", "call-note", handles(rest)));
+    const since = ringStart.get(v.call) ?? Date.now();
+    ringStart.set(v.call, since);
+    text.append(clockEl("call-note call-clock", since, T.ringing));
+    head.append(av, text);
+    const accept = button(T.accept, () => acceptCall(v), " call-btn--primary");
+    accept.disabled = busy();
+    const decline = button(T.decline, () => declineCall(v), " call-btn--danger");
+    const actions = el("div", "call-actions call-actions--two");
+    actions.append(decline, accept);
+    const mod = hostPlatform() === "darwin" ? "⌘" : "Ctrl+";
+    box.append(head, actions, el("div", "call-hint", T.keyHint(mod)));
     return box;
   }
 
-  function tile(video: HTMLVideoElement, label: string, note?: string): HTMLElement {
-    const t = el("div", "call-tile");
-    t.append(video, el("bdi", "call-tile-label", label));
-    if (note !== undefined) t.append(el("span", "call-note", note));
+  /** One participant: the video element stays in the tile (it carries the audio) but is hidden while the camera is off. */
+  function tile(
+    login: string,
+    video: HTMLVideoElement,
+    label: string,
+    opts: { showVideo: boolean; notes: string[]; muted: boolean; extra?: string },
+  ): HTMLElement {
+    const t = el(
+      "div",
+      `call-tile${opts.extra ?? ""}${opts.showVideo ? "" : " call-tile--novideo"}`,
+    );
+    video.classList.toggle("call-video--off", !opts.showVideo);
+    t.append(video);
+    if (!opts.showVideo) t.append(avatar(login, { size: "lg" }));
+    const name = el("span", "call-tile-label");
+    name.append(el("bdi", undefined, label));
+    if (opts.muted) {
+      const m = icon("mic-off", 12);
+      m.classList.add("call-muted-icon");
+      m.setAttribute("aria-hidden", "false");
+      m.setAttribute("aria-label", T.muted);
+      name.append(m);
+    }
+    t.append(name);
+    if (opts.notes.length > 0) t.append(el("span", "call-note", opts.notes.join(" · ")));
     return t;
   }
 
   function overlay(a: Active): HTMLElement {
     const v = views.get(a.call);
-    const box = el("div", "call-overlay");
+    const box = el("section", "call-overlay");
     box.setAttribute("role", "dialog");
-    box.setAttribute("aria-label", "Call");
+    box.setAttribute("aria-label", T.windowLabel);
+    box.hidden = minimized;
     const list = v !== undefined ? others(v) : [];
-    box.append(el("bdi", "call-title", list.map((m) => `@${m}`).join(", ")));
-    const grid = el("div", "call-grid");
-    grid.append(tile(localVideo, "You", screenTrack !== undefined ? "sharing screen" : undefined));
+    const sharer = list.find((l) => v?.media[l]?.screen === true && peers.has(l));
+
+    const head = el("div", "call-head");
+    const title = el("span", "call-title", `${T.windowLabel} · `);
+    list.forEach((m, i) => {
+      if (i > 0) title.append(document.createTextNode(", "));
+      title.append(el("bdi", undefined, `@${m}`));
+    });
+    head.append(title, clockEl("call-clock", activeSince ?? Date.now()), el("span", "call-spacer"));
+    if (sharer !== undefined) {
+      head.append(el("span", "call-chip", T.sharing(iso(`@${sharer}`))));
+    } else if (screenTrack !== undefined) {
+      head.append(el("span", "call-chip", T.youSharing));
+    }
+    head.append(
+      control(
+        "minimize",
+        T.minimize,
+        () => {
+          minimized = true;
+          render();
+        },
+        " call-ctl--ghost",
+      ),
+    );
+    box.append(head);
+
+    const body = el("div", sharer !== undefined ? "call-body call-body--stage" : "call-body");
+    const tiles: HTMLElement[] = [];
+    const me = v?.self ?? "";
+    tiles.push(
+      tile(me, localVideo, T.you, {
+        showVideo: cam,
+        notes: [],
+        muted: !mic,
+      }),
+    );
     for (const login of list) {
       const p = peers.get(login);
       const state = v?.status[login];
       if (p !== undefined) {
         const media = v?.media[login];
-        const notes = [
-          p.failed ? "connection failed" : undefined,
-          media?.mic === false ? "muted" : undefined,
-          media?.screen === true ? "sharing screen" : undefined,
-        ].filter((x): x is string => x !== undefined);
-        grid.append(tile(p.video, `@${login}`, notes.length > 0 ? notes.join(" · ") : undefined));
+        const shows = media === undefined ? true : media.cam || media.screen;
+        const isSharer = login === sharer;
+        const notes = [p.failed ? T.connectionFailed : undefined].filter(
+          (x): x is string => x !== undefined,
+        );
+        if (!shows && !isSharer) notes.push(T.cameraOff);
+        if (isSharer) {
+          // The sharer's one video element carries the screen: it goes on the stage.
+          const stage = tile(login, p.video, T.screenOf(`@${login}`), {
+            showVideo: true,
+            notes,
+            muted: false,
+            extra: " call-tile--stage",
+          });
+          body.append(stage);
+          const side = tile(login, el("video", "call-video call-video--off"), `@${login}`, {
+            showVideo: false,
+            notes: [],
+            muted: media?.mic === false,
+          });
+          tiles.push(side);
+        } else {
+          tiles.push(
+            tile(login, p.video, `@${login}`, {
+              showVideo: shows,
+              notes,
+              muted: media?.mic === false,
+            }),
+          );
+        }
       } else if (state === "ringing") {
-        grid.append(el("bdi", "call-member", `@${login} — ringing…`));
+        tiles.push(el("bdi", "call-member", `@${login} — ${T.ringingMember}`));
       } else if (state === "joined") {
-        grid.append(el("bdi", "call-member", `@${login} — connecting…`));
+        tiles.push(el("bdi", "call-member", `@${login} — ${T.connecting}`));
       }
     }
-    box.append(grid);
-    const controls = el("div", "call-actions");
+    const side = el("div", sharer !== undefined ? "call-side" : "call-grid");
+    side.append(...tiles);
+    body.append(side);
+    box.append(body);
+
+    const blocked = sharer !== undefined && screenTrack === undefined;
+    const share = control(
+      "screen",
+      blocked
+        ? T.shareBlocked(iso(`@${sharer}`))
+        : screenTrack !== undefined
+          ? T.stopSharing
+          : T.shareScreen,
+      () => void openPicker(),
+      screenTrack !== undefined ? " call-ctl--on" : "",
+    );
+    share.disabled = blocked;
+    const controls = el("div", "call-controls");
     controls.append(
-      button(mic ? "Mute" : "Unmute", toggleMic),
-      button(cam ? "Camera off" : "Camera on", () => void toggleCam()),
-      button(screenTrack !== undefined ? "Stop sharing" : "Share screen", () => void openPicker()),
-      button("Hang up", hangup, " call-btn--danger"),
+      control(
+        mic ? "mic" : "mic-off",
+        mic ? T.mute : T.unmute,
+        toggleMic,
+        mic ? "" : " call-ctl--off",
+      ),
+      control(
+        cam ? "camera" : "camera-off",
+        cam ? T.cameraOffAction : T.cameraOn,
+        () => void toggleCam(),
+        cam ? "" : " call-ctl--off",
+      ),
+      share,
+      control("phone-off", T.hangUp, hangup, " call-ctl--danger"),
     );
     box.append(controls);
     if (picker !== undefined) box.append(pickerBox(picker));
@@ -794,7 +951,7 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
 
   function pickerBox(sources: ScreenSource[]): HTMLElement {
     const box = el("div", "call-picker");
-    box.append(el("div", "lbl", "Choose what to share"));
+    box.append(el("div", "lbl", T.choose));
     for (const s of sources) {
       const b = el("button", "call-source");
       b.type = "button";
@@ -809,7 +966,7 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
       box.append(b);
     }
     box.append(
-      button("Cancel", () => {
+      button(T.cancel, () => {
         picker = undefined;
         render();
       }),
@@ -817,8 +974,68 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
     return box;
   }
 
+  // ---- the top-bar pill ----
+
+  /** The toast is in the DOM but not on screen (an ancestor hidden, the root hidden...). */
+  const toastHidden = (): boolean =>
+    Boolean(root.hidden) ||
+    (root as { checkVisibility?: () => boolean }).checkVisibility?.() === false;
+
+  const onPillClick = (): void => {
+    if (active !== undefined && minimized) {
+      minimized = false;
+      render();
+      root.querySelector<HTMLElement>(".call-overlay button")?.focus();
+    } else {
+      root.querySelector<HTMLElement>(".call-btn--primary")?.focus();
+    }
+  };
+
+  function renderPill(): void {
+    const pill = pillEl();
+    if (pill === null) return;
+    const ring = active === undefined ? incoming() : undefined;
+    if (active !== undefined && minimized) {
+      const v = views.get(active.call);
+      const list = v !== undefined ? others(v) : [];
+      const since = activeSince ?? Date.now();
+      const now = clockText(Date.now() - since);
+      pill.hidden = false;
+      pill.className = "call-pill";
+      pill.setAttribute("aria-label", T.pillLabel(iso(handles(list)), now));
+      const stack = el("span", "call-pill-avatars");
+      for (const m of list.slice(0, 3)) stack.append(avatar(m, { size: "sm" }));
+      const clock = el("span", "call-pill-clock", now);
+      clocks.push({ el: clock, since, fmt: (t) => t });
+      const mark = icon(mic ? "mic" : "mic-off", 14);
+      mark.classList.add("call-pill-mic");
+      mark.setAttribute("aria-hidden", "false");
+      mark.setAttribute("aria-label", mic ? T.micOn : T.micOff);
+      pill.replaceChildren(icon("phone", 14), stack, clock, mark);
+    } else if (ring !== undefined && toastHidden()) {
+      pill.hidden = false;
+      pill.className = "call-pill call-pill--ringing";
+      pill.setAttribute("aria-label", T.pillRinging(iso(`@${ring.caller}`)));
+      pill.replaceChildren(icon("phone", 14), avatar(ring.caller, { size: "sm" }));
+    } else {
+      pill.hidden = true;
+      pill.replaceChildren();
+    }
+  }
+
+  function tick(): void {
+    for (const c of clocks) c.el.textContent = c.fmt(clockText(Date.now() - c.since));
+    // The toast can be hidden without any call event: look again once a second.
+    const pill = pillEl();
+    if (pill !== null && active === undefined) {
+      const ringing = incoming() !== undefined && toastHidden();
+      if (ringing !== pill.classList.contains("call-pill--ringing")) renderPill();
+    }
+  }
+
   function render(): void {
     if (disposed) return;
+    clocks = [];
     const children: HTMLElement[] = [];
     if (active !== undefined) children.push(overlay(active));
     else {
@@ -829,9 +1046,46 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
     if (error !== undefined) children.push(el("div", "call-error", error));
     if (banner !== undefined) children.push(el("div", "call-banner", banner));
     root.replaceChildren(...children);
+    renderPill();
+    // The native view paints over the DOM: hide it while the toast or the window is up.
+    const want = active !== undefined ? !minimized : incoming() !== undefined;
+    if (want !== held) {
+      held = want;
+      setHold(want);
+    }
+    // One interval while anything on screen counts time; none otherwise.
+    if (clocks.length > 0 && clockTimer === undefined) clockTimer = setInterval(tick, 1000);
+    else if (clocks.length === 0 && clockTimer !== undefined) {
+      clearInterval(clockTimer);
+      clockTimer = undefined;
+    }
   }
 
+  const typing = (n: Element | null): boolean =>
+    n instanceof HTMLElement &&
+    (n.isContentEditable ||
+      n.tagName === "INPUT" ||
+      n.tagName === "TEXTAREA" ||
+      n.tagName === "SELECT");
+
+  /** While ringing: Cmd/Ctrl+Enter accepts, Esc declines (never while typing or under a modal). */
+  const onKey = (e: KeyboardEvent): void => {
+    if (disposed || active !== undefined || e.defaultPrevented) return;
+    const v = incoming();
+    if (v === undefined || hasOpenModal() || typing(root.ownerDocument.activeElement)) return;
+    const mod = hostPlatform() === "darwin" ? e.metaKey : e.ctrlKey;
+    if (e.key === "Enter" && mod) {
+      e.preventDefault();
+      acceptCall(v);
+    } else if (e.key === "Escape" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      e.preventDefault();
+      declineCall(v);
+    }
+  };
+
   const onUnload = (): void => hangup();
+  root.ownerDocument.addEventListener("keydown", onKey);
+  pillEl()?.addEventListener("click", onPillClick);
   deps.host.addEventListener("pagehide", onUnload);
   deps.host.addEventListener("beforeunload", onUnload);
   api.onCall(onEvent);
@@ -852,6 +1106,20 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
       disposed = true;
       stopHeartbeat();
       if (bannerTimer !== undefined) clearTimeout(bannerTimer);
+      if (clockTimer !== undefined) clearInterval(clockTimer);
+      clockTimer = undefined;
+      clocks = [];
+      if (held) {
+        held = false;
+        setHold(false);
+      }
+      root.ownerDocument.removeEventListener("keydown", onKey);
+      pillEl()?.removeEventListener("click", onPillClick);
+      const pill = pillEl();
+      if (pill) {
+        pill.hidden = true;
+        pill.replaceChildren();
+      }
       deps.host.removeEventListener("pagehide", onUnload);
       deps.host.removeEventListener("beforeunload", onUnload);
       root.replaceChildren();

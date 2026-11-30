@@ -21,6 +21,11 @@ export type Modal = {
  */
 const stack: Modal[] = [];
 
+/** Whether any collab modal is open (its keys, not a call's, should win then). */
+export function hasOpenModal(): boolean {
+  return stack.length > 0;
+}
+
 /**
  * `host` is the full-size scrim/sheet element (toggled with `hidden`), `dialog` the element that
  * carries role="dialog". `hostKey` names this modal's hold on the hosted view. `onClose` runs

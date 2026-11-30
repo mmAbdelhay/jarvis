@@ -1,7 +1,7 @@
 // Static icon set for the collab views, copied from design/collab/*.dc.html. Built with
 // createElementNS (never innerHTML); stroke is currentColor so an icon follows its button.
 type Shape = readonly [tag: "path" | "rect" | "circle", attrs: Record<string, string>];
-type Def = { width?: string; shapes: readonly Shape[] };
+type Def = { width?: string; transform?: string; shapes: readonly Shape[] };
 
 const p = (d: string): Shape => ["path", { d }];
 
@@ -68,6 +68,49 @@ const ICONS = {
       ),
     ],
   },
+  mic: {
+    shapes: [
+      ["rect", { x: "9", y: "2", width: "6", height: "12", rx: "3" }],
+      p("M5 10a7 7 0 0 0 14 0M12 17v5"),
+    ],
+  },
+  "mic-off": {
+    shapes: [
+      p(
+        "M2 2l20 20M9 9v3a3 3 0 0 0 5 2.2M15 9.3V5a3 3 0 0 0-5.9-.6M19 10v1a7 7 0 0 1-.6 2.8M5 10a7 7 0 0 0 11.5 5.4M12 18v4",
+      ),
+    ],
+  },
+  camera: {
+    shapes: [
+      ["rect", { x: "2", y: "6", width: "14", height: "12", rx: "2" }],
+      p("m16 10 6-4v12l-6-4"),
+    ],
+  },
+  "camera-off": {
+    shapes: [
+      p(
+        "M2 2l20 20M16 16v1a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h2m4 0h4a2 2 0 0 1 2 2v3.3l6-4.3v12",
+      ),
+    ],
+  },
+  screen: {
+    shapes: [
+      ["rect", { x: "2", y: "3", width: "20", height: "14", rx: "2" }],
+      p("M8 21h8M12 17v4"),
+    ],
+  },
+  "phone-off": {
+    width: "2.2",
+    transform: "rotate(135deg)",
+    shapes: [
+      p(
+        "M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z",
+      ),
+    ],
+  },
+  minimize: { shapes: [p("M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7")] },
+  maximize: { shapes: [p("M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7")] },
 } as const satisfies Record<string, Def>;
 
 export type IconName = keyof typeof ICONS;
@@ -85,6 +128,7 @@ export function icon(name: IconName, size = 16): SVGSVGElement {
   svg.setAttribute("stroke-linecap", "round");
   svg.setAttribute("stroke-linejoin", "round");
   svg.setAttribute("aria-hidden", "true");
+  if (def.transform !== undefined) svg.style.transform = def.transform;
   for (const [tag, attrs] of def.shapes) {
     const node = document.createElementNS(NS, tag);
     for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
