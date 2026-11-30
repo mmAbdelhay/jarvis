@@ -240,7 +240,10 @@ export default function PeopleScreen() {
               <Text style={styles.rowSub} numberOfLines={1}>
                 {row.last === undefined
                   ? t(language, "people.members", { count: String(row.members.length + 1) })
-                  : `${row.last.from}: ${row.last.text}`}
+                  : t(language, "people.lastFrom", {
+                      login: row.last.from,
+                      text: row.last.text,
+                    })}
               </Text>
             </View>
             <Trailing unread={row.unread} at={row.last?.at} />

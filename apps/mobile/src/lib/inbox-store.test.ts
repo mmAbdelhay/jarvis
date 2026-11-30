@@ -1,11 +1,11 @@
 // The shared Inbox badge store against a real RpcClient over a fake transport.
 
 import { encodeMessage, PROTOCOL_VERSION } from "@jarvis/wire";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createFakeClock } from "./clock";
 import type { FakeSocket } from "./fake-transport";
 import { createFakeTransport } from "./fake-transport";
-import { inboxStoreFor } from "./inbox-store";
+import { createInboxStore, inboxStoreFor } from "./inbox-store";
 import type { Credential, Endpoint } from "./rpc-client";
 import { createRpcClient } from "./rpc-client";
 
@@ -95,7 +95,15 @@ describe("inboxStoreFor", () => {
     await answer(socket, "coedit:status", {
       owned: [],
       joined: [],
-      invitations: [{ sid: "s1", owner: "alice", projectKey: "p", files: [], expiresAt: 5 }],
+      invitations: [
+        {
+          sid: "s1",
+          owner: "alice",
+          projectKey: "p",
+          files: [],
+          expiresAt: Date.now() + 3_600_000,
+        },
+      ],
     });
     await answer(socket, "call:status", {
       dnd: false,
@@ -114,5 +122,30 @@ describe("inboxStoreFor", () => {
     await push(socket, "call:event", { type: "ended", call: "x", reason: "missed" });
     expect(reqs(socket, "call:status")).toHaveLength(2);
     off();
+  });
+
+  it("an invitation drops out of the count when it expires", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      let at = 1_000;
+      const { client, socket } = createEnv();
+      const store = createInboxStore({ client, now: () => at });
+      const off = store.subscribe(() => {});
+      await answer(socket, "coedit:status", {
+        owned: [],
+        joined: [],
+        invitations: [
+          { sid: "s1", owner: "alice", projectKey: "p", files: [], expiresAt: 2_000 },
+          { sid: "s2", owner: "bob", projectKey: "p", files: [], expiresAt: 500 },
+        ],
+      });
+      expect(store.get().count).toBe(1);
+      at = 2_000;
+      vi.advanceTimersByTime(1_001);
+      expect(store.get().count).toBe(0);
+      off();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

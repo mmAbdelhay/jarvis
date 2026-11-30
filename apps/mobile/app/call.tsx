@@ -428,7 +428,9 @@ function ActiveCallView(props: {
                 <Avatar login={m.login} size={72} ring={theme.colors.surfaceAlt} />
               )}
               <Text style={styles.chip} numberOfLines={1}>
-                {status === "" ? `@${m.login}` : `@${m.login} · ${status}`}
+                {status === ""
+                  ? `@${m.login}`
+                  : t(language, "call.tileStatus", { login: m.login, status })}
               </Text>
             </View>
           );

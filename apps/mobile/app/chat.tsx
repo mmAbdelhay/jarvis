@@ -23,6 +23,7 @@ import {
   type Transfer,
 } from "@/lib/chat-store";
 import { chatRows, directPeer } from "@/lib/chat-view";
+import { isOnline } from "@/lib/collab-ui";
 import { type CollabState, createCollabStore } from "@/lib/collab-store";
 import { type Language, t } from "@/lib/i18n";
 import { useLanguage } from "@/lib/language-context";
@@ -150,7 +151,7 @@ function ChatScreen() {
       : undefined;
   const memberCount = summary?.members.length ?? 2;
   const peer = directPeer(open, summary, view.self);
-  const online = peer === undefined ? undefined : collabView.presence[peer] === "online";
+  const online = peer === undefined ? undefined : isOnline(collabView.presence, peer);
   const title =
     summary !== undefined
       ? conversationName(summary, view.self)
@@ -294,7 +295,10 @@ function ChatScreen() {
                   </Text>
                   {c.last !== undefined && (
                     <Text style={styles.meta} numberOfLines={1}>
-                      {`@${c.last.from}: ${c.last.text}`}
+                      {t(language, "people.lastFrom", {
+                        login: c.last.from,
+                        text: c.last.text,
+                      })}
                     </Text>
                   )}
                 </View>

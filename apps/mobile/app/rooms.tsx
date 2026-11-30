@@ -5,7 +5,7 @@
 // Creating and joining rooms, room join requests, "Ask my agent", "New task" and "Invite" stay
 // on the laptop (R-A2-2), so there are no such buttons here. Everything is rendered as <Text>.
 
-import { useFocusEffect, useLocalSearchParams } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AppState,
@@ -17,6 +17,7 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Avatar } from "@/components/Avatar";
 import { WidePanel } from "@/components/WidePanel";
 import { WideShell } from "@/components/WideShell";
@@ -42,6 +43,7 @@ import {
 } from "@/lib/room-view";
 import { useRpcClient } from "@/lib/rpc-context";
 import { theme } from "@/lib/theme";
+import { useLayoutClass } from "@/lib/use-layout-class";
 
 export default function RoomsRoute() {
   const language = useLanguage();
@@ -70,6 +72,10 @@ function RoomsScreen() {
   const [segment, setSegment] = useState<Segment>("stream");
   const params = useLocalSearchParams<{ project?: string; room?: string; host?: string }>();
   const routed = useRef<string | undefined>(undefined);
+  const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const wide = useLayoutClass().kind === "wide";
+  const top = wide ? undefined : { paddingTop: insets.top };
 
   useFocusEffect(
     useCallback(() => {
@@ -118,10 +124,27 @@ function RoomsScreen() {
   if (sel === undefined) {
     return (
       <ScrollView
-        style={styles.container}
+        style={[styles.container, top]}
         contentContainerStyle={styles.content}
         refreshControl={refreshControl}
       >
+        {!wide && (
+          <View style={styles.listHead}>
+            {router.canGoBack() && (
+              <TouchableOpacity
+                style={styles.iconButton}
+                accessibilityRole="button"
+                accessibilityLabel={t(language, "common.back")}
+                onPress={() => router.back()}
+              >
+                <Text style={styles.chevron}>‹</Text>
+              </TouchableOpacity>
+            )}
+            <Text style={styles.listTitle} accessibilityRole="header">
+              {t(language, "rooms.title")}
+            </Text>
+          </View>
+        )}
         {errorLine}
         {view.phase !== "ready" && <Text style={styles.meta}>{t(language, "rooms.loading")}</Text>}
         {view.phase === "ready" && !view.unavailable && view.rooms.length === 0 && (
@@ -205,7 +228,7 @@ function RoomsScreen() {
   const cols = taskColumns(view.tasks);
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, top]}>
       <View style={styles.head}>
         <TouchableOpacity
           style={styles.iconButton}
@@ -229,10 +252,12 @@ function RoomsScreen() {
             <Text style={styles.meta} numberOfLines={1}>
               {sel.host === undefined
                 ? t(language, "rooms.hostedByYou")
-                : `${t(language, "rooms.hostedByLine", { host: sel.host })} · ${t(
-                    language,
-                    readOnly ? "rooms.hostOffline" : "rooms.hostOnline",
-                  )}`}
+                : view.status === "not-allowed"
+                  ? t(language, "rooms.banner.notAllowed", { host: sel.host })
+                  : `${t(language, "rooms.hostedByLine", { host: sel.host })} · ${t(
+                      language,
+                      view.status === "host-offline" ? "rooms.hostOffline" : "rooms.hostOnline",
+                    )}`}
             </Text>
           </View>
         </View>
@@ -484,6 +509,8 @@ const styles = StyleSheet.create({
     paddingStart: 4,
     paddingEnd: 6,
   },
+  listHead: { flexDirection: "row", alignItems: "center", gap: 4, marginStart: -10 },
+  listTitle: { color: theme.colors.text, fontFamily: theme.font.bold, fontSize: 26 },
   iconButton: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
   chevron: { color: theme.colors.text, fontSize: 26 },
   headTitle: { color: theme.colors.text, fontFamily: theme.font.bold, fontSize: 16 },

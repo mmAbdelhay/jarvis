@@ -24,14 +24,27 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
 
 const CHANNELS = ["collab:update", "work:update", "coedit:update", "call:event"] as const;
 
-export function createInboxStore(deps: { client: RpcClient }): InboxStore {
+/** setTimeout's longest delay; a later expiry is re-checked when this one fires. */
+const MAX_DELAY = 2_147_483_647;
+
+export function createInboxStore(deps: { client: RpcClient; now?: () => number }): InboxStore {
+  const now = deps.now ?? Date.now;
   const listeners = new Set<(view: InboxView) => void>();
   let view: InboxView = { requests: [], cards: [], invitations: [], history: [], count: 0 };
   let teardown: (() => void) | undefined;
+  let expiry: ReturnType<typeof setTimeout> | undefined;
 
   function setView(patch: Partial<InboxSources & { history: CallHistoryRow[] }>): void {
     const next = { ...view, ...patch };
-    view = { ...next, count: inboxCount(next) };
+    const at = now();
+    view = { ...next, count: inboxCount(next, at) };
+    // Recount when the next open invitation expires (it drops out of the count).
+    if (expiry !== undefined) clearTimeout(expiry);
+    expiry = undefined;
+    const soonest = Math.min(...next.invitations.map((i) => i.expiresAt).filter((e) => e > at));
+    if (Number.isFinite(soonest) && teardown !== undefined) {
+      expiry = setTimeout(() => setView({}), Math.min(soonest - at + 1, MAX_DELAY));
+    }
     for (const listener of [...listeners]) listener(view);
   }
 
@@ -112,6 +125,8 @@ export function createInboxStore(deps: { client: RpcClient }): InboxStore {
         if (listeners.size === 0 && teardown !== undefined) {
           const stop = teardown;
           teardown = undefined;
+          if (expiry !== undefined) clearTimeout(expiry);
+          expiry = undefined;
           stop();
         }
       };

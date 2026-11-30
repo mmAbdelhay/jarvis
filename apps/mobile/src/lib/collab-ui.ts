@@ -52,3 +52,13 @@ export function dayLabel(at: number, nowMs: number, language: Language): string 
 export function dayTime(at: number, nowMs: number, language: Language): string {
   return `${dayLabel(at, nowMs, language)} ${hhmm(at)}`;
 }
+
+/** Presence for `login`, matched case-insensitively (GitHub logins are). */
+export function isOnline(
+  presence: Readonly<Record<string, "online" | "offline">>,
+  login: string,
+): boolean {
+  const key = login.toLowerCase();
+  for (const [k, v] of Object.entries(presence)) if (k.toLowerCase() === key) return v === "online";
+  return false;
+}

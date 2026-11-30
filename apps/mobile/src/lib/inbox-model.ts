@@ -27,13 +27,21 @@ const LISTED = new Set<WorkCard["state"]>([
   "applying",
 ]);
 
+/** Invitations still open at `now` (an expired one can no longer be joined). */
+export function liveInvitations(
+  invitations: readonly CoeditInvitationView[],
+  now: number,
+): CoeditInvitationView[] {
+  return invitations.filter((i) => i.expiresAt > now);
+}
+
 /** Missed calls are listed but not counted: call history has no "seen" mark, so a count of
  *  them could never go back to zero. */
-export function inboxCount(s: InboxSources): number {
+export function inboxCount(s: InboxSources, now: number): number {
   return (
     s.requests.length +
     s.cards.filter((c) => ACTIONABLE.has(c.state) && !isRefusedEdit(c)).length +
-    s.invitations.length
+    liveInvitations(s.invitations, now).length
   );
 }
 
@@ -53,18 +61,17 @@ export type EditGate =
   | { kind: "refused" }
   | { kind: "loading" }
   | { kind: "truncated" }
-  | { kind: "needs-ack" }
-  | { kind: "ready"; confirmSensitive: boolean };
+  | { kind: "laptop-only" }
+  | { kind: "ready" };
 
-/** Whether Apply may be pressed. A sensitive edit needs the explicit "I read the change"
- *  toggle (`ack`), and then goes out with `confirmSensitive: true`. */
-export function editGate(card: WorkCard, body: WorkBody | undefined, ack: boolean): EditGate {
+/** Whether Apply may be offered. A sensitive edit is applied only on the laptop (it refuses
+ *  one approved from the phone with `sensitive-desktop-only`), so the phone never offers it. */
+export function editGate(card: WorkCard, body: WorkBody | undefined): EditGate {
   if (isRefusedEdit(card)) return { kind: "refused" };
+  if ((card.sensitive?.length ?? 0) > 0) return { kind: "laptop-only" };
   if (body?.diff === undefined) return { kind: "loading" };
   if (diffLines(body.diff).truncated) return { kind: "truncated" };
-  const sensitive = (card.sensitive?.length ?? 0) > 0;
-  if (sensitive && !ack) return { kind: "needs-ack" };
-  return { kind: "ready", confirmSensitive: sensitive };
+  return { kind: "ready" };
 }
 
 const MISSED_OUTCOMES = new Set<CallHistoryRow["outcome"]>([
@@ -84,7 +91,10 @@ export type InboxItem =
 export const MAX_CALL_ITEMS = 5;
 
 /** Every Inbox row, newest first. */
-export function inboxItems(s: InboxSources & { history: readonly CallHistoryRow[] }): InboxItem[] {
+export function inboxItems(
+  s: InboxSources & { history: readonly CallHistoryRow[] },
+  now: number,
+): InboxItem[] {
   const items: InboxItem[] = [];
   for (const r of s.requests) {
     items.push({ kind: "request", key: `r:${r.login}`, at: r.receivedAt, request: r });
@@ -96,7 +106,7 @@ export function inboxItems(s: InboxSources & { history: readonly CallHistoryRow[
       items.push({ kind: "edit", key: `w:${c.id}`, at: c.at, card: c, refused });
     else items.push({ kind: "agent", key: `w:${c.id}`, at: c.at, card: c });
   }
-  for (const i of s.invitations) {
+  for (const i of liveInvitations(s.invitations, now)) {
     items.push({ kind: "invite", key: `i:${i.sid}`, at: i.expiresAt, invitation: i });
   }
   let calls = 0;

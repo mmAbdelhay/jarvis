@@ -4,6 +4,7 @@
 
 import type { Contact } from "@jarvis/core";
 import type { ChatSummary } from "./chat-store";
+import { isOnline } from "./collab-ui";
 import type { IncomingRequest, Presence } from "./collab-store";
 import type { ProjectRooms, RoomStatus } from "./rooms-store";
 
@@ -88,7 +89,7 @@ export function peopleSections(input: {
       login: c.login,
       displayLogin: c.displayLogin,
       ...(c.name === undefined ? {} : { name: c.name }),
-      online: input.presence[c.login] === "online",
+      online: isOnline(input.presence, c.login),
       projects: projectsOf.get(key) ?? [],
       pending: c.state === "pending-outgoing",
       ...(conv === undefined ? {} : { conv: conv.id }),

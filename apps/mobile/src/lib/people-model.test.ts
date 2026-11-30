@@ -61,6 +61,18 @@ describe("peopleSections", () => {
     self: "me",
   };
 
+  it("matches presence case-insensitively", () => {
+    const s = peopleSections({
+      ...input,
+      contacts: [contact("Bob"), contact("sara")],
+      presence: { bob: "online", SARA: "online" } as const,
+    });
+    expect(s.direct.map((d) => [d.login, d.online])).toEqual([
+      ["Bob", true],
+      ["sara", true],
+    ]);
+  });
+
   it("splits Direct, Groups and Rooms, and drops blocked and incoming", () => {
     const s = peopleSections(input);
     expect(s.direct.map((d) => d.login)).toEqual(["bob", "alice", "sara"]);

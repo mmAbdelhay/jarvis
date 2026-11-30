@@ -87,8 +87,7 @@ export type WorkStore = {
   open(): void;
   close(): void;
   refresh(): void;
-  /** `confirmSensitive`: the owner ticked "I read the change" for a sensitive edit. */
-  approve(id: string, opts?: { confirmSensitive?: boolean }): Promise<void>;
+  approve(id: string): Promise<void>;
   reject(id: string): Promise<void>;
   /** Sends the reply revision on screen; refused locally when it is not the card's current one. */
   sendReply(id: string): Promise<void>;
@@ -481,12 +480,7 @@ export function createWorkStore(deps: { client: RpcClient; appState?: AppStateLi
     refresh() {
       if (attached) load();
     },
-    approve: (id, opts) =>
-      act(
-        "work:approve",
-        id,
-        opts?.confirmSensitive === true ? { id, confirmSensitive: true } : { id },
-      ),
+    approve: (id) => act("work:approve", id, { id }),
     reject: (id) => act("work:reject", id, { id }),
     sendReply(id) {
       const card = state.cards.find((c) => c.id === id);

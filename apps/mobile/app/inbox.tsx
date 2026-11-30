@@ -1,6 +1,6 @@
 // The Inbox (Phone-Inbox.dc.html): everything waiting for the owner, one card each — connect
-// requests (Approve/Decline), proposed edits (review the diff; a sensitive one needs the
-// explicit "I read the change" toggle before Apply; a .git edit is shown refused, with no
+// requests (Approve/Decline), proposed edits (review the diff; a sensitive one is applied
+// only on the laptop, so it has Reject but no Apply; a .git edit is shown refused, with no
 // Apply), messages to the agent, live-session invitations (joining stays on the laptop) and
 // missed calls. Every name, title, path and message is a contact's text, shown in <Text>.
 
@@ -11,11 +11,11 @@ import {
   RefreshControl,
   ScrollView,
   StyleSheet,
-  Switch,
   Text,
   TouchableOpacity,
   View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Avatar } from "@/components/Avatar";
 import { WidePanel } from "@/components/WidePanel";
 import { WideShell } from "@/components/WideShell";
@@ -23,11 +23,12 @@ import { END_KEY } from "@/lib/call-store";
 import { dayTime } from "@/lib/collab-ui";
 import { type CollabState, createCollabStore } from "@/lib/collab-store";
 import { type Language, t } from "@/lib/i18n";
-import { editGate, type InboxItem, inboxCount, inboxItems } from "@/lib/inbox-model";
+import { editGate, type InboxItem, inboxItems } from "@/lib/inbox-model";
 import { useLanguage } from "@/lib/language-context";
 import { useRpcClient } from "@/lib/rpc-context";
 import { theme } from "@/lib/theme";
 import { useInbox } from "@/lib/use-inbox";
+import { useLayoutClass } from "@/lib/use-layout-class";
 import { diffLines } from "@/lib/work-diff";
 import {
   createWorkStore,
@@ -60,6 +61,8 @@ function InboxScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [now, setNow] = useState(Date.now());
   const { refresh: refreshInbox } = inbox;
+  const insets = useSafeAreaInsets();
+  const wide = useLayoutClass().kind === "wide";
 
   useFocusEffect(
     useCallback(() => {
@@ -89,18 +92,22 @@ function InboxScreen() {
     setTimeout(() => setRefreshing(false), 250);
   }, [collab, work, refreshInbox]);
 
-  const sources = {
-    requests: collabView.requests,
-    cards: workView.cards,
-    invitations: inbox.invitations,
-  };
-  const count = inboxCount(sources);
-  const items = inboxItems({ ...sources, history: inbox.history });
+  // The header shows the shared store's count, the same number as the People tab badge.
+  const count = inbox.count;
+  const items = inboxItems(
+    {
+      requests: collabView.requests,
+      cards: workView.cards,
+      invitations: inbox.invitations,
+      history: inbox.history,
+    },
+    now,
+  );
   const error = collabView.requestError ?? workView.error;
 
   return (
     <ScrollView
-      style={styles.container}
+      style={[styles.container, wide ? undefined : { paddingTop: insets.top }]}
       contentContainerStyle={styles.content}
       refreshControl={
         <RefreshControl
@@ -111,6 +118,16 @@ function InboxScreen() {
       }
     >
       <View style={styles.head}>
+        {!wide && router.canGoBack() && (
+          <TouchableOpacity
+            style={styles.back}
+            accessibilityRole="button"
+            accessibilityLabel={t(language, "common.back")}
+            onPress={() => router.back()}
+          >
+            <Text style={styles.backIcon}>‹</Text>
+          </TouchableOpacity>
+        )}
         <Text style={styles.title} accessibilityRole="header">
           {t(language, "inbox.title")}
         </Text>
@@ -268,9 +285,8 @@ function EditItem(props: {
 }) {
   const { card, language } = props;
   const [open, setOpen] = useState(false);
-  const [ack, setAck] = useState(false);
   const sensitive = (card.sensitive?.length ?? 0) > 0;
-  const gate = editGate(card, props.body, ack);
+  const gate = editGate(card, props.body);
   const diff = props.body?.diff === undefined ? undefined : diffLines(props.body.diff);
   const files = card.paths?.length ?? 0;
   const kind = props.refused
@@ -286,8 +302,13 @@ function EditItem(props: {
       />
       <Text style={styles.strong}>{card.title ?? t(language, "inbox.untitledEdit")}</Text>
       <Text style={styles.small}>
-        @{card.login} · <Text style={styles.mono}>{card.projectName}</Text> ·{" "}
-        {t(language, files === 1 ? "inbox.file1" : "inbox.files", { count: String(files) })}
+        {t(language, "inbox.editMeta", {
+          login: card.login,
+          project: card.projectName,
+          files: t(language, files === 1 ? "inbox.file1" : "inbox.files", {
+            count: String(files),
+          }),
+        })}
         {!props.refused && (
           <Text style={styles.link} accessibilityRole="button" onPress={() => setOpen((v) => !v)}>
             {" · "}
@@ -334,30 +355,18 @@ function EditItem(props: {
           {card.detail}
         </Text>
       )}
-      {card.state === "pending" && !props.refused && sensitive && (
-        <View style={styles.ack}>
-          <Switch
-            value={ack}
-            onValueChange={setAck}
-            accessibilityLabel={t(language, "inbox.ack")}
-            trackColor={{ true: theme.colors.warning, false: theme.colors.border }}
-          />
-          <Text style={styles.ackText}>{t(language, "inbox.ack")}</Text>
-        </View>
+      {card.state === "pending" && gate.kind === "laptop-only" && (
+        <Text style={styles.error}>{t(language, "work.sensitiveLaptop")}</Text>
       )}
       {card.state === "pending" && (
         <Actions>
-          {!props.refused && (
+          {gate.kind !== "refused" && gate.kind !== "laptop-only" && (
             <Btn
               good
               label={t(language, "work.apply")}
               disabled={props.busy || gate.kind !== "ready"}
               onPress={() => {
-                if (gate.kind !== "ready") return;
-                void props.work.approve(
-                  card.id,
-                  gate.confirmSensitive ? { confirmSensitive: true } : undefined,
-                );
+                if (gate.kind === "ready") void props.work.approve(card.id);
               }}
             />
           )}
@@ -389,7 +398,7 @@ function AgentItem(props: {
     <Card login={card.login}>
       <Kind text={t(language, "inbox.kind.agent")} />
       <Text style={styles.small}>
-        @{card.login} · <Text style={styles.mono}>{card.projectName}</Text>
+        {t(language, "inbox.agentMeta", { login: card.login, project: card.projectName })}
       </Text>
       {body?.text !== undefined && (
         <Text selectable style={styles.quote}>
@@ -487,7 +496,9 @@ function Btn(props: { label: string; onPress(): void; disabled: boolean; good?: 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: theme.colors.ground },
   content: { paddingHorizontal: 12, paddingBottom: 24, gap: 10 },
-  head: { paddingHorizontal: 4, paddingTop: 18, paddingBottom: 8 },
+  head: { paddingHorizontal: 4, paddingTop: 10, paddingBottom: 8 },
+  back: { width: 44, height: 44, marginStart: -10, alignItems: "center", justifyContent: "center" },
+  backIcon: { color: theme.colors.text, fontSize: 28, lineHeight: 30 },
   title: {
     color: theme.colors.text,
     fontFamily: theme.font.bold,
@@ -522,7 +533,6 @@ const styles = StyleSheet.create({
     fontSize: 12,
     marginTop: 6,
   },
-  mono: { fontFamily: theme.font.mono },
   link: { color: theme.colors.accentText, fontFamily: theme.font.bold },
   time: { color: theme.colors.textDim, fontFamily: theme.font.mono, fontSize: 11.5 },
   error: { color: theme.colors.danger, fontFamily: theme.font.body, fontSize: 12.5 },
@@ -544,8 +554,6 @@ const styles = StyleSheet.create({
   diffMeta: { color: theme.colors.textDim, fontFamily: theme.font.mono, fontSize: 12 },
   add: { color: theme.colors.success },
   del: { color: theme.colors.danger },
-  ack: { flexDirection: "row", alignItems: "center", gap: 10, marginTop: 10 },
-  ackText: { color: theme.colors.text, fontFamily: theme.font.semibold, fontSize: 14, flex: 1 },
   actions: { flexDirection: "row", gap: 8, marginTop: 10 },
   btn: {
     flex: 1,

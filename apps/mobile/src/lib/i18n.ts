@@ -1597,9 +1597,9 @@ export const STRINGS = {
   "people.online": { en: "online", ar: "متصل" },
   "people.offline": { en: "offline", ar: "غير متصل" },
   "people.pending": { en: "waiting for them to approve", ar: "بانتظار موافقته" },
-  "people.you": { en: "You: {text}", ar: "أنت: {text}" },
+  "people.you": { en: "You: {text}", ar: "أنت: \u2068{text}\u2069" },
   "people.members": { en: "{count} members", ar: "{count} أعضاء" },
-  "people.hostedBy": { en: "hosted by @{host}", ar: "يستضيفها @{host}" },
+  "people.hostedBy": { en: "hosted by @{host}", ar: "يستضيفها \u2066@{host}\u2069" },
   "people.hostedHere": { en: "hosted on this laptop", ar: "مستضافة على هذا الحاسوب" },
   "people.hostOffline": { en: "host offline", ar: "المضيف غير متصل" },
   "people.request1": { en: "1 connect request is waiting", ar: "طلب اتصال واحد بالانتظار" },
@@ -1646,7 +1646,6 @@ export const STRINGS = {
     en: "Refused: this edit touches the .git folder, so it can't be applied.",
     ar: "مرفوض: هذا التعديل يمس مجلد .git لذا لا يمكن تطبيقه.",
   },
-  "inbox.ack": { en: "I read the change", ar: "قرأتُ التغيير" },
   "inbox.letAgentAnswer": { en: "Let agent answer", ar: "دع الوكيل يجيب" },
   "inbox.invite": {
     en: "@{login} invited you to edit {project}",
@@ -1703,6 +1702,20 @@ export const STRINGS = {
   "rooms.col.doing": { en: "Doing", ar: "قيد العمل" },
   "rooms.col.todo": { en: "To do", ar: "للتنفيذ" },
   "rooms.col.done": { en: "Done", ar: "منجز" },
+  // Review fix round 1: logins and contact text joined through templates, isolated in ar.
+  "people.lastFrom": { en: "@{login}: {text}", ar: "\u2066@{login}\u2069: \u2068{text}\u2069" },
+  "inbox.editMeta": {
+    en: "@{login} · {project} · {files}",
+    ar: "\u2066@{login}\u2069 · في \u2068{project}\u2069 · {files}",
+  },
+  "inbox.agentMeta": {
+    en: "@{login} · {project}",
+    ar: "\u2066@{login}\u2069 · في \u2068{project}\u2069",
+  },
+  "call.tileStatus": {
+    en: "@{login} · {status}",
+    ar: "\u2066@{login}\u2069 · {status}",
+  },
 } as const satisfies Record<string, Record<Language, string>>;
 
 export type MessageKey = keyof typeof STRINGS;
