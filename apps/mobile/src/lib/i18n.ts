@@ -26,6 +26,7 @@ export const STRINGS = {
   },
   "nav.voice": { en: "Voice", ar: "الصوت" },
   "nav.workspace": { en: "Workspace", ar: "مساحة العمل" },
+  "nav.people": { en: "People", ar: "الأشخاص" },
   // The wide shell's top bar (desktop renderer's "N running" pill).
   "shell.running": { en: "{count} running", ar: "{count} قيد التشغيل" },
   "conn.connected": { en: "Connected", ar: "متصل" },
@@ -1585,6 +1586,39 @@ export const STRINGS = {
     en: "Log out of Jarvis in this browser? You'll need your password to unlock it again.",
     ar: "تسجيل الخروج من Jarvis في هذا المتصفح؟ ستحتاج إلى كلمة المرور لفتح القفل مجددًا.",
   },
+  // People tab (design/collab/Phone-People.dc.html).
+  "people.title": { en: "People", ar: "الأشخاص" },
+  "people.search": { en: "Search people and rooms", ar: "ابحث عن الأشخاص والغرف" },
+  "people.direct": { en: "Direct", ar: "مباشر" },
+  "people.groups": { en: "Groups", ar: "المجموعات" },
+  "people.rooms": { en: "Rooms", ar: "الغرف" },
+  "people.add": { en: "Add person", ar: "أضف شخصًا" },
+  "people.inbox": { en: "Inbox", ar: "الوارد" },
+  "people.openInbox": { en: "Open Inbox", ar: "افتح الوارد" },
+  "people.online": { en: "online", ar: "متصل" },
+  "people.offline": { en: "offline", ar: "غير متصل" },
+  "people.pending": { en: "waiting for them to approve", ar: "بانتظار موافقته" },
+  "people.you": { en: "You: {text}", ar: "أنت: {text}" },
+  "people.members": { en: "{count} members", ar: "{count} أعضاء" },
+  "people.hostedBy": { en: "hosted by @{host}", ar: "يستضيفها @{host}" },
+  "people.hostedHere": { en: "hosted on this laptop", ar: "مستضافة على هذا الحاسوب" },
+  "people.hostOffline": { en: "host offline", ar: "المضيف غير متصل" },
+  "people.request1": { en: "1 connect request is waiting", ar: "طلب اتصال واحد بالانتظار" },
+  "people.requests": {
+    en: "{count} connect requests are waiting",
+    ar: "{count} طلبات اتصال بالانتظار",
+  },
+  "people.signedOut": {
+    en: "Sign in to GitHub on your laptop to chat with people.",
+    ar: "سجّل الدخول إلى GitHub على حاسوبك للدردشة مع الأشخاص.",
+  },
+  "people.openCollab": { en: "Open Collaboration", ar: "افتح التعاون" },
+  "people.noContacts": {
+    en: "No people yet. Add someone with their invite link.",
+    ar: "لا يوجد أشخاص بعد. أضف شخصًا برابط دعوته.",
+  },
+  "people.noMatch": { en: "Nothing matches “{query}”.", ar: "لا شيء يطابق «{query}»." },
+  "people.loading": { en: "Loading…", ar: "جارٍ التحميل…" },
 } as const satisfies Record<string, Record<Language, string>>;
 
 export type MessageKey = keyof typeof STRINGS;
