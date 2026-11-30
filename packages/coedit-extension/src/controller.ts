@@ -162,6 +162,22 @@ type Unsynced = {
   lastAt?: number;
   batch?: string[];
   timer?: ReturnType<typeof setTimeout>;
+  /** Why the text could not be shared, for the warning shown when its editor is created
+   *  (default: the shared document was rebuilt). */
+  note?: string;
+};
+
+/** A second document of a bound file (the same real file under another path, such as a
+ *  symlinked project root): VS Code keeps it apart from the bound one, so what the user types
+ *  into it cannot be shared. Its text is kept aside instead (`keepStray`), never dropped. */
+type Stray = {
+  sid: string;
+  rel: string;
+  /** The bound copy, named in the warning. */
+  live: string;
+  timer?: ReturnType<typeof setTimeout>;
+  /** The text last kept aside. */
+  kept?: string;
 };
 
 type Rebase = {
@@ -255,6 +271,7 @@ export function createController(vscode: VscodeApi, deps: ControllerDeps): Contr
   const autoSaveWarned = new Set<string>();
   const reasm = createReassembler();
   const unsynced = new Map<string, Unsynced>();
+  const strays = new Map<TextDocument, Stray>();
   let lastFileTs = 0;
   const gens = new Map<string, number>();
   /** `${key}\0${g}`: generations gone whose unconfirmed text is accounted for (carried by the
@@ -344,6 +361,9 @@ export function createController(vscode: VscodeApi, deps: ControllerDeps): Contr
     const k = keyOf(session.sid, rel);
     const at = realOf(doc.uri.fsPath);
     if (bindings.has(k) || byPath.has(at)) return;
+    // A copy the user typed into while another one was live: its text goes aside before the
+    // shared text replaces it.
+    dropStray(doc, true);
     const g = (gens.get(k) ?? 0) + 1;
     gens.set(k, g);
     const b: Binding = {
@@ -488,11 +508,19 @@ export function createController(vscode: VscodeApi, deps: ControllerDeps): Contr
     });
   }
 
+  /** The open documents of `rel` (one file may be open under several paths, through a
+   *  symlink), the ones the user sees first. */
+  function openCopies(session: EditorSession, rel: string): TextDocument[] {
+    const docs = vscode.workspace.textDocuments.filter(
+      (d) => !d.isClosed && isFileOf(session, rel, d),
+    );
+    const seen = new Set(vscode.window.visibleTextEditors.map((e) => e.document));
+    return [...docs.filter((d) => seen.has(d)), ...docs.filter((d) => !seen.has(d))];
+  }
+
   function bindOpen(session: EditorSession): void {
     for (const rel of session.files) {
-      const doc = vscode.workspace.textDocuments.find(
-        (d) => !d.isClosed && isFileOf(session, rel, d),
-      );
+      const doc = openCopies(session, rel)[0];
       if (doc !== undefined) bind(session, rel, doc);
     }
   }
@@ -509,7 +537,13 @@ export function createController(vscode: VscodeApi, deps: ControllerDeps): Contr
         continue;
       }
       try {
-        const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(abs));
+        // The copy already open (bound, or under the workspace's own path for the file) is the
+        // one opened and shown: opening the session's real path again would make a second
+        // document of the same file that cannot be bound, and the user would type into it.
+        const bound = bindings.get(keyOf(session.sid, rel))?.doc;
+        const doc =
+          (bound !== undefined && !bound.isClosed ? bound : openCopies(session, rel)[0]) ??
+          (await vscode.workspace.openTextDocument(vscode.Uri.file(abs)));
         const current = sessions.get(session.sid);
         if (current !== undefined) bind(current, rel, doc);
         if (first) {
@@ -670,13 +704,14 @@ export function createController(vscode: VscodeApi, deps: ControllerDeps): Contr
     keepUnsyncedAt(b.session.sid, b.rel, text);
   }
 
-  function keepUnsyncedAt(sid: string, rel: string, text: string): void {
+  function keepUnsyncedAt(sid: string, rel: string, text: string, note?: string): void {
     const k = keyOf(sid, rel);
     let u = unsynced.get(k);
     if (u === undefined) {
       u = { chain: Promise.resolve() };
       unsynced.set(k, u);
     }
+    if (note !== undefined) u.note = note;
     const entry = u;
     const snapshot = `----- Your text of ${rel}, not shared (${new Date().toISOString()}) -----\n${text}`;
     const t = Date.now();
@@ -789,12 +824,14 @@ export function createController(vscode: VscodeApi, deps: ControllerDeps): Contr
       return;
     }
     if (fresh) {
-      void vscode.window.showWarningMessage(
+      const why =
+        u.note ??
         `Jarvis could not put your latest edits to ${rel} back after the shared document was ` +
-          `rebuilt: it changed meanwhile. The shared text is kept; your text is in ` +
-          `"${u.path}", unsaved.`,
-        { modal: false },
-      );
+          "rebuilt: it changed meanwhile. The shared text is kept;";
+      u.note = undefined;
+      void vscode.window.showWarningMessage(`${why} your text is in "${u.path}", unsaved.`, {
+        modal: false,
+      });
     }
     try {
       await vscode.window.showTextDocument(u.doc as TextDocument, { preview: false });
@@ -1007,7 +1044,11 @@ export function createController(vscode: VscodeApi, deps: ControllerDeps): Contr
 
   function onChange(doc: TextDocument, changes: readonly TextDocumentContentChangeEvent[]): void {
     const b = byPath.get(realOf(doc.uri.fsPath));
-    if (b === undefined || b.doc !== doc || b.dead || changes.length === 0) return;
+    if (b === undefined || b.dead || changes.length === 0) return;
+    if (b.doc !== doc) {
+      if (doc.uri.scheme === "file" && !doc.isClosed) strayEdit(b, doc);
+      return;
+    }
     const text = doc.getText();
     if (b.inFlight && text === b.inFlight.expected) {
       commit(b);
@@ -1030,6 +1071,46 @@ export function createController(vscode: VscodeApi, deps: ControllerDeps): Contr
     if (yt.toString() !== text) replaceLocal(b, text);
     render(b);
     scheduleFlush(b);
+  }
+
+  /** The user typed into a second copy of the bound file `b`: it is not live, so its text is
+   *  kept aside (the latest one, at most once per `unsyncedEvery`) rather than dropped. */
+  function strayEdit(b: Binding, doc: TextDocument): void {
+    let s = strays.get(doc);
+    if (s === undefined) {
+      s = { sid: b.session.sid, rel: b.rel, live: b.doc.uri.fsPath };
+      strays.set(doc, s);
+    }
+    const entry = s;
+    clearTimeout(entry.timer);
+    entry.timer = setTimeout(() => keepStray(doc, entry), unsyncedEvery);
+  }
+
+  function keepStray(doc: TextDocument, s: Stray): void {
+    clearTimeout(s.timer);
+    s.timer = undefined;
+    const text = doc.getText();
+    // Nothing of the user's own: the copy holds what is shared (or what was kept already).
+    const live = bindings.get(keyOf(s.sid, s.rel));
+    if (text === s.kept || (live !== undefined && text === live.doc.getText())) return;
+    s.kept = text;
+    log(`kept aside edits made in a copy of ${s.rel} that is not live`);
+    keepUnsyncedAt(
+      s.sid,
+      s.rel,
+      text,
+      `${s.rel} is open twice (under two paths); only ${s.live} is live. What you typed in ` +
+        "the other copy was not shared;",
+    );
+  }
+
+  /** Forgets a second copy (closed, or about to be bound), keeping its text aside first. */
+  function dropStray(doc: TextDocument, keep: boolean): void {
+    const s = strays.get(doc);
+    if (s === undefined) return;
+    strays.delete(doc);
+    if (keep && s.timer !== undefined) keepStray(doc, s);
+    clearTimeout(s.timer);
   }
 
   function onSelection(editor: TextEditor): void {
@@ -1282,8 +1363,13 @@ export function createController(vscode: VscodeApi, deps: ControllerDeps): Contr
     }),
     vscode.workspace.onDidCloseTextDocument((doc) => {
       reportOpen();
+      dropStray(doc, true);
       const b = byPath.get(realOf(doc.uri.fsPath));
-      if (b !== undefined && b.doc === doc) unbind(b, true);
+      if (b === undefined || b.doc !== doc) return;
+      unbind(b, true);
+      // Another copy of the file still open (under another path) becomes the live one.
+      const s = sessions.get(b.session.sid);
+      if (s !== undefined) bindOpen(s);
     }),
     vscode.workspace.onWillSaveTextDocument(onWillSave),
     vscode.workspace.onDidSaveTextDocument((doc) => void onDidSave(doc)),
@@ -1312,6 +1398,7 @@ export function createController(vscode: VscodeApi, deps: ControllerDeps): Contr
     },
     dispose() {
       dropAll();
+      for (const doc of [...strays.keys()]) dropStray(doc, true);
       flushBatches();
       waitNote?.dispose();
       disposed = true;

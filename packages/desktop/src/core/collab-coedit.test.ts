@@ -2683,3 +2683,94 @@ describe("coedit: fix round 6 (binding generations, lost text)", () => {
     expect(bob.of("ack")).toEqual([]);
   });
 });
+
+describe("coedit: a participant's first edit (live run, symlinked checkout)", () => {
+  // Bob's code-server is rooted at his project's configured path, which goes through a symlink,
+  // and has README.md open under it; his daemon names the session by the real path. Joining
+  // auto-opened the file again by its real path: a second document the extension could not bind,
+  // shown to Bob. His first line went nowhere, with no notice, and stayed only in his buffer.
+  it("reaches the owner's doc and disk, and nothing is set aside", async () => {
+    const ext = "../../../coedit-extension/src/";
+    const { createController } = (await import(/* @vite-ignore */ `${ext}controller.ts`)) as {
+      createController(api: unknown, deps: object): { message(t: string): void; connected(): void };
+    };
+    const { fakeVscode } = (await import(/* @vite-ignore */ `${ext}fake-vscode.ts`)) as {
+      fakeVscode(o: object): {
+        api: unknown;
+        docs: { uri: { scheme: string; fsPath: string }; getText(): string }[];
+        editors: { document: { getText(): string } }[];
+        open(path: string, text: string): { getText(): string };
+        type(doc: unknown, start: number, end: number, text: string): void;
+      };
+    };
+    const TEXT = "# Repo\n\nSome text.\n";
+    const aRoot = realpathSync(mkdtempSync(join(tmpdir(), "coedit-a1-")));
+    const base = realpathSync(mkdtempSync(join(tmpdir(), "coedit-b1-")));
+    const bReal = join(base, "real", "repo");
+    mkdirSync(bReal, { recursive: true });
+    symlinkSync(join(base, "real"), join(base, "link"));
+    const bLink = join(base, "link", "repo");
+    writeFileSync(join(aRoot, "README.md"), TEXT);
+    writeFileSync(join(bReal, "README.md"), TEXT);
+    const links = linkPair(5);
+    const store = (cs: Contact[]) => ({
+      contacts: () => cs,
+      contact: (login: string) => cs.find((x) => x.login === login.toLowerCase()),
+    });
+    const alice = make({
+      store: store([contact("bob", BM, { [KEY]: "live-edit" })]),
+      projects: async () => [{ name: "repo", path: aRoot, key: KEY }],
+      link: async () => links.toBob,
+    });
+    const bob = make({
+      store: store([contact("alice", AM, { [KEY]: "live-edit" })]),
+      self: () => "bob",
+      // The configured path goes through the link, as code-server's workspace folder does.
+      projects: async () => [{ name: "mine", path: bLink, key: KEY }],
+      link: async () => links.toAlice,
+    });
+    try {
+      alice.attach(links.toBob);
+      bob.attach(links.toAlice);
+      // Bob's editor was just launched, with README.md open under the linked path.
+      const vs = fakeVscode({ files: { [join(bReal, "README.md")]: TEXT }, folders: [bLink] });
+      const restored = vs.open(join(bLink, "README.md"), TEXT);
+      let ctl: { message(t: string): void; connected(): void } | undefined;
+      const h = bob.editor({
+        send: (t) => queueMicrotask(() => ctl?.message(t)),
+        close: () => undefined,
+      });
+      ctl = createController(vs.api, {
+        send: (t: string) => h.message(t),
+        cursorDelayMs: 0,
+        storageDir: "/storage",
+        unsyncedEveryMs: 0,
+      });
+      ctl.connected();
+      const r = await alice.start({ project: "repo", files: ["README.md"] });
+      if (!r.ok) throw new Error("start failed");
+      expect(await alice.invite({ sid: r.sid, login: "bob" })).toEqual({ ok: true });
+      await waitFor(() => expect(bob.status().invitations).toHaveLength(1));
+      expect(await bob.join({ sid: r.sid })).toEqual({ ok: true });
+      await waitFor(() => expect(vs.editors).toHaveLength(1));
+      // Bob types a line at the end of what he sees, keystroke by keystroke.
+      const shown = vs.editors[0]?.document as { getText(): string };
+      await waitFor(() => expect(shown.getText()).toBe(TEXT));
+      const line = "Bob typed this live from his own laptop.\n";
+      for (const ch of line) {
+        const at = shown.getText().length;
+        vs.type(shown, at, at, ch);
+      }
+      await waitFor(() => expect(disk2(aRoot)).toBe(TEXT + line));
+      // What he sees is the bound copy; nothing opened the file a second time.
+      expect(shown).toBe(restored);
+      expect(vs.docs.filter((d) => d.uri.scheme === "file")).toHaveLength(1);
+      expect(vs.docs.filter((d) => d.uri.scheme === "untitled")).toEqual([]);
+    } finally {
+      rmSync(aRoot, { recursive: true, force: true });
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+});
+
+const disk2 = (dir: string) => readFileSync(join(dir, "README.md"), "utf8");

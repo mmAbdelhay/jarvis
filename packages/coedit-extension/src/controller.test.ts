@@ -604,6 +604,62 @@ describe("controller (symlinked root)", () => {
     expect(h.sent.filter((f) => f.t === "sv")).toHaveLength(1);
   });
 
+  // The live first-edit bug: code-server rooted at the project's configured (linked) path has the
+  // file open under the link; the daemon names the session by its real path. Auto-open opened a
+  // second copy under the real path, which bind() refused (that real path is bound already),
+  // and showed it: everything typed into it was dropped, with no error and nothing kept aside.
+  it("auto-open shows the copy already open through the link: the first edit is shared", async () => {
+    const { real, link } = symlinkedProject();
+    const h = harness({ files: { [join(real, "a.ts")]: "x\n" }, folders: [link] });
+    h.share("a.ts", "shared\n");
+    const restored = h.vs.open(join(link, "a.ts"), "x\n");
+    h.sessions("participant", real, ["a.ts"]);
+    await tick(12);
+    expect(h.vs.docs.filter((d) => d.uri.scheme === "file")).toEqual([restored]);
+    const shown = h.vs.editors[0]?.document as FakeDoc;
+    expect(shown).toBe(restored);
+    expect(shown.getText()).toBe("shared\n");
+    h.vs.type(shown, shown.getText().length, shown.getText().length, "Bob typed this.\n");
+    await tick();
+    expect(h.text("a.ts")).toBe("shared\nBob typed this.\n");
+  });
+
+  it("an edit in a second, unbound copy of a live file is kept aside and the user told", async () => {
+    const { real, link } = symlinkedProject();
+    const h = harness({ files: { [join(real, "a.ts")]: "x\n" }, folders: [link] });
+    h.share("a.ts", "shared\n");
+    h.sessions("participant", real, ["a.ts"]);
+    await tick(12);
+    // The live copy is the real path; the user then opens the file again through the link.
+    const copy = h.vs.open(join(link, "a.ts"), "x\n");
+    await tick();
+    expect(h.sent.filter((f) => f.t === "sv")).toHaveLength(1);
+    h.vs.type(copy, 2, 2, "lost?\n");
+    await tick(12);
+    expect(h.text("a.ts")).toBe("shared\n");
+    expect(untitled(h).flatMap((u) => snapshots(u.getText()))).toEqual(["x\nlost?\n"]);
+    expect(h.vs.messages.some((m) => m.level === "warning" && m.text.includes("a.ts"))).toBe(true);
+  });
+
+  it("when the live copy closes, another copy still open becomes the live one", async () => {
+    const { real, link } = symlinkedProject();
+    const h = harness({ files: { [join(real, "a.ts")]: "x\n" }, folders: [link] });
+    h.share("a.ts", "shared\n");
+    h.sessions("participant", real, ["a.ts"]);
+    await tick(12);
+    const live = h.vs.docs.find((d) => d.uri.fsPath === join(real, "a.ts")) as FakeDoc;
+    const copy = h.vs.open(join(link, "a.ts"), "x\n");
+    await tick();
+    h.vs.close(live);
+    await tick(12);
+    expect(h.sent.filter((f) => f.t === "sv")).toHaveLength(2);
+    expect(copy.getText()).toBe("shared\n");
+    h.vs.type(copy, 0, 0, "y");
+    await tick();
+    expect(h.text("a.ts")).toBe("yshared\n");
+    expect(untitled(h)).toHaveLength(0);
+  });
+
   it("auto-opens a participant's files when the workspace folder is the real path", async () => {
     const { real, link } = symlinkedProject();
     const h = harness({ files: { [join(link, "a.ts")]: "old\n" }, folders: [real] });
