@@ -30,13 +30,26 @@ export type FromDaemon =
   | { t: "error"; sid: string; doc: string; reason: EditRefusal }
   /** The daemon's answer to each complete `up` from this editor, in order per binding
    *  generation `g`: taken (`ok`, the doc's revision after it) or dropped as stale (made
-   *  against a doc since rebuilt). */
-  | { t: "ack"; sid: string; doc: string; rev: number; ok: boolean; g: number }
+   *  against a doc since rebuilt). A stale one may carry the edit's text, the daemon's text
+   *  just before and after it (kept if its binding is gone by the time it lands). */
+  | {
+      t: "ack";
+      sid: string;
+      doc: string;
+      rev: number;
+      ok: boolean;
+      g: number;
+      before?: string;
+      after?: string;
+    }
   /** An edit of binding `g` (an earlier, closed binding of the file; 0: another connection's)
    *  the owner dropped: the daemon's text just before and after it. */
   | { t: "lost"; sid: string; doc: string; g: number; before: string; after: string }
   /** Too many of binding `g`'s edits wait on the owner: its next ones are not taken. */
-  | { t: "busy"; sid: string; doc: string; g: number };
+  | { t: "busy"; sid: string; doc: string; g: number }
+  /** The answer to binding `g`'s `sv` follows: updates of `doc` before this were sent to an
+   *  earlier binding. */
+  | { t: "state"; sid: string; doc: string; g: number };
 
 export type EditRefusal = "too-large" | "claims" | "refused" | "error";
 const REFUSALS: readonly string[] = ["too-large", "claims", "refused", "error"];
@@ -118,9 +131,21 @@ export function parseFromDaemon(text: string): FromDaemon | undefined {
     return { t: "error", sid: o.sid, doc: o.doc as string, reason: o.reason as EditRefusal };
   }
   if (o.t === "ack") {
-    if (!keysAre(o, ["t", "sid", "doc", "rev", "ok", "g"]) || !sidDoc(o)) return undefined;
+    const base = ["t", "sid", "doc", "rev", "ok", "g"];
+    const intent = keysAre(o, [...base, "before", "after"]);
+    if ((!intent && !keysAre(o, base)) || !sidDoc(o)) return undefined;
     if (!isCount(o.rev) || !isGen(o.g) || typeof o.ok !== "boolean") return undefined;
-    return { t: "ack", sid: o.sid as string, doc: o.doc as string, rev: o.rev, ok: o.ok, g: o.g };
+    const ack = {
+      t: "ack",
+      sid: o.sid as string,
+      doc: o.doc as string,
+      rev: o.rev,
+      ok: o.ok,
+      g: o.g,
+    } as const;
+    if (!intent) return ack;
+    if (o.ok || !isText(o.before) || !isText(o.after)) return undefined;
+    return { ...ack, before: o.before, after: o.after };
   }
   if (o.t === "lost") {
     if (!keysAre(o, ["t", "sid", "doc", "g", "before", "after"]) || !sidDoc(o)) return undefined;
@@ -133,6 +158,10 @@ export function parseFromDaemon(text: string): FromDaemon | undefined {
       before: o.before,
       after: o.after,
     };
+  }
+  if (o.t === "state") {
+    if (!keysAre(o, ["t", "sid", "doc", "g"]) || !sidDoc(o) || !isGen(o.g)) return undefined;
+    return { t: "state", sid: o.sid as string, doc: o.doc as string, g: o.g };
   }
   if (o.t === "busy") {
     if (!keysAre(o, ["t", "sid", "doc", "g"]) || !sidDoc(o) || !isGen(o.g)) return undefined;

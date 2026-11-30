@@ -670,6 +670,26 @@ describe("screen share", () => {
     expect(t.peers[0]!.videoSender().track).not.toBe(screen);
   });
 
+  it("stops the screen when the call ends while the share claim is on its way", async () => {
+    const t = await accepted();
+    t.emit(pair(1));
+    await flush();
+    let answer!: (r: { ok: true }) => void;
+    t.api.callState.mockImplementationOnce(
+      () => new Promise<{ ok: true }>((r) => (answer = r)) as never,
+    );
+    t.click("Share screen");
+    await flush();
+    t.click("Entire screen");
+    await flush();
+    const screen = t.tracks.at(-1)!;
+    expect(screen.stopped).toBe(false);
+    t.emit({ type: "ended", call: CALL, reason: "completed" });
+    answer({ ok: true });
+    await flush();
+    expect(screen.stopped).toBe(true);
+  });
+
   it("cancelling the picker shares nothing", async () => {
     const t = await accepted();
     t.click("Share screen");

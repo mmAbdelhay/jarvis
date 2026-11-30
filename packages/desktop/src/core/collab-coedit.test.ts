@@ -558,6 +558,11 @@ describe("coedit host: disk", () => {
       expect(ed.getText("t").toString()).toBe("// line1\nline2\nLINE3\n");
     });
     expect(c.status().owned[0]?.conflicts).toEqual(["src/a.ts"]);
+    // Pushes leave the machine: they never name the file (the status does).
+    expect(notes).toContain(
+      "Live session: a shared file was changed on disk during the session; the change was merged",
+    );
+    expect(notes.some((n) => n.includes("a.ts"))).toBe(false);
     await vi.waitFor(() => expect(disk("src/a.ts")).toBe("// line1\nline2\nLINE3\n"), {
       timeout: 2000,
     });
@@ -698,7 +703,9 @@ describe("coedit participant", () => {
       projectKey: KEY,
       files: ["src/a.ts"],
     });
-    expect(bobNotes.some((n) => n.includes("@alice") && n.includes(KEY))).toBe(true);
+    // The project key comes from the contact and is never pushed (M4).
+    expect(bobNotes).toContain("@alice invited you to a live session");
+    expect(bobNotes.some((n) => n.includes(KEY))).toBe(false);
   });
 
   it("joins, mirrors the docs for its editor, and edits land on the owner's disk only", async () => {
@@ -1405,6 +1412,8 @@ describe("coedit host: fix round 2", () => {
     expect(bob.of("up").length).toBe(n + 1);
     bob.deliver({ t: "sv", sid, doc: "src/a.ts", d: empty });
     expect(bob.of("up").length).toBe(n + 2);
+    // Answered like a rebuild for bob alone: a reset in front, so his daemon knows the state.
+    expect(bob.sent.map((f) => f.t).slice(-2)).toEqual(["reset", "up"]);
     const full = new Y.Doc();
     Y.applyUpdate(full, fromB64(bob.of("up").at(-1)?.d as string));
     expect(full.getText("t").toString()).toBe("hello\n");
@@ -1560,13 +1569,23 @@ describe("coedit: fix round 3", () => {
       { t: "ack", sid, doc: "src/a.ts", rev: expect.any(Number), ok: true, g: 0 },
     ]);
     expect((acks()[1]?.rev as number) > (acks()[0]?.rev as number)).toBe(true);
-    // A compaction retires this binding's client id: its next update is answered "stale".
+    // A compaction retires this binding's client id: its next update is answered "stale",
+    // with its text read back in the replaced doc (kept if the binding is gone by then).
     churnIn(ed);
     await vi.waitFor(() => expect(e.got.filter((f) => f.t === "reset")).toHaveLength(1));
     const n = acks().length;
     ed.getText("t").insert(0, "late");
     expect(acks().slice(n)).toEqual([
-      { t: "ack", sid, doc: "src/a.ts", rev: expect.any(Number), ok: false, g: 0 },
+      {
+        t: "ack",
+        sid,
+        doc: "src/a.ts",
+        rev: expect.any(Number),
+        ok: false,
+        g: 0,
+        before: "bahello\n",
+        after: "latebahello\n",
+      },
     ]);
     const again = editor(c);
     const d2 = again.bind(sid, "src/a.ts");
@@ -1916,7 +1935,7 @@ describe("coedit: fix round 5 (R-B4-7, owner acks)", () => {
 describe("coedit: fix round 5 (two daemons, latency, real editor)", () => {
   type Ctl = { message(t: string): void; connected(): void; dispose?(): void };
   type Fake = {
-    api: unknown;
+    api: { workspace: { onDidChangeTextDocument(l: (e: { document: unknown }) => void): unknown } };
     docs: { uri: { scheme: string; fsPath: string }; getText(): string }[];
     disk: Map<string, Uint8Array>;
     open(path: string, text: string): { getText(): string };
@@ -1948,9 +1967,12 @@ describe("coedit: fix round 5 (two daemons, latency, real editor)", () => {
   const HEADER = /^----- Your text of .+, not shared \(.+\) -----\n/m;
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-  /** `reopen`: every third round Bob closes the file and opens it again, typing 20 ms later,
-   *  while his earlier keys may still wait on Alice (fix round 6). */
-  async function run(latencyMs: number, seed: number, reopen = false) {
+  /** `reopen`: every third round Bob closes the file and opens it again, typing 20 ms later
+   *  (every other time at once, before the file's first state), while his earlier keys may
+   *  still wait on Alice (fix round 6). */
+  /** `jitter`: the daemon's frames reach the editor 0-8 ms later (random, in order), standing
+   *  in for the out-of-process extension host (fix round 7). */
+  async function run(latencyMs: number, seed: number, reopen = false, jitter = false) {
     const { createController, fakeVscode } = await load();
     let rs = seed;
     const rnd = (n: number) => {
@@ -2003,19 +2025,53 @@ describe("coedit: fix round 5 (two daemons, latency, real editor)", () => {
       // Bob's editor: the real extension controller on a fake VS Code.
       const vs = fakeVscode();
       let ctl: Ctl | undefined;
-      const h = bob.editor({
-        send: (text) => queueMicrotask(() => ctl?.message(text)),
-        close: () => undefined,
-      });
+      let js = seed ^ 0x5a5a;
+      // Jitter keeps the order (a socket): one queue, drained by one timer at a time.
+      const line: { at: number; text: string }[] = [];
+      let pumping = false;
+      const pump = () => {
+        const head = line[0];
+        if (head === undefined) {
+          pumping = false;
+          return;
+        }
+        pumping = true;
+        setTimeout(
+          () => {
+            while (line.length > 0 && (line[0] as { at: number }).at <= Date.now())
+              ctl?.message((line.shift() as { text: string }).text);
+            pump();
+          },
+          Math.max(0, head.at - Date.now()),
+        );
+      };
+      const toEditor = (text: string) => {
+        if (!jitter) {
+          queueMicrotask(() => ctl?.message(text));
+          return;
+        }
+        js = (js * 1103515245 + 12345) % 2147483648;
+        const last = line.at(-1)?.at ?? 0;
+        line.push({ at: Math.max(last, Date.now() + Math.floor((js / 2147483648) * 9)), text });
+        if (!pumping) pump();
+      };
+      const h = bob.editor({ send: toEditor, close: () => undefined });
       ctl = createController(vs.api, {
         send: (text: string) => h.message(text),
         cursorDelayMs: 0,
         storageDir: "/storage",
+        // Batched as in production, on a short interval so the check sees every batch written.
+        unsyncedEveryMs: 50,
       });
       ctl.connected();
       // Bound once the shared text replaced what the buffer held.
       let buf = vs.open(join(bRoot, "src/a.ts"), "local\n");
       await vi.waitFor(() => expect(buf.getText()).toBe("hello world\n"));
+      // The shared text is never empty here, so the buffer must never blank mid-session.
+      let blanked = 0;
+      vs.api.workspace.onDidChangeTextDocument((e) => {
+        if (e.document === buf && buf.getText() === "") blanked++;
+      });
 
       // The owner's editor: churns (no visible change) to make the doc worth compacting.
       const got: Frame[] = [];
@@ -2069,7 +2125,7 @@ describe("coedit: fix round 5 (two daemons, latency, real editor)", () => {
           vs.close(buf);
           buf = vs.open(join(bRoot, "src/a.ts"), "hello world\n");
           reopened++;
-          await sleep(20);
+          await sleep(round % 2 === 0 ? 20 : 0);
           typeSome(1);
         }
         // The compaction lands while the key, or its answer, is still on the link.
@@ -2096,6 +2152,7 @@ describe("coedit: fix round 5 (two daemons, latency, real editor)", () => {
         timeout: 5_000,
         interval: 20,
       });
+      await sleep(150);
       const text = shared();
       const kept: string[] = [];
       for (const d of vs.docs) if (d.uri.scheme === "untitled") kept.push(d.getText());
@@ -2111,6 +2168,10 @@ describe("coedit: fix round 5 (two daemons, latency, real editor)", () => {
       expect(resets()).toBeGreaterThanOrEqual(100);
       expect(alice.status().owned[0]?.participants.map((p) => p.login)).toEqual(["bob"]);
       if (reopen) expect(reopened).toBeGreaterThanOrEqual(33);
+      expect(blanked, "the buffer blanked").toBe(0);
+      const shared95 = typed.filter((tok) => text.includes(tok)).length;
+      // Without closing the file nearly every key is shared, not merely kept aside.
+      if (!reopen) expect(shared95 / typed.length).toBeGreaterThanOrEqual(0.95);
       return { typed: typed.length, kept: kept.length };
     } finally {
       await alice.close();
@@ -2120,14 +2181,17 @@ describe("coedit: fix round 5 (two daemons, latency, real editor)", () => {
     }
   }
 
-  it.concurrent.each([
-    [30, 7],
-    [80, 11],
-    [150, 13],
+  it.concurrent.each<[number, number, boolean]>([
+    [30, 7, false],
+    [80, 11, false],
+    [150, 13, false],
+    [30, 7, true],
+    [80, 11, true],
+    [150, 13, true],
   ])(
-    "100 compactions while the participant types, %i ms link latency: no keystroke lost",
-    async (latencyMs, seed) => {
-      await run(latencyMs, seed);
+    "100 compactions while the participant types, %i ms link latency (seed %i, jitter %s): no keystroke lost",
+    async (latencyMs, seed, jitter) => {
+      await run(latencyMs, seed, false, jitter);
     },
     120_000,
   );
@@ -2135,16 +2199,21 @@ describe("coedit: fix round 5 (two daemons, latency, real editor)", () => {
   // The reviewer's close/reopen probe: keys still waiting on Alice when Bob closes the file are
   // answered to the binding that sent them (by generation), and what Alice drops of them comes
   // back as text (`lost`) to the new binding or an unsynced changes editor.
-  it.concurrent.each([
-    [30, 5005],
-    [80, 6006],
-    [150, 7007],
-    [80, 8008],
-    [150, 9009],
+  it.concurrent.each<[number, number, boolean]>([
+    [30, 5005, false],
+    [80, 6006, false],
+    [150, 7007, false],
+    [80, 8008, false],
+    [150, 9009, false],
+    [30, 5005, true],
+    [150, 7007, true],
+    ...[6006, 8008, 9009].flatMap((seed) =>
+      [80, 150].map((ms): [number, number, boolean] => [ms, seed, true]),
+    ),
   ])(
-    "close/reopen while keys are in flight, %i ms latency (seed %i): none lost, none twice",
-    async (latencyMs, seed) => {
-      await run(latencyMs, seed, true);
+    "close/reopen while keys are in flight, %i ms latency (seed %i, jitter %s): none lost, none twice",
+    async (latencyMs, seed, jitter) => {
+      await run(latencyMs, seed, true, jitter);
     },
     120_000,
   );
@@ -2297,7 +2366,7 @@ describe("coedit: fix round 6 (binding generations, lost text)", () => {
     fromAlice.deliver({ t: "up", sid, doc: DOC, d: toB64(Y.encodeStateAsUpdate(b)) });
     const e2 = raw(bob, sid);
     e2.sv(1);
-    expect(e2.got.map((f) => f.t).filter((t) => t !== "sessions")).toEqual(["lost", "up"]);
+    expect(e2.got.map((f) => f.t).filter((t) => t !== "sessions")).toEqual(["lost", "state", "up"]);
     expect(e2.of("lost")[0]).toMatchObject({ g: 0, before: "hello\n", after: "xhello\n" });
     expect(bob.status().joined[0]?.problems).toEqual([]);
   });
@@ -2312,7 +2381,7 @@ describe("coedit: fix round 6 (binding generations, lost text)", () => {
     );
     e1.closed();
     fromAlice.deliver({ t: "end", sid });
-    expect(notes.some((n) => /Edits to src\/a\.ts .* were not taken/.test(n))).toBe(true);
+    expect(notes).toContain("Some edits in @alice's live session were not taken");
   });
 
   it("queue cap: past it the editor is told to wait and nothing is taken or dropped", async () => {
@@ -2339,6 +2408,155 @@ describe("coedit: fix round 6 (binding generations, lost text)", () => {
     fromAlice.deliver({ t: "ack", sid, doc: DOC, q: 2, ok: true });
     expect(e.of("ack").map((f) => f.ok)).toEqual([true, true]);
     expect(bob.status().joined[0]?.problems).toEqual([]);
+  });
+
+  it("queue cap: once busy, a binding's later updates are refused too, until it binds again", async () => {
+    const { sid, bob, fromAlice, a } = await bobJoined({ inFlightCap: 2 });
+    const e = raw(bob, sid);
+    e.sv(1);
+    const d = e.clone(a);
+    const ups = [..."1234"].map((c) => edit(d, (t) => t.insert(0, c)));
+    for (const u of ups.slice(0, 3)) e.up(1, u);
+    fromAlice.deliver({ t: "ack", sid, doc: DOC, q: 1, ok: true });
+    // Room again, but "4" must not land after the refused "3": it is refused as well.
+    e.up(1, ups[3] as string);
+    expect(fromAlice.of("up")).toHaveLength(2);
+    expect(e.of("busy")).toHaveLength(2);
+    // The editor binds again (after every earlier answer) and sends them again: taken.
+    fromAlice.deliver({ t: "ack", sid, doc: DOC, q: 2, ok: true });
+    e.sv(2);
+    for (const u of ups.slice(2)) e.up(2, u);
+    expect(fromAlice.of("up")).toHaveLength(4);
+    expect(e.of("busy")).toHaveLength(2);
+  });
+
+  it("I1: after the owner's reset an editor binding again waits for the owner's state", async () => {
+    const { sid, bob, fromAlice, a } = await bobJoined();
+    const e = raw(bob, sid);
+    e.sv(1);
+    fromAlice.deliver({ t: "reset", sid, doc: DOC, h: "0".repeat(64) });
+    expect(e.of("reset")).toHaveLength(1);
+    const n = e.got.length;
+    e.sv(2);
+    // Nothing yet: the doc is empty until the owner's state is in (the buffer would blank).
+    expect(e.got.length).toBe(n);
+    // An edit made meanwhile is not taken, and its answer carries its text.
+    e.up(
+      2,
+      edit(e.clone(a), (t) => t.insert(0, "x")),
+    );
+    expect(fromAlice.of("up")).toHaveLength(0);
+    expect(e.of("ack")).toEqual([
+      {
+        t: "ack",
+        sid,
+        doc: DOC,
+        rev: expect.any(Number),
+        ok: false,
+        g: 2,
+        before: "hello\n",
+        after: "xhello\n",
+      },
+    ]);
+    const b = new Y.Doc();
+    b.getText("t").insert(0, "hello\n");
+    fromAlice.deliver({ t: "up", sid, doc: DOC, d: toB64(Y.encodeStateAsUpdate(b)) });
+    expect(e.got.slice(n + 1).map((f) => f.t)).toEqual(["state", "up"]);
+    expect(e.of("state").at(-1)).toEqual({ t: "state", sid, doc: DOC, g: 2 });
+    const got = new Y.Doc();
+    Y.applyUpdate(got, fromB64(e.got.at(-1)?.d as string));
+    expect(got.getText("t").toString()).toBe("hello\n");
+  });
+
+  it("I1: a resync asks the owner again, backing off, and opens only on its reset and state", async () => {
+    const { sid, bob, fromAlice, a } = await bobJoined();
+    const e = raw(bob, sid);
+    e.sv(1);
+    e.up(
+      1,
+      edit(e.clone(a), (t) => t.insert(0, "x")),
+    );
+    // The owner drops it with no reset: bob's copy differs and starts over from the owner's.
+    fromAlice.deliver({ t: "ack", sid, doc: DOC, q: 1, ok: false });
+    expect(fromAlice.of("sv")).toHaveLength(1);
+    e.sv(2);
+    const n = e.got.length;
+    // A live edit of the owner (not its state) does not let the editor bind.
+    const live = new Y.Doc();
+    Y.applyUpdate(live, Y.encodeStateAsUpdate(a));
+    fromAlice.deliver({ t: "up", sid, doc: DOC, d: edit(live, (t) => t.insert(6, "!")) });
+    expect(e.got.length).toBe(n);
+    // The owner may ignore a repeated ask: it goes again after 250 ms, then 500 ms.
+    await vi.waitFor(() => expect(fromAlice.of("sv")).toHaveLength(3), { timeout: 2_000 });
+    fromAlice.deliver({ t: "reset", sid, doc: DOC, h: "0".repeat(64) });
+    fromAlice.deliver({ t: "up", sid, doc: DOC, d: toB64(Y.encodeStateAsUpdate(live)) });
+    expect(e.got.slice(n).map((f) => f.t)).toEqual(["state", "up"]);
+    const got = new Y.Doc();
+    Y.applyUpdate(got, fromB64(e.got.at(-1)?.d as string));
+    expect(got.getText("t").toString()).toBe("hello\n!");
+    await new Promise((r) => setTimeout(r, 1_200));
+    expect(fromAlice.of("sv")).toHaveLength(3);
+  });
+
+  it("I1: without the owner's state in 10 s the session is left with a note", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const { sid, bob, fromAlice } = await bobJoined();
+      fromAlice.deliver({ t: "reset", sid, doc: DOC });
+      vi.advanceTimersByTime(10_001);
+      expect(fromAlice.of("leave")).toHaveLength(1);
+      expect(bob.status().joined).toEqual([]);
+      expect(notes.some((n) => /stopped sending a shared file/.test(n))).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("PROBE-4c/5: a silent owner past the cap: 30 keys stay in the buffer, at most one snapshot", async () => {
+    const { bob } = await bobJoined({ inFlightCap: 4 });
+    const ext = "../../../coedit-extension/src/";
+    const { createController } = (await import(/* @vite-ignore */ `${ext}controller.ts`)) as {
+      createController(api: unknown, deps: object): { message(t: string): void; connected(): void };
+    };
+    const { fakeVscode } = (await import(/* @vite-ignore */ `${ext}fake-vscode.ts`)) as {
+      fakeVscode(): {
+        api: unknown;
+        docs: { uri: { scheme: string } }[];
+        disk: Map<string, Uint8Array>;
+        status: string[];
+        messages: unknown[];
+        open(path: string, text: string): { getText(): string };
+        type(doc: unknown, start: number, end: number, text: string): void;
+      };
+    };
+    const vs = fakeVscode();
+    let ctl: { message(t: string): void; connected(): void } | undefined;
+    const h = bob.editor({
+      send: (text) => queueMicrotask(() => ctl?.message(text)),
+      close: () => undefined,
+    });
+    ctl = createController(vs.api, {
+      send: (text: string) => h.message(text),
+      cursorDelayMs: 0,
+      storageDir: "/storage",
+    });
+    ctl.connected();
+    const buf = vs.open(join(root, DOC), "hello\n");
+    await vi.waitFor(() => expect(bob.status().joined[0]?.ready).toBe(true));
+    await new Promise((r) => setTimeout(r, 20));
+    for (let i = 0; i < 30; i++) {
+      vs.type(buf, 0, 0, String.fromCharCode(0x61 + (i % 26)));
+      await new Promise((r) => setTimeout(r, 2));
+    }
+    await new Promise((r) => setTimeout(r, 100));
+    expect(buf.getText()).toBe(`${"dcbazyxwvutsrqponmlkjihgfedcba"}hello\n`);
+    const snapshots =
+      vs.docs.filter((d) => d.uri.scheme === "untitled").length +
+      [...vs.disk.keys()].filter((p) => p.startsWith("/storage/unsynced-")).length;
+    expect(snapshots).toBeLessThanOrEqual(1);
+    expect(vs.status).toEqual([expect.stringMatching(/^Waiting for /)]);
+    expect(vs.messages).toEqual([]);
+    expect(bob.status().joined[0]?.problems).toEqual([{ file: DOC, reason: "waiting" }]);
   });
 
   it("a local update that breaks the doc is answered 'not taken' before the resync", async () => {

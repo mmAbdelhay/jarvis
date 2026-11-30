@@ -91,6 +91,13 @@ const RECOVER_EVERY_MS = 10_000;
 /** Most updates of one editor to one doc waiting on the owner; past it the editor is told to
  *  wait (`busy`) and keeps its text aside. */
 const IN_FLIGHT_CAP = 4096;
+/** After a participant's doc is replaced, how long its editors wait for the owner's state before
+ *  the session is left (a doc without the owner's state must never reach an editor). */
+const GATE_TIMEOUT_MS = 10_000;
+/** A participant's resync state vector is sent again after this, doubling up to 10 s: the owner
+ *  answers one a second at most, so a repeated one may be ignored. */
+const RESYNC_RETRY_MS = 250;
+const RESYNC_RETRY_MAX_MS = 10_000;
 
 /** The identity a path had when it was checked: an open must land on this very file. */
 export type FileId = { dev: number; ino: number };
@@ -292,6 +299,9 @@ type EditorConn = {
   /** `${sid}\0${doc}` -> generation of this editor's latest binding of it; negative once that
    *  binding ended (`unbind`). Answers carry it; frames of another generation are dropped. */
   gens: Map<string, number>;
+  /** `${sid}\0${doc}` -> the binding generation told `busy`: its later updates are not taken
+   *  either (so none lands after one that was refused) until the editor binds again (`sv`). */
+  blocked: Map<string, number>;
 };
 
 type OwnedDoc = {
@@ -319,6 +329,9 @@ type OwnedDoc = {
   rev: number;
   /** When a Yjs error last forced a rebuild. */
   recoveredAt?: number;
+  /** The doc the last rebuild replaced: a late edit of the owner's editor made against it is
+   *  read back as text there, so its stale answer carries it. */
+  prev?: Y.Doc;
 };
 
 type Person = {
@@ -375,6 +388,20 @@ type JoinedDoc = {
   confirmed: Y.Doc;
   /** The doc this one replaced (after a reset): late edits made against it are read there. */
   prev?: Y.Doc;
+  /** Replaced, and the owner's state for it has not arrived yet: editors' `sv` wait here (they
+   *  would bind to an empty doc and blank their buffer) and their updates are stale. */
+  gate?: Gate;
+};
+
+type Gate = {
+  /** Each editor's latest binding waiting for its first state, and its state vector. */
+  held: Map<EditorConn, { g: number; sv: Uint8Array }>;
+  /** After the owner's reset: its next complete update is the whole state. After our own
+   *  resync, the owner answers with a reset first (until then nothing opens the gate). */
+  stateNext: boolean;
+  timer: ReturnType<typeof setTimeout>;
+  /** Resync only: the next retry of our state vector to the owner. */
+  retry?: ReturnType<typeof setTimeout>;
 };
 
 /** A dropped edit as text: `before` -> `after`. */
@@ -632,9 +659,11 @@ export function createCoedit(deps: CoeditDeps): Coedit {
     };
   }
 
+  // Push bodies (M4) never name a file or project: they leave the machine. The status lists the file.
   function conflict(o: Owned, od: OwnedDoc, body: string): void {
     o.conflicts.add(od.rel);
-    deps.notify(body);
+    log(`${od.rel}: ${body}`);
+    deps.notify(`Live session: a shared file ${body}`);
     changed();
   }
 
@@ -642,7 +671,7 @@ export function createCoedit(deps: CoeditDeps): Coedit {
     if (od.gone) return;
     od.gone = true;
     clearTimeout(od.timer);
-    conflict(o, od, `Live session: ${od.rel} ${why} outside the session; it is no longer saved`);
+    conflict(o, od, `${why} outside the session; it is no longer saved`);
   }
 
   /** Folds the disk text `d` into the doc: the change since the last read or write, applied as an
@@ -681,12 +710,7 @@ export function createCoedit(deps: CoeditDeps): Coedit {
       if (remove > 0) ytext.delete(at, remove);
       if (insert !== "") ytext.insert(at, insert);
     }, DISK);
-    if (t !== l)
-      conflict(
-        o,
-        od,
-        `Live session: ${od.rel} was changed on disk during the session; the change was merged`,
-      );
+    if (t !== l) conflict(o, od, "was changed on disk during the session; the change was merged");
   }
 
   const insideRoot = (o: Owned, real: string): boolean => {
@@ -852,7 +876,10 @@ export function createCoedit(deps: CoeditDeps): Coedit {
     const doc = new Y.Doc();
     build(doc);
     o.claims.set(doc.clientID, { login: o.session.owner, released: false, daemon: true });
-    doc.on("update", (u: Uint8Array, origin: unknown) => onOwnedUpdate(o, od, u, origin));
+    doc.on("update", (u: Uint8Array, origin: unknown) => {
+      // A replaced doc still reads late edits back as text: never shared from there.
+      if (od.doc === doc) onOwnedUpdate(o, od, u, origin);
+    });
     return doc;
   }
 
@@ -899,7 +926,8 @@ export function createCoedit(deps: CoeditDeps): Coedit {
     }
     doc ??= newOwnedDoc(o, od, (d) => d.transact(() => textOf(d).insert(0, text), LOAD));
     od.doc = doc;
-    old.destroy();
+    od.prev?.destroy();
+    od.prev = old;
     for (const id of clientsOf(doc)) od.retired.delete(id);
     od.size = sizeTracker(doc);
     od.good = Y.encodeStateAsUpdate(doc);
@@ -933,7 +961,7 @@ export function createCoedit(deps: CoeditDeps): Coedit {
       // Failing again this soon: rebuilding over and over helps nobody, so the session ends.
       log(`${od.rel} keeps failing; ending the live session`);
       o.problems.set(od.rel, "error");
-      deps.notify(`Your live session on ${o.project} ended: a shared file kept failing`);
+      deps.notify("Your live session ended: a shared file kept failing");
       void endOwned(o);
       return;
     }
@@ -1135,6 +1163,14 @@ export function createCoedit(deps: CoeditDeps): Coedit {
         dropSeat(o, login, "kicked");
         return;
       }
+      if (sv.length === 1 && sv[0] === 0) {
+        // A resync: answered like a rebuild, for this person only (a reset, then the whole
+        // state right behind it). Their daemon knows the state by the reset in front of it, and
+        // their updates made against the broken copy become stale.
+        person.epochs.set(od.rel, (person.epochs.get(od.rel) ?? 0) + 1);
+        const h = sha256Hex(textOf(od.doc).toString());
+        sendLink(person.mbox, { t: "reset", sid, doc: od.rel, h });
+      }
       for (const fr of upFrames(sid, od.rel, diff)) sendLink(person.mbox, fr);
       return;
     }
@@ -1251,7 +1287,7 @@ export function createCoedit(deps: CoeditDeps): Coedit {
       if (invitesNoted.size >= MAX_INVITE_NOTES) invitesNoted.clear();
       invitesNoted.add(once);
       inviteNotedAt.set(c.mbox, t);
-      deps.notify(`@${c.displayLogin} invited you to a live session on ${f.project}`);
+      deps.notify(`@${c.displayLogin} invited you to a live session`);
     }
     changed();
   }
@@ -1264,6 +1300,7 @@ export function createCoedit(deps: CoeditDeps): Coedit {
     joinedSessions.delete(j.sid);
     settleWaits(j);
     for (const d of j.docs.values()) {
+      closeGate(d);
       d.doc.destroy();
       d.confirmed.destroy();
       d.prev?.destroy();
@@ -1277,9 +1314,10 @@ export function createCoedit(deps: CoeditDeps): Coedit {
     if (wasJoining) j.settle?.({ ok: false, reason: "ended" });
     if (note !== undefined) deps.notify(note);
     if (j.held.length > 0) {
-      // No editor took it back: the user hears which files lost edits.
+      // No editor took it back: the user hears that edits were lost; the log names the files.
       const files = [...new Set(j.held.map((h) => h.rel))].join(", ");
-      deps.notify(`Edits to ${files} in @${j.ownerDisplay}'s live session were not taken`);
+      deps.notify(`Some edits in @${j.ownerDisplay}'s live session were not taken`);
+      log(`edits to ${files} were not taken`);
       log(`dropped edits with no editor to take them back (${j.held.length})`);
     }
     sessionsChanged();
@@ -1313,7 +1351,10 @@ export function createCoedit(deps: CoeditDeps): Coedit {
       const a = queue.shift() as PendingAck;
       if (editors.has(conn) && (conn.gens.get(k) ?? 0) === a.g) {
         const rev = j.docs.get(rel)?.rev ?? 0;
-        sendEditor(conn, { t: "ack", sid: j.sid, doc: rel, rev, ok: a.ok, g: a.g });
+        // A stale answer carries the edit's text: if the binding is gone by the time it lands
+        // (the user closed the file meanwhile), the editor still keeps it.
+        const lost = a.ok ? undefined : a.lost;
+        sendEditor(conn, { t: "ack", sid: j.sid, doc: rel, rev, ok: a.ok, g: a.g, ...lost });
       } else if (!a.ok && a.lost !== undefined) {
         deliverLost(j, rel, a.lost, conn, a.g);
       }
@@ -1521,7 +1562,8 @@ export function createCoedit(deps: CoeditDeps): Coedit {
           log("refused an update from the owner");
           return;
         }
-        if (!applyChecked(jd.doc, bytes, FROM_OWNER).ok) {
+        const applied = applyChecked(jd.doc, bytes, FROM_OWNER);
+        if (!applied.ok) {
           sendLink(j.ownerMbox, { t: "leave", sid: j.sid });
           teardownJoined(j, `Left @${j.ownerDisplay}'s live session: it sent a broken update`);
           return;
@@ -1531,6 +1573,9 @@ export function createCoedit(deps: CoeditDeps): Coedit {
         } catch {
           log("could not mirror an update from the owner");
         }
+        // The first update after the owner's reset is its state for the replaced doc: from now
+        // on editors may bind to it (never to a doc without it, which would blank them).
+        if (!applied.pending && jd.gate?.stateNext === true) openGate(j, f.doc, jd);
         const before = isReady(j);
         j.ready.add(f.doc);
         if (!before && isReady(j)) {
@@ -1585,31 +1630,102 @@ export function createCoedit(deps: CoeditDeps): Coedit {
     resync = false,
     h?: string,
   ): void {
+    // Our editors' updates made against the old doc are stale for the new one (after a reset
+    // they bind again under a fresh client id): read back as text in the old doc, never applied
+    // to the new one, where they would miss history.
     const retired = new Set(old.retired);
-    if (!resync) for (const id of clientsOf(old.doc)) retired.add(id);
+    for (const id of clientsOf(old.doc)) retired.add(id);
     // What the owner may still drop is read back as text against the old doc first.
     noteIntents(j, rel, openAcks(j, rel));
-    old.prev?.destroy();
     old.confirmed.destroy();
-    j.docs.set(rel, newJoinedDoc(j, rel, retired, old.doc));
+    // A doc that never got the owner's state is not what late edits were made against: the
+    // one before it stays the place to read them.
+    let prev = old.doc;
+    if (old.gate !== undefined && old.prev !== undefined) {
+      prev = old.prev;
+      old.doc.destroy();
+    } else old.prev?.destroy();
+    const jd = newJoinedDoc(j, rel, retired, prev);
+    j.docs.set(rel, jd);
     j.reasm.clear(rel);
+    // Until the owner's state is in, editors binding again wait (an empty doc would blank them).
+    const held = old.gate?.held ?? new Map<EditorConn, { g: number; sv: Uint8Array }>();
+    closeGate(old);
+    const timer = setTimeout(() => {
+      if (j.docs.get(rel) !== jd || jd.gate === undefined || j.state === "gone") return;
+      log("the owner did not send a replaced doc's state; leaving");
+      sendLink(j.ownerMbox, { t: "leave", sid: j.sid });
+      teardownJoined(j, `Left @${j.ownerDisplay}'s live session: it stopped sending a shared file`);
+    }, GATE_TIMEOUT_MS);
+    timer.unref?.();
+    jd.gate = { held, timer, stateNext: !resync };
     const k = key(j.sid, rel);
     for (const conn of editors) {
       if (!conn.subs.delete(k)) continue;
       conn.reasm.clear(k);
       sendEditor(conn, { t: "reset", sid: j.sid, doc: rel, ...(h === undefined ? {} : { h }) });
     }
-    if (resync)
-      sendLink(j.ownerMbox, { t: "sv", sid: j.sid, doc: rel, d: toB64(new Uint8Array([0])) });
+    if (resync) askState(j, rel, jd, RESYNC_RETRY_MS);
+  }
+
+  /** Asks the owner for the whole doc (an empty state vector), again after `wait` (doubling, up
+   *  to 10 s) until its state arrived: the owner may ignore a repeated ask. */
+  function askState(j: Joined, rel: string, jd: JoinedDoc, wait: number): void {
+    const gate = jd.gate;
+    if (gate === undefined || j.state === "gone" || j.docs.get(rel) !== jd) return;
+    sendLink(j.ownerMbox, { t: "sv", sid: j.sid, doc: rel, d: toB64(new Uint8Array([0])) });
+    gate.retry = setTimeout(
+      () => askState(j, rel, jd, Math.min(wait * 2, RESYNC_RETRY_MAX_MS)),
+      wait,
+    );
+    gate.retry.unref?.();
+  }
+
+  function closeGate(jd: JoinedDoc): void {
+    if (jd.gate === undefined) return;
+    clearTimeout(jd.gate.timer);
+    clearTimeout(jd.gate.retry);
+    jd.gate = undefined;
+  }
+
+  /** The owner's state for a replaced doc is in: the editors that waited get their first state. */
+  function openGate(j: Joined, rel: string, jd: JoinedDoc): void {
+    const gate = jd.gate;
+    if (gate === undefined) return;
+    closeGate(jd);
+    const k = key(j.sid, rel);
+    for (const [conn, w] of gate.held) {
+      if (!editors.has(conn) || conn.gens.get(k) !== w.g) continue;
+      answerSv(j, conn, rel, jd, w.sv);
+    }
+  }
+
+  /** Gives an editor's binding of `rel` its first state: from now on it gets every update. */
+  function answerSv(j: Joined, conn: EditorConn, rel: string, jd: JoinedDoc, sv: Uint8Array) {
+    const k = key(j.sid, rel);
+    conn.subs.add(k);
+    // Text dropped while no editor had this doc goes into this binding's first state.
+    deliverHeld(j, rel, conn);
+    let diff: Uint8Array;
+    try {
+      diff = Y.encodeStateAsUpdate(jd.doc, sv);
+    } catch {
+      conn.peer.close();
+      return;
+    }
+    // Marks where binding g's stream starts: updates sent before (to an earlier binding of the
+    // file) may still be on their way, and must not be taken as its first state.
+    sendEditor(conn, { t: "state", sid: j.sid, doc: rel, g: conn.gens.get(k) ?? 0 });
+    for (const fr of upFrames(j.sid, rel, diff)) sendEditor(conn, fr);
   }
 
   /** A late edit against the doc a reset replaced, as text there (the replaced doc keeps it, so
    *  a following late edit reads on top of it). */
-  function lateText(jd: JoinedDoc, update: Uint8Array): LostText | undefined {
-    if (jd.prev === undefined) return undefined;
-    const text = textOf(jd.prev);
+  function lateText(prev: Y.Doc | undefined, update: Uint8Array): LostText | undefined {
+    if (prev === undefined) return undefined;
+    const text = textOf(prev);
     const before = text.toString();
-    if (!applyChecked(jd.prev, update, LOAD).ok) return undefined;
+    if (!applyChecked(prev, update, LOAD).ok) return undefined;
     const after = text.toString();
     return after === before ? undefined : { before, after };
   }
@@ -1620,6 +1736,7 @@ export function createCoedit(deps: CoeditDeps): Coedit {
     const last = Math.abs(conn.gens.get(k) ?? 0);
     if (!(g > last || (g === 0 && last === 0))) return false;
     conn.gens.set(k, g);
+    conn.blocked.delete(k);
     return true;
   }
 
@@ -1631,17 +1748,12 @@ export function createCoedit(deps: CoeditDeps): Coedit {
     const k = key(j.sid, f.doc);
     if (f.t === "sv") {
       if (!bindGen(conn, k, g)) return;
-      conn.subs.add(k);
-      // Text dropped while no editor had this doc goes into this binding's first state.
-      deliverHeld(j, f.doc, conn);
-      let diff: Uint8Array;
-      try {
-        diff = Y.encodeStateAsUpdate(jd.doc, fromB64(f.d));
-      } catch {
-        conn.peer.close();
+      const sv = fromB64(f.d);
+      if (jd.gate !== undefined) {
+        jd.gate.held.set(conn, { g, sv });
         return;
       }
-      for (const fr of upFrames(j.sid, f.doc, diff)) sendEditor(conn, fr);
+      answerSv(j, conn, f.doc, jd, sv);
       return;
     }
     if (f.t === "up") {
@@ -1661,8 +1773,10 @@ export function createCoedit(deps: CoeditDeps): Coedit {
         queue = [];
         byRel.set(rel, queue);
       }
-      if (queue.length >= inFlightCap) {
-        // Never dropped: the editor keeps the text aside and binds again.
+      if (queue.length >= inFlightCap || conn.blocked.get(k) === g) {
+        // Never dropped: the editor holds this and every later edit until its earlier ones are
+        // answered, then sends them again under a new binding (none lands after a refused one).
+        conn.blocked.set(k, g);
         sendEditor(conn, { t: "busy", sid: j.sid, doc: rel, g });
         if (j.problems.get(rel) === undefined) {
           j.problems.set(rel, "waiting");
@@ -1692,10 +1806,10 @@ export function createCoedit(deps: CoeditDeps): Coedit {
         refuseEditor(conn, j.sid, f.doc, "refused");
         return;
       }
-      if ([...check.clients].some((id) => jd.retired.has(id))) {
-        // Made against a doc the owner rebuilt: read back as text there, in case its binding
-        // is gone by the time this is answered.
-        pending.lost = lateText(jd, bytes as Uint8Array);
+      if (jd.gate !== undefined || [...check.clients].some((id) => jd.retired.has(id))) {
+        // Made against a doc since replaced (or before the owner's state for the new one is
+        // in): read back as text in the old doc, in case its binding is gone by the answer.
+        pending.lost = lateText(jd.prev, bytes as Uint8Array);
         ack(false);
         return;
       }
@@ -1767,6 +1881,7 @@ export function createCoedit(deps: CoeditDeps): Coedit {
         conn.peer.close();
         return;
       }
+      sendEditor(conn, { t: "state", sid, doc: f.doc, g });
       for (const fr of upFrames(sid, f.doc, diff)) sendEditor(conn, fr);
       return;
     }
@@ -1776,8 +1891,11 @@ export function createCoedit(deps: CoeditDeps): Coedit {
       if (bytes === undefined) return;
       const r = bytes === "bad" ? "refused" : applyFrom(o, od, bytes, o.session.owner, conn, conn);
       // Every complete update is answered, in order: taken (ok) or not (stale / refused). A
-      // rebuild inside applyFrom sends its reset first; the editor ignores the answer then.
-      sendEditor(conn, { t: "ack", sid, doc: od.rel, rev: od.rev, ok: r === "ok", g });
+      // rebuild inside applyFrom sends its reset first; the editor ignores the answer then. A
+      // stale one carries its text (made against the replaced doc), in case its binding is gone
+      // by the time the answer lands.
+      const lost = r === "stale" && bytes !== "bad" ? lateText(od.prev, bytes) : undefined;
+      sendEditor(conn, { t: "ack", sid, doc: od.rel, rev: od.rev, ok: r === "ok", g, ...lost });
       if (r === "ok") {
         if (o.problems.delete(od.rel)) changed();
         return;
@@ -1853,6 +1971,7 @@ export function createCoedit(deps: CoeditDeps): Coedit {
     for (const od of o.docs.values()) {
       od.gone = true;
       od.doc.destroy();
+      od.prev?.destroy();
     }
     owned.delete(sid);
     sessionsChanged();
@@ -2188,6 +2307,7 @@ export function createCoedit(deps: CoeditDeps): Coedit {
         open: [],
         cursors20: createCoeditRateLimiter({ perSec: CURSORS_PER_SEC }),
         gens: new Map(),
+        blocked: new Map(),
       };
       editors.add(conn);
       sendEditor(conn, { t: "sessions", sessions: editorSessions() });

@@ -102,6 +102,9 @@ export function fakeVscode(opts: { files?: Record<string, string>; folders?: str
   /** What is on disk (the save guard reads and restores it). */
   const disk = new Map<string, Uint8Array>();
   const messages: { level: "error" | "info" | "warning"; text: string }[] = [];
+  /** Every status-bar message shown, and how many are still showing. */
+  const status: string[] = [];
+  let showing = 0;
   /** The button the user clicks on the next modal warning (undefined: dismissed). */
   const answers: (string | undefined)[] = [];
   const types: { key: string; options: DecorationRenderOptions }[] = [];
@@ -233,6 +236,17 @@ export function fakeVscode(opts: { files?: Record<string, string>; folders?: str
         messages.push({ level: "warning", text });
         return answers.shift();
       },
+      setStatusBarMessage(text) {
+        status.push(text);
+        showing += 1;
+        let gone = false;
+        return {
+          dispose() {
+            if (!gone) showing -= 1;
+            gone = true;
+          },
+        };
+      },
     },
   };
 
@@ -245,6 +259,8 @@ export function fakeVscode(opts: { files?: Record<string, string>; folders?: str
     disk,
     messages,
     answers,
+    status,
+    statusVisible: () => showing > 0,
     /** Saves like VS Code: will-save participants first (awaited), then the write, then did-save. */
     async save(doc: FakeDoc, reason = 1): Promise<void> {
       const waits: PromiseLike<unknown>[] = [];

@@ -54,6 +54,7 @@ function daemon() {
         const doc = server.get(rel);
         if (f.t === "sv" && doc) {
           conn.subs.add(rel);
+          conn.deliver({ t: "state", sid: SID, doc: rel, g: f.g });
           const diff = Y.encodeStateAsUpdate(doc, fromB64(String(f.d)));
           for (const c of chunkUpdate(diff)) conn.deliver({ t: "up", sid: SID, doc: f.doc, ...c });
         }
@@ -87,6 +88,7 @@ function daemon() {
         }
       },
       cursorDelayMs: 0,
+      unsyncedEveryMs: 0,
       storageDir: "/storage",
     });
     ctl.connected();
@@ -222,6 +224,7 @@ function daemon() {
         const m = mirror(rel);
         if (f.t === "sv") {
           editorSubs.add(rel);
+          toEditor({ t: "state", sid: SID, doc: rel, g: f.g });
           const diff = Y.encodeStateAsUpdate(m, fromB64(String(f.d)));
           for (const c of chunkUpdate(diff)) toEditor({ t: "up", sid: SID, doc: rel, ...c });
         }
@@ -249,6 +252,7 @@ function daemon() {
         }
       },
       cursorDelayMs: 0,
+      unsyncedEveryMs: 0,
       storageDir: "/storage",
     });
     ctl.connected();
@@ -509,6 +513,35 @@ describe("controller (participant)", () => {
     expect(doc?.getText()).toBe("shared text\n");
     expect(h.vs.editors.map((e) => e.document.uri.fsPath)).toEqual(["/q/a.ts"]);
     expect(h.text("a.ts")).toBe("shared text\n");
+  });
+
+  it("keeps aside what was typed before the first state, which replaces the buffer", async () => {
+    const h = harness({ folders: ["/q"] });
+    h.share("a.ts", "shared text\n");
+    const doc = h.vs.open("/q/a.ts", "my old copy\n");
+    // The session arrives; the answer to the file's `sv` is held.
+    const first = h.hold();
+    h.sessions("participant", "/q", ["a.ts"]);
+    first();
+    const gate = h.hold();
+    await tick();
+    expect(h.sent.filter((f) => f.t === "sv")).toHaveLength(1);
+    h.vs.type(doc, 0, 0, "typed ");
+    gate();
+    await tick(12);
+    expect(doc.getText()).toBe("shared text\n");
+    expect(h.text("a.ts")).toBe("shared text\n");
+    expect(untitled(h).flatMap((u) => snapshots(u.getText()))).toEqual(["typed my old copy\n"]);
+  });
+
+  it("keeps nothing aside when nothing was typed before the first state", async () => {
+    const h = harness({ folders: ["/q"] });
+    h.share("a.ts", "shared text\n");
+    const doc = h.vs.open("/q/a.ts", "my old copy\n");
+    h.sessions("participant", "/q", ["a.ts"]);
+    await tick(12);
+    expect(doc.getText()).toBe("shared text\n");
+    expect(untitled(h)).toHaveLength(0);
   });
 
   it("does not open files of a checkout outside its workspace folders", async () => {
@@ -1323,21 +1356,97 @@ describe("controller (binding generations, fix round 6)", () => {
     expect(snapshots(untitled(h)[0]?.getText() ?? "")).toEqual(["bye now"]);
   });
 
-  it("busy: the user's text goes aside, a warning says who it waits for, and it binds again", async () => {
+  it("busy: sending pauses with one status, no snapshot; the text goes again once answered", async () => {
+    const { h, doc } = await ownerOn("hello");
+    const gate = h.hold();
+    h.vs.type(doc, 5, 5, "!");
+    h.vs.type(doc, 6, 6, "?");
+    // The daemon took "!" (its answer waits on the owner) and refused "?".
+    const ups = () => h.sent.filter((f) => f.t === "up");
+    expect(ups().map((f) => f.g)).toEqual([1, 1]);
+    send(h, { t: "busy", g: 1 });
+    await tick();
+    for (const c of "abcdefghij") h.vs.type(doc, doc.getText().length, doc.getText().length, c);
+    await tick();
+    // Paused: nothing more sent, one status, no warning, nothing aside, the buffer keeps it all.
+    expect(ups()).toHaveLength(2);
+    expect(h.vs.status).toEqual([expect.stringMatching(/^Waiting for /)]);
+    expect(h.vs.messages).toEqual([]);
+    expect(untitled(h)).toHaveLength(0);
+    expect(doc.getText()).toBe("hello!?abcdefghij");
+    // "!" is answered: "?" and what was typed since go again, under a new binding generation.
+    gate();
+    await tick(12);
+    expect(h.sent.filter((f) => f.t === "sv").map((f) => f.g)).toEqual([1, 2]);
+    expect(
+      ups()
+        .slice(2)
+        .every((f) => f.g === 2),
+    ).toBe(true);
+    expect(h.text("a.ts")).toBe("hello!?abcdefghij");
+    expect(doc.getText()).toBe("hello!?abcdefghij");
+    expect(untitled(h)).toHaveLength(0);
+    expect(h.vs.statusVisible()).toBe(false);
+    // A busy for an earlier generation is ignored.
+    send(h, { t: "busy", g: 1 });
+    h.vs.type(doc, 0, 0, ">");
+    await tick(12);
+    expect(h.text("a.ts")).toBe(">hello!?abcdefghij");
+  });
+
+  it("Window 1: a stale answer landing after the file closed keeps its text", async () => {
+    const { h, doc } = await ownerOn("hello");
+    h.vs.type(doc, 5, 5, "!");
+    h.vs.close(doc);
+    await tick();
+    // The daemon answered "not taken" just before the close reached it: the answer carries it.
+    send(h, { t: "ack", rev: 3, ok: false, g: 1, before: "hello", after: "hello!" });
+    await tick();
+    expect(snapshots(untitled(h)[0]?.getText() ?? "")).toEqual(["hello!"]);
+  });
+
+  it("Window 1: with the file open again, the dropped key is put back exactly", async () => {
+    const { h, doc } = await ownerOn("hello");
+    const gate = h.hold();
+    h.vs.close(doc);
+    const again = h.vs.open("/p/a.ts", "hello");
+    send(h, { t: "ack", rev: 3, ok: false, g: 1, before: "hello", after: "hello!" });
+    gate();
+    await tick(12);
+    expect(again.getText()).toBe("hello!");
+    expect(h.text("a.ts")).toBe("hello!");
+    expect(untitled(h)).toHaveLength(0);
+  });
+
+  it("Window 2: closing a rebound file before its first state keeps the carried text", async () => {
+    const { h, doc } = await ownerOn("hello");
+    const gate = h.hold();
+    h.vs.type(doc, 5, 5, "!");
+    // A reset before "!" is answered: the rebind carries "!" in its rebase, and the file
+    // closes before the new binding's first state is in.
+    send(h, { t: "reset" });
+    expect(h.sent.filter((f) => f.t === "sv").map((f) => f.g)).toEqual([1, 2]);
+    h.vs.close(doc);
+    gate();
+    await tick(12);
+    expect(untitled(h).flatMap((u) => snapshots(u.getText()))).toEqual(["hello!"]);
+  });
+
+  it("a late answer for a binding the rebind carried is not put back twice", async () => {
     const { h, doc } = await ownerOn("hello");
     h.vs.type(doc, 5, 5, "!");
     await tick();
-    send(h, { t: "busy", g: 1 });
+    h.rebuild("a.ts");
     await tick(12);
-    expect(h.vs.messages.some((m) => m.level === "warning" && /Waiting for/.test(m.text))).toBe(
-      true,
-    );
-    expect(snapshots(untitled(h)[0]?.getText() ?? "")).toEqual(["hello!"]);
-    expect(h.sent.filter((f) => f.t === "sv").map((f) => f.g)).toEqual([1, 2]);
-    // A busy for another binding is ignored.
-    send(h, { t: "busy", g: 1 });
+    // g1 was carried by its rebind: its late stale answer and lost report change nothing.
+    send(h, { t: "ack", rev: 3, ok: false, g: 1, before: "hello", after: "hello!" });
+    send(h, { t: "lost", g: 1, before: "hello", after: "hello!" });
     await tick(12);
-    expect(h.sent.filter((f) => f.t === "sv")).toHaveLength(2);
+    h.rebuild("a.ts");
+    await tick(12);
+    expect(doc.getText()).toBe("hello!");
+    expect(h.text("a.ts")).toBe("hello!");
+    expect(untitled(h)).toHaveLength(0);
   });
 });
 
