@@ -1538,7 +1538,7 @@ describe("room tools", () => {
     expect(rooms.grantAgentChat).not.toHaveBeenCalled();
   });
 
-  it("two confirmable calls in one reply: nothing waits and nothing runs", async () => {
+  it("two confirmable calls in one reply: asked one at a time, each with its own yes", async () => {
     const invite = { name: "room.invite", input: { project: "acme", login: "gaber" } };
     const post = { name: "room.post", input: { project: "acme", room: "Release", text: "hi" } };
     let first = true;
@@ -1554,9 +1554,37 @@ describe("room tools", () => {
     const rooms = fakeRooms({}, ACME_ROOMS);
     const o = orchestratorWith(rooms, invite, brain);
     const asked = await o.handle("do both", "en");
-    expect(asked.confirm).toBeUndefined();
-    expect(asked.text).toContain("I can only do one of those at a time");
-    expect(asked.text).not.toContain("Say yes");
+    expect(asked.confirm).toBeDefined();
+    expect(asked.text).toContain("@Gaber");
+    expect(asked.text).toContain("After that I'll ask you about the other one.");
+    expect(asked.text).not.toContain('"hi"');
+    const second = await o.handle("yes", "en");
+    expect(rooms.grantAgentChat).toHaveBeenCalledTimes(1);
+    expect(rooms.post).not.toHaveBeenCalled();
+    // The second question, with its own exact text and its own confirmation id.
+    expect(second.text).toContain("hi");
+    expect(second.confirm).toBeDefined();
+    expect(second.confirm).not.toBe(asked.confirm);
+    const done = await o.confirm(second.confirm as string, "en");
+    expect(done?.confirm).toBeUndefined();
+    expect(rooms.post).toHaveBeenCalledTimes(1);
+  });
+
+  it("anything but yes to the first queued question drops the rest", async () => {
+    const invite = { name: "room.invite", input: { project: "acme", login: "gaber" } };
+    const post = { name: "room.post", input: { project: "acme", room: "Release", text: "hi" } };
+    let turn = 0;
+    const brain: Brain = {
+      ask: async () => {
+        turn += 1;
+        return turn === 1 ? { text: "", toolCalls: [invite, post] } : { text: "ok", toolCalls: [] };
+      },
+    };
+    const rooms = fakeRooms({}, ACME_ROOMS);
+    const o = orchestratorWith(rooms, invite, brain);
+    await o.handle("do both", "en");
+    const no = await o.handle("no", "en");
+    expect(no.confirm).toBeUndefined();
     await o.handle("yes", "en");
     expect(rooms.grantAgentChat).not.toHaveBeenCalled();
     expect(rooms.post).not.toHaveBeenCalled();

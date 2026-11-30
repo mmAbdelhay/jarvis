@@ -279,6 +279,8 @@ export class Orchestrator {
   readonly #turns: Turn[] = [];
   readonly #listeners = new Set<(turn: Turn) => void>();
   readonly #pending = new Map<string, Pending>();
+  /** Confirmable actions of the same reply, asked one by one after the pending one (per origin). */
+  readonly #queued = new Map<string, Ask[]>();
   #pendingSeq = 0;
 
   constructor(options: OrchestratorOptions) {
@@ -298,18 +300,18 @@ export class Orchestrator {
     const key = originKey(options);
     // Any turn ends its own origin's pending confirmation; an explicit yes also runs it. A phone
     // can only ever confirm what it asked for itself (invites are laptop-only).
+    // Anything but that yes also drops the questions queued behind it.
     const pending = this.#pending.get(key);
     this.#pending.delete(key);
+    const queued = this.#queued.get(key) ?? [];
+    this.#queued.delete(key);
     if (
       pending !== undefined &&
       isExplicitYes(text) &&
       (origin === "local" || pending.kind !== "invite")
     ) {
-      const answer =
-        this.#now() > pending.expiresAt
-          ? ROOM_MESSAGES.confirmExpired(language)
-          : await pending.run(language);
-      return this.#answer(answer, language, {}, options);
+      const next = await this.#runPending(key, pending, queued, language);
+      return this.#answer(next.text, language, next.context, options);
     }
 
     const brainContext = this.#context();
@@ -333,18 +335,16 @@ export class Orchestrator {
     }
 
     // One question at a time: two confirmable calls in one reply could hide an injected action
-    // behind the one asked for, so then neither waits for a yes.
+    // behind the one asked for, so only the first waits for a yes; each of the others is asked,
+    // with its own exact text, once the one before it was answered yes.
     const asks = notes.filter((n): n is Ask => typeof n !== "string");
-    let said: string[];
-    if (asks.length > 1) {
-      said = [
-        ...notes.filter((n): n is string => typeof n === "string"),
-        ROOM_MESSAGES.oneAtATime(language),
-      ];
-    } else {
-      const ask = asks[0];
-      if (ask !== undefined) context = { ...context, confirm: this.#ask(key, ask) };
-      said = notes.map((n) => (typeof n === "string" ? n : n.prompt));
+    const [first, ...rest] = asks;
+    const said = notes.filter((n): n is string => typeof n === "string");
+    if (first !== undefined) {
+      context = { ...context, confirm: this.#ask(key, first) };
+      if (rest.length > 0) this.#queued.set(key, rest);
+      said.push(first.prompt);
+      if (rest.length > 0) said.push(ROOM_MESSAGES.thenNext(rest.length, language));
     }
     const note = said.join(" ");
     const spoken = note === "" ? reply.text : `${reply.text} ${note}`.trim();
@@ -360,11 +360,28 @@ export class Orchestrator {
     if (found === undefined) return undefined;
     const [key, pending] = found;
     this.#pending.delete(key);
-    const answer =
-      this.#now() > pending.expiresAt
-        ? ROOM_MESSAGES.confirmExpired(language)
-        : await pending.run(language);
-    return this.#answer(answer, language, {}, { speakAloud: false });
+    const queued = this.#queued.get(key) ?? [];
+    this.#queued.delete(key);
+    const next = await this.#runPending(key, pending, queued, language);
+    return this.#answer(next.text, language, next.context, { speakAloud: false });
+  }
+
+  /** Runs a confirmed action, then asks the next queued one (an expired one drops them all). */
+  async #runPending(
+    key: string,
+    pending: Pending,
+    queued: readonly Ask[],
+    language: "ar" | "en",
+  ): Promise<{ text: string; context: ToolContext }> {
+    if (this.#now() > pending.expiresAt) {
+      return { text: ROOM_MESSAGES.confirmExpired(language), context: {} };
+    }
+    const answer = await pending.run(language);
+    const [next, ...rest] = queued;
+    if (next === undefined) return { text: answer, context: {} };
+    const id = this.#ask(key, next);
+    if (rest.length > 0) this.#queued.set(key, rest);
+    return { text: `${answer} ${next.prompt}`.trim(), context: { confirm: id } };
   }
 
   #now(): number {
@@ -375,7 +392,11 @@ export class Orchestrator {
     this.#pendingSeq += 1;
     const id = `confirm-${this.#pendingSeq}`;
     const now = this.#now();
-    for (const [k, p] of this.#pending) if (now > p.expiresAt) this.#pending.delete(k);
+    for (const [k, p] of this.#pending) {
+      if (now <= p.expiresAt) continue;
+      this.#pending.delete(k);
+      this.#queued.delete(k);
+    }
     this.#pending.set(key, { id, kind: ask.kind, expiresAt: now + CONFIRM_TTL_MS, run: ask.run });
     return id;
   }

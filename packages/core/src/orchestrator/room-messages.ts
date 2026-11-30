@@ -148,10 +148,14 @@ export const ROOM_MESSAGES = {
     language === "ar"
       ? `هذا أطول من أن أنشره بالصوت (أكثر من ${POST_QUOTE_MAX} حرف). استخدم لوحة الغرف.`
       : `That's too long to post by voice (over ${POST_QUOTE_MAX} characters) — use the Rooms panel.`,
-  oneAtATime: (language: "ar" | "en"): string =>
+  thenNext: (count: number, language: "ar" | "en"): string =>
     language === "ar"
-      ? "لا أستطيع فعل إلا واحد من هذه في كل مرة، فلم أفعل أيًّا منها. اطلب واحدًا مرة أخرى."
-      : "I can only do one of those at a time, so I did none of them — ask again for one.",
+      ? count === 1
+        ? "بعد ذلك سأسألك عن الطلب الآخر."
+        : `بعد ذلك سأسألك عن الطلبات الـ${count} الأخرى، واحدًا تلو الآخر.`
+      : count === 1
+        ? "After that I'll ask you about the other one."
+        : `After that I'll ask you about the other ${count}, one at a time.`,
   confirmExpired: (language: "ar" | "en"): string =>
     language === "ar"
       ? "انتهت مهلة ذلك الطلب، فلم أفعل شيئًا. اطلبه مرة أخرى."
