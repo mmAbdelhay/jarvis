@@ -81,6 +81,7 @@ function build(over: Record<string, unknown> = {}) {
     roomsPost: vi.fn(async () => ({ seq: 3 })),
     roomsCreate: vi.fn(async () => ({ roomId: "new" })),
     roomsJoin: vi.fn(async () => ({ ok: true as const })),
+    roomsLeave: vi.fn(async () => undefined),
     collabContacts: vi.fn(async () => [contact("alice")]),
     collabPresence: vi.fn(async () => ({ alice: "online" })),
     collabProjects: vi.fn(async () => [
@@ -505,5 +506,54 @@ describe("showRoom singleton", () => {
     expect(host.querySelector(".room-title")?.textContent).toBe("Auth refactor");
     showRoom(undefined);
     expect(host.hidden).toBe(true);
+  });
+});
+
+describe("leaving a host's rooms", () => {
+  const joined = () =>
+    build({
+      roomsList: vi.fn(async () => ({
+        rooms: [
+          entry({
+            remote: [
+              {
+                host: "alice",
+                team: "t",
+                status: "ready",
+                restartAgents: false,
+                rooms: [{ id: "b", title: "B", lastActivity: "", lastSeq: 1, closed: false }],
+              },
+            ],
+          }),
+        ],
+      })),
+    });
+  const leave = () =>
+    [...host.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Leave @alice's rooms"),
+    ) as HTMLButtonElement | undefined;
+
+  it("asks first, then calls roomsLeave", async () => {
+    const { api } = joined();
+    mountRoomView(host, api).show("shared");
+    await flush();
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    leave()?.click();
+    await flush();
+    expect(api.roomsLeave).not.toHaveBeenCalled();
+    confirm.mockReturnValue(true);
+    leave()?.click();
+    await flush();
+    expect(api.roomsLeave).toHaveBeenCalledWith({
+      projectKey: "github.com/o/shared",
+      host: "alice",
+    });
+  });
+
+  it("is not offered for a room I host", async () => {
+    const { api } = build();
+    mountRoomView(host, api).show("shared");
+    await flush();
+    expect(leave()).toBeUndefined();
   });
 });

@@ -25,6 +25,7 @@ export type RoomApi = Pick<
   | "roomsPost"
   | "roomsCreate"
   | "roomsJoin"
+  | "roomsLeave"
   | "collabContacts"
   | "collabPresence"
   | "collabProjects"
@@ -290,6 +291,18 @@ export function mountRoomView(host: HTMLElement, api: RoomApi): RoomViewHandle {
       .catch((e: unknown) => fail(reason(e, message)));
   };
 
+  function leaveButton(key: string, hostLogin: string): HTMLElement {
+    const who = `@${cleanText(hostLogin, NAME_MAX)}`;
+    const b = el("button", "people-btn");
+    b.type = "button";
+    b.append(icon("users", 15), T().leaveRooms(who));
+    b.addEventListener("click", () => {
+      if (!window.confirm(T().confirmLeave(who))) return;
+      act(() => api.roomsLeave({ projectKey: key, host: hostLogin }), T().couldNotLeave);
+    });
+    return b;
+  }
+
   function joinButtons(key: string, entry: RoomsListEntry | undefined): HTMLElement[] {
     const joined = new Set((entry?.remote ?? []).map((r) => r.host.toLowerCase()));
     const out: HTMLElement[] = [];
@@ -363,7 +376,11 @@ export function mountRoomView(host: HTMLElement, api: RoomApi): RoomViewHandle {
       go.type = "button";
       go.addEventListener("click", () => create(key));
       row.append(titleInput, go);
-      kids.push(row, ...joinButtons(key, entry));
+      kids.push(
+        row,
+        ...(entry?.remote ?? []).map((r) => leaveButton(key, r.host)),
+        ...joinButtons(key, entry),
+      );
     }
     stateBox.replaceChildren(...kids);
   }
@@ -412,6 +429,7 @@ export function mountRoomView(host: HTMLElement, api: RoomApi): RoomViewHandle {
       });
       kids.push(sw);
     }
+    if (cur.host !== undefined) kids.push(leaveButton(entry.key, cur.host));
     headBox.replaceChildren(...kids);
   }
 
