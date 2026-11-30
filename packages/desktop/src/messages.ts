@@ -819,6 +819,27 @@ export const MESSAGES = {
   navDashboard: (language: "ar" | "en"): string => (language === "ar" ? "اللوحة" : "Dashboard"),
   navChanges: (language: "ar" | "en"): string => (language === "ar" ? "التغييرات" : "Changes"),
   navSession: (language: "ar" | "en"): string => (language === "ar" ? "الجلسة" : "Session"),
+  navPeople: (language: "ar" | "en"): string => (language === "ar" ? "الأشخاص" : "People"),
+  // Top bar: inbox bell, my status and the online-contacts stack.
+  inboxButtonLabel: (count: number, language: "ar" | "en"): string =>
+    count === 0
+      ? language === "ar"
+        ? "صندوق الوارد"
+        : "Inbox"
+      : language === "ar"
+        ? `صندوق الوارد، ${count} بانتظارك`
+        : `Inbox, ${count} waiting`,
+  statusOnline: (language: "ar" | "en"): string => (language === "ar" ? "متصل" : "Online"),
+  statusDnd: (language: "ar" | "en"): string =>
+    language === "ar" ? "عدم الإزعاج" : "Do Not Disturb",
+  statusButtonLabel: (state: string, language: "ar" | "en"): string =>
+    language === "ar" ? `حالتي: ${state}` : `My status: ${state}`,
+  presenceStackLabel: (names: string, language: "ar" | "en"): string =>
+    language === "ar" ? `متصلون: ${names}` : `Online: ${names}`,
+  presenceOnline: (language: "ar" | "en"): string => (language === "ar" ? "متصل" : "online"),
+  presenceOffline: (language: "ar" | "en"): string => (language === "ar" ? "غير متصل" : "offline"),
+  presenceConnecting: (language: "ar" | "en"): string =>
+    language === "ar" ? "جارٍ الاتصال" : "connecting",
   // The Session view's empty state, before the agent has printed anything.
   // Distinct from "this session produced no output at all": a just-started
   // process routinely sits here for a second or two.

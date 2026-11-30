@@ -625,6 +625,21 @@ describe("collab service", () => {
       ]);
     });
 
+    it("unblock returns a blocked contact to active; a non-blocked one is a no-op", async () => {
+      const svc = build(fakeGithub());
+      store.upsertContact({ ...bob, roles: { p: "chat" } });
+      await svc.unblock({ login: "bob" });
+      expect(store.contact("bob")?.state).toBe("active");
+      const before = pushes.length;
+      await svc.block({ login: "Bob" });
+      await svc.unblock({ login: "BOB" });
+      expect(store.contact("bob")?.state).toBe("active");
+      expect(store.contact("bob")?.roles).toEqual({ p: "chat" });
+      expect(pushes.length).toBeGreaterThan(before);
+      await svc.unblock({ login: "nobody" });
+      expect(store.contact("nobody")).toBeUndefined();
+    });
+
     it("revokes everything on block and on remove", async () => {
       const calls: [string, string | undefined][] = [];
       const svc = build(fakeGithub(), {

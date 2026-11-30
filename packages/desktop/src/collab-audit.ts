@@ -14,6 +14,7 @@ export const COLLAB_AUDITED_CHANNELS = [
   "collab:approve",
   "collab:decline",
   "collab:block",
+  "collab:unblock",
   "collab:removeContact",
   "collab:setRole",
   "rooms:join",

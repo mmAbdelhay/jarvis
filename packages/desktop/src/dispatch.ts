@@ -1083,6 +1083,8 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
     "collab:removeContact": async ([input]) =>
       deps.collab.removeContact({ login: collabString(input, "login") }),
     "collab:block": async ([input]) => deps.collab.block({ login: collabString(input, "login") }),
+    "collab:unblock": async ([input]) =>
+      deps.collab.unblock({ login: collabString(input, "login") }),
     "collab:requests": () => deps.collab.requests(),
     "collab:approve": async ([input]) =>
       deps.collab.approve({ login: collabString(input, "login") }),

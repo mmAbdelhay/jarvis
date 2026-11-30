@@ -1212,6 +1212,7 @@ describe("dispatch table: collab", () => {
     setRole: vi.fn(async () => undefined),
     removeContact: vi.fn(),
     block: vi.fn(),
+    unblock: vi.fn(),
     requests: vi.fn(async () => []),
     approve: vi.fn(async () => undefined),
     decline: vi.fn(async () => undefined),

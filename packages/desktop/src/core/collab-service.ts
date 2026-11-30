@@ -76,6 +76,8 @@ export type CollabService = {
   setRole(input: { login: string; projectId: string; role: Role | null }): Promise<void>;
   removeContact(input: { login: string }): Promise<void>;
   block(input: { login: string }): Promise<void>;
+  /** Return a blocked contact to active; anything else is a no-op. */
+  unblock(input: { login: string }): Promise<void>;
   requests(): Promise<IncomingRequest[]>;
   approve(input: { login: string }): Promise<void>;
   decline(input: { login: string }): Promise<void>;
@@ -602,6 +604,15 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
       peer.forget(login, existing.mbox);
       pushContacts();
       await revokeRooms(login);
+    },
+
+    async unblock({ login }) {
+      const existing = deps.store.contact(normalizeLogin(login));
+      // Only a blocked contact moves; core says unblock is "removed", but the contact keeps
+      // its key and roles, so it goes back to active.
+      if (existing?.state !== "blocked") return;
+      deps.store.upsertContact({ ...existing, state: "active" });
+      pushContacts();
     },
 
     async requests() {

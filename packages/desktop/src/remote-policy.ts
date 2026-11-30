@@ -227,6 +227,7 @@ export const CHANNEL_POLICY = {
   "collab:projects": "desktop-only",
   "collab:removeContact": "desktop-only",
   "collab:block": "desktop-only",
+  "collab:unblock": "desktop-only",
   "collab:requests": "remote",
   "collab:approve": "remote",
   "collab:decline": "remote",

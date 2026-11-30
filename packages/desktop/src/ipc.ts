@@ -901,6 +901,7 @@ export type RendererApi = {
   collabProjects(): Promise<CollabProject[]>;
   collabRemoveContact(input: { login: string }): Promise<void>;
   collabBlock(input: { login: string }): Promise<void>;
+  collabUnblock(input: { login: string }): Promise<void>;
   collabRequests(): Promise<IncomingRequest[]>;
   collabApprove(input: { login: string }): Promise<void>;
   collabDecline(input: { login: string }): Promise<void>;
