@@ -37,6 +37,7 @@ import { theme } from "@/lib/theme";
 import { usePhoneBack } from "@/lib/use-phone-back";
 import { useLayoutClass } from "@/lib/use-layout-class";
 import type { WorkspaceProjectView, WorkspaceView } from "@/lib/workspace-store";
+import { laptopTabRoute } from "@/lib/workspace-tabs";
 import type { WorkspaceTabItem, WorkspaceToolKind } from "@/lib/workspace-tabs";
 import {
   activeTab,
@@ -61,13 +62,6 @@ import {
   resolveChatUrl,
   safeExternalUrl,
 } from "@/lib/workspace-store";
-
-/** Routes that already exist on the phone for a kind of laptop tab — the
- *  rest (`api`, `chat` handled separately below) have none yet and render
- *  as read-only rows. */
-function sidecarKind(kind: MobileWorkspaceTab["kind"]): boolean {
-  return kind === "editor" || kind === "database" || kind === "cluster";
-}
 
 function isMessageKey(value: string): value is MessageKey {
   return Object.hasOwn(STRINGS, value);
@@ -138,24 +132,13 @@ export default function WorkspaceScreen() {
       store.readPanes(tab.id);
       return;
     }
-    if (sidecarKind(tab.kind)) {
-      router.push(`/sidecars/${encodeURIComponent(project)}`);
-      return;
-    }
-    if (tab.kind === "docker") {
-      router.push(`/docker/${encodeURIComponent(project)}`);
-      return;
-    }
     if (tab.kind === "web" || tab.kind === "chat") {
       void openExternal(tab.url);
       return;
     }
-    if (tab.kind === "api") {
-      // M9 Task 5: the API pane now has a phone route — one per project,
-      // same as Docker/Sidecars, since a collection tree is a view of the
-      // filesystem, not a per-tab session.
-      router.push(`/api/${encodeURIComponent(project)}`);
-    }
+    // Room, sidecars, Docker and API each have a phone route (one per project, or the Rooms screen).
+    const route = laptopTabRoute(project, tab.kind);
+    if (route !== undefined) router.push(route);
   }
 
   async function openChat(project: string, name: string): Promise<void> {

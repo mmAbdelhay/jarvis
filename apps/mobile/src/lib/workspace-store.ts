@@ -86,6 +86,7 @@ const TAB_KINDS = new Set([
   "cluster",
   "docker",
   "chat",
+  "room",
 ]);
 
 function parseTab(value: unknown): MobileWorkspaceTab | undefined {
