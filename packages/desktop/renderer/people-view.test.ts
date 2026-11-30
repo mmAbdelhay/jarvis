@@ -509,4 +509,75 @@ describe("people view", () => {
       "1 connect request waiting",
     );
   });
+
+  it("says who is not a contact, with the login isolated", async () => {
+    const { root } = build({
+      chatList: vi.fn(async () => [conv("d1", ["me", "bob"], { unreachable: ["zed"] })]),
+    });
+    await flush();
+    rowFor(root, "Bob Test").click();
+    await flush();
+    const note = [...root.querySelectorAll(".people-thread .people-note")].find((n) =>
+      n.textContent?.includes("zed"),
+    );
+    expect(note?.textContent).toBe("@zed isn't your contact: you can't reach them.");
+    expect(note?.querySelector("bdi")?.textContent).toBe("@zed");
+  });
+
+  it("shows a failed sign-in in the signed-out state", async () => {
+    const { root } = build({
+      collabStatus: vi.fn(async () => ({ state: "signed-out" })),
+      collabSignIn: vi.fn(async () => Promise.reject(new Error("x"))),
+    });
+    await flush();
+    byLabel(root, "Sign in with GitHub").click();
+    await flush();
+    expect(root.querySelector(".people-empty .people-error")?.textContent).toContain("Couldn't");
+  });
+
+  it("refreshes the popover's projects without losing its text", async () => {
+    let projects = [{ name: "shared", key: "k1" }];
+    const { root, handlers } = build({ collabProjects: vi.fn(async () => projects) });
+    await flush();
+    rowFor(root, "Bob Test").click();
+    await flush();
+    byLabel(root, "Ask agent").click();
+    const ask = root.querySelector<HTMLTextAreaElement>(
+      ".people-pop textarea",
+    ) as HTMLTextAreaElement;
+    ask.value = "typed";
+    expect(root.querySelectorAll(".people-pop option").length).toBe(1);
+    projects = [
+      { name: "shared", key: "k1" },
+      { name: "other", key: "k2" },
+    ];
+    // A contacts push re-renders; projects load again on a later mount only, so drive the state
+    // through the api the view already holds.
+    handlers.collab?.({ presence: {} });
+    await flush();
+    expect(root.querySelector<HTMLTextAreaElement>(".people-pop textarea")?.value).toBe("typed");
+    expect(root.querySelectorAll(".people-pop option").length).toBe(2);
+  });
+
+  it("clears the error after a later successful send", async () => {
+    const send = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("x"))
+      .mockResolvedValue({ conv: "d1", id: "n" });
+    const { root } = build({ chatSend: send });
+    await flush();
+    rowFor(root, "Bob Test").click();
+    await flush();
+    const input = root.querySelector<HTMLTextAreaElement>(".people-input") as HTMLTextAreaElement;
+    const enter = (): void => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    };
+    input.value = "a";
+    enter();
+    await flush();
+    expect(root.querySelector<HTMLElement>(".people-error--slot")?.hidden).toBe(false);
+    enter();
+    await flush();
+    expect(root.querySelector<HTMLElement>(".people-error--slot")?.hidden).toBe(true);
+  });
 });

@@ -185,11 +185,9 @@ export function createProfile(ctx: Ctx): { el: HTMLElement; render(): void } {
       if (!o.participants.some((p) => lc(p.login) === c.login && p.state === "joined")) continue;
       any = true;
       const row = el("div", "people-card");
-      row.append(
-        el("span", "people-system-dot"),
-        el("span", undefined, T().liveSession),
-        pathBdi(o.files[0] ?? o.project, 40),
-      );
+      const path = pathBdi(o.files[0] ?? o.project, 40);
+      path.classList.add("people-ellipsis");
+      row.append(el("span", "people-system-dot"), el("span", undefined, T().liveSession), path);
       together.append(row);
     }
     for (const r of sharedRooms(c.login)) {
@@ -198,7 +196,9 @@ export function createProfile(ctx: Ctx): { el: HTMLElement; render(): void } {
       row.type = "button";
       const glyph = el("span");
       glyph.append(icon("hash", 15));
-      row.append(glyph, bdi(cleanText(r, 60)));
+      const name = bdi(cleanText(r, 60));
+      name.classList.add("people-ellipsis");
+      row.append(glyph, name);
       row.addEventListener("click", () => ctx.opts.onOpenRoom?.());
       together.append(row);
     }

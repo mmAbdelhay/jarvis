@@ -4879,7 +4879,7 @@ textarea.collab-control { resize: vertical; }
 .people-msg { padding: 9px 13px; border-radius: var(--r-panel); font-size: 14px; background: var(--surface-alt); border-end-start-radius: 4px; white-space: pre-wrap; overflow-wrap: anywhere; unicode-bidi: plaintext; }
 .people-msg--mine { background: var(--user-bubble); border-end-start-radius: var(--r-panel); border-end-end-radius: 4px; }
 .people-receipt { align-self: flex-end; font-size: 11px; color: var(--text-dim); }
-.people-system { align-self: center; display: flex; align-items: center; gap: 8px; color: var(--text-muted); font-size: 12px; background: var(--surface); border-radius: var(--r-panel); padding: 6px 14px; margin-top: 10px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.people-system { align-self: center; display: flex; align-items: center; gap: 8px; color: var(--text-muted); font-size: 12px; background: var(--surface); border-radius: var(--r-panel); padding: 6px 14px; margin-top: 10px; max-width: 100%; min-width: 0; }
 .people-system-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex: none; }
 .people-file { display: flex; align-items: center; gap: 12px; background: var(--surface-alt); border-radius: var(--r-panel); padding: 12px 14px; width: 340px; max-width: 100%; }
 .people-file-info { flex: 1; min-width: 0; }
@@ -4938,7 +4938,8 @@ textarea.collab-control { resize: vertical; }
 .people-note--bar { margin: 0 28px 8px; padding: 6px 10px; background: var(--surface); border-radius: var(--r-control); color: var(--text-secondary); }
 .people-note--bar[hidden] { display: none; }
 .people-profile-id { min-width: 0; }
-.people-card { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.people-card { min-width: 0; }
+.people-ellipsis { min-width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .people-who, .people-call-row > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .people-verified { display: flex; align-items: center; gap: 7px; }
 .people-btn svg { flex: none; }

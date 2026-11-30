@@ -143,13 +143,20 @@ export function mountPeopleView(root: HTMLElement, api: PeopleApi, opts: PeopleO
       s.projects = v.flatMap((p) => (p.key === undefined ? [] : [{ name: p.name, key: p.key }]));
     });
 
-  const emptyCard = (title: string, body: string, actions: HTMLElement[]): void => {
+  let signInError: string | undefined;
+  const emptyCard = (title: string, body: string, actions: HTMLElement[], error?: string): void => {
     const box = el("div", "people-empty-card");
     const ico = el("span", "people-empty-ico");
     ico.append(icon("users", 22));
     const row = el("div", "people-empty-actions");
     row.append(...actions);
-    box.append(ico, el("h2", "people-empty-title", title), el("p", "people-muted", body), row);
+    box.append(ico, el("h2", "people-empty-title", title), el("p", "people-muted", body));
+    if (error !== undefined) {
+      const err = el("div", "people-error", error);
+      err.setAttribute("role", "alert");
+      box.append(err);
+    }
+    box.append(row);
     const foot = list.requestsFooter();
     empty.replaceChildren(box, ...(foot ? [foot] : []));
   };
@@ -162,18 +169,29 @@ export function mountPeopleView(root: HTMLElement, api: PeopleApi, opts: PeopleO
     if (s.status !== undefined && !signedIn) {
       shell.hidden = true;
       empty.hidden = false;
-      emptyCard(T().signedOutTitle, T().signedOutBody, [
-        btn(
-          T().signIn,
-          () => {
-            api.collabSignIn().then(
-              () => loadMeta().then(render),
-              () => ctx.fail(T().failed),
-            );
-          },
-          "people-btn people-btn--pri",
-        ),
-      ]);
+      emptyCard(
+        T().signedOutTitle,
+        T().signedOutBody,
+        [
+          btn(
+            T().signIn,
+            () => {
+              signInError = undefined;
+              api.collabSignIn().then(
+                () => {
+                  void loadMeta().then(render);
+                },
+                () => {
+                  signInError = T().failed;
+                  render();
+                },
+              );
+            },
+            "people-btn people-btn--pri",
+          ),
+        ],
+        signInError ?? ("error" in s.status ? s.status.error : undefined),
+      );
       return;
     }
     if (signedIn && noPeople) {
@@ -222,7 +240,7 @@ export function mountPeopleView(root: HTMLElement, api: PeopleApi, opts: PeopleO
   // contacts; presence, requests and chats ride along.
   watchContacts(root, api, (contacts) => {
     s.contacts = contacts;
-    void loadMeta().then(() => {
+    void Promise.all([loadMeta(), loadProjects()]).then(() => {
       render();
       if (s.selection !== undefined) void ctx.loadThread();
     });

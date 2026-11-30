@@ -41,7 +41,7 @@ type Item =
   | { at: number; kind: "msg"; m: ChatMessageView }
   | { at: number; kind: "file"; t: TransferView };
 
-type Pop = { kind: "agent" | "edit"; key: string; el: HTMLElement };
+type Pop = { kind: "agent" | "edit"; key: string; el: HTMLElement; refresh(): void };
 
 export type PeopleThread = {
   el: HTMLElement;
@@ -154,13 +154,23 @@ export function createThread(ctx: Ctx): PeopleThread {
       .filesPick()
       .then(async (picked) => {
         if (picked) await ctx.api.filesOffer({ conv: summary.id, handle: picked.handle });
+        s.error = undefined;
         await ctx.loadThread();
       })
       .catch(() => ctx.fail(T().failed));
   }
 
+  const clearError = (): void => {
+    if (s.error === undefined) return;
+    s.error = undefined;
+    ctx.render();
+  };
+  const okThenLoad = (): Promise<void> => {
+    s.error = undefined;
+    return ctx.loadThread();
+  };
   const call = (logins: string[], kind: "audio" | "video"): void => {
-    ctx.api.callStart({ logins, kind }).catch(() => ctx.fail(T().failed));
+    ctx.api.callStart({ logins, kind }).then(clearError, () => ctx.fail(T().failed));
   };
 
   // ---- popovers (built once per open) ------------------------------------------------------
@@ -181,17 +191,28 @@ export function createThread(ctx: Ctx): PeopleThread {
     err.hidden = true;
     const proj = el("select", "people-control");
     proj.setAttribute("aria-label", T().project);
-    for (const p of s.projects) {
-      const o = el("option", undefined, cleanText(p.name, 60));
-      o.value = p.key;
-      proj.append(o);
-    }
-    if (s.projects.length === 0) {
-      const o = el("option", undefined, T().noProjects);
-      o.value = "";
-      proj.append(o);
-    }
     let busy = false;
+    let sendBtn: HTMLButtonElement | undefined;
+    // Rebuilt when the project list changes; the chosen project stays chosen.
+    const refresh = (): void => {
+      const keep = proj.value;
+      proj.replaceChildren();
+      for (const p of s.projects) {
+        const o = el("option", undefined, cleanText(p.name, 60));
+        o.value = p.key;
+        proj.append(o);
+      }
+      if (s.projects.length === 0) {
+        const o = el("option", undefined, T().noProjects);
+        o.value = "";
+        proj.append(o);
+      } else if (s.projects.some((p) => p.key === keep)) proj.value = keep;
+      if (sendBtn !== undefined) {
+        sendBtn.disabled = busy || s.projects.length === 0;
+        sendBtn.title = s.projects.length === 0 ? T().noProjectsSend : "";
+      }
+    };
+    refresh();
     const submit = (
       label: string,
       run: () => Promise<{ ok: true } | { ok: false; reason: string }>,
@@ -217,13 +238,13 @@ export function createThread(ctx: Ctx): PeopleThread {
             })
             .finally(() => {
               busy = false;
-              b.disabled = s.projects.length === 0;
+              refresh();
             });
         },
         "people-btn people-btn--pri",
       );
-      b.disabled = s.projects.length === 0;
-      if (s.projects.length === 0) b.title = T().noProjectsSend;
+      sendBtn = b;
+      refresh();
       return b;
     };
     const title = el("div", "people-lbl");
@@ -267,7 +288,7 @@ export function createThread(ctx: Ctx): PeopleThread {
       );
     }
     box.append(btn(T().cancel, closePop, "people-link"));
-    pop = { kind, key: selKey(s.selection), el: box };
+    pop = { kind, key: selKey(s.selection), el: box, refresh };
     popHost.replaceChildren(box);
     popHost.hidden = false;
   };
@@ -434,10 +455,10 @@ export function createThread(ctx: Ctx): PeopleThread {
     if (t.direction === "in" && t.state === "offered") {
       card.append(
         btn(T().accept, () => {
-          ctx.api.filesAccept({ xfer: t.xfer }).then(ctx.loadThread, () => ctx.fail(T().failed));
+          ctx.api.filesAccept({ xfer: t.xfer }).then(okThenLoad, () => ctx.fail(T().failed));
         }),
         btn(T().decline, () => {
-          ctx.api.filesDecline({ xfer: t.xfer }).then(ctx.loadThread, () => ctx.fail(T().failed));
+          ctx.api.filesDecline({ xfer: t.xfer }).then(okThenLoad, () => ctx.fail(T().failed));
         }),
       );
     }
@@ -459,7 +480,7 @@ export function createThread(ctx: Ctx): PeopleThread {
     ].sort((a, b) => a.at - b.at);
     for (const w of summary?.unreachable ?? []) {
       const note = el("div", "people-note");
-      note.append(bdi(at(w)), ` ${T().notYourContact}`);
+      note.append(bdi(at(w)), T().notYourContact);
       thread.append(note);
     }
     if (items.length === 0) thread.append(el("div", "people-note", T().noMessages));
@@ -519,12 +540,13 @@ export function createThread(ctx: Ctx): PeopleThread {
       for (const o of s.owned) {
         if (!o.participants.some((p) => lc(p.login) === login && p.state === "joined")) continue;
         const line = el("div", "people-system");
-        line.append(
-          el("span", "people-system-dot"),
+        const text = el("span", "people-ellipsis");
+        text.append(
           bdi(at(login)),
           ` ${T().joinedSession} · `,
           pathBdi(o.files[0] ?? o.project, 60),
         );
+        line.append(el("span", "people-system-dot"), text);
         thread.append(line);
       }
     }
@@ -542,6 +564,7 @@ export function createThread(ctx: Ctx): PeopleThread {
     const g = sel?.kind === "group" ? selectedConv(s) : undefined;
     const has = c !== undefined || g !== undefined;
     if (pop !== undefined && (pop.key !== selKey(sel) || c?.state !== "active")) closePop();
+    else pop?.refresh();
 
     head.hidden = !has;
     if (has) {

@@ -1044,10 +1044,9 @@ export const MESSAGES = {
       receiptRead: ar ? "تمت القراءة" : "Read",
       limit16k: ar ? "الرسائل محدودة بـ 16 كيلوبايت." : "Messages are limited to 16 KB.",
       unreadAria: (n: number): string => (ar ? `${n} غير مقروءة` : `${n} unread`),
-      notYourContact: (who: string): string =>
-        ar
-          ? `${who} ليس من جهات اتصالك: لا يمكنك الوصول إليه.`
-          : `${who} isn't your contact: you can't reach them.`,
+      notYourContact: ar
+        ? " ليس من جهات اتصالك: لا يمكنك الوصول إليه."
+        : " isn't your contact: you can't reach them.",
       savedTo: ar ? "تم الحفظ في" : "Saved to",
       downloads: ar ? "التنزيلات" : "Downloads",
       codeLabel: ar ? "شيفرة" : "code",
