@@ -1,5 +1,6 @@
 import { homedir } from "node:os";
 import type { DevToolsDock } from "./browser-host.js";
+import type { HostKey } from "./hosted-keys.js";
 import {
   checkAgent,
   gitFailureText,
@@ -573,6 +574,8 @@ export type RendererApi = {
    *  arrives back on onTabRename so the renderer's own inline input opens. */
   tabMenu(tabId: string, x: number, y: number): Promise<void>;
   onTabRename(cb: (tabId: string) => void): void;
+  /** A key a focused native view swallowed that the renderer handles (see hosted-keys.ts). */
+  onHostKey(cb: (key: HostKey) => void): void;
   /** Called by showView on EVERY route change, not only when entering the
    *  Workspace — a view left visible floats over whatever route follows. */
   setWorkspaceVisible(visible: boolean): Promise<void>;

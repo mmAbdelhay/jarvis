@@ -15,6 +15,7 @@ const DESKTOP_ONLY = new Set([
   "voice:hotkeys",
   "workspace:devtoolsDockChosen",
   "workspace:devtoolsClosed",
+  "workspace:hostKey",
   "workspace:tabRename",
   "remote:update",
 ]);

@@ -1,5 +1,6 @@
 import type { RemoteStatus } from "@jarvis/remote";
 import type { DevToolsDock } from "./browser-host.js";
+import type { HostKey } from "./hosted-keys.js";
 import type { IpcChannels, RendererApi } from "./ipc.js";
 
 /**
@@ -30,6 +31,9 @@ export type PushChannels = IpcChannels & {
   // 2): the renderer owns the inline rename input, so main only names which
   // chip should start it.
   "workspace:tabRename": string;
+  // A key a focused native view swallowed (Cmd+Shift+A, a ringing call's accept/decline); the
+  // renderer replays it as a keydown so the existing chord handlers see it.
+  "workspace:hostKey": HostKey;
   // remote-access.ts's `onStatus` — always local to this window (ruling 36).
   // A paired phone never receives this: the wire protocol
   // (packages/remote/src/protocol.ts's ServerMessage) has no message that
@@ -338,6 +342,7 @@ export const PUSH_CHANNELS = {
   onDockerLog: "docker:log",
   onRemoteStatus: "remote:update",
   onTabRename: "workspace:tabRename",
+  onHostKey: "workspace:hostKey",
   onCollab: "collab:update",
   onRooms: "rooms:update",
   onCoedit: "coedit:update",

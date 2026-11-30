@@ -1,4 +1,5 @@
 import { BrowserWindow, WebContentsView, desktopCapturer, screen, type Session } from "electron";
+import { hostedKeyToForward, type HostKey } from "./hosted-keys.js";
 import {
   bridgeEvents,
   bridgePopupWindow,
@@ -44,6 +45,8 @@ const FIND_PLAYING_VIDEO =
 export type ElectronViewOptions = {
   /** Asked on every popup, so the setting is read where it is used. */
   allowPopups(): boolean;
+  /** A key the focused view would swallow that the main renderer handles (Inbox, ringing call). */
+  onHostKey?(key: HostKey): void;
 };
 
 /** Sessions that already answer getDisplayMedia. A partition is shared by
@@ -126,6 +129,16 @@ export function createElectronViewFactory(
     // A focused hosted page receives the accelerator before Jarvis's renderer
     // can see it. Claim it here so Ctrl/Cmd+R reloads this view only.
     contents.on("before-input-event", (event, input) => {
+      const forwarded = hostedKeyToForward(
+        input,
+        { kind, visible: view.getVisible() },
+        process.platform,
+      );
+      if (forwarded !== undefined) {
+        event.preventDefault();
+        options.onHostKey?.(forwarded);
+        return;
+      }
       if (kind !== "web") return;
       if (
         input.type !== "keyDown" ||

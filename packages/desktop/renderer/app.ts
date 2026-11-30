@@ -31,6 +31,7 @@ import {
 } from "./prayer.js";
 import { type CallWindow, createCallWindow } from "./call-window.js";
 import { renderCollabSettings } from "./collab-settings.js";
+import { mountHostKeys } from "./host-key.js";
 import { mountCollabTopbar } from "./collab-topbar.js";
 import { mountAddPerson } from "./add-person.js";
 import { type Inbox, mountInbox, wireInboxChord } from "./inbox-view.js";
@@ -408,6 +409,11 @@ function wireNav(): void {
       console.error(`collab top bar did not initialise: ${String(error)}`);
     }
     if (inbox !== undefined) wireInboxChord(inbox, hostPlatform);
+    try {
+      mountHostKeys(window.jarvis);
+    } catch (error) {
+      console.error(`host keys did not initialise: ${String(error)}`);
+    }
     document
       .getElementById("inbox-button")
       ?.setAttribute("title", keyLabel("inbox", hostPlatform()));

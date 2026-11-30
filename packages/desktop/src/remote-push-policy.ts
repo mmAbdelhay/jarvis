@@ -95,6 +95,7 @@ export const REMOTE_PUSH_POLICY: {
   "workspace:devtoolsClosed": "desktop-only",
   // A phone has no chip of its own on the laptop's tab strip to rename.
   "workspace:tabRename": "desktop-only",
+  "workspace:hostKey": "desktop-only",
   // Each names a local child process a phone never started.
   "setup:output": "desktop-only",
   "voice:hotkeys": "desktop-only",
