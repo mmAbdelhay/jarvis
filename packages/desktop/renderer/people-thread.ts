@@ -40,7 +40,7 @@ type Item =
   | { at: number; kind: "msg"; m: ChatMessageView }
   | { at: number; kind: "file"; t: TransferView };
 
-type Pop = { kind: "agent" | "edit"; key: string; el: HTMLElement; refresh(): void };
+type Pop = { kind: "agent" | "edit" | "share"; key: string; el: HTMLElement; refresh(): void };
 
 export type PeopleThread = {
   el: HTMLElement;
@@ -180,9 +180,16 @@ export function createThread(ctx: Ctx): PeopleThread {
     popHost.hidden = true;
   };
 
-  const openPop = (kind: "agent" | "edit", c: Contact): void => {
+  const openPop = (kind: "agent" | "edit" | "share", c: Contact): void => {
     if (pop?.kind === kind) {
       closePop();
+      return;
+    }
+    if (kind === "share") {
+      const shareBox = ctx.shares.sharePop(c, closePop);
+      pop = { kind, key: selKey(s.selection), el: shareBox, refresh: () => undefined };
+      popHost.replaceChildren(shareBox);
+      popHost.hidden = false;
       return;
     }
     const box = el("div", "people-pop");
@@ -350,6 +357,7 @@ export function createThread(ctx: Ctx): PeopleThread {
         head.append(
           labelBtn(T().askAgent, "robot", () => openPop("agent", c)),
           labelBtn(T().proposeEdit, "code", () => openPop("edit", c)),
+          ...ctx.shares.headerControls(c, () => openPop("share", c)),
           el("span", "people-sep"),
           callBtn(T().voiceCall, "phone", on, off, () => call([c.login], "audio")),
           callBtn(T().videoCall, "video", on, off, () => call([c.login], "video")),
@@ -549,6 +557,7 @@ export function createThread(ctx: Ctx): PeopleThread {
         thread.append(line);
       }
     }
+    if (sel.kind === "direct") thread.append(...ctx.shares.cards(sel.login));
     const key = selKey(sel);
     const count = items.length;
     if (key !== lastKey || count > lastCount || wasNearBottom)

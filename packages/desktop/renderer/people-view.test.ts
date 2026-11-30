@@ -75,6 +75,18 @@ function build(over: Record<string, unknown> = {}) {
     coeditStatus: vi.fn(async () => ({ owned: [], joined: [], invitations: [] })),
     workSendMessage: vi.fn(async () => ({ ok: true })),
     workProposeEdit: vi.fn(async () => ({ ok: true })),
+    workCards: vi.fn(async () => ({ cards: [], outgoing: [], shares: [], viewing: [] })),
+    workShareStart: vi.fn(async () => ({ ok: true })),
+    workShareStop: vi.fn(async () => ({ ok: true })),
+    workViewing: vi.fn(async () => []),
+    listSessions: vi.fn(async () => []),
+    workspaceSnapshot: vi.fn(async () => ({ tabs: [] })),
+    onWork: vi.fn((cb: (u?: unknown) => void) => {
+      handlers.work = cb;
+    }),
+    onWorkViewing: vi.fn((cb: (u?: unknown) => void) => {
+      handlers.viewing = cb;
+    }),
     onChat: vi.fn((cb: (u?: unknown) => void) => {
       handlers.chat = cb;
     }),
@@ -597,5 +609,119 @@ describe("people view", () => {
     enter();
     await flush();
     expect(root.querySelector<HTMLElement>(".people-error--slot")?.hidden).toBe(true);
+  });
+});
+
+describe("read-only sharing", () => {
+  const withRole = [contact("bob", { name: "Bob Test", roles: { k1: "viewer" } }), contact("sara")];
+  const openBob = async (over: Record<string, unknown> = {}) => {
+    const h = build({ collabContacts: vi.fn(async () => withRole), ...over });
+    await flush();
+    rowFor(h.root, "Bob Test").click();
+    await flush();
+    return h;
+  };
+  const viewing = (over: Record<string, unknown> = {}) => ({
+    id: "v1",
+    login: "bob",
+    kind: "terminal" as const,
+    title: "Build log",
+    state: "live" as const,
+    seq: 0,
+    at: NOW,
+    ...over,
+  });
+
+  it("subscribes to work pushes once", async () => {
+    const { api, handlers } = await openBob();
+    handlers.work?.({ cards: [], outgoing: [], shares: [], viewing: [] });
+    handlers.chat?.({ list: true });
+    await flush();
+    expect(api.onWork).toHaveBeenCalledTimes(1);
+    expect(api.onWorkViewing).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers Share view only to a contact with a role", async () => {
+    const { root } = await openBob();
+    expect(byLabel(root, "Share view")).toBeTruthy();
+    rowFor(root, "sara").click();
+    await flush();
+    expect([...root.querySelectorAll("button")].some((b) => b.textContent === "Share view")).toBe(
+      false,
+    );
+  });
+
+  it("starts a share for a session or terminal and stops it from the pill", async () => {
+    const shares = [{ id: "s1", login: "bob", kind: "terminal", title: "Build log", at: NOW }];
+    const { root, api, handlers } = await openBob({
+      listSessions: vi.fn(async () => [
+        { id: "ses1", project: "shared", state: "running" },
+        { id: "ses2", project: null, state: "running" },
+        { id: "ses3", project: "old", state: "done" },
+      ]),
+      workspaceSnapshot: vi.fn(async () => ({
+        tabs: [
+          { id: "t1", kind: "terminal", title: "", project: "shared" },
+          { id: "w", kind: "web" },
+        ],
+      })),
+    });
+    byLabel(root, "Share view").click();
+    await flush();
+    const targets = [...root.querySelectorAll<HTMLButtonElement>(".people-share-targets button")];
+    expect(targets.map((t) => t.textContent)).toEqual([
+      "Agent session · shared",
+      "Terminal · shared",
+    ]);
+    targets[0]?.click();
+    expect(api.workShareStart).toHaveBeenCalledWith({ login: "bob", sessionId: "ses1" });
+    await flush();
+    byLabel(root, "Share view").click();
+    await flush();
+    root.querySelectorAll<HTMLButtonElement>(".people-share-targets button")[1]?.click();
+    expect(api.workShareStart).toHaveBeenCalledWith({ login: "bob", terminalId: "t1" });
+
+    handlers.work?.({ cards: [], outgoing: [], shares, viewing: [] });
+    await flush();
+    expect(root.querySelector(".people-share-pill")?.textContent).toContain("Sharing Build log");
+    byLabel(root, "Stop").click();
+    expect(api.workShareStop).toHaveBeenCalledWith({ id: "s1" });
+  });
+
+  it("shows a viewing share as a card, opens it and follows pushes as text", async () => {
+    const XSS = "<img src=x onerror=alert(1)>\u202E hi";
+    let body = XSS;
+    const { root, handlers, api } = await openBob({
+      workViewing: vi.fn(async () => [{ ...viewing(), text: body }]),
+    });
+    handlers.viewing?.({ viewing: [viewing()] });
+    await flush();
+    expect(root.querySelector(".people-share-card")?.textContent).toContain(
+      "is sharing Build log (read only)",
+    );
+    (root.querySelector(".people-share-card .people-link") as HTMLElement).click();
+    await flush();
+    expect(api.workViewing).toHaveBeenCalledWith({ id: "v1" });
+    const pre = () => root.querySelector(".people-share-text") as HTMLElement;
+    expect(pre().textContent).toBe("<img src=x onerror=alert(1)> hi");
+    expect(root.querySelector(".people-share-text img")).toBeNull();
+    body = "second";
+    handlers.viewing?.({ viewing: [viewing({ seq: 1 })] });
+    await flush();
+    expect(pre().textContent).toBe("second");
+    handlers.viewing?.({ viewing: [viewing({ seq: 1, state: "stopped" })] });
+    await flush();
+    expect(root.textContent).toContain("Sharing stopped");
+    handlers.viewing?.({ viewing: [] });
+    await flush();
+    expect(root.querySelector(".people-share-card")).toBeNull();
+  });
+
+  it("lists shares in the profile", async () => {
+    const { root, handlers } = await openBob();
+    handlers.viewing?.({ viewing: [viewing()] });
+    await flush();
+    expect(root.querySelector(".people-profile")?.textContent).toContain("Read-only sharing");
+    expect(root.querySelector(".people-profile")?.textContent).toContain("Build log");
   });
 });

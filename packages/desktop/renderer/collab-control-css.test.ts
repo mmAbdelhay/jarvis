@@ -15,9 +15,8 @@ describe(".collab-control", () => {
     expect(body).toMatch(/color-scheme:\s*dark/);
   });
 
-  it("comes before the work panel's rules, so their monospace fonts still win", () => {
+  it("comes before the work diff editor's rules, so their monospace fonts still win", () => {
     expect(css.indexOf("\n.collab-control {")).toBeGreaterThan(-1);
-    expect(css.indexOf("\n.collab-control {")).toBeLessThan(css.indexOf("\n.work-form-text {"));
     expect(css.indexOf("\n.collab-control {")).toBeLessThan(css.indexOf("\n.work-diff-edit {"));
   });
 });

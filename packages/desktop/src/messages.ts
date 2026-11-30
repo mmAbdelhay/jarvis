@@ -1053,6 +1053,31 @@ export const MESSAGES = {
     };
   },
 
+  // People: read-only sharing of a session or terminal (people-share.ts).
+  peopleShareUi: (language: "ar" | "en") => {
+    const ar = language === "ar";
+    return {
+      shareView: ar ? "مشاركة العرض" : "Share view",
+      shareTitle: ar ? "شارك عرضًا للقراءة فقط" : "Share a view (read only)",
+      shareEmpty: ar ? "لا توجد جلسات أو طرفيات للمشاركة." : "No sessions or terminals to share.",
+      agentSession: ar ? "جلسة وكيل" : "Agent session",
+      terminal: ar ? "طرفية" : "Terminal",
+      sharing: (title: string, who: string) =>
+        ar ? `مشاركة ${title} مع ${who}` : `Sharing ${title} with ${who}`,
+      stop: ar ? "إيقاف" : "Stop",
+      isSharing: (who: string, title: string) =>
+        ar ? `${who} يشارك ${title} (للقراءة فقط)` : `${who} is sharing ${title} (read only)`,
+      open: ar ? "فتح" : "Open",
+      close: ar ? "إغلاق" : "Close",
+      stopViewing: ar ? "إيقاف المشاهدة" : "Stop viewing",
+      stopped: ar ? "توقفت المشاركة" : "Sharing stopped",
+      loading: ar ? "جارٍ التحميل…" : "Loading…",
+      sectionTitle: ar ? "المشاركة للقراءة فقط" : "Read-only sharing",
+      none: ar ? "لا توجد مشاركات." : "Nothing shared.",
+      failed: ar ? "تعذّر إكمال ذلك." : "That didn't work.",
+    };
+  },
+
   // The Workspace Room tab (room-view.ts). Logins, titles and paths are wrapped in <bdi> there.
   roomUi: (language: "ar" | "en") => {
     const ar = language === "ar";

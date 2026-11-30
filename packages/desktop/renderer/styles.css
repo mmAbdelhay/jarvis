@@ -4680,25 +4680,7 @@ textarea.collab-control { resize: vertical; }
 .work-diff-hunk, .work-diff-more { color: var(--text-dim); }
 .work-diff-head { font-weight: 600; }
 .work-diff-edit { width: 100%; min-height: 240px; font: 12px/1.45 var(--font-mono); white-space: pre; }
-.work-viewer { display: flex; flex-direction: column; gap: 8px; }
-.work-viewer-head, .work-share-row { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
-.work-viewer-text { margin: 0; max-height: 420px; overflow: auto; white-space: pre-wrap; font: 12px/1.45 var(--font-mono); border: 1px solid var(--hairline); border-radius: 8px; padding: 8px; background: var(--surface); }
-.work-share-banner { display: flex; flex-direction: column; gap: 6px; padding: 8px 12px; border: 1px solid var(--hairline); border-radius: 10px; background: var(--surface); }
 
-/* Working together (B3): the panel built by work-panel.ts. */
-.work-cards, .work-outgoing, .work-viewing, .work-forms { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
-.work-card { padding: 10px 12px; border: 1px solid var(--hairline); border-radius: 10px; background: var(--surface); }
-.work-card--applied, .work-card--sent { border-color: var(--good); }
-.work-card--failed, .work-card--rejected, .work-card--expired { opacity: 0.7; }
-.work-card-title { font-weight: 600; margin-bottom: 6px; overflow-wrap: anywhere; }
-.work-card-text, .work-card-reply { margin: 6px 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto; font-family: var(--font-mono); font-size: 12px; }
-.work-card-reply { color: var(--text-dim); }
-.work-card-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
-.work-outgoing-row { padding: 6px 0; border-bottom: 1px solid var(--hairline); overflow-wrap: anywhere; }
-.work-form { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid var(--hairline); border-radius: 10px; }
-.work-form-title { font-weight: 600; }
-.work-form-text { min-height: 80px; font-family: var(--font-mono); font-size: 12px; }
-.work-error { color: var(--del); }
 
 /* B2: calls (design/collab/Calls.dc.html). The toast and the window sit above every route. */
 #call-root { position: fixed; top: calc(var(--topbar-h) + var(--s2)); inset-inline-end: var(--s4); z-index: 1000; display: flex; flex-direction: column; align-items: flex-end; gap: var(--s2); pointer-events: none; }
@@ -5202,3 +5184,12 @@ textarea.collab-control { resize: vertical; }
 .coedit-paths { flex: 1; resize: vertical; }
 .coedit-select:focus, .coedit-paths:focus { outline: 1px solid var(--accent); }
 .coedit-warn { color: var(--bad); background: var(--bad-quiet); border-radius: var(--r-control); padding: var(--s2) var(--s3); font-size: 12px; }
+
+/* People: read-only sharing (people-share.ts). */
+.people-share-pill { display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: 260px; background: var(--surface); border-radius: var(--r-panel); padding: 5px 12px; color: var(--text-muted); font-size: 12px; }
+.people-share-card { display: flex; flex-direction: column; align-items: center; gap: 6px; max-width: 100%; min-width: 0; }
+.people-share-card .people-system { gap: 10px; }
+.people-share-viewer { width: 100%; max-width: var(--measure); display: flex; flex-direction: column; gap: 6px; }
+.people-share-text { margin: 0; max-height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.45 var(--font-mono); background: var(--terminal-ground); color: var(--text); border-radius: var(--r-control); padding: 10px; }
+.people-share-foot { display: flex; justify-content: flex-end; }
+.people-share-targets { display: flex; flex-direction: column; gap: 6px; max-height: 220px; overflow: auto; }

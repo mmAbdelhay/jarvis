@@ -7,6 +7,7 @@
 // is untrusted: textContent only, bidi/invisible marks dropped (cleanText), logins in <bdi>,
 // bubbles dir="auto".
 import type { ChatUpdate } from "../src/core/collab-chat.js";
+import type { WorkShare, WorkViewing } from "../src/core/collab-work.js";
 import { icon } from "./collab-icons.js";
 import { watchContacts } from "./collab-contacts.js";
 import { createList } from "./people-list.js";
@@ -25,6 +26,7 @@ import {
   selKey,
   selectedConv,
 } from "./people-shared.js";
+import { type PeopleShares, createShares } from "./people-share.js";
 import { createThread } from "./people-thread.js";
 
 export type { PeopleApi, PeopleOpts } from "./people-shared.js";
@@ -42,6 +44,7 @@ export function mountPeopleView(root: HTMLElement, api: PeopleApi, opts: PeopleO
     }
   };
 
+  let shares!: PeopleShares;
   let list!: ReturnType<typeof createList>;
   let thread!: ReturnType<typeof createThread>;
   let profile!: ReturnType<typeof createProfile>;
@@ -51,6 +54,9 @@ export function mountPeopleView(root: HTMLElement, api: PeopleApi, opts: PeopleO
 
   let threadGen = 0;
   const ctx: Ctx = {
+    get shares() {
+      return shares;
+    },
     api,
     opts,
     s,
@@ -108,6 +114,7 @@ export function mountPeopleView(root: HTMLElement, api: PeopleApi, opts: PeopleO
     },
   };
 
+  shares = createShares(ctx);
   list = createList(ctx);
   thread = createThread(ctx);
   profile = createProfile(ctx);
@@ -229,6 +236,14 @@ export function mountPeopleView(root: HTMLElement, api: PeopleApi, opts: PeopleO
   api.onRooms(() => {
     void loadRooms().then(render);
   });
+  // Read-only shares: subscribed once; open viewers re-read their text on every push.
+  const applyWork = (next: { shares?: WorkShare[]; viewing?: WorkViewing[] }): void => {
+    shares.set(next);
+    void shares.refresh();
+  };
+  api.onWork((snap) => applyWork({ shares: snap.shares, viewing: snap.viewing }));
+  api.onWorkViewing((u) => applyWork({ viewing: u.viewing }));
+  void guard(api.workCards(), (snap) => applyWork({ shares: snap.shares, viewing: snap.viewing }));
   api.onCall((event) => {
     // Only a finished call changes the history; signals and pairing are media plumbing.
     if (event.type !== "ended" && event.type !== "history") return;

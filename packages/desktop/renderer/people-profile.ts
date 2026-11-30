@@ -207,6 +207,7 @@ export function createProfile(ctx: Ctx): { el: HTMLElement; render(): void } {
       together.append(row);
     }
     if (any) root.append(together);
+    root.append(ctx.shares.section(c));
 
     const callsBox = el("div", "people-calls");
     callsBox.append(heading(T().calls));

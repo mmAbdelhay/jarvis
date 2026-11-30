@@ -5,6 +5,8 @@ import type { ChatMessageView, ChatSummary } from "../src/core/collab-chat.js";
 import type { CoeditOwnedStatus } from "../src/core/collab-coedit.js";
 import type { TransferView } from "../src/core/collab-files.js";
 import type { CollabStatus } from "../src/core/collab-service.js";
+import type { WorkShare, WorkViewing, WorkViewingText } from "../src/core/collab-work.js";
+import type { PeopleShares } from "./people-share.js";
 import type { RoomsListEntry } from "../src/core/rooms-remote.js";
 import type { RendererApi } from "../src/ipc.js";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
@@ -40,10 +42,18 @@ export type PeopleApi = Pick<
   | "coeditStatus"
   | "workSendMessage"
   | "workProposeEdit"
+  | "workCards"
+  | "workShareStart"
+  | "workShareStop"
+  | "workViewing"
+  | "listSessions"
+  | "workspaceSnapshot"
   | "onChat"
   | "onCollab"
   | "onRooms"
   | "onCall"
+  | "onWork"
+  | "onWorkViewing"
 >;
 
 export type PeopleOpts = {
@@ -75,6 +85,11 @@ export type PeopleState = {
   error: string | undefined;
   /** Shown at the top of the profile. */
   profileError: string | undefined;
+  /** Read-only shares: what I give, what I receive, which viewers are open, and their text. */
+  shares: WorkShare[];
+  viewing: WorkViewing[];
+  viewerOpen: Set<string>;
+  viewText: Map<string, WorkViewingText>;
 };
 
 export const newState = (): PeopleState => ({
@@ -94,10 +109,15 @@ export const newState = (): PeopleState => ({
   query: "",
   error: undefined,
   profileError: undefined,
+  shares: [],
+  viewing: [],
+  viewerOpen: new Set(),
+  viewText: new Map(),
 });
 
 /** What the modules need from the view that composes them. */
 export type Ctx = {
+  readonly shares: PeopleShares;
   api: PeopleApi;
   opts: PeopleOpts;
   s: PeopleState;
