@@ -1,0 +1,79 @@
+// Manual two-instance test harness (not shipped, not run in CI).
+//
+// Starts a fake GitHub, a local rendezvous and TWO Jarvis desktop apps, each
+// under its own scratch HOME and Electron --user-data-dir, so neither touches
+// the real ~/.config/jarvis, ~/.claude or the user's running Jarvis.
+// Each app gets a Chrome DevTools port (9301 = alice, 9302 = bob) so a script
+// can drive and screenshot the renderer.
+//
+//   pnpm --filter @jarvis/desktop build && node packages/desktop/scripts/twin-test.mjs
+//
+// Writes the state (homes, ports) to $TWIN_STATE (default /tmp/jt/state.json).
+// Ctrl-C / SIGTERM stops both apps and removes nothing (inspect, then rm -r /tmp/jt).
+import { spawn, execFileSync } from "node:child_process";
+import { mkdir, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const require = createRequire(import.meta.url);
+const desktop = fileURLToPath(new URL("..", import.meta.url));
+const { fakeGithub, seedConfig } = await import(
+  join(desktop, "dist/src/daemon/collab-e2e-support.js")
+);
+const { startNodeRendezvous } = await import("@jarvis/rendezvous/node");
+
+const root = process.env.TWIN_ROOT ?? "/tmp/jt";
+const users = { alice: "Alice Test", bob: "Bob Test" };
+const github = await fakeGithub(users);
+const rendezvous = await startNodeRendezvous({ host: "127.0.0.1", port: 0, iceServers: [] });
+
+const electron = require("electron");
+const apps = [];
+const state = { rendezvous: rendezvous.url, users: {} };
+let port = 9301;
+for (const login of Object.keys(users)) {
+  const home = join(root, login);
+  const project = join(home, "proj");
+  await mkdir(project, { recursive: true });
+  // Same git remote on both sides, so both map to one room / project key.
+  const git = (...args) => execFileSync("git", args, { cwd: project, stdio: "ignore" });
+  git("init", "-q");
+  git("remote", "add", "origin", "https://github.com/jarvis-test/shared-proj.git");
+  await writeFile(
+    join(project, "README.md"),
+    `# shared project (${login})\n\nhello from ${login}\n`,
+  );
+  git("-c", "user.email=t@t", "-c", "user.name=t", "add", ".");
+  git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init");
+  await seedConfig(
+    home,
+    github.forLogin(login),
+    { url: rendezvous.url },
+    {
+      projects: { shared: project },
+    },
+  );
+  const devtools = port++;
+  const child = spawn(
+    electron,
+    [desktop, `--user-data-dir=${join(home, "ud")}`, `--remote-debugging-port=${devtools}`],
+    {
+      env: { ...process.env, HOME: home, USERPROFILE: home, JARVIS_TWIN: login },
+      stdio: ["ignore", "inherit", "inherit"],
+    },
+  );
+  apps.push(child);
+  state.users[login] = { home, project, devtools, pid: child.pid };
+}
+await writeFile(process.env.TWIN_STATE ?? join(root, "state.json"), JSON.stringify(state, null, 2));
+console.log(JSON.stringify(state));
+
+const stop = async () => {
+  for (const app of apps) app.kill("SIGTERM");
+  await rendezvous.close();
+  await github.close();
+  process.exit(0);
+};
+process.on("SIGINT", stop);
+process.on("SIGTERM", stop);
