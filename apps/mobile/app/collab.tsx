@@ -193,9 +193,11 @@ function CollabScreen() {
             <Text style={styles.rowText}>
               {t(language, "coedit.joinedWith", { project: j.project, login: j.owner })}
             </Text>
-            {j.peers.length > 0 && (
+            {j.alsoHere.length > 0 && (
               <Text style={styles.meta}>
-                {t(language, "coedit.alsoHere", { logins: j.peers.map((l) => `@${l}`).join(", ") })}
+                {t(language, "coedit.alsoHere", {
+                  logins: j.alsoHere.map((l) => `@${l}`).join(", "),
+                })}
               </Text>
             )}
           </View>

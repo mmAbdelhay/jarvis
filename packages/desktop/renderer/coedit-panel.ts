@@ -37,6 +37,20 @@ function clean(raw: string, max: number): string {
   return [...folded].slice(0, max).join("").trim();
 }
 const who = (login: string): string => `@${clean(login, MAX_LOGIN_CHARS)}`;
+
+/** Everyone in a joined session but this laptop: the owner first, then the other participants. */
+export function alsoHere(j: { owner: string; me?: string; peers: readonly { login: string }[] }): string[] {
+  const me = j.me?.toLowerCase();
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const login of [j.owner, ...j.peers.map((p) => p.login)]) {
+    const key = login.toLowerCase();
+    if (key === me || seen.has(key)) continue;
+    seen.add(key);
+    out.push(login);
+  }
+  return out;
+}
 const path = (p: string): string => clean(p, MAX_PATH_CHARS);
 
 const START_COPY: Record<string, string> = {
@@ -291,7 +305,7 @@ export function renderCoeditPanel(root: HTMLElement, api: Api): () => void {
       ),
     );
     box.append(head, fileList(j.files));
-    const others = j.peers.filter((p) => p.login !== j.owner).map((p) => who(p.login));
+    const others = alsoHere(j).map(who);
     if (others.length > 0)
       box.append(el("div", "settings-note", `Also here: ${others.join(", ")}`));
     const problems = j.problems ?? [];

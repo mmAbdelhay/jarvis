@@ -205,6 +205,8 @@ export type CoeditOwnedStatus = {
 export type CoeditJoinedStatus = {
   sid: string;
   owner: string;
+  /** This laptop's own login in the session, so a view can leave it out of "Also here". */
+  me: string;
   projectKey: string;
   files: string[];
   color: number;
@@ -1997,6 +1999,7 @@ export function createCoedit(deps: CoeditDeps): Coedit {
         .map((j) => ({
           sid: j.sid,
           owner: j.owner,
+          me: j.me,
           projectKey: j.projectKey,
           files: [...j.files],
           color: j.color,

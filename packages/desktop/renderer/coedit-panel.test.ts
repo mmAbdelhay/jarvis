@@ -202,6 +202,7 @@ describe("Live session panel", () => {
         {
           sid: "s9",
           owner: "alice",
+          me: "bob",
           projectKey: "github.com/o/app",
           files: ["a.ts"],
           color: 1,
@@ -217,6 +218,36 @@ describe("Live session panel", () => {
     buttonNamed("Leave").click();
     await flush();
     expect(api.coeditLeave).toHaveBeenCalledWith({ sid: "s9" });
+  });
+
+  it("lists the owner and the other participants as also here, never this laptop (UI-5)", async () => {
+    const { api } = makeApi({
+      owned: [],
+      joined: [
+        {
+          sid: "s9",
+          owner: "alice",
+          me: "bob",
+          projectKey: "github.com/o/app",
+          files: ["a.ts"],
+          color: 1,
+          peers: [
+            { login: "Bob", color: 1 },
+            { login: "alice", color: 0 },
+            { login: "carol", color: 2 },
+          ],
+          ready: true,
+          problems: [],
+        },
+      ],
+      invitations: [],
+    });
+    dispose = renderCoeditPanel(root, api);
+    await flush();
+    const note = [...root.querySelectorAll(".settings-note")].find((n) =>
+      n.textContent?.startsWith("Also here"),
+    );
+    expect(note?.textContent).toBe("Also here: @alice, @carol");
   });
 
   it("shows a join refusal", async () => {
