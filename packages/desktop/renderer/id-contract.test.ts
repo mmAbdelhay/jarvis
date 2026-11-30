@@ -92,3 +92,20 @@ describe("index.html ids", () => {
     for (const target of targets) expect(htmlSource).toContain(`id="${target}"`);
   });
 });
+
+describe("collab-topbar.ts id contract", () => {
+  // Its lookups are optional-chained, so a typo would fail silently (a control that never fills).
+  const source = readFileSync(
+    fileURLToPath(new URL("./collab-topbar.ts", import.meta.url)),
+    "utf8",
+  );
+  const ids = [...source.matchAll(/getElementById\("([^"]+)"\)/g)].map((m) => m[1] ?? "");
+
+  it("looks up at least one id", () => {
+    expect(ids.length).toBeGreaterThan(0);
+  });
+
+  it.each(ids)('index.html has an element with id="%s"', (id) => {
+    expect(htmlSource).toContain(`id="${id}"`);
+  });
+});

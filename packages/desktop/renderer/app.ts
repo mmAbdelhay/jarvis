@@ -361,16 +361,18 @@ function wireNav(): void {
     releaseVoice();
     showView("people");
   });
-  try {
-    // The inbox opens People until the Inbox view lands (Task 3). Mounted once.
-    mountCollabTopbar(window.jarvis, {
-      onInbox: () => {
-        releaseVoice();
-        showView("people");
-      },
-    });
-  } catch {
-    // The top bar's collab controls are absent from a minimal test harness.
+  // The inbox opens People until the Inbox view lands (Task 3). Mounted once.
+  if (window.jarvis !== undefined) {
+    try {
+      mountCollabTopbar(window.jarvis, {
+        onInbox: () => {
+          releaseVoice();
+          showView("people");
+        },
+      });
+    } catch (error) {
+      console.error(`collab top bar did not initialise: ${String(error)}`);
+    }
   }
   document.getElementById("nav-changes")?.addEventListener("click", () => {
     releaseVoice();

@@ -76,7 +76,9 @@ export type CollabService = {
   setRole(input: { login: string; projectId: string; role: Role | null }): Promise<void>;
   removeContact(input: { login: string }): Promise<void>;
   block(input: { login: string }): Promise<void>;
-  /** Return a blocked contact to active; anything else is a no-op. */
+  /** A contact blocked from `active` goes back to active. One blocked while pending, or before
+   *  the prior state was recorded, is removed (block already dropped its request/outbox/nonce).
+   *  A contact that is not blocked is a no-op. */
   unblock(input: { login: string }): Promise<void>;
   requests(): Promise<IncomingRequest[]>;
   approve(input: { login: string }): Promise<void>;
@@ -618,11 +620,11 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
       const existing = deps.store.contact(normalizeLogin(login));
       if (existing?.state !== "blocked") return;
       const { blockedFrom, ...rest } = existing;
-      if (blockedFrom) {
-        // Exactly the state it had when blocked: a pending request still needs approval.
-        deps.store.upsertContact({ ...rest, state: blockedFrom });
+      if (blockedFrom === "active") {
+        deps.store.upsertContact({ ...rest, state: "active" });
       } else {
-        // Blocked before this was recorded: follow core's transition (removed).
+        // Pending (block dropped the request, outbox entry and sent nonce, so it cannot be
+        // revived) or unknown (blocked before the state was recorded): core says removed.
         const outcome = transition("blocked", "unblock");
         if (outcome === "removed") deps.store.removeContact(login);
       }

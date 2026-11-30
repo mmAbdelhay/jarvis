@@ -829,7 +829,7 @@ export const MESSAGES = {
       : language === "ar"
         ? `صندوق الوارد، ${count} بانتظارك`
         : `Inbox, ${count} waiting`,
-  statusOnline: (language: "ar" | "en"): string => (language === "ar" ? "متاح" : "Available"),
+  statusAvailable: (language: "ar" | "en"): string => (language === "ar" ? "متاح" : "Available"),
   statusDnd: (language: "ar" | "en"): string =>
     language === "ar" ? "عدم الإزعاج" : "Do Not Disturb",
   statusButtonLabel: (state: string, language: "ar" | "en"): string =>

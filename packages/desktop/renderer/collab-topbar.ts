@@ -1,5 +1,5 @@
 // The three collab controls in the top bar: who is online, the inbox bell, and my status
-// (Online / Do Not Disturb). Mount ONCE: on* pushes cannot be unsubscribed. Presence is not
+// (Available / Do Not Disturb). Mount ONCE: on* pushes cannot be unsubscribed. Presence is not
 // polled here; collab-settings already asks on a timer, and the result arrives as a push.
 import type { Contact } from "@jarvis/core";
 import type { CollabUpdate } from "../src/core/collab-service.js";
@@ -70,7 +70,7 @@ export function mountCollabTopbar(api: Api, opts: { onInbox: () => void }): void
 
   const renderStatus = (): void => {
     if (status === null) return;
-    const label = dnd ? MESSAGES.statusDnd(lang) : MESSAGES.statusOnline(lang);
+    const label = dnd ? MESSAGES.statusDnd(lang) : MESSAGES.statusAvailable(lang);
     if (statusLabel !== null) statusLabel.textContent = label;
     status.classList.toggle("my-status--dnd", dnd);
     status.setAttribute("aria-pressed", String(dnd));

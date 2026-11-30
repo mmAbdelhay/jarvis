@@ -4769,7 +4769,7 @@ textarea.collab-control { resize: vertical; }
 .collab-av--t2 { background: var(--tint-2-bg); color: var(--tint-2-fg); }
 .collab-dot {
   position: absolute;
-  right: -2px;
+  inset-inline-end: -2px;
   bottom: -2px;
   width: 11px;
   height: 11px;
