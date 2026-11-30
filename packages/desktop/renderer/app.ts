@@ -40,6 +40,7 @@ import { type Inbox, mountInbox, wireInboxChord } from "./inbox-view.js";
 import { mountPeopleView } from "./people-view.js";
 import { onRoomSummary, roomCount, roomSummary } from "./room-summary.js";
 import { installRoomView, mountRoomView } from "./room-view.js";
+import { installCoeditStrip, mountCoeditStrip } from "./coedit-strip.js";
 import { renderWorkPanel } from "./work-panel.js";
 import { renderRoomsPanel } from "./rooms-panel.js";
 import { initRemoteStatus } from "./remote-status.js";
@@ -389,6 +390,15 @@ function wireNav(): void {
         installRoomView(mountRoomView(roomRoot, window.jarvis));
       } catch (error) {
         console.error(`room view did not initialise: ${String(error)}`);
+      }
+    }
+    // The Editor tab's live-session strip: mounted once, shown by the Workspace (coedit-strip.ts).
+    const stripRoot = document.getElementById("coedit-strip");
+    if (stripRoot !== null) {
+      try {
+        installCoeditStrip(mountCoeditStrip(stripRoot, window.jarvis, reportWorkspaceBounds));
+      } catch (error) {
+        console.error(`coedit strip did not initialise: ${String(error)}`);
       }
     }
     try {

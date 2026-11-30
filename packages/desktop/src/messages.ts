@@ -1325,6 +1325,135 @@ export const MESSAGES = {
   },
 
   // The Inbox sheet (design/collab/Inbox.dc.html): everything waiting on this person.
+  coeditUi: (language: "ar" | "en") => {
+    const ar = language === "ar";
+    return {
+      label: ar ? "جلسة مباشرة" : "Live session",
+      aria: ar ? "جلسة التحرير المباشر" : "Live editing session",
+      editing: ar ? "يحرّر" : "editing",
+      editingFile: (who: string, file: string): string =>
+        ar ? `${who} يحرّر ${file}` : `${who} editing ${file}`,
+      invited: ar ? "مدعو" : "invited",
+      invitedUnanswered: ar ? "مدعو، لم يردّ بعد" : "invited, no answer yet",
+      kick: ar ? "طرد" : "Kick",
+      kickAria: (who: string): string =>
+        ar ? `طرد ${who} من الجلسة` : `Kick ${who} from the live session`,
+      confirmKick: (who: string): string =>
+        ar ? `طرد ${who} من الجلسة المباشرة؟` : `Remove ${who} from the live session?`,
+      shared: ar ? "المشترَك" : "Shared",
+      sharedFiles: ar ? "الملفات المشتركة" : "Shared files",
+      moreFiles: (n: number): string => (ar ? `و${n} أخرى` : `and ${n} more`),
+      openFileTip: (file: string): string =>
+        ar ? `افتح ${file} في محرر Jarvis` : `Open ${file} in Jarvis's editor`,
+      invite: ar ? "دعوة" : "Invite",
+      sendInvite: ar ? "أرسل الدعوة" : "Send invite",
+      pickContact: ar ? "اختر جهة اتصال" : "Pick a contact",
+      noInvitable: ar
+        ? "لا أحد لديه دور التحرير المباشر لهذا المشروع."
+        : "Nobody has the live-edit role for this project yet.",
+      stop: ar ? "إيقاف المشاركة" : "Stop sharing",
+      confirmStop: ar ? "إيقاف الجلسة المباشرة للجميع؟" : "End the live session for everyone?",
+      share: ar ? "شارك للتحرير المباشر" : "Share for live editing",
+      shareOpen: ar ? "شارك الملفات المفتوحة" : "Share open files",
+      sharePaths: ar ? "اختر مسارات" : "Choose paths",
+      shareChosen: ar ? "شارك هذه المسارات" : "Share these paths",
+      pathsPlaceholder: ar ? "مسار في كل سطر" : "one path per line",
+      tooMany: (n: number): string => (ar ? `${n} ملفًا كحد أقصى.` : `At most ${n} files.`),
+      editingWith: (who: string): string => (ar ? `تحرّر مع ${who}` : `Editing with ${who}`),
+      alsoHere: ar ? "موجودون أيضًا" : "Also here",
+      syncing: ar ? "جارٍ المزامنة…" : "syncing…",
+      untouched: ar ? "نسختك على القرص لم تتغير" : "Your own copy on disk is untouched",
+      leave: ar ? "مغادرة" : "Leave",
+      invitesYou: (who: string): string =>
+        ar ? `${who} يدعوك للتحرير` : `${who} invites you to edit`,
+      files: (n: number): string => (ar ? `${n} ملفات` : n === 1 ? "1 file" : `${n} files`),
+      join: ar ? "انضمام" : "Join",
+      changedOnDisk: (list: string): string =>
+        ar ? `تغيّرت على القرص: ${list}` : `Changed on disk: ${list}`,
+      notShared: (list: string): string =>
+        ar ? `تعديلات لم تُشارَك: ${list}` : `Some edits weren't shared: ${list}`,
+      waiting: (list: string): string =>
+        ar ? `تعديلات بانتظار المالك: ${list}` : `Edits waiting: ${list}`,
+      openHint: ar
+        ? "تعذّر الفتح. افتح محرر Jarvis؛ تُفتح الملفات المشتركة تلقائيًا."
+        : "Couldn't open it. Open Jarvis's editor; shared files open automatically.",
+      startFailed: ar ? "تعذّر بدء الجلسة." : "Couldn't start the session.",
+      inviteFailed: ar ? "تعذّرت الدعوة." : "Couldn't invite them.",
+      joinFailed: ar ? "تعذّر الانضمام." : "Couldn't join.",
+      kickFailed: ar ? "تعذّر الطرد." : "Couldn't remove them.",
+      endFailed: ar ? "تعذّر إنهاء الجلسة." : "Couldn't end the session.",
+      leaveFailed: ar ? "تعذّرت المغادرة." : "Couldn't leave.",
+      startReason: ar
+        ? {
+            "signed-out": "سجّل الدخول عبر GitHub أولًا.",
+            "no-project": "هذا المشروع غير متاح.",
+            "no-project-key": "هذا المشروع بلا remote في git فلا يمكن مشاركته.",
+            "already-sharing": "هذا المشروع مشارَك بالفعل.",
+            "no-files": "لا ملفات للمشاركة: افتح بعضها في المحرر أو اكتب مساراتها.",
+            "too-large": "هذه الملفات كبيرة جدًا لتُشارَك معًا.",
+            "file-refused": "تعذّرت مشاركة ملف",
+          }
+        : {
+            "signed-out": "Sign in with GitHub first.",
+            "no-project": "That project isn't available.",
+            "no-project-key": "That project has no git remote, so it can't be shared.",
+            "already-sharing": "That project is already being shared.",
+            "no-files": "No files to share: open some in the editor, or list their paths.",
+            "too-large": "Those files are too large to share together.",
+            "file-refused": "A file can't be shared",
+          },
+      inviteReason: ar
+        ? {
+            "no-session": "انتهت تلك الجلسة.",
+            "no-contact": "ليس من جهات اتصالك.",
+            "no-role": "امنحه دور التحرير المباشر لهذا المشروع أولًا.",
+            offline: "غير متصل.",
+            ended: "انتهت تلك الجلسة.",
+            full: "الجلسة ممتلئة.",
+            self: "هذا أنت.",
+            already: "مدعو بالفعل.",
+          }
+        : {
+            "no-session": "That session has ended.",
+            "no-contact": "Not one of your contacts.",
+            "no-role": "Give them the live-edit role for this project first.",
+            offline: "They're offline.",
+            ended: "That session has ended.",
+            full: "The session is full.",
+            self: "That's you.",
+            already: "Already invited.",
+          },
+      joinReason: ar
+        ? {
+            "no-invitation": "انتهت صلاحية الدعوة.",
+            "signed-out": "سجّل الدخول عبر GitHub أولًا.",
+            "no-local-project": "تحتاج نسخة محلية من هذا المشروع مضافة إلى Jarvis.",
+            already: "أنت في هذه الجلسة بالفعل.",
+            offline: "المالك غير متصل.",
+            timeout: "لم يردّ المالك.",
+            ended: "انتهت تلك الجلسة.",
+            "not-invited": "لم تعد مدعوًا.",
+            "no-role": "لم يعد لديك دور التحرير المباشر.",
+            full: "الجلسة ممتلئة.",
+            mismatch: "ملفات المالك لم تطابق الدعوة فغادرت.",
+            unknown: "رفض المالك.",
+          }
+        : {
+            "no-invitation": "That invitation has expired.",
+            "signed-out": "Sign in with GitHub first.",
+            "no-local-project": "You need a local checkout of this project, added to Jarvis.",
+            already: "Already in that session.",
+            offline: "The owner is offline.",
+            timeout: "The owner didn't answer.",
+            ended: "That session has ended.",
+            "not-invited": "You're no longer invited.",
+            "no-role": "You no longer have the live-edit role for this project.",
+            full: "The session is full.",
+            mismatch: "The owner's files didn't match the invitation, so you left.",
+            unknown: "The owner refused.",
+          },
+    };
+  },
   inboxUi: (language: "ar" | "en") => {
     const ar = language === "ar";
     return {

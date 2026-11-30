@@ -5137,3 +5137,25 @@ textarea.collab-control { resize: vertical; }
 .room-member { display: flex; align-items: center; gap: 10px; }
 .room-member-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .room-dim { color: var(--text-dim); }
+
+/* Editor live-session strip (design/collab/Editor-Owner.dc.html, Editor-Participant.dc.html):
+   normal flow above #workspace-stage so the native Editor view shrinks below it. */
+.coedit-strip { flex: none; display: flex; flex-direction: column; gap: var(--s2); margin: 0 0 var(--s2); }
+.coedit-strip[hidden] { display: none; }
+.coedit-row { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s3); background: var(--surface-dim); border-radius: var(--r-panel); padding: var(--s2) var(--s3); min-width: 0; }
+.coedit-title { display: inline-flex; align-items: center; gap: var(--s2); font-weight: 800; min-width: 0; }
+.coedit-live { width: 9px; height: 9px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 4px var(--accent-quiet); flex: none; }
+.coedit-sep { width: 1px; height: 22px; background: var(--hairline); flex: none; }
+.coedit-lbl { color: var(--text-muted); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; }
+.coedit-note { color: var(--text-muted); font-size: 12px; }
+.coedit-grow { flex: 1; }
+.coedit-person { display: inline-flex; align-items: center; gap: var(--s2); background: var(--surface); border-radius: var(--r-control); padding: 3px 4px; font-size: 12.5px; min-width: 0; }
+.coedit-person-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.coedit-file { font: inherit; font-size: 12px; color: var(--text); background: var(--surface); border: 0; border-radius: var(--r-control); padding: 4px 10px; cursor: pointer; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.coedit-file:hover { background: var(--surface-alt); }
+.coedit-btn { height: 28px; padding: 0 10px; font-size: 12px; }
+.coedit-pick { gap: var(--s2); }
+.coedit-select, .coedit-paths { font: inherit; color: var(--text); background: var(--surface); border: 0; border-radius: var(--r-control); padding: 4px var(--s3); color-scheme: dark; min-width: 0; }
+.coedit-paths { flex: 1; resize: vertical; }
+.coedit-select:focus, .coedit-paths:focus { outline: 1px solid var(--accent); }
+.coedit-warn { color: var(--bad); background: var(--bad-quiet); border-radius: var(--r-control); padding: var(--s2) var(--s3); font-size: 12px; }

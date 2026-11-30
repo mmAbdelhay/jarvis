@@ -450,6 +450,9 @@
            bottom, a row while they dock to a side — workspace.ts swaps the
            modifier class, so changing sides never reorders the markup.
            Hidden in lockstep with #workspace-body, for the same reason. -->
+      <!-- The Editor tab's live-session strip (coedit-strip.ts): normal flow, never an overlay,
+           so the native Editor view below it shrinks instead of painting over it. -->
+      <div id="coedit-strip" class="coedit-strip" hidden></div>
       <div id="workspace-stage" class="workspace-stage workspace-stage--bottom">
         <!-- The row holding the bookmarks sidebar and the page slot. Hidden
              in lockstep with #workspace-page (see workspace.ts): a terminal

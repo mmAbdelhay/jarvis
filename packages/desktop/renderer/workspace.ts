@@ -7,6 +7,7 @@ import { detectLanguage } from "./format.js";
 import { initApi, renderApi } from "./api.js";
 import { roomSummary, onRoomSummary } from "./room-summary.js";
 import { showRoom } from "./room-view.js";
+import { showCoeditStrip } from "./coedit-strip.js";
 import { attachDockerPane, detachDockerPane } from "./workspace-docker.js";
 import { initWorkspaceTerminals, renderWorkspaceTerminals } from "./workspace-terminal.js";
 
@@ -2007,6 +2008,7 @@ export function renderWorkspace(state: WorkspaceState): void {
   renderApi(state.tabs, state.activeTabId, selected);
   renderDocker(state.tabs, state.activeTabId, selected);
   renderRoom(state.tabs, state.activeTabId, selected);
+  showCoeditStrip(tab?.kind === "editor" && tab.project === selected ? selected : undefined);
   renderRoomBadge();
   // dockerNames is a config lookup, not a docker subprocess (see
   // renderDockerButton) — cheap enough to recheck on every push of

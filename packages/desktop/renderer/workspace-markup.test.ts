@@ -39,6 +39,7 @@ describe("workspace markup", () => {
     "workspace-open-room",
     "workspace-room-badge",
     "workspace-room",
+    "coedit-strip",
     "workspace-api",
     "api-collection",
     "api-tree",
