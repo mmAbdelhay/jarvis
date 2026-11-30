@@ -29,6 +29,10 @@ import {
   nodeCoeditFs,
 } from "./collab-coedit.js";
 
+/** vi.waitFor with generous, explicit limits: the default 1 s / 50 ms flakes on a loaded machine. */
+const waitFor: typeof vi.waitFor = (fn, opts) =>
+  vi.waitFor(fn, { timeout: 4_000, interval: 10, ...(typeof opts === "object" ? opts : {}) });
+
 // Lets a test make Yjs throw once, as a crafted update could.
 const yjsFault = vi.hoisted(() => ({ apply: false, encode: false, encodes: 0 }));
 vi.mock("yjs", async (load) => {
@@ -336,7 +340,7 @@ async function joined() {
     files: ["src/a.ts", "src/b.ts"],
   });
   s.bob.deliver({ t: "join", sid: s.sid });
-  await vi.waitFor(() => expect(s.bob.of("joined")).toHaveLength(1));
+  await waitFor(() => expect(s.bob.of("joined")).toHaveLength(1));
   return s;
 }
 
@@ -380,9 +384,9 @@ describe("coedit host: invite and join", () => {
     const { c, bob, sid } = await started({ timing });
     expect(await c.invite({ sid, login: "bob" })).toEqual({ ok: true });
     expect(c.status().owned[0]?.participants[0]?.unanswered).toBeUndefined();
-    await vi.waitFor(() => expect(c.status().owned[0]?.participants[0]?.unanswered).toBe(true));
+    await waitFor(() => expect(c.status().owned[0]?.participants[0]?.unanswered).toBe(true));
     bob.deliver({ t: "join", sid });
-    await vi.waitFor(() => expect(bob.of("joined")).toHaveLength(1));
+    await waitFor(() => expect(bob.of("joined")).toHaveLength(1));
     expect(c.status().owned[0]?.participants).toEqual([
       { login: "bob", state: "joined", color: 1 },
     ]);
@@ -413,7 +417,7 @@ describe("coedit host: invite and join", () => {
     const carol = rawLink({ login: "carol", mbox: CM });
     c.attach(carol.link);
     carol.deliver({ t: "join", sid });
-    await vi.waitFor(() => expect(carol.of("denied")[0]).toMatchObject({ reason: "not-invited" }));
+    await waitFor(() => expect(carol.of("denied")[0]).toMatchObject({ reason: "not-invited" }));
   });
 
   it("ignores strangers entirely", async () => {
@@ -439,7 +443,7 @@ describe("coedit host: edits", () => {
     bob.deliver({ t: "up", sid, doc: "src/a.ts", d });
     e.pump();
     expect(ed.getText("t").toString()).toBe("hello world\n");
-    await vi.waitFor(() => expect(disk("src/a.ts")).toBe("hello world\n"));
+    await waitFor(() => expect(disk("src/a.ts")).toBe("hello world\n"));
   });
 
   it("keeps the file mode on write-back", async () => {
@@ -449,7 +453,7 @@ describe("coedit host: edits", () => {
     const ed = e.bind(sid, "src/a.ts");
     e.pump();
     ed.getText("t").insert(0, "// ");
-    await vi.waitFor(() => expect(disk("src/a.ts")).toBe("// hello\n"));
+    await waitFor(() => expect(disk("src/a.ts")).toBe("// hello\n"));
     expect(statSync(join(root, "src/a.ts")).mode & 0o777).toBe(0o640);
   });
 
@@ -470,7 +474,7 @@ describe("coedit host: edits", () => {
     }
     expect(ed.getText("t").toString()).toBe(bobDoc.getText("t").toString());
     expect(ed.getText("t").toString()).toBe("BhelloA\n");
-    await vi.waitFor(() => expect(disk("src/a.ts")).toBe("BhelloA\n"));
+    await waitFor(() => expect(disk("src/a.ts")).toBe("BhelloA\n"));
     expect(disk("src/b.ts")).toBe("bee\n");
   });
 
@@ -481,7 +485,7 @@ describe("coedit host: edits", () => {
     bob.deliver({ t: "up", sid, doc: "../../etc/passwd", d });
     bob.deliver({ t: "up", sid, doc: "src/c.ts", d });
     bob.deliver({ t: "sv", sid, doc: ".git/config", d: toB64(Y.encodeStateVector(other)) });
-    await new Promise((r) => setTimeout(r, 60));
+    await new Promise((r) => setTimeout(r, 120));
     expect(c.status().owned[0]?.participants[0]?.state).toBe("joined");
     expect(disk("src/a.ts")).toBe("hello\n");
     expect(disk(".git/config")).toBe("[core]\n");
@@ -501,7 +505,8 @@ describe("coedit host: edits", () => {
     Y.applyUpdate(forged, Y.encodeStateAsUpdate(ed));
     const f = edit(forged, (t) => t.insert(0, "X"));
     bob.deliver({ t: "up", sid, doc: "src/a.ts", d: f });
-    await new Promise((r) => setTimeout(r, 60));
+    await waitFor(() => expect(bob.of("kicked")[0]).toMatchObject({ reason: "kicked" }));
+    await new Promise((r) => setTimeout(r, 100));
     e.pump();
     expect(ed.getText("t").toString()).toBe("hello\n");
     expect(disk("src/a.ts")).toBe("hello\n");
@@ -534,7 +539,9 @@ describe("coedit host: access", () => {
     c.roleChanged("bob", KEY);
     expect(bob.of("kicked")[0]).toMatchObject({ reason: "no-role" });
     bob.deliver({ t: "up", sid, doc: "src/a.ts", d: edit(bobDoc, (t) => t.insert(0, "late")) });
-    await new Promise((r) => setTimeout(r, 60));
+    // The kick is the positive signal; the write window (maxWaitMs 80) has then also run.
+    await waitFor(() => expect(c.status().owned[0]?.participants).toEqual([]));
+    await new Promise((r) => setTimeout(r, 100));
     expect(disk("src/a.ts")).toBe("hello\n");
     expect(c.status().owned[0]?.participants).toEqual([]);
   });
@@ -544,7 +551,8 @@ describe("coedit host: access", () => {
     const bobDoc = participantDocs(bob.sent).get("src/a.ts") as Y.Doc;
     contacts = [contact("bob", BM, { [KEY]: "viewer" })];
     bob.deliver({ t: "up", sid, doc: "src/a.ts", d: edit(bobDoc, (t) => t.insert(0, "x")) });
-    await new Promise((r) => setTimeout(r, 60));
+    await waitFor(() => expect(bob.of("kicked")[0]).toMatchObject({ reason: "no-role" }));
+    await new Promise((r) => setTimeout(r, 100));
     expect(disk("src/a.ts")).toBe("hello\n");
     expect(bob.of("kicked")[0]).toMatchObject({ reason: "no-role" });
     expect(c.status().owned[0]?.participants).toEqual([]);
@@ -571,7 +579,7 @@ describe("coedit host: access", () => {
     expect(await c.kick({ sid, login: "bob" })).toEqual({ ok: true });
     expect(bob.of("kicked")[0]).toMatchObject({ reason: "kicked" });
     bob.deliver({ t: "join", sid });
-    await vi.waitFor(() => expect(bob.of("denied")[0]).toMatchObject({ reason: "not-invited" }));
+    await waitFor(() => expect(bob.of("denied")[0]).toMatchObject({ reason: "not-invited" }));
   });
 
   it("a closed link counts as leaving", async () => {
@@ -588,7 +596,7 @@ describe("coedit host: disk", () => {
     const ed = e.bind(sid, "src/a.ts");
     e.pump();
     writeFileSync(join(root, "src/a.ts"), "hello there\n");
-    await vi.waitFor(() => {
+    await waitFor(() => {
       e.pump();
       expect(ed.getText("t").toString()).toBe("hello there\n");
     });
@@ -601,14 +609,14 @@ describe("coedit host: disk", () => {
     const ed = e.bind(sid, "src/a.ts");
     e.pump();
     writeFileSync(join(root, "src/a.ts"), "line1\nline2\nline3\n");
-    await vi.waitFor(() => {
+    await waitFor(() => {
       e.pump();
       expect(ed.getText("t").toString()).toBe("line1\nline2\nline3\n");
     });
     await new Promise((r) => setTimeout(r, 450));
     ed.getText("t").insert(0, "// ");
     writeFileSync(join(root, "src/a.ts"), "line1\nline2\nLINE3\n");
-    await vi.waitFor(() => {
+    await waitFor(() => {
       e.pump();
       expect(ed.getText("t").toString()).toBe("// line1\nline2\nLINE3\n");
     });
@@ -618,7 +626,7 @@ describe("coedit host: disk", () => {
       "Live session: a shared file was changed on disk during the session; the change was merged",
     );
     expect(notes.some((n) => n.includes("a.ts"))).toBe(false);
-    await vi.waitFor(() => expect(disk("src/a.ts")).toBe("// line1\nline2\nLINE3\n"), {
+    await waitFor(() => expect(disk("src/a.ts")).toBe("// line1\nline2\nLINE3\n"), {
       timeout: 2000,
     });
   });
@@ -746,7 +754,7 @@ describe("coedit participant", () => {
     const r = await alice.start({ project: "repo", files: ["src/a.ts"] });
     if (!r.ok) throw new Error("start failed");
     expect(await alice.invite({ sid: r.sid, login: "bob" })).toEqual({ ok: true });
-    await vi.waitFor(() => expect(bob.status().invitations).toHaveLength(1));
+    await waitFor(() => expect(bob.status().invitations).toHaveLength(1));
     return { alice, bob, sid: r.sid, links };
   }
 
@@ -766,7 +774,7 @@ describe("coedit participant", () => {
   it("joins, mirrors the docs for its editor, and edits land on the owner's disk only", async () => {
     const { alice, bob, sid } = await pair();
     expect(await bob.join({ sid })).toEqual({ ok: true });
-    await vi.waitFor(() => expect(bob.status().joined[0]?.ready).toBe(true));
+    await waitFor(() => expect(bob.status().joined[0]?.ready).toBe(true));
     expect(bob.status().invitations).toEqual([]);
     expect(bob.status().joined[0]).toMatchObject({ owner: "alice", color: 1 });
     const be = editor(bob);
@@ -785,16 +793,16 @@ describe("coedit participant", () => {
     const ad = ae.bind(sid, "src/a.ts");
     ae.pump();
     bd.getText("t").insert(0, "bob: ");
-    await vi.waitFor(() => {
+    await waitFor(() => {
       ae.pump();
       expect(ad.getText("t").toString()).toBe("bob: hello\n");
     });
     ad.getText("t").insert(ad.getText("t").length, "alice\n");
-    await vi.waitFor(() => {
+    await waitFor(() => {
       be.pump();
       expect(bd.getText("t").toString()).toBe("bob: hello\nalice\n");
     });
-    await vi.waitFor(() => expect(disk("src/a.ts")).toBe("bob: hello\nalice\n"));
+    await waitFor(() => expect(disk("src/a.ts")).toBe("bob: hello\nalice\n"));
     expect(readFileSync(join(bobRoot, "src/a.ts"), "utf8")).toBe("stale\n");
   });
 
@@ -806,7 +814,7 @@ describe("coedit participant", () => {
         projects: async () => [{ name: "mine", path: link, key: KEY }],
       });
       expect(await bob.join({ sid })).toEqual({ ok: true });
-      await vi.waitFor(() => expect(bob.status().joined[0]?.ready).toBe(true));
+      await waitFor(() => expect(bob.status().joined[0]?.ready).toBe(true));
       const be = editor(bob);
       const s = (be.got.find((f) => f.t === "sessions")?.sessions as Frame[] | undefined)?.[0];
       expect(s?.root).toBe(realpathSync(bobRoot));
@@ -819,19 +827,19 @@ describe("coedit participant", () => {
   it("relays cursors stamped by the owner", async () => {
     const { alice, bob, sid } = await pair();
     await bob.join({ sid });
-    await vi.waitFor(() => expect(bob.status().joined[0]?.ready).toBe(true));
+    await waitFor(() => expect(bob.status().joined[0]?.ready).toBe(true));
     const be = editor(bob);
     be.bind(sid, "src/a.ts");
     const ae = editor(alice);
     ae.bind(sid, "src/a.ts");
     ae.pump();
     be.send({ t: "cur", sid, doc: "src/a.ts", sel: [{ a: "AAAA", h: "AAAA" }] });
-    await vi.waitFor(() => {
+    await waitFor(() => {
       ae.pump();
       expect(ae.seen.find((f) => f.t === "cur")).toMatchObject({ who: "bob", color: 1 });
     });
     ae.send({ t: "cur", sid, doc: "src/a.ts", sel: [{ a: "AAAA", h: "AAAA" }] });
-    await vi.waitFor(() => {
+    await waitFor(() => {
       be.pump();
       expect(be.seen.find((f) => f.t === "cur")).toMatchObject({ who: "alice", color: 0 });
     });
@@ -859,7 +867,7 @@ describe("coedit participant", () => {
   it("a kick withdraws the invitation", async () => {
     const { alice, bob, sid } = await pair();
     await alice.kick({ sid, login: "bob" });
-    await vi.waitFor(() => expect(bob.status().invitations).toEqual([]));
+    await waitFor(() => expect(bob.status().invitations).toEqual([]));
     // Even with a forged invitation the owner says no.
     expect(await bob.join({ sid })).toEqual({ ok: false, reason: "no-invitation" });
   });
@@ -867,11 +875,11 @@ describe("coedit participant", () => {
   it("stops and tells its editors when kicked or when the session ends", async () => {
     const { alice, bob, sid } = await pair();
     await bob.join({ sid });
-    await vi.waitFor(() => expect(bob.status().joined[0]?.ready).toBe(true));
+    await waitFor(() => expect(bob.status().joined[0]?.ready).toBe(true));
     const be = editor(bob);
     be.bind(sid, "src/a.ts");
     await alice.end({ sid });
-    await vi.waitFor(() => {
+    await waitFor(() => {
       be.pump();
       expect(be.seen.some((f) => f.t === "end" && f.sid === sid)).toBe(true);
     });
@@ -882,10 +890,10 @@ describe("coedit participant", () => {
   it("is told when its role is withdrawn", async () => {
     const { alice, bob, sid } = await pair();
     await bob.join({ sid });
-    await vi.waitFor(() => expect(bob.status().joined[0]?.ready).toBe(true));
+    await waitFor(() => expect(bob.status().joined[0]?.ready).toBe(true));
     contacts = [contact("bob", BM, {})];
     alice.roleChanged("bob");
-    await vi.waitFor(() => expect(bob.status().joined).toEqual([]));
+    await waitFor(() => expect(bob.status().joined).toEqual([]));
     expect(alice.status().owned[0]?.participants).toEqual([]);
   });
 
@@ -899,7 +907,7 @@ describe("coedit participant", () => {
     });
     expect(await bob.open({ sid, file: "src/a.ts" })).toEqual({ ok: false, reason: "no-session" });
     await bob.join({ sid });
-    await vi.waitFor(() => expect(bob.status().joined[0]?.ready).toBe(true));
+    await waitFor(() => expect(bob.status().joined[0]?.ready).toBe(true));
     expect(bob.status().joined[0]?.me).toBe("bob");
     expect(await bob.open({ sid, file: "src/other.ts" })).toEqual({ ok: false, reason: "no-file" });
     expect(await bob.open({ sid, file: "src/a.ts" })).toEqual({ ok: true });
@@ -909,16 +917,16 @@ describe("coedit participant", () => {
   it("leaves on request", async () => {
     const { alice, bob, sid } = await pair();
     await bob.join({ sid });
-    await vi.waitFor(() => expect(alice.status().owned[0]?.participants).toHaveLength(1));
+    await waitFor(() => expect(alice.status().owned[0]?.participants).toHaveLength(1));
     expect(await bob.leave({ sid })).toEqual({ ok: true });
-    await vi.waitFor(() => expect(alice.status().owned[0]?.participants).toEqual([]));
+    await waitFor(() => expect(alice.status().owned[0]?.participants).toEqual([]));
     expect(bob.status().joined).toEqual([]);
   });
 
   it("leaves when the owner's Jarvis stops being an active contact", async () => {
     const { bob, sid } = await pair();
     await bob.join({ sid });
-    await vi.waitFor(() => expect(bob.status().joined[0]?.ready).toBe(true));
+    await waitFor(() => expect(bob.status().joined[0]?.ready).toBe(true));
     bobContacts = [{ ...contact("alice", AM, {}), state: "blocked" }];
     bob.roleChanged("alice");
     expect(bob.status().joined).toEqual([]);
@@ -967,7 +975,7 @@ describe("coedit participant: untrusted invitations", () => {
     const sid = "s".repeat(22);
     fromAlice.deliver({ t: "invite", sid, project: KEY, files: ["src/a.ts"] });
     const joining = bob.join({ sid });
-    await vi.waitFor(() => expect(fromAlice.of("join")).toHaveLength(1));
+    await waitFor(() => expect(fromAlice.of("join")).toHaveLength(1));
     fromCarol.deliver({ t: "joined", sid, files: ["src/a.ts"], color: 1, peers: [] });
     fromAlice.deliver({ t: "joined", sid, files: ["src/a.ts"], color: 2, peers: [] });
     expect(await joining).toEqual({ ok: true });
@@ -989,7 +997,7 @@ describe("coedit participant: untrusted invitations", () => {
     const sid = "s".repeat(22);
     fromAlice.deliver({ t: "invite", sid, project: KEY, files: ["src/a.ts"] });
     const joining = bob.join({ sid });
-    await vi.waitFor(() => expect(fromAlice.of("join")).toHaveLength(1));
+    await waitFor(() => expect(fromAlice.of("join")).toHaveLength(1));
     fromAlice.deliver({ t: "joined", sid, files: ["src/a.ts"], color: 1, peers: [] });
     await joining;
     t = 2;
@@ -1011,7 +1019,7 @@ describe("coedit host: fix round (I-1..I-5)", () => {
     writeFileSync(join(outside, "b.ts"), "SECRET\n");
     renameSync(join(root, "src"), join(root, "src-real"));
     symlinkSync(outside, join(root, "src"));
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(c.status().owned[0]?.conflicts.sort()).toEqual(["src/a.ts", "src/b.ts"]),
     );
     ed.getText("t").insert(0, "edit ");
@@ -1048,7 +1056,7 @@ describe("coedit host: fix round (I-1..I-5)", () => {
     }
     expect(Y.encodeStateAsUpdate(ed).byteLength).toBeGreaterThan(64 * 1024);
     const text = t.toString();
-    await vi.waitFor(() => {
+    await waitFor(() => {
       e.pump();
       expect(e.seen.some((f) => f.t === "reset" && f.doc === "src/a.ts")).toBe(true);
     });
@@ -1065,7 +1073,7 @@ describe("coedit host: fix round (I-1..I-5)", () => {
     t.insert(0, "late");
     await new Promise((r) => setTimeout(r, 60));
     expect(c.status().owned[0]?.problems).toEqual([]);
-    await vi.waitFor(() => expect(disk("src/a.ts")).toBe(text));
+    await waitFor(() => expect(disk("src/a.ts")).toBe(text));
   });
 
   it("refuses a participant's update that would take the doc past 4 MiB, and kicks", async () => {
@@ -1080,7 +1088,7 @@ describe("coedit host: fix round (I-1..I-5)", () => {
     send("4".repeat(1024 * 1024 + 512 * 1024));
     expect(bob.of("kicked")[0]).toMatchObject({ reason: "kicked" });
     expect(c.status().owned[0]?.participants).toEqual([]);
-    await vi.waitFor(() => expect(disk("src/a.ts").length).toBeLessThan(4 * 1024 * 1024));
+    await waitFor(() => expect(disk("src/a.ts").length).toBeLessThan(4 * 1024 * 1024));
     expect(disk("src/a.ts")).not.toContain("4");
   });
 
@@ -1125,7 +1133,7 @@ describe("coedit host: fix round (I-1..I-5)", () => {
     again.pump();
     expect(d2.getText("t").toString()).toBe("hello\n");
     d2.getText("t").insert(0, "ok ");
-    await vi.waitFor(() => expect(disk("src/a.ts")).toBe("ok hello\n"));
+    await waitFor(() => expect(disk("src/a.ts")).toBe("ok hello\n"));
     expect(ed.getText("t").toString()).toBe("hello\n");
   });
 
@@ -1146,7 +1154,7 @@ describe("coedit host: fix round (I-1..I-5)", () => {
       expect(e.got.filter((f) => f.t === "error")).toEqual([]);
       e.closed();
     }
-    await vi.waitFor(() => expect(disk("src/a.ts")).toBe(`${"x".repeat(70)}hello\n`));
+    await waitFor(() => expect(disk("src/a.ts")).toBe(`${"x".repeat(70)}hello\n`));
     expect(c.status().owned[0]?.problems).toEqual([]);
   });
 
@@ -1193,7 +1201,7 @@ describe("coedit host: fix round (minors)", () => {
     e.pump();
     chmodSync(join(root, "src/a.ts"), 0o600);
     ed.getText("t").insert(0, "m ");
-    await vi.waitFor(() => expect(disk("src/a.ts")).toBe("m hello\n"));
+    await waitFor(() => expect(disk("src/a.ts")).toBe("m hello\n"));
     expect(statSync(join(root, "src/a.ts")).mode & 0o777).toBe(0o600);
   });
 
@@ -1213,7 +1221,7 @@ describe("coedit host: fix round (minors)", () => {
     contacts = [contact("bob", "d".repeat(32), { [KEY]: "live-edit" })];
     const n = bob.sent.length;
     ed.getText("t").insert(0, "private ");
-    await vi.waitFor(() => expect(c.status().owned[0]?.participants).toEqual([]));
+    await waitFor(() => expect(c.status().owned[0]?.participants).toEqual([]));
     expect(bob.sent.slice(n).filter((f) => f.t === "up")).toEqual([]);
   });
 
@@ -1283,7 +1291,7 @@ describe("coedit participant: fix round", () => {
     bob.attach(fromAlice.link);
     fromAlice.deliver({ t: "invite", sid, project: KEY, files: ["src/a.ts"] });
     const joining = bob.join({ sid });
-    await vi.waitFor(() => expect(fromAlice.of("join")).toHaveLength(1));
+    await waitFor(() => expect(fromAlice.of("join")).toHaveLength(1));
     fromAlice.deliver({
       t: "joined",
       sid,
@@ -1303,7 +1311,7 @@ describe("coedit participant: fix round", () => {
     bob.attach(fromAlice.link);
     fromAlice.deliver({ t: "invite", sid, project: KEY, files: ["src/a.ts"] });
     const joining = bob.join({ sid });
-    await vi.waitFor(() => expect(fromAlice.of("join")).toHaveLength(1));
+    await waitFor(() => expect(fromAlice.of("join")).toHaveLength(1));
     fromAlice.deliver({ t: "joined", sid, files: ["src/a.ts"], color: 1, peers: [] });
     expect(await joining).toEqual({ ok: true });
     const owner = new Y.Doc();
@@ -1334,7 +1342,7 @@ describe("coedit participant: fix round", () => {
     bob.attach(fromAlice.link);
     fromAlice.deliver({ t: "invite", sid, project: KEY, files: ["src/a.ts"] });
     const joining = bob.join({ sid });
-    await vi.waitFor(() => expect(fromAlice.of("join")).toHaveLength(1));
+    await waitFor(() => expect(fromAlice.of("join")).toHaveLength(1));
     fromAlice.deliver({ t: "joined", sid, files: ["src/a.ts"], color: 1, peers: [] });
     await joining;
     const v1 = new Y.Doc();
@@ -1440,7 +1448,7 @@ describe("coedit host: fix round 2", () => {
       );
       bob.deliver({ t: "up", sid, doc: "src/a.ts", d: u });
       t += 31_000;
-      await vi.waitFor(() => expect(e.got.filter((f) => f.t === "reset").length).toBe(resets + 1), {
+      await waitFor(() => expect(e.got.filter((f) => f.t === "reset").length).toBe(resets + 1), {
         timeout: 2_000,
         interval: 2,
       });
@@ -1453,7 +1461,7 @@ describe("coedit host: fix round 2", () => {
     const last = e.bind(sid, "src/a.ts");
     last.getText("t").insert(0, "END ");
     bob.deliver({ t: "up", sid, doc: "src/a.ts", d: edit(bobDoc, (x) => x.insert(0, "B")) });
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(disk("src/a.ts")).toContain("END ");
       expect(disk("src/a.ts")).toContain("B");
     });
@@ -1466,12 +1474,12 @@ describe("coedit host: fix round 2", () => {
     const { c, sid } = await started({ now: () => t, compaction: { minBytes: 0 } });
     const e = rawEditor(c);
     churn(e.bind(sid, "src/a.ts"), 1);
-    await vi.waitFor(() => expect(e.got.filter((f) => f.t === "reset")).toHaveLength(1));
+    await waitFor(() => expect(e.got.filter((f) => f.t === "reset")).toHaveLength(1));
     churn(e.bind(sid, "src/a.ts"), 2);
     await new Promise((r) => setTimeout(r, 150));
     expect(e.got.filter((f) => f.t === "reset")).toHaveLength(1);
     t += 30_000;
-    await vi.waitFor(() => expect(e.got.filter((f) => f.t === "reset")).toHaveLength(2));
+    await waitFor(() => expect(e.got.filter((f) => f.t === "reset")).toHaveLength(2));
   });
 
   it("after Yjs throws, rebuilds from the current text (not an older state) and says so", async () => {
@@ -1489,7 +1497,7 @@ describe("coedit host: fix round 2", () => {
     const d2 = again.bind(sid, "src/a.ts");
     again.pump();
     expect(d2.getText("t").toString()).toBe("ok hello\n");
-    await vi.waitFor(() => expect(disk("src/a.ts")).toBe("ok hello\n"));
+    await waitFor(() => expect(disk("src/a.ts")).toBe("ok hello\n"));
   });
 
   it("lets a participant's resync state vector past the 1/s limit once every 5 s", async () => {
@@ -1541,7 +1549,7 @@ describe("coedit host: fix round 2", () => {
     expect(ed.getText("t").toString()).toBe("xhello\n");
     lie = false;
     // Once the identity checks out again, the write is retried (after merging the disk).
-    await vi.waitFor(() => expect(c.status().owned[0]?.conflicts).toEqual(["src/a.ts"]));
+    await waitFor(() => expect(c.status().owned[0]?.conflicts).toEqual(["src/a.ts"]));
   });
 
   it("node fs: opens without following a final link and checks dev/ino", async () => {
@@ -1615,7 +1623,7 @@ describe("coedit participant: fix round 2", () => {
     const files = ["src/a.ts", "src/b.ts"];
     fromAlice.deliver({ t: "invite", sid, project: KEY, files });
     const joining = bob.join({ sid });
-    await vi.waitFor(() => expect(fromAlice.of("join")).toHaveLength(1));
+    await waitFor(() => expect(fromAlice.of("join")).toHaveLength(1));
     fromAlice.deliver({ t: "joined", sid, files, color: 1, peers: [] });
     expect(await joining).toEqual({ ok: true });
     const a = new Y.Doc();
@@ -1662,7 +1670,7 @@ describe("coedit: fix round 3", () => {
     // A compaction retires this binding's client id: its next update is answered "stale",
     // with its text read back in the replaced doc (kept if the binding is gone by then).
     churnIn(ed);
-    await vi.waitFor(() => expect(e.got.filter((f) => f.t === "reset")).toHaveLength(1));
+    await waitFor(() => expect(e.got.filter((f) => f.t === "reset")).toHaveLength(1));
     const n = acks().length;
     ed.getText("t").insert(0, "late");
     expect(acks().slice(n)).toEqual([
@@ -1687,13 +1695,13 @@ describe("coedit: fix round 3", () => {
     const { c, bob, sid } = await started({ compaction: { minBytes: 0 } });
     expect(await c.invite({ sid, login: "bob" })).toEqual({ ok: true });
     bob.deliver({ t: "join", sid });
-    await vi.waitFor(() => expect(bob.of("joined")).toHaveLength(1));
+    await waitFor(() => expect(bob.of("joined")).toHaveLength(1));
     const e = editor(c);
     const ed = e.bind(sid, "src/a.ts");
     e.pump();
     ed.getText("t").insert(0, "hi ");
     churnIn(ed);
-    await vi.waitFor(() => expect(e.got.filter((f) => f.t === "reset")).toHaveLength(1));
+    await waitFor(() => expect(e.got.filter((f) => f.t === "reset")).toHaveLength(1));
     const h = sha256("hi hello\n");
     expect(e.got.find((f) => f.t === "reset")).toEqual({ t: "reset", sid, doc: "src/a.ts", h });
     expect(bob.of("reset")).toEqual([{ t: "reset", sid, doc: "src/a.ts", h }]);
@@ -1711,7 +1719,7 @@ describe("coedit: fix round 3", () => {
     const files = ["src/a.ts"];
     fromAlice.deliver({ t: "invite", sid, project: KEY, files });
     const joining = bob.join({ sid });
-    await vi.waitFor(() => expect(fromAlice.of("join")).toHaveLength(1));
+    await waitFor(() => expect(fromAlice.of("join")).toHaveLength(1));
     fromAlice.deliver({ t: "joined", sid, files, color: 1, peers: [] });
     expect(await joining).toEqual({ ok: true });
     const a = new Y.Doc();
@@ -1764,19 +1772,19 @@ describe("coedit: fix round 3", () => {
     const { c, bob, sid } = await started({ compaction: { minBytes: 0 } });
     expect(await c.invite({ sid, login: "bob" })).toEqual({ ok: true });
     bob.deliver({ t: "join", sid });
-    await vi.waitFor(() => expect(bob.of("joined")).toHaveLength(1));
+    await waitFor(() => expect(bob.of("joined")).toHaveLength(1));
     const e = editor(c);
     const ed = e.bind(sid, "src/a.ts");
     e.pump();
     const owners = ed.clientID;
     churnIn(ed);
-    await vi.waitFor(() => expect(e.got.filter((f) => f.t === "reset")).toHaveLength(1));
+    await waitFor(() => expect(e.got.filter((f) => f.t === "reset")).toHaveLength(1));
     // Bob happens to use that (now unclaimed) id on b.ts: taken, nobody is kicked.
     const bDoc = participantDocs(bob.sent).get("src/b.ts") as Y.Doc;
     bDoc.clientID = owners;
     bob.deliver({ t: "up", sid, doc: "src/b.ts", d: edit(bDoc, (x) => x.insert(0, "B")) });
     expect(bob.of("kicked")).toEqual([]);
-    await vi.waitFor(() => expect(disk("src/b.ts")).toBe("Bbee\n"));
+    await waitFor(() => expect(disk("src/b.ts")).toBe("Bbee\n"));
   });
 
   it("rebuilds after a Yjs error at most once per doc every 10 s; failing sooner ends the session", async () => {
@@ -1796,7 +1804,7 @@ describe("coedit: fix round 3", () => {
     expect(c.status().owned).toHaveLength(1);
     t += 5_000;
     throwOnce();
-    await vi.waitFor(() => expect(c.status().owned).toEqual([]));
+    await waitFor(() => expect(c.status().owned).toEqual([]));
     expect(notes.some((n) => n.includes("kept failing"))).toBe(true);
   });
 
@@ -1805,7 +1813,7 @@ describe("coedit: fix round 3", () => {
     const { c, sid } = await started({ now: () => t, compaction: { minBytes: 0 } });
     const e = editor(c);
     churnIn(e.bind(sid, "src/a.ts"));
-    await vi.waitFor(() => expect(e.got.filter((f) => f.t === "reset")).toHaveLength(1));
+    await waitFor(() => expect(e.got.filter((f) => f.t === "reset")).toHaveLength(1));
     const e2 = editor(c);
     const d2 = e2.bind(sid, "src/a.ts");
     e2.pump();
@@ -1859,7 +1867,7 @@ describe("coedit: fix round 4", () => {
     bob.attach(fromAlice.link);
     fromAlice.deliver({ t: "invite", sid, project: KEY, files: ["src/a.ts"] });
     const joining = bob.join({ sid });
-    await vi.waitFor(() => expect(fromAlice.of("join")).toHaveLength(1));
+    await waitFor(() => expect(fromAlice.of("join")).toHaveLength(1));
     fromAlice.deliver({ t: "joined", sid, files: ["src/a.ts"], color: 1, peers: [] });
     expect(await joining).toEqual({ ok: true });
     const a = new Y.Doc();
@@ -1896,7 +1904,7 @@ describe("coedit: fix round 5 (R-B4-7, owner acks)", () => {
     const { c, bob, sid } = await started({ compaction: { minBytes: 0 } });
     expect(await c.invite({ sid, login: "bob" })).toEqual({ ok: true });
     bob.deliver({ t: "join", sid });
-    await vi.waitFor(() => expect(bob.of("joined")).toHaveLength(1));
+    await waitFor(() => expect(bob.of("joined")).toHaveLength(1));
     const doc = participantDocs(bob.sent).get("src/a.ts") as Y.Doc;
     const up = (d: string, q?: number, e?: number) =>
       bob.deliver({ t: "up", sid, doc: "src/a.ts", d, ...(q === undefined ? {} : { q, e }) });
@@ -1909,7 +1917,7 @@ describe("coedit: fix round 5 (R-B4-7, owner acks)", () => {
     // Unnumbered updates (an older participant) are still taken, unanswered.
     up(edit(doc, (x) => x.insert(0, "2")));
     expect(bob.of("ack")).toHaveLength(1);
-    await vi.waitFor(() => expect(disk("src/a.ts")).toBe("21hello\n"));
+    await waitFor(() => expect(disk("src/a.ts")).toBe("21hello\n"));
     // A compaction resets the doc for bob (count 1).
     const e = editor(c);
     const ed = e.bind(sid, "src/a.ts");
@@ -1920,7 +1928,7 @@ describe("coedit: fix round 5 (R-B4-7, owner acks)", () => {
         ed.getText("t").delete(0, 1);
       }
     });
-    await vi.waitFor(() => expect(bob.of("reset")).toHaveLength(1));
+    await waitFor(() => expect(bob.of("reset")).toHaveLength(1));
     const now = new Y.Doc();
     for (const f of bob.sent.slice(bob.sent.findIndex((x) => x.t === "reset") + 1)) {
       if (f.t === "up" && f.doc === "src/a.ts") Y.applyUpdate(now, fromB64(f.d as string));
@@ -1941,7 +1949,7 @@ describe("coedit: fix round 5 (R-B4-7, owner acks)", () => {
       1,
     );
     expect(bob.of("ack").at(-1)).toEqual({ t: "ack", sid, doc: "src/a.ts", q: 3, ok: true });
-    await vi.waitFor(() => expect(disk("src/a.ts")).toBe("N21hello\n"));
+    await waitFor(() => expect(disk("src/a.ts")).toBe("N21hello\n"));
   });
 
   async function bobJoined() {
@@ -1955,7 +1963,7 @@ describe("coedit: fix round 5 (R-B4-7, owner acks)", () => {
     bob.attach(fromAlice.link);
     fromAlice.deliver({ t: "invite", sid, project: KEY, files: ["src/a.ts"] });
     const joining = bob.join({ sid });
-    await vi.waitFor(() => expect(fromAlice.of("join")).toHaveLength(1));
+    await waitFor(() => expect(fromAlice.of("join")).toHaveLength(1));
     fromAlice.deliver({ t: "joined", sid, files: ["src/a.ts"], color: 1, peers: [] });
     expect(await joining).toEqual({ ok: true });
     const a = new Y.Doc();
@@ -2108,9 +2116,9 @@ describe("coedit: fix round 5 (two daemons, latency, real editor)", () => {
       if (!r.ok) throw new Error("start failed");
       const sid = r.sid;
       expect(await alice.invite({ sid, login: "bob" })).toEqual({ ok: true });
-      await vi.waitFor(() => expect(bob.status().invitations).toHaveLength(1));
+      await waitFor(() => expect(bob.status().invitations).toHaveLength(1));
       expect(await bob.join({ sid })).toEqual({ ok: true });
-      await vi.waitFor(() => expect(bob.status().joined[0]?.ready).toBe(true));
+      await waitFor(() => expect(bob.status().joined[0]?.ready).toBe(true));
 
       // Bob's editor: the real extension controller on a fake VS Code.
       const vs = fakeVscode();
@@ -2156,7 +2164,7 @@ describe("coedit: fix round 5 (two daemons, latency, real editor)", () => {
       ctl.connected();
       // Bound once the shared text replaced what the buffer held.
       let buf = vs.open(join(bRoot, "src/a.ts"), "local\n");
-      await vi.waitFor(() => expect(buf.getText()).toBe("hello world\n"));
+      await waitFor(() => expect(buf.getText()).toBe("hello world\n"));
       // The shared text is never empty here, so the buffer must never blank mid-session.
       let blanked = 0;
       vs.api.workspace.onDidChangeTextDocument((e) => {
@@ -2223,7 +2231,7 @@ describe("coedit: fix round 5 (two daemons, latency, real editor)", () => {
         const before = resets();
         t += 31_000;
         churn();
-        await vi.waitFor(() => expect(resets()).toBe(before + 1), { timeout: 3_000, interval: 2 });
+        await waitFor(() => expect(resets()).toBe(before + 1), { timeout: 3_000, interval: 2 });
         const left = 200 - (Date.now() - start);
         if (left > 0) await sleep(left);
       }
@@ -2238,7 +2246,7 @@ describe("coedit: fix round 5 (two daemons, latency, real editor)", () => {
           if (f.t === "up" && f.part === undefined) Y.applyUpdate(d, fromB64(f.d as string));
         return d.getText("t").toString();
       };
-      await vi.waitFor(() => expect(buf.getText()).toBe(shared()), {
+      await waitFor(() => expect(buf.getText()).toBe(shared()), {
         timeout: 5_000,
         interval: 20,
       });
@@ -2323,7 +2331,7 @@ describe("coedit: fix round 6 (binding generations, lost text)", () => {
     bob.attach(fromAlice.link);
     fromAlice.deliver({ t: "invite", sid, project: KEY, files: [DOC] });
     const joining = bob.join({ sid });
-    await vi.waitFor(() => expect(fromAlice.of("join")).toHaveLength(1));
+    await waitFor(() => expect(fromAlice.of("join")).toHaveLength(1));
     fromAlice.deliver({ t: "joined", sid, files: [DOC], color: 1, peers: [] });
     expect(await joining).toEqual({ ok: true });
     const a = new Y.Doc();
@@ -2577,7 +2585,7 @@ describe("coedit: fix round 6 (binding generations, lost text)", () => {
     fromAlice.deliver({ t: "up", sid, doc: DOC, d: edit(live, (t) => t.insert(6, "!")) });
     expect(e.got.length).toBe(n);
     // The owner may ignore a repeated ask: it goes again after 250 ms, then 500 ms.
-    await vi.waitFor(() => expect(fromAlice.of("sv")).toHaveLength(3), { timeout: 2_000 });
+    await waitFor(() => expect(fromAlice.of("sv")).toHaveLength(3), { timeout: 2_000 });
     fromAlice.deliver({ t: "reset", sid, doc: DOC, h: "0".repeat(64) });
     fromAlice.deliver({ t: "up", sid, doc: DOC, d: toB64(Y.encodeStateAsUpdate(live)) });
     expect(e.got.slice(n).map((f) => f.t)).toEqual(["state", "up"]);
@@ -2632,7 +2640,7 @@ describe("coedit: fix round 6 (binding generations, lost text)", () => {
     });
     ctl.connected();
     const buf = vs.open(join(root, DOC), "hello\n");
-    await vi.waitFor(() => expect(bob.status().joined[0]?.ready).toBe(true));
+    await waitFor(() => expect(bob.status().joined[0]?.ready).toBe(true));
     await new Promise((r) => setTimeout(r, 20));
     for (let i = 0; i < 30; i++) {
       vs.type(buf, 0, 0, String.fromCharCode(0x61 + (i % 26)));
@@ -2668,7 +2676,7 @@ describe("coedit: fix round 6 (binding generations, lost text)", () => {
     const { c, bob, sid } = await started();
     expect(await c.invite({ sid, login: "bob" })).toEqual({ ok: true });
     bob.deliver({ t: "join", sid });
-    await vi.waitFor(() => expect(bob.of("joined")).toHaveLength(1));
+    await waitFor(() => expect(bob.of("joined")).toHaveLength(1));
     const junk = toB64(new Uint8Array([9, 9, 9, 9, 9, 9, 9, 9]));
     bob.deliver({ t: "up", sid, doc: DOC, d: junk, q: 1, e: 7 });
     expect(bob.of("kicked")).toHaveLength(1);
