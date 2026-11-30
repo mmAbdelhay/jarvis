@@ -1004,16 +1004,36 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
   // ---- the top-bar pill ----
 
   const onPillClick = (): void => {
-    if (active === undefined || !minimized) return;
+    if (active === undefined) {
+      // The "On another device" state: the pill's click is that call's Hang up.
+      if (pillNote() === undefined) {
+        for (const v of elsewhere()) void api.callHangup({ call: v.call }).catch(noop);
+      }
+      return;
+    }
+    if (!minimized) return;
     minimized = false;
     render();
     root.querySelector<HTMLElement>(".call-overlay button")?.focus();
   };
 
+  /** The brief text the pill shows: the ended/lost banner, or an error while the window is minimized. */
+  function pillNote(): { text: string; error: boolean } | undefined {
+    if (banner !== undefined) return { text: banner, error: false };
+    if (error !== undefined && active !== undefined && minimized) return { text: error, error: true };
+    return undefined;
+  }
+
   function renderPill(): void {
     const pill = pillEl();
     if (pill === null) return;
-    if (active !== undefined && minimized) {
+    const note = pillNote();
+    if (note !== undefined) {
+      pill.hidden = false;
+      pill.className = note.error ? "call-pill call-pill--note call-pill--bad" : "call-pill call-pill--note";
+      pill.setAttribute("aria-label", note.text);
+      pill.replaceChildren(el("bdi", "call-pill-text", note.text));
+    } else if (active !== undefined && minimized) {
       const v = views.get(active.call);
       const list = v !== undefined ? others(v) : [];
       const since = activeSince ?? Date.now();
@@ -1030,6 +1050,11 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
       mark.setAttribute("aria-hidden", "false");
       mark.setAttribute("aria-label", mic ? T.micOn : T.micOff);
       pill.replaceChildren(icon("phone", 14), stack, clock, mark);
+    } else if (elsewhere().length > 0) {
+      pill.hidden = false;
+      pill.className = "call-pill call-pill--note";
+      pill.setAttribute("aria-label", T.pillElsewhere);
+      pill.replaceChildren(icon("phone", 14), el("bdi", "call-pill-text", T.pillElsewhere));
     } else {
       pill.hidden = true;
       pill.replaceChildren();
@@ -1048,17 +1073,20 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
     else {
       const v = incoming();
       if (v !== undefined) children.push(toast(v));
-      for (const s of elsewhere()) children.push(strandedBox(s));
+      // The native view paints over the DOM, so with a pill these live in the pill instead.
+      if (pillEl() === null) for (const s of elsewhere()) children.push(strandedBox(s));
     }
-    if (error !== undefined) children.push(el("div", "call-error", error));
-    if (banner !== undefined) children.push(el("div", "call-banner", banner));
+    // An error while minimized is the pill's (the overlay is hidden and the view is released).
+    if (error !== undefined && (pillEl() === null || !(active !== undefined && minimized)))
+      children.push(el("div", "call-error", error));
+    if (banner !== undefined && pillEl() === null) children.push(el("div", "call-banner", banner));
     root.replaceChildren(...children);
     renderPill();
-    // The native view paints over the DOM: hide it while the toast, the window, the "other device" box or an error is up.
+    // The native view paints over the DOM: hide it while the toast, the window or an error is up (banners and the other-device state live in the pill).
     const want =
       active !== undefined
         ? !minimized
-        : incoming() !== undefined || elsewhere().length > 0 || error !== undefined;
+        : incoming() !== undefined || error !== undefined;
     if (want !== held) {
       held = want;
       setHold(want);

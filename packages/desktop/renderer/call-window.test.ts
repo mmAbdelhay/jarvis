@@ -582,9 +582,10 @@ describe("controls", () => {
     const t = await accepted();
     t.emit({ type: "ended", call: CALL, reason: "failed" });
     expect(t.tracks.every((x) => x.stopped)).toBe(true);
-    expect(t.root.textContent).toContain("Call failed — couldn't be verified");
-    vi.advanceTimersByTime(10_000);
+    expect(t.pill.textContent).toContain("Call failed — couldn't be verified");
     expect(t.root.textContent).not.toContain("Call failed");
+    vi.advanceTimersByTime(10_000);
+    expect(t.pill.hidden).toBe(true);
   });
 
   it("sends a heartbeat every 10 s while it holds a call", async () => {
@@ -608,7 +609,7 @@ describe("controls", () => {
     expect(t.tracks.every((x) => x.stopped)).toBe(true);
     expect(t.peers.every((p) => p.closed)).toBe(true);
     expect(t.root.querySelector(".call-overlay")).toBeNull();
-    expect(t.root.textContent).toContain("lost the connection");
+    expect(t.pill.textContent).toContain("lost the connection");
   });
 
   it("drops media when the daemon no longer knows the call", async () => {
@@ -629,13 +630,15 @@ describe("calls held elsewhere", () => {
       status: { alice: "joined", me: "joined" },
     });
     t.emit({ type: "update", call: live });
-    expect(t.root.textContent).toContain("In a call on another device");
-    expect(t.root.textContent).toContain("@alice");
-    t.click("Hang up");
+    expect(t.pill.hidden).toBe(false);
+    expect(t.pill.textContent).toContain("On another device");
+    expect(t.pill.textContent).toContain("Hang up");
+    expect(t.root.textContent).not.toContain("another device");
+    t.pill.click();
     await flush();
     expect(t.api.callHangup).toHaveBeenCalledWith({ call: CALL });
     t.emit({ type: "ended", call: CALL, reason: "completed" });
-    expect(t.root.textContent).not.toContain("another device");
+    expect(t.pill.textContent).not.toContain("another device");
   });
 
   it("shows a call that was live before the window opened", async () => {
@@ -648,7 +651,7 @@ describe("calls held elsewhere", () => {
     const t = setupWith({ dnd: false, calls: [live], history: [] });
     await flush();
     expect(t.api.callStatus).toHaveBeenCalledOnce();
-    expect(t.root.textContent).toContain("In a call on another device");
+    expect(t.pill.textContent).toContain("On another device");
   });
 });
 
@@ -904,7 +907,8 @@ describe("top-bar pill", () => {
     await flush();
     t.click("Minimize to top bar");
     t.emit({ type: "ended", call: CALL, reason: "completed" });
-    expect(t.pill.hidden).toBe(true);
+    // The ended banner is brief text in the pill; it clears after BANNER_MS.
+    expect(t.pill.textContent).toContain("Call ended");
   });
 
   it("keeps remote video elements mounted while minimized (their audio keeps playing)", async () => {
@@ -1095,13 +1099,13 @@ describe("in-call window", () => {
 describe("hold for the other-device box, errors and banners", () => {
   const last = (t: ReturnType<typeof setup>) => t.hold.mock.calls.at(-1)?.[0];
 
-  it("holds while the other-device box shows and releases when that call ends", () => {
+  it("does not hold the view for a call on another device; the pill carries it", () => {
     const t = setup();
     t.emit({ type: "update", call: view({ phase: "connected", owner: "x".repeat(22) }) });
-    expect(t.root.textContent).toContain("another device");
-    expect(last(t)).toBe(true);
+    expect(t.pill.textContent).toContain("On another device");
+    expect(t.hold).not.toHaveBeenCalledWith(true);
     t.emit({ type: "ended", call: CALL, reason: "completed" });
-    expect(last(t)).toBe(false);
+    expect(last(t)).not.toBe(true);
   });
 
   it("releases once the banner and error expire", async () => {
@@ -1120,7 +1124,8 @@ describe("hold for the other-device box, errors and banners", () => {
     const t = await accepted();
     t.emit({ type: "update", call: live() });
     t.emit({ type: "ended", call: CALL, reason: "completed" });
-    expect(t.root.textContent).toContain("Call ended");
+    expect(t.pill.textContent).toContain("Call ended");
+    expect(t.root.querySelector(".call-banner")).toBeNull();
     expect(last(t)).toBe(false);
   });
 });

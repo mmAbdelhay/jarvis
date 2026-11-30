@@ -1590,6 +1590,7 @@ export const MESSAGES = {
       micOn: ar ? "الميكروفون يعمل" : "Microphone on",
       micOff: ar ? "الميكروفون مكتوم" : "Microphone muted",
       elsewhere: ar ? "في مكالمة على جهاز آخر" : "In a call on another device",
+      pillElsewhere: ar ? "على جهاز آخر · إنهاء المكالمة" : "On another device · Hang up",
       choose: ar ? "اختر ما تشاركه" : "Choose what to share",
       cancel: ar ? "إلغاء" : "Cancel",
       listFailed: ar ? "تعذّر عرض شاشاتك ونوافذك." : "Couldn't list your screens and windows.",

@@ -4745,6 +4745,9 @@ textarea.collab-control { resize: vertical; }
 /* The top-bar pill: live call (green) or a ringing call whose toast is hidden (pulses). */
 .call-pill { display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 10px; border: 0; border-radius: var(--r-panel); background: var(--good-quiet); color: var(--good); font: inherit; font-weight: 700; cursor: pointer; }
 .call-pill[hidden] { display: none; }
+.call-pill--note { background: var(--surface-raised); color: var(--text-secondary); max-width: 280px; }
+.call-pill--bad { background: var(--bad-quiet); color: var(--bad); }
+.call-pill-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .call-pill-avatars { display: flex; }
 .call-pill-avatars .collab-av { margin-inline-start: -4px; box-shadow: 0 0 0 2px var(--good-quiet); }
 .call-pill-clock { font-family: var(--font-mono); font-size: 12px; font-variant-numeric: tabular-nums; }
