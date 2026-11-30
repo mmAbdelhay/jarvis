@@ -348,7 +348,7 @@ export type DispatchDeps = {
   // rooms-remote.ts: room status, join/leave and messages (A1 Task 6).
   rooms: RoomsRemote;
   // collab-coedit.ts: live co-editing sessions (B4).
-  coedit: Pick<Coedit, "status" | "start" | "invite" | "kick" | "end" | "join" | "leave">;
+  coedit: Pick<Coedit, "status" | "start" | "invite" | "kick" | "end" | "join" | "leave" | "open">;
   // collab-work.ts: B3 cards, approvals, replies, edits and shares.
   work: WorkService;
   /** Calls (B2): the daemon's signaling relay. */
@@ -1130,6 +1130,12 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
     "coedit:end": async ([input]) => deps.coedit.end({ sid: collabString(input, "sid") }),
     "coedit:join": async ([input]) => deps.coedit.join({ sid: collabString(input, "sid") }),
     "coedit:leave": async ([input]) => deps.coedit.leave({ sid: collabString(input, "sid") }),
+    // The coedit module opens only a file the session shares, under its own project root.
+    "coedit:open": async ([input]) => {
+      const file = collabString(input, "file");
+      if (file.length > COEDIT_MAX_PATH_CHARS) throw new Error("file is too long");
+      return deps.coedit.open({ sid: collabString(input, "sid"), file });
+    },
     // B3. The work service validates every field itself; the one rule that depends on who is
     // calling is here: editing a diff before applying it is desktop-only.
     "work:cards": () => deps.work.snapshot(),

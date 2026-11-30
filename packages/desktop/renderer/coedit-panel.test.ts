@@ -25,6 +25,10 @@ function makeApi(status: CoeditStatus = EMPTY) {
       async (_i: { sid: string }) => ({ ok: true }) as { ok: true } | { ok: false; reason: string },
     ),
     coeditLeave: vi.fn(async (_i: { sid: string }) => ({ ok: true })),
+    coeditOpen: vi.fn(
+      async (_i: { sid: string; file: string }) =>
+        ({ ok: true }) as { ok: true } | { ok: false; reason: string },
+    ),
     collabProjects: vi.fn(async () => [
       { name: "app", key: "github.com/o/app" },
       { name: "nokey" },
@@ -248,6 +252,40 @@ describe("Live session panel", () => {
       n.textContent?.startsWith("Also here"),
     );
     expect(note?.textContent).toBe("Also here: @alice, @carol");
+  });
+
+  it("opens a shared file in the editor from its name, with a hint when it can't (UX-6)", async () => {
+    const { api } = makeApi({
+      owned: [],
+      joined: [
+        {
+          sid: "s9",
+          owner: "alice",
+          me: "bob",
+          projectKey: "github.com/o/app",
+          files: ["src/a.ts", "b.md"],
+          color: 1,
+          peers: [],
+          ready: true,
+          problems: [],
+        },
+      ],
+      invitations: [],
+    });
+    dispose = renderCoeditPanel(root, api);
+    await flush();
+    buttonNamed("src/a.ts").click();
+    await flush();
+    expect(api.coeditOpen).toHaveBeenCalledWith({ sid: "s9", file: "src/a.ts" });
+    expect(root.textContent).not.toContain("Open Jarvis's editor");
+
+    api.coeditOpen.mockResolvedValueOnce({ ok: false, reason: "failed" });
+    buttonNamed("b.md").click();
+    await flush();
+    expect(api.coeditOpen).toHaveBeenLastCalledWith({ sid: "s9", file: "b.md" });
+    expect(root.textContent).toContain(
+      "Couldn't open it. Open Jarvis's editor; shared files open automatically.",
+    );
   });
 
   it("shows a join refusal", async () => {

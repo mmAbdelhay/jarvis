@@ -206,7 +206,9 @@ import {
   createGitHandlers,
   createSettingsHandlers,
   PROVIDER_HEALTH_INTERVAL_MS,
+  resolveWithin,
   showEditorTab,
+  withOpenFilePayload,
 } from "../ipc.js";
 import { createSidecarReaper } from "../sidecar-reaper.js";
 import { locateByIp } from "../ip-locate.js";
@@ -2233,6 +2235,29 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     notify: (body) => notifyCollab(body),
     // To the renderer and paired phones (remote-push-policy: latest).
     push: (status) => broadcast.send("coedit:update", status),
+    // The same route as the file sidebar's open: code-server rooted at the project, the file
+    // opened by payload, the project's own editor tab reused. Only a real path proven inside the
+    // project is opened; a file missing from this checkout opens nothing.
+    openInEditor: async ({ project, root, file }) => {
+      const realRoot = resolveWithin(root, root, realpathSync);
+      if (realRoot === undefined) return false;
+      const target = resolveWithin(realRoot, join(realRoot, file), realpathSync);
+      if (target === undefined) return false;
+      const result = await codeServer.open(realRoot, realRoot);
+      if (!result.ok) return false;
+      showEditorTab(
+        {
+          tabs: () => workspace.state().tabs,
+          navigate: (id, url) => workspace.navigate(id, url),
+          activate: (id) => workspace.activate(id),
+          open: (name, url, tabDetail) => workspace.open(name, url, "editor", tabDetail),
+        },
+        project,
+        withOpenFilePayload(result.url, target),
+        undefined,
+      );
+      return true;
+    },
     log: (line) => console.error(`[coedit] ${line}`),
   });
   const coeditSocket = startCoeditSocket({
