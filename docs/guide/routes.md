@@ -46,7 +46,10 @@ What every agent is doing, and what the machine is doing.
 Everyone you collaborate with, in one place: a contact list with presence, a
 chat thread per person or group (files, calls, edits and agent messages appear
 in the thread), and a profile with roles per project and **Remove**, **Block**
-and **Unblock**. **Add person** creates an invite link or accepts one, and the
+and **Unblock**. The thread header also has **Ask agent**, **Propose edit** and
+**Share view** (a read-only view of one of your sessions or terminals, with a Stop
+pill while it runs); what you sent a contact's agent, and its reply, appear in the
+thread as system cards. **Add person** creates an invite link or accepts one, and the
 **requests** list holds people waiting for your approval. See
 **[Collaboration](collaboration.md)**.
 

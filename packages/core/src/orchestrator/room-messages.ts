@@ -146,8 +146,8 @@ export const ROOM_MESSAGES = {
       : `That's too long to confirm by voice (over ${POST_QUOTE_MAX} characters) — type it into the session yourself.`,
   postTooLong: (language: "ar" | "en"): string =>
     language === "ar"
-      ? `هذا أطول من أن أنشره بالصوت (أكثر من ${POST_QUOTE_MAX} حرف). استخدم لوحة الغرف.`
-      : `That's too long to post by voice (over ${POST_QUOTE_MAX} characters) — use the Rooms panel.`,
+      ? `هذا أطول من أن أنشره بالصوت (أكثر من ${POST_QUOTE_MAX} حرف). استخدم تبويب الغرفة.`
+      : `That's too long to post by voice (over ${POST_QUOTE_MAX} characters) — use the Room tab.`,
   thenNext: (count: number, language: "ar" | "en"): string =>
     language === "ar"
       ? count === 1

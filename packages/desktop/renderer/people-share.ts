@@ -89,18 +89,38 @@ export function createShares(ctx: Ctx): PeopleShares {
     void refresh();
   };
 
+  // Reads are serialised: a push during a read queues one more pass instead of racing it.
+  let reading = false;
+  let again = false;
   async function refresh(): Promise<void> {
-    const ids = [...s.viewerOpen].filter((id) => s.viewing.some((v) => v.id === id));
-    for (const id of [...s.viewerOpen]) if (!ids.includes(id)) s.viewerOpen.delete(id);
-    for (const id of ids) {
-      try {
-        const [one] = await ctx.api.workViewing({ id });
-        if (one !== undefined) s.viewText.set(id, one);
-      } catch {
-        // Keep what is shown.
-      }
+    for (const id of [...pres.keys()]) if (!s.viewing.some((v) => v.id === id)) pres.delete(id);
+    for (const id of [...s.viewerOpen])
+      if (!s.viewing.some((v) => v.id === id)) s.viewerOpen.delete(id);
+    if (s.viewerOpen.size === 0 && s.viewText.size === 0) {
+      ctx.render();
+      return;
     }
-    for (const id of [...s.viewText.keys()]) if (!s.viewerOpen.has(id)) s.viewText.delete(id);
+    if (reading) {
+      again = true;
+      return;
+    }
+    reading = true;
+    try {
+      do {
+        again = false;
+        for (const id of [...s.viewerOpen]) {
+          try {
+            const [one] = await ctx.api.workViewing({ id });
+            if (one !== undefined) s.viewText.set(id, one);
+          } catch {
+            // Keep what is shown.
+          }
+        }
+        for (const id of [...s.viewText.keys()]) if (!s.viewerOpen.has(id)) s.viewText.delete(id);
+      } while (again);
+    } finally {
+      reading = false;
+    }
     ctx.render();
   }
 

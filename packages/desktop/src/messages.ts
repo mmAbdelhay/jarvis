@@ -1078,6 +1078,26 @@ export const MESSAGES = {
     };
   },
 
+  // People: what I sent a contact's agent and what came back (people-outgoing.ts).
+  peopleOutgoingUi: (language: "ar" | "en") => {
+    const ar = language === "ar";
+    return {
+      toAgent: (who: string, text: string): string =>
+        ar ? `إلى وكيل ${who}: ${text}` : `To ${who}'s agent: ${text}`,
+      editFor: (who: string, title: string): string =>
+        ar ? `تعديل لـ ${who}: ${title}` : `Edit for ${who}: ${title}`,
+      reply: ar ? "ردّ الوكيل" : "Agent reply",
+      states: {
+        sent: ar ? "أُرسل" : "sent",
+        replied: ar ? "ردّ" : "replied",
+        declined: ar ? "رُفض" : "declined",
+        applied: ar ? "طُبّق" : "applied",
+        rejected: ar ? "مرفوض" : "rejected",
+        failed: ar ? "فشل" : "failed",
+      } as Record<string, string>,
+    };
+  },
+
   // The Workspace Room tab (room-view.ts). Logins, titles and paths are wrapped in <bdi> there.
   roomUi: (language: "ar" | "en") => {
     const ar = language === "ar";
@@ -1128,6 +1148,10 @@ export const MESSAGES = {
       couldNotSend: ar ? "تعذر الإرسال." : "Couldn't send.",
       couldNotRead: ar ? "تعذرت قراءة الغرفة." : "Couldn't read the room.",
       couldNotCreate: ar ? "تعذر إنشاء الغرفة." : "Couldn't create the room.",
+      leaveRooms: (who: string): string => (ar ? `غادر غرف ${who}` : `Leave ${who}'s rooms`),
+      confirmLeave: (who: string): string =>
+        ar ? `مغادرة غرف ${who} لهذا المشروع؟` : `Leave ${who}'s rooms for this project?`,
+      couldNotLeave: ar ? "تعذرت المغادرة." : "Couldn't leave.",
       couldNotJoin: (why: string): string =>
         ar ? `تعذر الانضمام: ${why}.` : `Couldn't join: ${why}.`,
       tasks: ar ? "المهام" : "Tasks",

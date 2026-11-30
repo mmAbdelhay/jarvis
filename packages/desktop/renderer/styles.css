@@ -4651,9 +4651,9 @@
 .settings-add--danger:hover { border-color: var(--bad); }
 
 
-/* UI-9: the text controls of the collab panels (Working together, Live session, Rooms,
-   contacts). Without it a select, input or textarea outside .settings-row's own rules renders
-   as the browser's white default. Before the panels' own rules so their fonts and sizes win. */
+/* UI-9: the text controls of the collab views (People, Room, Inbox, Settings). Without it a
+   select, input or textarea outside .settings-row's own rules renders as the browser's white
+   default. Before the work diff editor's rule so its monospace font still wins. */
 .collab-control {
   box-sizing: border-box;
   min-width: 0;
@@ -4751,45 +4751,6 @@ textarea.collab-control { resize: vertical; }
 @media (prefers-reduced-motion: reduce) { .call-ring { animation: none; } }
 .call-error { color: var(--bad); max-width: 360px; }
 .call-banner { color: var(--text-secondary); }
-
-/* Rooms panel (A2): list rows stay one line; message bodies wrap and keep their newlines. */
-.rooms-room { cursor: pointer; min-width: 0; }
-.rooms-room--on { background: var(--surface); }
-.rooms-room-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.rooms-status--ready { color: var(--good); }
-.rooms-status--host-offline { color: var(--text-muted); }
-.rooms-status--not-allowed { color: var(--bad); }
-.rooms-messages { max-height: 360px; overflow-y: auto; }
-.rooms-message { padding: 2px 0; }
-.rooms-message-text { white-space: pre-wrap; overflow-wrap: anywhere; }
-.rooms-post textarea { width: 100%; box-sizing: border-box; resize: vertical; }
-
-/* UI-4: People chat. Its text inputs pick up .settings-row input[type="text"]; the composer
-   textarea and the conversation rows get the same dark control tokens here. */
-.chat-composer { align-items: flex-end; }
-.chat-composer .chat-input,
-.chat-open textarea {
-  flex: 1 1 240px;
-  min-height: 56px;
-  box-sizing: border-box;
-  resize: vertical;
-  font: inherit;
-  font-size: 13px;
-  color: var(--text);
-  background: var(--surface-sunken);
-  border: 1px solid var(--border);
-  border-radius: var(--r-control);
-  padding: var(--s2) var(--s3);
-  color-scheme: dark;
-}
-.chat-composer .chat-input:focus { outline: none; border-color: var(--accent); }
-.chat-new .settings-row input[type="text"] { flex: 1 1 180px; }
-.chat-conv { align-items: center; }
-.chat-conv-name { color: var(--text); text-align: start; }
-.chat-conv.is-open .chat-conv-name { border-color: var(--accent); }
-.chat-unread { min-width: 18px; padding: 0 6px; border-radius: 999px; background: var(--accent); color: var(--ground); font-size: 11px; font-weight: 700; text-align: center; }
-.chat-preview { flex-basis: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.chat-open { display: flex; flex-direction: column; gap: var(--s2); }
 
 /* Collab primitives (design/collab/Components.dc.html): avatar, presence dot, count badge. */
 .collab-av {
@@ -5193,3 +5154,5 @@ textarea.collab-control { resize: vertical; }
 .people-share-text { margin: 0; max-height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.45 var(--font-mono); background: var(--terminal-ground); color: var(--text); border-radius: var(--r-control); padding: 10px; }
 .people-share-foot { display: flex; justify-content: flex-end; }
 .people-share-targets { display: flex; flex-direction: column; gap: 6px; max-height: 220px; overflow: auto; }
+.people-out-card { display: flex; flex-direction: column; align-items: center; gap: 6px; max-width: 100%; min-width: 0; }
+.people-out-reply { margin: 0; max-width: var(--measure); max-height: 200px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.45 var(--font-mono); background: var(--surface); color: var(--text); border-radius: var(--r-control); padding: 10px; }

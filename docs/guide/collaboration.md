@@ -38,7 +38,8 @@ to jarvis.yaml".
 | Contacts, chat, files, calls, roles, Remove / Block / Unblock | **People** (top route) |
 | Invite link and pasting someone's link | **People → Add person** |
 | Contact requests, proposed edits, agent messages and replies, live-session invitations, missed calls | **Inbox** (the bell in the top bar, ⌘⇧A) |
-| The project's room | **Workspace → Room** tab |
+| The project's room, joining and leaving a contact's rooms | **Workspace → Room** tab |
+| What you sent a contact's agent (and its reply), and a read-only **Share view** of a session or terminal | **People** thread header and thread (the same list is in the profile) |
 | Live co-editing | the strip above the **Editor** tab |
 | An incoming call, the call window, a minimised call | the call toast, the in-call window and the pill in the top bar |
 
@@ -76,7 +77,8 @@ removed and must invite you again.
 
 A contact whose role on a project is `agent-chat` or higher can join that
 project's rooms (a partyline server on your machine, loopback only). Joining
-and leaving are done on the laptop; a paired phone can list rooms, read their
+and leaving are done on the laptop, in the **Room** tab (**Join @x's rooms** and
+**Leave @x's rooms**, which asks first); a paired phone can list rooms, read their
 messages and post to them, but not join or leave. A contact gets two room
 identities on your machine: every agent of theirs shares one and posts as
 `<login>-agent`, and the person posts as `<login>-user` (what "post as me" in the

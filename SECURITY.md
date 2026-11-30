@@ -472,7 +472,7 @@ these collaboration channels are open to it:
   question names the room and host first, then quotes the text with
   invisible, format and control characters removed and quote marks swapped
   for lookalikes, and exactly that cleaned text is what gets posted; a brain
-  post longer than 300 characters is refused, pointing to the Rooms panel) and act after
+  post longer than 300 characters is refused, pointing to the Room tab) and act after
   a fresh, explicit yes within 60 seconds, or the Confirm button beside that
   answer (`brain:confirm`, desktop-only). A pending question belongs to
   where it was asked: the laptop, or one paired device. Only a yes from the

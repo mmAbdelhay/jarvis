@@ -1656,8 +1656,8 @@ describe("room tools", () => {
     const rooms = fakeRooms({}, ACME_ROOMS);
     for (const [room, language, said] of [
       ["release", "en", "That's too long to post by voice"],
-      ["design review", "en", "use the Rooms panel"],
-      ["release", "ar", "استخدم لوحة الغرف"],
+      ["design review", "en", "use the Room tab"],
+      ["release", "ar", "استخدم تبويب الغرفة"],
     ] as const) {
       const o = orchestratorWith(rooms, {
         name: "room.post",
