@@ -130,6 +130,7 @@ export const CHANNEL_POLICY = {
   // does.
   "terminal:commandFinished": "desktop-only",
   "docker:open": "desktop-only",
+  "room:open": "desktop-only",
   "docker:names": "remote",
   "docker:view": "remote",
   "docker:containers": "remote",

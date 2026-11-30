@@ -265,6 +265,7 @@ export type DispatchDeps = {
     | "move"
     | "navigate"
     | "openDocker"
+    | "openRoom"
     | "openApi"
     | "state"
   >;
@@ -772,6 +773,17 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
         };
       }
       workspace.openDocker(project);
+      return { ok: true, value: undefined };
+    },
+    "room:open": ([project]) => {
+      if (typeof project !== "string" || deps.projects[project] === undefined) {
+        return {
+          ok: false,
+          text: MESSAGES.unknownProject(deps.language),
+          language: deps.language,
+        };
+      }
+      workspace.openRoom(project);
       return { ok: true, value: undefined };
     },
     "docker:names": ([project]) => docker.names(project as string),

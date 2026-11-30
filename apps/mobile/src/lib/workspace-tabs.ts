@@ -15,7 +15,7 @@ export type WorkspaceTabKind = "terminal" | "docker" | "api" | "changes";
 export type WorkspaceToolKind = "docker" | "api" | "changes";
 
 /** Laptop tabs a wide screen cannot show inline. */
-export type LaptopOnlyKind = "web" | "chat" | "editor" | "database" | "cluster";
+export type LaptopOnlyKind = "web" | "chat" | "editor" | "database" | "cluster" | "room";
 
 export type WorkspaceTabItem = {
   id: string;

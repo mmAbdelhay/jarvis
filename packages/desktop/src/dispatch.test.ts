@@ -64,6 +64,7 @@ export function fakeDeps(overrides: Partial<DispatchDeps> = {}): DispatchDeps {
       move: vi.fn(),
       navigate: vi.fn(),
       openDocker: vi.fn(),
+      openRoom: vi.fn(),
       openApi: vi.fn(),
     },
     terminal: {
@@ -852,6 +853,7 @@ describe("dispatch table: workspace and docker", () => {
 
     for (const [channel, method] of [
       ["docker:open", "openDocker"],
+      ["room:open", "openRoom"],
       ["api:open", "openApi"],
     ] as const) {
       for (const name of ["constructor", "__proto__", "toString"]) {

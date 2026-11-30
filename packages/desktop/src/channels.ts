@@ -162,6 +162,7 @@ export const INVOKE_CHANNELS = {
   // laptop can decide whether to push — never the command itself.
   reportCommandFinished: "terminal:commandFinished",
   openDockerTab: "docker:open",
+  openRoomTab: "room:open",
   dockerNames: "docker:names",
   dockerView: "docker:view",
   dockerContainers: "docker:containers",

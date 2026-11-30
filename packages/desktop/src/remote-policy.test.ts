@@ -187,6 +187,12 @@ describe("remote policy", () => {
     expect(isRemoteAllowed("rooms:messages")).toBe(true);
   });
 
+  // The Room tab (collab UI Task 4): opening a tab is a laptop-window decision, like docker:open.
+  it("keeps room:open desktop-only", () => {
+    expect(CHANNEL_POLICY["room:open"]).toBe("desktop-only");
+    expect(isRemoteAllowed("room:open")).toBe(false);
+  });
+
   // Live co-editing (B4 Task 5): a phone sees the session status and may end it; starting,
   // inviting, kicking, joining and leaving stay on the laptop.
   it("makes exactly coedit:status and coedit:end remote", () => {

@@ -33,7 +33,7 @@ export const MAX_TABS = 8;
 
 /** The kinds the renderer draws itself: a terminal's xterm, the API client
  *  and the Docker panel. They never get a hosted page. */
-const VIEWLESS_KINDS: ReadonlySet<TabKind> = new Set(["terminal", "api", "docker"]);
+const VIEWLESS_KINDS: ReadonlySet<TabKind> = new Set(["terminal", "api", "docker", "room"]);
 
 /** The tab-strip label for every kind but "web", which wears the page's own
  *  title. */
@@ -44,6 +44,7 @@ const HOSTED_APP_LABELS: Record<Exclude<TabKind, "web">, string> = {
   api: "API",
   cluster: "Cluster",
   docker: "Docker",
+  room: "Room",
   chat: "Chat",
 };
 
@@ -176,6 +177,11 @@ export class TabHost {
   /** A docker tab: no hosted page, Docker commands issued from the core. */
   openDocker(project: string): TabId {
     return this.#openViewless(project, "docker");
+  }
+
+  /** A room tab: no hosted page, the project's room drawn by the renderer. */
+  openRoom(project: string): TabId {
+    return this.#openViewless(project, "room");
   }
 
   /**
@@ -336,7 +342,11 @@ export class TabHost {
    * A tab with no hosted page behind it. There is no URL to normalise and
    * nothing to load; the renderer draws the surface itself.
    */
-  #openViewless(project: string, kind: "terminal" | "api" | "docker", detail?: string): TabId {
+  #openViewless(
+    project: string,
+    kind: "terminal" | "api" | "docker" | "room",
+    detail?: string,
+  ): TabId {
     this.#evictIfFull();
     const tab = this.#store.open(project, "", kind);
     this.#label(tab.id, project, kind, detail);

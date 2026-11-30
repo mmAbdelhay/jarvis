@@ -1001,6 +1001,70 @@ export const MESSAGES = {
   peopleChatTitle: (language: "ar" | "en"): string =>
     language === "ar" ? "محادثات الأشخاص" : "People chat",
 
+  // The Workspace Room tab (room-view.ts). Logins, titles and paths are wrapped in <bdi> there.
+  roomUi: (language: "ar" | "en") => {
+    const ar = language === "ar";
+    return {
+      room: ar ? "الغرفة" : "Room",
+      openRoomTip: ar ? "افتح غرفة المشروع" : "Open the project's room",
+      loading: ar ? "جارٍ التحميل…" : "Loading…",
+      noRemote: ar
+        ? "الغرف تحتاج إلى مستودع git بعنوان remote. أضف origin لهذا المشروع ثم أعد فتح هذه التبويبة."
+        : "Rooms need a git remote. Add an origin to this project's repository, then reopen this tab.",
+      noRoomTitle: ar ? "لا توجد غرفة لهذا المشروع بعد" : "No room for this project yet",
+      noRoomHint: ar
+        ? "أنشئ غرفة لتتحدث مع فريقك ووكلائهم هنا."
+        : "Create one to talk with your team and their agents here.",
+      titlePlaceholder: ar ? "عنوان الغرفة" : "Room title",
+      createRoom: ar ? "إنشاء غرفة" : "Create room",
+      giveTitle: ar ? "أعطِ الغرفة عنوانًا." : "Give the room a title.",
+      joinRooms: (who: string): string => (ar ? `انضم إلى غرف ${who}` : `Join ${who}'s rooms`),
+      hostedByYou: ar ? "تستضيفها أنت" : "Hosted by you",
+      hostedBy: (who: string): string => (ar ? `يستضيفها ${who}` : `hosted by ${who}`),
+      online: ar ? "متصل" : "online",
+      offline: ar ? "غير متصل" : "offline",
+      hostOffline: ar ? "المضيف غير متصل — سجل للقراءة فقط" : "host offline — read-only history",
+      postingOff: (who: string): string =>
+        ar ? `النشر متوقف حتى يعود ${who}` : `Posting is off until ${who} is back online`,
+      notAllowed: (who: string): string =>
+        ar
+          ? `لم يعد لديك وصول إلى غرف ${who} لهذا المشروع`
+          : `You no longer have access to ${who}'s rooms for this project`,
+      notAllowedPosting: ar ? "النشر غير متاح" : "Posting is not available",
+      restartAgents: ar
+        ? "أعد تشغيل الوكيل ليلتقط تغييرات الغرفة"
+        : "restart agent to pick up room changes",
+      roomPicker: ar ? "الغرفة" : "Room",
+      closed: ar ? "مغلقة" : "closed",
+      untitled: ar ? "غرفة بلا عنوان" : "Untitled room",
+      noMessages: ar ? "لا رسائل بعد." : "No messages yet.",
+      agentTag: ar ? "وكيل" : "AGENT",
+      me: ar ? "أنا" : "me",
+      myAgent: ar ? "وكيلي" : "my agent",
+      agentOf: (who: string): string => (ar ? `وكيل ${who}` : `${who}'s agent`),
+      postAsMe: ar ? "انشر باسمي" : "Post as me",
+      post: ar ? "نشر" : "Post",
+      postTo: (title: string): string => (ar ? `انشر في ${title}` : `Post to ${title}`),
+      tooLong: (n: number): string =>
+        ar ? `الرسائل لا تتجاوز ${n} حرف.` : `Messages are at most ${n} characters.`,
+      couldNotSend: ar ? "تعذر الإرسال." : "Couldn't send.",
+      couldNotRead: ar ? "تعذرت قراءة الغرفة." : "Couldn't read the room.",
+      couldNotCreate: ar ? "تعذر إنشاء الغرفة." : "Couldn't create the room.",
+      couldNotJoin: (why: string): string =>
+        ar ? `تعذر الانضمام: ${why}.` : `Couldn't join: ${why}.`,
+      tasks: ar ? "المهام" : "Tasks",
+      doing: ar ? "قيد التنفيذ" : "Doing",
+      todo: ar ? "للتنفيذ" : "To do",
+      done: ar ? "منجزة" : "Done",
+      unclaimed: ar ? "غير مُسندة" : "unclaimed",
+      blocked: ar ? "محجوبة" : "blocked",
+      noTasks: ar ? "لا مهام." : "No tasks.",
+      members: ar ? "الأعضاء" : "Members",
+      host: ar ? "المضيف" : "host",
+      agent: ar ? "وكيل" : "agent",
+    };
+  },
+
   // The People view (list | conversation | profile). Logins and names are never part of these
   // strings' fixed text where avoidable; the view wraps them in <bdi>.
   peopleUi: (language: "ar" | "en") => {

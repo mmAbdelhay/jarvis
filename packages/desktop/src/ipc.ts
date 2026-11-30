@@ -642,6 +642,8 @@ export type RendererApi = {
   suggestCompletions(paneKey: string, input: string, path?: string): Promise<string[]>;
   /** Opens (or reuses) the project's Docker tab. */
   openDockerTab(project: string): Promise<GitViewResult<void>>;
+  /** Opens (or reuses) the project's Room tab. */
+  openRoomTab(project: string): Promise<GitViewResult<void>>;
   dockerNames(project: string): Promise<GitViewResult<string[]>>;
   dockerView(project: string): Promise<GitViewResult<DockerView>>;
   /** Every container on the machine, unscoped to a project. Used by Settings

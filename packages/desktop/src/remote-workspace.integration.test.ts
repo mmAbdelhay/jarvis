@@ -244,6 +244,7 @@ describe("remote-workspace.integration: dispatch + policy + blob + api-executor 
       move: vi.fn(),
       navigate: vi.fn(),
       openDocker: vi.fn(),
+      openRoom: vi.fn(),
       openApi: vi.fn(),
     };
 
@@ -336,6 +337,7 @@ describe("remote-workspace.integration: dispatch + policy + blob + api-executor 
       ["terminal:closePane", ["tab-terminal-1"]],
       ["docker:shell", [PROJECT, "web"]],
       ["docker:open", [PROJECT]],
+      ["room:open", [PROJECT]],
       ["dialog:readJson", ["/etc/passwd"]],
       ["dialog:pickFiles", []],
       ["session:resume", ["s1", PROJECT]],
