@@ -1462,7 +1462,6 @@ export const MESSAGES = {
       toastLabel: (name: string): string =>
         ar ? `مكالمة واردة من ${name}` : `Incoming call from ${name}`,
       windowLabel: ar ? "مكالمة" : "Call",
-      title: (names: string): string => (ar ? `مكالمة · ${names}` : `Call · ${names}`),
       you: ar ? "أنت" : "You",
       youSharing: ar ? "تشارك شاشتك" : "You are sharing your screen",
       sharing: (name: string): string =>

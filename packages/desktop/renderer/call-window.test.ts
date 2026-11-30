@@ -809,6 +809,8 @@ const live = () =>
 
 describe("call hold on the native view", () => {
   const last = (t: ReturnType<typeof setup>) => t.hold.mock.calls.at(-1)?.[0];
+  /** Lets the ended-banner and error holds expire. */
+  const settle = () => vi.advanceTimersByTimeAsync(9_000);
 
   it("holds while ringing and releases on decline", () => {
     const t = setup();
@@ -820,6 +822,7 @@ describe("call hold on the native view", () => {
   });
 
   it("holds through accept, releases on minimize, holds again on restore, releases on hang up", async () => {
+    vi.useFakeTimers();
     const t = await accepted();
     t.emit({ type: "update", call: live() });
     expect(last(t)).toBe(true);
@@ -828,12 +831,16 @@ describe("call hold on the native view", () => {
     t.pill.click();
     expect(last(t)).toBe(true);
     t.click("Hang up");
+    t.emit({ type: "ended", call: CALL, reason: "completed" });
+    await settle();
     expect(last(t)).toBe(false);
   });
 
   it("releases when the call ends", async () => {
+    vi.useFakeTimers();
     const t = await accepted();
     t.emit({ type: "ended", call: CALL, reason: "completed" });
+    await settle();
     expect(last(t)).toBe(false);
   });
 
@@ -850,10 +857,13 @@ describe("call hold on the native view", () => {
     t.emit({ type: "update", call: live() });
     t.api.callState.mockRejectedValueOnce(new Error("gone"));
     await vi.advanceTimersByTimeAsync(10_000);
+    t.emit({ type: "ended", call: CALL, reason: "failed" });
+    await settle();
     expect(last(t)).toBe(false);
   });
 
   it("keeps holding while a failed accept leaves the toast up, then releases on decline", async () => {
+    vi.useFakeTimers();
     const t = setup();
     t.api.callArmMedia.mockResolvedValueOnce(false);
     t.emit({ type: "update", call: view() });
@@ -861,6 +871,7 @@ describe("call hold on the native view", () => {
     await flush();
     expect(last(t)).toBe(true);
     t.click("Decline");
+    await settle();
     expect(last(t)).toBe(false);
   });
 
@@ -902,20 +913,6 @@ describe("top-bar pill", () => {
     await flush();
     t.click("Minimize to top bar");
     expect(t.root.querySelectorAll("video").length).toBe(2);
-  });
-
-  it("pulses while ringing when the toast is hidden", () => {
-    vi.useFakeTimers();
-    const t = setup();
-    t.emit({ type: "update", call: view() });
-    expect(t.pill.hidden).toBe(true);
-    t.root.hidden = true;
-    vi.advanceTimersByTime(1000);
-    expect(t.pill.hidden).toBe(false);
-    expect(t.pill.classList.contains("call-pill--ringing")).toBe(true);
-    t.root.hidden = false;
-    vi.advanceTimersByTime(1000);
-    expect(t.pill.hidden).toBe(true);
   });
 });
 
@@ -994,6 +991,50 @@ describe("keyboard while ringing", () => {
     modal.hide();
   });
 
+  it("uses Ctrl+Enter on linux, and darwin ignores Ctrl+Enter", async () => {
+    const g = globalThis as { jarvis?: { platform?: string } };
+    g.jarvis = { platform: "linux" };
+    try {
+      const t = setup();
+      t.emit({ type: "update", call: view() });
+      key({ key: "Enter", metaKey: true });
+      await flush();
+      expect(t.api.callAccept).not.toHaveBeenCalled();
+      key({ key: "Enter", ctrlKey: true });
+      await flush();
+      expect(t.api.callAccept).toHaveBeenCalled();
+    } finally {
+      g.jarvis = { platform: "darwin" };
+    }
+    const u = setup();
+    u.emit({ type: "update", call: view() });
+    key({ key: "Enter", ctrlKey: true });
+    await flush();
+    expect(u.api.callAccept).not.toHaveBeenCalled();
+    delete g.jarvis;
+  });
+
+  it("ignores the keys while a textarea or another dialog has focus", async () => {
+    const t = setup();
+    t.emit({ type: "update", call: view() });
+    const ta = document.createElement("textarea");
+    document.body.append(ta);
+    ta.focus();
+    key({ key: "Escape" });
+    ta.remove();
+    const dlg = document.createElement("div");
+    dlg.setAttribute("role", "dialog");
+    const b = document.createElement("button");
+    dlg.append(b);
+    document.body.append(dlg);
+    b.focus();
+    key({ key: "Escape" });
+    key({ key: "Enter", metaKey: true });
+    await flush();
+    expect(t.api.callDecline).not.toHaveBeenCalled();
+    expect(t.api.callAccept).not.toHaveBeenCalled();
+  });
+
   it("does nothing when nothing is ringing, or during a call", async () => {
     const t = setup();
     key({ key: "Escape" });
@@ -1032,5 +1073,40 @@ describe("in-call window", () => {
     });
     expect(t.root.querySelector(".call-tile--stage")).not.toBeNull();
     expect(t.root.querySelector(".call-chip")?.textContent).toContain("is sharing their screen");
+  });
+});
+
+describe("hold for the other-device box, errors and banners", () => {
+  const last = (t: ReturnType<typeof setup>) => t.hold.mock.calls.at(-1)?.[0];
+
+  it("holds while the other-device box shows and releases when that call ends", () => {
+    const t = setup();
+    t.emit({ type: "update", call: view({ phase: "connected", owner: "x".repeat(22) }) });
+    expect(t.root.textContent).toContain("another device");
+    expect(last(t)).toBe(true);
+    t.emit({ type: "ended", call: CALL, reason: "completed" });
+    expect(last(t)).toBe(false);
+  });
+
+  it("releases once the banner and error expire", async () => {
+    vi.useFakeTimers();
+    const t = setup();
+    t.api.callStart.mockResolvedValueOnce({ ok: false, error: "busy" } as never);
+    await t.win.start(["bob"], "audio");
+    expect(t.root.textContent).toContain("already in a call");
+    expect(last(t)).toBe(true);
+    await vi.advanceTimersByTimeAsync(9_000);
+    expect(t.root.querySelector(".call-error")).toBeNull();
+    expect(last(t)).toBe(false);
+  });
+
+  it("releases after the call-ended banner", async () => {
+    vi.useFakeTimers();
+    const t = await accepted();
+    t.emit({ type: "update", call: live() });
+    t.emit({ type: "ended", call: CALL, reason: "completed" });
+    expect(last(t)).toBe(true);
+    await vi.advanceTimersByTimeAsync(6_000);
+    expect(last(t)).toBe(false);
   });
 });

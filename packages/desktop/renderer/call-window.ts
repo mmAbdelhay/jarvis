@@ -82,6 +82,7 @@ const HEARTBEAT_MS = 10_000;
 const MAX_ICE = 64;
 const MAX_BUFFERED = 64;
 const BANNER_MS = 5_000;
+const ERROR_MS = 8_000;
 
 const T = MESSAGES.callUi(PRIMARY_LANGUAGE);
 
@@ -164,8 +165,19 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
   localVideo.muted = true;
   localVideo.playsInline = true;
 
+  let errorTimer: ReturnType<typeof setTimeout> | undefined;
   const setError = (text: string | undefined): void => {
     error = text;
+    if (errorTimer !== undefined) clearTimeout(errorTimer);
+    errorTimer = undefined;
+    // An error over the workspace holds the native view hidden, so it must not linger.
+    if (text !== undefined) {
+      errorTimer = setTimeout(() => {
+        errorTimer = undefined;
+        error = undefined;
+        render();
+      }, ERROR_MS);
+    }
     render();
   };
 
@@ -825,6 +837,21 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
     return t;
   }
 
+  /** The sharer's side tile has no media of its own; one hidden element is reused. */
+  const sideVideo = el("video", "call-video call-video--off");
+
+  /** A chip whose sentence holds a login: the login goes in a <bdi>. */
+  function chip(sentence: (name: string) => string, login: string): HTMLElement {
+    const node = el("span", "call-chip");
+    const [before = "", after = ""] = sentence("\u0000").split("\u0000");
+    node.append(
+      document.createTextNode(before),
+      el("bdi", undefined, login),
+      document.createTextNode(after),
+    );
+    return node;
+  }
+
   function overlay(a: Active): HTMLElement {
     const v = views.get(a.call);
     const box = el("section", "call-overlay");
@@ -842,7 +869,7 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
     });
     head.append(title, clockEl("call-clock", activeSince ?? Date.now()), el("span", "call-spacer"));
     if (sharer !== undefined) {
-      head.append(el("span", "call-chip", T.sharing(iso(`@${sharer}`))));
+      head.append(chip(T.sharing, `@${sharer}`));
     } else if (screenTrack !== undefined) {
       head.append(el("span", "call-chip", T.youSharing));
     }
@@ -889,7 +916,7 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
             extra: " call-tile--stage",
           });
           body.append(stage);
-          const side = tile(login, el("video", "call-video call-video--off"), `@${login}`, {
+          const side = tile(login, sideVideo, `@${login}`, {
             showVideo: false,
             notes: [],
             muted: media?.mic === false,
@@ -976,25 +1003,16 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
 
   // ---- the top-bar pill ----
 
-  /** The toast is in the DOM but not on screen (an ancestor hidden, the root hidden...). */
-  const toastHidden = (): boolean =>
-    Boolean(root.hidden) ||
-    (root as { checkVisibility?: () => boolean }).checkVisibility?.() === false;
-
   const onPillClick = (): void => {
-    if (active !== undefined && minimized) {
-      minimized = false;
-      render();
-      root.querySelector<HTMLElement>(".call-overlay button")?.focus();
-    } else {
-      root.querySelector<HTMLElement>(".call-btn--primary")?.focus();
-    }
+    if (active === undefined || !minimized) return;
+    minimized = false;
+    render();
+    root.querySelector<HTMLElement>(".call-overlay button")?.focus();
   };
 
   function renderPill(): void {
     const pill = pillEl();
     if (pill === null) return;
-    const ring = active === undefined ? incoming() : undefined;
     if (active !== undefined && minimized) {
       const v = views.get(active.call);
       const list = v !== undefined ? others(v) : [];
@@ -1012,11 +1030,6 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
       mark.setAttribute("aria-hidden", "false");
       mark.setAttribute("aria-label", mic ? T.micOn : T.micOff);
       pill.replaceChildren(icon("phone", 14), stack, clock, mark);
-    } else if (ring !== undefined && toastHidden()) {
-      pill.hidden = false;
-      pill.className = "call-pill call-pill--ringing";
-      pill.setAttribute("aria-label", T.pillRinging(iso(`@${ring.caller}`)));
-      pill.replaceChildren(icon("phone", 14), avatar(ring.caller, { size: "sm" }));
     } else {
       pill.hidden = true;
       pill.replaceChildren();
@@ -1025,12 +1038,6 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
 
   function tick(): void {
     for (const c of clocks) c.el.textContent = c.fmt(clockText(Date.now() - c.since));
-    // The toast can be hidden without any call event: look again once a second.
-    const pill = pillEl();
-    if (pill !== null && active === undefined) {
-      const ringing = incoming() !== undefined && toastHidden();
-      if (ringing !== pill.classList.contains("call-pill--ringing")) renderPill();
-    }
   }
 
   function render(): void {
@@ -1047,8 +1054,14 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
     if (banner !== undefined) children.push(el("div", "call-banner", banner));
     root.replaceChildren(...children);
     renderPill();
-    // The native view paints over the DOM: hide it while the toast or the window is up.
-    const want = active !== undefined ? !minimized : incoming() !== undefined;
+    // The native view paints over the DOM: hide it while the toast, the window, the "other device" box, an error or a banner is up.
+    const want =
+      active !== undefined
+        ? !minimized
+        : incoming() !== undefined ||
+          elsewhere().length > 0 ||
+          error !== undefined ||
+          banner !== undefined;
     if (want !== held) {
       held = want;
       setHold(want);
@@ -1061,6 +1074,12 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
     }
   }
 
+  /** Focus is inside some other dialog (not the call's own UI). */
+  const inOtherDialog = (n: Element | null): boolean => {
+    const d = n?.closest('[role="dialog"], [role="alertdialog"]');
+    return d !== null && d !== undefined && !root.contains(d);
+  };
+
   const typing = (n: Element | null): boolean =>
     n instanceof HTMLElement &&
     (n.isContentEditable ||
@@ -1072,7 +1091,8 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
   const onKey = (e: KeyboardEvent): void => {
     if (disposed || active !== undefined || e.defaultPrevented) return;
     const v = incoming();
-    if (v === undefined || hasOpenModal() || typing(root.ownerDocument.activeElement)) return;
+    const focus = root.ownerDocument.activeElement;
+    if (v === undefined || hasOpenModal() || typing(focus) || inOtherDialog(focus)) return;
     const mod = hostPlatform() === "darwin" ? e.metaKey : e.ctrlKey;
     if (e.key === "Enter" && mod) {
       e.preventDefault();
@@ -1108,6 +1128,7 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
       if (bannerTimer !== undefined) clearTimeout(bannerTimer);
       if (clockTimer !== undefined) clearInterval(clockTimer);
       clockTimer = undefined;
+      if (errorTimer !== undefined) clearTimeout(errorTimer);
       clocks = [];
       if (held) {
         held = false;
