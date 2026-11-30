@@ -1660,6 +1660,14 @@ export const STRINGS = {
   "inbox.videoFrom": { en: "Video call from @{login}", ar: "مكالمة فيديو من \u2066@{login}\u2069" },
   "inbox.audioFrom": { en: "Voice call from @{login}", ar: "مكالمة صوتية من \u2066@{login}\u2069" },
   "inbox.callBack": { en: "Call @{login} back", ar: "عاود الاتصال بـ \u2066@{login}\u2069" },
+  // Chat (design/collab/Phone-Chat.dc.html).
+  "chat.voiceCall": { en: "Voice call", ar: "مكالمة صوتية" },
+  "chat.videoCall": { en: "Video call", ar: "مكالمة فيديو" },
+  "chat.messageTo": { en: "Message @{login}", ar: "راسل \u2066@{login}\u2069" },
+  "chat.offlineNote": {
+    en: "@{login} is offline. Calls are off until they're back online.",
+    ar: "\u2066@{login}\u2069 غير متصل. المكالمات متوقفة حتى يعود متصلًا.",
+  },
 } as const satisfies Record<string, Record<Language, string>>;
 
 export type MessageKey = keyof typeof STRINGS;

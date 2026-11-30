@@ -39,14 +39,16 @@ export function elapsed(ms: number): string {
   return h > 0 ? `${h}:${mmss}` : mmss;
 }
 
-/** "Today 18:40", "Yesterday 18:40", else "D/M 18:40" (chat day separators, call history). */
-export function dayTime(at: number, nowMs: number, language: Language): string {
+/** "Today", "Yesterday", else "D/M/YYYY" (chat day separators). */
+export function dayLabel(at: number, nowMs: number, language: Language): string {
   const label = sessionDateLabel(at, nowMs);
-  const day =
-    label.kind === "today"
-      ? t(language, "collab.today")
-      : label.kind === "yesterday"
-        ? t(language, "collab.yesterday")
-        : `${new Date(at).getDate()}/${new Date(at).getMonth() + 1}`;
-  return `${day} ${hhmm(at)}`;
+  if (label.kind === "today") return t(language, "collab.today");
+  if (label.kind === "yesterday") return t(language, "collab.yesterday");
+  const d = new Date(at);
+  return `${d.getDate()}/${d.getMonth() + 1}/${d.getFullYear()}`;
+}
+
+/** "Today 18:40", "Yesterday 18:40", else "D/M/YYYY 18:40" (call history). */
+export function dayTime(at: number, nowMs: number, language: Language): string {
+  return `${dayLabel(at, nowMs, language)} ${hhmm(at)}`;
 }
