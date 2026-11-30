@@ -1,0 +1,85 @@
+// Static icon set for the collab views, copied from design/collab/*.dc.html. Built with
+// createElementNS (never innerHTML); stroke is currentColor so an icon follows its button.
+type Shape = readonly [tag: "path" | "rect" | "circle", attrs: Record<string, string>];
+type Def = { width?: string; shapes: readonly Shape[] };
+
+const p = (d: string): Shape => ["path", { d }];
+
+const ICONS = {
+  robot: {
+    shapes: [
+      ["rect", { x: "3", y: "8", width: "18", height: "12", rx: "3" }],
+      p("M12 8V4M8 13v2M16 13v2"),
+    ],
+  },
+  code: { shapes: [p("m16 18 6-6-6-6M8 6l-6 6 6 6")] },
+  send: { width: "2.2", shapes: [p("M22 2 11 13M22 2l-7 20-4-9-9-4z")] },
+  checks: { shapes: [p("M18 6 7 17l-5-5M22 10l-7.5 7.5L13 16")] },
+  check: { shapes: [p("M20 6 9 17l-5-5")] },
+  shield: {
+    shapes: [p("M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10zM9 12l2 2 4-4")],
+  },
+  file: { shapes: [p("M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6")] },
+  hash: { shapes: [p("M4 9h16M4 15h16M10 3 8 21M16 3l-2 18")] },
+  search: { shapes: [["circle", { cx: "11", cy: "11", r: "7" }], p("m21 21-4.3-4.3")] },
+  plus: { width: "2.2", shapes: [p("M12 5v14M5 12h14")] },
+  phone: {
+    shapes: [
+      p(
+        "M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z",
+      ),
+    ],
+  },
+  video: {
+    shapes: [
+      ["rect", { x: "2", y: "6", width: "14", height: "12", rx: "2" }],
+      p("m16 10 6-4v12l-6-4"),
+    ],
+  },
+  panel: {
+    shapes: [["rect", { x: "3", y: "3", width: "18", height: "18", rx: "2" }], p("M15 3v18")],
+  },
+  paperclip: {
+    shapes: [
+      p(
+        "m21.4 11.1-9.2 9.2a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5",
+      ),
+    ],
+  },
+  copy: {
+    shapes: [
+      ["rect", { x: "9", y: "9", width: "13", height: "13", rx: "2" }],
+      p("M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"),
+    ],
+  },
+  users: {
+    shapes: [
+      p(
+        "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM19 8v6M22 11h-6",
+      ),
+    ],
+  },
+} as const satisfies Record<string, Def>;
+
+export type IconName = keyof typeof ICONS;
+const NS = "http://www.w3.org/2000/svg";
+
+export function icon(name: IconName, size = 16): SVGSVGElement {
+  const def: Def = ICONS[name];
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("width", String(size));
+  svg.setAttribute("height", String(size));
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", def.width ?? "2");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+  for (const [tag, attrs] of def.shapes) {
+    const node = document.createElementNS(NS, tag);
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+    svg.append(node);
+  }
+  return svg;
+}

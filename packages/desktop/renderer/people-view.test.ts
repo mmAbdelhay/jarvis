@@ -197,7 +197,7 @@ describe("people view", () => {
     await flush();
     expect(byLabel(root, "Voice call").disabled).toBe(true);
     expect(byLabel(root, "Video call").disabled).toBe(true);
-    expect(root.querySelector(".people-main > .people-note")?.textContent).toContain("offline");
+    expect(root.querySelector(".people-note--bar")?.textContent).toContain("offline");
     rowFor(root, "Bob Test").click();
     await flush();
     const voice = byLabel(root, "Voice call");
@@ -278,7 +278,8 @@ describe("people view", () => {
     const bdis = [...root.querySelectorAll("bdi")].map((b) => b.textContent);
     expect(bdis).toContain("@bob");
     // No bare login text outside a <bdi> in the profile header.
-    expect(root.querySelector(".people-profile")?.querySelector("bdi")?.textContent).toBe("@bob");
+    const profileBdis = [...(root.querySelector(".people-profile")?.querySelectorAll("bdi") ?? [])];
+    expect(profileBdis.map((b) => b.textContent)).toContain("@bob");
   });
 
   it("shows a fenced block as a snippet card", async () => {
@@ -354,5 +355,158 @@ describe("people view", () => {
       project: "k1",
       text: "do it",
     });
+  });
+
+  it("shows a rejected send in the error slot and keeps the text", async () => {
+    const { root } = build({ chatSend: vi.fn(async () => Promise.reject(new Error("x"))) });
+    await flush();
+    rowFor(root, "Bob Test").click();
+    await flush();
+    const input = root.querySelector<HTMLTextAreaElement>(".people-input") as HTMLTextAreaElement;
+    input.value = "keep me";
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await flush();
+    const slot = root.querySelector<HTMLElement>(".people-error--slot") as HTMLElement;
+    expect(slot.hidden).toBe(false);
+    expect(slot.textContent).toContain("Couldn't send");
+    expect(input.value).toBe("keep me");
+  });
+
+  it("keeps popover fields across a push and shows the reason for a rejected diff", async () => {
+    const { root, api, handlers } = build({
+      workProposeEdit: vi.fn(async () => ({ ok: false, reason: "git-dir" })),
+    });
+    await flush();
+    rowFor(root, "Bob Test").click();
+    await flush();
+    byLabel(root, "Ask agent").click();
+    const ask = root.querySelector<HTMLTextAreaElement>(
+      ".people-pop textarea",
+    ) as HTMLTextAreaElement;
+    ask.value = "typing";
+    handlers.chat?.({ list: true });
+    handlers.collab?.({ presence: {} });
+    await flush();
+    expect(root.querySelector<HTMLTextAreaElement>(".people-pop textarea")).toBe(ask);
+    expect(ask.value).toBe("typing");
+    byLabel(root, "Propose edit").click();
+    const diff = root.querySelector<HTMLTextAreaElement>(
+      ".people-pop textarea",
+    ) as HTMLTextAreaElement;
+    diff.value = "diff --git a/.git/x b/.git/x";
+    byLabel(root.querySelector(".people-pop") as HTMLElement, "Send proposal").click();
+    await flush();
+    expect(api.workProposeEdit).toHaveBeenCalled();
+    expect(root.querySelector(".people-pop .people-error")?.textContent).toContain(".git");
+    expect(root.querySelector<HTMLTextAreaElement>(".people-pop textarea")?.value).toBe(
+      "diff --git a/.git/x b/.git/x",
+    );
+  });
+
+  it("disables Send in the popovers with no projects", async () => {
+    const { root } = build({ collabProjects: vi.fn(async () => []) });
+    await flush();
+    rowFor(root, "Bob Test").click();
+    await flush();
+    byLabel(root, "Ask agent").click();
+    expect(byLabel(root.querySelector(".people-pop") as HTMLElement, "Send").disabled).toBe(true);
+  });
+
+  it("re-reads call history only for ended and history events", async () => {
+    const { api, handlers } = build();
+    await flush();
+    const before = api.callStatus.mock.calls.length;
+    handlers.call?.({ type: "signal" });
+    handlers.call?.({ type: "pair" });
+    handlers.call?.({ type: "unpair" });
+    handlers.call?.({ type: "update" });
+    await flush();
+    expect(api.callStatus.mock.calls.length).toBe(before);
+    handlers.call?.({ type: "history" });
+    await flush();
+    expect(api.callStatus.mock.calls.length).toBe(before + 1);
+  });
+
+  it("creates a group with no conversation selected", async () => {
+    const { root, api } = build({ chatList: vi.fn(async () => []) });
+    await flush();
+    rowFor(root, "New group").click();
+    const boxes = root.querySelectorAll<HTMLInputElement>(
+      ".people-group-pick input[type=checkbox]",
+    );
+    expect(boxes.length).toBe(2);
+    boxes[0]?.click();
+    (root.querySelector(".people-group-pick .people-btn--pri") as HTMLButtonElement).click();
+    await flush();
+    expect(api.chatCreateGroup).toHaveBeenCalledWith({ members: ["bob"] });
+  });
+
+  it("labels every call outcome and counts minutes", async () => {
+    const h = (outcome: string, direction: "in" | "out", mins = 0) => ({
+      call: outcome + direction,
+      caller: "bob",
+      direction,
+      peer: "bob",
+      members: "bob",
+      kind: "audio" as const,
+      outcome,
+      startedAt: NOW - 1000,
+      endedAt: NOW - 1000 + mins * 60_000,
+    });
+    const history = [
+      h("completed", "out", 4),
+      h("cancelled", "in"),
+      h("no-answer", "in"),
+      h("missed", "in"),
+      h("declined", "out"),
+    ];
+    const { root } = build({
+      callStatus: vi.fn(async () => ({ dnd: false, calls: [], history })),
+    });
+    await flush();
+    rowFor(root, "Bob Test").click();
+    await flush();
+    const text = root.querySelector(".people-calls")?.textContent ?? "";
+    expect(text).toContain("Outgoing voice · 4 min");
+    expect(text).toContain("Missed voice");
+    expect(text).toContain("declined");
+    expect(root.querySelectorAll(".people-call-row .people-bad").length).toBe(3);
+  });
+
+  it("inserts a code fence at the caret", async () => {
+    const { root } = build();
+    await flush();
+    rowFor(root, "Bob Test").click();
+    await flush();
+    const input = root.querySelector<HTMLTextAreaElement>(".people-input") as HTMLTextAreaElement;
+    input.value = "ab";
+    input.setSelectionRange(1, 1);
+    byLabel(root, "Insert code snippet").click();
+    expect(input.value).toBe("a```\n\n```b");
+  });
+
+  it("caps long snippets and uses svg icons only", async () => {
+    const code = Array.from({ length: 250 }, (_, i) => `l${i}`).join("\n");
+    const { root } = build({
+      chatMessages: vi.fn(async () => [msg("m", { text: `\`\`\`\n${code}\n\`\`\`` })]),
+    });
+    await flush();
+    rowFor(root, "Bob Test").click();
+    await flush();
+    expect(root.querySelectorAll(".people-snippet-line").length).toBe(200);
+    expect(root.querySelector(".people-snippet-more")?.textContent).toContain("50 more lines");
+    const iconBtns = root.querySelectorAll(".people-head .people-ibtn");
+    for (const b of iconBtns) expect(b.querySelector("svg[aria-hidden='true']")).not.toBeNull();
+  });
+
+  it("keeps the requests footer in the no-contacts state", async () => {
+    const { root } = build({
+      collabContacts: vi.fn(async () => []),
+      chatList: vi.fn(async () => []),
+    });
+    await flush();
+    expect(root.querySelector(".people-empty .people-requests")?.textContent).toContain(
+      "1 connect request waiting",
+    );
   });
 });

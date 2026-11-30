@@ -1,0 +1,280 @@
+// The People view's left column: search, Direct / Groups / Rooms, the New group picker and the
+// "N connect requests waiting" footer. The search box and the group picker are created once
+// (the picker once per open) so a push never drops what is being typed or ticked.
+import type { Contact } from "@jarvis/core";
+import type { ChatSummary } from "../src/core/collab-chat.js";
+import { cleanText } from "./chat-panel.js";
+import { icon } from "./collab-icons.js";
+import { avatar, badge, bdi } from "./collab-ui.js";
+import {
+  type Ctx,
+  T,
+  at,
+  btn,
+  displayName,
+  el,
+  groupName,
+  iconBtn,
+  isSelf,
+  lc,
+  online,
+  projectName,
+} from "./people-shared.js";
+
+export type PeopleList = {
+  el: HTMLElement;
+  render(): void;
+  /** The requests footer for the empty states; undefined with nothing waiting. */
+  requestsFooter(): HTMLElement | undefined;
+};
+
+export function createList(ctx: Ctx): PeopleList {
+  const { s } = ctx;
+  const root = el("aside", "people-list");
+  const searchRow = el("div", "people-search-row");
+  const searchLabel = el("label", "people-search");
+  const search = el("input", "people-search-input");
+  search.type = "search";
+  search.placeholder = T().search;
+  search.setAttribute("aria-label", T().search);
+  search.autocomplete = "off";
+  searchLabel.append(icon("search", 15), search);
+  searchRow.append(
+    searchLabel,
+    iconBtn(T().addPerson, "plus", () => ctx.opts.onAddPerson()),
+  );
+  const groupHost = el("div", "people-group-host");
+  const body = el("div", "people-list-body");
+  const foot = el("div", "people-requests-host");
+  foot.hidden = true;
+  root.append(searchRow, groupHost, body, foot);
+
+  search.addEventListener("input", () => {
+    s.query = search.value;
+    render();
+  });
+
+  const matches = (...fields: Array<string | undefined>): boolean => {
+    const q = lc(s.query.trim());
+    return q === "" || fields.some((f) => f !== undefined && lc(f).includes(q));
+  };
+
+  const rowShell = (selected: boolean, onClick: () => void): HTMLButtonElement => {
+    const row = el("button", `people-row${selected ? " is-selected" : ""}`);
+    row.type = "button";
+    if (selected) row.setAttribute("aria-current", "true");
+    row.addEventListener("click", onClick);
+    return row;
+  };
+
+  const rowText = (title: Node | string, sub: Array<Node | string>): HTMLElement => {
+    const box = el("span", "people-row-text");
+    const t = el("span", "people-row-title");
+    t.append(title);
+    const sb = el("span", "people-row-sub");
+    sb.append(...sub);
+    box.append(t, sb);
+    return box;
+  };
+
+  const unreadPill = (n: number): HTMLElement => {
+    const pill = badge(n);
+    pill.classList.add("people-unread");
+    pill.setAttribute("aria-label", T().unreadAria(n));
+    return pill;
+  };
+
+  const directConv = (c: Contact): ChatSummary | undefined =>
+    s.convs.find((v) => v.kind === "direct" && v.members.some((m) => lc(m) === c.login));
+
+  const contactSub = (c: Contact): Array<Node | string> => {
+    if (c.state === "blocked") return [T().blocked];
+    // Presence is only online/offline: there is no last-seen time to show.
+    if (!online(s, c.login)) return [T().offlineNever];
+    const first = Object.keys(c.roles)[0];
+    if (first === undefined) return [T().online];
+    return [`${T().online} · ${T().on} `, el("span", "mono", cleanText(projectName(s, first), 40))];
+  };
+
+  const roomRow = (title: string, project: string, hostedBy: Array<Node | string>): HTMLElement => {
+    const row = rowShell(false, () => ctx.opts.onOpenRoom?.());
+    const glyph = el("span", "people-ibtn");
+    glyph.append(icon("hash", 15));
+    row.append(
+      glyph,
+      rowText(bdi(cleanText(title, 60)), [
+        el("span", "mono", cleanText(project, 40)),
+        " · ",
+        ...hostedBy,
+      ]),
+    );
+    return row;
+  };
+
+  const render = (): void => {
+    const nodes: HTMLElement[] = [];
+    const direct = s.contacts.filter(
+      (c) =>
+        (c.state === "active" || c.state === "blocked") && matches(c.login, c.displayLogin, c.name),
+    );
+    if (direct.length > 0) {
+      const sec = el("div", "people-section");
+      sec.append(el("div", "people-lbl", T().direct));
+      for (const c of direct) {
+        const selected = s.selection?.kind === "direct" && s.selection.login === c.login;
+        const row = rowShell(selected, () => ctx.select({ kind: "direct", login: c.login }));
+        row.append(
+          avatar(c.login, { name: c.name, presence: online(s, c.login) ? "online" : "offline" }),
+          rowText(bdi(displayName(c)), contactSub(c)),
+        );
+        const n = directConv(c)?.unread ?? 0;
+        if (n > 0) row.append(unreadPill(n));
+        sec.append(row);
+      }
+      nodes.push(sec);
+    }
+
+    const groupSec = el("div", "people-section");
+    groupSec.append(el("div", "people-lbl", T().groups));
+    for (const g of s.convs.filter((c) => c.kind === "group" && matches(c.title, ...c.members))) {
+      const selected = s.selection?.kind === "group" && s.selection.conv === g.id;
+      const row = rowShell(selected, () => ctx.select({ kind: "group", conv: g.id }));
+      const stack = el("span", "people-stack");
+      for (const m of g.members.filter((x) => !isSelf(s, x)).slice(0, 2)) {
+        stack.append(avatar(m, { size: "sm" }));
+      }
+      const onlineN = g.members.filter((m) => !isSelf(s, m) && online(s, m)).length;
+      row.append(stack, rowText(bdi(groupName(s, g)), [T().people(g.members.length, onlineN)]));
+      if (g.unread > 0) row.append(unreadPill(g.unread));
+      groupSec.append(row);
+    }
+    if (matches(T().newGroup)) {
+      const open = groupHost.childElementCount > 0;
+      const newGroup = rowShell(open, toggleGroup);
+      const plus = el("span", "people-ibtn");
+      plus.append(icon("plus", 15));
+      newGroup.append(plus, rowText(T().newGroup, [T().newGroupHint]));
+      groupSec.append(newGroup);
+    }
+    if (groupSec.childElementCount > 1) nodes.push(groupSec);
+
+    const roomRows: HTMLElement[] = [];
+    for (const entry of s.rooms) {
+      for (const r of entry.hosted?.rooms ?? []) {
+        if (matches(r.title, entry.project)) {
+          roomRows.push(roomRow(r.title || entry.project, entry.project, [T().hostedByYou]));
+        }
+      }
+      for (const remote of entry.remote) {
+        for (const r of remote.rooms) {
+          if (!matches(r.title, entry.project, remote.host)) continue;
+          roomRows.push(
+            roomRow(r.title || entry.project, entry.project, [
+              `${T().hostedByPre} `,
+              bdi(at(remote.host)),
+            ]),
+          );
+        }
+      }
+    }
+    if (roomRows.length > 0) {
+      const sec = el("div", "people-section");
+      sec.append(el("div", "people-lbl", T().rooms), ...roomRows);
+      nodes.push(sec);
+    }
+    if (s.query !== "" && nodes.length === 0)
+      nodes.push(el("div", "people-note", T().nothingFound));
+    body.replaceChildren(...nodes);
+
+    const f = requestsFooter();
+    foot.hidden = f === undefined;
+    foot.replaceChildren(...(f ? [f] : []));
+  };
+
+  const requestsFooter = (): HTMLElement | undefined => {
+    if (s.requestCount === 0) return undefined;
+    const box = el("div", "people-requests");
+    box.append(
+      el("span", undefined, T().requestsWaiting(s.requestCount)),
+      btn(T().openInbox, () => ctx.opts.onOpenInbox(), "people-link"),
+    );
+    return box;
+  };
+
+  // The picker is built once per open and only its own state changes afterwards.
+  function toggleGroup(): void {
+    if (groupHost.childElementCount > 0) {
+      groupHost.replaceChildren();
+      render();
+      return;
+    }
+    const picked = new Set<string>();
+    const box = el("div", "people-group-pick");
+    const title = el("input", "people-control");
+    title.placeholder = T().groupTitle;
+    title.maxLength = 80;
+    title.dir = "auto";
+    const err = el("div", "people-error");
+    err.hidden = true;
+    const create = btn(
+      T().createGroup,
+      () => {
+        const t = title.value.trim();
+        err.hidden = true;
+        ctx.api
+          .chatCreateGroup({ members: [...picked], ...(t === "" ? {} : { title: t }) })
+          .then(async ({ conv }) => {
+            groupHost.replaceChildren();
+            await ctx.refreshConvs();
+            ctx.select({ kind: "group", conv });
+          })
+          .catch(() => {
+            err.textContent = T().failed;
+            err.hidden = false;
+          });
+      },
+      "people-btn people-btn--pri",
+    );
+    create.disabled = true;
+    const checks: HTMLInputElement[] = [];
+    const sync = (): void => {
+      create.disabled = picked.size < 1;
+      for (const cb of checks) cb.disabled = !cb.checked && picked.size >= 3;
+    };
+    box.append(
+      el("div", "people-lbl", T().newGroup),
+      el("div", "people-muted", T().groupPick),
+      title,
+    );
+    for (const c of s.contacts.filter((x) => x.state === "active")) {
+      const label = el("label", "people-check");
+      const cb = el("input");
+      cb.type = "checkbox";
+      cb.addEventListener("change", () => {
+        if (cb.checked) picked.add(c.login);
+        else picked.delete(c.login);
+        sync();
+      });
+      checks.push(cb);
+      label.append(cb, bdi(at(c.displayLogin)));
+      box.append(label);
+    }
+    box.append(err, el("div", "people-actions-row"));
+    const actions = box.lastElementChild as HTMLElement;
+    actions.append(
+      create,
+      btn(
+        T().cancel,
+        () => {
+          groupHost.replaceChildren();
+          render();
+        },
+        "people-link",
+      ),
+    );
+    groupHost.append(box);
+    render();
+  }
+
+  return { el: root, render, requestsFooter };
+}

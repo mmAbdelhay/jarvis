@@ -1017,16 +1017,11 @@ export const MESSAGES = {
       groupPick: ar ? "اختر حتى 3 أشخاص" : "Pick up to 3 people",
       createGroup: ar ? "إنشاء المجموعة" : "Create group",
       cancel: ar ? "إلغاء" : "Cancel",
-      offlineSeen: (seen: string): string =>
-        ar ? `غير متصل · شوهد ${seen}` : `offline · seen ${seen}`,
       offlineNever: ar ? "غير متصل" : "offline",
       online: ar ? "متصل" : "online",
       blocked: ar ? "محظور" : "blocked",
       on: ar ? "على" : "on",
-      people: (n: number, online: number): string =>
-        ar ? `${n} أشخاص · ${online} متصل` : `${n} people · ${online} online`,
       hostedByYou: ar ? "تستضيفها أنت" : "hosted by you",
-      hostedBy: (host: string): string => (ar ? `يستضيفها ${host}` : `hosted by ${host}`),
       requestsWaiting: (n: number): string =>
         ar ? `${n} طلب اتصال بالانتظار` : `${n} connect request${n === 1 ? "" : "s"} waiting`,
       openInbox: ar ? "افتح الوارد" : "Open inbox",
@@ -1041,39 +1036,92 @@ export const MESSAGES = {
       callOff: (who: string): string => (ar ? `${who} غير متصل` : `${who} is offline`),
       showProfile: ar ? "إظهار اللوحة الجانبية" : "Show profile panel",
       hideProfile: ar ? "إخفاء اللوحة الجانبية" : "Hide profile panel",
+      people: (n: number, online: number): string =>
+        ar ? `${n} أشخاص · ${online} متصل` : `${n} people · ${online} online`,
+      // Receipts: the English words are what mobile and tests share; Arabic reads naturally.
+      receiptSent: ar ? "تم الإرسال" : "Sent",
+      receiptDelivered: ar ? "تم التسليم" : "Delivered",
+      receiptRead: ar ? "تمت القراءة" : "Read",
+      limit16k: ar ? "الرسائل محدودة بـ 16 كيلوبايت." : "Messages are limited to 16 KB.",
+      unreadAria: (n: number): string => (ar ? `${n} غير مقروءة` : `${n} unread`),
+      notYourContact: (who: string): string =>
+        ar
+          ? `${who} ليس من جهات اتصالك: لا يمكنك الوصول إليه.`
+          : `${who} isn't your contact: you can't reach them.`,
+      savedTo: ar ? "تم الحفظ في" : "Saved to",
+      downloads: ar ? "التنزيلات" : "Downloads",
+      codeLabel: ar ? "شيفرة" : "code",
+      moreLines: (n: number): string => (ar ? `… ${n} أسطر أخرى` : `… ${n} more lines`),
+      insertSnippet: ar ? "إدراج مقتطف شيفرة" : "Insert code snippet",
+      groupOffline: ar ? "لا أحد متصل" : "Nobody is online",
+      noProjectsSend: ar ? "أضف مشروعًا له أصل git أولًا" : "Add a project with a git origin first",
+      roleLabel: (r: string): string => {
+        const labels: Record<string, [string, string]> = {
+          viewer: ["Viewer", "مشاهد"],
+          chat: ["Chat", "دردشة"],
+          "agent-chat": ["Agent chat", "دردشة الوكيل"],
+          "propose-edits": ["Propose edits", "اقتراح تعديلات"],
+          "live-edit": ["Live edit", "تحرير مباشر"],
+        };
+        const l = labels[r];
+        return l === undefined ? r : ar ? l[1] : l[0];
+      },
+      /** One call-history line; outcomes are core's: completed | cancelled | declined | missed |
+       *  no-answer | busy | failed. `missed` is true for the ones the user should notice. */
+      callLine: (
+        direction: "in" | "out",
+        outcome: string,
+        video: boolean,
+        minutes: number,
+      ): { text: string; missed: boolean } => {
+        const kind = video ? (ar ? "فيديو" : "video") : ar ? "صوتية" : "voice";
+        const missed =
+          direction === "in" &&
+          (outcome === "missed" || outcome === "cancelled" || outcome === "no-answer");
+        if (missed) return { text: ar ? `${kind} فائتة` : `Missed ${kind}`, missed };
+        const dir = direction === "out" ? (ar ? "صادرة" : "Outgoing") : ar ? "واردة" : "Incoming";
+        const base = ar ? `${kind} ${dir}` : `${dir} ${kind}`;
+        const tail: Record<string, [string, string]> = {
+          completed: [` · ${minutes} min`, ` · ${minutes} د`],
+          cancelled: [" · cancelled", " · أُلغيت"],
+          declined: [" · declined", " · رُفضت"],
+          missed: [" · no answer", " · بلا رد"],
+          "no-answer": [" · no answer", " · بلا رد"],
+          busy: [" · busy", " · مشغول"],
+          failed: [" · failed", " · فشلت"],
+        };
+        const t = tail[outcome];
+        return { text: base + (t === undefined ? "" : ar ? t[1] : t[0]), missed };
+      },
+      blockedTitle: ar ? "محظور" : "is blocked",
+      agentTitlePre: ar ? "اسأل وكيل" : "Ask",
+      agentTitlePost: ar ? "" : "'s agent",
+      hostedByPre: ar ? "يستضيفها" : "hosted by",
+      offlineQueueTail: ar
+        ? " غير متصل. الرسائل تنتظر وتصل عند عودته. المكالمات متوقفة حتى ذلك الحين."
+        : " is offline. Messages queue and deliver when they're back. Calls are off until then.",
       today: ar ? "اليوم" : "Today",
       yesterday: ar ? "أمس" : "Yesterday",
-      receiptSent: "Sent",
-      receiptDelivered: "Delivered",
-      receiptRead: "Read",
       you: ar ? "أنت" : "You",
       attach: ar ? "إرفاق ملف" : "Attach file",
       send: ar ? "إرسال" : "Send",
       composerHint: ar ? "⏎ إرسال · ⇧⏎ سطر جديد" : "⏎ send · ⇧⏎ new line",
       messageTo: (who: string): string => (ar ? `رسالة إلى ${who}` : `Message ${who}`),
-      offlineQueue: (who: string): string =>
-        ar
-          ? `${who} غير متصل. الرسائل تنتظر وتصل عند عودته. المكالمات متوقفة حتى ذلك الحين.`
-          : `${who} is offline. Messages queue and deliver when they're back. Calls are off until then.`,
       accept: ar ? "قبول" : "Accept",
       decline: ar ? "رفض" : "Decline",
-      saved: (where: string): string => (ar ? `تم الحفظ في ${where}` : `Saved to ${where}`),
       fileWaiting: ar ? "بانتظار القبول" : "Waiting to be accepted",
       fileDeclined: ar ? "تم الرفض" : "Declined",
       fileFailed: ar ? "فشل" : "Failed",
       fileMoving: (got: string, of: string): string => (ar ? `${got} من ${of}` : `${got} of ${of}`),
-      copy: ar ? "نسخ" : "Copy",
       copied: ar ? "تم النسخ" : "Copied",
       copySnippet: ar ? "نسخ المقتطف" : "Copy snippet",
       joinedSession: ar ? "انضم إلى جلستك المباشرة" : "joined your live session",
-      agentTitle: (who: string): string => (ar ? `اسأل وكيل ${who}` : `Ask ${who}'s agent`),
       agentPlaceholder: ar ? "اسأل وكيله…" : "Ask their agent…",
       editTitle: ar ? "عنوان الاقتراح" : "Title",
       editDiff: ar ? "ألصق diff موحّدًا (git diff)" : "Paste a unified diff (git diff)",
       sendProposal: ar ? "أرسل الاقتراح" : "Send proposal",
       project: ar ? "المشروع" : "Project",
       noProjects: ar ? "لا مشاريع بأصل git" : "No projects with a git origin",
-      sent: ar ? "تم الإرسال" : "Sent",
       failed: ar ? "تعذّر الإرسال" : "Couldn't send that.",
       verified: ar ? "موثّق على GitHub" : "Verified on GitHub",
       key: ar ? "المفتاح" : "Key",
@@ -1083,7 +1131,6 @@ export const MESSAGES = {
       roleHint: ar ? "خفض الدور يسري فورًا." : "Lowering a role applies at once.",
       together: ar ? "معًا" : "Together",
       liveSession: ar ? "جلسة مباشرة" : "Live session",
-      sharedRooms: ar ? "غرف مشتركة" : "Shared rooms",
       calls: ar ? "المكالمات" : "Calls",
       noCalls: ar ? "لا مكالمات بعد" : "No calls yet",
       remove: ar ? "إزالة" : "Remove",
@@ -1096,15 +1143,9 @@ export const MESSAGES = {
         ar
           ? `حظر ${who}؟ لن يتمكن من مراسلتك أو الاتصال بك أو دخول غرفك.`
           : `Block ${who}? They won't be able to message, call or join your rooms.`,
-      blockedTitle: (who: string): string => (ar ? `${who} محظور` : `${who} is blocked`),
       blockedBody: ar
         ? "لا يستطيع مراسلتك أو الاتصال بك أو دخول غرفك. لا يُبلَّغ بالحظر. يبقى سجل المحادثة."
         : "They can't message you, call you or join your rooms. They aren't told. Your chat history stays.",
-      callOutgoing: (kind: string): string => (ar ? `${kind} صادرة` : `Outgoing ${kind}`),
-      callIncoming: (kind: string): string => (ar ? `${kind} واردة` : `Incoming ${kind}`),
-      callMissed: (kind: string): string => (ar ? `${kind} فائتة` : `Missed ${kind}`),
-      kindAudio: ar ? "صوتية" : "voice",
-      kindVideo: ar ? "فيديو" : "video",
       signedOutTitle: ar ? "سجّل الدخول بـ GitHub للتعاون" : "Sign in with GitHub to collaborate",
       signedOutBody: ar
         ? "ينشر جارفيس مفتاح هذا الجهاز على حسابك في GitHub ليتحقق الآخرون أنك أنت. لا حساب جارفيس ولا خادم."
@@ -1116,6 +1157,26 @@ export const MESSAGES = {
         : "Invite a teammate with a link, or paste one they sent you.",
       createInvite: ar ? "إنشاء رابط دعوة" : "Create invite link",
       pasteInvite: ar ? "الصق دعوة" : "Paste invite",
+      reasons: ar
+        ? ({
+            "no-role": "لم يعد لديه دور يسمح بذلك.",
+            "start-failed": "تعذّر تشغيل وكيل لهذا المشروع.",
+            "does-not-apply": "التعديل لا ينطبق على شجرة العمل.",
+            "not-a-repo": "مجلد المشروع ليس جذر مستودع git.",
+            symlink: "التعديل يكتب عبر رابط رمزي.",
+            path: "التعديل يحتوي مسارًا خارج المشروع.",
+            "git-dir": "التعديل يمس .git.",
+            binary: "التعديلات الثنائية غير مقبولة.",
+            mode: "التعديل يغيّر صلاحيات ملف غير مسموح بها.",
+            malformed: "ليس diff موحّدًا صالحًا.",
+            invisible: "التعديل يضيف محارف خفية أو تغيّر الاتجاه.",
+            "not-claude": "الرسائل تذهب إلى وكيل Claude Code فقط.",
+            "too-large": "التعديل كبير جدًا.",
+            offline: "لا يمكن الوصول إليه الآن.",
+            "not-a-contact": "ليس من جهات اتصالك.",
+            "no-project": "ليس في مشروع له أصل git.",
+          } as Record<string, string>)
+        : ({} as Record<string, string>),
       noMessages: ar ? "لا رسائل بعد" : "No messages yet",
     };
   },
