@@ -48,7 +48,13 @@ describe.skipIf(!existsSync(UNZIP))("the built jarvis-coedit.vsix", () => {
       capabilities: { untrustedWorkspaces: { supported: true } },
       // code-server defaults to auto save after a delay, which would write a participant's live
       // buffer (the owner's text) over their own file with no one pressing save.
-      contributes: { configurationDefaults: { "files.autoSave": "off" } },
+      contributes: {
+        configurationDefaults: {
+          "files.autoSave": "off",
+          "workbench.colorTheme": "Default Dark Modern",
+          "workbench.startupEditor": "none",
+        },
+      },
     });
     expect((pkg.engines as { vscode?: string }).vscode).toMatch(/^\^1\.\d+\.\d+$/);
     expect(pkg.version).toMatch(/^\d+\.\d+\.\d+$/);
