@@ -2491,6 +2491,9 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     }, 750);
     sessionsTimer.unref();
   });
+  // UI-3: a contact joining (or being removed from) a hosted team changes the member count the
+  // host's room list shows, so the list is pushed again.
+  roomsHost.onMembersChanged(() => roomsRemoteRef.refresh());
   // A role lowered (or access withdrawn) tells the member at once, so it shows not-allowed
   // instead of host-offline; queued when the contact is offline.
   roomsHost.onRevoked((login, projectKey) => {
