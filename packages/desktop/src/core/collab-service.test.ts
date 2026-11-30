@@ -625,17 +625,35 @@ describe("collab service", () => {
       ]);
     });
 
-    it("unblock returns a blocked contact to active; a non-blocked one is a no-op", async () => {
+    it("unblock restores exactly the state the contact had when blocked", async () => {
       const svc = build(fakeGithub());
-      store.upsertContact({ ...bob, roles: { p: "chat" } });
+      for (const state of ["active", "pending-outgoing", "pending-incoming"] as const) {
+        store.upsertContact({ ...bob, state, roles: { p: "chat" } });
+        await svc.block({ login: "Bob" });
+        expect(store.contact("bob")?.state).toBe("blocked");
+        // A second block must not overwrite the recorded state.
+        await svc.block({ login: "bob" });
+        const before = pushes.length;
+        await svc.unblock({ login: "BOB" });
+        expect(store.contact("bob")?.state).toBe(state);
+        expect(store.contact("bob")?.blockedFrom).toBeUndefined();
+        expect(store.contact("bob")?.roles).toEqual({ p: "chat" });
+        expect(pushes.length).toBeGreaterThan(before);
+      }
+    });
+
+    it("unblock of a contact blocked before the state was recorded removes it", async () => {
+      const svc = build(fakeGithub());
+      store.upsertContact({ ...bob, state: "blocked" });
+      await svc.unblock({ login: "bob" });
+      expect(store.contact("bob")).toBeUndefined();
+    });
+
+    it("unblocking a non-blocked or unknown contact is a no-op", async () => {
+      const svc = build(fakeGithub());
+      store.upsertContact(bob);
       await svc.unblock({ login: "bob" });
       expect(store.contact("bob")?.state).toBe("active");
-      const before = pushes.length;
-      await svc.block({ login: "Bob" });
-      await svc.unblock({ login: "BOB" });
-      expect(store.contact("bob")?.state).toBe("active");
-      expect(store.contact("bob")?.roles).toEqual({ p: "chat" });
-      expect(pushes.length).toBeGreaterThan(before);
       await svc.unblock({ login: "nobody" });
       expect(store.contact("nobody")).toBeUndefined();
     });

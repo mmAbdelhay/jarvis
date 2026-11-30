@@ -599,7 +599,15 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
       const existing = deps.store.contact(normalizeLogin(login));
       if (!existing) return;
       const outcome = transition(existing.state, "block");
-      if (outcome === "blocked") deps.store.upsertContact({ ...existing, state: "blocked" });
+      if (outcome === "blocked") {
+        // Remember what it was, so unblock never grants more (re-blocking keeps the first record).
+        const blockedFrom = existing.state === "blocked" ? existing.blockedFrom : existing.state;
+        deps.store.upsertContact({
+          ...existing,
+          state: "blocked",
+          ...(blockedFrom ? { blockedFrom } : {}),
+        });
+      }
       roleChanged(normalizeLogin(login));
       peer.forget(login, existing.mbox);
       pushContacts();
@@ -608,10 +616,16 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
 
     async unblock({ login }) {
       const existing = deps.store.contact(normalizeLogin(login));
-      // Only a blocked contact moves; core says unblock is "removed", but the contact keeps
-      // its key and roles, so it goes back to active.
       if (existing?.state !== "blocked") return;
-      deps.store.upsertContact({ ...existing, state: "active" });
+      const { blockedFrom, ...rest } = existing;
+      if (blockedFrom) {
+        // Exactly the state it had when blocked: a pending request still needs approval.
+        deps.store.upsertContact({ ...rest, state: blockedFrom });
+      } else {
+        // Blocked before this was recorded: follow core's transition (removed).
+        const outcome = transition("blocked", "unblock");
+        if (outcome === "removed") deps.store.removeContact(login);
+      }
       pushContacts();
     },
 

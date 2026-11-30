@@ -4817,7 +4817,7 @@ textarea.collab-control { resize: vertical; }
   cursor: pointer;
 }
 .my-status-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--good); }
-.my-status--dnd .my-status-dot { background: var(--bad); }
+.my-status--dnd .my-status-dot { background: var(--warn); }
 
 /* People route: NO display in the base rule (view-display-css.test.ts discipline). */
 .main--people { flex-direction: column; padding: 0; gap: 0; overflow: hidden; min-height: 0; }

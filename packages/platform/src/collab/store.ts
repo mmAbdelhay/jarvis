@@ -5,7 +5,7 @@ import { type Contact, type ContactState, normalizeLogin, type Role } from "@jar
 
 // Bumped whenever a table shape changes; each bump adds a migration branch
 // in migrate() instead of dropping tables.
-const SCHEMA_VERSION = 9;
+const SCHEMA_VERSION = 10;
 
 export type IssuedInvite = {
   nonce: string;
@@ -274,6 +274,7 @@ type ContactRow = {
   mbox: string;
   state: string;
   addedAt: number;
+  blockedFrom: string | null;
 };
 type RoleRow = { login: string; projectId: string; role: string };
 type InviteRow = {
@@ -324,6 +325,8 @@ const LATE_COLUMNS: readonly [table: string, column: string, ddl: string][] = [
   // v8 (people chat): columns an early build of the chat tables lacked.
   ["conversations", "readSeq", "readSeq INTEGER NOT NULL DEFAULT 0"],
   ["messages", "seq", "seq INTEGER NOT NULL DEFAULT 0"],
+  // v10: the state a contact had when it was blocked, so unblock never grants more.
+  ["contacts", "blockedFrom", "blockedFrom TEXT"],
 ];
 
 /** Add any LATE_COLUMNS a table lacks (an early build at the current version may miss them). */
@@ -609,6 +612,8 @@ function migrate(db: DatabaseSync): void {
       `);
       guardCallHistoryColumns(db);
     }
+    // v10: contacts.blockedFrom (added by repairColumns).
+    if (version < 10) repairColumns(db);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     db.exec("COMMIT");
   } catch (error) {
@@ -652,15 +657,17 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
       addedAt: r.addedAt,
     };
     if (r.name !== null) c.name = r.name;
+    if (r.blockedFrom !== null) c.blockedFrom = r.blockedFrom as Contact["blockedFrom"];
     return c;
   };
 
   const upsertRow = db.prepare(`
-    INSERT INTO contacts (login, displayLogin, name, fp, mbox, state, addedAt)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO contacts (login, displayLogin, name, fp, mbox, state, addedAt, blockedFrom)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(login) DO UPDATE SET
       displayLogin = excluded.displayLogin, name = excluded.name, fp = excluded.fp,
       mbox = excluded.mbox, state = excluded.state, addedAt = excluded.addedAt,
+      blockedFrom = excluded.blockedFrom,
       publicSsh = CASE WHEN excluded.fp = contacts.fp THEN contacts.publicSsh ELSE NULL END
   `);
   const clearRoles = db.prepare("DELETE FROM roles WHERE login = ?");
@@ -691,7 +698,16 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
       const key = normalizeLogin(c.login);
       db.exec("BEGIN");
       try {
-        upsertRow.run(key, c.displayLogin, c.name ?? null, c.fp, c.mbox, c.state, c.addedAt);
+        upsertRow.run(
+          key,
+          c.displayLogin,
+          c.name ?? null,
+          c.fp,
+          c.mbox,
+          c.state,
+          c.addedAt,
+          c.blockedFrom ?? null,
+        );
         clearRoles.run(key);
         for (const [projectId, role] of Object.entries(c.roles)) {
           insertRole.run(key, projectId, role);

@@ -293,6 +293,27 @@ describe("collab sqlite store", () => {
     s.close();
   });
 
+  it("migrates a v9 database to v10: blockedFrom is added, old blocked rows are unknown", () => {
+    const file = path.replace("nested/", "");
+    const first = createSqliteCollabStore(file);
+    first.upsertContact({ ...contact(), state: "blocked" });
+    first.close();
+    const raw = new DatabaseSync(file);
+    raw.exec("ALTER TABLE contacts DROP COLUMN blockedFrom; PRAGMA user_version = 9;");
+    raw.close();
+    const s = createSqliteCollabStore(file);
+    expect(s.contact("gaber")?.state).toBe("blocked");
+    expect(s.contact("gaber")?.blockedFrom).toBeUndefined();
+    s.upsertContact({ ...contact(), state: "blocked", blockedFrom: "pending-incoming" });
+    expect(s.contact("gaber")?.blockedFrom).toBe("pending-incoming");
+    s.upsertContact({ ...contact(), state: "active" });
+    expect(s.contact("gaber")?.blockedFrom).toBeUndefined();
+    s.close();
+    const raw2 = new DatabaseSync(file);
+    expect(raw2.prepare("PRAGMA user_version").get()).toEqual({ user_version: 10 });
+    raw2.close();
+  });
+
   it("stores a contact's verified key, keeps it across an upsert, drops it when the fingerprint changes", () => {
     const s = createSqliteCollabStore(path);
     s.upsertContact(contact());
@@ -679,7 +700,7 @@ describe("collab sqlite store", () => {
         expect(s.callPref("dnd")).toBe("1");
         s.close();
         const again = new DatabaseSync(file);
-        expect(again.prepare("PRAGMA user_version").get()).toEqual({ user_version: 9 });
+        expect(again.prepare("PRAGMA user_version").get()).toEqual({ user_version: 10 });
         again.close();
       });
     }
@@ -827,7 +848,7 @@ describe("collab sqlite store", () => {
       raw.close();
       createSqliteCollabStore(file).close();
       const again = new DatabaseSync(file);
-      expect(again.prepare("PRAGMA user_version").get()).toEqual({ user_version: 9 });
+      expect(again.prepare("PRAGMA user_version").get()).toEqual({ user_version: 10 });
       again.close();
     });
 
@@ -841,7 +862,7 @@ describe("collab sqlite store", () => {
           direction TEXT NOT NULL, peer TEXT NOT NULL, members TEXT NOT NULL,
           kind TEXT NOT NULL, outcome TEXT NOT NULL,
           startedAt INTEGER NOT NULL, endedAt INTEGER NOT NULL);
-        PRAGMA user_version = 10;
+        PRAGMA user_version = 11;
       `);
       raw.close();
       createSqliteCollabStore(file).close();
@@ -852,7 +873,7 @@ describe("collab sqlite store", () => {
         .filter((c) => c.pk > 0)
         .map((c) => c.name);
       expect(pk).toEqual(["call"]);
-      expect(again.prepare("PRAGMA user_version").get()).toEqual({ user_version: 10 });
+      expect(again.prepare("PRAGMA user_version").get()).toEqual({ user_version: 11 });
       again.close();
     });
 
@@ -874,7 +895,7 @@ describe("collab sqlite store", () => {
       expect(s.unreadCount(CONV, "alice")).toBe(1);
       s.close();
       const again = new DatabaseSync(file);
-      expect(again.prepare("PRAGMA user_version").get()).toEqual({ user_version: 9 });
+      expect(again.prepare("PRAGMA user_version").get()).toEqual({ user_version: 10 });
       again.close();
     });
   });

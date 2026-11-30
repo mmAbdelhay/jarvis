@@ -25,6 +25,8 @@ export type Contact = {
   fp: string;
   mbox: string;
   state: ContactState;
+  /** While blocked: the state it had before, so unblock restores exactly that. Absent: unknown. */
+  blockedFrom?: Exclude<ContactState, "blocked">;
   /** Role per project id. */
   roles: Record<string, Role>;
   addedAt: number;

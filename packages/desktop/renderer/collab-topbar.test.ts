@@ -121,7 +121,7 @@ describe("collab top bar", () => {
     mountCollabTopbar(api as never, { onInbox: () => {} });
     await flush();
     const btn = document.getElementById("my-status") as HTMLButtonElement;
-    expect(btn.textContent).toContain("Online");
+    expect(btn.textContent).toContain("Available");
     btn.click();
     await flush();
     expect(api.callSetDnd).toHaveBeenCalledWith({ on: true });
@@ -129,6 +129,6 @@ describe("collab top bar", () => {
     handlers.call?.({ type: "dnd", dnd: false });
     await flush();
     expect(api.callStatus.mock.calls.length).toBeGreaterThan(1);
-    expect(btn.textContent).toContain("Online");
+    expect(btn.textContent).toContain("Available");
   });
 });
