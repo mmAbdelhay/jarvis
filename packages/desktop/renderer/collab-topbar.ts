@@ -1,12 +1,13 @@
 // The three collab controls in the top bar: who is online, the inbox bell, and my status
-// (Available / Do Not Disturb). Mount ONCE: on* pushes cannot be unsubscribed. Presence is not
-// polled here; collab-settings already asks on a timer, and the result arrives as a push.
-import { DND_EVENT, announceDnd } from "./collab-settings.js";
+// (Available / Do Not Disturb). Mount ONCE: on* pushes cannot be unsubscribed. This is also the
+// app's one presence heartbeat: asking collabPresence() is what makes the daemon dial contacts, so
+// it runs every minute (not while the window is hidden); the answer feeds the stack here.
 import type { Contact } from "@jarvis/core";
 import type { CollabUpdate } from "../src/core/collab-service.js";
 import type { RendererApi } from "../src/ipc.js";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
 import { avatar, setBadge } from "./collab-ui.js";
+import { DND_EVENT, announceDnd } from "./dnd.js";
 import { inboxCount, nextInvitationExpiry } from "./inbox-count.js";
 
 type Api = Pick<
@@ -25,6 +26,7 @@ type Api = Pick<
 >;
 
 const MAX_AVATARS = 3;
+export const PRESENCE_REFRESH_MS = 60_000;
 
 export function mountCollabTopbar(api: Api, opts: { onInbox: () => void }): void {
   const stack = document.getElementById("presence-stack");
@@ -138,13 +140,18 @@ export function mountCollabTopbar(api: Api, opts: { onInbox: () => void }): void
       renderStack();
     })
     .catch(() => undefined);
-  api
-    .collabPresence()
-    .then((p) => {
-      presence = p;
-      renderStack();
-    })
-    .catch(() => undefined);
+  const refreshPresence = (): void => {
+    if (document.hidden) return;
+    api
+      .collabPresence()
+      .then((p) => {
+        presence = p;
+        renderStack();
+      })
+      .catch(() => undefined);
+  };
+  refreshPresence();
+  setInterval(refreshPresence, PRESENCE_REFRESH_MS);
   api
     .collabRequests()
     .then((list) => {

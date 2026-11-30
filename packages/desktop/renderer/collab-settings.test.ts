@@ -2,7 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Contact } from "@jarvis/core";
 import type { CollabStatus, CollabUpdate } from "../src/core/collab-service.js";
-import { DND_EVENT, announceDnd, renderCollabSettings } from "./collab-settings.js";
+import { renderCollabSettings } from "./collab-settings.js";
+import { DND_EVENT, announceDnd } from "./dnd.js";
 
 type Api = Parameters<typeof renderCollabSettings>[1];
 

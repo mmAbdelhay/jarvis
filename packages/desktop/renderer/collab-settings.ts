@@ -3,6 +3,7 @@ import type { CollabStatus, CollabUpdate } from "../src/core/collab-service.js";
 import type { RendererApi } from "../src/ipc.js";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
 import { cleanText } from "./collab-text.js";
+import { DND_EVENT, announceDnd } from "./dnd.js";
 
 // The Settings "Collaboration" panel, slimmed: identity (GitHub sign-in, device key), the
 // rendezvous state, Do Not Disturb and the blocked list. Contacts, invites, requests, roles,
@@ -27,9 +28,6 @@ type Api = Pick<
 
 /** Where the "moved" note links go (showView, injected so the panel stays testable). */
 export type CollabSettingsNav = { openView(name: "people" | "workspace"): void };
-
-/** Fired on `document` when Do Not Disturb changes anywhere, so the top bar and Settings agree. */
-export const DND_EVENT = "jarvis:dnd";
 
 const MAX_ERROR_LENGTH = 300;
 const MAX_LOGIN_CHARS = 64;
@@ -258,7 +256,10 @@ export function renderCollabSettings(
   document.addEventListener(DND_EVENT, onDnd);
 
   api.onCollab(apply);
-  api.onCall(readDnd);
+  // Only a finished call can follow a DND change made elsewhere (the top bar announces its own).
+  api.onCall((event) => {
+    if (event.type === "ended" || event.type === "history") readDnd();
+  });
   render();
   api
     .collabStatus()
@@ -274,9 +275,4 @@ export function renderCollabSettings(
     disposed = true;
     document.removeEventListener(DND_EVENT, onDnd);
   };
-}
-
-/** Tell every Do Not Disturb view (Settings, the top bar) the new state. */
-export function announceDnd(on: boolean): void {
-  document.dispatchEvent(new CustomEvent(DND_EVENT, { detail: on }));
 }

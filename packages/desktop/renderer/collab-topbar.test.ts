@@ -152,3 +152,28 @@ describe("collab top bar", () => {
     expect(btn.textContent).toContain("Available");
   });
 });
+
+describe("presence heartbeat", () => {
+  it("asks collabPresence every 60 s, skips a hidden document, and feeds the stack", async () => {
+    vi.useFakeTimers();
+    const hidden = vi.spyOn(document, "hidden", "get");
+    try {
+      hidden.mockReturnValue(false);
+      const { api } = build();
+      mountCollabTopbar(api as never, { onInbox: () => {} });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(api.collabPresence).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(api.collabPresence).toHaveBeenCalledTimes(2);
+      hidden.mockReturnValue(true);
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(api.collabPresence).toHaveBeenCalledTimes(2);
+      hidden.mockReturnValue(false);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(api.collabPresence).toHaveBeenCalledTimes(3);
+    } finally {
+      hidden.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+});
