@@ -34,6 +34,8 @@ import { renderCallSettings } from "./call-settings.js";
 import { renderChatPanel } from "./chat-panel.js";
 import { type CallStarter, renderCollabSettings } from "./collab-settings.js";
 import { mountCollabTopbar } from "./collab-topbar.js";
+import { mountAddPerson } from "./add-person.js";
+import { type Inbox, mountInbox, wireInboxChord } from "./inbox-view.js";
 import { mountPeopleView } from "./people-view.js";
 import { renderWorkPanel } from "./work-panel.js";
 import { renderRoomsPanel } from "./rooms-panel.js";
@@ -362,24 +364,41 @@ function wireNav(): void {
     releaseVoice();
     showView("people");
   });
-  // The inbox opens People until the Inbox view lands (Task 3). Mounted once.
+  // The Inbox sheet and the Add person dialog are mounted once each (their on* pushes cannot be
+  // unsubscribed); the bell, the People view and the chord only open and close them.
+  let inbox: Inbox | undefined;
   const openInbox = (): void => {
     releaseVoice();
-    showView("people");
+    inbox?.open();
   };
+  let addPerson: ReturnType<typeof mountAddPerson> | undefined;
   if (window.jarvis !== undefined) {
     try {
-      mountCollabTopbar(window.jarvis, { onInbox: openInbox });
+      inbox = mountInbox(window.jarvis);
+    } catch (error) {
+      console.error(`inbox did not initialise: ${String(error)}`);
+    }
+    try {
+      addPerson = mountAddPerson(window.jarvis);
+    } catch (error) {
+      console.error(`add person did not initialise: ${String(error)}`);
+    }
+    try {
+      mountCollabTopbar(window.jarvis, { onInbox: () => inbox?.toggle() });
     } catch (error) {
       console.error(`collab top bar did not initialise: ${String(error)}`);
     }
+    if (inbox !== undefined) wireInboxChord(inbox, hostPlatform);
+    document
+      .getElementById("inbox-button")
+      ?.setAttribute("title", keyLabel("inbox", hostPlatform()));
     // The People view: mounted once, hidden by the route, never remounted (on* pushes stay).
     const peopleRoot = document.getElementById("people-root");
     if (peopleRoot !== null) {
       try {
         mountPeopleView(peopleRoot, window.jarvis, {
-          // Task 3 replaces this with the Add person flow.
-          onAddPerson: () => undefined,
+          // The empty state's two buttons pass nothing; the "+" opens on the invite side.
+          onAddPerson: (focus) => addPerson?.open(focus),
           onOpenInbox: openInbox,
           // Rooms open in Settings until the Room view lands.
           onOpenRoom: () => {

@@ -1,0 +1,560 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { type Inbox, type InboxApi, mountInbox, wireInboxChord } from "./inbox-view.js";
+import { showView } from "./views.js";
+
+const flush = async (): Promise<void> => {
+  for (let i = 0; i < 15; i++) await Promise.resolve();
+};
+
+const NOW = Date.now();
+const SENSITIVE_DIFF = [
+  "diff --git a/README.md b/README.md",
+  "--- a/README.md",
+  "+++ b/README.md",
+  "@@ -1,2 +1,3 @@",
+  " # shared",
+  " hello",
+  "+new line",
+  "diff --git a/.vscode/settings.json b/.vscode/settings.json",
+  "--- a/.vscode/settings.json",
+  "+++ b/.vscode/settings.json",
+  "@@ -1,3 +1,3 @@",
+  " {",
+  '-  "editor.tabSize": 4',
+  '+  "editor.tabSize": 2',
+  " }",
+  "",
+].join("\n");
+const PLAIN_DIFF = [
+  "diff --git a/README.md b/README.md",
+  "--- a/README.md",
+  "+++ b/README.md",
+  "@@ -1 +1,2 @@",
+  " # shared",
+  "+hello",
+  "",
+].join("\n");
+const GIT_DIFF = [
+  "diff --git a/.git/hooks/pre-commit b/.git/hooks/pre-commit",
+  "--- a/.git/hooks/pre-commit",
+  "+++ b/.git/hooks/pre-commit",
+  "@@ -1 +1,2 @@",
+  " x",
+  "+evil",
+  "",
+].join("\n");
+
+const edit = (id: string, over: Record<string, unknown> = {}) => ({
+  id,
+  kind: "edit" as const,
+  login: "bob",
+  project: "k1",
+  projectName: "shared",
+  state: "pending",
+  at: NOW,
+  title: `Edit ${id}`,
+  paths: ["README.md"],
+  ...over,
+});
+const agent = (id: string, over: Record<string, unknown> = {}) => ({
+  id,
+  kind: "agent-msg" as const,
+  login: "bob",
+  project: "k1",
+  projectName: "shared",
+  state: "pending",
+  at: NOW - 1000,
+  targets: [{ id: "s1", label: "main" }],
+  ...over,
+});
+
+type Handlers = {
+  collab?: (u: unknown) => void;
+  work?: (s: unknown) => void;
+  coedit?: (s: unknown) => void;
+  call?: (e: unknown) => void;
+};
+
+function build(
+  init: {
+    requests?: unknown[];
+    cards?: unknown[];
+    invitations?: unknown[];
+    history?: unknown[];
+    bodies?: Record<string, { text?: string; diff?: string }>;
+  } = {},
+) {
+  const handlers: Handlers = {};
+  const state = {
+    requests: init.requests ?? [],
+    cards: init.cards ?? [],
+    invitations: init.invitations ?? [],
+    history: init.history ?? [],
+  };
+  const bodies = init.bodies ?? {};
+  const api = {
+    collabRequests: vi.fn(async () => state.requests),
+    collabApprove: vi.fn(async () => undefined),
+    collabDecline: vi.fn(async () => undefined),
+    workCards: vi.fn(async () => ({
+      cards: state.cards,
+      outgoing: [],
+      shares: [],
+      viewing: [],
+    })),
+    workBody: vi.fn(async ({ id }: { id: string }) => ({ id, ...(bodies[id] ?? {}) })),
+    workApprove: vi.fn(async () => ({ ok: true as const })),
+    workReject: vi.fn(async () => ({ ok: true as const })),
+    coeditStatus: vi.fn(async () => ({ owned: [], joined: [], invitations: state.invitations })),
+    coeditJoin: vi.fn(async () => ({ ok: true as const })),
+    callStatus: vi.fn(async () => ({ dnd: false, calls: [], history: state.history })),
+    onCollab: vi.fn((cb: (u: unknown) => void) => {
+      handlers.collab = cb;
+    }),
+    onWork: vi.fn((cb: (s: unknown) => void) => {
+      handlers.work = cb;
+    }),
+    onCoedit: vi.fn((cb: (s: unknown) => void) => {
+      handlers.coedit = cb;
+    }),
+    onCall: vi.fn((cb: (e: unknown) => void) => {
+      handlers.call = cb;
+    }),
+  };
+  return { api, handlers, state };
+}
+
+const req = (login: string) => ({
+  login,
+  displayLogin: login,
+  fp: "x",
+  receivedAt: NOW,
+});
+const missed = (peer: string, over: Record<string, unknown> = {}) => ({
+  call: `c-${peer}`,
+  caller: peer,
+  direction: "in",
+  peer,
+  members: peer,
+  kind: "audio",
+  outcome: "missed",
+  startedAt: NOW - 60_000,
+  endedAt: NOW - 50_000,
+  ...over,
+});
+
+const sheet = (): HTMLElement => document.querySelector(".inbox-sheet") as HTMLElement;
+const main = (): HTMLElement => document.querySelector(".inbox-main") as HTMLElement;
+const items = (): HTMLElement[] => [...document.querySelectorAll<HTMLElement>(".inbox-item")];
+const buttonNamed = (root: ParentNode, name: string): HTMLButtonElement | undefined =>
+  [...root.querySelectorAll("button")].find((b) => b.textContent?.startsWith(name));
+const key = (k: string, init: KeyboardEventInit = {}): KeyboardEvent => {
+  const e = new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...init });
+  document.body.dispatchEvent(e);
+  return e;
+};
+
+let hostCalls: boolean[];
+beforeEach(() => {
+  document.body.innerHTML =
+    '<button id="nav-people" class="nav-btn"></button><button id="inbox-button"></button>' +
+    '<div id="view-workspace"></div><div id="view-dashboard"></div><div id="view-people" hidden></div>' +
+    '<div id="view-changes" hidden></div><div id="view-session" hidden></div><div id="view-settings" hidden></div>';
+  hostCalls = [];
+  (window as unknown as { jarvis: unknown }).jarvis = {
+    setWorkspaceVisible: (v: boolean) => {
+      hostCalls.push(v);
+      return Promise.resolve();
+    },
+  };
+});
+const opened: Inbox[] = [];
+afterEach(() => {
+  // Each open sheet holds the native view and a document key listener; release them.
+  for (const inbox of opened.splice(0)) inbox.close();
+  (window as unknown as { jarvis: unknown }).jarvis = undefined;
+});
+
+async function open(init: Parameters<typeof build>[0] = {}) {
+  const b = build(init);
+  const inbox = mountInbox(b.api as unknown as InboxApi);
+  opened.push(inbox);
+  await flush();
+  inbox.open();
+  await flush();
+  return { ...b, inbox };
+}
+
+describe("Inbox list", () => {
+  it("lists every source, with chip counts that match the badge number", async () => {
+    const { api } = await open({
+      requests: [req("sara")],
+      cards: [
+        edit("e1", { sensitive: [".vscode/settings.json"] }),
+        agent("a1"),
+        edit("old", { state: "applied" }),
+      ],
+      invitations: [
+        { sid: "s", owner: "carol", projectKey: "k1", files: ["a", "b"], expiresAt: NOW + 60_000 },
+        { sid: "gone", owner: "dave", projectKey: "k1", files: ["a"], expiresAt: NOW - 1 },
+      ],
+      history: [missed("eve"), missed("fay", { direction: "out" })],
+      bodies: { a1: { text: "Which test covers token refresh?" } },
+    });
+    expect(api.workCards).toHaveBeenCalled();
+    expect(items().length).toBe(5);
+    const chips = [...document.querySelectorAll(".inbox-chip")].map((c) => c.textContent);
+    expect(chips).toEqual(["All 4", "Edits 1", "Connect 2", "Agent 1", "Calls 1"]);
+    expect(document.querySelector(".inbox-head")?.textContent).toContain("4 waiting for you");
+    expect(sheet().textContent).toContain("Proposed edit · sensitive");
+    expect(sheet().textContent).toContain("wants to connect");
+    expect(sheet().textContent).toContain("Which test covers token refresh?");
+    expect(sheet().textContent).toContain("Missed call");
+    expect(sheet().textContent).not.toContain("@dave");
+    expect(sheet().textContent).not.toContain("@fay");
+  });
+
+  it("filters by chip", async () => {
+    await open({ requests: [req("sara")], cards: [edit("e1"), agent("a1")] });
+    buttonNamed(sheet(), "Connect")?.click();
+    expect(items().length).toBe(1);
+    expect(items()[0]?.textContent).toContain("@sara");
+    buttonNamed(sheet(), "Agent")?.click();
+    expect(items()[0]?.textContent).toContain("Message to your agent");
+  });
+
+  it("approves and declines a connect request", async () => {
+    const { api } = await open({ requests: [req("sara")] });
+    buttonNamed(sheet(), "Approve")?.click();
+    await flush();
+    expect(api.collabApprove).toHaveBeenCalledWith({ login: "sara" });
+    buttonNamed(sheet(), "Decline")?.click();
+    await flush();
+    expect(api.collabDecline).toHaveBeenCalledWith({ login: "sara" });
+  });
+
+  it("answers or declines an agent message through workApprove / workReject", async () => {
+    const { api } = await open({ cards: [agent("a1")], bodies: { a1: { text: "hi" } } });
+    buttonNamed(sheet(), "Let agent answer")?.click();
+    await flush();
+    expect(api.workApprove).toHaveBeenCalledWith({ id: "a1", sessionId: "s1" });
+    buttonNamed(sheet(), "Decline")?.click();
+    await flush();
+    expect(api.workReject).toHaveBeenCalledWith({ id: "a1" });
+  });
+
+  it("joins a co-edit invitation and shows the reason when it fails", async () => {
+    const { api } = await open({
+      invitations: [
+        { sid: "s9", owner: "carol", projectKey: "k1", files: ["a"], expiresAt: NOW + 60_000 },
+      ],
+    });
+    api.coeditJoin.mockResolvedValueOnce({ ok: false, reason: "offline" } as never);
+    buttonNamed(sheet(), "Join")?.click();
+    await flush();
+    expect(api.coeditJoin).toHaveBeenCalledWith({ sid: "s9" });
+    expect(sheet().querySelector(".people-error")?.textContent).toBe("The owner is offline.");
+  });
+
+  it("shows a refused-automatically notice with no actions", async () => {
+    await open({
+      cards: [edit("f1", { state: "failed", detail: "refused: git-dir", title: "Hook" })],
+    });
+    expect(items().length).toBe(1);
+    expect(items()[0]?.textContent).toContain("Refused automatically");
+    expect(items()[0]?.textContent).toContain("Diffs into .git are never applied");
+    expect(items()[0]?.querySelector("button")).toBeNull();
+  });
+
+  it("follows onCollab, onWork and onCoedit pushes while open", async () => {
+    const { handlers } = await open();
+    expect(sheet().textContent).toContain("Nothing is waiting for you.");
+    handlers.collab?.({ requests: [req("sara")] });
+    expect(items().length).toBe(1);
+    handlers.work?.({ cards: [agent("a1")], outgoing: [], shares: [], viewing: [] });
+    handlers.coedit?.({
+      owned: [],
+      joined: [],
+      invitations: [
+        { sid: "s", owner: "carol", projectKey: "k", files: [], expiresAt: NOW + 60_000 },
+      ],
+    });
+    expect(items().length).toBe(3);
+    expect(document.querySelector(".inbox-head")?.textContent).toContain("3 waiting");
+  });
+});
+
+describe("Inbox review", () => {
+  const pending = (over: Record<string, unknown> = {}) =>
+    edit("e1", {
+      sensitive: [".vscode/settings.json"],
+      paths: ["README.md", ".vscode/settings.json"],
+      ...over,
+    });
+
+  it("gates Apply behind the sensitive checkbox and then confirms without window.confirm", async () => {
+    const confirm = vi.spyOn(window, "confirm");
+    const { api } = await open({
+      cards: [pending()],
+      bodies: { e1: { diff: SENSITIVE_DIFF } },
+    });
+    await flush();
+    expect(main().querySelector(".inbox-banner")?.textContent).toContain(".vscode/settings.json");
+    expect(main().querySelectorAll(".inbox-file").length).toBe(2);
+    expect(main().textContent).toContain("SENSITIVE");
+    const apply = main().querySelector(".inbox-apply") as HTMLButtonElement;
+    expect(apply.textContent).toBe("Apply 2 files");
+    expect(apply.disabled).toBe(true);
+    apply.click();
+    await flush();
+    expect(api.workApprove).not.toHaveBeenCalled();
+
+    const box = main().querySelector<HTMLInputElement>('.inbox-confirm input[type="checkbox"]');
+    expect(main().querySelector(".inbox-confirm")?.textContent).toContain(
+      "I read the change to .vscode/settings.json",
+    );
+    if (box === null) throw new Error("no checkbox");
+    box.checked = true;
+    box.dispatchEvent(new Event("change", { bubbles: true }));
+    expect((main().querySelector(".inbox-apply") as HTMLButtonElement).disabled).toBe(false);
+    (main().querySelector(".inbox-apply") as HTMLButtonElement).click();
+    await flush();
+    expect(api.workApprove).toHaveBeenCalledWith({ id: "e1", confirmSensitive: true });
+    expect(confirm).not.toHaveBeenCalled();
+    confirm.mockRestore();
+  });
+
+  it("applies a plain diff with no confirmation flag and shows the header", async () => {
+    const { api } = await open({
+      cards: [edit("e1", { title: "Add readme" })],
+      bodies: { e1: { diff: PLAIN_DIFF } },
+    });
+    await flush();
+    expect(main().querySelector(".inbox-confirm")?.classList.contains("inbox-confirm--none")).toBe(
+      true,
+    );
+    expect(main().querySelector(".inbox-main-title")?.textContent).toBe("Add readme");
+    expect(main().querySelector(".inbox-main-sub")?.textContent).toContain("Proposed by @bob");
+    expect(main().querySelector(".inbox-main-sub")?.textContent).toContain("+1 −0");
+    (main().querySelector(".inbox-apply") as HTMLButtonElement).click();
+    await flush();
+    expect(api.workApprove).toHaveBeenCalledWith({ id: "e1" });
+  });
+
+  it("shows a .git diff as refused with no Apply or Edit button", async () => {
+    await open({
+      cards: [edit("e1", { paths: [".git/hooks/pre-commit"] })],
+      bodies: { e1: { diff: GIT_DIFF } },
+    });
+    await flush();
+    expect(main().querySelector(".inbox-banner--bad")?.textContent).toContain("touches .git");
+    expect(main().querySelector(".inbox-apply")).toBeNull();
+    expect(buttonNamed(main(), "Edit diff")).toBeUndefined();
+    expect(buttonNamed(main(), "Reject")).toBeDefined();
+  });
+
+  it("an edited diff is sent as editedDiff and a confirm-sensitive answer raises the checkbox", async () => {
+    const { api } = await open({ cards: [edit("e1")], bodies: { e1: { diff: PLAIN_DIFF } } });
+    await flush();
+    buttonNamed(main(), "Edit diff")?.click();
+    const area = main().querySelector("textarea") as HTMLTextAreaElement;
+    area.value = SENSITIVE_DIFF;
+    area.dispatchEvent(new Event("input", { bubbles: true }));
+    api.workApprove.mockResolvedValueOnce({ ok: false, reason: "confirm-sensitive" } as never);
+    (main().querySelector(".inbox-apply") as HTMLButtonElement).click();
+    await flush();
+    expect(api.workApprove).toHaveBeenLastCalledWith({ id: "e1", editedDiff: SENSITIVE_DIFF });
+    expect(sheet().querySelector(".people-error")).toBeNull();
+    expect(main().querySelector(".inbox-banner")).not.toBeNull();
+    const apply = main().querySelector(".inbox-apply") as HTMLButtonElement;
+    expect(apply.disabled).toBe(true);
+    // The edit survives the rebuild.
+    expect((main().querySelector("textarea") as HTMLTextAreaElement).value).toBe(SENSITIVE_DIFF);
+    const box = main().querySelector<HTMLInputElement>(".inbox-confirm input") as HTMLInputElement;
+    box.checked = true;
+    box.dispatchEvent(new Event("change", { bubbles: true }));
+    (main().querySelector(".inbox-apply") as HTMLButtonElement).click();
+    await flush();
+    expect(api.workApprove).toHaveBeenLastCalledWith({
+      id: "e1",
+      editedDiff: SENSITIVE_DIFF,
+      confirmSensitive: true,
+    });
+  });
+
+  it("editing the diff clears an earlier tick", async () => {
+    await open({
+      cards: [pending()],
+      bodies: { e1: { diff: SENSITIVE_DIFF } },
+    });
+    await flush();
+    const box = main().querySelector<HTMLInputElement>(".inbox-confirm input") as HTMLInputElement;
+    box.checked = true;
+    box.dispatchEvent(new Event("change", { bubbles: true }));
+    buttonNamed(main(), "Edit diff")?.click();
+    const area = main().querySelector("textarea") as HTMLTextAreaElement;
+    area.value = `${SENSITIVE_DIFF}\n`;
+    area.dispatchEvent(new Event("input", { bubbles: true }));
+    expect((main().querySelector(".inbox-confirm input") as HTMLInputElement).checked).toBe(false);
+    expect((main().querySelector(".inbox-apply") as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("keeps Apply off until the diff body has loaded", async () => {
+    const b = build({ cards: [edit("e1")], bodies: { e1: { diff: PLAIN_DIFF } } });
+    let release!: () => void;
+    b.api.workBody.mockImplementation((async ({ id }: { id: string }) => {
+      await new Promise<void>((r) => {
+        release = r;
+      });
+      return { id, diff: PLAIN_DIFF };
+    }) as never);
+    const inbox = mountInbox(b.api as unknown as InboxApi);
+    opened.push(inbox);
+    await flush();
+    inbox.open();
+    await flush();
+    expect((main().querySelector(".inbox-apply") as HTMLButtonElement).disabled).toBe(true);
+    release();
+    await flush();
+    expect((main().querySelector(".inbox-apply") as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("a push while editing keeps the typed text", async () => {
+    const { handlers } = await open({ cards: [edit("e1")], bodies: { e1: { diff: PLAIN_DIFF } } });
+    await flush();
+    buttonNamed(main(), "Edit diff")?.click();
+    const area = main().querySelector("textarea") as HTMLTextAreaElement;
+    area.value = "typed";
+    area.dispatchEvent(new Event("input", { bubbles: true }));
+    handlers.work?.({
+      cards: [edit("e1"), agent("a2")],
+      outgoing: [],
+      shares: [],
+      viewing: [],
+    });
+    expect((main().querySelector("textarea") as HTMLTextAreaElement).value).toBe("typed");
+  });
+});
+
+describe("Inbox keys", () => {
+  it("J and K move between items; A applies and R rejects the selected edit", async () => {
+    const { api } = await open({
+      requests: [req("sara")],
+      cards: [edit("e1"), edit("e2", { at: NOW - 5000 })],
+      bodies: { e1: { diff: PLAIN_DIFF }, e2: { diff: PLAIN_DIFF } },
+    });
+    await flush();
+    expect(items()[0]?.getAttribute("aria-current")).toBe("true");
+    key("j");
+    expect(items()[1]?.getAttribute("aria-current")).toBe("true");
+    key("k");
+    expect(items()[0]?.getAttribute("aria-current")).toBe("true");
+    key("a");
+    await flush();
+    expect(api.workApprove).toHaveBeenCalledWith({ id: "e1" });
+    key("j");
+    key("r");
+    await flush();
+    expect(api.workReject).toHaveBeenCalledWith({ id: "e2" });
+  });
+
+  it("A does nothing while Apply is not allowed", async () => {
+    const { api } = await open({
+      cards: [edit("e1", { sensitive: ["x"] })],
+      bodies: { e1: { diff: PLAIN_DIFF } },
+    });
+    await flush();
+    key("a");
+    await flush();
+    expect(api.workApprove).not.toHaveBeenCalled();
+  });
+
+  it("ignores keys typed in the diff editor and chords with a modifier", async () => {
+    const { api } = await open({ cards: [edit("e1")], bodies: { e1: { diff: PLAIN_DIFF } } });
+    await flush();
+    buttonNamed(main(), "Edit diff")?.click();
+    const area = main().querySelector("textarea") as HTMLTextAreaElement;
+    area.focus();
+    area.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true, cancelable: true }));
+    area.dispatchEvent(new KeyboardEvent("keydown", { key: "r", bubbles: true, cancelable: true }));
+    key("a", { metaKey: true, shiftKey: true });
+    key("a", { repeat: true });
+    await flush();
+    expect(api.workApprove).not.toHaveBeenCalled();
+    expect(api.workReject).not.toHaveBeenCalled();
+  });
+});
+
+describe("Inbox sheet", () => {
+  it("is a dialog, Esc closes it, focus returns to the bell, and it holds the native view", async () => {
+    showView("workspace");
+    const bell = document.getElementById("inbox-button") as HTMLButtonElement;
+    bell.focus();
+    const b = build({ requests: [req("sara")] });
+    const inbox = mountInbox(b.api as unknown as InboxApi);
+    opened.push(inbox);
+    await flush();
+    expect(hostCalls.at(-1)).toBe(true);
+    inbox.open();
+    await flush();
+    const panel = document.querySelector(".inbox-panel") as HTMLElement;
+    expect(panel.getAttribute("role")).toBe("dialog");
+    expect(panel.getAttribute("aria-modal")).toBe("true");
+    expect(hostCalls.at(-1)).toBe(false);
+    expect(bell.getAttribute("aria-pressed")).toBe("true");
+    expect(panel.contains(document.activeElement)).toBe(true);
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(sheet().hidden).toBe(true);
+    expect(hostCalls.at(-1)).toBe(true);
+    expect(document.activeElement).toBe(bell);
+    expect(bell.getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("closes when a top-bar tab is clicked and toggles from the bell", async () => {
+    const b = build();
+    const inbox = mountInbox(b.api as unknown as InboxApi);
+    opened.push(inbox);
+    await flush();
+    inbox.toggle();
+    expect(inbox.isOpen()).toBe(true);
+    (document.getElementById("nav-people") as HTMLButtonElement).click();
+    expect(inbox.isOpen()).toBe(false);
+    inbox.toggle();
+    inbox.toggle();
+    expect(inbox.isOpen()).toBe(false);
+  });
+
+  it("the chord Cmd+Shift+A (Ctrl+Shift+A on linux) opens and closes it", async () => {
+    const b = build();
+    const inbox = mountInbox(b.api as unknown as InboxApi);
+    opened.push(inbox);
+    wireInboxChord(inbox, () => "darwin");
+    document.body.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "A", metaKey: true, shiftKey: true, bubbles: true }),
+    );
+    expect(inbox.isOpen()).toBe(true);
+    document.body.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "A", metaKey: true, shiftKey: true, bubbles: true }),
+    );
+    expect(inbox.isOpen()).toBe(false);
+    // A plain A, or Ctrl+Shift+A on a Mac, is not the chord.
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true }));
+    document.body.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "A", ctrlKey: true, shiftKey: true, bubbles: true }),
+    );
+    expect(inbox.isOpen()).toBe(false);
+  });
+
+  it("registers each push listener once however often it opens", async () => {
+    const b = build();
+    const inbox = mountInbox(b.api as unknown as InboxApi);
+    opened.push(inbox);
+    inbox.open();
+    inbox.close();
+    inbox.open();
+    expect(b.api.onCollab).toHaveBeenCalledTimes(1);
+    expect(b.api.onWork).toHaveBeenCalledTimes(1);
+    expect(b.api.onCoedit).toHaveBeenCalledTimes(1);
+  });
+});
