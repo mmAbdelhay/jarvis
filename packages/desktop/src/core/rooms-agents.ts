@@ -2,7 +2,7 @@
 // config for them, and the approval watcher that turns the guard's log into notifications.
 // No Electron imports; the platform arrives as a parameter.
 import { existsSync, type FSWatcher, mkdirSync, statSync, watch, writeFileSync } from "node:fs";
-import { mkdir, open, readFile, rm, stat } from "node:fs/promises";
+import { mkdir, open, readdir, readFile, rm, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import type { AgentConfig } from "@jarvis/core";
@@ -79,6 +79,13 @@ export type RoomsAgents = {
   /** I4: after a config change, deletes the room MCP config of every (agent, project) whose
    *  project or agent is gone, or whose agent no longer carries the guard in that dir. */
   retain(projectPaths: readonly string[]): Promise<void>;
+  /**
+   * I4 after a restart: the room MCP configs an earlier run left in the config dirs of these
+   * agents. A file of a team that is not served (`teams`: team → project key) goes, as does every
+   * file in a dir no agent may carry the guard in; a served team's file loses the servers that are
+   * neither its own nor a contact's room added for that project. Files this run wrote are left.
+   */
+  sweep(agents: readonly AgentConfig[], teams: ReadonlyMap<string, string>): Promise<void>;
   close(): void;
 };
 
@@ -175,6 +182,62 @@ export async function markRoomCallers(opts: {
     marked.push(s.id);
   }
   return marked;
+}
+
+const ROOM_FILE = /^jarvis-rooms\.(.+)\.mcp\.json$/;
+
+/**
+ * I4: the room MCP configs (`jarvis-rooms.<team>.mcp.json`) in these config dirs. `allowed` names
+ * the servers a team's file may keep, or is undefined when the team is not served: the file is
+ * then deleted (as is one that does not parse, or keeps no server). Returns the files touched.
+ */
+export async function sweepRoomConfigs(opts: {
+  configDirs: readonly string[];
+  allowed(team: string): ReadonlySet<string> | undefined;
+  skip?(file: string): boolean;
+  log?: ((message: string) => void) | undefined;
+}): Promise<string[]> {
+  const touched: string[] = [];
+  for (const dir of new Set(opts.configDirs.map((d) => resolve(d)))) {
+    let names: string[];
+    try {
+      names = await readdir(dir);
+    } catch {
+      continue;
+    }
+    for (const name of names) {
+      const team = ROOM_FILE.exec(name)?.[1];
+      if (team === undefined) continue;
+      const file = join(dir, name);
+      if (opts.skip?.(file) === true) continue;
+      try {
+        const keep = opts.allowed(team);
+        let parsed: { mcpServers?: Record<string, unknown> } | undefined;
+        if (keep !== undefined) {
+          try {
+            parsed = JSON.parse(await readFile(file, "utf8")) as typeof parsed;
+          } catch {
+            parsed = undefined;
+          }
+        }
+        const servers = parsed?.mcpServers;
+        if (keep === undefined || parsed === undefined || servers === undefined) {
+          await rm(file, { force: true });
+          touched.push(file);
+          continue;
+        }
+        const gone = Object.keys(servers).filter((k) => !keep.has(k));
+        if (gone.length === 0) continue;
+        for (const k of gone) delete servers[k];
+        if (Object.keys(servers).length === 0) await rm(file, { force: true });
+        else await writePrivateFileAtomic(file, `${JSON.stringify(parsed, null, 2)}\n`);
+        touched.push(file);
+      } catch (error) {
+        opts.log?.(`[rooms] could not sweep ${name}: ${(error as Error).message}`);
+      }
+    }
+  }
+  return touched;
 }
 
 export function createRoomsAgents(deps: RoomsAgentsDeps): RoomsAgents {
@@ -453,6 +516,31 @@ export function createRoomsAgents(deps: RoomsAgentsDeps): RoomsAgents {
           verdict?.eligible === true &&
           verdict.configDir === f.configDir;
         if (!still) await dropFile(ck);
+      }
+    },
+    async sweep(agents, teams) {
+      // Each Claude dir: does any agent there carry the guard (so may have room servers)?
+      const dirs = new Map<string, boolean>();
+      for (const agent of agents) {
+        if (!isClaude(agent)) continue;
+        const verdict = eligibility(agent);
+        const dir = verdict.eligible ? verdict.configDir : defaultDir;
+        dirs.set(dir, dirs.get(dir) === true || verdict.eligible);
+      }
+      for (const [dir, served] of dirs) {
+        if (closed) return;
+        await serialized(dir, () =>
+          sweepRoomConfigs({
+            configDirs: [dir],
+            allowed: (team) => {
+              const key = served ? teams.get(team) : undefined;
+              if (key === undefined) return undefined;
+              return new Set([`rooms-${team}`, ...(extra.get(key)?.keys() ?? [])]);
+            },
+            skip: (file) => [...files.values()].some((f) => f.file === file),
+            log: deps.log,
+          }),
+        );
       }
     },
     close() {

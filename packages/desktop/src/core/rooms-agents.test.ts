@@ -256,6 +256,45 @@ describe("prepareAgent", () => {
       ra.close();
     });
 
+    it("sweep (after a restart) deletes files of teams and servers no longer served", async () => {
+      const { ra, agents, configDir, home } = setup();
+      const write = (dir: string, team: string, servers: string[]) => {
+        mkdirSync(dir, { recursive: true });
+        const mcpServers = Object.fromEntries(servers.map((n) => [n, { url: "u", headers: {} }]));
+        writeFileSync(join(dir, `jarvis-rooms.${team}.mcp.json`), JSON.stringify({ mcpServers }));
+      };
+      // Left by an earlier run.
+      write(configDir, "j-a", ["rooms-j-a", "rooms-j-a-alice", "rooms-j-a-bob"]);
+      write(configDir, "j-old", ["rooms-j-old"]);
+      write(configDir, "j-c", ["rooms-other"]);
+      writeFileSync(join(configDir, "jarvis-rooms.j-z.mcp.json"), "not json");
+      writeFileSync(join(configDir, "settings.json"), "{}");
+      // The default dir: no agent may carry the guard there (not opted in).
+      write(home, "j-a", ["rooms-j-a"]);
+      ra.addServer("a", "rooms-j-a-alice", "http://x/mcp", "t");
+      await ra.sweep(
+        Object.values(agents),
+        new Map([
+          ["j-a", "a"],
+          ["j-c", "c"],
+          ["j-z", "z"],
+        ]),
+      );
+      const servers = JSON.parse(readFileSync(fileOf(configDir), "utf8")).mcpServers;
+      expect(Object.keys(servers)).toEqual(["rooms-j-a", "rooms-j-a-alice"]);
+      expect(exists(fileOf(configDir, "old"))).toBe(false);
+      expect(exists(fileOf(configDir, "c"))).toBe(false);
+      expect(exists(fileOf(configDir, "z"))).toBe(false);
+      expect(exists(join(configDir, "settings.json"))).toBe(true);
+      expect(exists(fileOf(home))).toBe(false);
+      // A file this run wrote is left alone.
+      await ra.prepareAgent("acme", "/q");
+      await ra.sweep(Object.values(agents), new Map());
+      expect(exists(fileOf(configDir, "b"))).toBe(true);
+      expect(exists(fileOf(configDir))).toBe(false);
+      ra.close();
+    });
+
     it("cachedArgs drops a deleted file", async () => {
       const { ra, agents, configDir } = setup();
       await ra.prepareAgent("acme", "/p");

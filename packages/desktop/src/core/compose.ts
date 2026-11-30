@@ -47,6 +47,7 @@ import {
   guardPresent,
   markGuardSession,
   markRoomCallers,
+  sweepRoomConfigs,
   type RoomsAgents,
 } from "./rooms-agents.js";
 import { createRoomsHost, loadPartylineBundle } from "./rooms-host.js";
@@ -2496,9 +2497,34 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     const c = collabStore.contact(login);
     if (c?.state === "active") collab.notifyRoomDenied(c.mbox, projectKey, "no-role");
   });
-  void roomsRemoteRef.restore().catch((error: unknown) => {
-    console.error(`[collab] rooms restore failed: ${errorMessage(error)}`);
-  });
+  // I4 after a restart: room MCP configs an earlier run left for teams or servers no longer served.
+  const sweepRoomFiles = async (): Promise<void> => {
+    const agents = registry.list();
+    if (roomsAgents === undefined) {
+      await sweepRoomConfigs({
+        configDirs: agents.filter((a) => isClaudeAgent(a)).map((a) => agentConfigDir(a)),
+        allowed: () => undefined,
+        log: (message) => console.error(message),
+      });
+      return;
+    }
+    const teams = new Map<string, string>();
+    for (const path of Object.values(config.projects)) {
+      const key = await projectKeyOf(path);
+      const team = key === undefined ? undefined : collabStore.partylineTeam(key);
+      if (key !== undefined && team !== undefined) teams.set(team, key);
+    }
+    await roomsAgents.sweep(agents, teams);
+  };
+  void roomsRemoteRef
+    .restore()
+    .catch((error: unknown) => {
+      console.error(`[collab] rooms restore failed: ${errorMessage(error)}`);
+    })
+    .then(() => sweepRoomFiles())
+    .catch((error: unknown) => {
+      console.error(`[rooms] sweep failed: ${errorMessage(error)}`);
+    });
   // Already signed in from a previous run: reconnect without waiting for the UI.
   void collab.start().catch((error: unknown) => {
     console.error(`[collab] start failed: ${errorMessage(error)}`);
