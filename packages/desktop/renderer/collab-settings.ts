@@ -512,12 +512,22 @@ export function renderCollabSettings(root: HTMLElement, api: Api, calls?: CallSt
       }
       row.append(el("span", "settings-note", stateLabel(c.state)));
       row.append(
-        button("Remove", () =>
-          run(() => api.collabRemoveContact({ login: c.login }), "Couldn't update that contact."),
-        ),
+        button("Remove", () => {
+          if (!window.confirm(`Remove @${clean(c.displayLogin)} from your contacts?`)) return;
+          run(() => api.collabRemoveContact({ login: c.login }), "Couldn't update that contact.");
+        }),
         button(
           "Block",
-          () => run(() => api.collabBlock({ login: c.login }), "Couldn't update that contact."),
+          () => {
+            const who = `@${clean(c.displayLogin)}`;
+            if (
+              !window.confirm(
+                `Block ${who}? They won't be able to message, call or join your rooms.`,
+              )
+            )
+              return;
+            run(() => api.collabBlock({ login: c.login }), "Couldn't update that contact.");
+          },
           " settings-add--danger",
         ),
       );

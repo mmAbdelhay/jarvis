@@ -245,6 +245,7 @@ export const CHANNEL_POLICY = {
   "coedit:end": "remote",
   "coedit:join": "desktop-only",
   "coedit:leave": "desktop-only",
+  "coedit:open": "desktop-only",
   "rooms:messages": "remote",
   // B3: a phone may read cards and approve, reject or send a reviewed reply. Sending a message
   // to a contact's agent is desktop-only.

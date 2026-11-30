@@ -270,6 +270,7 @@ export const INVOKE_CHANNELS = {
   coeditEnd: "coedit:end",
   coeditJoin: "coedit:join",
   coeditLeave: "coedit:leave",
+  coeditOpen: "coedit:open",
   // B3: working together. Cards and approvals reach a phone; sending stays on the laptop.
   workCards: "work:cards",
   workApprove: "work:approve",

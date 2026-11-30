@@ -104,9 +104,10 @@ export function cleanBody(raw: string): string {
   return raw.replace(DROP_PATTERN, "").replace(BODY_CONTROLS, "").slice(0, MAX_POST);
 }
 
-/** R-A2-1 names, the same rule as the desktop panel: `host.user` is the hosting Jarvis's person;
- *  a contact's person or agent is whatever the laptop resolved into `people` (never guessed from
- *  a suffix). `meLabel` and `agentLabel` are translated. */
+/** R-A2-1 names, the same rule as the desktop panel: `host.user` is the hosting Jarvis's person
+ *  and `host.<agent>` its agents (in a contact's room: `@host` and `hostAgentLabel(host)`); a
+ *  contact's person or agent is whatever the laptop resolved into `people` (never guessed from
+ *  a suffix). `meLabel`, `agentLabel` and `hostAgentLabel` are translated. */
 export function displayName(
   sender: string,
   host: string | undefined,
@@ -114,9 +115,12 @@ export function displayName(
   meLabel: string,
   people: readonly RoomPerson[] = [],
   agentLabel = "agent",
+  hostAgentLabel: (login: string) => string = (login) => `@${login}'s agent`,
 ): string {
   if (me !== undefined && sender === me) return meLabel;
   if (sender === "host.user") return host === undefined ? meLabel : `@${host}`;
+  // A login never contains a dot, so only the host's own agents are named `host.<id>`.
+  if (host !== undefined && sender.startsWith("host.")) return hostAgentLabel(host);
   const p = people.find((x) => x.name === sender);
   if (p !== undefined) return p.kind === "user" ? `@${p.login}` : `@${p.login} (${agentLabel})`;
   return sender;

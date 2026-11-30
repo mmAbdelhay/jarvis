@@ -18,6 +18,7 @@ type Api = Pick<
   | "coeditEnd"
   | "coeditJoin"
   | "coeditLeave"
+  | "coeditOpen"
   | "collabProjects"
   | "onCoedit"
 >;
@@ -37,6 +38,24 @@ function clean(raw: string, max: number): string {
   return [...folded].slice(0, max).join("").trim();
 }
 const who = (login: string): string => `@${clean(login, MAX_LOGIN_CHARS)}`;
+
+/** Everyone in a joined session but this laptop: the owner first, then the other participants. */
+export function alsoHere(j: {
+  owner: string;
+  me?: string;
+  peers: readonly { login: string }[];
+}): string[] {
+  const me = j.me?.toLowerCase();
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const login of [j.owner, ...j.peers.map((p) => p.login)]) {
+    const key = login.toLowerCase();
+    if (key === me || seen.has(key)) continue;
+    seen.add(key);
+    out.push(login);
+  }
+  return out;
+}
 const path = (p: string): string => clean(p, MAX_PATH_CHARS);
 
 const START_COPY: Record<string, string> = {
@@ -103,11 +122,7 @@ function button(label: string, onClick: () => void, extra = ""): HTMLButtonEleme
   return b;
 }
 
-function fileList(files: readonly string[]): HTMLElement {
-  const shown = files.slice(0, MAX_LISTED_FILES).map(path);
-  const more = files.length - shown.length;
-  return el("div", "settings-note mono", shown.join(", ") + (more > 0 ? ` and ${more} more` : ""));
-}
+export const OPEN_HINT = "Couldn't open it. Open Jarvis's editor; shared files open automatically.";
 
 export function renderCoeditPanel(root: HTMLElement, api: Api): () => void {
   let disposed = false;
@@ -139,6 +154,27 @@ export function renderCoeditPanel(root: HTMLElement, api: Api): () => void {
       },
       () => fail(message),
     );
+  };
+
+  // Each shared file opens in Jarvis's editor, where the coedit extension binds it to the session.
+  const fileList = (sid: string, files: readonly string[]): HTMLElement => {
+    const box = el("div", "settings-row coedit-files");
+    for (const file of files.slice(0, MAX_LISTED_FILES)) {
+      const b = button(
+        path(file),
+        () =>
+          run(async () => {
+            const r = await api.coeditOpen({ sid, file });
+            return r.ok ? undefined : OPEN_HINT;
+          }, OPEN_HINT),
+        " mono coedit-file",
+      );
+      b.title = `Open ${path(file)} in Jarvis's editor`;
+      box.append(b);
+    }
+    const more = files.length - MAX_LISTED_FILES;
+    if (more > 0) box.append(el("span", "settings-note", `and ${more} more`));
+    return box;
   };
 
   const startBlock = (): HTMLElement => {
@@ -210,7 +246,7 @@ export function renderCoeditPanel(root: HTMLElement, api: Api): () => void {
         " settings-add--danger",
       ),
     );
-    box.append(head, fileList(o.files));
+    box.append(head, fileList(o.sid, o.files));
     if (o.conflicts.length > 0)
       box.append(
         el(
@@ -290,8 +326,8 @@ export function renderCoeditPanel(root: HTMLElement, api: Api): () => void {
         }, "Couldn't leave."),
       ),
     );
-    box.append(head, fileList(j.files));
-    const others = j.peers.filter((p) => p.login !== j.owner).map((p) => who(p.login));
+    box.append(head, fileList(j.sid, j.files));
+    const others = alsoHere(j).map(who);
     if (others.length > 0)
       box.append(el("div", "settings-note", `Also here: ${others.join(", ")}`));
     const problems = j.problems ?? [];

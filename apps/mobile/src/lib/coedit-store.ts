@@ -16,7 +16,8 @@ export type CoeditOwnedView = {
   files: number;
   participants: { login: string; state: "invited" | "joined" }[];
 };
-export type CoeditJoinedView = { sid: string; owner: string; project: string; peers: string[] };
+/** `alsoHere`: the owner and the other participants, never this laptop's own login. */
+export type CoeditJoinedView = { sid: string; owner: string; project: string; alsoHere: string[] };
 export type CoeditView = { owned: CoeditOwnedView[]; joined: CoeditJoinedView[] };
 
 export type CoeditState = CoeditView & {
@@ -52,6 +53,20 @@ function logins(v: unknown): string[] {
   const out: string[] = [];
   for (const p of v.slice(0, MAX_PEOPLE)) {
     if (isRecord(p) && typeof p.login === "string") out.push(clean(p.login));
+  }
+  return out;
+}
+
+/** Everyone in a joined session but this laptop's own login: the owner first, then the others. */
+function alsoHere(owner: string, me: string | undefined, peers: string[]): string[] {
+  const self = me?.toLowerCase();
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const login of [owner, ...peers]) {
+    const key = login.toLowerCase();
+    if (key === self || seen.has(key)) continue;
+    seen.add(key);
+    out.push(login);
   }
   return out;
 }
@@ -93,7 +108,11 @@ export function parseCoeditStatus(v: unknown): CoeditView | undefined {
       sid: j.sid,
       owner,
       project: clean(j.projectKey, MAX_LABEL_CHARS),
-      peers: logins(j.peers).filter((l) => l !== owner),
+      alsoHere: alsoHere(
+        owner,
+        typeof j.me === "string" ? clean(j.me) : undefined,
+        logins(j.peers),
+      ),
     });
   }
   return { owned, joined };

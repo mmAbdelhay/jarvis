@@ -7,6 +7,7 @@ import type {
   WorkViewing,
 } from "../src/core/collab-work.js";
 import type { RendererApi } from "../src/ipc.js";
+import { watchContacts } from "./collab-contacts.js";
 import { renderWorkDiff } from "./work-diff.js";
 import { renderShareBanner, renderWorkViewer } from "./work-viewer.js";
 
@@ -39,6 +40,7 @@ type Api = Pick<
   | "onWork"
   | "onWorkViewing"
   | "collabContacts"
+  | "onCollab"
   | "collabProjects"
   | "listSessions"
   | "workspaceSnapshot"
@@ -429,11 +431,23 @@ export function renderWorkPanel(root: HTMLElement, api: Api): () => void {
 
   // ---- forms (built once, so typing survives updates) ------------------
 
-  const contactSelect = (): HTMLSelectElement =>
-    select(
-      contacts.filter((c) => c.state === "active").map((c) => [c.login, `@${c.displayLogin}`]),
-      "",
-    );
+  /** The forms' contact selects, refilled whenever the contact list changes. */
+  const contactSelects: HTMLSelectElement[] = [];
+  const contactOptions = (): Array<[string, string]> =>
+    contacts.filter((c) => c.state === "active").map((c) => [c.login, `@${c.displayLogin}`]);
+  const contactSelect = (): HTMLSelectElement => {
+    const s = select(contactOptions(), "");
+    contactSelects.push(s);
+    return s;
+  };
+  const refillContacts = (): void => {
+    const options = contactOptions();
+    for (const s of contactSelects) {
+      const previous = s.value;
+      s.replaceChildren(...select(options, "").childNodes);
+      s.value = options.some(([v]) => v === previous) ? previous : (options[0]?.[0] ?? "");
+    }
+  };
   const projectSelect = (): HTMLSelectElement =>
     select(
       projectKeys.map((p) => [p.key, p.name]),
@@ -544,16 +558,22 @@ export function renderWorkPanel(root: HTMLElement, api: Api): () => void {
 
   void (async () => {
     try {
-      contacts = await api.collabContacts();
       const projects = await api.collabProjects();
       projectKeys = projects.flatMap((p) =>
         p.key === undefined ? [] : [{ name: p.name, key: p.key }],
       );
     } catch {
-      // Forms stay empty; the cards still work.
+      // The project selects stay empty; the cards still work.
     }
     if (!disposed) buildForms();
   })();
+  // Read again on every collab push and when the panel comes into view: collab may not be ready
+  // at mount, and a contact added later must show up in the selects.
+  const stopContacts = watchContacts(root, api, (list) => {
+    if (disposed) return;
+    contacts = list;
+    refillContacts();
+  });
 
   api.onWork(apply);
   api.onWorkViewing((update) => applyViewing(update.viewing));
@@ -565,5 +585,6 @@ export function renderWorkPanel(root: HTMLElement, api: Api): () => void {
 
   return () => {
     disposed = true;
+    stopContacts();
   };
 }

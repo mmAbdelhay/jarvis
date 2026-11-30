@@ -71,3 +71,24 @@ describe("$() id contract", () => {
     expect(htmlSource).toMatch(new RegExp(`id="${id}"`));
   });
 });
+
+describe("index.html ids", () => {
+  // UI-4: the people chat once reused the Chat config section's id, so getElementById mounted
+  // it over that section and left its own card empty.
+  it("are unique", () => {
+    const ids = [...htmlSource.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]);
+    const dupes = ids.filter((id, i) => ids.indexOf(id) !== i);
+    expect(dupes).toEqual([]);
+  });
+
+  it("give every settings nav link its own section and its own label", () => {
+    const links = [
+      ...htmlSource.matchAll(/class="settings-nav-link[^"]*" href="#([^"]+)">([^<]+)</g),
+    ];
+    const targets = links.map((m) => m[1]);
+    const labels = links.map((m) => m[2]);
+    expect(new Set(targets).size).toBe(targets.length);
+    expect(new Set(labels).size).toBe(labels.length);
+    for (const target of targets) expect(htmlSource).toContain(`id="${target}"`);
+  });
+});

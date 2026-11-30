@@ -177,6 +177,10 @@ export type CoeditDeps = {
   notify(body: string): void;
   /** `coedit:update` to the renderer and phones. */
   push(status: CoeditStatus): void;
+  /** Opens `file` (relative to `root`) in this laptop's editor for `project`. Resolves false when
+   *  it can't (no such file in the checkout, the editor failed to start). The editor extension
+   *  binds a shared file opened under a session's root, so the open is enough to edit it live. */
+  openInEditor?(input: { project: string; root: string; file: string }): Promise<boolean>;
   fs?: CoeditFs;
   now?(): number;
   randomSid?(): string;
@@ -205,6 +209,8 @@ export type CoeditOwnedStatus = {
 export type CoeditJoinedStatus = {
   sid: string;
   owner: string;
+  /** This laptop's own login in the session, so a view can leave it out of "Also here". */
+  me: string;
   projectKey: string;
   files: string[];
   color: number;
@@ -249,6 +255,8 @@ export type InviteReason =
   | "self"
   | "already";
 
+export type OpenReason = "no-session" | "no-file" | "no-local-project" | "no-editor" | "failed";
+
 export type JoinReason =
   | "no-invitation"
   | "signed-out"
@@ -282,6 +290,11 @@ export type Coedit = {
   /** Participant: joins a session we were invited to (needs a local checkout of the project). */
   join(input: { sid: string }): Promise<{ ok: true } | { ok: false; reason: JoinReason }>;
   leave(input: { sid: string }): Promise<{ ok: boolean }>;
+  /** Opens one of a session's shared files in this laptop's editor (owner or participant). */
+  open(input: {
+    sid: string;
+    file: string;
+  }): Promise<{ ok: true } | { ok: false; reason: OpenReason }>;
   status(): CoeditStatus;
   editor(peer: EditorPeer): EditorHandle;
   close(): Promise<void>;
@@ -1997,6 +2010,7 @@ export function createCoedit(deps: CoeditDeps): Coedit {
         .map((j) => ({
           sid: j.sid,
           owner: j.owner,
+          me: j.me,
           projectKey: j.projectKey,
           files: [...j.files],
           color: j.color,
@@ -2294,6 +2308,39 @@ export function createCoedit(deps: CoeditDeps): Coedit {
       sendLink(j.ownerMbox, { t: "leave", sid });
       teardownJoined(j);
       return { ok: true };
+    },
+
+    async open({ sid, file }) {
+      let target: { project: string; root: string; files: readonly string[] } | undefined;
+      const o = owned.get(sid);
+      if (o !== undefined && !o.ended) {
+        target = { project: o.project, root: o.root, files: o.session.files };
+      } else {
+        const j = joinedSessions.get(sid);
+        if (j === undefined || j.state !== "joined") return { ok: false, reason: "no-session" };
+        if (!j.files.includes(file)) return { ok: false, reason: "no-file" };
+        let projects: CoeditProject[];
+        try {
+          projects = await deps.projects();
+        } catch {
+          projects = [];
+        }
+        const local = projects.find((p) => p.key === j.projectKey && p.path === j.root);
+        if (local === undefined) return { ok: false, reason: "no-local-project" };
+        target = { project: local.name, root: j.root, files: j.files };
+      }
+      if (!target.files.includes(file)) return { ok: false, reason: "no-file" };
+      if (deps.openInEditor === undefined) return { ok: false, reason: "no-editor" };
+      try {
+        const opened = await deps.openInEditor({
+          project: target.project,
+          root: target.root,
+          file,
+        });
+        return opened ? { ok: true } : { ok: false, reason: "failed" };
+      } catch {
+        return { ok: false, reason: "failed" };
+      }
     },
 
     status,

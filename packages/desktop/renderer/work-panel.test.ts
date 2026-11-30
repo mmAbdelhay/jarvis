@@ -42,6 +42,7 @@ function fakeApi(
 ) {
   let listener: (s: WorkSnapshot) => void = () => {};
   let viewingListener: (u: { viewing: WorkViewing[] }) => void = () => {};
+  let collabListener: (u: unknown) => void = () => {};
   const snap: WorkSnapshot = { cards: [], outgoing: [], shares: [], viewing: [], ...initial };
   const ok = async () => ({ ok: true as const });
   const api = {
@@ -62,7 +63,10 @@ function fakeApi(
     onWorkViewing: vi.fn((cb: (u: { viewing: WorkViewing[] }) => void) => {
       viewingListener = cb;
     }),
-    collabContacts: vi.fn(async () => [bob]),
+    collabContacts: vi.fn(async (): Promise<Contact[]> => [bob]),
+    onCollab: vi.fn((cb: (u: unknown) => void) => {
+      collabListener = cb;
+    }),
     collabProjects: vi.fn(async () => [{ name: "app", key: "github.com/acme/app" }]),
     listSessions: vi.fn(async () => [
       { id: "s-1", project: "app", state: "running" },
@@ -77,6 +81,7 @@ function fakeApi(
     api,
     push: (s: WorkSnapshot) => listener(s),
     pushViewing: (v: WorkViewing[]) => viewingListener({ viewing: v }),
+    pushCollab: (u: unknown) => collabListener(u),
   };
 }
 
@@ -90,13 +95,39 @@ async function mount(
   bodies: Record<string, Omit<WorkBody, "id">> = { "card-1": { text: XSS } },
 ) {
   const root = document.createElement("section");
-  const { api, push, pushViewing } = fakeApi(initial, viewing, bodies);
+  const { api, push, pushViewing, pushCollab } = fakeApi(initial, viewing, bodies);
   renderWorkPanel(root, api as never);
   for (let i = 0; i < 4; i++) await settle();
-  return { root, api, push, pushViewing };
+  return { root, api, push, pushViewing, pushCollab };
 }
 
 describe("renderWorkPanel", () => {
+  it("fills the contact selects once collab is ready, keeping a picked contact", async () => {
+    const root = document.createElement("section");
+    const { api, pushCollab } = fakeApi();
+    api.collabContacts.mockResolvedValueOnce([]);
+    renderWorkPanel(root, api as never);
+    for (let i = 0; i < 4; i++) await settle();
+    const selects = () =>
+      [...root.querySelectorAll<HTMLSelectElement>(".work-form select.work-select")].filter((s) =>
+        [...s.options].some((o) => o.value === "bob" || o.value === "sara"),
+      );
+    expect(root.querySelector('option[value="bob"]')).toBeNull();
+    // A status push (collab became ready): the list is read again.
+    pushCollab({ state: "signed-in", login: "me" });
+    for (let i = 0; i < 4; i++) await settle();
+    expect(selects()).toHaveLength(3);
+    expect(selects()[0]?.value).toBe("bob");
+    // A push carrying the list is used as is; the picked contact stays picked.
+    const sara: Contact = { ...bob, login: "sara", displayLogin: "Sara", mbox: "mbox-sara" };
+    const first = selects()[0] as HTMLSelectElement;
+    pushCollab({ contacts: [bob, sara] });
+    first.value = "sara";
+    pushCollab({ contacts: [sara, bob] });
+    expect(first.value).toBe("sara");
+    expect([...first.options].map((o) => o.textContent)).toEqual(["@Sara", "@Bob"]);
+  });
+
   it("shows a pending message as text and approves or rejects it", async () => {
     const { root, api } = await mount({ cards: [card({})] });
     expect(root.querySelector("img")).toBeNull();

@@ -326,6 +326,34 @@ async function joined() {
   return s;
 }
 
+describe("coedit host: open", () => {
+  it("opens only the session's files, in the owner's project, and reports a failed open", async () => {
+    const calls: { project: string; root: string; file: string }[] = [];
+    let ok = true;
+    const { c, sid } = await started({
+      openInEditor: async (input) => {
+        calls.push(input);
+        return ok;
+      },
+    });
+    expect(await c.open({ sid, file: "src/a.ts" })).toEqual({ ok: true });
+    expect(calls).toEqual([{ project: "repo", root, file: "src/a.ts" }]);
+    expect(await c.open({ sid, file: "../outside.ts" })).toEqual({ ok: false, reason: "no-file" });
+    expect(await c.open({ sid: "nope", file: "src/a.ts" })).toEqual({
+      ok: false,
+      reason: "no-session",
+    });
+    ok = false;
+    expect(await c.open({ sid, file: "src/b.ts" })).toEqual({ ok: false, reason: "failed" });
+    expect(calls).toHaveLength(2);
+  });
+
+  it("says there is no editor when none is wired", async () => {
+    const { c, sid } = await started();
+    expect(await c.open({ sid, file: "src/a.ts" })).toEqual({ ok: false, reason: "no-editor" });
+  });
+});
+
 describe("coedit host: invite and join", () => {
   it("refuses to invite a contact without live-edit", async () => {
     const { c, sid } = await started();
@@ -814,6 +842,23 @@ describe("coedit participant", () => {
     alice.roleChanged("bob");
     await vi.waitFor(() => expect(bob.status().joined).toEqual([]));
     expect(alice.status().owned[0]?.participants).toEqual([]);
+  });
+
+  it("opens a shared file in its own editor under the local checkout (UX-6)", async () => {
+    const opened: { project: string; root: string; file: string }[] = [];
+    const { bob, sid } = await pair({
+      openInEditor: async (input) => {
+        opened.push(input);
+        return true;
+      },
+    });
+    expect(await bob.open({ sid, file: "src/a.ts" })).toEqual({ ok: false, reason: "no-session" });
+    await bob.join({ sid });
+    await vi.waitFor(() => expect(bob.status().joined[0]?.ready).toBe(true));
+    expect(bob.status().joined[0]?.me).toBe("bob");
+    expect(await bob.open({ sid, file: "src/other.ts" })).toEqual({ ok: false, reason: "no-file" });
+    expect(await bob.open({ sid, file: "src/a.ts" })).toEqual({ ok: true });
+    expect(opened).toEqual([{ project: "mine", root: bobRoot, file: "src/a.ts" }]);
   });
 
   it("leaves on request", async () => {

@@ -238,6 +238,7 @@ function stubJarvis(overrides: Partial<RendererApi>): RendererApi {
     coeditEnd: vi.fn(async () => ({ ok: true })),
     coeditJoin: vi.fn(async () => ({ ok: true as const })),
     coeditLeave: vi.fn(async () => ({ ok: true })),
+    coeditOpen: vi.fn(async () => ({ ok: true as const })),
     onCoedit: vi.fn(),
     workCards: vi.fn(async () => ({ cards: [], outgoing: [], shares: [], viewing: [] })),
     workApprove: vi.fn(async () => ({ ok: true as const })),

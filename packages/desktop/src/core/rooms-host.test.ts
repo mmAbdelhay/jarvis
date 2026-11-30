@@ -226,6 +226,17 @@ describe("rooms host", () => {
     expect(host.port()).toBeUndefined();
   });
 
+  it("fires members-changed on a join and on a revoke", async () => {
+    store.upsertContact(contact({ [KEY]: "agent-chat" }));
+    const host = make();
+    const seen: string[] = [];
+    host.onMembersChanged((key) => seen.push(key));
+    await host.handleJoin(contact({}), KEY);
+    expect(seen).toEqual([KEY]);
+    await host.revoke("gaber", KEY);
+    expect(seen).toEqual([KEY, KEY]);
+  });
+
   it("revokes: the token gets 401 and revoked fires", async () => {
     store.upsertContact(contact({ [KEY]: "agent-chat" }));
     const host = make();

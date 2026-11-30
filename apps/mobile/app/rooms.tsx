@@ -92,7 +92,11 @@ function RoomsScreen() {
   const agent = t(language, "rooms.agent");
   const draft = view.draft;
   const name = (sender: string): string =>
-    sel === undefined ? sender : displayName(sender, sel.host, remoteMe, me, view.people, agent);
+    sel === undefined
+      ? sender
+      : displayName(sender, sel.host, remoteMe, me, view.people, agent, (login) =>
+          t(language, "rooms.hostAgent", { login }),
+        );
 
   return (
     <ScrollView
@@ -127,7 +131,9 @@ function RoomsScreen() {
                 <>
                   <Text style={styles.sectionTitle}>
                     {t(language, "rooms.hostedByMe")} ·{" "}
-                    {t(language, "rooms.members", { count: String(p.hosted.members) })}
+                    {t(language, p.hosted.members === 1 ? "rooms.member" : "rooms.members", {
+                      count: String(p.hosted.members),
+                    })}
                   </Text>
                   {p.hosted.rooms.length === 0 && (
                     <Text style={styles.meta}>{t(language, "rooms.noRooms")}</Text>

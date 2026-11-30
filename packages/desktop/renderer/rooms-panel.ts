@@ -7,6 +7,7 @@ import type {
   RoomsUpdate,
 } from "../src/core/rooms-remote.js";
 import type { RendererApi } from "../src/ipc.js";
+import { watchContacts } from "./collab-contacts.js";
 
 // The Rooms panel (A2 Task 2): each project's rooms, hosted here or joined on a contact's
 // Jarvis, the selected room's messages and task board, and a "post as me" box.
@@ -27,6 +28,7 @@ type Api = Pick<
   | "roomsLeave"
   | "collabContacts"
   | "onRooms"
+  | "onCollab"
 >;
 
 const DROP_PATTERN = /[\u{061C}\u{200B}-\u{200F}\u{202A}-\u{202E}\u{2060}-\u{2069}\u{FEFF}]/gu;
@@ -52,9 +54,10 @@ function body(raw: string): string {
   return raw.replace(DROP_PATTERN, "").replace(BODY_CONTROLS, "");
 }
 
-/** R-A2-1 names: `host.user` is the hosting Jarvis's person; a contact's person and agent are
- *  resolved by the daemon (memberName(), which may hash) into `people`. `host` is set when
- *  viewing a contact's room; `me` is our person's member name there. Anything else shows raw. */
+/** R-A2-1 names: `host.user` is the hosting Jarvis's person and `host.<agent>` its agents; a
+ *  contact's person and agent are resolved by the daemon (memberName(), which may hash) into
+ *  `people`. `host` is set when viewing a contact's room (its members then read `@host` and
+ *  `@host's agent`); `me` is our person's member name there. Anything else shows raw. */
 export function displayName(
   sender: string,
   host: string | undefined,
@@ -63,6 +66,8 @@ export function displayName(
 ): string {
   if (me !== undefined && sender === me) return "me";
   if (sender === "host.user") return host === undefined ? "me" : `@${line(host, 40)}`;
+  // A login never contains a dot, so only the host's own agents are named `host.<id>`.
+  if (host !== undefined && sender.startsWith("host.")) return `@${line(host, 40)}'s agent`;
   const p = people.find((x) => x.name === sender);
   if (p !== undefined) {
     const who = `@${line(p.login, 40)}`;
@@ -211,7 +216,7 @@ export function renderRoomsPanel(root: HTMLElement, api: Api): () => void {
       if (hosted.length === 0) children.push(el("span", "settings-note", "No rooms yet."));
       const members = e.hosted?.members.length ?? 0;
       for (const r of hosted) {
-        const meta = `${members} members · last msg ${ago(r.lastActivity)}`;
+        const meta = `${members} member${members === 1 ? "" : "s"} · last msg ${ago(r.lastActivity)}`;
         children.push(
           roomRow({ projectKey: e.key, roomId: r.id, title: r.title }, meta, r.closed !== null),
         );
@@ -458,13 +463,13 @@ export function renderRoomsPanel(root: HTMLElement, api: Api): () => void {
     .roomsList()
     .then(apply)
     .catch(() => fail("Couldn't read rooms."));
-  api
-    .collabContacts()
-    .then((list) => {
-      contacts = list;
-      render();
-    })
-    .catch(() => undefined);
+  // Contacts are read again on every collab push and whenever the panel comes into view: at
+  // startup collab may not be ready yet, and a contact added later must get its Join button.
+  const stopContacts = watchContacts(root, api, (list) => {
+    if (disposed) return;
+    contacts = list;
+    render();
+  });
 
   // No socket to the room: the selected room is read again every few seconds while visible.
   const timer = setInterval(() => {
@@ -480,6 +485,7 @@ export function renderRoomsPanel(root: HTMLElement, api: Api): () => void {
 
   return () => {
     disposed = true;
+    stopContacts();
     clearInterval(timer);
   };
 }

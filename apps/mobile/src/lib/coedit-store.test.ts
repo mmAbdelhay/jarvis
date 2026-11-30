@@ -147,8 +147,33 @@ describe("createCoeditStore", () => {
       },
     ]);
     expect(s.joined).toEqual([
-      { sid: "s2", owner: "alice", project: "github.com/a/lib", peers: [] },
+      { sid: "s2", owner: "alice", project: "github.com/a/lib", alsoHere: ["alice"] },
     ]);
+  });
+
+  it("lists the owner and other participants as also here, never this laptop (UI-5)", async () => {
+    const { store, socket } = await openLoaded();
+    await push(socket, {
+      owned: [],
+      joined: [
+        {
+          sid: "s2",
+          owner: "alice",
+          me: "bob",
+          projectKey: "github.com/a/lib",
+          files: [],
+          color: 1,
+          peers: [
+            { login: "Bob", color: 1 },
+            { login: "alice", color: 0 },
+            { login: "carol", color: 2 },
+          ],
+          ready: true,
+        },
+      ],
+      invitations: [],
+    });
+    expect(store.get().joined[0]?.alsoHere).toEqual(["alice", "carol"]);
   });
 
   it("follows pushes and ignores malformed ones", async () => {

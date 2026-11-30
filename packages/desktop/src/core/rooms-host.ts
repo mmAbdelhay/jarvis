@@ -101,6 +101,9 @@ export type RoomsHost = {
    *  ignored. Note (C0b): a contact's key rotation does NOT revoke room membership; the tunnel
    *  streams end when the link closes, and the member token stays valid for the next link. */
   onRevoked(listener: (login: string, projectKey: string) => void): () => void;
+  /** Fired after a contact joined a project's team or its members were removed, so the hosted
+   *  room list (its member count) can be pushed again. A throwing listener is ignored. */
+  onMembersChanged(listener: (projectKey: string) => void): () => void;
   /** Starts the server when any team is stored (so tokens and rooms survive a restart); no-op
    *  otherwise or when rooms are off. */
   warm(): Promise<void>;
@@ -154,6 +157,7 @@ const CONTACT_USER = "user";
 
 export function createRoomsHost(deps: RoomsHostDeps): RoomsHost {
   const listeners = new Set<(login: string, projectKey: string) => void>();
+  const memberListeners = new Set<(projectKey: string) => void>();
   let starting: Promise<PartylineLike> | undefined;
   let running: PartylineLike | undefined;
   let closed = false;
@@ -175,6 +179,18 @@ export function createRoomsHost(deps: RoomsHostDeps): RoomsHost {
       } catch (error) {
         log(
           `rooms: a revoked listener failed: ${error instanceof Error ? error.message : "error"}`,
+        );
+      }
+    }
+  }
+
+  function membersChanged(projectKey: string): void {
+    for (const l of memberListeners) {
+      try {
+        l(projectKey);
+      } catch (error) {
+        log(
+          `rooms: a members listener failed: ${error instanceof Error ? error.message : "error"}`,
         );
       }
     }
@@ -211,6 +227,12 @@ export function createRoomsHost(deps: RoomsHostDeps): RoomsHost {
       }
     }
     for (const [login, project] of revoked.values()) emit(login, project);
+    const touched = new Set<string>();
+    for (const m of doomed) {
+      const project = teamKeys.get(m.team);
+      if (project !== undefined) touched.add(project);
+    }
+    for (const project of touched) membersChanged(project);
   }
 
   /** Stored contact members that no longer have the right to be there. */
@@ -363,6 +385,7 @@ export function createRoomsHost(deps: RoomsHostDeps): RoomsHost {
         CONTACT_AGENT,
       );
       const user = member(pl, team, memberName(current.login, CONTACT_USER), login, CONTACT_USER);
+      membersChanged(projectKey);
       return { ok: true, team, members: [agent, user] };
     },
 
@@ -420,6 +443,11 @@ export function createRoomsHost(deps: RoomsHostDeps): RoomsHost {
     onRevoked(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
+    },
+
+    onMembersChanged(listener) {
+      memberListeners.add(listener);
+      return () => memberListeners.delete(listener);
     },
 
     async warm() {

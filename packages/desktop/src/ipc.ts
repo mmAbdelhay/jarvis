@@ -36,7 +36,13 @@ import type { IncomingRequest, Presence } from "./core/collab-peer.js";
 import type { CallEvent, CallOk, CallResult, CallStatus } from "./core/collab-calls.js";
 import type { MediaKinds, ScreenSource } from "./call-media.js";
 import type { AcceptResult, CollabStatus, CollabUpdate } from "./core/collab-service.js";
-import type { CoeditStatus, InviteReason, JoinReason, StartResult } from "./core/collab-coedit.js";
+import type {
+  CoeditStatus,
+  InviteReason,
+  JoinReason,
+  OpenReason,
+  StartResult,
+} from "./core/collab-coedit.js";
 import type {
   WorkBody,
   WorkResult,
@@ -938,6 +944,11 @@ export type RendererApi = {
   coeditEnd(input: { sid: string }): Promise<{ ok: boolean }>;
   coeditJoin(input: { sid: string }): Promise<{ ok: true } | { ok: false; reason: JoinReason }>;
   coeditLeave(input: { sid: string }): Promise<{ ok: boolean }>;
+  /** Opens a shared file in this laptop's editor (desktop-only). */
+  coeditOpen(input: {
+    sid: string;
+    file: string;
+  }): Promise<{ ok: true } | { ok: false; reason: OpenReason }>;
   onCoedit(cb: (update: CoeditStatus) => void): void;
   /** B3, working together. Cards, approve/reject and sendReply reach a paired phone;
    *  sendMessage, editing a diff and starting a share are desktop-only. */
@@ -2223,7 +2234,7 @@ function vscodeRemoteUri(filePath: string): string {
  * directory, and there is nothing further this code needs to do either
  * way.
  */
-function withOpenFilePayload(baseUrl: string, filePath: string): string {
+export function withOpenFilePayload(baseUrl: string, filePath: string): string {
   const payload = JSON.stringify([["openFile", vscodeRemoteUri(filePath)]]);
   const joiner = baseUrl.includes("?") ? "&" : "?";
   return `${baseUrl}${joiner}payload=${encodeURIComponent(payload)}`;

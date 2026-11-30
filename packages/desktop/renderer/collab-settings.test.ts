@@ -313,18 +313,35 @@ describe("contacts", () => {
     expect(root.textContent).toContain("@Gaber");
     expect(root.textContent).toContain("pending — waiting for them");
     expect(root.textContent).toContain("connected");
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     const remove = [...root.querySelectorAll("button")].find((b) => b.textContent === "Remove");
     remove?.click();
+    expect(confirm).toHaveBeenLastCalledWith("Remove @Gaber from your contacts?");
     expect(api.collabRemoveContact).toHaveBeenCalledWith({ login: "gaber" });
     const block = [...root.querySelectorAll("button")].find((b) => b.textContent === "Block");
     block?.click();
+    expect(confirm).toHaveBeenLastCalledWith(
+      "Block @Gaber? They won't be able to message, call or join your rooms.",
+    );
     expect(api.collabBlock).toHaveBeenCalledWith({ login: "gaber" });
+  });
+
+  it("does nothing when Remove or Block is not confirmed (UX-7)", async () => {
+    const { api } = await mount(signedIn, [contact()]);
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    button("Remove").click();
+    button("Block").click();
+    await flush();
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(api.collabRemoveContact).not.toHaveBeenCalled();
+    expect(api.collabBlock).not.toHaveBeenCalled();
   });
 
   it("sanitises a contact's name and shows an inline error on a rejected remove", async () => {
     const { api } = await mount(signedIn, [contact({ name: "A‮B" })]);
     expect(root.textContent).not.toContain("‮");
     api.collabRemoveContact.mockRejectedValueOnce(new Error("x"));
+    vi.spyOn(window, "confirm").mockReturnValue(true);
     button("Remove").click();
     await flush();
     expect(root.textContent).toContain("Couldn't update that contact");
