@@ -277,6 +277,21 @@ describe("parseCoeditStatus", () => {
     expect(s?.owned[0]?.participants).toEqual([{ login: "bob", state: "joined" }]);
   });
 
+  it("reads invitations, dropping malformed ones; older laptops send none", () => {
+    const s = parseCoeditStatus({
+      owned: [],
+      joined: [],
+      invitations: [
+        { sid: "s9", owner: "al\u200Bice", projectKey: "shared", files: ["a", "b"], expiresAt: 9 },
+        { sid: "s8", owner: 3, projectKey: "x", files: [], expiresAt: 1 },
+      ],
+    });
+    expect(s?.invitations).toEqual([
+      { sid: "s9", owner: "alice", project: "shared", files: 2, expiresAt: 9 },
+    ]);
+    expect(parseCoeditStatus({ owned: [], joined: [] })?.invitations).toEqual([]);
+  });
+
   it("caps list lengths", () => {
     const many = Array.from({ length: 50 }, (_, i) => ({
       sid: `s${i}`,

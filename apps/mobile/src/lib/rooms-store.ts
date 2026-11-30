@@ -448,6 +448,8 @@ export function createRoomsStore(deps: {
     async post(text) {
       const sel = state.selected;
       if (sel === undefined || state.posting || text.trim() === "") return false;
+      // Read-only while the host is offline or refuses this laptop: nothing is sent.
+      if (state.status !== "ready") return false;
       if (text.length > MAX_POST) {
         setState({ postError: "rooms.err.tooLong", postDetail: undefined });
         return false;

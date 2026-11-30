@@ -26,7 +26,16 @@ export const theme = {
     danger: "#FF6B6B",
     selected: "#1E2433",
     disabledDot: "#3A4152",
+    // Collab boards (design/collab/Phone-*.dc.html).
+    successQuiet: "#143226",
+    scrim: "rgba(7, 9, 14, 0.75)",
   },
+  /** Avatar tints (background, initials), picked per login by collab-ui tintFor. */
+  avatarTints: [
+    { bg: "#173A31", fg: "#7FE0C0" },
+    { bg: "#30264A", fg: "#C9B0FF" },
+    { bg: "#3D2C1C", fg: "#F2BD8C" },
+  ],
   spacing: { xs: 4, sm: 8, md: 14, lg: 20, xl: 32, gutter: 20, section: 18 },
   radius: {
     sm: 10,

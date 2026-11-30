@@ -18,7 +18,19 @@ export type CoeditOwnedView = {
 };
 /** `alsoHere`: the owner and the other participants, never this laptop's own login. */
 export type CoeditJoinedView = { sid: string; owner: string; project: string; alsoHere: string[] };
-export type CoeditView = { owned: CoeditOwnedView[]; joined: CoeditJoinedView[] };
+/** An invitation to someone else's live session. Joining stays on the laptop (desktop-only). */
+export type CoeditInvitationView = {
+  sid: string;
+  owner: string;
+  project: string;
+  files: number;
+  expiresAt: number;
+};
+export type CoeditView = {
+  owned: CoeditOwnedView[];
+  joined: CoeditJoinedView[];
+  invitations: CoeditInvitationView[];
+};
 
 export type CoeditState = CoeditView & {
   /** False until the laptop answered coedit:status (an older laptop never does). */
@@ -115,7 +127,26 @@ export function parseCoeditStatus(v: unknown): CoeditView | undefined {
       ),
     });
   }
-  return { owned, joined };
+  // Older laptops send no invitations; a malformed one is dropped, not the whole status.
+  const invitations: CoeditInvitationView[] = [];
+  for (const i of Array.isArray(v.invitations) ? v.invitations.slice(0, MAX_SESSIONS) : []) {
+    if (
+      !isRecord(i) ||
+      !isSid(i.sid) ||
+      typeof i.owner !== "string" ||
+      typeof i.projectKey !== "string" ||
+      typeof i.expiresAt !== "number"
+    )
+      continue;
+    invitations.push({
+      sid: i.sid,
+      owner: clean(i.owner),
+      project: clean(i.projectKey, MAX_LABEL_CHARS),
+      files: Array.isArray(i.files) ? i.files.length : 0,
+      expiresAt: i.expiresAt,
+    });
+  }
+  return { owned, joined, invitations };
 }
 
 export function createCoeditStore(deps: {
@@ -123,7 +154,13 @@ export function createCoeditStore(deps: {
   appState?: AppStateLike;
 }): CoeditStore {
   const listeners = new Set<(state: CoeditState) => void>();
-  let state: CoeditState = { owned: [], joined: [], available: false, ending: [] };
+  let state: CoeditState = {
+    owned: [],
+    joined: [],
+    invitations: [],
+    available: false,
+    ending: [],
+  };
   let visible = false;
   let attached = false;
   let generation = 0;

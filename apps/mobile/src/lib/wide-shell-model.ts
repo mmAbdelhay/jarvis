@@ -11,12 +11,13 @@ import { formatPercent } from "./format";
 import type { Language } from "./i18n";
 import { t } from "./i18n";
 
-export type WideNavKey = "dashboard" | "sessions" | "workspace" | "voice" | "settings";
+export type WideNavKey = "dashboard" | "people" | "sessions" | "workspace" | "voice" | "settings";
 
 export type WideNavItem = { key: WideNavKey; label: string; href: string };
 
 const NAV_ORDER: readonly WideNavKey[] = [
   "dashboard",
+  "people",
   "sessions",
   "workspace",
   "voice",
@@ -34,6 +35,13 @@ const SECTION_OF: Record<string, WideNavKey> = {
   dashboard: "dashboard",
   history: "dashboard",
   transcript: "dashboard",
+  people: "people",
+  chat: "people",
+  inbox: "people",
+  rooms: "people",
+  call: "people",
+  collab: "people",
+  work: "people",
   sessions: "sessions",
   session: "sessions",
   workspace: "workspace",

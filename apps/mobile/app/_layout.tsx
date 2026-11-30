@@ -414,8 +414,8 @@ export default function RootLayout() {
                 <Stack.Screen
                   name="chat"
                   options={{
-                    // Wide: drawn inside the shell with its own panel header.
-                    headerShown: !wide,
+                    // The chat draws its own header (Phone-Chat board); wide: its panel's.
+                    headerShown: false,
                     animation: wide ? "none" : "default",
                     headerTitle: t(language, "chat.title"),
                     headerStyle: { backgroundColor: theme.colors.background },
@@ -423,10 +423,21 @@ export default function RootLayout() {
                   }}
                 />
                 <Stack.Screen
+                  name="inbox"
+                  options={{
+                    // Draws its own header (Phone boards) with a back button; wide: its panel's.
+                    headerShown: false,
+                    animation: wide ? "none" : "default",
+                    headerTitle: t(language, "inbox.title"),
+                    headerStyle: { backgroundColor: theme.colors.background },
+                    headerTintColor: theme.colors.text,
+                  }}
+                />
+                <Stack.Screen
                   name="rooms"
                   options={{
-                    // Wide: drawn inside the shell with its own panel header.
-                    headerShown: !wide,
+                    // Draws its own header (Phone boards) with a back button; wide: its panel's.
+                    headerShown: false,
                     animation: wide ? "none" : "default",
                     headerTitle: t(language, "rooms.title"),
                     headerStyle: { backgroundColor: theme.colors.background },

@@ -221,6 +221,12 @@ describe("createWorkStore", () => {
     expect(reqs(socket, "work:cards")).toHaveLength(2);
   });
 
+  it("never sends confirmSensitive: sensitive edits are applied on the laptop", () => {
+    const { socket, store } = openStore();
+    void store.approve("c1");
+    expect(reqs(socket, "work:approve").map((r) => r.a)).toEqual([[{ id: "c1" }]]);
+  });
+
   it("rejects and stops a share by id", async () => {
     const { socket, store } = openStore();
     void store.reject("c2");
