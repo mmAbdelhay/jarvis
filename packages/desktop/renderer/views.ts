@@ -59,9 +59,23 @@ export function showView(name: ViewName): void {
   syncHostedView();
 }
 
+/**
+ * Modal DOM that must be seen over the hosted view (the Add person dialog, the Inbox sheet).
+ * Each holds the view hidden while it is open; closing releases only its own hold.
+ */
+const overlayHolds = new Set<string>();
+
+export function setHostedOverlay(name: string, open: boolean): void {
+  if (open) overlayHolds.add(name);
+  else overlayHolds.delete(name);
+  syncHostedView();
+}
+
 export function syncHostedView(): void {
   // Optional-chained: several renderer test harnesses run with no bridge at
   // all, and a route change must not throw there.
   const historyOpen = document.getElementById("history-overlay")?.hasAttribute("hidden") === false;
-  void window.jarvis?.setWorkspaceVisible?.(view === "workspace" && !historyOpen);
+  void window.jarvis?.setWorkspaceVisible?.(
+    view === "workspace" && !historyOpen && overlayHolds.size === 0,
+  );
 }

@@ -34,7 +34,8 @@ export type ChordAction =
   | "focusPrev"
   | "focusNext"
   | "sendRequest"
-  | "saveRequest";
+  | "saveRequest"
+  | "inbox";
 
 /** A chord a caller can ask for a label of, including the two the main
  *  process owns — the voice hotkeys are registered by globalShortcut, not
@@ -154,6 +155,12 @@ const BINDINGS: Record<LabelledChord, Binding> = {
     darwin: { key: "s", meta: true },
     linux: { key: "s", ctrl: true },
     label: { darwin: "⌘S", linux: "Ctrl+S" },
+  },
+  // The collab Inbox sheet, from anywhere in the window (mounted in app.ts, not a pane).
+  inbox: {
+    darwin: { key: "a", meta: true, shift: true },
+    linux: { key: "a", ctrl: true, shift: true },
+    label: { darwin: "⌘⇧A", linux: "Ctrl+Shift+A" },
   },
   // Registered by the main process with globalShortcut, never matched here —
   // but advertised in the Dashboard hint, the mic button's label and the

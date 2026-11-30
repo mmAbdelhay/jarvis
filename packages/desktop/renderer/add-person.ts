@@ -1,0 +1,438 @@
+// The Add person dialog (design/collab/Add-Person.dc.html): invite someone on the left, paste an
+// invite on the right. Mounted ONCE (a scrim on <body>) and opened/closed; it never remounts.
+//
+// A pasted invite and the name inside it come from another person: textContent only, logins in
+// <bdi>, and the exact text that was previewed is what gets accepted. The QR code and the
+// "Starting role" row on the board have no backend and are left out.
+import type { RendererApi } from "../src/ipc.js";
+import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
+import { cleanText } from "./chat-panel.js";
+import { avatar, bdi } from "./collab-ui.js";
+import { icon } from "./collab-icons.js";
+import { createModal, rebuildKeepFocus } from "./collab-modal.js";
+import { btn, el } from "./people-shared.js";
+
+export type AddPersonApi = Pick<
+  RendererApi,
+  "collabCreateInvite" | "collabPreviewInvite" | "collabAcceptInvite"
+>;
+export type AddPerson = {
+  /** `create` focuses the left side, `paste` the right. */
+  open(focus?: "create" | "paste"): void;
+  close(): void;
+  isOpen(): boolean;
+};
+
+const T = () => MESSAGES.addPersonUi(PRIMARY_LANGUAGE);
+/** 1 hour, 24 hours, 7 days: collabCreateInvite takes fractional days (0 < ttl <= 30). */
+const EXPIRY_DAYS = [1 / 24, 1, 7] as const;
+const DEFAULT_EXPIRY = 2;
+const CHECK_DELAY_MS = 250;
+const COPIED_MS = 1500;
+
+type Preview =
+  | { kind: "idle" }
+  | { kind: "checking" }
+  | {
+      kind: "ok";
+      uri: string;
+      login: string;
+      name: string | undefined;
+      fp: string;
+      exp: number;
+    }
+  | { kind: "failed"; text: string }
+  | { kind: "sent"; who: string; connected: boolean };
+
+/** `SHA256:Hn2c…7aLp`: the head and tail are enough to recognise a key by eye. */
+function shortFp(fp: string): string {
+  return fp.length <= 20 ? fp : `${fp.slice(0, 14)}…${fp.slice(-4)}`;
+}
+
+/** A login the invite claims (best effort, display only) for the "@login" in a failure. */
+function claimedLogin(uri: string): string {
+  try {
+    const body = uri.slice(uri.indexOf("#") + 1).split(".")[0] ?? "";
+    const parsed: unknown = JSON.parse(atob(body.replace(/-/g, "+").replace(/_/g, "/")));
+    if (typeof parsed === "object" && parsed !== null && "login" in parsed) {
+      const login = (parsed as { login: unknown }).login;
+      if (
+        typeof login === "string" &&
+        /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/.test(login)
+      ) {
+        return `@${login}`;
+      }
+    }
+  } catch {
+    // Unreadable: the generic wording below.
+  }
+  return "that person";
+}
+
+const when = (ms: number): string =>
+  new Date(ms).toLocaleString([], {
+    day: "numeric",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
+
+export function mountAddPerson(api: AddPersonApi): AddPerson {
+  const scrim = el("div", "addp-scrim");
+  scrim.hidden = true;
+  const dialog = el("section", "addp");
+  dialog.setAttribute("aria-labelledby", "addp-title");
+  scrim.append(dialog);
+  document.body.append(scrim);
+
+  let expiryIdx = DEFAULT_EXPIRY;
+  let invite: { uri: string; exp: number } | undefined;
+  let leftError: string | undefined;
+  let copied = false;
+  let copiedTimer: ReturnType<typeof setTimeout> | undefined;
+  let preview: Preview = { kind: "idle" };
+  let busy = false;
+  let createSeq = 0;
+  let checkSeq = 0;
+  let checkTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const input = el("input", "addp-input mono collab-control");
+  input.type = "text";
+  input.autocomplete = "off";
+  input.spellcheck = false;
+  input.id = "addp-paste";
+  input.placeholder = T().pastePlaceholder;
+
+  const left = el("div", "addp-col");
+  const right = el("div", "addp-col");
+  let copyButton: HTMLButtonElement | undefined;
+
+  const modal = createModal({
+    host: scrim,
+    dialog,
+    hostKey: "add-person",
+    onClose: () => {
+      // Late answers for a closed dialog are dropped by their sequence number.
+      createSeq++;
+      checkSeq++;
+      clearTimeout(checkTimer);
+      clearTimeout(copiedTimer);
+    },
+    fallbackFocus: () => document.getElementById("nav-people"),
+  });
+
+  const copyText = async (text: string, onError: (message: string) => void): Promise<boolean> => {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      onError(T().copyFailed);
+      return false;
+    }
+  };
+
+  // --- left: create ---------------------------------------------------------------------------
+  const create = (): void => {
+    const seq = ++createSeq;
+    invite = undefined;
+    leftError = undefined;
+    renderLeft();
+    api
+      .collabCreateInvite({ ttlDays: EXPIRY_DAYS[expiryIdx] ?? 7 })
+      .then(
+        (made) => {
+          if (seq !== createSeq) return;
+          invite = made;
+        },
+        () => {
+          if (seq !== createSeq) return;
+          leftError = T().createFailed;
+        },
+      )
+      .finally(() => {
+        if (seq === createSeq) renderLeft();
+      });
+  };
+
+  function renderLeft(): void {
+    const t = T();
+    const head = el("div");
+    head.append(el("div", "addp-lbl", t.inviteHeading), el("div", "addp-sub", t.inviteBody));
+
+    const seg = el("div", "addp-seg");
+    seg.setAttribute("role", "radiogroup");
+    seg.setAttribute("aria-label", t.expiryAria);
+    t.expiry.forEach((label, i) => {
+      const b = el("button", `addp-seg-btn${i === expiryIdx ? " addp-seg-btn--on" : ""}`, label);
+      b.type = "button";
+      b.dataset["k"] = `seg${i}`;
+      b.setAttribute("role", "radio");
+      b.setAttribute("aria-checked", String(i === expiryIdx));
+      b.addEventListener("click", () => {
+        if (i === expiryIdx) return;
+        expiryIdx = i;
+        create();
+      });
+      seg.append(b);
+    });
+    const expiry = el("div", "addp-field-group");
+    expiry.append(el("span", "addp-field-label", t.expiryLabel), seg);
+
+    const link = el("div", "addp-link");
+    link.textContent = invite?.uri ?? (leftError === undefined ? t.creating : "");
+    if (invite !== undefined) link.title = invite.uri;
+    link.setAttribute("aria-label", t.linkAria);
+    const field = el("div", "addp-field");
+    field.append(link);
+
+    const uri = invite?.uri;
+    copyButton = btn(
+      "",
+      () => {
+        if (uri === undefined) return;
+        void copyText(uri, (m) => {
+          leftError = m;
+          renderLeft();
+        }).then((ok) => {
+          if (!ok) return;
+          copied = true;
+          leftError = undefined;
+          renderLeft();
+          clearTimeout(copiedTimer);
+          copiedTimer = setTimeout(() => {
+            copied = false;
+            if (modal.isOpen()) renderLeft();
+          }, COPIED_MS);
+        });
+      },
+      "people-btn people-btn--pri addp-wide",
+    );
+    copyButton.dataset["k"] = "copy";
+    copyButton.append(icon("copy", 15), copied ? t.copied : t.copyLink);
+    copyButton.disabled = uri === undefined;
+
+    const note = el("span", "addp-note");
+    if (invite !== undefined) {
+      const [before = "", after = ""] = t.signedNote("\u0000").split("\u0000");
+      note.append(before, el("span", "mono", when(invite.exp)), after);
+    }
+    const box = el("div", "addp-linkbox");
+    box.append(field, copyButton, note);
+
+    const parts: HTMLElement[] = [head, expiry, box];
+    if (leftError !== undefined) {
+      const err = el("div", "people-error", leftError);
+      err.setAttribute("role", "alert");
+      parts.push(err);
+    }
+    const live = el("span", "addp-sr");
+    live.setAttribute("aria-live", "polite");
+    live.textContent = copied ? t.copied : "";
+    parts.push(live);
+    rebuildKeepFocus(left, parts);
+  }
+
+  // --- right: paste ---------------------------------------------------------------------------
+  const check = (uri: string): void => {
+    const seq = ++checkSeq;
+    preview = { kind: "checking" };
+    renderRight();
+    api.collabPreviewInvite({ uri }).then(
+      (result) => {
+        if (seq !== checkSeq) return;
+        if (result.ok) {
+          preview = {
+            kind: "ok",
+            uri,
+            login: cleanText(result.displayLogin, 39),
+            name: result.name === undefined ? undefined : cleanText(result.name, 60),
+            fp: result.fp,
+            exp: result.exp,
+          };
+        } else {
+          preview = {
+            kind: "failed",
+            text: T().failure(result.reason, claimedLogin(uri)) ?? T().cantUse,
+          };
+        }
+        renderRight();
+      },
+      () => {
+        if (seq !== checkSeq) return;
+        preview = { kind: "failed", text: T().checkFailed };
+        renderRight();
+      },
+    );
+  };
+
+  input.addEventListener("input", () => {
+    // Any edit invalidates what was checked: only the exact previewed text can be accepted.
+    checkSeq++;
+    clearTimeout(checkTimer);
+    busy = false;
+    const uri = input.value.trim();
+    if (uri === "") {
+      preview = { kind: "idle" };
+      renderRight();
+      return;
+    }
+    preview = { kind: "checking" };
+    renderRight();
+    checkTimer = setTimeout(() => check(uri), CHECK_DELAY_MS);
+  });
+
+  const accept = (ok: Extract<Preview, { kind: "ok" }>): void => {
+    if (busy) return;
+    busy = true;
+    const seq = ++checkSeq;
+    renderRight();
+    api.collabAcceptInvite({ uri: ok.uri }).then(
+      (result) => {
+        if (seq !== checkSeq) return;
+        busy = false;
+        if (result.ok) {
+          preview = { kind: "sent", who: ok.login, connected: result.contact.state === "active" };
+          input.value = "";
+        } else {
+          preview = {
+            kind: "failed",
+            text: T().failure(result.reason, `@${ok.login}`) ?? T().cantUse,
+          };
+        }
+        renderRight();
+      },
+      () => {
+        if (seq !== checkSeq) return;
+        busy = false;
+        preview = { kind: "failed", text: T().acceptFailed };
+        renderRight();
+      },
+    );
+  };
+
+  // The paste field is built once: rebuilding it on every keystroke would drop focus.
+  const pasteHead = el("div");
+  pasteHead.append(el("div", "addp-lbl", T().haveHeading), el("div", "addp-sub", T().haveBody));
+  const pasteLabel = el("label", "addp-field-group");
+  pasteLabel.htmlFor = "addp-paste";
+  pasteLabel.append(el("span", "addp-field-label", T().pasteLabel), input);
+  const result = el("div", "addp-result");
+
+  function renderRight(): void {
+    const t = T();
+    const children: HTMLElement[] = [];
+
+    if (preview.kind === "checking") {
+      children.push(el("div", "addp-sub", t.checking));
+    } else if (preview.kind === "failed") {
+      const err = el("div", "people-error", preview.text);
+      err.setAttribute("role", "alert");
+      children.push(err);
+    } else if (preview.kind === "ok") {
+      children.push(identityCard(preview));
+      const ask = btn(
+        t.askToConnect,
+        () => accept(preview as Extract<Preview, { kind: "ok" }>),
+        "people-btn people-btn--pri addp-wide addp-push",
+      );
+      ask.disabled = busy;
+      children.push(ask, el("span", "addp-note addp-center", t.askNote));
+    } else if (preview.kind === "sent") {
+      const done = el("div", "addp-sent");
+      done.setAttribute("role", "status");
+      const mark = el("span", "addp-sent-ico");
+      mark.append(icon("check", 20));
+      const line = el("div", "addp-sent-title", preview.connected ? t.connectedTitle : t.sentTitle);
+      const body = el("div", "addp-sub");
+      if (preview.connected) body.append(bdi(`@${preview.who}`));
+      else body.append(bdi(`@${preview.who}`), ` — ${t.sentBody}`);
+      done.append(
+        mark,
+        line,
+        body,
+        btn(t.done, () => modal.hide(), "people-btn people-btn--pri"),
+      );
+      children.push(done);
+    }
+    rebuildKeepFocus(result, children);
+  }
+
+  function identityCard(p: Extract<Preview, { kind: "ok" }>): HTMLElement {
+    const t = T();
+    const card = el("div", "addp-card");
+    const id = el("div", "addp-id");
+    const who = el("div", "addp-who");
+    const title = el("div", "addp-name");
+    title.append(bdi(`@${p.login}`));
+    if (p.name !== undefined && p.name !== "") {
+      const nameEl = bdi(p.name);
+      nameEl.className = "addp-realname";
+      title.append(" · ", nameEl);
+    }
+    const ver = el("div", "addp-verified");
+    ver.append(icon("check", 14), t.verified);
+    who.append(title, ver);
+    id.append(avatar(p.login, p.name === undefined ? {} : { name: p.name }), who);
+
+    const rows = el("div", "addp-rows");
+    const keyCell = el("span", "mono addp-val");
+    keyCell.append(shortFp(p.fp), " ");
+    const copyFp = el("button", "people-link", t.copy);
+    copyFp.type = "button";
+    copyFp.dataset["k"] = "copy-fp";
+    copyFp.addEventListener("click", () => {
+      void copyText(p.fp, (m) => {
+        preview = { kind: "failed", text: m };
+        renderRight();
+      });
+    });
+    keyCell.append(copyFp);
+    rows.append(
+      el("span", "addp-dim", t.key),
+      keyCell,
+      el("span", "addp-dim", t.expires),
+      el("span", "addp-val", t.expiresIn(p.exp - Date.now())),
+    );
+    card.append(id, rows);
+    return card;
+  }
+
+  // --- frame ----------------------------------------------------------------------------------
+  const header = el("div", "addp-head");
+  const h = el("h2", "addp-title", T().title);
+  h.id = "addp-title";
+  const close = el("button", "people-ibtn addp-x");
+  close.type = "button";
+  close.setAttribute("aria-label", T().close);
+  close.append(icon("close", 16));
+  close.addEventListener("click", () => modal.hide());
+  header.append(h, el("span", "addp-dim addp-esc", T().escHint), close);
+  const body = el("div", "addp-body");
+  right.append(pasteHead, pasteLabel, result);
+  body.append(left, right);
+  dialog.append(header, body);
+  scrim.addEventListener("mousedown", (event) => {
+    if (event.target === scrim) modal.hide();
+  });
+
+  return {
+    open(focus = "create") {
+      if (modal.isOpen()) return;
+      preview = { kind: "idle" };
+      busy = false;
+      copied = false;
+      input.value = "";
+      renderRight();
+      expiryIdx = DEFAULT_EXPIRY;
+      create();
+      modal.show(
+        focus === "paste"
+          ? input
+          : (dialog.querySelector<HTMLElement>(".addp-seg-btn--on") ?? null),
+      );
+    },
+    close: () => modal.hide(),
+    isOpen: () => modal.isOpen(),
+  };
+}

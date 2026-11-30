@@ -213,6 +213,7 @@ describe("keyLabel", () => {
         "focusNext",
         "sendRequest",
         "saveRequest",
+        "inbox",
         "voiceStart",
         "voiceStop",
       ] as const) {

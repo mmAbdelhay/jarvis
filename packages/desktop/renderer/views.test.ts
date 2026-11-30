@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it } from "vitest";
-import { currentView, showView } from "./views.js";
+import { currentView, setHostedOverlay, showView } from "./views.js";
 
 // Minimal harness, same shape as app.test.ts's: lay down the ids showView
 // touches and nothing else.
@@ -129,5 +129,24 @@ describe("showView", () => {
     (globalThis as unknown as { window: Window }).window.jarvis = undefined as never;
 
     expect(() => showView("dashboard")).not.toThrow();
+  });
+});
+
+describe("setHostedOverlay", () => {
+  beforeEach(() => {
+    layout();
+  });
+
+  it("hides the hosted view while any overlay is open and restores it when the last closes", () => {
+    const calls = stubBridge();
+    showView("workspace");
+    expect(calls.at(-1)).toBe(true);
+    setHostedOverlay("inbox", true);
+    expect(calls.at(-1)).toBe(false);
+    setHostedOverlay("add-person", true);
+    setHostedOverlay("inbox", false);
+    expect(calls.at(-1)).toBe(false);
+    setHostedOverlay("add-person", false);
+    expect(calls.at(-1)).toBe(true);
   });
 });

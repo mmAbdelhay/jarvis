@@ -47,8 +47,8 @@ export type PeopleApi = Pick<
 >;
 
 export type PeopleOpts = {
-  /** The "+" button and the empty state's invite buttons (Task 3 implements it). */
-  onAddPerson(): void;
+  /** The "+" button and the empty state's invite buttons; `paste` focuses the paste side. */
+  onAddPerson(focus?: "create" | "paste"): void;
   onOpenInbox(): void;
   /** A room row was chosen; rooms open elsewhere until the Room view lands. */
   onOpenRoom?(): void;

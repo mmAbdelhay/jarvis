@@ -1180,6 +1180,176 @@ export const MESSAGES = {
     };
   },
 
+  // The Add person dialog (design/collab/Add-Person.dc.html). Logins stay out of the fixed text.
+  addPersonUi: (language: "ar" | "en") => {
+    const ar = language === "ar";
+    return {
+      title: ar ? "إضافة شخص" : "Add person",
+      escHint: ar ? "Esc للإغلاق" : "Esc to close",
+      close: ar ? "إغلاق" : "Close",
+      inviteHeading: ar ? "ادعُ شخصًا" : "Invite someone",
+      inviteBody: ar
+        ? "أرسل هذا الرابط بأي طريقة. يفتحه في جارفيس ثم توافق عليه."
+        : "Send this link any way you like. They open it in Jarvis, then you approve them.",
+      expiryLabel: ar ? "ينتهي الرابط بعد" : "Link expires in",
+      expiryAria: ar ? "مدة الصلاحية" : "Expiry",
+      expiry: ar ? ["ساعة", "٢٤ ساعة", "٧ أيام"] : ["1 hour", "24 hours", "7 days"],
+      linkAria: ar ? "رابط الدعوة" : "Your invite link",
+      copyLink: ar ? "نسخ رابط الدعوة" : "Copy invite link",
+      copied: ar ? "تم النسخ" : "Copied",
+      creating: ar ? "جارٍ إنشاء الرابط…" : "Creating the link…",
+      signedNote: (when: string): string =>
+        ar ? `موقّع بمفتاح جهازك · ينتهي ${when}` : `Signed with your device key · expires ${when}`,
+      haveHeading: ar ? "لديك دعوة؟" : "Have an invite?",
+      haveBody: ar
+        ? "الصقها. يتحقق جارفيس من مفتاح المرسل على GitHub قبل أن تتصل."
+        : "Paste it. Jarvis checks the sender's key on GitHub before you connect.",
+      pasteLabel: ar ? "رابط الدعوة" : "Invite link",
+      pastePlaceholder: ar ? "الصق رابط الدعوة…" : "paste invite link…",
+      checking: ar ? "جارٍ التحقق…" : "Checking…",
+      verified: ar ? "تم التحقق على GitHub" : "verified on GitHub",
+      key: ar ? "المفتاح" : "Key",
+      copy: ar ? "نسخ" : "Copy",
+      expires: ar ? "ينتهي" : "Expires",
+      expiresIn: (ms: number): string => {
+        const h = Math.max(1, Math.round(ms / 3_600_000));
+        const d = Math.round(ms / 86_400_000);
+        if (h < 24) return ar ? `بعد ${h} ساعة` : `in ${h} hour${h === 1 ? "" : "s"}`;
+        return ar ? `بعد ${d} يوم` : `in ${d} day${d === 1 ? "" : "s"}`;
+      },
+      askToConnect: ar ? "اطلب الاتصال" : "Ask to connect",
+      askNote: ar ? "يوافق من جهته." : "They approve on their side.",
+      sentTitle: ar ? "أُرسل الطلب" : "Request sent",
+      sentBody: ar ? "يوافقون من جهتهم." : "they approve on their side",
+      connectedTitle: ar ? "أصبحتما على اتصال" : "You're connected",
+      done: ar ? "تم" : "Done",
+      signedOut: ar ? "سجّل الدخول بـ GitHub أولًا." : "Sign in with GitHub first.",
+      createFailed: ar ? "تعذّر إنشاء دعوة." : "Couldn't create an invite.",
+      copyFailed: ar ? "تعذّر النسخ." : "Couldn't copy.",
+      checkFailed: ar ? "تعذّر فحص هذه الدعوة." : "Couldn't check that invite.",
+      acceptFailed: ar ? "تعذّر إضافة هذا الشخص." : "Couldn't add that contact.",
+      cantUse: ar ? "لا يمكن استخدام هذه الدعوة." : "That invite can't be used.",
+      failure: (reason: string, who: string): string | undefined => {
+        const en: Record<string, string> = {
+          malformed: "That isn't a complete Jarvis invite link.",
+          expired: "This invite has expired; ask for a new one.",
+          "too-long": "This invite's expiry is too far away; ask for a new one.",
+          self: "That's your own invite.",
+          "already-contact": "Already in your contacts.",
+          blocked: "You blocked this person.",
+          "unknown-key": `This invite's key isn't on ${who}'s GitHub account any more.`,
+          "bad-signature": `This invite was not signed by ${who} — don't trust it.`,
+          "github-unreachable": "Couldn't reach GitHub to check this invite; try again.",
+        };
+        const arabic: Record<string, string> = {
+          malformed: "هذا ليس رابط دعوة كاملًا من جارفيس.",
+          expired: "انتهت هذه الدعوة؛ اطلب دعوة جديدة.",
+          "too-long": "مدة هذه الدعوة بعيدة جدًا؛ اطلب دعوة جديدة.",
+          self: "هذه دعوتك أنت.",
+          "already-contact": "هو بالفعل في جهات اتصالك.",
+          blocked: "لقد حظرت هذا الشخص.",
+          "unknown-key": `مفتاح هذه الدعوة لم يعد على حساب ${who} في GitHub.`,
+          "bad-signature": `لم يوقّع ${who} هذه الدعوة — لا تثق بها.`,
+          "github-unreachable": "تعذّر الوصول إلى GitHub لفحص الدعوة؛ حاول مجددًا.",
+        };
+        return (ar ? arabic : en)[reason];
+      },
+    };
+  },
+
+  // The Inbox sheet (design/collab/Inbox.dc.html): everything waiting on this person.
+  inboxUi: (language: "ar" | "en") => {
+    const ar = language === "ar";
+    return {
+      title: ar ? "الوارد" : "Inbox",
+      close: ar ? "إغلاق" : "Close",
+      waiting: (n: number): string => (ar ? `${n} بانتظارك` : `${n} waiting for you`),
+      nothing: ar ? "لا شيء بانتظارك." : "Nothing is waiting for you.",
+      filters: ar
+        ? {
+            all: "الكل",
+            edits: "التعديلات",
+            connect: "الاتصال",
+            agent: "الوكيل",
+            calls: "المكالمات",
+          }
+        : { all: "All", edits: "Edits", connect: "Connect", agent: "Agent", calls: "Calls" },
+      filterAria: ar ? "تصفية الوارد" : "Filter the inbox",
+      proposedEdit: ar ? "تعديل مقترح" : "Proposed edit",
+      sensitiveTag: ar ? "حسّاس" : "sensitive",
+      connectRequest: ar ? "طلب اتصال" : "Connect request",
+      wantsToConnect: ar ? " يريد الاتصال بك" : " wants to connect",
+      agentMessage: ar ? "رسالة إلى وكيلك" : "Message to your agent",
+      refused: ar ? "رُفض تلقائيًا" : "Refused automatically",
+      refusedTitle: (title: string): string =>
+        ar ? `رُفض تعديل: ${title}` : `Edit refused: ${title}`,
+      refusedGit: ar
+        ? "التعديلات داخل .git لا تُطبَّق أبدًا. لم يتغير شيء."
+        : "Diffs into .git are never applied. Nothing changed.",
+      coedit: ar ? "دعوة تحرير مشترك" : "Co-edit invitation",
+      invitedYou: ar ? " دعاك للتحرير المشترك" : " invited you to edit together",
+      missedCall: (video: boolean): string =>
+        video
+          ? ar
+            ? "مكالمة فيديو فائتة"
+            : "Missed video call"
+          : ar
+            ? "مكالمة فائتة"
+            : "Missed call",
+      declinedCall: ar ? "مكالمة مرفوضة" : "Declined call",
+      verified: ar ? "تم التحقق على GitHub" : "verified on GitHub",
+      approve: ar ? "موافقة" : "Approve",
+      decline: ar ? "رفض" : "Decline",
+      letAgentAnswer: ar ? "دع الوكيل يجيب" : "Let agent answer",
+      join: ar ? "انضمام" : "Join",
+      guardBlocked: ar ? "هذه الجلسة محظورة بحارس غرفة" : "This session is blocked by a room guard",
+      files: (n: number): string => (ar ? `${n} ملفات` : `${n} file${n === 1 ? "" : "s"}`),
+      keys: ar ? "J/K التالي والسابق · A تطبيق · R رفض" : "J/K next · A apply · R reject",
+      proposedBy: ar ? "اقترحه" : "Proposed by",
+      sensitiveBannerTitle: ar ? "يمس ملفًا حسّاسًا:" : "Touches a sensitive file:",
+      sensitiveBannerBody: ar
+        ? "قد تشغّل هذه الملفات شيفرة أو تغيّر سلوك المستودع. اقرأ التغيير قبل تطبيقه."
+        : "These files can run code or change how the repository behaves. Read this change before applying.",
+      readChange: ar ? "قرأتُ التغيير في" : "I read the change to",
+      reject: ar ? "رفض" : "Reject",
+      editDiff: ar ? "تعديل الـ diff" : "Edit diff",
+      discardEdits: ar ? "تجاهل التعديلات" : "Discard edits",
+      apply: (n: number): string =>
+        ar ? `تطبيق ${n} ملفات` : `Apply ${n} file${n === 1 ? "" : "s"}`,
+      applying: ar ? "جارٍ التطبيق…" : "Applying…",
+      refusedBanner: ar
+        ? "مرفوض: هذا التعديل يمس .git ولا يُطبَّق أبدًا."
+        : "Refused: this change touches .git and is never applied.",
+      loadingDiff: ar ? "جارٍ تحميل التعديل…" : "Loading the change…",
+      openEditHint: ar
+        ? "افتح «تعديل الـ diff» لمراجعة التغيير كاملًا."
+        : "Open Edit diff to review the whole change.",
+      pickItem: ar ? "اختر عنصرًا من القائمة" : "Pick an item from the list",
+      noDetail: ar ? "لا تفاصيل أخرى لهذا العنصر." : "Nothing more to review here.",
+      failed: ar ? "لم تنجح العملية." : "That didn't work.",
+      joinFailed: ar ? "تعذّر الانضمام." : "Couldn't join.",
+      joinReasons: ar
+        ? ({
+            "no-invitation": "انتهت هذه الدعوة.",
+            "signed-out": "سجّل الدخول بـ GitHub أولًا.",
+            "no-local-project": "تحتاج نسخة محلية من المشروع مضافة إلى جارفيس.",
+            already: "أنت في هذه الجلسة بالفعل.",
+            offline: "المالك غير متصل.",
+            timeout: "لم يرد المالك.",
+            ended: "انتهت الجلسة.",
+          } as Record<string, string>)
+        : ({
+            "no-invitation": "That invitation has expired.",
+            "signed-out": "Sign in with GitHub first.",
+            "no-local-project": "You need a local checkout of this project, added to Jarvis.",
+            already: "Already in that session.",
+            offline: "The owner is offline.",
+            timeout: "The owner didn't answer.",
+            ended: "That session has ended.",
+          } as Record<string, string>),
+    };
+  },
+
   // Settings → Remote access. Every line of this panel is bilingual, its
   // title included, unlike the older section titles (ruling S22): it is new,
   // and its warning is the one sentence in Settings that must never exist in

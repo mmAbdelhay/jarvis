@@ -6,7 +6,7 @@ import type { CollabUpdate } from "../src/core/collab-service.js";
 import type { RendererApi } from "../src/ipc.js";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
 import { avatar, setBadge } from "./collab-ui.js";
-import { inboxCount } from "./inbox-count.js";
+import { inboxCount, nextInvitationExpiry } from "./inbox-count.js";
 
 type Api = Pick<
   RendererApi,
@@ -36,7 +36,8 @@ export function mountCollabTopbar(api: Api, opts: { onInbox: () => void }): void
   let presence: Record<string, string> = {};
   let requests: readonly unknown[] = [];
   let cards: readonly { state: string }[] = [];
-  let invitations: readonly unknown[] = [];
+  let invitations: readonly { expiresAt?: number }[] = [];
+  let expiryTimer: ReturnType<typeof setTimeout> | undefined;
   let dnd = false;
   const lang = PRIMARY_LANGUAGE;
 
@@ -64,6 +65,12 @@ export function mountCollabTopbar(api: Api, opts: { onInbox: () => void }): void
 
   const renderInbox = (): void => {
     const n = inboxCount({ requests, cards, invitations });
+    // An invitation lapses with no push; count again when the next one does.
+    clearTimeout(expiryTimer);
+    const next = nextInvitationExpiry(invitations);
+    if (next !== undefined) {
+      expiryTimer = setTimeout(renderInbox, Math.min(next - Date.now() + 50, 2 ** 31 - 1));
+    }
     if (inboxBadge !== null) setBadge(inboxBadge, n);
     inbox?.setAttribute("aria-label", MESSAGES.inboxButtonLabel(n, lang));
   };

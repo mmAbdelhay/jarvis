@@ -107,6 +107,26 @@ describe("collab top bar", () => {
     expect(badgeEl.textContent).toBe("4");
   });
 
+  it("drops an expired coedit invitation from the badge when it lapses", async () => {
+    vi.useFakeTimers();
+    try {
+      const { api, handlers } = build();
+      mountCollabTopbar(api as never, { onInbox: () => {} });
+      await flush();
+      const badgeEl = document.getElementById("inbox-badge") as HTMLElement;
+      handlers.coedit?.({
+        owned: [],
+        joined: [],
+        invitations: [{ sid: "s", expiresAt: Date.now() + 5000 }],
+      });
+      expect(badgeEl.textContent).toBe("1");
+      vi.advanceTimersByTime(6000);
+      expect(badgeEl.hidden).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("the inbox button calls onInbox", async () => {
     const { api } = build();
     const onInbox = vi.fn();

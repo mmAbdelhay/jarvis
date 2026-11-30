@@ -198,8 +198,8 @@ export function mountPeopleView(root: HTMLElement, api: PeopleApi, opts: PeopleO
       shell.hidden = true;
       empty.hidden = false;
       emptyCard(T().noContactsTitle, T().noContactsBody, [
-        btn(T().createInvite, () => opts.onAddPerson(), "people-btn people-btn--pri"),
-        btn(T().pasteInvite, () => opts.onAddPerson()),
+        btn(T().createInvite, () => opts.onAddPerson("create"), "people-btn people-btn--pri"),
+        btn(T().pasteInvite, () => opts.onAddPerson("paste")),
       ]);
       return;
     }
