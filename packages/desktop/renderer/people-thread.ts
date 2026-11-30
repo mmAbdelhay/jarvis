@@ -304,7 +304,7 @@ export function createThread(ctx: Ctx): PeopleThread {
   const roleLine = (c: Contact): Array<Node | string> => {
     const state = online(s, c.login) ? T().online : T().offlineNever;
     const entry = Object.entries(c.roles)[0];
-    if (entry === undefined) return [state];
+    if (entry === undefined || c.state === "blocked") return [state];
     return [
       `${state} · `,
       el("span", "mono", cleanText(projectName(s, entry[0]), 40)),
@@ -487,7 +487,8 @@ export function createThread(ctx: Ctx): PeopleThread {
     ].sort((a, b) => a.at - b.at);
     for (const w of summary?.unreachable ?? []) {
       const note = el("div", "people-note");
-      note.append(bdi(at(w)), T().notYourContact);
+      const isBlocked = contactOf(s, w)?.state === "blocked";
+      note.append(bdi(at(w)), isBlocked ? T().blockedNote : T().notYourContact);
       thread.append(note);
     }
     if (items.length === 0) thread.append(el("div", "people-note", T().noMessages));

@@ -640,6 +640,24 @@ describe("people view", () => {
     expect(note?.querySelector("bdi")?.textContent).toBe("@zed");
   });
 
+  it("says a blocked contact is blocked, with no role in the header", async () => {
+    const { root } = build({
+      collabContacts: vi.fn(async () => [
+        contact("bob", { state: "blocked", roles: { "github.com/o/r": "live-edit" } }),
+      ]),
+      chatList: vi.fn(async () => [conv("d1", ["me", "bob"], { unreachable: ["bob"] })]),
+    });
+    await flush();
+    rowFor(root, "@bob").click();
+    await flush();
+    const note = [...root.querySelectorAll(".people-thread .people-note")].find((n) =>
+      n.textContent?.includes("blocked"),
+    );
+    expect(note?.textContent).toBe("@bob is blocked — unblock them to message or call.");
+    expect(root.querySelector(".people-head-sub")?.textContent).not.toContain("Live edit");
+    expect(root.querySelector(".people-head-sub")?.textContent).not.toContain("·");
+  });
+
   it("shows a failed sign-in in the signed-out state", async () => {
     const { root } = build({
       collabStatus: vi.fn(async () => ({ state: "signed-out" })),

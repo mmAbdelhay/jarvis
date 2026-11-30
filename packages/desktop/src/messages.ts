@@ -1214,6 +1214,9 @@ export const MESSAGES = {
       notYourContact: ar
         ? " ليس من جهات اتصالك: لا يمكنك الوصول إليه."
         : " isn't your contact: you can't reach them.",
+      blockedNote: ar
+        ? " محظور — ارفع الحظر عنه لمراسلته أو الاتصال به."
+        : " is blocked — unblock them to message or call.",
       savedTo: ar ? "تم الحفظ في" : "Saved to",
       downloads: ar ? "التنزيلات" : "Downloads",
       codeLabel: ar ? "شيفرة" : "code",
