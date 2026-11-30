@@ -137,7 +137,7 @@ function RoomsScreen() {
                 accessibilityLabel={t(language, "common.back")}
                 onPress={() => router.back()}
               >
-                <Text style={styles.chevron}>‹</Text>
+                <Text style={styles.chevron}>{language === "ar" ? "›" : "‹"}</Text>
               </TouchableOpacity>
             )}
             <Text style={styles.listTitle} accessibilityRole="header">
@@ -236,7 +236,7 @@ function RoomsScreen() {
           accessibilityLabel={t(language, "rooms.back")}
           onPress={() => store.select(undefined)}
         >
-          <Text style={styles.chevron}>‹</Text>
+          <Text style={styles.chevron}>{language === "ar" ? "›" : "‹"}</Text>
         </TouchableOpacity>
         <View style={styles.grow}>
           <Text style={styles.headTitle} numberOfLines={1}>

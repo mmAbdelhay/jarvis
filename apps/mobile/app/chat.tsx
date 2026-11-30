@@ -181,7 +181,7 @@ function ChatScreen() {
           accessibilityRole="button"
           accessibilityLabel={t(language, "chat.back")}
         >
-          <Text style={styles.backIcon}>‹</Text>
+          <Text style={styles.backIcon}>{language === "ar" ? "›" : "‹"}</Text>
         </TouchableOpacity>
         {open !== undefined && peer !== undefined && (
           <Avatar login={peer} size={36} online={online} ring={theme.colors.surface} />

@@ -125,7 +125,7 @@ function InboxScreen() {
             accessibilityLabel={t(language, "common.back")}
             onPress={() => router.back()}
           >
-            <Text style={styles.backIcon}>‹</Text>
+            <Text style={styles.backIcon}>{language === "ar" ? "›" : "‹"}</Text>
           </TouchableOpacity>
         )}
         <Text style={styles.title} accessibilityRole="header">
