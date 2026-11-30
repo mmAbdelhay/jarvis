@@ -142,6 +142,41 @@ export function markGuardSession(configDir: string, sessionId: string, at = new 
   writeFileSync(file, JSON.stringify({ room: "jarvis-contact", at: at.toISOString() }));
 }
 
+/**
+ * Any tool call to a contact's room server (rooms-<team>-<login>): marks the guard of every live
+ * session that has that server, i.e. runs in a project joined to that host (the member token
+ * names the project; an unknown token falls back to all of the host's projects). The request
+ * does not say which session sent it, so more are marked rather than fewer. Returns the marked
+ * session ids; a mark that cannot be written throws (the call is then refused).
+ */
+export async function markRoomCallers(opts: {
+  hostLogin: string;
+  token: string | undefined;
+  rooms: readonly { hostLogin: string; projectKey: string; token: string; role?: string }[];
+  sessions: readonly { id: string; projectPath: string; state: string }[];
+  /** The session's guarded config dir, or undefined when it has no guard. */
+  guardDir(sessionId: string): string | undefined;
+  projectKey(projectPath: string): Promise<string | undefined>;
+  mark?(configDir: string, sessionId: string): void;
+}): Promise<string[]> {
+  const host = opts.hostLogin.toLowerCase();
+  const rows = opts.rooms.filter((r) => r.hostLogin.toLowerCase() === host && r.role !== "user");
+  const named = rows.filter((r) => opts.token !== undefined && r.token === opts.token);
+  const keys = new Set((named.length > 0 ? named : rows).map((r) => r.projectKey));
+  const mark = opts.mark ?? markGuardSession;
+  const marked: string[] = [];
+  for (const s of opts.sessions) {
+    if (s.state === "done" || s.state === "dead") continue;
+    const dir = opts.guardDir(s.id);
+    if (dir === undefined) continue;
+    const key = await opts.projectKey(s.projectPath);
+    if (key === undefined || !keys.has(key)) continue;
+    mark(dir, s.id);
+    marked.push(s.id);
+  }
+  return marked;
+}
+
 export function createRoomsAgents(deps: RoomsAgentsDeps): RoomsAgents {
   const home = deps.homedir ?? homedir;
   const defaultDir = resolve(home(), ".claude");

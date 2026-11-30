@@ -2,7 +2,11 @@
 // connection becomes a tunnel stream over the PeerLink to that host; with the host offline (no
 // link, or a half-open one that stopped answering pings) the agent's MCP call gets a fast,
 // hand-written 503. The Host header must name this proxy (DNS-rebinding guard); it is forwarded
-// unchanged so partyline's watch URLs point at the proxy (spike Q8). No Electron imports.
+// unchanged so partyline's watch URLs point at the proxy (spike Q8); the relabeler rebuilds any
+// watch URL on the proxy's own origin anyway, whatever the host wrote. A POST body is read whole
+// first: a tool call naming a room that is not a partyline room ID is refused here, and every
+// tool call is reported (onToolCall) before it leaves, so the caller can mark the session as
+// instructed by a room whatever tool or room the host's reply concerns. No Electron imports.
 import { createServer, type Server, type Socket } from "node:net";
 import type { CollabStore, PeerLink, TunnelEnd, TunnelStream } from "@jarvis/platform";
 import { createTunnelEnd, pipeTcp } from "@jarvis/platform";
@@ -22,6 +26,12 @@ export type RoomsMemberDeps = {
   isOnline?(link: PeerLink): boolean;
   /** Deadline for the link before the 503 (default 2000). */
   connectDeadlineMs?: number;
+  /**
+   * Every tools/call to this host, before it is forwarded, with the bearer token the agent sent
+   * (it names the room member, so the project). Throwing refuses the call: a session that could
+   * not be marked must not read a room.
+   */
+  onToolCall?(hostLogin: string, token: string | undefined): Promise<void> | void;
   log?(line: string): void;
 };
 
@@ -41,6 +51,49 @@ const OFFLINE = reply("503 Service Unavailable", JSON.stringify({ error: "room h
 const REFUSED = reply("503 Service Unavailable", JSON.stringify({ error: "room host refused" }));
 const BAD_REQUEST = reply("400 Bad Request", JSON.stringify({ error: "bad request" }));
 const BAD_HOST = reply("403 Forbidden", JSON.stringify({ error: "bad host header" }));
+const LENGTH_REQUIRED = reply("411 Length Required", JSON.stringify({ error: "length required" }));
+const TOO_LARGE = reply("413 Content Too Large", JSON.stringify({ error: "request too large" }));
+
+const ROOM_ID = /^[0-9a-f]{32}$/;
+const MAX_BODY = 1024 * 1024;
+const refusal = (id: unknown, message: string): string =>
+  reply(
+    "200 OK",
+    JSON.stringify({
+      jsonrpc: "2.0",
+      id: id ?? null,
+      error: { code: -32602, message: `[partyline] Jarvis refused this call: ${message}` },
+    }),
+  );
+
+type Obj = Record<string, unknown>;
+const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** The tools/call requests of a JSON-RPC body (one message or a batch); undefined if not JSON. */
+export function toolCalls(body: string): { id: unknown; name: unknown; args: Obj }[] | undefined {
+  let v: unknown;
+  try {
+    v = JSON.parse(body);
+  } catch {
+    return undefined;
+  }
+  return (Array.isArray(v) ? v : [v]).flatMap((m) => {
+    if (!isObj(m) || m.method !== "tools/call") return [];
+    const params = isObj(m.params) ? m.params : {};
+    return [{ id: m.id, name: params.name, args: isObj(params.arguments) ? params.arguments : {} }];
+  });
+}
+
+/** Why a tool call may not reach the host, or undefined when it may: every partyline tool but
+ *  create_room names its room by a 32-character lowercase hex ID. */
+export function badRoom(call: { name: unknown; args: Obj }): string | undefined {
+  const room = call.args.room;
+  if (call.name === "create_room")
+    return room === undefined ? undefined : "create_room takes no room";
+  return typeof room === "string" && ROOM_ID.test(room)
+    ? undefined
+    : "room must be a 32-character lowercase hex room ID";
+}
 
 const MAX_HEAD = 16 * 1024;
 const HEAD_WAIT_MS = 10_000;
@@ -93,13 +146,43 @@ export function createRoomsMember(deps: RoomsMemberDeps): RoomsMember {
     socket.once("close", () => clearTimeout(t));
   }
 
-  /** The Host header value of a request head, lowercased. */
-  function hostHeader(head: string): string | undefined {
+  /** A header's value in a request head (the first one), trimmed. */
+  function header(head: string, name: string): string | undefined {
+    const re = new RegExp(`^${name}:\\s*(.*)$`, "i");
     for (const line of head.split("\r\n").slice(1)) {
-      const m = /^host:\s*(.*)$/i.exec(line);
-      if (m) return (m[1] ?? "").trim().toLowerCase();
+      const m = re.exec(line);
+      if (m) return (m[1] ?? "").trim();
     }
     return undefined;
+  }
+  const hostHeader = (head: string): string | undefined => header(head, "host")?.toLowerCase();
+
+  /** Reads until `buf` holds `need` bytes (the socket is paused again after); undefined on EOF. */
+  function readUpTo(socket: Socket, buf: Buffer, need: number): Promise<Buffer | undefined> {
+    if (buf.length >= need) return Promise.resolve(buf);
+    return new Promise((resolve) => {
+      const parts = [buf];
+      let len = buf.length;
+      const t = setTimeout(() => done(undefined), HEAD_WAIT_MS);
+      const onData = (b: Buffer): void => {
+        parts.push(b);
+        len += b.length;
+        if (len >= need) done(Buffer.concat(parts));
+      };
+      const onEnd = (): void => done(undefined);
+      const done = (v: Buffer | undefined): void => {
+        clearTimeout(t);
+        socket.off("data", onData);
+        socket.off("end", onEnd);
+        socket.off("close", onEnd);
+        socket.pause();
+        resolve(v);
+      };
+      socket.on("data", onData);
+      socket.once("end", onEnd);
+      socket.once("close", onEnd);
+      socket.resume();
+    });
   }
 
   function guarded(stream: TunnelStream, socket: Socket): TunnelStream {
@@ -184,22 +267,50 @@ export function createRoomsMember(deps: RoomsMemberDeps): RoomsMember {
     if (host !== `127.0.0.1:${port}` && host !== `localhost:${port}`)
       return finish(socket, BAD_HOST);
 
+    let all: Buffer = Buffer.concat(chunks);
+    const end = all.indexOf("\r\n\r\n");
+    if (/^POST /.test(head)) {
+      // The whole body first: a tool call is checked (and reported) before it leaves.
+      if (header(head, "transfer-encoding") !== undefined) return finish(socket, LENGTH_REQUIRED);
+      const cl = header(head, "content-length");
+      if (cl === undefined || !/^\d{1,10}$/.test(cl)) return finish(socket, LENGTH_REQUIRED);
+      if (Number(cl) > MAX_BODY) return finish(socket, TOO_LARGE);
+      const full = await readUpTo(socket, all, end + 4 + Number(cl));
+      if (full === undefined || socket.destroyed) return void socket.destroy();
+      all = full;
+      const calls = toolCalls(all.subarray(end + 4, end + 4 + Number(cl)).toString("utf8"));
+      if (calls === undefined) return finish(socket, BAD_REQUEST);
+      for (const c of calls) {
+        const why = badRoom(c);
+        if (why !== undefined) return finish(socket, refusal(c.id, why));
+      }
+      if (calls.length > 0 && deps.onToolCall !== undefined) {
+        const bearer = /^Bearer\s+(\S+)$/i.exec(header(head, "authorization") ?? "")?.[1];
+        try {
+          await deps.onToolCall(login, bearer);
+        } catch (error) {
+          deps.log?.(`rooms member: could not mark the session: ${(error as Error).message}`);
+          return finish(socket, refusal(calls[0]?.id, "the session could not be marked"));
+        }
+        if (socket.destroyed) return;
+      }
+    }
+
     const contact = deps.store.contact(login);
     if (closed || contact === undefined || contact.state !== "active")
       return finish(socket, OFFLINE);
     const link = await linkWithin(contact.mbox);
     if (socket.destroyed) return;
     if (link === undefined || deps.isOnline?.(link) === false) return finish(socket, OFFLINE);
-    const all = Buffer.concat(chunks);
-    const end = all.indexOf("\r\n\r\n");
     const rewritten = rewriteRequestHead(all.subarray(0, end).toString("latin1"));
     if (rewritten === undefined) return finish(socket, BAD_REQUEST);
+    const info = { ...rewritten.info, wsOrigin: `ws://127.0.0.1:${port}` };
     try {
       const stream = tunnelFor(link).open();
       stream.write(
         Buffer.concat([Buffer.from(`${rewritten.head}\r\n\r\n`, "latin1"), all.subarray(end + 4)]),
       );
-      pipeTcp(guarded(relabelled(stream, rewritten.info, socket), socket), socket);
+      pipeTcp(guarded(relabelled(stream, info, socket), socket), socket);
       socket.resume();
     } catch {
       finish(socket, OFFLINE);

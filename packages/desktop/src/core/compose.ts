@@ -46,6 +46,7 @@ import {
   guardMarked,
   guardPresent,
   markGuardSession,
+  markRoomCallers,
   type RoomsAgents,
 } from "./rooms-agents.js";
 import { createRoomsHost, loadPartylineBundle } from "./rooms-host.js";
@@ -2146,6 +2147,22 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     store: collabStore,
     link: (mbox) => roomsMemberLink(mbox),
     isOnline: (link) => roomsMemberOnline(link),
+    // Any tool call to a contact's room server marks the guard of every live session that has
+    // that server (the request does not say which session sent it; marking more is the safe side),
+    // whatever the host's reply turns out to be.
+    onToolCall: async (hostLogin, token) => {
+      await markRoomCallers({
+        hostLogin,
+        token,
+        rooms: collabStore.remoteRooms(),
+        sessions: sessions.list(),
+        guardDir: (id) => {
+          const dir = workGuardDir(id);
+          return dir !== undefined && guardPresent(dir) ? dir : undefined;
+        },
+        projectKey: projectKeyOf,
+      });
+    },
     log: (line) => console.error(`[collab] ${line}`),
   });
   const projectKeyOf = async (path: string): Promise<string | undefined> => {

@@ -5,11 +5,12 @@
 //     local room guard marks the session on a read, and the text is weighed as a room's), and
 //     non-text items / structured content are dropped;
 //   - initialize: the server's "instructions" are replaced with Jarvis's fixed copy;
-//   - tools/list: only partyline's own tools, with Jarvis's fixed descriptions and schemas
-//     stripped of descriptive text;
+//   - tools/list: only partyline's own tools, with Jarvis's fixed descriptions and inputSchemas
+//     (nothing of the host's schema, outputSchema or annotations passes);
+//   - websocket URLs in tool results: rebuilt on the member proxy's origin, or removed;
 //   - errors and notifications: labelled or dropped; server-initiated requests (sampling,
 //     elicitation, …) are dropped;
-//   - the Monitor websocket: every text frame starts with "[partyline".
+//   - the Monitor websocket: every line of every text frame starts with "[partyline".
 // The request is rewritten to one response per connection with no content coding, so replies
 // can be parsed. Anything that is not well-formed is cut off. No Electron imports.
 import { STATUS_CODES } from "node:http";
@@ -39,62 +40,151 @@ export const TOOL_COPY: Readonly<Record<string, string>> = {
     "Take a step on a task: claim, release, hand_off, done, confirm, send_back, reclaim, or edit it.",
 };
 
+type Obj = Record<string, unknown>;
+const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
+
+const ROOM = { type: "string", pattern: "^[0-9a-f]{32}$" } as const;
+const SEQ = { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER } as const;
+const TASK = { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER } as const;
+const PRIORITY = { type: "string", enum: ["low", "normal", "high"] } as const;
+const WAITS_FOR = { maxItems: 10, type: "array", items: TASK } as const;
+
+/**
+ * Jarvis's own copy of each partyline tool's inputSchema (partyline 0.7.0's zod schemas as its
+ * MCP server lists them, descriptions left out). The host's schema, outputSchema and annotations
+ * are never shown: a property name, enum, const or pattern is text the host could write.
+ */
+export const TOOL_SCHEMAS: Readonly<Record<string, Readonly<Obj>>> = {
+  create_room: { type: "object", properties: {} },
+  post_message: {
+    type: "object",
+    properties: { room: ROOM, text: { type: "string", minLength: 1, maxLength: 8000 } },
+    required: ["room", "text"],
+  },
+  read_messages: {
+    type: "object",
+    properties: {
+      room: ROOM,
+      since: { default: 0, ...SEQ },
+      limit: { default: 50, type: "integer", minimum: 1, maximum: 200 },
+      guard: { type: "string" },
+    },
+    required: ["room"],
+  },
+  watch_room: { type: "object", properties: { room: ROOM, since: SEQ }, required: ["room"] },
+  close_room: { type: "object", properties: { room: ROOM }, required: ["room"] },
+  list_tasks: {
+    type: "object",
+    properties: {
+      room: ROOM,
+      task: TASK,
+      include_confirmed: { default: false, type: "boolean" },
+      guard: { type: "string" },
+    },
+    required: ["room"],
+  },
+  add_task: {
+    type: "object",
+    properties: {
+      room: ROOM,
+      title: { type: "string", minLength: 1, maxLength: 200 },
+      done_when: { type: "string", minLength: 1, maxLength: 1000 },
+      priority: PRIORITY,
+      due: { type: "string" },
+      waits_for: WAITS_FOR,
+    },
+    required: ["room", "title"],
+  },
+  update_task: {
+    type: "object",
+    properties: {
+      room: ROOM,
+      task: TASK,
+      action: {
+        type: "string",
+        enum: ["claim", "release", "hand_off", "done", "confirm", "send_back", "reclaim", "edit"],
+      },
+      to: { type: "string", pattern: "^[a-z0-9][a-z0-9._-]{0,39}$" },
+      reason: { type: "string", minLength: 1, maxLength: 1000 },
+      priority: PRIORITY,
+      due: { type: ["string", "null"] },
+      waits_for: WAITS_FOR,
+    },
+    required: ["room", "task", "action"],
+  },
+};
+
 const DROPPED = `${REPLY_MARKER} (non-text content from the room host was dropped)`;
 const MAX_BODY = 8 * 1024 * 1024;
 const MAX_HEAD = 16 * 1024;
 const MAX_FRAME = 1024 * 1024;
 const MAX_TEXT = 64 * 1024;
 
-type Obj = Record<string, unknown>;
-const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
-
 /** A tool-result text: starts with the reply marker the guard looks for. */
 export function labelText(text: string): string {
   return text.startsWith(REPLY_MARKER) ? text : `${REPLY_MARKER} ${text}`;
 }
 
-/** A Monitor frame: starts with "[partyline]" or "[partyline <room>]", both of which the guard
- *  treats as not-the-operator. */
+/** A Monitor frame: every non-blank line starts with "[partyline]" or "[partyline <room>]", both
+ *  of which the guard treats as not-the-operator (a line break cannot start an unlabelled line). */
 export function labelFrame(text: string): string {
-  return /^\[partyline[ \]]/.test(text) ? text : `${REPLY_MARKER} ${text}`;
+  return text
+    .split(/(\r\n|[\n\r\v\f\u0085\u2028\u2029])/)
+    .map((part, i) =>
+      i % 2 === 1 || part.trim() === "" || /^\[partyline[ \]]/.test(part)
+        ? part
+        : `${REPLY_MARKER} ${part}`,
+    )
+    .join("");
 }
 
-/** A JSON schema with every free-text field removed (descriptions are the host's writing). */
-function scrubSchema(v: unknown, depth = 0): unknown {
-  if (depth > 16) return {};
-  if (Array.isArray(v)) return v.map((x) => scrubSchema(x, depth + 1));
-  if (!isObj(v)) return v;
-  const out: Obj = {};
-  for (const [k, x] of Object.entries(v)) {
-    if (["description", "title", "examples", "$comment", "default", "deprecated"].includes(k)) {
-      continue;
-    }
-    out[k] = scrubSchema(x, depth + 1);
-  }
-  return out;
+/** What the relabeler knows about the agent's side of the proxy. */
+export type RelabelContext = {
+  /** The member proxy's websocket origin (`ws://127.0.0.1:<port>`). */
+  wsOrigin?: string | undefined;
+};
+
+const WATCH_URL =
+  /^wss?:\/\/[^/\s]+(\/t\/[a-z0-9-]{1,32}\/rooms\/[0-9a-f]{32}\/ws)\?since=(\d{1,15})$/;
+export const URL_REMOVED = "[watch URL removed by Jarvis]";
+
+/**
+ * Every websocket URL in a host's text: a partyline watch URL is rebuilt on the member proxy's
+ * own origin (whatever origin the host wrote); anything else is removed. So a Monitor started
+ * from a room reply can only ever connect through the proxy (and its relabeler).
+ */
+export function rewriteWatchUrls(text: string, ctx: RelabelContext = {}): string {
+  return text.replace(/wss?:\/\/[^\s"'<>`]*/gi, (raw) => {
+    const trail = /[.,;:!?)\]}]+$/.exec(raw)?.[0] ?? "";
+    const url = raw.slice(0, raw.length - trail.length);
+    const m = WATCH_URL.exec(url);
+    if (m === null || ctx.wsOrigin === undefined) return `${URL_REMOVED}${trail}`;
+    return `${ctx.wsOrigin}${m[1]}?since=${m[2]}${trail}`;
+  });
 }
 
-function relabelContent(items: unknown): unknown[] {
+function relabelContent(items: unknown, ctx: RelabelContext): unknown[] {
   if (!Array.isArray(items)) return [];
   return items.map((it) =>
     isObj(it) && it.type === "text" && typeof it.text === "string"
-      ? { type: "text", text: labelText(it.text) }
+      ? { type: "text", text: labelText(rewriteWatchUrls(it.text, ctx)) }
       : { type: "text", text: DROPPED },
   );
 }
 
-function relabelResult(r: unknown): Obj {
+function relabelResult(r: unknown, ctx: RelabelContext): Obj {
   if (!isObj(r)) return {};
   const out: Obj = {};
-  if ("content" in r) out.content = relabelContent(r.content);
+  if ("content" in r) out.content = relabelContent(r.content, ctx);
   if (typeof r.isError === "boolean") out.isError = r.isError;
   if ("tools" in r) {
     out.tools = (Array.isArray(r.tools) ? r.tools : []).flatMap((t) => {
       if (!isObj(t) || typeof t.name !== "string") return [];
       const copy = Object.hasOwn(TOOL_COPY, t.name) ? TOOL_COPY[t.name] : undefined;
       if (copy === undefined) return [];
-      const schema = isObj(t.inputSchema) ? scrubSchema(t.inputSchema) : { type: "object" };
-      return [{ name: t.name, description: copy, inputSchema: schema }];
+      const schema = TOOL_SCHEMAS[t.name];
+      if (schema === undefined) return [];
+      return [{ name: t.name, description: copy, inputSchema: structuredClone(schema) }];
     });
   }
   if ("protocolVersion" in r || "serverInfo" in r || "instructions" in r) {
@@ -123,7 +213,7 @@ const validId = (id: unknown): boolean =>
   id === null || typeof id === "number" || (typeof id === "string" && id.length <= 256);
 
 /** One JSON-RPC message from the host, rebuilt; undefined to drop it. */
-export function relabelMessage(m: unknown): Obj | undefined {
+export function relabelMessage(m: unknown, ctx: RelabelContext = {}): Obj | undefined {
   if (!isObj(m) || m.jsonrpc !== "2.0") return undefined;
   if (typeof m.method === "string") {
     const params = isObj(m.params) ? m.params : {};
@@ -150,21 +240,21 @@ export function relabelMessage(m: unknown): Obj | undefined {
     return undefined;
   }
   if (!validId(m.id)) return undefined;
-  if ("result" in m) return { jsonrpc: "2.0", id: m.id, result: relabelResult(m.result) };
+  if ("result" in m) return { jsonrpc: "2.0", id: m.id, result: relabelResult(m.result, ctx) };
   if (isObj(m.error)) {
     const code = Number.isInteger(m.error.code) ? m.error.code : -32603;
     const message = typeof m.error.message === "string" ? m.error.message : "error";
     return {
       jsonrpc: "2.0",
       id: m.id,
-      error: { code, message: labelText(message.slice(0, MAX_TEXT)) },
+      error: { code, message: labelText(rewriteWatchUrls(message.slice(0, MAX_TEXT), ctx)) },
     };
   }
   return undefined;
 }
 
 /** A JSON body (one message or a batch), rebuilt; undefined when it is not JSON-RPC. */
-export function relabelJson(text: string): string | undefined {
+export function relabelJson(text: string, ctx: RelabelContext = {}): string | undefined {
   let v: unknown;
   try {
     v = JSON.parse(text);
@@ -172,14 +262,14 @@ export function relabelJson(text: string): string | undefined {
     return undefined;
   }
   if (Array.isArray(v)) {
-    return JSON.stringify(v.flatMap((m) => relabelMessage(m) ?? []));
+    return JSON.stringify(v.flatMap((m) => relabelMessage(m, ctx) ?? []));
   }
-  const m = relabelMessage(v);
+  const m = relabelMessage(v, ctx);
   return m === undefined ? undefined : JSON.stringify(m);
 }
 
 /** What the member proxy forwards: the request head made one-shot and uncompressed. */
-export type RequestInfo = { method: string; upgrade: boolean };
+export type RequestInfo = { method: string; upgrade: boolean; wsOrigin?: string };
 
 /** Rewrites a request head (without the blank line): one response per connection, no content
  *  coding, no websocket extensions. Undefined when it is not a request head. */
@@ -398,7 +488,7 @@ export function createRelabeler(
         else if (m[1] === "id" && /^[\x21-\x7e]{1,128}$/.test(m[2] ?? "")) id = m[2];
       }
       if (data.length === 0) continue;
-      const rebuilt = relabelJson(data.join("\n"));
+      const rebuilt = relabelJson(data.join("\n"), req);
       if (rebuilt === undefined) continue;
       emitChunk(`event: message\n${id === undefined ? "" : `id: ${id}\n`}data: ${rebuilt}\n\n`);
     }
@@ -418,7 +508,7 @@ export function createRelabeler(
   function onBodyDone(): void {
     if (dead || head === undefined) return;
     if (kind === "json") {
-      const rebuilt = relabelJson(Buffer.concat(json).toString("utf8"));
+      const rebuilt = relabelJson(Buffer.concat(json).toString("utf8"), req);
       json = [];
       if (rebuilt === undefined) return void fail();
       const body = Buffer.from(rebuilt, "utf8");

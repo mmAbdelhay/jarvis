@@ -13,7 +13,13 @@ import { join } from "node:path";
 import type { AgentConfig } from "@jarvis/core";
 import type { InstallGuardOptions } from "@jarvis/platform";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createApprovalWatcher, createRoomsAgents, safeActionText } from "./rooms-agents.js";
+import {
+  createApprovalWatcher,
+  createRoomsAgents,
+  guardMarked,
+  markRoomCallers,
+  safeActionText,
+} from "./rooms-agents.js";
 
 let tmp: string;
 beforeEach(() => {
@@ -509,6 +515,41 @@ describe("approval watcher", () => {
     expect(desktop.endsWith("…")).toBe(true);
     expect(push).toBe("Agent acme needs your approval");
     w.close();
+  });
+});
+
+describe("markRoomCallers", () => {
+  it("marks every live guarded session of the host's project on any tool call", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "mark-"));
+    const rooms = [
+      { hostLogin: "Alice", projectKey: "k1", token: "t1", role: "agent" },
+      { hostLogin: "alice", projectKey: "k1", token: "u1", role: "user" },
+      { hostLogin: "alice", projectKey: "k2", token: "t2", role: "agent" },
+      { hostLogin: "bob", projectKey: "k3", token: "t3", role: "agent" },
+    ];
+    const sessions = [
+      { id: "s1", projectPath: "/p1", state: "running" },
+      { id: "s2", projectPath: "/p2", state: "running" },
+      { id: "s3", projectPath: "/p3", state: "running" },
+      { id: "s4", projectPath: "/p1", state: "done" },
+      { id: "s5", projectPath: "/p1", state: "running" },
+    ];
+    const keyOf: Record<string, string> = { "/p1": "k1", "/p2": "k2", "/p3": "k3" };
+    const run = (token: string | undefined) =>
+      markRoomCallers({
+        hostLogin: "ALICE",
+        token,
+        rooms,
+        sessions,
+        guardDir: (id) => (id === "s5" ? undefined : dir),
+        projectKey: async (p) => keyOf[p],
+      });
+    expect(await run("t1")).toEqual(["s1"]);
+    expect(guardMarked(dir, "s1")).toBe(true);
+    expect(guardMarked(dir, "s2")).toBe(false);
+    // A token Jarvis does not know: all of that host's projects.
+    expect(await run("nope")).toEqual(["s1", "s2"]);
+    expect(guardMarked(dir, "s3")).toBe(false);
   });
 });
 
