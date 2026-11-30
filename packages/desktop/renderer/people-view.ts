@@ -26,6 +26,7 @@ import {
   selKey,
   selectedConv,
 } from "./people-shared.js";
+import { hasOpenModal } from "./collab-modal.js";
 import { type PeopleOutgoing, createOutgoing } from "./people-outgoing.js";
 import { type PeopleShares, createShares } from "./people-share.js";
 import { createThread } from "./people-thread.js";
@@ -35,7 +36,9 @@ export type { PeopleApi, PeopleOpts } from "./people-shared.js";
 export function mountPeopleView(root: HTMLElement, api: PeopleApi, opts: PeopleOpts): void {
   const s = newState();
   const drafts = new Map<string, string>();
-  const visible = (): boolean => root.closest("[hidden]") === null;
+  // Messages count as read only while they can be seen: not behind the Inbox, not in a hidden window.
+  const visible = (): boolean =>
+    root.closest("[hidden]") === null && !document.hidden && !hasOpenModal();
 
   const guard = async <V>(p: Promise<V>, apply: (v: V) => void): Promise<void> => {
     try {
@@ -250,6 +253,7 @@ export function mountPeopleView(root: HTMLElement, api: PeopleApi, opts: PeopleO
   }): void => {
     shares.set(next);
     if (next.outgoing !== undefined) outgoing.set(next.outgoing);
+    render();
     void shares.refresh();
   };
   api.onWork((snap) =>

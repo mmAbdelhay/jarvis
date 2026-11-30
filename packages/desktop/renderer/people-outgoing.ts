@@ -13,17 +13,20 @@ const TO = () => MESSAGES.peopleOutgoingUi(PRIMARY_LANGUAGE);
 
 export type PeopleOutgoing = {
   cards(login: string): HTMLElement[];
+  /** Replaces the list; the caller renders. */
   set(next: WorkOutgoing[]): void;
 };
 
 export function createOutgoing(ctx: Ctx): PeopleOutgoing {
   const { s } = ctx;
   const inFlight = new Set<string>();
+  /** Keys whose body failed or was missing: not retried until the key changes (state or reply). */
+  const failed = new Set<string>();
   const keyOf = (o: WorkOutgoing): string => `${o.id}:${o.state}:${o.hasReply === true}`;
 
   const fetchBody = (o: WorkOutgoing): void => {
     const key = keyOf(o);
-    if (s.outBodies.has(key) || inFlight.has(key)) return;
+    if (s.outBodies.has(key) || inFlight.has(key) || failed.has(key)) return;
     inFlight.add(key);
     ctx.api.workBody({ id: o.id }).then(
       (b) => {
@@ -31,9 +34,12 @@ export function createOutgoing(ctx: Ctx): PeopleOutgoing {
         if (b !== undefined) {
           s.outBodies.set(key, b);
           ctx.render();
-        }
+        } else failed.add(key);
       },
-      () => inFlight.delete(key),
+      () => {
+        inFlight.delete(key);
+        failed.add(key);
+      },
     );
   };
 
@@ -42,7 +48,7 @@ export function createOutgoing(ctx: Ctx): PeopleOutgoing {
       s.outgoing = next;
       const live = new Set(next.map(keyOf));
       for (const k of [...s.outBodies.keys()]) if (!live.has(k)) s.outBodies.delete(k);
-      ctx.render();
+      for (const k of [...failed]) if (!live.has(k)) failed.delete(k);
     },
 
     cards(login) {

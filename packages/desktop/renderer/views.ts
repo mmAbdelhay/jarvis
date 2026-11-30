@@ -63,7 +63,14 @@ export function showView(name: ViewName): void {
   }
 
   syncHostedView();
-  for (const cb of viewListeners) cb();
+  // One listener failing must not keep the rest from learning about the route change.
+  for (const cb of viewListeners) {
+    try {
+      cb();
+    } catch (error) {
+      console.error(`view listener failed: ${String(error)}`);
+    }
+  }
 }
 
 /**

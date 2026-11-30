@@ -5,6 +5,7 @@ import type { RendererApi } from "../src/ipc.js";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
 import { cleanText } from "./collab-text.js";
 import { icon } from "./collab-icons.js";
+import { hasOpenModal } from "./collab-modal.js";
 import { avatar, bdi, presenceDot } from "./collab-ui.js";
 import { clock, el, pathBdi } from "./people-shared.js";
 import { type RoomSummary, setRoomSummaries } from "./room-summary.js";
@@ -269,7 +270,10 @@ export function mountRoomView(host: HTMLElement, api: RoomApi): RoomViewHandle {
 
   /** On screen means the Workspace route is up, a Room tab is shown and the window is visible. */
   const onScreenNow = (): boolean =>
-    shown !== undefined && currentView() === "workspace" && !document.hidden;
+    shown !== undefined &&
+    currentView() === "workspace" &&
+    !document.hidden &&
+    !hasOpenModal();
 
   function markSeen(s: Sel & { projectKey: string }, seq: number): void {
     const k = seenKey(s.projectKey, s);

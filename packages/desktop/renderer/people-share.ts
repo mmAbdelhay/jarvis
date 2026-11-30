@@ -96,10 +96,8 @@ export function createShares(ctx: Ctx): PeopleShares {
     for (const id of [...pres.keys()]) if (!s.viewing.some((v) => v.id === id)) pres.delete(id);
     for (const id of [...s.viewerOpen])
       if (!s.viewing.some((v) => v.id === id)) s.viewerOpen.delete(id);
-    if (s.viewerOpen.size === 0 && s.viewText.size === 0) {
-      ctx.render();
-      return;
-    }
+    // Nothing open to read: the caller has rendered (or renders) already; once per push.
+    if (s.viewerOpen.size === 0 && s.viewText.size === 0) return;
     if (reading) {
       again = true;
       return;

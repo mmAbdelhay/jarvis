@@ -97,13 +97,14 @@ export function createModal(opts: {
   const self: Modal = {
     show(initialFocus) {
       if (open) return;
+      // Hold first: closing the others releases theirs, and the view must not flash in between.
+      setHostedOverlay(opts.hostKey, true);
       for (const other of [...stack]) other.hide();
       open = true;
       stack.push(self);
       const active = document.activeElement;
       opener = active instanceof HTMLElement && !host.contains(active) ? active : null;
       host.hidden = false;
-      setHostedOverlay(opts.hostKey, true);
       document.addEventListener("keydown", onKey, true);
       if (dialog.tabIndex < 0) dialog.tabIndex = -1;
       (initialFocus ?? focusables()[0] ?? dialog).focus();

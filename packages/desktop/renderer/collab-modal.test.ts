@@ -51,6 +51,15 @@ describe("modal stack", () => {
     expect(b.m.isOpen()).toBe(false);
   });
 
+  it("swapping modals never releases the hold in between (no Editor flash)", () => {
+    const a = modal("a");
+    const b = modal("b");
+    a.m.show();
+    hostCalls.length = 0;
+    b.m.show();
+    expect(hostCalls.every((v) => v === false)).toBe(true);
+  });
+
   it("Esc closes only the open one in any open and close order", () => {
     const a = modal("a");
     const b = modal("b");

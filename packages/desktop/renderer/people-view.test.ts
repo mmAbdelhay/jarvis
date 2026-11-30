@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createModal } from "./collab-modal.js";
 import { type PeopleApi, mountPeopleView } from "./people-view.js";
 
 const flush = async (): Promise<void> => {
@@ -192,6 +193,35 @@ describe("people view", () => {
     expect(api.chatMessages).toHaveBeenCalledWith({ conv: "d1" });
     expect(api.chatMarkRead).toHaveBeenCalledWith({ conv: "d1" });
     expect(root.querySelector(".people-msg")?.textContent).toBe("hi");
+  });
+
+  it("does not mark messages read while the window is hidden or the Inbox is open", async () => {
+    Object.defineProperty(document, "hidden", { value: true, configurable: true });
+    try {
+      const { root, api } = build();
+      await flush();
+      rowFor(root, "Bob Test").click();
+      await flush();
+      expect(api.chatMessages).toHaveBeenCalled();
+      expect(api.chatMarkRead).not.toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(document, "hidden", { value: false, configurable: true });
+    }
+    const host = document.createElement("div");
+    const dialog = document.createElement("div");
+    host.append(dialog);
+    document.body.append(host);
+    const modal = createModal({ host, dialog, hostKey: "t" });
+    modal.show();
+    try {
+      const { root, api } = build();
+      await flush();
+      rowFor(root, "Bob Test").click();
+      await flush();
+      expect(api.chatMarkRead).not.toHaveBeenCalled();
+    } finally {
+      modal.hide();
+    }
   });
 
   it("Enter sends and Shift+Enter does not", async () => {
@@ -774,6 +804,18 @@ describe("outgoing work", () => {
     expect(card().textContent).toContain("replied");
     expect(root.querySelector(".people-out-reply")?.textContent).toBe("<b>done</b>  ok");
     expect(root.querySelector(".people-out-reply b")).toBeNull();
+  });
+
+  it("does not re-ask for a body that failed until its state changes", async () => {
+    const { handlers, api } = await openBob();
+    handlers.work?.(snap([out()]));
+    await flush();
+    handlers.work?.(snap([out()]));
+    await flush();
+    expect(api.workBody).toHaveBeenCalledTimes(1);
+    handlers.work?.(snap([out({ state: "replied", hasReply: true })]));
+    await flush();
+    expect(api.workBody).toHaveBeenCalledTimes(2);
   });
 
   it("shows an edit proposal and ignores other contacts' items", async () => {
