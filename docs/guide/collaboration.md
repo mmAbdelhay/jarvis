@@ -37,14 +37,18 @@ to jarvis.yaml".
 | Sign in, device key, Do Not Disturb, blocked list | **Settings → Collaboration** |
 | Contacts, chat, files, calls, roles, Remove / Block / Unblock | **People** (top route) |
 | Invite link and pasting someone's link | **People → Add person** |
-| Contact requests, proposed edits, agent messages and replies, live-session invitations, missed calls | **Inbox** (the bell in the top bar, ⌘⇧A) |
+| Contact requests, proposed edits, agent messages and replies, live-session invitations, missed calls | **Inbox** (the bell in the top bar, ⌘⇧A; People has a "connect requests waiting" link to it; on a paired phone, its own Inbox) |
 | The project's room, joining and leaving a contact's rooms | **Workspace → Room** tab |
 | What you sent a contact's agent (and its reply), and a read-only **Share view** of a session or terminal | **People** thread header and thread (the same list is in the profile) |
 | Live co-editing | the strip above the **Editor** tab |
 | An incoming call, the call window, a minimised call | the call toast, the in-call window and the pill in the top bar |
 
 The bell's badge counts what is waiting across requests, edits and agent
-messages, and live-session invitations.
+messages, and live-session invitations. An edit that reaches into `.git` is
+refused and is not counted, on the laptop or the phone. ⌘⇧A (Ctrl+Shift+A
+elsewhere) opens the Inbox from anywhere, including while an Editor, Database or
+Cluster tab has the keyboard; while a call rings, ⌘/Ctrl+Enter accepts and Esc
+declines from there too.
 
 ### Signing in
 
@@ -58,9 +62,10 @@ People view has the same sign-in button.
 
 **People → Add person** has two parts. **Invite** makes a `jarvis://invite#…`
 link (you choose how long it lasts: 1 hour, 1 day or 7 days) to send to someone. **Paste a
-link** takes a link you received and **Check** asks GitHub whether the key that
-signed it really belongs to that login, then shows "@login — verified on
-GitHub ✓" or says plainly why it can't trust it. Adding puts them in your
+link** takes a link you received: the check starts by itself as you paste, asks
+GitHub whether the key that signed it really belongs to that login, then shows
+"@login — verified on GitHub" or says plainly why it can't trust it. Only the
+exact text that was checked can be accepted. **Ask to connect** puts them in your
 contacts as pending and sends them a request (see Rendezvous below); they
 become active once the other person approves in their Inbox. You must be signed
 in to add someone.
@@ -71,7 +76,8 @@ Do Not Disturb is the status button in the top bar and a switch in Settings →
 Collaboration; they are the same setting. Blocked people are listed in Settings
 → Collaboration with **Unblock**, and in their People profile. Unblocking a
 contact that was active returns them to active; one blocked while pending is
-removed and must invite you again.
+removed and must invite you again. Unblock does not restore their room access:
+rejoin or re-invite them to the rooms you want them in.
 
 ## Rooms
 
@@ -111,7 +117,10 @@ media is peer-to-peer, the contacts you call learn your IP addresses.
   4 people per call; video drops to 360p once the call has 3 or more people.
   Only your own active contacts are shown in a ring or the participant list,
   and you connect only to them; removing or blocking a contact mid-call drops
-  them from it.
+  them from it. A call answered on another device of yours shows in the top-bar
+  pill as "On another device · Hang up" (it does not hide the Editor); the "Call
+  ended" notice and call errors while the window is minimised also show briefly
+  in that pill.
 - **Phone**: **Collaboration → Calls** lists incoming calls, your active
   contacts and recent history. The phone calls one person at a time, voice
   first; turn the camera on during the call. Leaving the screen or sending the
@@ -180,7 +189,7 @@ the status line shows "No rendezvous configured".
 - Settings → Collaboration, under Network, reads Online, Connecting, Offline, or
   "Another Jarvis is using this identity on the rendezvous" (see below).
 
-Pasting an invite sends a contact request to its owner, who sees it in the **Inbox** (on the laptop; on a paired phone under Requests) and approves or declines it.
+Asking to connect with a pasted invite sends a contact request to its owner, who sees it in the **Inbox** (on the laptop, and on a paired phone in its own Inbox) and approves or declines it.
 A request or answer that cannot be delivered yet (the other person is offline)
 is kept and retried with a growing delay, up to 30 minutes between tries, and
 given up after 7 days. If someone's invite was already used by another person
@@ -225,7 +234,7 @@ Each Jarvis install has its own key. To cut one off, delete its key on GitHub:
 whose fingerprint equals the `SHA256:…` shown as your device key in Settings →
 Collaboration; GitHub lists the same fingerprint beside each key. Invites that device issued stop verifying
 within about 10 minutes (or right after restarting the checking Jarvis, since
-Jarvis caches GitHub's key list for 10 minutes; Check and Add always re-read it); anyone who pastes one sees "This invite's key isn't on @login's
+Jarvis caches GitHub's key list for 10 minutes; the invite check and Ask to connect always re-read it); anyone who pastes one sees "This invite's key isn't on @login's
 GitHub account any more." To revoke the OAuth App's access to your account as
 well, remove it under **Settings → Applications → Authorized OAuth Apps**.
 
@@ -249,3 +258,7 @@ them out rather than showing a dead button:
 - "Accept with camera off" on an incoming call
 - a QR code for an invite
 - showing the rendezvous server URL in Settings (only its state is shown)
+- a speaking ring around who is talking in a call
+- the project's name on the incoming-call toast
+- "seen …" for an offline contact
+- a "seen" state for missed calls (they stay listed in the Inbox, uncounted)
