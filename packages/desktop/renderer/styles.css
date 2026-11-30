@@ -58,7 +58,7 @@
   --disabled-dot: #3a4152;
   /* Modal scrim and shadow (Add person dialog, Inbox). */
   --scrim: rgba(7, 9, 14, 0.72);
-  --topbar-h: 40px;
+  --topbar-h: 48px;
   --shadow-modal: 0 24px 64px rgba(0, 0, 0, 0.5);
   /* Avatar tints (design/collab/Components.dc.html): identity, never state. */
   --tint-0-bg: #173a31;
@@ -192,7 +192,7 @@
     display: flex;
     align-items: center;
     gap: 12px;
-    height: var(--topbar-h);
+    height: 40px;
     padding-inline: 20px;
     border-bottom: 1px solid var(--border);
     container: topbar / inline-size;

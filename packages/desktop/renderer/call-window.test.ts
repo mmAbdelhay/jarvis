@@ -1014,6 +1014,22 @@ describe("keyboard while ringing", () => {
     delete g.jarvis;
   });
 
+  it("ignores the keys while a visible alertdialog is open elsewhere, even with focus on body", async () => {
+    const t = setup();
+    t.emit({ type: "update", call: view() });
+    const pairing = document.createElement("div");
+    pairing.setAttribute("role", "alertdialog");
+    document.body.append(pairing);
+    key({ key: "Escape" });
+    key({ key: "Enter", metaKey: true });
+    await flush();
+    expect(t.api.callDecline).not.toHaveBeenCalled();
+    expect(t.api.callAccept).not.toHaveBeenCalled();
+    pairing.hidden = true;
+    key({ key: "Escape" });
+    expect(t.api.callDecline).toHaveBeenCalled();
+  });
+
   it("ignores the keys while a textarea or another dialog has focus", async () => {
     const t = setup();
     t.emit({ type: "update", call: view() });
@@ -1100,13 +1116,11 @@ describe("hold for the other-device box, errors and banners", () => {
     expect(last(t)).toBe(false);
   });
 
-  it("releases after the call-ended banner", async () => {
-    vi.useFakeTimers();
+  it("releases at once when the call ends (the banner takes no hold)", async () => {
     const t = await accepted();
     t.emit({ type: "update", call: live() });
     t.emit({ type: "ended", call: CALL, reason: "completed" });
-    expect(last(t)).toBe(true);
-    await vi.advanceTimersByTimeAsync(6_000);
+    expect(t.root.textContent).toContain("Call ended");
     expect(last(t)).toBe(false);
   });
 });

@@ -1054,14 +1054,11 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
     if (banner !== undefined) children.push(el("div", "call-banner", banner));
     root.replaceChildren(...children);
     renderPill();
-    // The native view paints over the DOM: hide it while the toast, the window, the "other device" box, an error or a banner is up.
+    // The native view paints over the DOM: hide it while the toast, the window, the "other device" box or an error is up.
     const want =
       active !== undefined
         ? !minimized
-        : incoming() !== undefined ||
-          elsewhere().length > 0 ||
-          error !== undefined ||
-          banner !== undefined;
+        : incoming() !== undefined || elsewhere().length > 0 || error !== undefined;
     if (want !== held) {
       held = want;
       setHold(want);
@@ -1080,6 +1077,12 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
     return d !== null && d !== undefined && !root.contains(d);
   };
 
+  /** Any visible alertdialog outside the call UI (the pairing confirm) owns Enter/Esc. */
+  const alertOpen = (): boolean =>
+    [...root.ownerDocument.querySelectorAll('[role="alertdialog"]:not([hidden])')].some(
+      (d) => !root.contains(d),
+    );
+
   const typing = (n: Element | null): boolean =>
     n instanceof HTMLElement &&
     (n.isContentEditable ||
@@ -1092,7 +1095,8 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
     if (disposed || active !== undefined || e.defaultPrevented) return;
     const v = incoming();
     const focus = root.ownerDocument.activeElement;
-    if (v === undefined || hasOpenModal() || typing(focus) || inOtherDialog(focus)) return;
+    if (v === undefined || hasOpenModal() || typing(focus) || inOtherDialog(focus) || alertOpen())
+      return;
     const mod = hostPlatform() === "darwin" ? e.metaKey : e.ctrlKey;
     if (e.key === "Enter" && mod) {
       e.preventDefault();

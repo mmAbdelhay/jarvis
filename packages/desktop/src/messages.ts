@@ -1486,8 +1486,6 @@ export const MESSAGES = {
       minimize: ar ? "تصغير إلى الشريط العلوي" : "Minimize to top bar",
       pillLabel: (names: string, clock: string): string =>
         ar ? `العودة إلى المكالمة مع ${names}، ${clock}` : `Return to call with ${names}, ${clock}`,
-      pillRinging: (names: string): string =>
-        ar ? `مكالمة واردة من ${names}` : `Incoming call from ${names}`,
       micOn: ar ? "الميكروفون يعمل" : "Microphone on",
       micOff: ar ? "الميكروفون مكتوم" : "Microphone muted",
       elsewhere: ar ? "في مكالمة على جهاز آخر" : "In a call on another device",
