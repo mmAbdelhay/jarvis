@@ -975,6 +975,11 @@ export const MESSAGES = {
     language === "ar" ? "المتصفح" : "Browser",
   dashboardActionDocker: (language: "ar" | "en"): string => (language === "ar" ? "دوكر" : "Docker"),
 
+  // Settings → People chat (B1): contacts' conversations, apart from the older Chat config
+  // section, so the two never share a name in the section nav.
+  peopleChatTitle: (language: "ar" | "en"): string =>
+    language === "ar" ? "محادثات الأشخاص" : "People chat",
+
   // Settings → Remote access. Every line of this panel is bilingual, its
   // title included, unlike the older section titles (ruling S22): it is new,
   // and its warning is the one sentence in Settings that must never exist in

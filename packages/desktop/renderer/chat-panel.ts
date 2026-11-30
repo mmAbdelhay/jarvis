@@ -1,6 +1,7 @@
 import type { ChatMessageView, ChatSummary, ChatUpdate } from "../src/core/collab-chat.js";
 import type { TransferView } from "../src/core/collab-files.js";
 import type { RendererApi } from "../src/ipc.js";
+import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
 
 // People chat (B1): conversations with contacts, 1:1 and groups of up to 4, plus file offers.
 //
@@ -259,7 +260,7 @@ export function renderChatPanel(root: HTMLElement, api: Api): () => void {
     if (convs.length === 0) box.append(el("div", "settings-note", "No conversations yet."));
     for (const c of convs) {
       const row = el("div", `settings-row chat-conv${c.id === open ? " is-open" : ""}`);
-      const name = el("button", "chat-conv-name", title(c, isSelf));
+      const name = el("button", "settings-add chat-conv-name", title(c, isSelf));
       name.type = "button";
       name.addEventListener("click", () => select(c.id));
       row.append(name);
@@ -282,6 +283,8 @@ export function renderChatPanel(root: HTMLElement, api: Api): () => void {
     const box = el("div", "settings-rows chat-new");
     const row = el("div", "settings-row");
     const to = el("input", "chat-new-to");
+    to.type = "text";
+    to.autocomplete = "off";
     to.placeholder = "Contact's GitHub login";
     to.value = newTo;
     to.addEventListener("input", () => {
@@ -290,12 +293,15 @@ export function renderChatPanel(root: HTMLElement, api: Api): () => void {
     row.append(to, button("Message", startNew));
     const group = el("div", "settings-row");
     const members = el("input", "chat-group-members");
+    members.type = "text";
+    members.autocomplete = "off";
     members.placeholder = "Group: up to 3 logins, comma-separated";
     members.value = groupMembers;
     members.addEventListener("input", () => {
       groupMembers = members.value;
     });
     const gt = el("input", "chat-group-title");
+    gt.type = "text";
     gt.placeholder = "Group name (optional)";
     gt.maxLength = 80;
     gt.value = groupTitle;
@@ -397,7 +403,9 @@ export function renderChatPanel(root: HTMLElement, api: Api): () => void {
 
   const render = (): void => {
     if (disposed) return;
-    const children: HTMLElement[] = [el("h3", "settings-title", "Chat")];
+    const children: HTMLElement[] = [
+      el("div", "lbl", MESSAGES.peopleChatTitle(PRIMARY_LANGUAGE)),
+    ];
     if (error !== undefined)
       children.push(el("div", "settings-note settings-note--warning chat-error", error));
     children.push(newView(), listView());

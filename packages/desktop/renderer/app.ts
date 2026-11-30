@@ -493,8 +493,10 @@ function wireNav(): void {
     // The Calls section is absent from a minimal test harness.
   }
   try {
-    const chatRoot = document.getElementById("settings-section-chat");
+    const chatRoot = document.getElementById("settings-section-people-chat");
     if (chatRoot !== null) renderChatPanel(chatRoot, window.jarvis);
+    const chatNav = document.getElementById("settings-nav-people-chat");
+    if (chatNav !== null) chatNav.textContent = MESSAGES.peopleChatTitle(PRIMARY_LANGUAGE);
   } catch {
     // The Chat section is absent from a minimal test harness.
   }

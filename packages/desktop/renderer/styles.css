@@ -4692,3 +4692,30 @@
 .rooms-message { padding: 2px 0; }
 .rooms-message-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .rooms-post textarea { width: 100%; box-sizing: border-box; resize: vertical; }
+
+/* UI-4: People chat. Its text inputs pick up .settings-row input[type="text"]; the composer
+   textarea and the conversation rows get the same dark control tokens here. */
+.chat-composer { align-items: flex-end; }
+.chat-composer .chat-input,
+.chat-open textarea {
+  flex: 1 1 240px;
+  min-height: 56px;
+  box-sizing: border-box;
+  resize: vertical;
+  font: inherit;
+  font-size: 13px;
+  color: var(--text);
+  background: var(--surface-sunken);
+  border: 1px solid var(--border);
+  border-radius: var(--r-control);
+  padding: var(--s2) var(--s3);
+  color-scheme: dark;
+}
+.chat-composer .chat-input:focus { outline: none; border-color: var(--accent); }
+.chat-new .settings-row input[type="text"] { flex: 1 1 180px; }
+.chat-conv { align-items: center; }
+.chat-conv-name { color: var(--text); text-align: start; }
+.chat-conv.is-open .chat-conv-name { border-color: var(--accent); }
+.chat-unread { min-width: 18px; padding: 0 6px; border-radius: 999px; background: var(--accent); color: var(--ground); font-size: 11px; font-weight: 700; text-align: center; }
+.chat-preview { flex-basis: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-open { display: flex; flex-direction: column; gap: var(--s2); }
