@@ -33,6 +33,7 @@ const owned = (over = {}): CoeditStatus["owned"][number] => ({
 
 function setup(status: CoeditStatus = EMPTY, contacts: Contact[] = [contact("carol")]) {
   let pushCoedit: ((s: CoeditStatus) => void) | undefined;
+  let pushCollab: ((u: unknown) => void) | undefined;
   const api = {
     coeditStatus: vi.fn(async () => status),
     coeditStart: vi.fn(async (_i: unknown) => ({ ok: true, sid: "s1" }) as never),
@@ -48,14 +49,23 @@ function setup(status: CoeditStatus = EMPTY, contacts: Contact[] = [contact("car
     onCoedit: vi.fn((cb: (s: CoeditStatus) => void) => {
       pushCoedit = cb;
     }),
-    onCollab: vi.fn(),
+    onCollab: vi.fn((cb: (u: unknown) => void) => {
+      pushCollab = cb;
+    }),
   };
   const host = document.createElement("div");
   host.hidden = true;
   document.body.append(host);
   const onLayout = vi.fn();
   const handle = mountCoeditStrip(host, api as unknown as CoeditStripApi, onLayout);
-  return { api, host, onLayout, handle, push: (s: CoeditStatus) => pushCoedit?.(s) };
+  return {
+    api,
+    host,
+    onLayout,
+    handle,
+    push: (s: CoeditStatus) => pushCoedit?.(s),
+    pushCollab: (u: unknown) => pushCollab?.(u),
+  };
 }
 
 const settle = async (): Promise<void> => {
@@ -206,6 +216,19 @@ describe("owner strip", () => {
     expect(t.api.coeditInvite).toHaveBeenCalledWith({ sid: "s1", login: "carol" });
   });
 
+  it("uses the contacts a push carries, so the picker is never stale", async () => {
+    const t = setup({ ...EMPTY, owned: [owned()] }, [contact("carol", { roles: {} })]);
+    await settle();
+    t.handle.show("app");
+    buttonByText(t.host, "Invite").click();
+    expect(t.host.textContent).toContain("Nobody has the live-edit role");
+    // The re-read is still stale; the push carries the fresh list.
+    t.pushCollab({ contacts: [contact("carol")] });
+    expect([...t.host.querySelectorAll("option")].map((o) => o.value)).toEqual(["carol"]);
+    await settle();
+    expect(t.api.collabContacts).toHaveBeenCalledTimes(2);
+  });
+
   it("starts a session from the open files, or from chosen paths", async () => {
     const t = setup();
     await settle();
@@ -280,6 +303,19 @@ describe("participant strip", () => {
     expect(t.api.coeditJoin).toHaveBeenCalledWith({ sid: "i1" });
     t.handle.show("nokey");
     expect(t.host.hidden).toBe(true);
+  });
+
+  it("hides the share row while I am a participant or invited for this project", async () => {
+    const inv = { sid: "i1", owner: "alice", projectKey: KEY, files: ["a"], expiresAt: 1 };
+    const a = setup({ ...EMPTY, invitations: [inv] });
+    await settle();
+    a.handle.show("app");
+    expect(a.host.textContent).not.toContain("Share for live editing");
+    document.body.innerHTML = '<div id="view-workspace"></div>';
+    const b = setup({ ...EMPTY, joined: [joined] });
+    await settle();
+    b.handle.show("app");
+    expect(b.host.textContent).not.toContain("Share for live editing");
   });
 
   it("never offers the owner controls to a participant", async () => {

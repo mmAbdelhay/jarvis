@@ -392,9 +392,14 @@ export function mountCoeditStrip(
         children.push(ownedStrip(o), ...notes(o));
         if (picking) children.push(invitePicker(o));
       }
-      if (owned.length === 0 && signedIn && key !== undefined) children.push(startStrip(project));
+      const mine = (k: string): boolean => key !== undefined && lc(k) === lc(key);
+      // Someone else's session (joined or invited) for this project: show only that row.
+      const takingPart =
+        status.joined.some((j) => mine(j.projectKey)) ||
+        status.invitations.some((i) => mine(i.projectKey));
+      if (owned.length === 0 && signedIn && key !== undefined && !takingPart)
+        children.push(startStrip(project));
       if (key !== undefined) {
-        const mine = (k: string): boolean => lc(k) === lc(key);
         for (const j of status.joined) if (mine(j.projectKey)) children.push(joinedStrip(j));
         for (const i of status.invitations)
           if (mine(i.projectKey)) children.push(invitationStrip(i));
@@ -462,8 +467,14 @@ export function mountCoeditStrip(
     status = next;
     render();
   });
-  api.onCollab(() => {
-    if (!disposed) loadCollab();
+  api.onCollab((update) => {
+    if (disposed) return;
+    // A contacts push carries the list itself: use it rather than racing a re-read.
+    if ("contacts" in update) {
+      contacts = update.contacts;
+      render();
+    }
+    loadCollab();
   });
   loadStatus();
   loadCollab();
