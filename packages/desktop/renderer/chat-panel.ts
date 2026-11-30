@@ -403,9 +403,7 @@ export function renderChatPanel(root: HTMLElement, api: Api): () => void {
 
   const render = (): void => {
     if (disposed) return;
-    const children: HTMLElement[] = [
-      el("div", "lbl", MESSAGES.peopleChatTitle(PRIMARY_LANGUAGE)),
-    ];
+    const children: HTMLElement[] = [el("div", "lbl", MESSAGES.peopleChatTitle(PRIMARY_LANGUAGE))];
     if (error !== undefined)
       children.push(el("div", "settings-note settings-note--warning chat-error", error));
     children.push(newView(), listView());

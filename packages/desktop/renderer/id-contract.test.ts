@@ -82,7 +82,9 @@ describe("index.html ids", () => {
   });
 
   it("give every settings nav link its own section and its own label", () => {
-    const links = [...htmlSource.matchAll(/class="settings-nav-link[^"]*" href="#([^"]+)">([^<]+)</g)];
+    const links = [
+      ...htmlSource.matchAll(/class="settings-nav-link[^"]*" href="#([^"]+)">([^<]+)</g),
+    ];
     const targets = links.map((m) => m[1]);
     const labels = links.map((m) => m[2]);
     expect(new Set(targets).size).toBe(targets.length);

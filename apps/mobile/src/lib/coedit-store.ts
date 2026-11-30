@@ -108,7 +108,11 @@ export function parseCoeditStatus(v: unknown): CoeditView | undefined {
       sid: j.sid,
       owner,
       project: clean(j.projectKey, MAX_LABEL_CHARS),
-      alsoHere: alsoHere(owner, typeof j.me === "string" ? clean(j.me) : undefined, logins(j.peers)),
+      alsoHere: alsoHere(
+        owner,
+        typeof j.me === "string" ? clean(j.me) : undefined,
+        logins(j.peers),
+      ),
     });
   }
   return { owned, joined };
