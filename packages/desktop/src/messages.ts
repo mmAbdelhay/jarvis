@@ -1001,6 +1001,125 @@ export const MESSAGES = {
   peopleChatTitle: (language: "ar" | "en"): string =>
     language === "ar" ? "محادثات الأشخاص" : "People chat",
 
+  // The People view (list | conversation | profile). Logins and names are never part of these
+  // strings' fixed text where avoidable; the view wraps them in <bdi>.
+  peopleUi: (language: "ar" | "en") => {
+    const ar = language === "ar";
+    return {
+      search: ar ? "ابحث عن شخص أو غرفة" : "Find person or room",
+      addPerson: ar ? "إضافة شخص" : "Add person",
+      direct: ar ? "مباشر" : "Direct",
+      groups: ar ? "المجموعات" : "Groups",
+      rooms: ar ? "الغرف" : "Rooms",
+      newGroup: ar ? "مجموعة جديدة" : "New group",
+      newGroupHint: ar ? "(حتى 4)" : "(up to 4)",
+      groupTitle: ar ? "اسم المجموعة (اختياري)" : "Group name (optional)",
+      groupPick: ar ? "اختر حتى 3 أشخاص" : "Pick up to 3 people",
+      createGroup: ar ? "إنشاء المجموعة" : "Create group",
+      cancel: ar ? "إلغاء" : "Cancel",
+      offlineSeen: (seen: string): string =>
+        ar ? `غير متصل · شوهد ${seen}` : `offline · seen ${seen}`,
+      offlineNever: ar ? "غير متصل" : "offline",
+      online: ar ? "متصل" : "online",
+      blocked: ar ? "محظور" : "blocked",
+      on: ar ? "على" : "on",
+      people: (n: number, online: number): string =>
+        ar ? `${n} أشخاص · ${online} متصل` : `${n} people · ${online} online`,
+      hostedByYou: ar ? "تستضيفها أنت" : "hosted by you",
+      hostedBy: (host: string): string => (ar ? `يستضيفها ${host}` : `hosted by ${host}`),
+      requestsWaiting: (n: number): string =>
+        ar ? `${n} طلب اتصال بالانتظار` : `${n} connect request${n === 1 ? "" : "s"} waiting`,
+      openInbox: ar ? "افتح الوارد" : "Open inbox",
+      nothingFound: ar ? "لا نتائج" : "No matches",
+      pickConversation: ar ? "اختر محادثة من القائمة" : "Pick a conversation from the list",
+      askAgent: ar ? "اسأل الوكيل" : "Ask agent",
+      proposeEdit: ar ? "اقترح تعديلًا" : "Propose edit",
+      voiceCall: ar ? "مكالمة صوتية" : "Voice call",
+      videoCall: ar ? "مكالمة فيديو" : "Video call",
+      groupVoiceCall: ar ? "مكالمة صوتية جماعية" : "Group voice call",
+      groupVideoCall: ar ? "مكالمة فيديو جماعية" : "Group video call",
+      callOff: (who: string): string => (ar ? `${who} غير متصل` : `${who} is offline`),
+      showProfile: ar ? "إظهار اللوحة الجانبية" : "Show profile panel",
+      hideProfile: ar ? "إخفاء اللوحة الجانبية" : "Hide profile panel",
+      today: ar ? "اليوم" : "Today",
+      yesterday: ar ? "أمس" : "Yesterday",
+      receiptSent: "Sent",
+      receiptDelivered: "Delivered",
+      receiptRead: "Read",
+      you: ar ? "أنت" : "You",
+      attach: ar ? "إرفاق ملف" : "Attach file",
+      send: ar ? "إرسال" : "Send",
+      composerHint: ar ? "⏎ إرسال · ⇧⏎ سطر جديد" : "⏎ send · ⇧⏎ new line",
+      messageTo: (who: string): string => (ar ? `رسالة إلى ${who}` : `Message ${who}`),
+      offlineQueue: (who: string): string =>
+        ar
+          ? `${who} غير متصل. الرسائل تنتظر وتصل عند عودته. المكالمات متوقفة حتى ذلك الحين.`
+          : `${who} is offline. Messages queue and deliver when they're back. Calls are off until then.`,
+      accept: ar ? "قبول" : "Accept",
+      decline: ar ? "رفض" : "Decline",
+      saved: (where: string): string => (ar ? `تم الحفظ في ${where}` : `Saved to ${where}`),
+      fileWaiting: ar ? "بانتظار القبول" : "Waiting to be accepted",
+      fileDeclined: ar ? "تم الرفض" : "Declined",
+      fileFailed: ar ? "فشل" : "Failed",
+      fileMoving: (got: string, of: string): string => (ar ? `${got} من ${of}` : `${got} of ${of}`),
+      copy: ar ? "نسخ" : "Copy",
+      copied: ar ? "تم النسخ" : "Copied",
+      copySnippet: ar ? "نسخ المقتطف" : "Copy snippet",
+      joinedSession: ar ? "انضم إلى جلستك المباشرة" : "joined your live session",
+      agentTitle: (who: string): string => (ar ? `اسأل وكيل ${who}` : `Ask ${who}'s agent`),
+      agentPlaceholder: ar ? "اسأل وكيله…" : "Ask their agent…",
+      editTitle: ar ? "عنوان الاقتراح" : "Title",
+      editDiff: ar ? "ألصق diff موحّدًا (git diff)" : "Paste a unified diff (git diff)",
+      sendProposal: ar ? "أرسل الاقتراح" : "Send proposal",
+      project: ar ? "المشروع" : "Project",
+      noProjects: ar ? "لا مشاريع بأصل git" : "No projects with a git origin",
+      sent: ar ? "تم الإرسال" : "Sent",
+      failed: ar ? "تعذّر الإرسال" : "Couldn't send that.",
+      verified: ar ? "موثّق على GitHub" : "Verified on GitHub",
+      key: ar ? "المفتاح" : "Key",
+      copyFingerprint: ar ? "نسخ البصمة الكاملة" : "Copy full fingerprint",
+      rolePerProject: ar ? "الدور لكل مشروع" : "Role per project",
+      roleNone: ar ? "بلا" : "none",
+      roleHint: ar ? "خفض الدور يسري فورًا." : "Lowering a role applies at once.",
+      together: ar ? "معًا" : "Together",
+      liveSession: ar ? "جلسة مباشرة" : "Live session",
+      sharedRooms: ar ? "غرف مشتركة" : "Shared rooms",
+      calls: ar ? "المكالمات" : "Calls",
+      noCalls: ar ? "لا مكالمات بعد" : "No calls yet",
+      remove: ar ? "إزالة" : "Remove",
+      block: ar ? "حظر" : "Block",
+      unblock: ar ? "إلغاء الحظر" : "Unblock",
+      removeContact: ar ? "إزالة جهة الاتصال" : "Remove contact",
+      confirmRemove: (who: string): string =>
+        ar ? `إزالة ${who} من جهات اتصالك؟` : `Remove ${who} from your contacts?`,
+      confirmBlock: (who: string): string =>
+        ar
+          ? `حظر ${who}؟ لن يتمكن من مراسلتك أو الاتصال بك أو دخول غرفك.`
+          : `Block ${who}? They won't be able to message, call or join your rooms.`,
+      blockedTitle: (who: string): string => (ar ? `${who} محظور` : `${who} is blocked`),
+      blockedBody: ar
+        ? "لا يستطيع مراسلتك أو الاتصال بك أو دخول غرفك. لا يُبلَّغ بالحظر. يبقى سجل المحادثة."
+        : "They can't message you, call you or join your rooms. They aren't told. Your chat history stays.",
+      callOutgoing: (kind: string): string => (ar ? `${kind} صادرة` : `Outgoing ${kind}`),
+      callIncoming: (kind: string): string => (ar ? `${kind} واردة` : `Incoming ${kind}`),
+      callMissed: (kind: string): string => (ar ? `${kind} فائتة` : `Missed ${kind}`),
+      kindAudio: ar ? "صوتية" : "voice",
+      kindVideo: ar ? "فيديو" : "video",
+      signedOutTitle: ar ? "سجّل الدخول بـ GitHub للتعاون" : "Sign in with GitHub to collaborate",
+      signedOutBody: ar
+        ? "ينشر جارفيس مفتاح هذا الجهاز على حسابك في GitHub ليتحقق الآخرون أنك أنت. لا حساب جارفيس ولا خادم."
+        : "Jarvis publishes this device's key on your GitHub account so people can check it's really you. No Jarvis account, no server.",
+      signIn: ar ? "تسجيل الدخول بـ GitHub" : "Sign in with GitHub",
+      noContactsTitle: ar ? "لا أحد هنا بعد" : "No one here yet",
+      noContactsBody: ar
+        ? "ادعُ زميلًا برابط، أو الصق رابطًا أرسله لك."
+        : "Invite a teammate with a link, or paste one they sent you.",
+      createInvite: ar ? "إنشاء رابط دعوة" : "Create invite link",
+      pasteInvite: ar ? "الصق دعوة" : "Paste invite",
+      noMessages: ar ? "لا رسائل بعد" : "No messages yet",
+    };
+  },
+
   // Settings → Remote access. Every line of this panel is bilingual, its
   // title included, unlike the older section titles (ruling S22): it is new,
   // and its warning is the one sentence in Settings that must never exist in

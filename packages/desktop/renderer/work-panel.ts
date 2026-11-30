@@ -75,7 +75,7 @@ function select(options: Array<[string, string]>, value: string): HTMLSelectElem
   return s;
 }
 
-const REASONS: Record<string, string> = {
+export const REASONS: Record<string, string> = {
   "no-role": "They no longer have a role that allows this.",
   "not-pending": "This card was already handled.",
   "unknown-session": "That session is gone.",

@@ -1,0 +1,358 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { type PeopleApi, mountPeopleView } from "./people-view.js";
+
+const flush = async (): Promise<void> => {
+  for (let i = 0; i < 12; i++) await Promise.resolve();
+};
+
+const contact = (login: string, over: Record<string, unknown> = {}) => ({
+  login,
+  displayLogin: login,
+  fp: "SHA256:abcdefghijklmnopqrstuvwxyz0123456789",
+  mbox: "m",
+  state: "active" as const,
+  roles: {},
+  addedAt: 1,
+  ...over,
+});
+
+const NOW = Date.now();
+const conv = (id: string, members: string[], over: Record<string, unknown> = {}) => ({
+  id,
+  kind: "direct" as const,
+  members,
+  creator: "me",
+  unread: 0,
+  unreachable: [],
+  cantReach: [],
+  ...over,
+});
+const msg = (id: string, over: Record<string, unknown> = {}) => ({
+  id,
+  from: "bob",
+  at: NOW,
+  text: "hi",
+  mine: false,
+  delivered: [],
+  read: [],
+  ...over,
+});
+
+function build(over: Record<string, unknown> = {}) {
+  const handlers: Record<string, ((u?: unknown) => void) | undefined> = {};
+  const api = {
+    collabStatus: vi.fn(async () => ({
+      state: "signed-in" as const,
+      login: "me",
+      avatarUrl: "",
+      fp: "x",
+      keyPublished: true,
+      rendezvous: "ok",
+    })),
+    collabSignIn: vi.fn(async () => ({ state: "signing-in" })),
+    collabContacts: vi.fn(async () => [contact("bob", { name: "Bob Test" }), contact("sara")]),
+    collabPresence: vi.fn(async () => ({ bob: "online", sara: "offline" })),
+    collabRequests: vi.fn(async () => [{ login: "x" }]),
+    collabProjects: vi.fn(async () => [{ name: "shared", key: "k1" }]),
+    collabSetRole: vi.fn(async () => undefined),
+    collabRemoveContact: vi.fn(async () => undefined),
+    collabBlock: vi.fn(async () => undefined),
+    collabUnblock: vi.fn(async () => undefined),
+    chatList: vi.fn(async () => [conv("d1", ["me", "bob"], { unread: 2 })]),
+    chatMessages: vi.fn(async () => [msg("m1")]),
+    chatSend: vi.fn(async () => ({ conv: "d1", id: "n" })),
+    chatMarkRead: vi.fn(async () => undefined),
+    chatCreateGroup: vi.fn(async () => ({ conv: "g1" })),
+    filesPick: vi.fn(async () => null),
+    filesOffer: vi.fn(async () => ({ xfers: [] })),
+    filesAccept: vi.fn(async () => undefined),
+    filesDecline: vi.fn(async () => undefined),
+    filesList: vi.fn(async () => []),
+    roomsList: vi.fn(async () => ({ rooms: [] })),
+    callStart: vi.fn(async () => ({ ok: true, call: "c", owner: "o" })),
+    callStatus: vi.fn(async () => ({ dnd: false, calls: [], history: [] })),
+    coeditStatus: vi.fn(async () => ({ owned: [], joined: [], invitations: [] })),
+    workSendMessage: vi.fn(async () => ({ ok: true })),
+    workProposeEdit: vi.fn(async () => ({ ok: true })),
+    onChat: vi.fn((cb: (u?: unknown) => void) => {
+      handlers.chat = cb;
+    }),
+    onCollab: vi.fn((cb: (u?: unknown) => void) => {
+      handlers.collab = cb;
+    }),
+    onRooms: vi.fn((cb: (u?: unknown) => void) => {
+      handlers.rooms = cb;
+    }),
+    onCall: vi.fn((cb: (u?: unknown) => void) => {
+      handlers.call = cb;
+    }),
+    ...over,
+  };
+  const opts = { onAddPerson: vi.fn(), onOpenInbox: vi.fn(), onOpenRoom: vi.fn() };
+  const root = document.getElementById("people-root") as HTMLElement;
+  mountPeopleView(root, api as unknown as PeopleApi, opts);
+  return { api, opts, root, handlers };
+}
+
+const rowFor = (root: HTMLElement, text: string): HTMLElement => {
+  const row = [...root.querySelectorAll<HTMLElement>(".people-row")].find((r) =>
+    r.textContent?.includes(text),
+  );
+  if (row === undefined) throw new Error(`no row ${text}`);
+  return row;
+};
+const byLabel = (root: HTMLElement, label: string): HTMLButtonElement => {
+  const b = [...root.querySelectorAll<HTMLButtonElement>("button")].find((x) =>
+    (x.getAttribute("aria-label") ?? x.textContent ?? "").startsWith(label),
+  );
+  if (b === undefined) throw new Error(`no button ${label}`);
+  return b;
+};
+
+beforeEach(() => {
+  document.body.innerHTML = '<div id="view-people"><div id="people-root"></div></div>';
+});
+afterEach(() => vi.restoreAllMocks());
+
+describe("people view", () => {
+  it("renders the sections and filters them by search", async () => {
+    const { root, api } = build({
+      chatList: vi.fn(async () => [
+        conv("g1", ["me", "bob", "sara"], { kind: "group", title: "Shared pairing" }),
+      ]),
+      roomsList: vi.fn(async () => ({
+        rooms: [
+          {
+            project: "shared",
+            key: "k1",
+            hosted: { team: "t", members: [], rooms: [{ id: "r", title: "Auth refactor" }] },
+            remote: [],
+          },
+        ],
+      })),
+    });
+    await flush();
+    expect(api.collabContacts).toHaveBeenCalled();
+    const labels = [...root.querySelectorAll(".people-lbl")].map((n) => n.textContent);
+    expect(labels).toEqual(expect.arrayContaining(["Direct", "Groups", "Rooms"]));
+    expect(root.textContent).toContain("Shared pairing");
+    expect(root.textContent).toContain("Auth refactor");
+    expect(root.textContent).toContain("1 connect request waiting");
+    const search = root.querySelector<HTMLInputElement>(".people-search-input") as HTMLInputElement;
+    search.value = "sara";
+    search.dispatchEvent(new Event("input"));
+    expect(root.textContent).toContain("sara");
+    expect(root.textContent).not.toContain("Auth refactor");
+    expect(root.querySelectorAll(".people-row-title").length).toBeGreaterThan(0);
+    expect(root.textContent).not.toContain("Bob Test");
+  });
+
+  it("selecting a contact loads the messages and marks them read", async () => {
+    const { root, api } = build();
+    await flush();
+    rowFor(root, "Bob Test").click();
+    await flush();
+    expect(api.chatMessages).toHaveBeenCalledWith({ conv: "d1" });
+    expect(api.chatMarkRead).toHaveBeenCalledWith({ conv: "d1" });
+    expect(root.querySelector(".people-msg")?.textContent).toBe("hi");
+  });
+
+  it("Enter sends and Shift+Enter does not", async () => {
+    const { root, api } = build();
+    await flush();
+    rowFor(root, "Bob Test").click();
+    await flush();
+    const input = root.querySelector<HTMLTextAreaElement>(".people-input") as HTMLTextAreaElement;
+    input.value = "hello";
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", shiftKey: true, bubbles: true }),
+    );
+    expect(api.chatSend).not.toHaveBeenCalled();
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect(api.chatSend).toHaveBeenCalledWith({ conv: "d1", text: "hello" });
+  });
+
+  it("uses the exact receipt words", async () => {
+    for (const [mine, word] of [
+      [{ delivered: [], read: [] }, "Sent"],
+      [{ delivered: ["bob"], read: [] }, "Delivered"],
+      [{ delivered: ["bob"], read: ["bob"] }, "Read"],
+    ] as const) {
+      document.body.innerHTML = '<div id="people-root"></div>';
+      const { root } = build({
+        chatMessages: vi.fn(async () => [msg("m", { mine: true, ...mine })]),
+      });
+      await flush();
+      rowFor(root, "Bob Test").click();
+      await flush();
+      expect(root.querySelector(".people-receipt")?.textContent).toMatch(new RegExp(`^${word} · `));
+    }
+  });
+
+  it("disables the call buttons for an offline contact", async () => {
+    const { root, api } = build();
+    await flush();
+    rowFor(root, "@sara").click();
+    await flush();
+    expect(byLabel(root, "Voice call").disabled).toBe(true);
+    expect(byLabel(root, "Video call").disabled).toBe(true);
+    expect(root.querySelector(".people-main > .people-note")?.textContent).toContain("offline");
+    rowFor(root, "Bob Test").click();
+    await flush();
+    const voice = byLabel(root, "Voice call");
+    expect(voice.disabled).toBe(false);
+    voice.click();
+    expect(api.callStart).toHaveBeenCalledWith({ logins: ["bob"], kind: "audio" });
+  });
+
+  it("Block asks for a confirm; a blocked contact shows Unblock", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValue(true);
+    const { root, api } = build();
+    await flush();
+    rowFor(root, "Bob Test").click();
+    await flush();
+    byLabel(root, "Block").click();
+    expect(confirm).toHaveBeenCalledWith(
+      "Block @bob? They won't be able to message, call or join your rooms.",
+    );
+    expect(api.collabBlock).not.toHaveBeenCalled();
+    byLabel(root, "Block").click();
+    expect(api.collabBlock).toHaveBeenCalledWith({ login: "bob" });
+
+    document.body.innerHTML = '<div id="people-root"></div>';
+    const second = build({
+      collabContacts: vi.fn(async () => [contact("bob", { state: "blocked" })]),
+    });
+    await flush();
+    rowFor(second.root, "@bob").click();
+    await flush();
+    byLabel(second.root, "Unblock").click();
+    expect(second.api.collabUnblock).toHaveBeenCalledWith({ login: "bob" });
+  });
+
+  it("a role change calls collabSetRole", async () => {
+    const { root, api } = build();
+    await flush();
+    rowFor(root, "Bob Test").click();
+    await flush();
+    const select = root.querySelector<HTMLSelectElement>(
+      ".people-role-select",
+    ) as HTMLSelectElement;
+    select.value = "chat";
+    select.dispatchEvent(new Event("change"));
+    expect(api.collabSetRole).toHaveBeenCalledWith({ login: "bob", projectId: "k1", role: "chat" });
+    select.value = "";
+    select.dispatchEvent(new Event("change"));
+    expect(api.collabSetRole).toHaveBeenLastCalledWith({
+      login: "bob",
+      projectId: "k1",
+      role: null,
+    });
+  });
+
+  it("registers its listeners exactly once across three route switches", async () => {
+    const { api } = build();
+    await flush();
+    const view = document.getElementById("view-people") as HTMLElement;
+    for (let i = 0; i < 3; i++) {
+      view.hidden = true;
+      view.hidden = false;
+    }
+    await flush();
+    expect(api.onChat).toHaveBeenCalledTimes(1);
+    expect(api.onCollab).toHaveBeenCalledTimes(1);
+    expect(api.onRooms).toHaveBeenCalledTimes(1);
+    expect(api.onCall).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders Arabic bubbles with dir=auto and logins inside <bdi>", async () => {
+    const long = "السلام عليكم ".repeat(60);
+    const { root } = build({
+      chatMessages: vi.fn(async () => [msg("m", { text: long })]),
+    });
+    await flush();
+    rowFor(root, "Bob Test").click();
+    await flush();
+    expect(root.querySelector(".people-msg")?.getAttribute("dir")).toBe("auto");
+    const bdis = [...root.querySelectorAll("bdi")].map((b) => b.textContent);
+    expect(bdis).toContain("@bob");
+    // No bare login text outside a <bdi> in the profile header.
+    expect(root.querySelector(".people-profile")?.querySelector("bdi")?.textContent).toBe("@bob");
+  });
+
+  it("shows a fenced block as a snippet card", async () => {
+    const { root } = build({
+      chatMessages: vi.fn(async () => [msg("m", { text: "```ts\nconst a = 1;\nlet b;\n```" })]),
+    });
+    await flush();
+    rowFor(root, "Bob Test").click();
+    await flush();
+    expect(root.querySelector(".people-snippet")).not.toBeNull();
+    expect(root.querySelectorAll(".people-snippet-line").length).toBe(2);
+    expect(root.querySelector(".people-msg")).toBeNull();
+  });
+
+  it("incoming file offers can be accepted or declined", async () => {
+    const { root, api } = build({
+      filesList: vi.fn(async () => [
+        {
+          xfer: "x1",
+          conv: "d1",
+          peer: "bob",
+          direction: "in",
+          name: "spec.md",
+          size: 2048,
+          sha256: "",
+          state: "offered",
+          received: 0,
+          createdAt: NOW,
+          updatedAt: NOW,
+        },
+      ]),
+    });
+    await flush();
+    rowFor(root, "Bob Test").click();
+    await flush();
+    byLabel(root, "Accept").click();
+    expect(api.filesAccept).toHaveBeenCalledWith({ xfer: "x1" });
+    byLabel(root, "Decline").click();
+    expect(api.filesDecline).toHaveBeenCalledWith({ xfer: "x1" });
+  });
+
+  it("shows the signed-out and no-contacts empty states", async () => {
+    const out = build({ collabStatus: vi.fn(async () => ({ state: "signed-out" })) });
+    await flush();
+    byLabel(out.root, "Sign in with GitHub").click();
+    expect(out.api.collabSignIn).toHaveBeenCalled();
+
+    document.body.innerHTML = '<div id="people-root"></div>';
+    const none = build({
+      collabContacts: vi.fn(async () => []),
+      chatList: vi.fn(async () => []),
+    });
+    await flush();
+    byLabel(none.root, "Create invite link").click();
+    expect(none.opts.onAddPerson).toHaveBeenCalled();
+  });
+
+  it("opens the inbox from the requests footer and sends an agent message", async () => {
+    const { root, api, opts } = build();
+    await flush();
+    byLabel(root, "Open inbox").click();
+    expect(opts.onOpenInbox).toHaveBeenCalled();
+    rowFor(root, "Bob Test").click();
+    await flush();
+    byLabel(root, "Ask agent").click();
+    const text = root.querySelector<HTMLTextAreaElement>(
+      ".people-pop textarea",
+    ) as HTMLTextAreaElement;
+    text.value = "do it";
+    byLabel(root.querySelector(".people-pop") as HTMLElement, "Send").click();
+    expect(api.workSendMessage).toHaveBeenCalledWith({
+      login: "bob",
+      project: "k1",
+      text: "do it",
+    });
+  });
+});

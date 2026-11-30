@@ -34,6 +34,7 @@ import { renderCallSettings } from "./call-settings.js";
 import { renderChatPanel } from "./chat-panel.js";
 import { type CallStarter, renderCollabSettings } from "./collab-settings.js";
 import { mountCollabTopbar } from "./collab-topbar.js";
+import { mountPeopleView } from "./people-view.js";
 import { renderWorkPanel } from "./work-panel.js";
 import { renderRoomsPanel } from "./rooms-panel.js";
 import { initRemoteStatus } from "./remote-status.js";
@@ -362,16 +363,33 @@ function wireNav(): void {
     showView("people");
   });
   // The inbox opens People until the Inbox view lands (Task 3). Mounted once.
+  const openInbox = (): void => {
+    releaseVoice();
+    showView("people");
+  };
   if (window.jarvis !== undefined) {
     try {
-      mountCollabTopbar(window.jarvis, {
-        onInbox: () => {
-          releaseVoice();
-          showView("people");
-        },
-      });
+      mountCollabTopbar(window.jarvis, { onInbox: openInbox });
     } catch (error) {
       console.error(`collab top bar did not initialise: ${String(error)}`);
+    }
+    // The People view: mounted once, hidden by the route, never remounted (on* pushes stay).
+    const peopleRoot = document.getElementById("people-root");
+    if (peopleRoot !== null) {
+      try {
+        mountPeopleView(peopleRoot, window.jarvis, {
+          // Task 3 replaces this with the Add person flow.
+          onAddPerson: () => undefined,
+          onOpenInbox: openInbox,
+          // Rooms open in Settings until the Room view lands.
+          onOpenRoom: () => {
+            document.getElementById("nav-settings")?.click();
+            document.getElementById("settings-nav-rooms")?.click();
+          },
+        });
+      } catch (error) {
+        console.error(`people view did not initialise: ${String(error)}`);
+      }
     }
   }
   document.getElementById("nav-changes")?.addEventListener("click", () => {
