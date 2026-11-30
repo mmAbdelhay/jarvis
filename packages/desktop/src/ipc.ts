@@ -2204,38 +2204,44 @@ function isExplainPayload(value: unknown): value is ExplainPayload {
 }
 
 /**
- * The `vscode-remote://` URI for `filePath` — what the pinned code-server
- * build's workbench reads out of an `openFile` payload entry. `remote` is
- * the authority every code-server instance resolves such a URI against; it
- * is not host:port, which is the guess an earlier version of this plan
- * made before the spike this task's brief records. Encoded per path
- * segment, not with one `encodeURIComponent` over the whole string, so the
- * `/` between segments survives while a space, `#`, `?`, `&` or a
- * non-ASCII character inside a segment does not break the URI the
- * workbench parses back. Splits on `sep`, the platform's own separator —
- * correct for the POSIX paths this file otherwise assumes (Jarvis today
- * only ships for macOS); a Windows path's drive letter would need its own
- * handling this does not attempt.
+ * The `vscode-remote://` URI for `filePath` — what code-server's workbench
+ * reads out of an `openFile` payload entry. `authority` is the host:port the
+ * workbench is served from: that is the remote authority its workspace folder
+ * lives under, so the payload's file is the same document the workspace (and
+ * the jarvis-coedit extension) sees. Any other authority still opens the file,
+ * but as a second document beside the workspace's own copy: the two-instance
+ * test found a live co-editing participant's file opened from Jarvis as a tab
+ * that never joined the session. Encoded per path segment, not with one
+ * `encodeURIComponent` over the whole string, so the `/` between segments
+ * survives while a space, `#`, `?`, `&` or a non-ASCII character inside a
+ * segment does not break the URI the workbench parses back. Splits on `sep`,
+ * the platform's own separator; a Windows path's drive letter gets the leading
+ * slash VS Code itself spells (`/C%3A/proj/…`).
  */
-function vscodeRemoteUri(filePath: string): string {
-  // A POSIX path's first segment is empty (it begins with "/") and the join
-  // restores that leading slash. A Windows path's first segment is its drive,
-  // and the URI needs the slash put in front of it — `/C%3A/proj/…`, which is
-  // how VS Code itself spells a Windows path in a URI.
+function vscodeRemoteUri(filePath: string, authority: string): string {
   const path = filePath.split(sep).map(encodeURIComponent).join("/");
-  return `vscode-remote://remote${path.startsWith("/") ? path : `/${path}`}`;
+  return `vscode-remote://${authority}${path.startsWith("/") ? path : `/${path}`}`;
+}
+
+/** The host:port `baseUrl` is served from; `remote` (code-server still opens the file) when the
+ *  URL has none. */
+function authorityOf(baseUrl: string): string {
+  try {
+    const host = new URL(baseUrl).host;
+    return host === "" ? "remote" : host;
+  } catch {
+    return "remote";
+  }
 }
 
 /**
  * `baseUrl` (code-server's own `?folder=…`) with an `openFile` payload for
  * `filePath` appended. One URL carrying both — not two requests and not a
- * fallback branch: if the pinned build's workbench honours `payload`, the
- * file opens; if it does not, `folder` alone still opens the containing
- * directory, and there is nothing further this code needs to do either
- * way.
+ * fallback branch: if the workbench honours `payload`, the file opens; if it
+ * does not, `folder` alone still opens the containing directory.
  */
 export function withOpenFilePayload(baseUrl: string, filePath: string): string {
-  const payload = JSON.stringify([["openFile", vscodeRemoteUri(filePath)]]);
+  const payload = JSON.stringify([["openFile", vscodeRemoteUri(filePath, authorityOf(baseUrl))]]);
   const joiner = baseUrl.includes("?") ? "&" : "?";
   return `${baseUrl}${joiner}payload=${encodeURIComponent(payload)}`;
 }
