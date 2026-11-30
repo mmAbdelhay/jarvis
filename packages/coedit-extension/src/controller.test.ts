@@ -1,5 +1,8 @@
 import { createHash } from "node:crypto";
-import { describe, expect, it } from "vitest";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import { autoOpenRefused, createController, rebaseText } from "./controller.js";
 import { type FakeDoc, fakeVscode } from "./fake-vscode.js";
@@ -550,6 +553,64 @@ describe("controller (participant)", () => {
     h.sessions("participant", "/q", ["a.ts"]);
     await tick();
     expect(h.vs.docs).toHaveLength(0);
+  });
+});
+
+describe("controller (symlinked root)", () => {
+  const made: string[] = [];
+  afterEach(() => {
+    for (const d of made.splice(0)) rmSync(d, { recursive: true, force: true });
+  });
+  /** A real project dir and a symlink to it (like macOS's /tmp -> /private/tmp). */
+  function symlinkedProject(): { real: string; link: string } {
+    const base = realpathSync(mkdtempSync(join(tmpdir(), "coedit-link-")));
+    made.push(base);
+    const real = join(base, "real", "proj");
+    mkdirSync(real, { recursive: true });
+    writeFileSync(join(real, "a.ts"), "x\n");
+    const link = join(base, "link");
+    symlinkSync(join(base, "real"), link);
+    return { real, link: join(link, "proj") };
+  }
+
+  it("binds the owner's file opened by its real path when the root goes through a symlink", async () => {
+    const { real, link } = symlinkedProject();
+    const h = harness();
+    h.share("a.ts", "x\n");
+    h.sessions("owner", link, ["a.ts"]);
+    await tick();
+    const doc = h.vs.open(join(real, "a.ts"), "x\n");
+    await tick();
+    expect(h.sent.filter((f) => f.t === "sv")).toHaveLength(1);
+    h.vs.type(doc, 0, 0, "y");
+    await tick();
+    expect(h.text("a.ts")).toBe("yx\n");
+  });
+
+  it("binds a participant's file already open by its real path, and through the link", async () => {
+    const { real, link } = symlinkedProject();
+    const h = harness({ folders: [real] });
+    h.share("a.ts", "shared\n");
+    const doc = h.vs.open(join(real, "a.ts"), "my copy\n");
+    h.sessions("participant", link, ["a.ts"]);
+    await tick(12);
+    expect(doc.getText()).toBe("shared\n");
+    h.vs.type(doc, 0, 0, "y");
+    await tick();
+    expect(h.text("a.ts")).toBe("yshared\n");
+    // The same file under its link path is not bound a second time.
+    h.vs.open(join(link, "a.ts"), "shared\n");
+    await tick();
+    expect(h.sent.filter((f) => f.t === "sv")).toHaveLength(1);
+  });
+
+  it("auto-opens a participant's files when the workspace folder is the real path", async () => {
+    const { real, link } = symlinkedProject();
+    const h = harness({ files: { [join(link, "a.ts")]: "old\n" }, folders: [real] });
+    h.share("a.ts", "shared\n");
+    h.sessions("participant", link, ["a.ts"]);
+    await tick(12);
+    expect(h.vs.docs.map((d) => d.getText())).toEqual(["shared\n"]);
   });
 });
 

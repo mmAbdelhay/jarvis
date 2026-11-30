@@ -44,6 +44,8 @@ describe.skipIf(!existsSync(UNZIP))("the built jarvis-coedit.vsix", () => {
       main: "./extension.js",
       activationEvents: ["onStartupFinished"],
       extensionKind: ["workspace"],
+      // Restricted Mode (an untrusted folder) must not disable live co-editing.
+      capabilities: { untrustedWorkspaces: { supported: true } },
     });
     expect((pkg.engines as { vscode?: string }).vscode).toMatch(/^\^1\.\d+\.\d+$/);
     expect(pkg.version).toMatch(/^\d+\.\d+\.\d+$/);
@@ -59,6 +61,7 @@ describe.skipIf(!existsSync(UNZIP))("the built jarvis-coedit.vsix", () => {
     const required = new Set([...js.matchAll(/require\("([^"]+)"\)/g)].map((m) => m[1]));
     expect([...required].sort()).toEqual([
       "node:crypto",
+      "node:fs",
       "node:fs/promises",
       "node:path",
       "vscode",

@@ -445,6 +445,8 @@ type Joined = {
   ownerMbox: string;
   projectKey: string;
   root: string;
+  /** `root` with symlinks resolved: what editors match their open files against. */
+  rootReal: string;
   me: string;
   files: string[];
   color: number;
@@ -597,7 +599,7 @@ export function createCoedit(deps: CoeditDeps): Coedit {
       if (o.ended) continue;
       out.push({
         sid: o.session.sid,
-        root: o.root,
+        root: o.rootReal,
         files: [...o.session.files],
         role: "owner",
         me: { login: o.session.owner, color: 0 },
@@ -608,7 +610,7 @@ export function createCoedit(deps: CoeditDeps): Coedit {
       if (!isReady(j)) continue;
       out.push({
         sid: j.sid,
-        root: j.root,
+        root: j.rootReal,
         files: [...j.files],
         role: "participant",
         me: { login: j.me, color: j.color },
@@ -2244,6 +2246,12 @@ export function createCoedit(deps: CoeditDeps): Coedit {
       }
       const local = projects.find((p) => p.key === inv.projectKey);
       if (local === undefined) return { ok: false, reason: "no-local-project" };
+      let rootReal: string;
+      try {
+        rootReal = await fs.realpath(local.path);
+      } catch {
+        rootReal = local.path;
+      }
       let link = links.get(inv.ownerMbox);
       if (link === undefined) {
         try {
@@ -2269,6 +2277,7 @@ export function createCoedit(deps: CoeditDeps): Coedit {
         ownerMbox: inv.ownerMbox,
         projectKey: inv.projectKey,
         root: local.path,
+        rootReal,
         me: normalizeLogin(me),
         files: inv.files,
         color: 0,
