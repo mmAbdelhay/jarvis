@@ -1,6 +1,6 @@
 # The routes
 
-Five, along the top. Only one is visible at a time, and the Workspace's hosted
+Six, along the top: Dashboard, People, Changes, Session, Workspace and Settings. Only one is visible at a time, and the Workspace's hosted
 pages are native views floating over the window — which is why leaving that
 route explicitly hides them rather than merely covering them up.
 
@@ -41,6 +41,18 @@ What every agent is doing, and what the machine is doing.
   enumerating two dozen mounted volumes to answer a number that had not moved.
 - **Conversation** and **History** — what has been said, and to whom.
 
+## People
+
+Everyone you collaborate with, in one place: a contact list with presence, a
+chat thread per person or group (files, calls, edits and agent messages appear
+in the thread), and a profile with roles per project and **Remove**, **Block**
+and **Unblock**. **Add person** creates an invite link or accepts one, and the
+**requests** list holds people waiting for your approval. See
+**[Collaboration](collaboration.md)**.
+
+The top bar has a presence stack of who is online, the **Inbox** bell (⌘⇧A,
+Ctrl+Shift+A elsewhere) and your status (Available or Do Not Disturb).
+
 ## Changes
 
 The working tree of a session's project: which files changed, the diff for
@@ -72,7 +84,8 @@ that the terminal itself cannot show.
 ## Workspace
 
 A browser with tabs, per project — and the tabs are not only web pages. See
-**[Workspace tabs](workspace-tabs.md)**.
+**[Workspace tabs](workspace-tabs.md)**. The **Room** tab is the project's
+partyline room; the Editor tab has a live-session strip above it.
 
 ## Settings
 
@@ -81,6 +94,10 @@ databases, editor roots, the brain, voice and Whisper. One **Save** for the whol
 validation pass, and a **Restart Jarvis** button afterwards — nothing is
 applied live, because a save can change which agent answers and killing a
 running session to apply it would be the wrong kind of helpful.
+
+**Collaboration** is deliberately short: your GitHub identity and device key,
+the rendezvous state, Do Not Disturb and the blocked list. Rooms, chat, calls
+and live sessions moved to People and Workspace.
 
 A per-agent **Test** button runs the health probe against the *draft* command
 before it is ever saved.
