@@ -1967,8 +1967,9 @@ describe("coedit: fix round 5 (two daemons, latency, real editor)", () => {
   const HEADER = /^----- Your text of .+, not shared \(.+\) -----\n/m;
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-  /** `reopen`: every third round Bob closes the file and opens it again, typing 20 ms later,
-   *  while his earlier keys may still wait on Alice (fix round 6). */
+  /** `reopen`: every third round Bob closes the file and opens it again, typing 20 ms later
+   *  (every other time at once, before the file's first state), while his earlier keys may
+   *  still wait on Alice (fix round 6). */
   /** `jitter`: the daemon's frames reach the editor 0-8 ms later (random, in order), standing
    *  in for the out-of-process extension host (fix round 7). */
   async function run(latencyMs: number, seed: number, reopen = false, jitter = false) {
@@ -2124,7 +2125,7 @@ describe("coedit: fix round 5 (two daemons, latency, real editor)", () => {
           vs.close(buf);
           buf = vs.open(join(bRoot, "src/a.ts"), "hello world\n");
           reopened++;
-          await sleep(20);
+          await sleep(round % 2 === 0 ? 20 : 0);
           typeSome(1);
         }
         // The compaction lands while the key, or its answer, is still on the link.

@@ -515,6 +515,35 @@ describe("controller (participant)", () => {
     expect(h.text("a.ts")).toBe("shared text\n");
   });
 
+  it("keeps aside what was typed before the first state, which replaces the buffer", async () => {
+    const h = harness({ folders: ["/q"] });
+    h.share("a.ts", "shared text\n");
+    const doc = h.vs.open("/q/a.ts", "my old copy\n");
+    // The session arrives; the answer to the file's `sv` is held.
+    const first = h.hold();
+    h.sessions("participant", "/q", ["a.ts"]);
+    first();
+    const gate = h.hold();
+    await tick();
+    expect(h.sent.filter((f) => f.t === "sv")).toHaveLength(1);
+    h.vs.type(doc, 0, 0, "typed ");
+    gate();
+    await tick(12);
+    expect(doc.getText()).toBe("shared text\n");
+    expect(h.text("a.ts")).toBe("shared text\n");
+    expect(untitled(h).flatMap((u) => snapshots(u.getText()))).toEqual(["typed my old copy\n"]);
+  });
+
+  it("keeps nothing aside when nothing was typed before the first state", async () => {
+    const h = harness({ folders: ["/q"] });
+    h.share("a.ts", "shared text\n");
+    const doc = h.vs.open("/q/a.ts", "my old copy\n");
+    h.sessions("participant", "/q", ["a.ts"]);
+    await tick(12);
+    expect(doc.getText()).toBe("shared text\n");
+    expect(untitled(h)).toHaveLength(0);
+  });
+
   it("does not open files of a checkout outside its workspace folders", async () => {
     const h = harness({ files: { "/q/a.ts": "x" }, folders: ["/elsewhere"] });
     h.share("a.ts", "x");

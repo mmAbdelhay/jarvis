@@ -141,6 +141,9 @@ type Binding = {
   /** The daemon answered one of this binding's updates "not taken": until a rebind carries the
    *  buffer, its difference from adoc is the only copy of that text. */
   staleSeen: boolean;
+  /** The user typed into the buffer before its first state (a first bind): the shared text
+   *  replaces it, so what they typed goes aside. */
+  typedEarly?: boolean;
   /** The daemon is not taking this binding's updates (`busy`: too many wait on the owner): the
    *  refused ones are the last `refused` of `unacked`; local updates since wait in `held`. Once
    *  every earlier one is answered, all go again under a new generation. */
@@ -374,6 +377,7 @@ export function createController(vscode: VscodeApi, deps: ControllerDeps): Contr
         b.resetting !== undefined ||
         b.rebase !== undefined ||
         b.paused !== undefined ||
+        b.typedEarly === true ||
         (gone && b.unacked.length > 0);
       if (pending) {
         const text = b.doc.getText();
@@ -481,6 +485,11 @@ export function createController(vscode: VscodeApi, deps: ControllerDeps): Contr
     b.edoc.clientID = clientId;
     const target = b.edoc.getText(TEXT).toString();
     const current = b.doc.getText();
+    if (b.typedEarly && b.rebase === undefined) {
+      // Never merged by guess into a text it was not made against, never wiped silently.
+      b.typedEarly = false;
+      if (current !== target && b.session.role !== "owner") keepUnsynced(b, current);
+    }
     // What the buffer should show: on a first bind the shared text, except that the owner's open
     // buffer (maybe unsaved) is what they see, so it becomes the shared text.
     const plan = foldLost(
@@ -534,6 +543,8 @@ export function createController(vscode: VscodeApi, deps: ControllerDeps): Contr
     b.lost = [];
     unbind(b, false, true);
     bind(b.session, b.rel, b.doc, prior === undefined ? undefined : { ...prior, hash }, fold);
+    const next = bindings.get(keyOf(b.session.sid, b.rel));
+    if (next !== undefined && prior === undefined && b.typedEarly) next.typedEarly = true;
   }
 
   /** Puts lost changes into `text`: each exactly (its edit does not touch any other change since
@@ -929,9 +940,13 @@ export function createController(vscode: VscodeApi, deps: ControllerDeps): Contr
       commit(b);
       return;
     }
-    // Before the first sync the shared text is about to replace this buffer anyway. Waiting to
-    // rebind after a reset: the change is in the buffer, which the rebind takes as it is.
-    if (!b.synced || b.resetting) return;
+    // Before a first bind's first sync the shared text is about to replace this buffer: what the
+    // user typed goes aside then. Waiting to rebind after a reset (or a rebind's first sync): the
+    // change is in the buffer, which the rebind takes as it is.
+    if (!b.synced || b.resetting) {
+      if (!b.synced && b.rebase === undefined) b.typedEarly = true;
+      return;
+    }
     const yt = b.edoc.getText(TEXT);
     b.edoc.transact(() => {
       for (const c of [...changes].sort((x, y) => y.rangeOffset - x.rangeOffset)) {
