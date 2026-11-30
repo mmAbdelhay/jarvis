@@ -47,7 +47,9 @@ export function inboxCount(s: InboxSources, now: number): number {
 
 /** A path inside a `.git` directory (any segment, either slash). */
 export function isGitPath(path: string): boolean {
-  return path.split(/[\\/]/).some((seg) => seg.toLowerCase() === ".git");
+  // The server's rule (core collab/work.ts pathProblem; the desktop's waitingCard): any case,
+  // trailing dots and spaces ignored.
+  return path.split(/[\\/]/).some((seg) => seg.toLowerCase().replace(/[. ]+$/, "") === ".git");
 }
 
 /** An edit the laptop will not apply: it touches .git, or the laptop already refused it so. */

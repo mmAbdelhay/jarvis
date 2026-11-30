@@ -78,6 +78,8 @@ describe("refused edits", () => {
     expect(isGitPath("sub/.GIT/config")).toBe(true);
     expect(isGitPath("docs/.gitignore")).toBe(false);
     expect(isGitPath("a.git/b")).toBe(false);
+    // The server also ignores trailing dots and spaces on a segment.
+    expect(isGitPath(".git./config")).toBe(true);
   });
 
   it("treats a laptop git-dir failure as refused", () => {

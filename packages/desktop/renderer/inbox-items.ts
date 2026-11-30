@@ -5,7 +5,7 @@
 import type { CoeditInvitation } from "../src/core/collab-coedit.js";
 import type { WorkCard } from "../src/core/collab-work.js";
 import type { IncomingRequest } from "../src/core/collab-peer.js";
-import { inboxCount, invitationLive, waitingCard } from "./inbox-count.js";
+import { inboxCount, invitationLive, isGitPath, waitingCard } from "./inbox-count.js";
 
 export type CallRow = {
   call: string;
@@ -46,8 +46,7 @@ const MISSED = new Set(["missed", "cancelled", "no-answer", "declined"]);
 /** Whether a diff (or the paths a card names) reaches into `.git`; such a diff is never applied. */
 export function touchesGit(card: { paths?: readonly string[] }, diff: string | undefined): boolean {
   // The server's rule (core collab/work.ts pathProblem): any case, trailing dots and spaces ignored.
-  const isGit = (path: string): boolean =>
-    path.split("/").some((seg) => seg.toLowerCase().replace(/[. ]+$/, "") === ".git");
+  const isGit = isGitPath;
   if ((card.paths ?? []).some(isGit)) return true;
   if (diff === undefined) return false;
   for (const line of diff.split("\n")) {
@@ -149,7 +148,7 @@ export function matches(item: Item, filter: Filter): boolean {
 /** Whether the badge counts this item (notices, missed calls and working agents are listed only). */
 function countsAsWaiting(item: Item): boolean {
   if (item.kind === "notice" || item.kind === "call") return false;
-  return item.kind !== "agent" || waitingCard(item.card);
+  return item.kind === "edit" || item.kind === "agent" ? waitingCard(item.card) : true;
 }
 
 /**

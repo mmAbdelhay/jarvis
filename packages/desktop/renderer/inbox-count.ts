@@ -9,7 +9,7 @@ export type InboxSources = {
   /** Contact requests waiting for approval. */
   requests?: readonly unknown[];
   /** Work cards; only pending ones and replies ready to review wait on the user. */
-  cards?: readonly { state: string }[];
+  cards?: readonly WaitingCard[];
   /** Live co-edit invitations; one past its `expiresAt` is gone. */
   invitations?: readonly { expiresAt?: number }[];
 };
@@ -18,9 +18,19 @@ export type InboxSources = {
 export const invitationLive = (inv: { expiresAt?: number }, now: number): boolean =>
   inv.expiresAt === undefined || inv.expiresAt > now;
 
-/** A card that waits on the user: a proposal or message to decide on, or a reply to review. */
-export const waitingCard = (card: { state: string }): boolean =>
-  card.state === "pending" || card.state === "reply-ready";
+export type WaitingCard = { state: string; kind?: string; paths?: readonly string[] };
+
+/** A path with a `.git` segment: the server's rule (any case, trailing dots and spaces ignored). */
+export const isGitPath = (path: string): boolean =>
+  path.split(/[\\/]/).some((seg) => seg.toLowerCase().replace(/[. ]+$/, "") === ".git");
+
+/**
+ * A card that waits on the user: a proposal or message to decide on, or a reply to review. An edit
+ * that reaches into `.git` is refused, never applied, so nothing waits on it (the phone's rule too).
+ */
+export const waitingCard = (card: WaitingCard): boolean =>
+  (card.state === "pending" || card.state === "reply-ready") &&
+  !(card.kind === "edit" && (card.paths ?? []).some(isGitPath));
 
 export function inboxCount(sources: InboxSources, now: number = Date.now()): number {
   const pending = (sources.cards ?? []).filter(waitingCard).length;

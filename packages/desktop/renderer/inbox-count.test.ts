@@ -26,6 +26,14 @@ describe("inboxCount", () => {
   it("counts a reply ready to review like a pending card", () => {
     expect(inboxCount({ cards: [{ state: "reply-ready" }, { state: "pending" }] })).toBe(2);
   });
+  it("does not count a pending edit that reaches into .git (refused), like the phone", () => {
+    const cards = [
+      { state: "pending", kind: "edit", paths: ["src/a.ts", ".GIT./config"] },
+      { state: "pending", kind: "edit", paths: ["src/a.ts"] },
+      { state: "pending", kind: "agent-msg" },
+    ];
+    expect(inboxCount({ cards })).toBe(2);
+  });
   it("names the next invitation to lapse", () => {
     expect(
       nextInvitationExpiry([{ expiresAt: 900 }, { expiresAt: 3000 }, { expiresAt: 2000 }], 1000),
