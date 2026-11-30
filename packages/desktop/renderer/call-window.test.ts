@@ -636,9 +636,31 @@ describe("calls held elsewhere", () => {
     expect(t.root.textContent).not.toContain("another device");
     t.pill.click();
     await flush();
+    // One click only asks.
+    expect(t.api.callHangup).not.toHaveBeenCalled();
+    expect(t.pill.textContent).toContain("Hang up the call on your other device?");
+    t.pill.click();
+    await flush();
     expect(t.api.callHangup).toHaveBeenCalledWith({ call: CALL });
     t.emit({ type: "ended", call: CALL, reason: "completed" });
     expect(t.pill.textContent).not.toContain("another device");
+  });
+
+  it("Cancel on the pill's question keeps the call", async () => {
+    const t = setup();
+    t.emit({
+      type: "update",
+      call: view({
+        owner: "x".repeat(22),
+        phase: "connected",
+        status: { alice: "joined", me: "joined" },
+      }),
+    });
+    t.pill.click();
+    (t.pill.querySelector(".call-pill-cancel") as HTMLElement).click();
+    await flush();
+    expect(t.api.callHangup).not.toHaveBeenCalled();
+    expect(t.pill.textContent).toContain("On another device");
   });
 
   it("shows a call that was live before the window opened", async () => {

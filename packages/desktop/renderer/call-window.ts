@@ -1003,10 +1003,32 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
 
   // ---- the top-bar pill ----
 
-  const onPillClick = (): void => {
+  /** The "On another device" pill asked "Hang up?" and waits for the second click. */
+  let confirmingElsewhere = false;
+  let confirmTimer: ReturnType<typeof setTimeout> | undefined;
+  const setConfirming = (on: boolean): void => {
+    confirmingElsewhere = on;
+    if (confirmTimer !== undefined) clearTimeout(confirmTimer);
+    confirmTimer = undefined;
+    if (on) {
+      confirmTimer = setTimeout(() => {
+        confirmTimer = undefined;
+        confirmingElsewhere = false;
+        render();
+      }, ERROR_MS);
+    }
+    render();
+  };
+
+  const onPillClick = (e?: Event): void => {
     if (active === undefined) {
-      // The "On another device" state: the pill's click is that call's Hang up.
-      if (pillNote() === undefined) {
+      // The "On another device" state: never a hang-up on a single click.
+      if (pillNote() !== undefined || elsewhere().length === 0) return;
+      const cancel = (e?.target as Element | null)?.closest?.(".call-pill-cancel");
+      if (!confirmingElsewhere) setConfirming(true);
+      else if (cancel) setConfirming(false);
+      else {
+        setConfirming(false);
         for (const v of elsewhere()) void api.callHangup({ call: v.call }).catch(noop);
       }
       return;
@@ -1056,8 +1078,17 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
     } else if (elsewhere().length > 0) {
       pill.hidden = false;
       pill.className = "call-pill call-pill--note";
-      pill.setAttribute("aria-label", T.pillElsewhere);
-      pill.replaceChildren(icon("phone", 14), el("bdi", "call-pill-text", T.pillElsewhere));
+      if (confirmingElsewhere) {
+        pill.setAttribute("aria-label", `${T.pillConfirm} ${T.hangUp}`);
+        pill.replaceChildren(
+          el("bdi", "call-pill-text", T.pillConfirm),
+          el("span", "call-pill-act", T.hangUp),
+          el("span", "call-pill-cancel", T.pillCancel),
+        );
+      } else {
+        pill.setAttribute("aria-label", T.pillElsewhere);
+        pill.replaceChildren(icon("phone", 14), el("bdi", "call-pill-text", T.pillElsewhere));
+      }
     } else {
       pill.hidden = true;
       pill.replaceChildren();
@@ -1162,6 +1193,7 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
       if (clockTimer !== undefined) clearInterval(clockTimer);
       clockTimer = undefined;
       if (errorTimer !== undefined) clearTimeout(errorTimer);
+      if (confirmTimer !== undefined) clearTimeout(confirmTimer);
       clocks = [];
       if (held) {
         held = false;

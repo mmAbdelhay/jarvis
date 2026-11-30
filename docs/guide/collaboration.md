@@ -46,8 +46,8 @@ to jarvis.yaml".
 The bell's badge counts what is waiting across requests, edits and agent
 messages, and live-session invitations. An edit that reaches into `.git` is
 refused and is not counted, on the laptop or the phone. ⌘⇧A (Ctrl+Shift+A
-elsewhere) opens the Inbox from anywhere, including while an Editor, Database or
-Cluster tab has the keyboard; while a call rings, ⌘/Ctrl+Enter accepts and Esc
+elsewhere) opens the Inbox from anywhere except while a web page tab has the keyboard (it keeps its own shortcuts), including while an Editor, Database or
+Cluster tab has it; while a call rings, ⌘/Ctrl+Enter accepts and Esc
 declines from there too.
 
 ### Signing in

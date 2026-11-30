@@ -27,7 +27,7 @@ import {
   selectedConv,
 } from "./people-shared.js";
 import { createPresenceCache } from "./collab-presence.js";
-import { hasOpenModal } from "./collab-modal.js";
+import { hasOpenModal, onModalClosed } from "./collab-modal.js";
 import { type PeopleOutgoing, createOutgoing } from "./people-outgoing.js";
 import { type PeopleShares, createShares } from "./people-share.js";
 import { createThread } from "./people-thread.js";
@@ -295,6 +295,13 @@ export function mountPeopleView(root: HTMLElement, api: PeopleApi, opts: PeopleO
       } else if (!("contacts" in update) && !("requests" in update)) presenceCache.invalidate();
     },
   );
+
+  // Coming back into sight (window shown, Inbox closed) reads the open thread, which marks it read.
+  const reread = (): void => {
+    if (s.selection !== undefined && visible()) void ctx.loadThread();
+  };
+  document.addEventListener("visibilitychange", reread);
+  onModalClosed(reread);
 
   render();
   void Promise.all([loadMeta(), loadRooms(), loadProjects()]).then(render);

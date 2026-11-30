@@ -4747,6 +4747,8 @@ textarea.collab-control { resize: vertical; }
 .call-pill[hidden] { display: none; }
 .call-pill--note { background: var(--surface-raised); color: var(--text-secondary); max-width: 280px; }
 .call-pill--bad { background: var(--bad-quiet); color: var(--bad); }
+.call-pill-act { color: var(--bad); font-weight: 700; }
+.call-pill-cancel { color: var(--text-secondary); text-decoration: underline; }
 .call-pill-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .call-pill-avatars { display: flex; }
 .call-pill-avatars .collab-av { margin-inline-start: -4px; box-shadow: 0 0 0 2px var(--good-quiet); }

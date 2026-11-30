@@ -237,6 +237,42 @@ describe("people view", () => {
     }
   });
 
+  it("marks the open thread read once the window is visible again or the sheet closes", async () => {
+    const host = document.createElement("div");
+    const dialog = document.createElement("div");
+    host.append(dialog);
+    document.body.append(host);
+    const modal = createModal({ host, dialog, hostKey: "t2" });
+    const { root, api } = build();
+    await flush();
+    modal.show();
+    rowFor(root, "Bob Test").click();
+    await flush();
+    expect(api.chatMarkRead).not.toHaveBeenCalled();
+    modal.hide();
+    await flush();
+    expect(api.chatMarkRead).toHaveBeenCalledWith({ conv: "d1" });
+  });
+
+  it("marks the open thread read when the window becomes visible again", async () => {
+    Object.defineProperty(document, "hidden", { value: true, configurable: true });
+    try {
+      const { root, api } = build();
+      await flush();
+      rowFor(root, "Bob Test").click();
+      await flush();
+      document.dispatchEvent(new Event("visibilitychange"));
+      await flush();
+      expect(api.chatMarkRead).not.toHaveBeenCalled();
+      Object.defineProperty(document, "hidden", { value: false, configurable: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+      await flush();
+      expect(api.chatMarkRead).toHaveBeenCalledWith({ conv: "d1" });
+    } finally {
+      Object.defineProperty(document, "hidden", { value: false, configurable: true });
+    }
+  });
+
   it("Enter sends and Shift+Enter does not", async () => {
     const { root, api } = build();
     await flush();

@@ -21,6 +21,12 @@ export type Modal = {
  */
 const stack: Modal[] = [];
 
+const closeListeners: Array<() => void> = [];
+/** Runs after any collab modal (Inbox, Add person) closes. Mount-time only; pushes never unsubscribe. */
+export function onModalClosed(cb: () => void): void {
+  closeListeners.push(cb);
+}
+
 /** Whether any collab modal is open (its keys, not a call's, should win then). */
 export function hasOpenModal(): boolean {
   return stack.length > 0;
@@ -92,6 +98,13 @@ export function createModal(opts: {
     opener = null;
     back?.focus();
     opts.onClose?.();
+    for (const cb of closeListeners) {
+      try {
+        cb();
+      } catch {
+        // One listener must not stop the rest.
+      }
+    }
   }
 
   const self: Modal = {

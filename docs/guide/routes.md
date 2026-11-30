@@ -56,7 +56,7 @@ phone handles them in its own Inbox. See
 **[Collaboration](collaboration.md)**.
 
 The top bar has a presence stack of who is online, the **Inbox** bell (⌘⇧A,
-Ctrl+Shift+A elsewhere, from anywhere in the app) and your status (Available or Do Not Disturb).
+Ctrl+Shift+A elsewhere, from anywhere except while a web page tab has the keyboard) and your status (Available or Do Not Disturb).
 
 ## Changes
 
