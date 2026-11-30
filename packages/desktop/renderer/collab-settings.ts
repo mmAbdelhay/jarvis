@@ -287,7 +287,7 @@ export function renderCollabSettings(root: HTMLElement, api: Api, calls?: CallSt
     const box = el("div", "settings-rows");
     box.append(el("div", "lbl", "Add someone"));
     const row = el("div", "settings-row");
-    const input = el("input", "mono");
+    const input = el("input", "mono collab-control");
     input.type = "text";
     input.autocomplete = "off";
     input.placeholder = "paste invite link…";
@@ -453,7 +453,7 @@ export function renderCollabSettings(root: HTMLElement, api: Api, calls?: CallSt
         continue;
       }
       const current = pendingRoles.get(`${c.login}\0${key}`) ?? c.roles[key] ?? "";
-      const select = el("select");
+      const select = el("select", "collab-control");
       select.setAttribute("aria-label", `Role for ${clean(p.name)}`);
       for (const [value, label] of ROLE_OPTIONS) {
         const option = el("option", undefined, label);

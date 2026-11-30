@@ -28,7 +28,8 @@
 // may still drop it (`unbind`); otherwise each update's answer for a binding already gone
 // carries its text (a stale `ack` or `lost`), which is put back or set aside.
 import { createHash } from "node:crypto";
-import { basename, join, relative, sep } from "node:path";
+import { realpathSync } from "node:fs";
+import { basename, dirname, join, relative, sep } from "node:path";
 import { COEDIT_MAX_SELECTIONS, minimalReplace } from "@jarvis/core";
 import * as Y from "yjs";
 import { diffText } from "./diff.js";
@@ -97,6 +98,8 @@ type Binding = {
   session: EditorSession;
   rel: string;
   doc: TextDocument;
+  /** The real path of `doc`: its key in `byPath`. */
+  at: string;
   /** This binding's generation: every `sv`/`up` carries it and every answer echoes it. */
   g: number;
   ydoc: Y.Doc;
@@ -211,6 +214,27 @@ export function autoOpenRefused(rel: string): boolean {
   );
 }
 
+/** `p` with every symlink resolved (macOS's /tmp is /private/tmp, say), so a session root and
+ *  the paths code-server reports compare equal. A missing tail is resolved through its nearest
+ *  existing parent; with no existing parent, `p` itself. */
+export function realPathOf(p: string): string {
+  let head = p;
+  const tail: string[] = [];
+  for (;;) {
+    try {
+      const real = realpathSync.native(head);
+      return tail.length === 0 ? real : join(real, ...tail.reverse());
+    } catch {
+      const up = dirname(head);
+      if (up === head) return p;
+      tail.push(basename(head));
+      head = up;
+    }
+  }
+}
+
+const REAL_CACHE_MAX = 2000;
+
 const REFUSAL_TEXT: Record<string, string> = {
   "too-large": "the shared file would grow past its size limit",
   claims: "this editor is using too many connections to the session",
@@ -223,7 +247,9 @@ export function createController(vscode: VscodeApi, deps: ControllerDeps): Contr
   const unsyncedEvery = deps.unsyncedEveryMs ?? UNSYNCED_EVERY_MS;
   const sessions = new Map<string, EditorSession>();
   const bindings = new Map<string, Binding>();
+  /** Bindings by the real path of their document (see `realOf`). */
   const byPath = new Map<string, Binding>();
+  const realCache = new Map<string, string>();
   const autoOpened = new Set<string>();
   const reasm = createReassembler();
   const unsynced = new Map<string, Unsynced>();
@@ -314,13 +340,15 @@ export function createController(vscode: VscodeApi, deps: ControllerDeps): Contr
     fold: Lost[] = [],
   ): void {
     const k = keyOf(session.sid, rel);
-    if (bindings.has(k) || byPath.has(doc.uri.fsPath)) return;
+    const at = realOf(doc.uri.fsPath);
+    if (bindings.has(k) || byPath.has(at)) return;
     const g = (gens.get(k) ?? 0) + 1;
     gens.set(k, g);
     const b: Binding = {
       session,
       rel,
       doc,
+      at,
       g,
       lost: [],
       fold,
@@ -356,7 +384,7 @@ export function createController(vscode: VscodeApi, deps: ControllerDeps): Contr
       if (origin === LOCAL && !b.dead) Y.applyUpdate(b.ydoc, u, LOCAL);
     });
     bindings.set(k, b);
-    byPath.set(doc.uri.fsPath, b);
+    byPath.set(at, b);
     send({ t: "sv", sid: session.sid, doc: rel, g, d: toB64(Y.encodeStateVector(b.ydoc)) });
   }
 
@@ -397,28 +425,43 @@ export function createController(vscode: VscodeApi, deps: ControllerDeps): Contr
     b.cursors.clear();
     render(b);
     bindings.delete(keyOf(b.session.sid, b.rel));
-    if (byPath.get(b.doc.uri.fsPath) === b) byPath.delete(b.doc.uri.fsPath);
+    if (byPath.get(b.at) === b) byPath.delete(b.at);
     b.ydoc.destroy();
     b.edoc.destroy();
     b.adoc.destroy();
+  }
+
+  function realOf(p: string): string {
+    let r = realCache.get(p);
+    if (r === undefined) {
+      if (realCache.size >= REAL_CACHE_MAX) realCache.clear();
+      r = realPathOf(p);
+      realCache.set(p, r);
+    }
+    return r;
   }
 
   function absOf(session: EditorSession, rel: string): string {
     return join(session.root, ...rel.split("/"));
   }
 
+  /** Whether `doc` is the file `rel` of `session`, compared by real path. */
+  function isFileOf(session: EditorSession, rel: string, doc: TextDocument): boolean {
+    return doc.uri.scheme === "file" && realOf(doc.uri.fsPath) === realOf(absOf(session, rel));
+  }
+
   function inWorkspace(abs: string): boolean {
+    const real = realOf(abs);
     return (vscode.workspace.workspaceFolders ?? []).some((f) => {
-      const r = relative(f.uri.fsPath, abs);
+      const r = relative(realOf(f.uri.fsPath), real);
       return r !== "" && !r.startsWith(`..${sep}`) && r !== ".." && !r.startsWith(sep);
     });
   }
 
   function bindOpen(session: EditorSession): void {
     for (const rel of session.files) {
-      const abs = absOf(session, rel);
       const doc = vscode.workspace.textDocuments.find(
-        (d) => d.uri.scheme === "file" && d.uri.fsPath === abs && !d.isClosed,
+        (d) => !d.isClosed && isFileOf(session, rel, d),
       );
       if (doc !== undefined) bind(session, rel, doc);
     }
@@ -933,7 +976,7 @@ export function createController(vscode: VscodeApi, deps: ControllerDeps): Contr
   }
 
   function onChange(doc: TextDocument, changes: readonly TextDocumentContentChangeEvent[]): void {
-    const b = byPath.get(doc.uri.fsPath);
+    const b = byPath.get(realOf(doc.uri.fsPath));
     if (b === undefined || b.doc !== doc || b.dead || changes.length === 0) return;
     const text = doc.getText();
     if (b.inFlight && text === b.inFlight.expected) {
@@ -960,7 +1003,7 @@ export function createController(vscode: VscodeApi, deps: ControllerDeps): Contr
   }
 
   function onSelection(editor: TextEditor): void {
-    const b = byPath.get(editor.document.uri.fsPath);
+    const b = byPath.get(realOf(editor.document.uri.fsPath));
     if (b === undefined || b.doc !== editor.document || b.dead || !b.synced) return;
     clearTimeout(b.cursorTimer);
     b.cursorTimer = setTimeout(() => {
@@ -987,6 +1030,7 @@ export function createController(vscode: VscodeApi, deps: ControllerDeps): Contr
         unbind(b, false);
     }
     for (const sid of [...sessions.keys()]) if (!next.has(sid)) autoOpened.delete(sid);
+    realCache.clear();
     sessions.clear();
     for (const s of list) {
       sessions.set(s.sid, s);
@@ -1140,7 +1184,7 @@ export function createController(vscode: VscodeApi, deps: ControllerDeps): Contr
   // disk are read before the save lands and put back unless the user says to keep the save.
 
   function onWillSave(e: TextDocumentWillSaveEvent): void {
-    const b = byPath.get(e.document.uri.fsPath);
+    const b = byPath.get(realOf(e.document.uri.fsPath));
     if (b === undefined || b.doc !== e.document || b.dead) return;
     if (b.session.role !== "participant" || b.saveOk) return;
     const original = Promise.resolve(vscode.workspace.fs.readFile(e.document.uri)).then(
@@ -1152,7 +1196,7 @@ export function createController(vscode: VscodeApi, deps: ControllerDeps): Contr
   }
 
   async function onDidSave(doc: TextDocument): Promise<void> {
-    const b = byPath.get(doc.uri.fsPath);
+    const b = byPath.get(realOf(doc.uri.fsPath));
     if (b === undefined || b.doc !== doc || b.original === undefined) return;
     const original = b.original;
     b.original = undefined;
@@ -1202,13 +1246,13 @@ export function createController(vscode: VscodeApi, deps: ControllerDeps): Contr
       reportOpen();
       if (doc.uri.scheme !== "file") return;
       for (const s of sessions.values()) {
-        const rel = s.files.find((r) => absOf(s, r) === doc.uri.fsPath);
+        const rel = s.files.find((r) => isFileOf(s, r, doc));
         if (rel !== undefined) bind(s, rel, doc);
       }
     }),
     vscode.workspace.onDidCloseTextDocument((doc) => {
       reportOpen();
-      const b = byPath.get(doc.uri.fsPath);
+      const b = byPath.get(realOf(doc.uri.fsPath));
       if (b !== undefined && b.doc === doc) unbind(b, true);
     }),
     vscode.workspace.onWillSaveTextDocument(onWillSave),

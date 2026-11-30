@@ -206,6 +206,20 @@ const make = (over: Partial<CoeditDeps> = {}) => {
 };
 
 describe("coedit host: start", () => {
+  it("tells its editors the real path of a project reached through a symlink", async () => {
+    const link = `${root}-link`;
+    symlinkSync(root, link);
+    try {
+      const c = make({ projects: async () => [{ name: "repo", path: link, key: KEY }] });
+      expect((await c.start({ project: "repo", files: ["src/a.ts"] })).ok).toBe(true);
+      const e = editor(c);
+      const s = (e.got.find((f) => f.t === "sessions")?.sessions as Frame[] | undefined)?.[0];
+      expect(s?.root).toBe(realpathSync(root));
+    } finally {
+      rmSync(link);
+    }
+  });
+
   it("loads the chosen files and reports the session", async () => {
     const c = make();
     const r = await c.start({ project: "repo", files: ["src/a.ts", "src/b.ts"] });
@@ -359,6 +373,19 @@ describe("coedit host: invite and join", () => {
     const { c, sid } = await started();
     expect(await c.invite({ sid, login: "carol" })).toEqual({ ok: false, reason: "no-role" });
     expect(await c.invite({ sid, login: "mallory" })).toEqual({ ok: false, reason: "no-contact" });
+  });
+
+  it("flags an invitation with no join after a while, and clears it on join", async () => {
+    const timing = { debounceMs: 20, maxWaitMs: 80, pollMs: 25, inviteUnansweredMs: 30 };
+    const { c, bob, sid } = await started({ timing });
+    expect(await c.invite({ sid, login: "bob" })).toEqual({ ok: true });
+    expect(c.status().owned[0]?.participants[0]?.unanswered).toBeUndefined();
+    await vi.waitFor(() => expect(c.status().owned[0]?.participants[0]?.unanswered).toBe(true));
+    bob.deliver({ t: "join", sid });
+    await vi.waitFor(() => expect(bob.of("joined")).toHaveLength(1));
+    expect(c.status().owned[0]?.participants).toEqual([
+      { login: "bob", state: "joined", color: 1 },
+    ]);
   });
 
   it("sends joined and the full state of every doc", async () => {
@@ -746,7 +773,7 @@ describe("coedit participant", () => {
     const session = (be.got.find((f) => f.t === "sessions")?.sessions as Frame[] | undefined)?.[0];
     expect(session).toMatchObject({
       sid,
-      root: bobRoot,
+      root: realpathSync(bobRoot),
       files: ["src/a.ts"],
       role: "participant",
       me: { login: "bob", color: 1 },
@@ -769,6 +796,24 @@ describe("coedit participant", () => {
     });
     await vi.waitFor(() => expect(disk("src/a.ts")).toBe("bob: hello\nalice\n"));
     expect(readFileSync(join(bobRoot, "src/a.ts"), "utf8")).toBe("stale\n");
+  });
+
+  it("tells its editor the real path of a checkout reached through a symlink", async () => {
+    const link = `${bobRoot}-link`;
+    symlinkSync(bobRoot, link);
+    try {
+      const { bob, sid } = await pair({
+        projects: async () => [{ name: "mine", path: link, key: KEY }],
+      });
+      expect(await bob.join({ sid })).toEqual({ ok: true });
+      await vi.waitFor(() => expect(bob.status().joined[0]?.ready).toBe(true));
+      const be = editor(bob);
+      const s = (be.got.find((f) => f.t === "sessions")?.sessions as Frame[] | undefined)?.[0];
+      expect(s?.root).toBe(realpathSync(bobRoot));
+      expect(s?.root).not.toBe(link);
+    } finally {
+      rmSync(link);
+    }
   });
 
   it("relays cursors stamped by the owner", async () => {

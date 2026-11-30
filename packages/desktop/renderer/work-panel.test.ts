@@ -128,6 +128,13 @@ describe("renderWorkPanel", () => {
     expect([...first.options].map((o) => o.textContent)).toEqual(["@Sara", "@Bob"]);
   });
 
+  it("gives every select, input and textarea the themed control class (UI-9)", async () => {
+    const { root } = await mount();
+    const controls = [...root.querySelectorAll("select, input, textarea")];
+    expect(controls.length).toBeGreaterThan(0);
+    for (const c of controls) expect(c.classList.contains("collab-control")).toBe(true);
+  });
+
   it("shows a pending message as text and approves or rejects it", async () => {
     const { root, api } = await mount({ cards: [card({})] });
     expect(root.querySelector("img")).toBeNull();

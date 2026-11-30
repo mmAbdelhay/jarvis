@@ -70,6 +70,10 @@ const MAX_OPEN_PATH_CHARS = 4096;
 const INVITE_TTL_MS = 10 * 60_000;
 const MAX_INVITATIONS = 8;
 const JOIN_TIMEOUT_MS = 20_000;
+/** An invitation not answered by a join this long is flagged on the owner's row: the invitee
+ *  drops invitations from someone they haven't allowed `chat` on the project (R-B4-5), and
+ *  never says so. */
+const INVITE_UNANSWERED_MS = 15_000;
 /** The owner relays for up to four people, so its frames may come four times as fast. */
 const OWNER_FRAMES_PER_SEC = COEDIT_MAX_FRAMES_PER_SEC * COEDIT_MAX_PEOPLE;
 /** Cursor frames one person (or one editor) may send a second; the rest are dropped. */
@@ -184,7 +188,13 @@ export type CoeditDeps = {
   fs?: CoeditFs;
   now?(): number;
   randomSid?(): string;
-  timing?: { debounceMs?: number; maxWaitMs?: number; pollMs?: number; joinTimeoutMs?: number };
+  timing?: {
+    debounceMs?: number;
+    maxWaitMs?: number;
+    pollMs?: number;
+    joinTimeoutMs?: number;
+    inviteUnansweredMs?: number;
+  };
   /** Compaction thresholds (tests). */
   compaction?: { minBytes?: number; everyMs?: number };
   /** Most updates of one editor to one doc that may wait on the owner (tests; default 4096). */
@@ -199,7 +209,8 @@ export type CoeditOwnedStatus = {
   project: string;
   projectKey: string;
   files: string[];
-  participants: CoeditParticipant[];
+  /** `unanswered`: still invited, with no join after a while (see INVITE_UNANSWERED_MS). */
+  participants: (CoeditParticipant & { unanswered?: true })[];
   /** Shared files changed on disk outside the session (merged, or no longer saved). */
   conflicts: string[];
   /** Shared files where an edit from this laptop's editor was refused, or a Yjs error forced a
@@ -378,6 +389,9 @@ type Owned = {
   claims: Map<number, Claim>;
   conflicts: Set<string>;
   problems: Map<string, EditRefusal>;
+  /** Invited logins with no join yet, by when their invitation counts as unanswered. */
+  inviteTimers: Map<string, ReturnType<typeof setTimeout>>;
+  unanswered: Set<string>;
   poll?: ReturnType<typeof setInterval>;
   ended: boolean;
 };
@@ -445,6 +459,8 @@ type Joined = {
   ownerMbox: string;
   projectKey: string;
   root: string;
+  /** `root` with symlinks resolved: what editors match their open files against. */
+  rootReal: string;
   me: string;
   files: string[];
   color: number;
@@ -597,7 +613,7 @@ export function createCoedit(deps: CoeditDeps): Coedit {
       if (o.ended) continue;
       out.push({
         sid: o.session.sid,
-        root: o.root,
+        root: o.rootReal,
         files: [...o.session.files],
         role: "owner",
         me: { login: o.session.owner, color: 0 },
@@ -608,7 +624,7 @@ export function createCoedit(deps: CoeditDeps): Coedit {
       if (!isReady(j)) continue;
       out.push({
         sid: j.sid,
-        root: j.root,
+        root: j.rootReal,
         files: [...j.files],
         role: "participant",
         me: { login: j.me, color: j.color },
@@ -1969,6 +1985,8 @@ export function createCoedit(deps: CoeditDeps): Coedit {
     for (const mbox of o.mboxes.values()) sendLink(mbox, { t: "end", sid });
     o.session.end();
     clearInterval(o.poll);
+    for (const t of o.inviteTimers.values()) clearTimeout(t);
+    o.inviteTimers.clear();
     for (const conn of editors) {
       sendEditor(conn, { t: "end", sid });
       for (const k of [...conn.subs]) if (k.startsWith(`${sid}\0`)) conn.subs.delete(k);
@@ -2001,7 +2019,13 @@ export function createCoedit(deps: CoeditDeps): Coedit {
           project: o.project,
           projectKey: o.session.projectKey,
           files: [...o.session.files],
-          participants: o.session.participants(),
+          participants: o.session
+            .participants()
+            .map((p) =>
+              p.state === "invited" && o.unanswered.has(p.login)
+                ? { ...p, unanswered: true as const }
+                : p,
+            ),
           conflicts: [...o.conflicts],
           problems: [...o.problems].map(([file, reason]) => ({ file, reason })),
         })),
@@ -2141,6 +2165,8 @@ export function createCoedit(deps: CoeditDeps): Coedit {
         claims: new Map(),
         conflicts: new Set(),
         problems: new Map(),
+        inviteTimers: new Map(),
+        unanswered: new Set(),
         ended: false,
       };
       for (const l of loaded) {
@@ -2205,6 +2231,17 @@ export function createCoedit(deps: CoeditDeps): Coedit {
         project: o.session.projectKey,
         files: [...o.session.files],
       });
+      const who = c.login;
+      clearTimeout(o.inviteTimers.get(who));
+      o.unanswered.delete(who);
+      const timer = setTimeout(() => {
+        o.inviteTimers.delete(who);
+        if (o.ended || !o.session.isInvited(who)) return;
+        o.unanswered.add(who);
+        changed();
+      }, deps.timing?.inviteUnansweredMs ?? INVITE_UNANSWERED_MS);
+      timer.unref?.();
+      o.inviteTimers.set(who, timer);
       changed();
       return { ok: true };
     },
@@ -2244,6 +2281,12 @@ export function createCoedit(deps: CoeditDeps): Coedit {
       }
       const local = projects.find((p) => p.key === inv.projectKey);
       if (local === undefined) return { ok: false, reason: "no-local-project" };
+      let rootReal: string;
+      try {
+        rootReal = await fs.realpath(local.path);
+      } catch {
+        rootReal = local.path;
+      }
       let link = links.get(inv.ownerMbox);
       if (link === undefined) {
         try {
@@ -2269,6 +2312,7 @@ export function createCoedit(deps: CoeditDeps): Coedit {
         ownerMbox: inv.ownerMbox,
         projectKey: inv.projectKey,
         root: local.path,
+        rootReal,
         me: normalizeLogin(me),
         files: inv.files,
         color: 0,

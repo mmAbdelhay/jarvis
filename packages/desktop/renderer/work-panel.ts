@@ -65,7 +65,7 @@ function button(label: string, onClick: () => void, extra = ""): HTMLButtonEleme
 }
 
 function select(options: Array<[string, string]>, value: string): HTMLSelectElement {
-  const s = el("select", "work-select");
+  const s = el("select", "work-select collab-control");
   for (const [v, label] of options) {
     const o = el("option", undefined, label);
     o.value = v;
@@ -458,7 +458,7 @@ export function renderWorkPanel(root: HTMLElement, api: Api): () => void {
     const message = el("div", "work-form");
     const mContact = contactSelect();
     const mProject = projectSelect();
-    const mText = el("textarea", "work-form-text");
+    const mText = el("textarea", "work-form-text collab-control");
     mText.placeholder = "Ask their agent…";
     message.append(
       el("div", "lbl", "Message a contact's agent"),
@@ -481,10 +481,10 @@ export function renderWorkPanel(root: HTMLElement, api: Api): () => void {
     const edit = el("div", "work-form");
     const eContact = contactSelect();
     const eProject = projectSelect();
-    const eTitle = el("input", "work-form-title");
+    const eTitle = el("input", "work-form-title collab-control");
     eTitle.placeholder = "Title";
     eTitle.maxLength = 120;
-    const eDiff = el("textarea", "work-form-text work-diff-edit");
+    const eDiff = el("textarea", "work-form-text work-diff-edit collab-control");
     eDiff.placeholder = "Paste a unified diff (git diff)";
     edit.append(
       el("div", "lbl", "Propose an edit"),

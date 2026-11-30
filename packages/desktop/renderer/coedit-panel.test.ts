@@ -105,6 +105,15 @@ describe("Live session panel", () => {
     expect(api.coeditStart).toHaveBeenCalledWith({ project: "app", files: ["src/a.ts", "b.md"] });
   });
 
+  it("gives the project select, the paths box and the invite input the themed class (UI-9)", async () => {
+    const { api } = makeApi(owned);
+    dispose = renderCoeditPanel(root, api);
+    await flush();
+    const controls = [...root.querySelectorAll("select, input, textarea")];
+    expect(controls.map((c) => c.tagName).sort()).toEqual(["INPUT", "SELECT", "TEXTAREA"]);
+    for (const c of controls) expect(c.classList.contains("collab-control")).toBe(true);
+  });
+
   it("shows why a start was refused", async () => {
     const { api } = makeApi();
     api.coeditStart.mockResolvedValueOnce({ ok: false, reason: "already-sharing" });
@@ -113,6 +122,30 @@ describe("Live session panel", () => {
     buttonNamed("Start live session").click();
     await flush();
     expect(root.textContent).toContain("already being shared");
+  });
+
+  it("tells the owner what an unanswered invitation needs", async () => {
+    const o = owned.owned[0] as CoeditStatus["owned"][number];
+    const { api } = makeApi({
+      ...owned,
+      owned: [
+        {
+          ...o,
+          participants: [
+            { login: "bob", state: "invited", color: 1, unanswered: true },
+            { login: "carol", state: "invited", color: 2 },
+          ],
+        },
+      ],
+    });
+    dispose = renderCoeditPanel(root, api);
+    await flush();
+    const rowOf = (login: string) =>
+      [...root.querySelectorAll(".settings-row")].find((r) => r.textContent?.includes(login));
+    expect(rowOf("@bob")?.textContent).toContain(
+      "invited — @bob must allow you (chat) on this project to see invites",
+    );
+    expect(rowOf("@carol")?.textContent).not.toContain("must allow");
   });
 
   it("lists an owned session's files, participants and conflicts with invite, kick and end", async () => {

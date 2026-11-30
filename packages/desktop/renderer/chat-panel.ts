@@ -282,7 +282,7 @@ export function renderChatPanel(root: HTMLElement, api: Api): () => void {
   const newView = (): HTMLElement => {
     const box = el("div", "settings-rows chat-new");
     const row = el("div", "settings-row");
-    const to = el("input", "chat-new-to");
+    const to = el("input", "chat-new-to collab-control");
     to.type = "text";
     to.autocomplete = "off";
     to.placeholder = "Contact's GitHub login";
@@ -292,7 +292,7 @@ export function renderChatPanel(root: HTMLElement, api: Api): () => void {
     });
     row.append(to, button("Message", startNew));
     const group = el("div", "settings-row");
-    const members = el("input", "chat-group-members");
+    const members = el("input", "chat-group-members collab-control");
     members.type = "text";
     members.autocomplete = "off";
     members.placeholder = "Group: up to 3 logins, comma-separated";
@@ -300,7 +300,7 @@ export function renderChatPanel(root: HTMLElement, api: Api): () => void {
     members.addEventListener("input", () => {
       groupMembers = members.value;
     });
-    const gt = el("input", "chat-group-title");
+    const gt = el("input", "chat-group-title collab-control");
     gt.type = "text";
     gt.placeholder = "Group name (optional)";
     gt.maxLength = 80;
@@ -383,7 +383,7 @@ export function renderChatPanel(root: HTMLElement, api: Api): () => void {
       box.append(files);
     }
     const composer = el("div", "settings-row chat-composer");
-    const input = el("textarea", "chat-input");
+    const input = el("textarea", "chat-input collab-control");
     input.placeholder = "Message";
     input.value = draft;
     input.addEventListener("input", () => {
