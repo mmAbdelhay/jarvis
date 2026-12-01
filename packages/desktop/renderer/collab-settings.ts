@@ -904,15 +904,17 @@ export function renderCollabSettings(
   };
 
   // --- how people reach you ---------------------------------------------------------------------
+  /** The header chip: the connection in use now, whichever card is shown. Only a change
+   *  that is really running (setup, removal, a Tailscale check) shows instead. */
   const netChip = (): HTMLElement[] => {
     if (info === undefined) return [];
-    const m = method();
-    if (run?.kind === "setup" && m === "cloudflare") return [chip("warn", T.chip.settingUp, true)];
+    if (run?.kind === "setup") return [chip("warn", T.chip.settingUp, true)];
     if (run?.kind === "remove") return [chip("warn", T.chip.removing, true)];
-    if (m === "tailscale" && tsCheck === "checking") return [chip("warn", T.chip.checking, true)];
-    if (m !== active()) return [chip("off", T.chip.notSetUp)];
+    if (tsCheck === "checking") return [chip("warn", T.chip.checking, true)];
     if (info.issue === "invalid") return [chip("warn", T.chip.invalid)];
-    if (m === "tailscale" && info.tailscale.state !== "running")
+    const a = active();
+    if (a === undefined) return [chip("off", T.chip.notSetUp)];
+    if (a === "tailscale" && info.tailscale.state !== "running")
       return [chip("off", T.chip.notSetUp)];
     if (status?.state !== "signed-in") return [chip("off", T.chip.notConnected)];
     switch (info.home) {
@@ -1508,13 +1510,17 @@ export function renderCollabSettings(
     return [customPanel()];
   };
 
+  /** Checked is the method in use; the card shown (arrow keys, or a click on one that is not
+   *  ready) is only "previewing", and holds the roving tab stop. */
   const updateChoices = (): void => {
     const m = method();
+    const a = active();
     for (const [k, b] of choiceButtons) {
-      const on = k === m;
+      const on = k === a;
       b.classList.toggle("cs-choice--on", on);
+      b.classList.toggle("cs-choice--previewing", k === m && !on);
       b.setAttribute("aria-checked", String(on));
-      b.tabIndex = on ? 0 : -1;
+      b.tabIndex = k === m ? 0 : -1;
     }
   };
 
@@ -1648,7 +1654,7 @@ export function renderCollabSettings(
     ),
     region(
       netCard.chipHost,
-      () => JSON.stringify([method(), active(), run?.kind, tsCheck, status?.state, info]),
+      () => JSON.stringify([active(), run?.kind, tsCheck, status?.state, info]),
       netChip,
     ),
     region(panelHost, panelKey, panel),

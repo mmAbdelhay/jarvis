@@ -468,7 +468,9 @@ describe("Settings → Collaboration: how people reach you", () => {
     $("#cs-choice-tailscale").click();
     await flush();
     expect($("#cs-ts-missing").textContent).toContain("Tailscale isn't running");
-    expect(chipText("cs-h-net")).toBe("Not set up");
+    // The panel says Tailscale is not running; the header keeps the connection in use.
+    expect(chipText("cs-h-net")).toBe("Connected");
+    expect($("#cs-choice-cloudflare").getAttribute("aria-checked")).toBe("true");
     $("#cs-ts-check").click();
     expect(h.api.collabSetNetwork).toHaveBeenCalledTimes(2);
   });
@@ -497,7 +499,15 @@ describe("Settings → Collaboration: how people reach you", () => {
     cf.focus();
     cf.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
     expect(document.activeElement).toBe($("#cs-choice-tailscale"));
-    expect($("#cs-choice-tailscale").getAttribute("aria-checked")).toBe("true");
+    // Previewing only: checked stays on the method in use; the tab stop moves with focus.
+    const ts = $("#cs-choice-tailscale");
+    expect(ts.getAttribute("aria-checked")).toBe("false");
+    expect(ts.classList.contains("cs-choice--previewing")).toBe(true);
+    expect(ts.tabIndex).toBe(0);
+    expect(cf.getAttribute("aria-checked")).toBe("true");
+    expect(cf.classList.contains("cs-choice--on")).toBe(true);
+    expect(cf.tabIndex).toBe(-1);
+    expect(chipText("cs-h-net")).toBe("Connected");
     expect(h.api.collabSetNetwork).not.toHaveBeenCalled();
     expect($("#cs-ts-missing").textContent).toContain("Use Tailscale");
     $("#cs-choice-tailscale").dispatchEvent(
@@ -507,6 +517,20 @@ describe("Settings → Collaboration: how people reach you", () => {
     $("#cs-choice-custom").click();
     $("#cs-choice-tailscale").click();
     expect(h.api.collabSetNetwork).toHaveBeenCalledWith({ network: "tailscale" });
+  });
+
+  it("the header chip follows the connection in use, never the card being looked at", async () => {
+    const h = await mount(signedIn, cfConnected());
+    expect(chipText("cs-h-net")).toBe("Connected");
+    $("#cs-choice-custom").click();
+    expect($("#cs-custom")).toBeTruthy();
+    expect(chipText("cs-h-net")).toBe("Connected");
+    expect($("#cs-choice-custom").getAttribute("aria-checked")).toBe("false");
+    // The real state changes while another card is shown: the header follows it.
+    h.api.collabNetwork.mockResolvedValue({ ...cfConnected(), home: "connecting" });
+    h.push({ ...signedIn, rendezvous: "connecting" });
+    await flush();
+    expect(chipText("cs-h-net")).toBe("Connecting…");
   });
 
   it("a typed key is cleared when leaving the Cloudflare card and on dispose", async () => {
