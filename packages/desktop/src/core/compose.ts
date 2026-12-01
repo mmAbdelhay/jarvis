@@ -2967,11 +2967,19 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       if ("contacts" in update || "presence" in update) roomsRemote?.refresh();
       broadcast.send("collab:update", update);
     },
-    ...(config.collab?.rendezvousUrl === undefined
-      ? {}
-      : { rendezvousUrl: config.collab.rendezvousUrl }),
-    // Task 2 replaces this with the configured home relay.
-    homeRelayUrl: () => config.collab?.rendezvousUrl,
+    // Where our home relay is; Settings switches it at runtime with collab.setNetwork().
+    network: {
+      ...(config.collab?.network === undefined ? {} : { network: config.collab.network }),
+      ...(config.collab?.relayUrl === undefined ? {} : { relayUrl: config.collab.relayUrl }),
+      ...(config.collab?.rendezvousUrl === undefined
+        ? {}
+        : { rendezvousUrl: config.collab.rendezvousUrl }),
+      ...(config.collab?.tailscalePort === undefined
+        ? {}
+        : { tailscalePort: config.collab.tailscalePort }),
+    },
+    // The embedded Tailscale relay is not built yet: tailscale mode reports it as not running.
+    tailscaleRelay: () => undefined,
     ...(config.collab?.iceLoopbackOnly ? { iceLoopbackOnly: true } : {}),
     // An incoming contact request card: the desktop notification, and an Expo
     // push to paired phones when push is on. The wire PushKind set has no

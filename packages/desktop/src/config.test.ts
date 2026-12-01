@@ -1830,7 +1830,7 @@ describe("parseConfig collab", () => {
     ).toBeUndefined();
   });
 
-  it("normalizes rendezvousUrl: http(s) becomes ws(s), junk is ignored", () => {
+  it("normalizes rendezvousUrl: http(s) becomes ws(s), other text is kept to be reported", () => {
     const cfg = (rendezvousUrl: unknown) =>
       parseConfig({ ...valid, collab: { githubClientId: "cid", rendezvousUrl } }).collab;
     expect(cfg("ws://127.0.0.1:9/v1/mailbox")).toEqual({
@@ -1839,8 +1839,40 @@ describe("parseConfig collab", () => {
     });
     expect(cfg("https://rdv.example.com")?.rendezvousUrl).toBe("wss://rdv.example.com/v1/mailbox");
     expect(cfg("http://localhost:8787")?.rendezvousUrl).toBe("ws://localhost:8787/v1/mailbox");
-    expect(cfg("ftp://x")).toEqual({ githubClientId: "cid" });
+    // Not a relay URL: kept as written, so the status can say so (never silently dropped).
+    expect(cfg("ftp://x")).toEqual({ githubClientId: "cid", rendezvousUrl: "ftp://x" });
+    expect(cfg(" not a url ")?.rendezvousUrl).toBe("not a url");
     expect(cfg(42)).toEqual({ githubClientId: "cid" });
+    expect(cfg("  ")).toEqual({ githubClientId: "cid" });
+  });
+
+  it("parses the connection method, the Cloudflare relay URL and the Tailscale port", () => {
+    const cfg = (collab: Record<string, unknown>) => parseConfig({ ...valid, collab }).collab;
+    expect(
+      cfg({
+        githubClientId: "cid",
+        network: "cloudflare",
+        relayUrl: "https://jarvis-relay.me.workers.dev",
+        tailscalePort: 9000,
+      }),
+    ).toEqual({
+      githubClientId: "cid",
+      network: "cloudflare",
+      relayUrl: "wss://jarvis-relay.me.workers.dev/v1/mailbox",
+      tailscalePort: 9000,
+    });
+    expect(cfg({ network: "tailscale" })).toEqual({ network: "tailscale" });
+    expect(cfg({ network: "custom", rendezvousUrl: "wss://r.example.com/v1/mailbox" })).toEqual({
+      network: "custom",
+      rendezvousUrl: "wss://r.example.com/v1/mailbox",
+    });
+    // The port is not defaulted into the file's section (8787 is applied where it is used).
+    expect(cfg({ network: "tailscale" })?.tailscalePort).toBeUndefined();
+    expect(cfg({ network: null })).toBeUndefined();
+    expect(() => cfg({ network: "wifi" })).toThrow(/collab\.network/);
+    for (const port of [0, 65536, 1.5, "8787"]) {
+      expect(() => cfg({ tailscalePort: port })).toThrow(/collab\.tailscalePort/);
+    }
   });
 });
 

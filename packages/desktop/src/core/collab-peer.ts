@@ -8,6 +8,12 @@
 import { type Contact, decideIncomingRequest, normalizeLogin, transition } from "@jarvis/core";
 import { memberName } from "./rooms-host.js";
 import {
+  createRelayRouter,
+  type HomeRelay,
+  type RelayRouter,
+  type RelaySocketStatus,
+} from "./collab-relays.js";
+import {
   DISPLAY_CONTROLS,
   type ListedRoom,
   ROOM_TITLE_MAX,
@@ -72,11 +78,9 @@ export type CollabPeerDeps = {
   key(): Promise<DeviceKey>;
   /** The signed-in user; undefined means collaboration is idle. */
   self(): { login: string; name?: string } | undefined;
-  /** ws(s):// URL; undefined means "unconfigured" and nothing connects. */
-  rendezvousUrl: string | undefined;
-  /** Our home relay's URL, sent in the connect handshake and relay announcements; undefined or
-   *  invalid: the field is omitted. */
-  homeRelayUrl?(): string | undefined;
+  /** Resolves our home relay (see resolveHomeRelay): at start() and reconfigure(). No URL means
+   *  "unconfigured" and nothing connects. Its URL is what the handshake and announcements carry. */
+  homeRelay(): HomeRelay;
   /** Test-only: WebRTC candidates on 127.0.0.1 only (jarvis.yaml collab.iceLoopbackOnly). */
   iceLoopbackOnly?: boolean;
   now(): number;
@@ -113,6 +117,17 @@ export type CollabPeer = {
   /** Resolves when in-flight ctl and outbox work has finished (bounded), after stop(). */
   drain(): Promise<void>;
   rendezvousStatus(): RendezvousStatus;
+  /** The home relay in use (started), else as it resolves now. */
+  homeRelay(): HomeRelay;
+  /** The home relay and every contact-relay socket open now; [] when not started. */
+  relaySockets(): RelaySocketStatus[];
+  /**
+   * Resolves the home relay again (the settings or the Tailscale relay changed). Started: a new
+   * URL moves every socket to it without closing PeerLinks and tells connected contacts (`relay`
+   * ctl); no URL any more stops collaboration ("unconfigured"). Not started: only the status
+   * changes (the caller starts it).
+   */
+  reconfigure(): Promise<void>;
   requests(): IncomingRequest[];
   approve(input: { login: string }): Promise<void>;
   decline(input: { login: string }): Promise<void>;
@@ -167,6 +182,8 @@ const STRANGER_CLOSE_MS = 30_000;
 const RATE_WINDOW_MS = 10_000;
 const RATE_MAX = 60;
 const IDLE_CLOSE_MS = 5 * 60_000;
+/** Reconnect backoff of every relay socket: exponential, capped at 60 s. */
+const RELAY_BACKOFF = { minMs: 1_000, maxMs: 60_000 };
 const DIAL_PER_CONTACT_MS = 60_000;
 const DIAL_MAX_PER_MIN = 10;
 const MAX_CARDS = 20;
@@ -424,9 +441,10 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
   };
   const log = deps.log ?? (() => undefined);
 
-  let rv: RendezvousClient | undefined;
+  let rv: RelayRouter | undefined;
   let links: PeerLinks | undefined;
-  let rvState: RendezvousStatus = deps.rendezvousUrl === undefined ? "unconfigured" : "offline";
+  let home: HomeRelay = deps.homeRelay();
+  let rvState: RendezvousStatus = home.url === undefined ? "unconfigured" : "offline";
   let startPromise: Promise<void> | undefined;
   let generation = 0;
   let handles: unknown[] = [];
@@ -442,8 +460,9 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
   const lastPong = new Map<string, number>();
   const strangerTimers = new Set<unknown>();
   /** Keys for a peer that is no longer a contact (a decline we still owe). */
-  const hints = new Map<string, { login: string; fp: string; publicSsh: string }>();
-  const setHint = (mbox: string, h: { login: string; fp: string; publicSsh: string }): void => {
+  type Hint = { login: string; fp: string; publicSsh: string; relay?: string };
+  const hints = new Map<string, Hint>();
+  const setHint = (mbox: string, h: Hint): void => {
     hints.delete(mbox);
     hints.set(mbox, h);
     // LRU: the oldest hint goes first.
@@ -489,12 +508,22 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
     store.contacts().find((c) => c.mbox === mbox && c.state !== "blocked");
 
   /** Keys we can dial with when the peer is not (or no longer) a resolvable contact. */
-  const hintFor = (mbox: string) => {
+  const hintFor = (mbox: string): Hint | undefined => {
     const h = hints.get(mbox);
     if (h) return h;
     const card = store.pendingRequests().find((r) => r.mbox === mbox);
-    return card ? { login: card.login, fp: card.fp, publicSsh: card.publicSsh } : undefined;
+    return card
+      ? {
+          login: card.login,
+          fp: card.fp,
+          publicSsh: card.publicSsh,
+          ...(card.relay === undefined ? {} : { relay: card.relay }),
+        }
+      : undefined;
   };
+  /** The relay `mbox` listens on: the contact's, else its request card's or hint's. */
+  const relayOf = (mbox: string): string | undefined =>
+    contactByMbox(mbox)?.relay ?? hintFor(mbox)?.relay;
 
   function expireCards(): void {
     for (const card of store.pendingRequests()) {
@@ -538,8 +567,8 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
     deps.push({ presence: p });
   };
 
-  /** Our home relay for the handshake and announcements; undefined when none or invalid. */
-  const ownRelay = (): string | undefined => parseRelayUrl(deps.homeRelayUrl?.());
+  /** Our home relay for the handshake and announcements: the one we listen on. */
+  const ownRelay = (): string | undefined => parseRelayUrl(rv?.home() ?? home.url);
   const relayField = (): { relay: string } | Record<string, never> => {
     const relay = ownRelay();
     return relay === undefined ? {} : { relay };
@@ -1239,7 +1268,12 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
     req: PendingRequest,
     reason: "replay" | "expired" | "declined",
   ): Promise<void> {
-    setHint(req.mbox, { login: req.login, fp: req.fp, publicSsh: req.publicSsh });
+    setHint(req.mbox, {
+      login: req.login,
+      fp: req.fp,
+      publicSsh: req.publicSsh,
+      ...(req.relay === undefined ? {} : { relay: req.relay }),
+    });
     store.deletePendingRequest(req.login);
     const c = store.contact(req.login);
     if (c?.state === "pending-incoming") store.removeContact(c.login);
@@ -1249,6 +1283,17 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
   }
 
   // ---- lifecycle -------------------------------------------------------
+
+  /** Our home relay to every connected contact (it changed). */
+  function announce(): void {
+    for (const c of store.contacts()) {
+      if (c.state !== "active") continue;
+      const link = live.get(c.mbox);
+      if (!link || closedLinks.has(link)) continue;
+      sendRelay(link);
+    }
+  }
+  let reconfiguring: Promise<void> = Promise.resolve();
 
   function stop(): void {
     generation++;
@@ -1268,18 +1313,32 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
     connecting.clear();
     lastPong.clear();
     keyChecked.clear();
-    rvState = deps.rendezvousUrl === undefined ? "unconfigured" : "offline";
+    rvState = home.url === undefined ? "unconfigured" : "offline";
     pushPresenceIfChanged();
     deps.onRendezvousState?.();
   }
 
   async function startNow(gen: number): Promise<void> {
     expireCards();
-    const url = deps.rendezvousUrl;
-    if (url === undefined || !deps.self()) return;
+    home = deps.homeRelay();
+    const url = home.url;
+    if (url === undefined) {
+      rvState = "unconfigured";
+      return;
+    }
+    if (!deps.self()) return;
     const key = await deps.key();
     if (gen !== generation) return;
-    const client = (deps.createRendezvous ?? ((o) => createRendezvousClient(o)))({ url, key });
+    const client = createRelayRouter({
+      key,
+      home: url,
+      create:
+        deps.createRendezvous ?? ((o) => createRendezvousClient({ ...o, backoff: RELAY_BACKOFF })),
+      relayOf,
+      now: deps.now,
+      timers,
+      log,
+    });
     rv = client;
     rvState = "connecting";
     const create = deps.createLinks ?? ((d) => createPeerLinks(d));
@@ -1340,6 +1399,7 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
       }, PING_MS),
       timers.setInterval(() => {
         closeIdleLinks();
+        client.sweep();
         pushPresenceIfChanged();
       }, SWEEP_MS),
       timers.setInterval(() => {
@@ -1384,6 +1444,34 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
       if (timer) clearTimeout(timer);
     },
     rendezvousStatus: () => rvState,
+    homeRelay: () => (rv ? { url: rv.home() } : startPromise ? home : deps.homeRelay()),
+    relaySockets: () => rv?.sockets() ?? [],
+    reconfigure() {
+      const run = reconfiguring.then(async () => {
+        if (startPromise) await startPromise;
+        const next = deps.homeRelay();
+        home = next;
+        if (!rv) {
+          if (rvState === "unconfigured" || next.url === undefined) {
+            rvState = next.url === undefined ? "unconfigured" : "offline";
+          }
+          deps.onRendezvousState?.();
+          return;
+        }
+        if (next.url === undefined) {
+          log("collab: no home relay any more; collaboration stopped");
+          stop();
+          return;
+        }
+        if (rv.setHome(next.url)) {
+          log("collab: home relay changed; sockets moved and contacts told");
+          announce();
+        }
+        deps.onRendezvousState?.();
+      });
+      reconfiguring = run.catch(() => undefined);
+      return run;
+    },
     requests,
     presence() {
       presenceDemand();
@@ -1522,7 +1610,12 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
         return false;
       }
       store.deletePendingRequest(card.login);
-      setHint(card.mbox, { login: card.login, fp: card.fp, publicSsh: card.publicSsh });
+      setHint(card.mbox, {
+        login: card.login,
+        fp: card.fp,
+        publicSsh: card.publicSsh,
+        ...(card.relay === undefined ? {} : { relay: card.relay }),
+      });
       // One device only: the one that sent the card (the invite's device would
       // answer a second accept it never asked for).
       // The contact record names that same device (acceptInvite stored the
@@ -1542,14 +1635,7 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
       return true;
     },
 
-    announceRelay() {
-      for (const c of store.contacts()) {
-        if (c.state !== "active") continue;
-        const link = live.get(c.mbox);
-        if (!link || closedLinks.has(link)) continue;
-        sendRelay(link);
-      }
-    },
+    announceRelay: announce,
 
     forget(login, mbox) {
       store.deletePendingRequest(login);

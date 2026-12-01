@@ -1831,6 +1831,21 @@ describe("dispatch table: collab", () => {
     requestRoomList: vi.fn(async () => undefined),
     notifyRoomDenied: vi.fn(),
     announceRelay: vi.fn(),
+    setNetwork: vi.fn(async () => ({
+      home: "unconfigured" as const,
+      issue: "not-set" as const,
+      sockets: [],
+    })),
+    refreshNetwork: vi.fn(async () => ({
+      home: "unconfigured" as const,
+      issue: "not-set" as const,
+      sockets: [],
+    })),
+    networkStatus: vi.fn(() => ({
+      home: "unconfigured" as const,
+      issue: "not-set" as const,
+      sockets: [],
+    })),
   });
 
   it("collab:status reads the service", async () => {

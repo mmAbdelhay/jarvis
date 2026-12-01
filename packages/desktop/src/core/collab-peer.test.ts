@@ -11,11 +11,13 @@ import {
   type PeerLinksDeps,
   sshMailbox,
 } from "@jarvis/platform";
+import { parseInviteUri } from "@jarvis/wire";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createPartyline } from "@jarvis/partyline-host";
 import { type ChatService, type ChatUpdate, createChatService } from "./collab-chat.js";
 import { parseCtl, type RoomReply } from "./collab-peer.js";
 import { type CollabService, createCollabService, randomInviteNonce } from "./collab-service.js";
+import type { NetworkSettings } from "./collab-relays.js";
 import { createRoomsHost } from "./rooms-host.js";
 import { createRoomsMember } from "./rooms-member.js";
 import { createRoomsRemote, type RoomsRemote } from "./rooms-remote.js";
@@ -62,6 +64,11 @@ class Net {
   tokens: (string | undefined)[] = [];
   /** Like the real PeerLinks: dialing a peer that already holds an open link to us reuses it. */
   reuse = false;
+  /** Every relay socket a node opened (the fake rendezvous), and every signaling send. */
+  sockets: { owner: string; url: string; closed: boolean }[] = [];
+  sends: { from: string; url: string; to: string }[] = [];
+  /** Nodes whose ctl messages lose their `relay` field (a Jarvis from before relays). */
+  stripRelay = new Set<string>();
   open?: () => void;
   hold(): void {
     this.gate = new Promise((r) => {
@@ -98,7 +105,12 @@ function api(end: End, net: Net): PeerLink {
       send(text) {
         if (end.closed) throw new Error("closed");
         const to = end.peer as End;
-        queueMicrotask(() => deliver(to, label, text));
+        let out = text;
+        if (label === "ctl" && net.stripRelay.has(end.owner.name)) {
+          const { relay: _relay, ...rest } = JSON.parse(text) as Record<string, unknown>;
+          out = JSON.stringify(rest);
+        }
+        queueMicrotask(() => deliver(to, label, out));
       },
       onMessage(cb) {
         end.handlers.set(label, cb);
@@ -161,6 +173,7 @@ const settle = async (): Promise<void> => {
 // ---- harness ----------------------------------------------------------------
 
 const T0 = 1_700_000_000_000;
+const FAKE_HOME = "ws://fake/v1/mailbox";
 const clock = { t: T0 };
 const dirs: string[] = [];
 const stores: CollabStore[] = [];
@@ -192,6 +205,7 @@ async function mk(
     dbPath?: string;
     start?: boolean;
     homeRelay?: string;
+    network?: NetworkSettings;
     onLink?: (l: PeerLink) => void;
     roomsCtl?: NonNullable<Parameters<typeof createCollabService>[0]["roomsCtl"]>;
   } = {},
@@ -236,22 +250,30 @@ async function mk(
     now: () => clock.t,
     randomNonce: randomInviteNonce,
     push: (u) => pushes.push(u),
-    rendezvousUrl: "ws://fake",
-    ...(opts.homeRelay ? { homeRelayUrl: () => opts.homeRelay } : {}),
+    network: opts.network ?? { rendezvousUrl: opts.homeRelay ?? FAKE_HOME },
     notifyRequest: (l) => notified.push(l),
     peer: {
       timers: timers.timers,
-      createRendezvous: () => ({
-        send: async () => "sent",
-        onDeliver: () => () => undefined,
-        onState: (cb) => {
-          node?.rvCbs.push(cb);
-          return () => undefined;
-        },
-        iceServers: () => [],
-        state: () => ({ state: node?.rvState ?? "connecting" }),
-        close: () => undefined,
-      }),
+      createRendezvous: ({ url }) => {
+        net.sockets.push({ owner: name, url, closed: false });
+        const sock = net.sockets[net.sockets.length - 1] as Net["sockets"][number];
+        return {
+          send: async (to) => {
+            net.sends.push({ from: name, url, to });
+            return "sent";
+          },
+          onDeliver: () => () => undefined,
+          onState: (cb) => {
+            node?.rvCbs.push(cb);
+            return () => undefined;
+          },
+          iceServers: () => [],
+          state: () => ({ state: node?.rvState ?? "connecting" }),
+          close: () => {
+            sock.closed = true;
+          },
+        };
+      },
       createLinks: (deps) => {
         node = {
           name,
@@ -1976,16 +1998,22 @@ describe("relay address in the handshake", () => {
     expect(b.store.contact("alice")?.relay).toBe(RA);
   });
 
-  it("without a home relay nothing is sent and nothing stored", async () => {
+  it("a Jarvis from before relays: nothing stored, and it is reached through our home relay", async () => {
     const net = new Net();
-    const a = await mk(net, "alice");
-    const b = await mk(net, "bob");
+    const a = await mk(net, "alice", { homeRelay: RA });
+    const b = await mk(net, "bob", { homeRelay: RB });
+    net.stripRelay.add("bob");
     await b.svc.acceptInvite({ uri: await inviteFrom(a) });
     await vi.waitFor(async () => expect(await a.svc.requests()).toHaveLength(1));
     await a.svc.approve({ login: "bob" });
     await vi.waitFor(() => expect(stateOf(b, "alice")).toBe("active"));
     expect(a.store.contact("bob")?.relay).toBeUndefined();
-    expect(b.store.contact("alice")?.relay).toBeUndefined();
+    // Signaling to bob goes out on alice's own home socket: no socket to any other relay.
+    await a.node().deps.rendezvous.send(b.node().key.mbox, "env");
+    expect(net.sends.filter((x) => x.from === "alice")).toEqual([
+      { from: "alice", url: RA, to: b.node().key.mbox },
+    ]);
+    expect(net.sockets.filter((x) => x.owner === "alice").map((x) => x.url)).toEqual([RA]);
   });
 
   async function connected() {
@@ -2110,14 +2138,16 @@ describe("relay address in the handshake", () => {
 
   it("accepting an invite without a relay keeps the contact's existing relay", async () => {
     const net = new Net();
-    const a = await mk(net, "alice");
+    // No home relay: alice's invite carries none.
+    const a = await mk(net, "alice", { network: {} });
     const b = await mk(net, "bob");
     const uri = await inviteFrom(a);
+    const aKey = await a.svc.deviceKey();
     b.store.upsertContact({
       login: "alice",
       displayLogin: "alice",
-      fp: a.node().key.fp,
-      mbox: a.node().key.mbox,
+      fp: aKey.fp,
+      mbox: aKey.mbox,
       relay: RA,
       state: "pending-incoming",
       roles: {},
@@ -2149,5 +2179,97 @@ describe("parseCtl relay", () => {
     });
     expect(parseCtl(JSON.stringify({ t: "relay", relay: RELAY, x: 1 }))).toBeUndefined();
     expect(parseCtl(JSON.stringify({ t: "relay" }))).toBeUndefined();
+  });
+});
+
+describe("home relay and contact relays", () => {
+  const R1 = "wss://relay-one.example.com/v1/mailbox";
+  const R2 = "ws://100.64.1.2:8787/v1/mailbox";
+
+  async function pair() {
+    const net = new Net();
+    const a = await mk(net, "alice", { homeRelay: R1 });
+    const b = await mk(net, "bob", { homeRelay: R2 });
+    await b.svc.acceptInvite({ uri: await inviteFrom(a) });
+    await vi.waitFor(async () => expect(await a.svc.requests()).toHaveLength(1));
+    await a.svc.approve({ login: "bob" });
+    await vi.waitFor(() => expect(stateOf(b, "alice")).toBe("active"));
+    return { net, a, b };
+  }
+
+  it("signaling to a contact goes through the contact's relay, the answer through ours", async () => {
+    const { net, a, b } = await pair();
+    const aMbox = a.node().key.mbox;
+    const bMbox = b.node().key.mbox;
+    await a.node().deps.rendezvous.send(bMbox, "offer");
+    await b.node().deps.rendezvous.send(aMbox, "answer");
+    expect(net.sends).toEqual([
+      { from: "alice", url: R2, to: bMbox },
+      { from: "bob", url: R1, to: aMbox },
+    ]);
+    expect(a.svc.networkStatus().sockets).toEqual([
+      { url: R1, home: true, state: "ready" },
+      { url: R2, home: false, state: "ready" },
+    ]);
+  });
+
+  it("status names the home relay; an unusable one is unconfigured with its reason", async () => {
+    const net = new Net();
+    const a = await mk(net, "alice", { homeRelay: R1 });
+    expect(await a.svc.status()).toMatchObject({ rendezvous: "ready", homeRelay: R1 });
+    expect(a.svc.networkStatus()).toMatchObject({ home: "ready", url: R1 });
+
+    const bad = await mk(net, "bob", { network: { network: "custom", rendezvousUrl: "ftp://x" } });
+    expect(await bad.svc.status()).toMatchObject({
+      rendezvous: "unconfigured",
+      homeRelayIssue: "invalid",
+    });
+    const ts = await mk(net, "carol", { network: { network: "tailscale" } });
+    expect(ts.svc.networkStatus()).toMatchObject({
+      network: "tailscale",
+      home: "unconfigured",
+      issue: "tailscale-not-running",
+      sockets: [],
+    });
+    expect(net.sockets.filter((s) => s.owner !== "alice")).toEqual([]);
+  });
+
+  it("switching the connection method moves the sockets and tells contacts, links stay up", async () => {
+    const { net, a, b } = await pair();
+    const link = await a.svc.link(b.node().key.mbox);
+    const closesBefore = net.closes;
+    const R3 = "wss://jarvis-relay.alice.workers.dev/v1/mailbox";
+    const status = await a.svc.setNetwork({ network: "cloudflare", relayUrl: R3 });
+    expect(status).toMatchObject({ network: "cloudflare", home: "ready", url: R3 });
+    const mine = net.sockets.filter((s) => s.owner === "alice");
+    expect(mine.map((s) => [s.url, s.closed])).toEqual([
+      [R1, true],
+      [R3, false],
+    ]);
+    await vi.waitFor(() => expect(b.store.contact("alice")?.relay).toBe(R3));
+    expect(net.closes).toBe(closesBefore);
+    expect(a.svc.isOnline(link)).toBe(true);
+    // New invites carry the new relay.
+    expect(parseInviteUri(await inviteFrom(a))?.payload.relay).toBe(R3);
+    // The same settings again change nothing.
+    await a.svc.setNetwork({ network: "cloudflare", relayUrl: R3 });
+    expect(net.sockets.filter((s) => s.owner === "alice")).toHaveLength(2);
+  });
+
+  it("switching to a method with no relay stops collaboration; switching back starts it", async () => {
+    const { net, a } = await pair();
+    const off = await a.svc.setNetwork({ network: "tailscale" });
+    expect(off).toMatchObject({
+      home: "unconfigured",
+      issue: "tailscale-not-running",
+      sockets: [],
+    });
+    expect(net.sockets.filter((s) => s.owner === "alice").every((s) => s.closed)).toBe(true);
+    expect(await a.svc.status()).toMatchObject({ rendezvous: "unconfigured" });
+    const on = await a.svc.setNetwork({ network: "custom", rendezvousUrl: R1 });
+    expect(on).toMatchObject({ home: "ready", url: R1 });
+    expect(net.sockets.filter((s) => s.owner === "alice" && !s.closed).map((s) => s.url)).toEqual([
+      R1,
+    ]);
   });
 });

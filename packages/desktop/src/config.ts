@@ -27,6 +27,7 @@ import type {
 import { DB_GATE_ENGINES, isChatDriver } from "@jarvis/platform";
 import { PERSONAL_PROJECT } from "./personal.js";
 import { isAwakeMode } from "./keep-awake.js";
+import type { CollabNetwork } from "./core/collab-relays.js";
 import {
   isTerminalFontSize,
   TERMINAL_FONT_SIZE_MAX,
@@ -296,8 +297,16 @@ export type JarvisConfig = {
     githubClientId?: string;
     githubApiBase?: string;
     githubLoginBase?: string;
+    /** How this Jarvis is reached: the home relay is `relayUrl` (cloudflare), the embedded
+     *  Tailscale relay (tailscale) or `rendezvousUrl` (custom). Absent: `rendezvousUrl` if set. */
+    network?: CollabNetwork;
+    /** The Cloudflare relay URL setup wrote. Like rendezvousUrl, kept even when it is not a relay
+     *  URL, so the status can say so (collab-relays.ts resolveHomeRelay). */
+    relayUrl?: string;
     /** ws:// or wss:// signaling relay for PeerLink (http(s) in the file is converted). */
     rendezvousUrl?: string;
+    /** The embedded Tailscale relay's port; absent means 8787. */
+    tailscalePort?: number;
     /** Test-only (SECURITY.md): gather WebRTC candidates on 127.0.0.1 only. */
     iceLoopbackOnly?: boolean;
     /** Opt in to installing the room guard into the default ~/.claude (global hooks). */
@@ -491,21 +500,41 @@ function httpUrl(value: unknown): string | undefined {
   }
 }
 
-/** ws(s):// as is; http(s):// becomes ws(s)://; anything else is ignored.
- *  An empty path or "/" becomes the relay's mailbox path "/v1/mailbox". */
+/** ws(s):// as is; http(s):// becomes ws(s)://. An empty path or "/" becomes the relay's mailbox
+ *  path "/v1/mailbox". Any other non-empty string is kept as written: it is never silently
+ *  dropped, the status reports it as not a relay URL. A non-string is ignored. */
 function rendezvousWsUrl(raw: unknown): string | undefined {
-  if (typeof raw !== "string") return undefined;
+  if (typeof raw !== "string" || raw.trim() === "") return undefined;
   let u: URL;
   try {
     u = new URL(raw.trim());
   } catch {
-    return undefined;
+    return raw.trim();
   }
   if (u.protocol === "http:") u.protocol = "ws:";
   else if (u.protocol === "https:") u.protocol = "wss:";
-  if (u.protocol !== "ws:" && u.protocol !== "wss:") return undefined;
+  if (u.protocol !== "ws:" && u.protocol !== "wss:") return raw.trim();
   if (u.pathname === "" || u.pathname === "/") u.pathname = "/v1/mailbox";
   return u.toString();
+}
+
+const COLLAB_NETWORK_VALUES: readonly CollabNetwork[] = ["cloudflare", "tailscale", "custom"];
+
+function parseCollabNetwork(raw: unknown): CollabNetwork | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  const hit = COLLAB_NETWORK_VALUES.find((n) => n === raw);
+  if (hit === undefined) {
+    throw new Error("Config `collab.network` must be cloudflare, tailscale or custom");
+  }
+  return hit;
+}
+
+function parseTailscalePort(raw: unknown): number | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw !== "number" || !Number.isInteger(raw) || raw < 1 || raw > 65535) {
+    throw new Error("Config `collab.tailscalePort` must be a whole number from 1 to 65535");
+  }
+  return raw;
 }
 
 function parseCollab(raw: unknown): {
@@ -516,6 +545,9 @@ function parseCollab(raw: unknown): {
     githubLoginBase?: string;
     rendezvousUrl?: string;
     iceLoopbackOnly?: boolean;
+    network?: CollabNetwork;
+    relayUrl?: string;
+    tailscalePort?: number;
   };
 } {
   if (typeof raw !== "object" || raw === null) return {};
@@ -523,16 +555,29 @@ function parseCollab(raw: unknown): {
   const rawId = section["githubClientId"];
   const id = typeof rawId === "string" && rawId.trim() !== "" ? rawId.trim() : undefined;
   const allowGuard = section["allowGuardInDefaultClaudeDir"] === true;
-  if (id === undefined && !allowGuard) return {};
+  const network = parseCollabNetwork(section["network"]);
+  const relayUrl = rendezvousWsUrl(section["relayUrl"]);
+  const rendezvous = rendezvousWsUrl(section["rendezvousUrl"]);
+  const tailscalePort = parseTailscalePort(section["tailscalePort"]);
+  // The connection settings alone keep the section (setup writes them; the client id may be
+  // built in rather than in the file).
+  const connection =
+    network !== undefined ||
+    relayUrl !== undefined ||
+    rendezvous !== undefined ||
+    tailscalePort !== undefined;
+  if (id === undefined && !allowGuard && !connection) return {};
   // The bases exist for tests (see SECURITY.md); an invalid one is ignored.
   const api = httpUrl(section["githubApiBase"]);
   const login = httpUrl(section["githubLoginBase"]);
-  const rendezvous = rendezvousWsUrl(section["rendezvousUrl"]);
   return {
     collab: {
       ...(id === undefined ? {} : { githubClientId: id }),
       ...(allowGuard ? { allowGuardInDefaultClaudeDir: true } : {}),
+      ...(network === undefined ? {} : { network }),
+      ...(relayUrl === undefined ? {} : { relayUrl }),
       ...(rendezvous === undefined ? {} : { rendezvousUrl: rendezvous }),
+      ...(tailscalePort === undefined ? {} : { tailscalePort }),
       ...(section["iceLoopbackOnly"] === true ? { iceLoopbackOnly: true } : {}),
       ...(api === undefined ? {} : { githubApiBase: api }),
       ...(login === undefined ? {} : { githubLoginBase: login }),

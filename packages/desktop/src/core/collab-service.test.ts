@@ -298,7 +298,7 @@ describe("collab service", () => {
       now: () => 1_000_000,
       randomNonce: () => "n".repeat(22),
       push: (u) => pushes.push(u),
-      rendezvousUrl: "ws://fake",
+      network: { rendezvousUrl: "ws://fake/v1/mailbox" },
       peer: {
         createRendezvous: () => {
           rendezvous++;

@@ -34,6 +34,25 @@ import {
   type Presence,
   type RendezvousStatus,
 } from "./collab-peer.js";
+import {
+  type CollabNetwork,
+  type HomeRelayIssue,
+  type NetworkSettings,
+  type RelaySocketStatus,
+  resolveHomeRelay,
+  type TailscaleRelay,
+} from "./collab-relays.js";
+
+/** "How people reach you": the connection method, the home relay and its socket, and the
+ *  contact-relay sockets open now. */
+export type NetworkStatus = {
+  network?: CollabNetwork;
+  home: RendezvousStatus;
+  /** The home relay URL; absent when there is none (see `issue`). */
+  url?: string;
+  issue?: HomeRelayIssue;
+  sockets: RelaySocketStatus[];
+};
 
 const DAY_MS = 86_400_000;
 const TOKEN_FILE = "github-token.json";
@@ -52,6 +71,10 @@ export type CollabStatus =
       fp: string;
       keyPublished: boolean;
       rendezvous: RendezvousStatus;
+      /** Our home relay, when there is one. */
+      homeRelay?: string;
+      /** Why there is no home relay (rendezvous is then "unconfigured"). */
+      homeRelayIssue?: HomeRelayIssue;
     };
 
 /** What "collab:update" carries. */
@@ -94,6 +117,16 @@ export type CollabService = {
   link(mbox: string): Promise<PeerLink>;
   /** Tells every connected contact our current home relay (call after it changes). */
   announceRelay(): void;
+  /**
+   * Switches the connection method at runtime (Settings): the home relay is resolved from
+   * `next`, every relay socket moves to it without a restart and connected contacts are told
+   * (`relay` ctl). Writing jarvis.yaml is the caller's job.
+   */
+  setNetwork(next: NetworkSettings): Promise<NetworkStatus>;
+  /** Resolves the home relay again with the same settings (the Tailscale relay started, stopped
+   *  or moved to another address). */
+  refreshNetwork(): Promise<NetworkStatus>;
+  networkStatus(): NetworkStatus;
   /** See CollabPeer.isOnline. */
   isOnline(link: PeerLink): boolean;
   /** Sends room-join to a contact's Jarvis (the member side of the join exchange). */
@@ -143,11 +176,11 @@ export type CollabServiceDeps = {
   now(): number;
   randomNonce(): string;
   push(update: CollabUpdate): void;
-  /** jarvis.yaml collab.rendezvousUrl, already a ws(s):// URL. Absent: no PeerLink. */
-  rendezvousUrl?: string;
-  /** Our home relay's URL (ws(s)://.../v1/mailbox) for invites and the connect handshake.
-   *  Undefined: the field is omitted. */
-  homeRelayUrl?(): string | undefined;
+  /** jarvis.yaml collab.network / relayUrl / rendezvousUrl / tailscalePort: where our home relay
+   *  is (resolveHomeRelay). No home relay: no PeerLink ("unconfigured"). */
+  network?: NetworkSettings;
+  /** The embedded Tailscale relay, for tailscale mode; absent = never running. */
+  tailscaleRelay?: TailscaleRelay;
   /** Test-only: WebRTC candidates on 127.0.0.1 only. */
   iceLoopbackOnly?: boolean;
   /** A contact request card arrived: desktop notification and phone push. */
@@ -251,7 +284,8 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
           profile
             ? { login: profile.login, ...(profile.name ? { name: profile.name } : {}) }
             : undefined,
-        ...(deps.homeRelayUrl ? { homeRelayUrl: deps.homeRelayUrl } : {}),
+        // Our home relay as it is now (a later change is announced to contacts, not to invites).
+        homeRelayUrl: () => peer.homeRelay().url,
         now: deps.now,
         randomNonce: deps.randomNonce,
       }),
@@ -318,6 +352,25 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
     }
   };
 
+  let network: NetworkSettings | undefined = deps.network;
+  const networkStatus = (): NetworkStatus => {
+    const home = peer.homeRelay();
+    return {
+      ...(network?.network === undefined ? {} : { network: network.network }),
+      home: peer.rendezvousStatus(),
+      ...(home.url === undefined ? { issue: home.issue } : { url: home.url }),
+      sockets: peer.relaySockets(),
+    };
+  };
+  /** Applies the current settings: sockets move, then status is pushed; starts when it can. */
+  const reconfigure = async (): Promise<NetworkStatus> => {
+    await peer.reconfigure();
+    await ready();
+    if (profile && !stopped) await peer.start();
+    deps.push(await currentStatus());
+    return networkStatus();
+  };
+
   const peer = createCollabPeer({
     store: deps.store,
     github: lookup,
@@ -326,8 +379,7 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
       profile
         ? { login: profile.login, ...(profile.name ? { name: profile.name } : {}) }
         : undefined,
-    rendezvousUrl: deps.rendezvousUrl,
-    ...(deps.homeRelayUrl ? { homeRelayUrl: deps.homeRelayUrl } : {}),
+    homeRelay: () => resolveHomeRelay(network, deps.tailscaleRelay),
     ...(deps.iceLoopbackOnly ? { iceLoopbackOnly: true } : {}),
     now: deps.now,
     push: (update) => {
@@ -359,6 +411,7 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
     await ready();
     if (!profile) return { state: "signed-out" };
     const k = await key();
+    const home = peer.homeRelay();
     return {
       state: "signed-in",
       login: profile.login,
@@ -367,6 +420,7 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
       fp: k.fp,
       keyPublished: profile.keyPublished,
       rendezvous: peer.rendezvousStatus(),
+      ...(home.url === undefined ? { homeRelayIssue: home.issue } : { homeRelay: home.url }),
     };
   }
 
@@ -655,6 +709,12 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
     link: (mbox) => peer.link(mbox),
     isOnline: (link) => peer.isOnline(link),
     announceRelay: () => peer.announceRelay(),
+    setNetwork(next) {
+      network = { ...next };
+      return reconfigure();
+    },
+    refreshNetwork: () => reconfigure(),
+    networkStatus,
     requestRoomJoin: (mbox, project) => peer.requestRoomJoin(mbox, project),
     async identity() {
       await ready();
