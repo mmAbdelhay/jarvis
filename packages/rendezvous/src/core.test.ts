@@ -32,6 +32,38 @@ function makeCore(clock: { t: number }) {
 }
 
 describe("rendezvous core", () => {
+  it("answers the exact keepalive ping with pong, before and after auth, outside the budget", async () => {
+    const registry = memoryRegistry();
+    const core = createRendezvousCore({
+      now: () => 0,
+      random: (n) => new Uint8Array(n),
+      verify: async (_k, _d, sig) => sig === "good",
+      mailboxOf: () => MBOX,
+      iceServers: async () => [],
+      registry,
+    });
+    const c = fakeConn();
+    core.open(c.conn, { host: "h" });
+    c.msg('{"t":"ping"}');
+    expect(c.sent.at(-1)).toBe('{"t":"pong"}');
+    expect(c.closed()).toBeUndefined();
+    c.msg(JSON.stringify({ t: "auth", publicSsh: "key", sig: "good" }));
+    await flush();
+    expect(JSON.parse(c.sent.at(-1) ?? "{}").t).toBe("ready");
+    for (let i = 0; i < 100; i++) c.msg('{"t":"ping"}');
+    expect(c.sent.at(-1)).toBe('{"t":"pong"}');
+    expect(c.closed()).toBeUndefined();
+    // Sends still have their full budget of 30.
+    registry.claim("b".repeat(32), fakeConn().conn);
+    for (let i = 0; i < 30; i++)
+      c.msg(JSON.stringify({ t: "send", to: "b".repeat(32), id: `${i}`.padEnd(22, "x"), env: 1 }));
+    await flush();
+    expect(c.sent.filter((t) => JSON.parse(t).t === "sent")).toHaveLength(30);
+    // Anything else is still a protocol error: a ping with other spacing is a bad frame.
+    c.msg('{ "t": "ping" }');
+    expect(c.closed()?.code).toBe(4400);
+  });
+
   it("resume: no challenge, no auth timer, sends straight away, refuses a second auth", async () => {
     const registry = memoryRegistry();
     const core = createRendezvousCore({

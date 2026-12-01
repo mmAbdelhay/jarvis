@@ -13,9 +13,16 @@ or `{t:"limited",id}` when the mailbox is over its send budget (the send was not
 and incoming `{t:"deliver",env,fromMbox}` (`fromMbox` is the authenticated sender; receivers should check it against `env.from.mbox`). Close codes: 4001 replaced, 4003 bad auth,
 4008 auth timeout, 4009 frame too large (1009 when it exceeds the transport limit of 65 KiB + 1 KiB), 4029 rate limit (30 sends/min are
 answered `limited`; a socket that keeps sending past 60 `limited` replies is closed with 4029),
-4400 malformed frame. The Node relay pings every 30 s and terminates a socket that missed the previous pong; clients
-terminate and reconnect a socket that has been silent for 75 s. The Worker sends no server pings, so there a quiet connection is
-reconnected by the client every 75 s.
+4400 malformed frame.
+
+Keepalive: a client that has received nothing for 30 s sends exactly the text `{"t":"ping"}`
+(byte for byte: no spaces, no other fields) and the relay answers `{"t":"pong"}`. It is allowed
+before and after auth, is not a send (not counted against the 30/min budget), and any other
+frame with `t:"ping"` is a malformed frame. On the Worker the runtime answers it itself
+(`setWebSocketAutoResponse`), so it never wakes the Durable Object. The Node relay also pings
+every 30 s at the WebSocket level and terminates a socket that missed the previous pong. Clients
+treat any frame (a pong included) or protocol ping as traffic, and terminate and reconnect a
+socket that has been silent for 75 s; with the keepalive answered, a quiet connection stays up.
 
 ## Self-host (Node)
 
@@ -93,16 +100,18 @@ its own name, the host the client signed, and the mailbox once authenticated. Th
 re-opened in `resume` mode (no new challenge; the count of `limited` replies tolerated before
 4029 restarts from zero). The 10 s auth timeout is a `setTimeout`, which keeps the object awake
 until it is cleared at `ready`; a socket that somehow wakes without having authenticated is
-closed with 4008. Timers cannot run while asleep, so the Worker sends no pings (incoming
-protocol pings are answered by the runtime without waking the object) and, as before, a client
-that hears nothing for 75 s reconnects.
+closed with 4008. Timers cannot run while asleep, so the Worker sends no pings of its own; the
+client's `{"t":"ping"}` keepalive is answered by the runtime's auto-response without waking the
+object (no duration, per Cloudflare's pricing notes).
 
-Request budget, roughly: each incoming frame counts 1/20 of a request; a reconnect costs about
-four (the Worker request, the Gateway upgrade, the Mailbox claim, and the release when the old
-socket closes). A connection that is quiet all day reconnects every 75 s, about 1,152 times,
-which is about 4,600 requests, so the free plan carries about 20 always-connected sockets per
-relay. A keep-alive that avoids the reconnect would be a protocol change: a server frame every
-less than 75 s, sent from an alarm.
+Request budget, roughly: a quiet connection no longer reconnects, so it costs its connect
+(about four requests: the Worker request, the Gateway upgrade, the Mailbox claim, and the release
+when it closes) plus its keepalives. A ping every 30 s is 2,880 a day. If Cloudflare counts
+auto-responded messages like other incoming messages (1/20 of a request each; its pricing page
+says they incur no duration but does not say whether they count as requests), that is at most
+about 144 requests per socket per day, so the 100,000/day allowance carries several hundred
+always-connected sockets; signaling traffic and reconnects after network changes come on top.
+Duration is spent only while a Gateway is actually handling a connect, a send or a delivery.
 
 A Mailbox object persists one thing, the name of the Gateway holding its live socket, so it can
 route after being evicted while idle; its 30 sends/min window is in memory (it restarts on

@@ -36,6 +36,9 @@ export type RendezvousDeps = {
   authTimeoutMs?: number;
 };
 
+/** The keepalive: a client quiet for 30 s sends exactly PING; the relay answers PONG. */
+export const PING = '{"t":"ping"}';
+export const PONG = '{"t":"pong"}';
 export const MAX_FRAME_BYTES = 65536;
 export const SENDS_PER_MINUTE = 30;
 /** The client-chosen id echoed in sent/offline: 22 base64url chars. */
@@ -207,6 +210,12 @@ export function createRendezvousCore(deps: RendezvousDeps): {
 
     conn.onMessage((text) => {
       if (state === "closed") return;
+      // App-level keepalive, before or after auth; not a send, so not counted. Only this exact
+      // text: the Worker runtime answers the same text itself (setWebSocketAutoResponse).
+      if (text === PING) {
+        conn.send(PONG);
+        return;
+      }
       if (encoder.encode(text).length > MAX_FRAME_BYTES)
         return fail(CLOSE.tooLarge, "frame too large");
       const frame = parse(text);

@@ -41,7 +41,7 @@ class FakeSocket implements CfWebSocket {
   readonly received: string[] = [];
   attachment: unknown = null;
   /** For a server half: the object that accepted it, so frames can be dispatched to it. */
-  owner?: { instance(): Handlers };
+  owner?: { instance(): Handlers; autoResponse(): FakeAutoResponse | undefined };
   send(text: string) {
     if (this.closed) throw new Error("closed");
     this.peer?.received.push(text);
@@ -67,6 +67,12 @@ class FakeSocket implements CfWebSocket {
   deliver(data: string | ArrayBuffer) {
     const server = this.peer;
     if (!server?.owner || this.closed) return;
+    // The runtime answers the auto-response request itself, without waking the object.
+    const auto = server.owner.autoResponse();
+    if (auto && data === auto.request) {
+      this.received.push(auto.response);
+      return;
+    }
     void server.owner.instance().webSocketMessage?.(server, data);
   }
   /** Client side: the client closes the connection. */
@@ -76,6 +82,13 @@ class FakeSocket implements CfWebSocket {
     if (server && !server.closed) server.closed = { code };
     if (server?.owner) void server.owner.instance().webSocketClose?.(server, code, "", true);
   }
+}
+
+class FakeAutoResponse {
+  constructor(
+    readonly request: string,
+    readonly response: string,
+  ) {}
 }
 
 class FakePair {
@@ -103,6 +116,7 @@ function namespace(Class: Ctor, envRef: () => Env) {
   const instances = new Map<string, Handlers>();
   const storages = new Map<string, Map<string, unknown>>();
   const sockets = new Map<string, FakeSocket[]>();
+  const autoResponses = new Map<string, FakeAutoResponse>();
   let constructed = 0;
   const instance = (name: string): Handlers => {
     let inst = instances.get(name);
@@ -126,10 +140,17 @@ function namespace(Class: Ctor, envRef: () => Env) {
         },
         acceptWebSocket: (ws) => {
           const fake = ws as FakeSocket;
-          fake.owner = { instance: () => instance(name) };
+          fake.owner = {
+            instance: () => instance(name),
+            autoResponse: () => autoResponses.get(name),
+          };
           sockets.set(name, [...(sockets.get(name) ?? []), fake]);
         },
         getWebSockets: () => (sockets.get(name) ?? []).filter((w) => !w.closed),
+        setWebSocketAutoResponse: (pair) => {
+          if (pair instanceof FakeAutoResponse) autoResponses.set(name, pair);
+          else autoResponses.delete(name);
+        },
       },
       envRef(),
     );
@@ -140,6 +161,7 @@ function namespace(Class: Ctor, envRef: () => Env) {
     evict(name: string): void;
     hibernateAll(): void;
     constructed(): number;
+    autoResponse(name: string): FakeAutoResponse | undefined;
   } = {
     idFromName: (name) => name,
     get: (id) => ({ fetch: (request: Request) => instance(id as string).fetch(request) }),
@@ -147,6 +169,7 @@ function namespace(Class: Ctor, envRef: () => Env) {
     evict: (name) => instances.delete(name),
     hibernateAll: () => instances.clear(),
     constructed: () => constructed,
+    autoResponse: (name: string) => autoResponses.get(name),
   };
   return ns;
 }
@@ -190,6 +213,7 @@ describe("Cloudflare Worker relay (fakes)", () => {
 
   beforeEach(() => {
     vi.stubGlobal("WebSocketPair", FakePair);
+    vi.stubGlobal("WebSocketRequestResponsePair", FakeAutoResponse);
     vi.stubGlobal("Response", WorkerResponse);
     const ref = () => env;
     env = {
@@ -299,6 +323,20 @@ describe("Cloudflare Worker relay (fakes)", () => {
     env.GATEWAY.hibernateAll();
     a.send({ t: "send", to: "not-a-mailbox", id: ID("bad"), env: 1 });
     expect(await a.closedWith()).toBe(4400);
+  });
+
+  it("sets the keepalive auto-response, so a ping is answered without waking the Gateway", async () => {
+    const { a } = await pair();
+    const self = ((a.sock.peer as FakeSocket).deserializeAttachment() as { self: string }).self;
+    expect(env.GATEWAY.autoResponse(self)).toEqual(
+      new FakeAutoResponse('{"t":"ping"}', '{"t":"pong"}'),
+    );
+    env.GATEWAY.hibernateAll();
+    const before = env.GATEWAY.constructed();
+    a.sock.deliver('{"t":"ping"}');
+    expect(a.frames().at(-1)).toEqual({ t: "pong" });
+    expect(env.GATEWAY.constructed()).toBe(before);
+    expect(a.sock.closed).toBeUndefined();
   });
 
   it("kicks the older socket of the same mailbox with 4001", async () => {

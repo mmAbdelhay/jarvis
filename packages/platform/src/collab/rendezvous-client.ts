@@ -39,6 +39,12 @@ export type RendezvousClientOpts = {
    * pings every 30 s): it is terminated and reconnected. Default 75 s.
    */
   livenessMs?: number;
+  /**
+   * After this long with no frame received, send the app-level keepalive
+   * `{"t":"ping"}` (the relay answers `{"t":"pong"}`; on the Cloudflare Worker the runtime
+   * answers it without waking the Durable Object). Default 30 s.
+   */
+  keepaliveMs?: number;
   /** Reconnect timer; injected for tests. */
   setTimer?: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>;
 };
@@ -46,6 +52,7 @@ export type RendezvousClientOpts = {
 const MAX_ENV_BYTES = 65536;
 /** Largest relay frame accepted: the envelope cap plus JSON framing, with margin. */
 const MAX_INBOUND_BYTES = 128 * 1024;
+const PING = '{"t":"ping"}';
 const CLOSE_REPLACED = 4001;
 const CLOSE_BAD_AUTH = 4003;
 // Auth / protocol / rate problems: retry only at the slowest cadence.
@@ -58,6 +65,7 @@ export function createRendezvousClient(opts: RendezvousClientOpts): RendezvousCl
   const sendTimeoutMs = opts.sendTimeoutMs ?? 10_000;
   const connectTimeoutMs = opts.connectTimeoutMs ?? 15_000;
   const livenessMs = opts.livenessMs ?? 75_000;
+  const keepaliveMs = opts.keepaliveMs ?? 30_000;
   const setTimer = opts.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
   // The signature binds to the host[:port] we dial.
   let parsed: URL;
@@ -126,9 +134,25 @@ export function createRendezvousClient(opts: RendezvousClientOpts): RendezvousCl
     const connectTimer = setTimeout(() => sock.terminate(), connectTimeoutMs);
     // Inbound liveness: any frame or ping proves the path is alive.
     let liveTimer: ReturnType<typeof setTimeout> | undefined;
+    // Outbound keepalive: nothing received for keepaliveMs, send a ping; the pong is traffic.
+    let pingTimer: ReturnType<typeof setTimeout> | undefined;
+    const quiet = (): void => {
+      if (pingTimer) clearTimeout(pingTimer);
+      pingTimer = setTimeout(() => {
+        if (sock.readyState === WebSocket.OPEN) {
+          try {
+            sock.send(PING);
+          } catch {
+            // the close handler reconnects
+          }
+        }
+        quiet();
+      }, keepaliveMs);
+    };
     const touch = (): void => {
       if (liveTimer) clearTimeout(liveTimer);
       liveTimer = setTimeout(() => sock.terminate(), livenessMs);
+      quiet();
     };
     touch();
     sock.on("ping", touch);
@@ -181,6 +205,7 @@ export function createRendezvousClient(opts: RendezvousClientOpts): RendezvousCl
     sock.on("close", (code: number) => {
       clearTimeout(connectTimer);
       if (liveTimer) clearTimeout(liveTimer);
+      if (pingTimer) clearTimeout(pingTimer);
       if (ws !== sock) return;
       ws = undefined;
       failPending();

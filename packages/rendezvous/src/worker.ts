@@ -30,14 +30,17 @@
 // authenticated, the mailbox. The core is then re-opened in "resume" mode.
 // A pending setTimeout keeps an object awake, so the 10 s auth timeout still
 // works (it is cleared at ready, after which the object may sleep). Timers
-// cannot run while asleep, so nothing else is timed here: the Worker sends no
-// pings (incoming protocol pings are answered by the runtime without waking
-// it), and a client that hears nothing for 75 s reconnects, as before.
+// cannot run while asleep, so nothing else is timed here. Keepalive: a client
+// quiet for 30 s sends exactly {"t":"ping"}; setWebSocketAutoResponse makes
+// the runtime answer {"t":"pong"} without waking the object (and without
+// counting it as a message to the object).
 import {
   CLOSE,
   type Conn,
   createRendezvousCore,
   type IceServer,
+  PING,
+  PONG,
   type Registry,
   SENDS_PER_MINUTE,
 } from "./core.js";
@@ -70,9 +73,12 @@ export interface DurableObjectState {
   /** Hibernation API: the runtime owns the socket and calls webSocket* handlers. */
   acceptWebSocket(ws: CfWebSocket): void;
   getWebSockets(): CfWebSocket[];
+  /** Answers one exact text frame with another without waking the object. */
+  setWebSocketAutoResponse(pair?: unknown): void;
 }
 export interface CfLike {
   WebSocketPair: new () => { 0: CfWebSocket; 1: CfWebSocket };
+  WebSocketRequestResponsePair: new (request: string, response: string) => unknown;
 }
 export interface Env {
   GATEWAY: DurableObjectNamespace;
@@ -82,6 +88,7 @@ export interface Env {
 }
 
 declare const WebSocketPair: CfLike["WebSocketPair"];
+declare const WebSocketRequestResponsePair: CfLike["WebSocketRequestResponsePair"];
 const STUN: IceServer = { urls: "stun:stun.cloudflare.com:3478" };
 const GATEWAY_NAME_HEADER = "x-gateway-name";
 const WINDOW_MS = 60_000;
@@ -191,7 +198,10 @@ export class Gateway {
   constructor(
     private readonly state: DurableObjectState,
     private readonly env: Env,
-  ) {}
+  ) {
+    // The keepalive is answered by the runtime, so an idle connection never wakes the object.
+    state.setWebSocketAutoResponse(new WebSocketRequestResponsePair(PING, PONG));
+  }
 
   private registry(self: string): Registry {
     const mailboxOf = (mbox: string) => this.env.MAILBOX.get(this.env.MAILBOX.idFromName(mbox));
