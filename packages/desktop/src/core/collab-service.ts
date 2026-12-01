@@ -552,13 +552,14 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
       if (outcome !== "pending-outgoing" && outcome !== "active") {
         return { ok: false, reason: "already-contact" };
       }
+      const relay = preview.relay ?? existing?.relay;
       const contact: Contact = {
         login: preview.login,
         displayLogin: preview.displayLogin,
         ...(preview.name ? { name: preview.name } : {}),
         fp: preview.fp,
         mbox: preview.mbox,
-        ...(preview.relay ? { relay: preview.relay } : {}),
+        ...(relay === undefined ? {} : { relay }),
         state: outcome,
         roles: existing?.roles ?? {},
         addedAt: deps.now(),

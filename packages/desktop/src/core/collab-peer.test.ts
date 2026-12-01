@@ -2037,19 +2037,95 @@ describe("relay address in the handshake", () => {
     ]) {
       link.channel("ctl").send(JSON.stringify({ t: "relay", relay }));
     }
-    await settle();
-    expect(b.store.contact("alice")?.relay).toBe(RA);
+    // Positive control: a valid one sent last is stored, so the invalid ones were processed first.
+    const good = "wss://good.example.com/v1/mailbox";
+    link.channel("ctl").send(JSON.stringify({ t: "relay", relay: good }));
+    await vi.waitFor(() => expect(b.store.contact("alice")?.relay).toBe(good));
   });
 
   it("a relay ctl from a non-contact is ignored", async () => {
+    const { a, b } = await connected();
+    const link = await a.svc.link(b.node().key.mbox);
+    const alice = b.store.contact("alice");
+    if (!alice) throw new Error("setup");
+    b.store.removeContact("alice");
+    link
+      .channel("ctl")
+      .send(JSON.stringify({ t: "relay", relay: "wss://evil.example.com/v1/mailbox" }));
+    await settle();
+    expect(b.store.contact("alice")).toBeUndefined();
+    // Positive control: once they are a contact again, the same message is stored.
+    b.store.upsertContact({ ...alice, relay: RA });
+    const good = "wss://good.example.com/v1/mailbox";
+    link.channel("ctl").send(JSON.stringify({ t: "relay", relay: good }));
+    await vi.waitFor(() => expect(b.store.contact("alice")?.relay).toBe(good));
+  });
+
+  it("a relay ctl from a blocked contact is ignored", async () => {
+    const { a, b } = await connected();
+    const link = await a.svc.link(b.node().key.mbox);
+    const alice = b.store.contact("alice");
+    if (!alice) throw new Error("setup");
+    b.store.upsertContact({ ...alice, state: "blocked", blockedFrom: "active" });
+    link
+      .channel("ctl")
+      .send(JSON.stringify({ t: "relay", relay: "wss://evil.example.com/v1/mailbox" }));
+    await settle();
+    expect(b.store.contact("alice")?.relay).toBe(RA);
+    b.store.upsertContact({ ...alice, state: "active" });
+    const good = "wss://good.example.com/v1/mailbox";
+    link.channel("ctl").send(JSON.stringify({ t: "relay", relay: good }));
+    await vi.waitFor(() => expect(b.store.contact("alice")?.relay).toBe(good));
+  });
+
+  it("approve takes the card's relay, else keeps the contact's own", async () => {
     const net = new Net();
     const a = await mk(net, "alice", { homeRelay: RA });
-    const c = await mk(net, "carol", { homeRelay: RB });
-    expect(c.store.contact("alice")).toBeUndefined();
-    await c.svc.link(a.node().key.mbox).catch(() => undefined);
-    await settle();
-    expect(a.store.contact("carol")).toBeUndefined();
-    expect(a.store.contacts()).toEqual([]);
+    const b = await mk(net, "bob", { homeRelay: RB });
+    await b.svc.acceptInvite({ uri: await inviteFrom(a) });
+    await vi.waitFor(async () => expect(await a.svc.requests()).toHaveLength(1));
+    // The contact row lost its relay: approve restores it from the card alone.
+    const row = a.store.contact("bob");
+    const card = a.store.pendingRequest("bob");
+    if (!row || !card) throw new Error("setup");
+    const { relay: _r, ...bare } = row;
+    a.store.upsertContact(bare);
+    expect(a.store.contact("bob")?.relay).toBeUndefined();
+    await a.svc.approve({ login: "bob" });
+    expect(a.store.contact("bob")?.relay).toBe(RB);
+
+    // The card carries no relay: the contact's stored one is kept.
+    const c = await mk(net, "carol");
+    await c.svc.acceptInvite({ uri: await inviteFrom(a) });
+    await vi.waitFor(async () => expect(await a.svc.requests()).toHaveLength(1));
+    const crow = a.store.contact("carol");
+    const ccard = a.store.pendingRequest("carol");
+    if (!crow || !ccard) throw new Error("setup");
+    const { relay: _c, ...cbare } = ccard;
+    a.store.putPendingRequest(cbare);
+    a.store.upsertContact({ ...crow, relay: RB });
+    await a.svc.approve({ login: "carol" });
+    expect(a.store.contact("carol")?.relay).toBe(RB);
+  });
+
+  it("accepting an invite without a relay keeps the contact's existing relay", async () => {
+    const net = new Net();
+    const a = await mk(net, "alice");
+    const b = await mk(net, "bob");
+    const uri = await inviteFrom(a);
+    b.store.upsertContact({
+      login: "alice",
+      displayLogin: "alice",
+      fp: a.node().key.fp,
+      mbox: a.node().key.mbox,
+      relay: RA,
+      state: "pending-incoming",
+      roles: {},
+      addedAt: 1,
+    });
+    const res = await b.svc.acceptInvite({ uri });
+    expect(res.ok).toBe(true);
+    expect(b.store.contact("alice")?.relay).toBe(RA);
   });
 });
 

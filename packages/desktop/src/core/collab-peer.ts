@@ -1460,15 +1460,14 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
         return;
       }
       const existing = store.contact(req.login);
+      const relay = req.relay ?? existing?.relay;
       store.upsertContact({
         login: req.login,
         displayLogin: req.displayLogin,
         ...(req.name ? { name: req.name } : {}),
         fp: req.fp,
         mbox: req.mbox,
-        ...((req.relay ?? existing?.relay) === undefined
-          ? {}
-          : { relay: (req.relay ?? existing?.relay) as string }),
+        ...(relay === undefined ? {} : { relay }),
         state: "active",
         // Approving someone we already know must not wipe their roles.
         roles: existing?.roles ?? {},
