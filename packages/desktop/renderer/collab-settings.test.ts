@@ -533,6 +533,28 @@ describe("Settings → Collaboration: how people reach you", () => {
     expect(chipText("cs-h-net")).toBe("Connecting…");
   });
 
+  it('a failed setup leaves the header on the connection in use, not "Setting up…"', async () => {
+    const custom = netInfo({
+      network: "custom",
+      rendezvousUrl: "wss://r.example.com/v1/mailbox",
+      homeUrl: "wss://r.example.com/v1/mailbox",
+    });
+    const h = await mount(signedIn, custom);
+    expect(chipText("cs-h-net")).toBe("Connected");
+    $("#cs-choice-cloudflare").click();
+    h.api.collabCloudflareSetup.mockResolvedValue({
+      ok: false,
+      code: "relay-refused",
+      step: "tested",
+    });
+    $<HTMLInputElement>("#cs-cf-token").value = TOKEN;
+    $("#cs-cf-setup-go").click();
+    expect(chipText("cs-h-net")).toBe("Setting up…");
+    await flush();
+    expect($("#cs-cf-error").textContent).toContain("refused Jarvis's sign-in");
+    expect(chipText("cs-h-net")).toBe("Connected");
+  });
+
   it("a typed key is cleared when leaving the Cloudflare card and on dispose", async () => {
     const h = await mount(signedIn);
     const input = $<HTMLInputElement>("#cs-cf-token");

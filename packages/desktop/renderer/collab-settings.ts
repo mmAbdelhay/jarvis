@@ -908,8 +908,10 @@ export function renderCollabSettings(
    *  that is really running (setup, removal, a Tailscale check) shows instead. */
   const netChip = (): HTMLElement[] => {
     if (info === undefined) return [];
-    if (run?.kind === "setup") return [chip("warn", T.chip.settingUp, true)];
-    if (run?.kind === "remove") return [chip("warn", T.chip.removing, true)];
+    // A failed run stays on screen until "Try again", but nothing is running any more.
+    const running = run !== undefined && run.failure === undefined;
+    if (running && run?.kind === "setup") return [chip("warn", T.chip.settingUp, true)];
+    if (running && run?.kind === "remove") return [chip("warn", T.chip.removing, true)];
     if (tsCheck === "checking") return [chip("warn", T.chip.checking, true)];
     if (info.issue === "invalid") return [chip("warn", T.chip.invalid)];
     const a = active();
@@ -1654,7 +1656,15 @@ export function renderCollabSettings(
     ),
     region(
       netCard.chipHost,
-      () => JSON.stringify([active(), run?.kind, tsCheck, status?.state, info]),
+      () =>
+        JSON.stringify([
+          active(),
+          run?.kind,
+          run?.failure !== undefined,
+          tsCheck,
+          status?.state,
+          info,
+        ]),
       netChip,
     ),
     region(panelHost, panelKey, panel),
