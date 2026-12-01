@@ -412,6 +412,16 @@ export const INVOKE_CHANNELS = {
   collabApprove: "collab:approve",
   collabDecline: "collab:decline",
   collabPresence: "collab:presence",
+  // Beta 2: Settings → Collaboration (connection method, Cloudflare relay, GitHub app, guard).
+  // All desktop-only: they change how this laptop is reached and carry the Cloudflare key.
+  collabNetwork: "collab:network",
+  collabSetNetwork: "collab:setNetwork",
+  collabCloudflareSetup: "collab:cloudflareSetup",
+  collabCloudflareChoose: "collab:cloudflareChoose",
+  collabCloudflareRemove: "collab:cloudflareRemove",
+  collabTestRelay: "collab:testRelay",
+  collabSetClientId: "collab:setClientId",
+  collabSetGuard: "collab:setGuard",
   // A1 Task 6: rooms. List and messages are phone-visible reads; join and leave are desktop-only.
   roomsList: "rooms:list",
   roomsJoin: "rooms:join",
@@ -496,6 +506,7 @@ export const PUSH_CHANNELS = {
   onTabRename: "workspace:tabRename",
   onHostKey: "workspace:hostKey",
   onCollab: "collab:update",
+  onCollabRelay: "collab:relay",
   onRooms: "rooms:update",
   onCoedit: "coedit:update",
   onWork: "work:update",

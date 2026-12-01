@@ -2267,59 +2267,374 @@ export const MESSAGES = {
   dashboardActionDocker: (language: "ar" | "en"): string => (language === "ar" ? "دوكر" : "Docker"),
 
   // Settings → Collaboration (collab-settings.ts): identity, network, Do Not Disturb, blocked.
+  // Settings → Collaboration (design/collab/beta2/collab-settings.html). A string array is a
+  // sentence with bold parts: every odd item is drawn bold (collab-settings.ts rich()).
   collabSettingsUi: (language: "ar" | "en") => {
     const ar = language === "ar";
     return {
       title: ar ? "التعاون" : "Collaboration",
-      identity: ar ? "الهوية" : "Identity",
+      intro: ar
+        ? {
+            before:
+              "تواصل مع الناس عبر هويتهم في GitHub: بلا حساب Jarvis وبلا خادم Jarvis. المحادثات والمكالمات والغرف موجودة في ",
+            people: "الأشخاص",
+            and: " و",
+            workspace: "مساحة العمل",
+            after: "؛ وهذه الصفحة للإعداد.",
+          }
+        : {
+            before:
+              "Connect with people by their GitHub identity: no Jarvis account and no Jarvis server. Chat, calls and rooms live in ",
+            people: "People",
+            and: " and ",
+            workspace: "Workspace",
+            after: "; this page is setup.",
+          },
       loading: ar ? "جارٍ التحميل…" : "Loading…",
-      unconfigured: ar
-        ? "أضف collab.githubClientId إلى jarvis.yaml، راجع دليل التعاون"
-        : "Add collab.githubClientId to jarvis.yaml — see Collaboration guide",
-      signIn: ar ? "تسجيل الدخول عبر GitHub" : "Sign in with GitHub",
-      signInFailed: ar ? "تعذّر بدء تسجيل الدخول." : "Couldn't start sign-in.",
-      enterCode: ar ? "أدخل الرمز" : "Enter code",
-      at: ar ? "في" : "at",
-      cancel: ar ? "إلغاء" : "Cancel",
-      cancelFailed: ar ? "تعذّر الإلغاء." : "Couldn't cancel.",
-      verified: ar
-        ? "تم تسجيل الدخول عبر GitHub · المفتاح منشور وموثّق"
-        : "Signed in with GitHub · key published and verified",
-      notPublished: ar
-        ? "المفتاح غير منشور؛ قد يكون مرتبطًا بحساب GitHub آخر"
-        : "Key not published — it may be attached to another GitHub account",
+      copy: ar ? "نسخ" : "Copy",
+      copied: ar ? "تم النسخ" : "Copied",
+      copyFailed: ar ? "تعذّر النسخ إلى الحافظة." : "Couldn't copy to the clipboard.",
+      statusFailed: ar ? "تعذّرت قراءة حالة التعاون." : "Couldn't read collaboration status.",
+      // Restart banner
+      restartOwn: ar
+        ? ["", "أعد تشغيل Jarvis", " لاستخدام تطبيق GitHub الخاص بك."]
+        : ["", "Restart Jarvis", " to use your own GitHub app."],
+      restartBuiltIn: ar
+        ? ["", "أعد تشغيل Jarvis", " لاستخدام تطبيق GitHub المدمج."]
+        : ["", "Restart Jarvis", " to use Jarvis's built-in GitHub app."],
+      restartNow: ar ? "أعد التشغيل الآن" : "Restart now",
+      restartFailed: ar ? "تعذّرت إعادة التشغيل." : "Couldn't restart.",
+      // Your identity
+      identity: ar ? "هويتك" : "Your identity",
+      identitySub: ar
+        ? "يتحقق الناس من أنك أنت فعلًا عبر حسابك العام في GitHub."
+        : "People check that it's really you against your public GitHub account.",
+      verified: ar ? "موثّق" : "Verified",
+      keyNotPublished: ar ? "المفتاح غير منشور" : "Key not published",
+      signedOut: ar ? "غير مسجّل الدخول" : "Signed out",
+      waitingGithub: ar ? "بانتظار GitHub" : "Waiting for GitHub",
+      notSetUp: ar ? "غير مُعدّ" : "Not set up",
       signOut: ar ? "تسجيل الخروج" : "Sign out",
       signOutFailed: ar ? "تعذّر تسجيل الخروج." : "Couldn't sign out.",
       deviceKey: ar ? "مفتاح الجهاز" : "Device key",
-      copy: ar ? "نسخ" : "Copy",
-      copyFailed: ar ? "تعذّر النسخ إلى الحافظة." : "Couldn't copy to the clipboard.",
-      network: ar ? "الشبكة" : "Network",
-      rendezvous: {
-        ready: ar ? "متصل" : "Online",
+      onGithub: ar ? "على GitHub" : "On GitHub",
+      published: ar ? "منشور كمفتاح توقيع على حسابك" : "Published as a signing key on your account",
+      notPublished: ar
+        ? "غير منشور؛ قد يكون مرتبطًا بحساب GitHub آخر"
+        : "Not published: it may be attached to another GitHub account",
+      open: ar ? "فتح ↗" : "Open ↗",
+      signedOutBody: ar
+        ? "سجّل الدخول مرة واحدة. ينشئ Jarvis مفتاحًا لهذا الماك وينشره على حسابك في GitHub، ليمكن التحقق من دعواتك."
+        : "Sign in once. Jarvis creates a key for this Mac and publishes it on your GitHub account, so invites from you can be checked.",
+      unconfiguredBody: ar
+        ? "لا يوجد بعد تطبيق GitHub لتسجيل الدخول به. أضف معرّف العميل لتطبيق OAuth الخاص بك في «تطبيق GitHub» أدناه."
+        : "Jarvis has no GitHub app to sign in with yet. Add your own OAuth app's Client ID under GitHub app below.",
+      signIn: ar ? "تسجيل الدخول عبر GitHub" : "Sign in with GitHub",
+      signInFailed: ar ? "تعذّر بدء تسجيل الدخول." : "Couldn't start sign-in.",
+      enterCode: ar ? "أدخل هذا الرمز في GitHub" : "Enter this code on GitHub",
+      copyCode: ar ? "نسخ الرمز" : "Copy code",
+      openDevice: (where: string) => (ar ? `فتح ${where} ↗` : `Open ${where} ↗`),
+      waitingApprove: ar ? "بانتظار موافقتك في GitHub." : "Waiting for you to approve on GitHub.",
+      cancel: ar ? "إلغاء" : "Cancel",
+      cancelFailed: ar ? "تعذّر الإلغاء." : "Couldn't cancel.",
+      githubApp: ar ? "تطبيق GitHub" : "GitHub app",
+      appBuiltIn: ar
+        ? "يستخدم تطبيق GitHub المدمج في Jarvis"
+        : "Using Jarvis's built-in GitHub app",
+      appOwn: ar ? "يستخدم تطبيق GitHub الخاص بك" : "Using your own GitHub app",
+      appNone: ar ? "لا يوجد تطبيق GitHub بعد" : "No GitHub app yet",
+      appBuiltInNote: ar
+        ? "معظم الناس لا يغيّرون هذا أبدًا. استخدم تطبيقك فقط إن طلبت شركتك ذلك."
+        : "Most people never change this. Use your own only if your company requires it.",
+      appNoneNote: ar
+        ? "أنشئ تطبيق OAuth في GitHub مع تفعيل «Device flow»، ثم الصق معرّف العميل هنا."
+        : "Create a GitHub OAuth app with device flow turned on, then paste its Client ID here.",
+      appPlaceholder: ar
+        ? "معرّف العميل لتطبيق OAuth، مثل Ov23li…"
+        : "Your OAuth app Client ID, e.g. Ov23li…",
+      appAria: ar
+        ? "معرّف العميل لتطبيق GitHub OAuth الخاص بك"
+        : "Your own GitHub OAuth app Client ID",
+      useApp: ar ? "استخدم هذا التطبيق" : "Use this app",
+      useBuiltIn: ar ? "استخدم التطبيق المدمج" : "Use the built-in app",
+      badClientId: ar ? "هذا ليس معرّف عميل." : "That isn't a Client ID.",
+      saveFailed: ar
+        ? "تعذّر حفظ الإعداد في jarvis.yaml."
+        : "Couldn't save the setting to jarvis.yaml.",
+      // How people reach you
+      network: ar ? "كيف يصل إليك الناس" : "How people reach you",
+      networkSub: ar
+        ? "يجد Jarvis لدى جهات اتصالك جهازك بهذه الطريقة. ثم تمر المحادثات والمكالمات والملفات بينكم مباشرة ومشفّرة."
+        : "Your contacts' Jarvis finds yours this way. Chat, calls and files then go directly between you, encrypted.",
+      methodAria: ar ? "طريقة الاتصال" : "Connection method",
+      chip: {
+        connected: ar ? "متصل" : "Connected",
         connecting: ar ? "جارٍ الاتصال…" : "Connecting…",
-        offline: ar
-          ? "غير متصل: تعذّر الوصول إلى خادم الالتقاء"
-          : "Offline — can't reach the rendezvous",
-        unconfigured: ar ? "لا يوجد خادم التقاء مضبوط" : "No rendezvous configured",
-        replaced: ar
-          ? "نسخة أخرى من Jarvis تستخدم هذه الهوية"
-          : "Another Jarvis is using this identity on the rendezvous",
+        offline: ar ? "غير متصل" : "Offline",
+        replaced: ar ? "Jarvis آخر يستخدم هويتك" : "Another Jarvis took over",
+        settingUp: ar ? "جارٍ الإعداد…" : "Setting up…",
+        removing: ar ? "جارٍ الحذف…" : "Removing…",
+        checking: ar ? "جارٍ التحقق…" : "Checking…",
+        notSetUp: ar ? "غير مُعدّ" : "Not set up",
+        notConnected: ar ? "غير متصل (سجّل الدخول أولًا)" : "Not connected (sign in first)",
+        invalid: ar ? "إعداد غير صالح" : "Setting not valid",
       },
+      recommended: ar ? "موصى به" : "Recommended",
+      cfTitle: ar ? "مُرحِّل Cloudflare" : "Cloudflare relay",
+      cfDesc: ar
+        ? "مُرحِّلك المجاني الخاص. يعمل من أي مكان؛ لا شيء لتثبيته."
+        : "Your own free relay. Works from anywhere; nothing to install.",
+      tsTitle: "Tailscale",
+      tsDesc: ar
+        ? "مباشرة عبر شبكتك في Tailscale. للأشخاص الذين تشاركهم هذا الماك."
+        : "Direct over your tailnet. For people you share this Mac with.",
+      customTitle: ar ? "مُرحِّل مخصّص" : "Custom relay",
+      customDesc: ar ? "عنوان مُرحِّل فريقك أو شركتك." : "Your team's or company's relay address.",
+      // Cloudflare: not set up
+      cfStep1: ar ? "افتح Cloudflare وسجّل الدخول" : "Open Cloudflare and sign in",
+      cfStep1Note: ar
+        ? "أنشئ حسابًا مجانيًا إن لم يكن لديك واحد. لا حاجة لبطاقة."
+        : "Create a free account if you don't have one. No card needed.",
+      openCloudflare: ar ? "فتح Cloudflare ↗" : "Open Cloudflare ↗",
+      cfStep2: ar ? "أنشئ مفتاح وصول لـ Jarvis" : "Create an access key for Jarvis",
+      cfStep2Note: (manual: string) =>
+        ar
+          ? [
+              "تُفتح الصفحة والاسم والصلاحيات معبّأة مسبقًا. أضف أيضًا صلاحية ",
+              manual,
+              " بنفسك (لا يمكن تعبئتها لك)؛ بدونها يبقى بديل المكالمات متوقفًا. ثم اضغط ",
+              "Create",
+              " وانسخ المفتاح.",
+            ]
+          : [
+              "The page opens with the name and permissions already filled in. Also add the ",
+              manual,
+              " permission by hand (it can't be filled in for you); without it the call fallback stays off. Then click ",
+              "Create",
+              " and copy the key.",
+            ],
+      createKey: ar ? "إنشاء المفتاح ↗" : "Create the key ↗",
+      cfStep3: ar ? "الصق المفتاح" : "Paste the key",
+      keyPlaceholder: ar ? "الصق مفتاح الوصول من Cloudflare" : "Paste the Cloudflare access key",
+      keyAria: ar ? "مفتاح الوصول من Cloudflare" : "Cloudflare access key",
+      setUp: ar ? "أعدّ مُرحِّلي" : "Set up my relay",
+      keyNote: ar
+        ? "يستخدم Jarvis المفتاح مرة واحدة لإعداد مُرحِّلك ثم ينساه. لا يُحفظ أي شيء ذو صلاحيات على هذا الماك."
+        : "Jarvis uses the key once to set up your relay, then forgets it. Nothing powerful is stored on this Mac.",
+      signInFirst: ar
+        ? "سجّل الدخول عبر GitHub أولًا: عنوان مُرحِّلك يُصنع من اسمك في GitHub."
+        : "Sign in with GitHub first: your relay's address is made from your GitHub name.",
+      // Cloudflare: setting up / removing
+      ck: {
+        keyWorking: ar ? "جارٍ التحقق من المفتاح…" : "Checking the key…",
+        keyTodo: ar ? "التحقق من المفتاح" : "Checking the key",
+        keyDone: (account?: string) =>
+          account === undefined
+            ? ar
+              ? "تم التحقق من المفتاح"
+              : "Key checked"
+            : ar
+              ? `تم التحقق من المفتاح: الحساب «${account}»`
+              : `Key checked: account "${account}"`,
+        deployWorking: ar ? "جارٍ نشر المُرحِّل…" : "Deploying the relay…",
+        deployTodo: ar ? "نشر المُرحِّل" : "Deploying the relay",
+        deployDone: ar ? "نُشر المُرحِّل باسم " : "Relay deployed as ",
+        turnWorking: ar ? "جارٍ تشغيل بديل المكالمات…" : "Turning on the call fallback…",
+        turnTodo: ar ? "تشغيل بديل المكالمات" : "Turning on the call fallback",
+        turnDone: ar ? "بديل المكالمات يعمل" : "Call fallback on",
+        turnOff: ar ? "بديل المكالمات متوقف" : "Call fallback off",
+        testWorking: ar ? "جارٍ اختبار الاتصال…" : "Testing the connection…",
+        testTodo: ar ? "اختبار الاتصال" : "Testing the connection",
+        testDone: (ms: string) => (ar ? `تم اختبار الاتصال · ${ms}` : `Connection tested · ${ms}`),
+        forgetTodo: ar ? "نسيان المفتاح" : "Forgetting the key",
+        forgetDone: ar ? "نُسي المفتاح" : "Key forgotten",
+        removeWorking: ar ? "جارٍ حذف المُرحِّل…" : "Removing the relay…",
+        removeTodo: ar ? "حذف المُرحِّل" : "Removing the relay",
+        removeDone: ar ? "حُذف المُرحِّل" : "Relay removed",
+      },
+      chooseAccount: ar
+        ? "يمكن لهذا المفتاح استخدام عدة حسابات في Cloudflare. اختر الحساب لمُرحِّلك."
+        : "This key can use several Cloudflare accounts. Choose the one for your relay.",
+      tryAgain: ar ? "حاول مجددًا" : "Try again",
+      partial: ar
+        ? "رُفع المُرحِّل إلى حسابك؛ إعداد جديد أو «احذف مُرحِّلي» ينظّفه."
+        : "The relay was uploaded to your account; a new setup or “Remove my relay” cleans it up.",
+      cloudflareSays: (detail: string) => (ar ? `Cloudflare: ${detail}` : `Cloudflare: ${detail}`),
+      // Cloudflare: connected
+      relayOnCloudflare: ar ? "مُرحِّلك على Cloudflare" : "Your relay on Cloudflare",
+      setUpAt: (when: string) => (ar ? `أُعدّ ${when}` : `set up ${when}`),
+      today: (time: string) => (ar ? `اليوم في ${time}` : `today at ${time}`),
+      onDay: (day: string) => (ar ? `في ${day}` : `on ${day}`),
+      test: ar ? "اختبار" : "Test",
+      testing: ar ? "جارٍ الاختبار…" : "Testing…",
+      latency: ar ? "زمن الاستجابة" : "Latency",
+      ms: (n: number) => (ar ? `${n} مللي ثانية` : `${n} ms`),
+      unknown: "—",
+      callFallback: ar ? "بديل المكالمات" : "Call fallback",
+      on: ar ? "يعمل" : "On",
+      off: ar ? "متوقف" : "Off",
+      turnWhy: {
+        "no-permission": ar
+          ? "المفتاح بلا صلاحية Realtime: Edit"
+          : "The key had no Realtime: Edit permission",
+        "not-available": ar
+          ? "غير متاح في خطة Cloudflare هذه"
+          : "Not available on this Cloudflare plan",
+        failed: ar ? "لم يشغّله Cloudflare" : "Cloudflare didn't turn it on",
+      },
+      accessKey: ar ? "مفتاح الوصول" : "Access key",
+      forgotten: ar ? "منسي" : "Forgotten",
+      learnNew: ar
+        ? "تعرف جهات اتصالك العنوان الجديد تلقائيًا عند اتصالكم التالي."
+        : "Contacts learn a new address automatically the next time you connect.",
+      removeRelay: ar ? "احذف مُرحِّلي" : "Remove my relay",
+      removeNeedsKey: ar
+        ? "لحذف مُرحِّلك يحتاج Jarvis مفتاح وصول مرة أخرى. أنشئ واحدًا من «إنشاء المفتاح»، واستخدمه مرة، ثم احذفه من Cloudflare."
+        : "To remove your relay, Jarvis needs an access key again. Create one with “Create the key”, use it once, then delete it in Cloudflare.",
+      turnLeft: ar
+        ? "حُذف المُرحِّل، لكن تعذّر حذف مفتاح TURN «jarvis-relay»؛ احذفه من لوحة Cloudflare."
+        : "The relay is gone, but its TURN key “jarvis-relay” couldn't be deleted; delete it in the Cloudflare dashboard.",
+      testFailed: {
+        timeout: ar ? "لا رد من المُرحِّل." : "No answer from the relay.",
+        refused: ar ? "تعذّر الاتصال بالمُرحِّل." : "Couldn't connect to the relay.",
+        "not-a-relay": ar
+          ? "أجاب هذا العنوان، لكنه ليس مُرحِّل Jarvis."
+          : "That address answered, but it isn't a Jarvis relay.",
+        "no-relay": ar ? "لا يوجد مُرحِّل مُعدّ." : "No relay is set up.",
+        "invalid-url": ar
+          ? "هذا ليس عنوان مُرحِّل. يبدو مثل wss://relay.example.com"
+          : "That isn't a relay address. It looks like wss://relay.example.com",
+      },
+      reachable: (ms: string) => (ar ? `يمكن الوصول · ${ms}` : `Reachable · ${ms}`),
+      saved: ar ? "حُفظ؛ هذا هو مُرحِّلك الآن" : "Saved; this is your relay now",
+      // Tailscale
+      tsRunningMeta: (host?: string) =>
+        ar
+          ? [
+              "Tailscale يعمل",
+              ...(host === undefined ? [] : [" · هذا الماك هو ", host]),
+              " · يستمع Jarvis على Tailscale فقط، وليس على Wi-Fi أو الإنترنت",
+            ]
+          : [
+              "Tailscale is running",
+              ...(host === undefined ? [] : [" · this Mac is ", host]),
+              " · Jarvis listens only on Tailscale, never on Wi-Fi or the internet",
+            ],
+      tsStep1: ar ? "شارك هذا الماك مع كل شخص" : "Share this Mac with each person",
+      tsStep1Note: ar
+        ? [
+            "في Tailscale، افتح هذا الماك واختر ",
+            "Share…",
+            ". شارك هذا الماك فقط؛ لا تدعُهم إلى شبكتك كلها.",
+          ]
+        : [
+            "In Tailscale, open this Mac and choose ",
+            "Share…",
+            ". Share only this Mac; don't invite them to your whole network.",
+          ],
+      openTailscale: ar ? "فتح Tailscale ↗" : "Open Tailscale ↗",
+      tsStep2: ar ? "قيّد ما يمكنهم الوصول إليه" : "Limit what they can reach",
+      tsStep2Note: ar
+        ? "أضف هذه القاعدة في Tailscale ← Access controls ليصل من تشاركهم إلى Jarvis فقط."
+        : "Add this rule in Tailscale → Access controls so people you share with reach only Jarvis.",
+      showRule: ar ? "عرض القاعدة" : "Show the rule",
+      ruleComment: ar
+        ? "// you keep full access; shared people reach only Jarvis"
+        : "// you keep full access; shared people reach only Jarvis",
+      copyRule: ar ? "نسخ القاعدة" : "Copy rule",
+      ruleWarning: ar
+        ? "بدون القاعدة، يمكن لمن تشاركهم هذا الماك الوصول إلى كل تطبيق عليه يستمع على الشبكة، لا Jarvis وحده."
+        : "Without the rule, people you share this Mac with can reach every app on it that listens on the network, not just Jarvis.",
+      tsNotRunning: ar ? "Tailscale لا يعمل" : "Tailscale isn't running",
+      tsNotRunningNote: ar
+        ? "ثبّت Tailscale وسجّل الدخول، ثم تحقق مجددًا."
+        : "Install Tailscale and sign in, then check again.",
+      tsPortBusy: (port: number) => (ar ? `المنفذ ${port} مشغول` : `Port ${port} is in use`),
+      tsPortBusyNote: ar
+        ? "يستخدم تطبيق آخر على هذا الماك هذا المنفذ. أغلقه، ثم تحقق مجددًا."
+        : "Another app on this Mac is using it. Close that app, then check again.",
+      getTailscale: ar ? "تنزيل Tailscale ↗" : "Get Tailscale ↗",
+      checkAgain: ar ? "تحقق مجددًا" : "Check again",
+      // Custom
+      relayAddress: ar ? "عنوان المُرحِّل" : "Relay address",
+      relayAddressNote: ar
+        ? "اطلبه ممن يدير مُرحِّل فريقك."
+        : "Ask whoever runs your team's relay for it.",
+      save: ar ? "حفظ" : "Save",
+      // Errors, by code (collab-network-settings.ts and cloudflare-relay.ts)
+      errors: {
+        network: ar
+          ? "تعذّر الوصول إلى Cloudflare. تحقق من اتصالك وحاول مجددًا."
+          : "Couldn't reach Cloudflare. Check your connection and try again.",
+        "bad-key": ar
+          ? "لم يقبل Cloudflare هذا المفتاح. أنشئ مفتاحًا جديدًا من الخطوة 2 والصقه مجددًا."
+          : "Cloudflare didn't accept that key. Create a new one in step 2 and paste it again.",
+        "no-account": ar
+          ? "لا يرى هذا المفتاح أي حساب في Cloudflare. تأكد أنه أُنشئ لحسابك."
+          : "That key can't see a Cloudflare account. Make sure it was created for your account.",
+        "several-accounts": ar
+          ? "اختر حساب Cloudflare لمُرحِّلك."
+          : "Choose the Cloudflare account for your relay.",
+        "no-permission": ar
+          ? "ينقص المفتاحَ صلاحيةٌ. أنشئه مجددًا من الخطوة 2 لتُعبّأ الصلاحيات."
+          : "The key is missing a permission. Create it again from step 2 so the permissions are filled in.",
+        "no-subdomain": ar
+          ? "تعذّر على Cloudflare منح حسابك عنوان workers.dev. افتح Workers في لوحة Cloudflare مرة، ثم حاول مجددًا."
+          : "Cloudflare couldn't give your account a workers.dev address. Open Workers in the Cloudflare dashboard once, then try again.",
+        "upload-failed": ar
+          ? "رفض Cloudflare المُرحِّل. حاول مجددًا بعد دقيقة."
+          : "Cloudflare refused the relay. Try again in a minute.",
+        "enable-failed": ar
+          ? "نُشر المُرحِّل لكن تعذّر تشغيله على workers.dev. حاول مجددًا."
+          : "The relay is deployed but couldn't be turned on at workers.dev. Try again.",
+        unreachable: ar
+          ? "نُشر المُرحِّل، لكن تعذّر على Jarvis الوصول إليه بعد. قد يستغرق عنوان جديد بضع دقائق؛ حاول مجددًا بعد قليل."
+          : "The relay is deployed, but Jarvis couldn't reach it yet. A new address can take a few minutes; try again shortly.",
+        "remove-failed": ar
+          ? "تعذّر على Cloudflare حذف المُرحِّل. حاول مجددًا."
+          : "Cloudflare couldn't remove the relay. Try again.",
+        busy: ar ? "تغيير آخر ما زال قيد التنفيذ." : "Another change is still running.",
+        "signed-out": ar ? "سجّل الدخول عبر GitHub أولًا." : "Sign in with GitHub first.",
+        "no-worker": ar
+          ? "لا يحتوي هذا الإصدار من Jarvis على مُرحِّل للرفع. أعد تثبيت Jarvis."
+          : "This copy of Jarvis has no relay to upload. Reinstall Jarvis.",
+        "write-failed": ar
+          ? "تعذّر حفظ الإعداد في jarvis.yaml."
+          : "Couldn't save the setting to jarvis.yaml.",
+        "invalid-url": ar
+          ? "هذا ليس عنوان مُرحِّل. يبدو مثل wss://relay.example.com"
+          : "That isn't a relay address. It looks like wss://relay.example.com",
+        "not-set-up": ar ? "لم يُعدّ مُرحِّل Cloudflare بعد." : "The Cloudflare relay isn't set up yet.",
+        "tailscale-not-running": ar ? "Tailscale لا يعمل." : "Tailscale isn't running.",
+        "port-busy": ar ? "المنفذ مشغول." : "The port is in use.",
+        "invalid-client-id": ar ? "هذا ليس معرّف عميل." : "That isn't a Client ID.",
+        unknown: ar ? "تعذّر إكمال ذلك." : "That didn't work.",
+      } as Record<string, string>,
+      switchFailed: ar ? "تعذّر تغيير طريقة الاتصال." : "Couldn't change the connection method.",
+      // Availability
+      availability: ar ? "التوفّر" : "Availability",
       dnd: ar ? "عدم الإزعاج" : "Do Not Disturb",
       dndNote: ar
-        ? "بلا رنين، ويسمع المتصلون أنك غير متاح."
-        : "No ringing; callers hear that you are unavailable.",
+        ? "لا ترنّ المكالمات؛ ويرى المتصلون أنك غير متاح. وتصل الرسائل بهدوء."
+        : "Calls don't ring; callers see that you're unavailable. Messages still arrive quietly.",
       dndFailed: ar ? "تعذّر تغيير عدم الإزعاج." : "Couldn't change Do Not Disturb.",
-      blocked: ar ? "المحظورون" : "Blocked",
+      // Blocked people
+      blocked: ar ? "المحظورون" : "Blocked people",
+      blockedSub: ar
+        ? "لا يمكنهم مراسلتك أو الاتصال بك أو دخول غرفك، ولا يُخبَرون بذلك."
+        : "They can't message, call or join your rooms, and they aren't told.",
+      historyKept: ar ? "سجلّ المحادثة محفوظ" : "Chat history kept",
       noBlocked: ar ? "لا أحد محظور." : "Nobody is blocked.",
       unblock: ar ? "إلغاء الحظر" : "Unblock",
       unblockFailed: ar ? "تعذّر إلغاء الحظر." : "Couldn't unblock.",
-      statusFailed: ar ? "تعذّرت قراءة حالة التعاون." : "Couldn't read collaboration status.",
-      moved: ar
-        ? "انتقلت الغرف والمحادثات والمكالمات والجلسات المباشرة إلى الأشخاص ومساحة العمل"
-        : "Rooms, chat, calls and live sessions moved to People and Workspace",
-      people: ar ? "الأشخاص" : "People",
-      workspace: ar ? "مساحة العمل" : "Workspace",
+      // Advanced
+      advanced: ar ? "متقدم" : "Advanced",
+      guard: ar
+        ? "يمكن لوكلاء الغرف استخدام مجلد Claude الافتراضي"
+        : "Room agents may use your default Claude folder",
+      guardNote: ar
+        ? "عند الإيقاف: يمنح Jarvis وكلاء الغرف مجلد إعدادات Claude خاصًا بهم. شغّله فقط إن احتاج وكلاؤك إعدادات Claude العامة."
+        : "Off: Jarvis gives room agents their own Claude settings folder. Turn on only if your agents need your global Claude settings.",
     };
   },
 

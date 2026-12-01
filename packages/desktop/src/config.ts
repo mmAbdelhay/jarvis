@@ -504,7 +504,7 @@ function httpUrl(value: unknown): string | undefined {
 /** ws(s):// as is; http(s):// becomes ws(s)://. An empty path or "/" becomes the relay's mailbox
  *  path "/v1/mailbox". Any other non-empty string is kept as written: it is never silently
  *  dropped, the status reports it as not a relay URL. A non-string is ignored. */
-function rendezvousWsUrl(raw: unknown): string | undefined {
+export function rendezvousWsUrl(raw: unknown): string | undefined {
   if (typeof raw !== "string" || raw.trim() === "") return undefined;
   let u: URL;
   try {
@@ -533,6 +533,25 @@ function parseCollabNetwork(raw: unknown): CollabNetwork | (string & {}) | undef
  *  value that is not a number is ignored. */
 function parseTailscalePort(raw: unknown): number | undefined {
   return typeof raw === "number" && Number.isFinite(raw) ? raw : undefined;
+}
+
+/** The GitHub OAuth app Jarvis signs in with when `collab.githubClientId` is absent (that key
+ *  still overrides it). A client id is public by design: the device flow has no secret. Typed as
+ *  possibly undefined so a build without a built-in app keeps working (sign-in then needs
+ *  `collab.githubClientId`). */
+export const DEFAULT_GITHUB_CLIENT_ID: string | undefined = "Ov23liFmPSuKZKRTes6P";
+
+/** The client id sign-in uses: jarvis.yaml's own app, else the built-in one. */
+export function collabGithubClientId(
+  collab: JarvisConfig["collab"],
+  opts: { builtIn: string | undefined } = { builtIn: DEFAULT_GITHUB_CLIENT_ID },
+): string | undefined {
+  return collab?.githubClientId ?? opts.builtIn;
+}
+
+/** The `collab:` section as parseConfig reads it; undefined when it says nothing. */
+export function parseCollabSection(raw: unknown): JarvisConfig["collab"] {
+  return parseCollab(raw).collab;
 }
 
 function parseCollab(raw: unknown): {

@@ -588,7 +588,9 @@ export async function setupCloudflareRelay(
     progress({ step, state: "working" });
     const accounts = await checkKey(api);
     const accountId = await pickAccount(accounts, opts);
-    progress({ step, state: "done" });
+    // The account's name, for the checklist row ("Key checked: account …").
+    const accountName = accounts.find((a) => a.id === accountId)?.name;
+    progress({ step, state: "done", ...(accountName ? { detail: accountName } : {}) });
 
     step = "deployed";
     progress({ step, state: "working" });

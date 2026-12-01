@@ -72,6 +72,8 @@ export type PeopleOpts = {
   startCall(logins: string[], kind: "audio" | "video"): Promise<void>;
   /** A room row was chosen: opens that Jarvis project's Room tab. */
   onOpenRoom?(project: string): void;
+  /** Sign in with no GitHub app to sign in with: opens Settings → Collaboration instead. */
+  onOpenCollabSettings?(): void;
 };
 
 export type Selection = { kind: "direct"; login: string } | { kind: "group"; conv: string };

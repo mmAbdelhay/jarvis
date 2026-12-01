@@ -153,7 +153,7 @@ describe("setupCloudflareRelay — happy path", () => {
     ]);
     expect(events).toEqual([
       { step: "checked-key", state: "working" },
-      { step: "checked-key", state: "done" },
+      { step: "checked-key", state: "done", detail: "Alice's account" },
       { step: "deployed", state: "working" },
       { step: "deployed", state: "done", detail: RELAY },
       { step: "turn", state: "working" },

@@ -42,7 +42,7 @@ import {
   setPrayerSnapshot,
 } from "./prayer.js";
 import { type CallWindow, createCallWindow } from "./call-window.js";
-import { renderCollabSettings } from "./collab-settings.js";
+import { openCollabSettings, renderCollabSettings } from "./collab-settings.js";
 import { mountHostKeys } from "./host-key.js";
 import { mountCollabTopbar } from "./collab-topbar.js";
 import { mountAddPerson } from "./add-person.js";
@@ -537,6 +537,7 @@ function wireNav(): void {
             void openRoom(project);
             showView("workspace");
           },
+          onOpenCollabSettings: openCollabSettings,
         });
       } catch (error) {
         console.error(`people view did not initialise: ${String(error)}`);

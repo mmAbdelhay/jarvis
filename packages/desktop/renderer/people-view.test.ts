@@ -107,6 +107,7 @@ function build(over: Record<string, unknown> = {}) {
     onAddPerson: vi.fn(),
     onOpenInbox: vi.fn(),
     onOpenRoom: vi.fn(),
+    onOpenCollabSettings: vi.fn(),
     startCall: vi.fn(async () => undefined),
   };
   const root = document.getElementById("people-root") as HTMLElement;
@@ -437,11 +438,20 @@ describe("people view", () => {
     expect(api.filesDecline).toHaveBeenCalledWith({ xfer: "x1" });
   });
 
+  it("with no GitHub app, Sign in opens Settings → Collaboration instead of doing nothing", async () => {
+    const out = build({ collabStatus: vi.fn(async () => ({ state: "unconfigured" })) });
+    await flush();
+    byLabel(out.root, "Sign in with GitHub").click();
+    expect(out.opts.onOpenCollabSettings).toHaveBeenCalledOnce();
+    expect(out.api.collabSignIn).not.toHaveBeenCalled();
+  });
+
   it("shows the signed-out and no-contacts empty states", async () => {
     const out = build({ collabStatus: vi.fn(async () => ({ state: "signed-out" })) });
     await flush();
     byLabel(out.root, "Sign in with GitHub").click();
     expect(out.api.collabSignIn).toHaveBeenCalled();
+    expect(out.opts.onOpenCollabSettings).not.toHaveBeenCalled();
 
     document.body.innerHTML = '<div id="people-root"></div>';
     const none = build({

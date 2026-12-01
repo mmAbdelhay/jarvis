@@ -52,6 +52,7 @@ import type { CollabCalls } from "./core/collab-calls.js";
 import type { ChatService } from "./core/collab-chat.js";
 import type { FilesService } from "./core/collab-files.js";
 import type { CollabService } from "./core/collab-service.js";
+import type { CollabNetworkSettings } from "./core/collab-network-settings.js";
 import type { Coedit } from "./core/collab-coedit.js";
 import type { WorkService } from "./core/collab-work.js";
 import type { RoomsRemote } from "./core/rooms-remote.js";
@@ -486,6 +487,8 @@ export type DispatchDeps = {
   // Sign-in, invites, roles, remove and block are desktop-only by policy; status, contacts,
   // requests, presence and invite preview/accept are also a paired phone's (remote-policy.ts).
   collab: CollabService;
+  // Settings → Collaboration (collab-network-settings.ts): method, relay setup, GitHub app.
+  collabNetwork: CollabNetworkSettings;
   // Jarvis projects with their git-remote key (collab:projects).
   collabProjects(): Promise<CollabProject[]>;
   // rooms-remote.ts: room status, join/leave and messages (A1 Task 6).
@@ -1641,6 +1644,16 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
     "collab:decline": async ([input]) =>
       deps.collab.decline({ login: collabString(input, "login") }),
     "collab:presence": () => deps.collab.presence(),
+    // Beta 2: Settings → Collaboration. The module validates its own input; the access key is
+    // handed to the Cloudflare service and dropped.
+    "collab:network": () => deps.collabNetwork.info(),
+    "collab:setNetwork": ([input]) => deps.collabNetwork.setNetwork(input),
+    "collab:cloudflareSetup": ([input]) => deps.collabNetwork.cloudflareSetup(input),
+    "collab:cloudflareChoose": async ([input]) => deps.collabNetwork.cloudflareChooseAccount(input),
+    "collab:cloudflareRemove": ([input]) => deps.collabNetwork.cloudflareRemove(input),
+    "collab:testRelay": ([input]) => deps.collabNetwork.testRelay(input),
+    "collab:setClientId": ([input]) => deps.collabNetwork.setGithubClientId(input),
+    "collab:setGuard": ([input]) => deps.collabNetwork.setAllowGuard(input),
     "rooms:list": () => {
       deps.rooms.refreshIndex();
       return deps.rooms.list();

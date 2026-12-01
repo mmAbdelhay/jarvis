@@ -25,6 +25,8 @@ import {
   parseAwake,
   parseDaemon,
   parseReviews,
+  DEFAULT_GITHUB_CLIENT_ID,
+  collabGithubClientId,
 } from "./config.js";
 import { DEFAULT_REVIEWS_CONFIG } from "@jarvis/core";
 
@@ -1985,5 +1987,21 @@ describe("awake", () => {
     [{ idleSeconds: Number.NaN }, "Config `awake.idleSeconds` must be a number"],
   ])("refuses %j", (awake, message) => {
     expect(() => parseConfig({ ...base, awake })).toThrow(message);
+  });
+});
+
+describe("the GitHub app sign-in uses", () => {
+  it("is built in, and jarvis.yaml's own collab.githubClientId overrides it", () => {
+    expect(DEFAULT_GITHUB_CLIENT_ID).toBe("Ov23liFmPSuKZKRTes6P");
+    expect(collabGithubClientId(undefined)).toBe("Ov23liFmPSuKZKRTes6P");
+    expect(collabGithubClientId({ network: "custom" })).toBe("Ov23liFmPSuKZKRTes6P");
+    expect(collabGithubClientId({ githubClientId: "Iv1.own" })).toBe("Iv1.own");
+  });
+
+  it("a build without a built-in app falls back to the file alone", () => {
+    expect(collabGithubClientId(undefined, { builtIn: undefined })).toBeUndefined();
+    expect(collabGithubClientId({ githubClientId: "Iv1.own" }, { builtIn: undefined })).toBe(
+      "Iv1.own",
+    );
   });
 });

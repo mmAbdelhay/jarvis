@@ -298,6 +298,16 @@ export const CHANNEL_POLICY = {
   // remove and block stay desktop-only.
   "collab:status": "remote",
   "collab:signIn": "desktop-only",
+  // Beta 2: how this laptop is reached, its Cloudflare relay (the access key travels on
+  // cloudflareSetup/Remove), its GitHub app and the room guard are the owner's, on the laptop.
+  "collab:network": "desktop-only",
+  "collab:setNetwork": "desktop-only",
+  "collab:cloudflareSetup": "desktop-only",
+  "collab:cloudflareChoose": "desktop-only",
+  "collab:cloudflareRemove": "desktop-only",
+  "collab:testRelay": "desktop-only",
+  "collab:setClientId": "desktop-only",
+  "collab:setGuard": "desktop-only",
   "collab:cancelSignIn": "desktop-only",
   "collab:signOut": "desktop-only",
   "collab:createInvite": "desktop-only",

@@ -58,6 +58,12 @@ import type { CallEvent, CallOk, CallResult, CallStatus } from "./core/collab-ca
 import type { MediaKinds, ScreenSource } from "./call-media.js";
 import type { AcceptResult, CollabStatus, CollabUpdate } from "./core/collab-service.js";
 import type {
+  CollabNetworkInfo,
+  CollabRelayEvent,
+  NetworkResult,
+  TestResult,
+} from "./core/collab-network-settings.js";
+import type {
   CoeditStatus,
   InviteReason,
   JoinReason,
@@ -183,6 +189,9 @@ export type IpcChannels = {
   // Collaboration status, contacts, requests and presence. Forwarded to phones (reliable); a
   // signing-in status is reduced to its state so the device-flow code stays on the laptop.
   "collab:update": CollabUpdate;
+  // Settings → Collaboration (beta 2): relay setup progress, the account picker, the Tailscale
+  // relay's state and "re-read collab:network". This window only; never the access key.
+  "collab:relay": CollabRelayEvent;
   // Rooms (A1): the room list with per-host status. Forwarded to phones (reliable); never a token.
   "rooms:update": RoomsUpdate;
   // Live co-editing (B4): the whole session state each time. Forwarded to phones (latest);
@@ -1249,6 +1258,20 @@ export type RendererApi = {
   collabDecline(input: { login: string }): Promise<void>;
   collabPresence(): Promise<Presence>;
   onCollab(cb: (update: CollabUpdate) => void): void;
+  /** Settings → Collaboration (beta 2), all desktop-only. The Cloudflare access key is passed
+   *  once to collabCloudflareSetup/Remove and never comes back. */
+  collabNetwork(): Promise<CollabNetworkInfo>;
+  collabSetNetwork(input: {
+    network: "cloudflare" | "tailscale" | "custom";
+    rendezvousUrl?: string;
+  }): Promise<NetworkResult>;
+  collabCloudflareSetup(input: { token: string; accountId?: string }): Promise<NetworkResult>;
+  collabCloudflareChoose(input: { accountId: string | null }): Promise<void>;
+  collabCloudflareRemove(input: { token: string }): Promise<NetworkResult & { turnLeft?: string }>;
+  collabTestRelay(input: { url?: string }): Promise<TestResult>;
+  collabSetClientId(input: { clientId: string | null }): Promise<NetworkResult>;
+  collabSetGuard(input: { on: boolean }): Promise<NetworkResult>;
+  onCollabRelay(cb: (event: CollabRelayEvent) => void): void;
   /** Rooms (A1). List and messages are readable by a paired phone; join and leave are desktop-only.
    *  Member tokens never appear in any of these. */
   roomsList(): Promise<RoomsUpdate>;

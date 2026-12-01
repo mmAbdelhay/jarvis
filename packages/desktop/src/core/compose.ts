@@ -112,6 +112,12 @@ import { createNotifier } from "../notify.js";
 import { startNodeRendezvous } from "@jarvis/rendezvous/node";
 import { tailscalePortOf } from "./collab-relays.js";
 import { createTailscaleRelay, type TailscaleRelayHandle } from "./tailscale-relay.js";
+import {
+  removeCloudflareRelay,
+  rendezvousProbe,
+  setupCloudflareRelay,
+} from "./cloudflare-relay.js";
+import { type CloudflareMeta, createCollabNetworkSettings } from "./collab-network-settings.js";
 import { createReviewService } from "../review-service.js";
 import {
   createKeepAwake,
@@ -244,6 +250,8 @@ import {
   writeAtomically,
   createGithubClient,
   createSqliteCollabStore,
+  probeRelayChallenge,
+  writePrivateFileAtomic,
 } from "@jarvis/platform";
 import {
   buildWiring,
@@ -274,8 +282,11 @@ import {
 import {
   DEFAULT_AWAKE,
   DEFAULT_CONFIG_PATH,
+  DEFAULT_GITHUB_CLIENT_ID,
   DEFAULT_TERMINAL,
+  collabGithubClientId,
   mergeConfigInPlace,
+  rendezvousWsUrl,
   providerAgentListsEqual,
   defaultSessionsScanPath,
   defaultWorkflowsDir,
@@ -424,6 +435,8 @@ export type CoreDeps = {
   partylineBundle?(): string;
   /** The jarvis-coedit .vsix (coeditExtensionPath), installed into code-server on first start. */
   coeditExtension?(): string;
+  /** The bundled Cloudflare relay Worker (relayWorkerPath). Absent: relay setup is off. */
+  relayWorker?(): string;
 };
 
 /** What createCore builds. The Electron host never holds this directly: it
@@ -1806,6 +1819,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       // `remote.tailnet` is not stale. A draft is whatever Settings last read.
       const result = await writeSettingsFile(DEFAULT_CONFIG_PATH, draft, {
         writesTailnet: typeof input === "function",
+        writesCollab: typeof input === "function",
       });
       if (result.ok) {
         // Keep the same object identities held by already-running handlers.
@@ -2619,7 +2633,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     console.error(`[collab] ${collabStartupError}`);
     collabStore = createSqliteCollabStore(":memory:");
   }
-  const collabClientId = config.collab?.githubClientId;
+  const collabClientId = collabGithubClientId(config.collab);
   // The key lookup needs no client id, so Check works even when sign-in is unconfigured.
   const collabGithub = createGithubClient({
     fetch: (input, init) => fetch(input, init),
@@ -3021,6 +3035,43 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     notifyRequest: (login) => notifyCollab(`@${login} wants to connect`),
   });
   collabRef = collab;
+  // Settings → Collaboration: the connection method, the Cloudflare relay and the GitHub app.
+  const cloudflareMetaPath = join(homedir(), ".config/jarvis/collab/cloudflare-relay.json");
+  const collabNetwork = createCollabNetworkSettings({
+    collab,
+    tailscale: tailscaleRelay,
+    config: () => config.collab,
+    writeConfig: (update) => writeConfig(update),
+    startedClientId: collabClientId,
+    defaultClientId: DEFAULT_GITHUB_CLIENT_ID,
+    workerSource: async () => {
+      if (deps.relayWorker === undefined) throw new Error("no relay worker bundle");
+      return readFile(deps.relayWorker(), "utf8");
+    },
+    meta: {
+      read: async () => {
+        try {
+          return JSON.parse(await readFile(cloudflareMetaPath, "utf8")) as CloudflareMeta;
+        } catch {
+          return undefined;
+        }
+      },
+      write: async (meta) => {
+        if (meta === undefined) await rm(cloudflareMetaPath, { force: true });
+        else await writePrivateFileAtomic(cloudflareMetaPath, JSON.stringify(meta));
+      },
+    },
+    setup: setupCloudflareRelay,
+    remove: removeCloudflareRelay,
+    authProbe: rendezvousProbe(),
+    challengeProbe: (url, opts) => probeRelayChallenge(url, opts),
+    normalizeUrl: rendezvousWsUrl,
+    push: (event) => broadcast.send("collab:relay", event),
+    now: () => Date.now(),
+  });
+  tailscaleRelay.onStatus((status) =>
+    broadcast.send("collab:relay", { type: "tailscale", status }),
+  );
   peopleChat = createChatService({
     store: collabStore,
     self: () => collab.selfLogin(),
@@ -3470,6 +3521,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
 
   const dispatchTable = createDispatchTable({
     collab,
+    collabNetwork,
     collabProjects,
     rooms: roomsRemoteRef,
     coedit,

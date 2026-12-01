@@ -371,6 +371,50 @@ describe("writeSettingsFile", () => {
     expect(parse(await readFile(path, "utf8"))).not.toHaveProperty("daemon");
   });
 
+  // Settings → Collaboration's alone: a draft read before relay setup must not put the old
+  // relay back, nor drop the section setup wrote.
+  describe("collab", () => {
+    it("keeps the file's collab section, whatever a draft says", async () => {
+      const dir = await tempDir();
+      const path = join(dir, "jarvis.yaml");
+      await writeFile(
+        path,
+        "placeholder: true\ncollab:\n  network: cloudflare\n  relayUrl: wss://jarvis-relay.a.workers.dev/v1/mailbox\n",
+      );
+      await writeSettingsFile(path, {
+        ...draft,
+        collab: { rendezvousUrl: "wss://old.example.com/v1/mailbox" },
+      });
+      expect(parse(await readFile(path, "utf8")).collab).toEqual({
+        network: "cloudflare",
+        relayUrl: "wss://jarvis-relay.a.workers.dev/v1/mailbox",
+      });
+      const { collab: _dropped, ...withoutCollab } = draft;
+      await writeSettingsFile(path, withoutCollab as JarvisConfig);
+      expect(parse(await readFile(path, "utf8")).collab.network).toBe("cloudflare");
+    });
+
+    it("writes no collab section from a draft when the file has none", async () => {
+      const dir = await tempDir();
+      const path = join(dir, "jarvis.yaml");
+      await writeFile(path, "placeholder: true");
+      await writeSettingsFile(path, { ...draft, collab: { githubClientId: "Iv1.x" } });
+      expect(parse(await readFile(path, "utf8"))).not.toHaveProperty("collab");
+    });
+
+    it("an updater write (writesCollab) sets it", async () => {
+      const dir = await tempDir();
+      const path = join(dir, "jarvis.yaml");
+      await writeFile(path, "placeholder: true");
+      await writeSettingsFile(
+        path,
+        { ...draft, collab: { network: "tailscale" } },
+        { writesCollab: true },
+      );
+      expect(parse(await readFile(path, "utf8")).collab).toEqual({ network: "tailscale" });
+    });
+  });
+
   // The Tailscale access switch's alone (tailnet-switch.ts): a Settings draft
   // read before the switch moved must not move it back.
   describe("remote.tailnet", () => {

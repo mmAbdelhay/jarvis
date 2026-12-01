@@ -152,7 +152,7 @@ export type CollabServiceDeps = {
   /** `~/.config/jarvis/collab`: device-key.pem and github-token.json. */
   dir: string;
   store: CollabStore;
-  /** Absent when jarvis.yaml has no collab.githubClientId. */
+  /** Absent when there is no GitHub app: no collab.githubClientId and no built-in one. */
   github: GithubClient | undefined;
   /** Unauthenticated key lookup; works without a client id so Check still verifies. */
   lookup?: Pick<GithubClient, "signingKeysOf">;

@@ -197,6 +197,11 @@ export function mountPeopleView(root: HTMLElement, api: PeopleApi, opts: PeopleO
             T().signIn,
             () => {
               signInError = undefined;
+              // No GitHub app configured: sign-in cannot start; Settings is where it is set up.
+              if (s.status?.state === "unconfigured" && opts.onOpenCollabSettings !== undefined) {
+                opts.onOpenCollabSettings();
+                return;
+              }
               api.collabSignIn().then(
                 () => {
                   void loadMeta().then(render);
