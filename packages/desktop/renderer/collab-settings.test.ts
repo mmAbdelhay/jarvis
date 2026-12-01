@@ -511,6 +511,64 @@ describe("Settings → Collaboration: how people reach you", () => {
   });
 });
 
+describe("Settings → Collaboration: redraws keep what the person is doing", () => {
+  it("a home-state push keeps focus and the typed key in the Cloudflare field", async () => {
+    const h = await mount(signedIn, netInfo({ home: "connecting" }));
+    const input = $<HTMLInputElement>("#cs-cf-token");
+    input.focus();
+    input.value = "half-typed";
+    h.api.collabNetwork.mockResolvedValue(netInfo({ home: "ready" }));
+    h.push({ ...signedIn, rendezvous: "ready" });
+    await flush();
+    expect(document.activeElement).toBe(input);
+    expect(input.value).toBe("half-typed");
+  });
+
+  it("Copy rule keeps the rule open; the meta line codes only the Mac's name", async () => {
+    await mount(
+      signedIn,
+      netInfo({
+        network: "tailscale",
+        tailscale: { state: "running", ip: "100.64.0.1", port: 8787, hostname: "alice-mbp" },
+      }),
+    );
+    const fold = $<HTMLDetailsElement>("#cs-ts-rule").closest("details") as HTMLDetailsElement;
+    fold.open = true;
+    fold.dispatchEvent(new Event("toggle"));
+    $("#cs-ts-copy-rule").click();
+    await flush();
+    expect(($("#cs-ts-rule").closest("details") as HTMLDetailsElement).open).toBe(true);
+    expect($("#cs-ts-copy-rule").textContent).toBe("Copied");
+    const codes = [...root.querySelectorAll("#cs-ts-running .cs-meta bdi")].map(
+      (b) => b.textContent,
+    );
+    expect(codes).toEqual(["alice-mbp"]);
+  });
+
+  it("typing a client id survives a push", async () => {
+    const h = await mount(signedIn);
+    const input = $<HTMLInputElement>("#cs-client-id");
+    input.focus();
+    input.value = "Ov23";
+    h.push({ ...signedIn, rendezvous: "connecting" });
+    await flush();
+    expect(document.activeElement).toBe(input);
+  });
+
+  it("empty parts take no room (restart banner, errors)", async () => {
+    await mount(signedIn);
+    const hidden = [...root.children].filter((c) => (c as HTMLElement).hidden);
+    expect(hidden).toHaveLength(2);
+  });
+
+  it("with a built-in app, an unconfigured status shows its error, not 'no GitHub app'", async () => {
+    await mount({ state: "unconfigured", error: "Collaboration is off: db" }, netInfo());
+    expect(root.textContent).toContain("Collaboration is off: db");
+    expect(root.textContent).not.toContain("no GitHub app to sign in with");
+    expect($<HTMLDetailsElement>("#cs-github-app").open).toBe(false);
+  });
+});
+
 describe("Settings → Collaboration: availability, blocked, advanced", () => {
   it("DND switch toggles over callSetDnd and follows DND changes from elsewhere", async () => {
     const h = await mount(signedIn);

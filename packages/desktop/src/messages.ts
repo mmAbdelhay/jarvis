@@ -2508,18 +2508,25 @@ export const MESSAGES = {
       reachable: (ms: string) => (ar ? `يمكن الوصول · ${ms}` : `Reachable · ${ms}`),
       saved: ar ? "حُفظ؛ هذا هو مُرحِّلك الآن" : "Saved; this is your relay now",
       // Tailscale
+      // With a name: [before, name, after] (the name is drawn as code); without: one part.
       tsRunningMeta: (host?: string) =>
         ar
-          ? [
-              "Tailscale يعمل",
-              ...(host === undefined ? [] : [" · هذا الماك هو ", host]),
-              " · يستمع Jarvis على Tailscale فقط، وليس على Wi-Fi أو الإنترنت",
-            ]
-          : [
-              "Tailscale is running",
-              ...(host === undefined ? [] : [" · this Mac is ", host]),
-              " · Jarvis listens only on Tailscale, never on Wi-Fi or the internet",
-            ],
+          ? host === undefined
+            ? ["Tailscale يعمل · يستمع Jarvis على Tailscale فقط، وليس على Wi-Fi أو الإنترنت"]
+            : [
+                "Tailscale يعمل · هذا الماك هو ",
+                host,
+                " · يستمع Jarvis على Tailscale فقط، وليس على Wi-Fi أو الإنترنت",
+              ]
+          : host === undefined
+            ? [
+                "Tailscale is running · Jarvis listens only on Tailscale, never on Wi-Fi or the internet",
+              ]
+            : [
+                "Tailscale is running · this Mac is ",
+                host,
+                " · Jarvis listens only on Tailscale, never on Wi-Fi or the internet",
+              ],
       tsStep1: ar ? "شارك هذا الماك مع كل شخص" : "Share this Mac with each person",
       tsStep1Note: ar
         ? [

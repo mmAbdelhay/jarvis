@@ -229,7 +229,10 @@ function region(host: HTMLElement, sig: () => string, build: () => Node[]): () =
     const next = sig();
     if (next === last) return;
     last = next;
-    host.replaceChildren(...build());
+    const nodes = build();
+    host.replaceChildren(...nodes);
+    // An empty part takes no room in the page's 20px rhythm.
+    host.hidden = nodes.length === 0;
   };
 }
 
@@ -279,6 +282,7 @@ export function renderCollabSettings(
   let notice: string | undefined;
   let copied: string | undefined;
   let appFoldDecided = false;
+  let ruleOpen = false;
 
   const errorText = (code: string): string => T.errors[code] ?? T.errors["unknown"] ?? "";
 
@@ -326,11 +330,11 @@ export function renderCollabSettings(
     const ok = () => {
       if (disposed) return;
       copied = id;
-      render();
+      relabelCopies();
       setTimeout(() => {
         if (copied === id) {
           copied = undefined;
-          render();
+          relabelCopies();
         }
       }, 1500);
     };
@@ -345,6 +349,30 @@ export function renderCollabSettings(
     }
   };
   const copyLabel = (id: string, label = T.copy) => (copied === id ? T.copied : label);
+  /** "Copied" is drawn on the button itself, so nothing around it is redrawn (focus, folds). */
+  const relabelCopies = (): void => {
+    for (const b of root.querySelectorAll<HTMLButtonElement>("[data-copy]")) {
+      const id = b.dataset["copy"] as string;
+      b.textContent = copyLabel(id, b.dataset["label"]);
+    }
+  };
+  const copyBtn = (
+    id: string,
+    text: () => string,
+    label: string,
+    variant: string,
+    elId?: string,
+  ) => {
+    const b = btn(
+      copyLabel(id, label),
+      () => copy(id, text()),
+      variant,
+      elId === undefined ? {} : { id: elId },
+    );
+    b.dataset["copy"] = id;
+    b.dataset["label"] = label;
+    return b;
+  };
   const open = (url: string): void => {
     api.plansOpenLink(url).catch(() => undefined);
   };
@@ -374,6 +402,10 @@ export function renderCollabSettings(
         }
       });
   };
+
+  /** A GitHub app is configured (built in or in jarvis.yaml); unknown until info arrives. */
+  const appKnown = (): boolean =>
+    info === undefined || info.githubApp.builtIn || info.githubApp.custom !== undefined;
 
   const active = (): Method | undefined => {
     if (info === undefined) return undefined;
@@ -416,6 +448,7 @@ export function renderCollabSettings(
   };
 
   const choose = (m: Method): void => {
+    if (m !== selected) tests.home = undefined;
     selected = m;
     switchError = undefined;
     if (m !== "tailscale") tsCheck = undefined;
@@ -695,9 +728,7 @@ export function renderCollabSettings(
       kv.append(
         el("div", "cs-k", T.deviceKey),
         code,
-        btn(copyLabel("fp"), () => copy("fp", s.fp), " cs-btn--sm cs-btn--ghost", {
-          id: "cs-copy-fp",
-        }),
+        copyBtn("fp", () => s.fp, T.copy, " cs-btn--sm cs-btn--ghost", "cs-copy-fp"),
         el("div", "cs-k", T.onGithub),
         el(
           "div",
@@ -719,7 +750,7 @@ export function renderCollabSettings(
       box.append(
         left,
         el("div", "cs-grow"),
-        btn(copyLabel("code", T.copyCode), () => copy("code", s.userCode)),
+        copyBtn("code", () => s.userCode, T.copyCode, ""),
         btn(
           T.openDevice(where),
           () => {
@@ -746,7 +777,7 @@ export function renderCollabSettings(
       const lead = el(
         "div",
         "cs-grow cs-lead",
-        s.state === "unconfigured" ? T.unconfiguredBody : T.signedOutBody,
+        s.state === "unconfigured" && !appKnown() ? T.unconfiguredBody : T.signedOutBody,
       );
       const signIn = btn(
         "",
@@ -1137,7 +1168,7 @@ export function renderCollabSettings(
     relay.append(
       dot,
       mid,
-      btn(copyLabel("relay"), () => copy("relay", url), " cs-btn--sm cs-btn--ghost"),
+      copyBtn("relay", () => url, T.copy, " cs-btn--sm cs-btn--ghost"),
       btn(T.test, testHome, " cs-btn--sm", {
         disabled: tests.home === "running",
         id: "cs-cf-test",
@@ -1287,6 +1318,10 @@ export function renderCollabSettings(
     const t2 = el("div", "cs-t");
     t2.append(T.tsStep2, el("span", "cs-rec cs-rec--warn", T.recommended));
     const fold = el("details", "cs-fold cs-fold--rule");
+    fold.open = ruleOpen;
+    fold.addEventListener("toggle", () => {
+      ruleOpen = fold.open;
+    });
     const sum = el("summary");
     sum.append(ICON.caret(), document.createTextNode(T.showRule));
     const pre = el("pre", "cs-rule");
@@ -1297,13 +1332,12 @@ export function renderCollabSettings(
     s2.append(
       el("span", "cs-num", "2"),
       mid2,
-      btn(
-        copyLabel("rule", T.copyRule),
-        () => copy("rule", `${T.ruleComment}\n${lines.join("\n")}`),
+      copyBtn(
+        "rule",
+        () => `${T.ruleComment}\n${lines.join("\n")}`,
+        T.copyRule,
         "",
-        {
-          id: "cs-ts-copy-rule",
-        },
+        "cs-ts-copy-rule",
       ),
     );
     steps.append(s2);
@@ -1415,13 +1449,13 @@ export function renderCollabSettings(
       tests,
       customSaved,
       customError,
-      copied,
       signedIn: status?.state === "signed-in",
-      home: info?.home,
-      relayUrl: info?.relayUrl,
-      cf: info?.cloudflare,
-      ts: info?.tailscale,
-      token: info?.token.url,
+      // Only what the shown panel draws: a push about anything else must not redraw it (and
+      // blur a half-typed key or address).
+      ...(m === "cloudflare"
+        ? { relayUrl: info?.relayUrl, cf: info?.cloudflare, token: info?.token }
+        : {}),
+      ...(m === "tailscale" ? { ts: info?.tailscale } : {}),
     });
   };
 
@@ -1558,6 +1592,12 @@ export function renderCollabSettings(
     ),
   ];
 
+  /** The connected relay's dot follows the home socket without redrawing the panel. */
+  const updateLiveDot = (): void => {
+    const dot = root.querySelector<HTMLElement>("#cs-cf-connected .cs-livedot");
+    if (dot !== null) dot.classList.toggle("cs-livedot--warn", info?.home !== "ready");
+  };
+
   // --- render -----------------------------------------------------------------------------------
   const regions = [
     region(restartHost, () => JSON.stringify(info?.githubApp ?? null), restartBanner),
@@ -1570,7 +1610,15 @@ export function renderCollabSettings(
       ],
     ),
     region(idCard.chipHost, () => JSON.stringify(status ?? null), identityChip),
-    region(idBody, () => JSON.stringify([status ?? null, identityError, copied]), identityBody),
+    region(idBody, () => JSON.stringify([status ?? null, identityError, appKnown()]), identityBody),
+    region(
+      appBox,
+      () => JSON.stringify([info?.githubApp ?? null, appError]),
+      () => {
+        appFoldParts();
+        return [appText, appField, appErrorHost];
+      },
+    ),
     region(
       netCard.chipHost,
       () => JSON.stringify([method(), active(), run?.kind, tsCheck, status?.state, info]),
@@ -1594,13 +1642,13 @@ export function renderCollabSettings(
   function render(): void {
     if (disposed) return;
     for (const r of regions) r();
-    appFoldParts();
     updateChoices();
+    updateLiveDot();
     updatePip();
     if (!appFoldDecided && status !== undefined && info !== undefined) {
       appFoldDecided = true;
       // No app to sign in with: the field is the way forward, so it starts open.
-      if (status.state === "unconfigured" || (!info.githubApp.builtIn && !info.githubApp.custom)) {
+      if (!appKnown()) {
         appFold.open = true;
       }
     }
