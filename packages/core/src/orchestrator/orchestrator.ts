@@ -625,8 +625,10 @@ export class Orchestrator {
     if (chosen === undefined)
       return { context: {}, error: MESSAGES.noSuchOption(option, language) };
     if (turn.untrusted) {
-      const quoted = this.#quotable(chosen.label);
-      if (quoted === undefined) return { context: {}, error: ROOM_MESSAGES.taskTooLong(language) };
+      // Only the question shows the label; the keys do not depend on it, so a long one is cut.
+      const quoted =
+        this.#quotable(chosen.label) ??
+        `${[...cleanPost(chosen.label)].slice(0, POST_QUOTE_MAX - 1).join("")}…`;
       const label = sessionLabel(session);
       const index = Number(option) - 1;
       return {
