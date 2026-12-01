@@ -8,7 +8,11 @@
 //   Worker fetch  -> upgrade on /v1/mailbox goes to a fresh Gateway DO
 //                    (idFromName of a random id: one Gateway per connection).
 //   Gateway DO    -> owns the client's WebSocket and runs the shared core
-//                    (challenge, auth, rate limit, send).
+//                    (challenge, auth, rate limit, send). It uses the
+//                    WebSocket Hibernation API: between frames the object
+//                    sleeps and is not billed for duration (the free plan's
+//                    13,000 GB-s/day is ~29 h of one awake 128 MB object, so a
+//                    socket held awake all day would use most of it).
 //   Mailbox DO    -> one per mailbox (idFromName(mbox)). It remembers which
 //                    Gateway currently holds that mailbox's live socket, so
 //                    it can kick the old one (4001) and route deliveries.
@@ -18,11 +22,25 @@
 // mailbox like on Node. The only thing persisted is a Mailbox's live Gateway
 // name (a Mailbox holds no socket, so it can be evicted while idle; it must
 // still know where to route after it is reloaded). No envelope is stored.
+//
+// Hibernation: the runtime keeps the socket open while the Gateway is evicted
+// and re-creates the object (constructor again) for the next frame, close, or
+// Mailbox call. What a woken Gateway needs is kept on the socket itself
+// (serializeAttachment): its own name, the host the client signed, and, once
+// authenticated, the mailbox. The core is then re-opened in "resume" mode.
+// A pending setTimeout keeps an object awake, so the 10 s auth timeout still
+// works (it is cleared at ready, after which the object may sleep). Timers
+// cannot run while asleep, so nothing else is timed here. Keepalive: a client
+// quiet for 30 s sends exactly {"t":"ping"}; setWebSocketAutoResponse makes
+// the runtime answer {"t":"pong"} without waking the object (and without
+// counting it as a message to the object).
 import {
   CLOSE,
   type Conn,
   createRendezvousCore,
   type IceServer,
+  PING,
+  PONG,
   type Registry,
   SENDS_PER_MINUTE,
 } from "./core.js";
@@ -31,11 +49,10 @@ import { sshMailbox, verifySshEd25519 } from "./verify.js";
 // Minimal hand-written slice of the Workers runtime types (real signatures:
 // DO fetch takes a Request and returns a Response).
 export interface CfWebSocket {
-  accept(): void;
   send(text: string): void;
   close(code?: number, reason?: string): void;
-  addEventListener(type: "message", cb: (ev: { data: unknown }) => void): void;
-  addEventListener(type: "close", cb: () => void): void;
+  serializeAttachment(value: unknown): void;
+  deserializeAttachment(): unknown;
 }
 export interface CfStub {
   fetch(request: Request): Promise<Response>;
@@ -53,9 +70,15 @@ export interface DurableObjectStorage {
 export interface DurableObjectState {
   readonly id: unknown;
   readonly storage: DurableObjectStorage;
+  /** Hibernation API: the runtime owns the socket and calls webSocket* handlers. */
+  acceptWebSocket(ws: CfWebSocket): void;
+  getWebSockets(): CfWebSocket[];
+  /** Answers one exact text frame with another without waking the object. */
+  setWebSocketAutoResponse(pair?: unknown): void;
 }
 export interface CfLike {
   WebSocketPair: new () => { 0: CfWebSocket; 1: CfWebSocket };
+  WebSocketRequestResponsePair: new (request: string, response: string) => unknown;
 }
 export interface Env {
   GATEWAY: DurableObjectNamespace;
@@ -65,6 +88,7 @@ export interface Env {
 }
 
 declare const WebSocketPair: CfLike["WebSocketPair"];
+declare const WebSocketRequestResponsePair: CfLike["WebSocketRequestResponsePair"];
 const STUN: IceServer = { urls: "stun:stun.cloudflare.com:3478" };
 const GATEWAY_NAME_HEADER = "x-gateway-name";
 const WINDOW_MS = 60_000;
@@ -118,46 +142,70 @@ export async function iceServers(env: Env, fetchImpl: typeof fetch = fetch): Pro
   }
 }
 
-function wrap(ws: CfWebSocket): Conn {
-  return {
+/** What a Gateway keeps on its socket, to pick up again after hibernation. */
+type Attachment = { self: string; host: string; mbox?: string };
+
+/** A hibernatable socket as a core `Conn`; the Gateway feeds it frames and the close. */
+type HibernatedConn = Conn & {
+  readonly ws: CfWebSocket;
+  closed: boolean;
+  message(text: string): void;
+  ended(): void;
+};
+
+function hibernated(ws: CfWebSocket): HibernatedConn {
+  const onMessage: ((text: string) => void)[] = [];
+  const onClose: (() => void)[] = [];
+  const conn: HibernatedConn = {
+    ws,
+    closed: false,
     send: (text) => ws.send(text),
-    close: (code, reason) => ws.close(code, reason),
-    onMessage: (cb) =>
-      ws.addEventListener("message", (ev) => {
-        // Binary frames are never valid; hand the core something it rejects.
-        cb(typeof ev.data === "string" ? ev.data : "\u0000binary");
-      }),
-    onClose: (cb) => ws.addEventListener("close", () => cb()),
+    close: (code, reason) => {
+      conn.closed = true;
+      try {
+        ws.close(code, reason);
+      } catch {
+        // already closing
+      }
+    },
+    onMessage: (cb) => onMessage.push(cb),
+    onClose: (cb) => onClose.push(cb),
+    message: (text) => {
+      for (const cb of onMessage) cb(text);
+    },
+    // The socket is gone (client close or error): runs the core's close handlers once.
+    ended: () => {
+      conn.closed = true;
+      for (const cb of onClose.splice(0)) cb();
+    },
   };
+  return conn;
 }
 
 const post = (url: string, body = "") => new Request(url, { method: "POST", body });
 
+/** Close codes a server may send back in reply to the client's close frame. */
+const replyCode = (code: number) =>
+  code === 1000 ||
+  (code >= 3000 && code < 5000) ||
+  (code >= 1001 && code <= 1014 && code !== 1005 && code !== 1006)
+    ? code
+    : 1000;
+
 /** One per client connection: terminates the WebSocket and runs the core. */
 export class Gateway {
-  private conn?: Conn;
+  private conn?: HibernatedConn;
   constructor(
-    _state: DurableObjectState,
+    private readonly state: DurableObjectState,
     private readonly env: Env,
-  ) {}
+  ) {
+    // The keepalive is answered by the runtime, so an idle connection never wakes the object.
+    state.setWebSocketAutoResponse(new WebSocketRequestResponsePair(PING, PONG));
+  }
 
-  async fetch(request: Request): Promise<Response> {
-    const path = new URL(request.url).pathname;
-    // Internal calls from a Mailbox DO.
-    if (path === "/push") {
-      const conn = this.conn;
-      if (!conn) return new Response("0");
-      conn.send(await request.text());
-      return new Response("1");
-    }
-    if (path === "/kick") {
-      this.conn?.close(CLOSE.replaced, "replaced by a newer connection");
-      return new Response("ok");
-    }
-    // The Worker picked this Gateway's name and passes it through.
-    const self = request.headers.get(GATEWAY_NAME_HEADER) ?? "";
+  private registry(self: string): Registry {
     const mailboxOf = (mbox: string) => this.env.MAILBOX.get(this.env.MAILBOX.idFromName(mbox));
-    const registry: Registry = {
+    return {
       claim: async (mbox) => {
         await mailboxOf(mbox).fetch(post("https://mailbox/claim", self));
       },
@@ -169,24 +217,92 @@ export class Gateway {
       deliver: async (mbox, text) =>
         (await (await mailboxOf(mbox).fetch(post("https://mailbox/deliver", text))).text()) === "1",
     };
-    const pair = new WebSocketPair();
-    pair[1].accept();
-    const socket = wrap(pair[1]);
-    this.conn = socket;
-    // A closed socket must answer "offline" to /push.
-    socket.onClose(() => {
-      if (this.conn === socket) this.conn = undefined;
-    });
+  }
+
+  /** Runs the core on `ws`: a new connection, or (with `att.mbox`) one resumed after a wake. */
+  private start(ws: CfWebSocket, att: Attachment): HibernatedConn {
+    const conn = hibernated(ws);
+    this.conn = conn;
     createRendezvousCore({
       now: () => Date.now(),
       random: (n) => crypto.getRandomValues(new Uint8Array(n)),
       verify: verifySshEd25519,
       mailboxOf: sshMailbox,
       iceServers: () => iceServers(this.env),
-      registry,
-    }).open(socket, { host: new URL(request.url).host });
+      registry: this.registry(att.self),
+    }).open(conn, {
+      host: att.host,
+      resume: att.mbox ? { mbox: att.mbox } : undefined,
+      onReady: (mbox) => ws.serializeAttachment({ ...att, mbox } satisfies Attachment),
+    });
+    return conn;
+  }
+
+  /** The live connection, rebuilt from the socket's attachment after hibernation. */
+  private live(ws?: CfWebSocket): HibernatedConn | undefined {
+    if (this.conn && (!ws || this.conn.ws === ws)) return this.conn;
+    const socket = ws ?? this.state.getWebSockets()[0];
+    if (!socket) return undefined;
+    const att = socket.deserializeAttachment() as Attachment | null;
+    if (!att?.mbox) {
+      // Woke before authenticating (cannot normally happen: the auth timer keeps it awake).
+      try {
+        socket.close(CLOSE.authTimeout, "auth timeout");
+      } catch {
+        // already closed
+      }
+      return undefined;
+    }
+    return this.start(socket, att);
+  }
+
+  async fetch(request: Request): Promise<Response> {
+    const path = new URL(request.url).pathname;
+    // Internal calls from a Mailbox DO.
+    if (path === "/push") {
+      const conn = this.live();
+      if (!conn || conn.closed) return new Response("0");
+      try {
+        conn.send(await request.text());
+      } catch {
+        return new Response("0");
+      }
+      return new Response("1");
+    }
+    if (path === "/kick") {
+      this.live()?.close(CLOSE.replaced, "replaced by a newer connection");
+      return new Response("ok");
+    }
+    // The Worker picked this Gateway's name and passes it through.
+    const att: Attachment = {
+      self: request.headers.get(GATEWAY_NAME_HEADER) ?? "",
+      host: new URL(request.url).host,
+    };
+    const pair = new WebSocketPair();
+    this.state.acceptWebSocket(pair[1]);
+    pair[1].serializeAttachment(att);
+    this.start(pair[1], att);
     // `webSocket` is a Workers-only ResponseInit field.
     return new Response(null, { status: 101, webSocket: pair[0] } as ResponseInit);
+  }
+
+  async webSocketMessage(ws: CfWebSocket, message: string | ArrayBuffer): Promise<void> {
+    // Binary frames are never valid; hand the core something it rejects.
+    this.live(ws)?.message(typeof message === "string" ? message : "\u0000binary");
+  }
+
+  async webSocketClose(ws: CfWebSocket, code: number, reason: string): Promise<void> {
+    const conn = this.live(ws);
+    conn?.ended();
+    try {
+      ws.close(replyCode(code), reason);
+    } catch {
+      // the runtime already answered the close
+    }
+  }
+
+  async webSocketError(ws: CfWebSocket): Promise<void> {
+    this.live(ws)?.ended();
   }
 }
 

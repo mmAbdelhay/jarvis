@@ -31,6 +31,8 @@ export const TURN_KEY_NAME = "jarvis-relay";
  */
 export const RELAY_COMPATIBILITY_DATE = "2026-08-01";
 const MODULE_NAME = "worker.mjs";
+/** Cloudflare's "workers.dev subdomain not found" (observed, not in the API reference). */
+const NO_SUBDOMAIN_CODE = 10007;
 const MIGRATION_TAG = "v1";
 const DO_CLASSES = ["Gateway", "Mailbox"] as const;
 
@@ -319,7 +321,12 @@ async function pickAccount(
     );
   if (opts.accountId) {
     if (accounts.some((a) => a.id === opts.accountId)) return opts.accountId;
-    throw several();
+    throw new CloudflareRelayError(
+      "checked-key",
+      "no-account",
+      "This key cannot see the Cloudflare account chosen for your relay. Use a key for that account.",
+      { accounts },
+    );
   }
   const [only] = accounts;
   if (accounts.length === 1 && only) return only.id;
@@ -355,10 +362,20 @@ async function ensureSubdomain(api: Api, accountId: string, login: string): Prom
       `/accounts/${accountId}/workers/subdomain`,
     );
     if (got?.subdomain) return got.subdomain;
+    // Success with no subdomain: the account has none yet.
   } catch (err) {
     if (isApi(err) && err.status === 0) throw stepError("deployed", "network", NETWORK_MSG, err);
     if (isApi(err) && denied(err)) throw noPermission("deployed", err);
-    // Anything else (no subdomain yet; the error code is not documented): create one.
+    // Only a clear "there is none" may lead to creating one: a PUT on an account that already
+    // has a subdomain would rename it and break the person's other workers.dev addresses.
+    if (!(isApi(err) && (err.status === 404 || err.codes.includes(NO_SUBDOMAIN_CODE)))) {
+      throw stepError(
+        "deployed",
+        "network",
+        "Cloudflare could not say what your workers.dev address is right now. Try again in a minute.",
+        err,
+      );
+    }
   }
   const base = subdomainBase(login);
   const candidates = [base, `${base}-jarvis`, `${base}-${randomBytes(3).toString("hex")}`];
@@ -533,7 +550,9 @@ export function rendezvousProbe(
       createRendezvousClient({ ...o, backoff: { minMs: 1000, maxMs: 5000 } }));
   return (url, key) =>
     new Promise((resolve, reject) => {
-      const started = now();
+      // Restarted on each connection attempt: a new workers.dev address may take a minute to
+      // answer, and that wait is not the relay's latency.
+      let started = now();
       let client: RendezvousClient | undefined;
       let settled = false;
       const finish = (fn: () => void) => {
@@ -560,8 +579,12 @@ export function rendezvousProbe(
       const c = client;
       const check = () => {
         const s = c.state();
-        if (s.state === "ready") finish(() => resolve({ latencyMs: Math.max(0, now() - started) }));
-        else if (s.reason === "replaced") finish(() => reject(new Error("replaced")));
+        if (s.state === "connecting") started = now();
+        else if (s.state === "ready")
+          finish(() => resolve({ latencyMs: Math.max(0, now() - started) }));
+        else if (s.reason === "replaced" || s.reason === "auth-refused")
+          // Terminal: the relay answered but refused (or another session took) this mailbox.
+          finish(() => reject(new Error(s.reason)));
       };
       c.onState(check);
       check();
@@ -571,6 +594,34 @@ export function rendezvousProbe(
 // ---------------------------------------------------------------------------------------------
 // Entry points
 // ---------------------------------------------------------------------------------------------
+
+/**
+ * The pasted key without surrounding whitespace, or a `bad-key` error before any request: a key
+ * with a line break or other non-printable character would fail inside the HTTP header layer,
+ * whose error could quote it in a form the scrub does not match.
+ */
+function cleanToken(token: string, step: CloudflareSetupStep | CloudflareRemoveStep): string {
+  const t = token.trim();
+  if (!t || !/^[\x21-\x7e]+$/.test(t)) {
+    throw new CloudflareRelayError(
+      step,
+      "bad-key",
+      "That does not look like a Cloudflare key. Copy the key again and paste only the key.",
+    );
+  }
+  return t;
+}
+
+/** Wraps an unexpected throw (never a CloudflareRelayError) without letting the key out. */
+function unexpected(
+  step: CloudflareSetupStep | CloudflareRemoveStep,
+  err: unknown,
+  scrubber: (text: string) => string,
+): CloudflareRelayError {
+  return new CloudflareRelayError(step, "network", "Something went wrong talking to Cloudflare.", {
+    detail: scrubber(err instanceof Error ? err.message : String(err)),
+  });
+}
 
 export async function setupCloudflareRelay(
   opts: CloudflareSetupOptions,
@@ -582,10 +633,13 @@ export async function setupCloudflareRelay(
       // the UI's listener must not break the run
     }
   };
-  const api = makeApi(opts.token, opts.fetch ?? ((u, i) => fetch(u, i)));
   let step: CloudflareSetupStep = "checked-key";
+  let scrubber: (text: string) => string = (text) => scrub(text, [opts.token, opts.token.trim()]);
   try {
     progress({ step, state: "working" });
+    const api = makeApi(cleanToken(opts.token, step), opts.fetch ?? ((u, i) => fetch(u, i)));
+    // From here on, also the TURN secret once there is one.
+    scrubber = (text) => api.scrub(scrub(text, [opts.token]));
     const accounts = await checkKey(api);
     const accountId = await pickAccount(accounts, opts);
     // The account's name, for the checklist row ("Key checked: account …").
@@ -624,10 +678,7 @@ export async function setupCloudflareRelay(
   } catch (err) {
     progress({ step, state: "failed" });
     if (err instanceof CloudflareRelayError) throw err;
-    // Unexpected: still never let the key out.
-    throw new CloudflareRelayError(step, "network", "Something went wrong talking to Cloudflare.", {
-      detail: api.scrub(err instanceof Error ? err.message : String(err)),
-    });
+    throw unexpected(step, err, scrubber);
   } finally {
     progress({ step: "forgot-key", state: "done" });
   }
@@ -643,19 +694,32 @@ export async function removeCloudflareRelay(
       // ignore listener errors
     }
   };
-  const api = makeApi(opts.token, opts.fetch ?? ((u, i) => fetch(u, i)));
   let step: CloudflareRemoveStep = "checked-key";
+  let scrubber: (text: string) => string = (text) => scrub(text, [opts.token, opts.token.trim()]);
   try {
     progress({ step, state: "working" });
+    const api = makeApi(cleanToken(opts.token, step), opts.fetch ?? ((u, i) => fetch(u, i)));
+    scrubber = (text) => api.scrub(scrub(text, [opts.token]));
     const accounts = await checkKey(api);
-    let candidates = accounts.map((a) => a.id);
-    if (opts.accountId) candidates = candidates.filter((id) => id === opts.accountId);
+    const candidates = accounts
+      .map((a) => a.id)
+      .filter((id) => !opts.accountId || id === opts.accountId);
+    if (candidates.length === 0) {
+      throw new CloudflareRelayError(
+        step,
+        "no-account",
+        "This key cannot see the Cloudflare account that holds your relay. Use a key for that account.",
+      );
+    }
     progress({ step, state: "done" });
 
     step = "removed";
     progress({ step, state: "working" });
-    // The account holding the relay is the one with the script.
+    // The account holding the relay is the one with the script. "Not there" may only be
+    // concluded when every account could be looked at: otherwise removal fails, so the caller
+    // never forgets a relay that is still deployed.
     let accountId: string | undefined;
+    let lastErr: unknown;
     for (const id of candidates) {
       try {
         const scripts = await api.call<{ id?: string }[]>("GET", `/accounts/${id}/workers/scripts`);
@@ -665,15 +729,16 @@ export async function removeCloudflareRelay(
         }
       } catch (err) {
         if (isApi(err) && err.status === 0) throw stepError(step, "network", NETWORK_MSG, err);
-        if (candidates.length === 1) {
-          throw stepError(
-            step,
-            isApi(err) && denied(err) ? "no-permission" : "remove-failed",
-            "This key cannot list your Workers. Use a key with the Workers Scripts: Edit permission.",
-            err,
-          );
-        }
+        lastErr = err;
       }
+    }
+    if (!accountId && lastErr !== undefined) {
+      throw stepError(
+        step,
+        isApi(lastErr) && denied(lastErr) ? "no-permission" : "remove-failed",
+        "This key cannot list your Workers. Use a key with the Workers Scripts: Edit permission.",
+        lastErr,
+      );
     }
     let scriptRemoved = false;
     if (accountId) {
@@ -694,24 +759,24 @@ export async function removeCloudflareRelay(
         }
       }
     }
-    const turnAccount = accountId ?? (candidates.length === 1 ? candidates[0] : undefined);
+    // TURN keys: in the relay's account, or (script already gone) in every account the key
+    // sees, since a key left by an earlier run may be in any of them.
     let turnKeysRemoved = 0;
-    let turnLeft: string | undefined;
-    if (turnAccount) {
+    const turnErrors: string[] = [];
+    for (const id of accountId ? [accountId] : candidates) {
       try {
-        turnKeysRemoved = await deleteOurTurnKeys(api, turnAccount);
+        turnKeysRemoved += await deleteOurTurnKeys(api, id);
       } catch (err) {
-        turnLeft = isApi(err) ? err.cfMessage : "failed";
+        turnErrors.push(isApi(err) ? err.cfMessage : "failed");
       }
     }
+    const turnLeft = turnErrors.length ? [...new Set(turnErrors)].join("; ") : undefined;
     progress({ step, state: "done" });
     return { scriptRemoved, turnKeysRemoved, ...(turnLeft ? { turnLeft } : {}) };
   } catch (err) {
     progress({ step, state: "failed" });
     if (err instanceof CloudflareRelayError) throw err;
-    throw new CloudflareRelayError(step, "network", "Something went wrong talking to Cloudflare.", {
-      detail: api.scrub(err instanceof Error ? err.message : String(err)),
-    });
+    throw unexpected(step, err, scrubber);
   } finally {
     progress({ step: "forgot-key", state: "done" });
   }

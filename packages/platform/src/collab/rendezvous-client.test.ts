@@ -125,10 +125,12 @@ describe("rendezvous client", () => {
     const server = new WebSocketServer({ host: "127.0.0.1", port: 0, autoPong: false });
     await new Promise((r) => server.once("listening", r));
     let connections = 0;
+    const raw: string[] = [];
     server.on("connection", (ws) => {
       connections++;
       ws.send(JSON.stringify({ t: "challenge", nonce: "n" }));
       ws.on("message", (data) => {
+        raw.push(data.toString());
         const msg = JSON.parse(data.toString()) as Record<string, unknown>;
         if (msg.t === "auth") ws.send(JSON.stringify({ t: "ready", mbox: a.mbox, iceServers: [] }));
         else onFrame(ws, msg);
@@ -138,6 +140,7 @@ describe("rendezvous client", () => {
     return {
       url: `ws://127.0.0.1:${port}/v1/mailbox`,
       connections: () => connections,
+      raw: () => raw,
       close: () => {
         for (const ws of server.clients) ws.terminate();
         server.close();
@@ -150,6 +153,30 @@ describe("rendezvous client", () => {
     const c = mk(srv.url, a, { livenessMs: 80 });
     await waitReady(c);
     await until(() => srv.connections() >= 2);
+    srv.close();
+  });
+
+  it("sends the exact keepalive ping when quiet, and stays connected while pongs come back", async () => {
+    const srv = await scripted((ws, msg) => {
+      if (msg.t === "ping") ws.send('{"t":"pong"}');
+    });
+    // The raw text matters: the Worker's runtime matches it byte for byte.
+    const c = mk(srv.url, a, { keepaliveMs: 30, livenessMs: 100 });
+    await waitReady(c);
+    await new Promise((r) => setTimeout(r, 400));
+    expect(srv.connections()).toBe(1);
+    expect(c.state().state).toBe("ready");
+    expect(srv.raw().filter((t) => t === '{"t":"ping"}').length).toBeGreaterThanOrEqual(5);
+    expect(srv.raw().every((t) => t === '{"t":"ping"}' || t.startsWith('{"t":"auth"'))).toBe(true);
+    srv.close();
+  });
+
+  it("still reconnects when pings go unanswered", async () => {
+    const srv = await scripted(() => undefined);
+    const c = mk(srv.url, a, { keepaliveMs: 20, livenessMs: 100 });
+    await waitReady(c);
+    await until(() => srv.connections() >= 2);
+    expect(srv.raw()).toContain('{"t":"ping"}');
     srv.close();
   });
 
@@ -294,8 +321,14 @@ describe("rendezvous client", () => {
       },
     });
     clients.push(c);
+    const reasons: string[] = [];
+    c.onState((_s, r) => {
+      if (r) reasons.push(r);
+    });
     await until(() => delays.length >= 2);
     expect(Math.min(...delays)).toBeGreaterThanOrEqual(20);
+    expect(reasons).toContain("auth-refused");
+    expect(reasons).not.toContain("connect-failed");
     c.close();
     for (const ws of silent.clients) ws.terminate();
     silent.close();

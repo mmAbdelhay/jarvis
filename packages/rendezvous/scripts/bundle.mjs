@@ -32,6 +32,8 @@ await build({
 });
 // A Worker module that reaches for Node or the ws package would deploy and then fail at runtime.
 const text = await readFile(outfile, "utf8");
-if (/\bfrom\s*["'](node:|ws["'])|\brequire\(/.test(text)) {
+// Static (`from "x"`), side-effect (`import "x"`) and dynamic (`import("x")`) forms, and require.
+const NODE_ONLY = /(?:\bfrom|\bimport)\s*\(?\s*["'`](?:node:[^"'`]*|ws)["'`]|\brequire\s*\(/;
+if (NODE_ONLY.test(text)) {
   throw new Error("relay-worker.mjs imports a Node-only module");
 }

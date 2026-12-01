@@ -36,6 +36,9 @@ export type RendezvousDeps = {
   authTimeoutMs?: number;
 };
 
+/** The keepalive: a client quiet for 30 s sends exactly PING; the relay answers PONG. */
+export const PING = '{"t":"ping"}';
+export const PONG = '{"t":"pong"}';
 export const MAX_FRAME_BYTES = 65536;
 export const SENDS_PER_MINUTE = 30;
 /** The client-chosen id echoed in sent/offline: 22 base64url chars. */
@@ -113,17 +116,27 @@ function parse(text: string): Record<string, unknown> | undefined {
   }
 }
 
-/** `onReady` runs once, when the socket has proved its mailbox (an adapter's unauthenticated cap). */
-export type OpenContext = { host: string; onReady?: () => void };
+/**
+ * `onReady` runs once, when the socket has proved its mailbox (an adapter's unauthenticated cap;
+ * the Worker also records the mailbox on the socket so it survives hibernation).
+ * `resume` re-attaches a socket that already proved `mbox` (the Worker, after its Durable Object
+ * woke from hibernation): no challenge, no auth timer, straight to "ready". Per-socket counters
+ * (the `limited` replies tolerated before 4029) start again from zero.
+ */
+export type OpenContext = {
+  host: string;
+  onReady?: (mbox: string) => void;
+  resume?: { mbox: string };
+};
 
 export function createRendezvousCore(deps: RendezvousDeps): {
   open(conn: Conn, ctx: OpenContext): void;
 } {
   const registry = deps.registry ?? memoryRegistry(deps.now);
   function open(conn: Conn, ctx: OpenContext): void {
-    const nonce = bytesToB64url(deps.random(32));
-    let state: "challenge" | "authing" | "ready" | "closed" = "challenge";
-    let mbox = "";
+    const nonce = ctx.resume ? "" : bytesToB64url(deps.random(32));
+    let state: "challenge" | "authing" | "ready" | "closed" = ctx.resume ? "ready" : "challenge";
+    let mbox = ctx.resume?.mbox ?? "";
     let limitedReplies = 0;
 
     const isClosed = () => state === "closed";
@@ -133,10 +146,12 @@ export function createRendezvousCore(deps: RendezvousDeps): {
       clearTimeout(timer);
       conn.close(code, reason);
     };
-    const timer = setTimeout(
-      () => state !== "ready" && fail(CLOSE.authTimeout, "auth timeout"),
-      deps.authTimeoutMs ?? AUTH_TIMEOUT_MS,
-    );
+    const timer = ctx.resume
+      ? undefined
+      : setTimeout(
+          () => state !== "ready" && fail(CLOSE.authTimeout, "auth timeout"),
+          deps.authTimeoutMs ?? AUTH_TIMEOUT_MS,
+        );
 
     const auth = async (frame: Record<string, unknown>) => {
       const { publicSsh, sig } = frame;
@@ -163,7 +178,7 @@ export function createRendezvousCore(deps: RendezvousDeps): {
         registry.release(mbox, conn);
         return;
       }
-      ctx.onReady?.();
+      ctx.onReady?.(mbox);
       conn.send(JSON.stringify({ t: "ready", mbox, iceServers: ice }));
     };
 
@@ -195,6 +210,12 @@ export function createRendezvousCore(deps: RendezvousDeps): {
 
     conn.onMessage((text) => {
       if (state === "closed") return;
+      // App-level keepalive, before or after auth; not a send, so not counted. Only this exact
+      // text: the Worker runtime answers the same text itself (setWebSocketAutoResponse).
+      if (text === PING) {
+        conn.send(PONG);
+        return;
+      }
       if (encoder.encode(text).length > MAX_FRAME_BYTES)
         return fail(CLOSE.tooLarge, "frame too large");
       const frame = parse(text);
@@ -212,7 +233,7 @@ export function createRendezvousCore(deps: RendezvousDeps): {
       if (state === "ready") registry.release(mbox, conn);
       state = "closed";
     });
-    conn.send(JSON.stringify({ t: "challenge", nonce }));
+    if (!ctx.resume) conn.send(JSON.stringify({ t: "challenge", nonce }));
   }
 
   return { open };
