@@ -1,4 +1,4 @@
-// A hover tooltip for topbar controls. The native `title` tooltip is easy to
+// A hover tooltip for topbar and status bar controls. The native `title` tooltip is easy to
 // miss inside the topbar's drag region, and a CSS ::after one would be cut
 // off by the topbar's own `overflow: hidden`, so this draws one element on
 // <body>, fixed under the control and kept inside the window. The text is
@@ -26,7 +26,12 @@ export function attachHoverTip(target: HTMLElement): void {
     const width = tip.offsetWidth;
     const left = Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8));
     tip.style.left = `${left}px`;
-    tip.style.top = `${rect.bottom + 6}px`;
+    // Above a control near the window's bottom edge (the status bar), under it otherwise.
+    const below = rect.bottom + 6;
+    tip.style.top =
+      below + tip.offsetHeight > window.innerHeight - 4
+        ? `${Math.max(4, rect.top - 6 - tip.offsetHeight)}px`
+        : `${below}px`;
   });
   target.addEventListener("mouseleave", hide);
   target.addEventListener("click", hide);

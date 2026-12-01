@@ -26,8 +26,45 @@ export type MachineSwitcherApi = Pick<
   restoreWorkspace(): void;
 };
 
+/**
+ * Menus drawn over another machine's view (the switcher's own, the account menu): that view is
+ * native and paints over every DOM element below the topbar. A menu takes a named hold while it is
+ * open; with any hold taken the view is hidden — never resized, which would resize that machine's
+ * terminals — and it comes back when the last hold is released. The switcher registers what
+ * hiding and reshowing mean (only while a machine is shown do they do anything).
+ */
+type MachineCover = { hide(): void; reshow(): void };
+let cover: MachineCover | undefined;
+const machineHolds = new Set<string>();
+
+export function holdMachineView(name: string, open: boolean): void {
+  const before = machineHolds.size > 0;
+  if (open) machineHolds.add(name);
+  else machineHolds.delete(name);
+  const after = machineHolds.size > 0;
+  if (!before && after) cover?.hide();
+  else if (before && !after) cover?.reshow();
+}
+
+/** Test seam: forget every hold and the registered cover. */
+export function resetMachineHolds(): void {
+  machineHolds.clear();
+  cover = undefined;
+}
+
+/** The area a machine view covers: below the topbar, above the status bar (when it shows). */
+export function machineArea(doc: Document, win: Window): { top: number; height: number } {
+  const top = Math.round(doc.querySelector(".topbar")?.getBoundingClientRect().bottom ?? 0);
+  const bar = doc.getElementById("statusbar")?.getBoundingClientRect();
+  const bottom =
+    bar !== undefined && bar.height > 0 ? Math.round(bar.top) : Math.round(win.innerHeight);
+  return { top, height: Math.max(0, bottom - top) };
+}
+
 /** How often the open menu asks again (tailnet-peers.ts caches for as long). */
 export const MACHINE_POLL_MS = 30_000;
+
+const MENU_HOLD = "machine-menu";
 
 const en = PRIMARY_LANGUAGE;
 
@@ -155,9 +192,8 @@ export async function initMachineSwitcher(
     menu.hidden = false;
     button.setAttribute("aria-expanded", "true");
     // A machine view is native and paints over every DOM element below the
-    // topbar, this menu included. Hidden — never resized, which would resize
-    // that machine's terminals — until the menu closes.
-    if (active !== undefined) logged(api.showLocalMachine());
+    // topbar, this menu included: hidden until the menu closes (holdMachineView).
+    if (active !== undefined) holdMachineView(MENU_HOLD, true);
     else {
       api.hideWorkspace();
       menuHidWorkspace = true;
@@ -175,24 +211,42 @@ export async function initMachineSwitcher(
     button.setAttribute("aria-expanded", "false");
     if (timer !== undefined) clearInterval(timer);
     timer = undefined;
-    if (reshow && active !== undefined) logged(api.showMachine(target(active)));
+    if (reshow) holdMachineView(MENU_HOLD, false);
+    else machineHolds.delete(MENU_HOLD);
     if (menuHidWorkspace && reshow && active === undefined) api.restoreWorkspace();
     menuHidWorkspace = false;
   };
 
-  /** The area below the topbar, where the machine view goes. */
+  /** The area below the topbar and above the status bar, where the machine view goes. */
   const reportBounds = (): void => {
-    const bar = doc.querySelector(".topbar");
-    const top = Math.round(bar?.getBoundingClientRect().bottom ?? 0);
+    const { top, height } = machineArea(doc, win);
     stage.style.top = `${top}px`;
+    stage.style.bottom = `${Math.max(0, Math.round(win.innerHeight - top - height))}px`;
     void api.setMachineBounds({
       x: 0,
       y: top,
       width: Math.round(win.innerWidth),
-      height: Math.max(0, Math.round(win.innerHeight - top)),
+      height,
       devicePixelRatio: win.devicePixelRatio,
     });
   };
+
+  cover = {
+    hide: () => {
+      if (active !== undefined) logged(api.showLocalMachine());
+    },
+    reshow: () => {
+      if (active !== undefined) logged(api.showMachine(target(active)));
+    },
+  };
+  // The status bar appearing, going (page full screen) or changing height moves the view's edge.
+  const statusbar = doc.getElementById("statusbar");
+  const Observer = (win as Window & { ResizeObserver?: typeof ResizeObserver }).ResizeObserver;
+  if (statusbar !== null && Observer !== undefined) {
+    new Observer(() => {
+      if (active !== undefined) reportBounds();
+    }).observe(statusbar);
+  }
 
   const renderStage = (phase: MachineViewState["phase"]): void => {
     if (active === undefined) return;

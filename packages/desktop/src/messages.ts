@@ -2092,17 +2092,49 @@ export const MESSAGES = {
       : language === "ar"
         ? `صندوق الوارد، ${count} بانتظارك`
         : `Inbox, ${count} waiting`,
-  statusAvailable: (language: "ar" | "en"): string => (language === "ar" ? "متاح" : "Available"),
-  statusDnd: (language: "ar" | "en"): string =>
-    language === "ar" ? "عدم الإزعاج" : "Do Not Disturb",
-  statusButtonLabel: (state: string, language: "ar" | "en"): string =>
-    language === "ar" ? `حالتي: ${state}` : `My status: ${state}`,
   presenceStackLabel: (names: string, language: "ar" | "en"): string =>
     language === "ar" ? `متصلون: ${names}` : `Online: ${names}`,
+  /** The top bar's presence stack: "2 online". */
+  presenceCount: (count: number, language: "ar" | "en"): string => {
+    if (language !== "ar") return `${count} online`;
+    // Arabic counts: singular, dual, 3–10 (plural genitive), 11+ (singular accusative).
+    if (count === 1) return "متصل واحد";
+    if (count === 2) return "متصلان";
+    if (count >= 3 && count <= 10) return `${count} متصلين`;
+    return `${count} متصلًا`;
+  },
   presenceOnline: (language: "ar" | "en"): string => (language === "ar" ? "متصل" : "online"),
   presenceOffline: (language: "ar" | "en"): string => (language === "ar" ? "غير متصل" : "offline"),
   presenceConnecting: (language: "ar" | "en"): string =>
     language === "ar" ? "جارٍ الاتصال" : "connecting",
+  // The top bar's avatar, its account menu and the Sign in chip (account-menu.ts), and the
+  // bottom status bar's own label.
+  accountMenuUi: (language: "ar" | "en") => {
+    const ar = language === "ar";
+    return {
+      /** The avatar button: "@alice, Available. Account menu". */
+      button: (login: string, status: string): string =>
+        ar ? `@${login}، ${status}. قائمة الحساب` : `@${login}, ${status}. Account menu`,
+      menu: ar ? "الحساب" : "Account",
+      status: ar ? "الحالة" : "Status",
+      available: ar ? "متاح" : "Available",
+      dnd: ar ? "عدم الإزعاج" : "Do Not Disturb",
+      dndHint: ar ? "بلا رنين" : "no ringing",
+      verified: ar ? "موثّق على GitHub" : "Verified on GitHub",
+      notPublished: ar ? "المفتاح غير منشور" : "Key not published",
+      deviceKey: ar ? "مفتاح الجهاز" : "Device key",
+      copy: ar ? "نسخ" : "Copy",
+      copied: ar ? "تم النسخ" : "Copied",
+      copyKey: ar ? "نسخ بصمة المفتاح كاملة" : "Copy the full key fingerprint",
+      addPerson: ar ? "إضافة شخص" : "Add person",
+      settings: ar ? "إعدادات التعاون" : "Collaboration settings",
+      github: ar ? "عرض على GitHub" : "View on GitHub",
+      signOut: ar ? "تسجيل الخروج" : "Sign out",
+      signIn: ar ? "تسجيل الدخول" : "Sign in",
+      signInLabel: ar ? "تسجيل الدخول عبر GitHub" : "Sign in with GitHub",
+      statusBar: ar ? "الحالة" : "Status",
+    };
+  },
   // The Session view's empty state, before the agent has printed anything.
   // Distinct from "this session produced no output at all": a just-started
   // process routinely sits here for a second or two.

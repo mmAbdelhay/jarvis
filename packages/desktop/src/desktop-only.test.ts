@@ -429,6 +429,34 @@ describe("desktop-only registrations", () => {
     });
   });
 
+  describe("collab:myAvatar", () => {
+    function avatarListener(deps: ReturnType<typeof fakeDesktopDeps>) {
+      const handle = vi.fn();
+      registerDesktopOnly({ ...deps, handle });
+      return handle.mock.calls.find(([c]) => c === "collab:myAvatar")![1] as (
+        event: unknown,
+        ...args: unknown[]
+      ) => Promise<unknown>;
+    }
+
+    it("answers main's own photo and ignores whatever the caller passes", async () => {
+      const myAvatar = vi.fn(async () => "data:image/png;base64,AAAA");
+      const listener = avatarListener({ ...fakeDesktopDeps(), myAvatar });
+      await expect(listener({}, "https://evil.example/x.png")).resolves.toBe(
+        "data:image/png;base64,AAAA",
+      );
+      expect(myAvatar).toHaveBeenCalledWith();
+    });
+
+    it("turns a failure into undefined", async () => {
+      const myAvatar = vi.fn(async () => {
+        throw new Error("offline");
+      });
+      const listener = avatarListener({ ...fakeDesktopDeps(), myAvatar });
+      await expect(listener({})).resolves.toBeUndefined();
+    });
+  });
+
   describe("plans:openLink", () => {
     function openLinkListener(deps: ReturnType<typeof fakeDesktopDeps>) {
       const handle = vi.fn();
@@ -506,6 +534,7 @@ describe("isAllowedPlanLinkUrl", () => {
 
 function fakeDesktopDeps(): DesktopOnlyDeps {
   return {
+    myAvatar: vi.fn(async () => undefined),
     handle: vi.fn(),
     window: { getBounds: () => ({ x: 0, y: 0, width: 800, height: 600 }) } as never,
     screen: { getDisplayMatching: () => ({ scaleFactor: 2 }) },

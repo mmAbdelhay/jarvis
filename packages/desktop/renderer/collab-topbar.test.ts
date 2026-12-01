@@ -11,7 +11,6 @@ function layout(): void {
     <div class="topbar">
       <div id="presence-stack" hidden></div>
       <button id="inbox-button" type="button"><span id="inbox-badge" hidden></span></button>
-      <button id="my-status" type="button"><span id="my-status-label"></span></button>
     </div>`;
 }
 
@@ -73,7 +72,7 @@ describe("collab top bar", () => {
     const stack = document.getElementById("presence-stack") as HTMLElement;
     expect(stack.hidden).toBe(false);
     expect(stack.querySelectorAll(".collab-av").length).toBe(3);
-    expect(stack.textContent).toContain("+1");
+    expect(stack.querySelector(".presence-more")?.textContent).toBe("4 online");
   });
 
   it("hides the stack when nobody is online and follows pushes", async () => {
@@ -136,20 +135,12 @@ describe("collab top bar", () => {
     expect(onInbox).toHaveBeenCalledTimes(1);
   });
 
-  it("#my-status toggles Do Not Disturb and follows call pushes", async () => {
-    const { api, handlers } = build();
+  it("leaves my status to the avatar: it never reads or sets Do Not Disturb", async () => {
+    const { api } = build();
     mountCollabTopbar(api as never, { onInbox: () => {} });
     await flush();
-    const btn = document.getElementById("my-status") as HTMLButtonElement;
-    expect(btn.textContent).toContain("Available");
-    btn.click();
-    await flush();
-    expect(api.callSetDnd).toHaveBeenCalledWith({ on: true });
-    expect(btn.textContent).toContain("Do Not Disturb");
-    handlers.call?.({ type: "dnd", dnd: false });
-    await flush();
-    expect(api.callStatus.mock.calls.length).toBeGreaterThan(1);
-    expect(btn.textContent).toContain("Available");
+    expect(api.callStatus).not.toHaveBeenCalled();
+    expect(api.callSetDnd).not.toHaveBeenCalled();
   });
 });
 

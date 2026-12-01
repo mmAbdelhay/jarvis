@@ -288,7 +288,9 @@ export type ElectronBoundChannel =
   | "office:pageShot"
   // The topbar screenshot button (screenshot.ts).
   | "screenshot:menu"
-  | "screenshot:save";
+  | "screenshot:save"
+  // My GitHub photo: main fetches and caches it (collab-avatar.ts).
+  | "collab:myAvatar";
 
 export type TableChannel = Exclude<InvokeChannel, ElectronBoundChannel>;
 

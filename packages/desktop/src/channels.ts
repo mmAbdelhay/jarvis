@@ -398,6 +398,7 @@ export const INVOKE_CHANNELS = {
   collabSignIn: "collab:signIn",
   collabCancelSignIn: "collab:cancelSignIn",
   collabSignOut: "collab:signOut",
+  collabMyAvatar: "collab:myAvatar",
   collabCreateInvite: "collab:createInvite",
   collabPreviewInvite: "collab:previewInvite",
   collabAcceptInvite: "collab:acceptInvite",
