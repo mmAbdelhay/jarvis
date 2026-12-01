@@ -15,17 +15,30 @@ export type CollabNetwork = "cloudflare" | "tailscale" | "custom";
 export const COLLAB_NETWORKS: readonly CollabNetwork[] = ["cloudflare", "tailscale", "custom"];
 export const DEFAULT_TAILSCALE_PORT = 8787;
 
-/** The connection settings (jarvis.yaml `collab:`), as given: URLs are validated on use. */
+export const isCollabNetwork = (v: unknown): v is CollabNetwork =>
+  COLLAB_NETWORKS.some((n) => n === v);
+
+/** The connection settings (jarvis.yaml `collab:`), as given: nothing here is validated until
+ *  the home relay is resolved, so a bad value is reported, never a reason not to start. */
 export type NetworkSettings = {
-  /** Absent: today's behaviour, `rendezvousUrl` when set, else unconfigured. */
-  network?: CollabNetwork;
+  /** A CollabNetwork; any other text resolves to issue "invalid". Absent: today's behaviour,
+   *  `rendezvousUrl` when set, else unconfigured. */
+  network?: CollabNetwork | (string & {});
   /** cloudflare: the relay URL setup wrote. */
   relayUrl?: string;
   /** custom (and no network): the relay URL the user typed. */
   rendezvousUrl?: string;
-  /** tailscale: the embedded relay's port (default 8787). */
+  /** tailscale: the embedded relay's port (default 8787); outside 1..65535 resolves to
+   *  issue "invalid" in tailscale mode. */
   tailscalePort?: number;
 };
+
+/** The port the embedded Tailscale relay listens on; undefined when the setting is out of range. */
+export function tailscalePortOf(settings: NetworkSettings | undefined): number | undefined {
+  const p = settings?.tailscalePort;
+  if (p === undefined) return DEFAULT_TAILSCALE_PORT;
+  return Number.isInteger(p) && p >= 1 && p <= 65535 ? p : undefined;
+}
 
 /**
  * The embedded Tailscale relay (Task 3): its mailbox URL while it is running on this Mac's
@@ -56,11 +69,14 @@ export function resolveHomeRelay(
   tailscale?: TailscaleRelay,
 ): HomeRelay {
   let raw: string | undefined;
-  switch (settings?.network) {
+  const network = settings?.network;
+  if (network !== undefined && !isCollabNetwork(network)) return { issue: "invalid" };
+  switch (network) {
     case "cloudflare":
-      raw = settings.relayUrl;
+      raw = settings?.relayUrl;
       break;
     case "tailscale": {
+      if (tailscalePortOf(settings) === undefined) return { issue: "invalid" };
       const running = tailscale?.();
       if (running === undefined) return { issue: "tailscale-not-running" };
       raw = running.url;
@@ -121,28 +137,44 @@ export type RelayRouterDeps = {
   home: string;
   /** One authenticated socket to `url`; it reconnects on its own with backoff (cap 60 s). */
   create(opts: { url: string; key: DeviceKey }): RendezvousClient;
-  /** The relay a mailbox is reached through (a contact's, a request card's or a hint's stored
-   *  relay); undefined when none is known. */
+  /** Where a mailbox is reached first: the stored relay of a contact we answered or approved
+   *  (active, or our request is pending with them). Undefined: our home relay. */
   relayOf(mbox: string): string | undefined;
+  /** A relay to try only after the first route failed: a request card's, a hint's, or a contact
+   *  that is still only asking us (their offer reached us on our home relay). */
+  fallbackRelayOf?(mbox: string): string | undefined;
   now(): number;
   timers: RelayTimers;
   log?(line: string): void;
 };
 
-export type RelaySocketStatus = { url: string; home: boolean; state: RendezvousState };
+export type RelaySocketStatus = {
+  url: string;
+  /** "home": our home relay; "contact": a contact's relay; "previous-home": the home relay we
+   *  just left, kept receiving for RELAY_GRACE_MS. */
+  role: "home" | "contact" | "previous-home";
+  state: RendezvousState;
+};
 
 export type RelayRouter = RendezvousClient & {
-  /** The home relay the router listens on. */
-  home(): string;
-  /** Moves to another home relay: every socket is closed and the new home opened. False (and
-   *  nothing touched) when it is the same relay. */
-  setHome(url: string): boolean;
-  /** Closes contact-relay sockets idle for 5 minutes, or given up on by their relay. */
+  /** The home relay the router listens on; undefined while it has none (suspended). */
+  home(): string | undefined;
+  /**
+   * Moves to another home relay, or to none (undefined: every socket closed, sends refused,
+   * state "offline" with reason "unconfigured"; the PeerLinks on top stay up). On a move the
+   * contact-relay sockets close, and the old home socket keeps receiving for RELAY_GRACE_MS so
+   * a contact still holding our old relay can reach us. False (nothing touched) when unchanged.
+   */
+  setHome(url: string | undefined): boolean;
+  /** Closes contact-relay sockets idle for 5 minutes or given up on by their relay, and a
+   *  previous home socket past its grace period. */
   sweep(): void;
   sockets(): RelaySocketStatus[];
 };
 
 export const RELAY_IDLE_MS = 5 * 60_000;
+/** How long the home relay we left keeps receiving after a switch. */
+export const RELAY_GRACE_MS = 10 * 60_000;
 /** How long a send waits for a socket that is still connecting. */
 export const RELAY_READY_WAIT_MS = 15_000;
 const SEEN_MAX = 1000;
@@ -159,9 +191,11 @@ export function createRelayRouter(deps: RelayRouterDeps): RelayRouter {
   const deliverCbs = new Set<(env: string, fromMbox: string) => void>();
   const stateCbs = new Set<(s: RendezvousState, reason?: string) => void>();
   const remote = new Map<string, Sock>();
+  /** Home sockets we left, receive-only until their grace period ends. */
+  const previous = new Map<string, { sock: Sock; since: number }>();
   /** The socket each mailbox last reached us on (as the relay reports it): a send whose own
-   *  route did not take it is tried there once. Never a first choice: any relay we hold a socket
-   *  to could claim a mailbox. */
+   *  routes did not take it is tried there once. Never a first choice: any relay we hold a
+   *  socket to could claim a mailbox. */
   const seenOn = new Map<string, string>();
   const lastLog = new Map<string, number>();
   const logLimited = (key: string, line: string): void => {
@@ -176,9 +210,10 @@ export function createRelayRouter(deps: RelayRouterDeps): RelayRouter {
 
   const homeKey0 = relayKey(deps.home);
   if (homeKey0 === undefined) throw new Error("bad-url");
-  let homeUrl = homeKey0;
+  let homeUrl: string | undefined = homeKey0;
 
-  const isCurrent = (s: Sock): boolean => homeSock === s || remote.get(s.url) === s;
+  const isCurrent = (s: Sock): boolean =>
+    homeSock === s || remote.get(s.url) === s || previous.get(s.url)?.sock === s;
 
   function open(url: string): Sock {
     const client = deps.create({ url, key: deps.key });
@@ -202,21 +237,25 @@ export function createRelayRouter(deps: RelayRouterDeps): RelayRouter {
     return s;
   }
 
+  function emitState(st: RendezvousState, reason?: string): void {
+    for (const cb of [...stateCbs]) {
+      try {
+        cb(st, reason);
+      } catch {
+        // ignore subscriber errors
+      }
+    }
+  }
+
   /** The home socket's state reaches subscribers. Attached on first subscription, not at open:
    *  the caller subscribes once its own wiring exists. */
-  function attachState(s: Sock): void {
-    if (s.stateAttached || stateCbs.size === 0) return;
+  function attachState(s: Sock | undefined): void {
+    if (!s || s.stateAttached || stateCbs.size === 0) return;
     s.stateAttached = true;
     s.offs.push(
       s.client.onState((st, reason) => {
         if (closed || homeSock !== s) return;
-        for (const cb of [...stateCbs]) {
-          try {
-            cb(st, reason);
-          } catch {
-            // ignore subscriber errors
-          }
-        }
+        emitState(st, reason);
       }),
     );
   }
@@ -227,27 +266,31 @@ export function createRelayRouter(deps: RelayRouterDeps): RelayRouter {
     s.client.close();
   }
 
-  let homeSock: Sock = open(homeUrl);
+  let homeSock: Sock | undefined = open(homeKey0);
 
   function sockFor(url: string): Sock {
-    if (url === homeUrl) return homeSock;
+    if (url === homeUrl && homeSock) return homeSock;
     let s = remote.get(url);
-    if (!s) {
+    if (s) return s;
+    // A contact on the relay we just left: that socket is already authenticated there.
+    const prev = previous.get(url);
+    if (prev) {
+      previous.delete(url);
+      s = prev.sock;
+    } else {
       s = open(url);
-      remote.set(url, s);
     }
+    remote.set(url, s);
     return s;
   }
 
-  /** Where `to` is reached first: its stored relay when we may dial it, else our home relay
-   *  (a contact from before relays; a stranger, whose offer reached us there). */
-  function route(to: string): string {
-    const stored = deps.relayOf(to);
-    if (stored === undefined) return homeUrl;
+  /** A relay we may dial, canonical; undefined otherwise (logged). */
+  function dialable(to: string, stored: string | undefined): string | undefined {
+    if (stored === undefined) return undefined;
     const key = relayKey(stored);
     if (key !== undefined && relayDialAllowed(key, homeUrl)) return key;
     logLimited(`deny:${to}`, "collab relay: a contact's relay is not dialled; using ours");
-    return homeUrl;
+    return undefined;
   }
 
   /** Resolves once the socket is ready, or false when it went offline or took too long. */
@@ -291,24 +334,48 @@ export function createRelayRouter(deps: RelayRouterDeps): RelayRouter {
     return s !== undefined && s.client.state().state === "ready";
   };
 
+  function closeAllSockets(keepPrevious: boolean): void {
+    for (const s of remote.values()) shut(s);
+    remote.clear();
+    if (!keepPrevious) {
+      for (const p of previous.values()) shut(p.sock);
+      previous.clear();
+    }
+    seenOn.clear();
+  }
+
   return {
     async send(to, env) {
-      if (closed) throw new Error("not-ready");
-      const first = route(to);
+      const home = homeUrl;
+      if (closed || home === undefined) throw new Error("not-ready");
+      const tried = new Set<string>();
+      let offline = false;
       let failure: unknown;
-      try {
-        const r = await sendVia(first, to, env);
-        if (r === "sent") return r;
-        failure = undefined;
-      } catch (e) {
-        if (e instanceof Error && e.message === "too-large") throw e;
-        failure = e;
+      const attempt = async (url: string): Promise<boolean> => {
+        tried.add(url);
+        try {
+          if ((await sendVia(url, to, env)) === "sent") return true;
+          offline = true;
+        } catch (e) {
+          if (e instanceof Error && e.message === "too-large") throw e;
+          failure = e;
+        }
+        return false;
+      };
+      // 1. The contact's own relay, else ours.
+      if (await attempt(dialable(to, deps.relayOf(to)) ?? home)) return "sent";
+      // 2. Someone still only asking us: the relay their request named.
+      const fallback = dialable(to, deps.fallbackRelayOf?.(to));
+      if (fallback !== undefined && !tried.has(fallback) && (await attempt(fallback))) {
+        return "sent";
       }
-      // The stored relay did not take it: where they last reached us, if that is another socket.
+      // 3. Where they last reached us, when that socket is up.
       const seen = seenOn.get(to);
-      if (seen !== undefined && seen !== first && isReady(seen)) return sendVia(seen, to, env);
-      if (failure !== undefined) throw failure;
-      return "offline";
+      if (seen !== undefined && !tried.has(seen) && isReady(seen) && (await attempt(seen))) {
+        return "sent";
+      }
+      if (offline || failure === undefined) return "offline";
+      throw failure;
     },
     onDeliver(cb) {
       deliverCbs.add(cb);
@@ -319,36 +386,43 @@ export function createRelayRouter(deps: RelayRouterDeps): RelayRouter {
       attachState(homeSock);
       return () => stateCbs.delete(cb);
     },
-    iceServers: (): IceServer[] => homeSock.client.iceServers(),
-    state: () => homeSock.client.state(),
+    iceServers: (): IceServer[] => homeSock?.client.iceServers() ?? [],
+    state: () => homeSock?.client.state() ?? { state: "offline", reason: "unconfigured" },
     close() {
       if (closed) return;
       closed = true;
-      for (const s of remote.values()) shut(s);
-      remote.clear();
-      shut(homeSock);
-      seenOn.clear();
+      closeAllSockets(false);
+      if (homeSock) shut(homeSock);
+      homeSock = undefined;
     },
     home: () => homeUrl,
     setHome(url) {
-      const key = relayKey(url);
-      if (key === undefined) throw new Error("bad-url");
+      const key = url === undefined ? undefined : relayKey(url);
+      if (url !== undefined && key === undefined) throw new Error("bad-url");
       if (closed || key === homeUrl) return false;
-      for (const s of remote.values()) shut(s);
-      remote.clear();
-      shut(homeSock);
-      seenOn.clear();
+      const old = homeSock;
+      closeAllSockets(key !== undefined);
+      if (old) {
+        if (key === undefined) shut(old);
+        else previous.set(old.url, { sock: old, since: deps.now() });
+      }
       homeUrl = key;
-      homeSock = open(key);
+      homeSock = undefined;
+      if (key === undefined) {
+        emitState("offline", "unconfigured");
+        return true;
+      }
+      // Back to a relay we just left: its socket is still open.
+      const prev = previous.get(key);
+      if (prev) {
+        previous.delete(key);
+        homeSock = prev.sock;
+      } else {
+        homeSock = open(key);
+      }
       attachState(homeSock);
       const first = homeSock.client.state();
-      for (const cb of [...stateCbs]) {
-        try {
-          cb(first.state, first.reason);
-        } catch {
-          // ignore subscriber errors
-        }
-      }
+      emitState(first.state, first.reason);
       return true;
     },
     sweep() {
@@ -359,13 +433,25 @@ export function createRelayRouter(deps: RelayRouterDeps): RelayRouter {
         remote.delete(url);
         shut(s);
       }
+      for (const [url, p] of [...previous]) {
+        if (now - p.since <= RELAY_GRACE_MS) continue;
+        previous.delete(url);
+        shut(p.sock);
+      }
     },
     sockets: () => [
-      { url: homeUrl, home: true, state: homeSock.client.state().state },
+      ...(homeUrl !== undefined && homeSock
+        ? [{ url: homeUrl, role: "home" as const, state: homeSock.client.state().state }]
+        : []),
       ...[...remote.values()].map((s) => ({
         url: s.url,
-        home: false,
+        role: "contact" as const,
         state: s.client.state().state,
+      })),
+      ...[...previous.values()].map((p) => ({
+        url: p.sock.url,
+        role: "previous-home" as const,
+        state: p.sock.client.state().state,
       })),
     ],
   };

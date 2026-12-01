@@ -27,7 +27,7 @@ import type {
 import { DB_GATE_ENGINES, isChatDriver } from "@jarvis/platform";
 import { PERSONAL_PROJECT } from "./personal.js";
 import { isAwakeMode } from "./keep-awake.js";
-import type { CollabNetwork } from "./core/collab-relays.js";
+import { COLLAB_NETWORKS, type CollabNetwork } from "./core/collab-relays.js";
 import {
   isTerminalFontSize,
   TERMINAL_FONT_SIZE_MAX,
@@ -298,14 +298,15 @@ export type JarvisConfig = {
     githubApiBase?: string;
     githubLoginBase?: string;
     /** How this Jarvis is reached: the home relay is `relayUrl` (cloudflare), the embedded
-     *  Tailscale relay (tailscale) or `rendezvousUrl` (custom). Absent: `rendezvousUrl` if set. */
-    network?: CollabNetwork;
+     *  Tailscale relay (tailscale) or `rendezvousUrl` (custom). Absent: `rendezvousUrl` if set.
+     *  Any other text is kept and reported as an invalid setting, never a startup error. */
+    network?: CollabNetwork | (string & {});
     /** The Cloudflare relay URL setup wrote. Like rendezvousUrl, kept even when it is not a relay
      *  URL, so the status can say so (collab-relays.ts resolveHomeRelay). */
     relayUrl?: string;
     /** ws:// or wss:// signaling relay for PeerLink (http(s) in the file is converted). */
     rendezvousUrl?: string;
-    /** The embedded Tailscale relay's port; absent means 8787. */
+    /** The embedded Tailscale relay's port; absent means 8787. Out of range: reported invalid. */
     tailscalePort?: number;
     /** Test-only (SECURITY.md): gather WebRTC candidates on 127.0.0.1 only. */
     iceLoopbackOnly?: boolean;
@@ -518,23 +519,20 @@ function rendezvousWsUrl(raw: unknown): string | undefined {
   return u.toString();
 }
 
-const COLLAB_NETWORK_VALUES: readonly CollabNetwork[] = ["cloudflare", "tailscale", "custom"];
-
-function parseCollabNetwork(raw: unknown): CollabNetwork | undefined {
+/** The connection method, soft: a bad value must not stop Jarvis from starting. A known one in
+ *  any case is canonical; any other text is kept as written and the home relay resolves to
+ *  issue "invalid" (collab-relays.ts resolveHomeRelay). */
+function parseCollabNetwork(raw: unknown): CollabNetwork | (string & {}) | undefined {
   if (raw === undefined || raw === null) return undefined;
-  const hit = COLLAB_NETWORK_VALUES.find((n) => n === raw);
-  if (hit === undefined) {
-    throw new Error("Config `collab.network` must be cloudflare, tailscale or custom");
-  }
-  return hit;
+  const text = String(raw).trim();
+  if (text === "") return undefined;
+  return COLLAB_NETWORKS.find((n) => n === text.toLowerCase()) ?? text;
 }
 
+/** Any number is kept (one outside 1..65535 resolves to issue "invalid" in tailscale mode); a
+ *  value that is not a number is ignored. */
 function parseTailscalePort(raw: unknown): number | undefined {
-  if (raw === undefined || raw === null) return undefined;
-  if (typeof raw !== "number" || !Number.isInteger(raw) || raw < 1 || raw > 65535) {
-    throw new Error("Config `collab.tailscalePort` must be a whole number from 1 to 65535");
-  }
-  return raw;
+  return typeof raw === "number" && Number.isFinite(raw) ? raw : undefined;
 }
 
 function parseCollab(raw: unknown): {
@@ -545,7 +543,7 @@ function parseCollab(raw: unknown): {
     githubLoginBase?: string;
     rendezvousUrl?: string;
     iceLoopbackOnly?: boolean;
-    network?: CollabNetwork;
+    network?: CollabNetwork | (string & {});
     relayUrl?: string;
     tailscalePort?: number;
   };

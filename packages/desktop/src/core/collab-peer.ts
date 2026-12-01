@@ -124,8 +124,8 @@ export type CollabPeer = {
   /**
    * Resolves the home relay again (the settings or the Tailscale relay changed). Started: a new
    * URL moves every socket to it without closing PeerLinks and tells connected contacts (`relay`
-   * ctl); no URL any more stops collaboration ("unconfigured"). Not started: only the status
-   * changes (the caller starts it).
+   * ctl); no URL any more closes the relay sockets ("unconfigured") but keeps PeerLinks up. Not
+   * started: only the status changes (the caller starts it).
    */
   reconfigure(): Promise<void>;
   requests(): IncomingRequest[];
@@ -521,9 +521,17 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
         }
       : undefined;
   };
-  /** The relay `mbox` listens on: the contact's, else its request card's or hint's. */
-  const relayOf = (mbox: string): string | undefined =>
-    contactByMbox(mbox)?.relay ?? hintFor(mbox)?.relay;
+  /** The relay a contact we answered or approved listens on: tried first. */
+  const relayOf = (mbox: string): string | undefined => {
+    const c = contactByMbox(mbox);
+    return c?.state === "active" || c?.state === "pending-outgoing" ? c.relay : undefined;
+  };
+  /** Someone only asking us (card, hint, pending-incoming contact): their offer reached us on our
+   *  home relay, so that goes first and the relay they named is the fallback. */
+  const fallbackRelayOf = (mbox: string): string | undefined => {
+    const c = contactByMbox(mbox);
+    return (c?.state === "pending-incoming" ? c.relay : undefined) ?? hintFor(mbox)?.relay;
+  };
 
   function expireCards(): void {
     for (const card of store.pendingRequests()) {
@@ -1335,6 +1343,7 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
       create:
         deps.createRendezvous ?? ((o) => createRendezvousClient({ ...o, backoff: RELAY_BACKOFF })),
       relayOf,
+      fallbackRelayOf,
       now: deps.now,
       timers,
       log,
@@ -1376,7 +1385,12 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
     peerLinks.onIncoming((link) => register(link));
     const apply = (s: "connecting" | "ready" | "offline", reason?: string): void => {
       if (gen !== generation) return;
-      rvState = s === "offline" && reason === "replaced" ? "replaced" : s;
+      rvState =
+        s === "offline" && reason === "replaced"
+          ? "replaced"
+          : s === "offline" && reason === "unconfigured"
+            ? "unconfigured"
+            : s;
       if (rvState === "replaced") {
         log("collab: another Jarvis signed in with this identity took the rendezvous mailbox");
       }
@@ -1444,7 +1458,11 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
       if (timer) clearTimeout(timer);
     },
     rendezvousStatus: () => rvState,
-    homeRelay: () => (rv ? { url: rv.home() } : startPromise ? home : deps.homeRelay()),
+    homeRelay: () => {
+      const url = rv?.home();
+      if (url !== undefined) return { url };
+      return rv || startPromise ? home : deps.homeRelay();
+    },
     relaySockets: () => rv?.sockets() ?? [],
     reconfigure() {
       const run = reconfiguring.then(async () => {
@@ -1459,8 +1477,10 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
           return;
         }
         if (next.url === undefined) {
-          log("collab: no home relay any more; collaboration stopped");
-          stop();
+          // Relay sockets close; PeerLinks (calls, rooms, co-editing) ride WebRTC and stay up.
+          if (rv.setHome(undefined)) log("collab: no home relay any more; relay sockets closed");
+          rvState = "unconfigured";
+          deps.onRendezvousState?.();
           return;
         }
         if (rv.setHome(next.url)) {

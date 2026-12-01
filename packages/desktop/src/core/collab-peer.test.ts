@@ -2208,8 +2208,8 @@ describe("home relay and contact relays", () => {
       { from: "bob", url: R1, to: aMbox },
     ]);
     expect(a.svc.networkStatus().sockets).toEqual([
-      { url: R1, home: true, state: "ready" },
-      { url: R2, home: false, state: "ready" },
+      { url: R1, role: "home", state: "ready" },
+      { url: R2, role: "contact", state: "ready" },
     ]);
   });
 
@@ -2231,6 +2231,14 @@ describe("home relay and contact relays", () => {
       issue: "tailscale-not-running",
       sockets: [],
     });
+    // An unknown method or an out-of-range port is reported, not a failure.
+    const odd = await mk(net, "dave", { network: { network: "wifi", rendezvousUrl: R1 } });
+    expect(odd.svc.networkStatus()).toMatchObject({ network: "wifi", issue: "invalid" });
+    const port = await mk(net, "erin", { network: { network: "tailscale", tailscalePort: 0 } });
+    expect(await port.svc.status()).toMatchObject({
+      rendezvous: "unconfigured",
+      homeRelayIssue: "invalid",
+    });
     expect(net.sockets.filter((s) => s.owner !== "alice")).toEqual([]);
   });
 
@@ -2242,13 +2250,24 @@ describe("home relay and contact relays", () => {
     const status = await a.svc.setNetwork({ network: "cloudflare", relayUrl: R3 });
     expect(status).toMatchObject({ network: "cloudflare", home: "ready", url: R3 });
     const mine = net.sockets.filter((s) => s.owner === "alice");
+    // The old home keeps receiving for the grace period.
     expect(mine.map((s) => [s.url, s.closed])).toEqual([
-      [R1, true],
+      [R1, false],
       [R3, false],
+    ]);
+    expect(a.svc.networkStatus().sockets.map((s) => [s.url, s.role])).toEqual([
+      [R3, "home"],
+      [R1, "previous-home"],
     ]);
     await vi.waitFor(() => expect(b.store.contact("alice")?.relay).toBe(R3));
     expect(net.closes).toBe(closesBefore);
     expect(a.svc.isOnline(link)).toBe(true);
+    clock.t += 10 * 60_000 + 1;
+    a.timers.fire(5_000);
+    expect(mine.map((s) => [s.url, s.closed])).toEqual([
+      [R1, true],
+      [R3, false],
+    ]);
     // New invites carry the new relay.
     expect(parseInviteUri(await inviteFrom(a))?.payload.relay).toBe(R3);
     // The same settings again change nothing.
@@ -2256,8 +2275,10 @@ describe("home relay and contact relays", () => {
     expect(net.sockets.filter((s) => s.owner === "alice")).toHaveLength(2);
   });
 
-  it("switching to a method with no relay stops collaboration; switching back starts it", async () => {
-    const { net, a } = await pair();
+  it("a method with no relay closes the relay sockets but keeps links; switching back announces", async () => {
+    const { net, a, b } = await pair();
+    const link = await a.svc.link(b.node().key.mbox);
+    const closesBefore = net.closes;
     const off = await a.svc.setNetwork({ network: "tailscale" });
     expect(off).toMatchObject({
       home: "unconfigured",
@@ -2266,10 +2287,17 @@ describe("home relay and contact relays", () => {
     });
     expect(net.sockets.filter((s) => s.owner === "alice").every((s) => s.closed)).toBe(true);
     expect(await a.svc.status()).toMatchObject({ rendezvous: "unconfigured" });
-    const on = await a.svc.setNetwork({ network: "custom", rendezvousUrl: R1 });
-    expect(on).toMatchObject({ home: "ready", url: R1 });
+    // Calls, rooms and co-editing ride the PeerLink: it is still up and still answers.
+    expect(net.closes).toBe(closesBefore);
+    expect(a.svc.isOnline(link)).toBe(true);
+    expect(stateOf(a, "bob")).toBe("active");
+    const R4 = "wss://r4.example.com/v1/mailbox";
+    const on = await a.svc.setNetwork({ network: "custom", rendezvousUrl: R4 });
+    expect(on).toMatchObject({ home: "ready", url: R4 });
     expect(net.sockets.filter((s) => s.owner === "alice" && !s.closed).map((s) => s.url)).toEqual([
-      R1,
+      R4,
     ]);
+    await vi.waitFor(() => expect(b.store.contact("alice")?.relay).toBe(R4));
+    expect(net.closes).toBe(closesBefore);
   });
 });

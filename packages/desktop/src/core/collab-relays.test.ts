@@ -2,12 +2,14 @@ import type { DeviceKey, RendezvousClient, RendezvousState } from "@jarvis/platf
 import { describe, expect, it } from "vitest";
 import {
   createRelayRouter,
+  RELAY_GRACE_MS,
   RELAY_IDLE_MS,
   RELAY_READY_WAIT_MS,
   type RelayRouter,
   relayDialAllowed,
   relayKey,
   resolveHomeRelay,
+  tailscalePortOf,
 } from "./collab-relays.js";
 
 // ---- fake relays: a mailbox per authenticated socket, like the real relay ---------------
@@ -101,7 +103,12 @@ function world() {
   };
   /** A socket connects one tick after it is opened, unless `hold` is set. */
   const opts = { hold: false };
-  const node = (mbox: string, home: string, relayOf: Record<string, string> = {}): RelayRouter =>
+  const node = (
+    mbox: string,
+    home: string,
+    relayOf: Record<string, string> = {},
+    fallbackOf: Record<string, string> = {},
+  ): RelayRouter =>
     createRelayRouter({
       key: { mbox } as DeviceKey,
       home,
@@ -112,6 +119,7 @@ function world() {
         return c;
       },
       relayOf: (m) => relayOf[m],
+      fallbackRelayOf: (m) => fallbackOf[m],
       now: () => clock.t,
       timers,
     });
@@ -164,6 +172,16 @@ describe("resolveHomeRelay", () => {
     expect(resolveHomeRelay({ network: "tailscale" }, () => ({ url: "http://x" }))).toEqual({
       issue: "invalid",
     });
+    // A method we do not know, or a port out of range: invalid, never a crash.
+    expect(resolveHomeRelay({ network: "wifi", rendezvousUrl: R1 })).toEqual({ issue: "invalid" });
+    for (const tailscalePort of [0, 65536, 1.5]) {
+      expect(
+        resolveHomeRelay({ network: "tailscale", tailscalePort }, () => ({ url: R2 })),
+      ).toEqual({ issue: "invalid" });
+    }
+    expect(tailscalePortOf({})).toBe(8787);
+    expect(tailscalePortOf({ tailscalePort: 9000 })).toBe(9000);
+    expect(tailscalePortOf({ tailscalePort: 0 })).toBeUndefined();
   });
 
   it("gives the canonical spelling", () => {
@@ -236,8 +254,8 @@ describe("relay router", () => {
     expect(sentOn(MA)).toEqual([R2]);
     expect(sentOn(MB)).toEqual([R1]);
     expect(a.sockets()).toEqual([
-      { url: R1, home: true, state: "ready" },
-      { url: R2, home: false, state: "ready" },
+      { url: R1, role: "home", state: "ready" },
+      { url: R2, role: "contact", state: "ready" },
     ]);
   });
 
@@ -388,18 +406,21 @@ describe("relay router", () => {
     expect(w.clients.filter((c) => c.mbox === MA && c.url === R2)).toHaveLength(2);
   });
 
-  it("setHome closes every socket and listens on the new relay; state subscribers follow it", async () => {
+  it("setHome moves home; the old home keeps receiving for 10 minutes, then closes", async () => {
     const w = world();
     const a = w.node(MA, R1, { [MB]: R2 });
-    w.node(MB, R2);
+    const b = w.node(MB, R2, { [MA]: R1 });
     const states: string[] = [];
+    const got: string[] = [];
     a.onState((s) => states.push(s));
+    a.onDeliver((env) => got.push(env));
     await tick();
     await a.send(MB, "x");
     expect(a.setHome(R1)).toBe(false);
     expect(a.setHome(R3)).toBe(true);
+    // The contact-relay socket closes; the old home stays open, receive-only.
     expect(w.clients.filter((c) => c.mbox === MA).map((c) => [c.url, c.closed])).toEqual([
-      [R1, true],
+      [R1, false],
       [R2, true],
       [R3, false],
     ]);
@@ -407,10 +428,82 @@ describe("relay router", () => {
     expect(a.home()).toBe(R3);
     expect(a.state().state).toBe("ready");
     expect(states).toEqual(["ready", "connecting", "ready"]);
-    // Old sockets' events are ignored.
+    expect(a.sockets()).toEqual([
+      { url: R3, role: "home", state: "ready" },
+      { url: R1, role: "previous-home", state: "ready" },
+    ]);
+    // Bob was offline during the switch and still has R1: alice hears him there.
+    expect(await b.send(MA, "late offer")).toBe("sent");
+    expect(got).toEqual(["late offer"]);
+    // The old home's state no longer drives ours.
     const old = w.clients[0] as FakeClient;
-    old.set("ready");
+    old.set("connecting");
     expect(states).toHaveLength(3);
+    // Grace over: closed.
+    w.clock.t += RELAY_GRACE_MS;
+    a.sweep();
+    expect(old.closed).toBe(false);
+    w.clock.t += 1;
+    a.sweep();
+    expect(old.closed).toBe(true);
+    expect(a.sockets().map((s) => s.role)).toEqual(["home"]);
+  });
+
+  it("switching back within the grace period reuses the old home socket", async () => {
+    const w = world();
+    const a = w.node(MA, R1);
+    await tick();
+    a.setHome(R3);
+    a.setHome(R1);
+    expect(w.clients.filter((c) => c.mbox === MA).map((c) => [c.url, c.closed])).toEqual([
+      [R1, false],
+      [R3, false],
+    ]);
+    expect(a.sockets().map((s) => [s.url, s.role])).toEqual([
+      [R1, "home"],
+      [R3, "previous-home"],
+    ]);
+  });
+
+  it("no home: every socket closes, sends are refused, state says unconfigured; a home again reopens", async () => {
+    const w = world();
+    const a = w.node(MA, R1, { [MB]: R2 });
+    w.node(MB, R2);
+    const states: [string, string | undefined][] = [];
+    a.onState((s, r) => states.push([s, r]));
+    await tick();
+    await a.send(MB, "x");
+    a.setHome(R3);
+    expect(a.setHome(undefined)).toBe(true);
+    expect(w.clients.filter((c) => c.mbox === MA).every((c) => c.closed)).toBe(true);
+    expect(a.home()).toBeUndefined();
+    expect(a.sockets()).toEqual([]);
+    expect(a.state()).toEqual({ state: "offline", reason: "unconfigured" });
+    expect(states.at(-1)).toEqual(["offline", "unconfigured"]);
+    await expect(a.send(MB, "x")).rejects.toThrow("not-ready");
+    expect(a.setHome(undefined)).toBe(false);
+    expect(a.setHome(R1)).toBe(true);
+    await tick();
+    expect(a.state().state).toBe("ready");
+    expect(await a.send(MB, "y")).toBe("sent");
+  });
+
+  it("someone only asking us is answered on our home relay first, the relay they named after", async () => {
+    const w = world();
+    // Bob's offer came in on alice's home R1 (bob dialled it from the invite).
+    const a = w.node(MA, R1, {}, { [MB]: R2 });
+    const b = w.node(MB, R2, { [MA]: R1 });
+    const atB: string[] = [];
+    b.onDeliver((env) => atB.push(env));
+    await tick();
+    await b.send(MA, "offer");
+    expect(await a.send(MB, "answer")).toBe("sent");
+    expect(w.clients.filter((c) => c.mbox === MA).map((c) => c.url)).toEqual([R1]);
+    // Bob's socket on R1 has gone (idle): the relay bob named takes it.
+    (w.clients.find((c) => c.mbox === MB && c.url === R1) as FakeClient).close();
+    expect(await a.send(MB, "decline")).toBe("sent");
+    expect(atB).toEqual(["answer", "decline"]);
+    expect(w.clients.filter((c) => c.mbox === MA).map((c) => c.url)).toEqual([R1, R2]);
   });
 
   it("close() closes everything and refuses sends", async () => {

@@ -1869,10 +1869,18 @@ describe("parseConfig collab", () => {
     // The port is not defaulted into the file's section (8787 is applied where it is used).
     expect(cfg({ network: "tailscale" })?.tailscalePort).toBeUndefined();
     expect(cfg({ network: null })).toBeUndefined();
-    expect(() => cfg({ network: "wifi" })).toThrow(/collab\.network/);
-    for (const port of [0, 65536, 1.5, "8787"]) {
-      expect(() => cfg({ tailscalePort: port })).toThrow(/collab\.tailscalePort/);
-    }
+    expect(cfg({ network: "Tailscale" })).toEqual({ network: "tailscale" });
+  });
+
+  it("never fails on a bad connection method or port: kept for the status to report", () => {
+    const cfg = (collab: Record<string, unknown>) => parseConfig({ ...valid, collab }).collab;
+    expect(cfg({ network: "wifi" })).toEqual({ network: "wifi" });
+    expect(cfg({ network: 5 })).toEqual({ network: "5" });
+    expect(cfg({ network: "tailscale", tailscalePort: 70000 })).toEqual({
+      network: "tailscale",
+      tailscalePort: 70000,
+    });
+    expect(cfg({ network: "tailscale", tailscalePort: "8787" })).toEqual({ network: "tailscale" });
   });
 });
 

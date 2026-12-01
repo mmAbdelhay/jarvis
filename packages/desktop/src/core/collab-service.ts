@@ -46,7 +46,7 @@ import {
 /** "How people reach you": the connection method, the home relay and its socket, and the
  *  contact-relay sockets open now. */
 export type NetworkStatus = {
-  network?: CollabNetwork;
+  network?: CollabNetwork | (string & {});
   home: RendezvousStatus;
   /** The home relay URL; absent when there is none (see `issue`). */
   url?: string;
