@@ -30,10 +30,16 @@ const root =
 const users = { alice: "Alice Test", bob: "Bob Test" };
 const github = await fakeGithub(users);
 const rendezvous = await startNodeRendezvous({ host: "127.0.0.1", port: 0, iceServers: [] });
+// TWIN_TWO_RELAYS=1: bob gets his own relay, so every message between them crosses two relays
+// (each listens on its own home relay and reaches the other through the other's).
+const bobRendezvous =
+  process.env.TWIN_TWO_RELAYS === "1"
+    ? await startNodeRendezvous({ host: "127.0.0.1", port: 0, iceServers: [] })
+    : rendezvous;
 
 const electron = require("electron");
 const apps = [];
-const state = { rendezvous: rendezvous.url, users: {} };
+const state = { rendezvous: rendezvous.url, bobRendezvous: bobRendezvous.url, users: {} };
 let port = 9301;
 for (const login of Object.keys(users)) {
   const home = join(root, login);
@@ -52,7 +58,7 @@ for (const login of Object.keys(users)) {
   await seedConfig(
     home,
     github.forLogin(login),
-    { url: rendezvous.url },
+    { url: login === "bob" ? bobRendezvous.url : rendezvous.url },
     {
       projects: { shared: project },
     },
@@ -75,6 +81,7 @@ console.log(JSON.stringify(state));
 const stop = async () => {
   for (const app of apps) app.kill("SIGTERM");
   await rendezvous.close();
+  if (bobRendezvous !== rendezvous) await bobRendezvous.close();
   await github.close();
   process.exit(0);
 };
