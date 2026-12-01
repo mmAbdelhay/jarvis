@@ -1,6 +1,6 @@
 import type { NetworkInterfaceInfo } from "node:os";
 import { createServer } from "node:net";
-import { startNodeRendezvous } from "@jarvis/rendezvous/node";
+import { MAILBOX_PATH, startNodeRendezvous } from "@jarvis/rendezvous/node";
 import { describe, expect, it } from "vitest";
 import {
   createTailscaleRelay,
@@ -84,7 +84,10 @@ function harness(over: Partial<TailscaleRelayDeps> = {}) {
     start: async (opts) => {
       if (h.failWith) throw Object.assign(new Error("listen failed"), h.failWith);
       h.started.push(opts);
-      return { close: async () => void h.closed.push(opts.host) };
+      return {
+        url: `ws://${opts.host}:${opts.port}${MAILBOX_PATH}`,
+        close: async () => void h.closed.push(opts.host),
+      };
     },
     hostname: async () => "mac.tail1234.ts.net",
     onChange: () => h.changes.push(relay.current()?.url ?? "none"),
@@ -96,7 +99,9 @@ function harness(over: Partial<TailscaleRelayDeps> = {}) {
 describe("createTailscaleRelay", () => {
   it("binds the Tailscale address only, with ip:port as the public host, then notifies", async () => {
     const { h, relay } = harness();
-    const status = await relay.reconcile();
+    await relay.reconcile();
+    await new Promise((r) => setTimeout(r, 0));
+    const status = relay.status();
     expect(status).toEqual({
       state: "running",
       ip: "100.90.0.1",
@@ -208,6 +213,66 @@ describe("createTailscaleRelay", () => {
     expect(h.closed).toEqual(["100.90.0.1"]);
   });
 
+  it("does not wait for the hostname, then fills it in with one more status event", async () => {
+    let resolveName: (n: string) => void = () => undefined;
+    const { h, relay } = harness({ hostname: () => new Promise((r) => (resolveName = r)) });
+    const seen: string[] = [];
+    relay.onStatus((s) => seen.push(JSON.stringify(s)));
+    const status = await relay.ensure();
+    expect(status).toEqual({ state: "running", ip: "100.90.0.1", port: 8787 });
+    expect(h.changes).toHaveLength(1);
+    resolveName("mac.ts.net");
+    await new Promise((r) => setTimeout(r, 0));
+    expect(relay.status()).toMatchObject({ hostname: "mac.ts.net" });
+    expect(seen).toHaveLength(2);
+    expect(h.changes).toHaveLength(1);
+  });
+
+  it("does not tell listeners about an unchanged status", async () => {
+    const { relay } = harness();
+    await relay.reconcile();
+    const seen: unknown[] = [];
+    relay.onStatus((s) => seen.push(s));
+    await relay.reconcile();
+    await relay.reconcile();
+    expect(seen).toEqual([]);
+  });
+
+  it("logs port-busy once, not on every check", async () => {
+    const lines: string[] = [];
+    const { h, relay } = harness({ log: (l) => lines.push(l) });
+    h.failWith = { code: "EADDRINUSE" };
+    await relay.reconcile();
+    await relay.reconcile();
+    await relay.reconcile();
+    expect(lines).toHaveLength(1);
+  });
+
+  it("close sets not-running and tells listeners; a bind in flight at close does not notify", async () => {
+    const { h, relay } = harness();
+    await relay.reconcile();
+    const seen: string[] = [];
+    relay.onStatus((s) => seen.push(s.state));
+    await relay.close();
+    expect(seen).toEqual(["not-running"]);
+    expect(h.changes).toHaveLength(1);
+
+    let release: () => void = () => undefined;
+    const slow = harness({
+      start: () =>
+        new Promise((r) => {
+          release = () => r({ url: "ws://x/v1/mailbox", close: async () => undefined });
+        }),
+    });
+    const pending = slow.relay.reconcile();
+    const closing = slow.relay.close();
+    release();
+    await pending;
+    await closing;
+    expect(slow.h.changes).toEqual([]);
+    expect(slow.relay.current()).toBeUndefined();
+  });
+
   it("serialises overlapping checks", async () => {
     const { h, relay } = harness();
     await Promise.all([relay.reconcile(), relay.reconcile(), relay.ensure()]);
@@ -233,19 +298,43 @@ describe("createTailscaleRelay", () => {
 });
 
 describe("against the real node relay", () => {
-  it("answers EADDRINUSE as port-busy and binds the loopback address it is given", async () => {
+  it("answers EADDRINUSE as port-busy", async () => {
     const blocker = createServer();
     await new Promise<void>((r) => blocker.listen(0, "127.0.0.1", r));
     const port = (blocker.address() as { port: number }).port;
     try {
       const { relay } = harness({
-        interfaces: () => ({ utun4: [info("100.90.0.1")] }),
         port: () => port,
         start: (opts) => startNodeRendezvous({ ...opts, host: "127.0.0.1", iceServers: [] }),
       });
-      expect((await relay.reconcile()).state).toBe("port-busy");
+      expect(await relay.reconcile()).toEqual({ state: "port-busy", ip: "100.90.0.1", port });
     } finally {
       await new Promise<void>((r) => blocker.close(() => r()));
     }
+  });
+
+  it("serves on the address and port it binds, takes its URL from the relay, and frees the port on close", async () => {
+    const probe = createServer();
+    await new Promise<void>((r) => probe.listen(0, "127.0.0.1", r));
+    const port = (probe.address() as { port: number }).port;
+    await new Promise<void>((r) => probe.close(() => r()));
+    const { relay } = harness({
+      port: () => port,
+      // 100.x is not assignable here: the test binds the loopback and checks it is used as given.
+      start: (opts) =>
+        startNodeRendezvous({
+          ...opts,
+          host: "127.0.0.1",
+          publicHost: `127.0.0.1:${opts.port}`,
+          iceServers: [],
+        }),
+    });
+    expect((await relay.reconcile()).state).toBe("running");
+    expect(relay.current()).toEqual({ url: `ws://127.0.0.1:${port}${MAILBOX_PATH}` });
+    await relay.close();
+    expect(relay.status()).toEqual({ state: "not-running" });
+    const again = createServer();
+    await new Promise<void>((r) => again.listen(port, "127.0.0.1", r));
+    await new Promise<void>((r) => again.close(() => r()));
   });
 });

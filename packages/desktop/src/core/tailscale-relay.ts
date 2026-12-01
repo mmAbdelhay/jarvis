@@ -58,7 +58,7 @@ export type TailscaleRelayDeps = {
     host: string;
     port: number;
     publicHost: string;
-  }) => Promise<{ close(): Promise<void> }>;
+  }) => Promise<{ url: string; close(): Promise<void> }>;
   /** Best effort; a failure or a missing name is undefined. */
   hostname?: () => Promise<string | undefined>;
   /** The relay started, stopped or moved (its URL changed): refresh the collab network. */
@@ -94,7 +94,9 @@ export function createTailscaleRelay(deps: TailscaleRelayDeps): TailscaleRelayHa
   const log = deps.log ?? (() => undefined);
   const now = deps.now ?? Date.now;
   const graceMs = deps.graceMs ?? DEFAULT_GRACE_MS;
-  let bound: { ip: string; port: number; hostname?: string; close(): Promise<void> } | undefined;
+  let bound:
+    | { ip: string; port: number; url: string; hostname?: string; close(): Promise<void> }
+    | undefined;
   let status: TailscaleRelayStatus = { state: "not-running" };
   let missing = 0;
   let forcedUntil = 0;
@@ -103,10 +105,10 @@ export function createTailscaleRelay(deps: TailscaleRelayDeps): TailscaleRelayHa
   let chain: Promise<unknown> = Promise.resolve();
   const listeners = new Set<(s: TailscaleRelayStatus) => void>();
 
-  const urlOf = (): string | undefined =>
-    bound ? `ws://${bound.ip}:${bound.port}/v1/mailbox` : undefined;
+  const urlOf = (): string | undefined => bound?.url;
 
   function setStatus(next: TailscaleRelayStatus): void {
+    if (JSON.stringify(next) === JSON.stringify(status)) return;
     status = next;
     for (const l of [...listeners]) l(next);
   }
@@ -145,24 +147,30 @@ export function createTailscaleRelay(deps: TailscaleRelayDeps): TailscaleRelayHa
           await relay.close().catch(() => undefined);
           return status;
         }
-        const hostname = await (deps.hostname?.() ?? Promise.resolve(undefined)).catch(
-          () => undefined,
-        );
-        bound = { ip, port, ...(hostname === undefined ? {} : { hostname }), close: relay.close };
-        setStatus({
-          state: "running",
-          ip,
-          port,
-          ...(hostname === undefined ? {} : { hostname }),
-        });
+        const mine = { ip, port, url: relay.url, close: relay.close } as NonNullable<typeof bound>;
+        bound = mine;
+        setStatus({ state: "running", ip, port });
+        // The name is filled in afterwards: it never delays the bind, the notify or ensure().
+        void (deps.hostname?.() ?? Promise.resolve(undefined))
+          .catch(() => undefined)
+          .then((hostname) => {
+            if (hostname === undefined || bound !== mine || closed) return;
+            mine.hostname = hostname;
+            setStatus({ state: "running", ip, port, hostname });
+          });
       } catch (error) {
         const busy = (error as { code?: string }).code === "EADDRINUSE";
-        log(`tailscale relay: cannot bind ${ip}:${port}: ${errorMessage(error)}`);
-        setStatus(busy ? { state: "port-busy", ip, port } : { state: "not-running" });
+        const next: TailscaleRelayStatus = busy
+          ? { state: "port-busy", ip, port }
+          : { state: "not-running" };
+        if (JSON.stringify(next) !== JSON.stringify(status)) {
+          log(`tailscale relay: cannot bind ${ip}:${port}: ${errorMessage(error)}`);
+        }
+        setStatus(next);
       }
     }
     // Only now, with the relay bound (or gone): once per start, stop or rebind.
-    if (urlOf() !== before) deps.onChange();
+    if (!closed && urlOf() !== before) deps.onChange();
     return status;
   }
 
@@ -200,6 +208,7 @@ export function createTailscaleRelay(deps: TailscaleRelayDeps): TailscaleRelayHa
       timer = undefined;
       await chain.catch(() => undefined);
       await stopBound();
+      setStatus({ state: "not-running" });
     },
   };
 }

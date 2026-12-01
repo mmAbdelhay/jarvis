@@ -2934,6 +2934,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   // The embedded relay on the Tailscale address. It runs only while collab.network is
   // "tailscale"; it is bound before collab.refreshNetwork() is called (once per start,
   // stop or rebind), so the home relay resolves to a relay that is already listening.
+  const TAILSCALE_STARTUP_WAIT_MS = 3_000;
   const tailscaleRelay = createTailscaleRelay({
     wanted: () => collabRef?.networkStatus().network === "tailscale",
     port: () => tailscalePortOf(collabRef ? collabRef.networkStatus() : config.collab),
@@ -3138,10 +3139,20 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       console.error(`[rooms] sweep failed: ${errorMessage(error)}`);
     });
   // Already signed in from a previous run: reconnect without waiting for the UI.
-  void collab.start().catch((error: unknown) => {
+  tailscaleRelay.start();
+  // In tailscale mode the embedded relay is bound first (bounded: a Tailscale that is down
+  // must not hold startup), so the home relay is there when collab starts.
+  void (async () => {
+    if (collabRef?.networkStatus().network === "tailscale") {
+      await Promise.race([
+        tailscaleRelay.ensure().catch(() => undefined),
+        new Promise((resolve) => setTimeout(resolve, TAILSCALE_STARTUP_WAIT_MS).unref()),
+      ]);
+    }
+    await collab.start();
+  })().catch((error: unknown) => {
     console.error(`[collab] start failed: ${errorMessage(error)}`);
   });
-  tailscaleRelay.start();
 
   // Slice-1 M2: contact-facing actions get a line in collab/audit.log (collab-audit.ts).
   const collabAudit = createAuditLog({
