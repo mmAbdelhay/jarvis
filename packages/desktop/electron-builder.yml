@@ -122,6 +122,13 @@ extraResources:
     to: coedit-extension
     filter:
       - jarvis-coedit.vsix
+  # The Cloudflare relay Worker: one ES module bundled by packages/rendezvous/scripts/bundle.mjs.
+  # Never run by Jarvis itself: Settings → Collaboration reads it as text and uploads it to the
+  # person's own Cloudflare account (core/cloudflare-relay.ts; relayWorkerPath finds it).
+  - from: ../rendezvous/dist
+    to: rendezvous-worker
+    filter:
+      - relay-worker.mjs
   # The `jarvisd` launchers (bin/jarvisd for macOS and Linux, bin/jarvisd.cmd
   # for Windows), at Contents/Resources/bin (resources/bin elsewhere). Each
   # finds the app binary it ships beside and runs the CLI script inside

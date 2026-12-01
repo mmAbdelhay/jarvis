@@ -1,5 +1,8 @@
-// Cloudflare Worker adapter. TYPE-CHECKED ONLY: it is not executed in CI, and
-// wrangler is deliberately not a dependency (see README.md for wrangler.toml).
+// Cloudflare Worker adapter. Bundled into one ES module by scripts/bundle.mjs
+// (dist/relay-worker.mjs) and uploaded by the desktop's Cloudflare relay setup
+// (packages/desktop/src/core/cloudflare-relay.ts) as the script `jarvis-relay`,
+// with SQLite-backed Durable Object classes (free plan). Wrangler is not a
+// dependency. CI runs it only through fakes (worker.test.ts).
 //
 // Shape:
 //   Worker fetch  -> upgrade on /v1/mailbox goes to a fresh Gateway DO
@@ -12,7 +15,9 @@
 // A DO cannot hand a socket to another DO, so "holds the live socket" means
 // "knows the Gateway that does"; deliveries hop Gateway -> Mailbox -> Gateway.
 // The 30 sends/min window lives in the sender's Mailbox DO, so it is per
-// mailbox like on Node. Nothing is persisted.
+// mailbox like on Node. The only thing persisted is a Mailbox's live Gateway
+// name (a Mailbox holds no socket, so it can be evicted while idle; it must
+// still know where to route after it is reloaded). No envelope is stored.
 import {
   CLOSE,
   type Conn,
@@ -39,8 +44,15 @@ export interface DurableObjectNamespace {
   idFromName(name: string): unknown;
   get(id: unknown): CfStub;
 }
+/** The slice of the Durable Object storage API used here (SQLite-backed KV). */
+export interface DurableObjectStorage {
+  get<T>(key: string): Promise<T | undefined>;
+  put<T>(key: string, value: T): Promise<void>;
+  delete(key: string): Promise<boolean>;
+}
 export interface DurableObjectState {
   readonly id: unknown;
+  readonly storage: DurableObjectStorage;
 }
 export interface CfLike {
   WebSocketPair: new () => { 0: CfWebSocket; 1: CfWebSocket };
@@ -56,13 +68,36 @@ declare const WebSocketPair: CfLike["WebSocketPair"];
 const STUN: IceServer = { urls: "stun:stun.cloudflare.com:3478" };
 const GATEWAY_NAME_HEADER = "x-gateway-name";
 const WINDOW_MS = 60_000;
+const GATEWAY_KEY = "gateway";
 
-/** STUN always; Cloudflare TURN credentials when the key secrets are set. */
-async function iceServers(env: Env): Promise<IceServer[]> {
+/** Normalises one ICE server entry; undefined when it has no usable urls. */
+function iceEntry(value: unknown): IceServer | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const { urls, username, credential } = value as Record<string, unknown>;
+  const ok =
+    typeof urls === "string" ||
+    (Array.isArray(urls) && urls.length > 0 && urls.every((u) => typeof u === "string"));
+  if (!ok) return undefined;
+  const entry: IceServer = { urls: urls as string | string[] };
+  if (typeof username === "string") entry.username = username;
+  if (typeof credential === "string") entry.credential = credential;
+  return entry;
+}
+
+const isStunOnly = (s: IceServer) =>
+  (Array.isArray(s.urls) ? s.urls : [s.urls]).every((u) => u.startsWith("stun:"));
+
+/**
+ * STUN always; Cloudflare TURN credentials when the key secrets are set.
+ * `generate-ice-servers` answers `{iceServers: [stun, turn]}`; the older
+ * `generate` answered `{iceServers: {urls, username, credential}}`. Both are
+ * accepted, and the STUN entry is never duplicated.
+ */
+export async function iceServers(env: Env, fetchImpl: typeof fetch = fetch): Promise<IceServer[]> {
   if (!env.TURN_KEY_ID || !env.TURN_KEY_API_TOKEN) return [STUN];
   try {
-    const res = await fetch(
-      `https://rtc.live.cloudflare.com/v1/turn/keys/${env.TURN_KEY_ID}/credentials/generate`,
+    const res = await fetchImpl(
+      `https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(env.TURN_KEY_ID)}/credentials/generate-ice-servers`,
       {
         method: "POST",
         headers: {
@@ -73,8 +108,11 @@ async function iceServers(env: Env): Promise<IceServer[]> {
         body: JSON.stringify({ ttl: 3600 }),
       },
     );
-    const json = (await res.json()) as { iceServers?: IceServer };
-    return json.iceServers ? [STUN, json.iceServers] : [STUN];
+    if (!res.ok) return [STUN];
+    const json = (await res.json()) as { iceServers?: unknown };
+    const raw = Array.isArray(json.iceServers) ? json.iceServers : [json.iceServers];
+    const turn = raw.map(iceEntry).filter((s): s is IceServer => s !== undefined && !isStunOnly(s));
+    return [STUN, ...turn];
   } catch {
     return [STUN];
   }
@@ -154,10 +192,11 @@ export class Gateway {
 
 /** One per mailbox: knows the live Gateway and counts that mailbox's sends. */
 export class Mailbox {
-  private gateway?: string;
+  // undefined = not loaded from storage yet; null = no live Gateway.
+  private gateway?: string | null;
   private window = { start: 0, count: 0 };
   constructor(
-    _state: DurableObjectState,
+    private readonly state: DurableObjectState,
     private readonly env: Env,
   ) {}
 
@@ -165,17 +204,30 @@ export class Mailbox {
     return this.env.GATEWAY.get(this.env.GATEWAY.idFromName(name));
   }
 
+  private async live(): Promise<string | null> {
+    if (this.gateway === undefined) {
+      this.gateway = (await this.state.storage.get<string>(GATEWAY_KEY)) ?? null;
+    }
+    return this.gateway;
+  }
+
+  private async setLive(name: string | null): Promise<void> {
+    this.gateway = name;
+    if (name === null) await this.state.storage.delete(GATEWAY_KEY);
+    else await this.state.storage.put(GATEWAY_KEY, name);
+  }
+
   async fetch(request: Request): Promise<Response> {
     const path = new URL(request.url).pathname;
     const body = await request.text();
     if (path === "/claim") {
-      const old = this.gateway;
-      this.gateway = body;
+      const old = await this.live();
+      await this.setLive(body);
       if (old && old !== body) await this.stub(old).fetch(post("https://gateway/kick"));
       return new Response("ok");
     }
     if (path === "/release") {
-      if (this.gateway === body) this.gateway = undefined;
+      if ((await this.live()) === body) await this.setLive(null);
       return new Response("ok");
     }
     if (path === "/rate") {
@@ -184,9 +236,8 @@ export class Mailbox {
       this.window.count += 1;
       return new Response(this.window.count <= SENDS_PER_MINUTE ? "1" : "0");
     }
-    if (path === "/deliver" && this.gateway) {
-      return this.stub(this.gateway).fetch(post("https://gateway/push", body));
-    }
+    const gateway = path === "/deliver" ? await this.live() : null;
+    if (gateway) return this.stub(gateway).fetch(post("https://gateway/push", body));
     return new Response("0");
   }
 }
