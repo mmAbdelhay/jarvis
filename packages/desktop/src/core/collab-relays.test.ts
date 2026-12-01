@@ -337,6 +337,25 @@ describe("relay router", () => {
     expect(w.clients.filter((c) => c.mbox === MA).map((c) => c.url)).toEqual([R1]);
   });
 
+  it("a relay claiming a relay-less contact's mailbox does not take its route from home", async () => {
+    const w = world();
+    // Alice holds a socket to R3 (for carol); R3 delivers a frame claiming to be from bob, a
+    // contact from before relays (no stored relay) who lives on alice's home R1.
+    const a = w.node(MA, R1, { [MC]: R3 });
+    w.node(MC, R3);
+    const b = w.node(MB, R1);
+    const atB: string[] = [];
+    b.onDeliver((env) => atB.push(env));
+    a.onDeliver(() => undefined);
+    await tick();
+    await a.send(MC, "x");
+    const r3 = w.clients.find((c) => c.mbox === MA && c.url === R3) as FakeClient;
+    r3.deliver("forged", MB);
+    expect(await a.send(MB, "offer")).toBe("sent");
+    expect(atB).toEqual(["offer"]);
+    expect(r3.sent.map((x) => x.to)).toEqual([MC]);
+  });
+
   it("a stored relay that does not take it falls back to where they last reached us", async () => {
     const w = world();
     // Bob moved to R2 but alice still has R3 stored; bob reaches alice on her home R1.

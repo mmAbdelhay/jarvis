@@ -159,8 +159,9 @@ export function createRelayRouter(deps: RelayRouterDeps): RelayRouter {
   const deliverCbs = new Set<(env: string, fromMbox: string) => void>();
   const stateCbs = new Set<(s: RendezvousState, reason?: string) => void>();
   const remote = new Map<string, Sock>();
-  /** The socket each mailbox last reached us on: a stranger (no stored relay yet) is answered
-   *  there, and a contact whose stored relay fails is tried there once. */
+  /** The socket each mailbox last reached us on (as the relay reports it): a send whose own
+   *  route did not take it is tried there once. Never a first choice: any relay we hold a socket
+   *  to could claim a mailbox. */
   const seenOn = new Map<string, string>();
   const lastLog = new Map<string, number>();
   const logLimited = (key: string, line: string): void => {
@@ -238,18 +239,14 @@ export function createRelayRouter(deps: RelayRouterDeps): RelayRouter {
     return s;
   }
 
-  /** Where `to` is reached first: its stored relay when we may dial it, else the socket it last
-   *  reached us on, else our home relay. */
+  /** Where `to` is reached first: its stored relay when we may dial it, else our home relay
+   *  (a contact from before relays; a stranger, whose offer reached us there). */
   function route(to: string): string {
     const stored = deps.relayOf(to);
-    if (stored !== undefined) {
-      const key = relayKey(stored);
-      if (key !== undefined && relayDialAllowed(key, homeUrl)) return key;
-      logLimited(`deny:${to}`, "collab relay: a contact's relay is not dialled; using ours");
-      return homeUrl;
-    }
-    const seen = seenOn.get(to);
-    if (seen !== undefined && (seen === homeUrl || remote.has(seen))) return seen;
+    if (stored === undefined) return homeUrl;
+    const key = relayKey(stored);
+    if (key !== undefined && relayDialAllowed(key, homeUrl)) return key;
+    logLimited(`deny:${to}`, "collab relay: a contact's relay is not dialled; using ours");
     return homeUrl;
   }
 
