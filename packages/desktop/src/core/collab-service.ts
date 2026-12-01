@@ -357,6 +357,7 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
     const home = peer.homeRelay();
     return {
       ...(network?.network === undefined ? {} : { network: network.network }),
+      ...(network?.tailscalePort === undefined ? {} : { tailscalePort: network.tailscalePort }),
       home: peer.rendezvousStatus(),
       ...(home.url === undefined ? { issue: home.issue } : { url: home.url }),
       sockets: peer.relaySockets(),

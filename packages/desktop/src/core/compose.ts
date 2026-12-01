@@ -99,7 +99,9 @@ import { disableRemoteOnDisk } from "../remote-idle.js";
 import {
   certificateExpiry,
   obtainCertificate,
+  findTailscaleCli,
   readTailscaleIps,
+  tailnetName,
   tailscaleCliEnv,
   type TailscaleCertDeps,
 } from "../tailscale-cert.js";
@@ -107,6 +109,9 @@ import { createTailnetPeers, probePeerFile } from "../tailnet-peers.js";
 import { disableRelay, enableRelay, readServeStatus, restoreForward } from "../tailnet-guard.js";
 import { applyRemoteFromFile, createRemoteTailnetGuard } from "../tailnet-guard-wiring.js";
 import { createNotifier } from "../notify.js";
+import { startNodeRendezvous } from "@jarvis/rendezvous/node";
+import { tailscalePortOf } from "./collab-relays.js";
+import { createTailscaleRelay, type TailscaleRelayHandle } from "./tailscale-relay.js";
 import { createReviewService } from "../review-service.js";
 import {
   createKeepAwake,
@@ -425,6 +430,8 @@ export type CoreDeps = {
  *  is wrapped by inProcessCoreClient (core-client.ts), the same CoreClient a
  *  socket adapter implements. */
 export type Core = {
+  /** The embedded Tailscale relay: Settings awaits ensure() before setNetwork({network: "tailscale"}). */
+  tailscaleRelay: TailscaleRelayHandle;
   /** Whether this launch created jarvis.yaml — the first-run setup screen. */
   firstRun: boolean;
   /** The settings the desktop app's own Electron objects read, live. */
@@ -2924,6 +2931,31 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   // announced before that have no chat yet, and none are announced before collab.start().
   let peopleChat: ChatService | undefined;
   let peopleFiles: FilesService | undefined;
+  // The embedded relay on the Tailscale address. It runs only while collab.network is
+  // "tailscale"; it is bound before collab.refreshNetwork() is called (once per start,
+  // stop or rebind), so the home relay resolves to a relay that is already listening.
+  const tailscaleRelay = createTailscaleRelay({
+    wanted: () => collabRef?.networkStatus().network === "tailscale",
+    port: () => tailscalePortOf(collabRef ? collabRef.networkStatus() : config.collab),
+    interfaces: () => networkInterfaces(),
+    start: (opts) =>
+      startNodeRendezvous({
+        host: opts.host,
+        port: opts.port,
+        publicHost: opts.publicHost,
+        iceServers: [],
+      }),
+    hostname: async () => {
+      const cli = await findTailscaleCli(tailscaleCertDeps);
+      return cli === undefined ? undefined : tailnetName(tailscaleCertDeps, cli);
+    },
+    onChange: () => {
+      if (collabRef?.networkStatus().network === "tailscale") {
+        void collabRef.refreshNetwork().catch(() => undefined);
+      }
+    },
+    log: (line) => console.error(`[collab] ${line}`),
+  });
   const collab = createCollabService({
     rooms: roomsHost,
     onLink: (link) => {
@@ -2978,8 +3010,8 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
         ? {}
         : { tailscalePort: config.collab.tailscalePort }),
     },
-    // The embedded Tailscale relay is not built yet: tailscale mode reports it as not running.
-    tailscaleRelay: () => undefined,
+    // The embedded Tailscale relay (tailscale-relay.ts): its URL while it runs.
+    tailscaleRelay: () => tailscaleRelay.current(),
     ...(config.collab?.iceLoopbackOnly ? { iceLoopbackOnly: true } : {}),
     // An incoming contact request card: the desktop notification, and an Expo
     // push to paired phones when push is on. The wire PushKind set has no
@@ -3109,6 +3141,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   void collab.start().catch((error: unknown) => {
     console.error(`[collab] start failed: ${errorMessage(error)}`);
   });
+  tailscaleRelay.start();
 
   // Slice-1 M2: contact-facing actions get a line in collab/audit.log (collab-audit.ts).
   const collabAudit = createAuditLog({
@@ -3788,6 +3821,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   }
 
   return {
+    tailscaleRelay,
     firstRun,
     hostConfig: () => ({
       allowPopups: config.browser.allowPopups,
@@ -3846,6 +3880,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       calls.close();
       // In-flight collab work finishes (bounded) before its database closes.
       await peopleFiles?.close();
+      await tailscaleRelay.close();
       await collab.stop();
       roomsAgents?.close();
       roomsRemoteRef.close();

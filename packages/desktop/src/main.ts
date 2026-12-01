@@ -25,6 +25,7 @@ import { windowChrome } from "./window-chrome.js";
 import { rendererSink } from "./broadcast.js";
 import { INVOKE_CHANNELS, preloadChannelArgs, type PushChannels } from "./channels.js";
 import { createCore } from "./core/compose.js";
+import { mergeDisableFeatures, WEBRTC_MDNS_FEATURE } from "./core/tailscale-relay.js";
 import { inProcessCoreClient, type CoreChannel, type CoreClient } from "./core/core-client.js";
 import type { SocketCoreClient } from "./core/socket-core-client.js";
 import { switchableCoreClient } from "./core/switchable-core-client.js";
@@ -109,6 +110,13 @@ if (launchingDaemon) {
     log: (line) => console.error(line),
   });
 }
+
+// Calls across a tailnet need Chromium's real host candidates: with mDNS hiding on, a peer on
+// another machine gets a `.local` name it cannot resolve. Merged with any existing value.
+app.commandLine.appendSwitch(
+  "disable-features",
+  mergeDisableFeatures(app.commandLine.getSwitchValue("disable-features"), WEBRTC_MDNS_FEATURE),
+);
 
 /** The app's window, once there is one: a second instance brings it forward. */
 let focusAppWindow: () => void = () => {};

@@ -55,6 +55,7 @@ function fakeCore() {
   const lifecycle: string[] = [];
 
   const core: Core = {
+    tailscaleRelay: {} as never,
     firstRun: true,
     hostConfig: () => ({ ...config }),
     dispatch: table as DispatchTable,
