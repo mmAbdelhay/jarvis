@@ -8,36 +8,25 @@ part lives in the app.
 
 ## Set it up once
 
-Jarvis never holds a client secret, so it uses GitHub's device flow with an
-OAuth App you register yourself.
+Jarvis ships with its own GitHub app, so you do not register one. Open
+**Settings → Collaboration**, press **Sign in with GitHub** and then choose
+how people reach you (see "How people reach you" below). That is all.
 
-1. On GitHub, go to **Settings → Developer settings → OAuth Apps → New OAuth
-   App**. Any name and homepage URL will do; the callback URL is not used, but
-   the form requires one.
-2. After creating it, tick **Enable Device Flow** on the app's page and save.
-3. Copy the app's **Client ID**. Do not generate a client secret; Jarvis does
-   not use one.
-4. Add the id to `~/.config/jarvis/jarvis.yaml`:
-
-   ```yaml
-   collab:
-     githubClientId: Ov23liXXXXXXXXXXXXXX
-   ```
-
-5. Restart Jarvis. The client id is read once at startup, so a change to it
-   only takes effect after a restart.
-
-Until the id is set, Settings → Collaboration shows "Add collab.githubClientId
-to jarvis.yaml".
+To use your own GitHub OAuth App instead, open the **GitHub app** fold in
+Settings → Collaboration and paste its Client ID (the app needs **Enable
+Device Flow** ticked; do not generate a client secret). Restart Jarvis
+afterwards: the client id is read once at startup. This is optional and
+advanced.
 
 ## Where things are
 
 | What | Where |
 |---|---|
-| Sign in, device key, Do Not Disturb, blocked list | **Settings → Collaboration** |
+| Sign in, how people reach you, device key, Do Not Disturb, blocked list | **Settings → Collaboration** |
+| Your status, copying your device key, Add person, Sign out | the avatar menu (your GitHub photo) at the right of the top bar |
 | Contacts, chat, files, calls, roles, Remove / Block / Unblock | **People** (top route) |
 | Invite link and pasting someone's link | **People → Add person** |
-| Contact requests, proposed edits, agent messages and replies, live-session invitations, missed calls | **Inbox** (the bell in the top bar, ⌘⇧A; People has a "connect requests waiting" link to it; on a paired phone, its own Inbox) |
+| Contact requests, proposed edits, agent messages and replies, live-session invitations, missed calls | **Inbox** (the bell in the top bar, next to History, ⌘⇧A; People has a "connect requests waiting" link to it; on a paired phone, its own Inbox) |
 | The project's room, joining and leaving a contact's rooms | **Workspace → Room** tab |
 | What you sent a contact's agent (and its reply), and a read-only **Share view** of a session or terminal | **People** thread header and thread (the same list is in the profile) |
 | Live co-editing | the strip above the **Editor** tab |
@@ -55,7 +44,7 @@ declines from there too.
 In **Settings → Collaboration**, **Sign in with GitHub** shows a short code.
 Enter it at `github.com/login/device`, approve the app, and Settings shows
 `@your-login`, "Signed in with GitHub · key published and verified", and the
-device key fingerprint with **Copy**. **Sign out** is next to it. The empty
+device key fingerprint with **Copy**. **Sign out** is next to it, and in the avatar menu. The empty
 People view has the same sign-in button.
 
 ### Adding people
@@ -72,8 +61,8 @@ in to add someone.
 
 ### Do Not Disturb and blocking
 
-Do Not Disturb is the status button in the top bar and a switch in Settings →
-Collaboration; they are the same setting. Blocked people are listed in Settings
+Do Not Disturb is the status (Available or Do Not Disturb) in the avatar menu
+and a switch in Settings → Collaboration; they are the same setting. Blocked people are listed in Settings
 → Collaboration with **Unblock**, and in their People profile. Unblocking a
 contact that was active returns them to active; one blocked while pending is
 removed and must invite you again. Unblock does not restore their room access:
@@ -139,7 +128,7 @@ media is peer-to-peer, the contacts you call learn your IP addresses.
   hours. A phone whose bridge drops gets 10 s to reconnect before it drops
   the call's media; when it is back (or returns to the foreground) it re-syncs
   and asks the daemon to re-send any peer connection it missed. A desktop that loses its daemon drops the media at once.
-- **Do not disturb** (the top-bar status, or Settings → Collaboration, on the desktop; the switch on
+- **Do not disturb** (the avatar-menu status, or Settings → Collaboration, on the desktop; the switch on
   the phone's Calls screen) declines every ring as "unavailable".
 - Screen share works on the desktop and on Android. On iOS it needs the
   ReplayKit broadcast extension, which is off by default (`collab.iosScreenShare`):
@@ -159,35 +148,42 @@ media is peer-to-peer, the contacts you call learn your IP addresses.
   build or EAS build before calls work; Expo Go cannot run it. It is pinned to
   124.0.8; moving to 155.x (a new major) needs a native build test first.
 
-## Rendezvous
+## How people reach you
 
-Two Jarvis installs find each other through a small **rendezvous** relay. It
-only passes signed connection messages between mailboxes; the data itself then
-flows directly between the two machines over WebRTC. Without a rendezvous,
-sign-in and invite checking still work, but nothing is delivered to anyone:
-the status line shows "No rendezvous configured".
+Two Jarvis installs find each other through a small **relay**. It only passes
+signed connection messages between mailboxes; the data itself then flows
+directly between the two machines over WebRTC. Each person has their own
+**home relay**. Your invites carry it, and Jarvis reaches each contact through
+the contact's relay, so nobody has to share a server. Choose the method in
+**Settings → Collaboration**:
 
-- **Run the relay** (the Node one) on a machine both people can reach:
+- **Cloudflare relay** (default, recommended). Jarvis deploys a small relay
+  into your own free Cloudflare account. Create an access key (the page links
+  to Cloudflare with the permissions prefilled, named "Jarvis relay"), and
+  paste it once. Jarvis uses it for that one setup and then forgets it: it is
+  never saved. To enable the call fallback (TURN), also add **Realtime: Edit**
+  to the key by hand; without it the relay works and the page says "Call
+  fallback: off". Removing the relay asks for a key again.
+- **Tailscale.** Jarvis runs the relay on this Mac's Tailscale address, port
+  8787, reachable only over Tailscale. Share only this Mac with each person
+  you want to connect. Add the recommended access rule to your tailnet policy
+  (ACL), using this Mac's Tailscale IP; **Copy** it from Settings. Without
+  it, people you share this Mac with can reach every app on it that listens on
+  the network, not just the relay.
+- **Custom relay.** Paste the URL of a relay your team runs
+  (`wss://…/v1/mailbox`; `ws://` only on a LAN or tailnet). To host one, see
+  `packages/rendezvous/README.md`.
 
-  ```
-  pnpm --filter @jarvis/rendezvous build
-  node packages/rendezvous/dist/node-main.js --host 0.0.0.0 --port 8787 --public-host 192.168.1.20:8787
-  ```
+The page shows the state as Connected, Connecting or Offline, or "Another
+Jarvis is using this identity on the rendezvous" (see below). Changing the
+method takes effect at once, with no restart. Your contacts are told your new
+relay, and keep reaching you through the old one for 10 minutes meanwhile.
 
-  `--public-host` is the `host:port` people type into their config; the relay
-  refuses connections whose Host header differs from it. Put TLS in front of it
-  for anything beyond a LAN. A Cloudflare Worker version exists in the package
-  (`src/worker.ts`), but it is only type-checked, not exercised by tests, so
-  treat it as a sketch. See the package README for details.
-- **Point Jarvis at it** in `~/.config/jarvis/jarvis.yaml`, then restart:
+### Upgrading from beta 1
 
-  ```yaml
-  collab:
-    rendezvousUrl: ws://192.168.1.20:8787/v1/mailbox
-  ```
-
-- Settings → Collaboration, under Network, reads Online, Connecting, Offline, or
-  "Another Jarvis is using this identity on the rendezvous" (see below).
+Both people must run beta 2. After switching, existing contacts keep working
+through the old relay for 10 minutes. If a contact was added on beta 1 and you
+cannot reach each other once both have set up relays, re-invite them.
 
 Asking to connect with a pasted invite sends a contact request to its owner, who sees it in the **Inbox** (on the laptop, and on a paired phone in its own Inbox) and approves or declines it.
 A request or answer that cannot be delivered yet (the other person is offline)
@@ -257,7 +253,6 @@ them out rather than showing a dead button:
 - choosing the starting role on an invite
 - "Accept with camera off" on an incoming call
 - a QR code for an invite
-- showing the rendezvous server URL in Settings (only its state is shown)
 - a speaking ring around who is talking in a call
 - the project's name on the incoming-call toast
 - "seen …" for an offline contact

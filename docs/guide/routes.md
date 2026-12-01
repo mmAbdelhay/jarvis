@@ -68,8 +68,12 @@ your approval live in the **Inbox**; People has a footer link to it, and a paire
 phone handles them in its own Inbox. See
 **[Collaboration](collaboration.md)**.
 
-The top bar has a presence stack of who is online, the **Inbox** bell (⌘⇧A,
-Ctrl+Shift+A elsewhere, from anywhere except while a web page tab has the keyboard) and your status (Available or Do Not Disturb).
+The top bar has a presence stack of who is online, the **Inbox** bell next to
+History (⌘⇧A, Ctrl+Shift+A elsewhere, from anywhere except while a web page tab
+has the keyboard) and your avatar. The avatar menu holds your status (Available
+or Do Not Disturb), copying your device key, Add person, Collaboration
+settings, View on GitHub and Sign out. Machine metrics are in a status bar at
+the bottom of the window.
 
 ## Changes
 
@@ -147,7 +151,7 @@ button stays until you restart — restarting is left to you, because it ends
 running sessions.
 
 **Collaboration** is deliberately short: your GitHub identity and device key,
-the rendezvous state, Do Not Disturb and the blocked list. Rooms, chat, calls
+how people reach you (your relay), Do Not Disturb and the blocked list. Rooms, chat, calls
 and live sessions moved to People and Workspace.
 
 Path fields have a **Browse…** button that opens the system's folder or

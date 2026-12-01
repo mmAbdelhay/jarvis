@@ -169,7 +169,7 @@ What Collaboration keeps on this machine, and what it sends out:
   (`device-key.pem`) and the GitHub access token (`github-token.json`), both
   written atomically with mode 0600, plus `~/.config/jarvis/collab.db` (beside `jarvis.yaml`) with your contacts and
   the invites you issued. There is no client secret anywhere; the OAuth App's
-  client id comes from `collab.githubClientId` in `jarvis.yaml`. The optional
+  client id is the built-in Jarvis GitHub app's, or `collab.githubClientId` in `jarvis.yaml` if you set your own. The optional
   `collab.githubApiBase` / `collab.githubLoginBase` keys exist for tests; pointing them elsewhere makes that
   Jarvis trust another server for identity checks, the same trust level as editing `jarvis.yaml`. The test-only
   `collab.iceLoopbackOnly: true` restricts WebRTC candidates to 127.0.0.1 so two test daemons on one machine can
@@ -220,6 +220,33 @@ rendezvous or to a contact.
 When a contact request arrives, the notification text (`@login wants to
 connect`) is also sent through Expo's push service to your paired phones when
 push notifications are enabled, so Expo sees that text.
+
+### Relays
+
+Each person has their own home relay (Cloudflare Worker in their own account,
+an embedded relay on their Tailscale address, or a custom URL), and Jarvis
+reaches a contact through the contact's relay. What is checked:
+
+- **A relay sees only signed signaling envelopes**, never content: the same
+  metadata as "What the rendezvous sees" above, for the people who use that
+  relay. It cannot forge or alter them.
+- **The Cloudflare access key is never stored.** It is held in memory for one
+  setup or removal run and is not written to disk, config, logs, telemetry or
+  error messages. It is not stored in the relay either.
+- **The Tailscale relay binds only to this Mac's Tailscale address**
+  (100.64.0.0/10), never `0.0.0.0`, and stops when Tailscale does. Share only
+  this Mac with the people you connect, and add the recommended access rule;
+  without it, people with access to this Mac can reach everything on it that
+  listens on the network.
+- **A relay named by a stranger** (in an invite or request from someone who is
+  not yet a contact) must be `wss://`. Plain `ws://` relays are used only for
+  your own home and for contacts you have accepted.
+- **Browser tabs** (Workspace and Personal browser pages, their popups and
+  pop-out windows) get the WebRTC policy `default_public_interface_only`, so a
+  hosted page does not see your LAN or tailnet address through WebRTC. The
+  main Jarvis window is unrestricted so calls work.
+- **A paired phone** can see your home relay URL in `collab:status`.
+- **Avatar photos** are fetched from an allowlist of GitHub hosts only.
 
 ### Rooms (partyline) between contacts
 
