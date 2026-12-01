@@ -77,6 +77,33 @@ tag = "v1"
 new_sqlite_classes = ["Gateway", "Mailbox"]
 ```
 
+### Hibernation and the free plan
+
+The Gateway (one Durable Object per connection) uses the WebSocket Hibernation API
+(`state.acceptWebSocket`, `webSocketMessage` / `webSocketClose` / `webSocketError`). Between
+frames the object is evicted while the runtime keeps the socket open, and it is not billed for
+duration. That matters on the Workers Free plan, whose Durable Object allowance is
+**100,000 requests/day** and **13,000 GB-s/day** of duration, billed at 128 MB per awake object:
+13,000 / 0.125 = 104,000 s, about 29 hours of one awake object a day. A socket held awake would
+use up a day's allowance in about one device-day, after which Durable Object calls fail until
+00:00 UTC. Asleep, a socket costs nothing for duration.
+
+What a woken Gateway needs is on the socket (`serializeAttachment`, well under the 16 KiB limit):
+its own name, the host the client signed, and the mailbox once authenticated. The core is
+re-opened in `resume` mode (no new challenge; the count of `limited` replies tolerated before
+4029 restarts from zero). The 10 s auth timeout is a `setTimeout`, which keeps the object awake
+until it is cleared at `ready`; a socket that somehow wakes without having authenticated is
+closed with 4008. Timers cannot run while asleep, so the Worker sends no pings (incoming
+protocol pings are answered by the runtime without waking the object) and, as before, a client
+that hears nothing for 75 s reconnects.
+
+Request budget, roughly: each incoming frame counts 1/20 of a request; a reconnect costs about
+four (the Worker request, the Gateway upgrade, the Mailbox claim, and the release when the old
+socket closes). A connection that is quiet all day reconnects every 75 s, about 1,152 times,
+which is about 4,600 requests, so the free plan carries about 20 always-connected sockets per
+relay. A keep-alive that avoids the reconnect would be a protocol change: a server frame every
+less than 75 s, sent from an alarm.
+
 A Mailbox object persists one thing, the name of the Gateway holding its live socket, so it can
 route after being evicted while idle; its 30 sends/min window is in memory (it restarts on
 eviction). Optional secrets `TURN_KEY_ID` and `TURN_KEY_API_TOKEN` (a Cloudflare Realtime TURN

@@ -32,6 +32,32 @@ function makeCore(clock: { t: number }) {
 }
 
 describe("rendezvous core", () => {
+  it("resume: no challenge, no auth timer, sends straight away, refuses a second auth", async () => {
+    const registry = memoryRegistry();
+    const core = createRendezvousCore({
+      now: () => 0,
+      random: (n) => new Uint8Array(n),
+      verify: async () => true,
+      mailboxOf: () => MBOX,
+      iceServers: async () => [],
+      registry,
+      authTimeoutMs: 5,
+    });
+    const target = fakeConn();
+    registry.claim("b".repeat(32), target.conn);
+    const c = fakeConn();
+    core.open(c.conn, { host: "h", resume: { mbox: MBOX } });
+    expect(c.sent).toEqual([]);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(c.closed()).toBeUndefined();
+    c.msg(JSON.stringify({ t: "send", to: "b".repeat(32), id: "r".repeat(22), env: "e" }));
+    await flush();
+    expect(JSON.parse(c.sent[0] ?? "{}")).toEqual({ t: "sent", id: "r".repeat(22) });
+    expect(JSON.parse(target.sent[0] ?? "{}")).toEqual({ t: "deliver", env: "e", fromMbox: MBOX });
+    c.msg(JSON.stringify({ t: "auth", publicSsh: "key", sig: "good" }));
+    expect(c.closed()?.code).toBe(4400);
+  });
+
   it("rate limit window resets after 60 s of injected time", async () => {
     const clock = { t: 1000 };
     const core = makeCore(clock);

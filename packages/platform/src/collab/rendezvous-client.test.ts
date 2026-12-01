@@ -294,8 +294,14 @@ describe("rendezvous client", () => {
       },
     });
     clients.push(c);
+    const reasons: string[] = [];
+    c.onState((_s, r) => {
+      if (r) reasons.push(r);
+    });
     await until(() => delays.length >= 2);
     expect(Math.min(...delays)).toBeGreaterThanOrEqual(20);
+    expect(reasons).toContain("auth-refused");
+    expect(reasons).not.toContain("connect-failed");
     c.close();
     for (const ws of silent.clients) ws.terminate();
     silent.close();

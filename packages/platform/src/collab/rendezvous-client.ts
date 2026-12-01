@@ -47,6 +47,7 @@ const MAX_ENV_BYTES = 65536;
 /** Largest relay frame accepted: the envelope cap plus JSON framing, with margin. */
 const MAX_INBOUND_BYTES = 128 * 1024;
 const CLOSE_REPLACED = 4001;
+const CLOSE_BAD_AUTH = 4003;
 // Auth / protocol / rate problems: retry only at the slowest cadence.
 const SLOW_CLOSES = new Set([4003, 4008, 4029, 4400]);
 
@@ -190,7 +191,12 @@ export function createRendezvousClient(opts: RendezvousClientOpts): RendezvousCl
         return;
       }
       schedule(SLOW_CLOSES.has(code));
-      setState("offline", authed ? "disconnected" : "connect-failed");
+      // "auth-refused": the relay rejected our signature (4003) before ready. Still retried
+      // slowly like any failure; a one-shot caller (the relay setup's test) can stop on it.
+      setState(
+        "offline",
+        authed ? "disconnected" : code === CLOSE_BAD_AUTH ? "auth-refused" : "connect-failed",
+      );
     });
   }
 

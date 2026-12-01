@@ -14,46 +14,67 @@ import worker, {
 } from "./worker.js";
 
 // The Worker runs only on workerd, so these tests drive the real Gateway and
-// Mailbox classes through fakes of the three runtime pieces they touch:
-// WebSocketPair, Durable Object namespaces (one instance per name, with a
-// storage map that outlives the instance to model eviction), and the
-// Workers-only `webSocket` field on a 101 Response.
+// Mailbox classes through a fake of the runtime pieces they touch:
+// - WebSocketPair and the Hibernation API: a socket accepted by an object
+//   belongs to the runtime; frames and closes are dispatched to the object's
+//   webSocketMessage/webSocketClose, re-creating the object (constructor
+//   again) when it was hibernated, and the socket keeps its attachment;
+// - Durable Object namespaces: one instance per name, with a storage map that
+//   outlives the instance (eviction / hibernation);
+// - the Workers-only `webSocket` field on a 101 Response.
 
 type Frame = Record<string, unknown>;
 const HOST = "jarvis-relay.alice.workers.dev";
 const ID = (n: string) => n.padEnd(22, "_");
 
+type Handlers = {
+  fetch(r: Request): Promise<Response>;
+  webSocketMessage?(ws: CfWebSocket, m: string | ArrayBuffer): Promise<void>;
+  webSocketClose?(ws: CfWebSocket, code: number, reason: string, clean: boolean): Promise<void>;
+};
+type Ctor = new (state: DurableObjectState, env: Env) => Handlers;
+
+/** Server half (held by the runtime for a Durable Object) or client half of a pair. */
 class FakeSocket implements CfWebSocket {
   peer?: FakeSocket;
-  accepted = false;
   closed?: { code?: number; reason?: string };
   readonly received: string[] = [];
-  private readonly listeners = {
-    message: [] as ((ev: { data: unknown }) => void)[],
-    close: [] as (() => void)[],
-  };
-  accept() {
-    this.accepted = true;
-  }
+  attachment: unknown = null;
+  /** For a server half: the object that accepted it, so frames can be dispatched to it. */
+  owner?: { instance(): Handlers };
   send(text: string) {
     if (this.closed) throw new Error("closed");
     this.peer?.received.push(text);
   }
+  /** Server-side close: the client sees it, and (as a real client would) replies with a close. */
   close(code?: number, reason?: string) {
     if (this.closed) return;
     this.closed = { code, reason };
-    for (const s of [this, this.peer]) {
-      if (!s) continue;
-      if (s !== this) s.closed = { code, reason };
-      for (const cb of s.listeners.close) cb();
+    const peer = this.peer;
+    if (peer && !peer.closed) peer.closed = { code, reason };
+    const owner = this.owner;
+    if (owner) {
+      queueMicrotask(() => void owner.instance().webSocketClose?.(this, code ?? 1005, "", true));
     }
   }
-  addEventListener(type: "message" | "close", cb: never) {
-    (this.listeners[type] as unknown[]).push(cb);
+  serializeAttachment(value: unknown) {
+    this.attachment = structuredClone(value);
   }
-  /** Client side: deliver `text` to the server half. */
-  deliver(data: unknown) {
-    for (const cb of this.peer?.listeners.message ?? []) cb({ data });
+  deserializeAttachment() {
+    return structuredClone(this.attachment);
+  }
+  /** Client side: one text (or binary) frame to the server object. */
+  deliver(data: string | ArrayBuffer) {
+    const server = this.peer;
+    if (!server?.owner || this.closed) return;
+    void server.owner.instance().webSocketMessage?.(server, data);
+  }
+  /** Client side: the client closes the connection. */
+  hangUp(code = 1000) {
+    const server = this.peer;
+    this.closed = { code };
+    if (server && !server.closed) server.closed = { code };
+    if (server?.owner) void server.owner.instance().webSocketClose?.(server, code, "", true);
   }
 }
 
@@ -78,61 +99,76 @@ class WorkerResponse extends NativeResponse {
   }
 }
 
-type Ctor = new (state: DurableObjectState, env: Env) => { fetch(r: Request): Promise<Response> };
-
 function namespace(Class: Ctor, envRef: () => Env) {
-  const instances = new Map<string, InstanceType<Ctor>>();
+  const instances = new Map<string, Handlers>();
   const storages = new Map<string, Map<string, unknown>>();
-  const ns: DurableObjectNamespace & { evict(name: string): void; instances: typeof instances } = {
-    instances,
-    idFromName: (name) => name,
-    get: (id) => ({
-      fetch: async (request: Request) => {
-        const name = id as string;
-        let inst = instances.get(name);
-        if (!inst) {
-          let store = storages.get(name);
-          if (!store) {
-            store = new Map();
-            storages.set(name, store);
-          }
-          const s = store;
-          inst = new Class(
-            {
-              id: name,
-              storage: {
-                get: async <T>(k: string) => s.get(k) as T | undefined,
-                put: async <T>(k: string, v: T) => {
-                  s.set(k, v);
-                },
-                delete: async (k: string) => s.delete(k),
-              },
-            },
-            envRef(),
-          );
-          instances.set(name, inst);
-        }
-        return inst.fetch(request);
+  const sockets = new Map<string, FakeSocket[]>();
+  let constructed = 0;
+  const instance = (name: string): Handlers => {
+    let inst = instances.get(name);
+    if (inst) return inst;
+    let store = storages.get(name);
+    if (!store) {
+      store = new Map();
+      storages.set(name, store);
+    }
+    const s = store;
+    constructed += 1;
+    inst = new Class(
+      {
+        id: name,
+        storage: {
+          get: async <T>(k: string) => s.get(k) as T | undefined,
+          put: async <T>(k: string, v: T) => {
+            s.set(k, v);
+          },
+          delete: async (k: string) => s.delete(k),
+        },
+        acceptWebSocket: (ws) => {
+          const fake = ws as FakeSocket;
+          fake.owner = { instance: () => instance(name) };
+          sockets.set(name, [...(sockets.get(name) ?? []), fake]);
+        },
+        getWebSockets: () => (sockets.get(name) ?? []).filter((w) => !w.closed),
       },
-    }),
-    /** Drops the in-memory instance; its storage survives (Durable Object eviction). */
+      envRef(),
+    );
+    instances.set(name, inst);
+    return inst;
+  };
+  const ns: DurableObjectNamespace & {
+    evict(name: string): void;
+    hibernateAll(): void;
+    constructed(): number;
+  } = {
+    idFromName: (name) => name,
+    get: (id) => ({ fetch: (request: Request) => instance(id as string).fetch(request) }),
+    /** Drops the in-memory instance; its storage and accepted sockets survive. */
     evict: (name) => instances.delete(name),
+    hibernateAll: () => instances.clear(),
+    constructed: () => constructed,
   };
   return ns;
 }
+
+const tick = () => new Promise((r) => setTimeout(r, 5));
 
 class Client {
   constructor(readonly sock: FakeSocket) {}
   frames(): Frame[] {
     return this.sock.received.map((t) => JSON.parse(t) as Frame);
   }
-  async frame(t: string): Promise<Frame> {
+  async frame(t: string, nth = 1): Promise<Frame> {
     for (let i = 0; i < 100; i++) {
-      const f = this.frames().find((x) => x.t === t);
+      const f = this.frames().filter((x) => x.t === t)[nth - 1];
       if (f) return f;
-      await new Promise((r) => setTimeout(r, 5));
+      await tick();
     }
     throw new Error(`no ${t} frame`);
+  }
+  async closedWith(): Promise<number | undefined> {
+    for (let i = 0; i < 100 && !this.sock.closed; i++) await tick();
+    return this.sock.closed?.code;
   }
   send(frame: Frame) {
     this.sock.deliver(JSON.stringify(frame));
@@ -180,6 +216,14 @@ describe("Cloudflare Worker relay (fakes)", () => {
     return c;
   }
 
+  async function pair(): Promise<{ a: Client; b: Client; bMbox: string; aMbox: string }> {
+    const a = await login(keyA);
+    const b = await login(keyB);
+    const aMbox = (await a.frame("ready")).mbox as string;
+    const bMbox = (await b.frame("ready")).mbox as string;
+    return { a, b, aMbox, bMbox };
+  }
+
   it("answers 404 off the mailbox path and 426 without an upgrade", async () => {
     expect((await open("/")).status).toBe(404);
     expect((await open("/v1/mailbox", "")).status).toBe(426);
@@ -201,15 +245,19 @@ describe("Cloudflare Worker relay (fakes)", () => {
       publicSsh: keyA.publicSsh,
       sig: keyA.sign(`jarvis-rdv-v1\nevil.example\n${ch.nonce as string}`),
     });
-    for (let i = 0; i < 100 && !c.sock.closed; i++) await new Promise((r) => setTimeout(r, 5));
-    expect(c.sock.closed?.code).toBe(4003);
+    expect(await c.closedWith()).toBe(4003);
+  });
+
+  it("closes a binary frame with 4400", async () => {
+    const res = (await open()) as WorkerResponse;
+    const c = new Client(res.webSocket as FakeSocket);
+    await c.frame("challenge");
+    c.sock.deliver(new ArrayBuffer(4));
+    expect(await c.closedWith()).toBe(4400);
   });
 
   it("routes a send from one mailbox to another, and answers offline for an absent one", async () => {
-    const a = await login(keyA);
-    const b = await login(keyB);
-    await a.frame("ready");
-    const bMbox = (await b.frame("ready")).mbox as string;
+    const { a, b, bMbox } = await pair();
     a.send({ t: "send", to: bMbox, id: ID("one"), env: { hello: 1 } });
     expect(await a.frame("sent")).toEqual({ t: "sent", id: ID("one") });
     const got = await b.frame("deliver");
@@ -219,14 +267,38 @@ describe("Cloudflare Worker relay (fakes)", () => {
   });
 
   it("still routes after the target's Mailbox object was evicted from memory", async () => {
-    const a = await login(keyA);
-    const b = await login(keyB);
-    await a.frame("ready");
-    const bMbox = (await b.frame("ready")).mbox as string;
+    const { a, b, bMbox } = await pair();
     env.MAILBOX.evict(bMbox);
     a.send({ t: "send", to: bMbox, id: ID("ev"), env: "x" });
     expect(await a.frame("sent")).toEqual({ t: "sent", id: ID("ev") });
     expect((await b.frame("deliver")).env).toBe("x");
+  });
+
+  it("keeps a session across hibernation: both Gateways and all Mailboxes asleep mid-session", async () => {
+    const { a, b, aMbox, bMbox } = await pair();
+    const before = env.GATEWAY.constructed();
+    env.GATEWAY.hibernateAll();
+    env.MAILBOX.hibernateAll();
+    // A's frame wakes A's Gateway; the delivery wakes B's through the Mailbox.
+    a.send({ t: "send", to: bMbox, id: ID("wake1"), env: "hello" });
+    expect(await a.frame("sent")).toEqual({ t: "sent", id: ID("wake1") });
+    expect((await b.frame("deliver")).env).toBe("hello");
+    expect(env.GATEWAY.constructed()).toBe(before + 2);
+    // And the other way, after sleeping again.
+    env.GATEWAY.hibernateAll();
+    b.send({ t: "send", to: aMbox, id: ID("wake2"), env: "back" });
+    expect(await b.frame("sent")).toEqual({ t: "sent", id: ID("wake2") });
+    expect((await a.frame("deliver")).fromMbox).toBe(bMbox);
+    // No second challenge or ready was sent on wake.
+    expect(a.frames().filter((f) => f.t === "challenge" || f.t === "ready")).toHaveLength(2);
+    expect(a.sock.closed).toBeUndefined();
+  });
+
+  it("still validates frames after a wake (a malformed send closes with 4400)", async () => {
+    const { a } = await pair();
+    env.GATEWAY.hibernateAll();
+    a.send({ t: "send", to: "not-a-mailbox", id: ID("bad"), env: 1 });
+    expect(await a.closedWith()).toBe(4400);
   });
 
   it("kicks the older socket of the same mailbox with 4001", async () => {
@@ -238,14 +310,57 @@ describe("Cloudflare Worker relay (fakes)", () => {
     expect(second.sock.closed).toBeUndefined();
   });
 
-  it("forgets the live gateway when its socket closes", async () => {
-    const a = await login(keyA);
+  it("kicks a hibernated older socket with 4001, and routes to the new one", async () => {
+    const first = await login(keyA);
+    await first.frame("ready");
+    env.GATEWAY.hibernateAll();
+    env.MAILBOX.hibernateAll();
+    const second = await login(keyA);
+    const aMbox = (await second.frame("ready")).mbox as string;
+    expect(await first.closedWith()).toBe(4001);
     const b = await login(keyB);
-    await a.frame("ready");
-    const bMbox = (await b.frame("ready")).mbox as string;
-    b.sock.close(1000, "bye");
+    await b.frame("ready");
+    b.send({ t: "send", to: aMbox, id: ID("new"), env: "n" });
+    expect(await b.frame("sent")).toEqual({ t: "sent", id: ID("new") });
+    expect((await second.frame("deliver")).env).toBe("n");
+    expect(first.frames().some((f) => f.t === "deliver")).toBe(false);
+  });
+
+  it("forgets the live gateway when its socket closes", async () => {
+    const { a, b, bMbox } = await pair();
+    b.sock.hangUp(1000);
+    await tick();
     a.send({ t: "send", to: bMbox, id: ID("gone"), env: "x" });
     expect(await a.frame("offline")).toEqual({ t: "offline", id: ID("gone") });
+  });
+
+  it("forgets the live gateway when a hibernated socket closes", async () => {
+    const { a, b, bMbox } = await pair();
+    env.GATEWAY.hibernateAll();
+    env.MAILBOX.hibernateAll();
+    b.sock.hangUp(1001);
+    await tick();
+    a.send({ t: "send", to: bMbox, id: ID("gone2"), env: "x" });
+    expect(await a.frame("offline")).toEqual({ t: "offline", id: ID("gone2") });
+  });
+
+  it("records the gateway name, host and mailbox on the socket for waking", async () => {
+    const { b, bMbox } = await pair();
+    const server = b.sock.peer as FakeSocket;
+    expect(server.deserializeAttachment()).toEqual({
+      self: expect.any(String),
+      host: HOST,
+      mbox: bMbox,
+    });
+  });
+
+  it("closes a socket that wakes without having authenticated, with 4008", async () => {
+    const res = (await open()) as WorkerResponse;
+    const c = new Client(res.webSocket as FakeSocket);
+    await c.frame("challenge");
+    env.GATEWAY.hibernateAll(); // the auth timer keeps a real object awake; model a crash
+    c.send({ t: "auth", publicSsh: keyA.publicSsh, sig: "x" });
+    expect(await c.closedWith()).toBe(4008);
   });
 });
 

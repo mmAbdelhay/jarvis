@@ -253,6 +253,30 @@ describe("setupCloudflareRelay — happy path", () => {
     expect(result?.relayUrl).toBe("wss://jarvis-relay.alice-jarvis.workers.dev/v1/mailbox");
   });
 
+  it.each([
+    ["a server error", fail(500, 10013, "internal")],
+    ["a rate limit", fail(429, 971, "Please wait")],
+    ["a non-JSON answer", { status: 502, raw: "<html>bad gateway</html>" }],
+  ] as [string, Reply][])(
+    "never creates (renames) a subdomain when the lookup fails with %s",
+    async (_n, reply) => {
+      const cf = fakeCloudflare({ [`GET /accounts/${ACC}/workers/subdomain`]: reply });
+      const { error } = await run(cf);
+      expectError(error, "deployed", "network");
+      expect(cf.list()).not.toContain(`PUT /accounts/${ACC}/workers/subdomain`);
+      expect(cf.list().at(-1)).toBe(`GET /accounts/${ACC}/workers/subdomain`);
+    },
+  );
+
+  it("creates a subdomain when the lookup succeeds with none", async () => {
+    const cf = fakeCloudflare({
+      [`GET /accounts/${ACC}/workers/subdomain`]: ok({ subdomain: "" }),
+      [`PUT /accounts/${ACC}/workers/subdomain`]: (c) => ok(JSON.parse(c.init.body as string)),
+    });
+    const { result } = await run(cf);
+    expect(result?.subdomain).toBe("alice");
+  });
+
   it("accepts an account-owned key that does not verify as a user key", async () => {
     const cf = fakeCloudflare({ "GET /user/tokens/verify": fail(401, 1000, "Invalid API Token") });
     const { error, result } = await run(cf);
@@ -294,6 +318,13 @@ describe("setupCloudflareRelay — several accounts", () => {
       expect(cf.list()).toHaveLength(2);
       expect(events.at(-1)).toEqual({ step: "forgot-key", state: "done" });
     }
+  });
+
+  it("fails as no-account when the given account id is not one the key sees", async () => {
+    const cf = fakeCloudflare(two);
+    const { error } = await run(cf, { accountId: "elsewhere" });
+    const e = expectError(error, "checked-key", "no-account");
+    expect(e.extra.accounts?.map((a) => a.id)).toEqual([ACC, "acc-b"]);
   });
 
   it("uses a given account id on a re-run", async () => {
@@ -523,6 +554,41 @@ describe("removeCloudflareRelay", () => {
     expectNoSecrets(events);
   });
 
+  it("fails when one account could not be looked at and the others do not have the relay", async () => {
+    const cf = fakeCloudflare({
+      "GET /accounts?per_page=50": ok([
+        { id: ACC, name: "Alice" },
+        { id: "acc-b", name: "Work" },
+      ]),
+      [`GET /accounts/${ACC}/workers/scripts`]: ok([]),
+      "GET /accounts/acc-b/workers/scripts": fail(500, 10013, "internal"),
+    });
+    let error: unknown;
+    await removeCloudflareRelay({ token: TOKEN, fetch: cf.fetch }).catch((e) => {
+      error = e;
+    });
+    expectError(error, "removed", "remove-failed");
+  });
+
+  it("with several accounts and no script, still removes our TURN keys in each", async () => {
+    const cf = fakeCloudflare({
+      "GET /accounts?per_page=50": ok([
+        { id: ACC, name: "Alice" },
+        { id: "acc-b", name: "Work" },
+      ]),
+      "GET /accounts/acc-b/workers/scripts": ok([]),
+      [`GET /accounts/${ACC}/calls/turn_keys`]: ok([{ uid: "k1", name: "jarvis-relay" }]),
+      [`DELETE /accounts/${ACC}/calls/turn_keys/k1`]: ok(null),
+      "GET /accounts/acc-b/calls/turn_keys": fail(403, 10000, "Authentication error"),
+    });
+    const out = await removeCloudflareRelay({ token: TOKEN, fetch: cf.fetch });
+    expect(out).toEqual({
+      scriptRemoved: false,
+      turnKeysRemoved: 1,
+      turnLeft: "10000: Authentication error",
+    });
+  });
+
   it("finds the account holding the relay among several", async () => {
     const cf = fakeCloudflare({
       "GET /accounts?per_page=50": ok([
@@ -674,6 +740,21 @@ describe("rendezvousProbe", () => {
     step({ state: "connecting" }, 31_000);
     step({ state: "ready" }, 31_080);
     expect(await pending).toEqual({ latencyMs: 80 });
+  });
+
+  it("fails fast when the relay refuses the signature (auth-refused)", async () => {
+    let closed = false;
+    const client = {
+      state: () => ({ state: "offline" as const, reason: "auth-refused" }),
+      onState: () => () => {},
+      close: () => {
+        closed = true;
+      },
+    } as unknown as RendezvousClient;
+    await expect(
+      rendezvousProbe({ timeoutMs: 60_000, createClient: () => client })("wss://x/v1/mailbox", key),
+    ).rejects.toThrow("auth-refused");
+    expect(closed).toBe(true);
   });
 
   it("rejects after the timeout and closes the client", async () => {
