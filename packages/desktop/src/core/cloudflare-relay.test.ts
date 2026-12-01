@@ -421,6 +421,30 @@ describe("setupCloudflareRelay — failures", () => {
   });
 });
 
+describe("setupCloudflareRelay — the pasted key", () => {
+  it("trims whitespace and a trailing line break before use", async () => {
+    const cf = fakeCloudflare();
+    const { error } = await run(cf, { token: `  ${TOKEN}\n` });
+    expect(error).toBeUndefined();
+    for (const c of cf.calls) {
+      expect((c.init.headers as Record<string, string>).authorization).toBe(`Bearer ${TOKEN}`);
+    }
+  });
+
+  it.each([
+    ["empty", "  \n"],
+    ["inner line break", `${TOKEN}\nsecond-line`],
+    ["non-ASCII", `${TOKEN}é`],
+  ])("refuses a %s key as bad-key before any request", async (_n, token) => {
+    const cf = fakeCloudflare();
+    const { error, events } = await run(cf, { token });
+    expectError(error, "checked-key", "bad-key");
+    expect(cf.calls).toHaveLength(0);
+    expectNoSecrets(events);
+    expect(events.at(-1)).toEqual({ step: "forgot-key", state: "done" });
+  });
+});
+
 describe("setupCloudflareRelay — TURN refused", () => {
   it.each([
     [
@@ -541,6 +565,34 @@ describe("removeCloudflareRelay", () => {
     expectError(error, "removed", "no-permission");
   });
 
+  it("fails instead of reporting 'nothing there' when no account's Workers could be listed", async () => {
+    const cf = fakeCloudflare({
+      "GET /accounts?per_page=50": ok([
+        { id: ACC, name: "Alice" },
+        { id: "acc-b", name: "Work" },
+      ]),
+      [`GET /accounts/${ACC}/workers/scripts`]: fail(403, 10000, "Authentication error"),
+      "GET /accounts/acc-b/workers/scripts": fail(403, 10000, "Authentication error"),
+    });
+    let error: unknown;
+    await removeCloudflareRelay({ token: TOKEN, fetch: cf.fetch }).catch((e) => {
+      error = e;
+    });
+    expectError(error, "removed", "no-permission");
+    expect(cf.list().some((c) => c.startsWith("DELETE"))).toBe(false);
+  });
+
+  it("fails when the given account is not one the key can see", async () => {
+    const cf = fakeCloudflare();
+    let error: unknown;
+    await removeCloudflareRelay({ token: TOKEN, fetch: cf.fetch, accountId: "elsewhere" }).catch(
+      (e) => {
+        error = e;
+      },
+    );
+    expectError(error, "checked-key", "no-account");
+  });
+
   it("fails at checked-key with a bad key", async () => {
     const cf = fakeCloudflare({
       "GET /user/tokens/verify": fail(401, 1000, "Invalid API Token"),
@@ -595,6 +647,33 @@ describe("rendezvousProbe", () => {
     } finally {
       await server.close();
     }
+  });
+
+  it("measures only the attempt that succeeded, not the reconnect wait", async () => {
+    let t = 0;
+    let state: { state: "connecting" | "ready" | "offline"; reason?: string } = {
+      state: "connecting",
+    };
+    let notify = () => {};
+    const client = {
+      state: () => state,
+      onState: (cb: () => void) => {
+        notify = cb;
+        return () => {};
+      },
+      close: () => {},
+    } as unknown as RendezvousClient;
+    const probe = rendezvousProbe({ timeoutMs: 5000, createClient: () => client, now: () => t });
+    const pending = probe("wss://x/v1/mailbox", key);
+    const step = (s: typeof state, at: number) => {
+      t = at;
+      state = s;
+      notify();
+    };
+    step({ state: "offline", reason: "connect-failed" }, 30_000);
+    step({ state: "connecting" }, 31_000);
+    step({ state: "ready" }, 31_080);
+    expect(await pending).toEqual({ latencyMs: 80 });
   });
 
   it("rejects after the timeout and closes the client", async () => {
