@@ -98,13 +98,16 @@
     </div>
     <hr class="account-sep" role="none" />
     <div id="account-status-label" class="account-lbl" role="none">Status</div>
+    <fieldset class="account-group" aria-labelledby="account-status-label">
     <button id="account-available" class="account-mi" type="button" role="menuitemradio" aria-checked="true" tabindex="-1"><span class="account-sd account-sd--available" aria-hidden="true"></span><span id="account-available-label">Available</span><svg class="account-check" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><path d="M5 12l5 5L20 7"></path></svg></button>
     <button id="account-dnd" class="account-mi" type="button" role="menuitemradio" aria-checked="false" tabindex="-1"><span class="account-sd account-sd--dnd" aria-hidden="true"></span><span id="account-dnd-label">Do Not Disturb</span><span id="account-dnd-hint" class="account-k">no ringing</span><svg class="account-check" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><path d="M5 12l5 5L20 7"></path></svg></button>
+    </fieldset>
     <hr class="account-sep" role="none" />
     <div id="account-key-label" class="account-lbl" role="none">Device key</div>
     <div class="account-fprow" role="none">
       <code id="account-fp" class="account-fp"></code>
       <button id="account-copy-key" class="account-copy" type="button" role="menuitem" tabindex="-1">Copy</button>
+      <span id="account-copy-status" class="sr-only" role="status" aria-live="polite"></span>
     </div>
     <hr class="account-sep" role="none" />
     <button id="account-add-person" class="account-mi" type="button" role="menuitem" tabindex="-1"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="9" cy="8" r="4"></circle><path d="M2 21a7 7 0 0 1 14 0M17 11h6M20 8v6"></path></svg><span id="account-add-person-label">Add person</span></button>

@@ -3,7 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TailnetMachine, TailnetPeers } from "@jarvis/wire";
 import type { MachineViewState } from "../src/machine-views.js";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
-import { MACHINE_POLL_MS, initMachineSwitcher } from "./machine-switcher.js";
+import {
+  MACHINE_POLL_MS,
+  holdMachineView,
+  initMachineSwitcher,
+  resetMachineHolds,
+} from "./machine-switcher.js";
 import { TOPBAR_COLLAPSE_ORDER } from "./topbar-fit.js";
 
 const en = PRIMARY_LANGUAGE;
@@ -67,6 +72,7 @@ async function openMenu(): Promise<void> {
 
 describe("the topbar machine switcher", () => {
   beforeEach(() => {
+    resetMachineHolds();
     layout();
   });
   afterEach(() => {
@@ -411,5 +417,82 @@ describe("the topbar machine switcher", () => {
     const { api } = fakeApi({ state: "ok", machines: [] });
     await expect(initMachineSwitcher(api)).resolves.toBeUndefined();
     expect(api.onMachineState).not.toHaveBeenCalled();
+  });
+});
+
+describe("another machine's view, the status bar and menus over it", () => {
+  beforeEach(() => {
+    resetMachineHolds();
+    layout();
+  });
+
+  async function showStudio() {
+    const { api } = fakeApi({ state: "ok", machines: [machine()] });
+    await initMachineSwitcher(api);
+    await openMenu();
+    items()[1]?.click();
+    await flush();
+    return api;
+  }
+
+  it("ends the view at the status bar's top, and re-reports when the bar resizes", async () => {
+    const observers: (() => void)[] = [];
+    const original = window.ResizeObserver;
+    window.ResizeObserver = class {
+      constructor(cb: () => void) {
+        observers.push(cb);
+      }
+      observe(): void {}
+      disconnect(): void {}
+      unobserve(): void {}
+    } as unknown as typeof ResizeObserver;
+    try {
+      document.body.insertAdjacentHTML("beforeend", '<section id="statusbar"></section>');
+      const bar = document.getElementById("statusbar") as HTMLElement;
+      let rect = { top: window.innerHeight - 28, height: 28 };
+      bar.getBoundingClientRect = () => rect as DOMRect;
+      const topbar = document.querySelector(".topbar") as HTMLElement;
+      topbar.getBoundingClientRect = () => ({ bottom: 48 }) as DOMRect;
+      const api = await showStudio();
+      expect(api.setMachineBounds).toHaveBeenLastCalledWith(
+        expect.objectContaining({ y: 48, height: window.innerHeight - 28 - 48 }),
+      );
+      expect(stage().style.top).toBe("48px");
+      expect(stage().style.bottom).toBe("28px");
+
+      // Page full screen hides the bar: the view takes the full height again.
+      rect = { top: 0, height: 0 };
+      for (const cb of observers) cb();
+      expect(api.setMachineBounds).toHaveBeenLastCalledWith(
+        expect.objectContaining({ y: 48, height: window.innerHeight - 48 }),
+      );
+    } finally {
+      window.ResizeObserver = original;
+    }
+  });
+
+  it("a named hold (the account menu) hides the shown machine and the last release reshows it", async () => {
+    const api = await showStudio();
+    api.showMachine.mockClear();
+    holdMachineView("account-menu", true);
+    expect(api.showLocalMachine).toHaveBeenCalledTimes(1);
+    holdMachineView("other", true);
+    holdMachineView("account-menu", false);
+    expect(api.showMachine).not.toHaveBeenCalled();
+    holdMachineView("other", false);
+    expect(api.showMachine).toHaveBeenCalledWith({
+      name: "studio.tail1234.ts.net",
+      webPort: 7718,
+      v: 1,
+    });
+  });
+
+  it("a hold does nothing while this machine is shown", async () => {
+    const { api } = fakeApi({ state: "ok", machines: [machine()] });
+    await initMachineSwitcher(api);
+    holdMachineView("account-menu", true);
+    holdMachineView("account-menu", false);
+    expect(api.showLocalMachine).not.toHaveBeenCalled();
+    expect(api.showMachine).not.toHaveBeenCalled();
   });
 });

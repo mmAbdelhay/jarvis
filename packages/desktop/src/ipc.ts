@@ -1234,6 +1234,9 @@ export type RendererApi = {
   collabSignIn(): Promise<CollabStatus>;
   collabCancelSignIn(): Promise<void>;
   collabSignOut(): Promise<void>;
+  /** My GitHub photo as a data: URL (fetched and cached by main, collab-avatar.ts), or
+   *  undefined when signed out, offline with nothing cached, or anything about it is off. */
+  collabMyAvatar(): Promise<string | undefined>;
   collabCreateInvite(opts: { ttlDays?: number }): Promise<{ uri: string; exp: number }>;
   collabPreviewInvite(input: { uri: string }): Promise<InvitePreview>;
   collabAcceptInvite(input: { uri: string }): Promise<AcceptResult>;

@@ -300,6 +300,8 @@ export const CHANNEL_POLICY = {
   "collab:signIn": "desktop-only",
   "collab:cancelSignIn": "desktop-only",
   "collab:signOut": "desktop-only",
+  // My own photo for the laptop's top bar: main fetches it over the network (collab-avatar.ts).
+  "collab:myAvatar": "desktop-only",
   "collab:createInvite": "desktop-only",
   "collab:previewInvite": "remote",
   "collab:acceptInvite": "remote",

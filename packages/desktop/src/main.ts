@@ -1,5 +1,6 @@
 import { attachFromRenderer } from "./agent-attach-ipc.js";
 import { spawn } from "node:child_process";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -45,6 +46,7 @@ import { createFileHandles, rendererArgs } from "./file-handles.js";
 import { coeditExtensionPath, partylineBundlePath } from "./partyline-bundle.js";
 import { createPowerBlocker } from "./keep-awake.js";
 import { createElectronScreenshots } from "./electron-screenshot.js";
+import { avatarTestOrigin, createAvatarCache } from "./collab-avatar.js";
 import {
   countRunning,
   createUpdater,
@@ -831,6 +833,19 @@ app.whenReady().then(async () => {
     app.on("will-quit", () => updater.stop());
     replayStateOnLoad(window.webContents, updater, (state) => local("update:state", state));
 
+    // My GitHub photo for the top bar (collab-avatar.ts): the renderer's CSP stays data:-only.
+    const avatars = createAvatarCache({
+      fetch: (url, init) => session.defaultSession.fetch(url, init),
+      files: {
+        read: (path) => readFile(path, "utf8"),
+        write: (path, data) => writeFile(path, data, { mode: 0o600 }),
+        mkdir: async (path) => {
+          await mkdir(path, { recursive: true });
+        },
+      },
+      dir: join(app.getPath("userData"), "collab-avatars"),
+      testOrigin: avatarTestOrigin(process.env, app.isPackaged),
+    });
     registerDesktopOnly({
       handle: (channel, listener) => ipcMain.handle(channel, listener),
       window,
@@ -876,6 +891,15 @@ app.whenReady().then(async () => {
         stopNow: () => settle(() => mode.stopNow()),
       },
       callMedia,
+      myAvatar: async () => {
+        const status = (await client.invoke("collab:status", [])) as {
+          state?: unknown;
+          avatarUrl?: unknown;
+        };
+        return status.state === "signed-in" && typeof status.avatarUrl === "string"
+          ? avatars.get(status.avatarUrl)
+          : undefined;
+      },
     });
     views.onDevToolsClosed((tabId) => local("workspace:devtoolsClosed", tabId));
 

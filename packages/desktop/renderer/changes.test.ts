@@ -282,6 +282,7 @@ function stubJarvis(overrides: Partial<RendererApi>): RendererApi {
     collabSignIn: vi.fn(async () => ({ state: "unconfigured" as const })),
     collabCancelSignIn: vi.fn(async () => {}),
     collabSignOut: vi.fn(async () => {}),
+    collabMyAvatar: vi.fn(async () => undefined),
     collabCreateInvite: vi.fn(async () => ({ uri: "", exp: 0 })),
     collabPreviewInvite: vi.fn(async () => ({ ok: false as const, reason: "malformed" as const })),
     collabAcceptInvite: vi.fn(async () => ({ ok: false as const, reason: "malformed" as const })),

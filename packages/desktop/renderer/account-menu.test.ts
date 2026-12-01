@@ -14,6 +14,7 @@ import {
   shortFingerprint,
 } from "./account-menu.js";
 import { announceDnd } from "./dnd.js";
+import { MESSAGES } from "../src/messages.js";
 
 const html = readFileSync("packages/desktop/renderer/index.html", "utf8");
 const topbar = html.match(/<div class="topbar">[\s\S]*?\n {2}<\/div>/)?.[0] ?? "";
@@ -52,6 +53,7 @@ function build(status: unknown = SIGNED_IN) {
       handlers.call = cb;
     }),
     plansOpenLink: vi.fn(async () => undefined),
+    collabMyAvatar: vi.fn(async (): Promise<string | undefined> => undefined),
   };
   const opts = { onAddPerson: vi.fn(), onOpenSettings: vi.fn(), language: "en" as const };
   return { api, handlers, opts };
@@ -271,6 +273,35 @@ describe("the account menu", () => {
     await flush();
     expect(writeText).toHaveBeenCalledWith(SIGNED_IN.fp);
     expect($("account-copy-key").textContent).toBe("Copied");
+    // Announced, since a button's own text change is not.
+    expect($("account-copy-status").textContent).toBe("Copied");
+    expect($("account-copy-status").getAttribute("aria-live")).toBe("polite");
+  });
+
+  it("Tab closes it and hands focus back to the avatar, so Tab carries on from there", async () => {
+    await mounted();
+    $("account-button").click();
+    key($("account-menu"), "Tab");
+    expect($("account-menu").hidden).toBe(true);
+    expect(document.activeElement?.id).toBe("account-button");
+    expect(holds.calls.at(-1)).toEqual([ACCOUNT_MENU_HOLD, false]);
+  });
+
+  it("Esc closes it even when focus has left the menu", async () => {
+    await mounted();
+    $("account-button").click();
+    (document.activeElement as HTMLElement).blur();
+    key(document.body, "Escape");
+    expect($("account-menu").hidden).toBe(true);
+    expect(document.activeElement?.id).toBe("account-button");
+  });
+
+  it("groups the status radios under their label", async () => {
+    const group = $("account-available").parentElement as HTMLElement;
+    // A fieldset: the group role, natively.
+    expect(group.tagName).toBe("FIELDSET");
+    expect(group.getAttribute("aria-labelledby")).toBe("account-status-label");
+    expect(group.contains($("account-dnd"))).toBe(true);
   });
 });
 
@@ -333,5 +364,74 @@ describe("helpers", () => {
     expect(githubProfileUrl("alice-b")).toBe("https://github.com/alice-b");
     expect(githubProfileUrl("../evil")).toBeUndefined();
     expect(githubProfileUrl("a b")).toBeUndefined();
+  });
+});
+
+describe("my GitHub photo", () => {
+  const PHOTO = "data:image/png;base64,iVBORw0KGgo=";
+
+  it("asks main once per avatarUrl and lays the photo over the initials in both avatars", async () => {
+    const { api, handlers, opts } = build();
+    api.collabMyAvatar.mockResolvedValue(PHOTO);
+    mountAccountMenu(api as never, opts);
+    await flush();
+    for (const id of ["account-avatar", "account-menu-avatar"]) {
+      const art = $(id).querySelector(".collab-av") as HTMLElement;
+      const img = art.querySelector("img") as HTMLImageElement;
+      expect(img.getAttribute("src")).toBe(PHOTO);
+      expect(img.alt).toBe("");
+      // The initials stay underneath as the fallback.
+      expect(art.textContent).toBe("A");
+    }
+    handlers.collab?.(SIGNED_IN);
+    await flush();
+    expect(api.collabMyAvatar).toHaveBeenCalledTimes(1);
+    handlers.collab?.({ ...SIGNED_IN, avatarUrl: "https://avatars.githubusercontent.com/u/2" });
+    await flush();
+    expect(api.collabMyAvatar).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the initials when there is no photo, or it is not a data: image", async () => {
+    for (const answer of [
+      undefined,
+      "https://avatars.githubusercontent.com/u/1",
+      "data:image/svg+xml;base64,PHN2Zz4=",
+    ]) {
+      document.body.innerHTML = `<div id="app">${topbar}${menuMarkup}</div>`;
+      const { api, opts } = build();
+      api.collabMyAvatar.mockResolvedValue(answer);
+      mountAccountMenu(api as never, opts);
+      await flush();
+      expect($("account-avatar").querySelector("img"), String(answer)).toBeNull();
+      expect($("account-avatar").textContent).toBe("A");
+    }
+  });
+
+  it("an image that fails to decode removes itself, leaving the initials", async () => {
+    const { api, opts } = build();
+    api.collabMyAvatar.mockResolvedValue(PHOTO);
+    mountAccountMenu(api as never, opts);
+    await flush();
+    const img = $("account-avatar").querySelector("img") as HTMLImageElement;
+    img.dispatchEvent(new Event("error"));
+    expect($("account-avatar").querySelector("img")).toBeNull();
+    expect($("account-avatar").textContent).toBe("A");
+  });
+
+  it("is not asked for while signed out", async () => {
+    const { api, opts } = build({ state: "signed-out" });
+    mountAccountMenu(api as never, opts);
+    await flush();
+    expect(api.collabMyAvatar).not.toHaveBeenCalled();
+  });
+});
+
+describe("the presence count", () => {
+  it("reads N online, with Arabic singular, dual and plural forms", () => {
+    expect(MESSAGES.presenceCount(2, "en")).toBe("2 online");
+    expect(MESSAGES.presenceCount(1, "ar")).toBe("متصل واحد");
+    expect(MESSAGES.presenceCount(2, "ar")).toBe("متصلان");
+    expect(MESSAGES.presenceCount(5, "ar")).toBe("5 متصلين");
+    expect(MESSAGES.presenceCount(11, "ar")).toBe("11 متصلًا");
   });
 });

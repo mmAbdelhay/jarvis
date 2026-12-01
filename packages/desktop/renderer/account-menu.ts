@@ -13,6 +13,7 @@ import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
 import { cleanText } from "./collab-text.js";
 import { avatar, bdi } from "./collab-ui.js";
 import { DND_EVENT, announceDnd } from "./dnd.js";
+import { holdMachineView } from "./machine-switcher.js";
 import { setHostedOverlay } from "./views.js";
 
 type Api = Pick<
@@ -25,6 +26,7 @@ type Api = Pick<
   | "onCollab"
   | "onCall"
   | "plansOpenLink"
+  | "collabMyAvatar"
 >;
 
 export type AccountMenuOptions = {
@@ -81,10 +83,14 @@ export function mountAccountMenu(api: Api, opts: AccountMenuOptions): AccountMen
   const settings = $("account-settings");
   const github = $("account-github");
   const signOut = $("account-sign-out");
+  const copyStatus = $("account-copy-status");
 
   let status: CollabStatus | undefined;
   let dnd = false;
   let copiedTimer: ReturnType<typeof setTimeout> | undefined;
+  /** My GitHub photo (a data: URL from main), and which avatarUrl it was asked for. */
+  let photo: string | undefined;
+  let photoFor: string | undefined;
 
   // Static copy: index.html carries the English defaults.
   const setText = (id: string, text: string): void => {
@@ -144,6 +150,7 @@ export function mountAccountMenu(api: Api, opts: AccountMenuOptions): AccountMen
     menu.hidden = false;
     button.setAttribute("aria-expanded", "true");
     setHostedOverlay(ACCOUNT_MENU_HOLD, true);
+    holdMachineView(ACCOUNT_MENU_HOLD, true);
     focusItem(focus === "first" ? 0 : -1);
   };
 
@@ -152,6 +159,7 @@ export function mountAccountMenu(api: Api, opts: AccountMenuOptions): AccountMen
     menu.hidden = true;
     button.setAttribute("aria-expanded", "false");
     setHostedOverlay(ACCOUNT_MENU_HOLD, false);
+    holdMachineView(ACCOUNT_MENU_HOLD, false);
     if (returnFocus && !button.hidden) button.focus();
   };
 
@@ -173,7 +181,8 @@ export function mountAccountMenu(api: Api, opts: AccountMenuOptions): AccountMen
     }
     const login = cleanText(s.login, MAX_LOGIN_CHARS);
     const display = s.name !== undefined ? cleanText(s.name, MAX_NAME_CHARS) : "";
-    const art = (): HTMLElement => avatar(login, display === "" ? {} : { name: display });
+    const art = (): HTMLElement =>
+      withPhoto(avatar(login, display === "" ? {} : { name: display }), photo);
     avatarSlot?.replaceChildren(art());
     menuAvatar?.replaceChildren(art());
     button.setAttribute("aria-label", T.button(login, statusLabel()));
@@ -192,6 +201,28 @@ export function mountAccountMenu(api: Api, opts: AccountMenuOptions): AccountMen
       fpEl.title = fp;
     }
     if (github !== null) github.hidden = githubProfileUrl(s.login) === undefined;
+  };
+
+  // Asked once per avatarUrl; main caches it (memory and disk), so this is cheap and works offline.
+  const loadPhoto = (): void => {
+    const s = status;
+    if (s?.state !== "signed-in") {
+      photo = undefined;
+      photoFor = undefined;
+      return;
+    }
+    if (photoFor === s.avatarUrl) return;
+    photoFor = s.avatarUrl;
+    photo = undefined;
+    const asked = s.avatarUrl;
+    api
+      .collabMyAvatar()
+      .then((url) => {
+        if (photoFor !== asked) return;
+        photo = typeof url === "string" && isImageDataUrl(url) ? url : undefined;
+        render();
+      })
+      .catch(() => undefined);
   };
 
   const setDnd = (on: boolean): void => {
@@ -230,6 +261,7 @@ export function mountAccountMenu(api: Api, opts: AccountMenuOptions): AccountMen
         .collabSignIn()
         .then((next) => {
           status = next;
+          loadPhoto();
           render();
         })
         .catch(() => undefined);
@@ -257,14 +289,17 @@ export function mountAccountMenu(api: Api, opts: AccountMenuOptions): AccountMen
         event.preventDefault();
         focusItem(-1);
         break;
-      case "Escape":
-        event.preventDefault();
+      case "Tab":
+        // Focus goes back to the avatar first, so Tab carries on from there.
         close(true);
         break;
-      case "Tab":
-        close(false);
-        break;
     }
+  });
+  // Esc anywhere while it is open (focus may have left the menu without closing it).
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || !isOpen() || !menu.isConnected) return;
+    event.preventDefault();
+    close(true);
   });
   document.addEventListener("pointerdown", (event) => {
     if (!isOpen()) return;
@@ -282,9 +317,12 @@ export function mountAccountMenu(api: Api, opts: AccountMenuOptions): AccountMen
     if (status?.state !== "signed-in") return;
     const done = (): void => {
       copyBtn.textContent = T.copied;
+      // Said aloud too: the button's own text change is not announced.
+      if (copyStatus !== null) copyStatus.textContent = T.copied;
       clearTimeout(copiedTimer);
       copiedTimer = setTimeout(() => {
         copyBtn.textContent = T.copy;
+        if (copyStatus !== null) copyStatus.textContent = "";
       }, COPIED_MS);
     };
     try {
@@ -320,6 +358,7 @@ export function mountAccountMenu(api: Api, opts: AccountMenuOptions): AccountMen
   api.onCollab((update: CollabUpdate) => {
     if (!("state" in update)) return;
     status = update;
+    loadPhoto();
     render();
   });
   // A call push carries no DND flag; re-read the status unless it is media plumbing. Pairing and
@@ -333,12 +372,32 @@ export function mountAccountMenu(api: Api, opts: AccountMenuOptions): AccountMen
     .collabStatus()
     .then((s) => {
       status = s;
+      loadPhoto();
       render();
     })
     .catch(() => undefined);
   readDnd();
 
   return { isOpen, close: () => close(false) };
+}
+
+/** Only a data: image is ever put in an <img> here (the CSP allows nothing else anyway). */
+export function isImageDataUrl(url: string): boolean {
+  return /^data:image\/(?:png|jpeg|webp);base64,/.test(url);
+}
+
+/** The photo over the tinted initials, which stay underneath as the fallback: an image that
+ *  fails to decode removes itself. */
+export function withPhoto(art: HTMLElement, photo: string | undefined): HTMLElement {
+  if (photo === undefined) return art;
+  const img = document.createElement("img");
+  img.className = "collab-av-img";
+  img.alt = "";
+  img.decoding = "async";
+  img.addEventListener("error", () => img.remove());
+  img.src = photo;
+  art.append(img);
+  return art;
 }
 
 function checkIcon(size: number, stroke: number): SVGSVGElement {

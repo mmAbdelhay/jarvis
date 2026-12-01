@@ -7305,6 +7305,7 @@ textarea.collab-control { resize: vertical; }
 .account-verified { display: inline-flex; align-items: center; gap: 4px; margin-top: 3px; color: var(--good); font-size: 11.5px; font-weight: 600; }
 .account-verified--warn { color: var(--warn); }
 .account-verified:empty { display: none; }
+.account-group { min-width: 0; margin: 0; padding: 0; border: 0; }
 .account-sep { height: 1px; margin: 4px 6px; border: 0; background: var(--hairline); }
 .account-lbl { padding: 8px 10px 4px; color: var(--text-dim); font-size: 10.5px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; }
 .account-mi {
@@ -7422,3 +7423,6 @@ body.page-fullscreen .statusbar { display: none; }
 }
 /* Last, so it out-ranks every .statusbar rule above that sets display. */
 .statusbar .topbar-collapsed { display: none; }
+/* My GitHub photo (account-menu.ts withPhoto): over the tinted initials, which stay underneath as
+   the fallback while it loads or if it fails. */
+.collab-av-img { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 50%; object-fit: cover; }

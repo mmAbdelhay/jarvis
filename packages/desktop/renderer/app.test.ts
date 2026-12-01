@@ -9,7 +9,7 @@
 // (#composer/#composer-send so wireComposer doesn't throw, #clock-time in
 // its .clock container so startClock has somewhere to write, #voice-state),
 // and re-imports the module fresh via vi.resetModules().
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import type { Session, SessionChanges, SessionOutput, SystemMetrics } from "@jarvis/core";
 import type { VoiceNotice } from "../src/ipc.js";
@@ -241,6 +241,14 @@ function voiceStateEl(): HTMLElement {
   if (el === null) throw new Error("Missing #voice-state");
   return el;
 }
+
+// The first fresh import of app.ts transforms its whole module graph, which takes seconds on a
+// loaded machine (a full-suite run). Paid once here, with its own bounded budget, so whichever
+// test happens to run first is not the one that blows its 5 s timeout; every later loadApp()
+// re-imports from the warm transform cache.
+beforeAll(async () => {
+  await loadApp();
+}, 60_000);
 
 describe("voice-state rendering", () => {
   beforeEach(() => {

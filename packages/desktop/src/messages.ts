@@ -2095,8 +2095,14 @@ export const MESSAGES = {
   presenceStackLabel: (names: string, language: "ar" | "en"): string =>
     language === "ar" ? `متصلون: ${names}` : `Online: ${names}`,
   /** The top bar's presence stack: "2 online". */
-  presenceCount: (count: number, language: "ar" | "en"): string =>
-    language === "ar" ? `${count} متصلون` : `${count} online`,
+  presenceCount: (count: number, language: "ar" | "en"): string => {
+    if (language !== "ar") return `${count} online`;
+    // Arabic counts: singular, dual, 3–10 (plural genitive), 11+ (singular accusative).
+    if (count === 1) return "متصل واحد";
+    if (count === 2) return "متصلان";
+    if (count >= 3 && count <= 10) return `${count} متصلين`;
+    return `${count} متصلًا`;
+  },
   presenceOnline: (language: "ar" | "en"): string => (language === "ar" ? "متصل" : "online"),
   presenceOffline: (language: "ar" | "en"): string => (language === "ar" ? "غير متصل" : "offline"),
   presenceConnecting: (language: "ar" | "en"): string =>

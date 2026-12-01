@@ -7,9 +7,14 @@
 // list, so they always stay.
 
 /** The topbar, hidden first to last. Since the machine facts moved to the
- *  status bar (beta 2) it holds only the nav and people, so only the
- *  wordmark gives way. */
-export const TOPBAR_COLLAPSE_ORDER: readonly string[] = [".brand"];
+ *  status bar (beta 2) it holds the nav and people: the wordmark gives way
+ *  first, then the "N online" count, then the faces — so the bell, History
+ *  and my avatar at the end are never clipped. */
+export const TOPBAR_COLLAPSE_ORDER: readonly string[] = [
+  ".brand",
+  ".presence-more",
+  "#presence-stack",
+];
 
 /** The bottom status bar (#statusbar), hidden first to last. A selector may
  *  match more than one element. */

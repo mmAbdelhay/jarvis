@@ -36,8 +36,45 @@ describe("fitTopbar on the topbar", () => {
   });
 
   it("matches a real element for every step", () => {
+    // The stack is filled at run time; give it its count as collab-topbar.ts does.
+    bar
+      .querySelector("#presence-stack")
+      ?.insertAdjacentHTML("beforeend", '<span class="presence-more">2 online</span>');
     for (const selector of TOPBAR_COLLAPSE_ORDER) {
       expect(bar.querySelectorAll(selector).length, selector).toBeGreaterThan(0);
+    }
+  });
+
+  it("at a narrow width gives up the wordmark, the count and the faces, and keeps the end buttons", () => {
+    const stack = bar.querySelector("#presence-stack") as HTMLElement;
+    stack.hidden = false;
+    stack.innerHTML =
+      '<span class="collab-av"></span><span class="collab-av"></span><span class="presence-more">2 online</span>';
+    // A layout model: each piece's width, and the bar's room.
+    const width = (el: Element): number => {
+      if (el.matches(".brand")) return 90;
+      if (el.matches(".nav")) return 560;
+      if (el.matches("#machine-button")) return 110;
+      if (el.matches(".presence-more")) return 60;
+      if (el.matches(".collab-av")) return 24;
+      if (el.matches("#inbox-button, #history-button, #account-button")) return 34;
+      return 0;
+    };
+    const used = (): number =>
+      [...bar.querySelectorAll("*")]
+        .filter((el) => el.closest(`.${TOPBAR_COLLAPSED_CLASS}`) === null)
+        .reduce((sum, el) => sum + width(el), 0);
+    const room = 560 + 110 + 3 * 34 + 10;
+    fitTopbar(bar, () => used() > room);
+    expect(used()).toBeLessThanOrEqual(room);
+    for (const selector of [".brand", ".presence-more", "#presence-stack"]) {
+      expect(
+        bar.querySelector(selector)?.classList.contains(TOPBAR_COLLAPSED_CLASS),
+        selector,
+      ).toBe(true);
+    }
+    for (const id of ["inbox-button", "history-button", "account-button"]) {
+      expect(bar.querySelector(`#${id}`)?.closest(`.${TOPBAR_COLLAPSED_CLASS}`), id).toBeNull();
     }
   });
 
