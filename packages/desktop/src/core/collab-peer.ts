@@ -32,6 +32,7 @@ import {
   GITHUB_LOGIN_PATTERN,
   INVITE_NONCE_PATTERN,
   MAILBOX_PATTERN,
+  parseRelayUrl,
   SSH_FINGERPRINT_PATTERN,
 } from "@jarvis/wire";
 
@@ -73,6 +74,9 @@ export type CollabPeerDeps = {
   self(): { login: string; name?: string } | undefined;
   /** ws(s):// URL; undefined means "unconfigured" and nothing connects. */
   rendezvousUrl: string | undefined;
+  /** Our home relay's URL, sent in the connect handshake and relay announcements; undefined or
+   *  invalid: the field is omitted. */
+  homeRelayUrl?(): string | undefined;
   /** Test-only: WebRTC candidates on 127.0.0.1 only (jarvis.yaml collab.iceLoopbackOnly). */
   iceLoopbackOnly?: boolean;
   now(): number;
@@ -117,6 +121,8 @@ export type CollabPeer = {
   queueRequest(inviter: Contact, invite: { nonce: string }): Promise<void>;
   /** We hold their pending request and just accepted their invite: accept it. */
   queueAccept(contact: Contact, nonce: string): Promise<boolean>;
+  /** Sends `{ t: "relay" }` with our current home relay to every connected contact. */
+  announceRelay(): void;
   /** A contact was removed or blocked locally. */
   forget(login: string, mbox: string | undefined): void;
   /** Resolves once the current outbox pass (if any) has finished. */
@@ -195,8 +201,10 @@ type Ctl =
       nonce: string;
       inviteFp: string;
       requester: Requester;
+      relay?: string;
     }
-  | { t: "contact-accept"; nonce: string }
+  | { t: "contact-accept"; nonce: string; relay?: string }
+  | { t: "relay"; relay: string }
   | {
       t: "contact-decline";
       nonce: string;
@@ -309,19 +317,39 @@ export function parseCtl(text: string): Ctl | undefined {
   const keys = Object.keys(j).sort().join(",");
   switch (j["t"]) {
     case "contact-request": {
-      const { nonce, inviteFp } = j;
-      if (keys !== "inviteFp,nonce,requester,t") return undefined;
+      const { nonce, inviteFp, relay } = j;
+      if (keys !== "inviteFp,nonce,requester,t" && keys !== "inviteFp,nonce,relay,requester,t")
+        return undefined;
+      if (relay !== undefined && parseRelayUrl(relay) === undefined) return undefined;
       if (typeof nonce !== "string" || !INVITE_NONCE_PATTERN.test(nonce)) return undefined;
       if (typeof inviteFp !== "string" || !SSH_FINGERPRINT_PATTERN.test(inviteFp)) return undefined;
       const requester = parseRequester(j["requester"]);
       if (!requester) return undefined;
-      return { t: "contact-request", nonce, inviteFp, requester };
+      return {
+        t: "contact-request",
+        nonce,
+        inviteFp,
+        requester,
+        ...(typeof relay === "string" ? { relay } : {}),
+      };
     }
-    case "contact-accept":
-      if (keys !== "nonce,t") return undefined;
+    case "contact-accept": {
+      if (keys !== "nonce,t" && keys !== "nonce,relay,t") return undefined;
       if (typeof j["nonce"] !== "string" || !INVITE_NONCE_PATTERN.test(j["nonce"]))
         return undefined;
-      return { t: "contact-accept", nonce: j["nonce"] };
+      const relay = j["relay"];
+      if (relay !== undefined && parseRelayUrl(relay) === undefined) return undefined;
+      return {
+        t: "contact-accept",
+        nonce: j["nonce"],
+        ...(typeof relay === "string" ? { relay } : {}),
+      };
+    }
+    case "relay": {
+      if (keys !== "relay,t") return undefined;
+      const relay = parseRelayUrl(j["relay"]);
+      return relay === undefined ? undefined : { t: "relay", relay };
+    }
     case "contact-decline": {
       if (keys !== "nonce,reason,t") return undefined;
       const { nonce, reason } = j;
@@ -510,6 +538,13 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
     deps.push({ presence: p });
   };
 
+  /** Our home relay for the handshake and announcements; undefined when none or invalid. */
+  const ownRelay = (): string | undefined => parseRelayUrl(deps.homeRelayUrl?.());
+  const relayField = (): { relay: string } | Record<string, never> => {
+    const relay = ownRelay();
+    return relay === undefined ? {} : { relay };
+  };
+
   const sendOn = (link: PeerLink, msg: Ctl): void => {
     link.channel("ctl").send(JSON.stringify(msg));
   };
@@ -601,10 +636,21 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
         void flush();
       }
     }
+    sendRelay(link);
     try {
       deps.onLink?.(link);
     } catch (e) {
       log(`collab onLink: ${String(e)}`);
+    }
+  }
+  /** Tells the contact on `link` our home relay; nothing when we have none. */
+  function sendRelay(link: PeerLink): void {
+    const relay = ownRelay();
+    if (relay === undefined) return;
+    try {
+      sendOn(link, { t: "relay", relay });
+    } catch {
+      // the link is going away
     }
   }
 
@@ -860,7 +906,11 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
         lastUse.set(link, deps.now());
         store.deleteSentNonce(c.mbox);
         if (msg.t === "contact-accept") {
-          store.upsertContact({ ...c, state: "active" });
+          store.upsertContact({
+            ...c,
+            state: "active",
+            ...(msg.relay === undefined ? {} : { relay: msg.relay }),
+          });
           store.removeOutboxFor(c.mbox, "contact-request");
           promote(link);
         } else {
@@ -870,6 +920,15 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
         ackTo(link, msg);
         pushContacts();
         pushPresenceIfChanged();
+        return;
+      }
+      case "relay": {
+        // A contact's new home relay. Only a known, unblocked contact (connected or pending)
+        // is stored; a stranger link never reaches here (see the guard above).
+        const c = contactByMbox(link.remote.mbox);
+        if (!c || c.state === "blocked" || c.relay === msg.relay) return;
+        store.upsertContact({ ...c, relay: msg.relay });
+        pushContacts();
         return;
       }
       case "ack": {
@@ -1111,10 +1170,18 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
       case "auto-accept": {
         // The same device, or a rotated one is a stranger to this contact.
         if (!existing || existing.fp !== r.fp || existing.mbox !== r.mbox) return;
+        if (req.relay !== undefined && existing.relay !== req.relay) {
+          store.upsertContact({ ...existing, relay: req.relay });
+          pushContacts();
+        }
         if (existing.state === "pending-outgoing") {
           const next = transition(existing.state, "receive-request");
           if (next !== "active") return;
-          store.upsertContact({ ...existing, state: "active" });
+          store.upsertContact({
+            ...existing,
+            state: "active",
+            ...(req.relay === undefined ? {} : { relay: req.relay }),
+          });
           store.setContactKey(existing.login, r.publicSsh);
           store.removeOutboxFor(existing.mbox, "contact-request");
           store.deleteSentNonce(existing.mbox);
@@ -1122,7 +1189,7 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
         }
         // Their request spent one of our invites: it cannot be used again.
         if (usable) store.consumeIssuedInvite(req.nonce, deps.now());
-        sendOn(link, { t: "contact-accept", nonce: req.nonce });
+        sendOn(link, { t: "contact-accept", nonce: req.nonce, ...relayField() });
         return;
       }
       case "card": {
@@ -1139,9 +1206,14 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
           fp: r.fp,
           mbox: r.mbox,
           publicSsh: r.publicSsh,
+          ...(req.relay === undefined ? {} : { relay: req.relay }),
           nonce: req.nonce,
           receivedAt: known?.receivedAt ?? deps.now(),
         });
+        if (existing?.state === "pending-incoming" && req.relay !== undefined) {
+          store.upsertContact({ ...existing, relay: req.relay });
+          pushContacts();
+        }
         if (!existing) {
           store.upsertContact({
             login: normalizeLogin(r.login),
@@ -1149,6 +1221,7 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
             ...(r.name ? { name: r.name } : {}),
             fp: r.fp,
             mbox: r.mbox,
+            ...(req.relay === undefined ? {} : { relay: req.relay }),
             state: "pending-incoming",
             roles: {},
             addedAt: deps.now(),
@@ -1393,6 +1466,9 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
         ...(req.name ? { name: req.name } : {}),
         fp: req.fp,
         mbox: req.mbox,
+        ...((req.relay ?? existing?.relay) === undefined
+          ? {}
+          : { relay: (req.relay ?? existing?.relay) as string }),
         state: "active",
         // Approving someone we already know must not wipe their roles.
         roles: existing?.roles ?? {},
@@ -1401,7 +1477,7 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
       store.deletePendingRequest(req.login);
       store.setContactKey(req.login, req.publicSsh);
       keyChecked.set(normalizeLogin(req.login), deps.now());
-      enqueue(req.mbox, { t: "contact-accept", nonce: req.nonce });
+      enqueue(req.mbox, { t: "contact-accept", nonce: req.nonce, ...relayField() });
       pushRequests();
       pushContacts();
     },
@@ -1428,13 +1504,14 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
           mbox: key.mbox,
           publicSsh: key.publicSsh,
         },
+        ...relayField(),
       });
     },
 
     async queueAccept(contact, nonce) {
       const card = store.pendingRequest(contact.login);
       if (!card) {
-        enqueue(contact.mbox, { t: "contact-accept", nonce });
+        enqueue(contact.mbox, { t: "contact-accept", nonce, ...relayField() });
         return true;
       }
       // Accepting their invite is the approval of their request: spend our nonce.
@@ -1451,12 +1528,28 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
       // answer a second accept it never asked for).
       // The contact record names that same device (acceptInvite stored the
       // invite's device, which would never answer this accept).
-      store.upsertContact({ ...contact, fp: card.fp, mbox: card.mbox, state: "active" });
+      const relay = card.relay ?? contact.relay;
+      store.upsertContact({
+        ...contact,
+        fp: card.fp,
+        mbox: card.mbox,
+        ...(relay === undefined ? {} : { relay }),
+        state: "active",
+      });
       store.setContactKey(card.login, card.publicSsh);
       keyChecked.set(card.login, deps.now());
-      enqueue(card.mbox, { t: "contact-accept", nonce: card.nonce });
+      enqueue(card.mbox, { t: "contact-accept", nonce: card.nonce, ...relayField() });
       pushRequests();
       return true;
+    },
+
+    announceRelay() {
+      for (const c of store.contacts()) {
+        if (c.state !== "active") continue;
+        const link = live.get(c.mbox);
+        if (!link || closedLinks.has(link)) continue;
+        sendRelay(link);
+      }
     },
 
     forget(login, mbox) {

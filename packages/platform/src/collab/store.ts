@@ -5,7 +5,7 @@ import { type Contact, type ContactState, normalizeLogin, type Role } from "@jar
 
 // Bumped whenever a table shape changes; each bump adds a migration branch
 // in migrate() instead of dropping tables.
-const SCHEMA_VERSION = 10;
+const SCHEMA_VERSION = 11;
 
 export type IssuedInvite = {
   nonce: string;
@@ -34,6 +34,8 @@ export type PendingRequest = {
   fp: string;
   mbox: string;
   publicSsh: string;
+  /** The requester's home relay, when the request carried a valid one. */
+  relay?: string;
   nonce: string;
   receivedAt: number;
 };
@@ -275,6 +277,7 @@ type ContactRow = {
   state: string;
   addedAt: number;
   blockedFrom: string | null;
+  relay: string | null;
 };
 type RoleRow = { login: string; projectId: string; role: string };
 type InviteRow = {
@@ -284,9 +287,18 @@ type InviteRow = {
   consumedAt: number | null;
 };
 
-function toRequest(r: Omit<PendingRequest, "name"> & { name: string | null }): PendingRequest {
-  const { name, ...rest } = r;
-  return name === null ? rest : { ...rest, name };
+type PendingDbRow = Omit<PendingRequest, "name" | "relay"> & {
+  name: string | null;
+  relay: string | null;
+};
+
+function toRequest(r: PendingDbRow): PendingRequest {
+  const { name, relay, ...rest } = r;
+  return {
+    ...rest,
+    ...(name === null ? {} : { name }),
+    ...(relay === null || relay === undefined ? {} : { relay }),
+  };
 }
 
 type ConversationDbRow = {
@@ -327,6 +339,9 @@ const LATE_COLUMNS: readonly [table: string, column: string, ddl: string][] = [
   ["messages", "seq", "seq INTEGER NOT NULL DEFAULT 0"],
   // v10: the state a contact had when it was blocked, so unblock never grants more.
   ["contacts", "blockedFrom", "blockedFrom TEXT"],
+  // v11 (beta 2): a contact's home relay, and the relay a pending request carried.
+  ["contacts", "relay", "relay TEXT"],
+  ["pending_requests", "relay", "relay TEXT"],
 ];
 
 /** Add any LATE_COLUMNS a table lacks (an early build at the current version may miss them). */
@@ -613,7 +628,8 @@ function migrate(db: DatabaseSync): void {
       guardCallHistoryColumns(db);
     }
     // v10: contacts.blockedFrom (added by repairColumns).
-    if (version < 10) repairColumns(db);
+    // v11: contacts.relay and pending_requests.relay (added by repairColumns); old rows get none.
+    if (version < 11) repairColumns(db);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     db.exec("COMMIT");
   } catch (error) {
@@ -658,16 +674,17 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
     };
     if (r.name !== null) c.name = r.name;
     if (r.blockedFrom !== null) c.blockedFrom = r.blockedFrom as Contact["blockedFrom"];
+    if (r.relay !== null && r.relay !== undefined) c.relay = r.relay;
     return c;
   };
 
   const upsertRow = db.prepare(`
-    INSERT INTO contacts (login, displayLogin, name, fp, mbox, state, addedAt, blockedFrom)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO contacts (login, displayLogin, name, fp, mbox, state, addedAt, blockedFrom, relay)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(login) DO UPDATE SET
       displayLogin = excluded.displayLogin, name = excluded.name, fp = excluded.fp,
       mbox = excluded.mbox, state = excluded.state, addedAt = excluded.addedAt,
-      blockedFrom = excluded.blockedFrom,
+      blockedFrom = excluded.blockedFrom, relay = excluded.relay,
       publicSsh = CASE WHEN excluded.fp = contacts.fp THEN contacts.publicSsh ELSE NULL END
   `);
   const clearRoles = db.prepare("DELETE FROM roles WHERE login = ?");
@@ -707,6 +724,7 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
           c.state,
           c.addedAt,
           c.blockedFrom ?? null,
+          c.relay ?? null,
         );
         clearRoles.run(key);
         for (const [projectId, role] of Object.entries(c.roles)) {
@@ -805,24 +823,23 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
       return (
         db
           .prepare("SELECT * FROM pending_requests ORDER BY receivedAt ASC, login ASC")
-          .all() as (Omit<PendingRequest, "name"> & { name: string | null })[]
+          .all() as PendingDbRow[]
       ).map(toRequest);
     },
     pendingRequest(login) {
       const r = db
         .prepare("SELECT * FROM pending_requests WHERE login = ?")
-        .get(normalizeLogin(login)) as
-        | (Omit<PendingRequest, "name"> & { name: string | null })
-        | undefined;
+        .get(normalizeLogin(login)) as PendingDbRow | undefined;
       return r ? toRequest(r) : undefined;
     },
     putPendingRequest(r) {
       db.prepare(
-        `INSERT INTO pending_requests (login, displayLogin, name, fp, mbox, publicSsh, nonce, receivedAt)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO pending_requests (login, displayLogin, name, fp, mbox, publicSsh, relay, nonce, receivedAt)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(login) DO UPDATE SET
            displayLogin = excluded.displayLogin, name = excluded.name, fp = excluded.fp,
-           mbox = excluded.mbox, publicSsh = excluded.publicSsh, nonce = excluded.nonce,
+           mbox = excluded.mbox, publicSsh = excluded.publicSsh, relay = excluded.relay,
+           nonce = excluded.nonce,
            receivedAt = excluded.receivedAt`,
       ).run(
         normalizeLogin(r.login),
@@ -831,6 +848,7 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
         r.fp,
         r.mbox,
         r.publicSsh,
+        r.relay ?? null,
         r.nonce,
         r.receivedAt,
       );

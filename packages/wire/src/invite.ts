@@ -14,6 +14,8 @@ export type InvitePayload = {
   nonce: string;
   exp: number;
   direct?: { host: string; port: number };
+  /** The inviter's home relay (a signaling relay mailbox URL); see parseRelayUrl. */
+  relay?: string;
 };
 
 export type SignedInvite = { payload: InvitePayload; payloadB64: string; sig: string };
@@ -26,7 +28,27 @@ export const INVITE_NONCE_PATTERN = /^[A-Za-z0-9_-]{22}$/;
 const INVITE_URI_PREFIX = "jarvis://invite#";
 const SIGNING_DOMAIN = "jarvis-invite-v1\n";
 const NAME_MAX_CODE_POINTS = 64;
-const KEYS = new Set(["v", "login", "name", "fp", "mbox", "nonce", "exp", "direct"]);
+const KEYS = new Set(["v", "login", "name", "fp", "mbox", "nonce", "exp", "direct", "relay"]);
+
+export const RELAY_URL_MAX = 256;
+const RELAY_PATH = "/v1/mailbox";
+
+/** The one validator for a relay address (invites, contacts, the connect handshake): a ws:// or
+ *  wss:// URL of at most 256 characters whose path is /v1/mailbox, with no credentials, query
+ *  or fragment. Returns the string unchanged when valid, else undefined. */
+export function parseRelayUrl(v: unknown): string | undefined {
+  if (typeof v !== "string" || v.length === 0 || v.length > RELAY_URL_MAX) return undefined;
+  let u: URL;
+  try {
+    u = new URL(v);
+  } catch {
+    return undefined;
+  }
+  if (u.protocol !== "ws:" && u.protocol !== "wss:") return undefined;
+  if (u.hostname === "" || u.username !== "" || u.password !== "") return undefined;
+  if (u.pathname !== RELAY_PATH || u.search !== "" || u.hash !== "") return undefined;
+  return v;
+}
 
 export function encodeInvitePayload(p: InvitePayload): string {
   return bytesToB64url(new TextEncoder().encode(JSON.stringify(p)));
@@ -47,7 +69,7 @@ function isRecord(x: unknown): x is Record<string, unknown> {
 function validatePayload(raw: unknown): InvitePayload | undefined {
   if (!isRecord(raw)) return undefined;
   for (const k of Object.keys(raw)) if (!KEYS.has(k)) return undefined;
-  const { v, login, name, fp, mbox, nonce, exp, direct } = raw;
+  const { v, login, name, fp, mbox, nonce, exp, direct, relay } = raw;
   if (v !== 1) return undefined;
   if (typeof login !== "string" || !GITHUB_LOGIN_PATTERN.test(login)) return undefined;
   if (typeof fp !== "string" || !SSH_FINGERPRINT_PATTERN.test(fp)) return undefined;
@@ -67,6 +89,11 @@ function validatePayload(raw: unknown): InvitePayload | undefined {
     if (typeof port !== "number" || !Number.isSafeInteger(port) || port < 1 || port > 65535)
       return undefined;
     payload.direct = { host, port };
+  }
+  if (relay !== undefined) {
+    const ok = parseRelayUrl(relay);
+    if (ok === undefined) return undefined;
+    payload.relay = ok;
   }
   return payload;
 }

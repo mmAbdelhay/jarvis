@@ -30,11 +30,13 @@ describe("invite service", () => {
     dirs.push(d);
     return d;
   };
+  let relayUrl: string | undefined;
   const svc = (key: DeviceKey, self: () => typeof selfA) =>
     createInviteService({
       key,
       store,
       self,
+      homeRelayUrl: () => relayUrl,
       now: () => NOW,
       randomNonce: () => "AAAAAAAAAAAAAAAAAAAAAA",
       github: {
@@ -64,6 +66,7 @@ describe("invite service", () => {
     a = await loadOrCreateDeviceKey(await mk());
     b = await loadOrCreateDeviceKey(await mk());
     c = await loadOrCreateDeviceKey(await mk());
+    relayUrl = undefined;
     keys = [b.publicSsh];
     selfA = { login: "Alice" };
     selfB = { login: "GaBer", name: "Gaber G" };
@@ -88,6 +91,25 @@ describe("invite service", () => {
       nonce: "AAAAAAAAAAAAAAAAAAAAAA",
       exp: NOW + 7 * DAY,
     });
+  });
+
+  it("issue carries our home relay when valid; preview returns it; omitted otherwise", async () => {
+    relayUrl = "wss://r.example.com/v1/mailbox";
+    const withRelay = await svc(a, () => selfA).preview(svc(b, () => selfB).issue());
+    expect(withRelay).toMatchObject({ ok: true, relay: "wss://r.example.com/v1/mailbox" });
+    relayUrl = "https://not-a-relay.example.com";
+    const bad = await svc(a, () => selfA).preview(svc(b, () => selfB).issue());
+    expect(bad.ok && "relay" in bad).toBe(false);
+    relayUrl = undefined;
+    const none = await svc(a, () => selfA).preview(svc(b, () => selfB).issue());
+    expect(none.ok && "relay" in none).toBe(false);
+  });
+
+  it("an invite with a malformed relay is malformed", async () => {
+    const r = await svc(a, () => selfA).preview(
+      signed(payload({ relay: "ws://x.example.com/wrong" }), b),
+    );
+    expect(r).toEqual({ ok: false, reason: "malformed" });
   });
 
   it("issue throws when signed out or ttl > 30 days", () => {

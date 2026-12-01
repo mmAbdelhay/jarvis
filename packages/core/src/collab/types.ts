@@ -24,6 +24,8 @@ export type Contact = {
   name?: string;
   fp: string;
   mbox: string;
+  /** The contact's home relay (ws(s):// mailbox URL). Absent: use our own relay. */
+  relay?: string;
   state: ContactState;
   /** While blocked: the state it had before, so unblock restores exactly that. Absent: unknown. */
   blockedFrom?: Exclude<ContactState, "blocked">;

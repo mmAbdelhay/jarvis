@@ -5,6 +5,7 @@ import {
   type InvitePayload,
   inviteSigningInput,
   parseInviteUri,
+  parseRelayUrl,
 } from "./invite.js";
 
 const FP = `SHA256:${"A".repeat(43)}`;
@@ -36,6 +37,37 @@ describe("invite codec", () => {
   it("passes direct through", () => {
     const p = { ...base, direct: { host: "100.64.0.1", port: 7443 } };
     expect(parseInviteUri(uriFor(p))?.payload).toEqual(p);
+  });
+
+  it("round-trips with and without relay", () => {
+    const relay = "wss://relay.example.com/v1/mailbox";
+    expect(parseInviteUri(uriFor({ ...base, relay }))?.payload).toEqual({ ...base, relay });
+    expect(parseInviteUri(uriFor(base))?.payload).toEqual(base);
+    expect(parseInviteUri(uriFor(base))?.payload.relay).toBeUndefined();
+  });
+
+  it("rejects an invite with a bad relay", () => {
+    for (const relay of [
+      "http://r.example.com/v1/mailbox",
+      "wss://r.example.com/",
+      "wss://r.example.com/v1/mailbox?x=1",
+      "wss://u:p@r.example.com/v1/mailbox",
+      "nonsense",
+      "",
+      5,
+      `wss://${"a".repeat(260)}.com/v1/mailbox`,
+    ]) {
+      expect(parseInviteUri(uriFor({ ...base, relay })), String(relay)).toBeUndefined();
+    }
+  });
+
+  it("parseRelayUrl accepts ws and wss mailbox URLs only", () => {
+    expect(parseRelayUrl("ws://100.64.1.2:8787/v1/mailbox")).toBe(
+      "ws://100.64.1.2:8787/v1/mailbox",
+    );
+    expect(parseRelayUrl("wss://a.b/v1/mailbox")).toBe("wss://a.b/v1/mailbox");
+    expect(parseRelayUrl("wss://a.b/v1/other")).toBeUndefined();
+    expect(parseRelayUrl(undefined)).toBeUndefined();
   });
 
   it("signing input is domain-separated", () => {

@@ -92,6 +92,8 @@ export type CollabService = {
   settled(): Promise<void>;
   /** The live PeerLink to a contact's mailbox, dialling when needed (rooms member proxy). */
   link(mbox: string): Promise<PeerLink>;
+  /** Tells every connected contact our current home relay (call after it changes). */
+  announceRelay(): void;
   /** See CollabPeer.isOnline. */
   isOnline(link: PeerLink): boolean;
   /** Sends room-join to a contact's Jarvis (the member side of the join exchange). */
@@ -143,6 +145,9 @@ export type CollabServiceDeps = {
   push(update: CollabUpdate): void;
   /** jarvis.yaml collab.rendezvousUrl, already a ws(s):// URL. Absent: no PeerLink. */
   rendezvousUrl?: string;
+  /** Our home relay's URL (ws(s)://.../v1/mailbox) for invites and the connect handshake.
+   *  Undefined: the field is omitted. */
+  homeRelayUrl?(): string | undefined;
   /** Test-only: WebRTC candidates on 127.0.0.1 only. */
   iceLoopbackOnly?: boolean;
   /** A contact request card arrived: desktop notification and phone push. */
@@ -246,6 +251,7 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
           profile
             ? { login: profile.login, ...(profile.name ? { name: profile.name } : {}) }
             : undefined,
+        ...(deps.homeRelayUrl ? { homeRelayUrl: deps.homeRelayUrl } : {}),
         now: deps.now,
         randomNonce: deps.randomNonce,
       }),
@@ -321,6 +327,7 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
         ? { login: profile.login, ...(profile.name ? { name: profile.name } : {}) }
         : undefined,
     rendezvousUrl: deps.rendezvousUrl,
+    ...(deps.homeRelayUrl ? { homeRelayUrl: deps.homeRelayUrl } : {}),
     ...(deps.iceLoopbackOnly ? { iceLoopbackOnly: true } : {}),
     now: deps.now,
     push: (update) => {
@@ -551,6 +558,7 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
         ...(preview.name ? { name: preview.name } : {}),
         fp: preview.fp,
         mbox: preview.mbox,
+        ...(preview.relay ? { relay: preview.relay } : {}),
         state: outcome,
         roles: existing?.roles ?? {},
         addedAt: deps.now(),
@@ -645,6 +653,7 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
     },
     link: (mbox) => peer.link(mbox),
     isOnline: (link) => peer.isOnline(link),
+    announceRelay: () => peer.announceRelay(),
     requestRoomJoin: (mbox, project) => peer.requestRoomJoin(mbox, project),
     async identity() {
       await ready();

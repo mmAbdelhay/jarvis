@@ -1830,6 +1830,7 @@ describe("dispatch table: collab", () => {
     contactKey: vi.fn(async () => undefined),
     requestRoomList: vi.fn(async () => undefined),
     notifyRoomDenied: vi.fn(),
+    announceRelay: vi.fn(),
   });
 
   it("collab:status reads the service", async () => {

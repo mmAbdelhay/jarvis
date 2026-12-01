@@ -122,6 +122,55 @@ describe("collab sqlite store", () => {
     s.close();
   });
 
+  it("stores a contact's relay and a pending request's relay; none when absent", () => {
+    const s = createSqliteCollabStore(path);
+    const relay = "wss://r.example.com/v1/mailbox";
+    s.upsertContact(contact({ relay }));
+    expect(s.contact("gaber")?.relay).toBe(relay);
+    s.upsertContact(contact());
+    expect(s.contact("gaber")).not.toHaveProperty("relay");
+    const req = {
+      login: "gaber",
+      displayLogin: "GaBer",
+      fp: "fp",
+      mbox: "m",
+      publicSsh: "k",
+      nonce: "n",
+      receivedAt: 1,
+    };
+    s.putPendingRequest({ ...req, relay });
+    expect(s.pendingRequest("gaber")?.relay).toBe(relay);
+    s.putPendingRequest(req);
+    expect(s.pendingRequest("gaber")).not.toHaveProperty("relay");
+    s.close();
+  });
+
+  it("migrates a v10 database: the relay columns are added, old rows have none", () => {
+    const first = createSqliteCollabStore(path);
+    first.upsertContact(contact());
+    first.putPendingRequest({
+      login: "x",
+      displayLogin: "x",
+      fp: "f",
+      mbox: "m",
+      publicSsh: "k",
+      nonce: "n",
+      receivedAt: 1,
+    });
+    first.close();
+    const raw = new DatabaseSync(path);
+    raw.exec("ALTER TABLE contacts DROP COLUMN relay");
+    raw.exec("ALTER TABLE pending_requests DROP COLUMN relay");
+    raw.exec("PRAGMA user_version = 10");
+    raw.close();
+    const s = createSqliteCollabStore(path);
+    expect(s.contact("gaber")).toEqual(contact());
+    expect(s.pendingRequest("x")).not.toHaveProperty("relay");
+    s.upsertContact(contact({ relay: "ws://h:1/v1/mailbox" }));
+    expect(s.contact("gaber")?.relay).toBe("ws://h:1/v1/mailbox");
+    s.close();
+  });
+
   it("omits optional name when absent and replaces roles on upsert", () => {
     const s = createSqliteCollabStore(path);
     s.upsertContact(contact({ name: undefined, roles: { p1: "chat", p2: "viewer" } }));
@@ -310,7 +359,7 @@ describe("collab sqlite store", () => {
     expect(s.contact("gaber")?.blockedFrom).toBeUndefined();
     s.close();
     const raw2 = new DatabaseSync(file);
-    expect(raw2.prepare("PRAGMA user_version").get()).toEqual({ user_version: 10 });
+    expect(raw2.prepare("PRAGMA user_version").get()).toEqual({ user_version: 11 });
     raw2.close();
   });
 
@@ -700,7 +749,7 @@ describe("collab sqlite store", () => {
         expect(s.callPref("dnd")).toBe("1");
         s.close();
         const again = new DatabaseSync(file);
-        expect(again.prepare("PRAGMA user_version").get()).toEqual({ user_version: 10 });
+        expect(again.prepare("PRAGMA user_version").get()).toEqual({ user_version: 11 });
         again.close();
       });
     }
@@ -848,7 +897,7 @@ describe("collab sqlite store", () => {
       raw.close();
       createSqliteCollabStore(file).close();
       const again = new DatabaseSync(file);
-      expect(again.prepare("PRAGMA user_version").get()).toEqual({ user_version: 10 });
+      expect(again.prepare("PRAGMA user_version").get()).toEqual({ user_version: 11 });
       again.close();
     });
 
@@ -862,7 +911,7 @@ describe("collab sqlite store", () => {
           direction TEXT NOT NULL, peer TEXT NOT NULL, members TEXT NOT NULL,
           kind TEXT NOT NULL, outcome TEXT NOT NULL,
           startedAt INTEGER NOT NULL, endedAt INTEGER NOT NULL);
-        PRAGMA user_version = 11;
+        PRAGMA user_version = 12;
       `);
       raw.close();
       createSqliteCollabStore(file).close();
@@ -873,7 +922,7 @@ describe("collab sqlite store", () => {
         .filter((c) => c.pk > 0)
         .map((c) => c.name);
       expect(pk).toEqual(["call"]);
-      expect(again.prepare("PRAGMA user_version").get()).toEqual({ user_version: 11 });
+      expect(again.prepare("PRAGMA user_version").get()).toEqual({ user_version: 12 });
       again.close();
     });
 
@@ -895,7 +944,7 @@ describe("collab sqlite store", () => {
       expect(s.unreadCount(CONV, "alice")).toBe(1);
       s.close();
       const again = new DatabaseSync(file);
-      expect(again.prepare("PRAGMA user_version").get()).toEqual({ user_version: 10 });
+      expect(again.prepare("PRAGMA user_version").get()).toEqual({ user_version: 11 });
       again.close();
     });
   });

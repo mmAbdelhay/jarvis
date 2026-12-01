@@ -2970,6 +2970,8 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     ...(config.collab?.rendezvousUrl === undefined
       ? {}
       : { rendezvousUrl: config.collab.rendezvousUrl }),
+    // Task 2 replaces this with the configured home relay.
+    homeRelayUrl: () => config.collab?.rendezvousUrl,
     ...(config.collab?.iceLoopbackOnly ? { iceLoopbackOnly: true } : {}),
     // An incoming contact request card: the desktop notification, and an Expo
     // push to paired phones when push is on. The wire PushKind set has no

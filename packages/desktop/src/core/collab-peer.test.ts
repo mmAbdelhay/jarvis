@@ -191,6 +191,7 @@ async function mk(
     home?: string;
     dbPath?: string;
     start?: boolean;
+    homeRelay?: string;
     onLink?: (l: PeerLink) => void;
     roomsCtl?: NonNullable<Parameters<typeof createCollabService>[0]["roomsCtl"]>;
   } = {},
@@ -236,6 +237,7 @@ async function mk(
     randomNonce: randomInviteNonce,
     push: (u) => pushes.push(u),
     rendezvousUrl: "ws://fake",
+    ...(opts.homeRelay ? { homeRelayUrl: () => opts.homeRelay } : {}),
     notifyRequest: (l) => notified.push(l),
     peer: {
       timers: timers.timers,
@@ -1950,5 +1952,126 @@ describe("collab-peer: chat outbox", () => {
     a.timers.fire(60_000);
     await settle();
     expect(a.store.outbox()).toEqual([]);
+  });
+});
+
+describe("relay address in the handshake", () => {
+  const RA = "wss://relay-a.example.com/v1/mailbox";
+  const RB = "ws://100.64.1.2:8787/v1/mailbox";
+
+  it("invite relay is saved on accept, requester relay on approval, accept carries the inviter's", async () => {
+    const net = new Net();
+    const a = await mk(net, "alice", { homeRelay: RA });
+    const b = await mk(net, "bob", { homeRelay: RB });
+    const uri = await inviteFrom(a);
+    const res = await b.svc.acceptInvite({ uri });
+    expect(res.ok && res.contact.relay).toBe(RA);
+    expect(b.store.contact("alice")?.relay).toBe(RA);
+    await vi.waitFor(async () => expect(await a.svc.requests()).toHaveLength(1));
+    expect(a.store.pendingRequest("bob")?.relay).toBe(RB);
+    expect(a.store.contact("bob")?.relay).toBe(RB);
+    await a.svc.approve({ login: "bob" });
+    expect(a.store.contact("bob")?.relay).toBe(RB);
+    await vi.waitFor(() => expect(stateOf(b, "alice")).toBe("active"));
+    expect(b.store.contact("alice")?.relay).toBe(RA);
+  });
+
+  it("without a home relay nothing is sent and nothing stored", async () => {
+    const net = new Net();
+    const a = await mk(net, "alice");
+    const b = await mk(net, "bob");
+    await b.svc.acceptInvite({ uri: await inviteFrom(a) });
+    await vi.waitFor(async () => expect(await a.svc.requests()).toHaveLength(1));
+    await a.svc.approve({ login: "bob" });
+    await vi.waitFor(() => expect(stateOf(b, "alice")).toBe("active"));
+    expect(a.store.contact("bob")?.relay).toBeUndefined();
+    expect(b.store.contact("alice")?.relay).toBeUndefined();
+  });
+
+  async function connected() {
+    const net = new Net();
+    const a = await mk(net, "alice", { homeRelay: RA });
+    const b = await mk(net, "bob", { homeRelay: RB });
+    await b.svc.acceptInvite({ uri: await inviteFrom(a) });
+    await vi.waitFor(async () => expect(await a.svc.requests()).toHaveLength(1));
+    await a.svc.approve({ login: "bob" });
+    await vi.waitFor(() => expect(stateOf(b, "alice")).toBe("active"));
+    return { net, a, b };
+  }
+
+  it("a relay ctl from a contact updates the stored relay", async () => {
+    const { a, b } = await connected();
+    const link = await a.svc.link(b.node().key.mbox);
+    link
+      .channel("ctl")
+      .send(JSON.stringify({ t: "relay", relay: "wss://new.example.com/v1/mailbox" }));
+    await vi.waitFor(() =>
+      expect(b.store.contact("alice")?.relay).toBe("wss://new.example.com/v1/mailbox"),
+    );
+  });
+
+  it("announceRelay sends our relay to connected contacts", async () => {
+    const net = new Net();
+    const a = await mk(net, "alice", { homeRelay: RA });
+    const b = await mk(net, "bob", { homeRelay: RB });
+    await b.svc.acceptInvite({ uri: await inviteFrom(a) });
+    await vi.waitFor(async () => expect(await a.svc.requests()).toHaveLength(1));
+    await a.svc.approve({ login: "bob" });
+    await vi.waitFor(() => expect(stateOf(b, "alice")).toBe("active"));
+    // Corrupt what bob stored, then announce: bob hears alice's relay again.
+    const alice = b.store.contact("alice");
+    if (alice) b.store.upsertContact({ ...alice, relay: "wss://stale.example.com/v1/mailbox" });
+    await a.svc.link(b.node().key.mbox);
+    a.svc.announceRelay();
+    await vi.waitFor(() => expect(b.store.contact("alice")?.relay).toBe(RA));
+  });
+
+  it("invalid or oversize relay ctl is ignored", async () => {
+    const { a, b } = await connected();
+    const link = await a.svc.link(b.node().key.mbox);
+    for (const relay of [
+      "http://x.example.com/v1/mailbox",
+      "wss://x.example.com/other",
+      `wss://${"a".repeat(300)}.com/v1/mailbox`,
+      7,
+    ]) {
+      link.channel("ctl").send(JSON.stringify({ t: "relay", relay }));
+    }
+    await settle();
+    expect(b.store.contact("alice")?.relay).toBe(RA);
+  });
+
+  it("a relay ctl from a non-contact is ignored", async () => {
+    const net = new Net();
+    const a = await mk(net, "alice", { homeRelay: RA });
+    const c = await mk(net, "carol", { homeRelay: RB });
+    expect(c.store.contact("alice")).toBeUndefined();
+    await c.svc.link(a.node().key.mbox).catch(() => undefined);
+    await settle();
+    expect(a.store.contact("carol")).toBeUndefined();
+    expect(a.store.contacts()).toEqual([]);
+  });
+});
+
+describe("parseCtl relay", () => {
+  const RELAY = "wss://r.example.com/v1/mailbox";
+  it("accepts relay on accept and the relay message, strictly", () => {
+    const nonce = "abcdefghijklmnopqrstuv";
+    expect(parseCtl(JSON.stringify({ t: "contact-accept", nonce, relay: RELAY }))).toEqual({
+      t: "contact-accept",
+      nonce,
+      relay: RELAY,
+    });
+    expect(parseCtl(JSON.stringify({ t: "contact-accept", nonce }))).toEqual({
+      t: "contact-accept",
+      nonce,
+    });
+    expect(parseCtl(JSON.stringify({ t: "contact-accept", nonce, relay: "x" }))).toBeUndefined();
+    expect(parseCtl(JSON.stringify({ t: "relay", relay: RELAY }))).toEqual({
+      t: "relay",
+      relay: RELAY,
+    });
+    expect(parseCtl(JSON.stringify({ t: "relay", relay: RELAY, x: 1 }))).toBeUndefined();
+    expect(parseCtl(JSON.stringify({ t: "relay" }))).toBeUndefined();
   });
 });

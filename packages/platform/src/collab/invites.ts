@@ -4,6 +4,7 @@ import {
   formatInviteUri,
   inviteSigningInput,
   parseInviteUri,
+  parseRelayUrl,
 } from "@jarvis/wire";
 import { type DeviceKey, sshFingerprint, sshMailbox, verifySsh } from "./device-key.js";
 import type { GithubClient } from "./github.js";
@@ -21,6 +22,7 @@ export type InvitePreview =
       name?: string;
       fp: string;
       mbox: string;
+      relay?: string;
       nonce: string;
       exp: number;
     }
@@ -49,6 +51,8 @@ export function createInviteService(deps: {
   store: CollabStore;
   github: Pick<GithubClient, "signingKeysOf">;
   self(): { login: string; name?: string } | undefined;
+  /** Our home relay's URL for new invites; absent or invalid: the invite carries none. */
+  homeRelayUrl?(): string | undefined;
   now(): number;
   randomNonce(): string;
 }): InviteService {
@@ -66,12 +70,14 @@ export function createInviteService(deps: {
       const now = deps.now();
       const nonce = deps.randomNonce();
       const exp = now + ttlMs;
+      const relay = parseRelayUrl(deps.homeRelayUrl?.());
       const payloadB64 = encodeInvitePayload({
         v: 1,
         login: self.login,
         ...(self.name ? { name: self.name } : {}),
         fp: deps.key.fp,
         mbox: deps.key.mbox,
+        ...(relay === undefined ? {} : { relay }),
         nonce,
         exp,
       });
@@ -129,6 +135,7 @@ export function createInviteService(deps: {
         ...(payload.name ? { name: payload.name } : {}),
         fp: payload.fp,
         mbox: payload.mbox,
+        ...(payload.relay === undefined ? {} : { relay: payload.relay }),
         nonce: payload.nonce,
         exp: payload.exp,
       };
