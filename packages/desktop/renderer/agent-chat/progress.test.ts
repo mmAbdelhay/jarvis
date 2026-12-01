@@ -7,6 +7,7 @@ import type { ChatTodo } from "@jarvis/platform";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   clearAgentProgress,
+  onAgentProgress,
   progressForSession,
   refreshAgentProgress,
   STALE_MS,
@@ -14,6 +15,7 @@ import {
 } from "../agent-progress.js";
 import { agentView, open, press, setup, settle, t, tab } from "./fixture.js";
 import { progressOf, stateOf } from "./progress.js";
+import { QUIET_TIMEOUT_MS } from "../agent-chat.js";
 
 const TODOS: ChatTodo[] = [
   { text: "Read the failing test", state: "done" },
@@ -298,5 +300,69 @@ describe("the running pill's counts", () => {
     } finally {
       now.mockRestore();
     }
+  });
+
+  it("brings back a hidden idle pane's count on hover after it went stale, and says so", async () => {
+    const now = vi.spyOn(Date, "now").mockReturnValue(5_000_000);
+    try {
+      let shown = true;
+      const s = await found(agentView({ todos: TODOS }), { isShown: () => shown });
+      shown = false;
+      const heard = vi.fn();
+      const stop = onAgentProgress(heard);
+      now.mockReturnValue(5_000_000 + STALE_MS + 1);
+      expect(progressForSession({ id: "e", terminalPaneKey: "t1" })).toBeUndefined();
+      // The same counts, read again on hover: the pill must redraw.
+      refreshAgentProgress();
+      await settle();
+      expect(heard).toHaveBeenCalledTimes(1);
+      expect(progressForSession({ id: "e", terminalPaneKey: "t1" })?.done).toBe(1);
+      stop();
+      s.chat.dispose();
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  it("frees the next quiet read when one never answers, and ignores it if it does", async () => {
+    let shown = true;
+    const s = await found(agentView({ todos: TODOS }), { isShown: () => shown });
+    shown = false;
+    let answerLate: ((view: unknown) => void) | undefined;
+    s.api.terminalAgentChat.mockImplementationOnce(
+      () => new Promise((resolve) => (answerLate = resolve)),
+    );
+    const calls = s.api.terminalAgentChat.mock.calls.length;
+    refreshAgentProgress();
+    refreshAgentProgress();
+    await settle();
+    expect(s.api.terminalAgentChat).toHaveBeenCalledTimes(calls + 1);
+    s.timers.advance(QUIET_TIMEOUT_MS);
+    s.current.view = agentView({ todos: ALL_DONE });
+    refreshAgentProgress();
+    await settle();
+    expect(s.api.terminalAgentChat).toHaveBeenCalledTimes(calls + 2);
+    expect(progressForSession({ id: "e", terminalPaneKey: "t1" })?.done).toBe(3);
+    answerLate?.(agentView({ todos: TODOS }));
+    await settle();
+    expect(progressForSession({ id: "e", terminalPaneKey: "t1" })?.done).toBe(3);
+  });
+});
+
+describe("a session still being read", () => {
+  it("keeps the last list for the same session, never for a new one in the same pane", async () => {
+    const s = await found(agentView({ todos: TODOS, sessionId: "old" }));
+    s.current.view = agentView({ sessionId: "old", deriving: true });
+    s.chat.refresh();
+    await settle();
+    expect(row(s.host).hidden).toBe(false);
+    expect(progressForSession({ id: "e", terminalPaneKey: "t1" })?.sessionId).toBe("old");
+
+    s.current.view = agentView({ sessionId: "new", deriving: true });
+    s.chat.refresh();
+    await settle();
+    expect(row(s.host).hidden).toBe(true);
+    expect(progressForSession({ id: "e", terminalPaneKey: "t1" })).toBeUndefined();
+    expect(progressForSession({ id: "old" })).toBeUndefined();
   });
 });

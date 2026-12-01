@@ -42,9 +42,13 @@ export function setAgentProgress(paneKey: string, progress: AgentProgress | unde
     changed();
     return;
   }
-  byPane.set(paneKey, { ...progress, at: Date.now() });
+  const at = Date.now();
+  byPane.set(paneKey, { ...progress, at });
+  // A stale entry was left out of the pill: read again, it is news even
+  // with the same counts.
   if (
     before !== undefined &&
+    at - before.at <= STALE_MS &&
     before.sessionId === progress.sessionId &&
     before.done === progress.done &&
     before.total === progress.total

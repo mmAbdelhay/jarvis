@@ -1476,7 +1476,7 @@
   .terminal-find {
     position: absolute;
     top: 8px;
-    right: 16px;
+    inset-inline-end: 16px;
     z-index: 5;
     display: flex;
     align-items: center;
@@ -3019,7 +3019,7 @@
     display: flex; }
   .ac-termside[hidden] { display: none; }
   /* Beside the panel, on whichever side the panel is (it is the inline end). */
-  .terminal-pane[data-term-side="on"] ~ .terminal-find { right: auto; inset-inline-end: calc(var(--ac-side-w) + 16px); }
+  .terminal-pane[data-term-side="on"] ~ .terminal-find { inset-inline-end: calc(var(--ac-side-w) + 16px); }
   /* A block's border-left is its status at a glance, so data-status carries
      the colour rather than a class — a block with no exit code is drawn
      failed, never mistaken for a quiet success. */

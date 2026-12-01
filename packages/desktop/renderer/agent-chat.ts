@@ -107,6 +107,8 @@ export const WATCH_MS = 10000;
 const RE_ASK_MS = 2000;
 /** How long after the pane is built to look for a command already running. */
 const RELOAD_CHECK_MS = 1500;
+/** How long a quiet read for the running pill may take before another may start. */
+export const QUIET_TIMEOUT_MS = 5000;
 /** Pane width under which the side panel becomes chips above the composer. */
 export const NARROW_PX = 1000;
 const MODE_KEY = "jarvis.agentChatMode";
@@ -456,14 +458,18 @@ export function createAgentChat(options: AgentChatOptions): AgentChat {
     return host.clientWidth;
   }
 
-  /** The to-do list last read, kept over a read that failed and brought none. */
+  /** The to-do list last read, kept over a read that failed or is still
+   *  deriving and brought none — for the same session only. */
   let lastTodos: AgentOf["todos"];
+  let lastTodosSession: string | undefined;
 
   /** The progress row and the running pill's count, from one view. */
   function showProgress(view: AgentOf): void {
     const keep = view.readFailed === true || view.deriving === true;
-    const todos = view.todos ?? (keep ? lastTodos : undefined);
+    const todos =
+      view.todos ?? (keep && lastTodosSession === view.sessionId ? lastTodos : undefined);
     lastTodos = todos;
+    lastTodosSession = view.sessionId;
     progress.update(todos, view.working !== undefined);
     const counts = progressOf(todos);
     setAgentProgress(
@@ -476,13 +482,24 @@ export function createAgentChat(options: AgentChatOptions): AgentChat {
 
   // The running pill asks as it is hovered: a pane that is not on screen
   // reads its agent once, for the counts only (no feed, no panel).
+  // A reply that never comes frees the next quiet read after QUIET_TIMEOUT_MS
+  // (and is ignored if it comes after all).
   let quietLoading = false;
+  let quietToken = 0;
   async function quietLoad(): Promise<void> {
     if (disposed || agent === undefined || loading || quietLoading || isShown()) return;
     quietLoading = true;
+    quietToken += 1;
+    const token = quietToken;
+    const cancelTimeout = schedule(() => {
+      if (quietToken !== token) return;
+      quietToken += 1;
+      quietLoading = false;
+    }, QUIET_TIMEOUT_MS);
     try {
       const view = await api.terminalAgentChat(paneKey);
       if (
+        token === quietToken &&
         !disposed &&
         !loading &&
         view.kind === "agent" &&
@@ -502,7 +519,8 @@ export function createAgentChat(options: AgentChatOptions): AgentChat {
     } catch {
       // The pill leaves this pane's count out once it is old.
     } finally {
-      quietLoading = false;
+      cancelTimeout();
+      if (token === quietToken) quietLoading = false;
     }
   }
   const stopProgressSource = registerProgressSource(paneKey, () => void quietLoad());
@@ -635,6 +653,7 @@ export function createAgentChat(options: AgentChatOptions): AgentChat {
     bar.hidden = true;
     progress.clear();
     lastTodos = undefined;
+    lastTodosSession = undefined;
     setAgentProgress(paneKey, undefined);
     syncTermSide();
     markHeader(false);
