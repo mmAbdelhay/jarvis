@@ -69,6 +69,8 @@ class Net {
   sends: { from: string; url: string; to: string }[] = [];
   /** Nodes whose ctl messages lose their `relay` field (a Jarvis from before relays). */
   stripRelay = new Set<string>();
+  /** Relays whose sends answer "offline" (the recipient is not there). */
+  offlineVia = new Set<string>();
   open?: () => void;
   hold(): void {
     this.gate = new Promise((r) => {
@@ -206,6 +208,7 @@ async function mk(
     start?: boolean;
     homeRelay?: string;
     network?: NetworkSettings;
+    tailscaleRelay?: () => { url: string } | undefined;
     onLink?: (l: PeerLink) => void;
     roomsCtl?: NonNullable<Parameters<typeof createCollabService>[0]["roomsCtl"]>;
   } = {},
@@ -251,6 +254,7 @@ async function mk(
     randomNonce: randomInviteNonce,
     push: (u) => pushes.push(u),
     network: opts.network ?? { rendezvousUrl: opts.homeRelay ?? FAKE_HOME },
+    ...(opts.tailscaleRelay ? { tailscaleRelay: opts.tailscaleRelay } : {}),
     notifyRequest: (l) => notified.push(l),
     peer: {
       timers: timers.timers,
@@ -260,7 +264,7 @@ async function mk(
         return {
           send: async (to) => {
             net.sends.push({ from: name, url, to });
-            return "sent";
+            return net.offlineVia.has(url) ? "offline" : "sent";
           },
           onDeliver: () => () => undefined,
           onState: (cb) => {
@@ -2016,6 +2020,39 @@ describe("relay address in the handshake", () => {
     expect(net.sockets.filter((x) => x.owner === "alice").map((x) => x.url)).toEqual([RA]);
   });
 
+  it("a stranger's ws:// relay is never dialled; wss:// is, and an approved contact's ws:// is", async () => {
+    const net = new Net();
+    const a = await mk(net, "alice", { homeRelay: RA });
+    const b = await mk(net, "bob", { homeRelay: RB });
+    await b.svc.acceptInvite({ uri: await inviteFrom(a) });
+    await vi.waitFor(async () => expect(await a.svc.requests()).toHaveLength(1));
+    expect(a.store.pendingRequest("bob")?.relay).toBe(RB);
+    // Bob is not on alice's relay: the card's ws:// relay is the only other route, and refused.
+    net.offlineVia.add(RA);
+    const bMbox = b.node().key.mbox;
+    expect(await a.node().deps.rendezvous.send(bMbox, "env")).toBe("offline");
+    expect(net.sockets.filter((x) => x.owner === "alice").map((x) => x.url)).toEqual([RA]);
+    // Once approved, bob is an active contact and his tailnet relay is dialled first.
+    net.offlineVia.delete(RA);
+    await a.svc.approve({ login: "bob" });
+    await vi.waitFor(() => expect(stateOf(b, "alice")).toBe("active"));
+    await a.node().deps.rendezvous.send(bMbox, "env2");
+    expect(net.sends.filter((x) => x.from === "alice").at(-1)).toEqual({
+      from: "alice",
+      url: RB,
+      to: bMbox,
+    });
+
+    // A stranger on a wss:// relay is tried there after our home relay.
+    const RC = "wss://relay-c.example.com/v1/mailbox";
+    const c = await mk(net, "carol", { homeRelay: RC });
+    await c.svc.acceptInvite({ uri: await inviteFrom(a) });
+    await vi.waitFor(async () => expect(await a.svc.requests()).toHaveLength(1));
+    net.offlineVia.add(RA);
+    expect(await a.node().deps.rendezvous.send(c.node().key.mbox, "env3")).toBe("sent");
+    expect(net.sends.filter((x) => x.from === "alice").at(-1)?.url).toBe(RC);
+  });
+
   async function connected() {
     const net = new Net();
     const a = await mk(net, "alice", { homeRelay: RA });
@@ -2299,5 +2336,40 @@ describe("home relay and contact relays", () => {
     ]);
     await vi.waitFor(() => expect(b.store.contact("alice")?.relay).toBe(R4));
     expect(net.closes).toBe(closesBefore);
+  });
+
+  it("leaving our Tailscale relay: its socket closes once the relay stops, not after 10 minutes", async () => {
+    const net = new Net();
+    const TS1 = "ws://100.90.0.1:8787/v1/mailbox";
+    const TS2 = "ws://100.90.0.7:8787/v1/mailbox";
+    let running: string | undefined = TS1;
+    const a = await mk(net, "alice", {
+      network: { network: "tailscale" },
+      tailscaleRelay: () => (running === undefined ? undefined : { url: running }),
+    });
+    const open = () =>
+      net.sockets.filter((s) => s.owner === "alice" && !s.closed).map((s) => s.url);
+    expect(open()).toEqual([TS1]);
+    // Settings switches first; the relay is still up for a moment: the socket stays.
+    const R4 = "wss://r4.example.com/v1/mailbox";
+    await a.svc.setNetwork({ network: "custom", rendezvousUrl: R4 });
+    expect(open()).toEqual([TS1, R4]);
+    // The relay stops (Settings released it) and tells collab: the old socket closes now.
+    running = undefined;
+    await a.svc.refreshNetwork();
+    expect(open()).toEqual([R4]);
+    expect(a.svc.networkStatus().sockets.map((s) => s.role)).toEqual(["home"]);
+
+    // In tailscale mode, the relay moving to a new address drops the old one at once.
+    running = TS1;
+    await a.svc.setNetwork({ network: "tailscale" });
+    expect(open()).toEqual([R4, TS1]);
+    running = TS2;
+    await a.svc.refreshNetwork();
+    expect(open()).toEqual([R4, TS2]);
+    expect(a.svc.networkStatus().sockets.map((s) => [s.url, s.role])).toEqual([
+      [TS2, "home"],
+      [R4, "previous-home"],
+    ]);
   });
 });

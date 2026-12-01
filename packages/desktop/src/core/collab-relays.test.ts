@@ -449,6 +449,63 @@ describe("relay router", () => {
     expect(a.sockets().map((s) => s.role)).toEqual(["home"]);
   });
 
+  it("after a home switch, a contact with no stored relay is still reached on the old home", async () => {
+    const w = world();
+    // A and B both on R1, neither has a relay stored for the other (contacts from before relays).
+    const a = w.node(MA, R1);
+    const b = w.node(MB, R1);
+    const atA: string[] = [];
+    const atB: string[] = [];
+    a.onDeliver((env) => atA.push(env));
+    b.onDeliver((env) => atB.push(env));
+    await tick();
+    a.setHome(R3);
+    await tick();
+    // A's next send (a presence dial's offer): R3 says offline, R1 still has B.
+    expect(await a.send(MB, "offer")).toBe("sent");
+    expect(atB).toEqual(["offer"]);
+    const r1 = w.clients.find((c) => c.mbox === MA && c.url === R1) as FakeClient;
+    expect(r1.sent.map((x) => x.env)).toEqual(["offer"]);
+    // B answers on its home R1, where A's old socket still receives: the PeerLink can come up
+    // and tell B the new relay.
+    expect(await b.send(MA, "answer")).toBe("sent");
+    expect(atA).toEqual(["answer"]);
+    // Sending there did not make the old home a contact socket: its grace is unchanged.
+    expect(a.sockets().map((s) => [s.url, s.role])).toEqual([
+      [R3, "home"],
+      [R1, "previous-home"],
+    ]);
+    expect(await a.send(MB, "again")).toBe("sent");
+    // Grace over: B is unreachable until it learns the new relay.
+    w.clock.t += RELAY_GRACE_MS + 1;
+    a.sweep();
+    expect(await a.send(MB, "late")).toBe("offline");
+  });
+
+  it("an old home that is not ready is skipped, never waited on", async () => {
+    const w = world();
+    const a = w.node(MA, R1);
+    w.node(MB, R1);
+    await tick();
+    a.setHome(R3);
+    await tick();
+    (w.clients.find((c) => c.mbox === MA && c.url === R1) as FakeClient).set("connecting");
+    expect(await a.send(MB, "x")).toBe("offline");
+  });
+
+  it("dropPrevious closes the old home now", async () => {
+    const w = world();
+    const a = w.node(MA, R1);
+    await tick();
+    a.setHome(R3);
+    expect(a.dropPrevious("wss://RELAY-ONE.example.com/v1/mailbox")).toBe(true);
+    expect(w.clients.find((c) => c.mbox === MA && c.url === R1)?.closed).toBe(true);
+    expect(a.sockets().map((s) => s.role)).toEqual(["home"]);
+    expect(a.dropPrevious(R1)).toBe(false);
+    expect(a.dropPrevious(R3)).toBe(false);
+    expect(a.home()).toBe(R3);
+  });
+
   it("switching back within the grace period reuses the old home socket", async () => {
     const w = world();
     const a = w.node(MA, R1);

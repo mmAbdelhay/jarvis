@@ -381,6 +381,7 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
         ? { login: profile.login, ...(profile.name ? { name: profile.name } : {}) }
         : undefined,
     homeRelay: () => resolveHomeRelay(network, deps.tailscaleRelay),
+    embeddedRelay: () => deps.tailscaleRelay?.()?.url,
     ...(deps.iceLoopbackOnly ? { iceLoopbackOnly: true } : {}),
     now: deps.now,
     push: (update) => {

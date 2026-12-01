@@ -166,6 +166,9 @@ export type RelayRouter = RendezvousClient & {
    * a contact still holding our old relay can reach us. False (nothing touched) when unchanged.
    */
   setHome(url: string | undefined): boolean;
+  /** Closes the previous-home socket to `url` now, before its grace period ends (our embedded
+   *  Tailscale relay stopped: nobody can reach us there). False when there is none. */
+  dropPrevious(url: string): boolean;
   /** Closes contact-relay sockets idle for 5 minutes or given up on by their relay, and a
    *  previous home socket past its grace period. */
   sweep(): void;
@@ -268,12 +271,16 @@ export function createRelayRouter(deps: RelayRouterDeps): RelayRouter {
 
   let homeSock: Sock | undefined = open(homeKey0);
 
-  function sockFor(url: string): Sock {
+  /** `adopt`: a contact's own relay that is the home we just left takes that socket over as a
+   *  contact socket. A last-resort send through a previous home leaves it where it is, so its
+   *  receive grace is not cut short by the contact idle sweep. */
+  function sockFor(url: string, adopt = true): Sock {
     if (url === homeUrl && homeSock) return homeSock;
     let s = remote.get(url);
     if (s) return s;
     // A contact on the relay we just left: that socket is already authenticated there.
     const prev = previous.get(url);
+    if (prev && !adopt) return prev.sock;
     if (prev) {
       previous.delete(url);
       s = prev.sock;
@@ -317,8 +324,13 @@ export function createRelayRouter(deps: RelayRouterDeps): RelayRouter {
     });
   }
 
-  async function sendVia(url: string, to: string, env: string): Promise<"sent" | "offline"> {
-    const s = sockFor(url);
+  async function sendVia(
+    url: string,
+    to: string,
+    env: string,
+    adopt = true,
+  ): Promise<"sent" | "offline"> {
+    const s = sockFor(url, adopt);
     s.lastUse = deps.now();
     const st = s.client.state().state;
     // Offline means it is backing off after a failure: fail now, never queue behind it.
@@ -330,7 +342,7 @@ export function createRelayRouter(deps: RelayRouterDeps): RelayRouter {
   }
 
   const isReady = (url: string): boolean => {
-    const s = url === homeUrl ? homeSock : remote.get(url);
+    const s = url === homeUrl ? homeSock : (remote.get(url) ?? previous.get(url)?.sock);
     return s !== undefined && s.client.state().state === "ready";
   };
 
@@ -351,10 +363,10 @@ export function createRelayRouter(deps: RelayRouterDeps): RelayRouter {
       const tried = new Set<string>();
       let offline = false;
       let failure: unknown;
-      const attempt = async (url: string): Promise<boolean> => {
+      const attempt = async (url: string, adopt = true): Promise<boolean> => {
         tried.add(url);
         try {
-          if ((await sendVia(url, to, env)) === "sent") return true;
+          if ((await sendVia(url, to, env, adopt)) === "sent") return true;
           offline = true;
         } catch (e) {
           if (e instanceof Error && e.message === "too-large") throw e;
@@ -371,8 +383,14 @@ export function createRelayRouter(deps: RelayRouterDeps): RelayRouter {
       }
       // 3. Where they last reached us, when that socket is up.
       const seen = seenOn.get(to);
-      if (seen !== undefined && !tried.has(seen) && isReady(seen) && (await attempt(seen))) {
+      if (seen !== undefined && !tried.has(seen) && isReady(seen) && (await attempt(seen, false))) {
         return "sent";
+      }
+      // 4. The home relays we just left, while their grace lasts: a contact with no stored
+      //    relay (or one that has not heard of our move) is still there, and reaching them is
+      //    how the PeerLink gets to tell them our new relay.
+      for (const url of [...previous.keys()]) {
+        if (!tried.has(url) && isReady(url) && (await attempt(url, false))) return "sent";
       }
       if (offline || failure === undefined) return "offline";
       throw failure;
@@ -423,6 +441,14 @@ export function createRelayRouter(deps: RelayRouterDeps): RelayRouter {
       attachState(homeSock);
       const first = homeSock.client.state();
       emitState(first.state, first.reason);
+      return true;
+    },
+    dropPrevious(url) {
+      const key = relayKey(url);
+      const p = key === undefined ? undefined : previous.get(key);
+      if (key === undefined || p === undefined) return false;
+      previous.delete(key);
+      shut(p.sock);
       return true;
     },
     sweep() {

@@ -12,6 +12,7 @@ import {
   type HomeRelay,
   type RelayRouter,
   type RelaySocketStatus,
+  relayKey,
 } from "./collab-relays.js";
 import {
   DISPLAY_CONTROLS,
@@ -81,6 +82,9 @@ export type CollabPeerDeps = {
   /** Resolves our home relay (see resolveHomeRelay): at start() and reconfigure(). No URL means
    *  "unconfigured" and nothing connects. Its URL is what the handshake and announcements carry. */
   homeRelay(): HomeRelay;
+  /** Our embedded Tailscale relay's URL while it runs. When a home relay we left was that relay
+   *  and it has stopped, its socket closes at once instead of reconnecting through the grace. */
+  embeddedRelay?(): string | undefined;
   /** Test-only: WebRTC candidates on 127.0.0.1 only (jarvis.yaml collab.iceLoopbackOnly). */
   iceLoopbackOnly?: boolean;
   now(): number;
@@ -444,6 +448,19 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
   let rv: RelayRouter | undefined;
   let links: PeerLinks | undefined;
   let home: HomeRelay = deps.homeRelay();
+  /** Embedded-relay URLs we have used as home; dropped from the router once that relay stops. */
+  const embeddedHomes = new Set<string>();
+  /** Notes the embedded relay when it is the home now; closes left-behind ones that stopped. */
+  const sweepEmbedded = (r: RelayRouter): void => {
+    const running = relayKey(deps.embeddedRelay?.());
+    const now = relayKey(home.url);
+    if (running !== undefined && running === now) embeddedHomes.add(running);
+    for (const url of [...embeddedHomes]) {
+      if (url === running) continue;
+      embeddedHomes.delete(url);
+      if (r.dropPrevious(url)) log("collab: our Tailscale relay stopped; its socket closed");
+    }
+  };
   let rvState: RendezvousStatus = home.url === undefined ? "unconfigured" : "offline";
   let startPromise: Promise<void> | undefined;
   let generation = 0;
@@ -530,7 +547,18 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
    *  home relay, so that goes first and the relay they named is the fallback. */
   const fallbackRelayOf = (mbox: string): string | undefined => {
     const c = contactByMbox(mbox);
-    return (c?.state === "pending-incoming" ? c.relay : undefined) ?? hintFor(mbox)?.relay;
+    return strangerRelay(
+      (c?.state === "pending-incoming" ? c.relay : undefined) ?? hintFor(mbox)?.relay,
+    );
+  };
+  /** A relay named by someone we have not approved: `wss://` only (or our own home relay). The
+   *  `ws://` LAN/tailnet exception is for active contacts and our home, never for a stranger,
+   *  who could otherwise point our socket at any host on our network. */
+  const strangerRelay = (url: string | undefined): string | undefined => {
+    const key = relayKey(url);
+    if (key === undefined) return undefined;
+    if (key.startsWith("wss://")) return key;
+    return key === relayKey(rv?.home() ?? home.url) ? key : undefined;
   };
 
   function expireCards(): void {
@@ -1349,6 +1377,7 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
       log,
     });
     rv = client;
+    sweepEmbedded(client);
     rvState = "connecting";
     const create = deps.createLinks ?? ((d) => createPeerLinks(d));
     const peerLinks = create({
@@ -1487,6 +1516,7 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
           log("collab: home relay changed; sockets moved and contacts told");
           announce();
         }
+        sweepEmbedded(rv);
         deps.onRendezvousState?.();
       });
       reconfiguring = run.catch(() => undefined);
