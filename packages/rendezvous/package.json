@@ -4,7 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "tsc -b"
+    "build": "tsc -b",
+    "bundle": "node scripts/bundle.mjs"
   },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -25,6 +26,7 @@
   "devDependencies": {
     "@jarvis/platform": "workspace:*",
     "@types/node": "^22.10.2",
-    "@types/ws": "8.18.1"
+    "@types/ws": "8.18.1",
+    "esbuild": "0.28.1"
   }
 }

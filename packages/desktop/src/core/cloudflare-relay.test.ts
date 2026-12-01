@@ -1,0 +1,614 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type DeviceKey, loadOrCreateDeviceKey, type RendezvousClient } from "@jarvis/platform";
+import { startNodeRendezvous } from "@jarvis/rendezvous/node";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  CLOUDFLARE_API,
+  CLOUDFLARE_TOKEN_PERMISSIONS,
+  CLOUDFLARE_TOKEN_URL,
+  type CloudflareProgress,
+  CloudflareRelayError,
+  type FetchLike,
+  RELAY_COMPATIBILITY_DATE,
+  type RelayProbe,
+  relayUploadMetadata,
+  removeCloudflareRelay,
+  rendezvousProbe,
+  setupCloudflareRelay,
+  subdomainBase,
+} from "./cloudflare-relay.js";
+
+const TOKEN = "cf-SECRET-token-0123456789abcdef";
+const TURN_SECRET = "turn-SECRET-abcdef0123456789abcdef";
+const ACC = "acc0000000000000000000000000000a";
+const WORKER = "export default { fetch() { return new Response('hi'); } };";
+const RELAY = "wss://jarvis-relay.alice.workers.dev/v1/mailbox";
+
+type Call = { method: string; path: string; init: RequestInit };
+type Reply = { status?: number; body?: unknown; throws?: string; raw?: string };
+type Route = Reply | ((call: Call) => Reply);
+
+const ok = (result: unknown): Reply => ({
+  body: { success: true, errors: [], messages: [], result },
+});
+const fail = (status: number, code: number, message: string): Reply => ({
+  status,
+  body: { success: false, errors: [{ code, message }], messages: [], result: null },
+});
+
+/** A Cloudflare API fake: routes by "METHOD /path"; records every call in order. */
+function fakeCloudflare(overrides: Record<string, Route> = {}) {
+  const routes: Record<string, Route> = {
+    "GET /user/tokens/verify": ok({ id: "t", status: "active" }),
+    "GET /accounts?per_page=50": ok([{ id: ACC, name: "Alice's account" }]),
+    [`GET /accounts/${ACC}/workers/subdomain`]: ok({ subdomain: "alice" }),
+    [`GET /accounts/${ACC}/workers/scripts`]: ok([]),
+    [`PUT /accounts/${ACC}/workers/scripts/jarvis-relay`]: ok({ id: "jarvis-relay" }),
+    [`POST /accounts/${ACC}/workers/scripts/jarvis-relay/subdomain`]: ok({ enabled: true }),
+    [`GET /accounts/${ACC}/calls/turn_keys`]: ok([]),
+    [`POST /accounts/${ACC}/calls/turn_keys`]: ok({
+      uid: "turnuid000000000000000000000000a",
+      secret: TURN_SECRET,
+      name: "jarvis-relay",
+    }),
+    [`PUT /accounts/${ACC}/workers/scripts/jarvis-relay/secrets`]: ok({
+      name: "x",
+      type: "secret_text",
+    }),
+    [`DELETE /accounts/${ACC}/workers/scripts/jarvis-relay?force=true`]: ok(null),
+    ...overrides,
+  };
+  const calls: Call[] = [];
+  const fetch: FetchLike = async (url, init) => {
+    expect(url.startsWith(CLOUDFLARE_API)).toBe(true);
+    const path = url.slice(CLOUDFLARE_API.length);
+    const call = { method: init.method ?? "GET", path, init };
+    calls.push(call);
+    const route = routes[`${call.method} ${path}`];
+    if (!route)
+      return new Response(JSON.stringify(fail(404, 7003, "no route").body), { status: 404 });
+    const reply = typeof route === "function" ? route(call) : route;
+    if (reply.throws) throw new Error(reply.throws);
+    return new Response(reply.raw ?? JSON.stringify(reply.body), { status: reply.status ?? 200 });
+  };
+  return { fetch, calls, list: () => calls.map((c) => `${c.method} ${c.path}`) };
+}
+
+const probeOk: RelayProbe = async () => ({ latencyMs: 42 });
+
+let dir: string;
+let key: DeviceKey;
+beforeAll(async () => {
+  dir = mkdtempSync(join(tmpdir(), "cf-relay-"));
+  key = await loadOrCreateDeviceKey(join(dir, "k"));
+});
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+async function run(
+  cf: ReturnType<typeof fakeCloudflare>,
+  extra: Partial<Parameters<typeof setupCloudflareRelay>[0]> = {},
+) {
+  const events: CloudflareProgress[] = [];
+  let error: unknown;
+  let result: Awaited<ReturnType<typeof setupCloudflareRelay>> | undefined;
+  try {
+    result = await setupCloudflareRelay({
+      token: TOKEN,
+      login: "Alice",
+      deviceKey: key,
+      workerSource: WORKER,
+      fetch: cf.fetch,
+      probe: probeOk,
+      onProgress: (p) => events.push(p),
+      ...extra,
+    });
+  } catch (err) {
+    error = err;
+  }
+  return { events, error, result };
+}
+
+/** Nothing the caller can see may contain the token or the TURN secret. */
+function expectNoSecrets(value: unknown) {
+  const seen = JSON.stringify(value, (_k, v) =>
+    v instanceof Error ? { ...v, message: v.message, stack: v.stack } : v,
+  );
+  expect(seen).not.toContain(TOKEN);
+  expect(seen).not.toContain(TURN_SECRET);
+}
+
+function expectError(err: unknown, step: string, code: string): CloudflareRelayError {
+  expect(err).toBeInstanceOf(CloudflareRelayError);
+  const e = err as CloudflareRelayError;
+  expect({ step: e.step, code: e.code }).toEqual({ step, code });
+  expectNoSecrets(e);
+  return e;
+}
+
+describe("setupCloudflareRelay — happy path", () => {
+  it("verifies, deploys, adds TURN, tests, and forgets the key, in order", async () => {
+    const cf = fakeCloudflare();
+    const { events, error, result } = await run(cf);
+    expect(error).toBeUndefined();
+    expect(result).toEqual({
+      relayUrl: RELAY,
+      latencyMs: 42,
+      turn: "on",
+      accountId: ACC,
+      subdomain: "alice",
+    });
+    expect(cf.list()).toEqual([
+      "GET /user/tokens/verify",
+      "GET /accounts?per_page=50",
+      `GET /accounts/${ACC}/workers/subdomain`,
+      `GET /accounts/${ACC}/workers/scripts`,
+      `PUT /accounts/${ACC}/workers/scripts/jarvis-relay`,
+      `POST /accounts/${ACC}/workers/scripts/jarvis-relay/subdomain`,
+      `GET /accounts/${ACC}/calls/turn_keys`,
+      `POST /accounts/${ACC}/calls/turn_keys`,
+      `PUT /accounts/${ACC}/workers/scripts/jarvis-relay/secrets`,
+      `PUT /accounts/${ACC}/workers/scripts/jarvis-relay/secrets`,
+    ]);
+    expect(events).toEqual([
+      { step: "checked-key", state: "working" },
+      { step: "checked-key", state: "done" },
+      { step: "deployed", state: "working" },
+      { step: "deployed", state: "done", detail: RELAY },
+      { step: "turn", state: "working" },
+      { step: "turn", state: "done" },
+      { step: "tested", state: "working" },
+      { step: "tested", state: "done", detail: "42 ms" },
+      { step: "forgot-key", state: "done" },
+    ]);
+    expectNoSecrets(events);
+    expectNoSecrets(result);
+  });
+
+  it("sends the token only as a bearer header", async () => {
+    const cf = fakeCloudflare();
+    await run(cf);
+    for (const c of cf.calls) {
+      expect((c.init.headers as Record<string, string>).authorization).toBe(`Bearer ${TOKEN}`);
+      expect(c.path).not.toContain(TOKEN);
+      if (typeof c.init.body === "string") expect(c.init.body).not.toContain(TOKEN);
+    }
+  });
+
+  it("uploads an ES module with the Durable Object bindings and the SQLite migration", async () => {
+    const cf = fakeCloudflare();
+    await run(cf);
+    const upload = cf.calls.find((c) => c.method === "PUT" && c.path.endsWith("/jarvis-relay"));
+    const form = upload?.init.body as FormData;
+    expect(form).toBeInstanceOf(FormData);
+    const metadata = JSON.parse(await (form.get("metadata") as Blob).text());
+    expect(metadata).toEqual({
+      main_module: "worker.mjs",
+      compatibility_date: RELAY_COMPATIBILITY_DATE,
+      bindings: [
+        { type: "durable_object_namespace", name: "GATEWAY", class_name: "Gateway" },
+        { type: "durable_object_namespace", name: "MAILBOX", class_name: "Mailbox" },
+      ],
+      migrations: { new_tag: "v1", new_sqlite_classes: ["Gateway", "Mailbox"] },
+    });
+    const module = form.get("worker.mjs") as File;
+    expect(module.type).toBe("application/javascript+module");
+    expect(module.name).toBe("worker.mjs");
+    expect(await module.text()).toBe(WORKER);
+  });
+
+  it("enables workers.dev without previews and sets both TURN secrets", async () => {
+    const cf = fakeCloudflare();
+    await run(cf);
+    const body = (suffix: string) =>
+      cf.calls
+        .filter((c) => c.path.endsWith(suffix) && typeof c.init.body === "string")
+        .map((c) => JSON.parse(c.init.body as string));
+    expect(body("/jarvis-relay/subdomain")).toEqual([{ enabled: true, previews_enabled: false }]);
+    expect(body("/calls/turn_keys")).toEqual([{ name: "jarvis-relay" }]);
+    expect(body("/secrets")).toEqual([
+      { name: "TURN_KEY_ID", text: "turnuid000000000000000000000000a", type: "secret_text" },
+      { name: "TURN_KEY_API_TOKEN", text: TURN_SECRET, type: "secret_text" },
+    ]);
+  });
+
+  it("skips the migration when the script already has it, and replaces its old TURN key", async () => {
+    const cf = fakeCloudflare({
+      [`GET /accounts/${ACC}/workers/scripts`]: ok([
+        { id: "other" },
+        { id: "jarvis-relay", migration_tag: "v1" },
+      ]),
+      [`GET /accounts/${ACC}/calls/turn_keys`]: ok([
+        { uid: "old1", name: "jarvis-relay" },
+        { uid: "theirs", name: "something else" },
+      ]),
+      [`DELETE /accounts/${ACC}/calls/turn_keys/old1`]: ok(null),
+    });
+    const { error } = await run(cf);
+    expect(error).toBeUndefined();
+    const upload = cf.calls.find((c) => c.method === "PUT" && c.path.endsWith("/jarvis-relay"));
+    const metadata = JSON.parse(
+      await (((upload as Call).init.body as FormData).get("metadata") as Blob).text(),
+    );
+    expect(metadata.migrations).toBeUndefined();
+    expect(cf.list()).toContain(`DELETE /accounts/${ACC}/calls/turn_keys/old1`);
+    expect(cf.list()).not.toContain(`DELETE /accounts/${ACC}/calls/turn_keys/theirs`);
+  });
+
+  it("creates a workers.dev subdomain from the login when the account has none", async () => {
+    const cf = fakeCloudflare({
+      [`GET /accounts/${ACC}/workers/subdomain`]: fail(
+        404,
+        10007,
+        "workers.dev subdomain not found",
+      ),
+      [`PUT /accounts/${ACC}/workers/subdomain`]: (c) => {
+        const { subdomain } = JSON.parse(c.init.body as string);
+        return subdomain === "alice" ? fail(409, 10032, "taken") : ok({ subdomain });
+      },
+    });
+    const { result } = await run(cf);
+    expect(result?.subdomain).toBe("alice-jarvis");
+    expect(result?.relayUrl).toBe("wss://jarvis-relay.alice-jarvis.workers.dev/v1/mailbox");
+  });
+
+  it("accepts an account-owned key that does not verify as a user key", async () => {
+    const cf = fakeCloudflare({ "GET /user/tokens/verify": fail(401, 1000, "Invalid API Token") });
+    const { error, result } = await run(cf);
+    expect(error).toBeUndefined();
+    expect(result?.accountId).toBe(ACC);
+  });
+});
+
+describe("setupCloudflareRelay — several accounts", () => {
+  const two = {
+    "GET /accounts?per_page=50": ok([
+      { id: ACC, name: "Alice" },
+      { id: "acc-b", name: "Work" },
+    ]),
+  };
+
+  it("asks which account and uses the answer", async () => {
+    let offered: unknown;
+    const cf = fakeCloudflare(two);
+    const { result } = await run(cf, {
+      chooseAccount: async (accounts) => {
+        offered = accounts;
+        return ACC;
+      },
+    });
+    expect(offered).toEqual([
+      { id: ACC, name: "Alice" },
+      { id: "acc-b", name: "Work" },
+    ]);
+    expect(result?.accountId).toBe(ACC);
+  });
+
+  it("returns the accounts in the error when no chooser is given or it cancels", async () => {
+    for (const chooseAccount of [undefined, async () => undefined]) {
+      const cf = fakeCloudflare(two);
+      const { error, events } = await run(cf, { chooseAccount });
+      const e = expectError(error, "checked-key", "several-accounts");
+      expect(e.extra.accounts?.map((a) => a.id)).toEqual([ACC, "acc-b"]);
+      expect(cf.list()).toHaveLength(2);
+      expect(events.at(-1)).toEqual({ step: "forgot-key", state: "done" });
+    }
+  });
+
+  it("uses a given account id on a re-run", async () => {
+    const cf = fakeCloudflare(two);
+    const { result } = await run(cf, { accountId: ACC });
+    expect(result?.accountId).toBe(ACC);
+  });
+});
+
+describe("setupCloudflareRelay — failures", () => {
+  it.each([
+    [
+      "network down",
+      { "GET /user/tokens/verify": { throws: `connect ECONNREFUSED Bearer ${TOKEN}` } },
+      "checked-key",
+      "network",
+    ],
+    [
+      "bad key",
+      {
+        "GET /user/tokens/verify": fail(401, 1000, `Invalid API Token ${TOKEN}`),
+        "GET /accounts?per_page=50": fail(403, 9109, "Unauthorized"),
+      },
+      "checked-key",
+      "bad-key",
+    ],
+    [
+      "expired key",
+      { "GET /user/tokens/verify": ok({ status: "expired" }) },
+      "checked-key",
+      "bad-key",
+    ],
+    ["no accounts", { "GET /accounts?per_page=50": ok([]) }, "checked-key", "no-account"],
+    [
+      "no workers permission",
+      { [`GET /accounts/${ACC}/workers/subdomain`]: fail(403, 10000, "Authentication error") },
+      "deployed",
+      "no-permission",
+    ],
+    [
+      "no subdomain possible",
+      {
+        [`GET /accounts/${ACC}/workers/subdomain`]: fail(404, 10007, "not found"),
+        [`PUT /accounts/${ACC}/workers/subdomain`]: fail(400, 10032, "invalid"),
+      },
+      "deployed",
+      "no-subdomain",
+    ],
+    [
+      "upload refused",
+      {
+        [`PUT /accounts/${ACC}/workers/scripts/jarvis-relay`]: fail(
+          400,
+          10021,
+          "Uncaught SyntaxError",
+        ),
+      },
+      "deployed",
+      "upload-failed",
+    ],
+    [
+      "upload answers non-JSON",
+      {
+        [`PUT /accounts/${ACC}/workers/scripts/jarvis-relay`]: {
+          status: 502,
+          raw: "<html>bad gateway</html>",
+        },
+      },
+      "deployed",
+      "upload-failed",
+    ],
+    [
+      "workers.dev refused",
+      {
+        [`POST /accounts/${ACC}/workers/scripts/jarvis-relay/subdomain`]: fail(400, 10000, "nope"),
+      },
+      "deployed",
+      "enable-failed",
+    ],
+  ] as [string, Record<string, Route>, string, string][])(
+    "%s → a plain error for that step, no secrets, key forgotten",
+    async (_name, overrides, step, code) => {
+      const cf = fakeCloudflare(overrides);
+      const { error, events } = await run(cf);
+      const e = expectError(error, step, code);
+      expect(e.message.length).toBeGreaterThan(20);
+      expectNoSecrets(events);
+      expect(events).toContainEqual({ step, state: "failed" });
+      expect(events.at(-1)).toEqual({ step: "forgot-key", state: "done" });
+    },
+  );
+
+  it("appends Cloudflare's own message, scrubbed", async () => {
+    const cf = fakeCloudflare({
+      [`PUT /accounts/${ACC}/workers/scripts/jarvis-relay`]: fail(
+        400,
+        10021,
+        `bad script near ${TOKEN}`,
+      ),
+    });
+    const { error } = await run(cf);
+    const e = expectError(error, "deployed", "upload-failed");
+    expect(e.message).toContain("10021: bad script near [hidden]");
+    expect(e.extra.detail).toContain("[hidden]");
+  });
+
+  it("reports the partial deploy when workers.dev cannot be enabled", async () => {
+    const cf = fakeCloudflare({
+      [`POST /accounts/${ACC}/workers/scripts/jarvis-relay/subdomain`]: fail(500, 10013, "x"),
+    });
+    const e = expectError((await run(cf)).error, "deployed", "enable-failed");
+    expect(e.extra.partial).toEqual({ scriptUploaded: true });
+  });
+
+  it("reports an unreachable relay after deploying, with its address", async () => {
+    const cf = fakeCloudflare();
+    const { error, events } = await run(cf, {
+      probe: async () => {
+        throw new Error(`no answer ${TOKEN}`);
+      },
+    });
+    const e = expectError(error, "tested", "unreachable");
+    expect(e.extra.partial).toEqual({ scriptUploaded: true, relayUrl: RELAY });
+    expect(events).toContainEqual({ step: "deployed", state: "done", detail: RELAY });
+  });
+});
+
+describe("setupCloudflareRelay — TURN refused", () => {
+  it.each([
+    [
+      "no Realtime permission",
+      { [`GET /accounts/${ACC}/calls/turn_keys`]: fail(403, 10000, "Authentication error") },
+      "no-permission",
+    ],
+    [
+      "not on this plan",
+      { [`POST /accounts/${ACC}/calls/turn_keys`]: fail(400, 1001, "not enabled") },
+      "not-available",
+    ],
+    [
+      "Cloudflare error",
+      { [`POST /accounts/${ACC}/calls/turn_keys`]: fail(500, 1002, "oops") },
+      "failed",
+    ],
+  ] as [string, Record<string, Route>, string][])(
+    "%s → success with call fallback off",
+    async (_n, overrides, reason) => {
+      const cf = fakeCloudflare(overrides);
+      const { result, events, error } = await run(cf);
+      expect(error).toBeUndefined();
+      expect(result?.turn).toMatchObject({ off: reason });
+      expect(events).toContainEqual({ step: "turn", state: "off", detail: reason });
+      expect(events).toContainEqual({ step: "tested", state: "done", detail: "42 ms" });
+      expect(cf.list().some((c) => c.endsWith("/secrets"))).toBe(false);
+    },
+  );
+
+  it("takes the new key back when its secrets cannot be set", async () => {
+    const cf = fakeCloudflare({
+      [`PUT /accounts/${ACC}/workers/scripts/jarvis-relay/secrets`]: fail(
+        500,
+        10013,
+        `failed ${TURN_SECRET}`,
+      ),
+      [`DELETE /accounts/${ACC}/calls/turn_keys/turnuid000000000000000000000000a`]: ok(null),
+    });
+    const { result, error } = await run(cf);
+    expect(error).toBeUndefined();
+    expect(result?.turn).toMatchObject({ off: "failed" });
+    expectNoSecrets(result);
+    expect(cf.list()).toContain(
+      `DELETE /accounts/${ACC}/calls/turn_keys/turnuid000000000000000000000000a`,
+    );
+  });
+});
+
+describe("removeCloudflareRelay", () => {
+  it("deletes the script and our TURN keys", async () => {
+    const cf = fakeCloudflare({
+      [`GET /accounts/${ACC}/workers/scripts`]: ok([{ id: "jarvis-relay" }]),
+      [`GET /accounts/${ACC}/calls/turn_keys`]: ok([
+        { uid: "k1", name: "jarvis-relay" },
+        { uid: "k2", name: "other" },
+      ]),
+      [`DELETE /accounts/${ACC}/calls/turn_keys/k1`]: ok(null),
+    });
+    const events: unknown[] = [];
+    const out = await removeCloudflareRelay({
+      token: TOKEN,
+      fetch: cf.fetch,
+      onProgress: (p) => events.push(p),
+    });
+    expect(out).toEqual({ scriptRemoved: true, turnKeysRemoved: 1 });
+    expect(cf.list()).toEqual([
+      "GET /user/tokens/verify",
+      "GET /accounts?per_page=50",
+      `GET /accounts/${ACC}/workers/scripts`,
+      `DELETE /accounts/${ACC}/workers/scripts/jarvis-relay?force=true`,
+      `GET /accounts/${ACC}/calls/turn_keys`,
+      `DELETE /accounts/${ACC}/calls/turn_keys/k1`,
+    ]);
+    expect(events.at(-1)).toEqual({ step: "forgot-key", state: "done" });
+    expectNoSecrets(events);
+  });
+
+  it("finds the account holding the relay among several", async () => {
+    const cf = fakeCloudflare({
+      "GET /accounts?per_page=50": ok([
+        { id: "acc-b", name: "Work" },
+        { id: ACC, name: "Alice" },
+      ]),
+      "GET /accounts/acc-b/workers/scripts": ok([]),
+      [`GET /accounts/${ACC}/workers/scripts`]: ok([{ id: "jarvis-relay" }]),
+    });
+    const out = await removeCloudflareRelay({ token: TOKEN, fetch: cf.fetch });
+    expect(out.scriptRemoved).toBe(true);
+    expect(cf.list()).toContain(`DELETE /accounts/${ACC}/workers/scripts/jarvis-relay?force=true`);
+  });
+
+  it("is fine when the relay is already gone, and reports TURN keys it could not list", async () => {
+    const cf = fakeCloudflare({
+      [`GET /accounts/${ACC}/calls/turn_keys`]: fail(403, 10000, "Authentication error"),
+    });
+    const out = await removeCloudflareRelay({ token: TOKEN, fetch: cf.fetch });
+    expect(out).toEqual({
+      scriptRemoved: false,
+      turnKeysRemoved: 0,
+      turnLeft: "10000: Authentication error",
+    });
+  });
+
+  it("fails plainly when the delete is refused, without the key", async () => {
+    const cf = fakeCloudflare({
+      [`GET /accounts/${ACC}/workers/scripts`]: ok([{ id: "jarvis-relay" }]),
+      [`DELETE /accounts/${ACC}/workers/scripts/jarvis-relay?force=true`]: fail(
+        403,
+        10000,
+        `denied ${TOKEN}`,
+      ),
+    });
+    let error: unknown;
+    await removeCloudflareRelay({ token: TOKEN, fetch: cf.fetch }).catch((e) => {
+      error = e;
+    });
+    expectError(error, "removed", "no-permission");
+  });
+
+  it("fails at checked-key with a bad key", async () => {
+    const cf = fakeCloudflare({
+      "GET /user/tokens/verify": fail(401, 1000, "Invalid API Token"),
+      "GET /accounts?per_page=50": fail(401, 1000, "Invalid API Token"),
+    });
+    let error: unknown;
+    await removeCloudflareRelay({ token: TOKEN, fetch: cf.fetch }).catch((e) => {
+      error = e;
+    });
+    expectError(error, "checked-key", "bad-key");
+  });
+});
+
+describe("token link and helpers", () => {
+  it("prefills the user API token page with the documented permission keys and the name", () => {
+    const url = new URL(CLOUDFLARE_TOKEN_URL);
+    expect(url.origin + url.pathname).toBe("https://dash.cloudflare.com/profile/api-tokens");
+    expect(JSON.parse(url.searchParams.get("permissionGroupKeys") ?? "")).toEqual([
+      { key: "workers_scripts", type: "edit" },
+      { key: "account_settings", type: "read" },
+    ]);
+    expect(url.searchParams.get("accountId")).toBe("*");
+    expect(url.searchParams.get("zoneId")).toBe("all");
+    expect(url.searchParams.get("name")).toBe("Jarvis relay");
+    expect(CLOUDFLARE_TOKEN_PERMISSIONS.map((p) => `${p.group}: ${p.access}`)).toEqual([
+      "Workers Scripts: Edit",
+      "Account Settings: Read",
+      "Realtime: Edit",
+    ]);
+  });
+
+  it("makes a DNS label from the login", () => {
+    expect(subdomainBase("Alice")).toBe("alice");
+    expect(subdomainBase("some_User--Name-")).toBe("some-user-name");
+    expect(subdomainBase("---")).toBe("jarvis");
+    expect(subdomainBase("a".repeat(80))).toHaveLength(50);
+  });
+
+  it("includes the migration unless the script is already at v1", () => {
+    expect(relayUploadMetadata(undefined).migrations).toBeDefined();
+    expect(relayUploadMetadata("v0").migrations).toBeDefined();
+    expect(relayUploadMetadata("v1").migrations).toBeUndefined();
+  });
+});
+
+describe("rendezvousProbe", () => {
+  it("signs in to a real relay and closes", async () => {
+    const server = await startNodeRendezvous({ host: "127.0.0.1", port: 0, iceServers: [] });
+    try {
+      const out = await rendezvousProbe({ timeoutMs: 5000 })(server.url, key);
+      expect(out.latencyMs).toBeGreaterThanOrEqual(0);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("rejects after the timeout and closes the client", async () => {
+    let closed = false;
+    const client = {
+      state: () => ({ state: "connecting" as const, reason: "connect-failed" }),
+      onState: () => () => {},
+      close: () => {
+        closed = true;
+      },
+    } as unknown as RendezvousClient;
+    await expect(
+      rendezvousProbe({ timeoutMs: 20, createClient: () => client })("wss://x/v1/mailbox", key),
+    ).rejects.toThrow(/connect-failed/);
+    expect(closed).toBe(true);
+  });
+});

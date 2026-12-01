@@ -212,4 +212,23 @@ describe("electron-builder.yml", () => {
     const entry = c.extraResources.find((r) => r.to === "partyline-host");
     expect(entry?.filter).toEqual(expect.arrayContaining(["index.mjs", "LICENSE-partyline"]));
   });
+
+  it("bundles the Cloudflare relay Worker after tsc and ships it", async () => {
+    const pkg = JSON.parse(await readFile("packages/desktop/package.json", "utf8")) as {
+      scripts: { build: string };
+    };
+    const steps = pkg.scripts.build.split(" && ");
+    expect(steps.indexOf("pnpm --filter @jarvis/rendezvous bundle")).toBeGreaterThan(
+      steps.indexOf("tsc -b ../../tsconfig.json"),
+    );
+    const c = (await config()) as unknown as {
+      extraResources: { from: string; to: string; filter?: string[] }[];
+    };
+    const entry = c.extraResources.find((r) => r.to === "rendezvous-worker");
+    expect(entry).toEqual({
+      from: "../rendezvous/dist",
+      to: "rendezvous-worker",
+      filter: ["relay-worker.mjs"],
+    });
+  });
 });

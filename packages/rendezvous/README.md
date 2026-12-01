@@ -14,7 +14,7 @@ and incoming `{t:"deliver",env,fromMbox}` (`fromMbox` is the authenticated sende
 4008 auth timeout, 4009 frame too large (1009 when it exceeds the transport limit of 65 KiB + 1 KiB), 4029 rate limit (30 sends/min are
 answered `limited`; a socket that keeps sending past 60 `limited` replies is closed with 4029),
 4400 malformed frame. The Node relay pings every 30 s and terminates a socket that missed the previous pong; clients
-terminate and reconnect a socket that has been silent for 75 s. The Worker sketch sends no server pings, so there a quiet connection is
+terminate and reconnect a socket that has been silent for 75 s. The Worker sends no server pings, so there a quiet connection is
 reconnected by the client every 75 s.
 
 ## Self-host (Node)
@@ -43,18 +43,26 @@ lives up to the 10 s auth timeout), and at most 16 from one source address;
 past either, a new upgrade is refused with HTTP 503. A socket stops counting as
 soon as it is `ready` or closes. Behind a proxy every client shares the proxy's
 address, so the per-address cap then applies to all of them together. The
-Worker sketch has no such cap (each connection is its own Durable Object);
+Worker has no such cap (each connection is its own Durable Object);
 rely on Cloudflare's own rate limiting there.
 
 ## Cloudflare Worker
 
-`src/worker.ts` is type-checked only (not run in CI). Example `wrangler.toml`
-(wrangler is not a repo dependency; bundle `src/worker.ts` however you prefer):
+`src/worker.ts` is the Worker adapter. `pnpm --filter @jarvis/rendezvous bundle` bundles it
+(with the core, `verify.ts` and the one `@jarvis/wire` constant it uses) into a single ES module,
+`dist/relay-worker.mjs`, which the desktop build ships and Settings → Collaboration uploads to
+the person's own Cloudflare account as the Worker `jarvis-relay`
+(`packages/desktop/src/core/cloudflare-relay.ts`, REST API v4, no wrangler). The upload binds
+`GATEWAY` → `Gateway` and `MAILBOX` → `Mailbox` and applies migration `v1` with
+`new_sqlite_classes` (SQLite-backed Durable Objects, so it runs on the free plan). In CI it runs
+through fakes (`worker.test.ts`); it has also been smoke-tested once under miniflare/workerd.
+
+The equivalent `wrangler.toml`, for deploying by hand (wrangler is not a repo dependency):
 
 ```toml
-name = "jarvis-rendezvous"
-main = "src/worker.ts"
-compatibility_date = "2026-01-01"
+name = "jarvis-relay"
+main = "dist/relay-worker.mjs"
+compatibility_date = "2026-08-01"
 
 [[durable_objects.bindings]]
 name = "GATEWAY"
@@ -66,10 +74,12 @@ class_name = "Mailbox"
 
 [[migrations]]
 tag = "v1"
-new_classes = ["Gateway", "Mailbox"]
+new_sqlite_classes = ["Gateway", "Mailbox"]
 ```
 
-Optional secrets `TURN_KEY_ID` and `TURN_KEY_API_TOKEN` add Cloudflare TURN
-credentials (TTL 1 h) to the `iceServers` in `ready`. Note that any
-authenticated key receives them, which is a cost-abuse risk; consider
-allow-listing keys later.
+A Mailbox object persists one thing, the name of the Gateway holding its live socket, so it can
+route after being evicted while idle; its 30 sends/min window is in memory (it restarts on
+eviction). Optional secrets `TURN_KEY_ID` and `TURN_KEY_API_TOKEN` (a Cloudflare Realtime TURN
+key; the desktop setup creates one named `jarvis-relay`) add TURN credentials (TTL 1 h, from
+`generate-ice-servers`) to the `iceServers` in `ready`. Note that any authenticated key receives
+them, which is a cost-abuse risk; consider allow-listing keys later.

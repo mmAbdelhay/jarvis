@@ -30,3 +30,18 @@ export function coeditExtensionPath(options: {
     ? join(options.resourcesPath, "coedit-extension", "jarvis-coedit.vsix")
     : join(options.devRoot, "packages", "coedit-extension", "dist", "jarvis-coedit.vsix");
 }
+
+/**
+ * The Cloudflare relay Worker module: `pnpm build` writes
+ * packages/rendezvous/dist/relay-worker.mjs (scripts/bundle.mjs), and electron-builder ships
+ * it at <resources>/rendezvous-worker. Read as text and uploaded by setupCloudflareRelay.
+ */
+export function relayWorkerPath(options: {
+  packaged: boolean;
+  resourcesPath: string;
+  devRoot: string;
+}): string {
+  return options.packaged
+    ? join(options.resourcesPath, "rendezvous-worker", "relay-worker.mjs")
+    : join(options.devRoot, "packages", "rendezvous", "dist", "relay-worker.mjs");
+}
