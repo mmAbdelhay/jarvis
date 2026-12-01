@@ -203,6 +203,23 @@ describe("createTailscaleRelay", () => {
     expect(h.closed).toEqual(["100.90.0.1"]);
   });
 
+  it("release() ends ensure()'s window: the relay stops now, not 60 s later", async () => {
+    let t = 0;
+    const { h, relay } = harness({ now: () => t });
+    h.wanted = false;
+    expect((await relay.ensure()).state).toBe("running");
+    t = 1_000;
+    expect((await relay.release()).state).toBe("not-running");
+    expect(h.closed).toEqual(["100.90.0.1"]);
+    // Nor does a later check inside the old window bring it back.
+    expect((await relay.reconcile()).state).toBe("not-running");
+    expect(h.started).toHaveLength(1);
+    // In tailscale mode release() keeps it.
+    h.wanted = true;
+    expect((await relay.reconcile()).state).toBe("running");
+    expect((await relay.release()).state).toBe("running");
+  });
+
   it("does not wait for the hostname, then fills it in with one more status event", async () => {
     let resolveName: (n: string) => void = () => undefined;
     const { h, relay } = harness({ hostname: () => new Promise((r) => (resolveName = r)) });

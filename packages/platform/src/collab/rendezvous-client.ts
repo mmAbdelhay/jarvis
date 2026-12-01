@@ -35,8 +35,8 @@ export type RendezvousClientOpts = {
   /** How long a connection may take to become ready before it is dropped. */
   connectTimeoutMs?: number;
   /**
-   * No frame and no ping for this long means the socket is dead (the relay
-   * pings every 30 s): it is terminated and reconnected. Default 75 s.
+   * No frame and no ping for this long means the socket is dead: it is terminated and
+   * reconnected. Our own keepalive (keepaliveMs) draws a pong well inside it. Default 75 s.
    */
   livenessMs?: number;
   /**

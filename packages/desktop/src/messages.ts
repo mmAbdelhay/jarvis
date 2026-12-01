@@ -2616,6 +2616,12 @@ export const MESSAGES = {
         "no-account": ar
           ? "لا يرى هذا المفتاح أي حساب في Cloudflare. تأكد أنه أُنشئ لحسابك."
           : "That key can't see a Cloudflare account. Make sure it was created for your account.",
+        "wrong-account": ar
+          ? "لا يرى هذا المفتاح حساب Cloudflare الذي يحمل مُرحِّلك. استخدم مفتاحًا لذلك الحساب."
+          : "That key can't see the Cloudflare account that holds your relay. Use a key for that account.",
+        "relay-refused": ar
+          ? "نُشر المُرحِّل لكنه رفض تسجيل دخول Jarvis. أزله ثم أعِد إعداده."
+          : "The relay is deployed, but it refused Jarvis's sign-in. Remove it, then set it up again.",
         "several-accounts": ar
           ? "اختر حساب Cloudflare لمُرحِّلك."
           : "Choose the Cloudflare account for your relay.",

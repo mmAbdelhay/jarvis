@@ -41,7 +41,7 @@ function harness(
     tailscale: {
       status: () => tsStatus,
       ensure: vi.fn(async () => tsStatus),
-      reconcile: vi.fn(async () => tsStatus),
+      release: vi.fn(async () => tsStatus),
     },
     config: () => section,
     writeConfig: vi.fn(async (update) => {
@@ -159,12 +159,12 @@ describe("collab network settings: switching the method", () => {
     expect(h.setNetworkCalls.at(-1)).toMatchObject({ network: "tailscale" });
   });
 
-  it("leaving tailscale reconciles the embedded relay after the switch", async () => {
+  it("leaving tailscale releases the embedded relay after the switch", async () => {
     const h = harness({ network: "tailscale" });
     await h.s.setNetwork({ network: "custom", rendezvousUrl: "wss://r.example.com/v1/mailbox" });
-    expect(h.deps.tailscale.reconcile).toHaveBeenCalledOnce();
+    expect(h.deps.tailscale.release).toHaveBeenCalledOnce();
     const setOrder = vi.mocked(h.deps.collab.setNetwork).mock.invocationCallOrder[0] ?? 0;
-    const reconcileOrder = vi.mocked(h.deps.tailscale.reconcile).mock.invocationCallOrder[0] ?? 0;
+    const reconcileOrder = vi.mocked(h.deps.tailscale.release).mock.invocationCallOrder[0] ?? 0;
     expect(setOrder).toBeGreaterThan(0);
     expect(reconcileOrder).toBeGreaterThan(setOrder);
   });
@@ -176,8 +176,20 @@ describe("collab network settings: switching the method", () => {
     );
     h.setTs({ state: "running", ip: "100.64.0.1", port: 8787 });
     expect(await h.s.setNetwork({ network: "tailscale" })).toMatchObject({ code: "write-failed" });
-    expect(h.deps.tailscale.reconcile).toHaveBeenCalledOnce();
+    expect(h.deps.tailscale.release).toHaveBeenCalledOnce();
     expect(h.setNetworkCalls).toEqual([]);
+  });
+
+  it("tailscale not running: ensure()'s window is released, so the relay cannot start later", async () => {
+    const h = harness({ network: "custom", rendezvousUrl: "wss://r.example.com/v1/mailbox" });
+    expect(await h.s.setNetwork({ network: "tailscale" })).toMatchObject({
+      code: "tailscale-not-running",
+    });
+    expect(h.deps.tailscale.release).toHaveBeenCalledOnce();
+    // Already in tailscale mode ("Check again"): the relay is wanted anyway, nothing released.
+    const t = harness({ network: "tailscale" });
+    await t.s.setNetwork({ network: "tailscale" });
+    expect(t.deps.tailscale.release).not.toHaveBeenCalled();
   });
 
   it("a failed write does not switch the service", async () => {
@@ -243,6 +255,69 @@ describe("collab network settings: Cloudflare", () => {
     });
     const r = await h.s.cloudflareSetup({ token: TOKEN });
     expect(r).toEqual({ ok: false, code: "unknown" });
+  });
+
+  it("the relay refusing our sign-in at the test step has its own code, not Cloudflare's text", async () => {
+    const h = harness(undefined, {
+      setup: vi.fn(async () => {
+        throw new CloudflareRelayError("tested", "unreachable", "msg", {
+          detail: "auth-refused",
+          partial: { scriptUploaded: true, relayUrl: CF_URL },
+        });
+      }),
+    });
+    expect(await h.s.cloudflareSetup({ token: TOKEN })).toEqual({
+      ok: false,
+      code: "relay-refused",
+      step: "tested",
+      partial: { scriptUploaded: true, relayUrl: CF_URL },
+    });
+    expect(h.deps.writeConfig).not.toHaveBeenCalled();
+  });
+
+  it("a key that sees no account vs one that cannot see the chosen account", async () => {
+    const none = harness(undefined, {
+      setup: vi.fn(async () => {
+        throw new CloudflareRelayError("checked-key", "no-account", "msg");
+      }),
+    });
+    expect(await none.s.cloudflareSetup({ token: TOKEN })).toMatchObject({ code: "no-account" });
+    const accounts = [{ id: "acc2", name: "Other" }];
+    const other = harness(undefined, {
+      setup: vi.fn(async () => {
+        throw new CloudflareRelayError("checked-key", "no-account", "msg", { accounts });
+      }),
+    });
+    expect(await other.s.cloudflareSetup({ token: TOKEN, accountId: "acc1" })).toMatchObject({
+      code: "wrong-account",
+      step: "checked-key",
+    });
+  });
+
+  it("removal with a key that cannot see the relay's account keeps the relay", async () => {
+    const h = harness(
+      { network: "cloudflare", relayUrl: CF_URL },
+      {
+        remove: vi.fn(async () => {
+          throw new CloudflareRelayError("checked-key", "no-account", "x");
+        }),
+      },
+    );
+    await h.deps.meta.write({ relayUrl: CF_URL, accountId: "acc9", setupAt: 1, turn: "on" });
+    expect(await h.s.cloudflareRemove({ token: TOKEN })).toMatchObject({
+      ok: false,
+      code: "wrong-account",
+      step: "checked-key",
+    });
+    expect(h.section()).toEqual({ network: "cloudflare", relayUrl: CF_URL });
+    expect(h.meta()).toMatchObject({ accountId: "acc9" });
+  });
+
+  it("a pasted key is trimmed before it reaches the service", async () => {
+    const h = harness();
+    await h.s.cloudflareSetup({ token: `  ${TOKEN}\n` });
+    expect(vi.mocked(h.deps.setup).mock.calls[0]?.[0].token).toBe(TOKEN);
+    expect(await h.s.cloudflareSetup({ token: "   " })).toMatchObject({ code: "bad-key" });
   });
 
   it("signed out: refused before anything runs", async () => {

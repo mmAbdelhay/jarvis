@@ -93,6 +93,10 @@ export type NetworkFailureCode =
   | "signed-out"
   | "no-worker"
   | "invalid-client-id"
+  /** The key cannot see the account chosen for (or holding) the relay. */
+  | "wrong-account"
+  /** The deployed relay answered but refused our sign-in (setup's test step). */
+  | "relay-refused"
   | "unknown";
 
 export type NetworkFailure = {
@@ -136,7 +140,8 @@ type Collab = {
 type Tailscale = {
   status(): TailscaleRelayStatus;
   ensure(): Promise<TailscaleRelayStatus>;
-  reconcile(): Promise<TailscaleRelayStatus>;
+  /** Ends ensure()'s window and stops the relay unless the mode is tailscale. */
+  release(): Promise<TailscaleRelayStatus>;
 };
 
 type CollabSection = NonNullable<JarvisConfig["collab"]>;
@@ -270,7 +275,7 @@ export function createCollabNetworkSettings(
     if (switchNetwork) {
       await deps.collab.setNetwork(networkOf(deps.config()));
       if (before === "tailscale" && deps.config()?.network !== "tailscale") {
-        await deps.tailscale.reconcile().catch(() => undefined);
+        await deps.tailscale.release().catch(() => undefined);
       }
     }
     deps.push({ type: "changed" });
@@ -324,6 +329,10 @@ export function createCollabNetworkSettings(
         .ensure()
         .catch((): TailscaleRelayStatus => ({ state: "not-running" }));
       if (status.state !== "running") {
+        // Not switching: ensure()'s window must not bring the relay up later on its own.
+        if (deps.config()?.network !== "tailscale") {
+          await deps.tailscale.release().catch(() => undefined);
+        }
         return {
           ok: false,
           code: status.state === "port-busy" ? "port-busy" : "tailscale-not-running",
@@ -332,7 +341,7 @@ export function createCollabNetworkSettings(
       }
       const done = await apply({ network }, true);
       // ensure() started the relay for this switch; when it did not happen, stop it now.
-      if (!done.ok) await deps.tailscale.reconcile().catch(() => undefined);
+      if (!done.ok) await deps.tailscale.release().catch(() => undefined);
       return done;
     });
   }
@@ -351,15 +360,31 @@ export function createCollabNetworkSettings(
   };
 
   const tokenOf = (input: unknown): string | undefined => {
-    const t = field(input, "token");
-    return typeof t === "string" && t.length > 0 && t.length <= MAX_TOKEN_CHARS ? t : undefined;
+    const raw = field(input, "token");
+    const t = typeof raw === "string" ? raw.trim() : "";
+    return t.length > 0 && t.length <= MAX_TOKEN_CHARS ? t : undefined;
   };
 
-  const failureOf = (err: unknown): NetworkFailure => {
+  /** `accountChosen`: the run named an account (a re-run, or removal of a known relay), so a
+   *  key that cannot see it is the wrong key rather than one that sees no account at all. */
+  const failureOf = (err: unknown, accountChosen = false): NetworkFailure => {
     if (err instanceof CloudflareRelayError) {
+      // The relay refused our signature: not Cloudflare's text, and waiting will not help.
+      if (err.code === "unreachable" && err.extra.detail === "auth-refused") {
+        return {
+          ok: false,
+          code: "relay-refused",
+          step: err.step,
+          ...(err.extra.partial === undefined ? {} : { partial: err.extra.partial }),
+        };
+      }
+      const code =
+        err.code === "no-account" && (accountChosen || err.extra.accounts !== undefined)
+          ? "wrong-account"
+          : err.code;
       return {
         ok: false,
-        code: err.code,
+        code,
         step: err.step,
         ...(err.extra.detail === undefined ? {} : { detail: err.extra.detail }),
         ...(err.extra.partial === undefined ? {} : { partial: err.extra.partial }),
@@ -412,7 +437,7 @@ export function createCollabNetworkSettings(
           probe: setupProbe,
         });
       } catch (err) {
-        return failureOf(err);
+        return failureOf(err, accountId !== undefined);
       }
       // Never write a value the config parser would mark invalid.
       if (
@@ -463,7 +488,7 @@ export function createCollabNetworkSettings(
           onProgress: (progress) => deps.push({ type: "remove", progress }),
         });
       } catch (err) {
-        return failureOf(err);
+        return failureOf(err, meta?.accountId !== undefined);
       }
       await deps.meta.write(undefined).catch(() => undefined);
       running = undefined;

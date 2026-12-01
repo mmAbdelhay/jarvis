@@ -65,8 +65,11 @@ export type TailscaleRelayHandle = {
   status(): TailscaleRelayStatus;
   /** Start now (even before collab.network is "tailscale") and wait for the bind. */
   ensure(): Promise<TailscaleRelayStatus>;
-  /** Re-detect now; Settings calls it after leaving tailscale mode. */
+  /** Re-detect now. */
   reconcile(): Promise<TailscaleRelayStatus>;
+  /** Ends ensure()'s window and re-detects: Settings calls it after leaving tailscale mode or
+   *  when a switch to it did not happen, so the relay stops now rather than up to 60 s later. */
+  release(): Promise<TailscaleRelayStatus>;
   onStatus(listener: (status: TailscaleRelayStatus) => void): () => void;
   start(): void;
   close(): Promise<void>;
@@ -178,6 +181,10 @@ export function createTailscaleRelay(deps: TailscaleRelayDeps): TailscaleRelayHa
       return reconcile();
     },
     reconcile,
+    release: () => {
+      forcedUntil = 0;
+      return reconcile();
+    },
     onStatus: (listener) => {
       listeners.add(listener);
       return () => void listeners.delete(listener);
