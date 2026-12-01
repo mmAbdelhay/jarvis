@@ -1194,7 +1194,7 @@ describe("editor handlers", () => {
       expect(result).toEqual({
         ok: true,
         value: `http://127.0.0.1:9001/?folder=%2Fp%2Facme&payload=${encodeURIComponent(
-          JSON.stringify([["openFile", "vscode-remote://remote/p/acme/src/a%20b.ts"]]),
+          JSON.stringify([["openFile", "vscode-remote://127.0.0.1:9001/p/acme/src/a%20b.ts"]]),
         )}`,
       });
     });

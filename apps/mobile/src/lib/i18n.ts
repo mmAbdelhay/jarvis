@@ -1704,6 +1704,7 @@ export const STRINGS = {
   },
   "workspace.kindSubtitle.browser": { en: "opens in the browser", ar: "يفتح في المتصفح" },
   "workspace.kindSubtitle.chat": { en: "opens in the browser", ar: "يفتح في المتصفح" },
+  "workspace.kindSubtitle.room": { en: "opens Rooms", ar: "يفتح الغرف" },
   "files.trashShort": { en: "Trash", ar: "المهملات" },
   "terminal.notFound": {
     en: "This terminal pane is no longer available.",
@@ -2130,6 +2131,7 @@ export const STRINGS = {
   "call.tileStatus": {
     en: "@{login} · {status}",
     ar: "\u2066@{login}\u2069 · {status}",
+  },
   "awake.title": { en: "Keep laptop awake", ar: "إبقاء الحاسوب مستيقظًا" },
   "awake.hintOff": {
     en: "Off: the laptop sleeps as usual.",

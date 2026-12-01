@@ -1696,6 +1696,7 @@ describe("room tools", () => {
       list: () => [
         { id: "s1", project: "acme", agentId: "claude", state: "running", summary: "working" },
       ],
+      log: () => "",
     } as unknown as SessionManager;
     const call = {
       name: "room.post",
@@ -1715,6 +1716,7 @@ describe("room tools", () => {
     const sessions = {
       list: () => [{ id: "s1", project: "acme", agentId: "claude", state: "running", summary: "" }],
       kill,
+      log: () => "",
     } as unknown as SessionManager;
     const post = { name: "room.post", input: { project: "acme", room: "release", text: "hi" } };
     const brain = brainReturning({
@@ -1832,6 +1834,7 @@ describe("room tools", () => {
       list: () => [
         { id: "s1", project: "acme", agentId: "claude", state: "running", summary: injected },
       ],
+      log: () => "",
     } as unknown as SessionManager;
     // A brain that obeys whatever it reads, the worst case.
     const gullible: Brain = {

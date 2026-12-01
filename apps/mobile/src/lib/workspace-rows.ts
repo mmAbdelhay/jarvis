@@ -26,6 +26,7 @@ const KIND_LABEL: Record<TabKind, MessageKey> = {
   cluster: "sidecars.cluster",
   web: "workspace.kindWeb",
   chat: "workspace.chat",
+  room: "rooms.title",
 };
 
 const KIND_SUBTITLE: Record<Exclude<TabKind, "terminal">, MessageKey> = {
@@ -36,6 +37,7 @@ const KIND_SUBTITLE: Record<Exclude<TabKind, "terminal">, MessageKey> = {
   cluster: "workspace.kindSubtitle.cluster",
   web: "workspace.kindSubtitle.browser",
   chat: "workspace.kindSubtitle.chat",
+  room: "workspace.kindSubtitle.room",
 };
 
 const KIND_ICON: Record<TabKind, IconName> = {
@@ -47,6 +49,7 @@ const KIND_ICON: Record<TabKind, IconName> = {
   cluster: "workspace",
   web: "search",
   chat: "sessions",
+  room: "people",
 };
 
 /** One open-on-the-laptop row. `paneCount` is known only for the terminal

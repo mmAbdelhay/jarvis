@@ -126,6 +126,8 @@ const TAB_KINDS: Record<WorkspaceTab["kind"], OfficeKind> = {
   cluster: "cluster",
   docker: "docker",
   chat: "chat",
+  // A project's partyline room: people talking, drawn as a chat seat.
+  room: "chat",
 };
 
 function agentKind(name: string | undefined): OfficeKind {
