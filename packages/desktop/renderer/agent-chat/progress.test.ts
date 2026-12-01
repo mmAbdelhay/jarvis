@@ -5,8 +5,14 @@
 // mode; the pane's own refit is doubled.
 import type { ChatTodo } from "@jarvis/platform";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { clearAgentProgress, progressForSession } from "../agent-progress.js";
-import { agentView, open, setup, settle, t, tab } from "./fixture.js";
+import {
+  clearAgentProgress,
+  progressForSession,
+  refreshAgentProgress,
+  STALE_MS,
+  setAgentProgress,
+} from "../agent-progress.js";
+import { agentView, open, press, setup, settle, t, tab } from "./fixture.js";
 import { progressOf, stateOf } from "./progress.js";
 
 const TODOS: ChatTodo[] = [
@@ -228,6 +234,17 @@ describe("the side panel in Term", () => {
     expect(tab(s.host, "chat").getAttribute("aria-selected")).toBe("true");
     expect(document.activeElement).toBe(s.host.querySelector('.ac-chip[data-section="todo"]'));
     expect(s.q<HTMLElement>(".ac-popover").hidden).toBe(false);
+    // Opening the list is not choosing Chat for next time.
+    expect(s.storage.getItem("jarvis.agentChatMode")).not.toBe("chat");
+  });
+
+  it("hands the keys back to the terminal on Escape", async () => {
+    const s = await found();
+    const toggle = s.q<HTMLElement>('.ac-termside [data-key="toggle:todo"]');
+    toggle.focus();
+    const event = press(toggle, "Escape");
+    expect(event.defaultPrevented).toBe(true);
+    expect(s.focusTerm).toHaveBeenCalledTimes(1);
   });
 
   it("leaves the pane clean on dispose", async () => {
@@ -236,5 +253,50 @@ describe("the side panel in Term", () => {
     expect(s.host.querySelector(".ac-progress, .ac-termside")).toBeNull();
     expect(s.host.dataset["termSide"]).toBeUndefined();
     expect(progressForSession({ id: "x", terminalPaneKey: "t1" })).toBeUndefined();
+  });
+});
+
+describe("the running pill's counts", () => {
+  it("a pane not on screen reads its agent quietly when asked; one on screen does not", async () => {
+    let shown = true;
+    const s = await found(agentView({ todos: TODOS }), { isShown: () => shown });
+    const calls = s.api.terminalAgentChat.mock.calls.length;
+    refreshAgentProgress();
+    await settle();
+    expect(s.api.terminalAgentChat).toHaveBeenCalledTimes(calls);
+
+    shown = false;
+    s.current.view = agentView({ todos: ALL_DONE });
+    refreshAgentProgress();
+    await settle();
+    expect(s.api.terminalAgentChat).toHaveBeenCalledTimes(calls + 1);
+    expect(progressForSession({ id: "x", terminalPaneKey: "t1" })).toMatchObject({
+      done: 3,
+      total: 3,
+    });
+    expect(row(s.host).dataset["state"]).toBe("done");
+
+    // Gone with the pane: asking again reads nothing.
+    s.chat.dispose();
+    refreshAgentProgress();
+    await settle();
+    expect(s.api.terminalAgentChat).toHaveBeenCalledTimes(calls + 1);
+  });
+
+  it("leaves out a count not read for a while, and a fresh read brings it back", () => {
+    const now = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+    try {
+      const counts = { sessionId: "s", done: 2, total: 4 };
+      setAgentProgress("p", counts);
+      expect(progressForSession({ id: "e", terminalPaneKey: "p" })?.done).toBe(2);
+      now.mockReturnValue(1_000_000 + STALE_MS + 1);
+      expect(progressForSession({ id: "e", terminalPaneKey: "p" })).toBeUndefined();
+      expect(progressForSession({ id: "s" })).toBeUndefined();
+      // The same counts read again count as fresh.
+      setAgentProgress("p", counts);
+      expect(progressForSession({ id: "e", terminalPaneKey: "p" })?.done).toBe(2);
+    } finally {
+      now.mockRestore();
+    }
   });
 });

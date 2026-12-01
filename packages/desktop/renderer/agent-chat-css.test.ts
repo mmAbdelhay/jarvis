@@ -99,7 +99,9 @@ describe("the agent chat's layout", () => {
   it("centres a 820px column and gives the side panel 320px", () => {
     expect(ruleBodyFor(".ac-column")).toMatch(/width\s*:\s*min\(820px,\s*100%\)/);
     expect(ruleBodyFor(".ac-lower")).toMatch(/width\s*:\s*min\(820px,\s*100%\)/);
-    expect(ruleBodyFor(".ac-side")).toMatch(/width\s*:\s*320px/);
+    // One token for the panel's width, in Chat and beside the terminal in Term.
+    expect(css).toMatch(/--ac-side-w\s*:\s*320px/);
+    expect(ruleBodyFor(".ac-side")).toMatch(/width\s*:\s*var\(--ac-side-w\)/);
   });
 
   it("lays the live terminal over the card's slot for the drawer, anchored to its bottom rows", () => {

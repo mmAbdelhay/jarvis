@@ -1451,6 +1451,24 @@ describe("the running-sessions indicator", () => {
     expect(pill().title).toBe("acme · claude-main\nacme · claude-main");
   });
 
+  // A new count changes the tip and nothing else: the orbs keep breathing.
+  it("redraws only the tip when a count moves, and asks the panes again on hover", async () => {
+    const { onSessions } = await loadApp();
+    const progress = await import("./agent-progress.js");
+    onSessions?.([makeSession({ id: "ext-1", state: "running", terminalPaneKey: "tab-1" })]);
+    const orb = document.getElementById("running-orbs")?.firstElementChild;
+    expect(orb).not.toBeNull();
+    progress.setAgentProgress("tab-1", { sessionId: "x", done: 1, total: 2 });
+    expect(document.getElementById("running-orbs")?.firstElementChild).toBe(orb);
+    expect(pill().title).toBe("acme · claude-main · 1/2");
+
+    const refresh = vi.fn();
+    progress.registerProgressSource("tab-1", refresh);
+    pill().dispatchEvent(new MouseEvent("mouseenter"));
+    pill().dispatchEvent(new FocusEvent("focus"));
+    expect(refresh).toHaveBeenCalledTimes(2);
+  });
+
   it("says it in the singular for one", async () => {
     const { onSessions } = await loadApp();
     onSessions?.([makeSession({ state: "running" })]);

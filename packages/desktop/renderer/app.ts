@@ -59,7 +59,7 @@ import { initMachineSwitcher } from "./machine-switcher.js";
 import { initBattery, topbarDate } from "./topbar-status.js";
 import { initTopbarFit } from "./topbar-fit.js";
 import { initStatusbar } from "./statusbar.js";
-import { onAgentProgress, progressForSession } from "./agent-progress.js";
+import { onAgentProgress, progressForSession, refreshAgentProgress } from "./agent-progress.js";
 import { initWorkspaceMenu } from "./workspace-menu.js";
 import { initOffice, type Office } from "./office-view.js";
 import type { OfficeTarget } from "./office-model.js";
@@ -778,14 +778,18 @@ function wireNav(): void {
   void initBattery(navigator as Parameters<typeof initBattery>[0]).catch(() => undefined);
   initTopbarFit(document.querySelector<HTMLElement>(".topbar"));
   initStatusbar(document.getElementById("statusbar"));
-  // An agent pane's to-do count moved: the running pill's tip says it.
-  onAgentProgress(() => {
-    try {
-      renderRunningPill(latestSessions);
-    } catch {
-      // A harness without the pill.
-    }
-  });
+  // An agent pane's to-do count moved: the running pill's tip says it (only
+  // the tip; the orbs are the sessions' and stay as they are).
+  onAgentProgress(() => renderPillTitle(latestSessions));
+  // Panes not on screen read their agents only when asked: hovering or
+  // focusing the pill asks, and redraws the tip from what is fresh now.
+  const runningPill = document.getElementById("running-pill");
+  for (const type of ["mouseenter", "focus"]) {
+    runningPill?.addEventListener(type, () => {
+      refreshAgentProgress();
+      renderPillTitle(latestSessions);
+    });
+  }
   initFontKeys();
 
   // Tabs shown in windows of their own: answer the host's request for a
@@ -948,8 +952,16 @@ function renderRunningPill(sessions: Session[]): void {
     }),
   );
 
-  // The whole list, not just the three with orbs: the tooltip is where
-  // someone goes for the detail the pill is too small to carry.
+  renderPillTitle(sessions);
+}
+
+/** The running pill's tip alone: the whole list, not just the three with
+ *  orbs, since the tooltip is where someone goes for the detail the pill is
+ *  too small to carry — with each agent's to-do count when it is known. */
+function renderPillTitle(sessions: Session[]): void {
+  const pill = document.getElementById("running-pill");
+  if (pill === null) return;
+  const live = sessions.filter((session) => LIVE_STATES.has(session.state));
   // projectLabel, not core's sessionLabel: a renderer module may import
   // types from a workspace package but never a value — see format.ts.
   pill.title =

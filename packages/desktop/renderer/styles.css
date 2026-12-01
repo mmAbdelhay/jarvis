@@ -94,6 +94,8 @@
 
   /* Two radii: one for things you click, one for things you look at. */
   --r-control: 9px;
+  /* The agent pane's side panel, in Chat and beside the terminal in Term. */
+  --ac-side-w: 320px;
   --r-panel: 14px;
 
   /* Inter for the UI. Space Grotesk was a display face, and a display face
@@ -2881,7 +2883,7 @@
     scrollbar-color: var(--text-faint) transparent; scrollbar-width: thin; }
 
   .ac-sidewrap { flex: 0 0 auto; display: flex; }
-  .ac-side { width: 320px; box-sizing: border-box; padding: 0; display: flex; min-height: 0;
+  .ac-side { width: var(--ac-side-w); box-sizing: border-box; padding: 0; display: flex; min-height: 0;
     flex-direction: column; overflow: hidden; border-inline-start: 1px solid var(--border);
     background: var(--surface-dim); color: var(--text-secondary); font-size: 14px; }
   /* Pinned: Context and Usage limits stay in view; the lists scroll below them. */
@@ -3011,12 +3013,13 @@
      terminal's box shrinks and xterm is refitted to it; the header rows reach
      across, and the panel starts under them (--ac-term-top, set by
      agent-chat.ts). After the alt rule above, whose padding: 0 would win. */
-  .terminal-pane[data-term-side="on"] { padding-inline-end: calc(320px + 14px); }
-  .terminal-pane[data-term-side="on"] > :is(.agent-bar, .ac-progress) { margin-inline-end: -320px; }
+  .terminal-pane[data-term-side="on"] { padding-inline-end: calc(var(--ac-side-w) + 14px); }
+  .terminal-pane[data-term-side="on"] > :is(.agent-bar, .ac-progress) { margin-inline-end: calc(-1 * var(--ac-side-w)); }
   .ac-termside { position: absolute; z-index: 3; inset-inline-end: 0; inset-block: var(--ac-term-top, 0px) 0;
     display: flex; }
   .ac-termside[hidden] { display: none; }
-  .terminal-pane[data-term-side="on"] ~ .terminal-find { right: calc(320px + 16px); }
+  /* Beside the panel, on whichever side the panel is (it is the inline end). */
+  .terminal-pane[data-term-side="on"] ~ .terminal-find { right: auto; inset-inline-end: calc(var(--ac-side-w) + 16px); }
   /* A block's border-left is its status at a glance, so data-status carries
      the colour rather than a class — a block with no exit code is drawn
      failed, never mistaken for a quiet success. */

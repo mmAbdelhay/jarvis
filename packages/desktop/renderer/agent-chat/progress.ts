@@ -86,10 +86,9 @@ export function createProgress(options: { t: Translate; open(): void }): Progres
       fill.style.inlineSize = `${percent}%`;
       track.setAttribute("aria-valuemax", String(info.total));
       track.setAttribute("aria-valuenow", String(info.done));
-      track.setAttribute(
-        "aria-label",
-        fmt(t("agentChatProgress"), { done: info.done, total: info.total }),
-      );
+      const spoken = fmt(t("agentChatProgress"), { done: info.done, total: info.total });
+      track.setAttribute("aria-label", spoken);
+      track.setAttribute("aria-valuetext", spoken);
       count.textContent = `${info.done}/${info.total}`;
       const text = info.current ?? (state === "done" ? t("agentChatProgressAllDone") : "");
       item.textContent = text;

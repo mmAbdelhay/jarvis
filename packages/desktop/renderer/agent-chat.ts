@@ -23,7 +23,7 @@ import { createFeed } from "./agent-chat/feed.js";
 import { mergeLive, prependOlder } from "./agent-chat/paging.js";
 import { createPanel } from "./agent-chat/panel.js";
 import { createProgress, progressOf } from "./agent-chat/progress.js";
-import { setAgentProgress } from "./agent-progress.js";
+import { registerProgressSource, setAgentProgress } from "./agent-progress.js";
 import { type ContextInfo, contextOf, createStatusStrip } from "./agent-chat/status.js";
 import { createQuestion } from "./agent-chat/question.js";
 import { createSearch } from "./agent-chat/search.js";
@@ -362,6 +362,14 @@ export function createAgentChat(options: AgentChatOptions): AgentChat {
   bar.after(progress.element);
   host.append(panel, termSide);
 
+  // Escape in the panel beside the terminal hands the keys back to it.
+  termSide.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || event.defaultPrevented) return;
+    event.preventDefault();
+    event.stopPropagation();
+    options.focusTerm();
+  });
+
   panel.addEventListener("keydown", (event) => {
     if (
       (event.metaKey || event.ctrlKey) &&
@@ -432,7 +440,8 @@ export function createAgentChat(options: AgentChatOptions): AgentChat {
   /** The progress row's click: the To-do section, in view and focused. */
   function openTodo(): void {
     // A narrow pane has no panel beside the terminal; its chips are the chat's.
-    if (mode === "term" && panel.dataset["narrow"] === "true") setMode("chat", true);
+    // Not a choice of default: Chat is not remembered for next time.
+    if (mode === "term" && panel.dataset["narrow"] === "true") setMode("chat", false);
     side.reveal("todo");
     const target = side.aside.hidden
       ? side.chips.querySelector<HTMLElement>('button[data-section="todo"]')
@@ -450,13 +459,10 @@ export function createAgentChat(options: AgentChatOptions): AgentChat {
   /** The to-do list last read, kept over a read that failed and brought none. */
   let lastTodos: AgentOf["todos"];
 
-  function layout(view: AgentOf): void {
-    // The header names the agent in Term too, where its panel now shows.
-    shell.setIdentity(VENDOR_NAMES[view.vendor], view.title);
-    const width = paneWidth();
-    const narrow = width > 0 && width < NARROW_PX;
-    panel.dataset["narrow"] = String(narrow);
-    const todos = view.todos ?? (view.readFailed === true ? lastTodos : undefined);
+  /** The progress row and the running pill's count, from one view. */
+  function showProgress(view: AgentOf): void {
+    const keep = view.readFailed === true || view.deriving === true;
+    const todos = view.todos ?? (keep ? lastTodos : undefined);
     lastTodos = todos;
     progress.update(todos, view.working !== undefined);
     const counts = progressOf(todos);
@@ -466,6 +472,48 @@ export function createAgentChat(options: AgentChatOptions): AgentChat {
         ? undefined
         : { sessionId: view.sessionId, done: counts.done, total: counts.total },
     );
+  }
+
+  // The running pill asks as it is hovered: a pane that is not on screen
+  // reads its agent once, for the counts only (no feed, no panel).
+  let quietLoading = false;
+  async function quietLoad(): Promise<void> {
+    if (disposed || agent === undefined || loading || quietLoading || isShown()) return;
+    quietLoading = true;
+    try {
+      const view = await api.terminalAgentChat(paneKey);
+      if (
+        !disposed &&
+        !loading &&
+        view.kind === "agent" &&
+        view.sessionId === agent?.sessionId &&
+        view.readFailed !== true &&
+        agent !== undefined
+      ) {
+        // The shown agent keeps the new list, so a later layout draws it too.
+        const { todos: _todos, working: _working, ...rest } = agent;
+        agent = {
+          ...rest,
+          ...(view.todos === undefined ? {} : { todos: view.todos }),
+          ...(view.working === undefined ? {} : { working: view.working }),
+        };
+        showProgress(view);
+      }
+    } catch {
+      // The pill leaves this pane's count out once it is old.
+    } finally {
+      quietLoading = false;
+    }
+  }
+  const stopProgressSource = registerProgressSource(paneKey, () => void quietLoad());
+
+  function layout(view: AgentOf): void {
+    // The header names the agent in Term too, where its panel now shows.
+    shell.setIdentity(VENDOR_NAMES[view.vendor], view.title);
+    const width = paneWidth();
+    const narrow = width > 0 && width < NARROW_PX;
+    panel.dataset["narrow"] = String(narrow);
+    showProgress(view);
     strip.update(view.status, contextOf(view));
     side.update(
       {
@@ -774,10 +822,16 @@ export function createAgentChat(options: AgentChatOptions): AgentChat {
   if (typeof ResizeObserver !== "undefined") {
     sizeObserver = new ResizeObserver(() => {
       if (disposed || agent === undefined) return;
-      layout(agent);
-      if (mode === "chat") drawer.place();
-      // The panel beside the terminal keeps its width; the terminal takes the rest.
-      else if (termSideOn) refitTerm();
+      if (mode === "chat") {
+        layout(agent);
+        drawer.place();
+        return;
+      }
+      // In Term only crossing the narrow width changes the layout; the pane's
+      // own observer refits the terminal to whatever room it has.
+      const width = paneWidth();
+      const narrow = width > 0 && width < NARROW_PX;
+      if (String(narrow) !== panel.dataset["narrow"]) layout(agent);
     });
     sizeObserver.observe(host);
   }
@@ -808,6 +862,7 @@ export function createAgentChat(options: AgentChatOptions): AgentChat {
       feed.dispose();
       composer.dispose();
       drawer.close();
+      stopProgressSource();
       setAgentProgress(paneKey, undefined);
       bar.remove();
       progress.element.remove();
