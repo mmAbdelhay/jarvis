@@ -59,6 +59,7 @@ import { initMachineSwitcher } from "./machine-switcher.js";
 import { initBattery, topbarDate } from "./topbar-status.js";
 import { initTopbarFit } from "./topbar-fit.js";
 import { initStatusbar } from "./statusbar.js";
+import { onAgentProgress, progressForSession } from "./agent-progress.js";
 import { initWorkspaceMenu } from "./workspace-menu.js";
 import { initOffice, type Office } from "./office-view.js";
 import type { OfficeTarget } from "./office-model.js";
@@ -777,6 +778,14 @@ function wireNav(): void {
   void initBattery(navigator as Parameters<typeof initBattery>[0]).catch(() => undefined);
   initTopbarFit(document.querySelector<HTMLElement>(".topbar"));
   initStatusbar(document.getElementById("statusbar"));
+  // An agent pane's to-do count moved: the running pill's tip says it.
+  onAgentProgress(() => {
+    try {
+      renderRunningPill(latestSessions);
+    } catch {
+      // A harness without the pill.
+    }
+  });
   initFontKeys();
 
   // Tabs shown in windows of their own: answer the host's request for a
@@ -946,7 +955,14 @@ function renderRunningPill(sessions: Session[]): void {
   pill.title =
     live.length === 0
       ? "No sessions running"
-      : live.map((session) => `${projectLabel(session)} · ${session.agentId}`).join("\n");
+      : live
+          .map((session) => {
+            // How far through its to-do list, when its pane has told us.
+            const progress = progressForSession(session);
+            const line = `${projectLabel(session)} · ${session.agentId}`;
+            return progress === undefined ? line : `${line} · ${progress.done}/${progress.total}`;
+          })
+          .join("\n");
 }
 
 /**

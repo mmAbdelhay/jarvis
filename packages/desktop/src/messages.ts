@@ -413,6 +413,12 @@ export const MESSAGES = {
     language === "ar" ? "تفاصيل الجلسة" : "Session details",
   agentChatPanelTodo: (language: "ar" | "en"): string =>
     language === "ar" ? "المهام، {done} من {total}" : "To-do, {done} of {total}",
+  agentChatProgress: (language: "ar" | "en"): string =>
+    language === "ar" ? "التقدم {done} من {total}" : "Progress {done} of {total}",
+  agentChatProgressItem: (language: "ar" | "en"): string =>
+    language === "ar" ? "التقدم {done} من {total}: {item}" : "Progress {done} of {total}: {item}",
+  agentChatProgressAllDone: (language: "ar" | "en"): string =>
+    language === "ar" ? "اكتملت كل المهام" : "All done",
   agentChatQuestionDetails: (language: "ar" | "en"): string =>
     language === "ar" ? "ما سأله الوكيل" : "What the agent asked",
   agentChatQuestionInTerm: (language: "ar" | "en"): string =>

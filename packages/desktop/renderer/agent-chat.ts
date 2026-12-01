@@ -22,6 +22,8 @@ import { el } from "./agent-chat/dom.js";
 import { createFeed } from "./agent-chat/feed.js";
 import { mergeLive, prependOlder } from "./agent-chat/paging.js";
 import { createPanel } from "./agent-chat/panel.js";
+import { createProgress, progressOf } from "./agent-chat/progress.js";
+import { setAgentProgress } from "./agent-progress.js";
 import { type ContextInfo, contextOf, createStatusStrip } from "./agent-chat/status.js";
 import { createQuestion } from "./agent-chat/question.js";
 import { createSearch } from "./agent-chat/search.js";
@@ -73,6 +75,9 @@ export type AgentChatOptions = {
   toolbar?: { reviews(): void; menu(): void; clear?(): void };
   /** The header row appeared or went (the tab's own toolbar gives way to it). */
   onHeader?(shown: boolean): void;
+  /** Re-measures the pane's terminal (its FitAddon): the side panel beside it
+   *  in Term came or went. */
+  refitTerm?: () => void;
   /** The pane's live terminal rows, for the drawer's window onto them. */
   liveScreen?: () => { rows: number; anchor: number } | undefined;
   now?: () => number;
@@ -106,6 +111,8 @@ const RELOAD_CHECK_MS = 1500;
 export const NARROW_PX = 1000;
 const MODE_KEY = "jarvis.agentChatMode";
 const PANEL_KEY = "jarvis.agentChatPanel";
+/** The side panel beside the terminal in Term, remembered apart from Chat's. */
+const TERM_PANEL_KEY = "jarvis.agentTermPanel";
 const PANEL_SECTIONS_KEY = "jarvis.agentChatPanelSections";
 
 const VENDOR_NAMES = { anthropic: "Claude Code", github: "Copilot", openai: "Codex" } as const;
@@ -147,16 +154,18 @@ export function createAgentChat(options: AgentChatOptions): AgentChat {
       // Only a convenience.
     }
   }
+  // Shown or hidden, remembered for Chat and for Term apart.
+  const panelKey = (): string => (mode === "chat" ? PANEL_KEY : TERM_PANEL_KEY);
   const panelHidden = (): boolean => {
     try {
-      return storage()?.getItem(PANEL_KEY) === "hidden";
+      return storage()?.getItem(panelKey()) === "hidden";
     } catch {
       return false;
     }
   };
   const setPanelHidden = (hidden: boolean): void => {
     try {
-      storage()?.setItem(PANEL_KEY, hidden ? "hidden" : "shown");
+      storage()?.setItem(panelKey(), hidden ? "hidden" : "shown");
     } catch {
       // Only a convenience.
     }
@@ -198,6 +207,8 @@ export function createAgentChat(options: AgentChatOptions): AgentChat {
   let prependNext = false;
   /** The note on screen is the read-failed one, which a good read clears. */
   let readFailedNote = false;
+  /** The side panel shows beside the terminal (Term). */
+  let termSideOn = false;
 
   // ---- parts ------------------------------------------------------------
   const shell = createShell({
@@ -275,7 +286,13 @@ export function createAgentChat(options: AgentChatOptions): AgentChat {
     },
     sectionOpen,
     setSectionOpen,
+    asideChanged: () => syncTermSide(),
   });
+  // The to-do list's progress, over Chat and Term alike.
+  const progress = createProgress({ t, open: () => openTodo() });
+  // Where the side panel goes in Term: beside the terminal's own surfaces.
+  const termSide = el("div", "ac-termside");
+  termSide.hidden = true;
   const strip = createStatusStrip({
     t,
     open: (section) => side.reveal(section),
@@ -342,7 +359,8 @@ export function createAgentChat(options: AgentChatOptions): AgentChat {
   shell.lower.append(question.element, side.chips, note, composer.element, strip.element);
   shell.side.append(side.aside);
   host.prepend(bar);
-  host.append(panel);
+  bar.after(progress.element);
+  host.append(panel, termSide);
 
   panel.addEventListener("keydown", (event) => {
     if (
@@ -367,7 +385,10 @@ export function createAgentChat(options: AgentChatOptions): AgentChat {
     mode = next;
     shell.setSelected(next);
     panel.hidden = next !== "chat";
+    // One panel, moved to where this mode draws it.
+    (next === "chat" ? shell.side : termSide).append(side.aside);
     if (next === "chat") {
+      syncTermSide();
       options.setChatView(true, focusComposer);
       if (agent !== undefined) render(agent);
       if (hadFocus) focusComposer();
@@ -376,9 +397,47 @@ export function createAgentChat(options: AgentChatOptions): AgentChat {
       composer.paneHidden();
       drawer.close();
       options.setChatView(false, undefined);
+      if (agent !== undefined) layout(agent);
+      syncTermSide();
       if (hadFocus) options.focusTerm();
     }
     if (byUser) remember(next);
+  }
+
+  /** The panel beside the terminal in Term: shown or not, placed under the
+   *  header rows, and the terminal refitted to the room it leaves. */
+  function syncTermSide(): void {
+    const on = mode === "term" && agent !== undefined && !side.aside.hidden;
+    termSide.hidden = !on;
+    if (on) {
+      host.dataset["termSide"] = "on";
+      const above = progress.element.hidden ? bar : progress.element;
+      host.style.setProperty("--ac-term-top", `${above.offsetTop + above.offsetHeight}px`);
+    } else delete host.dataset["termSide"];
+    if (on !== termSideOn) {
+      termSideOn = on;
+      refitTerm();
+    }
+  }
+
+  function refitTerm(): void {
+    if (mode !== "term") return;
+    try {
+      options.refitTerm?.();
+    } catch {
+      // The terminal refits itself on its next resize.
+    }
+  }
+
+  /** The progress row's click: the To-do section, in view and focused. */
+  function openTodo(): void {
+    // A narrow pane has no panel beside the terminal; its chips are the chat's.
+    if (mode === "term" && panel.dataset["narrow"] === "true") setMode("chat", true);
+    side.reveal("todo");
+    const target = side.aside.hidden
+      ? side.chips.querySelector<HTMLElement>('button[data-section="todo"]')
+      : side.aside.querySelector<HTMLElement>('[data-key="toggle:todo"]');
+    target?.focus();
   }
   // Term until an agent is found and the last choice says otherwise.
   setMode("term", false);
@@ -388,10 +447,25 @@ export function createAgentChat(options: AgentChatOptions): AgentChat {
     return host.clientWidth;
   }
 
+  /** The to-do list last read, kept over a read that failed and brought none. */
+  let lastTodos: AgentOf["todos"];
+
   function layout(view: AgentOf): void {
+    // The header names the agent in Term too, where its panel now shows.
+    shell.setIdentity(VENDOR_NAMES[view.vendor], view.title);
     const width = paneWidth();
     const narrow = width > 0 && width < NARROW_PX;
     panel.dataset["narrow"] = String(narrow);
+    const todos = view.todos ?? (view.readFailed === true ? lastTodos : undefined);
+    lastTodos = todos;
+    progress.update(todos, view.working !== undefined);
+    const counts = progressOf(todos);
+    setAgentProgress(
+      paneKey,
+      counts === undefined
+        ? undefined
+        : { sessionId: view.sessionId, done: counts.done, total: counts.total },
+    );
     strip.update(view.status, contextOf(view));
     side.update(
       {
@@ -405,6 +479,7 @@ export function createAgentChat(options: AgentChatOptions): AgentChat {
       },
       narrow,
     );
+    syncTermSide();
   }
 
   function workingSince(): number | undefined {
@@ -440,7 +515,6 @@ export function createAgentChat(options: AgentChatOptions): AgentChat {
   }
 
   function render(view: AgentOf): void {
-    shell.setIdentity(VENDOR_NAMES[view.vendor], view.title);
     renderFeed(view);
     layout(view);
     // The composer first: closing the drawer hands the keys to it.
@@ -511,6 +585,10 @@ export function createAgentChat(options: AgentChatOptions): AgentChat {
     items = [];
     older = undefined;
     bar.hidden = true;
+    progress.clear();
+    lastTodos = undefined;
+    setAgentProgress(paneKey, undefined);
+    syncTermSide();
     markHeader(false);
     drawer.close();
     feed.setItems([], { now: now(), older: "none" });
@@ -519,6 +597,7 @@ export function createAgentChat(options: AgentChatOptions): AgentChat {
       options.setChatView(false, undefined);
       mode = "term";
       panel.hidden = true;
+      termSide.append(side.aside);
       if (hadFocus) options.focusTerm();
     }
     shell.setSelected("term");
@@ -575,6 +654,7 @@ export function createAgentChat(options: AgentChatOptions): AgentChat {
     if (first && remembered() === "chat") setMode("chat", false);
     else if (mode === "chat")
       render(view.readFailed === true && sameSession ? (agent as AgentOf) : view);
+    else layout(view.readFailed === true && sameSession ? (agent as AgentOf) : view);
     if (view.readFailed !== true && readFailedNote) {
       readFailedNote = false;
       showNote(undefined);
@@ -693,10 +773,11 @@ export function createAgentChat(options: AgentChatOptions): AgentChat {
   let sizeObserver: ResizeObserver | undefined;
   if (typeof ResizeObserver !== "undefined") {
     sizeObserver = new ResizeObserver(() => {
-      if (!disposed && agent !== undefined && mode === "chat") {
-        layout(agent);
-        drawer.place();
-      }
+      if (disposed || agent === undefined) return;
+      layout(agent);
+      if (mode === "chat") drawer.place();
+      // The panel beside the terminal keeps its width; the terminal takes the rest.
+      else if (termSideOn) refitTerm();
     });
     sizeObserver.observe(host);
   }
@@ -727,9 +808,14 @@ export function createAgentChat(options: AgentChatOptions): AgentChat {
       feed.dispose();
       composer.dispose();
       drawer.close();
+      setAgentProgress(paneKey, undefined);
       bar.remove();
+      progress.element.remove();
       panel.remove();
+      termSide.remove();
       delete host.dataset["agentHeader"];
+      delete host.dataset["termSide"];
+      host.style.removeProperty("--ac-term-top");
     },
   };
 }

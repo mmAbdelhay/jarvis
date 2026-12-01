@@ -1584,6 +1584,7 @@ function makePane(
         },
       },
       liveScreen: () => view.liveScreen(),
+      refitTerm: () => view.refit(),
       focusTerm: () => view.focus(),
       chatKey: (event) => view.chatKey(event),
       // A TUI holding the alternate screen is running too, whatever the

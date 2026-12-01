@@ -37,8 +37,10 @@ describe("design tokens", () => {
     // office-view.ts writes --office-inv (one over the zoom, so signs keep a
     // constant screen size) and each employee's --ow-shirt/skin/hair.
     // code.ts writes --ac-mk on each reply list (its marker column's width).
+    // agent-chat.ts writes --ac-term-top on a pane (where its Term panel starts).
     const setAtRuntime = new Set([
       "--ac-mk",
+      "--ac-term-top",
       "--tab-color",
       "--terminal-font-size",
       "--office-inv",

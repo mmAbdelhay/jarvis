@@ -1430,6 +1430,27 @@ describe("the running-sessions indicator", () => {
     expect(document.getElementById("running-count")?.textContent).toBe("3 running");
   });
 
+  // The tip names each live session; an agent whose terminal pane shows a
+  // to-do list adds how far through it is, and drops it when the list goes.
+  it("adds each running agent's to-do progress to the tip when it is known", async () => {
+    const { onSessions } = await loadApp();
+    const { setAgentProgress } = await import("./agent-progress.js");
+    onSessions?.([
+      makeSession({ id: "ext-1", state: "running", terminalPaneKey: "tab-1" }),
+      makeSession({ id: "s2", state: "running" }),
+    ]);
+    expect(pill().title).not.toMatch(/\d+\/\d+/);
+
+    setAgentProgress("tab-1", { sessionId: "transcript-1", done: 5, total: 8 });
+    const lines = pill().title.split("\n");
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toBe("acme · claude-main · 5/8");
+    expect(lines[1]).toBe("acme · claude-main");
+
+    setAgentProgress("tab-1", undefined);
+    expect(pill().title).toBe("acme · claude-main\nacme · claude-main");
+  });
+
   it("says it in the singular for one", async () => {
     const { onSessions } = await loadApp();
     onSessions?.([makeSession({ state: "running" })]);

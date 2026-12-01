@@ -2541,6 +2541,36 @@
   .agent-switch__tab[aria-selected="true"] { background: var(--accent-dim); color: var(--text);
     font-weight: 600; }
   .agent-switch__tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  /* The to-do list's progress (agent-chat/progress.ts): one slim row under
+     the header, in Chat and Term alike. The row is one button (its ::after
+     covers the row, bar included); the bar is a progressbar of its own. The
+     fill is the accent only while the agent works. */
+  .ac-progress { flex: 0 0 auto; position: relative; display: flex; align-items: center; gap: var(--s3);
+    min-height: 28px; padding-inline: var(--s3); margin-block: calc(-1 * var(--s1)) var(--s2);
+    border-radius: var(--r-control); color: var(--text-muted); font: 13px/1.2 var(--font-ui);
+    white-space: nowrap; }
+  .ac-progress[hidden], .ac-progress [hidden] { display: none; }
+  .ac-progress:hover { background: var(--surface-alt); }
+  .ac-progress:has(.ac-progress__open:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .ac-progress__track { flex: 0 0 auto; inline-size: 128px; block-size: 6px; border-radius: 3px;
+    background: var(--border); overflow: hidden; }
+  .ac-progress__fill { block-size: 100%; inline-size: 0; border-radius: 3px; background: var(--text-faint);
+    transition: inline-size 400ms ease, background-color 200ms ease; }
+  .ac-progress[data-state="working"] .ac-progress__fill { background: var(--accent); }
+  .ac-progress[data-state="done"] .ac-progress__fill { background: var(--good); }
+  .ac-progress__open { flex: 1 1 auto; min-inline-size: 0; display: flex; align-items: center; gap: var(--s2);
+    padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: start;
+    cursor: pointer; }
+  .ac-progress__open::after { content: ""; position: absolute; inset: 0; }
+  .ac-progress__open:focus-visible { outline: none; }
+  .ac-progress__count { flex: none; color: var(--text-secondary); font: 12px/1 var(--font-mono);
+    font-variant-numeric: tabular-nums; }
+  .ac-progress[data-state="done"] .ac-progress__count { color: var(--good-text); }
+  .ac-progress__sep { flex: none; }
+  .ac-progress__item { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text-secondary); }
+  @media (prefers-reduced-motion: reduce) {
+    .ac-progress__fill { transition: none; }
+  }
   .terminal-pane[data-view="chat"] > [data-term-surface] { display: none; }
   /* The terminal drawer (agent-chat/drawer.ts): the pane's own live xterm,
      never moved in the DOM, laid over the question card's slot with its bottom
@@ -2976,6 +3006,17 @@
   /* Blocks off, or a shell with no integration: today's terminal. */
   .terminal-pane[data-state="plain"] .terminal-blocks,
   .terminal-pane[data-state="plain"] .terminal-sticky-header { display: none; }
+  /* The side panel beside the terminal in Term (agent-chat.ts). The pane
+     keeps its own flow and gives the panel its width as padding, so the live
+     terminal's box shrinks and xterm is refitted to it; the header rows reach
+     across, and the panel starts under them (--ac-term-top, set by
+     agent-chat.ts). After the alt rule above, whose padding: 0 would win. */
+  .terminal-pane[data-term-side="on"] { padding-inline-end: calc(320px + 14px); }
+  .terminal-pane[data-term-side="on"] > :is(.agent-bar, .ac-progress) { margin-inline-end: -320px; }
+  .ac-termside { position: absolute; z-index: 3; inset-inline-end: 0; inset-block: var(--ac-term-top, 0px) 0;
+    display: flex; }
+  .ac-termside[hidden] { display: none; }
+  .terminal-pane[data-term-side="on"] ~ .terminal-find { right: calc(320px + 16px); }
   /* A block's border-left is its status at a glance, so data-status carries
      the colour rather than a class — a block with no exit code is drawn
      failed, never mistaken for a quiet success. */

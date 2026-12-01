@@ -231,6 +231,44 @@ describe("parseClaudeDoc", () => {
     ]);
   });
 
+  // The progress bar reads this list as the transcript grows: each appended
+  // TaskUpdate moves it, and a TodoWrite after tasks takes over the list.
+  it("keeps the to-do list current as task calls are appended, and a later TodoWrite wins", () => {
+    const reader = createClaudeDocReader();
+    reader.push(
+      `${assistant("a", [
+        toolUse("c1", "TaskCreate", { subject: "first" }),
+        toolUse("c2", "TaskCreate", { subject: "second" }),
+      ])}\n`,
+    );
+    expect(reader.doc().todos).toEqual([
+      { text: "first", state: "open" },
+      { text: "second", state: "open" },
+    ]);
+    reader.push(
+      `${assistant("b", [toolUse("u1", "TaskUpdate", { taskId: 1, status: "in_progress" })])}\n`,
+    );
+    expect(reader.doc().todos?.[0]).toEqual({ text: "first", state: "active" });
+    reader.push(
+      `${assistant("c", [
+        toolUse("u2", "TaskUpdate", { taskId: "1", status: "completed" }),
+        toolUse("u3", "TaskUpdate", {
+          taskId: "2",
+          status: "in_progress",
+          subject: "second, renamed",
+        }),
+      ])}\n`,
+    );
+    expect(reader.doc().todos).toEqual([
+      { text: "first", state: "done" },
+      { text: "second, renamed", state: "active" },
+    ]);
+    reader.push(
+      `${assistant("d", [toolUse("w", "TodoWrite", { todos: [{ content: "only", status: "pending" }] })])}\n`,
+    );
+    expect(reader.doc().todos).toEqual([{ text: "only", state: "open" }]);
+  });
+
   it("tracks sub-agents from Task and Agent calls and their results", () => {
     const doc = parseClaudeDoc(
       [
