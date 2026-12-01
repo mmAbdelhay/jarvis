@@ -1,5 +1,6 @@
 import { copyFile, readFile } from "node:fs/promises";
 import { parse, stringify } from "yaml";
+import { DEFAULT_REVIEWS_CONFIG } from "@jarvis/core";
 import { writeAtomically } from "@jarvis/platform";
 import type { JarvisConfig, RemoteConfig } from "./config.js";
 import {
@@ -10,8 +11,10 @@ import {
   DEFAULT_REMOTE,
   DEFAULT_SESSIONS,
   DEFAULT_TERMINAL,
+  DEFAULT_AWAKE,
   parseConfig,
   parseDaemon,
+  parseRemoteTailnet,
 } from "./config.js";
 
 export type SettingsWriteResult = { ok: true } | { ok: false; detail: string };
@@ -160,6 +163,11 @@ export function toRawConfig(config: JarvisConfig): unknown {
     // toRawConfig is an allowlist: without this a Settings save would delete
     // the user's `collab:` section from jarvis.yaml.
     ...(config.collab === undefined ? {} : { collab: config.collab }),
+    // Never written at its defaults, like `daemon:`; guarded because a
+    // draft from an older renderer may not carry the key at all.
+    ...(isDefault(config.reviews, DEFAULT_REVIEWS_CONFIG) ? {} : { reviews: config.reviews }),
+    // Same rule: a fresh jarvis.yaml has no `awake:` section.
+    ...(isDefault(config.awake, DEFAULT_AWAKE) ? {} : { awake: config.awake }),
     brain: {
       ...(config.brain.accountId === undefined ? {} : { accountId: config.brain.accountId }),
       cwd: config.brain.cwd,
@@ -179,6 +187,7 @@ export function toRawConfig(config: JarvisConfig): unknown {
 export async function writeSettingsFile(
   path: string,
   draft: JarvisConfig,
+  options: { writesTailnet?: boolean } = {},
 ): Promise<SettingsWriteResult> {
   const validated = validateDraft(draft);
   if (!validated.ok) return validated;
@@ -199,8 +208,27 @@ export async function writeSettingsFile(
   // or an older renderer that never carried the key — must not turn the
   // background service off or on by saving something else.
   const daemon = daemonInFile(current);
-  await writeAtomically(path, stringify(toRawConfig({ ...validated.value, daemon })));
+  // `remote.tailnet` is the Tailscale access switch's (tailnet-switch.ts), for
+  // the same reason, and worse if lost: a draft read before the switch moved
+  // would turn access back on with none of the enable's checks. Only a write
+  // that read this file inside the queue may set it (`writesTailnet`).
+  const remote = options.writesTailnet
+    ? validated.value.remote
+    : { ...validated.value.remote, tailnet: tailnetInFile(current) };
+  await writeAtomically(path, stringify(toRawConfig({ ...validated.value, remote, daemon })));
   return { ok: true };
+}
+
+/** The `remote.tailnet` section of the file as it is now; off when there is
+ *  no file, or it or the section does not parse. */
+function tailnetInFile(text: string | undefined): RemoteConfig["tailnet"] {
+  if (text === undefined) return { ...DEFAULT_REMOTE.tailnet };
+  try {
+    const remote = (parse(text) as { remote?: { tailnet?: unknown } } | null)?.remote;
+    return parseRemoteTailnet(remote?.tailnet);
+  } catch {
+    return { ...DEFAULT_REMOTE.tailnet };
+  }
 }
 
 /** The `daemon:` section of the file as it is now; the default when there

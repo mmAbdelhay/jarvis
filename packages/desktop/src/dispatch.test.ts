@@ -4,7 +4,13 @@ import type { RemoteStatus } from "@jarvis/remote";
 import { describe, expect, it, vi } from "vitest";
 import { INVOKE_CHANNELS } from "./channels.js";
 import { ELECTRON_BOUND_CHANNELS } from "./desktop-only.js";
-import { parseConfig, type JarvisConfig } from "./config.js";
+import {
+  DEFAULT_REMOTE,
+  effectiveWebPort,
+  parseConfig,
+  type JarvisConfig,
+  type RemoteConfig,
+} from "./config.js";
 import {
   createDispatchTable,
   DESKTOP_ORIGIN,
@@ -15,10 +21,19 @@ import {
 } from "./dispatch.js";
 import { createDockerFollowers, DESKTOP_OWNER } from "./docker-followers.js";
 import { createGitHandlers } from "./ipc.js";
+import { createTerminalFitOverrides } from "./terminal-fit-overrides.js";
 import { MESSAGES } from "./messages.js";
 import { CHANNEL_POLICY, isRemoteAllowed } from "./remote-policy.js";
 
 /** Every dep a vi.fn; a test overrides only what it asserts on. */
+const AWAKE_OFF = {
+  mode: "off" as const,
+  active: false,
+  reason: "off" as const,
+  simulateInput: false,
+  inputState: "idle" as const,
+};
+
 export function fakeDeps(overrides: Partial<DispatchDeps> = {}): DispatchDeps {
   return {
     setup: {
@@ -78,21 +93,26 @@ export function fakeDeps(overrides: Partial<DispatchDeps> = {}): DispatchDeps {
       history: vi.fn(async () => []),
       listDir: vi.fn(async () => []),
       openFile: vi.fn(async () => ({ ok: true, value: undefined })),
+      openFolder: vi.fn(async () => ({ ok: true, value: undefined })),
       settings: vi.fn(() => ({
         blocks: false,
         inputEditor: false,
         notifyAfterSeconds: 0,
         home: "",
         scrollback: 0,
+        fontSize: 12,
       })),
       workflows: vi.fn(async () => []),
       terminalAi: vi.fn(async () => ""),
       chips: vi.fn(async () => undefined),
+      paneStartDir: vi.fn(() => undefined),
+      createEntry: vi.fn(async () => ({ ok: true as const, path: "/p/a.txt" })),
     },
     shells: {
       log: vi.fn(() => "backlog"),
       snapshot: vi.fn(() => ({ text: "backlog", end: 7 })),
       panes: vi.fn(() => []),
+      write: vi.fn(),
     },
     followers: {
       follow: vi.fn(() => "following" as const),
@@ -171,10 +191,13 @@ export function fakeDeps(overrides: Partial<DispatchDeps> = {}): DispatchDeps {
     settings: {
       read: vi.fn(async () => ({}) as never),
       save: vi.fn(async () => ({ ok: true }) as never),
+      saveFromRemote: vi.fn(async () => ({ ok: true }) as never),
       testAgent: vi.fn(async () => ({}) as never),
-      restart: vi.fn(),
+      testAgentById: vi.fn(async () => ({ id: "claude-acme", ok: true, detail: "1.0" })),
+      restart: vi.fn(() => ({ ok: true as const })),
     },
     providers: { refreshCapacity: vi.fn(async () => undefined) },
+    usageHistory: () => ({ capacity: [], sessionsPerDay: [] }),
     voiceControl: { start: vi.fn(), stop: vi.fn() },
     readFile: vi.fn(async () => "{}"),
     uploads: { readJson: vi.fn(async () => ({ ok: true, value: {} })) },
@@ -211,7 +234,121 @@ export function fakeDeps(overrides: Partial<DispatchDeps> = {}): DispatchDeps {
       })),
     },
     writeConfig: vi.fn(async () => ({ ok: true as const })),
+    tailnet: {
+      config: vi.fn(() => DEFAULT_REMOTE),
+      ports: vi.fn((remote: RemoteConfig) => [remote.port, effectiveWebPort(remote)]),
+      readServeStatus: vi.fn(async () => ({})),
+      enableRelay: vi.fn(async () => ({ ok: true as const })),
+      disableRelay: vi.fn(async () => ({ ok: true as const })),
+      restoreForward: vi.fn(async () => ({ ok: true as const })),
+      applied: vi.fn(async () => {}),
+      rearm: vi.fn(async () => {}),
+      reloadCertificate: vi.fn(async () => {}),
+      checkNow: vi.fn(async () => {}),
+      log: vi.fn(),
+    },
+    plans: {
+      files: {
+        list: vi.fn(async () => ({ session: undefined, planMode: [], repo: [] })),
+        read: vi.fn(async () => ({ ok: false as const, reason: "not-found" as const })),
+        writeBlock: vi.fn(async () => ({ ok: false as const, reason: "not-found" as const })),
+        isAllowed: vi.fn(async () => true),
+        watch: vi.fn(() => () => {}),
+      },
+      comments: {
+        list: vi.fn(async () => []),
+        add: vi.fn(async () => ({
+          id: "c1",
+          path: "/plan.md",
+          blockId: "b1",
+          quote: "",
+          body: "note",
+          createdAt: 0,
+        })),
+        update: vi.fn(async () => undefined),
+        remove: vi.fn(async () => false),
+        markSent: vi.fn(async () => undefined),
+        updateBlockIds: vi.fn(async () => 0),
+      },
+      isDirectory: vi.fn(async () => false),
+      projectRoots: vi.fn(() => []),
+    },
     openExternal: vi.fn(async () => {}),
+    reviews: {
+      notePaste: vi.fn(),
+      paneStateOf: vi.fn(async () => ({
+        hasAgent: true,
+        input: "idle-input" as const,
+        draft: false,
+        quietMs: 3000,
+        sinceKeystrokeMs: 20000,
+        paused: false,
+      })),
+      status: vi.fn(async () => ({
+        gh: null,
+        enabled: true,
+        paused: [],
+        repos: [],
+        repoErrors: {},
+      })),
+      list: vi.fn(async () => []),
+      thread: vi.fn(async () => undefined),
+      reply: vi.fn(async () => ({}) as never),
+      link: vi.fn(async () => undefined),
+      pause: vi.fn(async () => undefined),
+      requeue: vi.fn(async () => false),
+      deliverNow: vi.fn(async () => ({ sent: true as const })),
+      sendReview: vi.fn(async () => ({ sent: true as const })),
+      postSummary: vi.fn(async () => ({ sent: true as const })),
+      pollNow: vi.fn(async () => undefined),
+    },
+    awake: {
+      status: vi.fn(() => AWAKE_OFF),
+      set: vi.fn(async () => AWAKE_OFF),
+    },
+    tailnetPeers: {
+      list: vi.fn(async () => ({ state: "no-cli" as const, machines: [] })),
+    },
+    claudeView: {
+      view: vi.fn(async () => ({ kind: "none" as const })),
+      answer: vi.fn(() => ({ ok: true as const })),
+    },
+    agentView: {
+      view: vi.fn(async () => ({ kind: "none" as const })),
+      answer: vi.fn(() => ({ ok: true as const })),
+      send: vi.fn(async () => ({ ok: true as const })),
+    },
+    agentChat: {
+      chat: vi.fn(async () => ({ kind: "none" as const })),
+      stop: vi.fn(async () => ({ ok: true as const })),
+      mode: vi.fn(async () => ({ ok: true as const, mode: "plan" as const })),
+      command: vi.fn(async () => ({ ok: true as const })),
+      commands: vi.fn(async () => ({ commands: [] })),
+      files: vi.fn(async () => ({ files: [] })),
+      attach: vi.fn(async () => ({
+        ok: true as const,
+        path: "/p/x.png",
+        name: "x.png",
+        kind: "image" as const,
+        ref: "/p/x.png",
+      })),
+      openFile: vi.fn(async () => ({ ok: true as const })),
+    },
+    dictation: {
+      start: vi.fn(async () => ({ ok: true as const, id: "d1" })),
+      keep: vi.fn(() => ({ ok: true as const })),
+      finish: vi.fn(async () => ({ ok: true as const, text: "hi", language: "en" })),
+      cancel: vi.fn(() => ({ ok: true })),
+    },
+    office: {
+      read: vi.fn(async () => ({ panes: {}, sessions: {} })),
+      setViewing: vi.fn(),
+      screen: vi.fn(() => ({ kind: "none" as const })),
+    },
+    attachUpload: {
+      attach: vi.fn(async () => ({ ok: true as const, path: ".jarvis/uploads/x.png" })),
+    },
+    terminalLayout: { announce: vi.fn() },
     ...overrides,
   } as DispatchDeps;
 }
@@ -316,6 +453,50 @@ describe("dispatch table: sessions and git", () => {
     expect(deps.sessions.write).toHaveBeenCalledWith("s1", "ls\n");
   });
 
+  describe("a waiting prompt", () => {
+    const menu = "Do you want to proceed?\r\n❯ 1. Yes\r\n  2. No\r\n";
+
+    it("session:prompt reads the agent's own question and options", async () => {
+      const deps = fakeDeps();
+      vi.mocked(deps.sessions.log).mockReturnValue(menu);
+      const table = createDispatchTable(deps);
+      expect(await call(table, "session:prompt", "s1")).toMatchObject({
+        question: "Do you want to proceed?",
+        options: [{ label: "Yes" }, { label: "No" }],
+      });
+      vi.mocked(deps.sessions.log).mockReturnValue("just output");
+      expect(await call(table, "session:prompt", "s1")).toBeNull();
+    });
+
+    it("session:answer types the chosen option's keys when the prompt is still the one shown", async () => {
+      const deps = fakeDeps();
+      vi.mocked(deps.sessions.log).mockReturnValue(menu);
+      const table = createDispatchTable(deps);
+      expect(await call(table, "session:answer", "s1", 1, "No")).toEqual({ ok: true });
+      expect(deps.sessions.write).toHaveBeenCalledWith("s1", "\x1b[B\r");
+    });
+
+    it("session:answer refuses, typing nothing, when the prompt is gone or changed", async () => {
+      const deps = fakeDeps();
+      vi.mocked(deps.sessions.log).mockReturnValue(menu);
+      const table = createDispatchTable(deps);
+      expect(await call(table, "session:answer", "s1", 1, "Yes")).toEqual({
+        ok: false,
+        reason: "changed",
+      });
+      expect(await call(table, "session:answer", "s1", 9, "No")).toEqual({
+        ok: false,
+        reason: "changed",
+      });
+      vi.mocked(deps.sessions.log).mockReturnValue("done");
+      expect(await call(table, "session:answer", "s1", 1, "No")).toEqual({
+        ok: false,
+        reason: "gone",
+      });
+      expect(deps.sessions.write).not.toHaveBeenCalled();
+    });
+  });
+
   it("session:resize rejects a non-string id and non-finite sizes", async () => {
     const deps = fakeDeps();
     const table = createDispatchTable(deps);
@@ -408,6 +589,77 @@ describe("dispatch table: sessions and git", () => {
 
       expect(deps.sessions.resize).toHaveBeenCalledTimes(1);
       expect(deps.sessions.resize).toHaveBeenCalledWith("s1", 40, 100);
+    });
+
+    // Fit toggle: the phone's user asked for the phone's size outright, and
+    // gives the desktop's size back with a "restore" — answered with the
+    // size the pty has from the desktop's side.
+    it('applies a remote resize marked "fit" to a desktop-sized pane, and "restore" undoes it', async () => {
+      const deps = fakeDeps();
+      const table = createDispatchTable(deps);
+
+      await call(table, "terminal:resize", "t1", 120, 40);
+      await callAs(table, REMOTE_ORIGIN, "terminal:resize", "t1", 40, 100, "fit");
+      const restored = await callAs(table, REMOTE_ORIGIN, "terminal:resize", "t1", 1, 1, "restore");
+      await callAs(table, REMOTE_ORIGIN, "terminal:resize", "t1", 50, 90);
+      await callAs(table, REMOTE_ORIGIN, "terminal:resize", "t1", 50, 90, "FIT");
+
+      expect(restored).toEqual({ cols: 120, rows: 40 });
+      expect(deps.terminal.resize).toHaveBeenCalledTimes(3);
+      expect(deps.terminal.resize).toHaveBeenNthCalledWith(2, "t1", 40, 100);
+      expect(deps.terminal.resize).toHaveBeenNthCalledWith(3, "t1", 120, 40);
+    });
+
+    it("drops a stale restore after the desktop resized the pane during Fit", async () => {
+      const deps = fakeDeps();
+      const table = createDispatchTable(deps);
+
+      await call(table, "terminal:resize", "t1", 120, 40);
+      await callAs(table, REMOTE_ORIGIN, "terminal:resize", "t1", 40, 100, "fit");
+      await call(table, "terminal:resize", "t1", 150, 45);
+      const restored = await callAs(
+        table,
+        REMOTE_ORIGIN,
+        "terminal:resize",
+        "t1",
+        120,
+        40,
+        "restore",
+      );
+
+      expect(restored).toEqual({ cols: 150, rows: 45 });
+      expect(deps.terminal.resize).toHaveBeenCalledTimes(3);
+      expect(deps.terminal.resize).toHaveBeenLastCalledWith("t1", 150, 45);
+    });
+
+    it("a restore on a pane the desktop never sized is an ordinary remote resize", async () => {
+      const deps = fakeDeps();
+      const table = createDispatchTable(deps);
+
+      const restored = await callAs(
+        table,
+        REMOTE_ORIGIN,
+        "terminal:resize",
+        "t1",
+        80,
+        24,
+        "restore",
+      );
+
+      expect(restored).toEqual({ cols: 80, rows: 24 });
+      expect(deps.terminal.resize).toHaveBeenCalledWith("t1", 80, 24);
+    });
+
+    it("the fitting device's disconnect gives the desktop its size back", async () => {
+      const deps = fakeDeps();
+      const fitOverrides = createTerminalFitOverrides({ resize: deps.terminal.resize });
+      const table = createDispatchTable({ ...deps, fitOverrides });
+
+      await call(table, "terminal:resize", "t1", 120, 40);
+      await callAs(table, REMOTE_ORIGIN, "terminal:resize", "t1", 40, 100, "fit");
+      fitOverrides.deviceDisconnected("d1");
+
+      expect(deps.terminal.resize).toHaveBeenLastCalledWith("t1", 120, 40);
     });
 
     it("tracks ownership separately per pane/session id", async () => {
@@ -557,6 +809,78 @@ describe("dispatch table: workspace and docker", () => {
     expect(deps.workspace.rename).toHaveBeenCalledWith("tab-1", "Mine");
   });
 
+  it("workspace:rename from a remote origin refuses a non-string, empty, over-long, control or bidi-override title", async () => {
+    const deps = fakeDeps({
+      workspace: {
+        ...fakeDeps().workspace,
+        state: vi.fn(() => ({ tabs: [{ id: "tab-1" }], activeTabId: "tab-1" }) as never),
+      },
+    });
+    const table = createDispatchTable(deps);
+    const refused = [
+      7,
+      undefined,
+      "",
+      "   ",
+      "x".repeat(81),
+      "a\u0000b",
+      "a\u001fb",
+      "a\u007fb",
+      "a\u0085b",
+      "a\u202Eb",
+      "a\u202ab",
+      "a\u2066b",
+      "a\u2069b",
+    ];
+    for (const title of refused) {
+      expect(() => callAs(table, REMOTE_ORIGIN, "workspace:rename", "tab-1", title)).toThrow();
+    }
+    expect(deps.workspace.rename).not.toHaveBeenCalled();
+    await callAs(table, REMOTE_ORIGIN, "workspace:rename", "tab-1", "x".repeat(80));
+    await callAs(table, REMOTE_ORIGIN, "workspace:rename", "tab-1", "Ünï café");
+    expect(deps.workspace.rename).toHaveBeenCalledTimes(2);
+  });
+
+  it("workspace:rename from a remote origin refuses an id that is not an existing tab", async () => {
+    const deps = fakeDeps({
+      workspace: {
+        ...fakeDeps().workspace,
+        state: vi.fn(() => ({ tabs: [{ id: "t1" }], activeTabId: "t1" }) as never),
+      },
+    });
+    const table = createDispatchTable(deps);
+    expect(() => callAs(table, REMOTE_ORIGIN, "workspace:rename", "nope", "Fine")).toThrow();
+    expect(deps.workspace.rename).not.toHaveBeenCalled();
+    callAs(table, REMOTE_ORIGIN, "workspace:rename", "t1", "Fine");
+    expect(deps.workspace.rename).toHaveBeenCalledWith("t1", "Fine");
+  });
+
+  it("workspace:rename from the desktop keeps accepting any string title", async () => {
+    const deps = fakeDeps();
+    const table = createDispatchTable(deps);
+    await call(table, "workspace:rename", "tab-1", "");
+    await call(table, "workspace:rename", "tab-1", "x".repeat(200));
+    expect(deps.workspace.rename).toHaveBeenCalledTimes(2);
+  });
+
+  it("workspace:close from a remote origin refuses an id that is not an existing tab", async () => {
+    const deps = fakeDeps({
+      workspace: {
+        ...fakeDeps().workspace,
+        state: vi.fn(() => ({ tabs: [{ id: "t1" }], activeTabId: "t1" }) as never),
+        close: vi.fn(),
+      },
+    });
+    const table = createDispatchTable(deps);
+    expect(() => callAs(table, REMOTE_ORIGIN, "workspace:close", 5)).toThrow();
+    expect(() => callAs(table, REMOTE_ORIGIN, "workspace:close", "nope")).toThrow();
+    expect(deps.workspace.close).not.toHaveBeenCalled();
+    expect(deps.terminal.close).not.toHaveBeenCalled();
+    await callAs(table, REMOTE_ORIGIN, "workspace:close", "t1");
+    expect(deps.workspace.close).toHaveBeenCalledWith("t1");
+    expect(deps.terminal.close).toHaveBeenCalledWith("t1");
+  });
+
   it("workspace:move forwards typed arguments and drops a non-boolean after", async () => {
     const deps = fakeDeps();
     const table = createDispatchTable(deps);
@@ -588,6 +912,7 @@ describe("dispatch table: workspace and docker", () => {
           { paneKey: "tab-10:split-a", exited: false },
           { paneKey: "tab-1ish", exited: false },
         ]),
+        write: vi.fn(),
       },
     });
     const table = createDispatchTable(deps);
@@ -621,6 +946,7 @@ describe("dispatch table: workspace and docker", () => {
           { paneKey: "terminal-tab", exited: false },
           { paneKey: "closed-tab", exited: true },
         ]),
+        write: vi.fn(),
       },
     });
     const table = createDispatchTable(deps);
@@ -948,6 +1274,36 @@ describe("dispatch table: docker follow ownership", () => {
     expect(closes).toEqual([]);
     expect(followers.ownerOf("remote-x")).toBe("d1");
   });
+
+  it("workspace:close from a remote origin reaps the desktop's follower but never another device's", async () => {
+    const { followers, closes } = realFollowers();
+    const base = fakeDeps().workspace;
+    const deps = fakeDeps({
+      followers,
+      workspace: {
+        ...base,
+        state: vi.fn(
+          () => ({ tabs: [{ id: "tab-1" }, { id: "remote-x" }], activeTabId: "tab-1" }) as never,
+        ),
+      },
+    });
+    const table = createDispatchTable(deps);
+    await call(table, "docker:follow", "tab-1", "app", "web");
+    await callAs(
+      table,
+      { kind: "remote", deviceId: "d2", deviceName: "Other" },
+      "docker:follow",
+      "remote-x",
+      "app",
+      "web",
+    );
+    await callAs(table, REMOTE_ORIGIN, "workspace:close", "remote-x");
+    expect(closes).toEqual([]);
+    expect(followers.ownerOf("remote-x")).toBe("d2");
+    await callAs(table, REMOTE_ORIGIN, "workspace:close", "tab-1");
+    expect(closes).toHaveLength(1);
+    expect(followers.ownerOf("tab-1")).toBeUndefined();
+  });
 });
 
 describe("dispatch table: api, dialog, voices", () => {
@@ -999,6 +1355,106 @@ describe("dispatch table: api, dialog, voices", () => {
     const fileId = "a".repeat(32);
     await callAs(table, REMOTE_ORIGIN, "remote:readJsonUpload", fileId);
     expect(deps.uploads.readJson).toHaveBeenCalledWith(REMOTE_ORIGIN.deviceId, fileId);
+  });
+
+  it("terminal:claudeView and terminal:answer pass their arguments through", async () => {
+    const deps = fakeDeps();
+    const table = createDispatchTable(deps);
+    expect(await callAs(table, REMOTE_ORIGIN, "terminal:claudeView", "t1")).toEqual({
+      kind: "none",
+    });
+    expect(deps.claudeView.view).toHaveBeenCalledWith("t1");
+    expect(await callAs(table, REMOTE_ORIGIN, "terminal:answer", "t1", 0, "Yes")).toEqual({
+      ok: true,
+    });
+    expect(deps.claudeView.answer).toHaveBeenCalledWith("t1", 0, "Yes");
+  });
+
+  it("office:activity and office:viewing reach the watcher", async () => {
+    const deps = fakeDeps();
+    const table = createDispatchTable(deps);
+    expect(await call(table, "office:activity")).toEqual({ panes: {}, sessions: {} });
+    await call(table, "office:viewing", ["t1"]);
+    expect(deps.office.setViewing).toHaveBeenCalledWith(["t1"]);
+  });
+
+  it("office:screen hands its target to the reader, for the desktop only", async () => {
+    const deps = fakeDeps();
+    const table = createDispatchTable(deps);
+    expect(await call(table, "office:screen", { type: "tab", id: "t1" })).toEqual({ kind: "none" });
+    expect(deps.office.screen).toHaveBeenCalledWith({ type: "tab", id: "t1" });
+    expect("office:pageShot" in table).toBe(false);
+    expect("screenshot:menu" in table).toBe(false);
+    expect("screenshot:save" in table).toBe(false);
+  });
+
+  it("the chat redesign's channels pass their arguments through", async () => {
+    const deps = fakeDeps();
+    const table = createDispatchTable(deps);
+    expect(await call(table, "terminal:agentChat", "t1", { before: "c" })).toEqual({
+      kind: "none",
+    });
+    expect(deps.agentChat.chat).toHaveBeenCalledWith("t1", { before: "c" });
+    await call(table, "terminal:agentStop", "t1");
+    expect(deps.agentChat.stop).toHaveBeenCalledWith("t1");
+    await call(table, "terminal:agentMode", "t1", "plan");
+    expect(deps.agentChat.mode).toHaveBeenCalledWith("t1", "plan");
+    await call(table, "terminal:agentCommand", "t1", "/compact");
+    expect(deps.agentChat.command).toHaveBeenCalledWith("t1", "/compact");
+    await call(table, "terminal:agentCommands", "t1");
+    expect(deps.agentChat.commands).toHaveBeenCalledWith("t1");
+    await call(table, "terminal:agentFiles", "t1", "ap");
+    expect(deps.agentChat.files).toHaveBeenCalledWith("t1", "ap");
+    const file = { name: "a.png", bytes: new Uint8Array(1) };
+    await call(table, "terminal:agentAttach", "t1", file);
+    expect(deps.agentChat.attach).toHaveBeenCalledWith("t1", file);
+    await call(table, "terminal:agentOpenFile", "t1", "src/a.ts");
+    expect(deps.agentChat.openFile).toHaveBeenCalledWith("t1", "src/a.ts");
+  });
+
+  it("terminal:dictate* pass their arguments through", async () => {
+    const deps = fakeDeps();
+    const table = createDispatchTable(deps);
+    expect(await call(table, "terminal:dictateStart", "t1")).toEqual({ ok: true, id: "d1" });
+    expect(deps.dictation.start).toHaveBeenCalledWith("t1");
+    expect(await call(table, "terminal:dictateKeep", "d1")).toEqual({ ok: true });
+    expect(deps.dictation.keep).toHaveBeenCalledWith("d1");
+    expect(await call(table, "terminal:dictateFinish", "d1")).toEqual({
+      ok: true,
+      text: "hi",
+      language: "en",
+    });
+    expect(deps.dictation.finish).toHaveBeenCalledWith("d1");
+    expect(await call(table, "terminal:dictateCancel", "d1")).toEqual({ ok: true });
+    expect(deps.dictation.cancel).toHaveBeenCalledWith("d1");
+  });
+
+  it("terminal:agentView, agentAnswer and agentSend pass their arguments through", async () => {
+    const deps = fakeDeps();
+    const table = createDispatchTable(deps);
+    expect(await call(table, "terminal:agentView", "t1")).toEqual({ kind: "none" });
+    expect(deps.agentView.view).toHaveBeenCalledWith("t1");
+    expect(await call(table, "terminal:agentAnswer", "t1", 0, "Yes")).toEqual({ ok: true });
+    expect(deps.agentView.answer).toHaveBeenCalledWith("t1", 0, "Yes");
+    expect(await call(table, "terminal:agentSend", "t1", "hello")).toEqual({ ok: true });
+    expect(deps.agentView.send).toHaveBeenCalledWith("t1", "hello");
+  });
+
+  it("terminal:attachUpload attaches with the authenticated origin's deviceId", async () => {
+    const deps = fakeDeps();
+    const table = createDispatchTable(deps);
+    const fileId = "a".repeat(32);
+    const result = await callAs(table, REMOTE_ORIGIN, "terminal:attachUpload", "t1", fileId, "d9");
+    expect(result).toEqual({ ok: true, path: ".jarvis/uploads/x.png" });
+    expect(deps.attachUpload.attach).toHaveBeenCalledWith(REMOTE_ORIGIN.deviceId, "t1", fileId);
+  });
+
+  it("terminal:attachUpload refuses a desktop origin with a generic error, without attaching", async () => {
+    const deps = fakeDeps();
+    const table = createDispatchTable(deps);
+    const result = await call(table, "terminal:attachUpload", "t1", "a".repeat(32));
+    expect(result).toEqual({ ok: false, error: MESSAGES.fileUploadFailed(deps.language) });
+    expect(deps.attachUpload.attach).not.toHaveBeenCalled();
   });
 
   it("api:importPostman forwards remote:true for a remote origin and remote:false for desktop", async () => {
@@ -1120,56 +1576,193 @@ describe("dispatch table: terminal, bookmarks, settings", () => {
     expect(deps.terminal.suggest).toHaveBeenNthCalledWith(2, "p1", "ls ", undefined, true);
   });
 
-  // [bite-proof] Reverting settings:save to `([draft]) => settings.save(draft)`
-  // fails this — the remote origin's draft.remote would reach save() as
-  // `false` instead of the on-disk `true`.
-  it("settings:save pins a remote-origin object draft's `remote` to what settings.read() returns", async () => {
+  // [bite-proof] Routing a remote draft to settings.save (which would let a
+  // phone's `remote` or `daemon` section reach disk) fails the first test.
+  it("settings:save from a remote origin hands the whole draft to the remote-safe save", async () => {
+    const deps = fakeDeps();
+    const table = createDispatchTable(deps);
+    const draft = {
+      sessions: { importWindowDays: 7 },
+      projects: { p: "/tmp/p" },
+      remote: { enabled: false },
+      daemon: { enabled: false },
+    };
+    await callAs(table, REMOTE_ORIGIN, "settings:save", draft);
+    expect(deps.settings.saveFromRemote).toHaveBeenCalledWith(draft);
+    expect(deps.settings.save).not.toHaveBeenCalled();
+    expect(deps.settings.read).not.toHaveBeenCalled();
+  });
+
+  it("settings:save from a remote origin refuses a draft that is not an object", async () => {
+    const deps = fakeDeps();
+    const table = createDispatchTable(deps);
+    for (const draft of ["x", null, [], 5, undefined]) {
+      const result = (await callAs(table, REMOTE_ORIGIN, "settings:save", draft)) as {
+        ok: boolean;
+      };
+      expect(result.ok).toBe(false);
+    }
+    expect(deps.settings.saveFromRemote).not.toHaveBeenCalled();
+    expect(deps.settings.save).not.toHaveBeenCalled();
+  });
+
+  it("settings:testAgent from a remote origin sends only an agent id to the by-id test", async () => {
+    const deps = fakeDeps();
+    const table = createDispatchTable(deps);
+    const result = await callAs(table, REMOTE_ORIGIN, "settings:testAgent", "claude-acme");
+    expect(deps.settings.testAgentById).toHaveBeenCalledWith("claude-acme");
+    expect(result).toEqual({ id: "claude-acme", ok: true, detail: "1.0" });
+    expect(deps.settings.testAgent).not.toHaveBeenCalled();
+  });
+
+  it("settings:testAgent from a remote origin refuses an object, a non-string and an unknown id", async () => {
+    const deps = fakeDeps({
+      settings: { ...fakeDeps().settings, testAgentById: vi.fn(async () => undefined) },
+    });
+    const table = createDispatchTable(deps);
+    for (const agent of [{ id: "x", command: "/bin/sh" }, "/bin/sh", 5, undefined, null]) {
+      const result = (await callAs(table, REMOTE_ORIGIN, "settings:testAgent", agent)) as {
+        ok?: boolean;
+      };
+      expect(result.ok).toBe(false);
+    }
+    expect(deps.settings.testAgent).not.toHaveBeenCalled();
+  });
+
+  it("settings:testAgent from the desktop passes the draft agent through unchanged", async () => {
+    const deps = fakeDeps();
+    const table = createDispatchTable(deps);
+    const agent = { id: "a", command: "claude" };
+    await call(table, "settings:testAgent", agent);
+    expect(deps.settings.testAgent).toHaveBeenCalledWith(agent);
+    expect(deps.settings.testAgentById).not.toHaveBeenCalled();
+  });
+
+  it("settings:restart answers the handler's result to a remote origin", async () => {
     const deps = fakeDeps({
       settings: {
-        read: vi.fn(async () => ({ remote: { enabled: true } }) as never),
-        save: vi.fn(async () => ({ ok: true }) as never),
-        testAgent: vi.fn(async () => ({}) as never),
-        restart: vi.fn(),
+        ...fakeDeps().settings,
+        restart: vi.fn(() => ({ ok: false as const, reason: "no-service" as const })),
       },
     });
     const table = createDispatchTable(deps);
-    await callAs(table, REMOTE_ORIGIN, "settings:save", { remote: { enabled: false } });
-    expect(deps.settings.save).toHaveBeenCalledWith({ remote: { enabled: true } });
-    expect(deps.settings.read).toHaveBeenCalledTimes(1);
+    expect(await callAs(table, REMOTE_ORIGIN, "settings:restart")).toEqual({
+      ok: false,
+      reason: "no-service",
+    });
   });
 
-  it("settings:save leaves a desktop-origin draft's `remote` untouched and never reads", async () => {
+  it("terminal:history from a remote origin clamps the limit to 1-500 and defaults to 100", async () => {
+    const deps = fakeDeps();
+    const table = createDispatchTable(deps);
+    for (const [given, used] of [
+      [0, 1],
+      [-5, 1],
+      [10_000, 500],
+      [42, 42],
+      ["9", 100],
+      [undefined, 100],
+      [Number.NaN, 100],
+      [Number.POSITIVE_INFINITY, 100],
+    ] as const) {
+      vi.mocked(deps.terminal.history).mockClear();
+      await callAs(table, REMOTE_ORIGIN, "terminal:history", "t1", given);
+      expect(deps.terminal.history).toHaveBeenCalledWith("t1", used);
+    }
+  });
+
+  it("terminal:history from the desktop passes the limit through untouched", async () => {
+    const deps = fakeDeps();
+    await call(createDispatchTable(deps), "terminal:history", "t1", 10_000);
+    expect(deps.terminal.history).toHaveBeenCalledWith("t1", 10_000);
+  });
+
+  it("docker:shell from a remote origin returns the new tab id and refuses bad arguments", async () => {
+    const deps = fakeDeps({
+      docker: { ...fakeDeps().docker, shell: vi.fn(() => ({ ok: true as const, value: "tab-7" })) },
+    });
+    const table = createDispatchTable(deps);
+    expect(await callAs(table, REMOTE_ORIGIN, "docker:shell", "app", "web")).toEqual({
+      ok: true,
+      value: "tab-7",
+    });
+    for (const args of [[], [1, "web"], ["app", 2], [undefined, undefined], [{}, []]]) {
+      vi.mocked(deps.docker.shell).mockClear();
+      const result = (await callAs(table, REMOTE_ORIGIN, "docker:shell", ...args)) as {
+        ok: boolean;
+      };
+      expect(result.ok).toBe(false);
+      expect(deps.docker.shell).not.toHaveBeenCalled();
+    }
+  });
+
+  it("terminal:createEntry from a remote origin refuses bad arguments before the handler", async () => {
+    const deps = fakeDeps();
+    const table = createDispatchTable(deps);
+    const bad: unknown[][] = [
+      [],
+      [1, "/p", "a.txt", "file"],
+      ["t1", 2, "a.txt", "file"],
+      ["t1", "/p", 3, "file"],
+      ["t1", "/p", "a.txt", "folder"],
+      ["t1", "/p", "a.txt", undefined],
+    ];
+    for (const args of bad) {
+      const result = (await callAs(table, REMOTE_ORIGIN, "terminal:createEntry", ...args)) as {
+        ok: boolean;
+      };
+      expect(result.ok).toBe(false);
+    }
+    expect(deps.terminal.createEntry).not.toHaveBeenCalled();
+    await callAs(table, REMOTE_ORIGIN, "terminal:createEntry", "t1", "/p", "a.txt", "file");
+    expect(deps.terminal.createEntry).toHaveBeenCalledWith("t1", "/p", "a.txt", "file");
+  });
+
+  it("editor:open with a file from a remote origin passes it on and refuses a non-string file", async () => {
+    const publish = vi.fn(() => ({ ok: true as const, url: "https://h/s/x/?k=k" }));
+    const deps = fakeDeps({
+      editor: {
+        open: vi.fn(async () => ({
+          ok: true as const,
+          value: "http://127.0.0.1:4321/?folder=%2Fp&payload=%5B%5D",
+        })),
+        roots: vi.fn(async () => []),
+      },
+      sidecars: { publish },
+    });
+    const table = createDispatchTable(deps);
+    const result = await callAs(table, REMOTE_ORIGIN, "editor:open", "app", undefined, "/p/a.ts");
+    expect(deps.editor.open).toHaveBeenCalledWith("app", undefined, "/p/a.ts");
+    expect(publish).toHaveBeenCalledWith("d1", {
+      kind: "editor",
+      url: "http://127.0.0.1:4321/?folder=%2Fp&payload=%5B%5D",
+    });
+    expect(result).toEqual({ ok: true, value: "https://h/s/x/?k=k" });
+
+    vi.mocked(deps.editor.open).mockClear();
+    for (const file of [5, {}, []]) {
+      const refused = (await callAs(
+        table,
+        REMOTE_ORIGIN,
+        "editor:open",
+        "app",
+        undefined,
+        file,
+      )) as {
+        ok: boolean;
+      };
+      expect(refused.ok).toBe(false);
+    }
+    expect(deps.editor.open).not.toHaveBeenCalled();
+  });
+
+  it("settings:save leaves a desktop-origin draft untouched and never reads", async () => {
     const deps = fakeDeps();
     const table = createDispatchTable(deps);
     await call(table, "settings:save", { remote: { enabled: false } });
     expect(deps.settings.save).toHaveBeenCalledWith({ remote: { enabled: false } });
+    expect(deps.settings.saveFromRemote).not.toHaveBeenCalled();
     expect(deps.settings.read).not.toHaveBeenCalled();
-  });
-
-  it("settings:save passes a remote-origin non-object draft through unchanged", async () => {
-    const deps = fakeDeps();
-    const table = createDispatchTable(deps);
-    await callAs(table, REMOTE_ORIGIN, "settings:save", "x");
-    expect(deps.settings.save).toHaveBeenCalledWith("x");
-    expect(deps.settings.read).not.toHaveBeenCalled();
-  });
-
-  it("settings:save fails closed when settings.read() rejects on the remote path", async () => {
-    const deps = fakeDeps({
-      settings: {
-        read: vi.fn(async () => {
-          throw new Error("disk error");
-        }),
-        save: vi.fn(async () => ({ ok: true }) as never),
-        testAgent: vi.fn(async () => ({}) as never),
-        restart: vi.fn(),
-      },
-    });
-    const table = createDispatchTable(deps);
-    await expect(
-      callAs(table, REMOTE_ORIGIN, "settings:save", { remote: { enabled: false } }),
-    ).rejects.toThrow("disk error");
-    expect(deps.settings.save).not.toHaveBeenCalled();
   });
 
   it("voice:start / voice:stop drive the one voice implementation", async () => {
@@ -1726,6 +2319,7 @@ describe("dispatch table: remote controls", () => {
       devices: [],
       problem: undefined,
       sidecarProxy: "off" as const,
+      tailnet: { kind: "off" as const },
     };
     const deps = fakeDeps({ remote: { ...fakeDeps().remote, status: vi.fn(() => status) } });
     const table = createDispatchTable(deps);
@@ -1882,6 +2476,7 @@ describe("dispatch table: remote:openWebClient (Phase 1)", () => {
     devices: [],
     problem: undefined,
     sidecarProxy: "off",
+    tailnet: { kind: "off" },
     web: { kind: "on", port: 7718, origin: ORIGIN },
   });
 
@@ -1994,6 +2589,940 @@ describe("dispatch table: remote:tailscaleCert", () => {
   });
 });
 
+describe("dispatch table: the Tailscale access switch", () => {
+  const CERT = { certPath: "/cfg/tls/m.crt", keyPath: "/cfg/tls/m.key" };
+  const TAILSCALE_IPS = ["100.84.17.203", "fd7a:115c:a1e0::1"];
+  const BRIDGE_PORT = 7717;
+  const WEB_PORT = 7718;
+  const PASSWORD_SET = { hasPassword: true, passkeys: [] };
+
+  /** A fake jarvis.yaml behind writeConfig, and every outside step in order. */
+  function harness(options: {
+    remote?: Partial<RemoteConfig>;
+    fileRemote?: Partial<RemoteConfig>;
+    deps?: Partial<DispatchDeps>;
+    tailnet?: Partial<DispatchDeps["tailnet"]>;
+    writeFails?: boolean;
+  }) {
+    const live: RemoteConfig = {
+      ...DEFAULT_REMOTE,
+      port: BRIDGE_PORT,
+      bindAddress: "192.168.1.5",
+      ...options.remote,
+    };
+    const file = { remote: { ...live, ...options.fileRemote } };
+    const steps: string[] = [];
+    const step = <T>(name: string, value: T) =>
+      vi.fn(async (...args: unknown[]) => {
+        steps.push(args.length === 0 ? name : `${name} ${JSON.stringify(args[0])}`);
+        return value;
+      });
+    const writeConfig = vi.fn(async (update: (current: JarvisConfig) => JarvisConfig) => {
+      if (options.writeFails) {
+        steps.push("write failed");
+        return { ok: false as const, detail: "disk full" };
+      }
+      file.remote = update(file as unknown as JarvisConfig).remote;
+      steps.push("write");
+      return { ok: true as const };
+    });
+    const obtain = vi.fn(async () => {
+      steps.push("certificate");
+      return { ok: true as const, ...CERT, name: "m.tailnet.ts.net" };
+    });
+    const tailnet = {
+      config: vi.fn(() => live),
+      ports: (remote: RemoteConfig) => [remote.port, effectiveWebPort(remote)],
+      readServeStatus: vi.fn(async (): Promise<object | undefined> => {
+        steps.push("read serve");
+        return {};
+      }),
+      readTailscaleIps: vi.fn(async (): Promise<string[] | undefined> => TAILSCALE_IPS),
+      enableRelay: step("forward", { ok: true as const }),
+      disableRelay: step("unforward", { ok: true as const }),
+      restoreForward: step("restore", { ok: true as const }),
+      applied: step("apply", undefined),
+      rearm: step("rearm", undefined),
+      reloadCertificate: step("reload", undefined),
+      checkNow: step("check", undefined),
+      log: vi.fn(),
+      ...options.tailnet,
+    } as DispatchDeps["tailnet"];
+    const deps = fakeDeps({
+      writeConfig: writeConfig as DispatchDeps["writeConfig"],
+      tailscaleCert: { obtain },
+      tailnet,
+      ...options.deps,
+    });
+    vi.mocked(deps.remote.ownerStatus).mockReturnValue(PASSWORD_SET);
+    return { deps, table: createDispatchTable(deps), file, steps, writeConfig, obtain, tailnet };
+  }
+
+  const enable = (table: ReturnType<typeof createDispatchTable>, relay: boolean) =>
+    call(table, "remote:tailnetEnable", { relay }) as Promise<{
+      ok: boolean;
+      text?: string;
+      commands: string[];
+    }>;
+  const disable = (table: ReturnType<typeof createDispatchTable>) =>
+    call(table, "remote:tailnetDisable") as Promise<{ ok: boolean; commands: string[] }>;
+
+  describe("policy", () => {
+    it.each(["remote:tailnetEnable", "remote:tailnetDisable"])(
+      "%s is desktop-only, and its handler refuses a remote origin anyway",
+      async (channel) => {
+        expect(CHANNEL_POLICY[channel as keyof typeof CHANNEL_POLICY]).toBe("desktop-only");
+        expect(isRemoteAllowed(channel)).toBe(false);
+        const { table, steps, writeConfig } = harness({
+          remote: { tailnet: { enabled: true, relay: true } },
+        });
+
+        const result = await callAs(table, REMOTE_ORIGIN, channel, { relay: false });
+
+        expect(result).toEqual({ ...invalidArgument("en"), commands: [] });
+        expect(steps).toEqual([]);
+        expect(writeConfig).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([[undefined], ["true"], [{}], [{ relay: "yes" }], [null]])(
+      "enable refuses the argument %j",
+      async (argument) => {
+        const { table, steps } = harness({});
+        expect(await call(table, "remote:tailnetEnable", argument)).toEqual({
+          ...invalidArgument("en"),
+          commands: [],
+        });
+        expect(steps).toEqual([]);
+      },
+    );
+
+    it("a remote settings:save cannot change remote.tailnet", async () => {
+      const { deps, table, steps, writeConfig } = harness({});
+      const saved = vi.mocked(deps.settings.saveFromRemote);
+
+      await callAs(table, REMOTE_ORIGIN, "settings:save", {
+        sessions: { importWindowDays: 7 },
+        remote: { enabled: true, tailnet: { enabled: true, relay: true } },
+      });
+
+      // The remote-safe save is the only door; it keeps `remote` from disk
+      // (ipc.test.ts proves that), and the direct save and the tailnet
+      // switch's own write queue are never touched.
+      expect(saved).toHaveBeenCalledTimes(1);
+      expect(deps.settings.save).not.toHaveBeenCalled();
+      expect(writeConfig).not.toHaveBeenCalled();
+      expect(steps).toEqual([]);
+    });
+  });
+
+  describe("enable", () => {
+    it("with no owner password returns the error and touches nothing", async () => {
+      const { deps, table, file, steps, writeConfig } = harness({});
+      vi.mocked(deps.remote.ownerStatus).mockReturnValue({ hasPassword: false, passkeys: [] });
+
+      const result = await enable(table, false);
+
+      expect(result).toMatchObject({
+        ok: false,
+        text: MESSAGES.remoteTailnetRefused("no-owner-password", "en"),
+      });
+      expect(steps).toEqual([]);
+      expect(writeConfig).not.toHaveBeenCalled();
+      expect(file.remote.tailnet.enabled).toBe(false);
+    });
+
+    it("with Funnel exposing a port refuses and writes nothing", async () => {
+      const funnel = {
+        AllowFunnel: { "m.tailnet.ts.net:443": true },
+        Web: {
+          "m.tailnet.ts.net:443": {
+            Handlers: { "/": { Proxy: `http://127.0.0.1:${WEB_PORT}` } },
+          },
+        },
+      };
+      const { table, steps, writeConfig, obtain } = harness({
+        tailnet: { readServeStatus: vi.fn(async () => funnel) },
+      });
+
+      const result = await enable(table, true);
+
+      expect(result).toMatchObject({
+        ok: false,
+        text: MESSAGES.remoteTailnetRefused("funnel", "en"),
+      });
+      expect(obtain).not.toHaveBeenCalled();
+      expect(steps).toEqual([]);
+      expect(writeConfig).not.toHaveBeenCalled();
+    });
+
+    it("when Tailscale's serve state cannot be read refuses with its own message", async () => {
+      const { table, writeConfig, obtain } = harness({
+        tailnet: { readServeStatus: vi.fn(async () => undefined) },
+      });
+
+      const result = await enable(table, false);
+
+      const text = MESSAGES.remoteTailnetRefused("funnel-unread", "en");
+      expect(result).toMatchObject({ ok: false, text });
+      expect(text).not.toBe(MESSAGES.remoteTailnetRefused("funnel", "en"));
+      expect(obtain).not.toHaveBeenCalled();
+      expect(writeConfig).not.toHaveBeenCalled();
+    });
+
+    it("obtains a certificate when none exists, and turns the bridge and the web client on", async () => {
+      const { table, file, steps, obtain } = harness({});
+
+      const result = await enable(table, false);
+
+      expect(result).toEqual({ ok: true, commands: [] });
+      expect(obtain).toHaveBeenCalledTimes(1);
+      expect(file.remote).toMatchObject({
+        enabled: true,
+        web: { enabled: true },
+        bindAddress: "100.84.17.203",
+        tailnet: { enabled: true, relay: false },
+        tls: CERT,
+      });
+      expect(steps).toEqual(["read serve", "certificate", "write", "apply", "rearm", "check"]);
+    });
+
+    it("keeps a configured certificate, and does not reload it", async () => {
+      const { table, file, obtain, tailnet } = harness({
+        remote: { tls: { certPath: "/own.crt", keyPath: "/own.key" } },
+      });
+
+      await enable(table, false);
+
+      expect(obtain).not.toHaveBeenCalled();
+      expect(file.remote.tls).toEqual({ certPath: "/own.crt", keyPath: "/own.key" });
+      expect(tailnet.reloadCertificate).not.toHaveBeenCalled();
+    });
+
+    it("reloads when the new files landed at the paths already on disk", async () => {
+      const { table, steps } = harness({ fileRemote: { tls: CERT } });
+
+      await enable(table, false);
+
+      expect(steps).toEqual([
+        "read serve",
+        "certificate",
+        "write",
+        "apply",
+        "rearm",
+        "reload",
+        "check",
+      ]);
+    });
+
+    it("refuses when the certificate cannot be had, with nothing written", async () => {
+      const { table, writeConfig, tailnet } = harness({
+        remote: { tailnet: { enabled: false, relay: false } },
+        deps: {
+          tailscaleCert: {
+            obtain: vi.fn(async () => ({
+              ok: false as const,
+              kind: "not-connected" as const,
+              detail: "stopped",
+            })),
+          },
+        },
+      });
+
+      const result = await enable(table, true);
+
+      expect(result).toMatchObject({ ok: false, text: MESSAGES.remoteCertNotConnected("en") });
+      expect(tailnet.enableRelay).not.toHaveBeenCalled();
+      expect(writeConfig).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["no Tailscale address", []],
+      ["only an IPv6 one", ["fd7a:115c:a1e0::1"]],
+      ["a failed read", undefined],
+    ])("without relay and with %s refuses before anything is issued", async (_label, ips) => {
+      const { table, writeConfig, obtain } = harness({
+        tailnet: { readTailscaleIps: vi.fn(async () => ips) },
+      });
+
+      const result = await enable(table, false);
+
+      expect(result).toMatchObject({
+        ok: false,
+        text: MESSAGES.remoteTailnetRefused("no-address", "en"),
+      });
+      expect(obtain).not.toHaveBeenCalled();
+      expect(writeConfig).not.toHaveBeenCalled();
+    });
+
+    it("binds what Tailscale says is its own: first IPv4, never the first in its range", async () => {
+      const { deps, table, file } = harness({
+        deps: {
+          // A carrier's shared network, listed first, in the same range.
+          networkInterfaces: vi.fn(() => ({
+            wwan0: [{ address: "100.64.0.9" }],
+            tailscale0: [{ address: "100.84.17.203" }],
+          })),
+        },
+        tailnet: {
+          readTailscaleIps: vi.fn(async () => ["fd7a:115c:a1e0::1", "100.84.17.203"]),
+        },
+      });
+
+      await enable(table, false);
+
+      expect(file.remote.bindAddress).toBe("100.84.17.203");
+      expect(deps.networkInterfaces).not.toHaveBeenCalled();
+    });
+
+    it("a mesh-range address on an interface, with none from Tailscale, is never chosen", async () => {
+      const { table, writeConfig } = harness({
+        deps: { networkInterfaces: vi.fn(() => ({ wwan0: [{ address: "100.64.0.9" }] })) },
+        tailnet: { readTailscaleIps: vi.fn(async () => []) },
+      });
+
+      expect(await enable(table, false)).toMatchObject({ ok: false });
+      expect(writeConfig).not.toHaveBeenCalled();
+    });
+
+    it("with relay does not ask Tailscale for an address", async () => {
+      const { table, tailnet } = harness({ remote: { tls: CERT } });
+
+      await enable(table, true);
+
+      expect(tailnet.readTailscaleIps).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["the bridge's", BRIDGE_PORT],
+      ["the web client's", WEB_PORT],
+    ])(
+      "without relay and with a forward on %s port refuses and changes nothing",
+      async (_l, port) => {
+        const { table, file, writeConfig, obtain, tailnet } = harness({
+          tailnet: {
+            readServeStatus: vi.fn(async () => ({
+              TCP: { [port]: { TCPForward: `127.0.0.1:${port}` } },
+            })),
+          },
+        });
+        const before = structuredClone(file.remote);
+
+        const result = await enable(table, false);
+
+        const text = MESSAGES.remoteTailnetRefused("forward-present", "en");
+        expect(result).toEqual({ ok: false, text, language: "en", commands: [] });
+        expect(text).toContain("relay");
+        expect(MESSAGES.remoteTailnetRefused("forward-present", "ar")).not.toBe(text);
+        expect(obtain).not.toHaveBeenCalled();
+        expect(writeConfig).not.toHaveBeenCalled();
+        expect(tailnet.enableRelay).not.toHaveBeenCalled();
+        expect(tailnet.applied).not.toHaveBeenCalled();
+        expect(file.remote).toEqual(before);
+      },
+    );
+
+    it("with relay and a forward already there goes ahead", async () => {
+      const { table } = harness({
+        remote: { tls: CERT },
+        tailnet: {
+          readServeStatus: vi.fn(async () => ({
+            TCP: { [BRIDGE_PORT]: { TCPForward: `127.0.0.1:${BRIDGE_PORT}` } },
+          })),
+        },
+      });
+
+      expect(await enable(table, true)).toEqual({ ok: true, commands: [] });
+    });
+
+    it("with relay forwards both ports before writing, and binds loopback", async () => {
+      const { table, file, steps } = harness({
+        remote: { tls: CERT },
+      });
+
+      const result = await enable(table, true);
+
+      expect(result).toEqual({ ok: true, commands: [] });
+      expect(file.remote).toMatchObject({
+        bindAddress: "127.0.0.1",
+        tailnet: { enabled: true, relay: true },
+      });
+      expect(steps).toEqual([
+        "read serve",
+        `forward [${BRIDGE_PORT}]`,
+        `forward [${WEB_PORT}]`,
+        "write",
+        "apply",
+        "rearm",
+        "check",
+      ]);
+    });
+
+    it("when the second forward fails removes the first, and writes nothing", async () => {
+      const removed = vi.fn(async (_ports: number[]) => ({ ok: true as const }));
+      const { table, writeConfig } = harness({
+        remote: { tls: CERT },
+        tailnet: {
+          enableRelay: vi.fn(async ([port]: number[]) =>
+            port === WEB_PORT
+              ? { ok: false as const, command: `tailscale serve --tcp=${WEB_PORT}` }
+              : { ok: true as const },
+          ),
+          disableRelay: removed,
+        },
+      });
+
+      const result = await enable(table, true);
+
+      expect(result).toMatchObject({
+        ok: false,
+        text: MESSAGES.remoteTailnetRefused("relay-failed", "en"),
+        commands: [`tailscale serve --tcp=${WEB_PORT}`],
+      });
+      expect(removed.mock.calls).toEqual([[[BRIDGE_PORT]]]);
+      expect(writeConfig).not.toHaveBeenCalled();
+    });
+
+    it("rolls back only what it added: a forward already there stays", async () => {
+      const removed = vi.fn(async (_ports: number[]) => ({ ok: true as const }));
+      const { table } = harness({
+        remote: { tls: CERT },
+        tailnet: {
+          readServeStatus: vi.fn(async () => ({
+            TCP: {
+              [BRIDGE_PORT]: { TCPForward: `127.0.0.1:${BRIDGE_PORT}`, ProxyProtocol: 2 },
+            },
+          })),
+          enableRelay: vi.fn(async () => ({ ok: false as const, command: "tailscale serve" })),
+          disableRelay: removed,
+        },
+      });
+
+      await enable(table, true);
+
+      expect(removed).not.toHaveBeenCalled();
+    });
+
+    describe("over forwards the user already had", () => {
+      const PLAIN = {
+        TCP: {
+          [BRIDGE_PORT]: { TCPForward: `127.0.0.1:${BRIDGE_PORT}` },
+          [WEB_PORT]: { TCPForward: `127.0.0.1:${WEB_PORT}` },
+        },
+      };
+      const restored = () =>
+        vi.fn(async (_port: number, _forward: unknown) => ({ ok: true as const }));
+      const secondFails = () =>
+        vi.fn(async ([port]: number[]) =>
+          port === WEB_PORT ? { ok: false as const, command: "serve web" } : { ok: true as const },
+        );
+
+      it("a failing second forward restores the first, and deletes nothing", async () => {
+        const removed = vi.fn(async () => ({ ok: true as const }));
+        const restoreForward = restored();
+        const { table, writeConfig } = harness({
+          remote: { tls: CERT },
+          tailnet: {
+            readServeStatus: vi.fn(async () => PLAIN),
+            enableRelay: secondFails(),
+            disableRelay: removed,
+            restoreForward,
+          },
+        });
+
+        const result = await enable(table, true);
+
+        expect(result).toMatchObject({ ok: false, commands: ["serve web"] });
+        expect(restoreForward.mock.calls).toEqual([
+          [BRIDGE_PORT, { target: `127.0.0.1:${BRIDGE_PORT}` }],
+        ]);
+        expect(removed).not.toHaveBeenCalled();
+        expect(writeConfig).not.toHaveBeenCalled();
+      });
+
+      it("a failed write restores both, each in its earlier form", async () => {
+        const removed = vi.fn(async () => ({ ok: true as const }));
+        const restoreForward = restored();
+        const { table } = harness({
+          remote: { tls: CERT },
+          writeFails: true,
+          tailnet: {
+            readServeStatus: vi.fn(async () => ({
+              TCP: {
+                [BRIDGE_PORT]: { TCPForward: `127.0.0.1:${BRIDGE_PORT}` },
+                [WEB_PORT]: { TCPForward: `127.0.0.1:${WEB_PORT}`, ProxyProtocol: 1 },
+              },
+            })),
+            disableRelay: removed,
+            restoreForward,
+          },
+        });
+
+        await enable(table, true);
+
+        expect(restoreForward.mock.calls).toEqual([
+          [BRIDGE_PORT, { target: `127.0.0.1:${BRIDGE_PORT}` }],
+          [WEB_PORT, { target: `127.0.0.1:${WEB_PORT}`, proxyProtocol: 1 }],
+        ]);
+        expect(removed).not.toHaveBeenCalled();
+      });
+
+      it("removes a forward that was not there, and restores one that was", async () => {
+        const removed = vi.fn(async (_ports: number[]) => ({ ok: true as const }));
+        const restoreForward = restored();
+        const { table } = harness({
+          remote: { tls: CERT },
+          writeFails: true,
+          tailnet: {
+            readServeStatus: vi.fn(async () => ({
+              TCP: { [WEB_PORT]: { TCPForward: `127.0.0.1:${WEB_PORT}` } },
+            })),
+            disableRelay: removed,
+            restoreForward,
+          },
+        });
+
+        await enable(table, true);
+
+        expect(removed.mock.calls).toEqual([[[BRIDGE_PORT]]]);
+        expect(restoreForward.mock.calls).toEqual([
+          [WEB_PORT, { target: `127.0.0.1:${WEB_PORT}` }],
+        ]);
+      });
+
+      it("names the exact command when a restore fails", async () => {
+        const { table, tailnet } = harness({
+          remote: { tls: CERT },
+          tailnet: {
+            readServeStatus: vi.fn(async () => PLAIN),
+            enableRelay: secondFails(),
+            restoreForward: vi.fn(async () => ({
+              ok: false as const,
+              command: "restore bridge",
+            })),
+          },
+        });
+
+        expect((await enable(table, true)).commands).toEqual(["serve web", "restore bridge"]);
+        expect(tailnet.log).toHaveBeenCalledWith(expect.stringContaining("restore bridge"));
+      });
+    });
+
+    it("names the command for a forward its rollback could not remove", async () => {
+      const { table } = harness({
+        remote: { tls: CERT },
+        tailnet: {
+          enableRelay: vi.fn(async ([port]: number[]) =>
+            port === WEB_PORT
+              ? { ok: false as const, command: "serve web" }
+              : { ok: true as const },
+          ),
+          disableRelay: vi.fn(async () => ({ ok: false as const, command: "off bridge" })),
+        },
+      });
+
+      expect((await enable(table, true)).commands).toEqual(["serve web", "off bridge"]);
+    });
+
+    it("when the write fails removes the forwards it added, and never applies", async () => {
+      const { table, steps, file } = harness({ remote: { tls: CERT }, writeFails: true });
+
+      const result = await enable(table, true);
+
+      expect(result).toMatchObject({
+        ok: false,
+        text: MESSAGES.remoteTailnetRefused("write-failed", "en", "disk full"),
+      });
+      expect(steps).toEqual([
+        "read serve",
+        `forward [${BRIDGE_PORT}]`,
+        `forward [${WEB_PORT}]`,
+        "write failed",
+        `unforward [${BRIDGE_PORT}]`,
+        `unforward [${WEB_PORT}]`,
+      ]);
+      expect(file.remote.tailnet.enabled).toBe(false);
+    });
+
+    it("rolls back when the write itself rejects", async () => {
+      const { table, tailnet } = harness({
+        remote: { tls: CERT },
+        deps: { writeConfig: vi.fn(async () => Promise.reject(new Error("boom"))) },
+      });
+
+      const result = await enable(table, true);
+
+      expect(result).toMatchObject({ ok: false, text: expect.stringContaining("boom") });
+      expect(tailnet.disableRelay).toHaveBeenCalledTimes(2);
+    });
+
+    it("a failed step after the write is logged, and the steps after it still run", async () => {
+      const { table, tailnet } = harness({
+        tailnet: { applied: vi.fn(async () => Promise.reject(new Error("apply broke"))) },
+      });
+
+      expect(await enable(table, false)).toEqual({
+        ok: true,
+        commands: [],
+        warning: MESSAGES.remoteTailnetNotApplied("on", "en"),
+      });
+
+      expect(tailnet.log).toHaveBeenCalledWith(expect.stringContaining("apply broke"));
+      expect(tailnet.rearm).toHaveBeenCalledTimes(1);
+      expect(tailnet.checkNow).toHaveBeenCalledTimes(1);
+    });
+
+    it("runs one change at a time", async () => {
+      const releases: (() => void)[] = [];
+      const applied = vi.fn(
+        () =>
+          new Promise<void>((resolve) => {
+            releases.push(resolve);
+          }),
+      );
+      const { table, writeConfig } = harness({ remote: { tls: CERT }, tailnet: { applied } });
+
+      const first = enable(table, false);
+      const second = disable(table);
+      await vi.waitFor(() => expect(applied).toHaveBeenCalledTimes(1));
+      // The disable has not started while the enable is still applying.
+      expect(writeConfig).toHaveBeenCalledTimes(1);
+
+      releases[0]?.();
+      await first;
+      await vi.waitFor(() => expect(applied).toHaveBeenCalledTimes(2));
+      expect(writeConfig).toHaveBeenCalledTimes(2);
+      releases[1]?.();
+      await second;
+    });
+  });
+
+  describe("disable", () => {
+    const ON = { enabled: true, web: { enabled: true }, tailnet: { enabled: true, relay: true } };
+
+    it("leaves remote.enabled, remote.web.enabled and relay as they are", async () => {
+      const { table, file } = harness({ remote: ON });
+
+      await disable(table);
+
+      expect(file.remote).toMatchObject({
+        enabled: true,
+        web: { enabled: true },
+        bindAddress: "192.168.1.5",
+        tailnet: { enabled: false, relay: true },
+      });
+    });
+
+    it("with relay removes the forwards, after the apply", async () => {
+      const { table, steps } = harness({ remote: ON });
+
+      expect(await disable(table)).toEqual({ ok: true, commands: [] });
+
+      expect(steps).toEqual([
+        "write",
+        "apply",
+        `unforward [${BRIDGE_PORT}]`,
+        `unforward [${WEB_PORT}]`,
+      ]);
+    });
+
+    it("without relay touches no forward", async () => {
+      const { table, tailnet } = harness({
+        remote: { ...ON, tailnet: { enabled: true, relay: false } },
+      });
+
+      await disable(table);
+
+      expect(tailnet.disableRelay).not.toHaveBeenCalled();
+    });
+
+    describe("the bind address", () => {
+      const TAILSCALE_IP = "100.84.17.203";
+
+      it.each([
+        ["relay", true, "127.0.0.1"],
+        ["no relay", false, TAILSCALE_IP],
+      ])("with %s, on then off puts back the bind from before", async (_label, relay, bindOn) => {
+        const { table, file } = harness({ remote: { tls: CERT, bindAddress: "192.168.1.5" } });
+
+        await enable(table, relay);
+        expect(file.remote.bindAddress).toBe(bindOn);
+        expect(file.remote.tailnet.bindBeforeEnable).toBe("192.168.1.5");
+
+        await disable(table);
+        expect(file.remote.bindAddress).toBe("192.168.1.5");
+        expect(file.remote.tailnet).toEqual({ enabled: false, relay });
+      });
+
+      it("a machine already on its Tailscale address gets it back after relay", async () => {
+        const { table, file } = harness({ remote: { tls: CERT, bindAddress: TAILSCALE_IP } });
+
+        await enable(table, true);
+        expect(file.remote.bindAddress).toBe("127.0.0.1");
+        await disable(table);
+
+        expect(file.remote.bindAddress).toBe(TAILSCALE_IP);
+      });
+
+      it("a second enable keeps the first record", async () => {
+        const { table, file } = harness({ remote: { tls: CERT, bindAddress: "192.168.1.5" } });
+
+        await enable(table, true);
+        await enable(table, true);
+
+        expect(file.remote.tailnet.bindBeforeEnable).toBe("192.168.1.5");
+        await disable(table);
+        expect(file.remote.bindAddress).toBe("192.168.1.5");
+      });
+
+      it("a later enable records afresh", async () => {
+        const { table, file } = harness({ remote: { tls: CERT, bindAddress: "192.168.1.5" } });
+        await enable(table, true);
+        await disable(table);
+        file.remote.bindAddress = "10.0.0.2";
+
+        await enable(table, true);
+
+        expect(file.remote.tailnet.bindBeforeEnable).toBe("10.0.0.2");
+      });
+
+      it("no record leaves the bind alone", async () => {
+        const { table, file } = harness({
+          remote: { ...ON, bindAddress: "127.0.0.1" },
+        });
+
+        await disable(table);
+
+        expect(file.remote.bindAddress).toBe("127.0.0.1");
+      });
+    });
+
+    describe("on, then off", () => {
+      const plain = (port: number) => ({ TCPForward: `127.0.0.1:${port}` });
+      const onThenOff = (status: object, tailnet: Partial<DispatchDeps["tailnet"]> = {}) => {
+        const context = harness({
+          remote: { tls: CERT },
+          tailnet: { readServeStatus: vi.fn(async () => status), ...tailnet },
+        });
+        return {
+          ...context,
+          run: async () => {
+            expect(await enable(context.table, true)).toMatchObject({ ok: true });
+            return disable(context.table);
+          },
+        };
+      };
+
+      it("restores both plain forwards the enable replaced, and removes neither", async () => {
+        const { run, file, tailnet } = onThenOff({
+          TCP: { [BRIDGE_PORT]: plain(BRIDGE_PORT), [WEB_PORT]: plain(WEB_PORT) },
+        });
+
+        expect(await run()).toEqual({ ok: true, commands: [] });
+
+        expect(vi.mocked(tailnet.restoreForward).mock.calls).toEqual([
+          [BRIDGE_PORT, { target: `127.0.0.1:${BRIDGE_PORT}` }],
+          [WEB_PORT, { target: `127.0.0.1:${WEB_PORT}` }],
+        ]);
+        expect(tailnet.disableRelay).not.toHaveBeenCalled();
+        expect(file.remote.tailnet).toEqual({ enabled: false, relay: true });
+      });
+
+      it("restores after the apply", async () => {
+        const { run, steps } = onThenOff({
+          TCP: { [BRIDGE_PORT]: plain(BRIDGE_PORT), [WEB_PORT]: plain(WEB_PORT) },
+        });
+
+        await run();
+
+        expect(steps.slice(-3, -1)).toEqual(["apply", `restore ${BRIDGE_PORT}`]);
+      });
+
+      it("the enable records each earlier form, in its write", async () => {
+        const { table, file } = onThenOff({
+          TCP: {
+            [BRIDGE_PORT]: plain(BRIDGE_PORT),
+            [WEB_PORT]: {
+              TCPForward: "localhost:9000",
+              ProxyProtocol: 1,
+              TerminateTLS: "m.ts.net",
+            },
+          },
+        });
+
+        await enable(table, true);
+
+        expect(file.remote.tailnet).toEqual({
+          enabled: true,
+          relay: true,
+          bindBeforeEnable: "192.168.1.5",
+          replacedForwards: {
+            [BRIDGE_PORT]: { target: `127.0.0.1:${BRIDGE_PORT}` },
+            [WEB_PORT]: { target: "localhost:9000", proxyProtocol: 1, terminateTls: true },
+          },
+        });
+      });
+
+      it("removes both when nothing was there before", async () => {
+        const { run, file, tailnet } = onThenOff({});
+
+        expect(await run()).toEqual({ ok: true, commands: [] });
+
+        expect(tailnet.restoreForward).not.toHaveBeenCalled();
+        expect(tailnet.disableRelay).toHaveBeenCalledTimes(2);
+        expect(file.remote.tailnet).toEqual({ enabled: false, relay: true });
+      });
+
+      it("restores the one it replaced and removes the one it added", async () => {
+        const { run, tailnet } = onThenOff({ TCP: { [WEB_PORT]: plain(WEB_PORT) } });
+
+        await run();
+
+        expect(vi.mocked(tailnet.disableRelay).mock.calls).toEqual([[[BRIDGE_PORT]]]);
+        expect(vi.mocked(tailnet.restoreForward).mock.calls).toEqual([
+          [WEB_PORT, { target: `127.0.0.1:${WEB_PORT}` }],
+        ]);
+      });
+
+      it("a restore that fails is logged and reported, tries the rest, and the disable stands", async () => {
+        const { run, file, tailnet } = onThenOff(
+          { TCP: { [BRIDGE_PORT]: plain(BRIDGE_PORT), [WEB_PORT]: plain(WEB_PORT) } },
+          {
+            restoreForward: vi.fn(async (port: number) =>
+              port === BRIDGE_PORT
+                ? { ok: false as const, command: "restore bridge" }
+                : { ok: true as const },
+            ),
+          },
+        );
+
+        expect(await run()).toEqual({
+          ok: true,
+          commands: ["restore bridge"],
+          restoring: true,
+        });
+
+        expect(tailnet.restoreForward).toHaveBeenCalledTimes(2);
+        expect(tailnet.log).toHaveBeenCalledWith(expect.stringContaining("restore bridge"));
+        expect(file.remote.tailnet).toEqual({ enabled: false, relay: true });
+      });
+
+      it("a second enable while on keeps the record it already holds", async () => {
+        const status = vi.fn(
+          async (): Promise<object> => ({
+            TCP: { [BRIDGE_PORT]: plain(BRIDGE_PORT), [WEB_PORT]: plain(WEB_PORT) },
+          }),
+        );
+        const { table, file } = harness({
+          remote: { tls: CERT },
+          tailnet: { readServeStatus: status },
+        });
+        await enable(table, true);
+        const record = file.remote.tailnet.replacedForwards;
+        status.mockResolvedValue({
+          TCP: {
+            [BRIDGE_PORT]: { ...plain(BRIDGE_PORT), ProxyProtocol: 2 },
+            [WEB_PORT]: { ...plain(WEB_PORT), ProxyProtocol: 2 },
+          },
+        });
+
+        await enable(table, true);
+
+        expect(file.remote.tailnet.replacedForwards).toEqual(record);
+      });
+    });
+
+    it("a machine already on relay with no record has its forwards removed", async () => {
+      const { table, tailnet } = harness({ remote: ON });
+
+      await disable(table);
+
+      expect(tailnet.restoreForward).not.toHaveBeenCalled();
+      expect(tailnet.disableRelay).toHaveBeenCalledTimes(2);
+    });
+
+    it("restores a recorded port the config has since moved off", async () => {
+      const { table, tailnet } = harness({
+        remote: {
+          ...ON,
+          tailnet: {
+            enabled: true,
+            relay: true,
+            replacedForwards: { "7000": { target: "127.0.0.1:7000" } },
+          },
+        },
+      });
+
+      await disable(table);
+
+      expect(vi.mocked(tailnet.restoreForward).mock.calls).toEqual([
+        [7000, { target: "127.0.0.1:7000" }],
+      ]);
+      expect(vi.mocked(tailnet.disableRelay).mock.calls).toEqual([[[BRIDGE_PORT]], [[WEB_PORT]]]);
+    });
+
+    it("a removal that fails is logged and reported, and the disable stands", async () => {
+      const { table, file, tailnet } = harness({
+        remote: ON,
+        tailnet: {
+          disableRelay: vi.fn(async ([port]: number[]) => ({
+            ok: false as const,
+            command: `tailscale serve --tcp=${port} off`,
+          })),
+        },
+      });
+
+      const result = await disable(table);
+
+      expect(result).toEqual({
+        ok: true,
+        commands: [
+          `tailscale serve --tcp=${BRIDGE_PORT} off`,
+          `tailscale serve --tcp=${WEB_PORT} off`,
+        ],
+      });
+      expect(file.remote.tailnet.enabled).toBe(false);
+      expect(tailnet.log).toHaveBeenCalledWith(
+        expect.stringContaining(`tailscale serve --tcp=${WEB_PORT} off`),
+      );
+    });
+
+    it("when the write fails keeps the forwards", async () => {
+      const { table, tailnet } = harness({ remote: ON, writeFails: true });
+
+      expect(await disable(table)).toMatchObject({ ok: false });
+
+      expect(tailnet.applied).not.toHaveBeenCalled();
+      expect(tailnet.disableRelay).not.toHaveBeenCalled();
+    });
+
+    it("a failed apply still removes the forwards", async () => {
+      const { table, tailnet } = harness({
+        remote: ON,
+        tailnet: { applied: vi.fn(async () => Promise.reject(new Error("apply broke"))) },
+      });
+
+      const warning = MESSAGES.remoteTailnetNotApplied("off", "en");
+      expect(await disable(table)).toEqual({ ok: true, commands: [], warning });
+      expect(warning).toContain("may still accept joins");
+      expect(warning).not.toBe(MESSAGES.remoteTailnetNotApplied("off", "ar"));
+
+      expect(tailnet.disableRelay).toHaveBeenCalledTimes(2);
+    });
+
+    it("with the switch already off does nothing", async () => {
+      const { table, steps, tailnet } = harness({
+        remote: { ...ON, tailnet: { enabled: false, relay: true } },
+      });
+
+      expect(await disable(table)).toEqual({ ok: true, commands: [] });
+
+      expect(tailnet.disableRelay).not.toHaveBeenCalled();
+      expect(steps).toEqual(["write"]);
+    });
+  });
+});
+
 // Deferred from M2 (Task 7): git:changes/git:diff exercise real coercion
 // logic that lives in createGitHandlers, not in dispatch.ts's own body
 // (`git.changes(sessionId as string)` trusts the handler to validate) — so
@@ -2089,6 +3618,22 @@ describe("dispatch table: git, setup and history (deferred M2 table tests)", () 
     const deps = fakeDeps({ sessionStore: { history: vi.fn(() => history), edit: vi.fn() } });
     const table = createDispatchTable(deps);
     expect(await call(table, "history:list")).toBe(history);
+  });
+
+  it("history:list answers one page for a page request", async () => {
+    const at = (id: string, lastActivityAt: number) => ({ id, lastActivityAt, summary: id });
+    const history = [at("c", 30), at("a", 20), at("b", 20), at("d", 10)];
+    const deps = fakeDeps({ sessionStore: { history: vi.fn(() => history), edit: vi.fn() } });
+    const table = createDispatchTable(deps);
+    expect(await call(table, "history:list", { limit: 2 })).toEqual({
+      sessions: [history[0], history[1]],
+      more: true,
+    });
+    expect(
+      await call(table, "history:list", { limit: 2, before: { lastActivityAt: 20, id: "a" } }),
+    ).toEqual({ sessions: [history[2], history[3]], more: false });
+    // A malformed request is no request at all.
+    expect(await call(table, "history:list", { limit: "x" })).toBe(history);
   });
 
   describe("history:edit (bug 7)", () => {
@@ -2401,4 +3946,143 @@ describe("dispatch table: exhaustiveness", () => {
       expect(source).not.toMatch(/["']electron(\/|["'])/);
     },
   );
+});
+
+describe("terminal:split / terminal:closePane from another device", () => {
+  const workspaceTab = (overrides: Partial<WorkspaceTab>): WorkspaceTab => ({
+    id: "tab-1",
+    project: "app",
+    url: "",
+    kind: "terminal",
+    title: "",
+    loading: false,
+    canGoBack: false,
+    canGoForward: false,
+    error: undefined,
+    hasPlayingVideo: false,
+    pageFullscreen: false,
+    suspended: false,
+    ...overrides,
+  });
+  const withPanes = (keys: string[]) => {
+    const deps = fakeDeps({
+      workspace: {
+        ...fakeDeps().workspace,
+        state: vi.fn(() => ({
+          tabs: [
+            workspaceTab({ id: "tab-1", kind: "terminal" }),
+            workspaceTab({ id: "api-tab", kind: "api" }),
+          ],
+          activeTabId: "tab-1",
+        })),
+      },
+      shells: {
+        log: vi.fn(() => ""),
+        snapshot: vi.fn(() => ({ text: "", end: 0 })),
+        panes: vi.fn(() => keys.map((paneKey) => ({ paneKey, exited: false }))),
+        write: vi.fn(),
+      },
+    });
+    // The real terminal handler starts a shell, which shows up in panes().
+    vi.mocked(deps.terminal.split).mockImplementation((tabId, paneId) => {
+      keys.push(`${tabId}:${paneId}`);
+    });
+    return deps;
+  };
+
+  it.each([
+    ["an unknown tab", ["nope", "x"]],
+    ["a non-terminal tab", ["api-tab", "x"]],
+    ["a non-string tab id", [7, "x"]],
+    ["no arguments", []],
+  ])("refuses a remote split of %s without starting anything", async (_name, args) => {
+    const deps = withPanes(["tab-1"]);
+    const table = createDispatchTable(deps);
+    const result = (await callAs(table, REMOTE_ORIGIN, "terminal:split", ...args)) as {
+      ok: boolean;
+    };
+    expect(result.ok).toBe(false);
+    expect(deps.terminal.split).not.toHaveBeenCalled();
+    expect(deps.terminalLayout.announce).not.toHaveBeenCalled();
+  });
+
+  it("refuses a 9th pane, counting only this tab's panes", async () => {
+    const eight = ["tab-1", ...Array.from({ length: 7 }, (_, i) => `tab-1:p${i}`)];
+    const deps = withPanes([...eight, "tab-10", "tab-10:a"]);
+    const table = createDispatchTable(deps);
+    const result = (await callAs(table, REMOTE_ORIGIN, "terminal:split", "tab-1")) as {
+      ok: boolean;
+      text?: string;
+    };
+    expect(result.ok).toBe(false);
+    expect(result.text).toBeTruthy();
+    expect(deps.terminal.split).not.toHaveBeenCalled();
+  });
+
+  it("a remote split ignores the caller's pane id, makes its own and announces it", async () => {
+    const deps = withPanes(["tab-1", "tab-1:p1"]);
+    const table = createDispatchTable(deps);
+    const result = (await callAs(table, REMOTE_ORIGIN, "terminal:split", "tab-1", "evil:../x")) as {
+      ok: true;
+      value: string;
+    };
+    expect(result.ok).toBe(true);
+    expect(result.value).toMatch(/^tab-1:p[0-9a-z]{8}$/);
+    expect(deps.terminal.split).toHaveBeenCalledWith("tab-1", result.value.slice("tab-1:".length));
+    expect(deps.terminalLayout.announce).toHaveBeenCalledWith({
+      tabId: "tab-1",
+      change: "split",
+      paneKey: result.value,
+    });
+  });
+
+  it("a desktop split is unchanged: its own pane id, no result, no announcement", async () => {
+    const deps = withPanes(["tab-1"]);
+    const table = createDispatchTable(deps);
+    const result = await call(table, "terminal:split", "tab-1", "p3");
+    expect(result).toBeUndefined();
+    expect(deps.terminal.split).toHaveBeenCalledWith("tab-1", "p3");
+    expect(deps.terminalLayout.announce).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["a bare tab id", "tab-1"],
+    ["a pane of another tab kind", "api-tab:p1"],
+    ["an unknown tab", "nope:p1"],
+    ["an unknown pane", "tab-1:ghost"],
+    ["an empty pane id", "tab-1:"],
+    ["a non-string", 5],
+  ])("refuses a remote close of %s, killing nothing", async (_name, key) => {
+    const deps = withPanes(["tab-1", "tab-1:p1", "api-tab:p1"]);
+    const table = createDispatchTable(deps);
+    const result = (await callAs(table, REMOTE_ORIGIN, "terminal:closePane", key)) as {
+      ok: boolean;
+    };
+    expect(result.ok).toBe(false);
+    expect(deps.terminal.closePane).not.toHaveBeenCalled();
+    expect(deps.terminalLayout.announce).not.toHaveBeenCalled();
+  });
+
+  it("closes a real remote pane and announces it", async () => {
+    const deps = withPanes(["tab-1", "tab-1:p1"]);
+    const table = createDispatchTable(deps);
+    const result = (await callAs(table, REMOTE_ORIGIN, "terminal:closePane", "tab-1:p1")) as {
+      ok: boolean;
+    };
+    expect(result.ok).toBe(true);
+    expect(deps.terminal.closePane).toHaveBeenCalledWith("tab-1:p1");
+    expect(deps.terminalLayout.announce).toHaveBeenCalledWith({
+      tabId: "tab-1",
+      change: "close",
+      paneKey: "tab-1:p1",
+    });
+  });
+
+  it("a desktop close is unchanged and announces nothing", async () => {
+    const deps = withPanes(["tab-1", "tab-1:p1"]);
+    const table = createDispatchTable(deps);
+    await call(table, "terminal:closePane", "tab-1");
+    expect(deps.terminal.closePane).toHaveBeenCalledWith("tab-1");
+    expect(deps.terminalLayout.announce).not.toHaveBeenCalled();
+  });
 });

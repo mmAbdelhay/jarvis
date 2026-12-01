@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from "electron";
+import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { INVOKE_CHANNELS, PUSH_ADAPTERS, PUSH_CHANNELS, PushKey } from "./channels.js";
 import type { RendererApi } from "./ipc.js";
 
@@ -113,11 +113,34 @@ export type PushAdaptersKeysMatchChannelsTs = AssertTrue<AdapterKeysMatch>;
 // actually has.
 const adaptersByChannel: { [K in PushKey]?: (payload: never) => unknown[] } = pushAdapters;
 
+const POPOUT_FLAG = "--jarvis-popout=";
+
+function popoutTabId(): string | undefined {
+  const arg = process.argv.find((entry) => entry.startsWith(POPOUT_FLAG));
+  if (arg === undefined) return undefined;
+  const id = arg.slice(POPOUT_FLAG.length);
+  return /^[A-Za-z0-9_-]{1,64}$/.test(id) ? id : undefined;
+}
+
 const api: Record<string, unknown> = {
   platform: process.platform,
   // Set by main before the renderer loads — see ensureConfigFile, which
   // reports whether this launch created the config file.
   firstRun: process.argv.includes("--jarvis-first-run"),
+  // Set only for a pop-out window (popout.ts): the tab it draws. A tab id is
+  // "tab-<n>", so anything else on the flag is no tab id at all.
+  popoutTabId: popoutTabId(),
+};
+
+// The real path of a File the user picked or dropped (the Chat composer sends
+// it as a path instead of uploading its bytes). A pasted image or any File
+// with no path on disk answers "".
+api["pathForFile"] = (file: unknown): string => {
+  try {
+    return typeof file === "object" && file !== null ? webUtils.getPathForFile(file as File) : "";
+  } catch {
+    return "";
+  }
 };
 
 for (const [method, channel] of Object.entries(invokeChannels)) {
@@ -126,13 +149,19 @@ for (const [method, channel] of Object.entries(invokeChannels)) {
 
 for (const [method, channel] of Object.entries(pushChannels)) {
   const adapt = adaptersByChannel[method as PushKey];
+  // Returns the unsubscribe; listeners typed `void` in RendererApi simply
+  // ignore it.
   api[method] = (callback: (...args: unknown[]) => void) => {
-    ipcRenderer.on(channel, (_event, payload: unknown) => {
+    const listener = (_event: unknown, payload: unknown) => {
       // Two channels splat their payload into two arguments; the rest pass it
       // through. See pushAdapters above.
       if (adapt === undefined) callback(payload);
       else callback(...adapt(payload as never));
-    });
+    };
+    ipcRenderer.on(channel, listener);
+    return () => {
+      ipcRenderer.removeListener(channel, listener);
+    };
   };
 }
 

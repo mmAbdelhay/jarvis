@@ -15,14 +15,27 @@
 // releaseChildren did.
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  watch as watchFs,
+  writeFileSync,
+} from "node:fs";
 import {
   access,
   chmod,
   mkdir,
   mkdtemp,
+  lstat,
+  open,
   readdir,
   readFile,
+  realpath,
   rename,
   rm,
   stat,
@@ -30,7 +43,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { homedir, hostname, networkInterfaces, tmpdir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { createBroadcaster, type Broadcaster, type PushSink } from "../broadcast.js";
 import { createHostLink, type DesktopHost } from "./host-link.js";
 import { faviconIntake, type FaviconIntake } from "./favicon-intake.js";
@@ -58,6 +71,7 @@ import { createWorkService } from "./collab-work.js";
 import { claudeProjectsDir, isClaudeAgent, readSessionTurns } from "./collab-work-transcript.js";
 import { createRoomsTunnelHost } from "./rooms-tunnel-host.js";
 import { createCoedit } from "./collab-coedit.js";
+import { buildUsageHistory, CAPACITY_WINDOW_MS } from "../usage-history.js";
 import { TabHost } from "./tab-host.js";
 import { handleUtterance, type UtteranceDeps } from "../voice-turn.js";
 import { createBlobTable } from "../remote-blob.js";
@@ -82,8 +96,28 @@ import {
 import { createRemoteAccess, type RemoteAccess } from "../remote-access.js";
 import { createWebManifestLoader, nodeWebExportFs } from "../web-export.js";
 import { disableRemoteOnDisk } from "../remote-idle.js";
-import { obtainCertificate, type TailscaleCertDeps } from "../tailscale-cert.js";
+import {
+  certificateExpiry,
+  obtainCertificate,
+  readTailscaleIps,
+  tailscaleCliEnv,
+  type TailscaleCertDeps,
+} from "../tailscale-cert.js";
+import { createTailnetPeers, probePeerFile } from "../tailnet-peers.js";
+import { disableRelay, enableRelay, readServeStatus, restoreForward } from "../tailnet-guard.js";
+import { applyRemoteFromFile, createRemoteTailnetGuard } from "../tailnet-guard-wiring.js";
 import { createNotifier } from "../notify.js";
+import { createReviewService } from "../review-service.js";
+import {
+  createKeepAwake,
+  IDLE_TIME_COMMAND,
+  parseHidIdleSeconds,
+  PRESS_SHIFT_COMMAND,
+  type KeepAwake,
+} from "../keep-awake.js";
+import { createSessionTabNamer } from "../session-tab-name.js";
+import { createPrTabNamer } from "../pr-tab-namer.js";
+import { createChildTracker } from "../child-tracker.js";
 import { createDockerFollowers } from "../docker-followers.js";
 import { createSetupHandlers } from "../ipc.js";
 import { createBrainRooms, lateBrainRooms } from "./rooms-brain.js";
@@ -93,12 +127,15 @@ import {
   Orchestrator,
   ProviderMonitor,
   ProviderStatusStore,
+  recordCapacityHistory,
   SessionManager,
   greetingText,
   projectKeyFromRemote,
   scanDirtyProjects,
   type BrainRooms,
   type CollabProject,
+  createReviewPoller,
+  DEFAULT_REVIEWS_CONFIG,
 } from "@jarvis/core";
 import type { Session as CoreSession, TabKind, WorkspaceTab } from "@jarvis/core";
 import {
@@ -120,10 +157,15 @@ import {
   type DbGateManager,
   createFaviconStore,
   createFsImportDeps,
+  readFileTail,
+  CHAT_TAIL_BYTES,
   createGitProvider,
   gitIsIgnored,
   gitOriginUrl,
   startCoeditSocket,
+  createGitRemoteOps,
+  createSqliteUsageStore,
+  createGitWorktrees,
   createHeadlampManager,
   defaultHeadlampBinary,
   defaultHistoryPath,
@@ -135,6 +177,8 @@ import {
   parseZshHistory,
   createKubeContextLister,
   createMetricsReader,
+  createPlanCommentStore,
+  createPlanFiles,
   createPtySpawner,
   createRealCodeServerSpawner,
   createRealDockerClient,
@@ -142,7 +186,10 @@ import {
   shellCommand,
   createSessionImporter,
   listAgentProcesses,
+  createGhReviews,
+  createReviewStore,
   resolveProject,
+  transcriptsForProcesses,
   createShellManager,
   createCollection,
   createFolder,
@@ -165,7 +212,7 @@ import {
   renameFolder,
   renameRequest,
   sendRequest,
-  toCurl,
+  toSnippet,
   writeEnvironment,
   writeImported,
   writeRequest,
@@ -179,6 +226,8 @@ import {
   loginShellPath,
   randomPassword,
   findFreePort,
+  createCodeServerPortStore,
+  isPortFree,
   readStatusPage,
   resolveRealZdotdir,
   runCommand,
@@ -218,12 +267,14 @@ import {
   createFileReader,
 } from "../completion-source.js";
 import {
+  DEFAULT_AWAKE,
   DEFAULT_CONFIG_PATH,
   DEFAULT_TERMINAL,
   mergeConfigInPlace,
   providerAgentListsEqual,
   defaultSessionsScanPath,
   defaultWorkflowsDir,
+  effectiveWebPort,
   ensureConfigFile,
   loadConfig,
   type JarvisConfig,
@@ -231,11 +282,31 @@ import {
 import { parseScan, serializeScan } from "../session-scan-cache.js";
 import { LOGIN_TERMINAL_DETAIL } from "../login-terminal.js";
 import { serialize } from "../serialize.js";
-import { writeSettingsFile } from "../settings-io.js";
+import { validateDraft, writeSettingsFile } from "../settings-io.js";
 import { writeDaemonEnabled } from "../daemon/config-file.js";
 import { errorMessage, MESSAGES, PRIMARY_LANGUAGE } from "../messages.js";
+import { createPaneScreens } from "../pane-screen.js";
+import { createPaneClaudeLookup } from "../pane-claude-session.js";
+import {
+  createPaneAgentLookup,
+  listCodexRollouts,
+  parseChildPids,
+  parseLsofFileNames,
+} from "../pane-agent-session.js";
+import { createPaneAttach, createPaneAttachCwd } from "../pane-attach.js";
+import { createAgentAttach } from "../agent-attach.js";
+import { createAgentChatHandlers } from "../agent-chat-doc.js";
+import { createAgentControls } from "../agent-controls.js";
+import { createAgentSuggest } from "../agent-suggest.js";
+import { createAgentViewHandlers } from "../agent-view.js";
+import { createOfficeActivity, createOfficeViewing } from "../office-activity.js";
+import { createOfficeScreen } from "../office-screen.js";
+import { createClaudeViewHandlers, createClaudeViewNotifier } from "../claude-view.js";
+import { createDictation, createDictationRecorder, WhisperMissingError } from "../dictation.js";
+import { createMicGuard } from "../mic-guard.js";
 import { createRecorderDeps, Recorder } from "../recorder.js";
 import { capacityReport, startupReport } from "../startup.js";
+import { createTerminalFitOverrides } from "../terminal-fit-overrides.js";
 
 /** The `performance:` section states its timeouts in minutes, because that is
  *  the unit anybody reasons about "leave a tab alone for a while" in. Every
@@ -424,6 +495,10 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   const registry = new AgentRegistry(config.registry);
 
   const providerStore = new ProviderStatusStore(registry.list());
+  // Every capacity reading the panel shows, kept for the Dashboard's
+  // history chart. Its own table in sessions.db (usage-store.ts).
+  const usageStore = createSqliteUsageStore(config.sessionsDbPath);
+  recordCapacityHistory(providerStore, usageStore);
   // agentEnv is declared here, ahead of the capacity reader that closes
   // over it; the comment explaining it sits with the health check below,
   // which is what it was first built for.
@@ -712,6 +787,14 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
 
   // The room tools reach the rooms service, which is built far below (after collab).
   let brainRooms: BrainRooms | undefined;
+  // Worktrees live beside sessions.db, under the config directory —
+  // outside every repository, so none shows up in a main checkout's
+  // Changes view. Wired even when the mode is off: a session the user
+  // explicitly asks to isolate still gets one, and the Changes view needs
+  // these to merge one back or remove it.
+  const sessionWorktrees = createGitWorktrees({
+    root: join(dirname(config.sessionsDbPath), "worktrees"),
+  });
   const orchestrator = new Orchestrator({
     brain,
     registry,
@@ -720,6 +803,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     changes: () => changeTracker.snapshot(),
     speak: (text, language) => announceSpeaking(text, language),
     projects: config.projects,
+    worktrees: { mode: config.sessions.worktrees ?? "off", ops: sessionWorktrees },
     providers: {
       snapshot: () => providers.snapshot(),
       refresh: () => providers.refreshCapacity({ force: true }),
@@ -799,11 +883,19 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       extensionsDir: join(codeServerRoot, "extensions"),
       log: (line) => console.error(`[coedit] ${line}`),
     }),
+    // Each editor root goes back to the port it had, because code-server
+    // keeps workspace trust, layout and open tabs per browser origin, and
+    // the port is part of the origin. See CodeServerPortStore.
+    portMemory: {
+      store: createCodeServerPortStore(join(codeServerRoot, "ports.json")),
+      isPortFree,
+    },
   });
   const editor = createEditorHandlers({
     codeServer,
     projects: config.projects,
     editors: config.editors,
+    realPath: (path) => realpathSync(path),
     language: PRIMARY_LANGUAGE,
   });
 
@@ -987,6 +1079,9 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     broadcast.send("terminal:data", { paneKey, chunk, offset }),
   );
   shells.onShellExit(({ paneKey, code }) => broadcast.send("terminal:exit", { paneKey, code }));
+  // Every pane's output rendered as its screen, for the Reviews idle reader
+  // (Claude Code's raw redraw stream is not readable as lines).
+  const paneScreens = createPaneScreens(shells);
 
   // The history file, and the parser that matches it.
   //
@@ -1064,7 +1159,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     sendRequest: (request, variables, project, remote) =>
       sendApiRequest(request, variables, project, remote),
     evaluateAssertions,
-    toCurl,
+    toSnippet,
     createRequest,
     createFolder,
     renameRequest,
@@ -1099,6 +1194,21 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
           directory: entry.isDirectory(),
         })),
       realPath: (path) => realpathSync(path),
+      exists: (path) => {
+        try {
+          lstatSync(path);
+          return true;
+        } catch {
+          return false;
+        }
+      },
+      makeDir: (path) => mkdirSync(path),
+      makeFile: (path) => writeFileSync(path, "", { flag: "wx" }),
+      rename: (from, to) => renameSync(from, to),
+      // The OS trash is the desktop app's to reach (Electron's shell), so
+      // it goes out through the host — which a headless daemon forwards to
+      // the app that asked, and refuses when no app is attached.
+      trash: (path) => host.trashItem(path),
     },
     // The file sidebar's route into the Editor tab — see
     // TerminalHandlerDeps.editor. `open` is codeServer.open bound
@@ -1237,6 +1347,204 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     toRenderer: hostLink.toClients,
   });
 
+  // Task 5 (plan panel): the one PlanFiles and one PlanCommentStore
+  // instance for the whole app — dispatch.ts's own `plans` dep group
+  // requires exactly one of each. `agents` is a live accessor, not a
+  // snapshot, the same reason dispatch.ts's own `agents.ids()` is one
+  // (registry.replace() on a Settings save can swap the registry after
+  // this is built). The comment store's file sits beside bookmarks.json,
+  // under the same ~/.config/jarvis/ tree every other small JSON store
+  // in this app already uses.
+  const planFiles = createPlanFiles({ agents: () => registry.list(), home: homedir() });
+  const planComments = createPlanCommentStore(join(homedir(), ".config/jarvis/plan-comments.json"));
+
+  // Task 5: started once, here — `cwds()` is read fresh on every
+  // reconcile (plans.ts's own watch()), so an opened or closed terminal
+  // tab changes which `docs/superpowers/{specs,plans}` directories are
+  // watched without this ever being re-armed. The push reaches the
+  // remote bridge too: REMOTE_PUSH_POLICY (remote-push-policy.ts)
+  // classifies "plans:changed" as an ordinary reliable channel, and
+  // broadcast.send already fans out to every sink remote-access.ts adds.
+  const stopPlanWatch = planFiles.watch(
+    (path) => broadcast.send("plans:changed", path),
+    () => terminal.paneStartDirs(),
+  );
+
+  // Reviews (Task 9): PR review comments pasted into the agent session
+  // already running in a linked Terminal pane, only when it is idle. `gh`
+  // runs with the login-shell PATH (agentEnv) and never prompts.
+  // Every gh child is tracked: shutdown kills and awaits them, because on
+  // Windows a `gh repo view` still running in a project directory holds
+  // that directory open after the core has stopped.
+  const ghChildren = createChildTracker();
+  const runGh = (
+    args: string[],
+    cwd: string,
+    input?: string,
+  ): Promise<{ code: number; stdout: string; stderr: string }> =>
+    new Promise((resolvePromise, reject) => {
+      const child = spawn("gh", args, {
+        cwd,
+        env: { ...agentEnv, GH_PROMPT_DISABLED: "1" },
+        stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
+      });
+      if (!ghChildren.track(child)) {
+        reject(new Error("gh: core is shutting down"));
+        return;
+      }
+      let stdout = "";
+      let stderr = "";
+      const timer = setTimeout(() => {
+        child.kill();
+        reject(new Error("gh timed out"));
+      }, 60_000);
+      child.stdout?.setEncoding("utf8").on("data", (chunk: string) => {
+        stdout += chunk;
+      });
+      child.stderr?.setEncoding("utf8").on("data", (chunk: string) => {
+        stderr += chunk;
+      });
+      child.on("error", (error) => {
+        clearTimeout(timer);
+        reject(error);
+      });
+      child.on("close", (code) => {
+        clearTimeout(timer);
+        resolvePromise({ code: code ?? 1, stdout, stderr });
+      });
+      if (input !== undefined) child.stdin?.end(input);
+    });
+  const reviewStore = createReviewStore(join(homedir(), ".config/jarvis/reviews.json"));
+  const reviews = createReviewService({
+    shells,
+    screenText: (paneKey) => paneScreens.screenText(paneKey),
+    terminal,
+    branchOf: async (cwd) => {
+      const outcome = await git.changes(cwd);
+      return outcome.ok ? outcome.value.branch : undefined;
+    },
+    gh: createGhReviews({ gh: (args, cwd) => runGh(args, cwd), stdinGh: runGh }),
+    store: reviewStore,
+    // A fresh scan every time — never refreshSessions()'s cached result,
+    // which only refreshes when a window asks (spec §4.3 rule 2).
+    scanAgents: () =>
+      listAgentProcesses({
+        exec: (command, args) => runCommand(command, args),
+        platform,
+        agents: registry.list(),
+        ownedPids: () => sessions.ownedPids(),
+        jarvisPid: process.pid,
+        terminalShells: () => shells.shellPids(),
+        claimsPid: (agentId, pid) => sessionImporter.claimsPid(agentId, pid),
+        now: () => Date.now(),
+      }),
+    agents: () => registry.list(),
+    config: () => config.reviews ?? DEFAULT_REVIEWS_CONFIG,
+    projectDirs: () => Object.values(config.projects),
+    createPoller: (options) => createReviewPoller(options),
+    now: () => Date.now(),
+    schedule: (fn, ms) => {
+      const timer = setTimeout(fn, ms);
+      timer.unref();
+      return () => clearTimeout(timer);
+    },
+  });
+
+  // A PR an agent opens in a Terminal pane (its URL in the pane's output)
+  // names the tab "PR #N · title" and links the pane in Reviews. Ahead of
+  // the session namer below, which leaves such a tab alone.
+  const prTabNamer = createPrTabNamer({
+    shells,
+    tabs: workspace,
+    reviews,
+    prInfo: async (repo, number) => {
+      const out = await runGh(
+        ["pr", "view", String(number), "--repo", repo, "--json", "title,state,createdAt,url"],
+        homedir(),
+      );
+      if (out.code !== 0) return undefined;
+      const pr = JSON.parse(out.stdout) as {
+        title?: string;
+        state?: string;
+        createdAt?: string;
+        url?: string;
+      };
+      // GitHub's own casing for the repository, from its canonical URL.
+      const canonical = /github\.com\/([^/]+\/[^/]+)\/pull\//.exec(pr.url ?? "")?.[1];
+      const createdAt = Date.parse(pr.createdAt ?? "");
+      if (Number.isNaN(createdAt)) return undefined;
+      return {
+        repo: canonical ?? repo,
+        number,
+        title: pr.title ?? "",
+        state: pr.state ?? "",
+        createdAt,
+      };
+    },
+    hasManualLink: async (key) => {
+      const wanted = key.toLowerCase();
+      for (const linked of (await reviewStore.manualLinks()).keys()) {
+        if (linked.toLowerCase() === wanted) return true;
+      }
+      return false;
+    },
+    reviewsConfig: () => config.reviews ?? DEFAULT_REVIEWS_CONFIG,
+    now: () => Date.now(),
+  });
+  prTabNamer.start();
+
+  // Task 16: a Terminal tab follows the name of the Claude session in it
+  // (Claude's topic name or a /rename), read from Claude Code's own
+  // sessions/<pid>.json; the pane comes from the same fresh process scan.
+  const importFs = createFsImportDeps();
+  const sessionTabNamer = createSessionTabNamer({
+    shells,
+    tabs: workspace,
+    scanAgents: () =>
+      listAgentProcesses({
+        exec: (command, args) => runCommand(command, args),
+        platform,
+        agents: registry.list(),
+        ownedPids: () => sessions.ownedPids(),
+        jarvisPid: process.pid,
+        terminalShells: () => shells.shellPids(),
+        claimsPid: (agentId, pid) => sessionImporter.claimsPid(agentId, pid),
+        now: () => Date.now(),
+      }),
+    agents: () => registry.list(),
+    home: homedir(),
+    readFile: (path) => importFs.readHead(path),
+    listTranscripts: (dir) => importFs.listFiles(dir, "claude"),
+    readTail: (path) => readFileTail(path, 256 * 1024),
+    readHead: (path) => importFs.readHead(path),
+    now: () => Date.now(),
+    watch: (dir, onChange) => {
+      const watcher = watchFs(dir, () => onChange());
+      // A watch that fails later (directory removed) costs live updates only;
+      // the 10 s re-check still runs.
+      watcher.on("error", () => watcher.close());
+      return watcher;
+    },
+    schedule: (fn, ms) => {
+      const timer = setTimeout(fn, ms);
+      timer.unref();
+      return () => clearTimeout(timer);
+    },
+    interval: (fn, ms) => {
+      const timer = setInterval(fn, ms);
+      timer.unref();
+      return () => clearInterval(timer);
+    },
+    isPrNamedTab: (tabId) => prTabNamer.isPrNamedTab(tabId),
+    // A PR the user asked about in the session's prompt names the tab too.
+    onPromptPr: (paneKey, ref, opts) => prTabNamer.fromPrompt(paneKey, ref, opts),
+    statFile: async (path) => {
+      const info = await stat(path);
+      return { size: info.size, mtime: info.mtimeMs };
+    },
+  });
+  sessionTabNamer.start();
+
   // Sessions the process scan (process-scan.ts) found running outside
   // Jarvis, keyed by "ext-<pid>" — rebuilt wholesale on every
   // refreshSessions() call, never written to sessionStore (session-
@@ -1314,15 +1622,33 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
         // running as also "running outside Jarvis".
         ownedPids: () => sessions.ownedPids(),
         jarvisPid: process.pid,
+        // An agent typed into a Terminal pane runs under that pane's shell
+        // — reported, tagged with the pane, rather than dropped with the
+        // rest of this process's own tree.
+        terminalShells: () => shells.shellPids(),
+        claimsPid: (agentId, pid) => sessionImporter.claimsPid(agentId, pid),
         now: () => Date.now(),
+      });
+
+      // Sessions Jarvis itself ran — live, or recorded without an imported
+      // transcript (an imported row always carries transcriptPath) — whose
+      // transcripts sit in the same directories and are never a scanned
+      // process's own.
+      const jarvisIds = new Set([
+        ...sessions.list().map((session) => session.id),
+        ...sessionStore
+          .history()
+          .filter((session) => session.transcriptPath === undefined)
+          .map((session) => session.id),
+      ]);
+      const transcripts = await transcriptsForProcesses(processes, {
+        byPid: (agentId, pid) => sessionImporter.transcriptForPid(agentId, pid),
+        latestInDir: (agentId, cwd) => sessionImporter.latestTranscriptFor(agentId, cwd, jarvisIds),
       });
 
       const next = new Map<string, CoreSession>();
       for (const found of processes) {
-        const transcript =
-          found.cwd === null
-            ? null
-            : await sessionImporter.latestTranscriptFor(found.agentId, found.cwd);
+        const transcript = transcripts.get(found.pid) ?? null;
         const id = `ext-${found.pid}`;
         next.set(id, {
           id,
@@ -1333,12 +1659,17 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
           summary:
             transcript !== null
               ? transcript.session.summary
-              : MESSAGES.sessionRunningOutsideJarvis(PRIMARY_LANGUAGE),
+              : found.terminalPaneKey !== undefined
+                ? MESSAGES.sessionRunningInJarvisTerminal(PRIMARY_LANGUAGE)
+                : MESSAGES.sessionRunningOutsideJarvis(PRIMARY_LANGUAGE),
           startedAt: found.startedAt,
           lastActivityAt: transcript?.session.lastActivityAt ?? Date.now(),
           ...(transcript === null ? {} : { transcriptPath: transcript.path }),
           origin: "external",
           pid: found.pid,
+          ...(found.terminalPaneKey === undefined
+            ? {}
+            : { terminalPaneKey: found.terminalPaneKey }),
         });
       }
       externalSessions = next;
@@ -1400,6 +1731,9 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   // time it is always assigned — never referenced synchronously before
   // that.
   let remoteAccess: RemoteAccess;
+  // Keep awake: built below, once the shells and the broadcaster exist; a
+  // successful save re-applies it (Settings may have changed `awake:`).
+  let keepAwake: KeepAwake | undefined;
 
   // I2: a second, dedicated queue for the re-read-and-apply-to-the-bridge
   // that follows a successful save. Kept separate from the write queue
@@ -1415,7 +1749,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   // first".
   const applyFromDisk = serialize(async () => {
     const next = await loadConfig(DEFAULT_CONFIG_PATH);
-    await remoteAccess.apply(next.remote);
+    await applyRemoteFromFile(config.remote, remoteAccess, tailnetGuard, next.remote);
   });
 
   // After a successful write, the file on disk is the only source of
@@ -1461,7 +1795,11 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       } else {
         draft = input;
       }
-      const result = await writeSettingsFile(DEFAULT_CONFIG_PATH, draft);
+      // An updater started from the file just above, so whatever it says of
+      // `remote.tailnet` is not stale. A draft is whatever Settings last read.
+      const result = await writeSettingsFile(DEFAULT_CONFIG_PATH, draft, {
+        writesTailnet: typeof input === "function",
+      });
       if (result.ok) {
         // Keep the same object identities held by already-running handlers.
         // Reads on their next operation see the saved values immediately.
@@ -1472,6 +1810,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
           next as unknown as Record<string, unknown>,
         );
         registry.replace(next.registry);
+        keepAwake?.refresh();
         const nextAgents = registry.list();
         if (!providerAgentListsEqual(previousAgents, nextAgents)) {
           providers.replaceAgents(nextAgents);
@@ -1521,6 +1860,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
         build: buildWebManifest,
       }),
       enforceFileModes: remoteEnforceFileModes,
+      hostname: () => hostname(),
       log: (line) => console.error(line),
     },
     // Backs remoteKeyAuthorizer's pane/session checks. `followers` is
@@ -1539,6 +1879,8 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     // are (remote-access.ts's own per-device cleanup).
     onDeviceDisconnected: (deviceId) => {
       followers.unfollowOwnedBy(deviceId);
+      // A phone that drops off with Fit on gives the desktop its size back.
+      fitOverrides.deviceDisconnected(deviceId);
       // B2: a silent phone that was sharing its screen is only kept alive by its bridge socket.
       calls.ownerDisconnected(remoteCallOrigin(deviceId));
     },
@@ -1570,6 +1912,9 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     fetch: (url, init) => fetch(url, init),
     // Phase 0: a global login lockout or a reused refresh token.
     showNotification: (title, body) => host.showNotification(title, body),
+    // A join comes from the bridge's listener, which starts after the
+    // notifier below exists.
+    onDeviceJoined: () => notifier.deviceJoined(),
   });
 
   // M10 Task 4: built right after remoteAccess and before wiring.start(),
@@ -1600,13 +1945,85 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     log: (line) => console.error(line),
   });
 
+  // Reviews (Task 10): the service's change notices reach the renderer and,
+  // via REMOTE_PUSH_POLICY's reliable "reviews:changed", a paired phone;
+  // its notify events go through the same notifier (focus, watching and
+  // coalescing rules, audit) every other push kind does. Both listeners
+  // are cleared by reviews.dispose() at shutdown.
+  reviews.onChanged((prKey) => broadcast.send("reviews:changed", prKey));
+  reviews.onNotify((event) => notifier.review(event));
+
+  // Keep awake (Task 18): the core decides when the machine must stay
+  // awake; the attached app holds the OS stay-awake (host.setStayAwake).
+  // The fallback's idle clock and its Shift press are macOS commands run
+  // with execFile semantics and a timeout — there is no electron here, so
+  // no powerMonitor.
+  const AWAKE_COMMAND_LIMITS = { timeoutMs: 5_000, maxOutputBytes: 256 * 1024 };
+  keepAwake = createKeepAwake({
+    config: () => config.awake ?? DEFAULT_AWAKE,
+    saveConfig: async (patch) => {
+      const result = await writeConfig((current) => ({
+        ...current,
+        awake: { ...(current.awake ?? DEFAULT_AWAKE), ...patch },
+      }));
+      if (!result.ok) throw new Error(`awake: save failed: ${result.detail}`);
+    },
+    setBlocker: (on) => host.setStayAwake(on),
+    platform,
+    shells,
+    scanAgents: () =>
+      listAgentProcesses({
+        exec: (command, args) => runCommand(command, args),
+        platform,
+        agents: registry.list(),
+        ownedPids: () => sessions.ownedPids(),
+        jarvisPid: process.pid,
+        terminalShells: () => shells.shellPids(),
+        claimsPid: (agentId, pid) => sessionImporter.claimsPid(agentId, pid),
+        now: () => Date.now(),
+      }),
+    idleSeconds: async () => {
+      const result = await runCommandWithLimits(
+        IDLE_TIME_COMMAND.file,
+        [...IDLE_TIME_COMMAND.args],
+        AWAKE_COMMAND_LIMITS,
+      );
+      const seconds = result.code === 0 ? parseHidIdleSeconds(result.stdout) : undefined;
+      if (seconds === undefined) throw new Error("awake: no idle time from ioreg");
+      return seconds;
+    },
+    pressShift: async () => {
+      const result = await runCommandWithLimits(
+        PRESS_SHIFT_COMMAND.file,
+        [...PRESS_SHIFT_COMMAND.args],
+        AWAKE_COMMAND_LIMITS,
+      );
+      if (result.timedOut || result.code !== 0) {
+        throw new Error(`osascript exited ${result.code}: ${result.stderr.trim().slice(0, 200)}`);
+      }
+    },
+    schedule: (fn, ms) => {
+      const timer = setTimeout(fn, ms);
+      timer.unref();
+      return () => clearTimeout(timer);
+    },
+    interval: (fn, ms) => {
+      const timer = setInterval(fn, ms);
+      timer.unref();
+      return () => clearInterval(timer);
+    },
+  });
+  const awake = keepAwake;
+  awake.onChanged((status) => broadcast.send("awake:changed", status));
+  awake.start();
+
   const settings = createSettingsHandlers({
     readConfig: () => loadConfig(DEFAULT_CONFIG_PATH),
     // The same hoisted writeConfig instance createRemoteAccess's own
     // onIdleDisabled callback uses above — never a second writer to
     // jarvis.yaml. After a successful write, the file on disk is the
-    // only source of truth for `remote:` (settings:save already pins a
-    // remote-origin draft's own `remote` key to it — dispatch.ts) — so
+    // only source of truth for `remote:` (a remote-origin settings:save
+    // keeps `remote` and `daemon` from that file — ipc.ts saveFromRemote) — so
     // writeConfig re-reads the file rather than trusting `draft.remote`,
     // and applies whatever that read finds to the live bridge, via the
     // queued applyFromDisk above it. A rejected re-read (or a rejected
@@ -1614,10 +2031,12 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     // and a phone or the laptop's own Settings panel is not left hanging
     // on the bridge catching up.
     writeConfig,
+    validateDraft,
     run: runCommand,
     // A restart the user did not ask for is the wrong kind of "helpful"
     // — this only ever fires from the renderer's own Restart button
-    // click, after a save has already succeeded.
+    // click, or a paired device's, after a save has already succeeded. A
+    // restart nothing would bring back reports "no-service" to the asker.
     restart: () => host.restart(),
     language: PRIMARY_LANGUAGE,
   });
@@ -1779,6 +2198,10 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   };
   let uploadsStopped: Promise<void> = Promise.resolve();
   let shellsStopped: Promise<void> = Promise.resolve();
+  // The tab namer's in-flight check and the Reviews gh children, awaited
+  // (bounded) by shutdown() like the shells.
+  let tabNamesStopped: Promise<void> = Promise.resolve();
+  let ghStopped: Promise<void> = Promise.resolve();
   const releaseChildren = (): void => {
     if (released) return;
     released = true;
@@ -1794,6 +2217,8 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       }
     };
     safely("wiring", () => wiring.stop());
+    // Before the bridge it reports to.
+    safely("tailnet guard", () => tailnetGuard.stop());
     // The bridge's own listener and its sockets — stop() removes the push
     // sink too (remote-access.ts), so a relaunch never double-sends.
     //
@@ -1836,6 +2261,9 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     safely("dbgate", () => dbgate.stopAll());
     // And each open Cluster tab is a live headlamp-server child process.
     safely("headlamp-server", () => headlamp.stopAll());
+    // Before the shells' last output and the Reviews service go: it renames
+    // tabs and links panes from that output.
+    safely("pr tab names", () => prTabNamer.stop());
     // And each open Terminal tab is a live shell.
     // shutdown() awaits their exits: a live shell holds its cwd.
     safely("shells", () => {
@@ -1843,9 +2271,31 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     });
     // And the importer holds an fs watch per transcript directory.
     safely("session importer", () => sessionImporter.stop());
+    // The review poller's timer and the delivery timers.
+    safely("reviews", () => reviews.dispose());
+    // Releases the stay-awake and the fallback's timers.
+    safely("keep awake", () => awake.dispose());
+    // Its gh children: after dispose, so nothing spawns another.
+    safely("gh", () => {
+      ghStopped = ghChildren.stopAll();
+    });
+    // The sessions-directory watches and the tab-name re-check timer.
+    safely("session tab names", () => {
+      tabNamesStopped = sessionTabNamer.stop();
+    });
+    // The chat view's transcript watches and its pending pushes.
+    safely("claude view", () => claudeViewNotifier.stop());
+    safely("office", () => {
+      officeWatcher.stop();
+      for (const stopFeed of stopOfficeFeeds) stopFeed();
+    });
+    // One headless terminal per pane that printed.
+    safely("pane screens", () => paneScreens.dispose());
     // A recording started but never stopped holds ffmpeg — and the
     // microphone — open indefinitely.
     safely("recorder", () => recorder.abort());
+    // Dictation's own recording, and its private temp directory.
+    safely("dictation", () => dictation.dispose());
     // Sessions still "starting"/"running"/"waiting" never reach
     // SessionManager#update's endedAt-setting branch on their own once
     // the window is gone, so their history() rows would stay wrong
@@ -1862,6 +2312,9 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     });
     // Each followed container log is a live `docker logs -f` child.
     safely("docker logs", () => followers.closeAll());
+    // Task 5: the plan directories' fs.watch handles and their rescan
+    // interval — same reasoning as "session importer" above.
+    safely("plan watcher", () => stopPlanWatch());
   };
 
   // A session started in a terminal has no pty backlog — only the
@@ -1919,6 +2372,10 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   // createGitHandlers' own doc comment.
   const gitHandlers = createGitHandlers({
     git,
+    // Pull, push and `gh` run with agentEnv, the login-shell PATH, read
+    // per call because it is resolved after startup.
+    remote: createGitRemoteOps({ env: () => agentEnv }),
+    worktrees: sessionWorktrees,
     sessions: { get: (id) => sessions.get(id) },
     language: PRIMARY_LANGUAGE,
     refresh: () => changeTracker.refresh(),
@@ -1995,11 +2452,70 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     void preview?.speak(spoken, language).catch(() => undefined);
   }
 
-  const recorder = new Recorder(createRecorderDeps(platform));
+  // The env is a getter: agentEnv gains the login-shell PATH after startup, and
+  // a launchd daemon's own PATH has no ffmpeg on it.
+  const recorder = new Recorder(createRecorderDeps(platform, () => agentEnv));
+
+  // The chat composer's dictation (dictation.ts). It shares the microphone
+  // with the voice turn: each refuses while the other records.
+  const DICTATION_TRANSCRIBE_MS = 180_000;
+  // One microphone: whichever of voice and dictation holds it, the other waits.
+  const micGuard = createMicGuard({
+    dictationActive: () => dictation.active(),
+    voiceRecording: () => recorder.isRecording(),
+    startRecording: () => recorder.start(),
+    announce: (listening) => broadcast.send("voice:listening", listening),
+  });
+  const dictation = createDictation({
+    makeRecorder: async () => {
+      await agentEnvReady;
+      return createDictationRecorder({
+        recorder: createRecorderDeps(platform, () => agentEnv),
+        makeDir: async () => {
+          const dir = await mkdtemp(join(tmpdir(), "jarvis-dictation-"));
+          await chmod(dir, 0o700);
+          return dir;
+        },
+        removeDir: (dir) => rm(dir, { recursive: true, force: true }),
+      });
+    },
+    transcribe: async (wavPath) => {
+      // Whisper or its model not being there is its own answer, not a failure.
+      const { binaryPath, modelPath } = config.whisper;
+      try {
+        if (isAbsolute(binaryPath)) await access(binaryPath);
+        await access(modelPath);
+      } catch {
+        throw new WhisperMissingError();
+      }
+      try {
+        return await transcribe(wavPath, config.whisper, (command, args) =>
+          limitedWhisperRunner(command, args, DICTATION_TRANSCRIBE_MS),
+        );
+      } catch (error) {
+        if ((error as { code?: unknown } | null)?.code === "ENOENT")
+          throw new WhisperMissingError();
+        throw error;
+      }
+    },
+    schedule: (fn, ms) => {
+      const timer = setTimeout(fn, ms);
+      return () => clearTimeout(timer);
+    },
+    busy: () => micGuard.voiceHoldsMicrophone(),
+    hostsAgent: async (paneKey) => {
+      try {
+        if (!agentSessions.live(paneKey)) return false;
+        return (await agentSessions.session(paneKey, true)) !== undefined;
+      } catch {
+        return false;
+      }
+    },
+    log: (token) => console.warn(`[dictation] ${token}`),
+  });
 
   function startVoice(): void {
-    recorder.start();
-    broadcast.send("voice:listening", true);
+    micGuard.startVoice();
   }
 
   // Alt+Space / Alt+Shift+Space is a press-to-start / press-to-stop-and-send
@@ -2042,7 +2558,8 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   // `platform` is handed in here, the same place defaultHeadlampBinary
   // gets it, rather than read inside tailscale-cert.ts itself.
   const tailscaleCertDeps: TailscaleCertDeps = {
-    exec: (command, args, limits) => runCommandWithLimits(command, args, limits),
+    exec: (command, args, limits) =>
+      runCommandWithLimits(command, args, limits, tailscaleCliEnv(process.env)),
     fs: {
       access: (path) => access(path),
       mkdir: async (path, options) => {
@@ -2054,6 +2571,31 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     platform,
   };
 
+  // Tailnet machines (tailnet-peers.ts): `tailnet:peers`' finder, over the
+  // same Tailscale deps; probes go to each peer's own web listener.
+  const tailnetPeers = createTailnetPeers({
+    tailscale: tailscaleCertDeps,
+    probe: probePeerFile,
+    now: () => Date.now(),
+  });
+
+  // Tailscale access's guard (tailnet-guard.ts): idle until the switch is on.
+  // Each read goes to the live config, which a settings save merges in place.
+  const tailnetGuard = createRemoteTailnetGuard({
+    remote: () => config.remote,
+    access: remoteAccess,
+    tailscale: tailscaleCertDeps,
+    certificateExpiry: (certPath) => certificateExpiry((path) => readFile(path, "utf8"), certPath),
+    timers: nodeTimers,
+    now: Date.now,
+    log: (line) => console.error(line),
+  });
+
+  // The phone's Fit toggle (terminal-fit-overrides.ts): shared with
+  // onDeviceDisconnected above, which runs only well after this is set.
+  const fitOverrides = createTerminalFitOverrides({
+    resize: (paneKey, cols, rows) => terminal.resize(paneKey, cols, rows),
+  });
   // Every request handler, in one table (dispatch.ts). Each host registers
   // it on its own transport; the remote bridge calls the same table with a
   // different Origin.
@@ -2566,6 +3108,312 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     enforceFileModes: remoteEnforceFileModes,
     onError: (detail) => console.error(`[collab] audit log failed: ${detail}`),
   });
+
+  // The phone's chat view of a Terminal pane running Claude Code
+  // (claude-view.ts), its "look again" push, and the attach of a staged
+  // upload into the pane's project (pane-attach.ts). Each call takes one
+  // fresh process scan — never refreshSessions()'s cached result.
+  const scanPaneAgents = () =>
+    listAgentProcesses({
+      exec: (command, args) => runCommand(command, args),
+      platform,
+      agents: registry.list(),
+      ownedPids: () => sessions.ownedPids(),
+      jarvisPid: process.pid,
+      terminalShells: () => shells.shellPids(),
+      claimsPid: (agentId, pid) => sessionImporter.claimsPid(agentId, pid),
+      now: () => Date.now(),
+    });
+  const claudeViewNotifier = createClaudeViewNotifier({
+    onOutput: (cb) => shells.onOutput(({ paneKey }) => cb(paneKey)),
+    onExit: (cb) =>
+      shells.onShellExit(({ paneKey }) => {
+        claudeView.forgetPane(paneKey);
+        agentView.forgetPane(paneKey);
+        agentChatDoc.forgetPane(paneKey);
+        cb(paneKey);
+      }),
+    watch: (dir, cb, onError) => {
+      const watcher = watchFs(dir, (_event, file) => cb(typeof file === "string" ? file : null));
+      // A watch that fails later (directory removed) is closed and dropped
+      // by the notifier; the next view call watches again.
+      watcher.on("error", () => onError());
+      return watcher;
+    },
+    schedule: (fn, ms) => {
+      const timer = setTimeout(fn, ms);
+      timer.unref();
+      return () => clearTimeout(timer);
+    },
+    emit: (paneKey) => broadcast.send("terminal:claudeViewChanged", { paneKey }),
+    log: (token) => console.warn(token),
+  });
+  const claudeView = createClaudeViewHandlers({
+    panes: () => shells.panes(),
+    scanAgents: scanPaneAgents,
+    lookup: createPaneClaudeLookup({
+      agents: () => registry.list(),
+      home: homedir(),
+      readFile: (path) => importFs.readHead(path),
+      listTranscripts: (dir) => importFs.listFiles(dir, "claude"),
+    }),
+    readTail: (path) => readFileTail(path, CHAT_TAIL_BYTES),
+    statFile: async (path) => {
+      const { size, mtimeMs } = await stat(path);
+      return { size, mtimeMs };
+    },
+    now: () => Date.now(),
+    notice: (paneKey) => claudeViewNotifier.notice(paneKey),
+    screenText: (paneKey) => paneScreens.screenText(paneKey),
+    write: (paneKey, data) => shells.write(paneKey, data),
+    log: (token) => console.warn(token),
+    follow: (paneKey, transcript) => claudeViewNotifier.follow(paneKey, transcript),
+    forget: (paneKey) => claudeViewNotifier.forget(paneKey),
+  });
+  // The desktop's Chat view of a pane running Claude, Copilot or Codex
+  // (agent-view.ts). The same notifier as the phone's: it only learns of a
+  // pane once an agent is found there.
+  const agentView = createAgentViewHandlers({
+    panes: () => shells.panes(),
+    scanAgents: scanPaneAgents,
+    lookup: createPaneAgentLookup({
+      agents: () => registry.list(),
+      home: homedir(),
+      env: process.env,
+      platform,
+      readFile: (path) => importFs.readHead(path),
+      listTranscripts: (dir) => importFs.listFiles(dir, "claude"),
+      listDir: (path) => readdir(path),
+      childPids: async (pid) => {
+        const out = await runCommand("ps", ["-axo", "pid=,ppid="]);
+        return out.code === 0 ? parseChildPids(out.stdout, pid) : [];
+      },
+      openFiles: async (pids) => {
+        if (pids.length === 0) return [];
+        const out = await runCommand("lsof", ["-p", pids.join(","), "-Fn"]);
+        return parseLsofFileNames(out.stdout);
+      },
+      listRollouts: (dir) =>
+        listCodexRollouts(dir, {
+          readDir: (path) => readdir(path),
+          mtimeMs: async (path) => (await stat(path)).mtimeMs,
+        }),
+      readHead: (path) => importFs.readHead(path),
+      realPath: (path) => realpath(path),
+    }),
+    readTail: (path) => readFileTail(path, CHAT_TAIL_BYTES),
+    statFile: async (path) => {
+      const { size, mtimeMs } = await stat(path);
+      return { size, mtimeMs };
+    },
+    now: () => Date.now(),
+    notice: (paneKey) => claudeViewNotifier.notice(paneKey),
+    screenText: (paneKey) => paneScreens.screenText(paneKey),
+    write: (paneKey, data) => shells.write(paneKey, data),
+    log: (token) => console.warn(token),
+    follow: (paneKey, transcript) => claudeViewNotifier.follow(paneKey, transcript),
+    forget: (paneKey) => claudeViewNotifier.forget(paneKey),
+  });
+  // The chat redesign (agent-chat-doc.ts and its controls): the incremental
+  // document, stop/mode/command, the `/` and `@` lists, attachments and the
+  // file opener. They share agentView's scan cache and never touch the phone.
+  const agentSessions = {
+    session: (paneKey: string, fresh?: boolean) => agentView.session(paneKey, fresh),
+    live: (paneKey: unknown) => agentView.live(paneKey),
+  };
+  const readRange = async (path: string, start: number, length: number): Promise<Buffer> => {
+    const handle = await open(path, "r");
+    try {
+      const buffer = Buffer.alloc(length);
+      const { bytesRead } = await handle.read(buffer, 0, length, start);
+      return buffer.subarray(0, bytesRead);
+    } finally {
+      await handle.close();
+    }
+  };
+  const agentChatDoc = createAgentChatHandlers({
+    sessions: agentSessions,
+    statFile: async (path) => {
+      const { size, mtimeMs, ino } = await stat(path);
+      return { size, mtimeMs, ino };
+    },
+    readRange,
+    screenText: (paneKey) => paneScreens.screenText(paneKey),
+    notice: (paneKey) => claudeViewNotifier.notice(paneKey),
+    follow: (paneKey, transcript) => claudeViewNotifier.follow(paneKey, transcript),
+    forget: (paneKey) => claudeViewNotifier.forget(paneKey),
+    changed: (paneKey) => claudeViewNotifier.poke(paneKey),
+    log: (token) => console.warn(token),
+  });
+  const agentSuggest = createAgentSuggest({
+    sessions: agentSessions,
+    home: homedir(),
+    env: { CODEX_HOME: process.env["CODEX_HOME"] },
+    fs: {
+      readdir: async (path) =>
+        (await readdir(path, { withFileTypes: true })).map((entry) => ({
+          name: entry.name,
+          isDirectory: entry.isDirectory(),
+          isFile: entry.isFile(),
+          isSymlink: entry.isSymbolicLink(),
+        })),
+      readHead: async (path, bytes) => (await readRange(path, 0, bytes)).toString("utf8"),
+      realpath: (path) => realpath(path),
+      isFile: async (path) => (await stat(path)).isFile(),
+    },
+    git: async (cwd, args) => {
+      try {
+        const out = await runCommandWithLimits(
+          "git",
+          ["-C", cwd, ...args],
+          { timeoutMs: 5_000, maxOutputBytes: 16 * 1024 * 1024 },
+          agentEnv,
+        );
+        return out.code === 0 && !out.truncated && !out.timedOut ? out.stdout : undefined;
+      } catch {
+        return undefined;
+      }
+    },
+    // A session whose process cwd could not be read: the cwd the transcript's
+    // own records name, then the pane's project path.
+    fallbackCwd: async (session) => {
+      if (session.transcriptPath !== undefined) {
+        try {
+          const head = (await readRange(session.transcriptPath, 0, 128 * 1024)).toString("utf8");
+          const found = /"cwd":("(?:[^"\\]|\\.)*")/.exec(head)?.[1];
+          if (found !== undefined) {
+            const value: unknown = JSON.parse(found);
+            if (typeof value === "string" && /^(\/|[A-Za-z]:[\\/])/.test(value)) return value;
+          }
+        } catch {
+          // No cwd in the transcript.
+        }
+      }
+      const tabId = session.paneKey.split(":")[0];
+      const tab = workspace.state().tabs.find((candidate) => candidate.id === tabId);
+      return tab === undefined ? undefined : config.projects[tab.project];
+    },
+    now: () => Date.now(),
+    log: (token) => console.warn(token),
+  });
+  const agentControls = createAgentControls({
+    sessions: agentSessions,
+    screenText: (paneKey) => paneScreens.screenText(paneKey),
+    write: (paneKey, data) => shells.write(paneKey, data),
+    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    log: (token) => console.warn(token),
+    commandNames: (session) => agentSuggest.names(session),
+  });
+  const agentAttachRoot = join(homedir(), ".config/jarvis/agent-attach");
+  const agentAttach = createAgentAttach({
+    baseDir: agentAttachRoot,
+    sessions: agentSessions,
+    fs: {
+      mkdir: async (path, mode) => {
+        await mkdir(path, { recursive: true, mode });
+        await chmod(path, mode);
+      },
+      writeFile: (path, bytes, mode) => writeFile(path, bytes, { mode, flag: "wx" }),
+      list: async (path) => {
+        const names = await readdir(path, { withFileTypes: true });
+        const out: { name: string; isDirectory: boolean; mtimeMs: number }[] = [];
+        for (const entry of names) {
+          if (entry.isSymbolicLink()) continue;
+          try {
+            out.push({
+              name: entry.name,
+              isDirectory: entry.isDirectory(),
+              mtimeMs: (await stat(join(path, entry.name))).mtimeMs,
+            });
+          } catch {
+            // Gone while listing.
+          }
+        }
+        return out;
+      },
+      remove: (path) => rm(path, { force: true }),
+    },
+    now: () => Date.now(),
+    random: () => randomBytes(3).toString("hex"),
+    log: (token) => console.warn(token),
+  });
+  const agentChatApi = {
+    chat: (paneKey: unknown, request?: unknown) => agentChatDoc.chat(paneKey, request),
+    stop: (paneKey: unknown) => agentControls.stop(paneKey),
+    mode: (paneKey: unknown, mode: unknown) => agentControls.mode(paneKey, mode),
+    command: (paneKey: unknown, command: unknown) => agentControls.command(paneKey, command),
+    commands: (paneKey: unknown) => agentSuggest.commands(paneKey),
+    files: (paneKey: unknown, query: unknown) => agentSuggest.files(paneKey, query),
+    attach: (paneKey: unknown, file: unknown) => agentAttach.attach(paneKey, file),
+    // Resolved inside the pane's project here, then handed to the terminal's
+    // own openFile, which applies its project-root guard once more.
+    openFile: async (paneKey: unknown, path: unknown) => {
+      const resolved = await agentSuggest.resolve(paneKey, path);
+      if (!resolved.ok) return resolved;
+      const opened = await terminal.openFile(paneKey as string, resolved.path);
+      return opened.ok ? ({ ok: true } as const) : ({ ok: false, reason: "failed" } as const);
+    },
+  };
+  // The Office (office-activity.ts): one shared watcher over every agent
+  // pane and Jarvis session. Quiet until something prints; its changes go to
+  // this window only (never a phone), and a raised hand is a desktop
+  // notification that names the agent, not the question.
+  const officeViewing = createOfficeViewing();
+  const officeWatcher = createOfficeActivity({
+    panes: () => shells.panes(),
+    agentView: (paneKey) => agentView.peek(paneKey),
+    sessions: () => sessions.list(),
+    sessionLog: (id) => sessions.log(id),
+    vendorOf: (agentId) => registry.list().find((agent) => agent.id === agentId)?.vendor,
+    projectOf: (target) =>
+      workspace.state().tabs.find((tab) => tab.id === target)?.project ||
+      sessions.list().find((session) => session.id === target)?.project ||
+      null,
+    now: () => Date.now(),
+    schedule: (fn, ms) => {
+      const timer = setTimeout(fn, ms);
+      timer.unref();
+      return () => clearTimeout(timer);
+    },
+    emitChanged: () => broadcast.local("office:changed", {}),
+    notify: (title, body) => host.showNotice(title, body),
+    focused: () => host.isFocused(),
+    viewing: () => officeViewing.keys(),
+    language: PRIMARY_LANGUAGE,
+    log: (token) => console.warn(token),
+  });
+  // office:screen: what a tab, pane or session shows now. Reads only.
+  const officeScreen = createOfficeScreen({
+    tabs: () => workspace.state().tabs,
+    panes: () => shells.panes(),
+    screenText: (paneKey) => paneScreens.screenText(paneKey),
+    paneLog: (paneKey) => shells.log(paneKey),
+    sessions: () => sessions.list(),
+    sessionLog: (id) => sessions.log(id),
+    agentOf: (paneKey) => officeWatcher.agentOf(paneKey),
+    log: (token) => console.warn(token),
+  });
+  const stopOfficeFeeds = [
+    shells.onOutput(({ paneKey }) => officeWatcher.markDirty(paneKey)),
+    shells.onShellExit(() => officeWatcher.markDirty()),
+    sessions.onOutput(({ sessionId }) => officeWatcher.markDirty(sessionId)),
+    sessions.onChange(() => officeWatcher.markDirty()),
+  ];
+  const paneAttach = createPaneAttach({
+    uploads: uploadStore,
+    cwdFor: createPaneAttachCwd({
+      panes: () => shells.panes(),
+      scanAgents: scanPaneAgents,
+      agents: () => registry.list(),
+      paneStartDir: (paneKey) => terminal.paneStartDir(paneKey),
+    }),
+    fs: { mkdir, writeFile, realpath, lstat, chmod, rm },
+    language: PRIMARY_LANGUAGE,
+    now: Date.now,
+    randomHex: (n) => randomBytes(n).toString("hex"),
+    log: (token) => console.warn(token),
+  });
+
   const dispatchTable = createDispatchTable({
     collab,
     collabProjects,
@@ -2578,6 +3426,17 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     setup,
     orchestrator,
     sessionStore,
+    // Read from what is already kept: capacity readings (usageStore, fed
+    // by recordCapacityHistory below) and sessions.db's own rows. Never a
+    // query that costs anything.
+    usageHistory: () => {
+      const now = Date.now();
+      return buildUsageHistory(
+        usageStore.samples(now - CAPACITY_WINDOW_MS),
+        sessionStore.history(),
+        now,
+      );
+    },
     // Bug 5: the platform's own global fetch, the same one the Expo push
     // sender (remote-access.ts) and api-executor.ts already rely on
     // existing, rather than @jarvis/platform's apiFetch or undici.
@@ -2610,6 +3469,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     git: gitHandlers,
     workspace,
     terminal,
+    fitOverrides,
     shells,
     followers,
     editor,
@@ -2637,8 +3497,65 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     notifier,
     tailscaleCert: { obtain: () => obtainCertificate(tailscaleCertDeps) },
     writeConfig,
+    tailnet: {
+      config: () => config.remote,
+      ports: (remote) => [remote.port, effectiveWebPort(remote)],
+      readServeStatus: () => readServeStatus(tailscaleCertDeps),
+      readTailscaleIps: () => readTailscaleIps(tailscaleCertDeps),
+      enableRelay: (ports) => enableRelay(tailscaleCertDeps, ports),
+      disableRelay: (ports) => disableRelay(tailscaleCertDeps, ports),
+      restoreForward: (port, forward) => restoreForward(tailscaleCertDeps, port, forward),
+      // Queued behind the apply the write itself started, so this resolves
+      // only after the written file has reached the bridge.
+      applied: () => applyFromDisk(),
+      rearm: () => remoteAccess.rearmTailnet(),
+      reloadCertificate: () => remoteAccess.reloadCertificate(),
+      checkNow: () => tailnetGuard.checkNow(),
+      log: (line) => console.error(line),
+    },
     // Phase 1: remote:openWebClient's system browser (dispatch.ts).
     openExternal: (url) => host.openExternal(url),
+    reviews,
+    awake,
+    tailnetPeers,
+    claudeView,
+    agentView,
+    agentChat: agentChatApi,
+    dictation: {
+      start: (paneKey) => dictation.start(paneKey),
+      keep: (id) => dictation.keep(id),
+      finish: (id) => dictation.finish(id),
+      cancel: (id) => dictation.cancel(id),
+    },
+    office: {
+      read: () => officeWatcher.read(),
+      setViewing: (keys) => officeViewing.set(keys),
+      screen: (target) => officeScreen.read(target),
+    },
+    attachUpload: paneAttach,
+    terminalLayout: { announce: (change) => broadcast.send("terminal:layout", change) },
+    plans: {
+      files: planFiles,
+      comments: planComments,
+      paneTranscript: (paneKey) => claudeView.transcriptOf(paneKey),
+      // plans:list's own `cwd` argument: true only for an existing,
+      // statable directory. Absolute is checked first and cheaply,
+      // before ever touching the filesystem for a relative path (or any
+      // other string) that could never be trusted as a cwd regardless of
+      // what stat() says about it.
+      isDirectory: async (path) => {
+        if (!isAbsolute(path)) return false;
+        try {
+          return (await stat(path)).isDirectory();
+        } catch {
+          return false;
+        }
+      },
+      // Live, not a snapshot — config.projects is mutated in place on a
+      // Settings save (writeConfig above), so a project added or removed
+      // is reflected on the very next plans:list call.
+      projectRoots: () => Object.values(config.projects),
+    },
   });
   const dispatch = withCollabAudit(dispatchTable, (event) => collabAudit.record(event));
 
@@ -2670,11 +3587,14 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   async function limitedWhisperRunner(
     command: string,
     args: string[],
+    timeoutMs: number = TRANSCRIBE_TIMEOUT_MS,
   ): Promise<{ code: number; stdout: string; stderr: string }> {
-    const result = await runCommandWithLimits(command, args, {
-      timeoutMs: TRANSCRIBE_TIMEOUT_MS,
-      maxOutputBytes: 1_048_576,
-    });
+    const result = await runCommandWithLimits(
+      command,
+      args,
+      { timeoutMs, maxOutputBytes: 1_048_576 },
+      agentEnv,
+    );
     const forceFailure = result.timedOut || result.truncated;
     return {
       code: forceFailure && result.code === 0 ? 1 : result.code,
@@ -2882,6 +3802,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
         .catch((error: unknown) =>
           console.error(`remote bridge: start failed: ${errorMessage(error)}`),
         );
+      tailnetGuard.start();
     },
     reapplyRemote: () => applyFromDisk(),
     setDaemonEnabled: async (enabled) => {
@@ -2890,15 +3811,17 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     announceStartup,
     stop: releaseChildren,
     async shutdown() {
+      tailnetGuard.stop();
       await stopRemote();
       releaseChildren();
       await uploadsStopped;
-      // Bounded: a shell that ignores its kill must not hold the daemon's
-      // exit. Until they exit, their cwds stay open (on Windows, locked).
+      // Bounded: a shell (or gh child) that ignores its kill must not hold
+      // the daemon's exit. Until they exit, their cwds stay open (on
+      // Windows, locked); the tab namer's in-flight check is awaited too.
       await new Promise<void>((resolve) => {
         const timer = setTimeout(resolve, SHELL_EXIT_WAIT_MS);
         timer.unref();
-        void shellsStopped.then(() => {
+        void Promise.allSettled([shellsStopped, tabNamesStopped, ghStopped]).then(() => {
           clearTimeout(timer);
           resolve();
         });
@@ -2925,6 +3848,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
         console.error(`[rooms] close failed: ${errorMessage(error)}`);
       });
       collabStore.close();
+      usageStore.close();
     },
   };
 }

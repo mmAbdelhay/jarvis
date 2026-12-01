@@ -21,9 +21,17 @@
 // detected utterance — an Arabic sentence still gets an Arabic reply, and
 // Arabic session/project text still renders RTL via detectLanguage().
 import type { PrerequisiteId } from "@jarvis/platform";
-import type { BindKind, DesktopNoticeKind, RemoteErrorCode, RemoteProblem } from "@jarvis/remote";
+import type {
+  BindKind,
+  DesktopNoticeKind,
+  RemoteErrorCode,
+  RemoteProblem,
+  RemoteStatus,
+} from "@jarvis/remote";
 import type { AuthChannel, PushKind } from "@jarvis/wire";
 import type { RemoteWebState } from "./remote-web.js";
+import type { RunningCounts, UpdateError } from "./updater.js";
+import type { AwakeStatus } from "./keep-awake.js";
 
 export const PRIMARY_LANGUAGE = "en";
 
@@ -52,6 +60,1137 @@ function splitOnNamePlaceholder(template: string): { before: string; after: stri
 }
 
 export const MESSAGES = {
+  planPanelLabel: (language: "ar" | "en"): string =>
+    language === "ar" ? "لوحة الخطة" : "Plan panel",
+  // Task 8 fix round 1: the palette's own toggle for it — the file
+  // sidebar's matching action stays a plain English literal in
+  // terminal-pane.ts (that one is out of scope here), but this one is new
+  // and goes through MESSAGES from the start.
+  explorerToggle: (language: "ar" | "en"): string =>
+    language === "ar" ? "تبديل الشريط الجانبي للملفات" : "Toggle file sidebar",
+  terminalClearButton: (language: "ar" | "en"): string =>
+    language === "ar" ? "مسح الطرفية" : "Clear terminal",
+  agentSwitchLabel: (language: "ar" | "en"): string =>
+    language === "ar" ? "عرض الوكيل" : "Agent view",
+  agentChatTab: (language: "ar" | "en"): string => (language === "ar" ? "محادثة" : "Chat"),
+  agentTermTab: (language: "ar" | "en"): string => (language === "ar" ? "الطرفية" : "Term"),
+  agentChatFeedLabel: (language: "ar" | "en"): string =>
+    language === "ar" ? "المحادثة" : "Conversation",
+  agentChatEmpty: (language: "ar" | "en"): string =>
+    language === "ar" ? "لا توجد رسائل بعد." : "No messages yet.",
+  agentChatWorking: (language: "ar" | "en"): string => (language === "ar" ? "يعمل…" : "Working…"),
+  agentChatQuestionLabel: (language: "ar" | "en"): string =>
+    language === "ar" ? "سؤال من الوكيل" : "Question from the agent",
+  agentChatComposer: (language: "ar" | "en"): string =>
+    language === "ar" ? "اكتب رسالة للوكيل…" : "Message the agent…",
+  agentChatSend: (language: "ar" | "en"): string => (language === "ar" ? "إرسال" : "Send"),
+  agentChatNeedsTerm: (language: "ar" | "en"): string =>
+    language === "ar" ? "الوكيل يسأل شيئاً." : "The agent is asking something.",
+  agentChatNeedsTermButton: (language: "ar" | "en"): string =>
+    language === "ar" ? "افتح الطرفية" : "Switch to Term",
+  // The Office (office-activity.ts): a desktop notification when an agent
+  // raises a hand. The title names the project (or the Lounge); the body is
+  // the agent's name only — never the question.
+  officeMenuLabel: (language: "ar" | "en"): string =>
+    language === "ar" ? "عروض مساحة العمل" : "Workspace views",
+  officeMoreLabel: (language: "ar" | "en"): string =>
+    language === "ar" ? "عروض مساحة العمل" : "Workspace views",
+  officeMoreLabelHands: (hands: number, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `عروض مساحة العمل، ${hands} أيدٍ مرفوعة`
+      : `Workspace views, ${hands} ${hands === 1 ? "hand" : "hands"} raised`,
+  officeMenuTabs: (language: "ar" | "en"): string => (language === "ar" ? "التبويبات" : "Tabs"),
+  officeMenuOffice: (language: "ar" | "en"): string => (language === "ar" ? "المكتب" : "Office"),
+  // The Office view (renderer/office-view.ts).
+  officeTitle: (language: "ar" | "en"): string => (language === "ar" ? "المكتب" : "Office"),
+  officeShowAll: (language: "ar" | "en"): string =>
+    language === "ar" ? "إظهار المكتب كله" : "Show whole office",
+  officeProjectsHint: (language: "ar" | "en"): string =>
+    language === "ar" ? "المشاريع، والأيدي المرفوعة أولاً" : "Projects, raised hands first",
+  officeSidebarLabel: (language: "ar" | "en"): string =>
+    language === "ar" ? "مشاريع المكتب" : "Office projects",
+  officeStageLabel: (language: "ar" | "en"): string =>
+    language === "ar" ? "أرضية المكتب" : "Office floor",
+  officeMinimapLabel: (language: "ar" | "en"): string =>
+    language === "ar" ? "خريطة مصغرة للمكتب" : "Office minimap",
+  officeSummary: (
+    employees: number,
+    open: number,
+    closed: number,
+    language: "ar" | "en",
+  ): string =>
+    language === "ar"
+      ? `${employees} موظفاً، ${open} مشاريع مفتوحة، ${closed} مغلقة`
+      : `${employees} ${employees === 1 ? "employee" : "employees"}, ${open} open ${open === 1 ? "project" : "projects"}, ${closed} closed`,
+  officeHandsPill: (hands: number, language: "ar" | "en"): string =>
+    language === "ar" ? `${hands} أيدٍ مرفوعة` : `${hands} ${hands === 1 ? "hand" : "hands"} raised`,
+  officeHandsText: (hands: number, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `${hands} ${hands === 1 ? "يد" : "أيدٍ"}`
+      : `${hands} ${hands === 1 ? "hand" : "hands"}`,
+  officeClosedWord: (language: "ar" | "en"): string => (language === "ar" ? "مغلق" : "closed"),
+  officeZoomIn: (language: "ar" | "en"): string => (language === "ar" ? "تكبير" : "Zoom in"),
+  officeZoomOut: (language: "ar" | "en"): string => (language === "ar" ? "تصغير" : "Zoom out"),
+  officeEmptyTitle: (language: "ar" | "en"): string =>
+    language === "ar" ? "لا أحد هنا بعد" : "Nobody is in yet",
+  officeEmptyAction: (language: "ar" | "en"): string =>
+    language === "ar" ? "افتح تبويباً" : "Open a tab",
+  officePose: (pose: string, language: "ar" | "en"): string => {
+    const names: Record<string, [string, string]> = {
+      typing: ["working", "يعمل"],
+      hand: ["needs you", "يحتاجك"],
+      idle: ["idle", "خامل"],
+      walking: ["arriving", "يصل"],
+      done: ["done", "انتهى"],
+      dead: ["stopped", "توقف"],
+      asleep: ["asleep", "نائم"],
+    };
+    const pair = names[pose] ?? names["idle"] ?? ["idle", "خامل"];
+    return language === "ar" ? pair[1] : pair[0];
+  },
+  officeKind: (kind: string, language: "ar" | "en"): string => {
+    const names: Record<string, [string, string]> = {
+      claude: ["Claude", "Claude"],
+      codex: ["Codex", "Codex"],
+      copilot: ["Copilot", "Copilot"],
+      agent: ["Agent", "وكيل"],
+      terminal: ["Terminal", "طرفية"],
+      editor: ["Editor", "محرر"],
+      browser: ["Browser", "متصفح"],
+      database: ["Database", "قاعدة بيانات"],
+      api: ["API", "API"],
+      cluster: ["Cluster", "عنقود"],
+      docker: ["Docker", "Docker"],
+      chat: ["Chat", "دردشة"],
+    };
+    const pair = names[kind] ?? names["agent"] ?? ["Agent", "وكيل"];
+    return language === "ar" ? pair[1] : pair[0];
+  },
+  officeSeatLabel: (
+    kind: string,
+    label: string,
+    room: string,
+    pose: string,
+    language: "ar" | "en",
+  ): string =>
+    language === "ar"
+      ? `${MESSAGES.officeKind(kind, language)}: ${label} في ${room}، ${MESSAGES.officePose(pose, language)}`
+      : `${MESSAGES.officeKind(kind, language)}: ${label} in ${room}, ${MESSAGES.officePose(pose, language)}`,
+  officeRoomLabel: (name: string, count: number, hands: number, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `${name}، ${count} موظفاً${hands > 0 ? `، ${hands} أيدٍ مرفوعة` : ""}`
+      : `${name}, ${count} ${count === 1 ? "employee" : "employees"}${hands > 0 ? `, ${hands} ${hands === 1 ? "hand" : "hands"} raised` : ""}`,
+  officeCardProject: (language: "ar" | "en"): string => (language === "ar" ? "المشروع" : "Project"),
+  officeCardAgent: (language: "ar" | "en"): string => (language === "ar" ? "الوكيل" : "Agent"),
+  officeCardDoing: (language: "ar" | "en"): string => (language === "ar" ? "يفعل" : "Doing"),
+  officeCardLast: (language: "ar" | "en"): string => (language === "ar" ? "آخر عمل" : "Last"),
+  officeCardBranch: (language: "ar" | "en"): string => (language === "ar" ? "الفرع" : "Branch"),
+  officeCardChanges: (language: "ar" | "en"): string =>
+    language === "ar" ? "التغييرات" : "Changes",
+  officeCardLastActive: (language: "ar" | "en"): string =>
+    language === "ar" ? "آخر نشاط" : "Last active",
+  officeCardQuestion: (language: "ar" | "en"): string =>
+    language === "ar" ? "السؤال" : "Question",
+  officeCardOpenTab: (language: "ar" | "en"): string =>
+    language === "ar" ? "انقر لفتح هذا التبويب" : "Click to open this tab",
+  officeCardOpenPane: (language: "ar" | "en"): string =>
+    language === "ar" ? "انقر لفتح هذه اللوحة" : "Click to open this pane",
+  officeCardOpenSession: (language: "ar" | "en"): string =>
+    language === "ar" ? "انقر لفتح هذه الجلسة" : "Click to open this session",
+  officePreviewUnavailable: (language: "ar" | "en"): string =>
+    language === "ar" ? "المعاينة غير متاحة" : "Preview unavailable",
+  officePreviewAsleep: (language: "ar" | "en"): string =>
+    language === "ar" ? "لا معاينة أثناء النوم" : "No preview while asleep",
+  officePreviewPane: (index: number, language: "ar" | "en"): string =>
+    language === "ar" ? `اللوحة ${index}` : `Pane ${index}`,
+  officePreviewScreen: (language: "ar" | "en"): string =>
+    language === "ar" ? "الشاشة الآن" : "Screen right now",
+  officeLounge: (language: "ar" | "en"): string => (language === "ar" ? "الاستراحة" : "Lounge"),
+  officeHandTitle: (project: string, language: "ar" | "en"): string =>
+    language === "ar" ? `رُفعت يد في ${project}` : `Hand raised in ${project}`,
+  officeAnAgent: (language: "ar" | "en"): string => (language === "ar" ? "وكيل" : "An agent"),
+  agentChatModeDefault: (language: "ar" | "en"): string =>
+    language === "ar" ? "افتراضي" : "Default",
+  agentChatModeAuto: (language: "ar" | "en"): string => (language === "ar" ? "تلقائي" : "Auto"),
+  agentChatModePlan: (language: "ar" | "en"): string => (language === "ar" ? "خطة" : "Plan"),
+  agentChatModeAcceptEdits: (language: "ar" | "en"): string =>
+    language === "ar" ? "قبول التعديلات" : "Accept edits",
+  agentChatSendPrompt: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "الوكيل ينتظر إجابة. أجب عنه أولاً."
+      : "The agent is waiting for an answer. Answer it first.",
+  agentChatSendDraft: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "في صندوق الوكيل نص مكتوب بالفعل. امسحه في الطرفية أولاً."
+      : "The agent's own input line already has typed text. Clear it in Term first.",
+  agentChatSendGone: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "لا يعمل أي وكيل في هذه اللوحة بعد الآن."
+      : "No agent is running in this pane any more.",
+  agentChatSendInvalid: (language: "ar" | "en"): string =>
+    language === "ar" ? "الرسالة فارغة أو طويلة جداً." : "That message is empty or too long.",
+  agentChatSendFailed: (language: "ar" | "en"): string =>
+    language === "ar" ? "تعذر الإرسال. حاول مرة أخرى." : "Could not send. Try again.",
+  agentChatAnswerGone: (language: "ar" | "en"): string =>
+    language === "ar" ? "هذا السؤال لم يعد مفتوحاً." : "That question is no longer open.",
+  agentChatAnswerChanged: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "تغيّر السؤال. اقرأه واختر مجدداً."
+      : "The question changed. Read it and choose again.",
+  agentChatAgentDone: (language: "ar" | "en"): string => (language === "ar" ? "انتهى" : "Done"),
+  agentChatAgentDoneIn: (language: "ar" | "en"): string =>
+    language === "ar" ? "انتهى خلال {time}" : "Done in {time}",
+  agentChatAgentFailed: (language: "ar" | "en"): string => (language === "ar" ? "فشل" : "Failed"),
+  agentChatAgentRunning: (language: "ar" | "en"): string =>
+    language === "ar" ? "يعمل" : "Running",
+  agentChatAgentRunningFor: (language: "ar" | "en"): string =>
+    language === "ar" ? "يعمل منذ {time}" : "Running {time}",
+  agentChatAttach: (language: "ar" | "en"): string =>
+    language === "ar" ? "إرفاق ملفات" : "Attach files",
+  agentChatAttachFailed: (language: "ar" | "en"): string =>
+    language === "ar" ? "تعذر إرفاق الملف." : "The file could not be attached.",
+  agentChatAttachInvalid: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "لا يمكن إرفاق هذا النوع من الملفات."
+      : "That file type cannot be attached.",
+  agentChatAttachTooLarge: (language: "ar" | "en"): string =>
+    language === "ar" ? "هذا الملف أكبر من 25 ميغابايت." : "That file is over 25 MB.",
+  agentChatAttachTooMany: (language: "ar" | "en"): string =>
+    language === "ar" ? "يمكن إرفاق {n} ملفات كحد أقصى." : "At most {n} files can be attached.",
+  agentChatBusyNoQueue: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "لا يستقبل هذا الوكيل رسائل أثناء عمله. انتظره أو أوقفه."
+      : "This agent cannot take a message while it works. Wait for it or stop it.",
+  agentChatChipContext: (language: "ar" | "en"): string =>
+    language === "ar" ? "السياق" : "Context",
+  agentChatChipOf: (language: "ar" | "en"): string =>
+    language === "ar" ? "{done} من {total}" : "{done} of {total}",
+  agentChatChipTodo: (language: "ar" | "en"): string => (language === "ar" ? "المهام" : "To-do"),
+  agentChatCommandBusy: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "الوكيل يعمل. حاول مجدداً عندما يتوقف."
+      : "The agent is working. Try again when it stops.",
+  agentChatCommandInvalid: (language: "ar" | "en"): string =>
+    language === "ar" ? "لا يمكن إرسال هذا الأمر." : "That command cannot be sent.",
+  agentChatComposerLabel: (language: "ar" | "en"): string =>
+    language === "ar" ? "رسالة إلى الوكيل" : "Message to the agent",
+  agentChatComposerLocked: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "الوكيل يسأل سؤالاً. أجب عنه أعلاه."
+      : "The agent is asking a question. Answer it above.",
+  agentChatCommandsCount: (language: "ar" | "en"): string =>
+    language === "ar" ? "{n} أمر" : "{n} commands",
+  agentChatCommandsOne: (language: "ar" | "en"): string =>
+    language === "ar" ? "أمر واحد" : "1 command",
+  agentChatSourceAccount: (language: "ar" | "en"): string =>
+    language === "ar" ? "الحساب" : "Account",
+  agentChatSourceBuiltIn: (language: "ar" | "en"): string =>
+    language === "ar" ? "مدمج" : "Built-in",
+  agentChatSourcePlugin: (language: "ar" | "en"): string =>
+    language === "ar" ? "إضافة" : "Plugin",
+  agentChatSourceProject: (language: "ar" | "en"): string =>
+    language === "ar" ? "المشروع" : "Project",
+  agentChatSourceSkill: (language: "ar" | "en"): string => (language === "ar" ? "مهارة" : "Skill"),
+  agentChatContextLeft: (language: "ar" | "en"): string =>
+    language === "ar" ? "السياق: متبقٍ {n}" : "Context {n} left",
+  agentChatContextUsed: (language: "ar" | "en"): string =>
+    language === "ar" ? "السياق: استُخدم {n} رمزاً" : "Context {n} tokens used",
+  agentChatCopied: (language: "ar" | "en"): string => (language === "ar" ? "تم النسخ" : "Copied"),
+  agentChatCopy: (language: "ar" | "en"): string => (language === "ar" ? "نسخ" : "Copy"),
+  agentChatDictate: (language: "ar" | "en"): string =>
+    language === "ar" ? "إملاء بالصوت" : "Dictate",
+  agentChatDictateFinish: (language: "ar" | "en"): string =>
+    language === "ar" ? "إنهاء الإملاء" : "Finish dictation",
+  agentChatDictateTip: (language: "ar" | "en"): string =>
+    language === "ar" ? "{label}، {keys}" : "{label} ({keys})",
+  agentChatDictateRecording: (language: "ar" | "en"): string =>
+    language === "ar" ? "جارٍ التسجيل" : "Recording",
+  agentChatDictateDone: (language: "ar" | "en"): string => (language === "ar" ? "تم" : "Done"),
+  agentChatDictateCancel: (language: "ar" | "en"): string =>
+    language === "ar" ? "إلغاء" : "Cancel",
+  agentChatDictateWriting: (language: "ar" | "en"): string =>
+    language === "ar" ? "جارٍ الكتابة…" : "Writing it down…",
+  agentChatDictateStarted: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "بدأ التسجيل. اضغط تم عند الانتهاء."
+      : "Recording started. Choose Done when you finish.",
+  agentChatDictateInserted: (language: "ar" | "en"): string =>
+    language === "ar" ? "أُضيف النص إلى الرسالة." : "The text was added to your message.",
+  agentChatDictateBusy: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "الميكروفون مشغول الآن. حاول بعد قليل."
+      : "The microphone is busy. Try again in a moment.",
+  agentChatDictateSilence: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "لم يُسمع شيء. تحقق من الميكروفون وإذنه."
+      : "Nothing heard. Check the microphone and its permission.",
+  agentChatDictateFailed: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "فشل الإملاء. تحقق من الميكروفون وإذنه ثم حاول مرة أخرى."
+      : "Dictation failed. Check the microphone and its permission, then try again.",
+  agentChatDictateNoRecorder: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "تعذّر على الإملاء العثور على ffmpeg. انظر الإعدادات > الأدوات."
+      : "Dictation could not find ffmpeg. See Settings > Tools.",
+  agentChatDictateNoWhisper: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "تعذّر على الإملاء العثور على whisper أو نموذجه. انظر الإعدادات > الأدوات."
+      : "Dictation could not find whisper or its model. See Settings > Tools.",
+  agentChatCurrent: (language: "ar" | "en"): string => (language === "ar" ? "الحالي" : "Current"),
+  agentChatDeriving: (language: "ar" | "en"): string =>
+    language === "ar" ? "جارٍ قراءة الجلسة كاملة…" : "Reading the whole session…",
+  agentChatDetails: (language: "ar" | "en"): string => (language === "ar" ? "التفاصيل" : "Details"),
+  agentChatDiffLines: (language: "ar" | "en"): string =>
+    language === "ar" ? "التغييرات، {n} سطراً" : "Changes, {n} lines",
+  agentChatEventAgentDone: (language: "ar" | "en"): string =>
+    language === "ar" ? "أنهى وكيل فرعي عمله" : "A sub-agent finished",
+  agentChatEventAgentDoneNamed: (language: "ar" | "en"): string =>
+    language === "ar" ? "أنهى {label} عمله" : "{label} finished",
+  agentChatEventCompacted: (language: "ar" | "en"): string =>
+    language === "ar" ? "جرى تلخيص المحادثة" : "Conversation compacted",
+  agentChatEventInterrupted: (language: "ar" | "en"): string =>
+    language === "ar" ? "أُوقف" : "Interrupted",
+  agentChatGroupRead1: (language: "ar" | "en"): string =>
+    language === "ar" ? "قرأ ملفاً واحداً" : "Read 1 file",
+  agentChatGroupReadN: (language: "ar" | "en"): string =>
+    language === "ar" ? "قرأ {n} ملفات" : "Read {n} files",
+  agentChatGroupSearch1: (language: "ar" | "en"): string =>
+    language === "ar" ? "بحث مرة واحدة" : "searched once",
+  agentChatGroupSearchN: (language: "ar" | "en"): string =>
+    language === "ar" ? "بحث {n} مرات" : "searched {n} times",
+  agentChatHidePanel: (language: "ar" | "en"): string =>
+    language === "ar" ? "إخفاء اللوحة" : "Hide panel",
+  agentChatHideTerminal: (language: "ar" | "en"): string =>
+    language === "ar" ? "إخفاء الطرفية" : "Hide terminal",
+  agentChatImages: (language: "ar" | "en"): string =>
+    language === "ar" ? "{n} صورة مرفقة" : "{n} image(s) attached",
+  agentChatJumpLatest: (language: "ar" | "en"): string =>
+    language === "ar" ? "الانتقال إلى الأحدث" : "Jump to latest",
+  agentChatLoadOlder: (language: "ar" | "en"): string =>
+    language === "ar" ? "تحميل رسائل أقدم" : "Load older messages",
+  agentChatLoadingOlder: (language: "ar" | "en"): string =>
+    language === "ar" ? "جارٍ تحميل رسائل أقدم…" : "Loading older messages…",
+  agentChatModeDraft: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "امسح سطر إدخال الوكيل في الطرفية قبل تغيير الوضع."
+      : "Clear the agent's input line in Term before changing mode.",
+  agentChatModeMenu: (language: "ar" | "en"): string => (language === "ar" ? "الوضع" : "Mode"),
+  agentChatModeNoteAcceptEdits: (language: "ar" | "en"): string =>
+    language === "ar" ? "يعدّل دون سؤال" : "Edits without asking",
+  agentChatModeNoteAuto: (language: "ar" | "en"): string =>
+    language === "ar" ? "يقرر بنفسه" : "Decides for itself",
+  agentChatModeNoteDefault: (language: "ar" | "en"): string =>
+    language === "ar" ? "يسأل قبل كل تغيير" : "Asks before each change",
+  agentChatModeNotePlan: (language: "ar" | "en"): string =>
+    language === "ar" ? "قراءة فقط" : "Reads only",
+  agentChatModeStuck: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "لم يتغير الوضع. حاول مجدداً أو استخدم الطرفية."
+      : "The mode did not change. Try again or use Term.",
+  agentChatModeUnreadable: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "لا يمكن قراءة الوضع من الشاشة الآن."
+      : "The mode cannot be read from the screen right now.",
+  agentChatModeUnsupported: (language: "ar" | "en"): string =>
+    language === "ar" ? "لا يملك هذا الوكيل وضعاً للتبديل." : "This agent has no mode to switch.",
+  agentChatModel: (language: "ar" | "en"): string => (language === "ar" ? "النموذج" : "Model"),
+  agentChatModelMenu: (language: "ar" | "en"): string => (language === "ar" ? "النموذج" : "Model"),
+  agentChatNeedsAnswer: (language: "ar" | "en"): string =>
+    language === "ar" ? "يحتاج إجابتك" : "Needs your answer",
+  agentChatNoSuggestions: (language: "ar" | "en"): string =>
+    language === "ar" ? "لا شيء مطابق." : "Nothing matches.",
+  agentChatOpenFailed: (language: "ar" | "en"): string =>
+    language === "ar" ? "تعذر فتح هذا الملف." : "That file could not be opened.",
+  agentChatOpenFile: (language: "ar" | "en"): string => (language === "ar" ? "فتح" : "Open"),
+  agentChatOutput: (language: "ar" | "en"): string => (language === "ar" ? "الخرج" : "Output"),
+  agentChatOutputCut: (language: "ar" | "en"): string =>
+    language === "ar" ? "تم اختصار الخرج." : "The output was shortened.",
+  agentChatPanelAgents: (language: "ar" | "en"): string =>
+    language === "ar" ? "الوكلاء الفرعيون" : "Sub-agents",
+  agentChatPanelFiles: (language: "ar" | "en"): string =>
+    language === "ar" ? "الملفات المعدّلة" : "Changed files",
+  agentChatPanelLabel: (language: "ar" | "en"): string =>
+    language === "ar" ? "تفاصيل الجلسة" : "Session details",
+  agentChatPanelTodo: (language: "ar" | "en"): string =>
+    language === "ar" ? "المهام، {done} من {total}" : "To-do, {done} of {total}",
+  agentChatQuestionDetails: (language: "ar" | "en"): string =>
+    language === "ar" ? "ما سأله الوكيل" : "What the agent asked",
+  agentChatQuestionInTerm: (language: "ar" | "en"): string =>
+    language === "ar" ? "أجب عنه في الطرفية أدناه." : "Answer it in the terminal below.",
+  agentChatQuestionMulti: (language: "ar" | "en"): string =>
+    language === "ar" ? "عدة اختيارات" : "Several choices",
+  agentChatQueue: (language: "ar" | "en"): string =>
+    language === "ar" ? "إضافة للطابور" : "Queue",
+  agentChatReadFailed: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "تعذرت قراءة الوكيل الآن. يُعرض آخر عرض."
+      : "Could not read the agent just now. Showing the last view.",
+  agentChatRemoveAttachment: (language: "ar" | "en"): string =>
+    language === "ar" ? "إزالة {name}" : "Remove {name}",
+  agentChatSearchClose: (language: "ar" | "en"): string =>
+    language === "ar" ? "إغلاق البحث" : "Close search",
+  agentChatSearchCount: (language: "ar" | "en"): string =>
+    language === "ar" ? "{n} من {total}" : "{n} of {total}",
+  agentChatSearchLabel: (language: "ar" | "en"): string =>
+    language === "ar" ? "البحث في هذه المحادثة" : "Search this chat",
+  agentChatSearchLoading: (language: "ar" | "en"): string =>
+    language === "ar" ? "جارٍ تحميل رسائل أقدم للبحث…" : "Loading older messages to search…",
+  agentChatSearchNext: (language: "ar" | "en"): string =>
+    language === "ar" ? "النتيجة التالية" : "Next match",
+  agentChatSearchNone: (language: "ar" | "en"): string =>
+    language === "ar" ? "لا نتائج" : "No matches",
+  agentChatSearchOpen: (language: "ar" | "en"): string =>
+    language === "ar" ? "البحث في هذه المحادثة" : "Search this chat",
+  agentChatSearchPlaceholder: (language: "ar" | "en"): string =>
+    language === "ar" ? "بحث" : "Search",
+  agentChatSearchPrevious: (language: "ar" | "en"): string =>
+    language === "ar" ? "النتيجة السابقة" : "Previous match",
+  agentChatSearchStop: (language: "ar" | "en"): string => (language === "ar" ? "إيقاف" : "Stop"),
+  agentChatSearchStopped: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "توقف قبل بداية المحادثة."
+      : "Stopped before the start of the conversation.",
+  agentChatShowAll: (language: "ar" | "en"): string =>
+    language === "ar" ? "عرض كل {n} سطراً" : "Show all {n} lines",
+  agentChatShowLess: (language: "ar" | "en"): string =>
+    language === "ar" ? "عرض أقل" : "Show less",
+  agentChatShowPanel: (language: "ar" | "en"): string =>
+    language === "ar" ? "إظهار اللوحة" : "Show panel",
+  agentChatShowTerminal: (language: "ar" | "en"): string =>
+    language === "ar" ? "إظهار الطرفية" : "Show terminal",
+  agentChatContextPercent: (language: "ar" | "en"): string =>
+    language === "ar" ? "السياق: استُخدم {n}" : "Context {n} used",
+  agentChatFieldAccount: (language: "ar" | "en"): string =>
+    language === "ar" ? "الحساب" : "Account",
+  agentChatFieldBranch: (language: "ar" | "en"): string => (language === "ar" ? "الفرع" : "Branch"),
+  agentChatFieldFolder: (language: "ar" | "en"): string =>
+    language === "ar" ? "المجلد" : "Folder",
+  agentChatListShowAll: (language: "ar" | "en"): string =>
+    language === "ar" ? "عرض الكل ({n})" : "Show all {n}",
+  agentChatShowFewer: (language: "ar" | "en"): string =>
+    language === "ar" ? "عرض أقل" : "Show fewer",
+  agentChatShowDone: (language: "ar" | "en"): string =>
+    language === "ar" ? "عرض المنجزة ({n})" : "Show {n} done",
+  agentChatSummaryRunning: (language: "ar" | "en"): string =>
+    language === "ar" ? "{n} قيد التشغيل" : "{n} running",
+  agentChatSummaryDone: (language: "ar" | "en"): string =>
+    language === "ar" ? "{n} منتهية" : "{n} done",
+  agentChatSummaryFailed: (language: "ar" | "en"): string =>
+    language === "ar" ? "{n} فاشلة" : "{n} failed",
+  agentChatPanelRaw: (language: "ar" | "en"): string =>
+    language === "ar" ? "سطر الحالة" : "Status line",
+  agentChatPanelSession: (language: "ar" | "en"): string =>
+    language === "ar" ? "الجلسة" : "Session",
+  agentChatValueLeft: (language: "ar" | "en"): string =>
+    language === "ar" ? "متبقٍ {n}" : "{n} left",
+  agentChatValueTokens: (language: "ar" | "en"): string =>
+    language === "ar" ? "استُخدم {n} رمزاً" : "{n} tokens used",
+  agentChatValueUsed: (language: "ar" | "en"): string =>
+    language === "ar" ? "استُخدم {n}" : "{n} used",
+  agentChatLimitAlmostOut: (language: "ar" | "en"): string =>
+    language === "ar" ? "أوشك على النفاد" : "Almost out",
+  agentChatLimitHigh: (language: "ar" | "en"): string => (language === "ar" ? "مرتفع" : "High"),
+  agentChatLimitResets: (language: "ar" | "en"): string =>
+    language === "ar" ? "يتجدد {when}" : "resets {when}",
+  agentChatLimitUsed: (language: "ar" | "en"): string =>
+    language === "ar" ? "استُخدم {n}%" : "{n}% used",
+  agentChatPanelLimits: (language: "ar" | "en"): string =>
+    language === "ar" ? "حدود الاستخدام" : "Usage limits",
+  agentChatStatusLabel: (language: "ar" | "en"): string =>
+    language === "ar" ? "حالة الوكيل" : "Agent status",
+  agentChatStop: (language: "ar" | "en"): string => (language === "ar" ? "إيقاف" : "Stop"),
+  agentChatStopDraft: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "في سطر إدخال الوكيل نص، فلا يمكن معرفة إن كان يعمل. امسحه في الطرفية."
+      : "The agent's input line has text, so it cannot be told whether it is working. Clear it in Term.",
+  agentChatStopFailed: (language: "ar" | "en"): string =>
+    language === "ar" ? "تعذر إيقاف الوكيل." : "Could not stop the agent.",
+  agentChatStopIdle: (language: "ar" | "en"): string =>
+    language === "ar" ? "الوكيل لا يعمل." : "The agent is not working.",
+  agentChatStopUnsupported: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "لا يمكن إيقاف هذا الوكيل من هنا."
+      : "This agent cannot be stopped from here.",
+  agentChatSuggestions: (language: "ar" | "en"): string =>
+    language === "ar" ? "اقتراحات" : "Suggestions",
+  agentChatTodoActive: (language: "ar" | "en"): string =>
+    language === "ar" ? "قيد التنفيذ" : "in progress",
+  agentChatTodoDone: (language: "ar" | "en"): string => (language === "ar" ? "منتهية" : "done"),
+  agentChatTodoOpen: (language: "ar" | "en"): string =>
+    language === "ar" ? "لم تبدأ" : "not started",
+  agentChatToolFailed: (language: "ar" | "en"): string => (language === "ar" ? "فشلت" : "Failed"),
+  agentChatToolOk: (language: "ar" | "en"): string => (language === "ar" ? "انتهت" : "Finished"),
+  agentChatToolRunning: (language: "ar" | "en"): string => (language === "ar" ? "تعمل" : "Running"),
+  agentChatUploadFailed: (language: "ar" | "en"): string => (language === "ar" ? "فشل" : "Failed"),
+  agentChatUploading: (language: "ar" | "en"): string =>
+    language === "ar" ? "جارٍ الرفع…" : "Uploading…",
+  agentChatWaitUpload: (language: "ar" | "en"): string =>
+    language === "ar" ? "انتظر حتى ينتهي رفع الملفات." : "Wait for the files to finish uploading.",
+  agentChatOpenPath: (language: "ar" | "en"): string =>
+    language === "ar" ? "فتح الملف {path}" : "Open file {path}",
+  agentChatTableLabel: (language: "ar" | "en"): string => (language === "ar" ? "جدول" : "Table"),
+  agentChatTaskDone: (language: "ar" | "en"): string => (language === "ar" ? "منجز" : "Done"),
+  agentChatTaskOpen: (language: "ar" | "en"): string =>
+    language === "ar" ? "غير منجز" : "Not done",
+  agentChatWorkedFor: (language: "ar" | "en"): string =>
+    language === "ar" ? "عمل لمدة {time}" : "Worked for {time}",
+  agentChatComposerHint: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "اكتب رسالة للوكيل، / للأوامر، @ للملفات"
+      : "Message the agent, / for commands, @ for files",
+  agentChatModelMore: (language: "ar" | "en"): string =>
+    language === "ar" ? "نماذج أخرى…" : "More models\u2026",
+  agentChatNoFiles: (language: "ar" | "en"): string =>
+    language === "ar" ? "لا ملفات مطابقة." : "No files found",
+  agentChatModeLocked: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "الوكيل ينتظر إجابة، فلا يمكن تغيير الوضع الآن."
+      : "The agent is waiting for an answer, so the mode cannot change now.",
+  agentChatQuestionWait: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "ظهر السؤال للتو. انتظر لحظة ثم اختر."
+      : "The question just appeared. Wait a moment, then choose.",
+  agentChatAnswerInTerminal: (language: "ar" | "en"): string =>
+    language === "ar" ? "الإجابة في الطرفية" : "Answer in terminal",
+  planPanelToggle: (language: "ar" | "en"): string =>
+    language === "ar" ? "تبديل لوحة الخطة" : "Toggle plan panel",
+  // ---- Reviews (Task 12): the Terminal tab's dock, its PR link chip and
+  // the Settings section. Comment bodies never pass through here.
+  reviewsDockToggle: (language: "ar" | "en"): string =>
+    language === "ar" ? "تبديل لوحة المراجعات" : "Toggle reviews dock",
+  reviewsDockToggleText: (language: "ar" | "en"): string =>
+    language === "ar" ? "المراجعات" : "Reviews",
+  reviewsDockHeading: (number: number, language: "ar" | "en"): string =>
+    language === "ar" ? `طلب الدمج #${number} · التعليقات` : `PR #${number} · COMMENTS`,
+  reviewsDockOpenInReviews: (language: "ar" | "en"): string =>
+    language === "ar" ? "فتح في المراجعات" : "Open in Reviews",
+  reviewsDockClose: (language: "ar" | "en"): string => (language === "ar" ? "إغلاق" : "Close"),
+  reviewsDockEmpty: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "لا يوجد طلب دمج مرتبط بهذا التبويب."
+      : "No pull request is linked to this tab.",
+  reviewsDockEmptyHint: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "يرتبط التبويب تلقائيًا عندما يطابق فرعه أحد طلبات الدمج المفتوحة لديك."
+      : "A tab links itself when its branch matches one of your open PRs.",
+  reviewsDockNoComments: (language: "ar" | "en"): string =>
+    language === "ar" ? "لا توجد تعليقات بعد." : "No comments yet.",
+  reviewsDockWait: (
+    reason:
+      | "no-link"
+      | "ambiguous"
+      | "unsupported"
+      | "no-agent"
+      | "approval-prompt"
+      | "busy"
+      | "typing"
+      | "batching"
+      | "paused",
+    language: "ar" | "en",
+  ): string => {
+    const ar = language === "ar";
+    switch (reason) {
+      case "no-link":
+        return ar ? "لا يوجد تبويب مرتبط. التعليقات تنتظر." : "No tab is linked. Comments wait.";
+      case "ambiguous":
+        return ar
+          ? "أكثر من تبويب على هذا الفرع. اختر واحدًا."
+          : "More than one tab is on this branch. Pick one.";
+      case "unsupported":
+        return ar ? "الوكيل غير مدعوم للتسليم التلقائي" : "agent not supported for auto-delivery";
+      case "no-agent":
+        return ar
+          ? "لا يعمل وكيل في هذا التبويب. التعليقات تنتظر."
+          : "No agent is running in this tab. Comments wait.";
+      case "approval-prompt":
+        return ar
+          ? "الوكيل ينتظر ردك بنعم/لا. يُلصق التعليق التالي بعد هذا الدور."
+          : "Agent is waiting on your y/n. The next comment pastes after this turn.";
+      case "busy":
+        return ar
+          ? "الوكيل يعمل. تُلصق التعليقات عندما ينتظر إدخالك."
+          : "Agent is working. Comments paste when it waits for input.";
+      case "typing":
+        return ar
+          ? "أنت تكتب في هذا التبويب. تُلصق التعليقات بعد توقفك."
+          : "You are typing in this tab. Comments paste once you stop.";
+      case "batching":
+        return ar
+          ? "في انتظار تعليقات أخرى لإرسالها في رسالة واحدة."
+          : "Waiting for more comments to send in one message.";
+      case "paused":
+        return ar ? "الإرسال متوقف مؤقتًا لهذا التبويب." : "Delivery is paused for this tab.";
+      default:
+        // A wait reason newer than this table (e.g. an agent whose idle
+        // state cannot be read).
+        return ar ? "التعليقات تنتظر." : "Comments wait.";
+    }
+  },
+  reviewsDockStateDelivered: (time: string, language: "ar" | "en"): string =>
+    language === "ar" ? `✓ أُرسل ${time}` : `✓ delivered ${time}`,
+  reviewsDockStateQueued: (language: "ar" | "en"): string =>
+    language === "ar" ? "في الانتظار" : "queued",
+  reviewsDockStateHistory: (language: "ar" | "en"): string =>
+    language === "ar" ? "سابق" : "earlier",
+  reviewsDockStateOwn: (language: "ar" | "en"): string => (language === "ar" ? "أنت" : "you"),
+  reviewsDockDeliverNow: (language: "ar" | "en"): string =>
+    language === "ar" ? "أرسل الآن" : "Deliver now",
+  reviewsDockChipLabel: (number: number, paused: boolean, language: "ar" | "en"): string => {
+    if (language === "ar") return `طلب #${number} · ${paused ? "متوقف" : "مرتبط"} ▾`;
+    return `PR #${number} · ${paused ? "paused" : "linked"} ▾`;
+  },
+  reviewsDockTabBadge: (number: number, language: "ar" | "en"): string =>
+    language === "ar" ? `طلب #${number}` : `PR #${number}`,
+  reviewsDockChipMenu: (language: "ar" | "en"): string =>
+    language === "ar" ? "ربط طلب الدمج" : "PR link",
+  reviewsDockChipHow: (how: "auto" | "manual", number: number, language: "ar" | "en"): string => {
+    if (language === "ar") {
+      return how === "auto"
+        ? `مرتبط تلقائيًا: الفرع يطابق الطلب #${number}`
+        : `ربطته أنت بالطلب #${number}`;
+    }
+    return how === "auto"
+      ? `Auto-linked: branch matches PR #${number}`
+      : `Linked by you to PR #${number}`;
+  },
+  reviewsDockChipLinkOther: (language: "ar" | "en"): string =>
+    language === "ar" ? "ربط بطلب آخر…" : "Link to another PR…",
+  reviewsDockChipNoOther: (language: "ar" | "en"): string =>
+    language === "ar" ? "لا توجد طلبات دمج أخرى." : "No other pull requests.",
+  reviewsDockChipPause: (paused: boolean, language: "ar" | "en"): string => {
+    if (language === "ar") return paused ? "استئناف الإرسال" : "إيقاف الإرسال مؤقتًا";
+    return paused ? "Resume delivery" : "Pause delivery";
+  },
+  reviewsDockChipUnlink: (language: "ar" | "en"): string =>
+    language === "ar" ? "إلغاء الربط" : "Unlink",
+  // Keep awake (Task 18): Settings' section and the topbar button.
+  awakeSettingsTitle: (language: "ar" | "en"): string =>
+    language === "ar" ? "إبقاء الجهاز مستيقظًا" : "Keep awake",
+  awakeSettingsMode: (language: "ar" | "en"): string =>
+    language === "ar" ? "إبقاء الشاشة والجهاز يعملان" : "keep the screen and machine on",
+  awakeModeName: (mode: AwakeStatus["mode"], language: "ar" | "en"): string => {
+    const ar = language === "ar";
+    switch (mode) {
+      case "off":
+        return ar ? "متوقف" : "Off";
+      case "on":
+        return ar ? "دائمًا" : "Always";
+      case "agents":
+        return ar ? "أثناء عمل وكيل" : "While an agent is running";
+    }
+  },
+  awakeSettingsSimulate: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "محاكاة النشاط أيضًا إن انطفأت الشاشة رغم ذلك (يضغط Shift عندما تكون خاملًا؛ macOS، يحتاج إذن تسهيلات الاستخدام)"
+      : "Also simulate activity if the screen still turns off (presses Shift when you're idle; macOS, needs Accessibility)",
+  awakeSettingsMacOnly: (language: "ar" | "en"): string =>
+    language === "ar" ? "على macOS فقط" : "macOS only",
+  awakeSettingsIdle: (language: "ar" | "en"): string =>
+    language === "ar" ? "ثواني الخمول قبل الضغط" : "idle seconds before the press",
+  awakeSettingsIdleNote: (language: "ar" | "en"): string =>
+    language === "ar" ? "من 60 إلى 3600." : "60 to 3600.",
+  awakeSettingsStatus: (status: AwakeStatus, language: "ar" | "en"): string => {
+    const ar = language === "ar";
+    let line: string;
+    switch (status.reason) {
+      case "off":
+        line = ar
+          ? "متوقف: قد تنام الشاشة والجهاز كالمعتاد."
+          : "Off: the screen and machine sleep as usual.";
+        break;
+      case "on":
+        line = ar
+          ? "يعمل: الشاشة والجهاز يبقيان مستيقظين."
+          : "On: the screen and machine stay awake.";
+        break;
+      case "agent-running":
+        line = ar
+          ? "يعمل: وكيل يعمل في طرفية، فيبقى الجهاز مستيقظًا."
+          : "On: an agent is running in a terminal, so the machine stays awake.";
+        break;
+      case "no-agent":
+        line = ar
+          ? "في الانتظار: لا يوجد وكيل يعمل في أي طرفية."
+          : "Waiting: no agent is running in any terminal.";
+        break;
+    }
+    if (!status.simulateInput) return line;
+    switch (status.inputState) {
+      case "needs-permission":
+        return ar
+          ? `${line} محاكاة النشاط متوقفة: امنح Jarvis إذن تسهيلات الاستخدام (إعدادات النظام ← الخصوصية والأمان ← تسهيلات الاستخدام) ثم أعد تفعيلها.`
+          : `${line} Simulated activity stopped: give Jarvis the Accessibility permission (System Settings → Privacy & Security → Accessibility), then turn it on again.`;
+      case "ok":
+        return ar ? `${line} محاكاة النشاط تعمل.` : `${line} Simulated activity is working.`;
+      case "unsupported":
+        return ar
+          ? `${line} محاكاة النشاط على macOS فقط.`
+          : `${line} Simulated activity is macOS only.`;
+      case "idle":
+        return line;
+    }
+  },
+  // The topbar's machine switcher (renderer/machine-switcher.ts): other
+  // Jarvis machines on the tailnet, opened full-window.
+  machineThisMachine: (language: "ar" | "en"): string =>
+    language === "ar" ? "هذا الجهاز" : "This machine",
+  machineSwitcherLabel: (label: string, language: "ar" | "en"): string =>
+    language === "ar" ? `الجهاز: ${label} — اختر جهازًا آخر` : `Machine: ${label} — choose another`,
+  machineLooking: (language: "ar" | "en"): string =>
+    language === "ar" ? "جارٍ البحث عن أجهزتك الأخرى…" : "Looking for your other machines…",
+  machineNoCli: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "ثبّت Tailscale لترى أجهزتك الأخرى."
+      : "Install Tailscale to see your other machines.",
+  machineNotRunning: (language: "ar" | "en"): string =>
+    language === "ar" ? "Tailscale لا يعمل." : "Tailscale is not running.",
+  machineNoneFound: (language: "ar" | "en"): string =>
+    language === "ar" ? "لم يُعثر على أجهزة Jarvis أخرى." : "No other Jarvis machines found.",
+  machineLoading: (label: string, language: "ar" | "en"): string =>
+    language === "ar" ? `جارٍ فتح ${label}…` : `Opening ${label}…`,
+  machineOffline: (language: "ar" | "en"): string =>
+    language === "ar" ? "لا يمكن الوصول إلى ذلك الجهاز." : "That machine is not reachable.",
+  machineCertificate: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "تعذّر التحقق من شهادة ذلك الجهاز."
+      : "That machine's certificate could not be checked.",
+  machineVersion: (language: "ar" | "en"): string =>
+    language === "ar" ? "حدّث Jarvis على ذلك الجهاز." : "Update Jarvis on that machine.",
+  machineBack: (language: "ar" | "en"): string =>
+    language === "ar" ? "العودة إلى هذا الجهاز" : "Back to this machine",
+  machineClose: (label: string, language: "ar" | "en"): string =>
+    language === "ar" ? `إغلاق ${label}` : `Close ${label}`,
+  awakeButtonLabel: (status: AwakeStatus, language: "ar" | "en"): string => {
+    if (language === "ar") {
+      return status.mode === "off"
+        ? "إبقاء الجهاز مستيقظًا: متوقف — انقر للتشغيل"
+        : `إبقاء الجهاز مستيقظًا: ${status.active ? "يعمل" : "في الانتظار"} — انقر للإيقاف`;
+    }
+    return status.mode === "off"
+      ? "Keep awake: off — click to turn on"
+      : `Keep awake: ${status.active ? "on" : "waiting for an agent"} — click to turn off`;
+  },
+  // The topbar's battery chip (topbar-status.ts).
+  batteryLabel: (percent: number, charging: boolean, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `البطارية ${percent}%${charging ? " — قيد الشحن" : ""}`
+      : `Battery ${percent}%${charging ? " — charging" : ""}`,
+  reviewsSettingsTitle: (language: "ar" | "en"): string =>
+    language === "ar" ? "المراجعات" : "Reviews",
+  reviewsSettingsGhLabel: (language: "ar" | "en"): string =>
+    language === "ar" ? "حساب GitHub" : "GitHub login",
+  reviewsSettingsGhState: (
+    state: "unknown" | "no-gh" | "logged-out" | "ok",
+    login: string,
+    language: "ar" | "en",
+  ): string => {
+    const ar = language === "ar";
+    switch (state) {
+      case "unknown":
+        return ar ? "جارٍ فحص gh…" : "Checking gh…";
+      case "no-gh":
+        return ar ? "gh غير مثبت" : "gh is not installed";
+      case "logged-out":
+        return ar ? "gh غير مسجل الدخول" : "gh not signed in";
+      case "ok":
+        return ar ? `مسجل الدخول باسم ${login}` : `signed in as ${login}`;
+    }
+  },
+  reviewsSettingsRunLogin: (language: "ar" | "en"): string =>
+    language === "ar" ? "تشغيل gh auth login" : "Run gh auth login",
+  reviewsSettingsCheckAgain: (language: "ar" | "en"): string =>
+    language === "ar" ? "فحص مجددًا" : "Check again",
+  reviewsSettingsNoProject: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "أضف مشروعًا أولًا — يعمل الأمر في طرفية أحد المشاريع."
+      : "Add a project first — the command runs in one of its terminals.",
+  reviewsSettingsGhNote: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "تستخدم المراجعات تسجيل دخول gh. لا يخزن Jarvis أي رمز. «تشغيل» يفتح تبويب طرفية فيه الأمر."
+      : 'Reviews uses your gh login. Jarvis stores no token. "Run" opens a Terminal tab with the command.',
+  reviewsSettingsListen: (language: "ar" | "en"): string =>
+    language === "ar" ? "الاستماع للتعليقات" : "listen for comments",
+  reviewsSettingsOnOff: (on: boolean, language: "ar" | "en"): string => {
+    if (language === "ar") return on ? "يعمل" : "متوقف";
+    return on ? "On" : "Off";
+  },
+  reviewsSettingsInterval: (language: "ar" | "en"): string =>
+    language === "ar" ? "الفحص كل (ثانية)" : "check every (seconds)",
+  reviewsSettingsRepos: (language: "ar" | "en"): string =>
+    language === "ar" ? "المستودعات المراقبة" : "watched repos",
+  reviewsSettingsReposEmpty: (language: "ar" | "en"): string =>
+    language === "ar" ? "لم يُرصد أي مستودع GitHub بعد." : "No GitHub repository seen yet.",
+  reviewsSettingsReposNote: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "المشاريع التي لها مستودع على GitHub. أضف المزيد من المشاريع."
+      : "Projects with a GitHub remote. Add more under Projects.",
+  reviewsSettingsAuthors: (language: "ar" | "en"): string =>
+    language === "ar" ? "فقط من" : "only from",
+  reviewsSettingsAuthorsNote: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "فارغ = أي شخص عداك. أسماء مستخدمي GitHub مفصولة بفواصل."
+      : "Empty = anyone except you. Comma-separated GitHub logins.",
+  reviewsSettingsRequire: (language: "ar" | "en"): string =>
+    language === "ar" ? "فقط إن احتوى على" : "only if it contains",
+  reviewsSettingsIgnoreBots: (language: "ar" | "en"): string =>
+    language === "ar" ? "تجاهل الروبوتات" : "ignore bots",
+  reviewsSettingsAutoLink: (language: "ar" | "en"): string =>
+    language === "ar" ? "ربط الطرفية تلقائيًا حسب الفرع" : "auto-link terminal by branch",
+  reviewsSettingsDeliveryNote: (seconds: number, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `تُلصق التعليقات فقط عندما ينتظر الوكيل إدخالًا. التعليقات خلال ${seconds} ث تُرسل في رسالة واحدة.`
+      : `Comments are pasted only when the agent is waiting for input. Comments within ${seconds} s go in one message.`,
+  reviewsSettingsPush: (language: "ar" | "en"): string =>
+    language === "ar" ? "الإشعارات" : "push notifications",
+  reviewsSettingsPushNote: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "تعليق جديد، تعليق ينتظر بلا جلسة، طلب مراجعة. لا يحمل الإشعار نص التعليق أبدًا."
+      : "New comment, comment waiting with no session, review requested. A notification never carries the comment text.",
+  // ---- end Reviews (Task 12)
+  planEmptyTitle: (language: "ar" | "en"): string =>
+    language === "ar" ? "لا توجد خطة لهذه الجلسة بعد" : "No plan for this session yet",
+  planEmptyHint: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "ابدأ وضع الخطة في الجلسة لعرضها هنا."
+      : "Start plan mode in the session to see it here.",
+  planSourceSession: (language: "ar" | "en"): string =>
+    language === "ar" ? "هذه الجلسة · وضع الخطة" : "This session · plan mode",
+  planSourceMode: (language: "ar" | "en"): string =>
+    language === "ar" ? "وضع الخطة" : "Plan mode",
+  planSourceRepo: (language: "ar" | "en"): string => (language === "ar" ? "المستودع" : "Repo"),
+  planKindSpec: (language: "ar" | "en"): string => (language === "ar" ? "مواصفات" : "spec"),
+  planKindPlan: (language: "ar" | "en"): string => (language === "ar" ? "خطة" : "plan"),
+  planSourceToggle: (language: "ar" | "en"): string => (language === "ar" ? "المصدر" : "Source"),
+  planClose: (language: "ar" | "en"): string => (language === "ar" ? "إغلاق الخطة" : "Close plan"),
+  planUpdated: (language: "ar" | "en"): string => (language === "ar" ? "حُدِّثت" : "Updated"),
+  planDone: (language: "ar" | "en"): string => (language === "ar" ? "منجزة" : "done"),
+  planPickerOpen: (language: "ar" | "en"): string =>
+    language === "ar" ? "اختر خطة" : "Choose a plan",
+  planPickerSearch: (language: "ar" | "en"): string =>
+    language === "ar" ? "ابحث عن خطة" : "Search plans",
+  planPickerSession: (language: "ar" | "en"): string =>
+    language === "ar" ? "هذه الجلسة" : "This session",
+  planPickerRecent: (language: "ar" | "en"): string =>
+    language === "ar" ? "وضع الخطة · حديثة" : "Plan mode · recent",
+  planPickerRepo: (language: "ar" | "en"): string =>
+    language === "ar" ? "المستودع · docs/superpowers" : "Repo · docs/superpowers",
+  planComment: (language: "ar" | "en"): string => (language === "ar" ? "تعليق" : "Comment"),
+  planCommentPlaceholder: (language: "ar" | "en"): string =>
+    language === "ar" ? "اكتب تعليقًا…" : "Write a comment…",
+  planAddComment: (language: "ar" | "en"): string =>
+    language === "ar" ? "أضف تعليقًا" : "Add comment",
+  planCancel: (language: "ar" | "en"): string => (language === "ar" ? "إلغاء" : "Cancel"),
+  planEdit: (language: "ar" | "en"): string => (language === "ar" ? "تعديل" : "Edit"),
+  planDelete: (language: "ar" | "en"): string => (language === "ar" ? "حذف" : "Delete"),
+  planSave: (language: "ar" | "en"): string => (language === "ar" ? "حفظ" : "Save"),
+  planCommentNumber: (language: "ar" | "en"): string => (language === "ar" ? "التعليق" : "Comment"),
+  planCommentOnBlock: (language: "ar" | "en"): string =>
+    language === "ar" ? "علّق على هذا القسم" : "Comment on this section",
+  planComments: (language: "ar" | "en"): string => (language === "ar" ? "تعليقات" : "comments"),
+  planQueued: (language: "ar" | "en"): string => (language === "ar" ? "في الانتظار" : "queued"),
+  planSent: (language: "ar" | "en"): string => (language === "ar" ? "أُرسلت" : "sent"),
+  planShowAll: (language: "ar" | "en"): string => (language === "ar" ? "إظهار الكل" : "Show all"),
+  planKeepLater: (language: "ar" | "en"): string =>
+    language === "ar" ? "احتفظ بها لوقت لاحق" : "Keep for later",
+  // The Changes view's branch and sync row (changes.ts).
+  changesNewBranch: (language: "ar" | "en"): string =>
+    language === "ar" ? "فرع جديد" : "New branch",
+  changesNewBranchPlaceholder: (language: "ar" | "en"): string =>
+    language === "ar" ? "اسم الفرع، ثم Enter" : "Branch name, then Enter",
+  changesBranchLabel: (language: "ar" | "en"): string => (language === "ar" ? "الفرع" : "Branch"),
+  changesPull: (language: "ar" | "en"): string => (language === "ar" ? "سحب" : "Pull"),
+  changesPush: (language: "ar" | "en"): string => (language === "ar" ? "دفع" : "Push"),
+  changesPullRequest: (language: "ar" | "en"): string =>
+    language === "ar" ? "طلب سحب" : "Pull request",
+  changesNoUpstream: (language: "ar" | "en"): string =>
+    language === "ar" ? "ليس على البعيد بعد" : "not on a remote yet",
+  changesPulled: (language: "ar" | "en"): string => (language === "ar" ? "تم السحب." : "Pulled."),
+  changesUpToDate: (language: "ar" | "en"): string =>
+    language === "ar" ? "محدّث بالفعل." : "Already up to date.",
+  changesPushed: (language: "ar" | "en"): string => (language === "ar" ? "تم الدفع." : "Pushed."),
+  changesSwitched: (language: "ar" | "en"): string =>
+    language === "ar" ? "تم تبديل الفرع." : "Switched branch.",
+  changesPullRequestOpened: (language: "ar" | "en"): string =>
+    language === "ar" ? "فُتح طلب السحب في المتصفح." : "Opened the pull request in the browser.",
+  changesPullRequestReady: (language: "ar" | "en"): string =>
+    language === "ar" ? "طلب السحب جاهز:" : "Pull request ready:",
+  changesWorking: (language: "ar" | "en"): string => (language === "ar" ? "جارٍ…" : "Working…"),
+  worktreeInUse: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "لا يزال الوكيل يعمل في هذه الـ worktree. أوقف الجلسة أولًا."
+      : "The agent is still working in this worktree. Stop the session first.",
+  changesWorktree: (language: "ar" | "en"): string =>
+    language === "ar" ? "worktree منفصلة" : "Own worktree",
+  changesMergeInto: (branch: string, language: "ar" | "en"): string =>
+    language === "ar" ? `ادمج في ${branch}` : `Merge into ${branch}`,
+  changesRemoveWorktree: (language: "ar" | "en"): string =>
+    language === "ar" ? "أزل الـ worktree" : "Remove worktree",
+  changesMerged: (branch: string, language: "ar" | "en"): string =>
+    language === "ar" ? `تم الدمج في ${branch}.` : `Merged into ${branch}.`,
+  changesWorktreeRemoved: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "أُزيلت الـ worktree، وبقي فرعها."
+      : "Removed the worktree; its branch is kept.",
+  promptChanged: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "تغيّر السؤال قبل الإجابة، فلم يُكتب شيء. انظر مجددًا."
+      : "That prompt changed before the answer reached it, so nothing was typed. Look again.",
+  // Settings → General → Updates (update-settings.ts).
+  updateCheckNow: (language: "ar" | "en"): string =>
+    language === "ar" ? "تحقّق الآن" : "Check now",
+  updateChecking: (language: "ar" | "en"): string =>
+    language === "ar" ? "جارٍ التحقق…" : "Checking…",
+  updateVersion: (version: string, language: "ar" | "en"): string =>
+    language === "ar" ? `إصدارك الحالي ${version}` : `Jarvis ${version}`,
+  updateLastChecked: (ago: string, language: "ar" | "en"): string =>
+    language === "ar" ? `آخر تحقق ${ago}` : `last checked ${ago}`,
+  updateCurrent: (version: string, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `هذا أحدث إصدار (${version}).`
+      : `You're on the latest version (${version}).`,
+  updateNewer: (latest: string, current: string, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `الإصدار ${latest} متاح، ولديك ${current}.`
+      : `Jarvis ${latest} is available; you have ${current}.`,
+  updateFullNotes: (language: "ar" | "en"): string =>
+    language === "ar" ? "الملاحظات كاملة" : "Full notes",
+  updateInstall: (language: "ar" | "en"): string =>
+    language === "ar" ? "ثبّت التحديث" : "Install update",
+  updateDownloading: (received: string, total: string, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `جارٍ التنزيل: ${received} من ${total}`
+      : `Downloading ${received} of ${total}`,
+  updateVerifying: (language: "ar" | "en"): string =>
+    language === "ar" ? "جارٍ التحقق من الملف…" : "Checking the download…",
+  updateCancel: (language: "ar" | "en"): string => (language === "ar" ? "إلغاء" : "Cancel"),
+  /** The confirm before a restart. Without counts (the core did not
+   *  answer) it still warns, without numbers. Arabic puts each count in
+   *  brackets after its noun, which reads naturally for any number. */
+  updateRestartEnds: (counts: RunningCounts | undefined, language: "ar" | "en"): string => {
+    if (counts === undefined) {
+      return language === "ar"
+        ? "سيُعاد تشغيل Jarvis، وستتوقف الطرفيات والوكلاء العاملة."
+        : "Jarvis will restart, ending any running terminals and agents.";
+    }
+    if (language === "ar") {
+      return `ستُنهي إعادة التشغيل الطرفيات العاملة (${counts.terminals}) والوكلاء العاملين (${counts.agents}).`;
+    }
+    const terminals = `${counts.terminals} running ${counts.terminals === 1 ? "terminal" : "terminals"}`;
+    const agents = `${counts.agents} ${counts.agents === 1 ? "agent" : "agents"}`;
+    return `Restarting ends ${terminals} and ${agents}.`;
+  },
+  updateReady: (latest: string, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `نُزِّل الإصدار ${latest} وتم التحقق منه.`
+      : `Jarvis ${latest} is downloaded and verified.`,
+  updateNavDot: (language: "ar" | "en"): string =>
+    language === "ar" ? "يوجد تحديث لـ Jarvis" : "A Jarvis update is available",
+  updateInstallNow: (language: "ar" | "en"): string =>
+    language === "ar" ? "ثبّت الآن" : "Install now",
+  updateLater: (language: "ar" | "en"): string => (language === "ar" ? "لاحقًا" : "Later"),
+  updateInstalling: (language: "ar" | "en"): string =>
+    language === "ar" ? "جارٍ التثبيت… سيُعاد تشغيل Jarvis." : "Installing… Jarvis will restart.",
+  /** One line per UpdateError (updater.ts). Every failure leaves the
+   *  installed app as it was. */
+  updateError: (error: UpdateError, language: "ar" | "en"): string => {
+    const ar = language === "ar";
+    switch (error) {
+      case "offline":
+        return ar
+          ? "فشل آخر تحقق: تعذّر الوصول إلى GitHub."
+          : "Last check failed: couldn't reach GitHub.";
+      case "no-asset":
+        return ar
+          ? "لا توجد نسخة لهذا الجهاز في هذا الإصدار."
+          : "No build for this computer in this release.";
+      case "no-sums":
+        return ar
+          ? "الإصدار بلا ملف بصمات (SHA256SUMS)، فلم يُنزَّل."
+          : "The release has no checksums (SHA256SUMS), so nothing was installed.";
+      case "mismatch":
+        return ar
+          ? "الملف المُنزَّل لا يطابق بصمته، فحُذف."
+          : "The download didn't match its checksum and was deleted.";
+      case "download":
+        return ar ? "فشل التنزيل. حاول مرة أخرى." : "The download failed. Try again.";
+      case "read-only":
+        return ar
+          ? "انقل Jarvis إلى مجلد تستطيع الكتابة فيه، مثل Applications، ثم حاول مجددًا."
+          : "Move Jarvis to a folder you can write to, such as Applications, then try again.";
+      case "translocated":
+        return ar
+          ? "انقل Jarvis إلى مجلد Applications أولًا، ثم حاول مجددًا."
+          : "Move Jarvis to the Applications folder first, then try again.";
+      case "not-appimage":
+        return ar
+          ? "لا يُحدِّث نفسه إلا إصدار AppImage."
+          : "Only the AppImage build can update itself.";
+      case "dev-build":
+        return ar
+          ? "لا تُثبَّت التحديثات إلا في النسخة المُجمَّعة من التطبيق."
+          : "Updates install only in the packaged app.";
+      case "swap":
+        return ar
+          ? "فشل التثبيت، وبقي هذا الإصدار كما هو."
+          : "Installing failed; this version is unchanged.";
+    }
+  },
+  // The API tab's find in response (api-response.ts).
+  apiFindInResponse: (language: "ar" | "en"): string =>
+    language === "ar" ? "ابحث في الاستجابة" : "Find in response",
+  apiFindPrevious: (language: "ar" | "en"): string =>
+    language === "ar" ? "التطابق السابق" : "Previous match",
+  apiFindNext: (language: "ar" | "en"): string =>
+    language === "ar" ? "التطابق التالي" : "Next match",
+  // The Dashboard's usage charts (usage-charts.ts).
+  capacityHistoryLabel: (language: "ar" | "en"): string =>
+    language === "ar" ? "المتبقي خلال آخر ٢٤ ساعة" : "Left over the last 24 hours",
+  capacityPointLeft: (time: string, left: number, language: "ar" | "en"): string =>
+    language === "ar" ? `${time} · متبقٍّ ${left}٪` : `${time} · ${left}% left`,
+  sessionsHistoryLabel: (total: number, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `الجلسات في آخر ١٤ يومًا: ${total}`
+      : `Sessions over the last 14 days: ${total}`,
+  // The file sidebar's own writes (terminal-explorer.ts).
+  explorerNewFile: (language: "ar" | "en"): string => (language === "ar" ? "ملف جديد" : "New file"),
+  explorerNewFolder: (language: "ar" | "en"): string =>
+    language === "ar" ? "مجلد جديد" : "New folder",
+  explorerOpenInEditor: (language: "ar" | "en"): string =>
+    language === "ar" ? "فتح في المحرر" : "Open in editor",
+  explorerCopyPath: (language: "ar" | "en"): string =>
+    language === "ar" ? "نسخ المسار" : "Copy path",
+  explorerCopyRelativePath: (language: "ar" | "en"): string =>
+    language === "ar" ? "نسخ المسار النسبي" : "Copy relative path",
+  explorerRename: (language: "ar" | "en"): string => (language === "ar" ? "إعادة تسمية" : "Rename"),
+  explorerTrash: (language: "ar" | "en"): string =>
+    language === "ar" ? "نقل إلى سلة المهملات" : "Move to Trash",
+  explorerErrorExists: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "يوجد ملف أو مجلد بهذا الاسم بالفعل."
+      : "Something with that name is already there.",
+  explorerErrorInvalidName: (language: "ar" | "en"): string =>
+    language === "ar" ? "لا يمكن استخدام هذا الاسم." : "That name can't be used.",
+  explorerErrorOutside: (language: "ar" | "en"): string =>
+    language === "ar" ? "هذا خارج المشروع." : "That's outside the project.",
+  explorerErrorFailed: (language: "ar" | "en"): string =>
+    language === "ar" ? "تعذّر تنفيذ ذلك." : "That didn't work.",
+  planSendClaude: (language: "ar" | "en"): string =>
+    language === "ar" ? "إرسال إلى Claude" : "Send to Claude",
+  planSectionChanged: (language: "ar" | "en"): string =>
+    language === "ar" ? "تغيّر القسم" : "Section changed",
+  // Fix round 1, I3: loadDocument's PlanResult failure reasons, translated
+  // by reason rather than shown as a swallowed error. Closed table —
+  // plan-panel.ts's planErrorKey() switch is a compile error if a reason
+  // is ever added here without a case there.
+  planErrorForbidden: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "لا تملك صلاحية الوصول إلى هذا الملف."
+      : "You don't have access to this file.",
+  planErrorNotFound: (language: "ar" | "en"): string =>
+    language === "ar" ? "لم يعد هذا الملف موجودًا." : "This file no longer exists.",
+  planErrorTooLarge: (language: "ar" | "en"): string =>
+    language === "ar" ? "هذا الملف كبير جدًا ليُفتح." : "This file is too large to open.",
+  planErrorConflict: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "تغيّر هذا الملف على القرص. أعد فتحه لرؤية أحدث نسخة."
+      : "This file changed on disk. Reopen it to see the latest version.",
+  planErrorMissingBlock: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "لم يعد هذا القسم موجودًا في الملف."
+      : "This section no longer exists in the file.",
+  planErrorIo: (language: "ar" | "en"): string =>
+    language === "ar" ? "تعذّرت قراءة هذا الملف." : "Could not read this file.",
+  // Generic fallback for a rejected promise or plansSend's own reasons —
+  // the async click handlers (save/edit/delete/send/refreshList) have no
+  // more specific detail to translate than "that didn't work".
+  planActionError: (language: "ar" | "en"): string =>
+    language === "ar" ? "حدث خطأ ما. حاول مرة أخرى." : "Something went wrong. Try again.",
+  planSendErrorBusy: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "الوكيل مشغول — حاول مجددًا عندما يصبح جاهزًا"
+      : "Agent busy — try again when idle",
+  planSendErrorApproval: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "الوكيل ينتظر موافقة — أجب عنها في الطرفية أولًا"
+      : "The agent is waiting for an approval — answer it in the terminal first",
+  planSendErrorNoAgent: (language: "ar" | "en"): string =>
+    language === "ar" ? "لا يوجد وكيل يعمل في هذه اللوحة" : "No agent is running in this pane",
+  planSendAnyway: (language: "ar" | "en"): string =>
+    language === "ar" ? "إرسال على أي حال" : "Send anyway",
+  planSendErrorNoComments: (language: "ar" | "en"): string =>
+    language === "ar" ? "لا يوجد شيء في الانتظار لإرساله." : "There is nothing queued to send.",
+  planSendErrorForbidden: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "إرسال التعليقات غير مسموح به هنا."
+      : "Sending comments is not allowed here.",
+  planSendErrorNoPane: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "تعذّر العثور على الجلسة لإرسال التعليقات إليها."
+      : "Could not find the session to send to.",
+  planDraftOrphaned: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "تغيّر القسم المرتبط بهذه المسودة."
+      : "The section this draft was on has changed.",
+  // Task 7b: in-place block editing. The header's own dirty indicator —
+  // shown while the block being edited has a real, unsaved change (an
+  // `input` event fired and the result isn't a no-op against the block's
+  // source) — and the badge shown instead of an immediate reload when
+  // notifyChanged fires for the open document while that edit is still
+  // dirty (plan-panel.ts defers the reload until the edit is saved or
+  // discarded, so it never clobbers text the user is mid-typing).
+  planUnsavedIndicator: (language: "ar" | "en"): string =>
+    language === "ar" ? "غير محفوظ · ⌘S" : "Unsaved · ⌘S",
+  planUpdatedOnDisk: (language: "ar" | "en"): string =>
+    language === "ar" ? "تحدّث على القرص" : "Updated on disk",
+  // The hint under an editing block (D2) — Esc discards the in-progress
+  // edit and exits; ⌘S writes it without exiting.
+  planEditHint: (language: "ar" | "en"): string =>
+    language === "ar" ? "Esc إلغاء · ⌘S لحفظ القسم" : "Esc cancel · ⌘S save block",
+  // The formatting toolbar's own accessible names — B/I/</>/🔗 are the
+  // visible glyphs (same discipline as the existing ×/+ buttons in this
+  // panel); this is what a screen reader says instead.
+  planFormatBold: (language: "ar" | "en"): string => (language === "ar" ? "غامق" : "Bold"),
+  planFormatItalic: (language: "ar" | "en"): string => (language === "ar" ? "مائل" : "Italic"),
+  planFormatCode: (language: "ar" | "en"): string =>
+    language === "ar" ? "كود مضمّن" : "Inline code",
+  planFormatLink: (language: "ar" | "en"): string => (language === "ar" ? "رابط" : "Link"),
+  planLinkUrlPlaceholder: (language: "ar" | "en"): string =>
+    language === "ar" ? "الصق رابطًا…" : "Paste a link…",
+  // writeBlock's conflict/missing-block reasons, from inside an active edit
+  // (distinct from planErrorConflict/planErrorMissingBlock, which cover a
+  // failed *read*): the doc has already been reloaded from the failed
+  // write's own `doc`, and the user's text is kept in a textarea rather
+  // than discarded.
+  planEditConflictNotice: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "تغيّر هذا الملف على القرص — أتريد إعادة تطبيق تعديلك؟"
+      : "Changed on disk — reapply your edit?",
+  // Final fix wave I3: a block save that failed for a reason other than a
+  // conflict — the notice keeps the typed text, with the reason under it.
+  planEditSaveFailed: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "تعذّر حفظ تعديلك — نصّك محفوظ أدناه."
+      : "Couldn't save your edit — your text is kept below.",
+  planApply: (language: "ar" | "en"): string => (language === "ar" ? "تطبيق" : "Apply"),
+  planDiscard: (language: "ar" | "en"): string => (language === "ar" ? "تجاهل" : "Discard"),
+  // Fix round 1, I4: the label above the conflict notice's read-only
+  // preview of what Apply would actually overwrite.
+  planEditConflictCurrent: (language: "ar" | "en"): string =>
+    language === "ar" ? "حاليًا:" : "Currently:",
+  // Apply's own last-resort failure: the reloaded doc has neither the
+  // original block id nor anything left at its old position (fix round 1,
+  // I4: or something of a different kind entirely), so there is nothing
+  // left to write the edit back onto.
+  planEditConflictGone: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "لم يعد هذا القسم موجودًا — تعديلك محفوظ أدناه، لكن لا يمكن حفظه."
+      : "This section is gone — your edit is kept below, but can't be saved.",
+  // S1: relative-time units composed by plan-panel.ts as `${count}${unit}`
+  // — t() takes no interpolation args, so the count/unit split stays here.
+  planRelativeNow: (language: "ar" | "en"): string => (language === "ar" ? "الآن" : "now"),
+  planRelativeMinute: (language: "ar" | "en"): string => (language === "ar" ? "د" : "m"),
+  planRelativeHour: (language: "ar" | "en"): string => (language === "ar" ? "س" : "h"),
+  planRelativeDay: (language: "ar" | "en"): string => (language === "ar" ? "ي" : "d"),
   hotkeyCollision: (combo: string, language: "ar" | "en"): string =>
     language === "ar"
       ? `تعذر تسجيل اختصار ${combo} — يبدو أن تطبيقًا آخر يستخدمه بالفعل.`
@@ -172,6 +1311,12 @@ export const MESSAGES = {
       : "This device already has the maximum amount staged.",
   // A disk-level failure staging the upload (never the dependency's own
   // message or a path — same discipline as voiceTurnFailed).
+  tooManyPanes: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "لا يمكن فتح أكثر من ٨ أجزاء في تبويب واحد."
+      : "A tab can have at most 8 panes.",
+  splitFailed: (language: "ar" | "en"): string =>
+    language === "ar" ? "تعذّر تقسيم الطرفية." : "Could not split the terminal.",
   fileUploadFailed: (language: "ar" | "en"): string =>
     language === "ar" ? "تعذّر حفظ الملف." : "Could not stage the file.",
   // resolve()/readJson()'s one shared failure for every reason a staged
@@ -330,6 +1475,8 @@ export const MESSAGES = {
   dockerNoSelection: (language: "ar" | "en"): string =>
     language === "ar" ? "لم تُحدَّد حاوية" : "No container selected",
   dockerHeading: (language: "ar" | "en"): string => (language === "ar" ? "الحاويات" : "Containers"),
+  terminalLinkConfirm: (url: string, language: "ar" | "en"): string =>
+    language === "ar" ? `فتح هذا الرابط؟\n\n${url}` : `Open this link?\n\n${url}`,
   dockerConfirmStop: (name: string, language: "ar" | "en"): string =>
     language === "ar" ? `إيقاف ${name}؟` : `Stop ${name}?`,
   dockerConfirmRestart: (name: string, language: "ar" | "en"): string =>
@@ -524,6 +1671,76 @@ export const MESSAGES = {
     language === "ar"
       ? "تعذّر حفظ الإعدادات — التفاصيل أدناه."
       : "Couldn't save settings — see below.",
+  // Settings' path fields: the button that opens the native folder or file
+  // picker, and the one refusal it can raise before anything is saved.
+  settingsBrowse: (language: "ar" | "en"): string => (language === "ar" ? "استعراض…" : "Browse…"),
+  settingsBrowseOutsideProject: (project: string, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `اختر مجلدًا داخل المشروع ${project}.`
+      : `Choose a folder inside the ${project} project.`,
+  // Settings → Docker. The checklist offers only containers Settings does
+  // not list yet, and files a container under a project only when its
+  // compose directory is inside that project or the user picked it.
+  settingsDockerFind: (language: "ar" | "en"): string =>
+    language === "ar" ? "+ إضافة من Docker" : "+ Add from Docker",
+  settingsDockerAddManually: (language: "ar" | "en"): string =>
+    language === "ar" ? "إضافة بالاسم" : "Add by name",
+  settingsDockerPickerHint: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "الحاويات الموجودة على هذا الجهاز وغير المضافة بعد. اختر لكل حاوية مشروعها."
+      : "Containers on this machine that aren't in Settings yet. Pick the project each one belongs to.",
+  settingsDockerPickerEmpty: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "كل الحاويات الموجودة على هذا الجهاز مضافة بالفعل."
+      : "Every container on this machine is already in Settings.",
+  settingsDockerChooseProject: (language: "ar" | "en"): string =>
+    language === "ar" ? "اختر مشروعًا…" : "Choose a project…",
+  settingsDockerPickerConfirm: (language: "ar" | "en"): string =>
+    language === "ar" ? "إضافة المحدَّد" : "Add selected",
+  settingsDockerPickerCancel: (language: "ar" | "en"): string =>
+    language === "ar" ? "إلغاء" : "Cancel",
+  settingsDockerNeedsProject: (names: readonly string[], language: "ar" | "en"): string =>
+    language === "ar"
+      ? `اختر مشروعًا لـ ${names.join("، ")}.`
+      : `Choose a project for ${names.join(", ")}.`,
+  settingsUndo: (language: "ar" | "en"): string =>
+    language === "ar" ? "تراجع عن آخر تغيير" : "Undo last change",
+  // The headings over each group of links in Settings' own nav.
+  settingsNavGroup: (
+    group: "app" | "agents" | "projects" | "voice" | "devices",
+    language: "ar" | "en",
+  ): string => {
+    const names = {
+      app: { ar: "التطبيق", en: "App" },
+      agents: { ar: "الوكلاء", en: "Agents" },
+      projects: { ar: "المشاريع", en: "Projects" },
+      voice: { ar: "الصوت", en: "Voice" },
+      devices: { ar: "الأجهزة", en: "Devices" },
+    } as const;
+    return names[group][language];
+  },
+  settingsUnfinishedRow: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "لم يُحفظ بعد: هناك صف ينقصه حقل مطلوب. أكمله ليُحفظ."
+      : "Not saved yet: a row is missing a required value. Fill it in and it saves.",
+  // The few config keys that would read as code if shown as they are. Any
+  // other key is shown unchanged, so this answers undefined for it.
+  settingsFieldCaption: (field: string, language: "ar" | "en"): string | undefined => {
+    const captions: Record<string, { ar: string; en: string }> = {
+      id: { ar: "المعرّف", en: "ID" },
+      args: { ar: "المعطيات", en: "arguments" },
+      configDir: { ar: "مجلد الإعدادات", en: "config directory" },
+      passwordEnv: { ar: "متغيّر كلمة المرور", en: "password variable" },
+      default: { ar: "الافتراضي", en: "Default" },
+    };
+    return Object.hasOwn(captions, field) ? captions[field]?.[language] : undefined;
+  },
+  settingsUndone: (language: "ar" | "en"): string =>
+    language === "ar" ? "تم التراجع عن التغيير." : "Change undone.",
+  settingsSavePaused: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "لم يُحفظ هذا التغيير: تعذّر تحديث هذه الصفحة. أعد فتح الإعدادات."
+      : "This change is not saved: this page could not refresh. Reopen Settings.",
   settingsSaved: (language: "ar" | "en"): string => (language === "ar" ? "تم الحفظ." : "Saved."),
   settingsSavedLive: (language: "ar" | "en"): string =>
     language === "ar" ? "تم الحفظ. التغييرات مفعّلة الآن." : "Saved. Changes are active now.",
@@ -652,7 +1869,7 @@ export const MESSAGES = {
   deleteBlockTitle: (language: "ar" | "en"): string =>
     language === "ar" ? "احذف هذه الكتلة" : "Delete this block",
   prayerHeading: (language: "ar" | "en"): string =>
-    language === "ar" ? "مواقيت الصلاة" : "PRAYER TIMES",
+    language === "ar" ? "مواقيت الصلاة" : "Prayer times",
   prayerShow: (language: "ar" | "en"): string =>
     language === "ar" ? "اعرض الصلاة القادمة في الرأس" : "show next prayer in header",
   prayerLatitude: (language: "ar" | "en"): string => (language === "ar" ? "خط العرض" : "latitude"),
@@ -755,6 +1972,52 @@ export const MESSAGES = {
   tabMenuRename: (language: "ar" | "en"): string => (language === "ar" ? "إعادة تسمية" : "Rename"),
   tabMenuReload: (language: "ar" | "en"): string => (language === "ar" ? "إعادة تحميل" : "Reload"),
   tabMenuClose: (language: "ar" | "en"): string => (language === "ar" ? "إغلاق" : "Close"),
+  // Task 8: the tab menu's fourth item, opening this tab's own plan panel.
+  tabMenuPlans: (language: "ar" | "en"): string => (language === "ar" ? "الخطط" : "Plans"),
+  tabMenuPopOut: (language: "ar" | "en"): string =>
+    language === "ar" ? "فتح في نافذة جديدة" : "Open in new window",
+  tabMenuPopIn: (language: "ar" | "en"): string =>
+    language === "ar" ? "العودة إلى النافذة الرئيسية" : "Return to main window",
+  // The topbar screenshot button, its native menu and its result popover.
+  screenshotButtonLabel: (language: "ar" | "en"): string =>
+    language === "ar" ? "لقطة شاشة" : "Screenshot",
+  screenshotMenuArea: (language: "ar" | "en"): string =>
+    language === "ar" ? "تحديد منطقة" : "Select an area",
+  screenshotMenuWindow: (language: "ar" | "en"): string =>
+    language === "ar" ? "هذه النافذة" : "This window",
+  screenshotMenuScreen: (language: "ar" | "en"): string =>
+    language === "ar" ? "الشاشة كاملة" : "Whole screen",
+  screenshotCopied: (language: "ar" | "en"): string =>
+    language === "ar" ? "نُسخت إلى الحافظة" : "Copied to clipboard",
+  screenshotSaveAs: (language: "ar" | "en"): string =>
+    language === "ar" ? "حفظ باسم…" : "Save as…",
+  screenshotDismiss: (language: "ar" | "en"): string => (language === "ar" ? "إغلاق" : "Dismiss"),
+  screenshotPreviewAlt: (language: "ar" | "en"): string =>
+    language === "ar" ? "معاينة لقطة الشاشة" : "Screenshot preview",
+  screenshotSaved: (name: string, language: "ar" | "en"): string =>
+    language === "ar" ? `تم الحفظ: ${name}` : `Saved ${name}`,
+  screenshotPermission: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "اسمح لجارفيس بتسجيل الشاشة من إعدادات النظام ‏> الخصوصية والأمان ‏> تسجيل الشاشة، ثم أعد المحاولة."
+      : "Allow Jarvis to record the screen in System Settings > Privacy & Security > Screen Recording, then try again.",
+  screenshotBusy: (language: "ar" | "en"): string =>
+    language === "ar" ? "لقطة أخرى قيد التنفيذ." : "Another screenshot is in progress.",
+  screenshotFailed: (detail: string, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `تعذّر التقاط الشاشة: ${detail}`
+      : `Could not take the screenshot: ${detail}`,
+  screenshotSaveFailed: (detail: string, language: "ar" | "en"): string =>
+    language === "ar" ? `تعذّر حفظ اللقطة: ${detail}` : `Could not save the screenshot: ${detail}`,
+  screenshotGone: (language: "ar" | "en"): string =>
+    language === "ar" ? "لم تعد هذه اللقطة متاحة." : "That screenshot is no longer available.",
+  popoutPlaceholderTitle: (language: "ar" | "en"): string =>
+    language === "ar" ? "مفتوح في نافذة أخرى" : "Open in another window",
+  popoutShowWindow: (language: "ar" | "en"): string =>
+    language === "ar" ? "إظهار النافذة" : "Show window",
+  popoutBringBack: (language: "ar" | "en"): string =>
+    language === "ar" ? "إعادته إلى هنا" : "Bring back here",
+  popoutTabMark: (language: "ar" | "en"): string =>
+    language === "ar" ? "مفتوح في نافذة أخرى" : "In another window",
   // Ruling P22: gitChanges() always reads the repository's current working
   // tree, never a per-session snapshot. For a session that has already
   // ended, showing that data under its name would repeat exactly the lie
@@ -863,6 +2126,13 @@ export const MESSAGES = {
   // that it is "running" in a sense Jarvis observed).
   sessionRunningOutsideJarvis: (language: "ar" | "en"): string =>
     language === "ar" ? "قيد التشغيل خارج جارفيس" : "Running outside Jarvis",
+  // An external row whose agent the user typed into one of Jarvis's own
+  // Terminal panes — not a session Jarvis started, but not outside it
+  // either. The chip, and the summary before a transcript is matched.
+  sessionInJarvisTerminal: (language: "ar" | "en"): string =>
+    language === "ar" ? "في طرفية جارفيس" : "in Jarvis terminal",
+  sessionRunningInJarvisTerminal: (language: "ar" | "en"): string =>
+    language === "ar" ? "قيد التشغيل في طرفية جارفيس" : "Running in a Jarvis terminal",
   // Shown when an external row's process was found but no transcript could
   // be matched to it — distinct from sessionNone, which means no session is
   // open at all.
@@ -1758,7 +3028,7 @@ export const MESSAGES = {
   // and its warning is the one sentence in Settings that must never exist in
   // only one language.
   remoteTitle: (language: "ar" | "en"): string =>
-    language === "ar" ? "الوصول عن بُعد" : "REMOTE ACCESS",
+    language === "ar" ? "الوصول عن بُعد" : "Remote access",
   remoteEnabledLabel: (language: "ar" | "en"): string =>
     language === "ar" ? "السماح بالوصول عن بُعد" : "allow remote access",
   remoteState: (enabled: boolean, language: "ar" | "en"): string =>
@@ -1871,8 +3141,8 @@ export const MESSAGES = {
   // above is off — turn it on and Save first.
   remotePairSaveFirst: (language: "ar" | "en"): string =>
     language === "ar"
-      ? "فعّل الوصول عن بُعد واحفظ التغييرات أولًا لإقران جهاز."
-      : "Turn on remote access and save first to pair a device.",
+      ? "فعّل الوصول عن بُعد أولًا لإقران جهاز."
+      : "Turn on remote access first to pair a device.",
   remotePairInstructions: (language: "ar" | "en"): string =>
     language === "ar"
       ? "افتح تطبيق Jarvis على هاتفك وامسح أو الصق هذا الرابط قبل انتهاء صلاحيته."
@@ -2066,6 +3336,18 @@ export const MESSAGES = {
         en: {
           title: "An old sign-in session was reused",
           body: "A sign-in session that had already been renewed was presented again, so that session was ended. Sign in again on your device.",
+        },
+      },
+      // The title stays free of the name: the daemon logs the title of an
+      // alert it queues.
+      "device-joined": {
+        ar: {
+          title: "انضم جهاز عبر Tailscale",
+          body: `انضم ${device.ar} بكلمة مرور المالك. إن لم يكن هذا أنت، ألغِ اقترانه من الإعدادات وغيّر كلمة المرور.`,
+        },
+        en: {
+          title: "A device joined over Tailscale",
+          body: `${device.en} joined with the owner password. If this was not you, revoke it in Settings and change the password.`,
         },
       },
     };
@@ -2422,6 +3704,143 @@ export const MESSAGES = {
       ? "يحتاج المحرر وقاعدة البيانات والعنقود على الهاتف إلى شهادة — احصل على واحدة من Tailscale."
       : "The phone's Editor, Database and Cluster need a certificate — get one from Tailscale.",
 
+  // The "Tailscale access" switch (settings.ts, tailnet-switch.ts). The state
+  // line comes only from RemoteStatus.tailnet.
+  remoteTailnetLabel: (language: "ar" | "en"): string =>
+    language === "ar" ? "الوصول عبر Tailscale" : "Tailscale access",
+  remoteTailnetNote: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "يستطيع أي جهاز على شبكة Tailscale الخاصة بك أن يجرّب كلمة مرور المالك للانضمام إلى هذا الجهاز. المحاولات محدودة، وكل انضمام يطلق تنبيهًا."
+      : "Any device on your Tailscale network can try the owner password to join this machine. Attempts are limited, and each join raises an alert.",
+  remoteTailnetState: (tailnet: RemoteStatus["tailnet"], language: "ar" | "en"): string => {
+    const key = tailnet.kind === "blocked" ? tailnet.reason : tailnet.kind;
+    const text: Record<typeof key, Record<"ar" | "en", string>> = {
+      off: { ar: "متوقف.", en: "Off." },
+      on: {
+        ar: "يعمل. تستطيع أجهزة شبكة Tailscale الانضمام بكلمة مرور المالك.",
+        en: "On. Devices on your Tailscale network can join with the owner password.",
+      },
+      "no-owner-password": {
+        ar: "محجوب: عيّن كلمة مرور للمالك أولًا.",
+        en: "Blocked: set an owner password first.",
+      },
+      "no-certificate": {
+        ar: "محجوب: لا توجد شهادة Tailscale صالحة على هذا الجهاز.",
+        en: "Blocked: this machine has no usable Tailscale certificate.",
+      },
+      "bad-bind": {
+        ar: "محجوب: عنوان الاستماع ليس عنوان Tailscale. أوقف هذا المفتاح ثم شغّله من جديد.",
+        en: "Blocked: the listening address is not a Tailscale address. Turn this switch off and on again.",
+      },
+      funnel: {
+        ar: "متوقف للحماية: تكشف ميزة Funnel في Tailscale أحد منافذ جارفيس على الإنترنت العام، فأُغلق كل استماع. أوقف Funnel، ثم أوقف هذا المفتاح وشغّله من جديد.",
+        en: "Stopped for safety: Tailscale Funnel puts a Jarvis port on the public internet, so every listener is closed. Turn Funnel off, then turn this switch off and on again.",
+      },
+      "relay-missing": {
+        ar: "محجوب: توجيه Tailscale إلى جارفيس غير موجود، فلا يمكن لأي جهاز الانضمام. أوقف هذا المفتاح ثم شغّله لإعادة إنشائه.",
+        en: "Blocked: the Tailscale forward to Jarvis is missing, so no device can join. Turn this switch off and on again to set it up.",
+      },
+      unverified: {
+        ar: "محجوب: لم يتمكن جارفيس بعد من قراءة إعدادات Tailscale للتأكد من أن Funnel لا يكشفه، فلا يمكن لأي جهاز جديد الانضمام. تأكد من أن Tailscale مثبّت ويعمل؛ تُعاد المحاولة كل دقيقة.",
+        en: "Blocked: Jarvis has not yet been able to read Tailscale's settings to confirm Funnel does not expose it, so no new device can join. Check that Tailscale is installed and running; this is retried every minute.",
+      },
+    };
+    return text[key][language];
+  },
+  remoteTailnetRelayLabel: (language: "ar" | "en"): string =>
+    language === "ar" ? "التوجيه عبر Tailscale (relay)" : "Forward through Tailscale (relay)",
+  remoteTailnetRelayNote: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "لجهاز يحجب جداره الناري عنوان Tailscale: يستمع جارفيس على هذا الجهاز فقط ويوجّه Tailscale الاتصالات إليه. يُختار قبل التشغيل. ومع تفعيله يُرفض أي اتصال مباشر بعنوان هذا الجهاز المحلي، ويشمل ذلك الهاتف الموصول بـ USB عبر adb reverse."
+      : "For a machine whose firewall blocks the Tailscale address: Jarvis listens on this machine only and Tailscale forwards to it. Chosen before turning access on. With it on, any direct connection to this machine's loopback address is dropped, including a USB phone using adb reverse.",
+  remoteTailnetBackgroundOff: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "خدمة الخلفية متوقفة، فيتوقف الوصول عبر Tailscale عند إغلاق جارفيس. شغّلها من قسم عام ليبقى هذا الجهاز متاحًا."
+      : "The background service is off, so Tailscale access stops when Jarvis quits. Turn it on under General to keep this machine reachable.",
+  remoteTailnetPairAgain: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "سيحتاج جهاز مقترن إلى الاقتران من جديد: تشغيل هذا المفتاح يغيّر الشهادة أو العنوان الذي يعرفه ذلك الجهاز."
+      : "A paired device will need to pair again: turning this on changes the certificate or the address it knows.",
+  remoteTailnetConfirm: (language: "ar" | "en"): string =>
+    language === "ar" ? "شغّله رغم ذلك" : "Turn on anyway",
+  remoteTailnetCancel: (language: "ar" | "en"): string => (language === "ar" ? "إلغاء" : "Cancel"),
+  remoteTailnetRefused: (
+    reason:
+      | "no-owner-password"
+      | "funnel"
+      | "funnel-unread"
+      | "forward-present"
+      | "no-address"
+      | "relay-failed"
+      | "write-failed",
+    language: "ar" | "en",
+    detail?: string,
+  ): string => {
+    const text = {
+      "no-owner-password": {
+        ar: "عيّن كلمة مرور للمالك قبل تشغيل الوصول عبر Tailscale.",
+        en: "Set an owner password before turning on Tailscale access.",
+      },
+      funnel: {
+        ar: "لم يُشغَّل: تكشف ميزة Funnel في Tailscale أحد منافذ جارفيس على الإنترنت العام. أوقف Funnel ثم حاول من جديد.",
+        en: "Not turned on: Tailscale Funnel puts a Jarvis port on the public internet. Turn Funnel off, then try again.",
+      },
+      "funnel-unread": {
+        ar: "لم يُشغَّل: تعذّرت قراءة إعدادات Tailscale للتأكد من أن Funnel لا يكشف جارفيس. تأكد من أن Tailscale مثبّت ويعمل.",
+        en: "Not turned on: could not read Tailscale's settings to confirm Funnel does not expose Jarvis. Check that Tailscale is installed and running.",
+      },
+      "forward-present": {
+        ar: "لم يُشغَّل: لدى Tailscale توجيه على أحد منافذ جارفيس، وسيتوقف عن العمل لو استمع جارفيس على عنوان Tailscale. اختر التوجيه عبر Tailscale (relay) ثم حاول من جديد.",
+        en: "Not turned on: Tailscale already has a forward on a Jarvis port, and it would stop working if Jarvis listened on the Tailscale address. Choose Forward through Tailscale (relay), then try again.",
+      },
+      "no-address": {
+        ar: "لم يُشغَّل: ليس لهذا الجهاز عنوان Tailscale. اتصل بـ Tailscale أولًا.",
+        en: "Not turned on: this machine has no Tailscale address. Connect Tailscale first.",
+      },
+      "relay-failed": {
+        ar: "لم يُشغَّل: رفض Tailscale إنشاء التوجيه. جرّب الأمر أدناه لمعرفة السبب.",
+        en: "Not turned on: Tailscale refused to create the forward. Try the command below to see why.",
+      },
+      "write-failed": {
+        ar: "تعذّر حفظ الإعدادات.",
+        en: "Could not save the settings.",
+      },
+    } as const;
+    const line = text[reason][language];
+    return detail === undefined ? line : `${line} ${detail}`;
+  },
+  // A failed `off` may only mean there was no forward on that port, so this
+  // does not call it a failure.
+  remoteTailnetForwardLeft: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "الوصول متوقف. لم يؤكد Tailscale إزالة التوجيه؛ إن كان ما زال موجودًا فنفّذ:"
+      : "Access is off. Tailscale did not confirm removing the forward; if it is still there, run:",
+  // The commands then include one that puts a forward back, so "removing" would
+  // be wrong, and a failed restore does mean the forward is not back.
+  remoteTailnetRestoreLeft: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "الوصول متوقف. لم يؤكد Tailscale إعادة توجيهك السابق. لإعادة الأمور كما كانت، نفّذ:"
+      : "Access is off. Tailscale did not confirm putting your earlier forward back. To put things as they were, run:",
+  remoteTailnetNotApplied: (change: "on" | "off", language: "ar" | "en"): string => {
+    const text = {
+      on: {
+        ar: "حُفظ التغيير، لكن تعذّر على جارفيس تطبيقه الآن. إن بقيت الحالة أعلاه غير صحيحة فأعد تشغيل جارفيس.",
+        en: "Saved, but Jarvis could not apply the change just now. Restart Jarvis if the state above stays wrong.",
+      },
+      off: {
+        ar: "حُفظ الإيقاف، لكن تعذّر على جارفيس تطبيقه الآن، فقد يظل هذا الجهاز يقبل الانضمام. أعد تشغيل جارفيس للتأكد.",
+        en: "Saved as off, but Jarvis could not apply the change just now, so this machine may still accept joins. Restart Jarvis to be sure.",
+      },
+    } as const;
+    return text[change][language];
+  },
+  remoteTailnetFailed: (language: "ar" | "en"): string =>
+    language === "ar" ? "تعذّر إتمام التغيير." : "The change could not be made.",
+  remoteTailnetNotRefreshed: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "تم التغيير، لكن تعذّر تحديث هذه الصفحة. أعد فتح الإعدادات لمتابعة التعديل."
+      : "The change was made, but this page could not refresh. Reopen Settings to keep editing.",
+
   // M10 Task 3: the push notification catalogue — the only text a
   // notification's title/body carry, built in the *device's* registered
   // language (never the app's own PRIMARY_LANGUAGE unless that's the
@@ -2438,7 +3857,17 @@ export const MESSAGES = {
     project: string | undefined,
     language: "ar" | "en",
     detail?: { ok: boolean; seconds: number },
+    // Reviews: the PR a review-* push is about — its number always, its
+    // `owner/name` only when notify.ts passed it (includeProjectNames).
+    // Never the comment's own text: this builder is never handed it.
+    pr?: { number: number; repo?: string },
   ): string => {
+    const prLabel =
+      pr === undefined
+        ? language === "ar"
+          ? "طلب دمج"
+          : "a pull request"
+        : `${pr.repo ?? ""}#${pr.number}`;
     switch (kind) {
       case "session-done":
         return language === "ar"
@@ -2483,7 +3912,190 @@ export const MESSAGES = {
         return language === "ar" ? "ردّ جارفيس على رسالتك." : "Jarvis replied to your message.";
       case "call":
         return language === "ar" ? "مكالمة واردة." : "Incoming call.";
+      case "review-comment":
+        return language === "ar"
+          ? `تعليق مراجعة جديد على ${prLabel}.`
+          : `New review comment on ${prLabel}.`;
+      case "review-queued":
+        return language === "ar"
+          ? `تعليق مراجعة على ${prLabel} ينتظر جلسة تستلمه.`
+          : `A review comment on ${prLabel} is waiting for a session.`;
+      case "review-requested":
+        return language === "ar"
+          ? `طُلبت مراجعتك على ${prLabel}.`
+          : `Your review was requested on ${prLabel}.`;
+      case "device-joined":
+        return language === "ar"
+          ? "انضم جهاز جديد إلى جارفيس بكلمة مرور المالك."
+          : "A new device joined Jarvis with the owner password.";
     }
+  },
+  // ── Reviews page (renderer/reviews-view.ts, Task 11) ──────────────────
+  reviewsTitle: (language: "ar" | "en"): string => (language === "ar" ? "المراجعات" : "Reviews"),
+  reviewsSearch: (language: "ar" | "en"): string =>
+    language === "ar" ? "ابحث في طلبات الدمج" : "Search pull requests",
+  reviewsRepoLabel: (language: "ar" | "en"): string =>
+    language === "ar" ? "المستودع" : "Repository",
+  reviewsAllRepos: (language: "ar" | "en"): string =>
+    language === "ar" ? "كل المستودعات" : "All repos",
+  reviewsRoleLabel: (language: "ar" | "en"): string => (language === "ar" ? "الدور" : "Role"),
+  reviewsRoleAll: (language: "ar" | "en"): string =>
+    language === "ar" ? "طلباتي وطلبات المراجعة" : "My PRs + review requests",
+  reviewsRoleMine: (language: "ar" | "en"): string => (language === "ar" ? "طلباتي" : "My PRs"),
+  reviewsRoleRequested: (language: "ar" | "en"): string =>
+    language === "ar" ? "طلبات المراجعة" : "Review requests",
+  reviewsListening: (login: string, time: string, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `يستمع · gh ${login} · آخر فحص ${time}`
+      : `listening · gh ${login} · checked ${time}`,
+  reviewsOff: (language: "ar" | "en"): string =>
+    language === "ar" ? "المراجعات متوقفة من الإعدادات" : "Reviews are off in Settings",
+  reviewsCheckNow: (language: "ar" | "en"): string =>
+    language === "ar" ? "افحص الآن" : "Check now",
+  reviewsColPr: (language: "ar" | "en"): string =>
+    language === "ar" ? "طلب الدمج" : "PULL REQUEST",
+  reviewsColState: (language: "ar" | "en"): string => (language === "ar" ? "الحالة" : "STATE"),
+  reviewsColLast: (language: "ar" | "en"): string => (language === "ar" ? "آخر نشاط" : "LAST"),
+  reviewsEmpty: (language: "ar" | "en"): string =>
+    language === "ar" ? "لا توجد طلبات دمج مفتوحة." : "No open pull requests.",
+  reviewsNoMatch: (language: "ar" | "en"): string =>
+    language === "ar" ? "لا شيء يطابق هذه التصفية." : "Nothing matches this filter.",
+  reviewsPickPr: (language: "ar" | "en"): string =>
+    language === "ar" ? "اختر طلب دمج لعرض تعليقاته." : "Pick a pull request to see its comments.",
+  reviewsStateQueued: (count: number, language: "ar" | "en"): string =>
+    language === "ar" ? `${count} في الانتظار` : `${count} queued`,
+  reviewsStateWaiting: (count: number, language: "ar" | "en"): string =>
+    language === "ar" ? `${count} معلّق` : `${count} waiting`,
+  reviewsStateDelivered: (language: "ar" | "en"): string =>
+    language === "ar" ? "سُلّم" : "delivered",
+  reviewsStateToReview: (language: "ar" | "en"): string =>
+    language === "ar" ? "للمراجعة" : "to review",
+  reviewsStateNone: (language: "ar" | "en"): string =>
+    language === "ar" ? "لا تعليقات" : "no comments",
+  reviewsChipLinked: (label: string, language: "ar" | "en"): string =>
+    language === "ar" ? `مرتبط · ${label}` : `linked · ${label}`,
+  reviewsChipNone: (language: "ar" | "en"): string =>
+    language === "ar" ? "بلا جلسة" : "no session",
+  reviewsChipAmbiguous: (language: "ar" | "en"): string =>
+    language === "ar" ? "اختر تبويبًا" : "pick a tab",
+  reviewsChipRequested: (author: string, language: "ar" | "en"): string =>
+    language === "ar" ? `مطلوب مراجعتك · @${author}` : `review requested · @${author}`,
+  reviewsLinkedAuto: (branch: string, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `ربط تلقائي: نفس المستودع والفرع ${branch}`
+      : `auto-linked: same repo, branch ${branch}`,
+  reviewsLinkedManual: (language: "ar" | "en"): string =>
+    language === "ar" ? "ربطته أنت" : "linked by you",
+  reviewsAmbiguous: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "أكثر من تبويب يطابق طلب الدمج — اختر واحدًا:"
+      : "Several tabs match this PR — pick one:",
+  reviewsPaneFallback: (language: "ar" | "en"): string =>
+    language === "ar" ? "الطرفية" : "Terminal",
+  reviewsOpenTab: (language: "ar" | "en"): string =>
+    language === "ar" ? "افتح التبويب" : "Open tab",
+  reviewsChangeLink: (language: "ar" | "en"): string =>
+    language === "ar" ? "غيّر الربط" : "Change link",
+  reviewsLinkTab: (language: "ar" | "en"): string =>
+    language === "ar" ? "اربط تبويبًا" : "Link a tab",
+  reviewsChooseTab: (language: "ar" | "en"): string =>
+    language === "ar" ? "اختر تبويبًا…" : "Choose a tab…",
+  reviewsUnlink: (language: "ar" | "en"): string => (language === "ar" ? "ألغِ الربط" : "Unlink"),
+  reviewsNoTabs: (language: "ar" | "en"): string =>
+    language === "ar" ? "لا توجد تبويبات طرفية مفتوحة." : "No Terminal tabs are open.",
+  reviewsDeliverNow: (language: "ar" | "en"): string =>
+    language === "ar" ? "سلّم الآن" : "Deliver now",
+  reviewsPostSummary: (language: "ar" | "en"): string =>
+    language === "ar" ? "انشر ملخص الجلسة" : "Post session summary",
+  reviewsOpenGithub: (language: "ar" | "en"): string =>
+    language === "ar" ? "افتح على GitHub" : "Open on GitHub",
+  reviewsAskReview: (language: "ar" | "en"): string =>
+    language === "ar" ? "اطلب المراجعة من الجلسة" : "Ask the session to review",
+  reviewsSendToSession: (language: "ar" | "en"): string =>
+    language === "ar" ? "أرسل إلى الجلسة" : "Send to session",
+  reviewsReply: (language: "ar" | "en"): string => (language === "ar" ? "رد" : "Reply"),
+  reviewsReplyLabel: (language: "ar" | "en"): string =>
+    language === "ar" ? "رد على GitHub" : "Reply on GitHub",
+  reviewsReplyPlaceholder: (login: string, language: "ar" | "en"): string =>
+    language === "ar" ? `رد على GitHub باسم ${login}…` : `Reply on GitHub as ${login}…`,
+  reviewsReplyingTo: (author: string, language: "ar" | "en"): string =>
+    language === "ar" ? `رد على @${author}` : `Replying to @${author}`,
+  reviewsCancel: (language: "ar" | "en"): string => (language === "ar" ? "إلغاء" : "Cancel"),
+  reviewsReplyFailed: (language: "ar" | "en"): string =>
+    language === "ar" ? "لم يُنشر الرد." : "The reply was not posted.",
+  reviewsReplyTooLong: (max: number, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `الرد أطول من الحد المسموح (${max} حرفًا). اختصره ثم أعد الإرسال.`
+      : `The reply is longer than GitHub allows (${max} characters). Shorten it and send again.`,
+  reviewsActionFailed: (language: "ar" | "en"): string =>
+    language === "ar" ? "لم ينجح ذلك. حاول مجددًا." : "That did not work. Try again.",
+  reviewsSent: (language: "ar" | "en"): string =>
+    language === "ar" ? "أُرسل إلى الجلسة." : "Sent to the session.",
+  reviewsNotSent: (reason: string, language: "ar" | "en"): string =>
+    language === "ar" ? `لم يُرسل: ${reason}` : `Not sent: ${reason}`,
+  /** A review request or session summary held by the idle gate: it stays queued. */
+  reviewsInstructionQueued: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "في الانتظار — سيُرسل عندما يتوقف الوكيل"
+      : "Queued — will send when the agent is idle",
+  reviewsRequeued: (language: "ar" | "en"): string =>
+    language === "ar" ? "أُضيف إلى انتظار الجلسة." : "Queued for the session.",
+  reviewsCommentQueued: (time: string, language: "ar" | "en"): string =>
+    language === "ar" ? `في الانتظار ${time}` : `queued ${time}`,
+  reviewsCommentDelivered: (time: string, language: "ar" | "en"): string =>
+    language === "ar" ? `✓ سُلّم ${time}` : `✓ delivered ${time}`,
+  reviewsCommentReplied: (language: "ar" | "en"): string =>
+    language === "ar" ? "تم الرد" : "replied",
+  reviewsCommentHistory: (language: "ar" | "en"): string =>
+    language === "ar" ? "سابق · لم يُرسل" : "earlier · not sent",
+  reviewsCommentSkippedMarker: (language: "ar" | "en"): string =>
+    language === "ar" ? "تم التخطي · علامة Jarvis" : "skipped · Jarvis marker",
+  reviewsYou: (language: "ar" | "en"): string => (language === "ar" ? "أنت" : "you"),
+  reviewsKindIssue: (language: "ar" | "en"): string =>
+    language === "ar" ? "تعليق على الطلب" : "PR comment",
+  reviewsKindReview: (language: "ar" | "en"): string => (language === "ar" ? "مراجعة" : "review"),
+  reviewsSetupNoGh: (language: "ar" | "en"): string =>
+    language === "ar" ? "أداة GitHub (gh) غير مثبتة" : "GitHub CLI (gh) not installed",
+  reviewsSetupNoGhHint: (language: "ar" | "en"): string =>
+    language === "ar" ? "ثبّت gh ثم شغّل gh auth login." : "Install gh, then run gh auth login.",
+  reviewsSetupLoggedOut: (language: "ar" | "en"): string =>
+    language === "ar" ? "gh غير مسجّل الدخول" : "gh not signed in",
+  reviewsSetupLoggedOutHint: (language: "ar" | "en"): string =>
+    language === "ar" ? "شغّل gh auth login في الطرفية." : "Run gh auth login in a terminal.",
+  reviewsSetupChecking: (language: "ar" | "en"): string =>
+    language === "ar" ? "جارٍ فحص gh…" : "Checking gh…",
+  reviewsSetupNote: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "تستخدم المراجعات تسجيل دخول gh. لا يخزّن جارفيس أي رمز."
+      : "Reviews uses your gh login. Jarvis stores no token.",
+  reviewsCheckAgain: (language: "ar" | "en"): string =>
+    language === "ar" ? "افحص مجددًا" : "Check again",
+  /** Why a PR's queued comments are not pasted yet (core's DeliveryWait),
+   *  plus "unsupported": an agent whose idle state Jarvis cannot read. */
+  reviewsWait: (reason: string, language: "ar" | "en"): string => {
+    const labels: Record<string, { ar: string; en: string }> = {
+      "no-link": { en: "no linked tab", ar: "لا يوجد تبويب مرتبط" },
+      ambiguous: { en: "several tabs match — pick one", ar: "أكثر من تبويب مطابق — اختر واحدًا" },
+      "no-agent": { en: "agent not running in this tab", ar: "لا يعمل وكيل في هذا التبويب" },
+      "approval-prompt": {
+        en: "agent is waiting for an approval",
+        ar: "الوكيل بانتظار موافقة",
+      },
+      busy: { en: "agent busy · pastes when idle", ar: "الوكيل مشغول · يُلصق عند التفرغ" },
+      typing: { en: "you are typing · pastes after a pause", ar: "أنت تكتب · يُلصق بعد توقفك" },
+      batching: {
+        en: "collecting comments · pastes shortly",
+        ar: "جارٍ جمع التعليقات · يُلصق قريبًا",
+      },
+      paused: { en: "delivery paused for this tab", ar: "التسليم متوقف لهذا التبويب" },
+      nothing: { en: "nothing queued", ar: "لا شيء في الانتظار" },
+      unsupported: {
+        en: "agent not supported for auto-delivery",
+        ar: "الوكيل غير مدعوم للتسليم التلقائي",
+      },
+    };
+    const label = labels[reason];
+    return label === undefined ? reason : label[language];
   },
   // The only `registered: false` text the laptop ever sends (PushRegisterResult,
   // @jarvis/wire's push.ts) — the phone builds every other registration line
@@ -2494,6 +4106,8 @@ export const MESSAGES = {
       ? "تعذّر تسجيل هذا الجهاز لتلقّي الإشعارات"
       : "This device could not be registered for notifications",
 };
+
+export type MessageKey = keyof typeof MESSAGES;
 
 // NOT the same table as arabicSessionsCount below, even though the two
 // started out identical (that copy-paste is exactly the bug this comment

@@ -126,7 +126,14 @@ function buildPrompt(
           .map((session) => {
             const summary =
               session.summary === "" ? "" : `, summary ${quoteSummary(session.summary)}`;
-            return `${session.id} — project ${session.project}, agent ${session.agentId}, state ${session.state}${summary}`;
+            // The prompt is agent-written text too: quoted and cleaned like the summary.
+            const prompt =
+              session.prompt === undefined
+                ? ""
+                : `, waiting at prompt ${quoteSummary(session.prompt.question)} with options ${session.prompt.options
+                    .map((label, index) => `${index + 1}) ${quoteSummary(label).slice(1, -1)}`)
+                    .join(" ")}`;
+            return `${session.id} — project ${session.project}, agent ${session.agentId}, state ${session.state}${summary}${prompt}`;
           })
           .join("; ");
 

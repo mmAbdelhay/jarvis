@@ -58,6 +58,9 @@ export const DAEMON_PUSHES = {
   requestFavicon: "daemon:requestFavicon",
   sweepIdleViews: "daemon:sweepIdleViews",
   openExternal: "daemon:openExternal",
+  /** To the app whose request it is: move this path to the OS trash. The
+   *  core has already proven it inside a project. Payload: { path }. */
+  trashItem: "daemon:trashItem",
   /** To the one app whose request asked for a restart: relaunch yourself if
    *  a setting only the app reads (hostConfig().suspendTabsAfterMs) changed. */
   restart: "daemon:restart",
@@ -68,9 +71,15 @@ export const DAEMON_PUSHES = {
   /** To the app that asked: no service manager runs this daemon, so it
    *  can't restart itself — the user has to restart jarvisd. */
   restartManual: "daemon:restartManual",
+  /** To every app (and to one attaching while it is held): hold or release
+   *  the OS stay-awake (keep-awake.ts). Payload: { on: boolean }. */
+  stayAwake: "daemon:stayAwake",
   /** notifyDesktop in daemon mode: the app shows it as an OS notification.
    *  Payload: SecurityAlert. */
   alert: "security:alert",
+  /** A plain desktop notice (the Office's raised hand), live only: with no
+   *  app attached it is dropped, never queued. Payload: { title, body }. */
+  notice: "daemon:notice",
 } as const;
 
 /** The only pushes the app may originate through daemon:broadcast. */

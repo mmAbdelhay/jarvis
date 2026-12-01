@@ -9,16 +9,39 @@ import { join } from "node:path";
 // Recorder.stop() rejects with this instead of silently returning a path
 // to a wav that was never written, which previously surfaced as an opaque
 // whisper-cli failure on the *next* step instead of naming the real cause.
-export type RecordingResult = { error?: string };
+// `missing` is the machine-readable marker for "ffmpeg could not be spawned
+// (ENOENT)", so callers never have to match on `error`'s text.
+export type RecordingResult = { error?: string; missing?: true };
+
+/** What Recorder.stop() rejects with; `missing` is true when ffmpeg was not found. */
+export class RecorderError extends Error {
+  readonly missing: boolean;
+  constructor(message: string, missing: boolean) {
+    super(message);
+    this.name = "RecorderError";
+    this.missing = missing;
+  }
+}
+
+/** True for a spawn failure that means the binary does not exist. */
+function isMissingBinary(error: unknown): boolean {
+  return (error as { code?: unknown } | null)?.code === "ENOENT";
+}
 
 export type RecorderDeps = {
   spawnRecorder(outputPath: string): {
-    kill(): void;
+    /** Asks the recording to end; `force` ends it whether it answers or not. */
+    kill(force?: boolean): void;
     done: Promise<RecordingResult>;
   };
   tmpDir: string;
   deleteFile(path: string): Promise<void>;
+  /** Runs `fn` after `ms`; the returned function cancels it. */
+  schedule?(fn: () => void, ms: number): () => void;
 };
+
+/** How long an aborted recording gets to end before it is killed outright. */
+const ABORT_FORCE_MS = 3000;
 
 /**
  * How ffmpeg is asked for the microphone.
@@ -79,13 +102,18 @@ const GRACEFUL_STOP_MS = 3000;
 
 /** The real recorder, for `platform`'s capture framework. A factory rather
  *  than a constant because it now needs to be told which one. */
-export function createRecorderDeps(platform: NodeJS.Platform): RecorderDeps {
+export function createRecorderDeps(
+  platform: NodeJS.Platform,
+  /** Read at every spawn, so a PATH that arrives later (the login shell's) is used. */
+  env?: () => NodeJS.ProcessEnv,
+): RecorderDeps {
+  const currentEnv = (): NodeJS.ProcessEnv => env?.() ?? process.env;
   return {
     tmpDir: tmpdir(),
     spawnRecorder(outputPath: string) {
-      if (platform === "win32") return spawnWindowsRecorder(outputPath);
+      if (platform === "win32") return spawnWindowsRecorder(outputPath, currentEnv);
       const { command, args } = recorderCommand(platform, outputPath);
-      const child = spawn(command, args, { stdio: "ignore" });
+      const child = spawn(command, args, { stdio: "ignore", env: currentEnv() });
 
       // A spawn that fails to start (missing binary, EAGAIN, bad argv) fires
       // an "error" event; without a listener Node throws it as an uncaught
@@ -112,12 +140,13 @@ export function createRecorderDeps(platform: NodeJS.Platform): RecorderDeps {
           const message = error instanceof Error ? error.message : String(error);
           settle({
             error: `Could not start the microphone recorder: ${message}`,
+            ...(isMissingBinary(error) ? { missing: true as const } : {}),
           });
         });
         child.on("close", () => settle({}));
       });
 
-      return { kill: () => child.kill("SIGINT"), done };
+      return { kill: (force) => child.kill(force === true ? "SIGKILL" : "SIGINT"), done };
     },
     deleteFile: (path: string) =>
       unlink(path).then(
@@ -130,32 +159,43 @@ export function createRecorderDeps(platform: NodeJS.Platform): RecorderDeps {
 /** Asks ffmpeg what capture devices exist; empty when it cannot be asked.
  *  Cached after the first answer — the microphone does not change between
  *  utterances, and the listing is a whole ffmpeg start. */
-let dshowDevices: Promise<string[]> | undefined;
-function listDshowDevices(): Promise<string[]> {
+type DshowListing = { devices: string[]; missing: boolean };
+let dshowDevices: Promise<DshowListing> | undefined;
+function listDshowDevices(env: () => NodeJS.ProcessEnv): Promise<DshowListing> {
   if (dshowDevices !== undefined) return dshowDevices;
-  dshowDevices = new Promise((resolve) => {
+  const listing = new Promise<DshowListing>((resolve) => {
     let stderr = "";
     let settled = false;
+    let missing = false;
     const settle = (): void => {
       if (settled) return;
       settled = true;
-      resolve(parseDshowAudioDevices(stderr));
+      resolve({ devices: parseDshowAudioDevices(stderr), missing });
     };
     try {
       const child = spawn(
         "ffmpeg",
         ["-hide_banner", "-list_devices", "true", "-f", "dshow", "-i", "dummy"],
-        { stdio: ["ignore", "ignore", "pipe"] },
+        { stdio: ["ignore", "ignore", "pipe"], env: env() },
       );
       child.stderr?.setEncoding("utf8");
       child.stderr?.on("data", (chunk: string) => (stderr += chunk));
-      child.on("error", settle);
+      child.on("error", (error) => {
+        missing = isMissingBinary(error);
+        settle();
+      });
       child.on("close", settle);
-    } catch {
+    } catch (error) {
+      missing = isMissingBinary(error);
       settle();
     }
   });
-  return dshowDevices;
+  dshowDevices = listing;
+  // An empty or failed answer is not remembered: the next recording asks again.
+  void listing.then((result) => {
+    if (result.devices.length === 0 && dshowDevices === listing) dshowDevices = undefined;
+  });
+  return listing;
 }
 
 /**
@@ -171,8 +211,11 @@ function listDshowDevices(): Promise<string[]> {
  * file exactly as SIGINT does elsewhere; the kill is only the fallback for an
  * ffmpeg that does not answer.
  */
-function spawnWindowsRecorder(outputPath: string): {
-  kill(): void;
+function spawnWindowsRecorder(
+  outputPath: string,
+  env: () => NodeJS.ProcessEnv,
+): {
+  kill(force?: boolean): void;
   done: Promise<RecordingResult>;
 } {
   let child: ReturnType<typeof spawn> | undefined;
@@ -187,7 +230,7 @@ function spawnWindowsRecorder(outputPath: string): {
     };
   });
 
-  void listDshowDevices().then((devices) => {
+  void listDshowDevices(env).then(({ devices, missing }) => {
     if (stopped) {
       settle({ error: "Could not start the microphone recorder: stopped before ffmpeg started" });
       return;
@@ -197,13 +240,17 @@ function spawnWindowsRecorder(outputPath: string): {
       settle({
         error:
           "Could not start the microphone recorder: ffmpeg lists no DirectShow audio device (is ffmpeg installed, and a microphone connected?)",
+        ...(missing ? { missing: true as const } : {}),
       });
       return;
     }
     const { command, args } = recorderCommand("win32", outputPath, first);
-    child = spawn(command, args, { stdio: ["pipe", "ignore", "ignore"] });
+    child = spawn(command, args, { stdio: ["pipe", "ignore", "ignore"], env: env() });
     child.on("error", (error) =>
-      settle({ error: `Could not start the microphone recorder: ${error.message}` }),
+      settle({
+        error: `Could not start the microphone recorder: ${error.message}`,
+        ...(isMissingBinary(error) ? { missing: true as const } : {}),
+      }),
     );
     child.on("close", () => settle({}));
     // Writing `q` to an ffmpeg that has already gone raises EPIPE on stdin;
@@ -212,10 +259,14 @@ function spawnWindowsRecorder(outputPath: string): {
   });
 
   return {
-    kill: () => {
+    kill: (force) => {
       stopped = true;
       const running = child;
       if (running === undefined) return;
+      if (force === true) {
+        running.kill();
+        return;
+      }
       try {
         running.stdin?.write("q\n");
       } catch {
@@ -228,14 +279,22 @@ function spawnWindowsRecorder(outputPath: string): {
   };
 }
 
+function realSchedule(fn: () => void, ms: number): () => void {
+  const timer = setTimeout(fn, ms);
+  timer.unref?.();
+  return () => clearTimeout(timer);
+}
+
 export class Recorder {
   readonly #deps: RecorderDeps;
   #active:
     | {
         path: string;
-        process: { kill(): void; done: Promise<RecordingResult> };
+        process: { kill(force?: boolean): void; done: Promise<RecordingResult> };
       }
     | undefined;
+  /** A process stop() asked to end that has not yet: what abort() must still kill. */
+  #stopping: { kill(force?: boolean): void; done: Promise<RecordingResult> } | undefined;
 
   constructor(deps: RecorderDeps) {
     this.#deps = deps;
@@ -259,9 +318,17 @@ export class Recorder {
     const active = this.#active;
     if (active === undefined) throw new Error("Not recording");
     this.#active = undefined;
-    active.process.kill();
-    const result = await active.process.done;
-    if (result.error !== undefined) throw new Error(result.error);
+    const process = active.process;
+    this.#stopping = process;
+    void process.done.then(
+      () => {
+        if (this.#stopping === process) this.#stopping = undefined;
+      },
+      () => undefined,
+    );
+    process.kill();
+    const result = await process.done;
+    if (result.error !== undefined) throw new RecorderError(result.error, result.missing === true);
     return active.path;
   }
 
@@ -273,10 +340,24 @@ export class Recorder {
   // exits.
   abort(): void {
     const active = this.#active;
-    if (active === undefined) return;
+    if (active === undefined) {
+      // A stop() whose process ignored the first signal: end it for good.
+      const hung = this.#stopping;
+      this.#stopping = undefined;
+      hung?.kill(true);
+      return;
+    }
     this.#active = undefined;
     active.process.kill();
-    void active.process.done.then(() => this.#deps.deleteFile(active.path));
+    let ended = false;
+    const cancel = (this.#deps.schedule ?? realSchedule)(() => {
+      if (!ended) active.process.kill(true);
+    }, ABORT_FORCE_MS);
+    void active.process.done.then(() => {
+      ended = true;
+      cancel();
+      return this.#deps.deleteFile(active.path);
+    });
   }
 
   // Recorder owns the wav file it creates (the path is derived from its

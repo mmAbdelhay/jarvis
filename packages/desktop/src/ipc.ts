@@ -7,11 +7,21 @@ import {
   sessionLabel,
   type AgentConfig,
   type AgentHealth,
+  type AnchoredComment,
   type CommandRunner,
+  type GitBranches,
   type GitChanges,
   type GitFileDiff,
   type GitOutcome,
   type GitProvider,
+  type GitPullRequest,
+  type GitPullResult,
+  type GitPushResult,
+  type GitRemoteOps,
+  type GitWorktreeInfo,
+  type GitWorktrees,
+  type PendingPrompt,
+  type PlanComment,
   type ProviderStatus,
   type Session,
   type SessionChanges,
@@ -21,13 +31,23 @@ import {
   type SystemMetrics,
   type Turn,
 } from "@jarvis/core";
-import { basename, isAbsolute, join, resolve, sep } from "node:path";
+import type { AgentAttachResult } from "./agent-attach.js";
+import type { AgentChatView } from "./agent-chat-doc.js";
+import type { AgentCommandResult, AgentModeResult, AgentStopResult } from "./agent-controls.js";
+import type { DictationFinish, DictationKeep, DictationStart } from "./dictation.js";
+import type { AgentCommandInfo, AgentFileHit, AgentOpenFileResult } from "./agent-suggest.js";
+import type { AgentAnswerResult, AgentSendResult, AgentView } from "./agent-view.js";
+import type { OfficeActivity } from "./office-activity.js";
+import type { OfficeScreen } from "./office-screen.js";
+import type { ScreenshotOutcome, ScreenshotSaveResult } from "./screenshot.js";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type {
   Brain,
   CallKind,
   CollabProject,
   Contact,
   DeviceSignal,
+  ReviewComment,
   Role,
   WorkspaceState,
   WorkspaceTab,
@@ -60,7 +80,15 @@ import type {
 import type { ChatMessageView, ChatSummary, ChatUpdate } from "./core/collab-chat.js";
 import type { TransferView } from "./core/collab-files.js";
 import type { BindChoice, OwnerStatus, RemoteStatus, SetOwnerPasswordResult } from "@jarvis/remote";
-import type { PushRegisterResult, PushRegistration, TerminalPaneInfo } from "@jarvis/wire";
+import type {
+  AttachUploadResult,
+  ClaudeAnswerResult,
+  ClaudeView,
+  PushRegisterResult,
+  PushRegistration,
+  TailnetPeers,
+  TerminalPaneInfo,
+} from "@jarvis/wire";
 import {
   checkPrerequisites,
   installFor,
@@ -73,9 +101,9 @@ import {
   chatUrl,
   eksUpdateKubeconfigArgs,
   loadWorkflows,
-  parseTranscript,
   pathPrefix,
   profileForContext,
+  transcriptSource,
 } from "@jarvis/platform";
 import type {
   ApiFailure,
@@ -105,6 +133,9 @@ import type {
   FaviconStore,
   HeadlampManager,
   InstalledVoice,
+  PlanDoc,
+  PlanList,
+  PlanResult,
   ShellManager,
   Workflow,
   WorkflowsConfig,
@@ -113,10 +144,24 @@ import { MAX_PINNED } from "@jarvis/platform";
 import { resolveDirectory } from "./completion-source.js";
 import type { CompletionSource } from "./completion-source.js";
 import type { JarvisConfig, TerminalConfig } from "./config.js";
+import type { AwakePatch, AwakeStatus } from "./keep-awake.js";
+import type { MachineTarget, MachineViewState } from "./machine-views.js";
 import type { ChangeResult, DaemonStatus } from "./daemon/mode.js";
 import { MESSAGES } from "./messages.js";
+import type { SnippetLanguage } from "@jarvis/platform";
+import type { RunningCounts, UpdateState } from "./updater.js";
+import type { UsageHistory } from "./usage-history.js";
+import type { TailnetSwitchResult } from "./tailnet-switch.js";
 import type { TailscaleCertResult } from "./tailscale-cert.js";
 import type { IpLocateResult } from "./ip-locate.js";
+import type { OpenResult } from "./popout.js";
+import type { PopoutTerminalState } from "./popout-state.js";
+import type {
+  DeliveryOutcome,
+  ReviewListItem,
+  ReviewStatus,
+  ReviewThread,
+} from "./review-service.js";
 import {
   isCleanScalar,
   prepareRemoteApiRequest,
@@ -170,6 +215,15 @@ export type IpcChannels = {
   // `chunk` (ruling 10) — see ShellOutput.
   "terminal:data": { paneKey: string; chunk: string; offset: number };
   "terminal:exit": { paneKey: string; code: number };
+  // Another device split or closed a pane of a terminal tab; the laptop's
+  // own layout follows. Keyed by tab id.
+  "terminal:layout": TerminalLayoutChange;
+  // The phone's chat view of a pane (claude-view.ts): "look again", keyed
+  // by pane and throttled per pane. The key is the whole payload.
+  "terminal:claudeViewChanged": { paneKey: string };
+  // The Office's activity changed (office-activity.ts). No content: the
+  // renderer asks office:activity again.
+  "office:changed": Record<string, never>;
 };
 
 /**
@@ -185,6 +239,18 @@ export const PROVIDER_HEALTH_INTERVAL_MS = 300_000;
 // already localised in the main process, because the renderer has no access
 // to the user's configured language and must never build user-facing strings
 // of its own (Global Constraints: one bilingual message lane).
+/** The push behind `terminal:layout`: a remote device split or closed a pane
+ *  of terminal tab `tabId`. `paneKey` is the full "<tabId>:<paneId>" shell
+ *  key. `from`, when present, is the pane key the new pane sits next to;
+ *  absent means after the tab's last pane. Emitted for remote-origin
+ *  changes only. */
+export type TerminalLayoutChange = {
+  tabId: string;
+  change: "split" | "close";
+  paneKey: string;
+  from?: string;
+};
+
 export type GitViewResult<T> =
   | { ok: true; value: T }
   | { ok: false; text: string; language: "ar" | "en" };
@@ -196,6 +262,10 @@ export type ChangesView = {
   session: {
     id: string;
     project: string;
+    /** The configured project's key, when the session has one — what a
+     *  Workspace tab is opened under (a pull request, from this view).
+     *  Absent for a session in no configured project. */
+    projectKey?: string;
     projectPath: string;
     agentId: string;
     lastActivityAt: number;
@@ -216,10 +286,24 @@ export type GitHandlers = {
   fileDiff(sessionId: string, path: string): Promise<GitViewResult<GitFileDiff>>;
   setStaged(sessionId: string, path: string, staged: boolean): Promise<GitViewResult<null>>;
   commit(sessionId: string, message: string): Promise<GitViewResult<null>>;
+  branches(sessionId: string): Promise<GitViewResult<GitBranches>>;
+  switchBranch(sessionId: string, name: string, create: boolean): Promise<GitViewResult<null>>;
+  pull(sessionId: string): Promise<GitViewResult<GitPullResult>>;
+  push(sessionId: string): Promise<GitViewResult<GitPushResult>>;
+  pullRequest(sessionId: string): Promise<GitViewResult<GitPullRequest>>;
+  worktree(sessionId: string): Promise<GitViewResult<GitWorktreeInfo | null>>;
+  mergeWorktree(sessionId: string): Promise<GitViewResult<{ into: string }>>;
+  removeWorktree(sessionId: string): Promise<GitViewResult<null>>;
 };
 
 export type GitHandlerDeps = {
   git: GitProvider;
+  /** Branches, pull, push and pull requests. Absent, each answers with a
+   *  failure rather than throwing — a wiring without network git. */
+  remote?: GitRemoteOps | undefined;
+  /** A session's own worktree: what it is of, merging back, removing it.
+   *  Absent, each answers with a failure. */
+  worktrees?: GitWorktrees | undefined;
   sessions: { get(id: string): Session | undefined };
   /** The user's configured primary language, used for every failure string. */
   language: "ar" | "en";
@@ -321,6 +405,9 @@ export function createGitHandlers(deps: GitHandlerDeps): GitHandlers {
             // in the renderer: this view names one repository, and a
             // session with no configured project still has a directory.
             project: sessionLabel(session),
+            ...(session.project !== null && session.project !== ""
+              ? { projectKey: session.project }
+              : {}),
             projectPath: session.projectPath,
             agentId: session.agentId,
             lastActivityAt: session.lastActivityAt,
@@ -370,7 +457,102 @@ export function createGitHandlers(deps: GitHandlerDeps): GitHandlers {
         return { ok: true, value: null };
       });
     },
+
+    async branches(sessionId) {
+      if (!isString(sessionId)) return invalid();
+      return remoteCall(sessionId, false, (remote, repo) => remote.branches(repo));
+    },
+
+    async switchBranch(sessionId, name, create) {
+      if (!isString(sessionId) || !isString(name) || !isBoolean(create)) return invalid();
+      return remoteCall(sessionId, true, (remote, repo) => remote.switchBranch(repo, name, create));
+    },
+
+    async pull(sessionId) {
+      if (!isString(sessionId)) return invalid();
+      return remoteCall(sessionId, true, (remote, repo) => remote.pull(repo));
+    },
+
+    async push(sessionId) {
+      if (!isString(sessionId)) return invalid();
+      return remoteCall(sessionId, true, (remote, repo) => remote.push(repo));
+    },
+
+    async pullRequest(sessionId) {
+      if (!isString(sessionId)) return invalid();
+      return remoteCall(sessionId, true, (remote, repo) => remote.pullRequest(repo));
+    },
+
+    async worktree(sessionId) {
+      if (!isString(sessionId)) return invalid();
+      return worktreeCall(sessionId, false, (ops, path) => ops.info(path));
+    },
+
+    async mergeWorktree(sessionId) {
+      if (!isString(sessionId)) return invalid();
+      return worktreeCall(sessionId, true, (ops, path) => ops.mergeBack(path));
+    },
+
+    async removeWorktree(sessionId) {
+      if (!isString(sessionId)) return invalid();
+      const session = repoFor(sessionId);
+      // The agent's own working directory: removing it under a live agent
+      // would pull the floor out from under every command it runs next.
+      if (
+        session !== undefined &&
+        (session.state === "starting" || session.state === "running" || session.state === "waiting")
+      ) {
+        return fail(MESSAGES.worktreeInUse(deps.language));
+      }
+      return worktreeCall(sessionId, true, (ops, path) => ops.remove(path));
+    },
   };
+
+  /** One GitWorktrees call for a session's directory — the same queue and
+   *  refresh rules as remoteCall. */
+  async function worktreeCall<T>(
+    sessionId: string,
+    mutates: boolean,
+    run: (ops: GitWorktrees, path: string) => Promise<GitOutcome<T>>,
+  ): Promise<GitViewResult<T>> {
+    const session = repoFor(sessionId);
+    if (session === undefined) return fail(MESSAGES.unknownSession(sessionId, deps.language));
+    const ops = deps.worktrees;
+    if (ops === undefined) {
+      return fail(gitFailureText({ code: "failed", detail: "not available" }, deps.language));
+    }
+    const task = async (): Promise<GitViewResult<T>> => {
+      const outcome = await callGit(() => run(ops, session.projectPath));
+      if (!outcome.ok) return fail(gitFailureText(outcome.error, deps.language));
+      if (mutates) await deps.refresh();
+      return { ok: true, value: outcome.value };
+    };
+    return mutates ? enqueue(session.projectPath, task) : task();
+  }
+
+  /** One GitRemoteOps call for a session's repository. A call that changes
+   *  the repository waits its turn in the same per-repo queue staging and
+   *  committing use — a switch must never land between a stage and its
+   *  commit — and refreshes the change counts after. A read does neither. */
+  async function remoteCall<T>(
+    sessionId: string,
+    mutates: boolean,
+    run: (remote: GitRemoteOps, repoPath: string) => Promise<GitOutcome<T>>,
+  ): Promise<GitViewResult<T>> {
+    const session = repoFor(sessionId);
+    if (session === undefined) return fail(MESSAGES.unknownSession(sessionId, deps.language));
+    const remote = deps.remote;
+    if (remote === undefined) {
+      return fail(gitFailureText({ code: "failed", detail: "not available" }, deps.language));
+    }
+    const task = async (): Promise<GitViewResult<T>> => {
+      const outcome = await callGit(() => run(remote, session.projectPath));
+      if (!outcome.ok) return fail(gitFailureText(outcome.error, deps.language));
+      if (mutates) await deps.refresh();
+      return { ok: true, value: outcome.value };
+    };
+    return mutates ? enqueue(session.projectPath, task) : task();
+  }
 }
 
 /**
@@ -466,6 +648,25 @@ export type RendererApi = {
   gitDiff(sessionId: string, path: string): Promise<GitViewResult<GitFileDiff>>;
   gitSetStaged(sessionId: string, path: string, staged: boolean): Promise<GitViewResult<null>>;
   gitCommit(sessionId: string, message: string): Promise<GitViewResult<null>>;
+  /** The Changes view's branch picker: every local branch and which one
+   *  is checked out. */
+  gitBranches(sessionId: string): Promise<GitViewResult<GitBranches>>;
+  /** Checks out `name` in the session's repository, creating it first
+   *  when `create`. */
+  gitSwitchBranch(sessionId: string, name: string, create: boolean): Promise<GitViewResult<null>>;
+  /** Fast-forward-only pull of the current branch. */
+  gitPull(sessionId: string): Promise<GitViewResult<GitPullResult>>;
+  /** Pushes the current branch, setting its upstream the first time. */
+  gitPush(sessionId: string): Promise<GitViewResult<GitPushResult>>;
+  /** The current branch's open pull request, or a new one. */
+  gitPullRequest(sessionId: string): Promise<GitViewResult<GitPullRequest>>;
+  /** What the session's directory is a worktree of; null for a main
+   *  checkout. */
+  gitWorktree(sessionId: string): Promise<GitViewResult<GitWorktreeInfo | null>>;
+  /** Merges the session's worktree branch into the main checkout. */
+  gitMergeWorktree(sessionId: string): Promise<GitViewResult<{ into: string }>>;
+  /** Removes the session's worktree, keeping its branch. */
+  gitRemoveWorktree(sessionId: string): Promise<GitViewResult<null>>;
   onChangeCounts(cb: (changes: SessionChanges[]) => void): void;
   // A session's live output, chunk by chunk, for every session at once —
   // the Session view keeps only the one it is showing. Paired with
@@ -498,11 +699,15 @@ export type RendererApi = {
   /** Continues a past session in a Workspace Terminal tab, rooted where the
    *  session ran. `selectedProject` is the project the tab hangs on when the
    *  session's own directory belongs to none. Resolves with the project the
-   *  tab landed under, so the view can follow it. */
+   *  tab landed under, so the view can follow it, and the new tab's id, so a
+   *  phone can open that terminal. */
   resumeSession(
     sessionId: string,
     selectedProject: string,
-  ): Promise<{ ok: boolean; text?: string; project?: string; language: "ar" | "en" }>;
+  ): Promise<
+    | { ok: true; project: string; tabId: string; language: "ar" | "en" }
+    | { ok: false; text: string; language: "ar" | "en" }
+  >;
   /**
    * Raw keystrokes for one session's terminal, written to its pty exactly
    * as given — including control bytes (Ctrl-C, arrows, Escape). This is
@@ -510,6 +715,14 @@ export type RendererApi = {
    * message" path, because the agent's own terminal UI owns the input line.
    */
   sendSessionInput(sessionId: string, data: string): Promise<void>;
+  /** What the session is sitting at, read from its own output — the
+   *  agent's question and its choices — or null when it is at no prompt
+   *  this can read. */
+  sessionPrompt(sessionId: string): Promise<PendingPrompt | null>;
+  /** Chooses option `index` of the session's current prompt. `label` is
+   *  the option as it was shown; the prompt is read again first, and a
+   *  prompt that is gone or changed is refused rather than typed into. */
+  answerSession(sessionId: string, index: number, label: string): Promise<SessionAnswerResult>;
   /**
    * The terminal pane's new size in character cells. A terminal UI lays
    * itself out from this, so it is sent whenever the pane is measured or
@@ -531,6 +744,26 @@ export type RendererApi = {
    * it is never wired to a timer, a focus event, or a route change.
    */
   refreshProviders(): Promise<void>;
+  /** The Dashboard's usage charts: each account's capacity over the last
+   *  day, and sessions started per day over the last two weeks. Free — it
+   *  reads only what was already recorded. */
+  usageHistory(): Promise<UsageHistory>;
+  /** The updater (updater.ts). Each resolves with the state after the
+   *  call; every change along the way also arrives on onUpdateState. A call
+   *  made while another operation is in flight changes nothing. */
+  updateCheck(): Promise<UpdateState>;
+  /** Downloads and verifies the available release; resolves when it is
+   *  ready, cancelled or failed. */
+  updateDownload(): Promise<UpdateState>;
+  /** Aborts a download in flight; nothing otherwise. */
+  updateCancel(): Promise<UpdateState>;
+  /** What a restart would end: live terminal panes and live agent sessions. */
+  updateCounts(): Promise<RunningCounts>;
+  /** From "ready" only: swaps the app in and quits (macOS, Linux AppImage),
+   *  or opens the installer (Windows). */
+  updateInstall(): Promise<UpdateState>;
+  /** Returns the unsubscribe. */
+  onUpdateState(cb: (state: UpdateState) => void): () => void;
   // Workspace. Every call is fire-and-forget: the authoritative state comes
   // back on workspace:update, so the renderer never keeps a second copy it
   // would have to reconcile.
@@ -569,13 +802,17 @@ export type RendererApi = {
   /** A tab's DevTools closed without the renderer asking: the user closed
    *  their undocked window. */
   onDevToolsClosed(cb: (tabId: string) => void): void;
-  /** Pops a chip's native Rename/Reload/Close menu at (x, y) — the click's
-   *  own clientX/clientY. Reload and Close run in main directly; Rename
-   *  arrives back on onTabRename so the renderer's own inline input opens. */
+  /** Pops a chip's native Rename/Reload/Close/Plans menu at (x, y) — the
+   *  click's own clientX/clientY. Reload and Close run in main directly;
+   *  Rename arrives back on onTabRename so the renderer's own inline input
+   *  opens, and Plans arrives back on onTabPlans (Task 8) so the renderer
+   *  toggles that tab's own plan panel — main knows only which tab, never
+   *  whether the panel is open. */
   tabMenu(tabId: string, x: number, y: number): Promise<void>;
   onTabRename(cb: (tabId: string) => void): void;
   /** A key a focused native view swallowed that the renderer handles (see hosted-keys.ts). */
   onHostKey(cb: (key: HostKey) => void): void;
+  onTabPlans(cb: (tabId: string) => void): void;
   /** Called by showView on EVERY route change, not only when entering the
    *  Workspace — a view left visible floats over whatever route follows. */
   setWorkspaceVisible(visible: boolean): Promise<void>;
@@ -633,9 +870,9 @@ export type RendererApi = {
    *  for a project that declares none, and for Personal. */
   chatNames(project: string): Promise<string[]>;
   /** Opens a terminal tab for `project` and starts its shell. The new tab
-   *  arrives through the ordinary workspace:update, so nothing is returned
-   *  but success or a localised failure. */
-  openTerminal(project: string, directory?: string): Promise<GitViewResult<void>>;
+   *  arrives through the ordinary workspace:update; the value is its id
+   *  (Reviews' "Run gh auth login" types into it), or a localised failure. */
+  openTerminal(project: string, directory?: string): Promise<GitViewResult<string>>;
   /** Suggestions for what is typed at `paneKey`'s prompt, best first. Each
    *  one is a whole replacement line. `path` is the pane's own live
    *  directory — the same OSC 7 report `terminalChips` takes — and is used
@@ -657,7 +894,7 @@ export type RendererApi = {
   dockerRestart(project: string, container: string): Promise<GitViewResult<void>>;
   dockerComposeUp(project: string): Promise<GitViewResult<void>>;
   dockerComposeDown(project: string): Promise<GitViewResult<void>>;
-  dockerShell(project: string, container: string): Promise<GitViewResult<void>>;
+  dockerShell(project: string, container: string): Promise<GitViewResult<string>>;
   /** Starts (or restarts, if the tab was already following a different
    *  container) a `docker logs -f` for `container`, streamed to `onDockerLog`
    *  tagged with `tabId`. */
@@ -680,6 +917,23 @@ export type RendererApi = {
    *  dialog: the renderer fires this and forgets it, exactly as it already
    *  does for the file listing. */
   openTerminalFile(paneKey: string, path: string): Promise<GitViewResult<void>>;
+  /** A folder chosen in that sidebar, opened in the pane's project's Editor
+   *  — see TerminalHandlers.openFolder. Never rejects and never shows a
+   *  dialog, same as `openTerminalFile`. */
+  openTerminalFolder(paneKey: string, path: string): Promise<GitViewResult<void>>;
+  /** A new, empty file or folder named `name` inside `parentPath`, from the
+   *  file sidebar — see TerminalHandlers.createEntry. */
+  createTerminalEntry(
+    paneKey: string,
+    parentPath: string,
+    name: string,
+    kind: EntryKind,
+  ): Promise<FileOpResult>;
+  /** `path` renamed to `newName` in the same folder — see
+   *  TerminalHandlers.renameEntry. */
+  renameTerminalEntry(paneKey: string, path: string, newName: string): Promise<FileOpResult>;
+  /** `path` moved to the OS trash — see TerminalHandlers.trashEntry. */
+  trashTerminalEntry(paneKey: string, path: string): Promise<FileOpResult>;
   /** What the renderer needs to know about how terminals behave. Read once
    *  per pane; a change to jarvis.yaml takes effect on restart, like every
    *  other terminal setting. */
@@ -693,6 +947,9 @@ export type RendererApi = {
      *  because it is a memory setting, not a terminal-behaviour one — but it
      *  rides this payload because this is the one the panes already read. */
     scrollback: number;
+    /** `terminal.fontSize`. The one field here that applies without a
+     *  restart — see renderer/terminal-font.ts. */
+    fontSize: number;
   }>;
   /** Every saved workflow the ⌘P palette's "Run workflow…" can offer for
    *  `project` — see TerminalHandlers.workflows above. */
@@ -749,8 +1006,13 @@ export type RendererApi = {
    *  rather than by guessing what it sounds like. */
   previewVoice(name: string, language: "ar" | "en"): Promise<void>;
   /** Opens a native file picker. Returns the chosen paths, or [] if the user
-   *  cancelled — cancelling is not a failure. */
-  pickFiles(options?: { multiple?: boolean }): Promise<string[]>;
+   *  cancelled — cancelling is not a failure. `directory` picks one folder
+   *  instead; `defaultPath` is where the dialog opens. */
+  pickFiles(options?: {
+    multiple?: boolean;
+    directory?: boolean;
+    defaultPath?: string;
+  }): Promise<string[]>;
   /** Reads a JSON file the user picked, for importing a collection. */
   readJsonFile(path: string): Promise<GitViewResult<unknown>>;
   /** Decodes a file this same device already staged with `remote:
@@ -766,6 +1028,8 @@ export type RendererApi = {
     project: string,
     request: Record<string, unknown>,
     variables: Record<string, string>,
+    /** Absent is cURL — what every caller meant before there was a choice. */
+    language?: SnippetLanguage,
   ): Promise<GitViewResult<string>>;
   createApiRequest(
     project: string,
@@ -807,6 +1071,8 @@ export type RendererApi = {
    *  "<tabId>:<paneId>" for every pane split off it. */
   onTerminalData(cb: (paneKey: string, chunk: string) => void): void;
   onTerminalExit(cb: (paneKey: string, code: number) => void): void;
+  /** Another device split or closed a pane of a terminal tab. */
+  onTerminalLayout(cb: (change: TerminalLayoutChange) => void): void;
   /**
    * A cursor onto one pane's retained output — the same shape and purpose
    * as sessionSnapshot, for a Terminal pane instead of a session. Exists
@@ -815,6 +1081,77 @@ export type RendererApi = {
    * subscribes, so it never needs this either.
    */
   terminalSnapshot(paneKey: string): Promise<StreamSnapshot>;
+  /** The phone's chat view of a pane running Claude Code: transcript turns
+   *  plus the prompt, mode and spinner on its screen; `none` otherwise. */
+  terminalClaudeView(paneKey: string): Promise<ClaudeView>;
+  /** Chooses option `index` of the prompt on the pane's screen. `label` is
+   *  the option as it was shown; the screen is read again first, and a
+   *  prompt that is gone or changed is refused rather than typed into. */
+  terminalAnswer(paneKey: string, index: number, label: string): Promise<ClaudeAnswerResult>;
+  /** Copies a file this device staged with remote:uploadFile into the
+   *  pane's project (`.jarvis/uploads/`), answering its path relative to
+   *  there. A phone's call only: a desktop origin is refused. */
+  terminalAttachUpload(paneKey: string, fileId: string): Promise<AttachUploadResult>;
+  /** The desktop's Chat view of a pane running Claude Code, Copilot or
+   *  Codex: the session's recent turns plus the prompt and spinner on its
+   *  screen; `none` when no agent runs there. Never carries prompt keys. */
+  terminalAgentView(paneKey: string): Promise<AgentView>;
+  /** Chooses option `index` of the pane's prompt; the screen is read again
+   *  first and a prompt that is gone or changed is refused. */
+  terminalAgentAnswer(paneKey: string, index: number, label: string): Promise<AgentAnswerResult>;
+  /** Types `text` into the agent in the pane as one bracketed paste and an
+   *  Enter. Refused with `gone` when no agent runs there (never a plain
+   *  shell), `prompt` at a menu, `invalid` for empty or over-long text. */
+  terminalAgentSend(paneKey: string, text: string): Promise<AgentSendResult>;
+  /** The Chat view's document: the latest page of items (or the page before
+   *  `request.before`, an opaque cursor), the side panel's data, the prompt
+   *  labels (never keys) and which controls this vendor has. */
+  terminalAgentChat(paneKey: string, request?: { before?: string }): Promise<AgentChatView>;
+  /** One Esc, only when the agent is busy and no menu is up. */
+  terminalAgentStop(paneKey: string): Promise<AgentStopResult>;
+  /** Claude only: Shift+Tab until the screen shows `mode`, at most 5 presses. */
+  terminalAgentMode(paneKey: string, mode: string): Promise<AgentModeResult>;
+  /** An allow-listed slash command (`/model sonnet`), refused while busy. */
+  terminalAgentCommand(paneKey: string, command: string): Promise<AgentCommandResult>;
+  /** The `/` list: built-ins plus custom command and skill names. */
+  terminalAgentCommands(paneKey: string): Promise<{ commands: AgentCommandInfo[] }>;
+  /** The `@` list: at most 30 project files matching `query`. */
+  terminalAgentFiles(paneKey: string, query: string): Promise<{ files: AgentFileHit[] }>;
+  /** Stores pasted or dropped bytes privately and answers the path to send. */
+  terminalAgentAttach(
+    paneKey: string,
+    file: { name: string; bytes: Uint8Array },
+  ): Promise<AgentAttachResult>;
+  /** Opens an edited file in the editor, inside the pane's project only. */
+  terminalAgentOpenFile(paneKey: string, path: string): Promise<AgentOpenFileResult>;
+  /** Starts the microphone for the pane's chat composer. One at a time, and
+   *  never while the voice turn records. Answers the id every later call needs. */
+  terminalDictateStart(paneKey: string): Promise<DictationStart>;
+  /** Renews the lease (every 5 s); without it the recording stops after 15 s. */
+  terminalDictateKeep(id: string): Promise<DictationKeep>;
+  /** Stops and transcribes: the text, for the composer. Never sends it. */
+  terminalDictateFinish(id: string): Promise<DictationFinish>;
+  terminalDictateCancel(id: string): Promise<{ ok: boolean }>;
+  onTerminalClaudeViewChanged(cb: (payload: { paneKey: string }) => void): void;
+  /** What each agent pane and Jarvis session is doing, for the Office:
+   *  state, question, what it is doing. Desktop only. */
+  officeActivity(): Promise<OfficeActivity>;
+  /** Tells main which tabs and session this window shows, so a hand raised
+   *  for one of them is not announced. Desktop only. */
+  officeViewing(keys: string[]): Promise<void>;
+  /** What a terminal tab, pane or session shows right now (its last rows),
+   *  for the hover card. Read-only; desktop only. */
+  officeScreen(target: { type: "tab" | "pane" | "session"; id: string }): Promise<OfficeScreen>;
+  /** A JPEG data URL still of a hosted page, or undefined. Main window only. */
+  officePageShot(tabId: string): Promise<string | undefined>;
+  /** Pops the native screenshot menu at x,y (CSS pixels); the outcome of
+   *  the chosen capture arrives on onScreenshotResult. Desktop only. */
+  showScreenshotMenu(x: number, y: number): Promise<void>;
+  /** Saves the held screenshot named by `id` (never a path or bytes) through
+   *  the native save dialog. Desktop only. */
+  saveScreenshot(id: string): Promise<ScreenshotSaveResult>;
+  onScreenshotResult(cb: (outcome: ScreenshotOutcome) => void): void;
+  onOfficeChanged(cb: () => void): void;
   /** Starts a second shell in the same tab and the same directory, for a
    *  pane the renderer has just split off. */
   splitTerminal(tabId: string, paneId: string): Promise<void>;
@@ -1038,6 +1375,10 @@ export type RendererApi = {
    *  click calls this exact same channel — `tailscale cert` renews an
    *  existing name in place. */
   tailscaleCert(): Promise<TailscaleCertResult>;
+  /** Turns Tailscale access on or off (tailnet-switch.ts). Desktop-only by
+   *  policy. */
+  tailnetEnable(options: { relay: boolean }): Promise<TailnetSwitchResult>;
+  tailnetDisable(): Promise<TailnetSwitchResult>;
   /** Phase 1: opens the browser client in the system browser (never inside
    *  Jarvis) — the pairing link while a pairing window is open, otherwise
    *  the root. Takes no URL: main reads it from the bridge's own status.
@@ -1047,6 +1388,171 @@ export type RendererApi = {
    *  notifier to weigh a push against — desktop-only, and never the
    *  command that ran. */
   reportCommandFinished(paneKey: string, seconds: number, ok: boolean): Promise<void>;
+  /** Every plan surface for `paneKey`'s pane: `session` is the plan a
+   *  session's own transcript last named for its project (if any),
+   *  `planMode` is Claude Code's own plan-mode scratch files, `repo` is
+   *  `docs/superpowers/{specs,plans}` under whatever directory `cwd`
+   *  resolves to. `cwd` is honoured only when it names a directory that
+   *  currently exists; the pane's own recorded start directory is the
+   *  fallback, so the renderer never has to track one of its own. */
+  plansList(paneKey: string, cwd?: string): Promise<PlanList>;
+  /** One plan file's parsed blocks, guarded the same way every plan read
+   *  is (dispatch.ts): a path outside the allowed plan directories comes
+   *  back `forbidden`. */
+  plansRead(path: string): Promise<PlanResult<PlanDoc>>;
+  /** Replaces one block's own source text. Refused with `conflict`
+   *  (carrying the file's current `doc` so the caller can rebase) on a
+   *  stale `baseMtimeMs` — the same optimistic-write discipline every
+   *  other editable panel in this app already follows. */
+  plansWriteBlock(
+    path: string,
+    blockId: string,
+    source: string,
+    baseMtimeMs: number,
+  ): Promise<PlanResult<PlanDoc>>;
+  /** Every comment on `path`, anchored against a fresh read of the plan —
+   *  a comment whose block moved or was removed comes back `orphaned`
+   *  rather than dropped. A forbidden path (outside the allowed plan
+   *  directories) returns `[]` — nothing stored under it is ever shown.
+   *  An allowed path whose file cannot currently be read (missing, too
+   *  large, an IO error) still returns whatever comments are on record
+   *  for it, all orphaned, never an error — the terminal chip row's own
+   *  "absent, never wrong" posture, applied to comments instead of git
+   *  status. */
+  plansComments(path: string): Promise<AnchoredComment[]>;
+  /** Adds one comment anchored to `blockId`, `quote` copied from the
+   *  plan's own rendered text (used only as a fallback anchor if
+   *  `blockId` no longer matches a block). */
+  plansAddComment(path: string, blockId: string, quote: string, body: string): Promise<PlanComment>;
+  /** Edits a comment's own body; `undefined` for an id that no longer
+   *  exists. Re-queues the comment for `plansSend` — editing a comment
+   *  that was already sent clears its own `sentAt`. */
+  plansUpdateComment(id: string, body: string): Promise<PlanComment | undefined>;
+  plansDeleteComment(id: string): Promise<boolean>;
+  /** Formats every named comment id still on `path` (an id for another
+   *  file, or one already deleted, is silently dropped — never an error on
+   *  its own) into one message and pastes it into `paneKey`'s shell the
+   *  same way terminal:input would, wrapped in a bracketed paste
+   *  (bracketed.ts's `bracketedSubmit`) so a multi-comment message lands
+   *  as one submitted block rather than one line per Enter. `no-comments`
+   *  covers both "the ids named nothing on this path" and "none were left
+   *  after filtering"; `no-pane` is an unknown or closed pane. */
+  plansSend(
+    paneKey: string,
+    path: string,
+    commentIds: string[],
+    force?: boolean,
+  ): Promise<
+    | { ok: true; sent: number }
+    | {
+        ok: false;
+        reason: "no-comments" | "forbidden" | "no-pane" | "busy" | "approval" | "no-agent";
+      }
+  >;
+  /** A plan file main is watching changed on disk. `path` is the file
+   *  itself, never its contents — the renderer re-reads with
+   *  plansRead/plansComments on receipt, the same "push says look again"
+   *  contract turn:new and workspace:update already follow. */
+  onPlansChanged(cb: (path: string) => void): void;
+  /** Task 8 (controller ruling): opens a plan block's own rendered link in
+   *  the OS browser, via Electron's `shell.openExternal` — main's
+   *  webContents deny every `target=_blank` outright, so a plan link has no
+   *  other route out of the window. Desktop-only, and refused for anything
+   *  but an `http:`/`https:`/`mailto:` URL under 2048 characters
+   *  (desktop-only.ts's own validator, never trusted from the renderer
+   *  alone since the renderer only renders what plansRead handed it). */
+  plansOpenLink(url: string): Promise<void>;
+  /** Reviews (Task 10): whether `gh` is usable, the feature is on, and
+   *  which watched repos last failed to poll. */
+  reviewsStatus(): Promise<ReviewStatus>;
+  /** Every PR the poller knows, with its link, counts and wait reason. */
+  reviewsList(): Promise<ReviewListItem[]>;
+  /** One PR's comments; `undefined` for a PR the poller does not know or
+   *  a key that is not `owner/name#number`. */
+  reviewsThread(prKey: string): Promise<ReviewThread | undefined>;
+  /** Posts the user's own reply on GitHub — top level, or under the
+   *  review comment `inReplyTo` names. */
+  reviewsReply(prKey: string, body: string, inReplyTo?: string): Promise<ReviewComment>;
+  /** Links a PR to a live pane, or clears a manual link with `null`. */
+  reviewsLink(prKey: string, paneKey: string | null): Promise<void>;
+  reviewsPause(paneKey: string, paused: boolean): Promise<void>;
+  /** Delivers the PR's queued comments now, past the batching wait — never
+   *  past the agent-idle gate; `wait` says why nothing was sent. */
+  reviewsDeliverNow(prKey: string): Promise<DeliveryOutcome>;
+  /** Asks the agent in `paneKey` to review the PR. */
+  reviewsSendReview(prKey: string, paneKey: string): Promise<DeliveryOutcome>;
+  /** Asks the linked agent to post a summary of its session on the PR. */
+  reviewsPostSummary(prKey: string): Promise<DeliveryOutcome>;
+  reviewsPollNow(): Promise<void>;
+  /** Turns a first-run `history` comment back into a queued one. */
+  reviewsRequeue(prKey: string, commentId: string): Promise<boolean>;
+  /** Desktop-only: the PR in the laptop's own browser. */
+  reviewsOpenOnGithub(prKey: string): Promise<void>;
+  /** A PR's review state changed (`null`: possibly any PR's). Re-read with
+   *  reviewsList/reviewsThread on receipt. */
+  onReviewsChanged(cb: (prKey: string | null) => void): void;
+  /** Keep awake (Task 18): whether Jarvis holds the screen and machine
+   *  awake now, and why. */
+  awakeStatus(): Promise<AwakeStatus>;
+  /** Saves and applies a new mode and/or the simulated-input fallback. */
+  setAwake(patch: AwakePatch): Promise<AwakeStatus>;
+  /** The keep-awake status changed; the payload is the new one. */
+  onAwakeChanged(cb: (status: AwakeStatus) => void): void;
+  /** The other Jarvis machines on this user's tailnet (tailnet-peers.ts),
+   *  cached for 30 s. */
+  tailnetPeers(): Promise<TailnetPeers>;
+  /** Shows another machine's web client full-window over this one
+   *  (machine-views.ts), creating its view on first use and keeping it alive
+   *  while hidden. Workspace pages are hidden first. A bad target is
+   *  ignored; a protocol mismatch reports phase "version" without loading. */
+  showMachine(target: MachineTarget): Promise<void>;
+  /** Hides every machine view; the renderer restores the workspace pages. */
+  showLocalMachine(): Promise<void>;
+  /** The rectangle reserved for a machine view, in CSS pixels, like
+   *  setWorkspaceBounds. */
+  setMachineBounds(bounds: ReportedRect): Promise<void>;
+  /** Destroys that machine's view; the next showMachine loads it afresh. */
+  closeMachine(name: string): Promise<void>;
+  /** A machine view's load state changed. Returns the unsubscribe. */
+  onMachineState(cb: (state: MachineViewState) => void): () => void;
+  /** The tab id this window is the pop-out of, from its launch arguments;
+   *  undefined in the main window. */
+  popoutTabId: string | undefined;
+  /** The real path of a File the user picked or dropped, "" when it has none
+   *  (a pasted image). Synchronous: the Chat composer sends a path as it is
+   *  and uploads only what has no path. */
+  pathForFile(file: File): string;
+  /** Opens a tab in a window of its own (the main window only). For a
+   *  terminal it first asks this window for the tab's layout and drafts —
+   *  see onPopoutHandover. */
+  popoutOpen(tabId: string): Promise<OpenResult>;
+  /** Brings a popped tab back (the main window: any; a pop-out: its own). */
+  popoutReturn(tabId: string): Promise<boolean>;
+  /** Focuses a popped tab's window, and a pane in it. */
+  popoutFocus(tabId: string, paneKey?: string): Promise<boolean>;
+  /** The tab ids shown in pop-outs now. */
+  popoutList(): Promise<string[]>;
+  /** From a pop-out only: brings the main window forward, after a link there
+   *  opened a tab that only the main window shows. */
+  popoutShowMain(): Promise<void>;
+  /** Pops the native "Open in new window" / "Return to main window" menu for
+   *  an Office employee, at (x, y). */
+  popoutEmployeeMenu(tabId: string, x: number, y: number): Promise<void>;
+  /** A pop-out asks what it starts from: its tab and, for a terminal, the
+   *  layout and drafts handed over. */
+  popoutReady(): Promise<{ tabId: string; state?: PopoutTerminalState } | undefined>;
+  /** A pop-out's latest layout and drafts, kept by the host for the return. */
+  popoutReportState(state: PopoutTerminalState): Promise<void>;
+  /** The answer to onPopoutHandover. */
+  popoutHandedOver(tabId: string, state: PopoutTerminalState): Promise<void>;
+  /** What a returned terminal tab carried back; handed over once. */
+  popoutTakeReturned(tabId: string): Promise<PopoutTerminalState | undefined>;
+  /** The popped tab ids changed. */
+  onPopoutChanged(cb: (tabIds: string[]) => void): () => void;
+  /** The host needs this window's layout and drafts for a tab, now. */
+  onPopoutHandover(cb: (tabId: string) => void): () => void;
+  /** Focus a pane of the tab this pop-out shows. */
+  onPopoutFocusPane(cb: (paneKey: string) => void): () => void;
 };
 
 export type WiringDeps = {
@@ -1221,8 +1727,15 @@ export type EditorHandlers = {
   /** Ensures a code-server instance is running for `project`, rooted at the
    *  configured editor root named `root` (the project directory itself when
    *  omitted), and returns its URL — the renderer then opens that URL as an
-   *  ordinary Workspace browser tab (openTab), same as any other page. */
-  open(project: string, root?: string): Promise<GitViewResult<string>>;
+   *  ordinary Workspace browser tab (openTab), same as any other page.
+   *
+   *  `file`, when given, is an absolute path that must resolve inside the
+   *  project directory by `resolveWithin` (the rule `terminal:openFile`
+   *  applies: `..`, a sibling prefix, a symlink out and a relative path are
+   *  all refused); the returned URL then carries the `openFile` payload for
+   *  the resolved path (`withOpenFilePayload`). It is rooted at the project,
+   *  never at the file's folder. */
+  open(project: string, root?: string, file?: string): Promise<GitViewResult<string>>;
   /** The names of `project`'s configured editor roots, in config order. The
    *  renderer needs them to decide whether the Editor button opens straight
    *  away or offers a choice; it gets names only, never paths. */
@@ -1235,6 +1748,9 @@ export type EditorHandlerDeps = {
   projects: Readonly<Record<string, string>>;
   /** Per-project editor roots, from config. Empty for most projects. */
   editors: Readonly<EditorsConfig>;
+  /** `fs.realpathSync`, for `file` containment. Absent means a `file` is
+   *  always refused: a path that cannot be resolved is not proven inside. */
+  realPath?: (path: string) => string;
   language: "ar" | "en";
 };
 
@@ -1249,9 +1765,33 @@ export function createEditorHandlers(deps: EditorHandlerDeps): EditorHandlers {
       return (deps.editors[project] ?? []).map((entry) => entry.name);
     },
 
-    async open(project, rootName) {
+    async open(project, rootName, file) {
       const projectPath = isString(project) ? deps.projects[project] : undefined;
       if (projectPath === undefined) return fail(MESSAGES.unknownProject(deps.language));
+
+      // A file is checked before anything is started, and the real path it
+      // resolves to is what the payload names — never the caller's string.
+      if (file !== undefined) {
+        if (!isString(file) || deps.realPath === undefined) {
+          return fail(MESSAGES.invalidArgument(deps.language));
+        }
+        // The project's own directory, resolved the same way openFile does,
+        // so a project reached through a symlink still contains its files.
+        const root = resolveWithin(projectPath, projectPath, deps.realPath);
+        const target = root === undefined ? undefined : resolveWithin(root, file, deps.realPath);
+        if (root === undefined || target === undefined) {
+          return fail(MESSAGES.invalidArgument(deps.language));
+        }
+        try {
+          const result = await deps.codeServer.open(root, root);
+          if (result.ok) return { ok: true, value: withOpenFilePayload(result.url, target) };
+          reportSidecarFailure("editor", result.detail);
+          return fail(MESSAGES.editorUnavailable(deps.language));
+        } catch (error) {
+          reportSidecarFailure("editor", error);
+          return fail(MESSAGES.editorUnavailable(deps.language));
+        }
+      }
 
       // The renderer names a root; main resolves it. A name this project
       // does not declare is refused here rather than joined onto the
@@ -1476,8 +2016,11 @@ export function createTranscriptHandler(
     const session = deps.history().find((candidate) => candidate.id === sessionId);
     const path = session?.transcriptPath;
     if (path === undefined || path === "") return [];
+    // A Copilot row points at its workspace.yaml; the conversation is the
+    // events.jsonl beside it, in Copilot's own format.
+    const source = transcriptSource(path);
     try {
-      return parseTranscript(await deps.readFile(path));
+      return source.parse(await deps.readFile(source.path));
     } catch {
       return [];
     }
@@ -1560,7 +2103,10 @@ export function createResumeInTerminalHandler(
 ): (
   sessionId: unknown,
   selectedProject: unknown,
-) => Promise<{ ok: boolean; text?: string; project?: string; language: "ar" | "en" }> {
+) => Promise<
+  | { ok: true; project: string; tabId: string; language: "ar" | "en" }
+  | { ok: false; text: string; language: "ar" | "en" }
+> {
   const refuse = (): { ok: false; text: string; language: "ar" | "en" } => ({
     ok: false,
     text: MESSAGES.cannotResumeSession(deps.language),
@@ -1597,7 +2143,7 @@ export function createResumeInTerminalHandler(
       return refuse();
     }
     deps.sendInput(tabId, `${command}\r`);
-    return { ok: true, project, language: deps.language };
+    return { ok: true, project, tabId, language: deps.language };
   };
 }
 
@@ -1755,7 +2301,9 @@ export type DockerHandlers = {
   restart(project: string, container: string): Promise<GitViewResult<void>>;
   composeUp(project: string): Promise<GitViewResult<void>>;
   composeDown(project: string): Promise<GitViewResult<void>>;
-  shell(project: string, container: string): GitViewResult<void>;
+  /** Opens a terminal tab for the container's shell and returns its tab id
+   *  (a phone needs it to attach to the tab it just made). */
+  shell(project: string, container: string): GitViewResult<string>;
   /** The display names this project declares, for the renderer to decide
    *  whether the Docker button is a live control at all. Mirrors the
    *  existing `ClusterHandlers.names`. */
@@ -1888,7 +2436,7 @@ export function createDockerHandlers(deps: DockerHandlerDeps): DockerHandlers {
       // `exec bash || exec sh`: most images have sh, many have bash, and
       // asking for bash outright fails outright on an alpine container.
       deps.sendInput(tabId, `docker exec -it ${container} sh -c 'exec bash || exec sh'\r`);
-      return { ok: true, value: undefined };
+      return { ok: true, value: tabId };
     },
 
     async containers() {
@@ -1907,6 +2455,88 @@ export function createDockerHandlers(deps: DockerHandlerDeps): DockerHandlers {
 
 /** One immediate child of a listed directory. */
 export type DirEntry = { name: string; directory: boolean };
+
+/** session:answer's reply. `gone`: the session is no longer at a prompt;
+ *  `changed`: it is at a different one than was shown. */
+export type SessionAnswerResult = { ok: true } | { ok: false; reason: "gone" | "changed" };
+
+export type EntryKind = "file" | "directory";
+
+/** Why the sidebar's create, rename or trash did nothing. `outside` covers
+ *  an unknown pane and a path that is not provably inside its project, the
+ *  same single refusal listDir gives both. */
+export type FileOpRefusal = "invalid-name" | "exists" | "outside" | "failed";
+
+export type FileOpResult = { ok: true; path: string } | { ok: false; reason: FileOpRefusal };
+
+/** A thrown fs error's `code` ("EEXIST", "ENOENT", …), or undefined. */
+function errorCode(error: unknown): string | undefined {
+  if (typeof error !== "object" || error === null || !("code" in error)) return undefined;
+  const code = (error as { code: unknown }).code;
+  return typeof code === "string" ? code : undefined;
+}
+
+/** A single path segment a user typed: not empty, not `.` or `..`, no
+ *  separator of either OS, no NUL, and within the 255 bytes every common
+ *  filesystem allows a name. Leading or trailing whitespace is refused
+ *  rather than trimmed — a name that differs from what was typed would be
+ *  a file the user cannot find by the name they gave it. */
+export function isValidEntryName(name: unknown): name is string {
+  if (typeof name !== "string") return false;
+  if (name === "" || name === "." || name === "..") return false;
+  if (name !== name.trim()) return false;
+  if (/[/\\\0]/.test(name)) return false;
+  return Buffer.byteLength(name, "utf8") <= 255;
+}
+
+/**
+ * A name the sidebar may *give* an entry: a valid entry name with no control
+ * character in it. Kept apart from isValidEntryName because that one also
+ * vets the name of an entry that already exists (entryWithin), and a file
+ * somebody already made with an odd name must stay renameable.
+ */
+export function isValidNewEntryName(name: unknown): name is string {
+  return isValidEntryName(name) && !hasControlCharacter(name);
+}
+
+/** True when `text` holds a C0 or C1 control character or DEL. A loop over
+ *  code units rather than a regex, which the linter rightly distrusts. */
+export function hasControlCharacter(text: string): boolean {
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code <= 0x1f || (code >= 0x7f && code <= 0x9f)) return true;
+  }
+  return false;
+}
+
+/** A path a paired phone sends is relative to the project root — it never
+ *  learns the laptop's absolute paths — so it is joined to `root` first, the
+ *  way listDir does. Absolute paths and non-strings pass through, and
+ *  entryWithin's containment check decides either way. */
+function underRoot(root: string, path: string): string {
+  return isString(path) && path !== "" && !isAbsolute(path) ? join(root, path) : path;
+}
+
+/**
+ * An existing entry the sidebar may rename or trash: its *parent* proven
+ * inside `root` by resolveWithin, and the entry itself kept by name rather
+ * than resolved. A symlink is renamed or trashed as the link — resolving
+ * it would act on whatever it points at, possibly outside the project.
+ * The root itself is never an entry: renaming or trashing the project's
+ * own directory from inside it is not something a sidebar offers.
+ */
+export function entryWithin(
+  root: string,
+  candidate: string,
+  realPath: (path: string) => string,
+): string | undefined {
+  if (!isString(candidate) || !isAbsolute(candidate)) return undefined;
+  const name = basename(candidate);
+  if (!isValidEntryName(name)) return undefined;
+  const parent = resolveWithin(root, dirname(candidate), realPath);
+  if (parent === undefined) return undefined;
+  return join(parent, name);
+}
 
 /**
  * The file sidebar's security boundary, and deliberately a named function
@@ -2009,6 +2639,34 @@ export type TerminalHandlers = {
    *  `editor` integration configured, or a code-server that fails to start
    *  are all a click that opens nothing. */
   openFile(paneKey: string, path: string): Promise<GitViewResult<void>>;
+  /** A folder from the file sidebar, opened in the Editor. Resolved and
+   *  contained exactly as `openFile` does, and it must really be a
+   *  directory. code-server stays rooted at the **project** — one process
+   *  per project, never one per folder — and the URL's `folder` is
+   *  replaced with the folder, so the workbench opens it. The tab is the
+   *  project's own editor tab for the project root and one per folder
+   *  (`detail` = "./" and its path under the project) otherwise. Never rejects and
+   *  never surfaces a dialog, same as `openFile`. */
+  openFolder(paneKey: string, path: string): Promise<GitViewResult<void>>;
+  /** A new, empty file or folder, from the file sidebar. `parentPath` goes
+   *  through the same resolveWithin boundary listDir applies, `name` must
+   *  be a single valid segment (isValidEntryName), and an existing entry
+   *  of that name is never overwritten — a file is created exclusively, so
+   *  a race with something writing the same name is refused too. Never
+   *  rejects: every failure is a `FileOpResult` the sidebar shows. */
+  createEntry(
+    paneKey: string,
+    parentPath: string,
+    name: string,
+    kind: EntryKind,
+  ): Promise<FileOpResult>;
+  /** Renames `path` within its own folder. The entry is located with
+   *  entryWithin, so a symlink is renamed as the link. Moving to another
+   *  folder is not offered: `newName` is a name, never a path. */
+  renameEntry(paneKey: string, path: string, newName: string): Promise<FileOpResult>;
+  /** Moves `path` to the OS trash — recoverable, which is why the sidebar
+   *  asks for no confirmation. Located with entryWithin like a rename. */
+  trashEntry(paneKey: string, path: string): Promise<FileOpResult>;
   /** What the renderer needs to know about how terminals behave. Read
    *  once per pane; a change to jarvis.yaml takes effect on restart, like
    *  every other terminal setting. */
@@ -2018,6 +2676,7 @@ export type TerminalHandlers = {
     notifyAfterSeconds: number;
     home: string;
     scrollback: number;
+    fontSize: number;
   };
   /** Every saved workflow the palette can offer for `project` — the
    *  always-read `~/.config/jarvis/workflows/` plus that project's
@@ -2048,6 +2707,32 @@ export type TerminalHandlers = {
    *  be wrong rather than absent. Only a path that was never supplied
    *  falls back to that starting directory. */
   chips(paneKey: string, path?: string): Promise<TerminalChips | undefined>;
+  /** The directory `paneKey`'s shell was *started* in — the pane's own key
+   *  first, its tab as the fallback, the same resolution `chips`/
+   *  `suggest`/`history`/`listDir` all use. `undefined` for a pane this
+   *  process never started. A plain, synchronous read of `directories`
+   *  for a caller outside this closure: dispatch.ts's `plans:list` uses it
+   *  to pick a default project when the renderer supplies no `cwd` of its
+   *  own (or one that no longer exists). */
+  paneStartDir(paneKey: string): string | undefined;
+  /** Every distinct directory a currently-open pane's shell was started
+   *  in, deduplicated. main.ts's own answer to "which projects are open
+   *  right now" for `PlanFiles.watch`'s `cwds` accessor (@jarvis/platform),
+   *  so the plan watcher only follows `docs/superpowers/{specs,plans}`
+   *  under a project actually open in a terminal — never every configured
+   *  project, and never one that used to be open and has since closed. */
+  paneStartDirs(): readonly string[];
+  /** Where `paneKey`'s shell is now, for the Reviews PR link: the last OSC 7
+   *  report in the pane's retained output, else its start directory. A
+   *  report is honoured only inside the pane's project (resolveWithin, as
+   *  `chips` does); when the last one is outside it, `undefined` — the
+   *  pane is somewhere this process will not describe, and an older report
+   *  or the start directory would name a repository it has left. A pane in
+   *  no configured project takes any absolute report. */
+  paneCwd(paneKey: string): string | undefined;
+  /** When `paneKey` last received a `terminal:input` write (desktop or
+   *  phone), epoch ms; `undefined` if never in this process. */
+  lastKeystrokeAt(paneKey: string): number | undefined;
 };
 
 /** The chip row above a terminal's prompt — a runtime version, the
@@ -2093,6 +2778,19 @@ export type TerminalHandlerDeps = {
         readDir: (path: string) => DirEntry[];
         /** Resolves symlinks and `..`; `realpathSync` in production. */
         realPath: (path: string) => string;
+        /** The sidebar's writes. Each is optional so a listing-only
+         *  double (and an older wiring) stays valid; an absent one is a
+         *  `failed` answer, never a throw. */
+        /** Whether anything — a file, folder or dangling link — is at
+         *  `path`; `lstat`, not `stat`, so a broken link still counts. */
+        exists?: (path: string) => boolean;
+        /** A new folder; fails if one is already there. */
+        makeDir?: (path: string) => void;
+        /** A new empty file, created exclusively (`wx`). */
+        makeFile?: (path: string) => void;
+        rename?: (from: string, to: string) => void;
+        /** Into the OS trash; rejects when that cannot be done. */
+        trash?: (path: string) => Promise<void>;
       }
     | undefined;
   /** The file sidebar's route into the Editor tab — see `openFile`. Absent
@@ -2325,6 +3023,8 @@ export function createTerminalHandlers(deps: TerminalHandlerDeps): TerminalHandl
   // only a tab id, and both directory affinity and path completion are
   // meaningless without the cwd behind it.
   const directories = new Map<string, string>();
+  // Last `terminal:input` per pane key — the Reviews "user is typing" gate.
+  const keystrokes = new Map<string, number>();
 
   /** Where a tab's shells are running. The tab's own key first; failing
    *  that, any pane the tab has split off — closing the first pane of a
@@ -2358,6 +3058,16 @@ export function createTerminalHandlers(deps: TerminalHandlerDeps): TerminalHandl
       if (found === undefined || dir.length > found.dir.length) found = { name, dir };
     }
     return found;
+  }
+
+  /** The directory every sidebar write is bounded by: the project of the
+   *  pane `paneKey` names, resolved the way listDir resolves it. Undefined
+   *  for an untyped or unknown key, or a pane in no configured project. */
+  function sidebarRoot(paneKey: unknown): string | undefined {
+    if (!isString(paneKey)) return undefined;
+    const paneCwd = directories.get(paneKey) ?? directoryOf(paneKey.split(":")[0] ?? paneKey);
+    if (paneCwd === undefined) return undefined;
+    return projectFor(paneCwd)?.dir;
   }
 
   // The runtime probe's result, per directory — not per pane, so two panes
@@ -2471,6 +3181,7 @@ export function createTerminalHandlers(deps: TerminalHandlerDeps): TerminalHandl
       // Both arguments cross an untyped IPC boundary; a keystroke stream is
       // no reason to relax that.
       if (!isString(tabId) || !isString(data)) return;
+      keystrokes.set(tabId, Date.now());
       deps.shells.write(tabId, data);
     },
 
@@ -2483,6 +3194,10 @@ export function createTerminalHandlers(deps: TerminalHandlerDeps): TerminalHandl
       if (!isString(tabId)) return;
       directories.delete(tabId);
       deps.shells.kill(tabId);
+      keystrokes.delete(tabId);
+      for (const key of [...keystrokes.keys()]) {
+        if (key.startsWith(`${tabId}:`)) keystrokes.delete(key);
+      }
       // And every shell the tab's splits are running. The colon is what
       // makes this exact rather than a prefix match over tab ids: "tab-7"
       // must never take "tab-70" down with it.
@@ -2507,6 +3222,7 @@ export function createTerminalHandlers(deps: TerminalHandlerDeps): TerminalHandl
       if (!isString(paneKey)) return;
       directories.delete(paneKey);
       deps.shells.kill(paneKey);
+      keystrokes.delete(paneKey);
     },
 
     async suggest(paneKey, input, path, remote) {
@@ -2609,7 +3325,11 @@ export function createTerminalHandlers(deps: TerminalHandlerDeps): TerminalHandl
       if (paneCwd === undefined) return [];
       const project = projectFor(paneCwd);
       if (project === undefined) return [];
-      const target = resolveWithin(project.dir, path, files.realPath);
+      // A relative path is taken from the project's root — how a paired
+      // phone, which never learns the laptop's absolute paths, browses. It
+      // then passes the very same containment check an absolute one does.
+      const candidate = path === "" || !isAbsolute(path) ? join(project.dir, path) : path;
+      const target = resolveWithin(project.dir, candidate, files.realPath);
       if (target === undefined) return [];
       try {
         return files.readDir(target);
@@ -2617,6 +3337,75 @@ export function createTerminalHandlers(deps: TerminalHandlerDeps): TerminalHandl
         // An unreadable directory is an empty folder, not an error dialog.
         return [];
       }
+    },
+
+    async createEntry(paneKey, parentPath, name, kind) {
+      const files = deps.files;
+      if (files === undefined || (kind !== "file" && kind !== "directory")) {
+        return { ok: false, reason: "failed" };
+      }
+      if (!isString(parentPath)) return { ok: false, reason: "outside" };
+      if (!isValidNewEntryName(name)) return { ok: false, reason: "invalid-name" };
+      const root = sidebarRoot(paneKey);
+      if (root === undefined) return { ok: false, reason: "outside" };
+      const parent = resolveWithin(root, parentPath, files.realPath);
+      if (parent === undefined) return { ok: false, reason: "outside" };
+      const target = join(parent, name);
+      const make = kind === "file" ? files.makeFile : files.makeDir;
+      if (make === undefined || files.exists === undefined) return { ok: false, reason: "failed" };
+      if (files.exists(target)) return { ok: false, reason: "exists" };
+      try {
+        make(target);
+      } catch (error) {
+        // EEXIST here is the race the exists() check above could not
+        // close: something made the same name in between.
+        return { ok: false, reason: errorCode(error) === "EEXIST" ? "exists" : "failed" };
+      }
+      return { ok: true, path: target };
+    },
+
+    async renameEntry(paneKey, path, newName) {
+      const files = deps.files;
+      if (files === undefined) return { ok: false, reason: "failed" };
+      if (!isValidNewEntryName(newName)) return { ok: false, reason: "invalid-name" };
+      const root = sidebarRoot(paneKey);
+      if (root === undefined) return { ok: false, reason: "outside" };
+      const source = entryWithin(root, underRoot(root, path), files.realPath);
+      if (source === undefined || files.exists === undefined || !files.exists(source)) {
+        return { ok: false, reason: "outside" };
+      }
+      const target = join(dirname(source), newName);
+      if (target === source) return { ok: true, path: source };
+      // rename(2) replaces an existing file without a word, which is the
+      // one thing a sidebar rename must never do. A case-only rename on a
+      // case-insensitive volume (macOS, Windows) finds "itself" here, so
+      // that one is let through: the names differ, the entry does not.
+      const caseOnly = target.toLowerCase() === source.toLowerCase();
+      if (!caseOnly && files.exists(target)) return { ok: false, reason: "exists" };
+      if (files.rename === undefined) return { ok: false, reason: "failed" };
+      try {
+        files.rename(source, target);
+      } catch {
+        return { ok: false, reason: "failed" };
+      }
+      return { ok: true, path: target };
+    },
+
+    async trashEntry(paneKey, path) {
+      const files = deps.files;
+      if (files === undefined || files.trash === undefined) return { ok: false, reason: "failed" };
+      const root = sidebarRoot(paneKey);
+      if (root === undefined) return { ok: false, reason: "outside" };
+      const target = entryWithin(root, underRoot(root, path), files.realPath);
+      if (target === undefined || files.exists === undefined || !files.exists(target)) {
+        return { ok: false, reason: "outside" };
+      }
+      try {
+        await files.trash(target);
+      } catch {
+        return { ok: false, reason: "failed" };
+      }
+      return { ok: true, path: target };
     },
 
     async openFile(paneKey, path) {
@@ -2675,6 +3464,49 @@ export function createTerminalHandlers(deps: TerminalHandlerDeps): TerminalHandl
       }
     },
 
+    async openFolder(paneKey, path) {
+      const fail = (): GitViewResult<void> => ({
+        ok: false,
+        text: MESSAGES.editorUnavailable(deps.language),
+        language: deps.language,
+      });
+      // Same checks, in the same order, as openFile — see the notes there.
+      if (!isString(paneKey) || !isString(path)) return fail();
+      const files = deps.files;
+      const editor = deps.editor;
+      if (files === undefined || editor === undefined) return fail();
+      const paneCwd = directories.get(paneKey) ?? directoryOf(paneKey.split(":")[0] ?? paneKey);
+      if (paneCwd === undefined) return fail();
+      const project = projectFor(paneCwd);
+      if (project === undefined) return fail();
+      const root = resolveWithin(project.dir, project.dir, files.realPath);
+      if (root === undefined) return fail();
+      const target = resolveWithin(root, path, files.realPath);
+      if (target === undefined) return fail();
+      try {
+        // A file makes readDir throw, and so does an unreadable folder:
+        // either way there is nothing to open.
+        files.readDir(target);
+        // Still the project's one code-server — never rooted at `target`
+        // (a ~200MB process per folder). Only the URL's `folder` moves.
+        const result = await editor.open(root, root);
+        if (!result.ok) return fail();
+        const url = new URL(result.url);
+        url.searchParams.set("folder", target);
+        // `undefined` is the project's own editor tab, so the project root
+        // and the Editor button converge on one tab; any other folder gets
+        // a tab of its own, reused by the next click on it.
+        // The "./" keeps a folder's tab apart from an `editors:` root of the
+        // same name ("web" is the root's detail, "./web" the folder's).
+        const detail =
+          target === root ? undefined : `./${relative(root, target).split(sep).join("/")}`;
+        editor.openTab(project.name, url.toString(), detail);
+        return { ok: true, value: undefined };
+      } catch {
+        return fail();
+      }
+    },
+
     settings: () => ({
       blocks: deps.terminal.blocks.enabled,
       // `&&`-ed deliberately: there is no editor without blocks, and one
@@ -2683,6 +3515,7 @@ export function createTerminalHandlers(deps: TerminalHandlerDeps): TerminalHandl
       notifyAfterSeconds: deps.terminal.notifyAfterSeconds,
       home: homedir(),
       scrollback: deps.terminalScrollback,
+      fontSize: deps.terminal.fontSize,
     }),
 
     async workflows(project) {
@@ -2835,7 +3668,54 @@ export function createTerminalHandlers(deps: TerminalHandlerDeps): TerminalHandl
         runtime,
       };
     },
+
+    paneStartDir(paneKey) {
+      if (!isString(paneKey)) return undefined;
+      return directories.get(paneKey) ?? directoryOf(paneKey.split(":")[0] ?? paneKey);
+    },
+
+    paneStartDirs() {
+      return [...new Set(directories.values())];
+    },
+
+    paneCwd(paneKey) {
+      if (!isString(paneKey)) return undefined;
+      const start = directories.get(paneKey) ?? directoryOf(paneKey.split(":")[0] ?? paneKey);
+      if (start === undefined) return undefined;
+      const reported = lastOsc7(deps.shells.log(paneKey));
+      if (reported === undefined) return start;
+      if (projectFor(start) === undefined) return isAbsolute(reported) ? reported : undefined;
+      return liveCwd(start, reported);
+    },
+
+    lastKeystrokeAt(paneKey) {
+      return isString(paneKey) ? keystrokes.get(paneKey) : undefined;
+    },
   };
+}
+
+const OSC7_START = "\u001b]7;file://";
+
+/** The path of the last complete OSC 7 report (`ESC ] 7 ; file://<path>`
+ *  ended by BEL or ESC \\) in `log` — the form the shell integrations
+ *  print at every prompt — or undefined when there is none. */
+function lastOsc7(log: string): string | undefined {
+  let from = log.length;
+  while (from > 0) {
+    const at = log.lastIndexOf(OSC7_START, from - 1);
+    if (at === -1) return undefined;
+    const rest = log.slice(at + OSC7_START.length, at + OSC7_START.length + 4096);
+    const bel = rest.indexOf("\u0007");
+    const st = rest.indexOf("\u001b\\");
+    const end = bel === -1 ? st : st === -1 ? bel : Math.min(bel, st);
+    if (end !== -1) {
+      const path = rest.slice(0, end);
+      return path === "" ? undefined : path;
+    }
+    // Cut off mid-sequence (the shell is still printing it): the one before.
+    from = at;
+  }
+  return undefined;
 }
 
 export type ApiHandlers = ApiEditHandlers & {
@@ -2870,11 +3750,13 @@ export type ApiHandlers = ApiEditHandlers & {
   ): Promise<GitViewResult<Cookie[]>>;
   settings(project: string): Promise<GitViewResult<ApiSettings>>;
   saveSettings(project: string, settings: ApiSettings): Promise<GitViewResult<ApiSettings>>;
-  /** The request as a shell command, with variables resolved. */
+  /** The request as code — a shell command by default, or fetch or
+   *  Python — with variables resolved. */
   curl(
     project: string,
     request: Record<string, unknown>,
     variables: Record<string, string>,
+    language?: SnippetLanguage,
   ): Promise<GitViewResult<string>>;
 };
 
@@ -2949,7 +3831,11 @@ export type ApiHandlerDeps = {
     assertions: readonly { name?: string; value?: string; enabled?: boolean }[],
     subject: { status: number; headers: Record<string, string>; body: string; timeMs: number },
   ) => AssertionResult[];
-  toCurl: (request: Record<string, unknown>, variables: Record<string, string>) => string;
+  toSnippet: (
+    request: Record<string, unknown>,
+    variables: Record<string, string>,
+    language: SnippetLanguage,
+  ) => string;
   /** The project's persisted API state: history, cookies and settings. */
   store: {
     read: (
@@ -3072,13 +3958,17 @@ export function createApiHandlers(deps: ApiHandlerDeps): ApiHandlers {
   }
 
   return {
-    async curl(project, request, variables) {
+    async curl(project, request, variables, language) {
       if (rootFor(project) === undefined) return unknownProject();
       if (typeof request !== "object" || request === null) {
         return fail(MESSAGES.invalidArgument(deps.language));
       }
       try {
-        return { ok: true, value: deps.toCurl(request, variables ?? {}) };
+        // Anything but the two other names is cURL: an older client sends
+        // no language at all, and that is what it always got.
+        const chosen: SnippetLanguage =
+          language === "fetch" || language === "python" ? language : "curl";
+        return { ok: true, value: deps.toSnippet(request, variables ?? {}, chosen) };
       } catch {
         return fail(MESSAGES.apiUnavailable(deps.language));
       }
@@ -3558,33 +4448,73 @@ export type SettingsSaveResult =
 export type SettingsHandlers = {
   read(): Promise<JarvisConfig>;
   save(draft: unknown): Promise<SettingsSaveResult>;
+  /** What a paired phone's settings:save does: the whole draft, validated,
+   *  written over the config as it is on disk right now with `remote` and
+   *  `daemon` kept from that disk copy — the draft's own are ignored. */
+  saveFromRemote(draft: unknown): Promise<SettingsSaveResult>;
   testAgent(agent: unknown): Promise<AgentHealth>;
-  restart(): void;
+  /** A phone's settings:testAgent: tests the agent the on-disk registry
+   *  holds under `id`; undefined for an id it does not hold. */
+  testAgentById(id: string): Promise<AgentHealth | undefined>;
+  restart(): { ok: true } | { ok: false; reason: "no-service" };
 };
 
 export type SettingsHandlerDeps = {
   readConfig(): Promise<JarvisConfig>;
   /** settings-io.ts's writeSettingsFile, injected so this file's own tests
    *  never touch a real filesystem. */
-  writeConfig(draft: JarvisConfig): Promise<{ ok: true } | { ok: false; detail: string }>;
+  writeConfig(
+    draft: JarvisConfig | ((current: JarvisConfig) => JarvisConfig),
+  ): Promise<{ ok: true } | { ok: false; detail: string }>;
   run: CommandRunner;
-  restart(): void;
+  /** settings-io.ts's validateDraft, injected like writeConfig: a remote
+   *  draft is checked with the rule the file write applies. */
+  validateDraft(draft: unknown): { ok: true; value: JarvisConfig } | { ok: false; detail: string };
+  /** "no-service" when nothing would start the app or daemon again. */
+  restart(): "no-service" | undefined;
   language: "ar" | "en";
 };
 
 export function createSettingsHandlers(deps: SettingsHandlerDeps): SettingsHandlers {
+  const saveResult = (result: { ok: true } | { ok: false; detail: string }): SettingsSaveResult =>
+    result.ok
+      ? { ok: true }
+      : {
+          ok: false,
+          text: MESSAGES.settingsSaveFailed(deps.language),
+          detail: result.detail,
+          language: deps.language,
+        };
+
   return {
     read: () => deps.readConfig(),
 
     async save(draft) {
-      const result = await deps.writeConfig(draft as JarvisConfig);
-      if (result.ok) return { ok: true };
-      return {
-        ok: false,
-        text: MESSAGES.settingsSaveFailed(deps.language),
-        detail: result.detail,
-        language: deps.language,
-      };
+      return saveResult(await deps.writeConfig(draft as JarvisConfig));
+    },
+
+    // An updater over the config the serialized write itself reads, so a
+    // change made on the laptop between the phone's read and this write
+    // (the bridge turned off, say) is never overwritten with a stale copy.
+    // `remote` (the bridge, its tailnet switch) and `daemon` are the
+    // laptop's own: whatever the draft says of them, the file's win.
+    async saveFromRemote(draft) {
+      const validated = deps.validateDraft(draft);
+      if (!validated.ok) {
+        return {
+          ok: false,
+          text: MESSAGES.invalidArgument(deps.language),
+          detail: validated.detail,
+          language: deps.language,
+        };
+      }
+      return saveResult(
+        await deps.writeConfig((current) => ({
+          ...validated.value,
+          remote: current.remote,
+          daemon: current.daemon,
+        })),
+      );
     },
 
     // checkAgent never rejects — a malformed draft agent (missing command,
@@ -3592,6 +4522,16 @@ export function createSettingsHandlers(deps: SettingsHandlerDeps): SettingsHandl
     // broken agent would, rather than needing its own guard here.
     testAgent: (agent) => checkAgent(agent as AgentConfig, deps.run),
 
-    restart: () => deps.restart(),
+    // The command run is the one the config on disk names for this id, not
+    // anything the caller sent. Own properties only: "constructor" is not an
+    // agent.
+    async testAgentById(id) {
+      const { agents } = (await deps.readConfig()).registry;
+      if (!Object.hasOwn(agents, id)) return undefined;
+      return checkAgent({ ...agents[id], id } as AgentConfig, deps.run);
+    },
+
+    restart: () =>
+      deps.restart() === "no-service" ? { ok: false, reason: "no-service" } : { ok: true },
   };
 }

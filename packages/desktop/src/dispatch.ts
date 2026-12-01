@@ -17,21 +17,37 @@
 // built in main.ts and handed in through DispatchDeps.
 import {
   isCallId,
+  anchorComments,
+  formatFeedback,
+  canPaste,
   isSessionState,
   parseDeviceSignal,
   parseMediaState,
   parseRepairList,
   parseStartRequest,
   ROLES,
+  readPrompt,
   type HandleOptions,
   type Role,
+  type PlanComment,
   type Session,
   type CollabProject,
   type SessionEditPatch,
   type StreamSnapshot,
   type Turn,
 } from "@jarvis/core";
-import type { DockerConfig } from "@jarvis/platform";
+import type { DockerConfig, PlanCommentStore, PlanFiles, SnippetLanguage } from "@jarvis/platform";
+import { isWithin } from "@jarvis/platform";
+import { randomInt } from "node:crypto";
+import type { AgentAttachResult } from "./agent-attach.js";
+import type { AgentChatView } from "./agent-chat-doc.js";
+import type { AgentCommandResult, AgentModeResult, AgentStopResult } from "./agent-controls.js";
+import type { DictationFinish, DictationKeep, DictationStart } from "./dictation.js";
+import type { AgentCommandInfo, AgentFileHit, AgentOpenFileResult } from "./agent-suggest.js";
+import type { AgentAnswerResult, AgentSendResult, AgentView } from "./agent-view.js";
+import type { OfficeActivity } from "./office-activity.js";
+import type { OfficeScreen } from "./office-screen.js";
+import { bracketedSubmit } from "./bracketed.js";
 import type { CollabCalls } from "./core/collab-calls.js";
 import type { ChatService } from "./core/collab-chat.js";
 import type { FilesService } from "./core/collab-files.js";
@@ -40,7 +56,11 @@ import type { Coedit } from "./core/collab-coedit.js";
 import type { WorkService } from "./core/collab-work.js";
 import type { RoomsRemote } from "./core/rooms-remote.js";
 import {
+  type AttachUploadResult,
+  type ClaudeAnswerResult,
+  type ClaudeView,
   isFileId,
+  isPrKey,
   isSubscriptionKey,
   parsePushRegistration,
   type PushRegisterResult,
@@ -56,8 +76,12 @@ import {
   type SetOwnerPasswordResult,
 } from "@jarvis/remote";
 import type { InvokeChannel } from "./channels.js";
+import type { ReviewService } from "./review-service.js";
+import { isAwakeMode, type KeepAwake } from "./keep-awake.js";
+import type { TailnetPeersFinder } from "./tailnet-peers.js";
 import type { IpLocateResult } from "./ip-locate.js";
 import type { TabHost } from "./core/tab-host.js";
+import type { UsageHistory } from "./usage-history.js";
 import type { JarvisConfig } from "./config.js";
 import {
   DESKTOP_OWNER,
@@ -75,18 +99,25 @@ import {
   type DatabaseHandlers,
   type DockerHandlers,
   type EditorHandlers,
+  type EntryKind,
+  type SessionAnswerResult,
   type GitHandlers,
   type GitViewResult,
   type SettingsHandlers,
   type SetupHandlers,
   type TerminalHandlers,
+  type TerminalLayoutChange,
+  hasControlCharacter,
 } from "./ipc.js";
 import { checkPostText, ROOM_ID } from "./core/rooms-api.js";
 import { errorMessage, MESSAGES } from "./messages.js";
 import type { Notifier } from "./notify.js";
+import { historyPage, parseHistoryPageRequest } from "./history-page.js";
 import { remoteWebUrl } from "./remote-web.js";
 import type { SettingsWriteResult } from "./settings-io.js";
+import { createTailnetSwitch, type TailnetSwitchControls } from "./tailnet-switch.js";
 import type { TailscaleCertResult } from "./tailscale-cert.js";
+import { createTerminalFitOverrides, type TerminalFitOverrides } from "./terminal-fit-overrides.js";
 
 export type Origin = { kind: "desktop" } | { kind: "remote"; deviceId: string; deviceName: string };
 
@@ -94,9 +125,35 @@ export const DESKTOP_ORIGIN: Origin = { kind: "desktop" };
 
 export type Handler = (args: readonly unknown[], origin: Origin) => unknown | Promise<unknown>;
 
+const REMOTE_TAB_TITLE_MAX = 80;
+
+/** A title a remote origin may give a tab. */
+function isRemoteTabTitle(title: unknown): title is string {
+  return (
+    typeof title === "string" &&
+    title.trim() !== "" &&
+    title.length <= REMOTE_TAB_TITLE_MAX &&
+    !hasControlCharacter(title) &&
+    // Bidi override and isolate characters would let a title draw as
+    // something other than what it says on the laptop's tab strip.
+    !/[\u202A-\u202E\u2066-\u2069]/.test(title)
+  );
+}
+
+/** The most panes a remote device may split a terminal tab into. */
+const MAX_PANES_PER_TAB = 8;
+
 /** `{ ok:false, text: MESSAGES.invalidArgument(language), language }`, named
  *  once so a channel that only needs "the argument was the wrong shape"
  *  (remote:revoke) does not repeat that shape inline. */
+/** A phone's `terminal:history` limit: a whole number from 1 to 500, 100
+ *  when it is not a finite number. The handler would otherwise read
+ *  whatever the phone asked for out of the command log. */
+function clampHistoryLimit(limit: unknown): number {
+  if (typeof limit !== "number" || !Number.isFinite(limit)) return 100;
+  return Math.min(500, Math.max(1, Math.floor(limit)));
+}
+
 export function invalidArgument(language: "ar" | "en"): GitViewResult<never> {
   return { ok: false, text: MESSAGES.invalidArgument(language), language };
 }
@@ -172,7 +229,8 @@ export type SidecarPublisher = {
 };
 
 /** The handlers that hold a BrowserWindow, the screen, a native dialog, a
- *  native menu or a hosted page's WebContentsView (view-reconciler.ts).
+ *  native menu, a hosted page's WebContentsView (view-reconciler.ts), or
+ *  (plans:openLink, Task 8) the OS's own browser via Electron's `shell`.
  *  They can never run for a phone, nor in a headless core, so they never
  *  enter the table — desktop-only.ts registers them in the Electron host. */
 export type ElectronBoundChannel =
@@ -191,6 +249,13 @@ export type ElectronBoundChannel =
   | "dialog:pickFiles"
   // B1: the native picker for a file to send; it hands the renderer a handle, not a path.
   | "files:pick"
+  | "plans:openLink"
+  // The updater: downloads, swaps and quits this app (updater.ts).
+  | "update:check"
+  | "update:download"
+  | "update:cancel"
+  | "update:counts"
+  | "update:install"
   // Task 23: where the core runs is the host's to decide — these start,
   // stop and replace the core itself (daemon/mode.ts).
   | "background:status"
@@ -200,7 +265,29 @@ export type ElectronBoundChannel =
   // B2: the camera/microphone arm and the screen picker (call-media.ts).
   | "call:armMedia"
   | "call:screenSources"
-  | "call:pickScreen";
+  | "call:pickScreen"
+  // Tailnet machines: the machine views are this window's own
+  // (machine-views.ts).
+  | "machine:show"
+  | "machine:showLocal"
+  | "machine:bounds"
+  | "machine:close"
+  // Pop-outs: windows of this host (popout.ts).
+  | "popout:open"
+  | "popout:return"
+  | "popout:focus"
+  | "popout:list"
+  | "popout:showMain"
+  | "popout:employeeMenu"
+  | "popout:ready"
+  | "popout:state"
+  | "popout:handedOver"
+  | "popout:take"
+  // The Office's still of a hosted page (view-reconciler.ts's capture).
+  | "office:pageShot"
+  // The topbar screenshot button (screenshot.ts).
+  | "screenshot:menu"
+  | "screenshot:save";
 
 export type TableChannel = Exclude<InvokeChannel, ElectronBoundChannel>;
 
@@ -252,7 +339,21 @@ export type DispatchDeps = {
   sessionTranscript: ReturnType<typeof createTranscriptHandler>;
   sessionResume: ReturnType<typeof createResumeInTerminalHandler>;
   voice: { setTarget(sessionId: string | undefined): void };
-  git: Pick<GitHandlers, "changes" | "fileDiff" | "setStaged" | "commit">;
+  git: Pick<
+    GitHandlers,
+    | "changes"
+    | "fileDiff"
+    | "setStaged"
+    | "commit"
+    | "branches"
+    | "switchBranch"
+    | "pull"
+    | "push"
+    | "pullRequest"
+    | "worktree"
+    | "mergeWorktree"
+    | "removeWorktree"
+  >;
   /** The core's tab state (core/tab-host.ts). What only a hosted page's
    *  view can do — back, reload, DevTools, visibility — is not here: those
    *  channels are Electron-bound (desktop-only.ts). */
@@ -270,12 +371,22 @@ export type DispatchDeps = {
     | "state"
   >;
   terminal: TerminalHandlers;
+  // The phone's Fit toggle (terminal-fit-overrides.ts): which desktop-sized
+  // panes a phone has fitted. Passed in so the host can give a fitted pane
+  // back on that device's disconnect; made here when it is not.
+  fitOverrides?: TerminalFitOverrides;
   // terminal:attach's backlog read; not part of TerminalHandlers because it
   // reads the shell manager directly rather than going through terminal.ts.
+  // `write` backs plans:send (Task 5): the same ShellManager.write path
+  // terminal:input uses. plans:send finds a pane (and whether it has
+  // exited) through `panes()`, already declared below — never a separate
+  // `has`, which does not distinguish a live pane from an exited one still
+  // holding its retained log (ruling 12).
   shells: {
     log(paneKey: string): string;
     snapshot(paneKey: string): StreamSnapshot;
     panes(): readonly TerminalPaneInfo[];
+    write(paneKey: string, data: string): void;
   };
   followers: DockerFollowers;
   editor: EditorHandlers;
@@ -304,6 +415,8 @@ export type DispatchDeps = {
   bookmarks: BookmarksHandlers;
   settings: SettingsHandlers;
   providers: { refreshCapacity(options: { force: boolean }): Promise<unknown> };
+  // usage:history — usage-history.ts's builder over what is already kept.
+  usageHistory: () => UsageHistory;
   // startVoice / stopVoice from main.ts — the one voice implementation the
   // hotkey and the mic button both drive.
   voiceControl: { start(): void; stop(): void };
@@ -336,6 +449,35 @@ export type DispatchDeps = {
   // write is pinned to whatever `current.remote` already holds on disk,
   // the same discipline disableRemoteOnDisk follows.
   writeConfig(update: (current: JarvisConfig) => JarvisConfig): Promise<SettingsWriteResult>;
+  // The "Tailscale access" switch's reach beyond this table, from compose.ts.
+  tailnet: TailnetSwitchControls;
+  // Task 5 (plan panel): the one PlanFiles and one PlanCommentStore
+  // instance for the whole app — Tasks 3 and 4's own factories, built once
+  // in main.ts and handed in here, the same "exactly one instance" rule
+  // bookmarks' store and the api store already follow.
+  plans: {
+    files: PlanFiles;
+    comments: PlanCommentStore;
+    // The calling pane's own Claude transcript (claude-view.ts's
+    // transcriptOf), so each tab's session plan is its own session's.
+    paneTranscript?(paneKey: string): Promise<string | null | undefined>;
+    // plans:list's own `cwd` argument: true only for a path that is both
+    // absolute and, right now, an existing directory — the check that
+    // decides whether to trust the caller's cwd or fall back to the
+    // pane's own recorded start directory (deps.terminal.paneStartDir).
+    // Injected, like `readFile` above, so this file does no I/O of its
+    // own and stays testable without a real filesystem.
+    isDirectory(path: string): Promise<boolean>;
+    // Every configured project's own directory (config.projects' values,
+    // read live so a Settings save is picked up on the next call) — the
+    // other half of plans:list's own `cwd` containment check
+    // (resolvePlansCwd): a candidate must be, or live under, either the
+    // calling pane's own start directory or one of these, or it is
+    // refused. Without this a remote caller could hand plans:list any
+    // existing absolute directory on the host and have it probed for
+    // `docs/superpowers/{specs,plans}` — this is what stops that.
+    projectRoots(): readonly string[];
+  };
   // Phase 1: Electron's shell.openExternal — the system browser, never a
   // window inside Jarvis. Only remote:openWebClient calls it, with a URL
   // built from the bridge's own status.
@@ -357,7 +499,110 @@ export type DispatchDeps = {
   // collab-chat.ts / collab-files.ts: people chat and file transfer (B1).
   peopleChat: ChatService;
   peopleFiles: FilesService;
+  // Reviews (Task 10): review-service.ts's createReviewService, built once
+  // in compose.ts. Narrowed to the calls the reviews:* channels make —
+  // never onChanged/onNotify (compose.ts wires those to the broadcaster
+  // and the notifier) nor dispose.
+  reviews: Pick<
+    ReviewService,
+    | "paneStateOf"
+    | "notePaste"
+    | "status"
+    | "list"
+    | "thread"
+    | "reply"
+    | "link"
+    | "pause"
+    | "requeue"
+    | "deliverNow"
+    | "sendReview"
+    | "postSummary"
+    | "pollNow"
+  >;
+  // Keep awake (Task 18): keep-awake.ts's createKeepAwake, built once in
+  // compose.ts — narrowed to the two calls its channels make.
+  awake: Pick<KeepAwake, "status" | "set">;
+  // Tailnet machines: tailnet-peers.ts's createTailnetPeers, built once in
+  // compose.ts. Never throws; failures are its `state`.
+  tailnetPeers: Pick<TailnetPeersFinder, "list">;
+  // The phone's chat view of a pane (claude-view.ts's handlers, built in
+  // compose.ts). Both validate their own arguments.
+  claudeView: {
+    view(paneKey: unknown): Promise<ClaudeView>;
+    answer(paneKey: unknown, index: unknown, label: unknown): ClaudeAnswerResult;
+  };
+  // The desktop's Chat view of a pane running any agent (agent-view.ts's
+  // handlers, built in compose.ts). Desktop-only channels; each validates
+  // its own arguments.
+  agentView: {
+    view(paneKey: unknown): Promise<AgentView>;
+    answer(paneKey: unknown, index: unknown, label: unknown): AgentAnswerResult;
+    send(paneKey: unknown, text: unknown): Promise<AgentSendResult>;
+  };
+  // The chat redesign's document and controls (agent-chat-doc.ts,
+  // agent-controls.ts, agent-suggest.ts, agent-attach.ts; built in
+  // compose.ts). Desktop-only channels; each validates its own arguments.
+  agentChat: {
+    chat(paneKey: unknown, request?: unknown): Promise<AgentChatView>;
+    stop(paneKey: unknown): Promise<AgentStopResult>;
+    mode(paneKey: unknown, mode: unknown): Promise<AgentModeResult>;
+    command(paneKey: unknown, command: unknown): Promise<AgentCommandResult>;
+    commands(paneKey: unknown): Promise<{ commands: AgentCommandInfo[] }>;
+    files(paneKey: unknown, query: unknown): Promise<{ files: AgentFileHit[] }>;
+    attach(paneKey: unknown, file: unknown): Promise<AgentAttachResult>;
+    openFile(paneKey: unknown, path: unknown): Promise<AgentOpenFileResult>;
+  };
+  // Dictation into the chat composer (dictation.ts, built in compose.ts).
+  // Desktop-only channels; each validates its own arguments.
+  dictation: {
+    start(paneKey: unknown): Promise<DictationStart>;
+    keep(id: unknown): DictationKeep;
+    finish(id: unknown): Promise<DictationFinish>;
+    cancel(id: unknown): { ok: boolean };
+  };
+  // The Office's watcher and window-viewing keys (office-activity.ts, built
+  // in compose.ts). Desktop-only channels.
+  office: {
+    read(): Promise<OfficeActivity>;
+    setViewing(keys: unknown): void;
+    /** office:screen: what a terminal or session shows now (office-screen.ts). */
+    screen(target: unknown): OfficeScreen;
+  };
+  // pane-attach.ts's createPaneAttach, built in compose.ts over the same
+  // upload store remote:uploadFile stages into. `deviceId` is always the
+  // authenticated origin's, never a value from `args`.
+  attachUpload: {
+    attach(deviceId: string, paneKey: unknown, fileId: unknown): Promise<AttachUploadResult>;
+  };
+  // Tells the laptop's own window (and any phone watching the tab) that a
+  // remote device split or closed a pane. compose.ts sends it as the
+  // `terminal:layout` push.
+  terminalLayout: { announce(change: TerminalLayoutChange): void };
 };
+
+/** awake:set's argument: an object with `mode` and/or `simulateInput` and
+ *  nothing else. Anything else — idleSeconds included, which only Settings'
+ *  own save writes — is refused, never stripped. */
+function awakePatch(value: unknown): { mode?: "off" | "on" | "agents"; simulateInput?: boolean } {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error("awake:set: invalid patch");
+  }
+  const record = value as Record<string, unknown>;
+  const keys = Object.keys(record);
+  if (keys.length === 0 || keys.some((key) => key !== "mode" && key !== "simulateInput")) {
+    throw new Error("awake:set: invalid patch");
+  }
+  const patch: { mode?: "off" | "on" | "agents"; simulateInput?: boolean } = {};
+  if ("mode" in record) {
+    if (!isAwakeMode(record["mode"])) throw new Error("awake:set: invalid patch");
+    patch.mode = record["mode"];
+  }
+  if ("simulateInput" in record) {
+    if (typeof record["simulateInput"] !== "boolean") throw new Error("awake:set: invalid patch");
+    patch.simulateInput = record["simulateInput"];
+  }
+  return patch;
+}
 
 /** A terminal/session pty resize dimension: a plain positive integer, no
  *  larger than a real terminal could ever be. Rejects NaN, Infinity, a
@@ -435,7 +680,94 @@ function roomsRoomId(input: unknown): string {
   return roomId;
 }
 
+/** Cap on any `path`/`blockId`/comment-id string argument a plans:* channel
+ *  accepts, checked at the handler boundary before any of it is used — the
+ *  defence-in-depth re-check remote-policy.ts's own plans entries call for,
+ *  same discipline as every other remote-reachable argument in this file.
+ *  Comfortably above any real path or markdown block id; a caller sending
+ *  more is refused, never truncated. */
+const MAX_PLAN_ARG_CHARS = 4096;
+
+/** Cap on `source` in plans:writeBlock, checked here in addition to (never
+ *  instead of) `PlanFiles.writeBlock`'s own MAX_PLAN_BYTES check —
+ *  @jarvis/platform's plans.ts enforces the same 1 MiB bound on the file
+ *  this becomes, so a source this large is refused before it is even
+ *  handed to the write queue. */
+const MAX_PLAN_SOURCE_BYTES = 1024 * 1024;
+
+/** Cap on a reviews:reply body — GitHub's own comment limit. A caller
+ *  sending more is refused, never truncated. */
+export const MAX_REVIEW_BODY_CHARS = 65_536;
+
+/** A GitHub comment id as the store keeps it: decimal digits only, so it
+ *  can never smuggle a path segment into a `gh api` route. */
+const REVIEW_COMMENT_ID = /^\d{1,20}$/;
+
+/** A reviews:* `prKey`: @jarvis/wire's own `owner/name#N` check (the one
+ *  a push's `pr` passes), plus no owner or name made only of dots — `..`
+ *  is never a GitHub name, and the key ends up in a `gh api` route. The
+ *  phone's reviews-store.ts applies the same extra rule. */
+function isReviewKey(value: unknown): value is string {
+  return isPrKey(value) && !/(^|\/)\.+(\/|#)/.test(value);
+}
+
+/**
+ * plans:list's own `cwd` argument: used only when it is a string, at most
+ * MAX_PLAN_ARG_CHARS long, equal to or inside either the calling pane's
+ * own recorded start directory or one of the app's configured project
+ * roots, and — per `isDirectory` — names a directory that exists right
+ * now. The containment check runs before `isDirectory`'s own `stat`, so a
+ * candidate outside both never reaches the filesystem at all: a remote
+ * caller cannot use this argument to probe for the existence of an
+ * arbitrary directory elsewhere on the host.
+ *
+ * Anything that fails any of those falls back to `paneKey`'s own recorded
+ * start directory, and a `paneKey` this process never started falls back
+ * to `undefined`, the same "list what the agent-only directories hold"
+ * default `PlanFiles.list` already gives an unrooted caller.
+ */
+async function resolvePlansCwd(
+  candidate: unknown,
+  paneKey: string,
+  terminal: Pick<TerminalHandlers, "paneStartDir">,
+  isDirectory: (path: string) => Promise<boolean>,
+  projectRoots: readonly string[],
+): Promise<string | undefined> {
+  const startDir = terminal.paneStartDir(paneKey);
+  if (typeof candidate === "string" && candidate.length <= MAX_PLAN_ARG_CHARS) {
+    const withinKnownRoot =
+      (startDir !== undefined && isWithin(candidate, startDir)) ||
+      projectRoots.some((root) => isWithin(candidate, root));
+    if (withinKnownRoot && (await isDirectory(candidate))) return candidate;
+  }
+  return startDir;
+}
+
 export function createDispatchTable(deps: DispatchDeps): DispatchTable {
+  // Reviews: every argument a reviews:* channel takes, proven here before
+  // the service sees it. A refusal throws (plans:addComment's style) —
+  // these channels' own return types have no failure shape to carry one.
+  function reviewKey(channel: string, value: unknown): string {
+    if (!isReviewKey(value)) throw new Error(`${channel}: invalid prKey`);
+    return value;
+  }
+  function livePane(channel: string, value: unknown): string {
+    const pane =
+      typeof value === "string"
+        ? deps.shells.panes().find((candidate) => candidate.paneKey === value)
+        : undefined;
+    if (pane === undefined || pane.exited) throw new Error(`${channel}: invalid paneKey`);
+    return pane.paneKey;
+  }
+
+  const tailnetSwitch = createTailnetSwitch({
+    language: deps.language,
+    hasOwnerPassword: () => deps.remote.ownerStatus().hasPassword,
+    obtainCertificate: () => deps.tailscaleCert.obtain(),
+    writeConfig: deps.writeConfig,
+    controls: deps.tailnet,
+  });
+
   const {
     setup,
     orchestrator,
@@ -461,7 +793,13 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
   // the phone (never sized by the desktop). "Desktop" vs "remote" comes
   // from `origin`, which the dispatch path derives itself and a payload
   // cannot spoof — never a flag read out of `args`.
-  const desktopSizedPanes = new Set<string>();
+  // Panes live in `fitOverrides` instead — the same ownership, plus the
+  // desktop's size and the phone Fit that may be holding the pane.
+  const fitOverrides =
+    deps.fitOverrides ??
+    createTerminalFitOverrides({
+      resize: (paneKey, cols, rows) => deps.terminal.resize(paneKey, cols, rows),
+    });
   const desktopSizedSessions = new Set<string>();
   return {
     "setup:check": () => setup.check(),
@@ -501,7 +839,18 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
     // Pulled on demand when the renderer's history panel opens, not
     // pushed — there is no live subscriber to keep in sync for a past-
     // sessions view, only a snapshot to render once per open.
-    "history:list": () => sessionStore.history(),
+    // No argument: the whole list, as the desktop renderer reads it. A page
+    // request (history-page.ts) answers one page — a malformed one is
+    // treated as no request, never as an error.
+    "history:list": ([page]) => {
+      const request = parseHistoryPageRequest(page);
+      const all = sessionStore.history();
+      // The store's rows are Sessions (session-store.ts parses each one);
+      // the seam is typed loosely so test fakes can stay partial.
+      return request === undefined || !Array.isArray(all)
+        ? all
+        : historyPage(all as Session[], request);
+    },
     // Bug 5: ignores its args, same as sessions:list/sessions:refresh above
     // — the only "argument" is which laptop clicked "Use my location".
     "prayer:locateIp": () => deps.ipLocate.lookup(),
@@ -601,6 +950,22 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
       if (typeof sessionId !== "string" || typeof data !== "string") return;
       sessions.write(sessionId, data);
     },
+    "session:prompt": ([sessionId]) =>
+      typeof sessionId === "string" ? (readPrompt(sessions.log(sessionId)) ?? null) : null,
+    // Read again at the moment of answering, never trusted from the call:
+    // the prompt shown a minute ago may have been answered in the terminal
+    // or replaced by another, and keys meant for one must never land in
+    // the other. The caller names the option by index *and* label, and both
+    // have to match what is on screen now.
+    "session:answer": ([sessionId, index, label]): SessionAnswerResult => {
+      if (typeof sessionId !== "string") return { ok: false, reason: "gone" };
+      const prompt = readPrompt(sessions.log(sessionId));
+      if (prompt === undefined) return { ok: false, reason: "gone" };
+      const option = typeof index === "number" ? prompt.options[index] : undefined;
+      if (option === undefined || option.label !== label) return { ok: false, reason: "changed" };
+      sessions.write(sessionId, option.keys);
+      return { ok: true };
+    },
     // Where a spoken utterance goes. Normally the brain, which decides what
     // to do with it; but while a session's terminal is open, speaking is
     // meant to talk to THAT agent — the same thing as typing into it — so
@@ -626,6 +991,15 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
     "git:setStaged": ([sessionId, path, staged]) =>
       git.setStaged(sessionId as string, path as string, staged as boolean),
     "git:commit": ([sessionId, message]) => git.commit(sessionId as string, message as string),
+    "git:branches": ([sessionId]) => git.branches(sessionId as string),
+    "git:switchBranch": ([sessionId, name, create]) =>
+      git.switchBranch(sessionId as string, name as string, create as boolean),
+    "git:pull": ([sessionId]) => git.pull(sessionId as string),
+    "git:push": ([sessionId]) => git.push(sessionId as string),
+    "git:pullRequest": ([sessionId]) => git.pullRequest(sessionId as string),
+    "git:worktree": ([sessionId]) => git.worktree(sessionId as string),
+    "git:mergeWorktree": ([sessionId]) => git.mergeWorktree(sessionId as string),
+    "git:removeWorktree": ([sessionId]) => git.removeWorktree(sessionId as string),
     // Every argument here crosses an untyped IPC boundary. workspace.open
     // and .navigate go into normalizeInput either way, but a non-string
     // still must not reach it as if it were one.
@@ -638,16 +1012,24 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
         typeof detail === "string" ? detail : undefined,
       );
     },
-    "workspace:close": ([id]) => {
-      if (typeof id !== "string") return;
+    "workspace:close": ([id], origin) => {
+      if (typeof id !== "string") {
+        if (origin.kind === "remote") throw new Error("workspace:close: invalid tab id");
+        return;
+      }
+      // A remote origin may only close a tab that exists: the id comes off
+      // the wire, and the reaping below acts on a shell and a follower by id.
+      if (origin.kind === "remote" && !workspace.state().tabs.some((tab) => tab.id === id)) {
+        throw new Error("workspace:close: unknown tab");
+      }
       // A terminal tab's shell and a Docker tab's `docker logs -f` are both
       // child processes of their own; closing the tab has to reap them.
       // Either call on a tab that has neither is a no-op, so this needs no
       // test of the tab's kind. The renderer unfollows too when it notices
       // the tab go away, but a guarantee about a live child process must not
-      // rest on the renderer alone. workspace:close is desktop-only by
-      // policy (remote-policy.ts), so the owner is always the desktop's own
-      // — never a phone's follower, which docker:unfollow reaps instead.
+      // rest on the renderer alone. The follower owner here is always the
+      // desktop's own — never a phone's follower, which docker:unfollow
+      // reaps instead — even when a phone asked for the close.
       deps.terminal.close(id);
       deps.followers.unfollow(id, DESKTOP_OWNER);
       workspace.close(id);
@@ -656,12 +1038,26 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
       // here is what lets that fresh pane start unowned rather than
       // inheriting a stale "the desktop already sized this" from the tab
       // that used to have this id.
-      desktopSizedPanes.delete(id);
+      fitOverrides.forget(id);
     },
     "workspace:activate": ([id]) => {
       if (typeof id === "string") workspace.activate(id);
     },
-    "workspace:rename": ([id, title]) => {
+    "workspace:rename": ([id, title], origin) => {
+      if (origin.kind === "remote") {
+        // A phone-supplied title is shown on the laptop's own tab strip:
+        // bound it the way the phone's own prompt does (80 characters, no
+        // control characters, not blank) rather than trusting the client.
+        if (typeof id !== "string" || !isRemoteTabTitle(title)) {
+          throw new Error("workspace:rename: invalid argument");
+        }
+        // Same as close: the id must name a tab that exists.
+        if (!workspace.state().tabs.some((tab) => tab.id === id)) {
+          throw new Error("workspace:rename: unknown tab");
+        }
+        workspace.rename(id, title);
+        return;
+      }
       if (typeof id === "string" && typeof title === "string") workspace.rename(id, title);
     },
     "workspace:move": ([id, targetId, after]) => {
@@ -684,17 +1080,21 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
         .panes()
         .filter((pane) => pane.paneKey === tabId || pane.paneKey.startsWith(splitPrefix));
     },
-    "editor:open": ([project, root], origin) => {
+    "editor:open": ([project, root, file], origin) => {
       const p = typeof project === "string" ? project : "";
       // Absent means the project directory itself; anything that is not a
       // string is not a root name and must not be treated as one.
       const r = typeof root === "string" ? root : undefined;
-      if (origin.kind !== "remote") return editor.open(p, r);
+      // A file is checked by editor.open itself (resolveWithin, inside the
+      // project); a value that is not a string is refused here, never
+      // coerced into "no file".
+      if (file !== undefined && typeof file !== "string") return invalidArgument(deps.language);
+      if (origin.kind !== "remote") return editor.open(p, r, file);
       // Task 4 rule 2: a remote origin never sees the manager's own
       // loopback URL — only the `/s/<handle>/…` proxy URL deps.sidecars
       // publishes it under, or the reason the phone stays without one.
       return (async () => {
-        const result = await editor.open(p, r);
+        const result = await editor.open(p, r, file);
         if (!result.ok) return result;
         const published = deps.sidecars.publish(origin.deviceId, {
           kind: "editor",
@@ -795,7 +1195,18 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
       docker.restart(project as string, container as string),
     "docker:composeUp": ([project]) => docker.composeUp(project as string),
     "docker:composeDown": ([project]) => docker.composeDown(project as string),
-    "docker:shell": ([project, container]) => docker.shell(project as string, container as string),
+    "docker:shell": ([project, container], origin) => {
+      // The handler checks project membership and the declared container;
+      // a remote caller's arguments are typed here first so nothing but two
+      // strings ever reaches it.
+      if (
+        origin.kind === "remote" &&
+        (typeof project !== "string" || typeof container !== "string")
+      ) {
+        return invalidArgument(deps.language);
+      }
+      return docker.shell(project as string, container as string);
+    },
     "docker:follow": ([tabId, project, container], origin) => {
       if (
         typeof tabId !== "string" ||
@@ -920,11 +1331,12 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
       }
       return deps.uploads.readJson(origin.deviceId, fileId);
     },
-    "api:curl": ([p, request, variables]) =>
+    "api:curl": ([p, request, variables, language]) =>
       api.curl(
         p as string,
         request as Record<string, unknown>,
         variables as Record<string, string>,
+        language as SnippetLanguage,
       ),
     "api:createRequest": ([p, folder, name, seq]) =>
       api.createRequest(p as string, folder as string, name as string, seq as number),
@@ -976,16 +1388,99 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
     // empty cursor ShellManager.snapshot returns for one it has never seen.
     "terminal:snapshot": ([paneKey]) =>
       typeof paneKey === "string" ? deps.shells.snapshot(paneKey) : { text: "", end: 0 },
+    // The phone's chat view of a pane running Claude Code, and its
+    // prompt answers — read again from the screen at the moment of the
+    // tap, never trusted from the call (session:answer's rule).
+    "terminal:claudeView": ([paneKey]) => deps.claudeView.view(paneKey),
+    "terminal:answer": ([paneKey, index, label]) => deps.claudeView.answer(paneKey, index, label),
+    "terminal:agentView": ([paneKey]) => deps.agentView.view(paneKey),
+    "terminal:agentAnswer": ([paneKey, index, label]) =>
+      deps.agentView.answer(paneKey, index, label),
+    "terminal:agentSend": ([paneKey, text]) => deps.agentView.send(paneKey, text),
+    "terminal:agentChat": ([paneKey, request]) => deps.agentChat.chat(paneKey, request),
+    "terminal:agentStop": ([paneKey]) => deps.agentChat.stop(paneKey),
+    "terminal:agentMode": ([paneKey, mode]) => deps.agentChat.mode(paneKey, mode),
+    "terminal:agentCommand": ([paneKey, command]) => deps.agentChat.command(paneKey, command),
+    "terminal:agentCommands": ([paneKey]) => deps.agentChat.commands(paneKey),
+    "terminal:agentFiles": ([paneKey, query]) => deps.agentChat.files(paneKey, query),
+    "terminal:agentAttach": ([paneKey, file]) => deps.agentChat.attach(paneKey, file),
+    "terminal:agentOpenFile": ([paneKey, path]) => deps.agentChat.openFile(paneKey, path),
+    "terminal:dictateStart": ([paneKey]) => deps.dictation.start(paneKey),
+    "terminal:dictateKeep": ([id]) => deps.dictation.keep(id),
+    "terminal:dictateFinish": ([id]) => deps.dictation.finish(id),
+    "terminal:dictateCancel": ([id]) => deps.dictation.cancel(id),
+    "office:activity": () => deps.office.read(),
+    "office:screen": ([target]) => deps.office.screen(target),
+    "office:viewing": ([keys]) => {
+      deps.office.setViewing(keys);
+    },
+    // A file this same device staged with remote:uploadFile, copied into
+    // the pane's project. Like remote:readJsonUpload, a desktop origin is
+    // refused here, not by policy alone, and the owner is always the
+    // authenticated origin's own deviceId.
+    "terminal:attachUpload": (
+      [paneKey, fileId],
+      origin,
+    ): Promise<AttachUploadResult> | AttachUploadResult => {
+      if (origin.kind !== "remote") {
+        return { ok: false, error: MESSAGES.fileUploadFailed(deps.language) };
+      }
+      return deps.attachUpload.attach(origin.deviceId, paneKey, fileId);
+    },
     // A tab's second (and third…) shell, and the one kill that is not the
     // tab's own — see TerminalHandlers.split/closePane.
-    "terminal:split": ([tabId, paneId]) => {
-      terminal.split(tabId as string, paneId as string);
+    "terminal:split": ([tabId, paneId], origin) => {
+      if (origin.kind !== "remote") {
+        terminal.split(tabId as string, paneId as string);
+        return undefined;
+      }
+      // A remote device never picks the pane id: it becomes part of a shell
+      // key and a leaf key on the laptop, so the host makes one.
+      if (typeof tabId !== "string") return invalidArgument(deps.language);
+      const tab = workspace.state().tabs.find((candidate) => candidate.id === tabId);
+      if (tab?.kind !== "terminal") return invalidArgument(deps.language);
+      const prefix = `${tabId}:`;
+      const count = deps.shells
+        .panes()
+        .filter((pane) => pane.paneKey === tabId || pane.paneKey.startsWith(prefix)).length;
+      if (count >= MAX_PANES_PER_TAB) {
+        return { ok: false, text: MESSAGES.tooManyPanes(deps.language), language: deps.language };
+      }
+      const newPaneId = `p${Array.from({ length: 8 }, () => randomInt(36).toString(36)).join("")}`;
+      const paneKey = `${tabId}:${newPaneId}`;
+      terminal.split(tabId, newPaneId);
+      // A tab with no known directory starts nothing; announcing it would
+      // leave the laptop with a leaf that has no shell behind it.
+      if (!deps.shells.panes().some((pane) => pane.paneKey === paneKey)) {
+        return { ok: false, text: MESSAGES.splitFailed(deps.language), language: deps.language };
+      }
+      deps.terminalLayout.announce({ tabId, change: "split", paneKey });
+      return { ok: true, value: paneKey };
     },
-    "terminal:closePane": ([paneKey]) => {
+    "terminal:closePane": ([paneKey], origin) => {
+      if (origin.kind === "remote") {
+        // Only "<tabId>:<paneId>" of a live pane of an existing terminal
+        // tab. A bare tab id would kill the tab's own shell, which is the
+        // tab's business (workspace:close), not a pane's.
+        if (typeof paneKey !== "string") return invalidArgument(deps.language);
+        const colon = paneKey.indexOf(":");
+        if (colon <= 0 || colon === paneKey.length - 1) return invalidArgument(deps.language);
+        const tabId = paneKey.slice(0, colon);
+        const tab = workspace.state().tabs.find((candidate) => candidate.id === tabId);
+        if (tab?.kind !== "terminal") return invalidArgument(deps.language);
+        if (!deps.shells.panes().some((pane) => pane.paneKey === paneKey)) {
+          return invalidArgument(deps.language);
+        }
+        terminal.closePane(paneKey);
+        fitOverrides.forget(paneKey);
+        deps.terminalLayout.announce({ tabId, change: "close", paneKey });
+        return { ok: true, value: undefined };
+      }
       terminal.closePane(paneKey as string);
       // Bug 8: same reasoning as workspace:close above, for a split's own
       // pane key rather than its tab's.
-      desktopSizedPanes.delete(paneKey as string);
+      fitOverrides.forget(paneKey as string);
+      return undefined;
     },
     "terminal:suggest": ([paneKey, input, path], origin) =>
       terminal.suggest(
@@ -994,21 +1489,61 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
         path as string | undefined,
         origin.kind === "remote",
       ),
-    "terminal:history": ([paneKey, limit]) => terminal.history(paneKey as string, limit as number),
+    "terminal:history": ([paneKey, limit], origin) =>
+      terminal.history(
+        paneKey as string,
+        origin.kind === "remote" ? clampHistoryLimit(limit) : (limit as number),
+      ),
     "terminal:listDir": ([paneKey, path]) => terminal.listDir(paneKey as string, path as string),
     "terminal:openFile": ([paneKey, path]) => terminal.openFile(paneKey as string, path as string),
+    "terminal:openFolder": ([paneKey, path]) =>
+      terminal.openFolder(paneKey as string, path as string),
+    "terminal:createEntry": ([paneKey, parentPath, name, kind], origin) => {
+      // The handler's own checks (project root containment, a plain new
+      // name) stay; a remote caller's arguments are typed first.
+      if (
+        origin.kind === "remote" &&
+        (typeof paneKey !== "string" ||
+          typeof parentPath !== "string" ||
+          typeof name !== "string" ||
+          (kind !== "file" && kind !== "directory"))
+      ) {
+        return { ok: false, reason: "failed" };
+      }
+      return terminal.createEntry(
+        paneKey as string,
+        parentPath as string,
+        name as string,
+        kind as EntryKind,
+      );
+    },
+    "terminal:renameEntry": ([paneKey, path, newName]) =>
+      terminal.renameEntry(paneKey as string, path as string, newName as string),
+    "terminal:trashEntry": ([paneKey, path]) =>
+      terminal.trashEntry(paneKey as string, path as string),
     "terminal:input": ([tabId, data]) => {
       terminal.input(tabId as string, data as string);
     },
-    "terminal:resize": ([tabId, cols, rows], origin) => {
+    "terminal:resize": ([tabId, cols, rows, mode], origin) => {
       if (typeof tabId !== "string") return;
       if (!isDimension(cols) || !isDimension(rows)) return;
       if (origin.kind === "remote") {
+        // The phone's Fit toggle: "fit" takes a desktop-sized pane's size
+        // outright; "restore" gives the desktop's back (or nothing, if the
+        // desktop resized the pane meanwhile) and answers with the size the
+        // pty has from the desktop's side, so the phone renders at that.
+        if (mode === "restore") {
+          const desktop = fitOverrides.restore(tabId);
+          if (desktop !== undefined) return desktop;
+          terminal.resize(tabId, cols, rows);
+          return { cols, rows };
+        }
+        if (mode === "fit" && fitOverrides.fit(tabId, origin.deviceId, { cols, rows })) return;
         // The desktop already claimed this pane's size — see the comment
-        // by `desktopSizedPanes`'s declaration.
-        if (desktopSizedPanes.has(tabId)) return;
+        // by `fitOverrides`'s declaration (bug 8).
+        if (fitOverrides.isDesktopSized(tabId)) return;
       } else {
-        desktopSizedPanes.add(tabId);
+        fitOverrides.desktopResized(tabId, { cols, rows });
       }
       terminal.resize(tabId, cols, rows);
     },
@@ -1037,24 +1572,27 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
     "bookmarks:reorder": ([project, urls]) =>
       bookmarks.reorder(project as string, urls as string[]),
     "settings:read": () => settings.read(),
-    // A phone can propose the rest of jarvis.yaml, but never its own bridge
-    // configuration — a paired device deciding remote.enabled or its own
-    // idle timeout is the bridge granting itself more access than the
-    // laptop chose (ruling 28). So a remote-origin object draft has its
-    // `remote` key overwritten with whatever is on disk right now before
-    // the save, and only that key; every other origin/shape passes through
-    // exactly as it always has, including the desktop path, which must
-    // never call settings.read() (see settings:read for that path). If the
-    // read itself rejects, the save never runs — failing the same way a
-    // failed save already does today, rather than proceeding on stale trust.
+    // A phone saves the whole draft, with one exception: `remote` (the
+    // bridge and its tailnet switch) and `daemon` on disk never change from
+    // a phone. settings.saveFromRemote validates the draft and writes it as
+    // an update of the file as it is then, keeping those two sections from
+    // that file, so a laptop-side change made between the phone's read and
+    // this write is never undone. The desktop path is unchanged and never
+    // calls settings.read() (see settings:read).
     "settings:save": async ([draft], origin) => {
-      if (origin.kind === "remote" && typeof draft === "object" && draft !== null) {
-        const current = await settings.read();
-        return settings.save({ ...draft, remote: current.remote });
+      if (origin.kind !== "remote") return settings.save(draft);
+      if (typeof draft !== "object" || draft === null || Array.isArray(draft)) {
+        return invalidArgument(deps.language);
       }
-      return settings.save(draft);
+      return settings.saveFromRemote(draft);
     },
-    "settings:testAgent": ([agent]) => settings.testAgent(agent),
+    // A phone sends an agent id, never a command: the host runs only the
+    // command the on-disk registry holds under that id.
+    "settings:testAgent": async ([agent], origin) => {
+      if (origin.kind !== "remote") return settings.testAgent(agent);
+      if (typeof agent !== "string") return invalidArgument(deps.language);
+      return (await settings.testAgentById(agent)) ?? invalidArgument(deps.language);
+    },
     "settings:restart": () => settings.restart(),
     "projects:list": () => Object.keys(deps.projects),
     // Settings' address picker. Takes no arguments, so there is nothing to
@@ -1430,6 +1968,7 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
     // so this handler never rejects on a normal per-account failure.
     "providers:refresh": (_args, origin) =>
       deps.providers.refreshCapacity({ force: origin.kind !== "remote" }),
+    "usage:history": () => deps.usageHistory(),
     // M-b: the renderer's mic button drives the exact same start/stop path
     // as the global hotkey, so voice has one implementation no matter which
     // control triggers it — never a second, unwired-looking "click to talk"
@@ -1462,5 +2001,357 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
       }
       return result;
     },
+    // Desktop-only (remote-policy.ts), refused here again, belt and braces.
+    "remote:tailnetEnable": async ([options], origin) => {
+      const relay = (options as { relay?: unknown } | null | undefined)?.relay;
+      if (origin.kind === "remote" || typeof relay !== "boolean") {
+        return { ...invalidArgument(deps.language), commands: [] };
+      }
+      return tailnetSwitch.enable(relay);
+    },
+    "remote:tailnetDisable": async (_args, origin) => {
+      if (origin.kind === "remote") return { ...invalidArgument(deps.language), commands: [] };
+      return tailnetSwitch.disable();
+    },
+
+    // Task 5 (plan panel): main's own read/write/comment surface for a
+    // plan file, remote-legal end to end (remote-policy.ts). Every `path`/
+    // `blockId`/comment-id argument is capped at MAX_PLAN_ARG_CHARS and
+    // every `path` is re-checked with `PlanFiles.isAllowed` here, in
+    // addition to (never instead of) the checks `read`/`writeBlock`
+    // already do internally — defence for a remote caller, the same
+    // posture every other path-bearing channel in this file takes.
+    "plans:list": async ([paneKeyArg, cwdArg]) => {
+      const paneKey =
+        typeof paneKeyArg === "string" && paneKeyArg.length <= MAX_PLAN_ARG_CHARS ? paneKeyArg : "";
+      const cwd = await resolvePlansCwd(
+        cwdArg,
+        paneKey,
+        deps.terminal,
+        deps.plans.isDirectory,
+        deps.plans.projectRoots(),
+      );
+      const transcript = paneKey === "" ? undefined : await deps.plans.paneTranscript?.(paneKey);
+      return deps.plans.files.list(cwd, transcript);
+    },
+
+    "plans:read": async ([pathArg]) => {
+      if (typeof pathArg !== "string" || pathArg.length > MAX_PLAN_ARG_CHARS) {
+        return { ok: false, reason: "forbidden" };
+      }
+      if (!(await deps.plans.files.isAllowed(pathArg))) return { ok: false, reason: "forbidden" };
+      return deps.plans.files.read(pathArg);
+    },
+
+    "plans:writeBlock": async ([pathArg, blockIdArg, sourceArg, baseMtimeArg]) => {
+      if (typeof pathArg !== "string" || pathArg.length > MAX_PLAN_ARG_CHARS) {
+        return { ok: false, reason: "forbidden" };
+      }
+      if (typeof blockIdArg !== "string" || blockIdArg.length > MAX_PLAN_ARG_CHARS) {
+        return { ok: false, reason: "forbidden" };
+      }
+      if (typeof sourceArg !== "string") return { ok: false, reason: "forbidden" };
+      if (Buffer.byteLength(sourceArg, "utf8") > MAX_PLAN_SOURCE_BYTES) {
+        return { ok: false, reason: "too-large" };
+      }
+      if (typeof baseMtimeArg !== "number" || !Number.isFinite(baseMtimeArg)) {
+        return { ok: false, reason: "forbidden" };
+      }
+      if (!(await deps.plans.files.isAllowed(pathArg))) return { ok: false, reason: "forbidden" };
+      // A block's id is a hash of its own content, so every successful edit
+      // gives it a new id — without this, every comment filed against the
+      // block would come back orphaned (or re-anchored only by its quote)
+      // right after its author's own save. The replaced block's start line
+      // is read before the write (writeBlock itself refuses unless the file
+      // still has `baseMtimeMs`, so this read describes the same content
+      // whenever its mtime matches), and the comments move to whichever new
+      // block starts on that same line.
+      const before = await deps.plans.files.read(pathArg);
+      const replaced =
+        before.ok && before.value.mtimeMs === baseMtimeArg
+          ? before.value.blocks.find((block) => block.id === blockIdArg)
+          : undefined;
+      const result = await deps.plans.files.writeBlock(
+        pathArg,
+        blockIdArg,
+        sourceArg,
+        baseMtimeArg,
+      );
+      if (result.ok && replaced !== undefined) {
+        const successor = result.value.blocks.find((block) => block.start === replaced.start);
+        if (successor !== undefined && successor.id !== replaced.id) {
+          try {
+            await deps.plans.comments.updateBlockIds(pathArg, replaced.id, successor.id);
+          } catch (error) {
+            // The write itself landed; failing to re-point comments only
+            // leaves them to the quote fallback, never a failed save.
+            console.error(`plans:writeBlock: re-pointing comments failed: ${errorMessage(error)}`);
+          }
+        }
+      }
+      return result;
+    },
+
+    // Computed fresh every call, never cached: `anchorComments` needs the
+    // plan's *current* blocks. Two different kinds of "can't read this
+    // path" are handled differently, deliberately:
+    //  - Not `isAllowed` at all (outside the allowed plan directories, or
+    //    simply not a path this process ever accepted) — the security
+    //    boundary every other path-bearing channel enforces. Nothing
+    //    stored under that path is shown, ever: `[]`, the same as if
+    //    nothing had ever been commented there.
+    //  - `isAllowed` but `read` still fails for some other reason (the
+    //    file was deleted, is temporarily too large, an IO error) —
+    //    `blocks` is just [] in that case, which `anchorComments` already
+    //    turns into every stored comment coming back `orphaned` rather
+    //    than dropped. This is graceful degradation for an allowed path
+    //    whose file merely is not there right now, not a security gate,
+    //    so it never empties the result the way the first case does.
+    // A store read that throws (a corrupt-beyond-repair file, an IO
+    // error) is mapped to "no stored comments" rather than left to reject
+    // this call — plans:comments has no failure shape of its own to
+    // report it through, and an empty result is exactly what a caller
+    // already treats "nothing on file" as.
+    "plans:comments": async ([pathArg]) => {
+      if (typeof pathArg !== "string" || pathArg.length > MAX_PLAN_ARG_CHARS) return [];
+      if (!(await deps.plans.files.isAllowed(pathArg))) return [];
+      let stored: PlanComment[];
+      try {
+        stored = await deps.plans.comments.list(pathArg);
+      } catch (error) {
+        console.error(`plans:comments: comment store read failed: ${errorMessage(error)}`);
+        stored = [];
+      }
+      const read = await deps.plans.files.read(pathArg);
+      const blocks = read.ok ? read.value.blocks : [];
+      return anchorComments(stored, blocks);
+    },
+
+    // No failure shape of its own (`Promise<PlanComment>`) — an invalid
+    // argument or a store validation failure (an empty or 4000+ character
+    // body) is a thrown/rejected promise, exactly the way every ordinary
+    // JS/Electron IPC failure already reaches a caller; nothing here
+    // catches it into some invented "ok: false" shape the type does not
+    // have room for.
+    "plans:addComment": async ([pathArg, blockIdArg, quoteArg, bodyArg]) => {
+      if (typeof pathArg !== "string" || pathArg.length > MAX_PLAN_ARG_CHARS) {
+        throw new Error("plans:addComment: invalid path");
+      }
+      if (typeof blockIdArg !== "string" || blockIdArg.length > MAX_PLAN_ARG_CHARS) {
+        throw new Error("plans:addComment: invalid blockId");
+      }
+      if (typeof quoteArg !== "string" || typeof bodyArg !== "string") {
+        throw new Error("plans:addComment: invalid comment text");
+      }
+      // Re-checked here the same as every other path-bearing channel
+      // (defence for a remote caller): a comment is never filed against a
+      // path outside the allowed plan directories, even though nothing
+      // downstream of `comments.add` would itself read that path from
+      // disk. Same rejection style as the type/length checks above — this
+      // channel has no failure shape of its own to return one through.
+      if (!(await deps.plans.files.isAllowed(pathArg))) {
+        throw new Error("plans:addComment: path not allowed");
+      }
+      return deps.plans.comments.add({
+        path: pathArg,
+        blockId: blockIdArg,
+        quote: quoteArg,
+        body: bodyArg,
+      });
+    },
+
+    // `undefined` already means "no such comment" in this return type, so
+    // a store throw (an invalid body) is caught and mapped onto that same
+    // value rather than rejecting — unlike addComment, there is a value
+    // here that already means "nothing happened".
+    "plans:updateComment": async ([idArg, bodyArg]) => {
+      if (typeof idArg !== "string" || idArg.length > MAX_PLAN_ARG_CHARS) return undefined;
+      if (typeof bodyArg !== "string") return undefined;
+      try {
+        return await deps.plans.comments.update(idArg, bodyArg);
+      } catch (error) {
+        console.error(`plans:updateComment failed: ${errorMessage(error)}`);
+        return undefined;
+      }
+    },
+
+    // `false` already means "no such comment" here, the same reasoning
+    // updateComment's `undefined` follows.
+    "plans:deleteComment": async ([idArg]) => {
+      if (typeof idArg !== "string" || idArg.length > MAX_PLAN_ARG_CHARS) return false;
+      try {
+        return await deps.plans.comments.remove(idArg);
+      } catch (error) {
+        console.error(`plans:deleteComment failed: ${errorMessage(error)}`);
+        return false;
+      }
+    },
+
+    // Loads the named comments still on `path` (an id for another file, or
+    // one already deleted, is dropped silently — "unknown ids ignored");
+    // none left is "no-comments" before anything else is even attempted.
+    // `path` is re-checked with isAllowed the same as read/writeBlock; the
+    // pane is checked only once there is something worth writing to it,
+    // so an unknown pane with no selected comments still answers
+    // "no-comments", not "no-pane" — the more specific reason of the two.
+    "plans:send": async ([paneKeyArg, pathArg, idsArg, forceArg]) => {
+      if (typeof paneKeyArg !== "string" || paneKeyArg.length > MAX_PLAN_ARG_CHARS) {
+        return { ok: false, reason: "no-pane" };
+      }
+      if (typeof pathArg !== "string" || pathArg.length > MAX_PLAN_ARG_CHARS) {
+        return { ok: false, reason: "forbidden" };
+      }
+      if (!Array.isArray(idsArg)) return { ok: false, reason: "no-comments" };
+      const ids = idsArg.filter(
+        (id): id is string => typeof id === "string" && id.length <= MAX_PLAN_ARG_CHARS,
+      );
+      if (!(await deps.plans.files.isAllowed(pathArg))) return { ok: false, reason: "forbidden" };
+
+      let stored: PlanComment[];
+      try {
+        stored = await deps.plans.comments.list(pathArg);
+      } catch (error) {
+        console.error(`plans:send: comment store read failed: ${errorMessage(error)}`);
+        stored = [];
+      }
+      const wanted = new Set(ids);
+      const selected = stored.filter((comment) => wanted.has(comment.id));
+      if (selected.length === 0) return { ok: false, reason: "no-comments" };
+
+      // Not just "does this process know the pane" — ShellManager keeps a
+      // pane's retained log around after its shell exits (ruling 12), so
+      // an exited pane is still "known" and a write to it would silently
+      // no-op, leaving `markSent` called for a comment nothing actually
+      // delivered. `panes()` carries the live/exited distinction `has`
+      // alone does not.
+      const pane = deps.shells.panes().find((candidate) => candidate.paneKey === paneKeyArg);
+      // Not a terminal pane: a session's own screen sends to the session
+      // itself, the same input path session:input writes through — but
+      // only while SessionManager still owns it, so a finished session is
+      // "no pane" exactly as an exited shell is.
+      const sessionTarget =
+        pane === undefined && sessions.get(paneKeyArg) !== undefined ? paneKeyArg : undefined;
+      if ((pane === undefined || pane.exited) && sessionTarget === undefined) {
+        return { ok: false, reason: "no-pane" };
+      }
+
+      const read = await deps.plans.files.read(pathArg);
+      const blocks = read.ok ? read.value.blocks : [];
+      // Anchored (and so numbered) against every comment on the plan, the
+      // same list plans:comments numbers the user's own pins from — then
+      // narrowed to the selection, so "3." in the message is pin 3.
+      const anchored = anchorComments(stored, blocks).filter((comment) => wanted.has(comment.id));
+      // Never throws here: `selected` (and so `anchored`) is already
+      // proven non-empty above, and formatFeedback only ever throws on an
+      // empty comment list.
+      const feedback = formatFeedback(pathArg, anchored);
+
+      if (sessionTarget === undefined) {
+        // Use the service's fresh process scan and idle/typing/hold state.
+        // Plan comments are explicitly selected, so they need no review batching delay.
+        const state = await deps.reviews.paneStateOf(paneKeyArg);
+        const agentPresent = state.agentPresent ?? state.hasAgent;
+        if (!agentPresent) return { ok: false, reason: "no-agent" };
+        // Vendors without idle markers retain the pre-gate plan send behavior.
+        if (state.idleSupported !== false) {
+          const delivery = canPaste({ ...state, hasAgent: agentPresent }, forceArg === true);
+          if (delivery !== "send") {
+            return {
+              ok: false,
+              reason:
+                delivery === "approval-prompt"
+                  ? "approval"
+                  : delivery === "no-agent"
+                    ? "no-agent"
+                    : "busy",
+            };
+          }
+        }
+      }
+
+      // The same path terminal:input writes through — ShellManager.write —
+      // so a plan comment lands in the pane exactly as if the user had
+      // pasted it themselves.
+      if (sessionTarget !== undefined) sessions.write(sessionTarget, bracketedSubmit(feedback));
+      else {
+        deps.shells.write(paneKeyArg, bracketedSubmit(feedback));
+        deps.reviews.notePaste(paneKeyArg);
+      }
+      try {
+        await deps.plans.comments.markSent(selected.map((comment) => comment.id));
+      } catch (error) {
+        // The message is already in the pane; a store failure here is
+        // logged, never surfaced as a send failure the caller would
+        // reasonably read as "nothing was sent".
+        console.error(`plans:send: markSent failed: ${errorMessage(error)}`);
+      }
+      return { ok: true, sent: selected.length };
+    },
+
+    "reviews:status": () => deps.reviews.status(),
+    "reviews:list": () => deps.reviews.list(),
+    // `undefined` already means "no such PR", so a malformed key answers
+    // that rather than throwing.
+    "reviews:thread": async ([keyArg]) =>
+      isReviewKey(keyArg) ? deps.reviews.thread(keyArg) : undefined,
+    "reviews:reply": async ([keyArg, bodyArg, inReplyToArg]) => {
+      const key = reviewKey("reviews:reply", keyArg);
+      if (
+        typeof bodyArg !== "string" ||
+        bodyArg.trim() === "" ||
+        bodyArg.length > MAX_REVIEW_BODY_CHARS
+      ) {
+        throw new Error("reviews:reply: invalid body");
+      }
+      if (
+        inReplyToArg !== undefined &&
+        (typeof inReplyToArg !== "string" || !REVIEW_COMMENT_ID.test(inReplyToArg))
+      ) {
+        throw new Error("reviews:reply: invalid inReplyTo");
+      }
+      return deps.reviews.reply(key, bodyArg, inReplyToArg);
+    },
+    "reviews:link": async ([keyArg, paneArg]) => {
+      const key = reviewKey("reviews:link", keyArg);
+      const pane = paneArg === null ? null : livePane("reviews:link", paneArg);
+      return deps.reviews.link(key, pane);
+    },
+    "reviews:pause": async ([paneArg, pausedArg]) => {
+      const pane = livePane("reviews:pause", paneArg);
+      if (typeof pausedArg !== "boolean") throw new Error("reviews:pause: invalid paused");
+      return deps.reviews.pause(pane, pausedArg);
+    },
+    "reviews:deliverNow": async ([keyArg]) =>
+      deps.reviews.deliverNow(reviewKey("reviews:deliverNow", keyArg)),
+    "reviews:sendReview": async ([keyArg, paneArg]) => {
+      const key = reviewKey("reviews:sendReview", keyArg);
+      return deps.reviews.sendReview(key, livePane("reviews:sendReview", paneArg));
+    },
+    "reviews:postSummary": async ([keyArg]) =>
+      deps.reviews.postSummary(reviewKey("reviews:postSummary", keyArg)),
+    "reviews:pollNow": () => deps.reviews.pollNow(),
+    // `false` already means "nothing was requeued".
+    "reviews:requeue": async ([keyArg, idArg]) => {
+      if (!isReviewKey(keyArg)) return false;
+      if (typeof idArg !== "string" || !REVIEW_COMMENT_ID.test(idArg)) return false;
+      return deps.reviews.requeue(keyArg, idArg);
+    },
+    // Desktop-only by policy. The URL comes from the poller's own record
+    // of the PR, never the caller, and only a github.com one is opened —
+    // the service knows no other (GHE) host to allow.
+    "reviews:openOnGithub": async ([keyArg]) => {
+      const key = reviewKey("reviews:openOnGithub", keyArg);
+      const thread = await deps.reviews.thread(key);
+      const url = thread?.pr.url;
+      if (url === undefined || !url.startsWith("https://github.com/")) {
+        throw new Error("reviews:openOnGithub: no GitHub URL for this pull request");
+      }
+      await deps.openExternal(url);
+    },
+
+    "awake:status": () => deps.awake.status(),
+    "awake:set": async ([patchArg]) => deps.awake.set(awakePatch(patchArg)),
+
+    "tailnet:peers": () => deps.tailnetPeers.list(),
   } satisfies Record<TableChannel, Handler>;
 }

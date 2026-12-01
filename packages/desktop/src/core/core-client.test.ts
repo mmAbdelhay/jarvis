@@ -100,10 +100,18 @@ function recordingHost(): { host: DesktopHost; seen: unknown[][]; state: { focus
       sweepIdleViews: () => seen.push(["sweepIdleViews"]),
       destroyViews: () => seen.push(["destroyViews"]),
       showNotification: (...args) => seen.push(["showNotification", ...args]),
+      showNotice: (...args) => seen.push(["showNotice", ...args]),
+      trashItem: async (path) => {
+        seen.push(["trashItem", path]);
+      },
       openExternal: async (url) => {
         seen.push(["openExternal", url]);
       },
-      restart: () => seen.push(["restart"]),
+      restart: () => {
+        seen.push(["restart"]);
+        return undefined;
+      },
+      setStayAwake: (on) => seen.push(["setStayAwake", on]),
     },
   };
 }
@@ -225,6 +233,24 @@ describe("inProcessCoreClient: pushes", () => {
 });
 
 describe("inProcessCoreClient: host hooks", () => {
+  it("replays a wanted stay-awake to a host that attaches after it was asked for", () => {
+    const { core, link } = fakeCore();
+    const client = inProcessCoreClient(core);
+    link.host.setStayAwake(true);
+    const { host, seen } = recordingHost();
+    client.attachHost(host);
+    expect(seen).toEqual([["setStayAwake", true]]);
+    link.host.setStayAwake(false);
+    expect(seen).toEqual([
+      ["setStayAwake", true],
+      ["setStayAwake", false],
+    ]);
+    // Released: nothing to replay to the next one.
+    const next = recordingHost();
+    client.attachHost(next.host);
+    expect(next.seen).toEqual([]);
+  });
+
   it("reaches the attached host for every call the core makes, and stops at detach", async () => {
     const { core, link } = fakeCore();
     const client = inProcessCoreClient(core);
@@ -238,6 +264,7 @@ describe("inProcessCoreClient: host hooks", () => {
     link.host.requestFavicon("acme", "https://example.com/a");
     link.host.sweepIdleViews();
     link.host.showNotification("Locked out", "Too many attempts");
+    link.host.showNotice("Acme", "Claude Code");
     await link.host.openExternal("https://web.example/");
     link.host.restart();
     link.host.destroyViews();
@@ -245,6 +272,7 @@ describe("inProcessCoreClient: host hooks", () => {
       ["requestFavicon", "acme", "https://example.com/a"],
       ["sweepIdleViews"],
       ["showNotification", "Locked out", "Too many attempts"],
+      ["showNotice", "Acme", "Claude Code"],
       ["openExternal", "https://web.example/"],
       ["restart"],
       ["destroyViews"],
@@ -260,7 +288,8 @@ describe("inProcessCoreClient: host hooks", () => {
       link.host.destroyViews();
       link.host.requestFavicon("acme", "https://example.com/");
       link.host.showNotification("Locked out", "body");
-      link.host.restart();
+      link.host.showNotice("Acme", "Claude Code");
+      expect(link.host.restart()).toBe("no-service");
       await expect(link.host.openExternal("https://web.example/")).rejects.toThrow(
         "No desktop app",
       );
@@ -414,6 +443,8 @@ describe("inProcessCoreClient: round-trip mode", () => {
     fake.answers.set("settings:read", async () => ({ ok: true, value: { projects: { a: "/a" } } }));
     await client.invoke("settings:read", ["x", 1, true, null, { nested: ["y"] }]);
     note("invoke");
+    await client.attachAgentFile("t1", "a.png", new Uint8Array([1, 2, 3]));
+    note("attachAgentFile");
     fake.tabs.onChange((state) => fake.core.broadcast.send("workspace:update", state));
     client.broadcast("turn:new", { role: "assistant", text: "hi", language: "en", at: 1 });
     note("broadcast");
@@ -462,6 +493,7 @@ describe("inProcessCoreClient: round-trip mode", () => {
     fake.link.host.requestFavicon("acme", "https://a.com/");
     fake.link.host.sweepIdleViews();
     fake.link.host.showNotification("title", "body");
+    fake.link.host.showNotice("title", "body");
     await fake.link.host.openExternal("https://web.example/");
     fake.link.host.restart();
     fake.link.host.destroyViews();
@@ -495,11 +527,25 @@ describe("inProcessCoreClient: round-trip mode", () => {
       "requestFavicon",
       "sweepIdleViews",
       "showNotification",
+      "showNotice",
       "openExternal",
       "restart",
       "destroyViews",
     ]);
     expect(fake.stored[0]?.[2]).toEqual(new Uint8Array([1, 2]));
+  });
+
+  it("hands attachment bytes to the table as bytes, the way the daemon's binary lane does", async () => {
+    const fake = fakeCore();
+    fake.answers.set("terminal:agentAttach", () => ({ ok: true }));
+    const client = inProcessCoreClient(fake.core, { roundTrip: true });
+    await expect(client.attachAgentFile("t1", "a.png", new Uint8Array([1, 2, 3]))).resolves.toEqual(
+      { ok: true },
+    );
+    const call = fake.calls.at(-1);
+    expect(call?.channel).toBe("terminal:agentAttach");
+    expect(call?.origin).toBe(DESKTOP_ORIGIN);
+    expect(call?.args).toEqual(["t1", { name: "a.png", bytes: new Uint8Array([1, 2, 3]) }]);
   });
 
   it("refuses a Uint8Array anywhere it would cross, as a socket frame would", async () => {

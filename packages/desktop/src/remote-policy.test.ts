@@ -18,8 +18,6 @@ describe("remote policy", () => {
   // The spec's denied list ("Capability policy, fail-closed" + finding 3).
   it.each([
     "workspace:open",
-    "workspace:close",
-    "workspace:rename",
     "workspace:move",
     "workspace:activate",
     "workspace:navigate",
@@ -35,7 +33,6 @@ describe("remote policy", () => {
     "workspace:visible",
     "workspace:hideAll",
     "workspace:pip",
-    "settings:restart",
     "setup:install",
     "dialog:pickFiles",
     "files:pick",
@@ -44,21 +41,77 @@ describe("remote policy", () => {
     "voice:start",
     "voice:stop",
     "voice:preview",
-    // M4 final review D1/D2: no phone Settings UI or API pane exists yet,
-    // and these persistently rewrite laptop state or run phone-controlled
-    // code/files on it.
-    "settings:save",
-    "settings:testAgent",
+    // M4 final review D1/D2: this persistently rewrites laptop state or runs
+    // phone-controlled code/files on it.
     "api:saveSettings",
     "remote:tailscaleCert",
+    // Tailscale access: the switch itself is the owner's, on the machine.
+    "remote:tailnetEnable",
+    "remote:tailnetDisable",
     // Bug 5: an outbound IP-geolocation request the laptop makes for
     // itself only after navigator.geolocation has already failed there.
     "prayer:locateIp",
     // Bug 7: no phone Sessions UI exists yet to edit a record from.
     "history:edit",
+    // Task 8: runs shell.openExternal on the laptop.
+    "plans:openLink",
+    // Reviews: opens the laptop's own browser.
+    "reviews:openOnGithub",
+    // The file sidebar's "Open in editor" for a folder: opens a tab on the
+    // laptop, like terminal:openFile.
+    "terminal:openFolder",
+    "terminal:openFile",
+    // The desktop's Chat view of an agent pane: typing into an agent and
+    // answering its prompts stay on the laptop (the phone has its own
+    // terminal:claudeView / terminal:answer).
+    "terminal:agentView",
+    "terminal:agentAnswer",
+    "terminal:agentSend",
+    "terminal:agentChat",
+    "terminal:agentStop",
+    "terminal:agentMode",
+    "terminal:agentCommand",
+    "terminal:agentCommands",
+    "terminal:agentFiles",
+    "terminal:agentAttach",
+    "terminal:agentOpenFile",
+    // Dictation opens the laptop's own microphone: never for a phone.
+    "terminal:dictateStart",
+    "terminal:dictateKeep",
+    "terminal:dictateFinish",
+    "terminal:dictateCancel",
+    // The Office: never read for a phone.
+    "office:activity",
+    "office:viewing",
+    "office:screen",
+    "office:pageShot",
+    "screenshot:menu",
+    "screenshot:save",
   ])("denies %s remotely", (channel) => {
     expect(CHANNEL_POLICY[channel as keyof typeof CHANNEL_POLICY]).toBe("desktop-only");
     expect(isRemoteAllowed(channel)).toBe(false);
+  });
+
+  // Owner decision 2026-10-03: a phone may rename/close a laptop tab, save
+  // the laptop's settings, and rename/trash a file inside a project root.
+  it.each([
+    "workspace:close",
+    "workspace:rename",
+    "session:resume",
+    "settings:save",
+    "terminal:renameEntry",
+    "terminal:trashEntry",
+    "terminal:split",
+    "terminal:closePane",
+    "docker:shell",
+    "terminal:createEntry",
+    "settings:testAgent",
+    "settings:restart",
+  ])("allows %s remotely and audits it as a mutation", (channel) => {
+    expect(CHANNEL_POLICY[channel as keyof typeof CHANNEL_POLICY]).toBe("remote");
+    expect(isRemoteAllowed(channel)).toBe(true);
+    expect(REMOTE_EFFECT[channel as keyof typeof REMOTE_EFFECT]).toBe("mutate");
+    expect(auditPolicyFor(channel, () => false)).toBe("always");
   });
 
   it("allows the guarded api send path remotely", () => {
@@ -360,6 +413,101 @@ describe("REMOTE_EFFECT", () => {
   it("classifies terminal:open as a mutation, always audited", () => {
     expect(REMOTE_EFFECT["terminal:open"]).toBe("mutate");
     expect(auditPolicyFor("terminal:open", () => false)).toBe("always");
+  });
+});
+
+describe("reviews:* policy", () => {
+  it.each(["reviews:status", "reviews:list", "reviews:thread"])(
+    "allows %s remotely as a read",
+    (channel) => {
+      expect(isRemoteAllowed(channel)).toBe(true);
+      expect(REMOTE_EFFECT[channel as keyof typeof REMOTE_EFFECT]).toBe("read");
+    },
+  );
+
+  it.each([
+    "reviews:reply",
+    "reviews:link",
+    "reviews:pause",
+    "reviews:deliverNow",
+    "reviews:sendReview",
+    "reviews:postSummary",
+    "reviews:pollNow",
+    "reviews:requeue",
+  ])("allows %s remotely and audits it as a mutation", (channel) => {
+    expect(isRemoteAllowed(channel)).toBe(true);
+    expect(REMOTE_EFFECT[channel as keyof typeof REMOTE_EFFECT]).toBe("mutate");
+    expect(auditPolicyFor(channel, () => false)).toBe("always");
+  });
+});
+
+// The phone's chat view of a terminal pane: a read, a verified prompt
+// answer (a keystroke into the pane, like session:answer), and the attach
+// handoff of a staged upload (a write into the project, like
+// remote:readJsonUpload's handoff).
+describe("terminal chat view policy", () => {
+  it.each([
+    ["terminal:claudeView", "read"],
+    ["terminal:answer", "input"],
+    ["terminal:attachUpload", "mutate"],
+  ] as const)("lets a phone call %s, classified %s", (channel, effect) => {
+    expect(isRemoteAllowed(channel)).toBe(true);
+    expect(REMOTE_EFFECT[channel]).toBe(effect);
+  });
+
+  it("classifies them like their session/upload counterparts", () => {
+    expect(REMOTE_EFFECT["terminal:claudeView"]).toBe(REMOTE_EFFECT["session:transcript"]);
+    expect(REMOTE_EFFECT["terminal:answer"]).toBe(REMOTE_EFFECT["session:answer"]);
+    expect(REMOTE_EFFECT["terminal:attachUpload"]).toBe(REMOTE_EFFECT["remote:readJsonUpload"]);
+  });
+});
+
+describe("awake:* policy", () => {
+  it("lets a phone read the keep-awake status", () => {
+    expect(isRemoteAllowed("awake:status")).toBe(true);
+    expect(REMOTE_EFFECT["awake:status"]).toBe("read");
+  });
+
+  it("lets a phone flip it, audited as a mutation", () => {
+    expect(isRemoteAllowed("awake:set")).toBe(true);
+    expect(REMOTE_EFFECT["awake:set"]).toBe("mutate");
+    expect(auditPolicyFor("awake:set", () => false)).toBe("always");
+  });
+});
+
+describe("machine:* policy", () => {
+  // A machine view is a view over the laptop's own window: never a phone's.
+  it.each(["machine:show", "machine:showLocal", "machine:bounds", "machine:close"])(
+    "keeps %s desktop-only",
+    (channel) => {
+      expect(CHANNEL_POLICY[channel as keyof typeof CHANNEL_POLICY]).toBe("desktop-only");
+      expect(isRemoteAllowed(channel)).toBe(false);
+    },
+  );
+});
+
+describe("popout:* policy", () => {
+  // A pop-out is a window of the laptop's own: never a phone's.
+  it.each([
+    "popout:open",
+    "popout:return",
+    "popout:focus",
+    "popout:list",
+    "popout:employeeMenu",
+    "popout:ready",
+    "popout:state",
+    "popout:handedOver",
+    "popout:take",
+  ])("keeps %s desktop-only", (channel) => {
+    expect(CHANNEL_POLICY[channel as keyof typeof CHANNEL_POLICY]).toBe("desktop-only");
+    expect(isRemoteAllowed(channel)).toBe(false);
+  });
+});
+
+describe("tailnet:peers policy", () => {
+  it("lets a phone read the other machines on the tailnet", () => {
+    expect(isRemoteAllowed("tailnet:peers")).toBe(true);
+    expect(REMOTE_EFFECT["tailnet:peers"]).toBe("read");
   });
 });
 

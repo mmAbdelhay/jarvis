@@ -192,6 +192,14 @@ export async function connectSocketCoreClient(
         }).catch((error: unknown) => deps.log(`open in browser failed: ${describe(error)}`));
         return;
       }
+      case DAEMON_PUSHES.trashItem:
+        host
+          ?.trashItem(String(p.path))
+          .catch((error: unknown) => deps.log(`move to trash failed: ${describe(error)}`));
+        return;
+      case DAEMON_PUSHES.stayAwake:
+        host?.setStayAwake(p.on === true);
+        return;
       case DAEMON_PUSHES.restart:
         // Sent only to the app that asked. The daemon restarts itself for
         // the settings it reads; this app relaunches only if a setting it
@@ -208,6 +216,11 @@ export async function connectSocketCoreClient(
           MESSAGES.daemonRestartManual(PRIMARY_LANGUAGE),
         );
         return;
+      case DAEMON_PUSHES.notice: {
+        const notice = payload as { title: string; body: string };
+        host?.showNotice(String(notice.title), String(notice.body));
+        return;
+      }
       case DAEMON_PUSHES.alert: {
         const alert = payload as SecurityAlert;
         host?.showNotification(alert.title, alert.body);
@@ -267,6 +280,9 @@ export async function connectSocketCoreClient(
       offPush();
       if (connection !== opened) return;
       connection = undefined;
+      // The core that wanted the stay-awake is gone; a reconnect's attach
+      // hands it back if it still wants it.
+      host?.setStayAwake(false);
       if (!stopped) void reconnect();
     });
     let snapshot: DaemonSnapshot;
@@ -381,6 +397,12 @@ export async function connectSocketCoreClient(
     hostConfig: () => ({ ...hostConfig }),
 
     invoke: (channel, args) => request(channel, args),
+    attachAgentFile(paneKey, name, bytes) {
+      if (connection === undefined) {
+        return Promise.reject(new Error("The Jarvis daemon is not connected"));
+      }
+      return connection.upload("terminal:agentAttach", [paneKey, name], bytes);
+    },
     onPush(listener) {
       pushListeners.add(listener);
       return () => {

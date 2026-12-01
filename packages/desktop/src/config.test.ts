@@ -7,6 +7,7 @@ import { parse } from "yaml";
 import { afterEach, describe, expect, it } from "vitest";
 import { homedir } from "node:os";
 import {
+  DEFAULT_AWAKE,
   DEFAULT_BROWSER,
   DEFAULT_DAEMON,
   DEFAULT_PERFORMANCE,
@@ -21,8 +22,11 @@ import {
   mergeConfigInPlace,
   providerAgentListsEqual,
   parseConfig,
+  parseAwake,
   parseDaemon,
+  parseReviews,
 } from "./config.js";
+import { DEFAULT_REVIEWS_CONFIG } from "@jarvis/core";
 
 const valid = {
   agents: { "claude-main": { command: "claude-main", model: "opus", default: true } },
@@ -238,6 +242,19 @@ describe("parseConfig", () => {
   it("throws when sessions.importWindowDays is not a number", () => {
     expect(() => parseConfig({ ...valid, sessions: { importWindowDays: "90" } })).toThrow(
       /sessions\.importWindowDays/,
+    );
+  });
+
+  it("reads sessions.worktrees, and drops an explicit off so it parses like an absent key", () => {
+    expect(parseConfig({ ...valid, sessions: { worktrees: "parallel" } }).sessions).toEqual({
+      importWindowDays: 30,
+      worktrees: "parallel",
+    });
+    expect(parseConfig({ ...valid, sessions: { worktrees: "off" } }).sessions).toEqual(
+      parseConfig(valid).sessions,
+    );
+    expect(() => parseConfig({ ...valid, sessions: { worktrees: "yes" } })).toThrow(
+      /sessions\.worktrees/,
     );
   });
 
@@ -690,6 +707,23 @@ describe("voice", () => {
     expect(parseConfig({ ...base, browser: {} }).browser.allowPopups).toBe(true);
     expect(parseConfig({ ...base, browser: { allowPopups: false } }).browser.allowPopups).toBe(
       false,
+    );
+  });
+
+  // Terminal links open as Workspace tabs unless the user turns that off,
+  // in which case they go to the system browser.
+  it("opens terminal links internally unless told not to", () => {
+    expect(parseConfig(base).browser.openTerminalLinksInternally).toBe(true);
+    expect(parseConfig({ ...base, browser: {} }).browser.openTerminalLinksInternally).toBe(true);
+    expect(
+      parseConfig({ ...base, browser: { openTerminalLinksInternally: false } }).browser
+        .openTerminalLinksInternally,
+    ).toBe(false);
+  });
+
+  it("refuses an openTerminalLinksInternally that is not a boolean", () => {
+    expect(() => parseConfig({ ...base, browser: { openTerminalLinksInternally: "no" } })).toThrow(
+      "Config `browser.openTerminalLinksInternally` must be a boolean",
     );
   });
 
@@ -1239,6 +1273,19 @@ describe("terminal blocks and notifications", () => {
 
     expect(() => parseConfig(raw)).toThrow(/terminal\.notifyAfterSeconds/);
   });
+
+  it("defaults the font size to twelve and takes one in range", () => {
+    expect(parseConfig(base).terminal.fontSize).toBe(12);
+    const raw = { ...base, terminal: { fontSize: 16 } };
+    expect(parseConfig(raw).terminal.fontSize).toBe(16);
+  });
+
+  it("rejects a font size outside 8 to 32, or one that is not a number", () => {
+    for (const fontSize of [7, 33, "big", Number.NaN, 12.5]) {
+      const raw = { ...base, terminal: { fontSize } };
+      expect(() => parseConfig(raw)).toThrow(/terminal\.fontSize/);
+    }
+  });
 });
 
 // Regression for the bug where saving Settings twice threw "Cannot read
@@ -1370,6 +1417,7 @@ describe("remote", () => {
     tls: {},
     push: { enabled: false, includeProjectNames: false },
     web: { enabled: false },
+    tailnet: { enabled: false, relay: false },
     idleDisableMinutes: 0,
   };
 
@@ -1393,6 +1441,7 @@ describe("remote", () => {
       tls: { certPath: "/certs/m.crt", keyPath: "/certs/m.key" },
       push: { enabled: true, includeProjectNames: true },
       web: { enabled: true, port: 8443 },
+      tailnet: { enabled: true, relay: true },
       idleDisableMinutes: 30,
     };
     expect(parseConfig({ ...base, remote }).remote).toEqual(remote);
@@ -1480,6 +1529,13 @@ describe("remote", () => {
       { remote: { push: { includeProjectNames: "no" } } },
       "Config `remote.push.includeProjectNames` must be true or false",
     ],
+    [{ remote: { tailnet: true } }, "Config `remote.tailnet` must be an object"],
+    [{ remote: { tailnet: [] } }, "Config `remote.tailnet` must be an object"],
+    [
+      { remote: { tailnet: { enabled: "yes" } } },
+      "Config `remote.tailnet.enabled` must be true or false",
+    ],
+    [{ remote: { tailnet: { relay: 1 } } }, "Config `remote.tailnet.relay` must be true or false"],
     [{ remote: { web: true } }, "Config `remote.web` must be an object"],
     [{ remote: { web: [] } }, "Config `remote.web` must be an object"],
     [{ remote: { web: { enabled: "yes" } } }, "Config `remote.web.enabled` must be true or false"],
@@ -1576,6 +1632,132 @@ describe("remote", () => {
     });
   });
 
+  describe("tailnet", () => {
+    const tailnet = (remote: Record<string, unknown>) =>
+      parseConfig({ ...base, remote }).remote.tailnet;
+
+    it("is off when absent, null or empty", () => {
+      const off = { enabled: false, relay: false };
+      expect(parseConfig(base).remote.tailnet).toEqual(off);
+      expect(tailnet({})).toEqual(off);
+      expect(tailnet({ tailnet: null })).toEqual(off);
+      expect(tailnet({ tailnet: {} })).toEqual(off);
+    });
+
+    it("defaults each flag on its own", () => {
+      expect(tailnet({ tailnet: { enabled: true } })).toEqual({ enabled: true, relay: false });
+      expect(tailnet({ tailnet: { relay: true } })).toEqual({ enabled: false, relay: true });
+    });
+
+    it("never hands out DEFAULT_REMOTE's own object", () => {
+      expect(parseConfig(base).remote.tailnet).not.toBe(DEFAULT_REMOTE.tailnet);
+      expect(tailnet({})).not.toBe(DEFAULT_REMOTE.tailnet);
+    });
+
+    describe("bindBeforeEnable", () => {
+      const recorded = (bindBeforeEnable: unknown) =>
+        tailnet({ tailnet: { enabled: true, bindBeforeEnable } }).bindBeforeEnable;
+
+      it.each(["192.168.1.5", "100.84.17.203", "127.0.0.1", "0.0.0.0", "::1"])(
+        "reads %s",
+        (bind) => {
+          expect(recorded(bind)).toBe(bind);
+        },
+      );
+
+      it.each([
+        ["absent", undefined],
+        ["null", null],
+        ["a number", 7717],
+        ["an object", { address: "127.0.0.1" }],
+        ["a hostname", "machine.local"],
+        ["empty", ""],
+        ["shell text", "127.0.0.1; rm -rf /"],
+      ])("%s parses as absent, and never throws", (_name, value) => {
+        expect(recorded(value)).toBeUndefined();
+        expect(tailnet({ tailnet: { enabled: true, bindBeforeEnable: value } })).not.toHaveProperty(
+          "bindBeforeEnable",
+        );
+      });
+    });
+
+    describe("replacedForwards", () => {
+      const recorded = (replacedForwards: unknown) =>
+        tailnet({ tailnet: { enabled: true, relay: true, replacedForwards } }).replacedForwards;
+
+      it("reads each form an enable records", () => {
+        const record = {
+          "7717": { target: "127.0.0.1:7717" },
+          "7718": { target: "localhost:9000", proxyProtocol: 1, terminateTls: true },
+          "7719": { target: "[::1]:7719" },
+        };
+        expect(recorded(record)).toEqual(record);
+      });
+
+      it.each([
+        ["absent", undefined],
+        ["null", null],
+        ["a string", "7717"],
+        ["a number", 7717],
+        ["an array", [{ target: "127.0.0.1:7717" }]],
+        ["empty", {}],
+      ])("%s parses as absent", (_name, value) => {
+        expect(recorded(value)).toBeUndefined();
+        expect(tailnet({ tailnet: { enabled: true, replacedForwards: value } })).not.toHaveProperty(
+          "replacedForwards",
+        );
+      });
+
+      it.each([
+        ["a port that is no number", { abc: { target: "127.0.0.1:1" } }],
+        ["port 0", { "0": { target: "127.0.0.1:1" } }],
+        ["a port too high", { "65536": { target: "127.0.0.1:1" } }],
+        ["a null entry", { "7717": null }],
+        ["a string entry", { "7717": "127.0.0.1:7717" }],
+        ["no target", { "7717": {} }],
+        ["a target of the wrong type", { "7717": { target: 7717 } }],
+        ["a target with no port", { "7717": { target: "127.0.0.1" } }],
+        ["a target with a space", { "7717": { target: "a b:1" } }],
+        ["a target with a semicolon", { "7717": { target: "a;rm:1" } }],
+        ["a target with a substitution", { "7717": { target: "$(id):1" } }],
+        ["a target with a backtick", { "7717": { target: "`id`:1" } }],
+        ["a target with a pipe", { "7717": { target: "a|b:1" } }],
+        ["a target with a scheme", { "7717": { target: "tcp://a:1" } }],
+        ["a target with an option's dash", { "7717": { target: "--help:1" } }],
+        ["a host with an underscore", { "7717": { target: "a_b:1" } }],
+        ["an IPv4 that is no address", { "7717": { target: "999.1.1.1:1" } }],
+        ["an IPv6 with no brackets", { "7717": { target: "::1:7717" } }],
+        ["brackets round a non-address", { "7717": { target: "[localhost]:1" } }],
+        ["brackets with a shell zone", { "7717": { target: "[fe80::1%a;b]:1" } }],
+        ["target port 0", { "7717": { target: "a:0" } }],
+        ["target port 65536", { "7717": { target: "a:65536" } }],
+        ["a PROXY version in words", { "7717": { target: "a:1", proxyProtocol: "1" } }],
+        ["a PROXY version of zero", { "7717": { target: "a:1", proxyProtocol: 0 } }],
+        ["a fractional PROXY version", { "7717": { target: "a:1", proxyProtocol: 1.5 } }],
+        ["a TLS flag in words", { "7717": { target: "a:1", terminateTls: "yes" } }],
+      ])("%s parses as absent, and never throws", (_name, value) => {
+        expect(recorded(value)).toBeUndefined();
+      });
+
+      it.each([
+        "127.0.0.1:7717",
+        "localhost:1",
+        "machine.tailnet.ts.net:65535",
+        "my-host:80",
+        "[::1]:7719",
+        "[fd7a:115c:a1e0::1]:443",
+      ])("keeps the target %s", (target) => {
+        expect(recorded({ "7717": { target } })).toEqual({ "7717": { target } });
+      });
+
+      it("a malformed entry does not take a good one with it", () => {
+        expect(recorded({ "7717": { target: "127.0.0.1:7717" }, "7718": { target: 1 } })).toEqual({
+          "7717": { target: "127.0.0.1:7717" },
+        });
+      });
+    });
+  });
+
   it("accepts idleDisableMinutes at its floor (0) and its ceiling (10080)", () => {
     expect(
       parseConfig({ ...base, remote: { idleDisableMinutes: 0 } }).remote.idleDisableMinutes,
@@ -1659,5 +1841,109 @@ describe("parseConfig collab", () => {
     expect(cfg("http://localhost:8787")?.rendezvousUrl).toBe("ws://localhost:8787/v1/mailbox");
     expect(cfg("ftp://x")).toEqual({ githubClientId: "cid" });
     expect(cfg(42)).toEqual({ githubClientId: "cid" });
+  });
+});
+
+// Reviews (spec §5 config): every key optional, defaults from core.
+describe("reviews", () => {
+  const base = { agents: { claude: { command: "claude" } }, brain: { cwd: "/tmp/brain" } };
+
+  it("parses a missing, null or empty section to the defaults", () => {
+    expect(parseConfig(base).reviews).toEqual(DEFAULT_REVIEWS_CONFIG);
+    expect(parseConfig({ ...base, reviews: null }).reviews).toEqual(DEFAULT_REVIEWS_CONFIG);
+    expect(parseConfig({ ...base, reviews: {} }).reviews).toEqual(DEFAULT_REVIEWS_CONFIG);
+  });
+
+  it("returns a fresh object, never the shared default", () => {
+    const parsed = parseReviews(undefined);
+    expect(parsed).not.toBe(DEFAULT_REVIEWS_CONFIG);
+    expect(parsed.notify).not.toBe(DEFAULT_REVIEWS_CONFIG.notify);
+    expect(parsed.repos).not.toBe(DEFAULT_REVIEWS_CONFIG.repos);
+  });
+
+  it("reads every key and keeps defaults for the rest", () => {
+    const parsed = parseReviews({
+      intervalSeconds: 15,
+      repos: { "acme/app": true, "acme/old": false },
+      authors: ["alice"],
+      requireText: "@jarvis",
+      notify: { queued: false },
+    });
+    expect(parsed).toEqual({
+      ...DEFAULT_REVIEWS_CONFIG,
+      intervalSeconds: 15,
+      repos: { "acme/app": true, "acme/old": false },
+      authors: ["alice"],
+      requireText: "@jarvis",
+      notify: { comment: true, queued: false, requested: true },
+    });
+  });
+
+  it.each([
+    ["on", "Config `reviews` must be an object"],
+    [{ enabled: "yes" }, "Config `reviews.enabled` must be true or false"],
+    [
+      { intervalSeconds: 14 },
+      "Config `reviews.intervalSeconds` must be a whole number from 15 to 86400",
+    ],
+    [
+      { intervalSeconds: 30.5 },
+      "Config `reviews.intervalSeconds` must be a whole number from 15 to 86400",
+    ],
+    [{ batchSeconds: -1 }, "Config `reviews.batchSeconds` must be a whole number from 0 to 3600"],
+    [{ repos: ["acme/app"] }, "Config `reviews.repos` must be an object"],
+    [{ repos: { "acme/app": "yes" } }, "Config `reviews.repos.acme/app` must be true or false"],
+    [{ repos: { "not a repo": true } }, "Config `reviews.repos` keys must look like owner/name"],
+    [{ authors: "alice" }, "Config `reviews.authors` must be an array of strings"],
+    [{ requireText: 3 }, "Config `reviews.requireText` must be a string"],
+    [{ notify: { comment: 1 } }, "Config `reviews.notify.comment` must be true or false"],
+  ])("refuses %j", (reviews, message) => {
+    expect(() => parseConfig({ ...base, reviews })).toThrow(message);
+  });
+});
+
+// Keep awake (Task 18): off by default; idleSeconds clamped, never refused
+// for being out of range; a wrong type is refused like every other section.
+describe("awake", () => {
+  const base = { agents: { claude: { command: "claude" } }, brain: { cwd: "/tmp/brain" } };
+
+  it("parses a missing, null or empty section to the defaults", () => {
+    expect(DEFAULT_AWAKE).toEqual({ mode: "off", simulateInput: false, idleSeconds: 240 });
+    expect(parseConfig(base).awake).toEqual(DEFAULT_AWAKE);
+    expect(parseConfig({ ...base, awake: null }).awake).toEqual(DEFAULT_AWAKE);
+    expect(parseConfig({ ...base, awake: {} }).awake).toEqual(DEFAULT_AWAKE);
+  });
+
+  it("returns a fresh object, never the shared default", () => {
+    expect(parseAwake(undefined)).not.toBe(DEFAULT_AWAKE);
+  });
+
+  it("reads every key", () => {
+    expect(parseAwake({ mode: "agents", simulateInput: true, idleSeconds: 300 })).toEqual({
+      mode: "agents",
+      simulateInput: true,
+      idleSeconds: 300,
+    });
+    expect(parseAwake({ mode: "on" })).toEqual({ ...DEFAULT_AWAKE, mode: "on" });
+  });
+
+  it.each([
+    [10, 60],
+    [59.4, 60],
+    [99_999, 3600],
+    [120.6, 121],
+  ])("clamps idleSeconds %d to %d", (idleSeconds, expected) => {
+    expect(parseAwake({ idleSeconds }).idleSeconds).toBe(expected);
+  });
+
+  it.each([
+    ["yes", "Config `awake` must be an object"],
+    [[], "Config `awake` must be an object"],
+    [{ mode: "always" }, "Config `awake.mode` must be off, on or agents"],
+    [{ simulateInput: "yes" }, "Config `awake.simulateInput` must be true or false"],
+    [{ idleSeconds: "240" }, "Config `awake.idleSeconds` must be a number"],
+    [{ idleSeconds: Number.NaN }, "Config `awake.idleSeconds` must be a number"],
+  ])("refuses %j", (awake, message) => {
+    expect(() => parseConfig({ ...base, awake })).toThrow(message);
   });
 });

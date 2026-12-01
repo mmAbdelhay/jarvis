@@ -1,5 +1,9 @@
 import type { DockerRow, DockerView, GitViewResult } from "../src/ipc.js";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
+import { loadLinks } from "./terminal-addons.js";
+import { openTerminalLink } from "./terminal-links.js";
+import { onTerminalFontSize, terminalFontSize } from "./terminal-font.js";
+import { TERMINAL_FONT } from "./terminal-theme.js";
 import { FitAddon } from "./vendor/addon-fit.mjs";
 import { Terminal } from "./vendor/xterm.mjs";
 
@@ -80,6 +84,9 @@ type Pane = {
    *  watches, the same discipline workspace-terminal.ts follows. */
   fit: FitAddon | undefined;
   observer: ResizeObserver | undefined;
+  /** Stops the log following terminal-font.ts — set with `terminal`, and
+   *  called on detach for the same reason the observer is disconnected. */
+  stopFollowingFont: (() => void) | undefined;
   /** The container currently selected for its log tail, if any. Survives a
    *  re-render (the 3s poll) so the highlighted row and the running
    *  follower do not reset every tick. */
@@ -127,6 +134,7 @@ function getPane(tabId: string): Pane {
     terminal: undefined,
     fit: undefined,
     observer: undefined,
+    stopFollowingFont: undefined,
     selected: undefined,
   };
   panes.set(tabId, pane);
@@ -138,7 +146,7 @@ function getPane(tabId: string): Pane {
  *  read-only: no terminal.onData wiring, because there is nothing to type
  *  into a log. Without the addon the log would render at xterm's default
  *  80×24 inside a pane that grows with the window, and would never reflow. */
-function ensureTerminal(pane: Pane): Terminal {
+function ensureTerminal(pane: Pane, project: string): Terminal {
   if (pane.terminal !== undefined) return pane.terminal;
   // The placeholder and the terminal are the same slot: whichever the pane
   // is showing, it is showing exactly one.
@@ -146,9 +154,8 @@ function ensureTerminal(pane: Pane): Terminal {
   pane.empty = undefined;
   const terminal = new Terminal({
     scrollback: LOG_TAIL_LINES,
-    fontFamily: '"JetBrains Mono", ui-monospace, monospace',
-    fontSize: 12,
-    lineHeight: 1.35,
+    ...TERMINAL_FONT,
+    fontSize: terminalFontSize(),
     theme: THEME,
     disableStdin: true,
     cursorBlink: false,
@@ -156,9 +163,19 @@ function ensureTerminal(pane: Pane): Terminal {
   const fit = new FitAddon();
   terminal.loadAddon(fit);
   terminal.open(pane.logHost);
+  try {
+    loadLinks(terminal, (url) => openTerminalLink(project, url));
+  } catch {
+    // Links are an enhancement; the log stays readable without them.
+  }
   pane.terminal = terminal;
   pane.fit = fit;
   refit(pane);
+  // The same size as the Terminal tabs, zoom included.
+  pane.stopFollowingFont = onTerminalFontSize((size) => {
+    terminal.options.fontSize = size;
+    refit(pane);
+  });
 
   if (typeof ResizeObserver !== "undefined") {
     pane.observer = new ResizeObserver(() => refit(pane));
@@ -187,7 +204,7 @@ function selectRow(host: HTMLElement, tabId: string, project: string, row: Docke
   // The main process already unfollows whatever this tab was following
   // before — a second dockerFollow call replaces the first, it does not
   // stack with it.
-  ensureTerminal(pane).clear();
+  ensureTerminal(pane, project).clear();
   void window.jarvis.dockerFollow(tabId, project, row.container);
 
   for (const element of host.querySelectorAll(".workspace-docker-row")) {
@@ -282,7 +299,7 @@ function renderRow(host: HTMLElement, tabId: string, project: string, row: Docke
  *  A dead container, a permission error, a compose file gone bad: none of
  *  these are visible any other way, since the next poll would otherwise be
  *  the only sign anything happened at all. */
-function runAction(action: Promise<GitViewResult<void>>): void {
+function runAction(action: Promise<GitViewResult<unknown>>): void {
   const status = $("workspace-tool-status");
   status.textContent = "";
   status.classList.remove("workspace-tool-status--error");
@@ -478,6 +495,7 @@ export function detachDockerPane(tabId: string): void {
 
   const pane = panes.get(tabId);
   pane?.observer?.disconnect();
+  pane?.stopFollowingFont?.();
   pane?.terminal?.dispose();
   panes.delete(tabId);
 }

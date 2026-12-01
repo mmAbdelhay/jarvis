@@ -67,6 +67,11 @@ export type CoreClient = {
   /** One request, answered by the core's dispatch table. The origin is
    *  always the desktop's: this door is the desktop app's own. */
   invoke(channel: CoreChannel, args: readonly unknown[]): Promise<unknown>;
+  /** The Chat composer's pasted or dropped file (terminal:agentAttach). JSON
+   *  cannot carry its bytes, so over a socket they cross on the control
+   *  connection's binary lane (25 MB at most, at least one byte); in-process
+   *  they reach the table as they are. */
+  attachAgentFile(paneKey: string, name: string, bytes: Uint8Array): Promise<unknown>;
   /** Every push for this app's renderer, in order — what the core sends to
    *  every client and what it sends to this one alone. */
   onPush(listener: PushSink): () => void;
@@ -192,6 +197,22 @@ export function inProcessCoreClient(core: Core, options: InProcessOptions = {}):
         return Promise.reject(error);
       }
     },
+    attachAgentFile(paneKey, name, bytes) {
+      try {
+        const sent = wire([paneKey, name], "terminal:agentAttach args");
+        return settle(
+          Promise.resolve(
+            core.dispatch["terminal:agentAttach"](
+              [sent[0], { name: sent[1], bytes }],
+              DESKTOP_ORIGIN,
+            ),
+          ),
+          "terminal:agentAttach result",
+        );
+      } catch (error) {
+        return Promise.reject(error);
+      }
+    },
     onPush: (listener) =>
       core.onPush((channel, payload) => listener(channel, wire(payload, `push ${channel}`))),
     broadcast: (channel, payload) =>
@@ -221,9 +242,12 @@ export function inProcessCoreClient(core: Core, options: InProcessOptions = {}):
         sweepIdleViews: () => host.sweepIdleViews(),
         destroyViews: () => host.destroyViews(),
         showNotification: (...args) => host.showNotification(...wire(args, "showNotification")),
+        showNotice: (...args) => host.showNotice(...wire(args, "showNotice")),
         openExternal: (url) =>
           settle(host.openExternal(wire(url, "openExternal")), "openExternal result"),
+        trashItem: (path) => settle(host.trashItem(wire(path, "trashItem")), "trashItem result"),
         restart: () => host.restart(),
+        setStayAwake: (on) => host.setStayAwake(wire(on, "setStayAwake")),
       }),
 
     voice: { start: () => core.voiceControl.start(), stop: () => core.voiceControl.stop() },

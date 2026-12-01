@@ -40,12 +40,8 @@ export function isWithin(child: string, parent: string): boolean {
  * Every directory holding transcripts Jarvis knows how to read, with the
  * agent each belongs to.
  *
- * Anthropic-only in v1, and the boundary is here rather than inside the
- * parser: Copilot keeps its sessions in a different format under
- * `~/.copilot/session-state`, and building one importer to serve both
- * formats — with exactly one of them actually written — would be an
- * abstraction designed against a sample size of one. When a second vendor
- * is genuinely wanted, the shape of what varies will be known.
+ * Two vendors, two formats: Claude Code's per-cwd JSONL transcripts, and
+ * Copilot's directory per session under `~/.copilot/session-state`.
  *
  * An agent with no `configDir` contributes nothing: there is no directory
  * to look in.
@@ -133,6 +129,108 @@ export function transcriptDirs(
     const base = agent.configDir ?? join(home, source.home);
     return [{ agentId: agent.id, dir: join(base, source.sessions), format: source.format }];
   });
+}
+
+/**
+ * Where one Claude-format agent keeps its per-process session records
+ * (`<configDir>/sessions/<pid>.json`) and its transcripts, resolved the way
+ * transcriptDirs resolves them. Null for any other vendor or an unknown id.
+ */
+export function claudeSessionPaths(
+  agents: readonly AgentConfig[],
+  home: string,
+  agentId: string,
+): { sessionsDir: string; transcriptsDir: string } | null {
+  const entry = transcriptDirs(agents, home).find((candidate) => candidate.agentId === agentId);
+  if (entry === undefined || entry.format !== "claude") return null;
+  return { sessionsDir: join(dirname(entry.dir), "sessions"), transcriptsDir: entry.dir };
+}
+
+/** What Claude Code's `<configDir>/sessions/<pid>.json` says about the
+ *  process: the session it is in and, once it has one, that session's
+ *  current name (Claude's own topic name or one set with `/rename`). */
+export type ClaudePidRecord = { sessionId: string; name?: string };
+
+/**
+ * Parses a pid file. Null when the text is not (yet) whole JSON — Claude
+ * rewrites the file while it runs — or when it names another pid: a file
+ * left by an earlier process that held this pid is someone else's session.
+ */
+export function parseClaudePidRecord(text: string, pid: number): ClaudePidRecord | null {
+  let record: unknown;
+  try {
+    record = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (typeof record !== "object" || record === null) return null;
+  const { pid: recordPid, sessionId, name } = record as Record<string, unknown>;
+  if (recordPid !== pid || typeof sessionId !== "string") return null;
+  return typeof name === "string" && name.trim() !== ""
+    ? { sessionId, name: name.trim() }
+    : { sessionId };
+}
+
+/**
+ * The newest non-empty `/rename` title in a stretch of transcript — its
+ * `{"type":"custom-title","customTitle":…}` records. Lines that do not
+ * parse (a tail read cut mid-record, a record being written) are skipped.
+ */
+export function lastCustomTitle(text: string): string | undefined {
+  let title: string | undefined;
+  for (const line of text.split("\n")) {
+    if (!line.includes('"custom-title"')) continue;
+    try {
+      const record = JSON.parse(line) as { type?: unknown; customTitle?: unknown };
+      if (
+        record.type === "custom-title" &&
+        typeof record.customTitle === "string" &&
+        record.customTitle.trim() !== ""
+      ) {
+        title = record.customTitle.trim();
+      }
+    } catch {
+      // A fragment, not a record.
+    }
+  }
+  return title;
+}
+
+/** The newest non-empty automatic title; malformed transcript fragments are skipped. */
+export function lastAiTitle(text: string): string | undefined {
+  let title: string | undefined;
+  for (const line of text.split("\n")) {
+    if (!line.includes('"ai-title"')) continue;
+    try {
+      const record = JSON.parse(line) as { type?: unknown; aiTitle?: unknown };
+      if (
+        record.type === "ai-title" &&
+        typeof record.aiTitle === "string" &&
+        record.aiTitle.trim() !== ""
+      ) {
+        title = record.aiTitle.trim();
+      }
+    } catch {
+      // A fragment, not a record.
+    }
+  }
+  return title;
+}
+
+/** At most the last `maxBytes` of `path`, as text — readHead's mirror, for
+ *  records appended late in a transcript (a `/rename`). Rejects when the
+ *  file cannot be read. */
+export async function readFileTail(path: string, maxBytes: number): Promise<string> {
+  const handle = await open(path, "r");
+  try {
+    const { size } = await handle.stat();
+    const start = Math.max(0, size - maxBytes);
+    const buffer = Buffer.alloc(size - start);
+    const { bytesRead } = await handle.read(buffer, 0, buffer.length, start);
+    return buffer.subarray(0, bytesRead).toString("utf8");
+  } finally {
+    await handle.close();
+  }
 }
 
 /** What one transcript says about its session. Everything else a session
@@ -311,7 +409,7 @@ export function summaryOf(text: string): string | undefined {
  * the user while running local commands..." before this existed — so such a
  * turn is skipped and the search continues to the next one.
  */
-function isLocalCommandNoise(text: string): boolean {
+export function isLocalCommandNoise(text: string): boolean {
   return /^\s*<local-command-(?:caveat|stdout|stderr)>/.test(text);
 }
 
@@ -438,11 +536,34 @@ export type SessionImporter = {
    * only link back to its conversation. Never bounded by
    * `importWindowDays` — a process still running is worth a transcript
    * however old the file, unlike backfill()'s own history import.
+   *
+   * `excludeIds` are sessions Jarvis itself ran: one running in the same
+   * directory writes the newest transcript there, and it is that
+   * session's, never the scanned process's.
    */
   latestTranscriptFor(
     agentId: string,
     cwd: string,
+    excludeIds?: ReadonlySet<string>,
   ): Promise<{ session: TranscriptSession; path: string } | null>;
+  /**
+   * The transcript of the session process `pid` is in, by Claude Code's
+   * own record of it: `<configDir>/sessions/<pid>.json` names the session
+   * id. Exact where latestTranscriptFor guesses by directory — but only
+   * for a Claude-format agent, and only when the process runs under this
+   * agent's configDir; null otherwise, or when the file names another pid.
+   */
+  transcriptForPid(
+    agentId: string,
+    pid: number,
+  ): Promise<{ session: TranscriptSession; path: string } | null>;
+  /**
+   * Whether this agent's `<configDir>/sessions/<pid>.json` names `pid` —
+   * which of several accounts sharing one binary a running process is.
+   * False for a non-Claude agent, or when the file is missing or names
+   * another pid.
+   */
+  claimsPid(agentId: string, pid: number): Promise<boolean>;
 };
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -594,7 +715,7 @@ export function createSessionImporter(deps: SessionImporterDeps): SessionImporte
       watchers.length = 0;
     },
 
-    async latestTranscriptFor(agentId, cwd) {
+    async latestTranscriptFor(agentId, cwd, excludeIds) {
       const entry = dirs.find((candidate) => candidate.agentId === agentId);
       if (entry === undefined) return null;
 
@@ -620,11 +741,60 @@ export function createSessionImporter(deps: SessionImporterDeps): SessionImporte
             ? sessionFromTranscript(head, file.path, file.mtime)
             : sessionFromCopilotWorkspace(head, file.path);
         if (session === null || session.cwd !== cwd) continue;
+        if (excludeIds?.has(session.id) === true) continue;
         if (best === null || session.lastActivityAt > best.session.lastActivityAt) {
           best = { session, path: file.path };
         }
       }
       return best;
+    },
+
+    async claimsPid(agentId, pid) {
+      const paths = claudeSessionPaths(deps.agents, deps.home, agentId);
+      if (paths === null) return false;
+      try {
+        return (
+          parseClaudePidRecord(await deps.readHead(join(paths.sessionsDir, `${pid}.json`)), pid) !==
+          null
+        );
+      } catch {
+        return false;
+      }
+    },
+
+    async transcriptForPid(agentId, pid) {
+      const paths = claudeSessionPaths(deps.agents, deps.home, agentId);
+      if (paths === null) return null;
+
+      // Beside the transcripts directory, under the same configDir.
+      let sessionId: string;
+      try {
+        const record = parseClaudePidRecord(
+          await deps.readHead(join(paths.sessionsDir, `${pid}.json`)),
+          pid,
+        );
+        if (record === null) return null;
+        sessionId = record.sessionId;
+      } catch {
+        return null;
+      }
+
+      let files: TranscriptFile[];
+      try {
+        files = await deps.listFiles(paths.transcriptsDir, "claude");
+      } catch {
+        return null;
+      }
+      const file = files.find((candidate) => basename(candidate.path) === `${sessionId}.jsonl`);
+      if (file === undefined) return null;
+      let head: string;
+      try {
+        head = await deps.readHead(file.path);
+      } catch {
+        return null;
+      }
+      const session = sessionFromTranscript(head, file.path, file.mtime);
+      return session === null ? null : { session, path: file.path };
     },
   };
 }
@@ -667,7 +837,155 @@ export type TranscriptEntry = {
  * all.
  */
 export function parseTranscript(text: string): TranscriptEntry[] {
-  const entries: TranscriptEntry[] = [];
+  return readTurns(text, (name) => name).turns;
+}
+
+/** Turns kept for the phone's chat view: enough to scroll back a while. */
+export const MAX_CHAT_TURNS = 200;
+
+/**
+ * How much of a transcript's end the chat view reads. The view wants the
+ * latest turns, not the opening, so this is a tail; it can start mid-record,
+ * and that first partial line fails to parse and is skipped like any other.
+ */
+export const CHAT_TAIL_BYTES = 2 * 1024 * 1024;
+
+/** A tool call as the chat view shows it: what it ran on, and how much it changed. */
+export type ChatTool = { name: string; target?: string; added?: number; removed?: number };
+
+/** One turn of the chat view: a TranscriptEntry whose tools carry their target. */
+export type ChatTurn = { role: "user" | "assistant"; text: string; tools: ChatTool[] };
+
+/**
+ * A transcript as the phone's chat view lays it out — parseTranscript's
+ * turns, same skip and fold rules, but each tool says what it touched (a
+ * file's name, a command's first line) and an edit says how many lines it
+ * added and removed. Still never the input itself: a count, not the file.
+ *
+ * Only the last `maxTurns` are kept, oldest first. `model` is the last
+ * assistant record's, which is the model the session is running now.
+ */
+export function parseChatTranscript(
+  text: string,
+  maxTurns = MAX_CHAT_TURNS,
+): { turns: ChatTurn[]; model?: string } {
+  const { turns, model } = readTurns(text, chatTool);
+  const kept = turns.slice(Math.max(0, turns.length - maxTurns));
+  return model === undefined ? { turns: kept } : { turns: kept, model };
+}
+
+/** The longest command line a chat tool shows before cutting it. */
+const TARGET_CHARS = 80;
+
+export function chatTool(name: string, input: unknown): ChatTool {
+  const tool: ChatTool = { name };
+  if (typeof input !== "object" || input === null) return tool;
+  const fields = input as Record<string, unknown>;
+  const target = toolTarget(fields);
+  if (target !== undefined) tool.target = target;
+
+  if (name === "Edit") {
+    tool.added = lineCount(fields["new_string"]);
+    tool.removed = lineCount(fields["old_string"]);
+  } else if (name === "MultiEdit" && Array.isArray(fields["edits"])) {
+    let added = 0;
+    let removed = 0;
+    for (const edit of fields["edits"]) {
+      if (typeof edit !== "object" || edit === null) continue;
+      const change = edit as Record<string, unknown>;
+      added += lineCount(change["new_string"]);
+      removed += lineCount(change["old_string"]);
+    }
+    tool.added = added;
+    tool.removed = removed;
+  } else if (name === "Write") {
+    tool.added = lineCount(fields["content"]);
+  }
+  return tool;
+}
+
+/** What a tool call ran on, from the first input field that names it. */
+export function toolTarget(fields: Record<string, unknown>): string | undefined {
+  const path = fields["file_path"];
+  if (typeof path === "string" && path !== "") return basename(path);
+  const command = fields["command"];
+  if (typeof command === "string" && command !== "") {
+    // A command can open on a blank line, or end its lines Windows-style;
+    // the first line with something on it is the one that says what ran.
+    const first = command.split(/\r?\n/).find((row) => row.trim() !== "");
+    if (first !== undefined) {
+      return first.length > TARGET_CHARS ? `${first.slice(0, TARGET_CHARS)}…` : first;
+    }
+  }
+  for (const key of ["pattern", "url"]) {
+    const value = fields[key];
+    if (typeof value === "string" && value !== "") return value;
+  }
+  return undefined;
+}
+
+/** Lines in a string as an editor counts them: a trailing newline ends a line, it does not start one. */
+function lineCount(value: unknown): number {
+  if (typeof value !== "string" || value === "") return 0;
+  const lines = value.split("\n").length;
+  return value.endsWith("\n") ? lines - 1 : lines;
+}
+
+/** The model the CLI records on an API-error turn it wrote itself. */
+const SYNTHETIC_MODEL = "<synthetic>";
+
+/**
+ * A parsed transcript record as a conversation turn: its role, whole fields
+ * and `message` body. Undefined for anything that is not a user or assistant
+ * turn, or that the CLI injected (`isMeta`). The one rule readTurns and the
+ * desktop chat document share, so they cannot disagree about which records
+ * are conversation.
+ */
+export function claudeConversationRecord(
+  record: unknown,
+):
+  | { role: "user" | "assistant"; fields: Record<string, unknown>; body: Record<string, unknown> }
+  | undefined {
+  if (typeof record !== "object" || record === null) return undefined;
+  const fields = record as Record<string, unknown>;
+  const role = fields["type"];
+  if (role !== "user" && role !== "assistant") return undefined;
+  // The CLI records its own injections as "user" turns — a skill's entire
+  // instruction file, a system reminder — and flags them isMeta. Nobody
+  // typed them, and rendered as the user's words a skill's manual dwarfs
+  // the conversation it was injected into.
+  if (fields["isMeta"] === true) return undefined;
+  const message = fields["message"];
+  if (typeof message !== "object" || message === null) return undefined;
+  return { role, fields, body: message as Record<string, unknown> };
+}
+
+/**
+ * The model an assistant record names. An API error is written as an
+ * assistant record whose model is "<synthetic>": not a model, so it must not
+ * replace the real one.
+ */
+export function claudeRecordModel(
+  role: "user" | "assistant",
+  body: Record<string, unknown>,
+): string | undefined {
+  const model = body["model"];
+  return role === "assistant" && typeof model === "string" && model !== SYNTHETIC_MODEL
+    ? model
+    : undefined;
+}
+
+/**
+ * The conversation in a Claude transcript, with each tool call shaped by
+ * `toTool` — the reading both parseTranscript and parseChatTranscript share,
+ * so the two can never disagree about which turns exist.
+ */
+function readTurns<T>(
+  text: string,
+  toTool: (name: string, input: unknown) => T,
+): { turns: { role: "user" | "assistant"; text: string; tools: T[] }[]; model?: string } {
+  const entries: { role: "user" | "assistant"; text: string; tools: T[] }[] = [];
+  let model: string | undefined;
   for (const line of text.split("\n")) {
     if (line.trim() === "") continue;
     let record: unknown;
@@ -677,18 +995,12 @@ export function parseTranscript(text: string): TranscriptEntry[] {
       // One unreadable line is not a reason to lose the other thousand.
       continue;
     }
-    if (typeof record !== "object" || record === null) continue;
-    const fields = record as Record<string, unknown>;
-    const role = fields["type"];
-    if (role !== "user" && role !== "assistant") continue;
-    // The CLI records its own injections as "user" turns — a skill's entire
-    // instruction file, a system reminder — and flags them isMeta. Nobody
-    // typed them, and rendered as the user's words a skill's manual dwarfs
-    // the conversation it was injected into.
-    if (fields["isMeta"] === true) continue;
-    const message = fields["message"];
-    if (typeof message !== "object" || message === null) continue;
-    const turn = transcriptTurn((message as Record<string, unknown>)["content"]);
+    const found = claudeConversationRecord(record);
+    if (found === undefined) continue;
+    const { role, body } = found;
+    const next = claudeRecordModel(role, body);
+    if (next !== undefined) model = next;
+    const turn = transcriptTurn(body["content"], toTool);
     if (turn === undefined) continue;
     if (turn.text === "" && turn.tools.length === 0) continue;
 
@@ -704,11 +1016,98 @@ export function parseTranscript(text: string): TranscriptEntry[] {
     }
     entries.push({ role, ...turn });
   }
+  return model === undefined ? { turns: entries } : { turns: entries, model };
+}
+
+/**
+ * A Copilot session's `events.jsonl` as a conversation — the counterpart of
+ * parseTranscript() for the other format.
+ *
+ * Copilot records a typed event stream (its published
+ * `session-events.schema.json`): a session is `session.start`, then
+ * `user.message` and `assistant.message` events among dozens of others —
+ * deltas, tool progress, hooks, usage — none of which is the conversation.
+ * Only the two message types are read, and only `content` from each, plus
+ * the names in an assistant message's `toolRequests`.
+ *
+ * A user message carrying `source` was injected (a skill's instructions,
+ * by the schema's own description, "should be hidden"), and an autopilot
+ * continuation was written by the loop, not the user; neither is shown as
+ * the user's words. Wordless assistant turns fold into the one before, the
+ * same rule parseTranscript follows.
+ */
+export function parseCopilotTranscript(text: string): TranscriptEntry[] {
+  const entries: TranscriptEntry[] = [];
+  for (const line of text.split("\n")) {
+    if (line.trim() === "") continue;
+    let record: unknown;
+    try {
+      record = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (typeof record !== "object" || record === null) continue;
+    const fields = record as Record<string, unknown>;
+    const data = fields["data"];
+    if (typeof data !== "object" || data === null) continue;
+    const body = data as Record<string, unknown>;
+
+    if (fields["type"] === "user.message") {
+      if (body["source"] !== undefined || body["isAutopilotContinuation"] === true) continue;
+      const content = body["content"];
+      if (typeof content !== "string" || content.trim() === "") continue;
+      entries.push({ role: "user", text: content.trim(), tools: [] });
+      continue;
+    }
+
+    if (fields["type"] !== "assistant.message") continue;
+    // A sub-agent's messages carry the tool call that spawned them; they are
+    // its conversation, not this one.
+    if (body["parentToolCallId"] !== undefined) continue;
+    const content = body["content"];
+    const textPart = typeof content === "string" ? content.trim() : "";
+    const tools: string[] = [];
+    const requests = body["toolRequests"];
+    if (Array.isArray(requests)) {
+      for (const request of requests) {
+        if (typeof request !== "object" || request === null) continue;
+        const name = (request as Record<string, unknown>)["name"];
+        tools.push(typeof name === "string" && name !== "" ? name : "tool");
+      }
+    }
+    if (textPart === "" && tools.length === 0) continue;
+
+    const previous = entries.at(-1);
+    if (textPart === "" && previous?.role === "assistant") {
+      previous.tools.push(...tools);
+      continue;
+    }
+    entries.push({ role: "assistant", text: textPart, tools });
+  }
   return entries;
 }
 
-/** One message's readable text and the tools it used. */
-function transcriptTurn(content: unknown): { text: string; tools: string[] } | undefined {
+/**
+ * The file holding a session's conversation and the parser that reads it,
+ * from the path its row was imported from. A Copilot row points at the
+ * session's `workspace.yaml` — the metadata the importer reads — and its
+ * conversation is the `events.jsonl` beside it.
+ */
+export function transcriptSource(path: string): {
+  path: string;
+  parse: (text: string) => TranscriptEntry[];
+} {
+  if (basename(path) === "workspace.yaml") {
+    return { path: join(dirname(path), "events.jsonl"), parse: parseCopilotTranscript };
+  }
+  return { path, parse: parseTranscript };
+}
+
+/** One message's readable text and the tools it used, each shaped by `toTool`. */
+function transcriptTurn<T>(
+  content: unknown,
+  toTool: (name: string, input: unknown) => T,
+): { text: string; tools: T[] } | undefined {
   if (typeof content === "string") {
     if (isLocalCommandNoise(content)) return undefined;
     return { text: readableCommand(content).trim(), tools: [] };
@@ -716,7 +1115,7 @@ function transcriptTurn(content: unknown): { text: string; tools: string[] } | u
   if (!Array.isArray(content)) return undefined;
 
   const parts: string[] = [];
-  const tools: string[] = [];
+  const tools: T[] = [];
   for (const block of content) {
     if (typeof block !== "object" || block === null) continue;
     const fields = block as Record<string, unknown>;
@@ -728,7 +1127,7 @@ function transcriptTurn(content: unknown): { text: string; tools: string[] } | u
     }
     if (kind === "tool_use") {
       const name = fields["name"];
-      tools.push(typeof name === "string" ? name : "tool");
+      tools.push(toTool(typeof name === "string" ? name : "tool", fields["input"]));
     }
     // thinking and tool_result are deliberately dropped — see the doc above.
   }

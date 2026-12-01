@@ -1,5 +1,7 @@
-import { hostPlatform, matchChord } from "./keys.js";
+import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
+import { hostPlatform, matchChord, type ChordAction } from "./keys.js";
 import type { BlockNav } from "./block-nav.js";
+import { resetTerminalFontZoom, zoomTerminalFont } from "./terminal-font.js";
 import type { Palette, PaletteAction } from "./terminal-palette.js";
 import { ClipboardAddon } from "./vendor/addon-clipboard.mjs";
 import { LigaturesAddon } from "./vendor/addon-ligatures.mjs";
@@ -49,6 +51,10 @@ export type TerminalHooks = {
    *  exactly why this key is left alone below when it is missing rather
    *  than claimed and made to do nothing. */
   openPalette?: (() => void) | undefined;
+  /** Clears the whole pane — the live screen and the frozen blocks — for
+   *  ⌘K. Absent for a terminal with no blocks (the Session route today),
+   *  where the chord stays xterm's own `clear()`. */
+  clearAll?: (() => void) | undefined;
 };
 
 /** What the split keys act on — the tab's tree of panes, plus the tab
@@ -159,6 +165,43 @@ export function handlePaletteKey(
   return true;
 }
 
+/** Applies a font zoom chord, or reports that `action` is not one. */
+function applyFontChord(action: ChordAction | undefined): boolean {
+  if (action === "fontBigger") zoomTerminalFont(1);
+  else if (action === "fontSmaller") zoomTerminalFont(-1);
+  else if (action === "fontReset") resetTerminalFontZoom();
+  else return false;
+  return true;
+}
+
+/** Where the zoom keys work: anywhere focus can sit inside a terminal — the
+ *  xterm itself, the command editor, the find bar — and the Docker tab's
+ *  read-only log, which has no key handler of its own. */
+const FONT_KEY_SURFACES = ".terminal-pane, .workspace-docker-log";
+
+/**
+ * The font zoom chords — ⌘+/⌘-/⌘0 on macOS, Ctrl+Shift+=/-/0 elsewhere —
+ * taken once, at the window, in the capture phase: before xterm's handler or
+ * any field in the pane sees the key, so where focus is inside a terminal
+ * makes no difference. Every terminal changes at once (terminal-font.ts).
+ */
+export function initFontKeys(
+  target: Pick<Window, "addEventListener"> = window,
+  platform: NodeJS.Platform = hostPlatform(),
+): void {
+  target.addEventListener(
+    "keydown",
+    (event) => {
+      if (!(event.target instanceof Element)) return;
+      if (event.target.closest(FONT_KEY_SURFACES) === null) return;
+      if (!applyFontChord(matchChord(event, platform))) return;
+      event.preventDefault();
+      event.stopPropagation();
+    },
+    { capture: true },
+  );
+}
+
 /** ESC then CR. xterm encodes Shift+Enter as a bare CR, byte-identical to
  *  Enter, so nothing downstream can tell "newline" from "run this". This is
  *  the sequence the convention settled on for the distinction, and the one
@@ -192,7 +235,7 @@ function loadAddons(terminal: Terminal, hooks: TerminalHooks): void {
   // Clickable URLs. The handler is the caller's: a link opens as a Workspace
   // tab, so it goes through normalizeInput and the app's navigation rules
   // rather than handing an arbitrary string to the OS.
-  attempt(() => terminal.loadAddon(new WebLinksAddon((_event, uri) => hooks.openLink(uri))));
+  attempt(() => loadLinks(terminal, hooks.openLink));
 
   // OSC 52: lets a program running in the terminal put something on the
   // clipboard — how `tmux save-buffer` and friends are meant to work.
@@ -212,6 +255,23 @@ function loadAddons(terminal: Terminal, hooks: TerminalHooks): void {
     webgl.onContextLoss(() => webgl.dispose());
     terminal.loadAddon(webgl);
   });
+}
+
+/**
+ * Clickable links, plain-text and OSC 8. xterm's default OSC 8 handler shows
+ * a confirm and then calls window.open, which main denies — so OK did
+ * nothing. Ours confirms with the real target (an OSC 8 label can hide it)
+ * and opens through the caller. Only http(s) is ever offered.
+ */
+export function loadLinks(terminal: Terminal, openLink: (url: string) => void): void {
+  attempt(() => terminal.loadAddon(new WebLinksAddon((_event, uri) => openLink(uri))));
+  terminal.options.linkHandler = {
+    activate: (_event, uri) => {
+      if (!/^https?:\/\//i.test(uri)) return;
+      if (!window.confirm(MESSAGES.terminalLinkConfirm(uri, PRIMARY_LANGUAGE))) return;
+      openLink(uri);
+    },
+  };
 }
 
 /** Every addon here is an enhancement, never a requirement: one that cannot
@@ -318,8 +378,8 @@ function attachSearch(terminal: Terminal, host: HTMLElement, hooks: TerminalHook
  * default delivers a carriage return to the textarea xterm listens on. So
  * Shift+Enter sent the ESC+CR it meant *and then* a bare CR behind it, and
  * Claude Code read the pair as "newline, then submit": every multi-line
- * message went off half-written. The same doubling would hit Cmd+V, which
- * reads the clipboard here and would have had the browser paste it again.
+ * message went off half-written. (Paste is the one chord that wants its
+ * default — see the paste branch below.)
  */
 function claim(event: KeyboardEvent): false {
   event.preventDefault();
@@ -400,16 +460,17 @@ function attachKeys(
       return claim(event);
     }
 
-    // Paste goes in as bytes, exactly as if typed.
-    if (action === "paste") {
-      void navigator.clipboard?.readText().then((text) => {
-        if (text !== "") hooks.sendInput(text);
-      });
-      return claim(event);
-    }
+    // Paste: xterm must not encode the chord, but its default must run — that
+    // default (the Edit menu's paste on macOS) fires a paste event on xterm's
+    // textarea, and xterm sends it as a bracketed paste. An image-only
+    // clipboard becomes an empty ESC[200~ESC[201~, which is how Claude Code
+    // knows to pull the image off the clipboard itself. Reading text here
+    // instead sent nothing for an image and unbracketed bytes for text.
+    if (action === "paste") return false;
 
     if (action === "clearScreen") {
-      terminal.clear();
+      if (hooks.clearAll !== undefined) hooks.clearAll();
+      else terminal.clear();
       return claim(event);
     }
 

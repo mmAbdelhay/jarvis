@@ -27,10 +27,23 @@ export type DesktopHost = {
   destroyViews(): void;
   /** An OS notification — a global login lockout or a reused refresh token. */
   showNotification(title: string, body: string): void;
+  /** A plain desktop notice (the Office's raised hand): not a security
+   *  alert. With no app attached it is dropped — never queued, never logged. */
+  showNotice(title: string, body: string): void;
   /** The system browser — remote:openWebClient. */
   openExternal(url: string): Promise<void>;
-  /** Settings' Restart button: relaunch the app. */
-  restart(): void;
+  /** The file sidebar's Move to Trash — Electron's `shell.trashItem`. The
+   *  path is already proven inside a project by the core. */
+  trashItem(path: string): Promise<void>;
+  /** Settings' Restart button: relaunch the app. A host that cannot say
+   *  anything else answers nothing; the core's own link answers
+   *  "no-service" when nothing would start the app or daemon again (no app
+   *  attached, or a daemon no service manager supervises). */
+  restart(): "no-service" | undefined;
+  /** Keep awake (keep-awake.ts): hold (true) or release (false) the OS
+   *  stay-awake — Electron's powerSaveBlocker, which only an app has. Sent
+   *  on change only; a host attached while it is held is told on attach. */
+  setStayAwake(on: boolean): void;
 };
 
 /**
@@ -62,6 +75,7 @@ function describe(error: unknown): string {
 
 export function createHostLink(): HostLink {
   let attached: DesktopHost | undefined;
+  let stayAwake = false;
   const listeners = new Set<PushSink>();
 
   const host: DesktopHost = {
@@ -78,16 +92,27 @@ export function createHostLink(): HostLink {
       // The title only: it names the event, and the body is for the user.
       console.error(`desktop notification not shown, no app attached: ${title}`);
     },
+    // Dropped when no app is attached: not worth a log line, which would
+    // carry a project name.
+    showNotice: (title, body) => attached?.showNotice(title, body),
     openExternal: (url) =>
       attached === undefined
         ? Promise.reject(new Error("No desktop app is attached to open a browser"))
         : attached.openExternal(url),
+    trashItem: (path) =>
+      attached === undefined
+        ? Promise.reject(new Error("No desktop app is attached to move a file to the trash"))
+        : attached.trashItem(path),
     restart: () => {
-      if (attached !== undefined) {
-        attached.restart();
-        return;
-      }
+      if (attached !== undefined) return attached.restart();
       console.error("restart not done: no desktop app is attached");
+      return "no-service";
+    },
+    // Remembered, so the window that attaches after the core decided (the
+    // core starts before the window exists) still holds it.
+    setStayAwake: (on) => {
+      stayAwake = on;
+      attached?.setStayAwake(on);
     },
   };
 
@@ -95,6 +120,7 @@ export function createHostLink(): HostLink {
     host,
     attach(desktop) {
       attached = desktop;
+      if (stayAwake) desktop.setStayAwake(true);
       return () => {
         if (attached === desktop) attached = undefined;
       };

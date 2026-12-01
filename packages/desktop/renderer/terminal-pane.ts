@@ -19,11 +19,20 @@
 
 import type { Workflow } from "@jarvis/platform";
 import type { TerminalChips } from "../src/ipc.js";
+import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
 import { createBlockNav, type BlockNav } from "./block-nav.js";
+import { attachBlockLinks } from "./block-render.js";
 import { createBlockView, type BlockView } from "./block-view.js";
-import { handlePaletteKey, type PaletteKeys, type SplitKeys } from "./terminal-addons.js";
+import { hostPlatform, matchChord } from "./keys.js";
+import {
+  handlePaletteKey,
+  handleSplitKey,
+  type PaletteKeys,
+  type SplitKeys,
+} from "./terminal-addons.js";
 import { createSplitter, type BlockEvent, type BlockRecord } from "./terminal-blocks.js";
 import { createChipRow } from "./terminal-chips.js";
+import { onTerminalFontSize, terminalFontSize } from "./terminal-font.js";
 import { createEditor, type TerminalEditor } from "./terminal-input.js";
 import { createPalette, type Palette, type PaletteAction } from "./terminal-palette.js";
 import { SCROLLBACK_LINES, TERMINAL_FONT, TERMINAL_THEME } from "./terminal-theme.js";
@@ -31,6 +40,8 @@ import { FitAddon } from "./vendor/addon-fit.mjs";
 import { Terminal } from "./vendor/xterm.mjs";
 
 export type PaneHooks = {
+  /** Opens a URL clicked in a finished block. Absent: blocks show no links. */
+  openLink?: ((url: string) => void) | undefined;
   sendInput: (data: string) => void;
   resize: (cols: number, rows: number) => void;
   /**
@@ -66,6 +77,13 @@ export type PaneHooks = {
    *  gated on that). Absent means nothing is ever reported — the Session
    *  route's pane, which has no push story of its own. */
   onCommandFinished?: ((seconds: number, ok: boolean) => void) | undefined;
+  /** A command began in this pane (the shell's own mark): the moment an
+   *  agent typed at the prompt may have started. The Chat view uses it to
+   *  look for one. Absent for a pane that never shows a chat. */
+  onCommandStart?: (() => void) | undefined;
+  /** A command ended (the shell is back at its prompt): an agent that ran
+   *  in it is gone. The Chat view uses it to look again. */
+  onCommandEnd?: (() => void) | undefined;
   /** The most recent commands from Jarvis's own command log, newest first —
    *  what ↑/↓ in the command editor walk. Absent (or failing) means the
    *  arrows find nothing, which is a line that simply does not change. */
@@ -133,6 +151,12 @@ export type PaneHooks = {
    *  only way to see a file a command just created or removed without
    *  leaving the directory and coming back. */
   refreshExplorer?: (() => void) | undefined;
+  /** Task 8: shows or hides the tab's plan panel. Offered as a palette
+   *  action, the same way `toggleExplorer` is (id `"toggle-plan"`) — the
+   *  panel belongs to the tab, not to this pane, so every pane's action
+   *  toggles the same one. Absent means the tab has no plan panel, and the
+   *  action is left out entirely rather than doing nothing. */
+  togglePlan?: (() => void) | undefined;
 };
 
 export type { BlockView };
@@ -164,6 +188,9 @@ export type TerminalPane = {
    *  Terminal tab never needs this — its pane and its shell begin and end
    *  together. */
   reset(): void;
+  /** Clears the live terminal and every frozen block at once, writing
+   *  nothing to the shell — see the function itself. */
+  clearAll(): void;
   dispose(): void;
   /** The frozen blocks, oldest first — what Tasks 6, 7 and 12 act on. */
   blocks(): readonly BlockView[];
@@ -190,6 +217,9 @@ export type TerminalPane = {
    *  — undefined exactly when `readInput` and `applyInput` have nothing to
    *  work with either. */
   editorElement(): HTMLElement | undefined;
+  /** Reviews (Task 12): a chip of the caller's own at the end of this
+   *  pane's chip row (the PR link chip), or `undefined` to remove it. */
+  setChipExtra(node: HTMLElement | undefined): void;
   /** Whether the shell is sitting at a prompt with nothing running.
    *
    *  Completion needs this because it cannot see it for itself here: in
@@ -205,6 +235,22 @@ export type TerminalPane = {
    *  editor or on `idle()` the way `^R` is — see terminal-addons.ts's
    *  `openPalette` hook for why the two chords differ. */
   openPalette(): void;
+  /**
+   * Shows or hides the pane's Chat view. The terminal is hidden, never
+   * detached: its element, its pty and its size stay as they are (a hidden
+   * live terminal measures as nothing, and refit() declines to fit that), so
+   * the shell sees no resize while a chat shows. `focusChat` is where the
+   * keys go while it does. Turning it off refits; the caller hands the keys
+   * back with focus().
+   */
+  setChatView(active: boolean, focusChat?: () => void): void;
+  /** The live terminal's rows and the one to keep in view: the last with
+   *  content, or the cursor's if lower. Read from xterm's buffer; the pty is
+   *  never resized for it. Undefined when the buffer cannot be read. */
+  liveScreen(): { rows: number; anchor: number } | undefined;
+  /** A keydown in the chat's composer: ⌘P opens this pane's palette and the
+   *  split chords act, as in the terminal. False when claimed. */
+  chatKey(event: KeyboardEvent): boolean;
 };
 
 /** Blocks a pane keeps, oldest dropped first. A session that ran thousands
@@ -285,6 +331,7 @@ export function createPane(host: HTMLElement, hooks: PaneHooks): TerminalPane {
   sticky.hidden = true;
   const list = document.createElement("div");
   list.className = "terminal-blocks";
+  if (hooks.openLink !== undefined) attachBlockLinks(list, hooks.openLink);
   const live = document.createElement("div");
   live.className = "terminal-live";
   element.append(sticky, list, live);
@@ -296,6 +343,9 @@ export function createPane(host: HTMLElement, hooks: PaneHooks): TerminalPane {
   // flex-column pane lays out its children in that order without this file
   // measuring anything.
   const chipRow = createChipRow(element, hooks.settings.home);
+  // What the Chat view hides while it shows (styles.css): the terminal's own
+  // surfaces, marked here so the stylesheet need not name each one.
+  for (const surface of [sticky, list, live, chipRow.element]) surface.dataset["termSurface"] = "";
 
   // Selection, jumping and filtering: nothing to navigate with blocks off,
   // so `nav` stays undefined and the pane's `blockNav` — what
@@ -308,6 +358,7 @@ export function createPane(host: HTMLElement, hooks: PaneHooks): TerminalPane {
         ? hooks.settings.scrollback
         : SCROLLBACK_LINES,
     ...TERMINAL_FONT,
+    fontSize: terminalFontSize(),
     theme: TERMINAL_THEME,
     cursorBlink: true,
     allowProposedApi: true,
@@ -358,6 +409,9 @@ export function createPane(host: HTMLElement, hooks: PaneHooks): TerminalPane {
   /** A tab can be closed while its buffered prologue is still in flight, and
    *  writing to a disposed xterm throws. */
   let disposed = false;
+  /** The grid the last real fit measured, and the font size it measured at:
+   *  what a font change while the live terminal is hidden scales from. */
+  let fitted: { cols: number; rows: number; size: number } | undefined;
   /** Whether the shell has ever said "here is a prompt". Until it has, there
    *  is no integration to trust: Jarvis cannot tell a prompt from `sudo`
    *  asking for a password, so the editor never appears and every keystroke
@@ -446,12 +500,15 @@ export function createPane(host: HTMLElement, hooks: PaneHooks): TerminalPane {
    *  a command finishing in a background tab must not steal the caret from
    *  wherever the user actually is. */
   function refocus(editorEl: TerminalEditor): void {
+    // The keys are in the chat's composer, not a terminal that is hidden.
+    if (chatFocus !== undefined) return;
     if (!element.contains(document.activeElement)) return;
     if (editorEl.isVisible()) editorEl.focus();
     else terminal.focus();
   }
 
   const editor = hooks.settings.inputEditor ? buildEditor() : undefined;
+  if (editor !== undefined) editor.element.dataset["termSurface"] = "";
 
   // The palette and the dropdown's first look at an editor keystroke. A
   // capture-phase listener on the pane's own root sees a keydown before it
@@ -539,10 +596,16 @@ export function createPane(host: HTMLElement, hooks: PaneHooks): TerminalPane {
     element.scrollTop = element.scrollHeight;
   }
 
+  /** Where the keys go while the Chat view shows; undefined otherwise. */
+  let chatFocus: (() => void) | undefined;
   /** The keys go to the editor whenever it is on screen, and to the live
    *  terminal every other moment. Both `focus()` and the palette's own
    *  hand-back call this, so there is one answer to "who has the keys". */
   function focusPane(): void {
+    if (chatFocus !== undefined) {
+      chatFocus();
+      return;
+    }
     if (editor?.isVisible()) {
       editor.focus();
       return;
@@ -555,8 +618,29 @@ export function createPane(host: HTMLElement, hooks: PaneHooks): TerminalPane {
    *  idle prompt (the editor is the prompt line there), and fitting a box
    *  with no layout at all makes the addon measure nonsense. */
   function refit(): void {
+    // While the chat shows the pty keeps its size, even when the terminal
+    // drawer lays the live terminal over a card (agent-chat/drawer.ts).
+    if (element.dataset["view"] === "chat") return;
     if (live.clientWidth === 0 || live.clientHeight === 0) return;
     attempt(() => fit.fit());
+    fitted = { cols: terminal.cols, rows: terminal.rows, size: terminalFontSize() };
+  }
+
+  /**
+   * A font change while the live terminal is display:none (the idle prompt,
+   * where the zoom keys are most often pressed) cannot be measured, but the
+   * shell must hear about it now — the next command reads its width the
+   * moment it starts, before the observer refits the terminal it shows. A
+   * monospace cell scales with the font, so the grid is estimated from the
+   * last real fit; the observer corrects it to the measured one on show.
+   */
+  function estimateFit(size: number): void {
+    if (fitted === undefined) return;
+    const scale = fitted.size / size;
+    const cols = Math.max(2, Math.floor(fitted.cols * scale));
+    const rows = Math.max(1, Math.floor(fitted.rows * scale));
+    if (cols === terminal.cols && rows === terminal.rows) return;
+    attempt(() => terminal.resize(cols, rows));
   }
 
   /** Whether the shell is sitting at a prompt with nothing running: the one
@@ -723,7 +807,7 @@ export function createPane(host: HTMLElement, hooks: PaneHooks): TerminalPane {
     actions.push({
       id: "clear",
       label: "Clear terminal",
-      run: () => attempt(() => terminal.clear()),
+      run: clearAll,
     });
     const toggleExplorer = hooks.toggleExplorer;
     if (toggleExplorer !== undefined) {
@@ -739,6 +823,14 @@ export function createPane(host: HTMLElement, hooks: PaneHooks): TerminalPane {
         id: "refresh-explorer",
         label: "Refresh file sidebar",
         run: () => attempt(() => refreshExplorer()),
+      });
+    }
+    const togglePlan = hooks.togglePlan;
+    if (togglePlan !== undefined) {
+      actions.push({
+        id: "toggle-plan",
+        label: MESSAGES.planPanelToggle(PRIMARY_LANGUAGE),
+        run: () => attempt(() => togglePlan()),
       });
     }
     if (hooks.workflows !== undefined && editor !== undefined) {
@@ -1014,6 +1106,19 @@ export function createPane(host: HTMLElement, hooks: PaneHooks): TerminalPane {
     hooks.notify("Command finished", `${record.command} ${status}`);
   }
 
+  /** Everything on screen except the line being typed: the live terminal
+   *  and every frozen block, with the selection, filter and sticky header
+   *  that pointed at them. Nothing reaches the pty and nothing is killed —
+   *  a running command carries on, and its block is added when it ends,
+   *  into a nav with no filter to hide it. */
+  function clearAll(): void {
+    // The nav first, so the selection is dropped while its block is still
+    // in the list — the order `reset` below relies on too.
+    attempt(() => nav?.reset());
+    for (const view of views.splice(0)) attempt(() => view.element.remove());
+    attempt(() => terminal.clear());
+  }
+
   function freeze(record: BlockRecord): void {
     const view = createBlockView(record, {
       cols: terminal.cols,
@@ -1098,7 +1203,12 @@ export function createPane(host: HTMLElement, hooks: PaneHooks): TerminalPane {
       return;
     }
     if (event.type === "alt-screen") {
-      attempt(() => applyState(event.active ? "alt" : "blocks"));
+      // Leaving the alternate screen mid-command (an agent TUI that
+      // draws inline between full-screen views) leaves the command running:
+      // "blocks" would tell the chat the shell is idle.
+      attempt(() =>
+        applyState(event.active ? "alt" : splitter.active() !== undefined ? "running" : "blocks"),
+      );
       return;
     }
     if (event.type === "command-start") {
@@ -1109,6 +1219,7 @@ export function createPane(host: HTMLElement, hooks: PaneHooks): TerminalPane {
       // clear() keeps) has painted first, and only where repaints happen.
       if (repaintsOnResize) terminal.write("", () => attempt(() => terminal.clear()));
       attempt(() => applyState("running"));
+      attempt(() => hooks.onCommandStart?.());
       return;
     }
     if (event.type === "cwd") {
@@ -1131,6 +1242,7 @@ export function createPane(host: HTMLElement, hooks: PaneHooks): TerminalPane {
       // is never gated on whether the laptop's own pane is being watched.
       attempt(() => reportCommandFinished(event.block));
       attempt(() => notifyIfUnwatched(event.block));
+      attempt(() => hooks.onCommandEnd?.());
       // The frozen block now holds what the live terminal was drawing — so
       // the live terminal is cleared. Ordered *behind* xterm's write buffer,
       // never called straight from here: Terminal.write() always defers its
@@ -1217,6 +1329,20 @@ export function createPane(host: HTMLElement, hooks: PaneHooks): TerminalPane {
     liveObserver.observe(live);
   });
 
+  // A new font size changes how many cells fit in the same box, so it is a
+  // resize as far as the pty is concerned: refit() re-measures, and
+  // terminal.onResize above tells the shell. The live terminal is
+  // display:none at an idle prompt, where refit() cannot measure, so the
+  // grid is estimated there (estimateFit) and the observer refits it the
+  // moment it is shown. Frozen blocks follow through the stylesheet's
+  // --terminal-font-size, without anything here.
+  const stopFollowingFont = onTerminalFontSize((size) => {
+    if (disposed) return;
+    terminal.options.fontSize = size;
+    if (live.clientWidth === 0 || live.clientHeight === 0) estimateFit(size);
+    else refit();
+  });
+
   /**
    * Whether this pane is safe to feed a live push. False until attach()
    * settles, so `writeLive` drops everything pushed in that gap.
@@ -1261,6 +1387,7 @@ export function createPane(host: HTMLElement, hooks: PaneHooks): TerminalPane {
     // A pane with no layout yet (hidden, or the window minimised) measures
     // as zero and would make the addon throw — refit() guards that.
     refit,
+    clearAll,
     reset: () => {
       // The pane is being pointed at something else entirely (the Session
       // view switching agents), so what the *last* thing's shell proved
@@ -1278,6 +1405,7 @@ export function createPane(host: HTMLElement, hooks: PaneHooks): TerminalPane {
       // Before the terminal goes: an observer left connected outlives the
       // pane and keeps its element (and this closure) alive.
       attempt(() => liveObserver?.disconnect());
+      stopFollowingFont();
       terminal.dispose();
       for (const view of views.splice(0)) view.element.remove();
       element.remove();
@@ -1296,7 +1424,46 @@ export function createPane(host: HTMLElement, hooks: PaneHooks): TerminalPane {
     readInput: () => (editor?.isVisible() ? editor.value() : undefined),
     applyInput: (line) => attempt(() => editor?.setValue(line)),
     editorElement: () => editor?.element,
+    setChipExtra: (node) => chipRow.setExtra(node),
     atPrompt: () => idle(),
+    setChatView: (active, focusChat) => {
+      chatFocus = active ? focusChat : undefined;
+      if (active) element.dataset["view"] = "chat";
+      else delete element.dataset["view"];
+      // Back to a terminal: re-measured once it has a box again. The keys
+      // are the caller's to hand back (focus()), so a chat that ends in a
+      // background pane never takes them from where the user is.
+      if (!active) attempt(() => refit());
+    },
+    liveScreen: () => {
+      try {
+        const buffer = terminal.buffer.active;
+        let last = -1;
+        for (let row = terminal.rows - 1; row >= 0; row--) {
+          const line = buffer.getLine(buffer.baseY + row);
+          if (line !== undefined && line.translateToString(true).trim() !== "") {
+            last = row;
+            break;
+          }
+        }
+        return { rows: terminal.rows, anchor: Math.max(last, buffer.cursorY) };
+      } catch {
+        return undefined;
+      }
+    },
+    chatKey: (event) => {
+      if (event.type !== "keydown") return true;
+      if (matchChord(event, hostPlatform()) === "palette") {
+        event.preventDefault();
+        event.stopPropagation();
+        attempt(() => {
+          hooks.closeCompletion?.();
+          palette.open(paletteActions(), "Actions");
+        });
+        return false;
+      }
+      return hooks.splitKeys === undefined || handleSplitKey(event, hooks.splitKeys);
+    },
     // Unconditional — no state check here. That is the whole point: the
     // palette must open whether a command is running, the alt screen is
     // held, or there is no editor at all. Only the *actions* it offers

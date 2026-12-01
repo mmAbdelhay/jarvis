@@ -1,5 +1,5 @@
 import { openSetup } from "./setup.js";
-import type { AgentConfig, ProviderVendor, RoutingRule } from "@jarvis/core";
+import type { AgentConfig, ProviderVendor, ReviewsConfig, RoutingRule } from "@jarvis/core";
 import type {
   ChatDriver,
   ChatEntry,
@@ -9,20 +9,32 @@ import type {
   DockerEntry,
   EditorRoot,
 } from "@jarvis/platform";
-import type { JarvisConfig } from "../src/config.js";
+import type { AwakeConfig, JarvisConfig } from "../src/config.js";
+import type { AwakeStatus } from "../src/keep-awake.js";
+import { latestAwakeStatus, onAwakeStatusChange } from "./keep-awake.js";
+import type { ReviewStatus } from "../src/review-service.js";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
 import { PERSONAL_PROJECT } from "../src/personal.js";
 import type { BindChoice, OwnerStatus, RemoteDeviceStatus, RemoteStatus } from "@jarvis/remote";
-import { isMeshAddress, primaryBindChoices } from "./remote-bind.js";
+import { isMeshAddress, primaryBindChoices, proposedBindAddress } from "./remote-bind.js";
 import { latestRemoteStatus, onRemoteStatusChange, withNameInBdi } from "./remote-status.js";
 import { remoteDeviceClient, remoteWebState, remoteWebUrl } from "../src/remote-web.js";
 import { encodeQr, qrToCanvas } from "./vendor/qr.js";
 import { syncPrayerSettings } from "./prayer.js";
+import { setTerminalFontBase } from "./terminal-font.js";
+import { isTerminalFontSize } from "../src/terminal-font-size.js";
 
 // Settings' own route. One in-memory draft, edited in place and re-rendered
 // wholesale on every mutation — every field commits on "change" (blur or
 // Enter), never on "input", so a full re-render never steals focus out from
-// under a keystroke in progress. No innerHTML anywhere in this file, same
+// under a keystroke in progress.
+//
+// There is no Save button. A change is written the moment it is committed
+// (scheduleAutosave), the status line says so, and Undo puts the previous
+// config back. The page used to be two systems at once — most fields waited
+// in a draft for a Save that nothing reminded you to press, while the
+// remote and background switches applied on touch — and the only way to
+// back out of an edit was to leave the page. No innerHTML anywhere in this file, same
 // discipline as every other renderer module: config values are locally
 // authored, but there is no reason to be the one file that breaks the rule.
 
@@ -33,7 +45,27 @@ const $ = (id: string): HTMLElement => {
 };
 
 let draft: JarvisConfig | undefined;
+/** What the file holds as far as this page knows: the last config read or
+ *  successfully saved. The draft differing from it is what "unsaved" means. */
 let savedBaseline: JarvisConfig | undefined;
+/** The config as it stood when Settings was first opened in this run of the
+ *  app — what the services built at startup are still running on. Restart is
+ *  offered while a startup-only key differs from it, and stops being offered
+ *  if the change is undone. */
+let restartBaseline: JarvisConfig | undefined;
+/** Configs to go back to, oldest first: the baseline as it stood before each
+ *  save made from this visit. Emptied when Settings is reopened, because a
+ *  snapshot from an earlier visit may predate a change made elsewhere. */
+let undoStack: JarvisConfig[] = [];
+/** True while the save in flight is an Undo, which must not become a step
+ *  Undo can itself go back to. */
+let undoing = false;
+let autosaveQueued = false;
+let saveInFlight = false;
+/** A change arrived while a save was in flight; save once more after it. */
+let saveAgain = false;
+/** One listener for the app's lifetime, however often initSettings runs. */
+let autosaveWired = false;
 
 /** The bridge's own status, distinct from `draft.remote` (the config the
  *  user is editing): this is what it is actually doing right now — closed
@@ -47,6 +79,7 @@ const DEFAULT_REMOTE_STATUS: RemoteStatus = {
   problem: undefined,
   // M11 Task 2 minimal compile fix (Task 4 owns the real desktop wiring).
   sidecarProxy: "off",
+  tailnet: { kind: "off" },
 };
 let remoteStatusCache: RemoteStatus | undefined;
 
@@ -99,22 +132,71 @@ function fingerprintTailFromUri(uri: string): string | undefined {
  *  (below) only ever fetches and renders; it is called every time the
  *  Settings nav button is clicked, and must never re-attach listeners to
  *  elements that already have them. */
-/** The section nav (board 5): plain anchors, so a click still jumps the
- *  scroller with no JS at all if this never runs — this only adds the
- *  active-link highlight `:target` can't give the *link* (it matches the
- *  section, never the anchor that pointed at it). */
+/** The section nav: one section is on screen at a time, the one whose link
+ *  was last chosen. The links stay real anchors to their sections, so each
+ *  names what it shows; the click is handled here rather than followed,
+ *  because there is no longer one long page to jump within. */
 function wireSettingsNav(): void {
-  const links = document.querySelectorAll<HTMLAnchorElement>(".settings-nav-link");
+  // Looked up without `$()`: the test harness lays down sections without the
+  // nav around them, and a missing heading must not stop the page.
+  for (const group of ["app", "agents", "projects", "voice", "devices"] as const) {
+    const heading = document.getElementById(`settings-nav-group-${group}`);
+    if (heading !== null) {
+      heading.textContent = MESSAGES.settingsNavGroup(group, PRIMARY_LANGUAGE);
+    }
+  }
+  const links = [...document.querySelectorAll<HTMLAnchorElement>(".settings-nav-link")];
+  const show = (link: HTMLAnchorElement): void => {
+    const target = link.getAttribute("href")?.slice(1);
+    for (const other of links) {
+      const on = other === link;
+      other.classList.toggle("settings-nav-link--on", on);
+      if (on) other.setAttribute("aria-current", "page");
+      else other.removeAttribute("aria-current");
+    }
+    for (const section of document.querySelectorAll<HTMLElement>(".settings-section")) {
+      section.classList.toggle("settings-section--on", section.id === target);
+    }
+    document.querySelector(".settings-body")?.scrollTo?.(0, 0);
+  };
   for (const link of links) {
-    link.addEventListener("click", () => {
-      for (const other of links) other.classList.toggle("settings-nav-link--on", other === link);
+    link.addEventListener("click", (event) => {
+      event.preventDefault();
+      show(link);
     });
   }
+  const first = links.find((link) => link.classList.contains("settings-nav-link--on")) ?? links[0];
+  if (first !== undefined) show(first);
 }
 
 export function initSettings(): void {
   wireStaticFields();
   wireSettingsNav();
+  restartBaseline = undefined;
+  // Every committed edit raises `change` or is a click (add, remove, a
+  // checklist's confirm), and each field's own listener has already updated
+  // the draft by the time the event bubbles here. One listener therefore
+  // covers every control on the page, including ones added later; a draft
+  // that turns out equal to what is saved is not written.
+  if (!autosaveWired) {
+    autosaveWired = true;
+    for (const type of ["change", "click"]) {
+      document.addEventListener(type, (event) => {
+        const view = document.getElementById("view-settings");
+        if (view === null || (event.target instanceof Node && view.contains(event.target))) {
+          scheduleAutosave();
+        }
+      });
+    }
+  }
+  // Keep awake: the topbar button or a phone may change the mode while
+  // Settings is open. A field the user has not touched follows it, so a
+  // later Save does not put the old value back; the status line redraws.
+  stopAwakeListener?.();
+  stopAwakeListener = onAwakeStatusChange((status) => {
+    followAwakeStatus(status);
+    renderAwakeStatus();
+  });
   // Reopens the prerequisites screen. It shows itself on a first run and
   // when something required is missing; this is how a user reaches it the
   // rest of the time — after installing a tool, or to see what a tab wants.
@@ -146,7 +228,11 @@ export async function openSettings(): Promise<void> {
   // area and device list do not wait on a fresh round trip to draw.
   remoteStatusCache = latestRemoteStatus();
   draft = await window.jarvis.getSettings();
+  tailnetDraftStale = false;
   savedBaseline = structuredClone(draft);
+  restartBaseline ??= structuredClone(draft);
+  undoStack = [];
+  renderSaveState();
   ownerFormOpen = false;
   ownerBusy = false;
   ownerMessage = undefined;
@@ -156,6 +242,7 @@ export async function openSettings(): Promise<void> {
   renderSettings();
 
   void loadVoices();
+  void loadReviewsStatus();
   void loadBindChoices();
   // Then refreshed: remoteStatus() is a pull, distinct from the onRemoteStatus
   // push above — a value paired or revoked from a phone while this window
@@ -181,26 +268,535 @@ function renderSettings(): void {
   renderChat();
   renderBrain();
   renderVoice();
+  renderTerminal();
   renderBrowser();
   renderWhisper();
   renderRemote();
+  renderReviews();
+  renderAwake();
+}
+
+function renderTerminal(): void {
+  if (draft === undefined) return;
+  ($("settings-terminal-font-size") as HTMLInputElement).value = String(draft.terminal.fontSize);
 }
 
 function renderBrowser(): void {
   if (draft === undefined) return;
   ($("settings-allow-popups") as HTMLInputElement).checked = draft.browser.allowPopups;
+  ($("settings-terminal-links-internal") as HTMLInputElement).checked =
+    draft.browser.openTerminalLinksInternally;
   ($("settings-browser-homepage") as HTMLInputElement).value = draft.browser.homePage ?? "";
 }
 
+// ---------------------------------------------------------- Keep awake
+//
+// Keep awake (Task 18): mode, the simulated-input fallback and its idle
+// threshold, committed into the draft on "change" like every section and
+// written by Save. The status line is the core's own awake:status, kept
+// current by renderer/keep-awake.ts.
+
+const AWAKE_DEFAULTS: AwakeConfig = { mode: "off", simulateInput: false, idleSeconds: 240 };
+const AWAKE_MODE_ORDER: readonly AwakeConfig["mode"][] = ["off", "on", "agents"];
+let stopAwakeListener: (() => void) | undefined;
+
+function awakeDraft(): AwakeConfig | undefined {
+  if (draft === undefined) return undefined;
+  draft.awake ??= { ...AWAKE_DEFAULTS };
+  return draft.awake;
+}
+
+/** A pushed mode/fallback replaces an untouched draft field (and its
+ *  baseline), never one the user has changed and not saved yet. */
+function followAwakeStatus(status: AwakeStatus): void {
+  if (draft === undefined || savedBaseline === undefined) return;
+  const current = draft.awake ?? AWAKE_DEFAULTS;
+  const baseline = savedBaseline.awake ?? AWAKE_DEFAULTS;
+  const next = { ...current };
+  const nextBaseline = { ...baseline };
+  let changed = false;
+  if (current.mode === baseline.mode && current.mode !== status.mode) {
+    next.mode = status.mode;
+    nextBaseline.mode = status.mode;
+    changed = true;
+  }
+  if (
+    current.simulateInput === baseline.simulateInput &&
+    current.simulateInput !== status.simulateInput
+  ) {
+    next.simulateInput = status.simulateInput;
+    nextBaseline.simulateInput = status.simulateInput;
+    changed = true;
+  }
+  if (!changed) return;
+  draft.awake = next;
+  savedBaseline.awake = nextBaseline;
+  // Only the two controls that changed: a rebuild would lose an
+  // idle-seconds edit still being typed.
+  const mode = document.getElementById("settings-awake-mode");
+  if (mode instanceof HTMLSelectElement) mode.value = next.mode;
+  const simulate = document.getElementById("settings-awake-simulate");
+  if (simulate instanceof HTMLInputElement) simulate.checked = next.simulateInput;
+}
+
+function renderAwakeStatus(): void {
+  const line = document.getElementById("settings-awake-status");
+  if (line === null) return;
+  const status = latestAwakeStatus();
+  line.textContent =
+    status === undefined ? "" : MESSAGES.awakeSettingsStatus(status, PRIMARY_LANGUAGE);
+  line.classList.toggle(
+    "settings-awake-status--warn",
+    status?.simulateInput === true && status.inputState === "needs-permission",
+  );
+}
+
+function renderAwake(): void {
+  const host = document.getElementById("settings-awake");
+  if (host === null || draft === undefined) return;
+  const language = PRIMARY_LANGUAGE;
+  const title = document.getElementById("settings-awake-title");
+  if (title !== null) title.textContent = MESSAGES.awakeSettingsTitle(language);
+  const cfg = draft.awake ?? AWAKE_DEFAULTS;
+  const mac = window.jarvis.platform === "darwin";
+
+  const mode = document.createElement("select");
+  mode.id = "settings-awake-mode";
+  for (const value of AWAKE_MODE_ORDER) {
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = MESSAGES.awakeModeName(value, language);
+    mode.append(option);
+  }
+  mode.value = cfg.mode;
+  mode.addEventListener("change", () => {
+    const section = awakeDraft();
+    const value = AWAKE_MODE_ORDER.find((m) => m === mode.value);
+    if (section === undefined || value === undefined) return;
+    section.mode = value;
+    clearSaveStatus();
+  });
+
+  const simulate = reviewsSwitch(
+    "settings-awake-simulate",
+    cfg.simulateInput,
+    MESSAGES.awakeSettingsSimulate(language),
+    (on) => {
+      const section = awakeDraft();
+      if (section !== undefined) section.simulateInput = on;
+    },
+  );
+  const simulateInput = simulate.querySelector("input");
+  if (simulateInput !== null) simulateInput.disabled = !mac;
+
+  const idle = document.createElement("input");
+  idle.type = "number";
+  idle.id = "settings-awake-idle";
+  idle.min = "60";
+  idle.max = "3600";
+  idle.step = "1";
+  idle.value = String(cfg.idleSeconds);
+  idle.addEventListener("change", () => {
+    const section = awakeDraft();
+    if (section === undefined) return;
+    const typed = Number(idle.value);
+    const seconds = Number.isFinite(typed)
+      ? Math.min(3600, Math.max(60, Math.round(typed)))
+      : section.idleSeconds;
+    section.idleSeconds = seconds;
+    idle.value = String(seconds);
+    clearSaveStatus();
+  });
+
+  const status = document.createElement("div");
+  status.id = "settings-awake-status";
+  status.className = "settings-awake-status";
+
+  host.replaceChildren(
+    reviewsField(MESSAGES.awakeSettingsMode(language), mode, mode.id),
+    reviewsField(MESSAGES.awakeSettingsSimulate(language), simulate),
+    ...(mac ? [] : [reviewsNote(MESSAGES.awakeSettingsMacOnly(language))]),
+    reviewsField(MESSAGES.awakeSettingsIdle(language), idle, idle.id),
+    reviewsNote(MESSAGES.awakeSettingsIdleNote(language)),
+    status,
+  );
+  renderAwakeStatus();
+}
+
+// ------------------------------------------------------------- Reviews
+//
+// Reviews (Task 12): the whole section is built here, from MESSAGES (it is
+// bilingual), into #settings-reviews. Every field commits into the draft
+// on "change", like every other section; Save writes it. The gh line and
+// the repo list are redrawn on their own when reviews:status answers, so
+// that answer never rebuilds a field mid-edit.
+
+/** DEFAULT_REVIEWS_CONFIG (@jarvis/core), restated: the renderer may only
+ *  type-import a workspace package. A fresh object every call. */
+function defaultReviews(): ReviewsConfig {
+  return {
+    enabled: true,
+    intervalSeconds: 60,
+    repos: {},
+    authors: [],
+    requireText: "",
+    ignoreBots: true,
+    autoLink: true,
+    batchSeconds: 30,
+    notify: { comment: true, queued: true, requested: true },
+  };
+}
+
+/** What reviews:status last said — undefined until it answers. */
+let reviewsStatusCache: ReviewStatus | undefined;
+/** Repositories reviews:list and reviews:status have named. */
+let reviewsSeenRepos: string[] = [];
+
+/** The draft's reviews section, created from the defaults on first edit. */
+function reviewsDraft(): ReviewsConfig | undefined {
+  if (draft === undefined) return undefined;
+  draft.reviews ??= defaultReviews();
+  return draft.reviews;
+}
+
+async function loadReviewsStatus(): Promise<void> {
+  try {
+    reviewsStatusCache = await window.jarvis.reviewsStatus();
+  } catch {
+    reviewsStatusCache = undefined;
+  }
+  let listed: Awaited<ReturnType<typeof window.jarvis.reviewsList>> = [];
+  try {
+    listed = await window.jarvis.reviewsList();
+  } catch {
+    listed = [];
+  }
+  reviewsSeenRepos = [
+    ...(reviewsStatusCache?.repos ?? []),
+    ...listed.map((entry) => entry.pr.repo),
+    ...Object.keys(reviewsStatusCache?.repoErrors ?? {}),
+  ];
+  renderReviewsGh();
+  renderReviewsRepos();
+}
+
+function reviewsField(label: string, control: Node, forId?: string): HTMLElement {
+  const row = document.createElement("div");
+  row.className = "settings-field";
+  const caption = document.createElement(forId === undefined ? "span" : "label");
+  caption.textContent = label;
+  if (caption instanceof HTMLLabelElement && forId !== undefined) caption.htmlFor = forId;
+  row.append(caption, control);
+  return row;
+}
+
+function reviewsNote(text: string, id?: string): HTMLElement {
+  const note = document.createElement("div");
+  note.className = "settings-note";
+  if (id !== undefined) note.id = id;
+  note.textContent = text;
+  return note;
+}
+
+function reviewsSwitch(
+  id: string,
+  checked: boolean,
+  label: string,
+  onChange: (checked: boolean) => void,
+): HTMLElement {
+  const wrap = document.createElement("span");
+  wrap.className = "settings-switch";
+  const input = document.createElement("input");
+  input.type = "checkbox";
+  input.id = id;
+  input.checked = checked;
+  input.setAttribute("aria-label", label);
+  input.addEventListener("change", () => {
+    onChange(input.checked);
+    clearSaveStatus();
+  });
+  const track = document.createElement("span");
+  track.className = "settings-switch-track";
+  track.setAttribute("aria-hidden", "true");
+  wrap.append(input, track);
+  return wrap;
+}
+
+function reviewsText(
+  id: string,
+  value: string,
+  onChange: (value: string, input: HTMLInputElement) => void,
+  placeholder?: string,
+): HTMLInputElement {
+  const input = document.createElement("input");
+  input.type = "text";
+  input.id = id;
+  input.className = "mono";
+  input.autocomplete = "off";
+  input.value = value;
+  if (placeholder !== undefined) input.placeholder = placeholder;
+  input.addEventListener("change", () => {
+    onChange(input.value, input);
+    clearSaveStatus();
+  });
+  return input;
+}
+
+/** "a, @b ,, c" → ["a", "b", "c"]: GitHub logins, comma-separated. */
+export function parseReviewAuthors(text: string): string[] {
+  return text
+    .split(",")
+    .map((part) => part.trim().replace(/^@/, ""))
+    .filter((part) => part !== "");
+}
+
+function renderReviews(): void {
+  const host = document.getElementById("settings-reviews");
+  if (host === null || draft === undefined) return;
+  const language = PRIMARY_LANGUAGE;
+  const title = document.getElementById("settings-reviews-title");
+  if (title !== null) title.textContent = MESSAGES.reviewsSettingsTitle(language);
+  const cfg = draft.reviews ?? defaultReviews();
+
+  // gh: its state, and the two ways out of a bad one.
+  const gh = document.createElement("span");
+  gh.className = "settings-reviews-gh";
+  const ghState = document.createElement("span");
+  ghState.id = "settings-reviews-gh";
+  const login = document.createElement("button");
+  login.type = "button";
+  login.id = "settings-reviews-login";
+  login.className = "settings-add";
+  login.textContent = MESSAGES.reviewsSettingsRunLogin(language);
+  login.addEventListener("click", () => void runGhAuthLogin());
+  const check = document.createElement("button");
+  check.type = "button";
+  check.id = "settings-reviews-check";
+  check.className = "settings-add";
+  check.textContent = MESSAGES.reviewsSettingsCheckAgain(language);
+  check.addEventListener("click", () => {
+    void Promise.resolve()
+      .then(() => window.jarvis.reviewsPollNow())
+      .catch(() => {})
+      .then(() => loadReviewsStatus());
+  });
+  gh.append(ghState, login, check);
+
+  const enabledState = document.createElement("span");
+  enabledState.textContent = MESSAGES.reviewsSettingsOnOff(cfg.enabled, language);
+  const listen = document.createElement("span");
+  listen.className = "settings-reviews-inline";
+  listen.append(
+    reviewsSwitch(
+      "settings-reviews-enabled",
+      cfg.enabled,
+      MESSAGES.reviewsSettingsListen(language),
+      (on) => {
+        const section = reviewsDraft();
+        if (section === undefined) return;
+        section.enabled = on;
+        enabledState.textContent = MESSAGES.reviewsSettingsOnOff(on, language);
+      },
+    ),
+    enabledState,
+  );
+
+  const interval = reviewsText(
+    "settings-reviews-interval",
+    String(cfg.intervalSeconds),
+    (typed, input) => {
+      const section = reviewsDraft();
+      if (section === undefined) return;
+      const seconds = Number(typed.trim());
+      // A half-typed value never lands as NaN; range is Save's validation.
+      if (typed.trim() !== "" && Number.isFinite(seconds)) section.intervalSeconds = seconds;
+      input.value = String(section.intervalSeconds);
+    },
+  );
+  interval.inputMode = "numeric";
+
+  const repos = document.createElement("div");
+  repos.id = "settings-reviews-repos";
+  repos.className = "settings-reviews-repos";
+
+  const authors = reviewsText(
+    "settings-reviews-authors",
+    cfg.authors.join(", "),
+    (typed, input) => {
+      const section = reviewsDraft();
+      if (section === undefined) return;
+      section.authors = parseReviewAuthors(typed);
+      input.value = section.authors.join(", ");
+    },
+  );
+  const require = reviewsText(
+    "settings-reviews-require",
+    cfg.requireText,
+    (typed) => {
+      const section = reviewsDraft();
+      if (section !== undefined) section.requireText = typed.trim();
+    },
+    "@jarvis",
+  );
+  const pushOn = cfg.notify.comment || cfg.notify.queued || cfg.notify.requested;
+
+  host.replaceChildren(
+    reviewsField(MESSAGES.reviewsSettingsGhLabel(language), gh),
+    reviewsNote(MESSAGES.reviewsSettingsGhNote(language)),
+    reviewsNote("", "settings-reviews-login-note"),
+    reviewsField(MESSAGES.reviewsSettingsListen(language), listen),
+    reviewsField(MESSAGES.reviewsSettingsInterval(language), interval, interval.id),
+    reviewsField(MESSAGES.reviewsSettingsRepos(language), repos),
+    reviewsNote(MESSAGES.reviewsSettingsReposNote(language)),
+    reviewsField(MESSAGES.reviewsSettingsAuthors(language), authors, authors.id),
+    reviewsNote(MESSAGES.reviewsSettingsAuthorsNote(language)),
+    reviewsField(MESSAGES.reviewsSettingsRequire(language), require, require.id),
+    reviewsField(
+      MESSAGES.reviewsSettingsIgnoreBots(language),
+      reviewsSwitch(
+        "settings-reviews-ignore-bots",
+        cfg.ignoreBots,
+        MESSAGES.reviewsSettingsIgnoreBots(language),
+        (on) => {
+          const section = reviewsDraft();
+          if (section !== undefined) section.ignoreBots = on;
+        },
+      ),
+    ),
+    reviewsField(
+      MESSAGES.reviewsSettingsAutoLink(language),
+      reviewsSwitch(
+        "settings-reviews-auto-link",
+        cfg.autoLink,
+        MESSAGES.reviewsSettingsAutoLink(language),
+        (on) => {
+          const section = reviewsDraft();
+          if (section !== undefined) section.autoLink = on;
+        },
+      ),
+    ),
+    reviewsNote(MESSAGES.reviewsSettingsDeliveryNote(cfg.batchSeconds, language)),
+    reviewsField(
+      MESSAGES.reviewsSettingsPush(language),
+      reviewsSwitch(
+        "settings-reviews-push",
+        pushOn,
+        MESSAGES.reviewsSettingsPush(language),
+        (on) => {
+          const section = reviewsDraft();
+          if (section !== undefined) section.notify = { comment: on, queued: on, requested: on };
+        },
+      ),
+    ),
+    reviewsNote(MESSAGES.reviewsSettingsPushNote(language)),
+  );
+  renderReviewsGh();
+  renderReviewsRepos();
+}
+
+function renderReviewsGh(): void {
+  const state = document.getElementById("settings-reviews-gh");
+  if (state === null) return;
+  const gh = reviewsStatusCache?.gh ?? null;
+  const kind = gh === null ? "unknown" : gh.kind;
+  const login = gh !== null && gh.kind === "ok" ? gh.login : "";
+  state.textContent = MESSAGES.reviewsSettingsGhState(kind, login, PRIMARY_LANGUAGE);
+  state.className = `settings-reviews-gh-state settings-reviews-gh-state--${kind}`;
+  const button = document.getElementById("settings-reviews-login");
+  if (button !== null) button.hidden = kind === "ok";
+}
+
+function renderReviewsRepos(): void {
+  const host = document.getElementById("settings-reviews-repos");
+  if (host === null || draft === undefined) return;
+  const cfg = draft.reviews ?? defaultReviews();
+  const byLower = new Map<string, string>();
+  for (const repo of [...Object.keys(cfg.repos), ...reviewsSeenRepos]) {
+    if (!byLower.has(repo.toLowerCase())) byLower.set(repo.toLowerCase(), repo);
+  }
+  const repos = [...byLower.values()].sort((a, b) => a.localeCompare(b));
+  host.replaceChildren();
+  if (repos.length === 0) {
+    host.append(reviewsNote(MESSAGES.reviewsSettingsReposEmpty(PRIMARY_LANGUAGE)));
+    return;
+  }
+  for (const repo of repos) {
+    const label = document.createElement("label");
+    label.className = "settings-reviews-repo mono";
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.dataset["repo"] = repo;
+    const key = Object.keys(cfg.repos).find((name) => name.toLowerCase() === repo.toLowerCase());
+    box.checked = key === undefined ? true : cfg.repos[key] !== false;
+    box.addEventListener("change", () => {
+      const section = reviewsDraft();
+      if (section === undefined) return;
+      const existing = Object.keys(section.repos).find(
+        (name) => name.toLowerCase() === repo.toLowerCase(),
+      );
+      section.repos[existing ?? repo] = box.checked;
+      clearSaveStatus();
+    });
+    const name = document.createElement("span");
+    name.textContent = repo;
+    label.append(box, name);
+    host.append(label);
+  }
+}
+
+/** Opens a Terminal tab in the first project with `gh auth login` typed at
+ *  its prompt — not run: no Enter is sent, the user presses it. */
+async function runGhAuthLogin(): Promise<void> {
+  const note = document.getElementById("settings-reviews-login-note");
+  if (note !== null) note.textContent = "";
+  const project = draft === undefined ? undefined : Object.keys(draft.projects)[0];
+  if (project === undefined) {
+    if (note !== null) note.textContent = MESSAGES.reviewsSettingsNoProject(PRIMARY_LANGUAGE);
+    return;
+  }
+  try {
+    const result = await window.jarvis.openTerminal(project);
+    if (!result.ok) {
+      if (note !== null) note.textContent = result.text;
+      return;
+    }
+    await window.jarvis.sendTerminalInput(result.value, "gh auth login");
+    document.getElementById("nav-workspace")?.click();
+  } catch (error: unknown) {
+    console.error(`settings: gh auth login failed: ${String(error)}`);
+  }
+}
+
+/** Called by every edit: the last save's outcome no longer describes the
+ *  page, and the edit itself is queued to be written. */
 function clearSaveStatus(): void {
   const status = $("settings-status");
   status.textContent = "";
   status.classList.remove("settings-status--error");
-  ($("settings-restart") as HTMLElement).hidden = true;
+  scheduleAutosave();
+}
+
+/** Writes the draft once the event that changed it has finished — a
+ *  microtask, so a handler that mutates in several steps is saved whole,
+ *  and several edits in one turn are one write. */
+function scheduleAutosave(): void {
+  if (autosaveQueued) return;
+  autosaveQueued = true;
+  queueMicrotask(() => {
+    autosaveQueued = false;
+    void saveSettings();
+  });
 }
 
 /** One labelled text field, committing on change (blur/Enter), not on
  *  every keystroke. */
+/** What a field is called on screen: its config key, except where the key
+ *  would read as code (MESSAGES.settingsFieldCaption). The stylesheet
+ *  capitalises the first letter; `data-field` keeps the key either way. */
+function captionFor(field: string): string {
+  return MESSAGES.settingsFieldCaption(field, PRIMARY_LANGUAGE) ?? field;
+}
+
 function fieldInput(
   labelText: string,
   value: string,
@@ -211,7 +807,7 @@ function fieldInput(
   // more width than a port without knowing anything about either.
   label.dataset["field"] = labelText;
   const caption = document.createElement("span");
-  caption.textContent = labelText;
+  caption.textContent = captionFor(labelText);
   label.append(caption);
   const input = document.createElement("input");
   input.type = "text";
@@ -227,6 +823,94 @@ function fieldInput(
   return label;
 }
 
+/** What a path field's Browse button should pick. */
+type PathKind = "directory" | "file";
+
+/** The Browse button beside a path input: opens the native picker (a folder
+ *  or a file, as the field needs) starting from whatever the field already
+ *  holds, and commits the choice exactly as typing it would have. The text
+ *  input stays — a path can still be pasted, and a remote or not-yet-created
+ *  one has to be. Cancelling the dialog changes nothing. */
+function browseButton(
+  kind: PathKind,
+  current: () => string,
+  onPick: (path: string) => void,
+): HTMLButtonElement {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "settings-add settings-browse";
+  button.textContent = MESSAGES.settingsBrowse(PRIMARY_LANGUAGE);
+  button.addEventListener("click", () => {
+    const start = current();
+    void window.jarvis
+      .pickFiles({
+        directory: kind === "directory",
+        ...(start === "" ? {} : { defaultPath: start }),
+      })
+      .then((paths) => {
+        const picked = paths[0];
+        if (picked !== undefined) onPick(picked);
+      })
+      .catch((error: unknown) => {
+        console.error(`settings: browse failed: ${String(error)}`);
+      });
+  });
+  return button;
+}
+
+/** fieldInput for a path: the same labelled input, with Browse beside it.
+ *  `toValue` turns the picked absolute path into what the field stores (an
+ *  editor root is project-relative) or refuses it by returning undefined. */
+function fieldPath(
+  labelText: string,
+  value: string,
+  kind: PathKind,
+  onChange: (value: string) => void,
+  options: { start?: () => string; toValue?: (picked: string) => string | undefined } = {},
+): HTMLElement {
+  const label = fieldInput(labelText, value, onChange);
+  const input = label.querySelector("input") as HTMLInputElement;
+  const wrap = document.createElement("span");
+  wrap.className = "settings-path";
+  input.replaceWith(wrap);
+  wrap.append(
+    input,
+    browseButton(
+      kind,
+      () => options.start?.() ?? input.value,
+      (picked) => {
+        const next = options.toValue === undefined ? picked : options.toValue(picked);
+        if (next === undefined) return;
+        input.value = next;
+        // The same event typing-then-blur raises, so the field's own
+        // listener commits it and nothing here duplicates that path.
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+      },
+    ),
+  );
+  return label;
+}
+
+/** Browse for a field that lives in index.html rather than in a rendered
+ *  row: the button is inserted after the input, once. */
+function attachBrowse(inputId: string, kind: PathKind): void {
+  const input = $(inputId) as HTMLInputElement;
+  const wrap = document.createElement("span");
+  wrap.className = "settings-path";
+  input.replaceWith(wrap);
+  wrap.append(
+    input,
+    browseButton(
+      kind,
+      () => input.value,
+      (picked) => {
+        input.value = picked;
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+      },
+    ),
+  );
+}
+
 /** One labelled `<select>`, committing on change — fieldInput's sibling. */
 function fieldSelect(
   labelText: string,
@@ -237,7 +921,7 @@ function fieldSelect(
   const label = document.createElement("label");
   label.dataset["field"] = labelText;
   const caption = document.createElement("span");
-  caption.textContent = labelText;
+  caption.textContent = captionFor(labelText);
   label.append(caption);
   const select = document.createElement("select");
   select.dataset["field"] = labelText;
@@ -303,7 +987,7 @@ function renderAgentRow(id: string, agent: Omit<AgentConfig, "id">): HTMLElement
   const modelField = fieldInput("model", agent.model ?? "", (value) =>
     updateAgent(id, { model: value === "" ? undefined : value }),
   );
-  const configDirField = fieldInput("configDir", agent.configDir ?? "", (value) =>
+  const configDirField = fieldPath("configDir", agent.configDir ?? "", "directory", (value) =>
     updateAgent(id, { configDir: value === "" ? undefined : value }),
   );
 
@@ -315,10 +999,13 @@ function renderAgentRow(id: string, agent: Omit<AgentConfig, "id">): HTMLElement
     updateAgent(id, { default: defaultCheckbox.checked ? true : undefined });
     clearSaveStatus();
   });
-  defaultLabel.append(defaultCheckbox, document.createTextNode("default"));
+  defaultLabel.append(defaultCheckbox, document.createTextNode(captionFor("default")));
 
   const vendorLabel = document.createElement("label");
-  vendorLabel.textContent = "vendor";
+  // In a span, as fieldInput's caption is, so the two are styled as one.
+  const vendorCaption = document.createElement("span");
+  vendorCaption.textContent = "vendor";
+  vendorLabel.append(vendorCaption);
   const vendorSelect = document.createElement("select");
   const noneOption = document.createElement("option");
   noneOption.value = "";
@@ -450,7 +1137,10 @@ function renderRoutingRow(rule: RoutingRule, index: number): HTMLElement {
   );
 
   const agentLabel = document.createElement("label");
-  agentLabel.textContent = "agent";
+  // In a span, as fieldInput's caption is, so the two are styled as one.
+  const agentCaption = document.createElement("span");
+  agentCaption.textContent = "agent";
+  agentLabel.append(agentCaption);
   const agentSelect = document.createElement("select");
   const placeholder = document.createElement("option");
   placeholder.value = "";
@@ -519,7 +1209,7 @@ function renderProjectRow(name: string, path: string): HTMLElement {
   const row = document.createElement("div");
   row.className = "settings-row";
   const nameField = fieldInput("name", name, (value) => renameProject(name, value));
-  const pathField = fieldInput("path", path, (value) => updateProject(name, value));
+  const pathField = fieldPath("path", path, "directory", (value) => updateProject(name, value));
   row.append(
     nameField,
     pathField,
@@ -767,9 +1457,28 @@ function renderEditorRootRow(project: string, index: number, root: EditorRoot): 
   });
   // Relative to the project directory, always — parseConfig refuses an
   // absolute or climbing path, so a draft with one cannot be saved.
-  const pathField = fieldInput("path", root.path, (value) => {
-    if (value !== "") updateEditorRoot(project, index, { path: value });
-  });
+  const projectPath = draft.projects[project] ?? "";
+  const pathField = fieldPath(
+    "path",
+    root.path,
+    "directory",
+    (value) => {
+      if (value !== "") updateEditorRoot(project, index, { path: value });
+    },
+    {
+      // The dialog opens in the project, since that is the only place a
+      // valid answer can be, and hands back an absolute path the config
+      // would refuse — so it is rewritten relative to the project here.
+      start: () => projectPath,
+      toValue: (picked) => {
+        const relative = relativeToProject(picked, projectPath);
+        if (relative === undefined) {
+          showSettingsError(MESSAGES.settingsBrowseOutsideProject(project, PRIMARY_LANGUAGE));
+        }
+        return relative;
+      },
+    },
+  );
 
   row.append(
     projectField,
@@ -779,6 +1488,29 @@ function renderEditorRootRow(project: string, index: number, root: EditorRoot): 
     removeControl(() => removeEditorRoot(project, index)),
   );
   return row;
+}
+
+/** `picked` as a path relative to the project directory — "." for the
+ *  directory itself — or undefined when it lies outside it. Separator-aware,
+ *  so "/p/acme-old" is not inside "/p/acme"; both separators are accepted
+ *  because the picker answers in the host's own. */
+export function relativeToProject(picked: string, projectPath: string): string | undefined {
+  const trim = (path: string): string => path.replace(/[\\/]+$/, "");
+  const base = trim(projectPath);
+  const target = trim(picked);
+  if (base === "") return undefined;
+  if (target === base) return ".";
+  for (const separator of ["/", "\\"]) {
+    if (target.startsWith(`${base}${separator}`)) return target.slice(base.length + 1);
+  }
+  return undefined;
+}
+
+/** A refusal that never reached a save: shown where a failed save would be. */
+function showSettingsError(text: string): void {
+  const status = $("settings-status");
+  status.textContent = text;
+  status.classList.add("settings-status--error");
 }
 
 function updateEditorRoot(project: string, index: number, patch: Partial<EditorRoot>): void {
@@ -931,11 +1663,16 @@ function uniqueDockerName(existing: readonly DockerEntry[], base: string): strin
   return `${base}-${n}`;
 }
 
-/** One container offered by Auto-populate, paired with the project it would
- *  be filed under if ticked. */
+/** One container offered by the picker. `project` is "" until the container
+ *  is matched to a project by its compose directory or the user picks one —
+ *  never a guess: on a machine with one configured project and twenty
+ *  unrelated containers, defaulting the select to "the first project" drew
+ *  every one of them as if it belonged there. */
 type DockerPickerEntry = { facts: ContainerFacts; project: string; checked: boolean };
 
 let dockerPicker: DockerPickerEntry[] | undefined;
+/** The picker's own refusal line (a ticked row with no project). */
+let dockerPickerProblem: string | undefined;
 
 /** True when `dir` is `base` itself or a path under it — a trailing-
  *  separator-aware prefix test, so "/p/acme-old" does not match
@@ -955,26 +1692,43 @@ function projectForContainer(facts: ContainerFacts): string | undefined {
   return undefined;
 }
 
-/** Fetches every container on the machine and opens the checklist, ticking
- *  the ones that live inside a configured project's directory. Changes
- *  nothing until the checklist is confirmed. */
+/** Every container name Settings already lists, under any project. */
+function configuredContainers(): Set<string> {
+  const names = new Set<string>();
+  for (const entries of Object.values(draft?.docker ?? {})) {
+    for (const entry of entries) names.add(entry.container);
+  }
+  return names;
+}
+
+/** Fetches the machine's containers and opens the checklist. Only the ones
+ *  Settings does not list yet are offered; those that live inside a
+ *  configured project's directory come first, ticked and filed under it, and
+ *  the rest follow unticked with no project. Changes nothing until the
+ *  checklist is confirmed. */
 async function autopopulateDocker(): Promise<void> {
   const result = await window.jarvis.dockerContainers();
   if (!result.ok) {
-    const status = $("settings-status");
-    status.textContent = result.text;
-    status.classList.add("settings-status--error");
+    showSettingsError(result.text);
     return;
   }
   if (draft === undefined) return;
-  dockerPicker = result.value.map((facts) => {
-    const matched = projectForContainer(facts);
-    return {
-      facts,
-      project: matched ?? Object.keys(draft?.projects ?? {})[0] ?? "",
-      checked: matched !== undefined,
-    };
-  });
+  const configured = configuredContainers();
+  const entries = result.value
+    .filter((facts) => !configured.has(facts.name))
+    .map((facts): DockerPickerEntry => {
+      const matched = projectForContainer(facts);
+      return { facts, project: matched ?? "", checked: matched !== undefined };
+    });
+  // Matched first, each group in Docker's own order (sort is stable).
+  dockerPicker = entries.sort((a, b) => Number(b.checked) - Number(a.checked));
+  dockerPickerProblem = undefined;
+  renderDockerPicker();
+}
+
+function closeDockerPicker(): void {
+  dockerPicker = undefined;
+  dockerPickerProblem = undefined;
   renderDockerPicker();
 }
 
@@ -987,42 +1741,91 @@ function renderDockerPicker(): void {
     return;
   }
   container.hidden = false;
+  const projects = Object.keys(draft.projects);
+
+  const heading = document.createElement("div");
+  heading.className = "settings-note";
+  heading.textContent =
+    dockerPicker.length === 0
+      ? MESSAGES.settingsDockerPickerEmpty(PRIMARY_LANGUAGE)
+      : MESSAGES.settingsDockerPickerHint(PRIMARY_LANGUAGE);
+  container.append(heading);
 
   for (const entry of dockerPicker) {
     // A plain row, not a <label>: the project <select> below must not be
     // nested inside a control whose implicit click target is the checkbox.
     const row = document.createElement("div");
-    row.className = "settings-row";
+    row.className = "settings-row settings-docker-pick";
     const checkbox = document.createElement("input");
     checkbox.type = "checkbox";
     checkbox.checked = entry.checked;
+    checkbox.setAttribute("aria-label", entry.facts.name);
+    const select = document.createElement("select");
+    select.dataset["field"] = "project";
+    const none = document.createElement("option");
+    none.value = "";
+    none.textContent = MESSAGES.settingsDockerChooseProject(PRIMARY_LANGUAGE);
+    select.append(none);
+    for (const project of projects) {
+      const option = document.createElement("option");
+      option.value = project;
+      option.textContent = project;
+      select.append(option);
+    }
+    select.value = entry.project;
     checkbox.addEventListener("change", () => {
       entry.checked = checkbox.checked;
+      // With one project there is nothing to choose, so ticking is enough.
+      if (entry.checked && entry.project === "" && projects.length === 1) {
+        entry.project = projects[0] ?? "";
+        select.value = entry.project;
+      }
+    });
+    // Visible and editable, never a silent default: a container with no
+    // matching project directory needs a project the user picked. Picking
+    // one is also saying "add this", so it ticks the row.
+    select.addEventListener("change", () => {
+      entry.project = select.value;
+      if (entry.project !== "") {
+        entry.checked = true;
+        checkbox.checked = true;
+      }
     });
     const name = document.createElement("span");
+    name.className = "settings-docker-pick-name";
     name.textContent = entry.facts.name;
-    // Visible and editable, never a silent default: a container with no
-    // matching project directory still needs a project the user picked,
-    // not one guessed on their behalf.
-    const projectField = fieldSelect(
-      "project",
-      entry.project,
-      Object.keys(draft.projects),
-      (value) => {
-        entry.project = value;
-      },
-    );
-    row.append(checkbox, name, projectField);
+    const status = document.createElement("span");
+    status.className = "settings-note settings-docker-pick-status";
+    status.textContent = entry.facts.status === "" ? entry.facts.state : entry.facts.status;
+    row.append(checkbox, name, status, select);
     container.append(row);
   }
 
-  const confirm = document.createElement("button");
-  confirm.type = "button";
-  confirm.id = "settings-docker-confirm";
-  confirm.className = "settings-add";
-  confirm.textContent = "Confirm";
-  confirm.addEventListener("click", () => confirmDockerPicker());
-  container.append(confirm);
+  const problem = document.createElement("div");
+  problem.className = "settings-note settings-note--warning";
+  problem.hidden = dockerPickerProblem === undefined;
+  problem.textContent = dockerPickerProblem ?? "";
+  container.append(problem);
+
+  const actions = document.createElement("div");
+  actions.className = "settings-docker-pick-actions";
+  if (dockerPicker.length > 0) {
+    const confirm = document.createElement("button");
+    confirm.type = "button";
+    confirm.id = "settings-docker-confirm";
+    confirm.className = "settings-add settings-add--primary";
+    confirm.textContent = MESSAGES.settingsDockerPickerConfirm(PRIMARY_LANGUAGE);
+    confirm.addEventListener("click", () => confirmDockerPicker());
+    actions.append(confirm);
+  }
+  const cancel = document.createElement("button");
+  cancel.type = "button";
+  cancel.id = "settings-docker-cancel";
+  cancel.className = "settings-add";
+  cancel.textContent = MESSAGES.settingsDockerPickerCancel(PRIMARY_LANGUAGE);
+  cancel.addEventListener("click", () => closeDockerPicker());
+  actions.append(cancel);
+  container.append(actions);
 }
 
 /** Replaces each ticked container's project entry with the union of what
@@ -1034,15 +1837,28 @@ function renderDockerPicker(): void {
  *  overwritten. */
 function confirmDockerPicker(): void {
   if (draft === undefined || dockerPicker === undefined) return;
+  // A ticked row with no project is refused out loud, with the checklist
+  // left open — skipping it silently would read as "added" and not be.
+  const unfiled = dockerPicker.filter(
+    (entry) => entry.checked && draft?.projects[entry.project] === undefined,
+  );
+  if (unfiled.length > 0) {
+    dockerPickerProblem = MESSAGES.settingsDockerNeedsProject(
+      unfiled.map((entry) => entry.facts.name),
+      PRIMARY_LANGUAGE,
+    );
+    renderDockerPicker();
+    return;
+  }
   for (const entry of dockerPicker) {
     if (!entry.checked) continue;
-    if (entry.project === "" || draft.projects[entry.project] === undefined) continue;
     const existing = draft.docker[entry.project] ?? [];
     if (existing.some((row) => row.container === entry.facts.name)) continue;
     const name = uniqueDockerName(existing, entry.facts.composeService ?? entry.facts.name);
     draft.docker[entry.project] = [...existing, { name, container: entry.facts.name }];
   }
   dockerPicker = undefined;
+  dockerPickerProblem = undefined;
   clearSaveStatus();
   renderSettings();
 }
@@ -1367,6 +2183,17 @@ function renderRemote(): void {
   ($("settings-remote-push-projects") as HTMLInputElement).checked =
     remote.push.includeProjectNames;
   ($("settings-remote-web") as HTMLInputElement).checked = remote.web.enabled;
+  $("settings-remote-tailnet-label").textContent = MESSAGES.remoteTailnetLabel(language);
+  $("settings-remote-tailnet-note").textContent = MESSAGES.remoteTailnetNote(language);
+  $("settings-remote-tailnet-relay-label").textContent = MESSAGES.remoteTailnetRelayLabel(language);
+  $("settings-remote-tailnet-relay-note").textContent = MESSAGES.remoteTailnetRelayNote(language);
+  $("settings-remote-tailnet-confirm-text").textContent = MESSAGES.remoteTailnetPairAgain(language);
+  $("settings-remote-tailnet-confirm-yes").textContent = MESSAGES.remoteTailnetConfirm(language);
+  $("settings-remote-tailnet-confirm-no").textContent = MESSAGES.remoteTailnetCancel(language);
+  tailnetRelayChoice = remote.tailnet.relay;
+  $("settings-remote-tailnet-confirm").hidden = true;
+  showTailnetResult(undefined, []);
+  renderTailnetSwitch();
 
   $("settings-remote-new-code").textContent = MESSAGES.remoteNewCode(language);
 
@@ -1402,6 +2229,174 @@ function renderEnableGate(): void {
   const note = $("settings-remote-enable-blocked");
   note.hidden = !blocked;
   note.textContent = blocked ? MESSAGES.remoteOwnerEnableBlocked(PRIMARY_LANGUAGE) : "";
+  renderTailnetSwitch();
+}
+
+// ------------------------------------------------------- Tailscale access
+
+/** What the next enable asks for. Never in the draft: Save would write
+ *  `remote.tailnet.relay` with no forward behind it. */
+let tailnetRelayChoice = false;
+/** True while an enable or disable round trip is in flight. */
+let tailnetBusy = false;
+/** True when a change took but its re-read failed: the draft's `remote` is old
+ *  in ways that call cannot know, until a read succeeds. */
+let tailnetDraftStale = false;
+
+/** The switch and the relay choice, from the config. Under the same gate as
+ *  the Enable switch: not on without an owner password, but always off. The
+ *  relay is settled before enabling: while on it is not a live choice. */
+function renderTailnetSwitch(): void {
+  // The draft's `remote` is out of date until the change answers, and a save
+  // would write its address and certificate over the ones the change wrote.
+  // saveSettings holds back while either is set; an edit made meanwhile is
+  // written as soon as the change has answered.
+  if (!tailnetBusy && !tailnetDraftStale) scheduleAutosave();
+  if (draft === undefined) return;
+  const on = draft.remote.tailnet.enabled;
+  const toggle = $("settings-remote-tailnet") as HTMLInputElement;
+  toggle.checked = on;
+  toggle.disabled = tailnetBusy || (!ownerHasPassword() && !on);
+  const relay = $("settings-remote-tailnet-relay") as HTMLInputElement;
+  relay.checked = tailnetRelayChoice;
+  relay.disabled = tailnetBusy || on;
+  // Read when Settings opens, like the rest of the draft.
+  const background = $("settings-remote-tailnet-background");
+  const backgroundOff = draft.daemon?.enabled !== true;
+  background.hidden = !backgroundOff;
+  background.textContent = backgroundOff
+    ? MESSAGES.remoteTailnetBackgroundOff(PRIMARY_LANGUAGE)
+    : "";
+}
+
+/** The state line. Only from the bridge's status, never from the draft; a
+ *  daemon older than this app reports none. */
+function renderTailnetState(status: RemoteStatus): void {
+  $("settings-remote-tailnet-state").textContent = MESSAGES.remoteTailnetState(
+    status.tailnet ?? { kind: "off" },
+    PRIMARY_LANGUAGE,
+  );
+}
+
+/** The last change's outcome, under the switch. A plain textContent each. */
+function showTailnetResult(text: string | undefined, commands: readonly string[]): void {
+  const result = $("settings-remote-tailnet-result");
+  result.hidden = text === undefined;
+  result.textContent = text ?? "";
+  const command = $("settings-remote-tailnet-command");
+  command.hidden = commands.length === 0;
+  command.replaceChildren(
+    ...commands.map((line) => {
+      const row = document.createElement("div");
+      row.textContent = line;
+      return row;
+    }),
+  );
+}
+
+/** A paired device stops working when turning this on changes what it knows:
+ *  the certificate it pinned (a self-signed one, or none configured so one
+ *  is about to be issued), or the address it reaches this machine on. */
+function tailnetEnableReplacesPairing(remote: JarvisConfig["remote"]): boolean {
+  const status = remoteStatusCache ?? DEFAULT_REMOTE_STATUS;
+  if (status.devices.length === 0) return false;
+  const pinned =
+    status.listening?.certificate.source === "self-signed" ||
+    remote.tls.certPath === undefined ||
+    remote.tls.keyPath === undefined;
+  const nextBind = tailnetRelayChoice
+    ? DEFAULT_BIND_ADDRESS
+    : primaryBindChoices(bindChoiceList).tailscale?.address;
+  return pinned || (nextBind !== undefined && nextBind !== remote.bindAddress);
+}
+
+/** Runs one enable or disable. The channel wrote the file, so `remote` is
+ *  read back from it; the rest of the draft may hold an edit whose write is
+ *  being held back (saveSettings) and stays.
+ *  A refusal changed nothing, and the switch redraws from the draft. A failed
+ *  read-back changed nothing either, of what the channel already did: the
+ *  switch then shows `outcome`, the part of the file this call knows. */
+async function changeTailnet(
+  run: () => ReturnType<typeof window.jarvis.tailnetDisable>,
+  outcome: Partial<JarvisConfig["remote"]["tailnet"]>,
+): Promise<void> {
+  tailnetBusy = true;
+  $("settings-remote-tailnet-confirm").hidden = true;
+  showTailnetResult(undefined, []);
+  renderTailnetSwitch();
+  let result: Awaited<ReturnType<typeof run>>;
+  try {
+    result = await run();
+  } catch (error) {
+    console.error(`settings: Tailscale access change failed: ${String(error)}`);
+    tailnetBusy = false;
+    showTailnetResult(MESSAGES.remoteTailnetFailed(PRIMARY_LANGUAGE), []);
+    renderTailnetSwitch();
+    return;
+  }
+  if (!result.ok) {
+    tailnetBusy = false;
+    showTailnetResult(result.text, result.commands);
+    renderTailnetSwitch();
+    return;
+  }
+  const notes: string[] = [];
+  if (result.warning !== undefined) notes.push(result.warning);
+  if (result.commands.length > 0) {
+    notes.push(
+      result.restoring === true
+        ? MESSAGES.remoteTailnetRestoreLeft(PRIMARY_LANGUAGE)
+        : MESSAGES.remoteTailnetForwardLeft(PRIMARY_LANGUAGE),
+    );
+  }
+  try {
+    const fresh = await window.jarvis.getSettings();
+    tailnetDraftStale = false;
+    if (draft !== undefined) draft.remote = fresh.remote;
+    if (savedBaseline !== undefined) savedBaseline.remote = structuredClone(fresh.remote);
+  } catch (error) {
+    console.error(`settings: re-read after a Tailscale access change failed: ${String(error)}`);
+    tailnetDraftStale = true;
+    notes.push(MESSAGES.remoteTailnetNotRefreshed(PRIMARY_LANGUAGE));
+    for (const known of [draft, savedBaseline]) {
+      if (known !== undefined) known.remote.tailnet = { ...known.remote.tailnet, ...outcome };
+    }
+  }
+  tailnetBusy = false;
+  renderRemote();
+  if (notes.length > 0) showTailnetResult(notes.join(" "), result.commands);
+}
+
+function wireTailnetSwitch(): void {
+  const enable = (): void => {
+    const relay = tailnetRelayChoice;
+    void changeTailnet(() => window.jarvis.tailnetEnable({ relay }), { enabled: true, relay });
+  };
+  $("settings-remote-tailnet").addEventListener("change", () => {
+    if (draft === undefined || tailnetBusy) return;
+    const wanted = ($("settings-remote-tailnet") as HTMLInputElement).checked;
+    // Drawn from the answer, not the click: a refusal or a Cancel leaves it.
+    renderTailnetSwitch();
+    if (!wanted) {
+      void changeTailnet(() => window.jarvis.tailnetDisable(), { enabled: false });
+    } else if (tailnetEnableReplacesPairing(draft.remote)) {
+      showTailnetResult(undefined, []);
+      $("settings-remote-tailnet-confirm").hidden = false;
+    } else {
+      enable();
+    }
+  });
+  $("settings-remote-tailnet-relay").addEventListener("change", () => {
+    tailnetRelayChoice = ($("settings-remote-tailnet-relay") as HTMLInputElement).checked;
+    // What the warning said was for the other choice.
+    $("settings-remote-tailnet-confirm").hidden = true;
+  });
+  $("settings-remote-tailnet-confirm-yes").addEventListener("click", () => {
+    if (!tailnetBusy) enable();
+  });
+  $("settings-remote-tailnet-confirm-no").addEventListener("click", () => {
+    $("settings-remote-tailnet-confirm").hidden = true;
+  });
 }
 
 function ownerPasswordField(
@@ -1754,6 +2749,7 @@ function renderRemotePairArea(): void {
   renderRemoteCertificateNote(status);
   renderRemoteIdleState(status);
   renderRemoteWeb(status);
+  renderTailnetState(status);
 }
 
 /** Phase 1: browser access's state line, and — only while the web
@@ -1998,21 +2994,22 @@ function clearRemoteCertError(): void {
   error.hidden = true;
 }
 
-/** Round 3: the saved address still being the config default means nobody
- *  has ever picked one, so the picker proposes the best one rather than
- *  making a first-time user hunt for Tailscale/Wi-Fi behind Advanced… —
- *  Tailscale first, Wi-Fi when this machine has no tailnet address. Called
- *  only once per open, right after a fresh bindChoiceList arrives (see
- *  loadBindChoices): re-running it on every render would fight a later,
- *  deliberate pick of "This machine only" back to loopback's own literal
- *  address, since that pick is indistinguishable on disk from "never
- *  touched". Nothing here reaches jarvis.yaml on its own — like every other
- *  field in this file, it only changes what Save would write. */
+/** Round 3: on a first-time setup (remote access off, address still the
+ *  config default) the picker proposes the best address rather than making
+ *  the user hunt for Tailscale/Wi-Fi behind Advanced… — see
+ *  proposedBindAddress for why an enabled loopback bind is left alone.
+ *  Called only once per open, right after a fresh bindChoiceList arrives
+ *  (see loadBindChoices). Nothing here reaches jarvis.yaml on its own: the
+ *  proposal goes into the baseline as well as the draft, so it is not an
+ *  edit and does not trigger a write. It is written alongside the next
+ *  change the user actually makes — what pressing Save used to do. */
 function applyDefaultBindSelection(): void {
-  if (draft === undefined || draft.remote.bindAddress !== DEFAULT_BIND_ADDRESS) return;
-  const { tailscale, wifi } = primaryBindChoices(bindChoiceList);
-  const preferred = tailscale ?? wifi;
-  if (preferred !== undefined) draft.remote.bindAddress = preferred.address;
+  if (draft === undefined || savedBaseline === undefined) return;
+  if (draft.remote.bindAddress !== DEFAULT_BIND_ADDRESS) return;
+  const proposed = proposedBindAddress(savedBaseline.remote, DEFAULT_BIND_ADDRESS, bindChoiceList);
+  if (proposed === undefined) return;
+  draft.remote.bindAddress = proposed;
+  savedBaseline.remote.bindAddress = proposed;
 }
 
 function renderBindChoices(): void {
@@ -2433,38 +3430,169 @@ function ipv4ToHextets(dotted: string): [string, string] | undefined {
 
 // --------------------------------------------------------- Save / restart
 
+// These services are constructed at startup. Their running instances cannot
+// safely be swapped by mutating the config object, so the restart affordance
+// is kept only while one of their inputs actually differs.
+const RESTART_KEYS = [
+  "brain",
+  "voice",
+  "whisper",
+  "terminal",
+  "performance",
+  "sessions",
+  "headlamp",
+] as const;
+// Keys inside those sections that apply live (`terminal.fontSize`:
+// terminal-font.ts), so changing only them must not ask for a restart.
+const LIVE_KEYS: Partial<Record<(typeof RESTART_KEYS)[number], readonly string[]>> = {
+  terminal: ["fontSize"],
+};
+
+function restartView(config: JarvisConfig, key: (typeof RESTART_KEYS)[number]): unknown {
+  const live = LIVE_KEYS[key];
+  if (live === undefined) return config[key];
+  return Object.fromEntries(Object.entries(config[key]).filter(([name]) => !live.includes(name)));
+}
+
+/** Whether what is saved differs, in a startup-only key, from what the
+ *  running services were built from. */
+function restartRequired(): boolean {
+  const running = restartBaseline;
+  const saved = savedBaseline;
+  if (running === undefined || saved === undefined) return false;
+  return RESTART_KEYS.some(
+    (key) => JSON.stringify(restartView(running, key)) !== JSON.stringify(restartView(saved, key)),
+  );
+}
+
+/** `remote` and `daemon` are written by their own channels as well as by a
+ *  save (pairing, the Tailscale switch, the background toggle), so a
+ *  snapshot's copy of them can be stale. Undo never restores either, and a
+ *  change to them alone is not a step Undo goes back to. */
+function withoutLiveSections(config: JarvisConfig): string {
+  const { remote: _remote, daemon: _daemon, ...rest } = config;
+  return JSON.stringify(rest);
+}
+
+/** Undo and Restart, from the state above. Restart stays for as long as it
+ *  is true, not just until the next edit. */
+function renderSaveState(): void {
+  const undo = $("settings-undo") as HTMLButtonElement;
+  undo.textContent = MESSAGES.settingsUndo(PRIMARY_LANGUAGE);
+  undo.disabled = undoStack.length === 0;
+  ($("settings-restart") as HTMLElement).hidden = !restartRequired();
+}
+
+/** Whether the draft holds a row that still lacks the one thing that makes
+ *  it mean something: an agent's command, a project's path, a routing
+ *  rule's agent (blank on a new rule, and blanked when its agent is
+ *  removed), or a Docker row still carrying the placeholder "+ Add" seeded
+ *  it with. */
+function hasUnfinishedRow(config: JarvisConfig): boolean {
+  if (Object.values(config.registry.agents).some((agent) => agent.command.trim() === "")) {
+    return true;
+  }
+  if (Object.values(config.projects).some((path) => path.trim() === "")) return true;
+  if ((config.registry.routing ?? []).some((rule) => rule.agent === "")) return true;
+  return Object.values(config.docker).some((entries) =>
+    entries.some((entry) => entry.name === entry.container && /^container-\d+$/.test(entry.name)),
+  );
+}
+
 export async function saveSettings(): Promise<void> {
   if (draft === undefined) return;
-  // These services are constructed at startup. Their running instances cannot
-  // safely be swapped by mutating the config object, so keep the restart
-  // affordance only when one of their inputs actually changed.
-  const restartKeys = [
-    "brain",
-    "voice",
-    "whisper",
-    "terminal",
-    "performance",
-    "sessions",
-    "headlamp",
-  ] as const;
-  const baseline = savedBaseline;
-  const restartRequired =
-    baseline !== undefined &&
-    restartKeys.some((key) => JSON.stringify(baseline[key]) !== JSON.stringify(draft?.[key]));
-  const result = await window.jarvis.saveSettings(draft);
-  const status = $("settings-status");
-  if (!result.ok) {
-    status.textContent = `${result.text} ${result.detail}`;
-    status.classList.add("settings-status--error");
+  if (savedBaseline !== undefined && JSON.stringify(draft) === JSON.stringify(savedBaseline)) {
     return;
   }
-  status.textContent = restartRequired
-    ? MESSAGES.settingsSavedRestart(PRIMARY_LANGUAGE)
-    : MESSAGES.settingsSavedLive(PRIMARY_LANGUAGE);
-  status.classList.remove("settings-status--error");
-  ($("settings-restart") as HTMLElement).hidden = !restartRequired;
-  savedBaseline = structuredClone(draft);
-  window.dispatchEvent(new Event("jarvis:settings-saved"));
+  // A row just added and not filled in yet is not written: an agent with no
+  // command or a project with no path would either be refused by the parser
+  // or, worse, be applied. Said in the status line, in the ordinary colour —
+  // it is a step in progress, not a failure.
+  if (hasUnfinishedRow(draft)) {
+    const status = $("settings-status");
+    status.textContent = MESSAGES.settingsUnfinishedRow(PRIMARY_LANGUAGE);
+    status.classList.remove("settings-status--error");
+    return;
+  }
+  // The draft's `remote` is out of date until a Tailscale change answers
+  // (busy) or until Settings re-reads the file (stale); writing it would put
+  // the old address and certificate back. Busy passes on its own, and
+  // renderTailnetSwitch queues the write again when it does. Stale does
+  // not, so it is said out loud rather than leaving an edit silently
+  // unwritten.
+  if (tailnetBusy) return;
+  if (tailnetDraftStale) {
+    showSettingsError(MESSAGES.settingsSavePaused(PRIMARY_LANGUAGE));
+    return;
+  }
+  if (saveInFlight) {
+    saveAgain = true;
+    return;
+  }
+  saveInFlight = true;
+  // A copy: the draft can be edited again before this write answers, and
+  // the baseline must become exactly what was sent, not what it grew into.
+  const sent = structuredClone(draft);
+  const before = savedBaseline;
+  const wasUndo = undoing;
+  undoing = false;
+  let result: Awaited<ReturnType<typeof window.jarvis.saveSettings>>;
+  try {
+    result = await window.jarvis.saveSettings(sent);
+  } catch (error: unknown) {
+    result = {
+      ok: false,
+      text: MESSAGES.settingsSaveFailed(PRIMARY_LANGUAGE),
+      detail: String(error),
+      language: PRIMARY_LANGUAGE,
+    };
+  }
+  saveInFlight = false;
+  const status = $("settings-status");
+  if (!result.ok) {
+    // The draft keeps the edit, so it is still on screen to be corrected;
+    // the next change tries the write again.
+    status.textContent = `${result.text} ${result.detail}`;
+    status.classList.add("settings-status--error");
+  } else {
+    savedBaseline = sent;
+    if (
+      !wasUndo &&
+      before !== undefined &&
+      withoutLiveSections(before) !== withoutLiveSections(sent)
+    ) {
+      undoStack.push(before);
+    }
+    status.textContent = restartRequired()
+      ? MESSAGES.settingsSavedRestart(PRIMARY_LANGUAGE)
+      : wasUndo
+        ? MESSAGES.settingsUndone(PRIMARY_LANGUAGE)
+        : MESSAGES.settingsSavedLive(PRIMARY_LANGUAGE);
+    status.classList.remove("settings-status--error");
+    // Every open terminal, now. The same size as before is a no-op, so saving
+    // some other section leaves a session zoom alone.
+    setTerminalFontBase(sent.terminal.fontSize);
+    window.dispatchEvent(new Event("jarvis:settings-saved"));
+  }
+  renderSaveState();
+  if (saveAgain) {
+    saveAgain = false;
+    scheduleAutosave();
+  }
+}
+
+/** Puts back the config as it stood before the last saved change, and
+ *  writes it. `remote` and `daemon` stay as they are now (see
+ *  withoutLiveSections). */
+export function undoSettings(): void {
+  if (draft === undefined) return;
+  const previous = undoStack.pop();
+  if (previous === undefined) return;
+  draft = { ...structuredClone(previous), remote: draft.remote, daemon: draft.daemon };
+  undoing = true;
+  renderSettings();
+  renderSaveState();
+  scheduleAutosave();
 }
 
 export async function savePrayerSettings(prayer: JarvisConfig["prayer"]): Promise<void> {
@@ -2477,6 +3605,9 @@ export async function savePrayerSettings(prayer: JarvisConfig["prayer"]): Promis
 // single fields and the section's own add buttons, not rebuilt per render
 // the way each section's rows are.
 function wireStaticFields(): void {
+  attachBrowse("settings-brain-cwd", "directory");
+  attachBrowse("settings-whisper-binary", "file");
+  attachBrowse("settings-whisper-model", "file");
   $("settings-brain-cwd").addEventListener("change", () => {
     if (draft === undefined) return;
     draft.brain.cwd = ($("settings-brain-cwd") as HTMLInputElement).value;
@@ -2532,9 +3663,29 @@ function wireStaticFields(): void {
   $("settings-voice-ar-play").addEventListener("click", () =>
     previewVoice("settings-voice-ar", "ar"),
   );
+  $("settings-terminal-font-size").addEventListener("change", () => {
+    if (draft === undefined) return;
+    const input = $("settings-terminal-font-size") as HTMLInputElement;
+    const size = Number(input.value);
+    // Out of range, fractional or not a number: put the field back rather
+    // than save something config.ts would refuse to load.
+    if (input.value.trim() === "" || !isTerminalFontSize(size)) {
+      input.value = String(draft.terminal.fontSize);
+      return;
+    }
+    draft.terminal.fontSize = size;
+    clearSaveStatus();
+  });
   $("settings-allow-popups").addEventListener("change", () => {
     if (draft === undefined) return;
     draft.browser.allowPopups = ($("settings-allow-popups") as HTMLInputElement).checked;
+    clearSaveStatus();
+  });
+  $("settings-terminal-links-internal").addEventListener("change", () => {
+    if (draft === undefined) return;
+    draft.browser.openTerminalLinksInternally = (
+      $("settings-terminal-links-internal") as HTMLInputElement
+    ).checked;
     clearSaveStatus();
   });
   $("settings-browser-homepage").addEventListener("change", () => {
@@ -2679,6 +3830,7 @@ function wireStaticFields(): void {
       console.error(`settings: cancelRemotePairing failed: ${String(error)}`);
     });
   });
+  wireTailnetSwitch();
 
   $("settings-agent-add").addEventListener("click", () => {
     addAgent();
@@ -2704,12 +3856,14 @@ function wireStaticFields(): void {
     addDockerEntry();
     clearSaveStatus();
   });
+  $("settings-docker-autopopulate").textContent = MESSAGES.settingsDockerFind(PRIMARY_LANGUAGE);
+  $("settings-docker-add").textContent = MESSAGES.settingsDockerAddManually(PRIMARY_LANGUAGE);
   $("settings-docker-autopopulate").addEventListener("click", () => void autopopulateDocker());
   $("settings-chat-add").addEventListener("click", () => {
     addChatEntry();
     clearSaveStatus();
   });
 
-  $("settings-save").addEventListener("click", () => void saveSettings());
+  $("settings-undo").addEventListener("click", () => undoSettings());
   $("settings-restart").addEventListener("click", () => void window.jarvis.restartApp());
 }

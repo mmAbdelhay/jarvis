@@ -7,8 +7,8 @@
 // tsc error, never a channel a phone silently never receives (or, worse,
 // silently does). "desktop-only" channels are this window's own chrome or
 // name a local child process a phone never started (setup:output,
-// voice:hotkeys, the two DevTools notices, the tab-rename notice,
-// remote:update); every other
+// voice:hotkeys, the two DevTools notices, the tab-rename and tab-plans
+// notices, remote:update); every other
 // channel gets a real ChannelPolicy.
 //
 // The three stream channels (terminal:data, session:output, docker:log)
@@ -96,12 +96,26 @@ export const REMOTE_PUSH_POLICY: {
   // A phone has no chip of its own on the laptop's tab strip to rename.
   "workspace:tabRename": "desktop-only",
   "workspace:hostKey": "desktop-only",
+  // Task 8: nor a laptop-side plan panel of its own to toggle — a phone
+  // reads and edits plans through its own plans-store.ts (mobile) instead.
+  "workspace:tabPlans": "desktop-only",
+  // The laptop's own app updater (updater.ts).
+  "update:state": "desktop-only",
+  // This window's own machine views (machine-views.ts).
+  "machine:state": "desktop-only",
+  // Pop-outs are this host's own windows (popout.ts).
+  "popout:changed": "desktop-only",
+  "popout:handover": "desktop-only",
+  "popout:focusPane": "desktop-only",
+  "screenshot:result": "desktop-only",
   // Each names a local child process a phone never started.
   "setup:output": "desktop-only",
   "voice:hotkeys": "desktop-only",
   // Local to this window only (remote-access.ts's onStatus, ruling 36) — the
   // wire protocol has no message that carries a RemoteStatus at all.
   "remote:update": "desktop-only",
+  // The Office's activity changed; this window's own.
+  "office:changed": "desktop-only",
 
   "metrics:update": { kind: "latest" },
   "sessions:update": { kind: "latest" },
@@ -130,9 +144,31 @@ export const REMOTE_PUSH_POLICY: {
   "call:event": { kind: "reliable" },
   // People chat (B1): `{conv}` or `{list:true}`, a refetch hint; every one must arrive.
   "chat:update": { kind: "reliable" },
-  // Keyed, unlike the five reliable channels above: a phone that only cares
+  // Task 5: unkeyed, like the reliable channels above it — plans-store.ts (mobile)
+  // subscribes to the bare channel, never a per-path key, since it wants
+  // every plan's own change notice regardless of which one it currently
+  // has open (it re-derives what to do with each payload itself: reload
+  // the open doc if the path matches, refresh the list either way).
+  "plans:changed": { kind: "reliable" },
+  // Reviews (Task 10): unkeyed, like plans:changed — reviews-store.ts
+  // (mobile) subscribes to the bare channel and decides from the payload
+  // whether its open thread needs a re-read.
+  "reviews:changed": { kind: "reliable" },
+  // Keep awake (Task 18): unkeyed; the payload is the whole status, so a
+  // phone's toggle redraws from the push alone.
+  "awake:changed": { kind: "reliable" },
+  // Keyed, unlike the reliable channels above: a phone that only cares
   // about one pane subscribes to that pane's exit, not every pane's.
   "terminal:exit": { kind: "reliable", keyOf: (payload) => stringField(payload, "paneKey") },
+  // Keyed by tab id: a phone looking at one terminal tab learns when another
+  // device split or closed one of its panes.
+  "terminal:layout": { kind: "reliable", keyOf: (payload) => stringField(payload, "tabId") },
+  // Keyed like terminal:exit: the phone's chat view subscribes to the one
+  // pane it shows, and re-fetches terminal:claudeView on each push.
+  "terminal:claudeViewChanged": {
+    kind: "reliable",
+    keyOf: (payload) => stringField(payload, "paneKey"),
+  },
 
   "terminal:data": terminalDataPolicy,
   "session:output": sessionOutputPolicy,
@@ -169,22 +205,25 @@ export type StreamOwners = {
 /**
  * Whether `device` may open a keyed subscription to `(channel, key)`
  * (spec, "Capability policy" — a bare channel name never grants a keyed
- * one; this is the other half). `terminal:data`/`terminal:exit` require the
+ * one; this is the other half). `terminal:data`/`terminal:exit`/
+ * `terminal:claudeViewChanged` require the
  * pane to still exist; `session:output` requires the session to still
  * exist; `docker:log` requires `key` (a tab id) to be a follower this exact
  * device opened — never another device's, and never the desktop window's
  * own (`followerOwner` returning `"desktop"` compares unequal to any real
  * device id already, so no separate check is needed for it). Every other
- * channel refuses — including the nine unkeyed latest/reliable channels
- * above (the four "latest" ones, plus the five unkeyed "reliable" ones;
- * terminal:exit, the sixth "reliable" channel, is keyed and handled by the
- * case above instead), none of which is keyed at all.
+ * channel refuses — including every "latest" channel and every unkeyed
+ * "reliable" one in REMOTE_PUSH_POLICY, none of which is keyed at all (the
+ * keyed reliable ones, terminal:exit and terminal:claudeViewChanged, are
+ * the cases above).
  */
 export function remoteKeyAuthorizer(owners: StreamOwners): AuthorizeKey {
   return (channel, key, device: AuthenticatedDevice) => {
     switch (channel) {
       case "terminal:data":
       case "terminal:exit":
+      case "terminal:claudeViewChanged":
+      case "terminal:layout":
         return owners.hasPane(key);
       case "session:output":
         return owners.hasSession(key);

@@ -9,7 +9,7 @@
 // wire is dropped rather than carried through, and a malformed field
 // anywhere answers `undefined` for the whole value rather than a partial
 // result.
-import { isSubscriptionKey } from "./protocol.js";
+import { DEVICE_ID_PATTERN, isSubscriptionKey } from "./protocol.js";
 
 export const PUSH_KINDS = [
   "session-done",
@@ -19,6 +19,15 @@ export const PUSH_KINDS = [
   "reply",
   // B2: an incoming call ("@login is calling"); a tap opens the phone's call screen.
   "call",
+  // Reviews: a new PR comment, one still waiting for a pane after two
+  // minutes, and a review request. Each carries only `pr` — never the
+  // comment's own text.
+  "review-comment",
+  "review-queued",
+  "review-requested",
+  // A device joined over Tailscale with the owner password. Generic: never
+  // the device's name.
+  "device-joined",
 ] as const;
 export type PushKind = (typeof PUSH_KINDS)[number];
 
@@ -30,13 +39,26 @@ export const EXPO_PUSH_TOKEN_PATTERN = /^Expo(nent)?PushToken\[[A-Za-z0-9_-]{8,1
 
 export const MAX_PUSH_PROJECT_CHARS = 64;
 
+// A review push's `pr`: `owner/name#number`, bounded so a hostile value
+// can't grow unbounded. The same shape @jarvis/core's `prKey` builds.
+export const PR_KEY_PATTERN = /^[\w.-]+\/[\w.-]+#\d+$/;
+export const MAX_PR_KEY_CHARS = 140;
+
 export const PUSH_REGISTER_CHANNEL = "remote:registerPush";
 export const PUSH_UNREGISTER_CHANNEL = "remote:unregisterPush";
 
 export type PushPlatform = "ios" | "android";
 export type PushLanguage = "ar" | "en";
 
-export type PushData = { kind: PushKind; sessionId?: string; project?: string };
+export type PushData = {
+  kind: PushKind;
+  sessionId?: string;
+  project?: string;
+  pr?: string;
+  // The target's own device id, which is how a phone holding many machines
+  // tells which one sent this. An older laptop sends none.
+  device?: string;
+};
 
 export type PushRegistration = { token: string; platform: PushPlatform; language: PushLanguage };
 
@@ -59,6 +81,14 @@ export function isExpoPushToken(value: unknown): value is string {
   return typeof value === "string" && EXPO_PUSH_TOKEN_PATTERN.test(value);
 }
 
+/** True iff `value` is an `owner/name#number` string of at most
+ *  {@link MAX_PR_KEY_CHARS} characters — never coerced from any other type. */
+export function isPrKey(value: unknown): value is string {
+  return (
+    typeof value === "string" && value.length <= MAX_PR_KEY_CHARS && PR_KEY_PATTERN.test(value)
+  );
+}
+
 function isPushLanguage(value: unknown): value is PushLanguage {
   return value === "ar" || value === "en";
 }
@@ -75,7 +105,9 @@ function isValidPushProject(value: unknown): value is string {
  * received notification — field-by-field rebuild, same discipline as
  * every other parser here: an unknown `kind`, a `sessionId` that fails
  * {@link isSubscriptionKey}, or a `project` that isn't 1-{@link
- * MAX_PUSH_PROJECT_CHARS} control-character-free characters all answer
+ * MAX_PUSH_PROJECT_CHARS} control-character-free characters, a `pr`
+ * that fails {@link isPrKey}, or a `device` that fails
+ * {@link DEVICE_ID_PATTERN} all answer
  * `undefined` for the whole value. Any other key on the input is dropped.
  */
 export function parsePushData(value: unknown): PushData | undefined {
@@ -99,10 +131,26 @@ export function parsePushData(value: unknown): PushData | undefined {
     project = projectRaw;
   }
 
+  const prRaw = raw["pr"];
+  let pr: string | undefined;
+  if (prRaw !== undefined) {
+    if (!isPrKey(prRaw)) return undefined;
+    pr = prRaw;
+  }
+
+  const deviceRaw = raw["device"];
+  let device: string | undefined;
+  if (deviceRaw !== undefined) {
+    if (typeof deviceRaw !== "string" || !DEVICE_ID_PATTERN.test(deviceRaw)) return undefined;
+    device = deviceRaw;
+  }
+
   return {
     kind,
     ...(sessionId !== undefined ? { sessionId } : {}),
     ...(project !== undefined ? { project } : {}),
+    ...(pr !== undefined ? { pr } : {}),
+    ...(device !== undefined ? { device } : {}),
   };
 }
 

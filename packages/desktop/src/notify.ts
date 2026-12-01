@@ -1,9 +1,12 @@
-// M10 Task 3: the push decision, the notifier and its five generic
-// notification kinds. This is the one place that decides what text is
-// allowed to leave the laptop as a push notification — every string comes
-// from messages.ts's `pushTitle`/`pushBody`, whose only interpolated value
-// is the project name (and only when `includeProjectNames` is true). Never
-// a session summary, a command line, a path, a device name or a token.
+// M10 Task 3: the push decision, the notifier and its notification kinds
+// (the five generic ones, Reviews' three review-* kinds and the Tailscale
+// join alert). This is the
+// one place that decides what text is allowed to leave the laptop as a push
+// notification — every string comes from messages.ts's `pushTitle`/
+// `pushBody`, whose only interpolated values are the project name and a
+// review push's PR (its repo only when `includeProjectNames` is true; its
+// number always). Never a session summary, a comment, a command line, a
+// path, a device name or a token.
 //
 // `shouldNotify` and `buildPushMessage` are pure — an injected clock, no
 // timers, no I/O — so the coalescing and payload-shape rules are testable
@@ -12,10 +15,10 @@
 // can trigger a push, and owns exactly the timers behind the
 // "waiting for you" quiet-period heuristic.
 import { looksLikePrompt, PROMPT_TAIL_CHARS } from "@jarvis/core";
-import type { Session, SessionManager, Turn } from "@jarvis/core";
+import type { PrKey, Session, SessionManager, Turn } from "@jarvis/core";
 import type { ExpoPushMessage } from "@jarvis/remote";
 import { PUSH_TTL_SECONDS } from "@jarvis/remote";
-import { MAX_PUSH_PROJECT_CHARS } from "@jarvis/wire";
+import { isPrKey, MAX_PUSH_PROJECT_CHARS } from "@jarvis/wire";
 import type { PushKind } from "@jarvis/wire";
 import { MESSAGES } from "./messages.js";
 
@@ -35,7 +38,17 @@ export type NotifyEvent =
       project: string | null;
     }
   | { kind: "command-finished"; paneKey: string; seconds: number; ok: boolean }
-  | { kind: "reply"; replyTo: string };
+  | { kind: "reply"; replyTo: string }
+  // Reviews (review-service.ts's onNotify): only the PR's own key — never
+  // a comment's author or text.
+  | ReviewNotifyEvent
+  // A device joined over Tailscale. Carries nothing: the push never names it.
+  | { kind: "device-joined" };
+
+export type ReviewNotifyEvent = {
+  kind: "review-comment" | "review-queued" | "review-requested";
+  pr: PrKey;
+};
 
 export type PushTarget = {
   deviceId: string;
@@ -67,8 +80,19 @@ function eventKeyOf(event: NotifyEvent): string {
     case "command-finished":
       return event.paneKey;
     case "reply":
+    case "device-joined":
       return "";
+    case "review-comment":
+    case "review-queued":
+    case "review-requested":
+      return event.pr;
   }
+}
+
+/** A security alert: what the login lockout notices are on the desktop, so
+ *  neither a focused window nor an earlier alert holds it back. */
+function isSecurityAlert(event: NotifyEvent): boolean {
+  return event.kind === "device-joined";
 }
 
 /** The project name an event carries, or `null` for the two kinds that
@@ -82,6 +106,10 @@ function projectOf(event: NotifyEvent): string | null {
       return event.project;
     case "command-finished":
     case "reply":
+    case "review-comment":
+    case "review-queued":
+    case "review-requested":
+    case "device-joined":
       return null;
   }
 }
@@ -100,6 +128,10 @@ function sessionIdOf(event: NotifyEvent): string | undefined {
       return event.sessionId;
     case "command-finished":
     case "reply":
+    case "review-comment":
+    case "review-queued":
+    case "review-requested":
+    case "device-joined":
       return undefined;
   }
 }
@@ -116,6 +148,13 @@ export function relevantChannels(event: NotifyEvent): { channel: string; key?: s
       return [{ channel: "terminal:data", key: event.paneKey }];
     case "reply":
       return [{ channel: "turn:new" }];
+    // A phone with the Reviews list or a thread open already sees it.
+    case "review-comment":
+    case "review-queued":
+    case "review-requested":
+      return [{ channel: "reviews:changed" }];
+    case "device-joined":
+      return [];
   }
 }
 
@@ -131,9 +170,9 @@ function watchingDevicesFor(context: NotifyContext, event: NotifyEvent): Set<str
  * The pure push decision (behaviour rule 2): nothing when `!enabled` or
  * `focused`; per target, nothing when that device is watching a relevant
  * channel or was already sent this exact (device, kind, key) within
- * NOTIFY_COALESCE_MS. Never mutates `state` or `context` — every returned
- * state is a fresh value, capped at NOTIFY_STATE_MAX entries (oldest by
- * recorded time evicted first).
+ * NOTIFY_COALESCE_MS. A security alert follows only `enabled`. Never mutates
+ * `state` or `context` — every returned state is a fresh value, capped at
+ * NOTIFY_STATE_MAX entries (oldest by recorded time evicted first).
  */
 export function shouldNotify(
   state: NotifyState,
@@ -142,6 +181,7 @@ export function shouldNotify(
   now: number,
 ): { targets: PushTarget[]; state: NotifyState } {
   if (!context.enabled) return { targets: [], state };
+  if (isSecurityAlert(event)) return { targets: [...context.targets], state };
   if (context.focused) return { targets: [], state };
 
   const watchingDevices = watchingDevicesFor(context, event);
@@ -175,8 +215,10 @@ export function shouldNotify(
  * The payload for one target — behaviour rule 3. `project` reaches the
  * message only when `includeProjectNames` is true and the event carries
  * one, truncated to MAX_PUSH_PROJECT_CHARS; `data` never carries anything
- * else beyond `kind`, a validated `sessionId` (session-* kinds only) and
- * that same `project`.
+ * else beyond `kind`, the target's own `device` id (a phone holding many
+ * machines finds which one sent this by it; an old phone drops the key), a
+ * validated `sessionId` (session-* kinds only), that same `project`, and a
+ * review's `pr` under the same switch.
  */
 export function buildPushMessage(
   target: PushTarget,
@@ -188,15 +230,31 @@ export function buildPushMessage(
     includeProjectNames && rawProject ? rawProject.slice(0, MAX_PUSH_PROJECT_CHARS) : undefined;
   const detail = detailOf(event);
   const sessionId = sessionIdOf(event);
+  const pr = prOf(event);
+  // The body names the PR number always, its `owner/name` only under the
+  // same includeProjectNames switch that gates a project name — the repo
+  // is the same kind of "what am I working on" detail.
+  const hash = pr === undefined ? -1 : pr.lastIndexOf("#");
+  const prLabel =
+    pr === undefined
+      ? undefined
+      : {
+          number: Number(pr.slice(hash + 1)),
+          ...(includeProjectNames ? { repo: pr.slice(0, hash) } : {}),
+        };
 
-  const data: Record<string, string> = { kind: event.kind };
+  const data: Record<string, string> = { kind: event.kind, device: target.deviceId };
   if (sessionId !== undefined) data.sessionId = sessionId;
   if (project !== undefined) data.project = project;
+  // Gated exactly like `project`: `owner/name` is a repo name, and with
+  // project names off it must not reach Expo/APNs/FCM at all. Without it
+  // the phone opens the Reviews list instead of the PR's thread.
+  if (pr !== undefined && includeProjectNames) data.pr = pr;
 
   return {
     to: target.token,
     title: MESSAGES.pushTitle(target.language),
-    body: MESSAGES.pushBody(event.kind, project, target.language, detail),
+    body: MESSAGES.pushBody(event.kind, project, target.language, detail, prLabel),
     data,
     sound: "default",
     priority: "high",
@@ -220,8 +278,26 @@ export type NotifierDeps = {
 
 export type Notifier = {
   commandFinished(paneKey: string, seconds: number, ok: boolean): void;
+  /** Reviews: review-service.ts's onNotify, routed here by compose.ts. */
+  review(event: ReviewNotifyEvent): void;
+  /** A device joined over Tailscale: remote-access.ts's onDeviceJoined. */
+  deviceJoined(): void;
   dispose(): void;
 };
+
+/** A review event's validated PR key, or undefined for every other kind
+ *  (and for a key that fails @jarvis/wire's own `isPrKey` — a push never
+ *  carries a `pr` the phone would refuse). */
+function prOf(event: NotifyEvent): PrKey | undefined {
+  switch (event.kind) {
+    case "review-comment":
+    case "review-queued":
+    case "review-requested":
+      return isPrKey(event.pr) ? event.pr : undefined;
+    default:
+      return undefined;
+  }
+}
 
 /** Logging's `suppressed=` word (behaviour rule 6) — counts and category
  *  only, never a reason that could carry a project name or similar. */
@@ -231,6 +307,7 @@ function suppressReason(
   sentTargets: readonly PushTarget[],
 ): "off" | "focused" | "watching" | "coalesced" | "none" {
   if (!context.enabled) return "off";
+  if (isSecurityAlert(event)) return "none";
   if (context.focused) return "focused";
   if (sentTargets.length > 0) return "none";
   if (context.targets.length === 0) return "none";
@@ -358,6 +435,16 @@ export function createNotifier(deps: NotifierDeps): Notifier {
     emit({ kind: "command-finished", paneKey, seconds, ok });
   }
 
+  function review(event: ReviewNotifyEvent): void {
+    if (disposed) return;
+    emit({ kind: event.kind, pr: event.pr });
+  }
+
+  function deviceJoined(): void {
+    if (disposed) return;
+    emit({ kind: "device-joined" });
+  }
+
   function dispose(): void {
     disposed = true;
     unsubscribeChange();
@@ -368,5 +455,5 @@ export function createNotifier(deps: NotifierDeps): Notifier {
     waitingFlagged.clear();
   }
 
-  return { commandFinished, dispose };
+  return { commandFinished, review, deviceJoined, dispose };
 }

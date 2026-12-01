@@ -83,6 +83,7 @@ terminal:
     enabled: true              # group commands into collapsible blocks
     inputEditor: true          # the multiline command editor at an idle prompt
   notifyAfterSeconds: 30       # notify when an unfocused pane's command runs this long; 0 disables it
+  fontSize: 12                 # terminal font size in whole pixels, 8 to 32; applies live on save
 
 workflows:                      # optional; per project, on top of ~/.config/jarvis/workflows/
   acme: ./.jarvis/workflows
@@ -127,6 +128,7 @@ whisper:
 
 sessions:                       # optional; the whole section defaults
   importWindowDays: 30          # how far back the transcript import reaches
+  worktrees: parallel           # off (default) | parallel | always — see below
 
 performance:                    # optional; the whole section defaults
   suspendTabsAfterMinutes: 15   # 0 keeps every tab's renderer alive
@@ -331,6 +333,13 @@ anything about the new terminal misbehaves.
 not looking at**, and defaults to `30`. Set it to `0` to turn these
 notifications off entirely; a lower number just notifies sooner.
 
+**`terminal.fontSize` is the terminal's font size in whole pixels**, from `8` to
+`32`, defaulting to `12`. It is the one `terminal:` key that needs no
+restart: saving it in Settings → Terminal resizes every open terminal,
+finished blocks and Docker logs included. **⌘+ / ⌘- / ⌘0** (Ctrl+Shift+= /
+Ctrl+Shift+- / Ctrl+Shift+0 on Linux) zoom every terminal from there for the
+rest of the session without changing the saved size.
+
 **`workflows` maps a project name to one directory of workflow files**, read
 in addition to the always-read `~/.config/jarvis/workflows/` — every project
 gets the global directory whether or not it has an entry here, and a key
@@ -440,14 +449,45 @@ Three things follow from that, and are worth knowing:
   `brain.cwd`. They are Jarvis talking to itself and would swamp everything
   else.
 
-Only agents with `vendor: anthropic` and a `configDir` are scanned. Copilot
-stores its sessions in a different format and is not imported.
+Agents with `vendor: anthropic` are scanned under `<configDir>/projects`,
+and agents with `vendor: github` (Copilot CLI) under
+`<configDir>/session-state` — `~/.claude` and `~/.copilot` when no
+`configDir` is set. Opening an imported Copilot session shows its
+conversation, read from the session's own `events.jsonl`.
 
 **`sessions.importWindowDays` bounds the startup scan**, by file modification
 time; it defaults to 30. Sessions older than the window are not imported —
 raise it once if you want more history back, and note that anything already
 imported stays imported. Everything newer arrives through the watch regardless
 of this setting.
+
+**`sessions.worktrees` gives a session a git worktree of its own**, so agents
+working the same project at once each have their own checkout and branch
+instead of writing over one another's files:
+
+- `off` (the default, and what an absent key means): every session runs in
+  the project's own checkout, as it always has.
+- `parallel`: a session gets its own worktree only when another session is
+  already live in the same checkout — the one case where two agents would
+  otherwise collide. A lone session still runs in the project itself.
+- `always`: every session gets one.
+
+Whatever the setting, asking for it — "open acme in a separate worktree" —
+gives that one session its own. A worktree is a new branch, `jarvis/<agent>-…`,
+from where the project is, checked out under `~/.config/jarvis/worktrees/`
+(outside every repository, so it never shows up in the project's own Changes
+view). The session's Changes view then shows the worktree, and can push it,
+open a pull request from it, **Merge into** the branch the project has out, or
+**Remove worktree** once the session has ended — keeping the branch. A merge
+is refused while either side has uncommitted changes, and backed out
+completely on a conflict.
+
+It is off by default for a reason worth knowing: a fresh worktree has the
+repository's files but nothing that is not committed — no `node_modules`, no
+`.env`. The agent may need to install dependencies before it can run
+anything. If a worktree cannot be made (the project is not a git
+repository), the session starts in the project's own checkout and Jarvis
+says why. Worktrees need git 2.31 or later.
 
 **`headlamp` has one key, `binary`**, and it is optional: absent, it falls
 back to Headlamp's per-OS install path (see

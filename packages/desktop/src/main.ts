@@ -1,5 +1,6 @@
+import { attachFromRenderer } from "./agent-attach-ipc.js";
 import { spawn } from "node:child_process";
-import { homedir } from "node:os";
+import { homedir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
@@ -12,6 +13,7 @@ import {
   dialog,
   globalShortcut,
   ipcMain,
+  powerSaveBlocker,
   screen,
   session,
   shell as electronShell,
@@ -41,8 +43,22 @@ import { answerDbGateChallenge } from "./dbgate-login.js";
 import { ELECTRON_BOUND_CHANNELS, registerDesktopOnly } from "./desktop-only.js";
 import { createFileHandles, rendererArgs } from "./file-handles.js";
 import { coeditExtensionPath, partylineBundlePath } from "./partyline-bundle.js";
+import { createPowerBlocker } from "./keep-awake.js";
+import { createElectronScreenshots } from "./electron-screenshot.js";
+import {
+  countRunning,
+  createUpdater,
+  devOverrides,
+  nodeExec,
+  nodeUpdaterFs,
+  replayStateOnLoad,
+} from "./updater.js";
 import { webExportDir } from "./web-export.js";
-import { createElectronViewFactory } from "./electron-view.js";
+import { createElectronMachineViewFactory, createElectronViewFactory } from "./electron-view.js";
+import { createPopoutWindowFactory } from "./electron-popout.js";
+import { createPopouts, createViewingAggregate } from "./popout.js";
+import { createMachineViews, type MachineSessionLike } from "./machine-views.js";
+import { PROTOCOL_VERSION } from "@jarvis/wire";
 import { ViewReconciler } from "./view-reconciler.js";
 import { cacheFavicon as fetchFavicon } from "./favicon-fetch.js";
 import { isAllowedNavigation } from "./navigation.js";
@@ -97,8 +113,24 @@ if (launchingDaemon) {
 /** The app's window, once there is one: a second instance brings it forward. */
 let focusAppWindow: () => void = () => {};
 
+// Keep awake (keep-awake.ts): at most one OS stay-awake, for this app's
+// whole life — the core asks for it through DesktopHost.setStayAwake.
+const stayAwake = createPowerBlocker(powerSaveBlocker);
+app.on("will-quit", () => stayAwake.set(false));
+
 /** One app per user data directory (single-instance.ts, review I1). */
 const onlyInstance = !launchingDaemon && claimSingleInstance(app, () => focusAppWindow());
+
+/** The OS account's home, which $HOME does not change: an instance run with
+ *  another HOME gets a service of its own (daemon/service-name.ts). Without
+ *  an account entry, the HOME in use is taken as the account's. */
+function accountHomedir(): string {
+  try {
+    return userInfo().homedir;
+  } catch {
+    return homedir();
+  }
+}
 
 /** An asset beside the compiled main process. `import.meta.url` is
  *  dist/src/main.js at runtime and the build copies assets to dist/assets,
@@ -213,6 +245,9 @@ function createDesktopHost(client: CoreClient) {
       return Array.isArray(s?.calls) && s.calls.some((c) => c.phase !== "ended");
     },
   });
+  // Jarvis's own renderers are the main window's and a pop-out's, and
+  // nothing else: the check is by webContents id, against the live windows.
+  // Call media stays the main window's (its call window is the only caller).
   window.webContents.session.setPermissionRequestHandler(
     (requesting, permission, callback, details) => {
       const mediaTypes =
@@ -220,8 +255,10 @@ function createDesktopHost(client: CoreClient) {
       callback(
         decidePermission(
           permission,
-          requesting.id === window.webContents.id,
-          permission === "media" && callMedia.allowsMedia(mediaTypes),
+          requesting.id === window.webContents.id || popouts.tabOf(requesting.id) !== undefined,
+          requesting.id === window.webContents.id &&
+            permission === "media" &&
+            callMedia.allowsMedia(mediaTypes),
         ),
       );
     },
@@ -262,6 +299,21 @@ function createDesktopHost(client: CoreClient) {
     },
   );
   views.follow(client.workspace);
+
+  // Tailnet machines: another machine's web client, full-window over this
+  // one. Apart from the reconciler on purpose — it never suspends these.
+  // Every rule (origin, permissions, popups) lives in machine-views.ts.
+  const machines = createMachineViews({
+    createView: createElectronMachineViewFactory(window),
+    session: (partition) => session.fromPartition(partition) as unknown as MachineSessionLike,
+    protocolVersion: PROTOCOL_VERSION,
+    openExternal: (url) => {
+      electronShell.openExternal(url).catch((error: unknown) => {
+        console.error(`machine view: shell.openExternal failed: ${errorMessage(error)}`);
+      });
+    },
+  });
+  const stopMachineState = machines.onState((state) => local("machine:state", state));
 
   /** The size cap, the image-type check and the miss-on-failure rule all
    *  live in favicon-fetch.ts, where they are testable without Electron.
@@ -323,14 +375,70 @@ function createDesktopHost(client: CoreClient) {
   const toWindow = rendererSink(window);
   const stopPushes = client.onPush(toWindow);
 
+  // Tabs shown in windows of their own (popout.ts). Their windows get only
+  // the pushes popoutPushAllowed lets through, and what the app counts as
+  // "focused" or "awake" includes them.
+  const mainContentsId = window.webContents.id;
+  const viewing = createViewingAggregate({
+    mainId: mainContentsId,
+    forward: (keys) => {
+      client.invoke("office:viewing", [keys]).catch(() => undefined);
+    },
+  });
+  const popouts = createPopouts({
+    workspace: client.workspace,
+    views,
+    createWindow: createPopoutWindowFactory({
+      preload: fileURLToPath(new URL("preload.cjs", import.meta.url)),
+      preloadArguments: preloadChannelArgs(),
+      popoutHtml: fileURLToPath(new URL("../../renderer/popout.html", import.meta.url)),
+      icon: iconPath("icon.png"),
+      onPush: (listener) => client.onPush(listener),
+    }),
+    resume: async (id) => {
+      await client.invoke("workspace:activate", [id]);
+    },
+    mainSend: (channel, payload) => toWindow(channel, payload),
+    mainAlive: () => !window.isDestroyed(),
+    schedule: (fn, ms) => {
+      const timer = setTimeout(fn, ms);
+      return () => clearTimeout(timer);
+    },
+    log: (token) => console.error(token),
+    onFocusChanged: () => refocus(),
+  });
+  views.onPopoutCloseRequested((id) => void popouts.returnTab(id));
+  /** A pop-out shows exactly its own tab; the host says so itself (the page
+   *  has no renderer that reports, and a closed window is forgotten here). */
+  function syncPopoutViewing(): void {
+    viewing.setPopouts(
+      new Map(
+        popouts.contentsIds().flatMap((id) => {
+          const tabId = popouts.tabOf(id);
+          return tabId === undefined ? [] : [[id, [tabId]] as [number, string[]]];
+        }),
+      ),
+    );
+  }
+  function refocus(): void {
+    syncPopoutViewing();
+    if (window.isDestroyed()) return;
+    viewing.setFocused(window.isFocused() ? mainContentsId : popouts.focusedContentsId());
+  }
+  window.on("focus", refocus);
+  window.on("blur", refocus);
+
   const detach = client.attachHost({
-    isFocused: () => window.isFocused(),
-    isAwake: () => window.isVisible() && !window.isMinimized(),
+    isFocused: () => window.isFocused() || popouts.anyFocused(),
+    isAwake: () => (window.isVisible() && !window.isMinimized()) || popouts.anyAwake(),
     requestFavicon,
     sweepIdleViews: () => views.sweepIdle(),
     destroyViews: () => views.destroy(),
     // Phase 0: a global login lockout or a reused refresh token.
     showNotification: (title, body) => {
+      if (Notification.isSupported()) new Notification({ title, body }).show();
+    },
+    showNotice: (title, body) => {
       if (Notification.isSupported()) new Notification({ title, body }).show();
     },
     // Phase 1: remote:openWebClient's system browser (dispatch.ts).
@@ -342,6 +450,9 @@ function createDesktopHost(client: CoreClient) {
         open: (checked) => electronShell.openExternal(checked),
         log: (line) => console.error(line),
       }),
+    // The file sidebar's Move to Trash. The core has already proven the
+    // path inside a project (ipc.ts's trashEntry) before it gets here.
+    trashItem: (path) => electronShell.trashItem(path),
     // A restart the user did not ask for is the wrong kind of "helpful"
     // — this only ever fires from the renderer's own Restart button
     // click, after a save has already succeeded.
@@ -349,6 +460,8 @@ function createDesktopHost(client: CoreClient) {
       app.relaunch();
       app.exit(0);
     },
+    // Keep awake: the core decides when; this app holds the one blocker.
+    setStayAwake: (on) => stayAwake.set(on),
   });
 
   // The window is going: stop reaching into it, then drop its pages here,
@@ -359,9 +472,15 @@ function createDesktopHost(client: CoreClient) {
   // Detaching first also stops a core timer from calling isFocused() on a
   // destroyed BrowserWindow, which throws.
   window.on("closed", () => {
+    // The pop-outs go with the main window; their pages are views, destroyed
+    // just below with the rest.
+    popouts.closeAll();
     stopPushes();
     detach();
     views.destroy();
+    stopMachineState();
+    // Nothing of this window holds the machine awake past it.
+    stayAwake.set(false);
   });
 
   /** A push about this window alone — its DevTools, its tab chips — which
@@ -370,7 +489,22 @@ function createDesktopHost(client: CoreClient) {
     toWindow(channel, payload);
   }
 
-  return { window, views, local, callMedia };
+  // Cmd+Q and every quit that closes windows one by one: a pop-out vetoes
+  // its own close (it returns its tab first), so it must be gone before then.
+  app.on("before-quit", () => popouts.closeAll());
+
+  /** `office:viewing` from any window: kept per window, and only the focused
+   *  window's tabs are forwarded to the core. */
+  function reportViewing(senderId: number, keys: unknown): void {
+    // Only the main window reports; a pop-out's tab is the host's own answer.
+    if (senderId !== mainContentsId) return;
+    viewing.report(
+      senderId,
+      Array.isArray(keys) ? keys.filter((key): key is string => typeof key === "string") : [],
+    );
+  }
+
+  return { window, views, machines, local, popouts, reportViewing, mainContentsId, callMedia };
 }
 
 /**
@@ -458,11 +592,15 @@ app.whenReady().then(async () => {
           }),
       });
     let appWindow: BrowserWindow | undefined;
+    let appPopouts:
+      | { closeAll(): void; forgetReturned(): void; returnAll(): Promise<void> }
+      | undefined;
     const language = PRIMARY_LANGUAGE;
     const appImage = platform === "linux" ? appImageOf(process.env, process.execPath) : undefined;
     const nodeDeps = nodeDaemonModeDeps({
       platform,
       home: homedir(),
+      accountHome: accountHomedir(),
       uid: process.getuid?.() ?? 0,
       execPath: process.execPath,
       // An AppImage's own file: execPath is inside its temporary mount.
@@ -529,18 +667,27 @@ app.whenReady().then(async () => {
         inProcessCore = undefined;
         await core?.shutdown();
       },
-      useDaemon(link) {
+      async useDaemon(link) {
+        // Ask each pop-out's renderer for its layout and drafts and bring the
+        // tab back, before the core they belong to is switched away.
+        await appPopouts?.returnAll().catch(() => undefined);
         attached = link;
         client.switchTo(link);
         // Everything the renderer drew came from the old core: it starts
-        // over against the new one, in the same window.
+        // over against the new one, in the same window. Its tabs and shells
+        // are not the new core's, so no pop-out of them can stay.
+        appPopouts?.closeAll();
+        appPopouts?.forgetReturned();
         appWindow?.webContents.reload();
       },
       async useInProcess() {
+        await appPopouts?.returnAll().catch(() => undefined);
         attached = undefined;
         inProcessCore = await startCore();
         client.switchTo(inProcessCoreClient(inProcessCore));
         inProcessCore.startRemote();
+        appPopouts?.closeAll();
+        appPopouts?.forgetReturned();
         appWindow?.webContents.reload();
       },
       async showError(title, body) {
@@ -569,8 +716,10 @@ app.whenReady().then(async () => {
         : inProcessCoreClient(inProcessCore as Awaited<ReturnType<typeof createCore>>),
       (line) => console.error(line),
     );
-    const { window, views, local, callMedia } = createDesktopHost(client);
+    const { window, views, machines, local, popouts, reportViewing, mainContentsId, callMedia } =
+      createDesktopHost(client);
     appWindow = window;
+    appPopouts = popouts;
     focusAppWindow = () => {
       if (window.isDestroyed()) return;
       if (window.isMinimized()) window.restore();
@@ -621,10 +770,66 @@ app.whenReady().then(async () => {
     // file-handles.ts), the origin always the desktop's.
     const fileHandles = createFileHandles();
     for (const channel of coreChannels()) {
+      // `office:viewing` is kept per window, so a pop-out's tab counts as
+      // viewed only while that window is focused (popout.ts's
+      // createViewingAggregate); the aggregate is what reaches the core.
+      // Any other call has its file handles resolved for this sender first.
       ipcMain.handle(channel, (event, ...args: unknown[]) =>
-        client.invoke(channel, rendererArgs(channel, args, fileHandles, event.sender.id)),
+        channel === "office:viewing"
+          ? reportViewing(event.sender.id, args[0])
+          : channel === "terminal:agentAttach"
+            ? attachFromRenderer(client, args)
+            : client.invoke(channel, rendererArgs(channel, args, fileHandles, event.sender.id)),
       );
     }
+
+    // The updater (updater.ts): checks at launch (below, once the window is
+    // shown) and every 24h; installs only on the user's click.
+    const updater = createUpdater({
+      current: app.getVersion(),
+      packaged: app.isPackaged,
+      platform,
+      arch: process.arch,
+      pid: process.pid,
+      execPath: process.execPath,
+      ...(appImage === undefined ? {} : { appImage }),
+      ...devOverrides(process.env, app.isPackaged),
+      userData: app.getPath("userData"),
+      env: process.env,
+      fetch: (input, init) => fetch(input, init),
+      now: () => Date.now(),
+      setTimer: (fn, ms) => setTimeout(fn, ms),
+      clearTimer: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+      fs: nodeUpdaterFs,
+      exec: nodeExec,
+      spawnDetached(cmd, args, options) {
+        const child = spawn(cmd, args, {
+          cwd: options.cwd,
+          env: options.env,
+          detached: true,
+          stdio: "ignore",
+        });
+        child.on("error", (error) =>
+          console.error(`updater: swap script failed to start: ${errorMessage(error)}`),
+        );
+        child.unref();
+      },
+      openPath: (path) => electronShell.openPath(path),
+      quit: () => app.quit(),
+      runningCounts: () =>
+        countRunning({
+          terminalTabs: () =>
+            client.workspace
+              .state()
+              .tabs.filter((tab) => tab.kind === "terminal")
+              .map((tab) => tab.id),
+          panes: (tabId) => client.invoke("terminal:panes", [tabId]),
+          sessions: () => client.invoke("sessions:list", []),
+        }),
+      push: (state) => local("update:state", state),
+    });
+    app.on("will-quit", () => updater.stop());
+    replayStateOnLoad(window.webContents, updater, (state) => local("update:state", state));
 
     registerDesktopOnly({
       handle: (channel, listener) => ipcMain.handle(channel, listener),
@@ -633,6 +838,13 @@ app.whenReady().then(async () => {
       dialog,
       buildMenu: (template) => Menu.buildFromTemplate(template),
       views,
+      machines,
+      popouts,
+      mainContentsId: () => mainContentsId,
+      focusMain: () => focusAppWindow(),
+      platform: process.platform,
+      screenshots: createElectronScreenshots(window, PRIMARY_LANGUAGE, process.platform),
+      screenshotDone: (outcome) => local("screenshot:result", outcome),
       chooseDock: (dock) => local("workspace:devtoolsDockChosen", dock),
       // Bug 2: the tab menu's Reload is workspace:reload's own view call,
       // and Close runs the dispatch table's workspace:close (terminal
@@ -647,6 +859,14 @@ app.whenReady().then(async () => {
           );
       },
       startTabRename: (tabId) => local("workspace:tabRename", tabId),
+      // Task 8: the tab menu's own Plans item — the renderer owns every
+      // tab's plan panel, so main only names which tab to toggle.
+      startTabPlans: (tabId) => local("workspace:tabPlans", tabId),
+      // Task 8 fix round 1: only a terminal tab has a plan panel at all.
+      isTerminalTab: (tabId) =>
+        client.workspace.state().tabs.some((tab) => tab.id === tabId && tab.kind === "terminal"),
+      shell: electronShell,
+      updater,
       language: PRIMARY_LANGUAGE,
       fileHandles,
       background: {
@@ -711,6 +931,9 @@ app.whenReady().then(async () => {
     // separate macOS fullscreen Space (see the BrowserWindow options above).
     window.maximize();
     window.show();
+    updater
+      .start()
+      .catch((error: unknown) => console.error(`updater: start failed: ${errorMessage(error)}`));
 
     // globalShortcut.register() does not throw on collision — a combo
     // already claimed by another app (window managers, Alfred, Raycast and

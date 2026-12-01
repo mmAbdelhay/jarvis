@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parse } from "yaml";
 import { describe, expect, it } from "vitest";
+import { DEFAULT_REVIEWS_CONFIG } from "@jarvis/core";
 import { parseConfig, type JarvisConfig } from "./config.js";
 import { toRawConfig, validateDraft, writeSettingsFile } from "./settings-io.js";
 
@@ -28,6 +29,7 @@ const draft: JarvisConfig = {
     completion: { enabled: true, historyPath: "/h", commandLogPath: "/l" },
     blocks: { enabled: true, inputEditor: true },
     notifyAfterSeconds: 30,
+    fontSize: 12,
   },
   voice: {
     engine: "say" as const,
@@ -46,7 +48,7 @@ const draft: JarvisConfig = {
     stopSidecarsAfterMinutes: 10,
     terminalScrollback: 5000,
   },
-  browser: { allowPopups: true },
+  browser: { allowPopups: true, openTerminalLinksInternally: true },
   sessions: { importWindowDays: 30 },
   remote: {
     enabled: false,
@@ -56,6 +58,7 @@ const draft: JarvisConfig = {
     tls: {},
     push: { enabled: false, includeProjectNames: false },
     web: { enabled: false },
+    tailnet: { enabled: false, relay: false },
     idleDisableMinutes: 0,
   },
   daemon: { enabled: false },
@@ -81,13 +84,14 @@ const fullDraft: JarvisConfig = {
     completion: { enabled: false, historyPath: "/h", commandLogPath: "/l" },
     blocks: { enabled: false, inputEditor: false },
     notifyAfterSeconds: 90,
+    fontSize: 15,
   },
   performance: {
     suspendTabsAfterMinutes: 0,
     stopSidecarsAfterMinutes: 45,
     terminalScrollback: 20000,
   },
-  browser: { allowPopups: false },
+  browser: { allowPopups: false, openTerminalLinksInternally: false },
   sessions: { importWindowDays: 90 },
   remote: {
     enabled: true,
@@ -97,10 +101,23 @@ const fullDraft: JarvisConfig = {
     tls: { certPath: "/certs/m.crt", keyPath: "/certs/m.key" },
     push: { enabled: true, includeProjectNames: true },
     web: { enabled: false },
+    tailnet: { enabled: true, relay: true },
     idleDisableMinutes: 30,
   },
   daemon: { enabled: true },
   collab: { githubClientId: "Iv1.test", rendezvousUrl: "wss://rdv.example.com/v1/mailbox" },
+  reviews: {
+    enabled: true,
+    intervalSeconds: 120,
+    repos: { "acme/app": true },
+    authors: ["alice"],
+    requireText: "",
+    ignoreBots: false,
+    autoLink: true,
+    batchSeconds: 10,
+    notify: { comment: true, queued: false, requested: true },
+  },
+  awake: { mode: "agents", simulateInput: true, idleSeconds: 300 },
 };
 
 /**
@@ -137,6 +154,8 @@ const FILE_KEYS: Record<keyof JarvisConfig, readonly string[] | null> = {
   remote: ["remote"],
   daemon: ["daemon"],
   collab: ["collab"],
+  reviews: ["reviews"],
+  awake: ["awake"],
   // Computed by parseConfig from the config directory, never a source of
   // truth. See toRawConfig's own note.
   sessionsDbPath: null,
@@ -176,6 +195,21 @@ describe("toRawConfig covers every section", () => {
     expect(reparsed.prayer).toEqual(fullDraft.prayer);
     expect(reparsed.daemon).toEqual(fullDraft.daemon);
     expect(reparsed.collab).toEqual(fullDraft.collab);
+    expect(reparsed.reviews).toEqual(fullDraft.reviews);
+    expect(reparsed.awake).toEqual(fullDraft.awake);
+  });
+
+  it("omits awake from the file at its defaults", () => {
+    const raw = toRawConfig({
+      ...draft,
+      awake: { mode: "off", simulateInput: false, idleSeconds: 240 },
+    });
+    expect(raw).not.toHaveProperty("awake");
+  });
+
+  it("omits reviews from the file at its defaults", () => {
+    const raw = toRawConfig({ ...draft, reviews: { ...DEFAULT_REVIEWS_CONFIG } });
+    expect(raw).not.toHaveProperty("reviews");
   });
 
   it("round-trips prayer.notify, and omits it from the file when unset (defaults apply)", () => {
@@ -337,6 +371,171 @@ describe("writeSettingsFile", () => {
     expect(parse(await readFile(path, "utf8"))).not.toHaveProperty("daemon");
   });
 
+  // The Tailscale access switch's alone (tailnet-switch.ts): a Settings draft
+  // read before the switch moved must not move it back.
+  describe("remote.tailnet", () => {
+    const withTailnet = (enabled: boolean, relay = false): JarvisConfig => ({
+      ...draft,
+      remote: { ...draft.remote, tailnet: { enabled, relay } },
+    });
+    const inFile = async (path: string): Promise<JarvisConfig["remote"]["tailnet"]> =>
+      parseConfig(parse(await readFile(path, "utf8"))).remote.tailnet;
+
+    it("a stale draft saying on leaves the file off", async () => {
+      const path = join(await tempDir(), "jarvis.yaml");
+      await writeFile(path, "remote:\n  tailnet:\n    enabled: false\n    relay: true\n");
+
+      await writeSettingsFile(path, withTailnet(true));
+
+      expect(await inFile(path)).toEqual({ enabled: false, relay: true });
+    });
+
+    it("a stale draft saying off leaves the file on", async () => {
+      const path = join(await tempDir(), "jarvis.yaml");
+      await writeFile(path, "remote:\n  tailnet:\n    enabled: true\n    relay: true\n");
+
+      await writeSettingsFile(path, withTailnet(false));
+
+      expect(await inFile(path)).toEqual({ enabled: true, relay: true });
+    });
+
+    it.each([
+      ["no file", undefined],
+      ["no such key", "placeholder: true\n"],
+      ["a value it cannot read", 'remote:\n  tailnet: "yes"\n'],
+      ["text that does not parse", "remote: [\n"],
+    ])("%s reads as off, never the draft's on", async (_name, text) => {
+      const path = join(await tempDir(), "jarvis.yaml");
+      if (text !== undefined) await writeFile(path, text);
+
+      await writeSettingsFile(path, withTailnet(true));
+
+      expect(await inFile(path)).toEqual({ enabled: false, relay: false });
+    });
+
+    it("the rest of a draft's remote section is still saved", async () => {
+      const path = join(await tempDir(), "jarvis.yaml");
+      await writeFile(path, "remote:\n  tailnet:\n    enabled: true\n");
+
+      await writeSettingsFile(path, {
+        ...withTailnet(false),
+        remote: { ...withTailnet(false).remote, port: 7801 },
+      });
+
+      const saved = parseConfig(parse(await readFile(path, "utf8"))).remote;
+      expect(saved.port).toBe(7801);
+      expect(saved.tailnet.enabled).toBe(true);
+    });
+
+    it("a save keeps the record of replaced forwards, whatever the draft says", async () => {
+      const path = join(await tempDir(), "jarvis.yaml");
+      await writeFile(
+        path,
+        [
+          "remote:",
+          "  tailnet:",
+          "    enabled: true",
+          "    relay: true",
+          "    replacedForwards:",
+          "      7717:",
+          "        target: 127.0.0.1:7717",
+          "        proxyProtocol: 1",
+          "",
+        ].join("\n"),
+      );
+      const whole = {
+        enabled: true,
+        relay: true,
+        replacedForwards: { "7717": { target: "127.0.0.1:7717", proxyProtocol: 1 } },
+      };
+
+      await writeSettingsFile(path, withTailnet(true, true));
+      expect(await inFile(path)).toEqual(whole);
+
+      await writeSettingsFile(path, {
+        ...draft,
+        remote: {
+          ...draft.remote,
+          tailnet: {
+            enabled: true,
+            relay: true,
+            replacedForwards: { "7718": { target: "127.0.0.1:7718" } },
+          },
+        },
+      });
+      expect(await inFile(path)).toEqual(whole);
+    });
+
+    it("a save keeps the bind recorded before the enable, whatever the draft says", async () => {
+      const path = join(await tempDir(), "jarvis.yaml");
+      await writeFile(
+        path,
+        [
+          "remote:",
+          "  tailnet:",
+          "    enabled: true",
+          "    bindBeforeEnable: 192.168.1.5",
+          "",
+        ].join("\n"),
+      );
+      const whole = { enabled: true, relay: false, bindBeforeEnable: "192.168.1.5" };
+
+      await writeSettingsFile(path, withTailnet(true));
+      expect(await inFile(path)).toEqual(whole);
+
+      await writeSettingsFile(path, {
+        ...draft,
+        remote: {
+          ...draft.remote,
+          tailnet: { enabled: true, relay: false, bindBeforeEnable: "10.0.0.1" },
+        },
+      });
+      expect(await inFile(path)).toEqual(whole);
+    });
+
+    it("the switch's write of the bind record survives the file", async () => {
+      const path = join(await tempDir(), "jarvis.yaml");
+      const tailnet = { enabled: true, relay: true, bindBeforeEnable: "100.84.17.203" };
+
+      await writeSettingsFile(
+        path,
+        { ...draft, remote: { ...draft.remote, tailnet } },
+        { writesTailnet: true },
+      );
+
+      expect(await inFile(path)).toEqual(tailnet);
+    });
+
+    it("the switch's write of the record survives the file", async () => {
+      const path = join(await tempDir(), "jarvis.yaml");
+      const tailnet = {
+        enabled: true,
+        relay: true,
+        replacedForwards: {
+          "7717": { target: "127.0.0.1:7717" },
+          "7718": { target: "localhost:9000", terminateTls: true },
+        },
+      };
+
+      await writeSettingsFile(
+        path,
+        { ...draft, remote: { ...draft.remote, tailnet } },
+        { writesTailnet: true },
+      );
+
+      expect(await inFile(path)).toEqual(tailnet);
+    });
+
+    it("a write that read the file itself may change it", async () => {
+      const path = join(await tempDir(), "jarvis.yaml");
+      await writeFile(path, "remote:\n  tailnet:\n    enabled: true\n");
+
+      await writeSettingsFile(path, withTailnet(false, true), { writesTailnet: true });
+
+      expect(await inFile(path)).toEqual({ enabled: false, relay: true });
+    });
+  });
+
   it("writes a file parseConfig can load back", async () => {
     const dir = await tempDir();
     const path = join(dir, "jarvis.yaml");
@@ -363,6 +562,7 @@ describe("writeSettingsFile", () => {
 
     const written = parse(await readFile(path, "utf8"));
     expect(written.terminal.notifyAfterSeconds).toBe(90);
+    expect(written.terminal.fontSize).toBe(15);
     expect(written.terminal.blocks).toEqual({ enabled: false, inputEditor: false });
     expect(written.workflows).toEqual(fullDraft.workflows);
     expect(written.sessions).toEqual({ importWindowDays: 90 });
@@ -691,6 +891,7 @@ describe("remote round-trip", () => {
       sidecarProxy: false,
       push: { enabled: false, includeProjectNames: false },
       web: { enabled: false },
+      tailnet: { enabled: false, relay: false },
       idleDisableMinutes: 0,
     });
   });

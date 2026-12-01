@@ -10,19 +10,31 @@ import type {
 } from "@jarvis/core";
 import type { RendererApi, VoiceNotice } from "../src/ipc.js";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
-import { applyStaticChrome, openChanges, wireCommitBar, wireDiffModes } from "./changes.js";
-import { showView, syncHostedView } from "./views.js";
 import {
+  applyStaticChrome,
+  openChanges,
+  wireCommitBar,
+  wireDiffModes,
+  wireSyncBar,
+} from "./changes.js";
+import { currentView, onViewChange, setMachineShown, showView, syncHostedView } from "./views.js";
+import { initReviews, listTerminalPanes, type ReviewsView } from "./reviews-view.js";
+import {
+  focusTerminalPane,
   initWorkspace,
   NEW_TAB_URL,
   openRoom,
+  openWorkspaceTab,
   refreshWorkspaceProjects,
   renderWorkspace,
   reportWorkspaceBounds,
+  restoreWorkspaceViews,
   setBrowserSnapshot,
 } from "./workspace.js";
+import { setTerminalLinksInternal } from "./terminal-links.js";
 import { initSettings, openSettings, savePrayerSettings } from "./settings.js";
 import { initDaemonSettings, refreshDaemonSettings } from "./daemon-settings.js";
+import { initUpdateSettings } from "./update-settings.js";
 import {
   checkPrayerNotifications,
   initPrayerSettings,
@@ -40,6 +52,18 @@ import { onRoomSummary, roomCount, roomSummary } from "./room-summary.js";
 import { installRoomView, mountRoomView } from "./room-view.js";
 import { installCoeditStrip, mountCoeditStrip } from "./coedit-strip.js";
 import { initRemoteStatus } from "./remote-status.js";
+import { initKeepAwake } from "./keep-awake.js";
+import { initScreenshotButton } from "./screenshot-button.js";
+import { initMachineSwitcher } from "./machine-switcher.js";
+import { initBattery, topbarDate } from "./topbar-status.js";
+import { initTopbarFit } from "./topbar-fit.js";
+import { initWorkspaceMenu } from "./workspace-menu.js";
+import { initOffice, type Office } from "./office-view.js";
+import type { OfficeTarget } from "./office-model.js";
+import { runningTerminalTabs, stageTerminalCarry, terminalCarry } from "./workspace-terminal.js";
+import { focusPopped, initMainPopouts, viewingKeys } from "./popout-main.js";
+import { isPopped, onPoppedChange } from "./popped.js";
+import { initFontKeys } from "./terminal-addons.js";
 import {
   detectLanguage,
   formatAgo,
@@ -49,7 +73,9 @@ import {
   formatUptime,
   projectLabel,
 } from "./format.js";
-import { renderProviders, wireProvidersPanel } from "./providers.js";
+import { renderProviders, setCapacityHistory, wireProvidersPanel } from "./providers.js";
+import { renderSessionsChart } from "./usage-charts.js";
+import { promptBlock, refreshPrompts } from "./session-prompts.js";
 import { sessionToAutoOpen } from "./session-auto-open.js";
 import { threadPaths } from "./link-layout.js";
 import { confirmButton } from "./turn-confirm.js";
@@ -65,6 +91,7 @@ import {
   renderVoiceTarget,
   setKnownAgents,
   setKnownProjects,
+  setTerminalPaneFocuser,
   updateSessionHeader,
   wireSessionsRefresh,
   wireSessionView,
@@ -93,6 +120,10 @@ let latestSessions: Session[] = [];
 // so it never treats "everything in it" as newly started.
 let hadFirstSessionsUpdate = false;
 let latestChanges = new Map<string, SessionChanges>();
+/** The Office (office-view.ts), fed by the same pushes as the rest of the app. */
+let office: Office | undefined;
+/** The active tab, for telling main which tab this window shows. */
+let activeTabId: string | undefined;
 /** The configured projects, for the Dashboard's centre when nothing is
  *  running. Filled once at startup, from the same call that wires the
  *  Workspace's project selector. */
@@ -272,7 +303,22 @@ export function setPresenceThinking(value: boolean): void {
 window.jarvis.onMetrics((metrics) => renderMetrics(metrics));
 window.jarvis.onSessions((sessions) => {
   const previous = latestSessions;
+  if (sessions.length !== previous.length) refreshUsage();
+
+  // Which live sessions are sitting at a prompt. Polled, not pushed: a
+  // session never enters a "waiting" state of its own (notify.ts infers it
+  // from a quiet spell), and reading a 2 KB tail per live session every few
+  // seconds is cheaper than a push channel for it. Only while the Dashboard
+  // could be looking.
+  setInterval(() => {
+    if (document.visibilityState !== "visible") return;
+    const live = latestSessions
+      .filter((session) => LIVE_STATES.has(session.state))
+      .map((session) => session.id);
+    void refreshPrompts(live, () => renderSessions(latestSessions));
+  }, 2500);
   latestSessions = sessions;
+  office?.setSessions(sessions);
   renderSessions(latestSessions);
   renderRunningPill(latestSessions);
   updateSessionHeader(latestSessions);
@@ -308,9 +354,35 @@ window.jarvis.onChangeCounts((changes) => {
   latestChanges = new Map(changes.map((entry) => [entry.sessionId, entry]));
   renderSessions(latestSessions);
 });
+// The Dashboard's two history charts. Read on startup and again a moment
+// after anything they show could have moved — a new capacity reading, a
+// session starting — coalesced, since both arrive in bursts. Free: it reads
+// only what main has already kept.
+let usageTimer: ReturnType<typeof setTimeout> | undefined;
+function refreshUsage(): void {
+  if (usageTimer !== undefined) return;
+  usageTimer = setTimeout(() => {
+    usageTimer = undefined;
+    // try as well as catch: a preload without the channel throws before
+    // any promise exists. No history is a Dashboard without its charts.
+    try {
+      void window.jarvis
+        .usageHistory()
+        .then((history) => {
+          setCapacityHistory(history.capacity);
+          renderProviders(latestProviders, Date.now());
+          renderSessionsChart(history.sessionsPerDay);
+        })
+        .catch(() => {});
+    } catch {}
+  }, 500);
+}
+refreshUsage();
+
 window.jarvis.onProviders((statuses) => {
   latestProviders = statuses;
   renderProviders(statuses, Date.now());
+  refreshUsage();
   // A provider's health can change without the registry's agent list
   // changing at all — the orbiting chip's dot colour must still catch up.
   renderAgentOrbits();
@@ -346,13 +418,47 @@ wireHistoryPanel();
 wireNav();
 wireDiffModes();
 wireCommitBar();
+wireSyncBar();
 wireProvidersPanel();
 wireSessionView();
+// A Sessions row for an agent typed into a Terminal pane opens that pane.
+setTerminalPaneFocuser(focusTerminalPane);
 // No afterRefresh: the Dashboard SESSIONS card already redraws itself from
 // the "sessions:update" push the scan broadcasts (onSessions below).
 wireSessionsRefresh($("dashboard-sessions-refresh"));
 wireCoreStage();
 renderEmptyState();
+
+/** What an Office employee opens: its tab, the pane that asked, or its session. */
+function openOfficeTarget(target: OfficeTarget): void {
+  releaseVoice();
+  if (target.type === "session") {
+    const session = latestSessions.find((candidate) => candidate.id === target.sessionId);
+    if (session !== undefined) void openSession(session);
+    return;
+  }
+  // A tab shown in another window: that window comes forward, on the pane
+  // that asked, rather than a placeholder here.
+  if (focusPopped(window.jarvis, target, isPopped)) return;
+  if (target.type === "pane" && focusTerminalPane(target.paneKey)) return;
+  openWorkspaceTab(target.tabId);
+}
+
+/** Tells main which tab or session this window shows, so a hand raised for
+ *  exactly that one is not announced twice. */
+function reportViewing(): void {
+  const keys = viewingKeys({
+    view: currentView(),
+    activeTabId,
+    sessionId: openSessionId(),
+    popped: isPopped,
+  });
+  try {
+    void Promise.resolve(window.jarvis.officeViewing(keys)).catch(() => undefined);
+  } catch {
+    // A harness without the channel.
+  }
+}
 
 function wireNav(): void {
   // Leaving the Session view hands speech back to the brain: while a
@@ -460,6 +566,37 @@ function wireNav(): void {
     void renderSessionTable().then(() => reassertSessionSize());
     claimVoice();
   });
+  // The Reviews page (Task 11). Guarded like initSettings below: a minimal
+  // harness may lay down none of its markup. It reads once now so the nav
+  // badge counts queued comments before the page is ever opened, then on
+  // every reviews:changed push.
+  let reviews: ReviewsView | undefined;
+  try {
+    reviews = initReviews({
+      api: window.jarvis,
+      panes: () => listTerminalPanes(window.jarvis),
+      openPane: (paneKey) => {
+        focusTerminalPane(paneKey);
+      },
+    });
+    void reviews.refresh();
+  } catch {
+    // The Reviews page's own markup is absent in this harness.
+  }
+  document.getElementById("nav-reviews")?.addEventListener("click", () => {
+    releaseVoice();
+    showView("reviews");
+    void reviews?.refresh();
+  });
+  // Task 12: the Terminal tab's Reviews dock, "Open in Reviews" — the
+  // dock only names the PR; this page shows its whole thread.
+  window.addEventListener("jarvis:open-reviews", (event) => {
+    const prKey = (event as CustomEvent<unknown>).detail;
+    if (typeof prKey !== "string") return;
+    releaseVoice();
+    showView("reviews");
+    void reviews?.open(prKey);
+  });
   document.getElementById("nav-workspace")?.addEventListener("click", () => {
     releaseVoice();
     showView("workspace");
@@ -467,6 +604,46 @@ function wireNav(): void {
     // so the bounds are reported after showView, not before.
     reportWorkspaceBounds();
   });
+  // The Workspace button's chevron: Tabs (the button's own route) or the
+  // Office. Absent markup (a minimal harness) wires nothing.
+  const workspaceMenu = initWorkspaceMenu({
+    openTabs: () => document.getElementById("nav-workspace")?.click(),
+    openOffice: () => {
+      releaseVoice();
+      showView("office");
+      office?.show();
+    },
+  });
+  try {
+    office = initOffice({
+      root: $("view-office"),
+      api: window.jarvis,
+      running: runningTerminalTabs,
+      onHands: (count) => workspaceMenu?.setHands(count),
+      open: openOfficeTarget,
+      // "Open in new window" / "Return to main window", a native menu.
+      employeeMenu: (tabId, x, y) => {
+        try {
+          void Promise.resolve(window.jarvis.popoutEmployeeMenu(tabId, x, y)).catch(
+            () => undefined,
+          );
+        } catch {
+          // A host without pop-outs.
+        }
+      },
+      openTab: () => {
+        document.getElementById("nav-workspace")?.click();
+        document.getElementById("workspace-new-tab")?.click();
+      },
+    });
+    office.setProjects(knownProjects);
+    office.setSessions(latestSessions);
+    // Main holds back a hand-raised notice for what this window shows.
+    onViewChange(reportViewing);
+    onPoppedChange(reportViewing);
+  } catch {
+    // The Office's own markup is absent in this harness.
+  }
   document.getElementById("nav-settings")?.addEventListener("click", () => {
     releaseVoice();
     showView("settings");
@@ -477,6 +654,7 @@ function wireNav(): void {
     // Settings → General's background-service section (Task 23). Its own
     // guard, for the reason the one below gives.
     initDaemonSettings();
+    initUpdateSettings();
   } catch (error) {
     console.error(`background settings did not initialise: ${String(error)}`);
   }
@@ -494,6 +672,7 @@ function wireNav(): void {
         setPrayerSnapshot(settings.prayer);
         renderPrayer();
         setBrowserSnapshot(settings.browser);
+        setTerminalLinksInternal(settings.browser.openTerminalLinksInternally);
         setKnownAgents(Object.keys(settings.registry.agents));
         setKnownAgentIds(Object.keys(settings.registry.agents));
       })
@@ -509,6 +688,7 @@ function wireNav(): void {
           setPrayerSnapshot(settings.prayer);
           renderPrayer();
           setBrowserSnapshot(settings.browser);
+          setTerminalLinksInternal(settings.browser.openTerminalLinksInternally);
           setKnownAgents(Object.keys(settings.registry.agents));
           setKnownAgentIds(Object.keys(settings.registry.agents));
         })
@@ -518,6 +698,7 @@ function wireNav(): void {
         .then((projects) => {
           knownProjects = projects;
           setKnownProjects(projects);
+          office?.setProjects(projects);
           refreshWorkspaceProjects(projects);
           renderSessions(latestSessions);
         })
@@ -555,8 +736,44 @@ function wireNav(): void {
   } catch {
     // The Collaboration section is absent from a minimal test harness.
   }
+  // Keep awake (Task 18): the topbar button. Absent markup is a no-op, and
+  // a failed first read only waits for the first awake:changed push.
+  void initKeepAwake(window.jarvis).catch(() => undefined);
+  // Screenshot button: hides itself when the bridge has no screenshot api.
+  initScreenshotButton(window.jarvis);
+  // Tailnet machines: the switcher beside the brand. Absent markup is a
+  // no-op. The workspace pages stay off screen while another machine is up.
+  void initMachineSwitcher({
+    tailnetPeers: () => window.jarvis.tailnetPeers(),
+    showMachine: (target) => window.jarvis.showMachine(target),
+    showLocalMachine: () => window.jarvis.showLocalMachine(),
+    setMachineBounds: (bounds) => window.jarvis.setMachineBounds(bounds),
+    closeMachine: (name) => window.jarvis.closeMachine(name),
+    onMachineState: (cb) => window.jarvis.onMachineState(cb),
+    hideWorkspace: () => setMachineShown(true),
+    restoreWorkspace: () => {
+      setMachineShown(false);
+      restoreWorkspaceViews();
+    },
+  }).catch(() => undefined);
+  void initBattery(navigator as Parameters<typeof initBattery>[0]).catch(() => undefined);
+  initTopbarFit(document.querySelector<HTMLElement>(".topbar"));
+  initFontKeys();
 
-  window.jarvis.onWorkspace((state) => renderWorkspace(state));
+  // Tabs shown in windows of their own: answer the host's request for a
+  // terminal's layout and drafts, and take them back on return. Before the
+  // first workspace render, so a popped tab is never drawn here at all.
+  try {
+    void initMainPopouts(window.jarvis, { carry: terminalCarry, stage: stageTerminalCarry });
+  } catch {
+    // A harness or host without pop-outs.
+  }
+  window.jarvis.onWorkspace((state) => {
+    renderWorkspace(state);
+    office?.setWorkspace(state);
+    activeTabId = state.activeTabId;
+    reportViewing();
+  });
   // No catch here would be an unhandled rejection in the renderer on any
   // failure downstream of the IPC call — including, as app.test.ts's
   // minimal harness proved, a DOM that has not laid down the workspace
@@ -566,12 +783,22 @@ function wireNav(): void {
     .then((projects) => {
       knownProjects = projects;
       setKnownProjects(projects);
+      office?.setProjects(projects);
       initWorkspace(projects);
       // The centre may already have rendered its empty state before this
       // resolved; with the names in hand it has something to say.
       renderSessions(latestSessions);
     })
     .catch(() => undefined);
+}
+
+/** The header metric readout's 3-tier colour: green below 85%, amber from
+ *  85% up to (not including) 95%, red at 95% and up — same thresholds as
+ *  the SYSTEM card's warn/crit split and the danger dot below. */
+export function metricTone(percent: number): "good" | "warn" | "bad" {
+  if (percent >= 95) return "bad";
+  if (percent >= 85) return "warn";
+  return "good";
 }
 
 function renderMetrics(metrics: SystemMetrics): void {
@@ -588,7 +815,6 @@ function renderMetrics(metrics: SystemMetrics): void {
   $("mem-detail").textContent =
     `${formatBytes(metrics.memoryUsedBytes)} / ${formatBytes(metrics.memoryTotalBytes)}`;
   $("mem-bar").style.width = `${memPercent}%`;
-  const memCrit = memPercent >= 95;
 
   // A disk at 98% used to be stated in exactly the same colour as a disk at
   // 12%, which makes the number decorative: nobody reads a strip of
@@ -615,15 +841,18 @@ function renderMetrics(metrics: SystemMetrics): void {
   $("net-up").textContent = `↑${metrics.networkUpMbps.toFixed(1)}`;
 
   // The compact topbar readout users asked back after board 0 removed it —
-  // same values as the Dashboard's SYSTEM card above, just glanceable from
-  // every route. `metric--danger` names the same >=95% threshold as the
-  // danger dot below, per number rather than one dot for the whole machine.
+  // same values as the Dashboard's SYSTEM card above, coloured per number by
+  // metricTone() (85/95, same thresholds as the danger dot below) rather
+  // than one dot for the whole machine.
+  const cpuTone = metricTone(metrics.cpuPercent);
   $("header-cpu").textContent = `${metrics.cpuPercent}%`;
-  $("header-cpu").classList.toggle("metric--danger", cpuCrit);
+  $("header-cpu").className = `metric--${cpuTone}`;
+  const memTone = metricTone(memPercent);
   $("header-mem").textContent = `${memPercent}%`;
-  $("header-mem").classList.toggle("metric--danger", memCrit);
+  $("header-mem").className = `metric--${memTone}`;
+  const diskTone = metricTone(diskPercent);
   $("header-disk").textContent = `${diskPercent}%`;
-  $("header-disk").classList.toggle("metric--danger", diskCrit);
+  $("header-disk").className = `metric--${diskTone}`;
   $("header-net").textContent =
     `↓${metrics.networkDownMbps.toFixed(1)} ↑${metrics.networkUpMbps.toFixed(1)} Mbps`;
 
@@ -1169,6 +1398,12 @@ function buildSessionRow(session: Session): HTMLElement {
   meta.textContent = [session.agentId, session.model].filter(Boolean).join(" · ");
 
   row.append(head, summary, meta);
+  // What the agent is asking, with its own options as buttons — answerable
+  // from here without opening the terminal. Only while it is live.
+  if (LIVE_STATES.has(session.state)) {
+    const prompt = promptBlock(session.id, () => renderSessions(latestSessions));
+    if (prompt !== undefined) row.append(prompt);
+  }
   // A row click opens the session's own transcript — what the user came to
   // the row for is "what is this agent doing". Its diff badge is the route
   // to the Changes view instead (see buildDiffBadge), so both destinations
@@ -1443,14 +1678,17 @@ function startClock(): void {
   const timeEl = document.getElementById("clock-time");
   const clock = timeEl?.closest<HTMLElement>(".clock");
   if (timeEl === null || clock === null || clock === undefined) return;
+  // Looked up once, like timeEl: the tick must not touch `document` itself.
+  const dateEl = document.getElementById("clock-date");
 
   const tick = (): void => {
     const now = new Date();
-    timeEl.textContent = now.toLocaleTimeString("en-GB", {
-      hour: "2-digit",
+    timeEl.textContent = now.toLocaleTimeString("en-US", {
+      hour: "numeric",
       minute: "2-digit",
-      hour12: false,
+      hour12: true,
     });
+    if (dateEl !== null) dateEl.textContent = topbarDate(now);
     clock.title = now.toLocaleDateString("en-GB", {
       day: "2-digit",
       month: "short",

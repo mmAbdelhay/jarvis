@@ -8,6 +8,388 @@ version and the downloads. This file is the index.
 
 ## Unreleased
 
+## [0.1.19] — 2026-11-25
+
+- Dictation and the voice hotkey find ffmpeg when Jarvis runs as a background service, and a
+  dictation error names what is missing.
+- Terminal: the Chat side panel keeps context and usage limits in view; its lists collapse, take
+  one line per row and shorten behind "Show all".
+- Terminal: a sub-agent that ends while the agent is busy no longer stays on "Running".
+- Terminal: font zoom keys work in a popped-out window.
+
+## [0.1.18] — 2026-11-25
+
+- Terminal: the Chat view reads headings, tables, nested and task lists, quotes, italics and
+  rules; wrapped list lines align under their text; file paths in a reply open on a click. Copy
+  sits under the message with the time worked, mode and model look like the menus they are, and
+  context joins the limits in the status row.
+- Terminal: a link opens. OK in the warning for a link whose text hides its address now opens it,
+  and web addresses in finished command output are clickable.
+- A screenshot button in the top bar: an area (macOS), this window or the whole screen, copied at
+  once, with Save as for a file. macOS asks for Screen Recording permission.
+
+## [0.1.17] — 2026-11-25
+
+- Terminal: messages in the Chat view stay on screen during a fast scroll, and the scrollbar no
+  longer jumps as rows come into view. Older messages stay when a session repeats a record.
+- Terminal: the Chat | Term switch appears in the Linux AppImage under zsh (#37).
+- Terminal: Copy path and Copy relative path in the file explorer's menu (#39).
+- Dashboard: Sessions and Conversation fill the full window height on tall screens (#38).
+
+## [0.1.16] — 2026-11-25
+
+- Terminal: the Chat view shows a quiet one-row status under the composer for Claude Code,
+  Codex and Copilot: the account and branch on the left, each usage limit as a small meter and
+  percent on the right (amber with its reset time from 80%, red from 95%, with words for screen
+  readers). A limit opens the side panel, which has Usage limits, Context, Session (account,
+  folder, branch, model) and a closed Status line with the raw rows. Read from the pane's screen
+  and Codex's transcript, never guessed.
+- Terminal: the Chat view finds more agents. A Codex session shows up even when a background
+  Codex process holds its log, and appears empty before its first message (so does Copilot's);
+  an agent found late still gets its Chat tab; the `/` list includes plugin skills named by
+  path, plugins synced from claude.ai and nested synced skills, with descriptions left-aligned.
+  An agent pane has one header row in Chat and Term (Clear is in it), the context bar matches
+  its "left" label, and a menu only the terminal can answer opens a taller terminal.
+- Terminal: the Chat view of a pane running Claude Code, Copilot or Codex is redesigned so a
+  session never needs Term. A single header row (files toggle, title, search, Chat | Term), a
+  centred conversation with edit and command cards (diffs, output, Copy), grouped read and
+  search tools, time per tool and per turn, older history on scroll, search in the chat, and a
+  side panel with the to-do list, sub-agents, changed files and context left (chips above the
+  box in a narrow pane). The box takes attachments (picker, paste, drop), `/` commands, `@`
+  files, history on Up and Down and a draft per pane; it queues a message while Claude Code
+  works, and has Stop plus Claude Code's mode and model. A question or plan shows as a card,
+  and a menu only the terminal can answer opens the terminal inside the card. Desktop only; the
+  phone is unchanged.
+- Terminal: dictate into the chat. A microphone button in the box (or ⌘⇧M, Ctrl+Shift+M) records,
+  transcribes on the laptop with the same whisper as the voice turn and puts the text at the
+  caret for you to edit; it never sends. Needs ffmpeg and whisper. Desktop only.
+- Terminal: typing `/` in the chat lists every command the agent offers (Claude Code, Copilot and
+  Codex, read from the installed CLI versions) with its description, your own commands and
+  skills and the commands of enabled plugins, ranked as you type with the matched letters
+  marked, with documented argument choices after the name; Codex skills also after `$`. A
+  recording that is left running is finished when you leave the chat, and a stuck recorder no
+  longer keeps the microphone.
+- Files and folders now wear Material icons (the set VS Code uses) in the Terminal tab's file
+  sidebar, the chat's `@` list, changed files and attachments, and the Changes and Reviews pages.
+  Always on, bundled with the app (about 1.3 MB).
+- Terminal: the chat no longer sends text into an agent whose own input line already has typed
+  text, and says why; a failed read keeps the last view instead of closing the chat.
+- Background service: files attached in the chat reach the service as binary, not JSON.
+
+## [0.1.15] — 2026-11-24
+
+- File sidebar: right-clicking a folder (or the empty area) in the Terminal tab now
+  offers "Open in editor", which opens that folder in the project's editor.
+- Terminal: "Clear terminal" (palette, the clear-screen chord and a new button beside the
+  sidebar switch) now removes every command block at once, not just the screen. A
+  running command is not touched.
+- Terminal: a pane running Claude Code, Copilot or Codex now has a Chat | Term switch.
+  Chat shows the conversation as bubbles with the tools used, a question card for
+  permission prompts, and a box to message the agent; Term is the terminal as before,
+  and the choice is remembered. Desktop only — the phone's chat view is unchanged.
+
+- Office: a new view under the Workspace button's chevron (Tabs | Office). One isometric
+  room per project, one cubicle and employee per tab or agent, with a card on hover and
+  a raised hand, a notification and a badge when an agent asks a question. Pan and zoom,
+  minimap, sidebar of projects. Desktop only; the phone is unchanged.
+- Office: the hover card now shows what is happening inside the tab, live: the last rows of a
+  Terminal tab's screen (each pane of a split tab) or an agent session's output, and a small
+  picture of a web, editor, database, cluster or chat page. A sleeping page is not woken. The
+  card is wider and stays open while the pointer is on it. Desktop only; nothing is logged or
+  sent to a phone.
+- Tabs: right-click a tab (or an employee in the Office, with a right click, the Menu key
+  or Shift+F10) and choose "Open in new window" to move it into a window of its own;
+  "Return to main window", or closing the window, puts it back. A web page, editor,
+  database, cluster, chat or Terminal tab can go (a Terminal keeps its shells, its split
+  layout and any text typed but not yet sent); the API client and Docker tabs stay in the
+  main window for now. Cmd/Ctrl+W in a pop-out returns its tab. Not restored after a restart.
+- Office: a raised hand no longer waits behind or pushes out a security alert when no app is
+  attached to the background service, watching the agents no longer marks every pane as
+  watched or re-reads them all while one is busy, the card says "Last" rather than "Doing"
+  for an idle agent, and name tags, hand badges and bubbles are never hidden behind a
+  neighbouring cubicle.
+- Terminal: the Chat view keeps looking for an agent while its command runs (a Codex or
+  Copilot session may only appear after the first message), no longer drops out of Chat
+  on one failed read, and shows a card when an agent asks something only the terminal
+  can answer.
+- Terminal agents: a Claude turn whose spinner shows several words is read as working.
+- macOS: turning on Tailscale access no longer fails with "could not read
+  Tailscale's settings". Jarvis's background service ran the Tailscale app's
+  binary, which then started as the GUI instead of the CLI, so every Tailscale
+  read failed (Funnel check, certificate, machine list, relay).
+
+## [0.1.14] — 2026-11-22
+
+- Tailscale access: a new Settings → Remote access switch (off by default,
+  changed only at the machine) lets other devices on your tailnet join this
+  machine with its owner password. It needs an owner password and a Tailscale
+  certificate, and can listen on the Tailscale address or "Forward through
+  Tailscale" (relay) for machines whose firewall blocks that address. It is
+  refused while Tailscale Funnel exposes a Jarvis port, and the listeners
+  close if Funnel starts exposing one later. Joins have their own limit (5 wrong
+  passwords, then 60 s, doubling to 1 h), are audited, appear in the device
+  list and raise an alert. See Remote access → Your machines on Tailscale.
+- Phone: holds up to 16 machines with a switcher on Home, the tablet sidebar
+  and the unlock screen. Add one by its full `.ts.net` name and owner
+  password; the existing pairing stays as the first machine with no re-pair.
+  Notifications switch to the right machine on tap. The browser client lists
+  other machines as links.
+- Desktop: a machine switcher in the top bar opens another Jarvis machine
+  full-window, listing machines found with `tailscale status` (the phone and
+  browser list them too). Those windows keep their sign-in with no idle lock,
+  ending after 7 days unused or 30 days total; this exception is described in
+  SECURITY.md.
+- Desktop: a terminal pane can be split or closed from another device, and
+  Docker shells, files, Settings and restart can be opened on another machine.
+- Plans: each terminal tab shows its own Claude session's plan; a plan made in
+  a new tab no longer replaces the previous tab's plan in the viewer.
+- Tabs: a PR named in your Claude prompt (`review this <PR link>`) names and
+  links the tab, with no age limit; a typed tab name survives restart (#32).
+- Terminal: an option to open terminal links in the system browser (#30), and
+  each editor root keeps the same code-server port (#31).
+  Thanks @mohamedgaber-intake40.
+
+## [0.1.13] — 2026-11-01
+
+- Phone: the Claude chat view now works for every Claude account, not only
+  the default one (e.g. a `claude-saudisale` wrapper with its own
+  `CLAUDE_CONFIG_DIR`). The session row also gets that account's transcript.
+- Terminal: a file sidebar button at the left of the band above the panes,
+  beside the existing ⌘P action; pressed while the sidebar is open.
+  Thanks @mohamedgaber-intake40 (#26).
+- Sessions: going back to the sessions table after opening or resuming a
+  session no longer leaves that session's terminal or transcript squeezed
+  under the list, and its Resume button no longer stays up.
+  Thanks @mohamedgaber-intake40 (#25).
+- Settings: an enabled "This machine only" (127.0.0.1) remote bind is kept;
+  opening Settings no longer swaps in the Tailscale address on the next
+  unrelated Save (#20).
+
+## [0.1.12] — 2026-10-28
+
+- Phone: a Claude Code chat view for terminal panes running Claude — chat
+  turns and tool rows, permission and question prompts answered by tap, a
+  status strip (mode, model, session/weekly usage), Chat | Term tabs, and an
+  ⏎ Enter button that types the message into the terminal and runs it. The
+  phone never resizes the laptop's terminal.
+- Phone: attach photos, a camera shot or files to a Claude message; they are
+  saved on the laptop under `<project>/.jarvis/uploads/` (git-ignored) and
+  inserted as `@path`.
+- Phone: updates itself like the desktop — Settings → Updates checks GitHub
+  releases, downloads `jarvis-mobile-<version>.apk`, verifies it against
+  `SHA256SUMS` and opens Android's installer. The app version now follows the
+  desktop release.
+- Desktop: a Terminal tab takes the session's name when you resume a Claude
+  session (from Sessions or `claude --resume`); a `/rename` name wins over
+  Claude's automatic title.
+- Desktop: a Jarvis started with another `HOME` (development or test) gets
+  its own background service and can no longer restart the installed one.
+
+## [0.1.11] — 2026-10-27
+
+- Terminal: a font size setting (Settings → Terminal, or `terminal.fontSize`)
+  that applies to every open terminal on save, and ⌘+ / ⌘- / ⌘0
+  (Ctrl+Shift+= / - / 0 on Linux) to zoom for the session.
+- Terminal: when an agent opens a PR in a tab, the tab is renamed
+  "PR #N · title" and linked to that PR in Reviews (only for an open PR
+  created in the last 30 minutes; a manual Reviews link is never replaced).
+- Topbar: fits the window instead of clipping — the history button always
+  shows; lower-priority items hide one at a time as the window narrows.
+- Topbar: CPU/memory readouts turn amber and red as they climb; the battery
+  icon fills to the charge level and changes colour as it drains.
+- Terminal: the Plan and Reviews toggles get their own strip and no longer
+  cover a block's action buttons.
+
+## [0.1.10] — 2026-10-21
+
+- Reviews: Jarvis watches your open PRs through `gh` and pastes each new
+  comment from someone else into the Claude/Codex session already running
+  in the Terminal tab for that PR — only while the agent is idle at its
+  input box. The session fixes, pushes and replies itself; Jarvis never
+  pushes. Desktop Reviews page, Terminal-tab link chip, Settings section,
+  and phone list, thread view and dashboard section.
+- Plan panel: a send while the agent is busy is refused with a reason
+  instead of arriving half-pasted.
+- Terminal tabs follow the Claude session name, including `/rename`.
+- Keep awake: a topbar button and Settings section keep the screen and
+  machine awake — always, or only while an agent runs — with an optional
+  idle Shift press on macOS. Also on the phone.
+- Topbar: battery percentage, today's date, and a 12-hour clock.
+- Remote: a Settings save no longer swaps a `127.0.0.1` bind for the
+  Tailscale address.
+
+## [0.1.9] — 2026-10-04
+
+- Desktop: Jarvis checks for a new version when it starts and once a day,
+  with one request to GitHub that carries nothing about the machine.
+- Desktop: an Updates card in Settings → General shows the version, the
+  last check, the new release's notes and an Install update button. A dot
+  on the Settings icon says there is one waiting.
+- Install update downloads the new build, checks its SHA-256, asks before
+  restarting, and swaps the app in place — the `.dmg` on macOS, the
+  AppImage on Linux. Anything that fails leaves the installed app as it was.
+- Releases ship a `SHA256SUMS` file beside the downloads, written by
+  `scripts/release-sums.mjs`. A release without it cannot be installed from
+  Settings.
+
+## [0.1.8] — 2026-10-04
+
+- Phone Home shows CPU, memory and disk, New session and New terminal,
+  every project with its Terminal, Docker, API and Sidecars tools, and
+  counts agents running outside Jarvis in the headline.
+- The phone terminal is readable: an 11px floor with sideways panning
+  instead of shrinking to 6px, and compact controls that leave about
+  three quarters of the screen to the output.
+- Fit on the phone resizes the shared terminal to the phone and gives the
+  desktop its size back when Fit is turned off, the phone leaves or
+  disconnects.
+- No more "Connection may be stale" flash on a healthy connection.
+- Desktop: a Plan button on each terminal tab.
+- Desktop: Cmd+V pastes screenshots into Claude Code in a terminal tab.
+- Sessions no longer lists Codex's background service as running agents,
+  and shows agents typed into a Jarvis terminal as running, linked to
+  their own transcript; clicking one opens its tab.
+
+## [0.1.7] — 2026-10-03
+
+- The phone and browser app now match the redesign: line icons and the
+  redesign's type and spacing on every screen.
+- Phone Home shows the laptop's name, the waiting question as a row of
+  answers, capacity cards with a 24-hour trend, and the sessions that are
+  working, with their +/− line counts.
+- Sessions includes finished and imported sessions from History, grouped
+  by day, with Resume on each and a New button and project filter.
+- The session screen has Live, Changes, Plan and Files tabs, a five-key bar
+  with the rest one tap away (adding Ctrl+R), and a message bar.
+- Changes opens on a session straight away, with the branch card, files
+  with stage checkboxes, the diff and a commit bar.
+- Workspace opens on a project, with a + Tab sheet, one row per laptop tab
+  and the project's files inline. The terminal screen gains a navigation
+  mode with the arrow pad.
+- In the browser and on tablets: a sidebar that becomes an icon rail for
+  the terminal, a Home with tiles and tables, Sessions beside the open
+  session, a two-pane Changes with a split diff, History as a chat, Settings
+  split into This browser and The laptop, and a Workspace with tabs, a
+  file tree and the plan beside the terminal.
+
+## [0.1.6] — 2026-10-03
+
+- The phone's terminal key bar has an Alt key. Like Ctrl, it applies to the
+  next key or text sent, so Alt+⌫ deletes a word and Alt+arrows move by word.
+- Home shows how many sessions started each day over the last two weeks.
+- Browser and tablet History shows the list and the open conversation side by
+  side. A transcript now opens for any session, not only those on History's
+  first page (`history:list` also takes an `id`).
+- Phone and browser Settings: an "On the laptop" section shows the laptop's
+  agents, projects and worktree mode (`settings:read`).
+- The phone can change the worktree mode in the laptop's settings. A save from
+  a phone changes only the `sessions` section; everything else is ignored, so
+  it cannot turn the bridge off or change project roots or command paths.
+- The phone can close and rename the laptop's tabs.
+- The phone can resume a past session; it opens in a new terminal tab on the
+  laptop and the phone lands on it.
+- The phone can rename a file or move it to the trash inside a project; the
+  project's root and anything outside it are refused.
+- Browser and tablet redesign: the top bar becomes a sidebar with every
+  section — Home, Sessions (with its running count), Workspace, Changes,
+  History, Voice, Settings — and the laptop's connection, metrics and clock at
+  its foot. Below 900 points wide it narrows to an icon rail. "Dashboard" is
+  now called Home.
+- Phone redesign, files: a terminal's Files button browses its project
+  (folders first, a breadcrumb back up) and types a chosen file's path into the
+  terminal, quoted when the shell would misread it. `terminal:listDir` now also
+  takes a path relative to the project root, checked by the same containment
+  rule.
+- Phone redesign, terminal: the plan stays in view above the keys (progress,
+  the step it is on, notes waiting to be sent) and opens a restyled sheet with
+  a Plan / Notes switch and ticked steps struck through. Getting around the
+  output: previous / next command (from the shell's own prompt marks),
+  Latest once scrolled back, find in output, and a drag pad for arrow keys.
+- Phone redesign, Session and Changes: a session screen switches between Live,
+  Changes, Plan (with its progress) and Transcript; its plan opens on the
+  session, and notes on it are sent to the session (`plans:send` now also
+  accepts a live session id). Changes shows one branch card (branch picker,
+  ahead/behind, Pull / Push / Pull request, the worktree's merge and remove), a
+  file list with status badges and staged toggles, and a commit bar.
+- Phone redesign, Sessions and History: Sessions has a search field and
+  status chips (All, Waiting, Running, Done) with live counts; History searches
+  on the laptop, groups by day and loads 50 sessions at a time instead of all
+  of them (`history:list` takes an optional page request; with none it answers
+  the whole list as before).
+- Phone redesign, Home: a new bottom bar (Home, Sessions, a Talk button in the
+  middle, Workspace, Changes); any question a session is waiting at, answerable
+  from Home; and each account's capacity with its last-day trend.
+- Phone Changes screen: pull, push, open a pull request, switch or create a
+  branch, and merge or remove a session's worktree. A commit git refuses now
+  says why on the phone and keeps the draft.
+- Imported Copilot CLI sessions open with their conversation: History reads
+  the session's `events.jsonl` instead of showing an empty view.
+- Find in an API response: a search field above the body marks every match,
+  counts them, and steps through with Enter / Shift+Enter.
+
+- The API client copies a request as JavaScript `fetch` or Python
+  `requests` as well as cURL, from one menu. All three come from the same
+  resolved request, so they agree on headers, auth and body.
+
+- **Check for updates** in Settings → General: one request to GitHub's
+  releases API, only when pressed, with the newer release's page opened in
+  the Personal browser. Nothing is ever checked in the background.
+
+- The plan panel shows a plan's checklist progress in its header ("3/7
+  done", with a meter), counted from its own `- [ ]` / `- [x]` items.
+
+- Answer a waiting session without its terminal. A session sitting at a
+  permission menu, a `(y/n)` or a "Press Enter" shows the agent's own
+  question and options on its Dashboard row and on the phone's session
+  screen, and by voice ("say no to the acme session"). Each answer types
+  what you would, and is refused — typing nothing — if the prompt changed
+  since you saw it.
+
+- Usage history on the Dashboard: a line under each provider's meter shows
+  its remaining capacity over the last day, and the Sessions header shows
+  sessions started per day for the last two weeks. Readings are kept as
+  they arrive (30 days, in `sessions.db`); nothing extra is ever queried.
+
+- Sessions can run in a git worktree of their own, so two agents in the
+  same project stop writing over each other. `sessions.worktrees:
+  parallel` gives one to a session started while another is live in the
+  same checkout; `always` gives one to every session; asking for "a
+  separate worktree" works whatever the setting. The session's Changes
+  view can merge it back into the project's branch (refused over
+  uncommitted work, backed out on conflict) or remove it, keeping the
+  branch. Off by default: a fresh worktree has no installed dependencies.
+
+- The Changes view finishes the git loop: a branch picker and **New
+  branch**, where the branch stands against its remote (`↑2 ↓1`),
+  fast-forward-only **Pull**, never-forced **Push** (the first push sets
+  the upstream), and **Pull request**, which opens the branch's pull
+  request — or creates it with `gh` — in the project's browser tab.
+
+- The file sidebar keeps itself current: it re-reads after every command
+  and every few seconds while it is on screen, keeping open folders open
+  and leaving unchanged rows alone. Right-click for **New file**, **New
+  folder**, **Rename** and **Move to Trash** (or use the two buttons by the
+  header); names are typed in place, nothing is ever overwritten, and every
+  write is held to the project root the same way listing is.
+- The plan panel has a user guide section, under Workspace tabs → Terminal.
+- Jarvis no longer thinks a background daemon is running when the home
+  folder's path is too long for a socket, which showed a startup dialog
+  offering to stop a daemon that did not exist.
+
+## [0.1.5] — 2026-09-28
+
+- Plan panel in every terminal tab: the plan Claude Code writes in plan
+  mode opens beside the terminal on its own (without taking focus), and
+  any `docs/superpowers/specs` or `plans` file in the project can be
+  picked. Click a section to edit it in place (⌘S saves just that
+  section; if the file changed on disk, a notice keeps your text), pin
+  comments to a selection or a section, and **Send to Claude** pastes
+  them into the tab as one message. Toggle it from the palette (⌘P →
+  Toggle plan panel) or the tab's right-click menu. The phone's terminal
+  screen gains a **Plan** sheet with the same comments and per-section
+  editing. Plan files are only read or written inside plan folders;
+  remote images in plans never load, and links open only if they are
+  http, https or mailto.
 - Tablet and desktop layout for the browser client and the iPad and
   Android tablet app: a window at least 744 wide (an iPad mini in
   portrait) whose shorter side is at least 600 gets a desktop-style top bar (sections, the laptop's metrics,

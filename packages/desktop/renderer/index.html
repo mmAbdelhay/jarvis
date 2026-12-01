@@ -21,28 +21,38 @@
 
   <div class="topbar">
     <div class="brand">JARVIS</div>
+    <!-- Other Jarvis machines on the tailnet (machine-switcher.ts). Not in
+         topbar-fit.ts's collapse order: it is the only way back from a
+         machine shown full-window, so it never hides. -->
+    <button id="machine-button" class="machine-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="machine-menu"><span id="machine-button-label">This machine</span><span class="machine-btn-caret" aria-hidden="true">&#9662;</span></button>
     <div class="nav">
       <button id="nav-dashboard" class="nav-btn nav-btn--on" type="button">Dashboard</button>
       <button id="nav-people" class="nav-btn" type="button">People</button>
       <button id="nav-changes" class="nav-btn" type="button">Changes</button>
+      <button id="nav-reviews" class="nav-btn" type="button">Reviews<span id="nav-reviews-count" class="nav-count mono" hidden></span></button>
       <button id="nav-session" class="nav-btn" type="button">Session</button>
-      <button id="nav-workspace" class="nav-btn" type="button">Workspace</button>
-      <button id="nav-settings" class="nav-btn" type="button">Settings</button>
+      <!-- Workspace is a split control: the button keeps going to the tabs for
+           every caller that clicks it; the chevron opens the Tabs | Office
+           menu (workspace-menu.ts). The menu itself sits outside the topbar,
+           which clips overflow. -->
+      <span class="nav-split"><button id="nav-workspace" class="nav-btn" type="button">Workspace</button><button id="nav-workspace-more" class="nav-btn nav-btn--more" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="nav-workspace-menu" aria-label="Workspace views"><svg width="10" height="6" viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6"></path></svg><span id="nav-office-dot" class="nav-count mono" hidden></span></button></span>
+      <button id="nav-settings" class="nav-btn" type="button">Settings<span id="nav-settings-dot" class="nav-dot" hidden></span></button>
     </div>
     <div class="status-group">
     <!-- board 0 removed this ambient CPU/RAM/DISK/network readout in favour
          of the danger dot alone; brought back on request. renderMetrics
          (app.ts) fills it from the same values as the Dashboard's SYSTEM
-         card. Collapses below 900px (styles.css's @container rule) so the
-         topbar never wraps — the danger dot below still covers that width. -->
+         card. topbar-fit.ts hides the net readout, then the whole readout,
+         when the window is too narrow — the danger dot below still covers
+         that width. -->
     <span id="topbar-metrics" class="topbar-metrics mono">
       <span class="unit">CPU</span><span id="header-cpu">--%</span>
       <span class="sep">·</span>
       <span class="unit">RAM</span><span id="header-mem">--%</span>
       <span class="sep">·</span>
       <span class="unit">DISK</span><span id="header-disk">--%</span>
-      <span class="sep">·</span>
-      <span id="header-net">↓0.0 ↑0.0 Mbps</span>
+      <span class="sep metric-net">·</span>
+      <span id="header-net" class="metric-net">↓0.0 ↑0.0 Mbps</span>
     </span>
     <!-- board 0's danger dot: shown only when renderMetrics() finds disk or
          CPU at/above 95%, named in its own tooltip so "why is there a red
@@ -93,12 +103,50 @@
       </svg>
       <span class="prayer-label"></span>
     </div>
+    <!-- Battery (topbar-status.ts, Chromium's Battery Status API): hidden
+         until a battery is read. data-battery-state colours it. -->
+    <span id="battery-chip" class="battery-chip mono" hidden>
+      <svg class="battery-glyph" aria-hidden="true" width="18" height="12" viewBox="0 0 26 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><rect x="1" y="1" width="21" height="12" rx="2.5"></rect><rect class="battery-fill" x="3" y="3" width="17" height="8" rx="1" fill="currentColor" stroke="none"></rect><path d="M24.5 5v4" stroke-linecap="round"></path><path class="battery-bolt" d="M12.5 3 9 7.5h3.5L10.5 11" stroke-linecap="round"></path></svg>
+      <span id="battery-text" dir="ltr">--%</span>
+    </span>
     <div class="clock mono">
+      <span id="clock-date" class="clock-date" dir="ltr"></span>
       <span id="clock-time" dir="ltr">--:--</span>
     </div>
+    <!-- Keep awake (Task 18, keep-awake.ts): lit while Jarvis holds the
+         screen and machine awake; a click turns it off, or back on. -->
+    <!-- Screenshot (screenshot-button.ts). Its menu is native, and its result
+         popover (#screenshot-toast) sits outside the topbar, which clips
+         overflow. Hidden when the bridge has no screenshot api. -->
+    <button id="screenshot-button" class="icon-btn screenshot-btn" type="button" aria-haspopup="menu" aria-label="Screenshot" title="Screenshot">
+      <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l1.6-2.4h6.8L17 8h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1Z"></path><circle cx="12" cy="13.5" r="3.5"></circle></svg>
+    </button>
+    <button id="awake-button" class="icon-btn awake-btn" type="button" aria-label="Keep awake" aria-pressed="false">
+      <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M17 8h1a4 4 0 1 1 0 8h-1"></path><path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z"></path><line x1="6" y1="2" x2="6" y2="4"></line><line x1="10" y1="2" x2="10" y2="4"></line><line x1="14" y1="2" x2="14" y2="4"></line></svg>
+    </button>
     <button id="history-button" class="icon-btn" type="button" aria-label="Session history">
       <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#9fb7c4" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path><path d="M3 3v5h5M12 7v5l4 2"></path></svg>
     </button>
+  </div>
+
+  <!-- Behind another machine's view: covers this machine's routes below the
+       topbar and says what that view is doing until its page has loaded. -->
+  <div id="machine-stage" class="machine-stage" hidden></div>
+  <!-- The switcher's menu lives outside the topbar, which clips anything that
+       overflows it; machine-switcher.ts places it under the button. -->
+  <div id="machine-menu" class="machine-menu" role="menu" hidden></div>
+  <!-- The screenshot result: thumbnail, what happened, Save as and Dismiss. -->
+  <div id="screenshot-toast" class="shot-toast" role="status" aria-live="polite" hidden>
+    <img id="screenshot-thumb" class="shot-toast-thumb" alt="" hidden />
+    <div class="shot-toast-body">
+      <span id="screenshot-text" class="shot-toast-text"></span>
+      <button id="screenshot-save" class="shot-toast-save" type="button">Save as…</button>
+    </div>
+    <button id="screenshot-dismiss" class="shot-toast-close" type="button" aria-label="Dismiss" title="Dismiss">&times;</button>
+  </div>
+  <div id="nav-workspace-menu" class="nav-menu" role="menu" aria-label="Workspace views" hidden>
+    <button id="nav-menu-tabs" class="nav-menu-item" type="button" role="menuitem" tabindex="-1">Tabs</button>
+    <button id="nav-menu-office" class="nav-menu-item" type="button" role="menuitem" tabindex="-1">Office<span id="nav-office-count" class="nav-count mono" hidden></span></button>
   </div>
 
   <div class="main" id="view-dashboard">
@@ -242,6 +290,7 @@
         <div class="ph">
           <div class="pt">Sessions</div>
           <div id="sessions-summary" class="mono sessions-panel__summary"></div>
+          <div id="sessions-chart" class="usage-bars" role="img"></div>
           <div class="spacer"></div>
           <button id="dashboard-sessions-refresh" class="icon-btn" type="button" aria-label="Refresh sessions">
             <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#9fb7c4" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"></path><path d="M21 3v5h-5"></path></svg>
@@ -294,6 +343,23 @@
       <div id="changes-by" class="mono changes-muted"></div>
     </div>
 
+    <div id="changes-sync" class="changes-sync" hidden>
+      <select id="changes-branch-select" class="changes-branch-select mono" dir="ltr"></select>
+      <button id="changes-new-branch" class="changes-sync-btn" type="button">New branch</button>
+      <input id="changes-new-branch-name" class="changes-branch-input mono" type="text" dir="ltr" autocomplete="off" spellcheck="false" hidden />
+      <div id="changes-tracking" class="mono changes-muted" dir="ltr"></div>
+      <div id="changes-worktree" class="changes-worktree" hidden>
+        <span id="changes-worktree-label" class="chip mono"></span>
+        <button id="changes-merge-worktree" class="changes-sync-btn" type="button"></button>
+        <button id="changes-remove-worktree" class="changes-sync-btn" type="button"></button>
+      </div>
+      <div class="spacer"></div>
+      <button id="changes-pull" class="changes-sync-btn" type="button">Pull</button>
+      <button id="changes-push" class="changes-sync-btn" type="button">Push</button>
+      <button id="changes-pr" class="changes-sync-btn changes-sync-btn--accent" type="button">Pull request</button>
+    </div>
+    <div id="changes-sync-status" class="changes-notice changes-sync-status" hidden></div>
+
     <div id="changes-stale-notice" class="changes-notice" hidden></div>
     <div id="changes-error" class="changes-error" hidden></div>
 
@@ -325,6 +391,35 @@
     </div>
 
   </div>
+
+  <!-- Reviews view -->
+  <!-- The Reviews page (reviews-view.ts): every PR the poller knows, and
+       the selected one's comments. The skeleton is static; the module fills
+       the labels from MESSAGES and builds every row and comment with
+       textContent — comment bodies come from GitHub and are untrusted. -->
+  <div class="main main--reviews" id="view-reviews" hidden>
+    <div id="reviews-title" class="reviews-title">Reviews</div>
+    <div class="reviews-filter">
+      <label for="reviews-search" id="reviews-search-label" class="reviews-sr">Search reviews</label>
+      <input id="reviews-search" class="reviews-input" type="search" dir="auto" autocomplete="off" />
+      <label for="reviews-repo" id="reviews-repo-label" class="reviews-sr">Repository</label>
+      <select id="reviews-repo" class="reviews-select"></select>
+      <label for="reviews-role" id="reviews-role-label" class="reviews-sr">Role</label>
+      <select id="reviews-role" class="reviews-select"></select>
+      <div class="reviews-spacer"></div>
+      <span id="reviews-listening" class="mono reviews-listening"></span>
+      <button id="reviews-poll" class="reviews-icon-btn" type="button">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4"></path><polyline points="21 3 21 9 15 9"></polyline></svg>
+      </button>
+    </div>
+    <div id="reviews-errors" class="reviews-errors mono" hidden></div>
+    <div id="reviews-setup" class="reviews-setup" hidden></div>
+    <div id="reviews-board" class="reviews-board">
+      <section id="reviews-list" class="reviews-list"></section>
+      <section id="reviews-thread" class="reviews-thread"></section>
+    </div>
+  </div>
+  <!-- /Reviews view -->
 
   <div class="main main--session" id="view-session" hidden>
 
@@ -369,7 +464,7 @@
       </table>
     </div>
 
-    <div class="session-log-wrap">
+    <div id="session-log" class="session-log-wrap">
       <div id="session-terminal" class="session-terminal" dir="ltr"></div>
       <div id="session-transcript" class="session-transcript" hidden></div>
       <div id="session-empty" class="session-empty" hidden></div>
@@ -553,9 +648,16 @@
               <button id="api-env-edit" class="workspace-nav api-icon-btn" type="button" title="Edit this environment" aria-label="Edit this environment">
                 <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"></path><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"></path></svg>
               </button>
-              <button id="api-curl" class="workspace-nav api-icon-btn" type="button" title="Copy as cURL" aria-label="Copy as cURL">
-                <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m4 17 6-5-6-5"></path><path d="M12 19h8"></path></svg>
-              </button>
+              <div class="api-copy-wrap">
+                <button id="api-curl" class="workspace-nav api-icon-btn" type="button" title="Copy as code" aria-label="Copy as code" aria-haspopup="menu" aria-expanded="false">
+                  <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m4 17 6-5-6-5"></path><path d="M12 19h8"></path></svg>
+                </button>
+                <div id="api-copy-menu" class="workspace-menu api-copy-menu" hidden>
+                  <button id="api-copy-curl" class="settings-add" type="button">cURL</button>
+                  <button id="api-copy-fetch" class="settings-add" type="button">fetch</button>
+                  <button id="api-copy-python" class="settings-add" type="button">Python</button>
+                </div>
+              </div>
               <button id="api-history-toggle" class="workspace-nav api-icon-btn" type="button" title="Request history" aria-label="Request history">
                 <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path></svg>
               </button>
@@ -615,6 +717,39 @@
     <!-- Filled by the People view (Task 2); mounted once. -->
     <div id="people-root" class="people-root"></div>
   </div>
+  <!-- The Office (office-view.ts): one room per project, one employee per
+       tab. The skeleton is filled by the module; nothing here is text from
+       an agent or a tab. -->
+  <div class="main main--office" id="view-office" hidden>
+    <header class="office-bar">
+      <h2 id="office-title" class="office-title">Office</h2>
+      <span id="office-summary" class="office-summary mono"></span>
+      <span id="office-hands" class="office-handspill" hidden></span>
+    </header>
+    <div class="office-body">
+      <aside id="office-side" class="office-side">
+        <button id="office-home" class="office-btn" type="button">Show whole office</button>
+        <span id="office-side-hint" class="office-side__hint">Projects, raised hands first</span>
+        <div id="office-list" class="office-list"></div>
+      </aside>
+      <section id="office-stage" class="office-stage" aria-label="Office floor">
+        <div id="office-world" class="office-world"></div>
+        <div id="office-empty" class="office-empty" hidden>
+          <span id="office-empty-title" class="office-empty__title">Nobody is in yet</span>
+          <button id="office-empty-open" class="office-btn office-btn--primary" type="button">Open a tab</button>
+        </div>
+        <div id="office-card" class="office-card" role="tooltip" hidden></div>
+      </section>
+      <div id="office-zoom" class="office-zoom">
+        <button id="office-zoom-out" class="office-btn office-btn--square" type="button" aria-label="Zoom out">-</button>
+        <button id="office-zoom-in" class="office-btn office-btn--square" type="button" aria-label="Zoom in">+</button>
+      </div>
+      <div id="office-minimap" class="office-minimap" aria-hidden="true" hidden>
+        <div id="office-minimap-view" class="office-minimap__view"></div>
+      </div>
+    </div>
+  </div>
+  <!-- /Office view -->
 
   <div class="main main--settings" id="view-settings" hidden>
 
@@ -627,29 +762,46 @@
            last clicked; :target alone can't carry that (it only ever
            matches the section, never the link that pointed at it). -->
       <nav class="settings-nav" aria-label="Settings sections">
-        <a id="settings-nav-general" class="settings-nav-link" href="#settings-section-general">General</a>
-        <a class="settings-nav-link settings-nav-link--on" href="#settings-section-agents">Agents</a>
+        <!-- Group headings: bilingual, so settings.ts (wireSettingsNav) sets
+             their text from MESSAGES. -->
+        <div id="settings-nav-group-app" class="settings-nav-group"></div>
+        <a id="settings-nav-general" class="settings-nav-link settings-nav-link--on" href="#settings-section-general">General</a>
+        <a class="settings-nav-link" href="#settings-section-terminal">Terminal</a>
+        <a class="settings-nav-link" href="#settings-section-browser">Browser</a>
+        <a id="settings-nav-awake" class="settings-nav-link" href="#settings-section-awake">Keep awake</a>
+        <a id="settings-nav-header" class="settings-nav-link" href="#settings-section-header">Header</a>
+        <div id="settings-nav-group-agents" class="settings-nav-group"></div>
+        <a class="settings-nav-link" href="#settings-section-agents">Agents</a>
         <a class="settings-nav-link" href="#settings-section-routing">Routing</a>
+        <a class="settings-nav-link" href="#settings-section-brain">Brain</a>
+        <div id="settings-nav-group-projects" class="settings-nav-group"></div>
         <a class="settings-nav-link" href="#settings-section-projects">Projects</a>
         <a class="settings-nav-link" href="#settings-section-databases">Databases</a>
         <a class="settings-nav-link" href="#settings-section-editors">Editor roots</a>
         <a class="settings-nav-link" href="#settings-section-docker">Docker</a>
         <a class="settings-nav-link" href="#settings-section-chat">Chat</a>
-        <a class="settings-nav-link" href="#settings-section-brain">Brain</a>
+        <a id="settings-nav-reviews" class="settings-nav-link" href="#settings-section-reviews">Reviews</a>
+        <div id="settings-nav-group-voice" class="settings-nav-group"></div>
         <a class="settings-nav-link" href="#settings-section-voice">Voice</a>
-        <a id="settings-nav-header" class="settings-nav-link" href="#settings-section-header">Header</a>
-        <a class="settings-nav-link" href="#settings-section-browser">Browser</a>
         <a class="settings-nav-link" href="#settings-section-whisper">Whisper</a>
+        <div id="settings-nav-group-devices" class="settings-nav-group"></div>
         <a id="settings-nav-remote" class="settings-nav-link" href="#settings-section-remote">Remote access</a>
         <a id="settings-nav-collab" class="settings-nav-link" href="#settings-section-collab">Collaboration</a>
       </nav>
       <div class="spacer"></div>
       <div class="settings-head-actions">
         <button id="settings-tools" class="workspace-nav" type="button">Tools…</button>
-        <button id="settings-restart" class="workspace-nav" type="button" hidden>Restart Jarvis</button>
-        <button id="settings-save" class="workspace-nav workspace-nav--primary" type="button">Save</button>
       </div>
-      <span id="settings-status" class="mono"></span>
+    </div>
+
+    <!-- What the last change did, and the way back from it. Above the
+         section rather than at the foot of the nav: it is read right after
+         an edit, so it sits where the eye already is. -->
+    <div class="settings-bar">
+      <span id="settings-status" role="status" aria-live="polite"></span>
+      <div class="spacer"></div>
+      <button id="settings-restart" class="settings-add settings-add--primary" type="button" hidden>Restart Jarvis</button>
+      <button id="settings-undo" class="settings-add" type="button" disabled></button>
     </div>
 
     <div class="settings-body">
@@ -677,11 +829,44 @@
           <button id="settings-daemon-restart" class="settings-add" type="button" hidden></button>
           <button id="settings-daemon-stop" class="settings-add" type="button" hidden></button>
         </div>
+        <!-- updates -->
+        <!-- Updates (update-settings.ts sets every string and toggles every
+             part from the updater's state). -->
+        <div class="settings-update">
+          <div class="settings-update-row">
+            <span id="settings-update-version" class="settings-note"></span>
+            <button id="settings-update-check" class="settings-add" type="button"></button>
+          </div>
+          <div id="settings-update-status" class="settings-note"></div>
+          <div id="settings-update-card" class="settings-update-card" hidden>
+            <div id="settings-update-title" class="settings-update-title"></div>
+            <div id="settings-update-notes" class="settings-note settings-update-notes"></div>
+            <div id="settings-update-progress" class="settings-update-progress" hidden>
+              <div class="settings-update-meter"><span id="settings-update-fill" class="settings-update-fill"></span></div>
+              <div class="settings-update-row">
+                <span id="settings-update-bytes" class="settings-note"></span>
+                <button id="settings-update-cancel" class="settings-add" type="button"></button>
+              </div>
+            </div>
+            <div id="settings-update-confirm" class="settings-update-confirm" hidden>
+              <span id="settings-update-confirm-text" class="settings-note settings-note--warning"></span>
+              <div class="settings-update-row">
+                <button id="settings-update-install-now" class="settings-add settings-add--primary" type="button"></button>
+                <button id="settings-update-later" class="settings-add" type="button"></button>
+              </div>
+            </div>
+            <div class="settings-update-row">
+              <button id="settings-update-install" class="settings-add settings-add--primary" type="button"></button>
+              <button id="settings-update-notes-link" class="settings-add" type="button"></button>
+            </div>
+          </div>
+        </div>
+        <!-- /updates -->
       </section>
 
       <section class="settings-section" id="settings-section-agents">
         <div class="settings-section-head">
-          <div class="lbl">AGENTS</div>
+          <div class="lbl">Agents</div>
           <button id="settings-agent-add" class="settings-add" type="button">+ Add agent</button>
         </div>
         <div id="settings-agents" class="settings-rows"></div>
@@ -689,7 +874,7 @@
 
       <section class="settings-section" id="settings-section-routing">
         <div class="settings-section-head">
-          <div class="lbl">ROUTING</div>
+          <div class="lbl">Routing</div>
           <button id="settings-routing-add" class="settings-add" type="button">+ Add rule</button>
         </div>
         <div id="settings-routing" class="settings-rows"></div>
@@ -697,7 +882,7 @@
 
       <section class="settings-section" id="settings-section-projects">
         <div class="settings-section-head">
-          <div class="lbl">PROJECTS</div>
+          <div class="lbl">Projects</div>
           <button id="settings-project-add" class="settings-add" type="button">+ Add project</button>
         </div>
         <div id="settings-projects" class="settings-rows"></div>
@@ -705,7 +890,7 @@
 
       <section class="settings-section" id="settings-section-databases">
         <div class="settings-section-head">
-          <div class="lbl">DATABASES</div>
+          <div class="lbl">Databases</div>
           <button id="settings-database-add" class="settings-add" type="button">+ Add connection</button>
         </div>
         <div id="settings-databases" class="settings-rows"></div>
@@ -713,7 +898,7 @@
 
       <section class="settings-section" id="settings-section-editors">
         <div class="settings-section-head">
-          <div class="lbl">EDITOR ROOTS</div>
+          <div class="lbl">Editor roots</div>
           <button id="settings-editor-add" class="settings-add" type="button">+ Add root</button>
         </div>
         <div id="settings-editors" class="settings-rows"></div>
@@ -721,7 +906,7 @@
 
       <section class="settings-section" id="settings-section-docker">
         <div class="settings-section-head">
-          <div class="lbl">DOCKER</div>
+          <div class="lbl">Docker</div>
           <button id="settings-docker-autopopulate" class="settings-add" type="button">
             Auto-populate
           </button>
@@ -733,16 +918,29 @@
 
       <section class="settings-section" id="settings-section-chat">
         <div class="settings-section-head">
-          <div class="lbl">CHAT</div>
+          <div class="lbl">Chat</div>
           <button id="settings-chat-add" class="settings-add" type="button">+ Add chat</button>
         </div>
         <div id="settings-chat" class="settings-rows"></div>
       </section>
 
+      <!-- Reviews (Task 12): built entirely by settings.ts (renderReviews),
+           from MESSAGES, because the section is bilingual. -->
+      <section class="settings-section" id="settings-section-reviews">
+        <div id="settings-reviews-title" class="lbl"></div>
+        <div id="settings-reviews" class="settings-reviews"></div>
+      </section>
+
+      <!-- Keep awake (Task 18): built by settings.ts (renderAwake), bilingual. -->
+      <section class="settings-section" id="settings-section-awake">
+        <div id="settings-awake-title" class="lbl"></div>
+        <div id="settings-awake" class="settings-awake"></div>
+      </section>
+
       <section class="settings-section" id="settings-section-brain">
-        <div class="lbl">BRAIN</div>
+        <div class="lbl">Brain</div>
         <div class="settings-field">
-          <label for="settings-brain-cwd">cwd</label>
+          <label for="settings-brain-cwd">working directory</label>
           <input id="settings-brain-cwd" type="text" class="mono" autocomplete="off" />
         </div>
         <div class="settings-field">
@@ -756,7 +954,7 @@
       </section>
 
       <section class="settings-section" id="settings-section-voice">
-        <div class="lbl">VOICE</div>
+        <div class="lbl">Voice</div>
         <div class="settings-field">
           <label for="settings-voice-en">english voice</label>
           <div class="settings-voice-pick">
@@ -834,8 +1032,19 @@
         </div>
       </section>
 
+      <section class="settings-section" id="settings-section-terminal">
+        <div class="lbl">Terminal</div>
+        <!-- Applies to every open terminal the moment it is changed —
+             renderer/terminal-font.ts. The range matches config.ts's. -->
+        <div class="settings-field">
+          <label for="settings-terminal-font-size">font size</label>
+          <input id="settings-terminal-font-size" type="number" min="8" max="32" step="1" />
+        </div>
+        <div class="settings-note">In pixels, from 8 to 32. ⌘+ / ⌘- / ⌘0 (Ctrl+Shift+= / - / 0 on Linux) zoom every terminal for this session without changing it.</div>
+      </section>
+
       <section class="settings-section" id="settings-section-browser">
-        <div class="lbl">BROWSER</div>
+        <div class="lbl">Browser</div>
         <!-- A page's window.open popup — a sign-in window, a Meet window —
              opens as a real window that can still talk to the page that
              opened it. Off, popups open as ordinary tabs instead, which
@@ -847,6 +1056,17 @@
             <span class="settings-switch-track" aria-hidden="true"></span>
           </span>
         </div>
+        <!-- Where a URL clicked in a terminal opens — a Workspace terminal tab
+             or an agent Session. On, as a Workspace tab in that terminal's
+             project; off, in the system's default browser. -->
+        <div class="settings-field">
+          <label for="settings-terminal-links-internal">open terminal links in Jarvis</label>
+          <span class="settings-switch">
+            <input id="settings-terminal-links-internal" type="checkbox" />
+            <span class="settings-switch-track" aria-hidden="true"></span>
+          </span>
+        </div>
+        <div class="settings-note">Off, a link clicked in a terminal opens in your system browser instead of a Workspace tab.</div>
         <div class="settings-field">
           <label for="settings-browser-homepage">default page</label>
           <input id="settings-browser-homepage" type="text" class="mono" autocomplete="off" placeholder="https://example.com" />
@@ -855,13 +1075,13 @@
       </section>
 
       <section class="settings-section" id="settings-section-whisper">
-        <div class="lbl">WHISPER</div>
+        <div class="lbl">Whisper</div>
         <div class="settings-field">
-          <label for="settings-whisper-binary">binary path</label>
+          <label for="settings-whisper-binary">whisper binary</label>
           <input id="settings-whisper-binary" type="text" class="mono" autocomplete="off" />
         </div>
         <div class="settings-field">
-          <label for="settings-whisper-model">model path</label>
+          <label for="settings-whisper-model">model file</label>
           <input id="settings-whisper-model" type="text" class="mono" autocomplete="off" />
         </div>
       </section>
@@ -969,6 +1189,36 @@
           <canvas id="settings-remote-web-qr" class="settings-remote-pair-qr" aria-hidden="true"></canvas>
           <div id="settings-remote-web-qr-note" class="settings-note"></div>
         </div>
+        <!-- Tailscale access. Unlike the switches above, this one acts at once
+             rather than with Save (settings.ts, tailnet-switch.ts); its state
+             line comes from the bridge's own status. -->
+        <div class="settings-field">
+          <!-- biome-ignore lint/a11y/noLabelWithoutControl: bilingual text is set by settings.ts (renderRemote), not baked into markup -->
+          <label id="settings-remote-tailnet-label" for="settings-remote-tailnet"></label>
+          <span class="settings-switch">
+            <input id="settings-remote-tailnet" type="checkbox" />
+            <span class="settings-switch-track" aria-hidden="true"></span>
+          </span>
+        </div>
+        <div id="settings-remote-tailnet-note" class="settings-note"></div>
+        <div id="settings-remote-tailnet-state" class="settings-note"></div>
+        <div id="settings-remote-tailnet-background" class="settings-note settings-note--warning" hidden></div>
+        <div id="settings-remote-tailnet-confirm" hidden>
+          <div id="settings-remote-tailnet-confirm-text" class="settings-note settings-note--warning"></div>
+          <button id="settings-remote-tailnet-confirm-yes" class="settings-add" type="button"></button>
+          <button id="settings-remote-tailnet-confirm-no" class="settings-add" type="button"></button>
+        </div>
+        <div id="settings-remote-tailnet-result" class="settings-note settings-note--warning" hidden></div>
+        <div id="settings-remote-tailnet-command" class="mono settings-remote-pair-code" dir="ltr" hidden></div>
+        <div class="settings-field">
+          <!-- biome-ignore lint/a11y/noLabelWithoutControl: bilingual text is set by settings.ts (renderRemote), not baked into markup -->
+          <label id="settings-remote-tailnet-relay-label" for="settings-remote-tailnet-relay"></label>
+          <span class="settings-switch">
+            <input id="settings-remote-tailnet-relay" type="checkbox" />
+            <span class="settings-switch-track" aria-hidden="true"></span>
+          </span>
+        </div>
+        <div id="settings-remote-tailnet-relay-note" class="settings-note"></div>
         <div id="settings-remote-problem" class="settings-note settings-note--warning" hidden></div>
         <div class="settings-section-head">
           <div id="settings-remote-pair-title" class="lbl"></div>

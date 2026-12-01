@@ -4,8 +4,15 @@ import { homedir } from "node:os";
 import { isIP } from "node:net";
 import { isAbsolute, join, normalize, sep } from "node:path";
 import { parse } from "yaml";
-import { DEFAULT_GREETING } from "@jarvis/core";
-import type { AgentConfig, ProviderVendor, RegistryConfig, RoutingRule } from "@jarvis/core";
+import { DEFAULT_IMPORT_WINDOW_DAYS, parseSessions } from "./sessions-config.js";
+import { DEFAULT_GREETING, DEFAULT_REVIEWS_CONFIG } from "@jarvis/core";
+import type {
+  AgentConfig,
+  ProviderVendor,
+  RegistryConfig,
+  ReviewsConfig,
+  RoutingRule,
+} from "@jarvis/core";
 import type {
   BrainConfig,
   ChatConfig,
@@ -19,6 +26,12 @@ import type {
 } from "@jarvis/platform";
 import { DB_GATE_ENGINES, isChatDriver } from "@jarvis/platform";
 import { PERSONAL_PROJECT } from "./personal.js";
+import { isAwakeMode } from "./keep-awake.js";
+import {
+  isTerminalFontSize,
+  TERMINAL_FONT_SIZE_MAX,
+  TERMINAL_FONT_SIZE_MIN,
+} from "./terminal-font-size.js";
 
 export function providerAgentListsEqual(
   left: readonly AgentConfig[],
@@ -96,6 +109,11 @@ export type TerminalConfig = {
   /** A command that finishes after this many seconds with its pane
    *  unfocused raises a notification. 0 disables it. */
   notifyAfterSeconds: number;
+  /** The terminal's font size in pixels, between TERMINAL_FONT_SIZE_MIN and
+   *  TERMINAL_FONT_SIZE_MAX. Unlike the rest of this section it applies
+   *  live: the renderer re-fits every open pane on save. ⌘+/⌘-/⌘0 zoom
+   *  around it for the session without changing what is saved. */
+  fontSize: number;
 };
 
 /**
@@ -134,6 +152,12 @@ export type BrowserConfig = {
    *  that needs the popup to report back to its opener. Links with
    *  target=_blank open as tabs either way. */
   allowPopups: boolean;
+  /** Where a URL clicked in a terminal (a Workspace terminal tab or an agent
+   *  Session) opens. On, it opens as an ordinary Workspace tab in that
+   *  terminal's project — what Jarvis always did. Off, it is handed to the
+   *  system's default browser instead, through the same scheme and length
+   *  gate plan links use (http, https and mailto only). */
+  openTerminalLinksInternally: boolean;
   /** What a new Workspace tab opens instead of the built-in blank/search
    *  page, when set. http(s) only — a `jarvis:` or `file:` page (or
    *  anything else `new URL` cannot parse) is refused at parse time rather
@@ -172,6 +196,9 @@ export type DaemonConfig = { enabled: boolean };
  *
  * Milestone 3 only parses and edits this. Nothing listens yet.
  */
+/** A Tailscale TCP forward's form: `target` is its `host:port`. */
+export type ReplacedForward = { target: string; proxyProtocol?: number; terminateTls?: boolean };
+
 export type RemoteConfig = {
   enabled: boolean;
   /** An IP literal, never a hostname: a hostname is a DNS lookup in a
@@ -190,6 +217,16 @@ export type RemoteConfig = {
   /** Phase 1: the browser client's own listener, off by default. `port`
    *  absent means the bridge port + 1 — see `effectiveWebPort`. */
   web: { enabled: boolean; port?: number };
+  /** Controlling other Jarvis machines over Tailscale, off by default.
+   *  `replacedForwards`, by port: what an enable replaced, for the disable to
+   *  put back. `bindBeforeEnable`: `bindAddress` before the first enable, the
+   *  same. Written only by the switch (tailnet-switch.ts). */
+  tailnet: {
+    enabled: boolean;
+    relay: boolean;
+    replacedForwards?: Record<string, ReplacedForward>;
+    bindBeforeEnable?: string;
+  };
   /** 0 = never; otherwise the bridge turns itself off after this long idle. */
   idleDisableMinutes: number;
 };
@@ -241,7 +278,12 @@ export type JarvisConfig = {
   /** How the transcript importer behaves. Absent from jarvis.yaml for
    *  everyone until they want to change it — the defaults are the whole
    *  point of the section. */
-  sessions: { importWindowDays: number };
+  sessions: {
+    importWindowDays: number;
+    /** When a session gets a git worktree of its own — see
+     *  OrchestratorOptions.worktrees. Absent is off. */
+    worktrees?: "parallel" | "always";
+  };
   /** The `remote:` section. Absent from jarvis.yaml for everyone who has
    *  never turned it on — see RemoteConfig. */
   remote: RemoteConfig;
@@ -261,6 +303,14 @@ export type JarvisConfig = {
     /** Opt in to installing the room guard into the default ~/.claude (global hooks). */
     allowGuardInDefaultClaudeDir?: boolean;
   };
+  /** The `reviews:` section (PR comments into terminal sessions). Always
+   *  set by parseConfig; optional only because Settings drafts from an
+   *  older renderer reach toRawConfig without it. */
+  reviews?: ReviewsConfig;
+  /** The `awake:` section (keep the screen on and the machine running —
+   *  keep-awake.ts). Always set by parseConfig; optional for the reason
+   *  `reviews` is. */
+  awake?: AwakeConfig;
   // Beside jarvis.yaml itself, not user-configurable — see the note on
   // defaultSessionsDbPath().
   sessionsDbPath: string;
@@ -319,15 +369,6 @@ const DEFAULT_PIPER_ARABIC_MODEL = join(homedir(), ".config/jarvis/voices/ar_JO-
 // sessions inherit hooks and skills from their cwd, so this must never
 // default to the repo or to `process.cwd()`.
 const DEFAULT_BRAIN_CWD = join(homedir(), ".config/jarvis/brain");
-
-/**
- * How far back the transcript backfill reaches, by file mtime.
- *
- * 30 days was 90 of the 125 transcripts on the machine this was designed
- * against, and 90 days was all of them — generous without being unbounded
- * on a machine with years of history.
- */
-const DEFAULT_IMPORT_WINDOW_DAYS = 30;
 
 const DEFAULT_WHISPER_BINARY_PATH = "~/.voicemode/services/whisper/build/bin/whisper-cli";
 // large-v3-turbo, not base: synthesised-speech testing of the spec's own
@@ -432,6 +473,8 @@ export function parseConfig(raw: unknown): JarvisConfig {
     remote,
     daemon,
     ...parseCollab(root["collab"]),
+    reviews: parseReviews(root["reviews"]),
+    awake: parseAwake(root["awake"]),
     sessionsDbPath: defaultSessionsDbPath(),
   };
 }
@@ -777,30 +820,10 @@ function parseRouting(rawRouting: unknown): RoutingRule[] {
   });
 }
 
-function parseSessions(rawSessions: unknown): { importWindowDays: number } {
-  if (rawSessions === undefined) {
-    return { importWindowDays: DEFAULT_IMPORT_WINDOW_DAYS };
-  }
-  if (typeof rawSessions !== "object" || rawSessions === null || Array.isArray(rawSessions)) {
-    throw new Error("Config `sessions` must be an object");
-  }
-  const sessions = rawSessions as Record<string, unknown>;
-  const window = sessions["importWindowDays"];
-  if (window === undefined) {
-    return { importWindowDays: DEFAULT_IMPORT_WINDOW_DAYS };
-  }
-  // Rejected rather than clamped: a window of zero or a string imports
-  // nothing, and silently reads as a bug in the importer rather than in
-  // the config line that caused it.
-  if (typeof window !== "number" || !Number.isFinite(window) || window <= 0) {
-    throw new Error("Config `sessions.importWindowDays` must be a positive number");
-  }
-  return { importWindowDays: window };
-}
-
 /** The `browser:` section as it stands with nothing in jarvis.yaml. */
 export const DEFAULT_BROWSER: BrowserConfig = {
   allowPopups: true,
+  openTerminalLinksInternally: true,
 };
 
 function parseBrowser(rawBrowser: unknown): BrowserConfig {
@@ -812,6 +835,13 @@ function parseBrowser(rawBrowser: unknown): BrowserConfig {
   const allowPopups = section["allowPopups"];
   if (allowPopups !== undefined && typeof allowPopups !== "boolean") {
     throw new Error("Config `browser.allowPopups` must be a boolean");
+  }
+  const openTerminalLinksInternally = section["openTerminalLinksInternally"];
+  if (
+    openTerminalLinksInternally !== undefined &&
+    typeof openTerminalLinksInternally !== "boolean"
+  ) {
+    throw new Error("Config `browser.openTerminalLinksInternally` must be a boolean");
   }
   const rawHomePage = section["homePage"];
   if (
@@ -837,6 +867,8 @@ function parseBrowser(rawBrowser: unknown): BrowserConfig {
   }
   return {
     allowPopups: allowPopups ?? DEFAULT_BROWSER.allowPopups,
+    openTerminalLinksInternally:
+      openTerminalLinksInternally ?? DEFAULT_BROWSER.openTerminalLinksInternally,
     ...(rawHomePage === undefined ? {} : { homePage: rawHomePage }),
   };
 }
@@ -852,6 +884,7 @@ export const DEFAULT_REMOTE: RemoteConfig = {
   tls: {},
   push: { enabled: false, includeProjectNames: false },
   web: { enabled: false },
+  tailnet: { enabled: false, relay: false },
   idleDisableMinutes: 0,
 };
 
@@ -874,6 +907,7 @@ function parseRemote(rawRemote: unknown): RemoteConfig {
     tls: {},
     push: { ...DEFAULT_REMOTE.push },
     web: { ...DEFAULT_REMOTE.web },
+    tailnet: { ...DEFAULT_REMOTE.tailnet },
   });
   if (rawRemote === undefined || rawRemote === null) return defaults();
   if (typeof rawRemote !== "object" || Array.isArray(rawRemote)) {
@@ -929,6 +963,7 @@ function parseRemote(rawRemote: unknown): RemoteConfig {
     tls: parseRemoteTls(remote["tls"]),
     push: parseRemotePush(remote["push"]),
     web: parseRemoteWeb(remote["web"], bridgePort),
+    tailnet: parseRemoteTailnet(remote["tailnet"]),
     idleDisableMinutes: typeof idle === "number" ? idle : DEFAULT_REMOTE.idleDisableMinutes,
   };
 }
@@ -964,6 +999,163 @@ function parseRemoteTls(rawTls: unknown): RemoteConfig["tls"] {
 /** The `daemon:` section as it stands with nothing in jarvis.yaml. */
 export const DEFAULT_DAEMON: DaemonConfig = { enabled: false };
 
+const REVIEW_REPO = /^[\w.-]+\/[\w.-]+$/;
+
+function reviewsBoolean(value: unknown, key: string, fallback: boolean): boolean {
+  if (value === undefined) return fallback;
+  if (typeof value !== "boolean")
+    throw new Error(`Config \`reviews.${key}\` must be true or false`);
+  return value;
+}
+
+function reviewsWhole(
+  value: unknown,
+  key: string,
+  min: number,
+  max: number,
+  fallback: number,
+): number {
+  if (value === undefined) return fallback;
+  if (typeof value !== "number" || !Number.isInteger(value) || value < min || value > max) {
+    throw new Error(`Config \`reviews.${key}\` must be a whole number from ${min} to ${max}`);
+  }
+  return value;
+}
+
+/**
+ * The `reviews:` section. Absent or null is every default
+ * (DEFAULT_REVIEWS_CONFIG, @jarvis/core); each key is optional and keeps
+ * its default when left out. A fresh object every time — never the shared
+ * default, whose nested `repos`/`notify` a caller could otherwise mutate.
+ */
+export function parseReviews(raw: unknown): ReviewsConfig {
+  const defaults = DEFAULT_REVIEWS_CONFIG;
+  const fresh: ReviewsConfig = {
+    ...defaults,
+    repos: { ...defaults.repos },
+    authors: [...defaults.authors],
+    notify: { ...defaults.notify },
+  };
+  if (raw === undefined || raw === null) return fresh;
+  if (typeof raw !== "object" || Array.isArray(raw)) {
+    throw new Error("Config `reviews` must be an object");
+  }
+  const section = raw as Record<string, unknown>;
+
+  const repos: Record<string, boolean> = fresh.repos;
+  const rawRepos = section["repos"];
+  if (rawRepos !== undefined) {
+    if (typeof rawRepos !== "object" || rawRepos === null || Array.isArray(rawRepos)) {
+      throw new Error("Config `reviews.repos` must be an object");
+    }
+    for (const [repo, enabled] of Object.entries(rawRepos)) {
+      if (!REVIEW_REPO.test(repo)) {
+        throw new Error("Config `reviews.repos` keys must look like owner/name");
+      }
+      if (typeof enabled !== "boolean") {
+        throw new Error(`Config \`reviews.repos.${repo}\` must be true or false`);
+      }
+      repos[repo] = enabled;
+    }
+  }
+
+  const rawAuthors = section["authors"];
+  let authors = fresh.authors;
+  if (rawAuthors !== undefined) {
+    if (!Array.isArray(rawAuthors) || !rawAuthors.every((a) => typeof a === "string")) {
+      throw new Error("Config `reviews.authors` must be an array of strings");
+    }
+    authors = [...(rawAuthors as string[])];
+  }
+
+  const rawRequire = section["requireText"];
+  if (rawRequire !== undefined && typeof rawRequire !== "string") {
+    throw new Error("Config `reviews.requireText` must be a string");
+  }
+
+  const rawNotify = section["notify"];
+  let notify = fresh.notify;
+  if (rawNotify !== undefined && rawNotify !== null) {
+    if (typeof rawNotify !== "object" || Array.isArray(rawNotify)) {
+      throw new Error("Config `reviews.notify` must be an object");
+    }
+    const n = rawNotify as Record<string, unknown>;
+    notify = {
+      comment: reviewsBoolean(n["comment"], "notify.comment", defaults.notify.comment),
+      queued: reviewsBoolean(n["queued"], "notify.queued", defaults.notify.queued),
+      requested: reviewsBoolean(n["requested"], "notify.requested", defaults.notify.requested),
+    };
+  }
+
+  return {
+    enabled: reviewsBoolean(section["enabled"], "enabled", defaults.enabled),
+    intervalSeconds: reviewsWhole(
+      section["intervalSeconds"],
+      "intervalSeconds",
+      15,
+      86_400,
+      defaults.intervalSeconds,
+    ),
+    repos,
+    authors,
+    requireText: typeof rawRequire === "string" ? rawRequire : defaults.requireText,
+    ignoreBots: reviewsBoolean(section["ignoreBots"], "ignoreBots", defaults.ignoreBots),
+    autoLink: reviewsBoolean(section["autoLink"], "autoLink", defaults.autoLink),
+    batchSeconds: reviewsWhole(
+      section["batchSeconds"],
+      "batchSeconds",
+      0,
+      3_600,
+      defaults.batchSeconds,
+    ),
+    notify,
+  };
+}
+
+/** When Jarvis holds the OS stay-awake: never, always while it runs, or
+ *  only while a Terminal pane has an agent in its foreground. */
+export type AwakeMode = "off" | "on" | "agents";
+
+export type AwakeConfig = {
+  mode: AwakeMode;
+  /** The opt-in fallback: press Shift after `idleSeconds` of no input,
+   *  while the stay-awake is wanted (macOS only). */
+  simulateInput: boolean;
+  /** The fallback's idle threshold, AWAKE_IDLE_MIN..AWAKE_IDLE_MAX. */
+  idleSeconds: number;
+};
+
+export const AWAKE_IDLE_MIN = 60;
+export const AWAKE_IDLE_MAX = 3600;
+export const DEFAULT_AWAKE: AwakeConfig = { mode: "off", simulateInput: false, idleSeconds: 240 };
+
+/** A threshold rounded and pulled into range — never refused for being
+ *  out of it, only for not being a number. */
+export function clampAwakeIdle(value: number): number {
+  return Math.min(AWAKE_IDLE_MAX, Math.max(AWAKE_IDLE_MIN, Math.round(value)));
+}
+
+/** The `awake:` section. Absent or null is DEFAULT_AWAKE; each key is
+ *  optional. A fresh object every time. */
+export function parseAwake(raw: unknown): AwakeConfig {
+  if (raw === undefined || raw === null) return { ...DEFAULT_AWAKE };
+  if (typeof raw !== "object" || Array.isArray(raw)) {
+    throw new Error("Config `awake` must be an object");
+  }
+  const section = raw as Record<string, unknown>;
+  const mode = section["mode"] ?? DEFAULT_AWAKE.mode;
+  if (!isAwakeMode(mode)) throw new Error("Config `awake.mode` must be off, on or agents");
+  const simulateInput = section["simulateInput"] ?? DEFAULT_AWAKE.simulateInput;
+  if (typeof simulateInput !== "boolean") {
+    throw new Error("Config `awake.simulateInput` must be true or false");
+  }
+  const idle = section["idleSeconds"] ?? DEFAULT_AWAKE.idleSeconds;
+  if (typeof idle !== "number" || !Number.isFinite(idle)) {
+    throw new Error("Config `awake.idleSeconds` must be a number");
+  }
+  return { mode, simulateInput, idleSeconds: clampAwakeIdle(idle) };
+}
+
 /** In the style of parseRemotePush: absent or null is the default, anything
  *  but an object is refused, and `enabled` must be a real boolean. */
 export function parseDaemon(rawDaemon: unknown): DaemonConfig {
@@ -994,6 +1186,79 @@ function parseRemotePush(rawPush: unknown): RemoteConfig["push"] {
     return value;
   };
   return { enabled: flag("enabled"), includeProjectNames: flag("includeProjectNames") };
+}
+
+export function parseRemoteTailnet(rawTailnet: unknown): RemoteConfig["tailnet"] {
+  if (rawTailnet === undefined || rawTailnet === null) return { ...DEFAULT_REMOTE.tailnet };
+  if (typeof rawTailnet !== "object" || Array.isArray(rawTailnet)) {
+    throw new Error("Config `remote.tailnet` must be an object");
+  }
+  const tailnet = rawTailnet as Record<string, unknown>;
+  const flag = (key: "enabled" | "relay"): boolean => {
+    const value = tailnet[key];
+    if (value === undefined) return DEFAULT_REMOTE.tailnet[key];
+    if (typeof value !== "boolean") {
+      throw new Error(`Config \`remote.tailnet.${key}\` must be true or false`);
+    }
+    return value;
+  };
+  const replacedForwards = parseReplacedForwards(tailnet["replacedForwards"]);
+  // The switch's own bookkeeping, like `replacedForwards`: a damaged record
+  // reads as none, so a disable leaves the bind alone.
+  const bindBeforeEnable = tailnet["bindBeforeEnable"];
+  return {
+    enabled: flag("enabled"),
+    relay: flag("relay"),
+    ...(replacedForwards === undefined ? {} : { replacedForwards }),
+    ...(typeof bindBeforeEnable === "string" && isIP(bindBeforeEnable) !== 0
+      ? { bindBeforeEnable }
+      : {}),
+  };
+}
+
+/** Never throws, unlike the rest of this section: it is the switch's own
+ *  bookkeeping, and a damaged record must not stop Jarvis loading. A port whose
+ *  entry cannot be read has no record, so a disable removes its forward. */
+function parseReplacedForwards(raw: unknown): Record<string, ReplacedForward> | undefined {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return undefined;
+  const entries = Object.entries(raw).flatMap(([port, value]) => {
+    const forward = parseReplacedForward(port, value);
+    return forward === undefined ? [] : [[port, forward] as const];
+  });
+  return entries.length === 0 ? undefined : Object.fromEntries(entries);
+}
+
+/** A hostname, an IPv4 or a bracketed IPv6, with a port in 1-65535. Strict, as
+ *  a target is shown as a command for the user to run, and comes from a file. */
+function isForwardTarget(target: string): boolean {
+  const match = /^(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+):(\d{1,5})$/.exec(target);
+  if (match === null) return false;
+  const host = match[1] as string;
+  const port = Number(match[2]);
+  if (port < 1 || port > 65535) return false;
+  if (host.startsWith("[")) return isIP(host.slice(1, -1)) === 6;
+  if (/^[\d.]+$/.test(host)) return isIP(host) === 4;
+  return /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*$/.test(
+    host,
+  );
+}
+
+function parseReplacedForward(port: string, raw: unknown): ReplacedForward | undefined {
+  const number = /^\d+$/.test(port) ? Number(port) : 0;
+  if (number < 1 || number > 65535) return undefined;
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return undefined;
+  const { target, proxyProtocol, terminateTls } = raw as Record<string, unknown>;
+  if (typeof target !== "string" || !isForwardTarget(target)) return undefined;
+  if (proxyProtocol !== undefined) {
+    if (typeof proxyProtocol !== "number" || !Number.isInteger(proxyProtocol)) return undefined;
+    if (proxyProtocol < 1) return undefined;
+  }
+  if (terminateTls !== undefined && typeof terminateTls !== "boolean") return undefined;
+  return {
+    target,
+    ...(proxyProtocol === undefined ? {} : { proxyProtocol }),
+    ...(terminateTls === true ? { terminateTls } : {}),
+  };
 }
 
 /**
@@ -1489,7 +1754,10 @@ export const DEFAULT_TERMINAL: TerminalConfig = {
   },
   blocks: { enabled: true, inputEditor: true },
   notifyAfterSeconds: 30,
+  fontSize: 12,
 };
+
+export { TERMINAL_FONT_SIZE_MAX, TERMINAL_FONT_SIZE_MIN };
 
 /** The same, for `sessions:`. */
 export const DEFAULT_SESSIONS: JarvisConfig["sessions"] = {
@@ -1519,6 +1787,7 @@ function parseTerminal(rawTerminal: unknown): TerminalConfig {
       terminal["notifyAfterSeconds"],
       defaults.notifyAfterSeconds,
     ),
+    fontSize: parseFontSize(terminal["fontSize"], defaults.fontSize),
   };
 }
 
@@ -1581,6 +1850,16 @@ function parseNotifyAfterSeconds(rawValue: unknown, fallback: number): number {
   if (rawValue === undefined) return fallback;
   if (typeof rawValue !== "number" || !Number.isFinite(rawValue) || rawValue < 0) {
     throw new Error("Config `terminal.notifyAfterSeconds` must be a number of seconds, or 0");
+  }
+  return rawValue;
+}
+
+function parseFontSize(rawValue: unknown, fallback: number): number {
+  if (rawValue === undefined) return fallback;
+  if (!isTerminalFontSize(rawValue)) {
+    throw new Error(
+      `Config \`terminal.fontSize\` must be a whole number from ${TERMINAL_FONT_SIZE_MIN} to ${TERMINAL_FONT_SIZE_MAX}`,
+    );
   }
   return rawValue;
 }

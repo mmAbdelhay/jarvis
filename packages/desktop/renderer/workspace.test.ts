@@ -13,10 +13,13 @@ import { FakeFitAddon, FakeTerminal } from "./terminal-double.js";
 vi.mock("./vendor/xterm.mjs", () => ({ Terminal: FakeTerminal }));
 vi.mock("./vendor/addon-fit.mjs", () => ({ FitAddon: FakeFitAddon }));
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
+import { setPoppedTabs } from "./popped.js";
 import {
+  focusTerminalPane,
   initWorkspace,
   renderWorkspace,
   reportWorkspaceBounds,
+  restoreWorkspaceViews,
   setBrowserSnapshot,
 } from "./workspace.js";
 
@@ -164,6 +167,8 @@ function harness(): Recorded[] {
       devToolsHooks.closed = cb;
     },
     tabMenu: record("tabMenu"),
+    popoutFocus: record("popoutFocus"),
+    popoutReturn: record("popoutReturn"),
     onTabRename: (cb: (tabId: string) => void) => {
       tabMenuHooks.rename = cb;
     },
@@ -229,6 +234,14 @@ function harness(): Recorded[] {
     resizeTerminal: record("resizeTerminal"),
     onTerminalData: () => {},
     onTerminalExit: () => {},
+    onTerminalLayout: () => {},
+    // Task 8: workspace-terminal.ts's initWorkspaceTerminals subscribes to
+    // both unconditionally, so the module import throws without them even
+    // in a test that never opens a terminal tab's plan panel.
+    onTabPlans: () => {},
+    onPlansChanged: () => {},
+    plansList: () => Promise.resolve({ session: undefined, planMode: [], repo: [] }),
+    plansOpenLink: () => Promise.resolve(),
     listBookmarks: () => Promise.resolve({ ok: true, value: [] }),
     addBookmark: (...args: unknown[]) => {
       calls.push({ call: "addBookmark", args });
@@ -446,6 +459,30 @@ describe("workspace chrome", () => {
     expect(select.value).toBe("storefront");
   });
 
+  it("goes to a terminal pane's tab, split key or not, and shows the Workspace", () => {
+    renderWorkspace({
+      tabs: [
+        tab({ project: "acme" }),
+        tab({ id: "tab-2", project: "storefront", kind: "terminal", url: "" }),
+      ],
+      activeTabId: "tab-1",
+    });
+    let navigated = 0;
+    document.getElementById("nav-workspace")?.addEventListener("click", () => (navigated += 1));
+
+    expect(focusTerminalPane("tab-2:p1")).toBe(true);
+
+    expect(calls).toContainEqual({ call: "activateTab", args: ["tab-2"] });
+    expect(navigated).toBe(1);
+  });
+
+  it("reports false, touching nothing, for a pane whose tab is no longer open", () => {
+    renderWorkspace({ tabs: [tab({ project: "acme" })], activeTabId: "tab-1" });
+
+    expect(focusTerminalPane("tab-9")).toBe(false);
+    expect(calls.some((entry) => entry.call === "activateTab")).toBe(false);
+  });
+
   it("collapses a non-selected project's tabs into one labeled, counted pill", () => {
     renderWorkspace({
       tabs: [
@@ -535,6 +572,28 @@ describe("workspace chrome", () => {
     await flush();
 
     expect(calls.some((entry) => entry.call === "hideAllTabs")).toBe(true);
+    expect(calls.some((entry) => entry.call === "activateTab")).toBe(false);
+  });
+
+  it("brings the selected project's active page back after another machine was shown", () => {
+    renderWorkspace({ tabs: [tab({ project: "acme" })], activeTabId: "tab-1" });
+    calls.length = 0;
+
+    restoreWorkspaceViews();
+
+    expect(calls).toContainEqual({ call: "activateTab", args: ["tab-1"] });
+  });
+
+  it("leaves the pages hidden when the active tab belongs to another project", async () => {
+    renderWorkspace({ tabs: [tab({ project: "acme" })], activeTabId: "tab-1" });
+    const select = document.getElementById("workspace-project") as HTMLSelectElement;
+    select.value = "storefront";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    await flush();
+    calls.length = 0;
+
+    restoreWorkspaceViews();
+
     expect(calls.some((entry) => entry.call === "activateTab")).toBe(false);
   });
 
@@ -733,7 +792,11 @@ describe("workspace chrome", () => {
   // NEW_TAB_URL, through the same openTab call "+" always used — no new
   // channel, just a different string.
   it("opens the configured home page instead of the built-in one, once set", () => {
-    setBrowserSnapshot({ allowPopups: true, homePage: "https://intranet.example.com/" });
+    setBrowserSnapshot({
+      allowPopups: true,
+      openTerminalLinksInternally: true,
+      homePage: "https://intranet.example.com/",
+    });
     renderWorkspace({ tabs: [], activeTabId: undefined });
 
     document.getElementById("workspace-new-tab")?.click();
@@ -745,7 +808,7 @@ describe("workspace chrome", () => {
   });
 
   it("falls back to the built-in new-tab page with no home page configured", () => {
-    setBrowserSnapshot({ allowPopups: true });
+    setBrowserSnapshot({ allowPopups: true, openTerminalLinksInternally: true });
     renderWorkspace({ tabs: [], activeTabId: undefined });
 
     document.getElementById("workspace-new-tab")?.click();
@@ -3574,3 +3637,83 @@ function $(id: string): HTMLElement {
   if (element === null) throw new Error(`no #${id}`);
   return element;
 }
+
+describe("a tab shown in another window", () => {
+  let calls: Recorded[];
+
+  beforeEach(() => {
+    setPoppedTabs([]);
+    calls = harness();
+    initWorkspace(["acme", "storefront"]);
+  });
+
+  const placeholder = (): HTMLElement | null => document.getElementById("workspace-popped");
+  const state = (extra: Partial<WorkspaceState["tabs"][number]> = {}): WorkspaceState => ({
+    tabs: [tab({ customTitle: "Docs", ...extra }), tab({ id: "tab-2", title: "Other" })],
+    activeTabId: "tab-1",
+  });
+
+  it("shows a placeholder in its place, with the tab's name as text and the two ways back", () => {
+    setPoppedTabs(["tab-1"]);
+    renderWorkspace(state({ customTitle: "<img src=x onerror=alert(1)>" }));
+    const card = placeholder();
+    expect(card?.hidden).toBe(false);
+    expect(card?.textContent).toContain(MESSAGES.popoutPlaceholderTitle(PRIMARY_LANGUAGE));
+    expect(card?.textContent).toContain("<img src=x onerror=alert(1)>");
+    expect(card?.querySelector("img")).toBeNull();
+    const [show, back] = [...(card?.querySelectorAll("button") ?? [])];
+    expect(show?.textContent).toBe(MESSAGES.popoutShowWindow(PRIMARY_LANGUAGE));
+    expect(back?.textContent).toBe(MESSAGES.popoutBringBack(PRIMARY_LANGUAGE));
+    expect(document.getElementById("workspace-page")?.hidden).toBe(true);
+    expect(document.getElementById("workspace-stage")?.hidden).toBe(true);
+  });
+
+  it("is not there for a tab that is not popped, nor while another tab is active", () => {
+    renderWorkspace(state());
+    expect(placeholder()?.hidden ?? true).toBe(true);
+    setPoppedTabs(["tab-2"]);
+    renderWorkspace(state());
+    expect(placeholder()?.hidden ?? true).toBe(true);
+    expect(document.getElementById("workspace-page")?.hidden).toBe(false);
+  });
+
+  it("shows the window or brings the tab back, by the tab's own id", () => {
+    setPoppedTabs(["tab-1"]);
+    renderWorkspace(state());
+    const [show, back] = [...(placeholder()?.querySelectorAll("button") ?? [])];
+    show?.click();
+    back?.click();
+    expect(calls.filter((c) => c.call === "popoutFocus").map((c) => c.args)).toEqual([["tab-1"]]);
+    expect(calls.filter((c) => c.call === "popoutReturn").map((c) => c.args)).toEqual([["tab-1"]]);
+  });
+
+  it("follows the host: the placeholder goes when the tab comes back, with no new state", () => {
+    renderWorkspace(state());
+    setPoppedTabs(["tab-1"]);
+    expect(placeholder()?.hidden).toBe(false);
+    setPoppedTabs([]);
+    expect(placeholder()?.hidden).toBe(true);
+    expect(document.getElementById("workspace-page")?.hidden).toBe(false);
+  });
+
+  it("marks the chip, in words as well as a mark", () => {
+    setPoppedTabs(["tab-1"]);
+    renderWorkspace(state());
+    const [first, second] = [
+      ...document.querySelectorAll<HTMLElement>("#workspace-tabs .workspace-tab"),
+    ];
+    expect(first?.classList.contains("workspace-tab--popped")).toBe(true);
+    expect(first?.querySelector(".workspace-tab-window")?.getAttribute("title")).toBe(
+      MESSAGES.popoutTabMark(PRIMARY_LANGUAGE),
+    );
+    expect(second?.classList.contains("workspace-tab--popped")).toBe(false);
+    expect(second?.querySelector(".workspace-tab-window")?.hasAttribute("hidden")).toBe(true);
+  });
+
+  it("does not strip the chrome for a full-screen page that is in another window", () => {
+    setPoppedTabs(["tab-1"]);
+    renderWorkspace(state({ pageFullscreen: true }));
+    expect(document.body.classList.contains("page-fullscreen")).toBe(false);
+    document.body.classList.remove("page-fullscreen");
+  });
+});

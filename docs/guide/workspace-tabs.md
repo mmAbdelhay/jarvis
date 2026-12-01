@@ -327,8 +327,10 @@ Scrollback survives switching tabs; closing the tab kills the shell.
 
 **Shift+Enter** sends ESC+CR rather than a bare carriage return, which is what
 makes it mean *newline* to Claude Code and every other agent UI. **⌘F** finds,
-**⌘C** copies the selection, **⌘V** pastes, **⌘K** clears. Ctrl chords are left
-alone — those are real control bytes a program may want.
+**⌘C** copies the selection, **⌘V** pastes, **⌘K** clears. **⌘+**, **⌘-** and
+**⌘0** make every terminal's font bigger, smaller, or back to the size in
+Settings → Terminal. Ctrl chords are left alone — those are real control
+bytes a program may want.
 
 ### Blocks
 
@@ -489,14 +491,173 @@ the project doesn't reopen the door. This is the feature's actual security
 boundary, not an incidental limit.
 
 It is dismissable from **⌘P → "Toggle file sidebar"** — there is no keyboard
-chord for it, only the palette entry. It does not watch the filesystem: the
-tree re-lists when the pane's directory changes, when you expand a folder,
-and on **⌘P → "Refresh file sidebar"**, and nothing else. So a file a command
-just created, deleted or renamed — a `git checkout` of a branch with
-different files — is not there until you refresh (expanded folders collapse
-when you do; a refresh is a fresh listing of the root). It cannot rename,
-delete, create or drag a file — it is a way to see and open, not a file
-manager.
+chord for it, only the palette entry.
+
+**It keeps itself current without watching the disk.** A recursive watch on
+a large repository costs more than a sidebar is worth, and behaves
+differently on every OS, so the tree re-reads instead: after every command
+(each prompt the shell draws), every few seconds while the sidebar is on
+screen, and on **⌘P → "Refresh file sidebar"**. A re-read keeps open folders
+open and leaves every row whose folder did not change exactly as it was, so
+nothing under the pointer jumps. A file an agent writes in another tab shows
+up within a few seconds; a `git checkout` shows up as soon as its prompt
+returns.
+
+**New file, New folder, Rename and Move to Trash.** Right-click a folder for
+all four, a file for the last two, or the empty space below the rows to
+create at the root; the two buttons beside the header create at the root
+too. A name is typed in place — **Enter** commits, **Escape** or clicking
+away cancels — and a rename preselects the name without its extension.
+Nothing is ever overwritten: a name that is already taken is refused, and
+says so under the tree. Move to Trash asks nothing, because it goes to the
+system trash and can be put back from there. The same boundary as listing
+applies to every one of them: the folder is checked against the project
+after symlinks are resolved, and a symlink is renamed or trashed as the
+link, never what it points to. These are desktop-only. A paired phone
+browses the same files from a terminal's **Files** button — folders open in
+place, and a file's path can be typed into the terminal — but cannot change
+them.
+
+### Chat view for an agent
+
+A Terminal pane that runs Claude Code, Copilot or Codex gets a **Chat | Term**
+switch in a header row (file sidebar toggle, the session's title, search, the
+switch). Term is the terminal as always; Chat is the same session as a
+conversation, so you should not need Term to work with an agent. Desktop only:
+the phone's chat view is unchanged.
+
+- **Reading.** Messages and tool calls in the order they happened. Edits and
+  shell commands are cards: a diff opens by itself when it is short, command
+  output shows its last six lines with *Show all*, and a note says when the
+  output was cut. Runs of reading and searching tools are one collapsed row
+  ("Read 2 files, searched once"). Tools show a neutral done or failed mark and
+  how long they took where the transcript has times; a tool with no recorded
+  result shows no mark. Code is highlighted and every code block, command and
+  message has **Copy**. Older history loads as you scroll up, and a reader who
+  has scrolled up is never moved; *Jump to latest* brings you back. **⌘F**
+  (Ctrl+F) searches the chat, loading older pages as it goes, with a Stop.
+- **Writing.** The box grows as you type; Enter sends, Shift+Enter is a new
+  line. Attach files with the **+** button, paste an image, or drop files on
+  the chat: a file with a path on disk is sent as that path, anything else
+  (a pasted image) is stored privately (25 MB at most, kept 7 days) and sent as
+  a path. Type `/` for every command the agent offers, with its description
+  (built-ins, your own commands and skills, and plugins; Codex skills also
+  after `$`), narrowing as you type; Enter or Tab on a part of a name fills it in,
+  Enter on a whole name sends it. A `/` after a space inside a message suggests
+  too. Type `@` for project files. Up and Down in an empty box walk through
+  earlier messages, and an unsent draft is kept for the pane. While the agent
+  works the button says **Queue** for an agent that queues messages (Claude
+  Code). If the agent's own input line already holds typed text, nothing is sent
+  and the chat says so.
+- **Limits and status line.** One quiet row under the box: on the left the
+  account and the git branch (the folder when there is no branch), on the right
+  each usage limit (Claude Code's session and weekly windows, Codex's 5-hour and
+  weekly windows, Copilot's plan) as a small meter and the percent used. From
+  80% used a limit turns amber and adds when it resets (screen readers hear
+  *High*), from 95% red (*Almost out*); every limit has the used percent and
+  reset time as its tooltip. Clicking a limit opens the side panel (a popover in
+  a narrow pane); in a narrow pane the account and branch go first, then the
+  meters, and the percents stay. The side panel, after To-do, Sub-agents and
+  Changed files, has **Usage limits**, **Context**, **Session** (account, folder,
+  branch, model) and a closed **Status line** with the agent's own rows as they
+  were drawn. Everything is read from what the pane shows and from Codex's
+  transcript, never guessed: what cannot be read is only in the raw rows, a
+  section with nothing to show is left out, and while a menu hides the screen
+  the last values stay, dimmed. The context reads the same everywhere (the
+  composer and the panel): the used percent from your Claude status line when it
+  shows one, else what is left until auto-compact, else the tokens used. Desktop
+  only.
+- **File icons.** Files and folders in the Terminal tab's file sidebar, the
+  chat's `@` list, changed files and attachments, and the Changes and Reviews
+  pages wear the Material icon of their name (the set VS Code uses), always on.
+- **Dictation.** The microphone button after the **+** (or **⌘⇧M**, Ctrl+Shift+M)
+  records what you say, shows the time with **Done** and **Cancel**, and puts the
+  words in the box at the caret, replacing a selection, for you to edit before
+  you send. It never sends by itself: Enter while recording is Done, Escape
+  cancels, and Send waits until the text is in. It needs `ffmpeg` and a whisper
+  model (Settings → Tools), records on the laptop only, keeps the recording just
+  long enough to transcribe it, and stops by itself after 5 minutes. The voice
+  hotkey and dictation share the one microphone, so one waits for the other.
+  A recording ends, and its words go to the box, when the chat is switched to
+  Term or the tab is left.
+- **Control.** **Stop** interrupts a working agent. Claude Code's **mode**
+  (Ask first, Accept edits, Plan, Auto) and **model** can be switched from the
+  box; Copilot and Codex open their own model menu. Controls a vendor does not
+  have are not shown.
+- **Questions.** A permission prompt or a numbered question the screen proves is
+  a card with one button per option. The question or plan the agent recorded is
+  shown beside it, read-only. A menu that can only be answered in the terminal,
+  or one with several choices, opens the terminal inside the card (*Hide
+  terminal* closes it); Escape and every key you type there go to the agent,
+  and Jarvis never types for you. The card closes when the menu is gone.
+- **Side panel.** To-do, sub-agents, changed files (click to open one in the
+  editor) and context left or used, for a pane at least 1000px wide. It can be
+  hidden, and that is remembered. In a narrower pane (a split) the same
+  sections are chips above the box that open in a popover.
+
+### The plan panel
+
+A plan, rendered and editable beside the terminal, with comments you can hand
+back to the agent in one message.
+
+**Where it opens.** When the tab's Claude Code session writes a plan in plan
+mode, the panel opens beside the pane on its own, without taking focus from
+the terminal. Close it and it stays closed for that tab, splits included.
+Toggle it from **⌘P → "Toggle plan panel"** or the tab's right-click menu.
+
+**What it can show.** The header's file name opens a picker with three groups:
+
+- **This session** — the plan the session's own transcript last pointed at.
+- **Plan mode · recent** — Claude Code's plan-mode scratch files, under
+  `~/.claude/plans` (or each agent's `configDir`).
+- **Repo · docs/superpowers** — specs and plans committed under the
+  project's `docs/superpowers/specs` and `docs/superpowers/plans`.
+
+Nothing else can be opened, from the desktop or a phone: every read and write
+is checked against those folders after symlinks are resolved, only `.md`
+files, and nothing over 1 MB. **Source** shows the raw markdown instead of the
+rendered view. A plan with a checklist (`- [ ]` / `- [x]` items) shows how far
+through it is in the header — "3/7 done" and a small meter — which moves as
+the agent ticks items off.
+
+**Editing a section.** Click a heading, paragraph, list or code block to edit
+it in place; **⌘S** writes back that section and nothing else, so the rest of
+the file keeps its exact bytes. If the file changed on disk while you were
+typing — the agent revised the plan, say — the save is refused and a notice
+keeps your text, rather than one edit silently overwriting the other. Remote
+images in a plan are never loaded, and links open only if they are `http`,
+`https` or `mailto`.
+
+**Comments.** Select text and press **Comment**, or use the **+** in a
+section's gutter to comment on the whole section. Each comment becomes a
+numbered pin in the gutter: amber while it is **queued**, in the accent colour once it
+is **sent**. A comment follows its section through edits — by the section's
+identity first, then by the text it quoted — and one whose section was
+removed is listed as **Section changed** rather than dropped. Click a pin to
+edit or delete its comment. Comments are kept in
+`~/.config/jarvis/plan-comments.json`, so they survive restarts.
+
+**Sending them.** The tray at the bottom counts what is queued.
+**Send to Claude** pastes every queued comment into the tab as one message,
+and submits it:
+
+```
+Comments on /Users/you/projects/acme/docs/superpowers/plans/arabic-voice.md:
+
+1. On "fuzzy-match the transcript against project keys": also match transliterations.
+
+2. On the section "Tests first": add a test for mixed scripts.
+
+Please update the plan to address these.
+```
+
+**Keep for later** folds the tray away and leaves them queued. The message is
+pasted as one bracketed paste with control bytes stripped, so nothing in a
+plan or a comment can act as a keystroke in the terminal.
+
+**On the phone.** The terminal screen has a **Plan** sheet with the same
+picker, comments, per-section editing and Send — the same files, the same
+checks, and the same comment store as the desktop.
 
 ### The command palette
 
@@ -592,3 +753,44 @@ See **[configuration](configuration.md)** for `historyPath` and
 
 A request builder over the project's own Bruno collections. See
 **[the API client](api-client.md)**.
+
+## A tab in its own window
+
+Right-click a tab and choose **Open in new window** to move it into a window of
+its own; **Return to main window** (or closing that window, or Cmd/Ctrl+W in it)
+puts it back. A web page, editor, database, cluster, chat or Terminal tab can go.
+The API client and Docker tabs stay in the main window for now.
+
+The tab keeps its place in the strip, marked, and selecting it in the main window
+shows a card with **Show window** and **Bring back here**. A Terminal keeps its
+shells, its split layout and any text typed in its command editor but not yet sent;
+its pane in the main window is rebuilt from the shell's own backlog when it comes
+back. Closing the tab closes its window; quitting or closing the main window closes
+every pop-out. Pop-outs are not restored after a restart. In the Office, an employee
+has the same menu (right click, the Menu key or Shift+F10), and clicking the employee
+of a popped tab brings its window forward.
+
+## The Office
+
+The chevron beside **Workspace** in the top bar opens a menu with **Tabs** (the
+Workspace as above) and **Office**. The Office draws one room per project with
+open tabs, one cubicle and one employee per tab (a Terminal tab's split panes
+are one employee), and one more for each agent running without a tab. Tabs and
+agents with no project sit in a **Lounge** room. Projects with nothing open are
+not drawn; they are listed last in the sidebar.
+
+Hover or focus an employee for a card: what it is, its project, the agent and
+model, what it is doing, its branch and changes, and when it was last active.
+The card also shows what is happening inside the tab, live while it is open: a
+Terminal tab shows the last rows of its screen (one block per pane for a split tab,
+at most four), an agent session shows the tail of its output, and a web page,
+editor, database, cluster or chat tab shows a small picture of the page with its
+address. A page that is asleep is not woken for this and says so; an API or Docker
+tab shows only its name and state. Text refreshes every second and pictures every
+two, only while the card is open and the Office is on screen. The card stays open
+while the pointer is on it. What the card reads is never logged and never sent to
+another device. Click it to open that tab, pane or session. An agent that stops to ask a question
+raises its hand, and Jarvis shows a desktop notification naming the project and
+the agent — never the question itself. The badge on the Office item counts the
+raised hands. Drag to pan, scroll or pinch to zoom, **Show whole office** to see
+everything. The Office is desktop-only: it is never offered to another device.

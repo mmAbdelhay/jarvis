@@ -76,6 +76,7 @@ export default defineConfig({
           { text: "Remote access", link: "/docs/guide/remote-access" },
           { text: "Collaboration", link: "/docs/guide/collaboration" },
           { text: "Background daemon", link: "/docs/guide/background-daemon" },
+          { text: "Updates", link: "/docs/guide/updates" },
           { text: "Troubleshooting", link: "/docs/guide/troubleshooting" },
         ],
       },

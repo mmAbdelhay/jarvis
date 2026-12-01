@@ -17,8 +17,19 @@
 //     and flushed, in order, to the next app that attaches. The event itself
 //     is already in the bridge's audit log (locked-out / refresh-reuse); the
 //     daemon log gets the title only, never the body;
+//   - showNotice (the Office's raised hand): a `daemon:notice` push to the
+//     attached apps, and nothing else — with none it is dropped, never
+//     queued with the security alerts and never logged;
 //   - openExternal: forwarded to an attached app, which opens only the
 //     bridge's own web client (open-external-guard.ts). With none it rejects;
+//   - trashItem: forwarded to the one app whose request is running — the
+//     sidebar that asked — never to every app, which would each try to
+//     trash the same path. With no such app it rejects. The app's answer
+//     does not travel back: the sidebar re-lists either way, and a file
+//     still there says what a result would have;
+//   - setStayAwake: pushed to every attached app, and remembered, so an app
+//     that attaches while the stay-awake is held is told on attach. With no
+//     app attached nothing holds it: the OS stay-awake is an app's;
 //   - restart (Settings' Restart) restarts the daemon, since the settings it
 //     applies live here. Under a service manager every client is told
 //     `daemon:restarting` and the daemon exits DAEMON_EXIT.restart, to be
@@ -63,6 +74,7 @@ export function createDaemonHost(deps: {
 }): DaemonHost {
   const attached = new Map<number, HostWindowState>();
   const queue: SecurityAlert[] = [];
+  let stayAwake = false;
   const anyApp = (read: (state: HostWindowState) => boolean): boolean => {
     for (const state of attached.values()) if (read(state)) return true;
     return false;
@@ -89,11 +101,24 @@ export function createDaemonHost(deps: {
       // The title only: it names the event, and the body is for the user.
       deps.log(`security alert queued for the next app, none attached: ${title}`);
     },
+    showNotice(title, body) {
+      // Live only: dropped with no app, so a flood of these can never evict
+      // a queued security alert, and no project name reaches the log.
+      if (attached.size > 0) deps.push(DAEMON_PUSHES.notice, { title, body });
+    },
     openExternal(url) {
       if (attached.size === 0) {
         return Promise.reject(new Error("No desktop app is connected to open a browser"));
       }
       deps.push(DAEMON_PUSHES.openExternal, { url });
+      return Promise.resolve();
+    },
+    trashItem(path) {
+      const asker = deps.initiator();
+      if (asker === undefined || !attached.has(asker)) {
+        return Promise.reject(new Error("No desktop app asked to move a file to the trash"));
+      }
+      deps.pushTo(asker, DAEMON_PUSHES.trashItem, { path });
       return Promise.resolve();
     },
     restart() {
@@ -104,11 +129,18 @@ export function createDaemonHost(deps: {
           "restart asked for, but no service manager runs jarvisd: restart jarvisd manually",
         );
         if (asker !== undefined) deps.pushTo(asker, DAEMON_PUSHES.restartManual, null);
-        return;
+        // Nobody asked from an app and nothing would start jarvisd again:
+        // the caller (a remote device) is told, rather than left waiting.
+        return asker === undefined ? "no-service" : undefined;
       }
       deps.log("restarting jarvisd");
       deps.push(DAEMON_PUSHES.restarting, null);
       deps.restartDaemon();
+      return undefined;
+    },
+    setStayAwake(on) {
+      stayAwake = on;
+      if (attached.size > 0) deps.push(DAEMON_PUSHES.stayAwake, { on });
     },
   };
 
@@ -117,6 +149,7 @@ export function createDaemonHost(deps: {
     attach(id, state) {
       attached.set(id, { ...state });
       for (const alert of queue.splice(0)) deps.push(DAEMON_PUSHES.alert, alert);
+      if (stayAwake) deps.pushTo(id, DAEMON_PUSHES.stayAwake, { on: true });
     },
     report(id, state) {
       if (attached.has(id)) attached.set(id, { ...state });

@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   enhanceTerminal,
   handlePaletteKey,
   handleSplitKey,
+  initFontKeys,
   type PaletteKeys,
   type SplitKeys,
 } from "./terminal-addons.js";
+import { resetTerminalFontZoom, setTerminalFontBase, terminalFontSize } from "./terminal-font.js";
 import type { Palette, PaletteAction } from "./terminal-palette.js";
 import { FakeTerminal } from "./terminal-double.js";
 
@@ -163,6 +165,35 @@ describe("enhanceTerminal — ⌘P claims the palette in every pane state", () =
   });
 });
 
+// Paste must reach xterm as a real paste event. xterm turns it into a
+// bracketed paste — ESC[200~ … ESC[201~ — and for a clipboard holding only an
+// image that is an *empty* bracketed paste, which is the signal Claude Code
+// reads as "fetch the image from the clipboard". Reading text here instead
+// sent nothing at all for an image, and unbracketed bytes for text.
+describe("enhanceTerminal — paste is left to xterm's paste event", () => {
+  for (const [platform, init] of [
+    ["darwin", { key: "v", metaKey: true }],
+    ["linux", { key: "V", ctrlKey: true, shiftKey: true }],
+  ] as const) {
+    it(`does not encode the ${platform} paste chord, and does not block its default`, () => {
+      const terminal = new FakeTerminal();
+      const sent: string[] = [];
+      enhanceTerminal(
+        terminal as never,
+        document.createElement("div"),
+        { sendInput: (data) => sent.push(data), openLink: () => {} },
+        platform,
+      );
+
+      const encoded = terminal.pressKey(init);
+
+      expect(encoded).toBe(false);
+      expect(terminal.defaultPrevented).toBe(false);
+      expect(sent).toEqual([]);
+    });
+  }
+});
+
 // The macOS cases above are the originals. These are the same behaviours in
 // the other spelling — the point of keys.ts is that one table drives both, so
 // a regression on either platform shows up on the machine that is not it.
@@ -236,5 +267,150 @@ describe("the same chords, spelled for Linux", () => {
 
     expect(handlePaletteKey(keydown({ key: "r", ctrlKey: true }), keys, "linux")).toBe(false);
     expect(searched).toBe(1);
+  });
+});
+
+describe("initFontKeys", () => {
+  function setup(): { target: EventTarget; field: (className: string) => HTMLElement } {
+    document.body.replaceChildren();
+    const target = new EventTarget() as EventTarget & Pick<Window, "addEventListener">;
+    initFontKeys(target, "darwin");
+    const field = (className: string): HTMLElement => {
+      const surface = document.createElement("div");
+      surface.className = className;
+      const input = document.createElement("input");
+      surface.append(input);
+      document.body.append(surface);
+      return input;
+    };
+    return { target, field };
+  }
+
+  /** Dispatches ⌘= at `field` through `target`, as the window's capture
+   *  listener would see it. */
+  function press(target: EventTarget, field: HTMLElement): KeyboardEvent {
+    const event = new KeyboardEvent("keydown", {
+      key: "=",
+      code: "Equal",
+      metaKey: true,
+      cancelable: true,
+    });
+    Object.defineProperty(event, "target", { value: field });
+    target.dispatchEvent(event);
+    return event;
+  }
+
+  beforeEach(() => {
+    setTerminalFontBase(12);
+    resetTerminalFontZoom();
+  });
+
+  it("zooms from any field inside a terminal pane, the find bar included", () => {
+    const { target, field } = setup();
+    const event = press(target, field("terminal-pane"));
+    expect(event.defaultPrevented).toBe(true);
+    expect(terminalFontSize()).toBe(13);
+  });
+
+  it("zooms from the Docker tab's log", () => {
+    const { target, field } = setup();
+    press(target, field("workspace-docker-log"));
+    expect(terminalFontSize()).toBe(13);
+  });
+
+  it("leaves the key alone outside a terminal", () => {
+    const { target, field } = setup();
+    const event = press(target, field("settings"));
+    expect(event.defaultPrevented).toBe(false);
+    expect(terminalFontSize()).toBe(12);
+  });
+});
+
+// ⌘K clears the screen. A block pane hands over a `clearAll` that takes its
+// frozen blocks with it; the Session terminal has none and keeps the plain
+// xterm clear.
+describe("enhanceTerminal — the clear-screen chord", () => {
+  const cmdK = { key: "k", metaKey: true };
+
+  it("runs the pane's clearAll instead of clearing xterm alone", () => {
+    const terminal = new FakeTerminal();
+    let all = 0;
+    enhanceTerminal(
+      terminal as never,
+      document.createElement("div"),
+      {
+        sendInput: () => {},
+        openLink: () => {},
+        clearAll: () => (all += 1),
+      },
+      "darwin",
+    );
+
+    const claimed = terminal.pressKey(cmdK);
+
+    expect(claimed).toBe(false);
+    expect(all).toBe(1);
+    expect(terminal.cleared).toBe(0);
+  });
+
+  it("still clears xterm for a terminal with no clearAll", () => {
+    const terminal = new FakeTerminal();
+    enhanceTerminal(
+      terminal as never,
+      document.createElement("div"),
+      {
+        sendInput: () => {},
+        openLink: () => {},
+      },
+      "darwin",
+    );
+
+    const claimed = terminal.pressKey(cmdK);
+
+    expect(claimed).toBe(false);
+    expect(terminal.cleared).toBe(1);
+  });
+});
+
+describe("enhanceTerminal — OSC 8 hyperlinks", () => {
+  function setup(): { activate: (uri: string) => void; opened: string[] } {
+    const terminal = new FakeTerminal();
+    const opened: string[] = [];
+    enhanceTerminal(terminal as never, document.createElement("div"), {
+      sendInput: () => {},
+      openLink: (url) => opened.push(url),
+    });
+    const handler = terminal.options.linkHandler as {
+      activate: (e: MouseEvent, text: string, range: unknown) => void;
+    };
+    return { activate: (uri) => handler.activate({} as MouseEvent, uri, {}), opened };
+  }
+
+  it("installs a link handler that confirms with the real URL, then opens it", () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    const { activate, opened } = setup();
+    activate("https://example.com/a?b=1");
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(String(confirm.mock.calls[0]?.[0])).toContain("https://example.com/a?b=1");
+    expect(opened).toEqual(["https://example.com/a?b=1"]);
+    confirm.mockRestore();
+  });
+
+  it("does not open when the user cancels", () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const { activate, opened } = setup();
+    activate("https://example.com/");
+    expect(opened).toEqual([]);
+    confirm.mockRestore();
+  });
+
+  it("never opens or even asks about non-http schemes", () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    const { activate, opened } = setup();
+    for (const uri of ["javascript:alert(1)", "file:///etc/passwd", "vbscript:x", "not a url", ""])
+      activate(uri);
+    expect(opened).toEqual([]);
+    expect(confirm).not.toHaveBeenCalled();
+    confirm.mockRestore();
   });
 });

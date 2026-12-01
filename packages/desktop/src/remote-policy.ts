@@ -8,7 +8,9 @@
 // The rule (spec, finding 3): parity of content, not of the tab model.
 // Anything that creates, destroys or rearranges a tab, pane or view on the
 // LAPTOP's screen is desktop-only; the phone reads `workspace:update` and
-// opens its own surfaces. Anything that speaks, records or shows a native
+// opens its own surfaces. The two exceptions, by owner decision 2026-10-03,
+// are `workspace:rename` and `workspace:close`: they touch only a tab's
+// title or its existence, never the layout of the laptop's screen. Anything that speaks, records or shows a native
 // dialog on the laptop is desktop-only. Everything that reads or mutates
 // project state — sessions, git, files, Docker, API collections, bookmarks,
 // settings — is remote, because a paired device is the user.
@@ -55,19 +57,42 @@ export const CHANNEL_POLICY = {
   "git:diff": "remote",
   "git:setStaged": "remote",
   "git:commit": "remote",
+  "git:branches": "remote",
+  "git:switchBranch": "remote",
+  "git:pull": "remote",
+  "git:push": "remote",
+  "git:pullRequest": "remote",
+  "git:worktree": "remote",
+  "git:mergeWorktree": "remote",
+  "git:removeWorktree": "remote",
   "session:log": "remote",
   "session:transcript": "remote",
-  "session:resume": "desktop-only",
+  // Owner decision 2026-10-03: a phone may continue a past session in a new
+  // laptop terminal tab. The handler only resumes a session already in
+  // history, with its own configured agent, in a configured project.
+  "session:resume": "remote",
   "session:input": "remote",
+  // Read and answer a waiting prompt: the same reach session:log and
+  // session:input already give a phone, narrowed to one keystroke set.
+  "session:prompt": "remote",
+  "session:answer": "remote",
   "session:resize": "remote",
   // Ruling 10's client attach rule (M7): subscribe to session:output first,
   // then call this, then drop any push already covered by the returned
   // `end` (`o + c.length <= end`) rather than rendering it a second time.
   "session:snapshot": "remote",
   "providers:refresh": "remote",
+  "usage:history": "remote",
   "workspace:open": "desktop-only",
-  "workspace:close": "desktop-only",
-  "workspace:rename": "desktop-only",
+  // Owner decision 2026-10-03: a phone may close a tab. Closing changes
+  // the tab's existence, not the layout; dispatch.ts requires the id to name
+  // an existing tab for a remote origin (any laptop tab, listed on the phone
+  // or not).
+  "workspace:close": "remote",
+  // Owner decision 2026-10-03: renaming touches only a tab's title.
+  // dispatch.ts requires an existing tab and bounds a remote title (80
+  // chars, no control or bidi override characters).
+  "workspace:rename": "remote",
   "workspace:move": "desktop-only",
   "workspace:activate": "desktop-only",
   "workspace:navigate": "desktop-only",
@@ -109,6 +134,50 @@ export const CHANNEL_POLICY = {
   "terminal:history": "remote",
   "terminal:listDir": "remote",
   "terminal:openFile": "desktop-only",
+  "terminal:openFolder": "desktop-only",
+  // The desktop's Chat view of a pane running Claude, Copilot or Codex
+  // (agent-view.ts): reading it, answering its prompt and typing into the
+  // agent all stay on the laptop. The phone has terminal:claudeView and
+  // terminal:answer for Claude only, and its protocol is unchanged.
+  "terminal:agentView": "desktop-only",
+  "terminal:agentAnswer": "desktop-only",
+  "terminal:agentSend": "desktop-only",
+  // The chat redesign's controls: the document, stop, mode, commands, files,
+  // attachments and the file opener are all the laptop's own.
+  "terminal:agentChat": "desktop-only",
+  "terminal:agentStop": "desktop-only",
+  "terminal:agentMode": "desktop-only",
+  "terminal:agentCommand": "desktop-only",
+  "terminal:agentCommands": "desktop-only",
+  "terminal:agentFiles": "desktop-only",
+  "terminal:agentAttach": "desktop-only",
+  "terminal:agentOpenFile": "desktop-only",
+  // Dictation: the laptop's own microphone and whisper, never a phone's.
+  "terminal:dictateStart": "desktop-only",
+  "terminal:dictateKeep": "desktop-only",
+  "terminal:dictateFinish": "desktop-only",
+  "terminal:dictateCancel": "desktop-only",
+  // The Office (office-activity.ts): what each agent is doing and which tabs
+  // this window shows. Never run for a phone.
+  "office:activity": "desktop-only",
+  "office:viewing": "desktop-only",
+  // What a tab shows right now, for the hover card: never leaves the laptop.
+  "office:screen": "desktop-only",
+  "office:pageShot": "desktop-only",
+  // The screenshot button: the laptop's own screen, clipboard and save dialog.
+  "screenshot:menu": "desktop-only",
+  "screenshot:save": "desktop-only",
+  // The file sidebar's writes. Owner decision 2026-10-03: rename and trash
+  // are remote — the phone's file list drives them. Both stay inside a
+  // configured project root (ipc.ts's resolveWithin/entryWithin, the same
+  // containment terminal:listDir uses, never loosened for a remote origin),
+  // refuse the root itself, and trash goes through the DesktopHost seam to
+  // the OS trash, never a hard delete. Creating a file or folder is remote
+  // too, under the same containment (createEntry resolves its parent with
+  // resolveWithin and refuses a name that is not a plain new name).
+  "terminal:createEntry": "remote",
+  "terminal:renameEntry": "remote",
+  "terminal:trashEntry": "remote",
   "terminal:settings": "remote",
   "terminal:workflows": "remote",
   "terminal:ai": "remote",
@@ -119,10 +188,20 @@ export const CHANNEL_POLICY = {
   // then call this, then drop any push already covered by the returned
   // `end` (`o + c.length <= end`) rather than rendering it a second time.
   "terminal:snapshot": "remote",
+  // The phone's chat view of a pane running Claude Code (claude-view.ts):
+  // a read, a prompt answer the host verifies against the screen first
+  // (session:answer's rule), and the attach of a file this same device
+  // staged — dispatch.ts refuses a desktop origin for that one itself.
+  "terminal:claudeView": "remote",
+  "terminal:answer": "remote",
+  "terminal:attachUpload": "remote",
   "terminal:input": "remote",
   "terminal:resize": "remote",
-  "terminal:split": "desktop-only",
-  "terminal:closePane": "desktop-only",
+  // A phone may split and close panes of a terminal tab: dispatch.ts
+  // validates the tab, caps the count, makes the pane id itself and refuses
+  // a bare tab id on close; the laptop's layout follows via terminal:layout.
+  "terminal:split": "remote",
+  "terminal:closePane": "remote",
   // Desktop-only (M10 Task 4): the laptop's own local decision to push,
   // reported by the pane that watched the block finish — a phone has no
   // pane of its own to report from, and dispatch.ts refuses a remote
@@ -139,7 +218,7 @@ export const CHANNEL_POLICY = {
   "docker:restart": "remote",
   "docker:composeUp": "remote",
   "docker:composeDown": "remote",
-  "docker:shell": "desktop-only",
+  "docker:shell": "remote",
   "docker:follow": "remote",
   "docker:unfollow": "remote",
   "api:open": "desktop-only",
@@ -185,15 +264,16 @@ export const CHANNEL_POLICY = {
   "bookmarks:rename": "remote",
   "bookmarks:reorder": "remote",
   "settings:read": "remote",
-  // Desktop-only (M4 final review, I2): settings:save persistently rewrites
-  // spawned agent commands and project roots, and racing it against a
-  // concurrent config write can silently undo the user turning the bridge
-  // off. Revisit when a phone Settings UI ships.
-  "settings:save": "desktop-only",
-  // Desktop-only (M4 final review, I2): runs a phone-supplied executable on
-  // the laptop by name. Revisit when a phone Settings UI ships.
-  "settings:testAgent": "desktop-only",
-  "settings:restart": "desktop-only",
+  // Remote: the phone saves the whole settings draft. The `remote` and
+  // `daemon` sections are never the draft's: the write keeps whatever is on
+  // disk for both (ipc.ts saveFromRemote).
+  "settings:save": "remote",
+  // Remote, but a phone sends an agent id, never a command: the host looks
+  // the id up in the on-disk registry and runs only that configured command.
+  "settings:testAgent": "remote",
+  // Remote: restarts the app, or the daemon when a service manager would
+  // start it again; answers no-service otherwise.
+  "settings:restart": "remote",
   // Desktop-only, all four (Task 23): they install, start, stop and remove
   // the background service and replace the app's core. The Electron host
   // answers them (desktop-only.ts); no core, and so no phone, ever sees them.
@@ -318,6 +398,81 @@ export const CHANNEL_POLICY = {
   // exactly the class of persistent, laptop-controlled-tool config change
   // settings:save and settings:testAgent are already desktop-only for.
   "remote:tailscaleCert": "desktop-only",
+  // Desktop-only: whether this machine accepts the owner password from its
+  // Tailscale network is decided on the machine, never by a joined device.
+  "remote:tailnetEnable": "desktop-only",
+  "remote:tailnetDisable": "desktop-only",
+  // Remote, all eight (Task 5, plan panel spec): the same "parity of
+  // content, not of the tab model" rule this file's header states for
+  // sessions/git/bookmarks applies to a plan and its comments — a paired
+  // phone reads, comments on and sends feedback on exactly the plan
+  // surface the desktop panel does. `plans:list`'s own `cwd` argument and
+  // `plans:writeBlock`/`plans:read`/`plans:comments`'s `path` are
+  // re-checked against `PlanFiles.isAllowed` in the handler regardless of
+  // origin (dispatch.ts) — this entry only decides whether a phone may
+  // call the channel at all, never whether a given path is inside the
+  // allowed plan directories.
+  "plans:list": "remote",
+  "plans:read": "remote",
+  "plans:writeBlock": "remote",
+  "plans:comments": "remote",
+  "plans:addComment": "remote",
+  "plans:updateComment": "remote",
+  "plans:deleteComment": "remote",
+  "plans:send": "remote",
+  // Desktop-only (Task 8, controller ruling): runs Electron's
+  // `shell.openExternal` on the LAPTOP, opening the OS's own browser — the
+  // same class of laptop-screen/laptop-process concern every other
+  // Electron-bound channel in this table already is. A paired phone opens
+  // a plan's links with its own OS, not this one's.
+  "plans:openLink": "desktop-only",
+  // Reviews (Task 10): remote, all but openOnGithub — the phone reads and
+  // answers PR conversations the same as the desktop page. Every argument
+  // (prKey shape, body size, paneKey liveness) is re-checked in
+  // dispatch.ts regardless of origin.
+  "reviews:status": "remote",
+  "reviews:list": "remote",
+  "reviews:thread": "remote",
+  "reviews:reply": "remote",
+  "reviews:link": "remote",
+  "reviews:pause": "remote",
+  "reviews:deliverNow": "remote",
+  "reviews:sendReview": "remote",
+  "reviews:postSummary": "remote",
+  "reviews:pollNow": "remote",
+  "reviews:requeue": "remote",
+  // Desktop-only: opens the laptop's own browser, plans:openLink's reason.
+  "reviews:openOnGithub": "desktop-only",
+  // Keep awake (Task 18): the phone may see and flip whether the laptop
+  // stays awake — a setting of the user's own machine, like settings:save.
+  // dispatch.ts accepts only `mode` and `simulateInput` from anyone.
+  "awake:status": "remote",
+  "awake:set": "remote",
+  // Tailnet machines: the phone and browser list the other machines too.
+  "tailnet:peers": "remote",
+  // Machine views open views over the laptop's own window; never a phone's.
+  "machine:show": "desktop-only",
+  "machine:showLocal": "desktop-only",
+  "machine:bounds": "desktop-only",
+  "machine:close": "desktop-only",
+  // Pop-outs are windows of the laptop's own; never a phone's.
+  "popout:open": "desktop-only",
+  "popout:return": "desktop-only",
+  "popout:focus": "desktop-only",
+  "popout:list": "desktop-only",
+  "popout:showMain": "desktop-only",
+  "popout:employeeMenu": "desktop-only",
+  "popout:ready": "desktop-only",
+  "popout:state": "desktop-only",
+  "popout:handedOver": "desktop-only",
+  "popout:take": "desktop-only",
+  // The updater replaces and quits the laptop's own app; never a phone's
+  // call to make.
+  "update:check": "desktop-only",
+  "update:download": "desktop-only",
+  "update:cancel": "desktop-only",
+  "update:counts": "desktop-only",
+  "update:install": "desktop-only",
   // Desktop-only (Phase 1): opens a browser on the laptop itself; a phone
   // has no business launching programs here.
   "remote:openWebClient": "desktop-only",
@@ -389,13 +544,27 @@ export const REMOTE_EFFECT = {
   "git:diff": "read",
   "git:setStaged": "mutate",
   "git:commit": "mutate",
+  "git:branches": "read",
+  "git:switchBranch": "mutate",
+  "git:pull": "mutate",
+  "git:push": "mutate",
+  "git:pullRequest": "mutate",
+  "git:worktree": "read",
+  "git:mergeWorktree": "mutate",
+  "git:removeWorktree": "mutate",
   "session:log": "read",
   "session:transcript": "read",
   "session:input": "input",
+  "session:prompt": "read",
+  "session:answer": "input",
   "session:resize": "input",
   "session:snapshot": "read",
   "providers:refresh": "mutate",
+  "usage:history": "read",
   "workspace:snapshot": "read",
+  "session:resume": "mutate",
+  "workspace:close": "mutate",
+  "workspace:rename": "mutate",
   "editor:open": "mutate",
   "editor:roots": "read",
   "database:open": "mutate",
@@ -407,6 +576,11 @@ export const REMOTE_EFFECT = {
   "terminal:suggest": "input",
   "terminal:history": "read",
   "terminal:listDir": "read",
+  "terminal:renameEntry": "mutate",
+  "terminal:trashEntry": "mutate",
+  "terminal:split": "mutate",
+  "terminal:closePane": "mutate",
+  "terminal:createEntry": "mutate",
   "terminal:settings": "read",
   "terminal:workflows": "read",
   "terminal:ai": "mutate",
@@ -414,6 +588,9 @@ export const REMOTE_EFFECT = {
   "terminal:attach": "mutate",
   "terminal:panes": "read",
   "terminal:snapshot": "read",
+  "terminal:claudeView": "read",
+  "terminal:answer": "input",
+  "terminal:attachUpload": "mutate",
   "terminal:input": "input",
   "terminal:resize": "input",
   "docker:names": "read",
@@ -422,6 +599,7 @@ export const REMOTE_EFFECT = {
   "docker:start": "mutate",
   "docker:stop": "mutate",
   "docker:restart": "mutate",
+  "docker:shell": "mutate",
   "docker:composeUp": "mutate",
   "docker:composeDown": "mutate",
   "docker:follow": "mutate",
@@ -453,6 +631,9 @@ export const REMOTE_EFFECT = {
   "bookmarks:rename": "mutate",
   "bookmarks:reorder": "mutate",
   "settings:read": "read",
+  "settings:save": "mutate",
+  "settings:testAgent": "mutate",
+  "settings:restart": "mutate",
   "projects:list": "read",
   "remote:registerPush": "mutate",
   "remote:unregisterPush": "mutate",
@@ -500,6 +681,38 @@ export const REMOTE_EFFECT = {
   "rooms:tasks": "read",
   // A post writes to a room as the person: audited every time.
   "rooms:post": "mutate",
+  // Task 5: `plans:send` pastes formatted feedback into an already-open
+  // pane's shell — a keystroke-style write into a live session, the same
+  // class `terminal:input` is `input` for, keyed on its own `args[0]`
+  // (`paneKey`). The four comment CRUD channels are `mutate` (they persist
+  // to plan-comments.json); the three reads are `read`.
+  "plans:list": "read",
+  "plans:read": "read",
+  "plans:comments": "read",
+  "plans:writeBlock": "mutate",
+  "plans:addComment": "mutate",
+  "plans:updateComment": "mutate",
+  "plans:deleteComment": "mutate",
+  "plans:send": "input",
+  // Reviews: three reads; every other channel posts to GitHub, persists
+  // to reviews.json, pastes into a pane or spends a `gh` poll — always
+  // audited, never first-per-key (none of them is a keystroke stream).
+  "reviews:status": "read",
+  "reviews:list": "read",
+  "reviews:thread": "read",
+  "reviews:reply": "mutate",
+  "reviews:link": "mutate",
+  "reviews:pause": "mutate",
+  "reviews:deliverNow": "mutate",
+  "reviews:sendReview": "mutate",
+  "reviews:postSummary": "mutate",
+  "reviews:pollNow": "mutate",
+  "reviews:requeue": "mutate",
+  // Keep awake: the status is a read; a set writes jarvis.yaml.
+  "awake:status": "read",
+  "awake:set": "mutate",
+  // Tailnet machines: runs `tailscale status` and probes peers; changes nothing.
+  "tailnet:peers": "read",
 } as const satisfies Record<RemoteChannel, "read" | "mutate" | "input">;
 
 /** M12 Task 3: how often `channel`'s outcome gets a `remote-call` audit

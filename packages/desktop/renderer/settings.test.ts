@@ -4,7 +4,15 @@ import { parseConfig, type JarvisConfig } from "../src/config.js";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
 import { PERSONAL_PROJECT } from "../src/personal.js";
 import type { BindChoice, RemoteStatus } from "@jarvis/remote";
-import { initSettings, openSettings, savePrayerSettings } from "./settings.js";
+import {
+  initSettings,
+  openSettings,
+  relativeToProject,
+  savePrayerSettings,
+  saveSettings,
+} from "./settings.js";
+import { initKeepAwake } from "./keep-awake.js";
+import { setTerminalFontBase, terminalFontSize } from "./terminal-font.js";
 import { encodeQr, qrToCanvas } from "./vendor/qr.js";
 
 // The real encoder is unit-tested on its own (vendor/qr.test.ts); here we
@@ -54,6 +62,7 @@ function sample(): JarvisConfig {
       completion: { enabled: true, historyPath: "/h", commandLogPath: "/l" },
       blocks: { enabled: true, inputEditor: true },
       notifyAfterSeconds: 30,
+      fontSize: 12,
     },
     voice: {
       engine: "say" as const,
@@ -79,7 +88,7 @@ function sample(): JarvisConfig {
       stopSidecarsAfterMinutes: 10,
       terminalScrollback: 5000,
     },
-    browser: { allowPopups: true },
+    browser: { allowPopups: true, openTerminalLinksInternally: true },
     sessions: { importWindowDays: 30 },
     remote: {
       enabled: false,
@@ -89,6 +98,7 @@ function sample(): JarvisConfig {
       tls: {},
       push: { enabled: false, includeProjectNames: false },
       web: { enabled: false },
+      tailnet: { enabled: false, relay: false },
       idleDisableMinutes: 0,
     },
     daemon: { enabled: false },
@@ -111,7 +121,7 @@ function harness(config: JarvisConfig = sample()): { calls: Recorded[]; config: 
     <div id="settings-status"></div>
     <button id="settings-restart" hidden></button>
     <button id="settings-tools"></button>
-    <button id="settings-save"></button>
+    <button id="settings-undo"></button>
     <button id="settings-agent-add"></button>
     <div id="settings-agents"></div>
     <button id="settings-routing-add"></button>
@@ -139,7 +149,9 @@ function harness(config: JarvisConfig = sample()): { calls: Recorded[]; config: 
     <input id="settings-speak-greeting" type="checkbox" />
     <textarea id="settings-greeting-en"></textarea>
     <textarea id="settings-greeting-ar"></textarea>
+    <input id="settings-terminal-font-size" type="number" />
     <input id="settings-allow-popups" type="checkbox" />
+    <input id="settings-terminal-links-internal" type="checkbox" />
     <input id="settings-browser-homepage" />
     <input id="settings-whisper-binary" />
     <input id="settings-whisper-model" />
@@ -177,6 +189,21 @@ function harness(config: JarvisConfig = sample()): { calls: Recorded[]; config: 
     <input id="settings-remote-web" type="checkbox" />
     <div id="settings-remote-web-note"></div>
     <div id="settings-remote-web-state"></div>
+    <label id="settings-remote-tailnet-label"></label>
+    <input id="settings-remote-tailnet" type="checkbox" />
+    <div id="settings-remote-tailnet-note"></div>
+    <div id="settings-remote-tailnet-state"></div>
+    <label id="settings-remote-tailnet-relay-label"></label>
+    <input id="settings-remote-tailnet-relay" type="checkbox" />
+    <div id="settings-remote-tailnet-relay-note"></div>
+    <div id="settings-remote-tailnet-background" hidden></div>
+    <div id="settings-remote-tailnet-confirm" hidden>
+      <div id="settings-remote-tailnet-confirm-text"></div>
+      <button id="settings-remote-tailnet-confirm-yes"></button>
+      <button id="settings-remote-tailnet-confirm-no"></button>
+    </div>
+    <div id="settings-remote-tailnet-result" hidden></div>
+    <div id="settings-remote-tailnet-command" hidden></div>
     <div id="settings-remote-web-access" hidden>
       <div id="settings-remote-web-url"></div>
       <button id="settings-remote-web-open"></button>
@@ -275,6 +302,14 @@ function harness(config: JarvisConfig = sample()): { calls: Recorded[]; config: 
         name: "m1.tailnet.ts.net",
       });
     },
+    tailnetEnable: (...args: unknown[]) => {
+      calls.push({ call: "tailnetEnable", args });
+      return Promise.resolve({ ok: true, commands: [] });
+    },
+    tailnetDisable: () => {
+      calls.push({ call: "tailnetDisable", args: [] });
+      return Promise.resolve({ ok: true, commands: [] });
+    },
     openTab: (...args: unknown[]) => {
       calls.push({ call: "openTab", args });
       return Promise.resolve();
@@ -319,9 +354,28 @@ function flush(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
+const jarvisApi = (): Record<string, unknown> =>
+  (window as unknown as { jarvis: Record<string, unknown> }).jarvis;
+
+let nudges = 0;
+
+/** Settings writes a change as it is committed and writes nothing when
+ *  nothing changed, so a test that wants to see what the draft holds makes
+ *  one unrelated edit — a browser home page, which no startup service reads
+ *  — and looks at the write that follows. */
+async function nudge(): Promise<void> {
+  const field = document.getElementById("settings-browser-homepage") as HTMLInputElement;
+  nudges += 1;
+  field.value = `https://nudge.test/${nudges}`;
+  change(field);
+  await flush();
+}
+
 beforeEach(() => {
   harness();
   initSettings();
+  // terminal-font.ts's state outlives a test: back to the sample's 12.
+  setTerminalFontBase(12);
 });
 
 describe("openSettings", () => {
@@ -402,12 +456,11 @@ describe("settings row editing", () => {
 
     commandInput.value = "claude-main-renamed-command";
     commandInput.dispatchEvent(new Event("input", { bubbles: true }));
-    document.getElementById("settings-save")?.click();
-    await Promise.resolve();
+    await nudge();
 
     // The edit is not committed yet — only "input" fired, not "change" —
-    // so the draft actually sent to Save still has the original value.
-    const saved = calls.find((entry) => entry.call === "saveSettings");
+    // so the draft the next write sends still has the original value.
+    const saved = calls.findLast((entry) => entry.call === "saveSettings");
     const sent = saved?.args[0] as JarvisConfig | undefined;
     expect(sent?.registry.agents["claude-main"]?.command).toBe("claude-main");
   });
@@ -485,7 +538,6 @@ describe("settings row editing", () => {
 
     nameInput.value = "acme-renamed";
     change(nameInput);
-    document.getElementById("settings-save")?.click();
     await Promise.resolve();
   });
 });
@@ -536,23 +588,81 @@ describe("Test button", () => {
 });
 
 describe("Save and live apply", () => {
-  it("sends the whole draft on Save", async () => {
+  it("writes nothing when Settings is opened and left alone", async () => {
+    const { calls } = harness();
+    initSettings();
+    await openSettings();
+    await flush();
+
+    expect(calls.filter((entry) => entry.call === "saveSettings")).toHaveLength(0);
+  });
+
+  it("sends the whole draft as soon as a change is committed, with no Save press", async () => {
     const { calls } = harness();
     initSettings();
     await openSettings();
 
-    document.getElementById("settings-save")?.click();
-    await Promise.resolve();
+    await nudge();
 
-    expect(calls).toHaveLength(1);
-    expect(calls[0]?.call).toBe("saveSettings");
+    const saves = calls.filter((entry) => entry.call === "saveSettings");
+    expect(saves).toHaveLength(1);
+    expect(savedConfig(saves[0]).browser.homePage).toBe(`https://nudge.test/${nudges}`);
+    expect(savedConfig(saves[0]).registry.agents["claude-main"]?.command).toBe("claude-main");
+  });
+
+  it("writes once for several edits made in the same turn", async () => {
+    const { calls } = harness();
+    initSettings();
+    await openSettings();
+
+    const cwd = document.getElementById("settings-brain-cwd") as HTMLInputElement;
+    cwd.value = "/new/cwd";
+    change(cwd);
+    await nudge();
+
+    const saves = calls.filter((entry) => entry.call === "saveSettings");
+    expect(saves).toHaveLength(1);
+    expect(savedConfig(saves[0]).brain.cwd).toBe("/new/cwd");
+  });
+
+  // The write that is in flight was built from the draft as it stood then;
+  // an edit made before it answers must still reach the file.
+  it("saves again when an edit lands while a write is in flight", async () => {
+    const { calls } = harness();
+    initSettings();
+    let release: (() => void) | undefined;
+    const sent: JarvisConfig[] = [];
+    jarvisApi()["saveSettings"] = (draft: JarvisConfig) => {
+      sent.push(structuredClone(draft));
+      return new Promise((resolve) => {
+        release = () => resolve({ ok: true });
+      });
+    };
+    await openSettings();
+
+    const cwd = document.getElementById("settings-brain-cwd") as HTMLInputElement;
+    cwd.value = "/first";
+    change(cwd);
+    await flush();
+    cwd.value = "/second";
+    change(cwd);
+    await flush();
+    expect(sent.map((config) => config.brain.cwd)).toEqual(["/first"]);
+
+    release?.();
+    await flush();
+    expect(sent.map((config) => config.brain.cwd)).toEqual(["/first", "/second"]);
+    expect(calls).toHaveLength(0);
+    // Let the second write answer too: the module outlives this test, and a
+    // write left in flight would hold back every save after it.
+    release?.();
+    await flush();
   });
 
   it("shows live apply status without a restart prompt after a successful save", async () => {
     await openSettings();
 
-    document.getElementById("settings-save")?.click();
-    await Promise.resolve();
+    await nudge();
 
     expect((document.getElementById("settings-restart") as HTMLElement).hidden).toBe(true);
     expect(document.getElementById("settings-status")?.textContent).toBe(
@@ -565,18 +675,78 @@ describe("Save and live apply", () => {
     const cwd = document.getElementById("settings-brain-cwd") as HTMLInputElement;
     cwd.value = "/new/cwd";
     change(cwd);
-    document.getElementById("settings-save")?.click();
-    await Promise.resolve();
+    await flush();
     expect((document.getElementById("settings-restart") as HTMLElement).hidden).toBe(false);
     expect(document.getElementById("settings-status")?.textContent).toBe(
       MESSAGES.settingsSavedRestart(PRIMARY_LANGUAGE),
     );
   });
 
+  // The old button vanished on the next edit, so a restart that was still
+  // owed stopped being offered the moment anything else was touched.
+  it("keeps offering the restart through later edits and a reopen, until the change is undone", async () => {
+    await openSettings();
+    const restart = () => (document.getElementById("settings-restart") as HTMLElement).hidden;
+    const cwd = document.getElementById("settings-brain-cwd") as HTMLInputElement;
+    const original = cwd.value;
+    cwd.value = "/new/cwd";
+    change(cwd);
+    await flush();
+    expect(restart()).toBe(false);
+
+    await nudge();
+    expect(restart()).toBe(false);
+
+    (window as unknown as { jarvis: Record<string, unknown> }).jarvis["getSettings"] = () => {
+      const config = sample();
+      config.brain.cwd = "/new/cwd";
+      return Promise.resolve(config);
+    };
+    await openSettings();
+    expect(restart()).toBe(false);
+
+    const again = document.getElementById("settings-brain-cwd") as HTMLInputElement;
+    again.value = original;
+    change(again);
+    await flush();
+    expect(restart()).toBe(true);
+  });
+
+  it("saves a new terminal font size and applies it live, without a restart prompt", async () => {
+    const { calls } = harness();
+    initSettings();
+    await openSettings();
+    const input = document.getElementById("settings-terminal-font-size") as HTMLInputElement;
+    expect(input.value).toBe("12");
+
+    input.value = "16";
+    change(input);
+    await flush();
+
+    const saved = savedConfig(calls.findLast((entry) => entry.call === "saveSettings"));
+    expect(saved.terminal.fontSize).toBe(16);
+    expect(terminalFontSize()).toBe(16);
+    expect((document.getElementById("settings-restart") as HTMLElement).hidden).toBe(true);
+    expect(document.getElementById("settings-status")?.textContent).toBe(
+      MESSAGES.settingsSavedLive(PRIMARY_LANGUAGE),
+    );
+  });
+
+  it("puts an out-of-range or fractional font size back rather than keeping it", async () => {
+    await openSettings();
+    const input = document.getElementById("settings-terminal-font-size") as HTMLInputElement;
+
+    for (const bad of ["99", "2", "", "12.5"]) {
+      input.value = bad;
+      change(input);
+      expect(input.value).toBe("12");
+    }
+  });
+
   it("shows the headline and technical detail on a failed save, without a restart prompt", async () => {
     harness();
     initSettings();
-    (window as unknown as { jarvis: Record<string, unknown> }).jarvis["saveSettings"] = () =>
+    jarvisApi()["saveSettings"] = () =>
       Promise.resolve({
         ok: false,
         text: "Couldn't save settings — see below.",
@@ -585,8 +755,7 @@ describe("Save and live apply", () => {
       });
     await openSettings();
 
-    document.getElementById("settings-save")?.click();
-    await Promise.resolve();
+    await nudge();
 
     const status = document.getElementById("settings-status");
     expect(status?.textContent).toContain("Couldn't save settings");
@@ -594,12 +763,51 @@ describe("Save and live apply", () => {
     expect((document.getElementById("settings-restart") as HTMLElement).hidden).toBe(true);
   });
 
+  // A refused write changed nothing on disk, so the edit is still unsaved:
+  // it stays on screen and goes out again with the next change.
+  it("keeps a refused edit in the draft and sends it again with the next change", async () => {
+    harness();
+    initSettings();
+    const sent: JarvisConfig[] = [];
+    let accept = false;
+    jarvisApi()["saveSettings"] = (draft: JarvisConfig) => {
+      sent.push(structuredClone(draft));
+      return Promise.resolve(
+        accept ? { ok: true } : { ok: false, text: "No.", detail: "bad", language: "en" },
+      );
+    };
+    await openSettings();
+    const cwd = document.getElementById("settings-brain-cwd") as HTMLInputElement;
+    cwd.value = "/kept";
+    change(cwd);
+    await flush();
+    expect((document.getElementById("settings-undo") as HTMLButtonElement).disabled).toBe(true);
+
+    accept = true;
+    await nudge();
+    expect(sent.at(-1)?.brain.cwd).toBe("/kept");
+    expect(document.getElementById("settings-status")?.textContent).toBe(
+      MESSAGES.settingsSavedRestart(PRIMARY_LANGUAGE),
+    );
+  });
+
+  it("reports a write that threw as a failed save", async () => {
+    harness();
+    initSettings();
+    jarvisApi()["saveSettings"] = () => Promise.reject(new Error("socket closed"));
+    await openSettings();
+
+    await nudge();
+
+    const status = document.getElementById("settings-status");
+    expect(status?.textContent).toContain(MESSAGES.settingsSaveFailed(PRIMARY_LANGUAGE));
+    expect(status?.textContent).toContain("socket closed");
+  });
+
   it("calls restartApp when the restart button is clicked", async () => {
     const { calls } = harness();
     initSettings();
     await openSettings();
-    document.getElementById("settings-save")?.click();
-    await Promise.resolve();
 
     document.getElementById("settings-restart")?.click();
     await Promise.resolve();
@@ -609,8 +817,7 @@ describe("Save and live apply", () => {
 
   it("clears a stale save status when a field is edited again", async () => {
     await openSettings();
-    document.getElementById("settings-save")?.click();
-    await Promise.resolve();
+    await nudge();
     expect(document.getElementById("settings-status")?.textContent).toBe(
       MESSAGES.settingsSavedLive(PRIMARY_LANGUAGE),
     );
@@ -619,21 +826,115 @@ describe("Save and live apply", () => {
     cwd.value = "/new/cwd";
     change(cwd);
 
+    // Before the write this edit queued has answered.
     expect(document.getElementById("settings-status")?.textContent).toBe("");
-    expect((document.getElementById("settings-restart") as HTMLElement).hidden).toBe(true);
   });
 
-  it("keeps prayer edits in the draft until Save writes them", async () => {
+  it("writes prayer edits as they are made", async () => {
     const { calls } = harness();
     initSettings();
     await openSettings();
 
     await savePrayerSettings({ enabled: true });
-    expect(calls).toHaveLength(0);
+    await flush();
 
-    document.getElementById("settings-save")?.click();
-    await Promise.resolve();
-    expect(savedConfig(calls[0]).prayer).toEqual({ enabled: true });
+    expect(savedConfig(calls.findLast((entry) => entry.call === "saveSettings")).prayer).toEqual({
+      enabled: true,
+    });
+  });
+});
+
+describe("Undo", () => {
+  const undo = () => document.getElementById("settings-undo") as HTMLButtonElement;
+  const cwd = () => document.getElementById("settings-brain-cwd") as HTMLInputElement;
+
+  async function edit(value: string): Promise<void> {
+    cwd().value = value;
+    change(cwd());
+    await flush();
+  }
+
+  it("is off until something has been changed", async () => {
+    await openSettings();
+    expect(undo().disabled).toBe(true);
+    expect(undo().textContent).toBe(MESSAGES.settingsUndo(PRIMARY_LANGUAGE));
+
+    await edit("/one");
+    expect(undo().disabled).toBe(false);
+  });
+
+  it("puts the previous value back, on screen and in the file, one change at a time", async () => {
+    const { calls } = harness();
+    initSettings();
+    await openSettings();
+    const original = cwd().value;
+    await edit("/one");
+    await edit("/two");
+
+    undo().click();
+    await flush();
+    expect(cwd().value).toBe("/one");
+    expect(savedConfig(calls.findLast((entry) => entry.call === "saveSettings")).brain.cwd).toBe(
+      "/one",
+    );
+
+    undo().click();
+    await flush();
+    expect(document.getElementById("settings-status")?.textContent).toBe(
+      MESSAGES.settingsUndone(PRIMARY_LANGUAGE),
+    );
+    expect(cwd().value).toBe(original);
+    expect(savedConfig(calls.findLast((entry) => entry.call === "saveSettings")).brain.cwd).toBe(
+      original,
+    );
+    // Undoing is not itself a step to go back to.
+    expect(undo().disabled).toBe(true);
+  });
+
+  it("brings back a removed row", async () => {
+    await openSettings();
+    const rows = () => document.querySelectorAll("#settings-agents .settings-row").length;
+    const before = rows();
+
+    // The second agent: no routing rule points at it, so removing it leaves
+    // nothing half-filled and the removal is written at once.
+    document.querySelectorAll<HTMLElement>("#settings-agents .settings-row-remove")[1]?.click();
+    await flush();
+    expect(rows()).toBe(before - 1);
+
+    undo().click();
+    await flush();
+    expect(rows()).toBe(before);
+  });
+
+  // `remote` is also written by pairing and the Tailscale switch, so a
+  // snapshot's copy can be stale: restoring it could turn the bridge on.
+  it("never restores remote access from the snapshot", async () => {
+    const { calls } = harness();
+    initSettings();
+    await openSettings();
+    await edit("/one");
+
+    const port = document.getElementById("settings-remote-port") as HTMLInputElement;
+    port.value = "7799";
+    change(port);
+    await flush();
+    await edit("/two");
+
+    undo().click();
+    await flush();
+    const written = savedConfig(calls.findLast((entry) => entry.call === "saveSettings"));
+    expect(written.brain.cwd).toBe("/one");
+    expect(written.remote.port).toBe(7799);
+  });
+
+  it("forgets its steps when Settings is reopened", async () => {
+    await openSettings();
+    await edit("/one");
+    expect(undo().disabled).toBe(false);
+
+    await openSettings();
+    expect(undo().disabled).toBe(true);
   });
 });
 
@@ -674,10 +975,9 @@ describe("databases section", () => {
     )!;
     host.value = "db.internal";
     change(host);
-    document.getElementById("settings-save")?.click();
     await Promise.resolve();
 
-    const saved = calls.find((entry) => entry.call === "saveSettings")?.args[0] as JarvisConfig;
+    const saved = calls.findLast((entry) => entry.call === "saveSettings")?.args[0] as JarvisConfig;
     expect(saved.databases["acme"]?.[0]?.host).toBe("db.internal");
   });
 
@@ -693,10 +993,9 @@ describe("databases section", () => {
     change(port);
     port.value = "not a port";
     change(port);
-    document.getElementById("settings-save")?.click();
     await Promise.resolve();
 
-    const saved = calls.find((entry) => entry.call === "saveSettings")?.args[0] as JarvisConfig;
+    const saved = calls.findLast((entry) => entry.call === "saveSettings")?.args[0] as JarvisConfig;
     expect(saved.databases["acme"]?.[0]?.port).toBe(3307);
   });
 
@@ -744,10 +1043,9 @@ describe("databases section", () => {
     const select = document.querySelector<HTMLSelectElement>("#settings-databases select")!;
     select.value = "storefront";
     change(select);
-    document.getElementById("settings-save")?.click();
     await Promise.resolve();
 
-    const saved = calls.find((entry) => entry.call === "saveSettings")?.args[0] as JarvisConfig;
+    const saved = calls.findLast((entry) => entry.call === "saveSettings")?.args[0] as JarvisConfig;
     expect(saved.databases["acme"]).toBeUndefined();
     expect(saved.databases["storefront"]?.[0]?.id).toBe("main");
   });
@@ -760,10 +1058,9 @@ describe("databases section", () => {
     await openSettings();
 
     document.querySelector<HTMLElement>("#settings-projects .settings-row-remove")?.click();
-    document.getElementById("settings-save")?.click();
     await Promise.resolve();
 
-    const saved = calls.find((entry) => entry.call === "saveSettings")?.args[0] as JarvisConfig;
+    const saved = calls.findLast((entry) => entry.call === "saveSettings")?.args[0] as JarvisConfig;
     expect(saved.databases["acme"]).toBeUndefined();
   });
 
@@ -775,10 +1072,9 @@ describe("databases section", () => {
     const nameInput = document.querySelector<HTMLInputElement>("#settings-projects input")!;
     nameInput.value = "acme-2";
     change(nameInput);
-    document.getElementById("settings-save")?.click();
     await Promise.resolve();
 
-    const saved = calls.find((entry) => entry.call === "saveSettings")?.args[0] as JarvisConfig;
+    const saved = calls.findLast((entry) => entry.call === "saveSettings")?.args[0] as JarvisConfig;
     expect(saved.databases["acme"]).toBeUndefined();
     expect(saved.databases["acme-2"]?.[0]?.id).toBe("main");
   });
@@ -793,9 +1089,8 @@ describe("editor roots section", () => {
   }
 
   async function saved(calls: Recorded[]): Promise<JarvisConfig> {
-    document.getElementById("settings-save")?.click();
-    await Promise.resolve();
-    return calls.find((entry) => entry.call === "saveSettings")?.args[0] as JarvisConfig;
+    await nudge();
+    return calls.findLast((entry) => entry.call === "saveSettings")?.args[0] as JarvisConfig;
   }
 
   it("renders one row per root", async () => {
@@ -1056,10 +1351,9 @@ describe("voice section", () => {
     toggle.checked = false;
     change(toggle);
 
-    document.getElementById("settings-save")?.click();
     await Promise.resolve();
 
-    const saved = calls.find((entry) => entry.call === "saveSettings")?.args[0] as JarvisConfig;
+    const saved = calls.findLast((entry) => entry.call === "saveSettings")?.args[0] as JarvisConfig;
     expect(saved.voice.speakGreeting).toBe(false);
     // Silencing it must not touch the greeting itself.
     expect(saved.voice.greeting.en).not.toBe("");
@@ -1086,11 +1380,27 @@ describe("voice section", () => {
     toggle.checked = false;
     change(toggle);
 
-    document.getElementById("settings-save")?.click();
     await Promise.resolve();
 
-    const saved = calls.find((entry) => entry.call === "saveSettings")?.args[0] as JarvisConfig;
+    const saved = calls.findLast((entry) => entry.call === "saveSettings")?.args[0] as JarvisConfig;
     expect(saved.browser.allowPopups).toBe(false);
+  });
+
+  it("shows terminal links opening in Jarvis and saves them switched to the system browser", async () => {
+    const { calls } = harness();
+    initSettings();
+    await openSettings();
+    await settle();
+
+    const toggle = document.getElementById("settings-terminal-links-internal") as HTMLInputElement;
+    expect(toggle.checked).toBe(true);
+    toggle.checked = false;
+    change(toggle);
+
+    await Promise.resolve();
+
+    const saved = calls.findLast((entry) => entry.call === "saveSettings")?.args[0] as JarvisConfig;
+    expect(saved.browser.openTerminalLinksInternally).toBe(false);
   });
 
   it("saves a configured default page and clears it back to unset", async () => {
@@ -1102,15 +1412,13 @@ describe("voice section", () => {
     const input = document.getElementById("settings-browser-homepage") as HTMLInputElement;
     input.value = "https://example.com";
     change(input);
-    document.getElementById("settings-save")?.click();
     await Promise.resolve();
 
-    let saved = calls.find((entry) => entry.call === "saveSettings")?.args[0] as JarvisConfig;
+    let saved = calls.findLast((entry) => entry.call === "saveSettings")?.args[0] as JarvisConfig;
     expect(saved.browser.homePage).toBe("https://example.com");
 
     input.value = "  ";
     change(input);
-    document.getElementById("settings-save")?.click();
     await Promise.resolve();
 
     const saves = calls.filter((entry) => entry.call === "saveSettings");
@@ -1131,10 +1439,9 @@ describe("voice section", () => {
     greeting.value = "Evening, boss.";
     change(greeting);
 
-    document.getElementById("settings-save")?.click();
     await Promise.resolve();
 
-    const saved = calls.find((entry) => entry.call === "saveSettings")?.args[0] as JarvisConfig;
+    const saved = calls.findLast((entry) => entry.call === "saveSettings")?.args[0] as JarvisConfig;
     expect(saved.voice.englishVoice).toBe("Daniel (Enhanced)");
     expect(saved.voice.greeting.en).toBe("Evening, boss.");
   });
@@ -1156,10 +1463,9 @@ describe("choosing the engine by choosing a voice", () => {
     const select = document.getElementById("settings-voice-en") as HTMLSelectElement;
     select.value = "Alan (neural)";
     change(select);
-    document.getElementById("settings-save")?.click();
     await Promise.resolve();
 
-    const saved = calls.find((entry) => entry.call === "saveSettings")?.args[0] as JarvisConfig;
+    const saved = calls.findLast((entry) => entry.call === "saveSettings")?.args[0] as JarvisConfig;
     expect(saved.voice.engine).toBe("piper");
   });
 
@@ -1174,10 +1480,9 @@ describe("choosing the engine by choosing a voice", () => {
     const select = document.getElementById("settings-voice-en") as HTMLSelectElement;
     select.value = "Samantha";
     change(select);
-    document.getElementById("settings-save")?.click();
     await Promise.resolve();
 
-    const saved = calls.find((entry) => entry.call === "saveSettings")?.args[0] as JarvisConfig;
+    const saved = calls.findLast((entry) => entry.call === "saveSettings")?.args[0] as JarvisConfig;
     expect(saved.voice.engine).toBe("say");
     expect(saved.voice.englishVoice).toBe("Samantha");
   });
@@ -1193,6 +1498,164 @@ describe("choosing the engine by choosing a voice", () => {
     expect((document.getElementById("settings-voice-en") as HTMLSelectElement).value).toBe(
       "Alan (neural)",
     );
+  });
+});
+
+describe("Browse beside a path field", () => {
+  /** Answers the next picker call, and records what it was asked. */
+  function picker(paths: string[]): { asked: unknown[] } {
+    const asked: unknown[] = [];
+    jarvisApi()["pickFiles"] = (options: unknown) => {
+      asked.push(options);
+      return Promise.resolve(paths);
+    };
+    return { asked };
+  }
+
+  const browseIn = (selector: string): HTMLButtonElement =>
+    document.querySelector<HTMLButtonElement>(`${selector} .settings-browse`)!;
+
+  it("picks a folder for a project, starting from its current path, and saves it", async () => {
+    const { calls } = harness();
+    initSettings();
+    const { asked } = picker(["/x/projects/moved"]);
+    await openSettings();
+
+    const button = browseIn("#settings-projects");
+    expect(button.textContent).toBe(MESSAGES.settingsBrowse(PRIMARY_LANGUAGE));
+    button.click();
+    await flush();
+
+    expect(asked).toEqual([{ directory: true, defaultPath: "/x/projects/acme" }]);
+    expect(
+      savedConfig(calls.findLast((entry) => entry.call === "saveSettings")).projects["acme"],
+    ).toBe("/x/projects/moved");
+  });
+
+  it("changes nothing when the dialog is cancelled", async () => {
+    const { calls } = harness();
+    initSettings();
+    picker([]);
+    await openSettings();
+
+    browseIn("#settings-projects").click();
+    await flush();
+
+    expect(calls.some((entry) => entry.call === "saveSettings")).toBe(false);
+  });
+
+  it("picks a file, not a folder, for the Whisper binary", async () => {
+    const { calls } = harness();
+    initSettings();
+    const { asked } = picker(["/opt/whisper/whisper-cli"]);
+    await openSettings();
+
+    const input = document.getElementById("settings-whisper-binary") as HTMLInputElement;
+    document
+      .querySelector<HTMLButtonElement>(
+        ".settings-path:has(#settings-whisper-binary) .settings-browse",
+      )!
+      .click();
+    await flush();
+
+    expect((asked[0] as { directory: boolean }).directory).toBe(false);
+    expect(input.value).toBe("/opt/whisper/whisper-cli");
+    expect(
+      savedConfig(calls.findLast((entry) => entry.call === "saveSettings")).whisper.binaryPath,
+    ).toBe("/opt/whisper/whisper-cli");
+  });
+
+  // parseConfig refuses an absolute editor root, and the dialog only ever
+  // answers with one.
+  it("stores an editor root relative to its project", async () => {
+    const config = sample();
+    config.editors = { acme: [{ name: "portal-vue", path: "portal-vue" }] };
+    const { calls } = harness(config);
+    initSettings();
+    const { asked } = picker(["/x/projects/acme/apps/web"]);
+    await openSettings();
+
+    browseIn("#settings-editors").click();
+    await flush();
+
+    expect(asked).toEqual([{ directory: true, defaultPath: "/x/projects/acme" }]);
+    expect(
+      savedConfig(calls.findLast((entry) => entry.call === "saveSettings")).editors["acme"]?.[0]
+        ?.path,
+    ).toBe("apps/web");
+  });
+
+  it("refuses an editor root outside its project, and says which project", async () => {
+    const config = sample();
+    config.editors = { acme: [{ name: "portal-vue", path: "portal-vue" }] };
+    const { calls } = harness(config);
+    initSettings();
+    picker(["/x/projects/acme-old/web"]);
+    await openSettings();
+
+    browseIn("#settings-editors").click();
+    await flush();
+
+    expect(calls.some((entry) => entry.call === "saveSettings")).toBe(false);
+    expect(document.getElementById("settings-status")?.textContent).toBe(
+      MESSAGES.settingsBrowseOutsideProject("acme", PRIMARY_LANGUAGE),
+    );
+  });
+
+  it("relativeToProject is separator-aware on both platforms", () => {
+    expect(relativeToProject("/p/acme", "/p/acme")).toBe(".");
+    expect(relativeToProject("/p/acme/", "/p/acme")).toBe(".");
+    expect(relativeToProject("/p/acme/a/b", "/p/acme/")).toBe("a/b");
+    expect(relativeToProject("/p/acme-old", "/p/acme")).toBeUndefined();
+    expect(relativeToProject("C:\\p\\acme\\web", "C:\\p\\acme")).toBe("web");
+    expect(relativeToProject("/elsewhere", "")).toBeUndefined();
+  });
+});
+
+describe("the section nav", () => {
+  function withNav(): void {
+    harness();
+    document.body.insertAdjacentHTML(
+      "beforeend",
+      `<nav>
+         <div id="settings-nav-group-app"></div>
+         <a class="settings-nav-link settings-nav-link--on" href="#one">One</a>
+         <a class="settings-nav-link" href="#two">Two</a>
+       </nav>
+       <section class="settings-section" id="one"></section>
+       <section class="settings-section" id="two"></section>`,
+    );
+    initSettings();
+  }
+
+  const shown = (): string[] =>
+    [...document.querySelectorAll(".settings-section--on")].map((section) => section.id);
+
+  it("shows the section whose link starts on, and only that one", () => {
+    withNav();
+    expect(shown()).toEqual(["one"]);
+  });
+
+  it("names each group of links in the app's language", () => {
+    withNav();
+    expect(document.getElementById("settings-nav-group-app")?.textContent).toBe(
+      MESSAGES.settingsNavGroup("app", PRIMARY_LANGUAGE),
+    );
+    for (const group of ["app", "agents", "projects", "voice", "devices"] as const) {
+      expect(MESSAGES.settingsNavGroup(group, "ar")).not.toBe(
+        MESSAGES.settingsNavGroup(group, "en"),
+      );
+    }
+  });
+
+  it("swaps to the section a link names, and marks that link current", () => {
+    withNav();
+    const two = document.querySelector<HTMLAnchorElement>('a[href="#two"]')!;
+    two.click();
+
+    expect(shown()).toEqual(["two"]);
+    expect(two.getAttribute("aria-current")).toBe("page");
+    expect(document.querySelector('a[href="#one"]')?.hasAttribute("aria-current")).toBe(false);
   });
 });
 
@@ -1219,6 +1682,99 @@ describe("settings docker section", () => {
     expect(boxes.map((box) => box.checked)).toEqual([true, false]);
   });
 
+  // The old picker filed every unmatched container under the first project,
+  // so one project and twenty unrelated containers read as twenty of its own.
+  it("gives a container outside every project no project at all", async () => {
+    await openSettings();
+
+    document.getElementById("settings-docker-autopopulate")?.click();
+    await flush();
+
+    const selects = [
+      ...document.querySelectorAll("#settings-docker-picker select"),
+    ] as HTMLSelectElement[];
+    expect(selects.map((select) => select.value)).toEqual(["acme", ""]);
+    expect(selects[1]?.selectedOptions[0]?.textContent).toBe(
+      MESSAGES.settingsDockerChooseProject(PRIMARY_LANGUAGE),
+    );
+  });
+
+  it("does not offer a container Settings already lists", async () => {
+    const config = sample();
+    config.docker = { acme: [{ name: "app", container: "acme-app-1" }] };
+    harness(config);
+    initSettings();
+    await openSettings();
+
+    document.getElementById("settings-docker-autopopulate")?.click();
+    await flush();
+
+    const names = [...document.querySelectorAll(".settings-docker-pick-name")].map(
+      (name) => name.textContent,
+    );
+    expect(names).toEqual(["other-app-1"]);
+  });
+
+  it("refuses a ticked container that has no project, and keeps the checklist open", async () => {
+    const config = sample();
+    config.projects = { acme: "/x/projects/acme", extra: "/x/projects/extra" };
+    const { calls } = harness(config);
+    initSettings();
+    await openSettings();
+
+    document.getElementById("settings-docker-autopopulate")?.click();
+    await flush();
+    const boxes = [
+      ...document.querySelectorAll("#settings-docker-picker input[type=checkbox]"),
+    ] as HTMLInputElement[];
+    boxes[1]!.checked = true;
+    change(boxes[1]!);
+    document.getElementById("settings-docker-confirm")?.click();
+    await flush();
+
+    expect((document.getElementById("settings-docker-picker") as HTMLElement).hidden).toBe(false);
+    expect(
+      document.querySelector("#settings-docker-picker .settings-note--warning")?.textContent,
+    ).toBe(MESSAGES.settingsDockerNeedsProject(["other-app-1"], PRIMARY_LANGUAGE));
+    expect(calls.some((entry) => entry.call === "saveSettings")).toBe(false);
+  });
+
+  it("picking a project ticks the row", async () => {
+    const { calls } = harness();
+    initSettings();
+    await openSettings();
+
+    document.getElementById("settings-docker-autopopulate")?.click();
+    await flush();
+    const select = [
+      ...document.querySelectorAll("#settings-docker-picker select"),
+    ][1] as HTMLSelectElement;
+    select.value = "acme";
+    change(select);
+    document.getElementById("settings-docker-confirm")?.click();
+    await flush();
+
+    expect(
+      savedConfig(calls.findLast((entry) => entry.call === "saveSettings")).docker["acme"]?.map(
+        (entry) => entry.container,
+      ),
+    ).toEqual(["acme-app-1", "other-app-1"]);
+  });
+
+  it("Cancel closes the checklist and adds nothing", async () => {
+    const { calls } = harness();
+    initSettings();
+    await openSettings();
+
+    document.getElementById("settings-docker-autopopulate")?.click();
+    await flush();
+    document.getElementById("settings-docker-cancel")?.click();
+    await flush();
+
+    expect((document.getElementById("settings-docker-picker") as HTMLElement).hidden).toBe(true);
+    expect(calls.some((entry) => entry.call === "saveSettings")).toBe(false);
+  });
+
   it("changes nothing until the checklist is confirmed", async () => {
     const { calls } = harness();
     initSettings();
@@ -1226,10 +1782,9 @@ describe("settings docker section", () => {
 
     document.getElementById("settings-docker-autopopulate")?.click();
     await flush();
-    document.getElementById("settings-save")?.click();
-    await flush();
+    await nudge();
 
-    const saved = calls.find((entry) => entry.call === "saveSettings");
+    const saved = calls.findLast((entry) => entry.call === "saveSettings");
     expect(savedConfig(saved).docker).toEqual({});
   });
 
@@ -1241,10 +1796,9 @@ describe("settings docker section", () => {
     document.getElementById("settings-docker-autopopulate")?.click();
     await flush();
     document.getElementById("settings-docker-confirm")?.click();
-    document.getElementById("settings-save")?.click();
     await flush();
 
-    const saved = calls.find((entry) => entry.call === "saveSettings");
+    const saved = calls.findLast((entry) => entry.call === "saveSettings");
     expect(savedConfig(saved).docker).toEqual({
       acme: [{ name: "app", container: "acme-app-1" }],
     });
@@ -1268,10 +1822,9 @@ describe("settings docker section", () => {
     change(boxes[1]!);
 
     document.getElementById("settings-docker-confirm")?.click();
-    document.getElementById("settings-save")?.click();
     await flush();
 
-    const saved = calls.find((entry) => entry.call === "saveSettings");
+    const saved = calls.findLast((entry) => entry.call === "saveSettings");
     expect(savedConfig(saved).docker).toEqual({
       acme: [
         { name: "app", container: "acme-app-1" },
@@ -1280,30 +1833,72 @@ describe("settings docker section", () => {
     });
   });
 
-  // "+ Add container" used to seed an empty `container`, which parseConfig
-  // refuses — Add then Save failed with a raw parser message.
-  it("adds a row that is already saveable before it is filled in", async () => {
+  // The row "Add by name" creates carries a placeholder; writing that would
+  // put a container that does not exist into the Docker tab. It is held
+  // until a real container name is typed, then written.
+  it("holds a row added by name until its container is filled in", async () => {
     const { calls } = harness();
     initSettings();
     await openSettings();
 
     document.getElementById("settings-docker-add")?.click();
-    document.getElementById("settings-save")?.click();
+    await flush();
+    expect(calls.some((entry) => entry.call === "saveSettings")).toBe(false);
+    const status = document.getElementById("settings-status");
+    expect(status?.textContent).toBe(MESSAGES.settingsUnfinishedRow(PRIMARY_LANGUAGE));
+    expect(status?.classList.contains("settings-status--error")).toBe(false);
+
+    const container = document.querySelector<HTMLInputElement>(
+      '#settings-docker input[data-field="container"]',
+    )!;
+    container.value = "acme-db-1";
+    change(container);
     await flush();
 
-    const saved = calls.find((entry) => entry.call === "saveSettings");
-    expect(savedConfig(saved).docker).toEqual({
-      acme: [{ name: "container-1", container: "container-1" }],
-    });
-    // The thing that actually matters: parseConfig accepts it.
+    const saved = savedConfig(calls.findLast((entry) => entry.call === "saveSettings"));
+    expect(saved.docker).toEqual({ acme: [{ name: "container-1", container: "acme-db-1" }] });
     expect(() =>
       parseConfig({
         agents: { a: { command: "a" } },
         projects: { acme: "/x/projects/acme" },
         brain: { cwd: "/x/brain" },
-        docker: savedConfig(saved).docker,
+        docker: saved.docker,
       }),
     ).not.toThrow();
+  });
+
+  it.each([
+    ["agent", "settings-agent-add"],
+    ["project", "settings-project-add"],
+    ["routing rule", "settings-routing-add"],
+  ])("does not write a new %s before it is filled in", async (_name, button) => {
+    const { calls } = harness();
+    initSettings();
+    await openSettings();
+
+    document.getElementById(button)?.click();
+    await flush();
+
+    expect(calls.some((entry) => entry.call === "saveSettings")).toBe(false);
+    expect(document.getElementById("settings-status")?.textContent).toBe(
+      MESSAGES.settingsUnfinishedRow(PRIMARY_LANGUAGE),
+    );
+  });
+
+  // Removing an agent blanks the rules that pointed at it; the parser would
+  // refuse that file, so it is held rather than failed.
+  it("holds the write when removing an agent leaves a routing rule without one", async () => {
+    const { calls } = harness();
+    initSettings();
+    await openSettings();
+
+    document.querySelector<HTMLElement>("#settings-agents .settings-row-remove")?.click();
+    await flush();
+
+    expect(calls.some((entry) => entry.call === "saveSettings")).toBe(false);
+    expect(document.getElementById("settings-status")?.textContent).toBe(
+      MESSAGES.settingsUnfinishedRow(PRIMARY_LANGUAGE),
+    );
   });
 
   it("keeps a configured container Docker no longer has", async () => {
@@ -1316,10 +1911,9 @@ describe("settings docker section", () => {
     document.getElementById("settings-docker-autopopulate")?.click();
     await flush();
     document.getElementById("settings-docker-confirm")?.click();
-    document.getElementById("settings-save")?.click();
     await flush();
 
-    const saved = calls.find((entry) => entry.call === "saveSettings");
+    const saved = calls.findLast((entry) => entry.call === "saveSettings");
     expect(savedConfig(saved).docker["acme"]).toContainEqual({
       name: "gone",
       container: "acme-gone-1",
@@ -1343,8 +1937,8 @@ describe("settings docker section", () => {
       ...document.querySelectorAll("#settings-docker-picker input[type=checkbox]"),
     ] as HTMLInputElement[];
     // other-app-1 (the second container) matches no configured project's
-    // directory, so it starts unticked with the row defaulting to the
-    // first project — the user must move it explicitly.
+    // directory, so it starts unticked with no project — the user files it
+    // explicitly.
     boxes[1]!.checked = true;
     boxes[1]!.dispatchEvent(new Event("change", { bubbles: true }));
 
@@ -1355,10 +1949,9 @@ describe("settings docker section", () => {
     selects[1]!.dispatchEvent(new Event("change", { bubbles: true }));
 
     document.getElementById("settings-docker-confirm")?.click();
-    document.getElementById("settings-save")?.click();
     await flush();
 
-    const saved = savedConfig(calls.find((entry) => entry.call === "saveSettings")).docker;
+    const saved = savedConfig(calls.findLast((entry) => entry.call === "saveSettings")).docker;
     expect(saved["extra"]).toContainEqual({ name: "app", container: "other-app-1" });
     expect(saved["acme"]?.some((entry) => entry.container === "other-app-1")).toBe(false);
   });
@@ -1373,9 +1966,8 @@ describe("settings chat section", () => {
   }
 
   async function saved(calls: Recorded[]): Promise<JarvisConfig> {
-    document.getElementById("settings-save")?.click();
-    await Promise.resolve();
-    return calls.find((entry) => entry.call === "saveSettings")?.args[0] as JarvisConfig;
+    await nudge();
+    return calls.findLast((entry) => entry.call === "saveSettings")?.args[0] as JarvisConfig;
   }
 
   it("renders one row per configured chat", async () => {
@@ -1565,8 +2157,7 @@ describe("remote access section", () => {
 
   /** Clicks Save and returns what the most recent save carried. */
   async function save(calls: Recorded[]): Promise<JarvisConfig> {
-    document.getElementById("settings-save")?.click();
-    await Promise.resolve();
+    await nudge();
     return savedConfig(calls.filter((entry) => entry.call === "saveSettings").at(-1));
   }
 
@@ -1713,6 +2304,13 @@ describe("remote access section", () => {
       '#settings-remote-advanced input[value="127.0.0.1"]',
     );
     expect(loopback?.checked).toBe(true);
+  });
+
+  it("keeps a loopback bind once remote access is on, so an unrelated Save never swaps in the Tailscale address", async () => {
+    const calls = await open(withRemote({ enabled: true, bindAddress: "127.0.0.1" }));
+
+    expect(tailscaleRadio().checked).toBe(false);
+    expect((await save(calls)).remote.bindAddress).toBe("127.0.0.1");
   });
 
   it("commits a typed address on change, never on input, and keeps Other… picked", async () => {
@@ -1958,6 +2556,7 @@ describe("remote access section", () => {
       devices: patch.devices ?? [],
       problem: patch.problem,
       sidecarProxy: patch.sidecarProxy ?? ("off" as const),
+      tailnet: { kind: "off" as const },
       idle: patch.idle,
       ...(patch.web !== undefined ? { web: patch.web } : {}),
     };
@@ -3168,6 +3767,7 @@ describe("Settings: owner account (Phase 0)", () => {
       devices: [],
       problem: undefined,
       sidecarProxy: "off",
+      tailnet: { kind: "off" },
       ownerVersion,
     });
     push?.(status(101));
@@ -3217,5 +3817,878 @@ describe("Settings: owner account (Phase 0)", () => {
     toggle.checked = false;
     change(toggle);
     expect(toggle.disabled).toBe(true);
+  });
+});
+
+describe("reviews section", () => {
+  function withReviewsDom(config: JarvisConfig = sample()): Recorded[] {
+    const { calls } = harness(config);
+    document.body.insertAdjacentHTML(
+      "beforeend",
+      `<div id="settings-reviews-title"></div><div id="settings-reviews"></div>`,
+    );
+    const jarvis = (window as unknown as { jarvis: Record<string, unknown> }).jarvis;
+    jarvis["reviewsStatus"] = () => {
+      calls.push({ call: "reviewsStatus", args: [] });
+      return Promise.resolve({
+        gh: { kind: "logged-out" },
+        enabled: true,
+        repoErrors: { "me/rafiq": "boom" },
+        paused: [],
+        repos: ["me/empty", "me/jarvis", "me/rafiq"],
+      });
+    };
+    jarvis["reviewsList"] = () =>
+      Promise.resolve([
+        {
+          pr: {
+            repo: "me/jarvis",
+            number: 18,
+            title: "x",
+            headRef: "b",
+            author: "me",
+            url: "",
+            isDraft: false,
+            role: "mine",
+          },
+          link: { kind: "none" },
+          queued: 0,
+          delivered: 0,
+          waitReason: null,
+          lastActivity: 0,
+        },
+      ]);
+    jarvis["reviewsPollNow"] = () => {
+      calls.push({ call: "reviewsPollNow", args: [] });
+      return Promise.resolve();
+    };
+    jarvis["openTerminal"] = (...args: unknown[]) => {
+      calls.push({ call: "openTerminal", args });
+      return Promise.resolve({ ok: true, value: "tab-9" });
+    };
+    jarvis["sendTerminalInput"] = (...args: unknown[]) => {
+      calls.push({ call: "sendTerminalInput", args });
+      return Promise.resolve();
+    };
+    initSettings();
+    return calls;
+  }
+
+  async function saved(calls: Recorded[]): Promise<JarvisConfig> {
+    await nudge();
+    return savedConfig(calls.findLast((entry) => entry.call === "saveSettings"));
+  }
+
+  it("saves reviews.authors as an array from a change event", async () => {
+    const calls = withReviewsDom();
+    await openSettings();
+    const authors = document.querySelector<HTMLInputElement>("#settings-reviews-authors");
+    expect(authors).not.toBeNull();
+    authors!.value = " colleague, @other ,, ";
+    change(authors!);
+
+    const config = await saved(calls);
+    expect(config.reviews?.authors).toEqual(["colleague", "other"]);
+  });
+
+  it("commits the interval, required text and toggles on change", async () => {
+    const calls = withReviewsDom();
+    await openSettings();
+    const interval = document.querySelector<HTMLInputElement>("#settings-reviews-interval")!;
+    interval.value = "90";
+    change(interval);
+    const require = document.querySelector<HTMLInputElement>("#settings-reviews-require")!;
+    require.value = "@jarvis";
+    change(require);
+    const bots = document.querySelector<HTMLInputElement>("#settings-reviews-ignore-bots")!;
+    bots.checked = false;
+    change(bots);
+    const push = document.querySelector<HTMLInputElement>("#settings-reviews-push")!;
+    push.checked = false;
+    change(push);
+
+    const config = await saved(calls);
+    expect(config.reviews?.intervalSeconds).toBe(90);
+    expect(config.reviews?.requireText).toBe("@jarvis");
+    expect(config.reviews?.ignoreBots).toBe(false);
+    expect(config.reviews?.notify).toEqual({ comment: false, queued: false, requested: false });
+  });
+
+  it("lists repos it has seen and saves a toggled-off one as false", async () => {
+    const calls = withReviewsDom();
+    await openSettings();
+    await flush();
+    const boxes = [
+      ...document.querySelectorAll<HTMLInputElement>("#settings-reviews input[data-repo]"),
+    ];
+    expect(boxes.map((box) => box.dataset["repo"])).toEqual(["me/empty", "me/jarvis", "me/rafiq"]);
+    boxes[0]!.checked = false;
+    change(boxes[0]!);
+
+    const config = await saved(calls);
+    expect(config.reviews?.repos).toEqual({ "me/empty": false });
+  });
+
+  it("shows the gh state, and Check again polls before re-reading it", async () => {
+    const calls = withReviewsDom();
+    await openSettings();
+    await flush();
+    expect(document.getElementById("settings-reviews-gh")?.textContent).toBe("gh not signed in");
+
+    document.getElementById("settings-reviews-check")?.click();
+    await flush();
+    const order = calls.map((entry) => entry.call).filter((c) => c.startsWith("reviews"));
+    expect(order.slice(-2)).toEqual(["reviewsPollNow", "reviewsStatus"]);
+  });
+
+  it("Run gh auth login opens a Terminal tab with the command typed but not run", async () => {
+    const calls = withReviewsDom();
+    await openSettings();
+    document.getElementById("settings-reviews-login")?.click();
+    await flush();
+
+    expect(calls.find((entry) => entry.call === "openTerminal")?.args).toEqual(["acme"]);
+    expect(calls.find((entry) => entry.call === "sendTerminalInput")?.args).toEqual([
+      "tab-9",
+      "gh auth login",
+    ]);
+  });
+});
+
+describe("keep awake section", () => {
+  function withAwakeDom(platform = "darwin"): Recorded[] {
+    const { calls } = harness();
+    document.body.insertAdjacentHTML(
+      "beforeend",
+      `<div id="settings-awake-title"></div><div id="settings-awake"></div>`,
+    );
+    const jarvis = (window as unknown as { jarvis: Record<string, unknown> }).jarvis;
+    jarvis["platform"] = platform;
+    initSettings();
+    return calls;
+  }
+
+  async function saved(calls: Recorded[]): Promise<JarvisConfig> {
+    await nudge();
+    return savedConfig(calls.findLast((entry) => entry.call === "saveSettings"));
+  }
+
+  it("draws the mode, the fallback switch and the idle seconds from the draft", async () => {
+    withAwakeDom();
+    await openSettings();
+    expect(document.getElementById("settings-awake-title")?.textContent).toBe(
+      MESSAGES.awakeSettingsTitle(PRIMARY_LANGUAGE),
+    );
+    const mode = document.querySelector<HTMLSelectElement>("#settings-awake-mode")!;
+    expect(mode.value).toBe("off");
+    expect([...mode.options].map((o) => o.textContent)).toEqual([
+      MESSAGES.awakeModeName("off", PRIMARY_LANGUAGE),
+      MESSAGES.awakeModeName("on", PRIMARY_LANGUAGE),
+      MESSAGES.awakeModeName("agents", PRIMARY_LANGUAGE),
+    ]);
+    expect(document.querySelector<HTMLInputElement>("#settings-awake-simulate")!.checked).toBe(
+      false,
+    );
+    expect(document.querySelector<HTMLInputElement>("#settings-awake-idle")!.value).toBe("240");
+  });
+
+  it("saves the mode, the fallback and a clamped idle threshold", async () => {
+    const calls = withAwakeDom();
+    await openSettings();
+    const mode = document.querySelector<HTMLSelectElement>("#settings-awake-mode")!;
+    mode.value = "agents";
+    change(mode);
+    const simulate = document.querySelector<HTMLInputElement>("#settings-awake-simulate")!;
+    simulate.checked = true;
+    change(simulate);
+    const idle = document.querySelector<HTMLInputElement>("#settings-awake-idle")!;
+    idle.value = "5";
+    change(idle);
+    expect(idle.value).toBe("60");
+
+    const config = await saved(calls);
+    expect(config.awake).toEqual({ mode: "agents", simulateInput: true, idleSeconds: 60 });
+  });
+
+  it("follows a mode flipped elsewhere into an untouched field, so Save keeps it", async () => {
+    const calls = withAwakeDom();
+    document.body.insertAdjacentHTML("beforeend", `<button id="awake-button"></button>`);
+    let push: ((status: unknown) => void) | undefined;
+    const off = {
+      mode: "off",
+      active: false,
+      reason: "off",
+      simulateInput: false,
+      inputState: "idle",
+    } as const;
+    await initKeepAwake({
+      awakeStatus: async () => off,
+      setAwake: async () => off,
+      onAwakeChanged: (cb) => {
+        push = cb as (status: unknown) => void;
+      },
+    });
+    await openSettings();
+    const idle = document.querySelector<HTMLInputElement>("#settings-awake-idle")!;
+    idle.value = "300";
+    change(idle);
+    push?.({ ...off, mode: "on", active: true, reason: "on" });
+    expect(document.querySelector<HTMLSelectElement>("#settings-awake-mode")!.value).toBe("on");
+    expect(document.getElementById("settings-awake-status")?.textContent).toBe(
+      MESSAGES.awakeSettingsStatus(
+        { ...off, mode: "on", active: true, reason: "on" },
+        PRIMARY_LANGUAGE,
+      ),
+    );
+
+    const config = await saved(calls);
+    expect(config.awake).toEqual({ mode: "on", simulateInput: false, idleSeconds: 300 });
+  });
+
+  it("a pushed mode change keeps an idle-seconds edit still being typed", async () => {
+    withAwakeDom();
+    document.body.insertAdjacentHTML("beforeend", `<button id="awake-button"></button>`);
+    let push: ((status: unknown) => void) | undefined;
+    const off = {
+      mode: "off",
+      active: false,
+      reason: "off",
+      simulateInput: false,
+      inputState: "idle",
+    } as const;
+    await initKeepAwake({
+      awakeStatus: async () => off,
+      setAwake: async () => off,
+      onAwakeChanged: (cb) => {
+        push = cb as (status: unknown) => void;
+      },
+    });
+    await openSettings();
+    const idle = document.querySelector<HTMLInputElement>("#settings-awake-idle")!;
+    idle.value = "777"; // typed, not yet committed
+    push?.({ ...off, mode: "on", active: true, reason: "on", simulateInput: true });
+    expect(document.querySelector("#settings-awake-idle")).toBe(idle);
+    expect(idle.value).toBe("777");
+    expect(document.querySelector<HTMLSelectElement>("#settings-awake-mode")!.value).toBe("on");
+    expect(document.querySelector<HTMLInputElement>("#settings-awake-simulate")!.checked).toBe(
+      true,
+    );
+  });
+
+  it("the simulate switch clears the save status, like every other field", async () => {
+    withAwakeDom();
+    await openSettings();
+    document.getElementById("settings-status")!.textContent = "Saved.";
+    const simulate = document.querySelector<HTMLInputElement>("#settings-awake-simulate")!;
+    simulate.checked = true;
+    change(simulate);
+    expect(document.getElementById("settings-status")?.textContent).toBe("");
+  });
+
+  it("disables the fallback off macOS and says so", async () => {
+    withAwakeDom("win32");
+    await openSettings();
+    expect(document.querySelector<HTMLInputElement>("#settings-awake-simulate")!.disabled).toBe(
+      true,
+    );
+    expect(document.getElementById("settings-awake")?.textContent).toContain(
+      MESSAGES.awakeSettingsMacOnly(PRIMARY_LANGUAGE),
+    );
+  });
+});
+
+describe("Tailscale access", () => {
+  const jarvis = () => (window as unknown as { jarvis: Record<string, unknown> }).jarvis;
+  const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+  const toggle = () => el<HTMLInputElement>("settings-remote-tailnet");
+  const relay = () => el<HTMLInputElement>("settings-remote-tailnet-relay");
+  const CERT = { certPath: "/x/tls/m.crt", keyPath: "/x/tls/m.key" };
+  const PAIRED = [
+    { id: "d1", name: "Phone", pairedAt: 1, lastSeenAt: undefined, connected: false },
+  ];
+  const CLOSED: RemoteStatus = {
+    enabled: true,
+    listening: undefined,
+    pairing: { kind: "closed" },
+    devices: [],
+    problem: undefined,
+    sidecarProxy: "off",
+    tailnet: { kind: "off" },
+  };
+  const LISTENING = (source: "self-signed" | "configured"): RemoteStatus["listening"] => ({
+    host: "100.84.17.203",
+    port: 7717,
+    fingerprint: "ab",
+    certificate: { source, hostname: source === "configured" ? "m.ts.net" : undefined },
+  });
+
+  function configWith(patch: Partial<JarvisConfig["remote"]>, daemon = true): JarvisConfig {
+    const config = sample();
+    config.remote = { ...config.remote, ...patch };
+    config.daemon = { enabled: daemon };
+    return config;
+  }
+
+  async function open(
+    config: JarvisConfig = configWith({}),
+    status: Partial<RemoteStatus> = {},
+  ): Promise<Recorded[]> {
+    const { calls } = harness(config);
+    jarvis()["remoteStatus"] = () => Promise.resolve({ ...CLOSED, ...status });
+    initSettings();
+    await openSettings();
+    await flush();
+    return calls;
+  }
+
+  function flip(on: boolean): void {
+    toggle().checked = on;
+    change(toggle());
+  }
+
+  describe("what it says", () => {
+    const STATES: RemoteStatus["tailnet"][] = [
+      { kind: "off" },
+      { kind: "on" },
+      { kind: "blocked", reason: "no-owner-password" },
+      { kind: "blocked", reason: "no-certificate" },
+      { kind: "blocked", reason: "bad-bind" },
+      { kind: "blocked", reason: "funnel" },
+      { kind: "blocked", reason: "relay-missing" },
+      { kind: "blocked", reason: "unverified" },
+    ];
+
+    it.each(STATES)("shows the bridge's state %j", async (tailnet) => {
+      await open(configWith({ tailnet: { enabled: true, relay: false } }), { tailnet });
+      expect(el("settings-remote-tailnet-state").textContent).toBe(
+        MESSAGES.remoteTailnetState(tailnet, PRIMARY_LANGUAGE),
+      );
+    });
+
+    it.each(["ar", "en"] as const)(
+      "the background note names General as Settings does, in %s",
+      (language) => {
+        const words = MESSAGES.remoteTailnetBackgroundOff(language).split(/[\s.،]+/);
+        expect(words).toContain(MESSAGES.daemonGeneral(language));
+      },
+    );
+
+    it.each(["ar", "en"] as const)("every state has its own text in %s", (language) => {
+      const texts = STATES.map((state) => MESSAGES.remoteTailnetState(state, language));
+      expect(texts.every((text) => text.length > 0)).toBe(true);
+      expect(new Set(texts).size).toBe(STATES.length);
+    });
+
+    it("every state differs between Arabic and English", () => {
+      for (const state of STATES) {
+        expect(MESSAGES.remoteTailnetState(state, "ar")).not.toBe(
+          MESSAGES.remoteTailnetState(state, "en"),
+        );
+      }
+    });
+
+    it("a status from a daemon older than the switch reads as off", async () => {
+      const { tailnet: _none, ...older } = CLOSED;
+      harness(configWith({}));
+      jarvis()["remoteStatus"] = () => Promise.resolve(older);
+      initSettings();
+      await openSettings();
+      await flush();
+      expect(el("settings-remote-tailnet-state").textContent).toBe(
+        MESSAGES.remoteTailnetState({ kind: "off" }, PRIMARY_LANGUAGE),
+      );
+    });
+
+    it("says plainly who can try the password, in both languages", async () => {
+      await open();
+      expect(el("settings-remote-tailnet-note").textContent).toBe(
+        MESSAGES.remoteTailnetNote(PRIMARY_LANGUAGE),
+      );
+      expect(MESSAGES.remoteTailnetNote("en")).toMatch(/any device.*Tailscale network.*password/i);
+      expect(MESSAGES.remoteTailnetNote("en")).toMatch(/limited/);
+      expect(MESSAGES.remoteTailnetNote("en")).toMatch(/alert/);
+      expect(MESSAGES.remoteTailnetNote("ar")).toContain("Tailscale");
+    });
+
+    it("the relay note says a USB phone over adb reverse is dropped, in both languages", async () => {
+      await open();
+      expect(el("settings-remote-tailnet-relay-note").textContent).toBe(
+        MESSAGES.remoteTailnetRelayNote(PRIMARY_LANGUAGE),
+      );
+      expect(MESSAGES.remoteTailnetRelayNote("en")).toContain("adb reverse");
+      expect(MESSAGES.remoteTailnetRelayNote("ar")).toContain("adb reverse");
+    });
+
+    it("notes when the background service is off, and only then", async () => {
+      await open(configWith({}, false));
+      expect(el("settings-remote-tailnet-background").hidden).toBe(false);
+      expect(el("settings-remote-tailnet-background").textContent).toBe(
+        MESSAGES.remoteTailnetBackgroundOff(PRIMARY_LANGUAGE),
+      );
+
+      await open(configWith({}, true));
+      expect(el("settings-remote-tailnet-background").hidden).toBe(true);
+    });
+
+    it("the switch and the relay choice read the config", async () => {
+      await open(configWith({ tailnet: { enabled: true, relay: true } }));
+      expect(toggle().checked).toBe(true);
+      expect(relay().checked).toBe(true);
+      // The relay is chosen before enabling; while on it is not a live choice.
+      expect(relay().disabled).toBe(true);
+    });
+
+    it("cannot be turned on with no owner password, but can be turned off", async () => {
+      harness(configWith({}));
+      jarvis()["ownerStatus"] = () => Promise.resolve({ hasPassword: false, passkeys: [] });
+      initSettings();
+      await openSettings();
+      await flush();
+      expect(toggle().disabled).toBe(true);
+
+      harness(configWith({ tailnet: { enabled: true, relay: false } }));
+      jarvis()["ownerStatus"] = () => Promise.resolve({ hasPassword: false, passkeys: [] });
+      initSettings();
+      await openSettings();
+      await flush();
+      expect(toggle().disabled).toBe(false);
+    });
+  });
+
+  describe("turning it on", () => {
+    it("with no paired device goes straight to the channel, with the relay choice", async () => {
+      const calls = await open();
+      relay().checked = true;
+      change(relay());
+
+      flip(true);
+      await flush();
+
+      expect(calls.filter((c) => c.call === "tailnetEnable")).toEqual([
+        { call: "tailnetEnable", args: [{ relay: true }] },
+      ]);
+      expect(el("settings-remote-tailnet-confirm").hidden).toBe(true);
+    });
+
+    it("never writes the relay choice into the draft a save sends", async () => {
+      const calls = await open();
+      relay().checked = true;
+      change(relay());
+
+      await nudge();
+
+      const saved = savedConfig(calls.findLast((c) => c.call === "saveSettings"));
+      expect(saved.remote.tailnet).toEqual({ enabled: false, relay: false });
+    });
+
+    it.each<[string, Partial<JarvisConfig["remote"]>, RemoteStatus["listening"]]>([
+      ["a pinned, self-signed pairing", { bindAddress: "100.84.17.203" }, LISTENING("self-signed")],
+      ["no certificate configured", { bindAddress: "100.84.17.203", tls: {} }, undefined],
+      ["a LAN pairing", { bindAddress: "192.168.100.69", tls: CERT }, LISTENING("configured")],
+    ])("warns first when a device is paired over %s", async (_name, remote, listening) => {
+      const calls = await open(configWith(remote), { devices: PAIRED, listening });
+
+      flip(true);
+      await flush();
+
+      expect(calls.some((c) => c.call === "tailnetEnable")).toBe(false);
+      expect(toggle().checked).toBe(false);
+      expect(el("settings-remote-tailnet-confirm").hidden).toBe(false);
+      expect(el("settings-remote-tailnet-confirm-text").textContent).toBe(
+        MESSAGES.remoteTailnetPairAgain(PRIMARY_LANGUAGE),
+      );
+    });
+
+    it("warns when relay would move the bind away from a Tailscale address", async () => {
+      const calls = await open(configWith({ bindAddress: "100.84.17.203", tls: CERT }), {
+        devices: PAIRED,
+        listening: LISTENING("configured"),
+      });
+      relay().checked = true;
+      change(relay());
+
+      flip(true);
+      await flush();
+
+      expect(calls.some((c) => c.call === "tailnetEnable")).toBe(false);
+      expect(el("settings-remote-tailnet-confirm").hidden).toBe(false);
+    });
+
+    it("does not warn when neither the certificate nor the bind changes", async () => {
+      const calls = await open(configWith({ bindAddress: "100.84.17.203", tls: CERT }), {
+        devices: PAIRED,
+        listening: LISTENING("configured"),
+      });
+
+      flip(true);
+      await flush();
+
+      expect(calls.some((c) => c.call === "tailnetEnable")).toBe(true);
+      expect(el("settings-remote-tailnet-confirm").hidden).toBe(true);
+    });
+
+    it("the warning's Confirm enables, its Cancel leaves everything", async () => {
+      const calls = await open(configWith({ bindAddress: "192.168.100.69" }), { devices: PAIRED });
+
+      flip(true);
+      await flush();
+      el("settings-remote-tailnet-confirm-no").click();
+      await flush();
+      expect(calls.some((c) => c.call === "tailnetEnable")).toBe(false);
+      expect(el("settings-remote-tailnet-confirm").hidden).toBe(true);
+      expect(toggle().checked).toBe(false);
+
+      flip(true);
+      await flush();
+      el("settings-remote-tailnet-confirm-yes").click();
+      await flush();
+      expect(calls.filter((c) => c.call === "tailnetEnable")).toHaveLength(1);
+      expect(el("settings-remote-tailnet-confirm").hidden).toBe(true);
+    });
+
+    it("the warning's text exists in both languages", () => {
+      expect(MESSAGES.remoteTailnetPairAgain("en")).toMatch(/pair again/i);
+      expect(MESSAGES.remoteTailnetPairAgain("ar")).not.toBe(MESSAGES.remoteTailnetPairAgain("en"));
+    });
+
+    it("a refusal shows its text and command, and the switch stays off", async () => {
+      await open();
+      jarvis()["tailnetEnable"] = () =>
+        Promise.resolve({
+          ok: false,
+          text: "Refused here",
+          language: "en",
+          commands: ["tailscale serve --tcp=7718 off"],
+        });
+
+      flip(true);
+      await flush();
+
+      expect(toggle().checked).toBe(false);
+      expect(toggle().disabled).toBe(false);
+      expect(el("settings-remote-tailnet-result").textContent).toBe("Refused here");
+      expect(el("settings-remote-tailnet-result").hidden).toBe(false);
+      expect(el("settings-remote-tailnet-command").textContent).toBe(
+        "tailscale serve --tcp=7718 off",
+      );
+      expect(el("settings-remote-tailnet-command").hidden).toBe(false);
+    });
+
+    it("is disabled for the round trip", async () => {
+      await open();
+      let finish: (value: unknown) => void = () => {};
+      jarvis()["tailnetEnable"] = () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        });
+
+      flip(true);
+
+      expect(toggle().disabled).toBe(true);
+      expect(relay().disabled).toBe(true);
+      finish({ ok: true, commands: [] });
+      await flush();
+      await flush();
+      expect(toggle().disabled).toBe(false);
+    });
+
+    it("a rejected call says so, and leaves the switch where it was", async () => {
+      await open();
+      vi.spyOn(console, "error").mockImplementationOnce(() => {});
+      jarvis()["tailnetEnable"] = () => Promise.reject(new Error("socket gone"));
+
+      flip(true);
+      await flush();
+
+      expect(toggle().checked).toBe(false);
+      expect(toggle().disabled).toBe(false);
+      expect(el("settings-remote-tailnet-result").textContent).toBe(
+        MESSAGES.remoteTailnetFailed(PRIMARY_LANGUAGE),
+      );
+    });
+
+    it("on success re-reads remote from the file, and keeps an edit made just before it", async () => {
+      const config = configWith({});
+      const after = configWith({
+        enabled: true,
+        bindAddress: "100.84.17.203",
+        web: { enabled: true },
+        tls: CERT,
+        tailnet: { enabled: true, relay: false },
+      });
+      const calls = await open(config);
+      jarvis()["getSettings"] = () => Promise.resolve(after);
+      const brain = el<HTMLTextAreaElement>("settings-brain-prompt");
+      brain.value = "typed just before";
+      change(brain);
+
+      flip(true);
+      await flush();
+      await flush();
+
+      expect(toggle().checked).toBe(true);
+      expect(el<HTMLInputElement>("settings-remote-enabled").checked).toBe(true);
+      expect(el<HTMLInputElement>("settings-remote-web").checked).toBe(true);
+
+      await nudge();
+      const saved = savedConfig(calls.findLast((c) => c.call === "saveSettings"));
+      expect(saved.remote.tailnet).toEqual({ enabled: true, relay: false });
+      expect(saved.remote.bindAddress).toBe("100.84.17.203");
+      expect(saved.brain.systemPrompt).toBe("typed just before");
+    });
+  });
+
+  describe("saving, while a change is in flight", () => {
+    const saves = (calls: Recorded[]): number =>
+      calls.filter((c) => c.call === "saveSettings").length;
+
+    /** An unrelated edit, committed but not waited on. */
+    function edit(): void {
+      const field = el<HTMLInputElement>("settings-browser-homepage");
+      field.value = "https://held.test/";
+      change(field);
+    }
+
+    it.each([
+      ["disable", "tailnetDisable", true],
+      ["enable", "tailnetEnable", false],
+    ] as const)(
+      "during a %s, holds an edit and writes it once the change answers",
+      async (_name, channel, on) => {
+        const calls = await open(configWith({ tailnet: { enabled: on, relay: false } }));
+        let finish: (value: unknown) => void = () => {};
+        jarvis()[channel] = () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          });
+
+        flip(!on);
+        edit();
+        await flush();
+        // Not only the automatic write: any other route to the same function.
+        await saveSettings();
+        expect(saves(calls)).toBe(0);
+
+        finish({ ok: true, commands: [] });
+        await flush();
+        await flush();
+        expect(saves(calls)).toBe(1);
+        expect(savedConfig(calls.findLast((c) => c.call === "saveSettings")).browser.homePage).toBe(
+          "https://held.test/",
+        );
+      },
+    );
+
+    it("holds an edit until the re-read has answered", async () => {
+      const calls = await open(configWith({ tailnet: { enabled: true, relay: false } }));
+      let answer: (value: JarvisConfig) => void = () => {};
+      jarvis()["getSettings"] = () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        });
+
+      flip(false);
+      await flush();
+      edit();
+      await flush();
+
+      expect(saves(calls)).toBe(0);
+      answer(configWith({ tailnet: { enabled: false, relay: false } }));
+      await flush();
+      expect(saves(calls)).toBe(1);
+    });
+
+    it("saves again after a refusal", async () => {
+      const calls = await open();
+      jarvis()["tailnetEnable"] = () =>
+        Promise.resolve({ ok: false, text: "No", language: "en", commands: [] });
+
+      flip(true);
+      await flush();
+      edit();
+      await flush();
+
+      expect(saves(calls)).toBe(1);
+    });
+  });
+
+  describe("a change that took, whose re-read failed", () => {
+    function rereadFails(): void {
+      vi.spyOn(console, "error").mockImplementationOnce(() => {});
+      jarvis()["getSettings"] = () => Promise.reject(new Error("socket gone"));
+    }
+
+    it("a disable does not claim failure, and shows the commands", async () => {
+      await open(configWith({ tailnet: { enabled: true, relay: true } }));
+      rereadFails();
+      jarvis()["tailnetDisable"] = () =>
+        Promise.resolve({ ok: true, commands: ["tailscale serve --tcp=7717 off"] });
+
+      flip(false);
+      await flush();
+      await flush();
+
+      expect(toggle().checked).toBe(false);
+      expect(toggle().disabled).toBe(false);
+      const result = el("settings-remote-tailnet-result").textContent;
+      expect(result).toContain(MESSAGES.remoteTailnetForwardLeft(PRIMARY_LANGUAGE));
+      expect(result).toContain(MESSAGES.remoteTailnetNotRefreshed(PRIMARY_LANGUAGE));
+      expect(result).not.toContain(MESSAGES.remoteTailnetFailed(PRIMARY_LANGUAGE));
+      expect(el("settings-remote-tailnet-command").textContent).toBe(
+        "tailscale serve --tcp=7717 off",
+      );
+    });
+
+    it("writes nothing until a re-read succeeds, and says so: the draft's address and certificate are old", async () => {
+      const calls = await open();
+      rereadFails();
+
+      flip(true);
+      await flush();
+      await flush();
+
+      await nudge();
+      await saveSettings();
+      expect(calls.some((c) => c.call === "saveSettings")).toBe(false);
+      expect(el("settings-status").textContent).toBe(MESSAGES.settingsSavePaused(PRIMARY_LANGUAGE));
+
+      const after = configWith({ bindAddress: "100.84.17.203", tls: CERT });
+      jarvis()["getSettings"] = () => Promise.resolve(after);
+      await openSettings();
+      await flush();
+
+      await nudge();
+      const saved = savedConfig(calls.findLast((c) => c.call === "saveSettings"));
+      expect(saved.remote.bindAddress).toBe("100.84.17.203");
+    });
+
+    it("a later change whose re-read succeeds lets edits be written again", async () => {
+      const calls = await open();
+      rereadFails();
+      flip(true);
+      await flush();
+      await flush();
+
+      jarvis()["getSettings"] = () =>
+        Promise.resolve(configWith({ tailnet: { enabled: false, relay: false } }));
+      flip(false);
+      await flush();
+      await flush();
+
+      await nudge();
+      expect(calls.some((c) => c.call === "saveSettings")).toBe(true);
+    });
+
+    it("a reopen whose read fails too still writes nothing", async () => {
+      const calls = await open();
+      rereadFails();
+      flip(true);
+      await flush();
+      await flush();
+
+      await openSettings().catch(() => {});
+      await flush();
+
+      await nudge();
+      expect(calls.some((c) => c.call === "saveSettings")).toBe(false);
+
+      jarvis()["getSettings"] = () => Promise.resolve(configWith({}));
+      await openSettings();
+      await flush();
+    });
+
+    it("an enable shows on, with the relay it asked for", async () => {
+      await open();
+      rereadFails();
+      relay().checked = true;
+      change(relay());
+
+      flip(true);
+      await flush();
+      await flush();
+
+      expect(toggle().checked).toBe(true);
+      expect(relay().checked).toBe(true);
+      expect(el("settings-remote-tailnet-result").textContent).toBe(
+        MESSAGES.remoteTailnetNotRefreshed(PRIMARY_LANGUAGE),
+      );
+      expect(el("settings-remote-tailnet-command").hidden).toBe(true);
+    });
+  });
+
+  describe("turning it off", () => {
+    const ON = () => configWith({ tailnet: { enabled: true, relay: true } });
+
+    it("calls the channel at once, with no warning", async () => {
+      const calls = await open(ON(), { devices: PAIRED });
+
+      flip(false);
+      await flush();
+
+      expect(calls.filter((c) => c.call === "tailnetDisable")).toHaveLength(1);
+      expect(el("settings-remote-tailnet-confirm").hidden).toBe(true);
+    });
+
+    it("a restore that was not confirmed has its own text, not the one about removing", async () => {
+      await open(ON());
+      jarvis()["getSettings"] = () =>
+        Promise.resolve(configWith({ tailnet: { enabled: false, relay: true } }));
+      jarvis()["tailnetDisable"] = () =>
+        Promise.resolve({
+          ok: true,
+          commands: ["tailscale serve --bg --tcp=7717 tcp://127.0.0.1:7717"],
+          restoring: true,
+        });
+
+      flip(false);
+      await flush();
+      await flush();
+
+      const text = MESSAGES.remoteTailnetRestoreLeft(PRIMARY_LANGUAGE);
+      expect(el("settings-remote-tailnet-result").textContent).toBe(text);
+      expect(text).not.toBe(MESSAGES.remoteTailnetForwardLeft(PRIMARY_LANGUAGE));
+      expect(MESSAGES.remoteTailnetRestoreLeft("ar")).not.toBe(
+        MESSAGES.remoteTailnetRestoreLeft("en"),
+      );
+      expect(el("settings-remote-tailnet-command").textContent).toContain("--tcp=7717");
+    });
+
+    it("shows the warning when the running bridge did not take the change", async () => {
+      await open(ON());
+      const warning = MESSAGES.remoteTailnetNotApplied("off", PRIMARY_LANGUAGE);
+      jarvis()["getSettings"] = () =>
+        Promise.resolve(configWith({ tailnet: { enabled: false, relay: true } }));
+      jarvis()["tailnetDisable"] = () => Promise.resolve({ ok: true, commands: [], warning });
+
+      flip(false);
+      await flush();
+      await flush();
+
+      expect(el("settings-remote-tailnet-result").hidden).toBe(false);
+      expect(el("settings-remote-tailnet-result").textContent).toBe(warning);
+    });
+
+    it("shows the exact command for a forward Tailscale did not confirm removing", async () => {
+      await open(ON());
+      jarvis()["getSettings"] = () =>
+        Promise.resolve(configWith({ tailnet: { enabled: false, relay: true } }));
+      jarvis()["tailnetDisable"] = () =>
+        Promise.resolve({
+          ok: true,
+          commands: ["tailscale serve --tcp=7717 off", "tailscale serve --tcp=7718 off"],
+        });
+
+      flip(false);
+      await flush();
+      await flush();
+
+      expect(toggle().checked).toBe(false);
+      expect(el("settings-remote-tailnet-result").textContent).toBe(
+        MESSAGES.remoteTailnetForwardLeft(PRIMARY_LANGUAGE),
+      );
+      expect(
+        [...el("settings-remote-tailnet-command").children].map((row) => row.textContent),
+      ).toEqual(["tailscale serve --tcp=7717 off", "tailscale serve --tcp=7718 off"]);
+    });
   });
 });

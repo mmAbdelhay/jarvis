@@ -2,6 +2,11 @@ import type { RemoteStatus } from "@jarvis/remote";
 import type { DevToolsDock } from "./browser-host.js";
 import type { HostKey } from "./hosted-keys.js";
 import type { IpcChannels, RendererApi } from "./ipc.js";
+import type { AwakeStatus } from "./keep-awake.js";
+import type { MachineViewState } from "./machine-views.js";
+import type { ScreenshotOutcome } from "./screenshot.js";
+
+import type { UpdateState } from "./updater.js";
 
 /**
  * Every channel main pushes to the renderer.
@@ -34,6 +39,11 @@ export type PushChannels = IpcChannels & {
   // A key a focused native view swallowed (Cmd+Shift+A, a ringing call's accept/decline); the
   // renderer replays it as a keydown so the existing chord handlers see it.
   "workspace:hostKey": HostKey;
+  // Task 8: main pushes this after the tab menu's own Plans item is
+  // clicked — the renderer owns every tab's plan panel, so main only names
+  // which tab's panel should toggle (the same division of labour
+  // workspace:tabRename already follows for Rename).
+  "workspace:tabPlans": string;
   // remote-access.ts's `onStatus` — always local to this window (ruling 36).
   // A paired phone never receives this: the wire protocol
   // (packages/remote/src/protocol.ts's ServerMessage) has no message that
@@ -41,6 +51,34 @@ export type PushChannels = IpcChannels & {
   // classifies this channel "desktop-only", so it never reaches
   // remotePushPolicies() for a phone to subscribe to in the first place.
   "remote:update": RemoteStatus;
+  // Task 5 (plan panel): a plan file main.ts is watching changed on disk.
+  // The payload is the file's own path, never its contents — the same
+  // "push says look again" contract turn:new and workspace:update already
+  // follow — so the renderer (and, via REMOTE_PUSH_POLICY, a paired phone)
+  // re-reads with plansRead/plansComments on receipt.
+  "plans:changed": string;
+  // Reviews (Task 10): the review service's own onChanged — the PR whose
+  // state moved, or null for "anything may have" (a pause, a poll). The
+  // payload is a key, never comment text; the renderer and a paired phone
+  // re-read with reviewsList/reviewsThread on receipt.
+  "reviews:changed": string | null;
+  // Keep awake (Task 18): the whole status, after it changes — small, and
+  // nothing in it is private; the renderer and a paired phone redraw from it.
+  "awake:changed": AwakeStatus;
+  // The updater's state (updater.ts), after every change. Local to this
+  // window: a phone has no business installing the laptop's app.
+  "update:state": UpdateState;
+  // Tailnet machines: a machine view's load state (machine-views.ts). Local
+  // to this window: the views are this app's own.
+  "machine:state": MachineViewState;
+  // Pop-outs (popout.ts), all to this host's own windows: the popped tab
+  // ids after a change; a request for a terminal tab's layout and drafts
+  // (answered with popout:handedOver); a pane to focus in a pop-out.
+  "popout:changed": string[];
+  "popout:handover": string;
+  "popout:focusPane": string;
+  // The screenshot button: how a capture ended, to this window only.
+  "screenshot:result": ScreenshotOutcome;
 };
 
 /**
@@ -107,6 +145,14 @@ export const INVOKE_CHANNELS = {
   gitDiff: "git:diff",
   gitSetStaged: "git:setStaged",
   gitCommit: "git:commit",
+  gitBranches: "git:branches",
+  gitSwitchBranch: "git:switchBranch",
+  gitPull: "git:pull",
+  gitPush: "git:push",
+  gitPullRequest: "git:pullRequest",
+  gitWorktree: "git:worktree",
+  gitMergeWorktree: "git:mergeWorktree",
+  gitRemoveWorktree: "git:removeWorktree",
   getSessionLog: "session:log",
   sessionSnapshot: "session:snapshot",
   getSessionTranscript: "session:transcript",
@@ -115,6 +161,9 @@ export const INVOKE_CHANNELS = {
   resizeSession: "session:resize",
   setVoiceTarget: "voice:target",
   refreshProviders: "providers:refresh",
+  sessionPrompt: "session:prompt",
+  answerSession: "session:answer",
+  usageHistory: "usage:history",
   openTab: "workspace:open",
   closeTab: "workspace:close",
   activateTab: "workspace:activate",
@@ -152,12 +201,43 @@ export const INVOKE_CHANNELS = {
   terminalHistory: "terminal:history",
   listTerminalDir: "terminal:listDir",
   openTerminalFile: "terminal:openFile",
+  openTerminalFolder: "terminal:openFolder",
+  createTerminalEntry: "terminal:createEntry",
+  renameTerminalEntry: "terminal:renameEntry",
+  trashTerminalEntry: "terminal:trashEntry",
   terminalSettings: "terminal:settings",
   terminalWorkflows: "terminal:workflows",
   terminalAi: "terminal:ai",
   terminalChips: "terminal:chips",
   attachTerminal: "terminal:attach",
   terminalSnapshot: "terminal:snapshot",
+  terminalClaudeView: "terminal:claudeView",
+  terminalAnswer: "terminal:answer",
+  terminalAgentView: "terminal:agentView",
+  terminalAgentAnswer: "terminal:agentAnswer",
+  terminalAgentSend: "terminal:agentSend",
+  terminalAgentChat: "terminal:agentChat",
+  terminalAgentStop: "terminal:agentStop",
+  terminalAgentMode: "terminal:agentMode",
+  terminalAgentCommand: "terminal:agentCommand",
+  terminalAgentCommands: "terminal:agentCommands",
+  terminalAgentFiles: "terminal:agentFiles",
+  terminalAgentAttach: "terminal:agentAttach",
+  terminalAgentOpenFile: "terminal:agentOpenFile",
+  terminalDictateStart: "terminal:dictateStart",
+  terminalDictateKeep: "terminal:dictateKeep",
+  terminalDictateFinish: "terminal:dictateFinish",
+  terminalDictateCancel: "terminal:dictateCancel",
+  officeActivity: "office:activity",
+  officeViewing: "office:viewing",
+  officeScreen: "office:screen",
+  // Electron-bound (the page's view): a still of a hosted page.
+  officePageShot: "office:pageShot",
+  // Electron-bound and desktop-only: the topbar screenshot button. The menu
+  // is native; the PNG stays in main and is saved by its opaque id.
+  showScreenshotMenu: "screenshot:menu",
+  saveScreenshot: "screenshot:save",
+  terminalAttachUpload: "terminal:attachUpload",
   sendTerminalInput: "terminal:input",
   resizeTerminal: "terminal:resize",
   splitTerminal: "terminal:split",
@@ -240,6 +320,75 @@ export const INVOKE_CHANNELS = {
   // keyPath and turns remote.sidecarProxy on, through the same serialized
   // writeConfig queue Settings' own save uses. See tailscale-cert.ts.
   tailscaleCert: "remote:tailscaleCert",
+  // Desktop-only: the Settings "Tailscale access" switch (tailnet-switch.ts).
+  tailnetEnable: "remote:tailnetEnable",
+  tailnetDisable: "remote:tailnetDisable",
+  // Task 5 (plan panel): main's own read/write/comment surface for a plan
+  // file — reachable from a paired phone exactly like every other
+  // remote-legal channel (remote-policy.ts).
+  plansList: "plans:list",
+  plansRead: "plans:read",
+  plansWriteBlock: "plans:writeBlock",
+  plansComments: "plans:comments",
+  plansAddComment: "plans:addComment",
+  plansUpdateComment: "plans:updateComment",
+  plansDeleteComment: "plans:deleteComment",
+  plansSend: "plans:send",
+  // Task 8 (controller ruling): main's webContents deny every
+  // target=_blank outright (setWindowOpenHandler), so a plan block's own
+  // rendered link has no route to the OS browser without this. Electron-
+  // bound (dispatch.ts's ElectronBoundChannel) and desktop-only
+  // (remote-policy.ts) — see desktop-only.ts's own handler for the scheme
+  // and length gate before shell.openExternal ever runs.
+  plansOpenLink: "plans:openLink",
+  // Reviews (Task 10): the review service's own surface. Every one but
+  // openOnGithub is remote-legal (remote-policy.ts); dispatch.ts checks
+  // every argument first regardless of origin.
+  reviewsStatus: "reviews:status",
+  reviewsList: "reviews:list",
+  reviewsThread: "reviews:thread",
+  reviewsReply: "reviews:reply",
+  reviewsLink: "reviews:link",
+  reviewsPause: "reviews:pause",
+  reviewsDeliverNow: "reviews:deliverNow",
+  reviewsSendReview: "reviews:sendReview",
+  reviewsPostSummary: "reviews:postSummary",
+  reviewsPollNow: "reviews:pollNow",
+  reviewsRequeue: "reviews:requeue",
+  // Desktop-only: opens the PR in the laptop's own browser.
+  reviewsOpenOnGithub: "reviews:openOnGithub",
+  // Keep awake (Task 18, keep-awake.ts): both remote-legal — a phone may
+  // read it and flip it; idleSeconds changes only through Settings' save.
+  awakeStatus: "awake:status",
+  setAwake: "awake:set",
+  // Tailnet machines (tailnet-peers.ts): the other Jarvis machines this
+  // core found on the tailnet. Remote-legal: a read.
+  tailnetPeers: "tailnet:peers",
+  // Machine views (machine-views.ts): another machine's web client in a
+  // view over this window. Electron-bound and desktop-only.
+  showMachine: "machine:show",
+  showLocalMachine: "machine:showLocal",
+  setMachineBounds: "machine:bounds",
+  closeMachine: "machine:close",
+  // Pop-outs (popout.ts): a tab in a window of its own. Electron-bound and
+  // desktop-only: the windows are this host's.
+  popoutOpen: "popout:open",
+  popoutReturn: "popout:return",
+  popoutFocus: "popout:focus",
+  popoutList: "popout:list",
+  popoutShowMain: "popout:showMain",
+  popoutEmployeeMenu: "popout:employeeMenu",
+  popoutReady: "popout:ready",
+  popoutReportState: "popout:state",
+  popoutHandedOver: "popout:handedOver",
+  popoutTakeReturned: "popout:take",
+  // The updater (updater.ts). Electron-bound and desktop-only: they act on
+  // this app's own install and quit it.
+  updateCheck: "update:check",
+  updateDownload: "update:download",
+  updateCancel: "update:cancel",
+  updateCounts: "update:counts",
+  updateInstall: "update:install",
   // Desktop-only (Phase 1): opens the browser client in the system
   // browser. Takes no URL — main builds it from the bridge's own status.
   openWebClient: "remote:openWebClient",
@@ -339,6 +488,9 @@ export const PUSH_CHANNELS = {
   onDevToolsClosed: "workspace:devtoolsClosed",
   onTerminalData: "terminal:data",
   onTerminalExit: "terminal:exit",
+  onTerminalLayout: "terminal:layout",
+  onTerminalClaudeViewChanged: "terminal:claudeViewChanged",
+  onOfficeChanged: "office:changed",
   onDockerLog: "docker:log",
   onRemoteStatus: "remote:update",
   onTabRename: "workspace:tabRename",
@@ -350,6 +502,16 @@ export const PUSH_CHANNELS = {
   onWorkViewing: "work:viewingUpdate",
   onCall: "call:event",
   onChat: "chat:update",
+  onPlansChanged: "plans:changed",
+  onReviewsChanged: "reviews:changed",
+  onAwakeChanged: "awake:changed",
+  onTabPlans: "workspace:tabPlans",
+  onUpdateState: "update:state",
+  onMachineState: "machine:state",
+  onPopoutChanged: "popout:changed",
+  onPopoutHandover: "popout:handover",
+  onPopoutFocusPane: "popout:focusPane",
+  onScreenshotResult: "screenshot:result",
 } as const satisfies Record<PushKey, string>;
 
 /**

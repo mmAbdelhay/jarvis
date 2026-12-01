@@ -13,8 +13,8 @@ export const STRINGS = {
     ar: "جارفيس",
   },
   "nav.dashboard": {
-    en: "Dashboard",
-    ar: "لوحة التحكم",
+    en: "Home",
+    ar: "الرئيسية",
   },
   "nav.settings": {
     en: "Settings",
@@ -25,13 +25,181 @@ export const STRINGS = {
     ar: "الجلسات",
   },
   "nav.voice": { en: "Voice", ar: "الصوت" },
+  "nav.changes": { en: "Changes", ar: "التغييرات" },
+  "nav.history": { en: "History", ar: "السجل" },
+  "nav.capacity": { en: "CAPACITY", ar: "السعة" },
+  "nav.talk": { en: "Talk to Jarvis", ar: "تحدّث إلى جارفيس" },
+  "plans.close": { en: "Close the plan", ar: "أغلق الخطة" },
+  "plans.openPlan": { en: "Open the plan", ar: "افتح الخطة" },
+  "plans.stripTitle": { en: "PLAN", ar: "الخطة" },
+  "plans.stripProgress": { en: "PLAN · {done} OF {total}", ar: "الخطة · {done} من {total}" },
+  "plans.stripNow": { en: "Now: {step}", ar: "الآن: {step}" },
+  "plans.stripOpen": { en: "Open the plan", ar: "افتح الخطة" },
+  "plans.notesCount": { en: "{count} notes", ar: "{count} ملاحظات" },
+  "terminal.find": { en: "Find in output", ar: "ابحث في المخرجات" },
+  "terminal.findPlaceholder": { en: "Find in output", ar: "ابحث في المخرجات" },
+  "terminal.findNext": { en: "Next match", ar: "التطابق التالي" },
+  "terminal.findPrev": { en: "Previous match", ar: "التطابق السابق" },
+  "terminal.findClose": { en: "Close find", ar: "أغلق البحث" },
+  "terminal.findNone": { en: "No match in the output.", ar: "لا تطابق في المخرجات." },
+  "terminal.prevCommand": { en: "Previous command", ar: "الأمر السابق" },
+  "terminal.nextCommand": { en: "Next command", ar: "الأمر التالي" },
+  "terminal.latest": { en: "Latest", ar: "الأحدث" },
+  "terminal.fit": { en: "Fit to phone", ar: "ملاءمة للهاتف" },
+  "terminal.fitOn": {
+    en: "Desktop view is narrow while Fit is on",
+    ar: "عرض سطح المكتب ضيق ما دامت الملاءمة مفعّلة",
+  },
+  "terminal.scrolledBack": { en: "Scrolled back", ar: "تم التمرير للخلف" },
+  "terminal.pane": { en: "Pane {n}", ar: "لوحة {n}" },
+  "terminal.typePlaceholder": { en: "Type a command or reply", ar: "اكتب أمرًا أو ردًّا" },
+  "terminal.arrowPad": { en: "Arrow pad", ar: "لوحة الأسهم" },
+  "terminal.arrowPadHint": {
+    en: "drag to move the cursor",
+    ar: "اسحب لتحريك المؤشر",
+  },
+  "laptopSettings.title": { en: "On the laptop", ar: "على الحاسوب" },
+  "laptopSettings.agents": { en: "AGENTS", ar: "الوكلاء" },
+  "laptopSettings.projects": { en: "PROJECTS", ar: "المشاريع" },
+  "laptopSettings.worktrees": { en: "WORKTREE PER SESSION", ar: "worktree لكل جلسة" },
+  "laptopSettings.worktreesOff": { en: "Off", ar: "معطّل" },
+  "laptopSettings.worktreesParallel": {
+    en: "When sessions run in parallel",
+    ar: "عند تشغيل جلسات متوازية",
+  },
+  "laptopSettings.worktreesAlways": { en: "Always", ar: "دائمًا" },
+  "laptopSettings.none": { en: "None configured.", ar: "لا شيء مُعدّ." },
+  "laptopSettings.unavailable": {
+    en: "Couldn't read the laptop's settings.",
+    ar: "تعذّرت قراءة إعدادات الحاسوب.",
+  },
+  "laptopSettings.edit": {
+    en: "Tap a mode to change it. Agents and projects are changed on the laptop.",
+    ar: "اضغط على وضع لتغييره. الوكلاء والمشاريع تُغيَّر من الحاسوب.",
+  },
+  "laptopSettings.saving": { en: "Saving…", ar: "جارٍ الحفظ…" },
+  "laptopSettings.saved": { en: "Saved on the laptop.", ar: "تم الحفظ على الحاسوب." },
+  "laptopSettings.saveFailed": {
+    en: "Couldn't save to the laptop.",
+    ar: "تعذّر الحفظ على الحاسوب.",
+  },
+  "rename.action": { en: "Rename", ar: "إعادة تسمية" },
+  "rename.save": { en: "Save", ar: "حفظ" },
+  "rename.empty": { en: "The name can't be blank.", ar: "لا يمكن أن يكون الاسم فارغًا." },
+  "rename.tooLong": {
+    en: "The title is too long (80 characters at most).",
+    ar: "العنوان طويل جدًا (80 حرفًا كحد أقصى).",
+  },
+  "rename.control": {
+    en: "The name can't contain control characters.",
+    ar: "لا يمكن أن يحتوي الاسم على رموز تحكم.",
+  },
+  "workspace.rename": { en: "Rename tab", ar: "إعادة تسمية التبويب" },
+  "workspace.renameLabel": { en: "Tab title", ar: "عنوان التبويب" },
+  "workspace.renameTab": { en: "Rename {title}", ar: "إعادة تسمية {title}" },
+  "workspace.closeConfirmTitle": {
+    en: "Close this tab on the laptop?",
+    ar: "إغلاق هذا التبويب على الحاسوب؟",
+  },
+  "workspace.closeConfirmMessage": {
+    en: '"{title}" will close on the laptop. Anything running in it stops.',
+    ar: 'سيُغلق "{title}" على الحاسوب. سيتوقف كل ما يعمل فيه.',
+  },
+  "workspace.closeConfirm": { en: "Close tab", ar: "إغلاق التبويب" },
+  "resume.action": { en: "Resume", ar: "استئناف" },
+  "resume.busy": { en: "Resuming…", ar: "جارٍ الاستئناف…" },
+  "files.rename": { en: "Rename", ar: "إعادة تسمية" },
+  "files.trash": { en: "Move to Trash", ar: "نقل إلى سلة المهملات" },
+  "files.trashTitle": { en: "Move to the laptop's Trash?", ar: "نقل إلى سلة مهملات الحاسوب؟" },
+  "files.trashMessage": {
+    en: '"{name}" goes to the Trash on the laptop.',
+    ar: 'سيُنقل "{name}" إلى سلة المهملات على الحاسوب.',
+  },
+  "files.errInvalidName": { en: "That isn't a valid name.", ar: "هذا الاسم غير صالح." },
+  "files.errExists": {
+    en: "Something with that name already exists.",
+    ar: "يوجد عنصر بهذا الاسم بالفعل.",
+  },
+  "files.errOutside": {
+    en: "That is outside the project, so it was refused.",
+    ar: "هذا خارج المشروع، لذلك تم رفضه.",
+  },
+  "files.errFailed": { en: "The laptop couldn't do that.", ar: "تعذّر على الحاسوب تنفيذ ذلك." },
+  "files.title": { en: "Files", ar: "الملفات" },
+  "files.root": { en: "project", ar: "المشروع" },
+  "files.loading": { en: "Loading…", ar: "جارٍ التحميل…" },
+  "files.empty": { en: "This folder is empty.", ar: "هذا المجلد فارغ." },
+  "files.unavailable": {
+    en: "Couldn't list this folder.",
+    ar: "تعذّر عرض هذا المجلد.",
+  },
+  "files.insertPath": { en: "Type its path into the terminal", ar: "اكتب مساره في الطرفية" },
+  "prompt.waiting": { en: "WAITING FOR YOU", ar: "بانتظارك" },
+  "home.needsYou": { en: "NEEDS YOU", ar: "يحتاجك" },
+  "home.open": { en: "Open", ar: "افتح" },
+  "home.working": { en: "{count} agents working", ar: "{count} وكلاء يعملون" },
+  "home.workingOne": { en: "1 agent working", ar: "وكيل واحد يعمل" },
+  "home.idle": { en: "No agents working", ar: "لا يعمل أي وكيل" },
+  "home.waitingCount": {
+    en: "{count} waiting for your answer",
+    ar: "{count} بانتظار إجابتك",
+  },
+  "home.allClear": { en: "Nothing needs you right now", ar: "لا شيء يحتاجك الآن" },
+  "home.capacity": { en: "CAPACITY", ar: "السعة" },
+  "home.lastDay": { en: "last 24h", ar: "آخر 24 ساعة" },
+  "home.window5h": { en: "5h", ar: "5 س" },
+  "home.windowMonth": { en: "month", ar: "الشهر" },
+  "home.windowOther": { en: "window", ar: "النافذة" },
+  "home.left": { en: "{percent}% left", ar: "متبقٍ {percent}%" },
+  "home.resetsIn": { en: "resets in {time}", ar: "يُعاد بعد {time}" },
+  "home.resetPassed": { en: "reset due", ar: "حان موعد الإعادة" },
+  "home.sessionsPerDay": { en: "SESSIONS", ar: "الجلسات" },
+  "home.sessionsDays": { en: "last {days} days", ar: "آخر {days} يومًا" },
+  "home.sessionsTotal": { en: "{count} started", ar: "بدأت {count}" },
+  "home.active": { en: "ACTIVE", ar: "النشطة" },
+  "home.running": { en: "running {time}", ar: "يعمل منذ {time}" },
+  "home.waiting": { en: "waiting", ar: "بانتظارك" },
+  "home.newTerminal": { en: "New terminal", ar: "طرفية جديدة" },
+  "home.newSession": { en: "New session", ar: "جلسة جديدة" },
+  "home.connectedTo": { en: "{name} connected", ar: "{name} متصل" },
+  "home.laptop": { en: "Laptop", ar: "الحاسوب" },
+  "home.sessions14": { en: "Sessions · 14 days", ar: "الجلسات · 14 يومًا" },
+  "home.activeSessions": { en: "ACTIVE SESSIONS", ar: "الجلسات النشطة" },
+  "home.capacityWindow": { en: "{name} · {window}", ar: "{name} — {window}" },
+  "home.resetsOn": { en: "resets {date}", ar: "يُعاد في {date}" },
   "nav.workspace": { en: "Workspace", ar: "مساحة العمل" },
   "nav.people": { en: "People", ar: "الأشخاص" },
   // The wide shell's top bar (desktop renderer's "N running" pill).
   "shell.running": { en: "{count} running", ar: "{count} قيد التشغيل" },
   "conn.connected": { en: "Connected", ar: "متصل" },
+  "sessions.now": { en: "NOW", ar: "الآن" },
+  "sessions.search": { en: "Search sessions", ar: "ابحث في الجلسات" },
+  "sessions.searchPlaceholder": {
+    en: "Search by task, project or agent",
+    ar: "ابحث بالمهمة أو المشروع أو الوكيل",
+  },
+  "sessions.searchHint": { en: "Search  ( / )", ar: "بحث  ( / )" },
+  "sessions.clearSearch": { en: "Clear search", ar: "امسح البحث" },
+  "sessions.noMatch": { en: "No sessions match.", ar: "لا جلسات مطابقة." },
+  "sessions.filterAll": { en: "All", ar: "الكل" },
+  "sessions.filterWaiting": { en: "Waiting", ar: "بالانتظار" },
+  "sessions.filterRunning": { en: "Running", ar: "قيد التشغيل" },
+  "sessions.filterDone": { en: "Done", ar: "منتهية" },
   "sessions.today": { en: "TODAY", ar: "اليوم" },
   "sessions.yesterday": { en: "YESTERDAY", ar: "أمس" },
+  "sessions.new": { en: "New", ar: "جديدة" },
+  "sessions.newTitle": { en: "New session", ar: "جلسة جديدة" },
+  "sessions.newHint": {
+    en: "Open a terminal in a project",
+    ar: "افتح طرفية في أحد المشاريع",
+  },
+  "sessions.newAskJarvis": { en: "Ask Jarvis", ar: "اسأل جارفيس" },
+  "sessions.newNoProjects": { en: "No projects found.", ar: "لا توجد مشاريع." },
+  "sessions.project": { en: "Project", ar: "المشروع" },
+  "sessions.allProjects": { en: "All projects", ar: "كل المشاريع" },
+  "sessions.asks": { en: "Asks: {question}", ar: "يسأل: {question}" },
+  "sessions.imported": { en: "imported", ar: "مستورَدة" },
+  "sessions.loadMore": { en: "Load older sessions", ar: "حمّل جلسات أقدم" },
   "voice.readAloud": { en: "Read aloud", ar: "قراءة بصوت عالٍ" },
   "common.back": { en: "Back", ar: "رجوع" },
   "pair.title": {
@@ -46,10 +214,6 @@ export const STRINGS = {
     en: "Settings",
     ar: "الإعدادات",
   },
-  "settings.sectionNav": {
-    en: "Settings sections",
-    ar: "أقسام الإعدادات",
-  },
   "settings.section.general": {
     en: "General",
     ar: "عام",
@@ -62,6 +226,23 @@ export const STRINGS = {
     en: "Remote access",
     ar: "الوصول عن بُعد",
   },
+  "settings.thisDevice": { en: "This device", ar: "هذا الجهاز" },
+  "settings.thisDevice.web": { en: "This browser", ar: "هذا المتصفح" },
+  "settings.theLaptop": { en: "The laptop", ar: "الحاسوب" },
+  "settings.scopeTabs": { en: "Settings scope", ar: "نطاق الإعدادات" },
+  "settings.pairedDevices": { en: "Paired devices", ar: "الأجهزة المقترنة" },
+  "settings.devicesNote": {
+    en: "Pairing a new device and changing the owner password stay on the laptop.",
+    ar: "اقتران جهاز جديد وتغيير كلمة مرور المالك يبقيان على الحاسوب.",
+  },
+  "settings.current": { en: "current", ar: "الحالي" },
+  "settings.saveToLaptop": { en: "Save to the laptop", ar: "حفظ على الحاسوب" },
+  "settings.discard": { en: "Discard", ar: "تجاهل" },
+  "settings.worktreeHint": {
+    en: "Give parallel agents their own checkout",
+    ar: "امنح الوكلاء المتوازيين نسخة عمل خاصة بكل منهم",
+  },
+  "laptopSettings.worktreesLabel": { en: "Worktree per session", ar: "worktree لكل جلسة" },
   "settings.language": {
     en: "Language",
     ar: "اللغة",
@@ -126,13 +307,64 @@ export const STRINGS = {
     en: "App version {version}",
     ar: "إصدار التطبيق {version}",
   },
+  "updates.title": { en: "Updates", ar: "التحديثات" },
+  "updates.installed": { en: "Installed: {version}", ar: "المثبّت: {version}" },
+  "updates.newest": { en: "Newest: {version}", ar: "الأحدث: {version}" },
+  "updates.lastChecked": { en: "Last checked {time}", ar: "آخر تحقق {time}" },
+  "updates.checkNow": { en: "Check now", ar: "تحقّق الآن" },
+  "updates.checking": { en: "Checking…", ar: "جارٍ التحقق…" },
+  "updates.current": {
+    en: "You're on the latest version ({version}).",
+    ar: "هذا أحدث إصدار ({version}).",
+  },
+  "updates.update": { en: "Update", ar: "حدّث" },
+  "updates.downloading": { en: "Downloading {percent}%", ar: "جارٍ التنزيل {percent}%" },
+  "updates.verifying": {
+    en: "Verifying {percent}%",
+    ar: "جارٍ التحقق من الملف {percent}%",
+  },
+  "updates.installElsewhere": {
+    en: "This phone can't install updates from here. Install the new build the same way you installed this one.",
+    ar: "لا يمكن لهذا الهاتف تثبيت التحديثات من هنا. ثبّت الإصدار الجديد بالطريقة نفسها التي ثبّتّ بها هذا الإصدار.",
+  },
+  "updates.ready": {
+    en: "Jarvis {version} is downloaded and verified. Tap Install on Android's screen.",
+    ar: "نُزِّل الإصدار {version} وتم التحقق منه. اضغط «تثبيت» في شاشة أندرويد.",
+  },
+  "updates.showNotes": { en: "Show release notes", ar: "اعرض ملاحظات الإصدار" },
+  "updates.hideNotes": { en: "Hide release notes", ar: "أخفِ ملاحظات الإصدار" },
+  "updates.error.offline": {
+    en: "Couldn't check for updates. Check your connection and try again.",
+    ar: "تعذّر التحقق من التحديثات. تحقّق من اتصالك وحاول مرة أخرى.",
+  },
+  "updates.error.download": {
+    en: "The download failed. Tap Update to try again.",
+    ar: "فشل التنزيل. اضغط «حدّث» للمحاولة مرة أخرى.",
+  },
+  "updates.error.checksum": {
+    en: "The download didn't match its checksum, so it was deleted. Tap Update to try again.",
+    ar: "لم يطابق الملف المنزَّل بصمته، فحُذف. اضغط «حدّث» للمحاولة مرة أخرى.",
+  },
+  "updates.error.unverifiable": {
+    en: "This release has no checksum for the phone app, so it can't be installed safely.",
+    ar: "لا يحتوي هذا الإصدار على بصمة لتطبيق الهاتف، لذا لا يمكن تثبيته بأمان.",
+  },
+  "updates.error.install": {
+    en: "Allow installs from Jarvis, then tap Update again.",
+    ar: "اسمح بالتثبيت من جارفيس، ثم اضغط «حدّث» مرة أخرى.",
+  },
+  "updates.bannerAvailable": {
+    en: "Update available: Jarvis {version}",
+    ar: "يتوفر تحديث: جارفيس {version}",
+  },
+  "updates.bannerReady": {
+    en: "Jarvis {version} is ready to install",
+    ar: "جارفيس {version} جاهز للتثبيت",
+  },
+  "updates.bannerOpen": { en: "Open Updates in Settings", ar: "افتح التحديثات في الإعدادات" },
   "settings.notPaired": {
     en: "Not paired.",
     ar: "غير مقترن.",
-  },
-  "settings.unpairFailed": {
-    en: "Couldn't unpair this phone. Try again.",
-    ar: "تعذّر إلغاء اقتران هذا الهاتف. حاول مرة أخرى.",
   },
   "settings.reconnectFailed": {
     en: "Couldn't reconnect. Try again.",
@@ -202,6 +434,71 @@ export const STRINGS = {
     en: "OK",
     ar: "موافق",
   },
+  "plans.header": { en: "Plan · {count}", ar: "الخطة · {count}" },
+  "plans.doneOf": { en: "{done} of {total} done", ar: "{done} من {total} منجزة" },
+  "plans.sentTogether": {
+    en: "sent together as one message",
+    ar: "تُرسل معًا في رسالة واحدة",
+  },
+  "plans.title": { en: "Plan", ar: "الخطة" },
+  "plans.session": { en: "Session", ar: "الجلسة" },
+  "plans.planMode": { en: "Plan mode", ar: "وضع الخطة" },
+  "plans.repo": { en: "Repository", ar: "المستودع" },
+  "plans.noPlans": { en: "No plans found.", ar: "لم يتم العثور على خطط." },
+  "plans.loadFailed": { en: "Couldn't load plans.", ar: "تعذّر تحميل الخطط." },
+  "plans.error.busy": {
+    en: "Agent busy — try again when idle",
+    ar: "الوكيل مشغول — حاول مجددًا عندما يصبح جاهزًا",
+  },
+  "plans.error.approval": {
+    en: "The agent is waiting for an approval — answer it in the terminal first",
+    ar: "الوكيل ينتظر موافقة — أجب عنها في الطرفية أولًا",
+  },
+  "plans.error.noAgent": {
+    en: "No agent is running in this pane",
+    ar: "لا يوجد وكيل يعمل في هذه اللوحة",
+  },
+  "plans.error.sendFailed": { en: "Couldn't send comments.", ar: "تعذّر إرسال التعليقات." },
+  "plans.error.saveFailed": { en: "Couldn't save changes.", ar: "تعذّر حفظ التغييرات." },
+  "plans.error.conflict": { en: "Changed on disk", ar: "تغيّرت الخطة على القرص" },
+  "plans.error.tooLarge": { en: "This plan is too large.", ar: "هذه الخطة كبيرة جدًا." },
+  "plans.error.forbidden": { en: "This action isn't allowed.", ar: "هذا الإجراء غير مسموح." },
+  "plans.error.noPane": {
+    en: "The terminal pane is no longer available.",
+    ar: "لم تعد لوحة الطرفية متاحة.",
+  },
+  "plans.error.noComments": {
+    en: "There are no comments to send.",
+    ar: "لا توجد تعليقات لإرسالها.",
+  },
+  "plans.comments": { en: "Comments", ar: "التعليقات" },
+  "plans.comment": { en: "Comment", ar: "تعليق" },
+  "plans.editBlock": { en: "Edit block", ar: "تعديل المقطع" },
+  "plans.quotedText": { en: "Quoted text", ar: "النص المقتبس" },
+  "plans.commentPlaceholder": { en: "Add a comment…", ar: "أضف تعليقًا…" },
+  "plans.queue": { en: "Queue", ar: "إضافة إلى الانتظار" },
+  "plans.sendNow": { en: "Send now", ar: "إرسال الآن" },
+  "plans.save": { en: "Save", ar: "حفظ" },
+  "plans.changedOnDiskKept": {
+    en: "The plan changed on disk — your text is kept. Save again to apply it.",
+    ar: "تغيّرت الخطة على القرص — نصّك محفوظ. احفظ مرة أخرى لتطبيقه.",
+  },
+  "plans.blockGoneKept": {
+    en: "This section is gone — your text is kept below, but can't be saved.",
+    ar: "لم يعد هذا القسم موجودًا — نصّك محفوظ أدناه، لكن لا يمكن حفظه.",
+  },
+  "plans.queuedCount": { en: "{count} comments queued", ar: "{count} تعليقات في الانتظار" },
+  "plans.sendToClaude": { en: "Send to Claude", ar: "إرسال إلى Claude" },
+  "plans.sendCountToClaude": {
+    en: "Send {count} to Claude",
+    ar: "إرسال {count} إلى Claude",
+  },
+  "plans.queued": { en: "Queued", ar: "في الانتظار" },
+  "plans.sent": { en: "Sent", ar: "مُرسلة" },
+  "plans.pastesInto": {
+    en: "Pastes into {title} as one message.",
+    ar: "يُلصق في {title} كرسالة واحدة.",
+  },
   // Fix round 1 (Important 3): a shared fallback for any screen's
   // `failed`/`stale` state that has no server text to show verbatim
   // (a timeout or offline refusal carries none) — used by Changes,
@@ -267,9 +564,10 @@ export const STRINGS = {
     en: "Camera access is needed to scan the QR code.",
     ar: "الوصول إلى الكاميرا مطلوب لمسح رمز QR.",
   },
+  // Only the browser build refuses a held machine: a phone holds many.
   "pair.alreadyPaired": {
-    en: "This phone is already paired. Unpair in Settings first.",
-    ar: "هذا الهاتف مقترن بالفعل. ألغِ الاقتران من الإعدادات أولًا.",
+    en: "This browser is already paired. Unpair in Settings first.",
+    ar: "هذا المتصفح مقترن بالفعل. ألغِ الاقتران من الإعدادات أولًا.",
   },
   "pair.confirm": {
     en: "Pair with {host}:{port}? Certificate ends in …{tail}.",
@@ -461,6 +759,14 @@ export const STRINGS = {
     en: "outside Jarvis",
     ar: "خارج جارفيس",
   },
+  // One the user typed into a Jarvis Terminal pane on the laptop: live, but
+  // not a session Jarvis started — desktop's Sessions chip says the same.
+  "sessions.inJarvisTerminal": {
+    en: "in Jarvis terminal",
+    ar: "في طرفية جارفيس",
+  },
+  "session.views": { en: "Session views", ar: "عروض الجلسة" },
+  "session.live": { en: "Live", ar: "مباشر" },
   "session.notFound": { en: "Session not found.", ar: "الجلسة غير موجودة." },
   "session.ended": { en: "This session has ended.", ar: "انتهت هذه الجلسة." },
   "session.attaching": { en: "Loading terminal…", ar: "جارٍ تحميل الطرفية…" },
@@ -475,6 +781,14 @@ export const STRINGS = {
   },
   "session.trimmed": { en: "Output trimmed: {amount}", ar: "تم اقتطاع المخرجات: {amount}" },
   "session.sendText": { en: "Send text", ar: "إرسال النص" },
+  "session.promptChanged": {
+    en: "That prompt changed before the answer reached it, so nothing was typed.",
+    ar: "تغيّر السؤال قبل وصول الإجابة، فلم يُكتب شيء.",
+  },
+  "session.promptOffline": {
+    en: "Not connected — nothing was typed.",
+    ar: "غير متصل — لم يُكتب شيء.",
+  },
   "session.composePlaceholder": {
     en: "Type text; use ⏎ to submit",
     ar: "اكتب النص؛ استخدم ⏎ للتنفيذ",
@@ -493,6 +807,10 @@ export const STRINGS = {
     en: "Ctrl needs one letter or control character.",
     ar: "يتطلب Ctrl حرفًا واحدًا صالحًا.",
   },
+  "session.altArmed": {
+    en: "Alt is armed for the next key.",
+    ar: "Alt مفعّل للمفتاح التالي.",
+  },
   "session.ctrlArmed": {
     en: "Ctrl is armed for the next character.",
     ar: "Ctrl مفعّل للحرف التالي.",
@@ -501,7 +819,21 @@ export const STRINGS = {
   "key.tab": { en: "Tab", ar: "جدولة" },
   "key.shiftTab": { en: "Shift Tab", ar: "جدولة عكسية" },
   "key.ctrl": { en: "Control", ar: "تحكم" },
+  "key.alt": { en: "Alt", ar: "بديل" },
   "key.ctrlC": { en: "Interrupt", ar: "مقاطعة" },
+  "key.ctrlR": { en: "Reverse search", ar: "بحث عكسي" },
+  "key.pipe": { en: "Pipe", ar: "الشريط العمودي" },
+  "key.tilde": { en: "Tilde", ar: "تيلدا" },
+  "keys.more": { en: "More keys", ar: "مفاتيح إضافية" },
+  "keys.less": { en: "Fewer keys", ar: "مفاتيح أقل" },
+  "session.more": { en: "More actions", ar: "المزيد من الإجراءات" },
+  "session.files": { en: "Files", ar: "الملفات" },
+  "session.sendHint": { en: "( {key} Enter to send )", ar: "( {key} Enter للإرسال )" },
+  "session.send": { en: "Send", ar: "إرسال" },
+  "session.branch": { en: "branch", ar: "الفرع" },
+  "session.keys": { en: "Keys", ar: "المفاتيح" },
+  "plans.ofTotal": { en: "{done} of {total}", ar: "{done} من {total}" },
+  "session.messagePlaceholder": { en: "Message {agent}", ar: "رسالة إلى {agent}" },
   "key.left": { en: "Left arrow", ar: "سهم لليسار" },
   "key.up": { en: "Up arrow", ar: "سهم للأعلى" },
   "key.down": { en: "Down arrow", ar: "سهم للأسفل" },
@@ -531,6 +863,35 @@ export const STRINGS = {
   "changes.unstage": { en: "Unstage", ar: "إزالة" },
   "changes.commitPlaceholder": { en: "Commit message", ar: "رسالة الحفظ" },
   "changes.commit": { en: "Commit", ar: "حفظ" },
+  "changes.commitCount": { en: "Commit {count}", ar: "احفظ {count}" },
+  "changes.staged": { en: "Staged", ar: "مُضاف" },
+  "changes.fileCount": { en: "{count} FILES", ar: "{count} ملفات" },
+  "changes.pull": { en: "Pull", ar: "سحب" },
+  "changes.push": { en: "Push", ar: "دفع" },
+  "changes.openPr": { en: "Open PR", ar: "افتح طلب سحب" },
+  "changes.pushCount": { en: "Push {count}", ar: "دفع {count}" },
+  "changes.stageAll": { en: "Stage all", ar: "إضافة الكل" },
+  "changes.unstageAll": { en: "Unstage all", ar: "إزالة الكل" },
+  "changes.base": { en: "base", ar: "الأساس" },
+  "changes.pullRequest": { en: "Pull request", ar: "طلب سحب" },
+  "changes.noUpstream": { en: "not on a remote yet", ar: "ليس على البعيد بعد" },
+  "changes.branches": { en: "Branch", ar: "الفرع" },
+  "changes.newBranchPlaceholder": { en: "New branch name", ar: "اسم فرع جديد" },
+  "changes.createBranch": { en: "Create", ar: "أنشئ" },
+  "changes.pulled": { en: "Pulled.", ar: "تم السحب." },
+  "changes.upToDate": { en: "Already up to date.", ar: "محدّث بالفعل." },
+  "changes.pushed": { en: "Pushed.", ar: "تم الدفع." },
+  "changes.switched": { en: "Switched branch.", ar: "تم تبديل الفرع." },
+  "changes.prCreated": { en: "Opened a new pull request:", ar: "فُتح طلب سحب جديد:" },
+  "changes.prExisting": { en: "The pull request for this branch:", ar: "طلب السحب لهذا الفرع:" },
+  "changes.worktree": { en: "Own worktree", ar: "worktree منفصلة" },
+  "changes.mergeInto": { en: "Merge into {branch}", ar: "ادمج في {branch}" },
+  "changes.merged": { en: "Merged into {branch}.", ar: "تم الدمج في {branch}." },
+  "changes.removeWorktree": { en: "Remove worktree", ar: "أزل الـ worktree" },
+  "changes.worktreeRemoved": {
+    en: "Removed the worktree; its branch is kept.",
+    ar: "أُزيلت الـ worktree، وبقي فرعها.",
+  },
   // Fix round 1 (Important 1 + Minor): a mutation the store refused because
   // the connection isn't open — distinct from a server-side error, so the
   // draft is kept and the user is told to reconnect, not just left silent.
@@ -558,6 +919,28 @@ export const STRINGS = {
     en: "The server's reply couldn't be read.",
     ar: "تعذّرت قراءة رد الخادم.",
   },
+  // Wide Changes: grouped file lists, the diff mode switch, the commit box.
+  "changes.stagedCount": { en: "STAGED {count}", ar: "مُضاف {count}" },
+  "changes.notStaged": { en: "NOT STAGED {count}", ar: "غير مُضاف {count}" },
+  "changes.unified": { en: "Unified", ar: "موحّد" },
+  "changes.split": { en: "Split", ar: "متجاور" },
+  "changes.diffView": { en: "Diff view", ar: "عرض الفروقات" },
+  "changes.commitMessage": { en: "Commit message", ar: "رسالة الحفظ" },
+  "changes.commitOne": { en: "Commit 1 file", ar: "احفظ ملفًا واحدًا" },
+  "changes.commitTwo": { en: "Commit 2 files", ar: "احفظ ملفين" },
+  "changes.commitFiles": { en: "Commit {count} files", ar: "احفظ {count} ملفات" },
+  "changes.commitMany": { en: "Commit {count} files", ar: "احفظ {count} ملفًا" },
+  "history.search": { en: "Search history", ar: "ابحث في السجل" },
+  "history.searchPlaceholder": {
+    en: "Search tasks, projects and agents",
+    ar: "ابحث في المهام والمشاريع والوكلاء",
+  },
+  "history.pick": {
+    en: "Pick a session to read its conversation.",
+    ar: "اختر جلسة لقراءة محادثتها.",
+  },
+  "history.loadMore": { en: "Load older sessions", ar: "حمّل جلسات أقدم" },
+  "history.loadingMore": { en: "Loading…", ar: "جارٍ التحميل…" },
   "history.title": { en: "History", ar: "السجل" },
   "collab.title": { en: "Collaboration", ar: "التعاون" },
   "collab.loading": { en: "Loading…", ar: "جارٍ التحميل…" },
@@ -1018,6 +1401,11 @@ export const STRINGS = {
   "history.empty": { en: "No saved sessions.", ar: "لا توجد جلسات محفوظة." },
   "history.emptyTranscript": { en: "No transcript entries.", ar: "لا توجد مدخلات نصية." },
   "history.notFound": { en: "Session not found.", ar: "الجلسة غير موجودة." },
+  "history.allProjects": { en: "All projects", ar: "كل المشاريع" },
+  "history.allAgents": { en: "All agents", ar: "كل الوكلاء" },
+  "history.resumeInTerminal": { en: "Resume in a terminal", ar: "استئناف في طرفية" },
+  "history.projectFilter": { en: "Filter by project", ar: "التصفية حسب المشروع" },
+  "history.agentFilter": { en: "Filter by agent", ar: "التصفية حسب الوكيل" },
   "history.user": { en: "User", ar: "المستخدم" },
   "history.assistant": { en: "Assistant", ar: "المساعد" },
   "voice.title": { en: "Voice", ar: "الصوت" },
@@ -1259,7 +1647,7 @@ export const STRINGS = {
     ar: "إصدار جارفيس على هذا الجهاز قديم — التحديثات المباشرة متوقفة. اسحب للتحديث بدلاً من ذلك.",
   },
   "workspace.noTabs": { en: "No open tabs.", ar: "لا توجد تبويبات مفتوحة." },
-  "workspace.openOnLaptop": { en: "Open on the laptop", ar: "مفتوح على الحاسوب" },
+  "workspace.openOnLaptop": { en: "OPEN ON THE LAPTOP", ar: "مفتوح على الحاسوب" },
   "workspace.newTerminal": { en: "New terminal", ar: "طرفية جديدة" },
   "workspace.openingTerminal": { en: "Opening…", ar: "جارٍ الفتح…" },
   "workspace.terminal": { en: "Terminal", ar: "الطرفية" },
@@ -1282,10 +1670,41 @@ export const STRINGS = {
     ar: "افتح أداة، أو افتح طرفية على الحاسوب.",
   },
   "workspace.closeTab": { en: "Close {title}", ar: "إغلاق {title}" },
-  "workspace.panes.title": { en: "Terminal panes", ar: "أجزاء الطرفية" },
-  "workspace.panes.empty": { en: "No panes.", ar: "لا توجد أجزاء." },
+  "workspace.panes.title": { en: "Terminal panes", ar: "لوحات الطرفية" },
+  "workspace.panes.empty": { en: "No panes.", ar: "لا توجد لوحات." },
   "workspace.panes.exited": { en: "Exited", ar: "منتهية" },
   "workspace.panes.live": { en: "Live", ar: "مباشرة" },
+  "workspace.addTab": { en: "Tab", ar: "تبويب" },
+  "workspace.addTabTitle": { en: "Add a tab", ar: "إضافة تبويب" },
+  "workspace.files": { en: "FILES", ar: "الملفات" },
+  "workspace.newTab": { en: "New tab", ar: "تبويب جديد" },
+  "workspace.tabActions": { en: "Tab actions: {title}", ar: "إجراءات التبويب: {title}" },
+  "workspace.newTabProject": { en: "Which project?", ar: "أي مشروع؟" },
+  "terminal.historyHint": { en: "⌃R history", ar: "⌃R السجل" },
+  "plans.sessionPlan": { en: "Session plan", ar: "خطة الجلسة" },
+  "workspace.filesNeedTerminal": {
+    en: "Open a terminal on the laptop to browse this project's files.",
+    ar: "افتح طرفية على الحاسوب لتصفح ملفات هذا المشروع.",
+  },
+  "workspace.kindWeb": { en: "Web", ar: "ويب" },
+  "workspace.kindSubtitle.terminal": { en: "tap to see its panes", ar: "المس لعرض لوحاتها" },
+  "workspace.kindSubtitle.docker": { en: "containers and logs", ar: "الحاويات والسجلات" },
+  "workspace.kindSubtitle.api": { en: "requests and collections", ar: "الطلبات والمجموعات" },
+  "workspace.kindSubtitle.editor": {
+    en: "opens through the secure proxy",
+    ar: "يفتح عبر الوسيط الآمن",
+  },
+  "workspace.kindSubtitle.database": {
+    en: "opens through the secure proxy",
+    ar: "يفتح عبر الوسيط الآمن",
+  },
+  "workspace.kindSubtitle.cluster": {
+    en: "opens through the secure proxy",
+    ar: "يفتح عبر الوسيط الآمن",
+  },
+  "workspace.kindSubtitle.browser": { en: "opens in the browser", ar: "يفتح في المتصفح" },
+  "workspace.kindSubtitle.chat": { en: "opens in the browser", ar: "يفتح في المتصفح" },
+  "files.trashShort": { en: "Trash", ar: "المهملات" },
   "terminal.notFound": {
     en: "This terminal pane is no longer available.",
     ar: "لم تعد هذه اللوحة الطرفية متاحة.",
@@ -1477,6 +1896,10 @@ export const STRINGS = {
     en: "Keep me signed in on this browser",
     ar: "إبقائي مسجّل الدخول على هذا المتصفح",
   },
+  "auth.machineViewSignedIn": {
+    en: "Signed in for this Jarvis window.",
+    ar: "تم تسجيل الدخول لنافذة Jarvis هذه.",
+  },
   "auth.keepSignedInHint": {
     en: "Off: every visit needs a passkey or the password. On: opening Jarvis in this browser signs you in automatically (the sign-in stops working after 7 days without use); after locking for inactivity you still need a passkey or the password.",
     ar: "عند الإيقاف: كل زيارة تحتاج إلى مفتاح مرور أو كلمة المرور. عند التشغيل: فتح Jarvis في هذا المتصفح يسجّل دخولك تلقائيًا (يتوقف تسجيل الدخول بعد 7 أيام دون استخدام)؛ وبعد القفل بسبب عدم النشاط ستحتاج إلى مفتاح مرور أو كلمة المرور.",
@@ -1528,14 +1951,6 @@ export const STRINGS = {
   "settings.unpairConfirm.web": {
     en: "Remove this pairing from this browser? You'll need a new pairing link to pair again. To fully revoke access, also remove this device in the computer's Settings.",
     ar: "هل تريد إزالة هذا الاقتران من هذا المتصفح؟ ستحتاج إلى رابط اقتران جديد للاقتران مرة أخرى. لإلغاء الوصول بالكامل، احذف هذا الجهاز أيضًا من إعدادات الكمبيوتر.",
-  },
-  "settings.unpairFailed.web": {
-    en: "Couldn't unpair this browser. Try again.",
-    ar: "تعذّر إلغاء اقتران هذا المتصفح. حاول مرة أخرى.",
-  },
-  "pair.alreadyPaired.web": {
-    en: "This browser is already paired. Unpair in Settings first.",
-    ar: "هذا المتصفح مقترن بالفعل. ألغِ الاقتران من الإعدادات أولًا.",
   },
   "pair.saveFailed.web": {
     en: "Couldn't save the pairing in this browser. Try again.",
@@ -1715,6 +2130,227 @@ export const STRINGS = {
   "call.tileStatus": {
     en: "@{login} · {status}",
     ar: "\u2066@{login}\u2069 · {status}",
+  "awake.title": { en: "Keep laptop awake", ar: "إبقاء الحاسوب مستيقظًا" },
+  "awake.hintOff": {
+    en: "Off: the laptop sleeps as usual.",
+    ar: "متوقف: ينام الحاسوب كالمعتاد.",
+  },
+  "awake.hintOn": {
+    en: "On: the screen and machine stay awake.",
+    ar: "يعمل: تبقى الشاشة والجهاز مستيقظين.",
+  },
+  "awake.hintAgent": {
+    en: "On while an agent runs: one is running now.",
+    ar: "يعمل أثناء عمل وكيل: يوجد وكيل يعمل الآن.",
+  },
+  "awake.hintNoAgent": {
+    en: "On while an agent runs: none is running now.",
+    ar: "يعمل أثناء عمل وكيل: لا يوجد وكيل يعمل الآن.",
+  },
+  "awake.hintPermission": {
+    en: "Simulated activity needs the Accessibility permission on the laptop.",
+    ar: "محاكاة النشاط تحتاج إذن تسهيلات الاستخدام على الحاسوب.",
+  },
+  "reviews.title": { en: "Reviews", ar: "المراجعات" },
+  "reviews.section": { en: "REVIEWS", ar: "المراجعات" },
+  "reviews.all": { en: "All reviews", ar: "كل المراجعات" },
+  "reviews.tabs": { en: "Pull request lists", ar: "قوائم طلبات الدمج" },
+  "reviews.myPrs": { en: "My PRs", ar: "طلباتي" },
+  "reviews.requests": { en: "Requests", ar: "طلبات المراجعة" },
+  "reviews.linked": { en: "linked", ar: "مرتبط" },
+  "reviews.queued": { en: "{count} queued", ar: "{count} في الانتظار" },
+  "reviews.waiting": { en: "{count} waiting", ar: "{count} معلّقة" },
+  "reviews.delivered": { en: "delivered", ar: "تم التسليم" },
+  "reviews.draft": { en: "draft", ar: "مسودة" },
+  "reviews.by": { en: "by {author}", ar: "بواسطة {author}" },
+  "reviews.openTerminalOn": { en: "open a terminal on {branch}", ar: "افتح طرفية على {branch}" },
+  "reviews.noSession": { en: "no session", ar: "لا توجد جلسة" },
+  "reviews.noPrs": { en: "No open pull requests.", ar: "لا توجد طلبات دمج مفتوحة." },
+  "reviews.noRequests": { en: "No review requests.", ar: "لا توجد طلبات مراجعة." },
+  "reviews.noComments": { en: "No comments yet.", ar: "لا توجد تعليقات بعد." },
+  "reviews.loadFailed": { en: "Couldn't load reviews.", ar: "تعذّر تحميل المراجعات." },
+  "reviews.notFound": {
+    en: "This pull request isn't being watched.",
+    ar: "طلب الدمج هذا غير مُتابَع.",
+  },
+  "reviews.linkNone": { en: "No terminal linked", ar: "لا توجد طرفية مرتبطة" },
+  "reviews.linkAmbiguous": { en: "Several terminals match", ar: "تطابق عدة طرفيات" },
+  "reviews.wait.noLink": {
+    en: "comments wait until a terminal opens on {branch}",
+    ar: "تنتظر التعليقات حتى تُفتح طرفية على {branch}",
+  },
+  "reviews.wait.ambiguous": {
+    en: "link one on the laptop to deliver",
+    ar: "اربط واحدة على الحاسوب للتسليم",
+  },
+  "reviews.wait.unsupported": {
+    en: "agent not supported for auto-delivery",
+    ar: "الوكيل غير مدعوم للتسليم التلقائي",
+  },
+  "reviews.wait.noAgent": {
+    en: "no agent running · start one to deliver",
+    ar: "لا يوجد وكيل يعمل · شغّل واحدًا للتسليم",
+  },
+  "reviews.wait.approvalPrompt": {
+    en: "waiting on an approval prompt",
+    ar: "بانتظار الرد على طلب موافقة",
+  },
+  "reviews.wait.busy": {
+    en: "agent busy · pastes when idle",
+    ar: "الوكيل مشغول · يُلصق عند التوقف",
+  },
+  "reviews.wait.typing": {
+    en: "you're typing · pastes after",
+    ar: "أنت تكتب · يُلصق بعد ذلك",
+  },
+  "reviews.wait.batching": {
+    en: "collecting comments · pastes shortly",
+    ar: "جارٍ جمع التعليقات · يُلصق قريبًا",
+  },
+  "reviews.wait.paused": { en: "delivery paused", ar: "التسليم متوقف مؤقتًا" },
+  "reviews.wait.nothing": { en: "up to date", ar: "لا جديد" },
+  "reviews.state.queued": { en: "queued", ar: "في الانتظار" },
+  "reviews.state.delivered": { en: "delivered", ar: "سُلّم" },
+  "reviews.state.own": { en: "you", ar: "أنت" },
+  "reviews.state.history": { en: "earlier", ar: "سابق" },
+  "reviews.state.skippedMarker": { en: "skipped · Jarvis marker", ar: "تم التخطي · علامة Jarvis" },
+  "reviews.state.replied": { en: "replied", ar: "تم الرد" },
+  "reviews.now": { en: "now", ar: "الآن" },
+  "reviews.deliverNow": { en: "Deliver now", ar: "سلّم الآن" },
+  "reviews.replyLabel": { en: "Reply on GitHub", ar: "رد على GitHub" },
+  "reviews.replyPlaceholder": { en: "Reply on GitHub…", ar: "رد على GitHub…" },
+  "reviews.replyingTo": { en: "Replying to @{author}", ar: "رد على @{author}" },
+  "reviews.reply": { en: "Reply", ar: "رد" },
+  "reviews.cancelReply": { en: "Cancel reply", ar: "إلغاء الرد" },
+  "reviews.send": { en: "Send", ar: "إرسال" },
+  "reviews.error.replyFailed": { en: "Couldn't post the reply.", ar: "تعذّر نشر الرد." },
+  "reviews.error.deliverFailed": {
+    en: "Couldn't deliver the comments.",
+    ar: "تعذّر تسليم التعليقات.",
+  },
+  "claude.chat": { en: "Chat", ar: "محادثة" },
+  "claude.term": { en: "Term", ar: "الطرفية" },
+  "claude.viewToggle": { en: "Chat or terminal", ar: "المحادثة أو الطرفية" },
+  "claude.mode.default": { en: "default mode", ar: "الوضع الافتراضي" },
+  "claude.mode.auto": { en: "auto mode", ar: "الوضع التلقائي" },
+  "claude.mode.plan": { en: "plan mode", ar: "وضع التخطيط" },
+  "claude.mode.acceptEdits": { en: "accept edits", ar: "قبول التعديلات" },
+  "claude.modeHint": { en: "Mode: {mode}. Tap to switch", ar: "الوضع: {mode}. اضغط للتبديل" },
+  "claude.sessionMeter": { en: "S", ar: "ج" },
+  "claude.weekMeter": { en: "W", ar: "أ" },
+  "claude.sessionUsed": { en: "Session used {n}%", ar: "المستخدم من الجلسة {n}%" },
+  "claude.weekUsed": { en: "Week used {n}%", ar: "المستخدم من الأسبوع {n}%" },
+  "claude.working": { en: "Claude is working", ar: "Claude يعمل" },
+  "claude.empty": { en: "Claude's replies show here.", ar: "تظهر ردود Claude هنا." },
+  "claude.asking": { en: "CLAUDE IS ASKING", ar: "Claude يسأل" },
+  "claude.answerChanged": {
+    en: "The question changed. Check the new options.",
+    ar: "تغيّر السؤال. راجع الخيارات الجديدة.",
+  },
+  "claude.answerGone": { en: "Claude is no longer asking.", ar: "لم يعد Claude يسأل." },
+  "claude.answerFailed": {
+    en: "Couldn't send the answer. Try again.",
+    ar: "تعذّر إرسال الإجابة. حاول مرة أخرى.",
+  },
+  "claude.placeholder": { en: "Reply to Claude", ar: "رُدّ على Claude" },
+  "claude.answerPlaceholder": { en: "Or type your own answer", ar: "أو اكتب إجابتك" },
+  "claude.enter": {
+    en: "Enter: type into the terminal and run",
+    ar: "إدخال: اكتب في الطرفية ونفّذ",
+  },
+  "claude.enterWaiting": { en: "Enter, waiting for uploads", ar: "إدخال، بانتظار الرفع" },
+  "claude.uploadWait": {
+    en: "Wait for the uploads to finish.",
+    ar: "انتظر حتى ينتهي الرفع.",
+  },
+  "claude.openLink": { en: "Open {host}", ar: "افتح {host}" },
+  "claude.attach": { en: "Attach photo or file", ar: "أرفق صورة أو ملفًا" },
+  "claude.attachTitle": { en: "Add to message", ar: "أضف إلى الرسالة" },
+  "claude.attachClose": { en: "Close", ar: "إغلاق" },
+  "claude.photos": { en: "Photos", ar: "الصور" },
+  "claude.camera": { en: "Camera", ar: "الكاميرا" },
+  "claude.files": { en: "Files", ar: "الملفات" },
+  "claude.attachWhere": {
+    en: "Saved on the laptop in the project's .jarvis/uploads/ and added to your message.",
+    ar: "يُحفظ على الحاسوب في .jarvis/uploads/ داخل المشروع ويُضاف إلى رسالتك.",
+  },
+  "claude.attachFull": {
+    en: "Up to {n} files per message.",
+    ar: "حتى {n} ملفات لكل رسالة.",
+  },
+  "claude.photosDenied": {
+    en: "Allow photo access in Settings to attach photos.",
+    ar: "اسمح بالوصول إلى الصور من الإعدادات لإرفاقها.",
+  },
+  "claude.cameraDenied": {
+    en: "Allow camera access in Settings to take a photo.",
+    ar: "اسمح بالوصول إلى الكاميرا من الإعدادات لالتقاط صورة.",
+  },
+  "claude.uploaded": { en: "✓ uploaded", ar: "✓ تم الرفع" },
+  "claude.removeFile": { en: "Remove {name}", ar: "أزل {name}" },
+  "claude.cancelUpload": { en: "Cancel {name} upload", ar: "ألغِ رفع {name}" },
+  "claude.upload.cancelled": { en: "Cancelled", ar: "أُلغي" },
+  "claude.upload.overLimit": { en: "Over 25 MB", ar: "أكبر من 25 ميغابايت" },
+  "claude.upload.busy": { en: "Another upload is running", ar: "يجري رفع آخر" },
+  "claude.upload.offline": { en: "Not connected", ar: "غير متصل" },
+  "claude.upload.failed": { en: "Upload failed", ar: "فشل الرفع" },
+  "claude.upload.attach": { en: "Couldn't add it to the project", ar: "تعذّرت إضافته إلى المشروع" },
+  "machines.removedNotice": {
+    en: "{name} no longer accepts this phone. You can add it again.",
+    ar: "لم يعد {name} يقبل هذا الهاتف. يمكنك إضافته مرة أخرى.",
+  },
+  "machines.tapGone": {
+    en: "That machine is no longer on this phone",
+    ar: "لم يعد ذلك الجهاز موجودًا على هذا الهاتف",
+  },
+  "settings.pushOtherMachines": {
+    en: "Other machines update when you next open them",
+    ar: "تتحدّث الأجهزة الأخرى عندما تفتحها في المرة القادمة",
+  },
+  "machines.title": { en: "Machines", ar: "الأجهزة" },
+  "machines.online": { en: "Online", ar: "متصل" },
+  "machines.offline": { en: "Offline", ar: "غير متصل" },
+  "machines.checking": { en: "Checking", ar: "جارٍ التحقق" },
+  "machines.other": { en: "Other machines", ar: "أجهزة أخرى" },
+  "machines.current": { en: "This one", ar: "هذا الجهاز" },
+  "machines.openFailed": { en: "That machine could not be opened", ar: "تعذّر فتح ذلك الجهاز" },
+  "machines.add": { en: "Add machine", ar: "إضافة جهاز" },
+  "machines.foundAdd": { en: "Add", ar: "إضافة" },
+  "machines.addLink": { en: "Add a machine's address", ar: "أضف عنوان جهاز" },
+  "machines.removeLink": { en: "Remove", ar: "إزالة" },
+  "pair.joinHere": { en: "Join with the owner password", ar: "انضم باستخدام كلمة مرور المالك" },
+  "pair.joinTitle": { en: "Add by name", ar: "إضافة بالاسم" },
+  "pair.joinName": {
+    en: "Full name, like mac.tail1234.ts.net",
+    ar: "الاسم الكامل، مثل mac.tail1234.ts.net",
+  },
+  "pair.joinPassword": { en: "Owner password", ar: "كلمة مرور المالك" },
+  "pair.joinShortName": {
+    en: "Use the full name ending in .ts.net",
+    ar: "استخدم الاسم الكامل المنتهي بـ .ts.net",
+  },
+  "pair.joinInvalid": { en: "That name is not valid", ar: "هذا الاسم غير صالح" },
+  "pair.joinRefused": {
+    en: "Not accepted. Check the password, and that Tailscale access is on at that machine, or wait a while and try again",
+    ar: "لم يُقبل الطلب. تحقق من كلمة المرور، ومن تفعيل الوصول عبر Tailscale على ذلك الجهاز، أو انتظر قليلًا ثم حاول مرة أخرى",
+  },
+  "pair.joinUnreachable": {
+    en: "Couldn't reach that machine. Check the name, and that it's on and in your Tailscale network",
+    ar: "تعذّر الوصول إلى ذلك الجهاز. تحقق من الاسم، ومن أنه يعمل وموجود في شبكة Tailscale الخاصة بك",
+  },
+  "pair.linkWarning": {
+    en: "Only continue if you started this on your own machine. Never enter a password here unless you recognise this name.",
+    ar: "لا تتابع إلا إذا بدأت هذا بنفسك على جهازك. لا تُدخل كلمة مرور هنا أبدًا ما لم تتعرّف على هذا الاسم.",
+  },
+  "pair.joinRateLimited": {
+    en: "Too many attempts. Wait and try again",
+    ar: "محاولات كثيرة جدًا. انتظر ثم حاول مرة أخرى",
+  },
+  "pair.sameMachine": { en: "This machine is already added", ar: "هذا الجهاز مضاف بالفعل" },
+  "pair.openMachine": { en: "Open it", ar: "افتحه" },
+  "pair.limit": {
+    en: "This phone holds 16 machines. Unpair one first",
+    ar: "يحمل هذا الهاتف 16 جهازًا. ألغِ اقتران أحدها أولًا",
   },
 } as const satisfies Record<string, Record<Language, string>>;
 
@@ -1734,6 +2370,51 @@ export function t(
   return template.replace(PLACEHOLDER_PATTERN, (match, name: string) =>
     Object.hasOwn(params, name) ? String(params[name]) : match,
   );
+}
+
+/** "2 panes": a counted noun. Arabic takes the singular "لوحة واحدة", the
+ *  dual "لوحتان", the plural "N لوحات" for 3-10, and the singular again
+ *  after a number for 11 and up ("11 لوحة"). */
+export function paneCountText(language: Language, count: number): string {
+  if (language === "en") return count === 1 ? "1 pane" : `${count} panes`;
+  if (count === 1) return "لوحة واحدة";
+  if (count === 2) return "لوحتان";
+  const tail = count % 100;
+  return tail >= 3 && tail <= 10 ? `${count} لوحات` : `${count} لوحة`;
+}
+
+/** Arabic counted noun: singular for 1, dual for 2, plural for 3-10, and the
+ *  singular again after the number for 11 and up. */
+function arabicCounted(
+  count: number,
+  forms: { one: string; two: string; few: string; many: string },
+): string {
+  if (count === 1) return forms.one;
+  if (count === 2) return forms.two;
+  const tail = count % 100;
+  return tail >= 3 && tail <= 10 ? `${count} ${forms.few}` : `${count} ${forms.many}`;
+}
+
+/** The Home sessions tile's "today: 3 sessions". */
+export function todaySessionsText(language: Language, count: number): string {
+  if (language === "en") return `today: ${count} ${count === 1 ? "session" : "sessions"}`;
+  return `اليوم: ${arabicCounted(count, { one: "جلسة واحدة", two: "جلستان", few: "جلسات", many: "جلسة" })}`;
+}
+
+/** The plan sheet's send button: "Send 3 notes to Claude". */
+export function sendNotesText(language: Language, count: number): string {
+  if (language === "en") return `Send ${count} ${count === 1 ? "note" : "notes"} to Claude`;
+  return `إرسال ${arabicCounted(count, { one: "ملاحظة واحدة", two: "ملاحظتين", few: "ملاحظات", many: "ملاحظة" })} إلى Claude`;
+}
+
+/** Apple platforms send with Cmd; everything else with Ctrl. */
+export function isApplePlatform(navigatorLike: { platform?: string; userAgent?: string }): boolean {
+  return /mac|iphone|ipad|ipod/i.test(navigatorLike.platform || navigatorLike.userAgent || "");
+}
+
+/** The compose field's "( Cmd Enter to send )" hint. */
+export function sendHintText(language: Language, apple: boolean): string {
+  return t(language, "session.sendHint", { key: apple ? "⌘" : "Ctrl" });
 }
 
 export function languageFromLocale(localeTag: string): Language {

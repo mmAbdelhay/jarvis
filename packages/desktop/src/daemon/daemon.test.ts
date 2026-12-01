@@ -183,11 +183,22 @@ describe("daemon binding: dispatch", () => {
     await expect(early).resolves.toBe("late");
   });
 
-  it("refuses uploads: no blob channel is served on the control socket", async () => {
-    const { binding } = bindingDouble();
+  it("serves one blob channel, the agent attachment, and refuses every other upload", async () => {
+    const { binding, answers } = bindingDouble();
+    const { connection } = connectionDouble();
+    for (const channel of ["x:y", "terminal:attach", "settings:save", "daemon:stop"]) {
+      await expect(
+        binding.handlers.upload(channel, ["t1", "a.png"], new Uint8Array(1), connection),
+      ).rejects.toMatchObject({ code: "unsupported" });
+    }
     await expect(
-      binding.handlers.upload("x:y", [], new Uint8Array(1), connectionDouble().connection),
-    ).rejects.toMatchObject({ code: "unsupported" });
+      binding.handlers.upload("terminal:agentAttach", [1, "a.png"], new Uint8Array(1), connection),
+    ).rejects.toMatchObject({ code: "bad-request" });
+    answers.set("terminal:agentAttach", (args) => ({ ok: true, args }));
+    const bytes = new Uint8Array([9, 8]);
+    await expect(
+      binding.handlers.upload("terminal:agentAttach", ["t1", "a.png"], bytes, connection),
+    ).resolves.toEqual({ ok: true, args: ["t1", { name: "a.png", bytes }] });
   });
 
   it("pushes hostConfig when a request changed it, and on the poll", async () => {
@@ -306,6 +317,25 @@ describe("daemon host: security alerts", () => {
     expect(logs.join("\n")).not.toContain("body");
   });
 
+  it("drops a non-security notice with no app attached: never queued, never logged", () => {
+    const { daemonHost, pushes, logs } = hostDouble();
+    for (let i = 1; i <= 25; i++) daemonHost.host.showNotice(`Acme ${i}`, "Claude Code");
+    daemonHost.host.showNotification("real alert", "b");
+    expect(pushes).toEqual([]);
+    expect(logs.join("\n")).not.toContain("Acme");
+    // A flood of notices cannot evict a security alert.
+    expect(daemonHost.queuedAlerts().map((alert) => alert.title)).toEqual(["real alert"]);
+    daemonHost.attach(1, { focused: false, awake: true });
+    expect(pushes.map(([channel]) => channel)).toEqual([DAEMON_PUSHES.alert]);
+  });
+
+  it("pushes a notice live to an attached app on its own channel", () => {
+    const { daemonHost, pushes } = hostDouble();
+    daemonHost.attach(1, { focused: false, awake: true });
+    daemonHost.host.showNotice("Acme", "Claude Code");
+    expect(pushes).toEqual([[DAEMON_PUSHES.notice, { title: "Acme", body: "Claude Code" }]]);
+  });
+
   it("flushes the queue, in order, to the next app that attaches, then pushes live", () => {
     const { daemonHost, pushes } = hostDouble();
     daemonHost.host.showNotification("one", "b1");
@@ -348,6 +378,82 @@ describe("daemon host: security alerts", () => {
       DAEMON_PUSHES.requestFavicon,
       DAEMON_PUSHES.sweepIdleViews,
     ]);
+  });
+
+  it("sends a trash only to the app whose request it is, and refuses without one", async () => {
+    const sent: Array<[number, string, unknown]> = [];
+    let asker: number | undefined;
+    const daemonHost = createDaemonHost({
+      push: () => {
+        throw new Error("a trash must never go to every app");
+      },
+      pushTo: (id, channel, payload) => sent.push([id, channel, payload]),
+      initiator: () => asker,
+      log: () => {},
+      now: () => 0,
+    });
+
+    await expect(daemonHost.host.trashItem("/proj/a.ts")).rejects.toThrow(/No desktop app/);
+    daemonHost.attach(1, { focused: true, awake: true });
+    daemonHost.attach(2, { focused: false, awake: true });
+    // A request running, but from a connection that is not an attached app
+    // (a CLI client): still nobody to trash it.
+    asker = 9;
+    await expect(daemonHost.host.trashItem("/proj/a.ts")).rejects.toThrow(/No desktop app/);
+
+    asker = 2;
+    await daemonHost.host.trashItem("/proj/a.ts");
+    expect(sent).toEqual([[2, DAEMON_PUSHES.trashItem, { path: "/proj/a.ts" }]]);
+  });
+
+  // A restart asked for by a remote device has no app asking (initiator is
+  // undefined): the daemon restarts itself only when a service manager
+  // would start it again, and says so when it cannot.
+  it("restart with no asking app answers no-service without a service manager, and restarts with one", () => {
+    const restartDaemon = vi.fn();
+    const base = {
+      push: () => {},
+      pushTo: () => {},
+      initiator: () => undefined,
+      log: () => {},
+      now: () => 0,
+    };
+    expect(createDaemonHost(base).host.restart()).toBe("no-service");
+
+    const supervised = createDaemonHost({ ...base, restartDaemon });
+    expect(supervised.host.restart()).toBeUndefined();
+    expect(restartDaemon).toHaveBeenCalledOnce();
+  });
+
+  it("restart asked for by an app is as it was, with or without a service manager", () => {
+    const base = {
+      push: () => {},
+      pushTo: () => {},
+      initiator: () => 4,
+      log: () => {},
+      now: () => 0,
+    };
+    expect(createDaemonHost(base).host.restart()).toBeUndefined();
+  });
+
+  it("sends the stay-awake to every attached app, and to one attaching while it is held", () => {
+    const pushes: Array<[string, unknown]> = [];
+    const sent: Array<[number, string, unknown]> = [];
+    const daemonHost = createDaemonHost({
+      push: (channel, payload) => pushes.push([channel, payload]),
+      pushTo: (id, channel, payload) => sent.push([id, channel, payload]),
+      initiator: () => undefined,
+      log: () => {},
+      now: () => 0,
+    });
+    daemonHost.host.setStayAwake(true);
+    expect(pushes).toEqual([]);
+    daemonHost.attach(1, { focused: false, awake: false });
+    expect(sent).toEqual([[1, DAEMON_PUSHES.stayAwake, { on: true }]]);
+    daemonHost.host.setStayAwake(false);
+    expect(pushes).toEqual([[DAEMON_PUSHES.stayAwake, { on: false }]]);
+    daemonHost.attach(2, { focused: false, awake: false });
+    expect(sent).toHaveLength(1);
   });
 
   it("answers focus and visibility from what the attached apps report", () => {
