@@ -118,7 +118,23 @@ export type PopupPolicy = {
 export type PopupContentsLike = {
   on(event: string, listener: (...args: never[]) => void): unknown;
   setWindowOpenHandler(handler: (details: WindowOpenDetails) => WindowOpenResponse): void;
+  setWebRTCIPHandlingPolicy(policy: WebRtcIpPolicy): void;
 };
+
+export type WebRtcIpPolicy =
+  | "default"
+  | "default_public_interface_only"
+  | "default_public_and_private_interfaces"
+  | "disable_non_proxied_udp";
+
+/**
+ * The WebRTC policy for every web page Jarvis hosts (tabs, their popups, pop-outs of them).
+ * main.ts turns off Chromium's mDNS hiding of local addresses app-wide, because Tailscale-mode
+ * calls in Jarvis's own renderer need real host candidates. Without this a web page could read
+ * this Mac's LAN and tailnet addresses through RTCPeerConnection. Public interface only: the
+ * page sees no private address, and WebRTC on the web keeps working through STUN/TURN.
+ */
+export const HOSTED_WEBRTC_IP_POLICY: WebRtcIpPolicy = "default_public_interface_only";
 
 /** The slice of Electron's WebContents this module uses. Narrow on purpose:
  *  it is what makes the event mapping testable without a window. */
@@ -250,6 +266,7 @@ function guardPopups(
   emit: (event: HostedViewEvent) => void,
   popups: PopupPolicy | undefined,
 ): void {
+  contents.setWebRTCIPHandlingPolicy(HOSTED_WEBRTC_IP_POLICY);
   // The third way a non-web scheme could be reached: not the address bar,
   // not TabHost.open, but the page navigating itself. isSafeHref is the
   // shared vocabulary; the explicit https? test is the decision, because

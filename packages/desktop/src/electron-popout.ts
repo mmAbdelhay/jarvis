@@ -1,6 +1,7 @@
 import { BrowserWindow, screen } from "electron";
 import { pathToFileURL } from "node:url";
 import { rendererSink, type PushSink } from "./broadcast.js";
+import { HOSTED_WEBRTC_IP_POLICY } from "./browser-host.js";
 import { isAllowedNavigation } from "./navigation.js";
 import {
   clampPopoutSize,
@@ -85,6 +86,10 @@ export function createPopoutWindowFactory(
     // the window behind the host's back.
     window.on("page-title-updated", (event) => event.preventDefault());
     contents.setWindowOpenHandler(() => ({ action: "deny" }));
+    // A pop-out never makes calls; with mDNS hiding off app-wide (main.ts), nothing in it may
+    // read this Mac's LAN or tailnet addresses through WebRTC. The hosted page moved into a
+    // web pop-out keeps its own contents, guarded the same way (browser-host.ts).
+    contents.setWebRTCIPHandlingPolicy(HOSTED_WEBRTC_IP_POLICY);
     contents.on("will-navigate", (event, url) => {
       if (!isTerminal || !isAllowedNavigation(url, popoutUrl)) event.preventDefault();
     });
