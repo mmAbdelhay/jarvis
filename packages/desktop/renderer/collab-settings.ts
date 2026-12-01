@@ -447,8 +447,28 @@ export function renderCollabSettings(
     });
   };
 
+  /** Shows a method's panel without switching to it. */
+  const preview = (m: Method): void => {
+    if (m !== selected) tests.home = undefined;
+    // A typed access key never stays behind on a card the person left.
+    if (m !== "cloudflare") {
+      tokenInput.value = "";
+      removeInput.value = "";
+      removeOpen = false;
+    }
+    selected = m;
+    switchError = undefined;
+    if (m !== "tailscale") tsCheck = undefined;
+    render();
+  };
+
   const choose = (m: Method): void => {
     if (m !== selected) tests.home = undefined;
+    if (m !== "cloudflare") {
+      tokenInput.value = "";
+      removeInput.value = "";
+      removeOpen = false;
+    }
     selected = m;
     switchError = undefined;
     if (m !== "tailscale") tsCheck = undefined;
@@ -480,7 +500,7 @@ export function renderCollabSettings(
         render();
       },
       () => {
-        if (run !== undefined) run.failure = { ok: false, code: "network" };
+        if (run !== undefined) run.failure = { ok: false, code: "unknown" };
         render();
       },
     );
@@ -505,7 +525,7 @@ export function renderCollabSettings(
         render();
       },
       () => {
-        if (run !== undefined) run.failure = { ok: false, code: "network" };
+        if (run !== undefined) run.failure = { ok: false, code: "unknown" };
         render();
       },
     );
@@ -630,7 +650,8 @@ export function renderCollabSettings(
       e.preventDefault();
       const next = METHODS[(i + step + METHODS.length) % METHODS.length] as Method;
       choiceButtons.get(next)?.focus();
-      choose(next);
+      // Arrows only move and show that method's panel; Enter, Space or a click commits.
+      preview(next);
     });
     choiceButtons.set(m, b);
     choices.append(b);
@@ -1311,8 +1332,10 @@ export function renderCollabSettings(
         btn(T.openTailscale, () => open(LINKS.tailscaleAdmin)),
       ),
     );
-    const ruleHost = host ?? ts.ip;
-    const lines = ruleLines(ruleHost, ts.port);
+    // dst is always the IP (a machine name is valid there only when the policy defines it in
+    // `hosts`); the Mac's name goes in the comment so the person knows which machine it is.
+    const lines = ruleLines(ts.ip, ts.port);
+    const comment = T.ruleComment(host);
     const s2 = el("div", "cs-step");
     const mid2 = el("div");
     const t2 = el("div", "cs-t");
@@ -1326,19 +1349,13 @@ export function renderCollabSettings(
     sum.append(ICON.caret(), document.createTextNode(T.showRule));
     const pre = el("pre", "cs-rule");
     pre.id = "cs-ts-rule";
-    pre.append(el("span", "cs-c", T.ruleComment), `\n${lines.join("\n")}`);
+    pre.append(el("span", "cs-c", comment), `\n${lines.join("\n")}`);
     fold.append(sum, pre);
     mid2.append(t2, el("div", "cs-sd", T.tsStep2Note), fold);
     s2.append(
       el("span", "cs-num", "2"),
       mid2,
-      copyBtn(
-        "rule",
-        () => `${T.ruleComment}\n${lines.join("\n")}`,
-        T.copyRule,
-        "",
-        "cs-ts-copy-rule",
-      ),
+      copyBtn("rule", () => `${comment}\n${lines.join("\n")}`, T.copyRule, "", "cs-ts-copy-rule"),
     );
     steps.append(s2);
     const callout = el("div", "cs-callout cs-callout--warn");
@@ -1355,6 +1372,16 @@ export function renderCollabSettings(
       const spin = el("span", "cs-spinner");
       spin.setAttribute("aria-hidden", "true");
       row.append(spin, el("div", "cs-grow cs-muted", T.chip.checking));
+      panel.append(row);
+      return panel;
+    }
+    // Arrowed onto, not chosen yet: offer the switch rather than claim Tailscale is down.
+    if (tsCheck === undefined && active() !== "tailscale") {
+      row.append(
+        chip("off", T.chip.notSetUp),
+        el("div", "cs-grow cs-muted", T.tsUseNote),
+        btn(T.tsUse, checkTailscale, " cs-btn--primary", { id: "cs-ts-use" }),
+      );
       panel.append(row);
       return panel;
     }
@@ -1722,6 +1749,8 @@ export function renderCollabSettings(
 
   return () => {
     disposed = true;
+    tokenInput.value = "";
+    removeInput.value = "";
     document.removeEventListener(DND_EVENT, onDnd);
     pip.remove();
   };

@@ -92,7 +92,8 @@ export type NetworkFailureCode =
   | "write-failed"
   | "signed-out"
   | "no-worker"
-  | "invalid-client-id";
+  | "invalid-client-id"
+  | "unknown";
 
 export type NetworkFailure = {
   ok: false;
@@ -329,7 +330,10 @@ export function createCollabNetworkSettings(
           tailscale: status,
         };
       }
-      return apply({ network }, true);
+      const done = await apply({ network }, true);
+      // ensure() started the relay for this switch; when it did not happen, stop it now.
+      if (!done.ok) await deps.tailscale.reconcile().catch(() => undefined);
+      return done;
     });
   }
 
@@ -362,8 +366,9 @@ export function createCollabNetworkSettings(
         ...(err.extra.accounts === undefined ? {} : { accounts: err.extra.accounts }),
       };
     }
-    // Not one of the service's own errors: its text is not known to be free of the key.
-    return { ok: false, code: "network" };
+    // Not one of the service's own errors (so not Cloudflare's): its text is not known to be
+    // free of the key, and it is not a network problem with Cloudflare either.
+    return { ok: false, code: "unknown" };
   };
 
   async function cloudflareSetup(input: unknown): Promise<NetworkResult> {
@@ -409,6 +414,22 @@ export function createCollabNetworkSettings(
       } catch (err) {
         return failureOf(err);
       }
+      // Never write a value the config parser would mark invalid.
+      if (
+        resolveHomeRelay({ network: "cloudflare", relayUrl: result.relayUrl }).issue !== undefined
+      ) {
+        return { ok: false, code: "invalid-url", step: "deployed" };
+      }
+      running = undefined;
+      switching = true;
+      let done: NetworkResult;
+      try {
+        done = await apply({ network: "cloudflare", relayUrl: result.relayUrl }, true);
+      } finally {
+        switching = false;
+      }
+      if (!done.ok) return done;
+      // The display facts follow a relay jarvis.yaml really points at.
       await deps.meta
         .write({
           relayUrl: result.relayUrl,
@@ -418,13 +439,7 @@ export function createCollabNetworkSettings(
           turn: result.turn === "on" ? "on" : { off: result.turn.off },
         })
         .catch(() => undefined);
-      running = undefined;
-      switching = true;
-      try {
-        return await apply({ network: "cloudflare", relayUrl: result.relayUrl }, true);
-      } finally {
-        switching = false;
-      }
+      return { ok: true, info: await info() };
     } finally {
       running = undefined;
       choose?.(undefined);
@@ -455,10 +470,11 @@ export function createCollabNetworkSettings(
       switching = true;
       let done: NetworkResult;
       try {
-        // The relay is gone: no method is set until another is chosen.
+        // The relay is gone. Cloudflare stays the method with no relay set ("not-set"), so a
+        // leftover rendezvousUrl cannot bring an old custom relay back as the home relay.
         const wasCloudflare = (deps.config()?.network ?? "cloudflare") === "cloudflare";
         done = await apply(
-          wasCloudflare ? { network: undefined, relayUrl: undefined } : { relayUrl: undefined },
+          wasCloudflare ? { network: "cloudflare", relayUrl: undefined } : { relayUrl: undefined },
           true,
         );
       } finally {

@@ -310,7 +310,10 @@ describe("Settings → Collaboration: how people reach you", () => {
     $("#cs-cf-setup-go").click();
     expect(input.value).toBe("");
     expect(h.api.collabCloudflareSetup).toHaveBeenCalledWith({ token: TOKEN });
+    // innerHTML never shows a live .value, so check the attribute and every field's value too.
     expect(root.innerHTML).not.toContain(TOKEN);
+    expect(input.getAttribute("value")).toBeNull();
+    expect([...root.querySelectorAll("input")].map((i) => i.value)).not.toContain(TOKEN);
     expect(chipText("cs-h-net")).toBe("Setting up…");
     release({ ok: true, info: cfConnected() });
     await flush();
@@ -432,14 +435,19 @@ describe("Settings → Collaboration: how people reach you", () => {
     const panel = $("#cs-ts-running");
     expect(panel.querySelector(".cs-addr")?.textContent).toBe("100.101.23.4:8787");
     expect(panel.textContent).toContain("this Mac is alice-mbp");
-    expect($("#cs-ts-rule").textContent).toContain('"dst": ["alice-mbp:8787"]');
-    expect($("#cs-ts-rule").textContent).toContain('"dst": ["alice-mbp:*"]');
+    expect($("#cs-ts-rule").textContent).toContain('"dst": ["100.101.23.4:8787"]');
+    expect($("#cs-ts-rule").textContent).toContain('"dst": ["100.101.23.4:*"]');
+    expect($("#cs-ts-rule .cs-c").textContent).toContain("only Jarvis on alice-mbp");
+    expect($("#cs-ts-rule").textContent).not.toContain('"alice-mbp:');
     $("#cs-ts-copy-rule").click();
-    expect(String(writeText.mock.calls[0]?.[0])).toContain("autogroup:shared");
+    const copiedRule = String(writeText.mock.calls[0]?.[0]);
+    expect(copiedRule).toContain("autogroup:shared");
+    expect(copiedRule).toContain('"dst": ["100.101.23.4:8787"]');
+    expect(copiedRule.split("\n")[0]).toContain("alice-mbp");
     expect(panel.querySelector(".cs-callout--warn")?.textContent).toContain("every app on it");
   });
 
-  it("the rule falls back to the IP when the hostname is unknown", async () => {
+  it("without the Mac's name the rule still uses the IP, and the comment has no name", async () => {
     await mount(
       signedIn,
       netInfo({
@@ -481,6 +489,37 @@ describe("Settings → Collaboration: how people reach you", () => {
       network: "custom",
       rendezvousUrl: "wss://relay.example.com",
     });
+  });
+
+  it("arrow keys only move and show a panel; Enter/click commits the switch", async () => {
+    const h = await mount(signedIn, cfConnected());
+    const cf = $("#cs-choice-cloudflare");
+    cf.focus();
+    cf.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    expect(document.activeElement).toBe($("#cs-choice-tailscale"));
+    expect($("#cs-choice-tailscale").getAttribute("aria-checked")).toBe("true");
+    expect(h.api.collabSetNetwork).not.toHaveBeenCalled();
+    expect($("#cs-ts-missing").textContent).toContain("Use Tailscale");
+    $("#cs-choice-tailscale").dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }),
+    );
+    expect(h.api.collabSetNetwork).not.toHaveBeenCalled();
+    $("#cs-choice-custom").click();
+    $("#cs-choice-tailscale").click();
+    expect(h.api.collabSetNetwork).toHaveBeenCalledWith({ network: "tailscale" });
+  });
+
+  it("a typed key is cleared when leaving the Cloudflare card and on dispose", async () => {
+    const h = await mount(signedIn);
+    const input = $<HTMLInputElement>("#cs-cf-token");
+    input.value = TOKEN;
+    $("#cs-choice-custom").click();
+    expect(input.value).toBe("");
+    $("#cs-choice-cloudflare").click();
+    const again = $<HTMLInputElement>("#cs-cf-token");
+    again.value = TOKEN;
+    h.dispose();
+    expect(again.value).toBe("");
   });
 
   it("choosing Cloudflare with a stored relay switches back to it", async () => {

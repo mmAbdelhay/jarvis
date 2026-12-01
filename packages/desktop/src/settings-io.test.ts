@@ -402,6 +402,18 @@ describe("writeSettingsFile", () => {
       expect(parse(await readFile(path, "utf8"))).not.toHaveProperty("collab");
     });
 
+    it("no file, or one that doesn't parse: the draft's collab is written, not dropped", async () => {
+      const dir = await tempDir();
+      const path = join(dir, "jarvis.yaml");
+      await writeSettingsFile(path, { ...draft, collab: { githubClientId: "Iv1.x" } });
+      expect(parse(await readFile(path, "utf8")).collab).toEqual({ githubClientId: "Iv1.x" });
+
+      const broken = join(dir, "broken.yaml");
+      await writeFile(broken, "collab: [unclosed\n  : :");
+      await writeSettingsFile(broken, { ...draft, collab: { network: "tailscale" } });
+      expect(parse(await readFile(broken, "utf8")).collab).toEqual({ network: "tailscale" });
+    });
+
     it("an updater write (writesCollab) sets it", async () => {
       const dir = await tempDir();
       const path = join(dir, "jarvis.yaml");

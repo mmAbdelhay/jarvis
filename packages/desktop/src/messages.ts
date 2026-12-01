@@ -2577,9 +2577,14 @@ export const MESSAGES = {
         ? "أضف هذه القاعدة في Tailscale ← Access controls ليصل من تشاركهم إلى Jarvis فقط."
         : "Add this rule in Tailscale → Access controls so people you share with reach only Jarvis.",
       showRule: ar ? "عرض القاعدة" : "Show the rule",
-      ruleComment: ar
-        ? "// you keep full access; shared people reach only Jarvis"
-        : "// you keep full access; shared people reach only Jarvis",
+      ruleComment: (mac?: string) =>
+        mac === undefined
+          ? "// you keep full access; shared people reach only Jarvis"
+          : `// you keep full access; shared people reach only Jarvis on ${mac}`,
+      tsUse: ar ? "استخدم Tailscale" : "Use Tailscale",
+      tsUseNote: ar
+        ? "يتحقق Jarvis من أن Tailscale يعمل، ثم ينتقل إليه."
+        : "Jarvis checks that Tailscale is running, then switches to it.",
       copyRule: ar ? "نسخ القاعدة" : "Copy rule",
       ruleWarning: ar
         ? "بدون القاعدة، يمكن لمن تشاركهم هذا الماك الوصول إلى كل تطبيق عليه يستمع على الشبكة، لا Jarvis وحده."

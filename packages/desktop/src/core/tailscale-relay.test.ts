@@ -6,7 +6,6 @@ import {
   createTailscaleRelay,
   detectTailscaleIp,
   isTailscaleIpv4,
-  mergeDisableFeatures,
   type NetworkInterfaces,
   type TailscaleRelayDeps,
 } from "./tailscale-relay.js";
@@ -55,15 +54,6 @@ describe("detectTailscaleIp", () => {
     expect(isTailscaleIpv4("100.127.255.255")).toBe(true);
     expect(isTailscaleIpv4("100.128.0.0")).toBe(false);
     expect(isTailscaleIpv4("0.0.0.0")).toBe(false);
-  });
-});
-
-describe("mergeDisableFeatures", () => {
-  it("sets it when empty, keeps existing values, never duplicates", () => {
-    expect(mergeDisableFeatures(undefined, "X")).toBe("X");
-    expect(mergeDisableFeatures("", "X")).toBe("X");
-    expect(mergeDisableFeatures("A,B", "X")).toBe("A,B,X");
-    expect(mergeDisableFeatures("A, X ,B", "X")).toBe("A,X,B");
   });
 });
 

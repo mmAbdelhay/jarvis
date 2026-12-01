@@ -11,7 +11,7 @@ import {
   type CollabRelayEvent,
   createCollabNetworkSettings,
 } from "./collab-network-settings.js";
-import type { NetworkSettings } from "./collab-relays.js";
+import { type NetworkSettings, resolveHomeRelay } from "./collab-relays.js";
 import type { NetworkStatus } from "./collab-service.js";
 import type { TailscaleRelayStatus } from "./tailscale-relay.js";
 
@@ -163,6 +163,21 @@ describe("collab network settings: switching the method", () => {
     const h = harness({ network: "tailscale" });
     await h.s.setNetwork({ network: "custom", rendezvousUrl: "wss://r.example.com/v1/mailbox" });
     expect(h.deps.tailscale.reconcile).toHaveBeenCalledOnce();
+    const setOrder = vi.mocked(h.deps.collab.setNetwork).mock.invocationCallOrder[0] ?? 0;
+    const reconcileOrder = vi.mocked(h.deps.tailscale.reconcile).mock.invocationCallOrder[0] ?? 0;
+    expect(setOrder).toBeGreaterThan(0);
+    expect(reconcileOrder).toBeGreaterThan(setOrder);
+  });
+
+  it("tailscale: a failed write after ensure() stops the relay it started", async () => {
+    const h = harness(
+      { network: "custom", rendezvousUrl: "wss://r.example.com/v1/mailbox" },
+      { writeConfig: vi.fn(async () => ({ ok: false as const, detail: "x" })) },
+    );
+    h.setTs({ state: "running", ip: "100.64.0.1", port: 8787 });
+    expect(await h.s.setNetwork({ network: "tailscale" })).toMatchObject({ code: "write-failed" });
+    expect(h.deps.tailscale.reconcile).toHaveBeenCalledOnce();
+    expect(h.setNetworkCalls).toEqual([]);
   });
 
   it("a failed write does not switch the service", async () => {
@@ -227,7 +242,7 @@ describe("collab network settings: Cloudflare", () => {
       }),
     });
     const r = await h.s.cloudflareSetup({ token: TOKEN });
-    expect(r).toEqual({ ok: false, code: "network" });
+    expect(r).toEqual({ ok: false, code: "unknown" });
   });
 
   it("signed out: refused before anything runs", async () => {
@@ -292,6 +307,42 @@ describe("collab network settings: Cloudflare", () => {
     expect((await h.s.info()).running).toBe("setup");
     release();
     expect((await first).ok).toBe(true);
+  });
+
+  it("a setup result that is not a relay URL is never written", async () => {
+    const h = harness(undefined, {
+      setup: vi.fn(async () => ({
+        relayUrl: "https://not-a-relay.example.com/x",
+        latencyMs: 1,
+        turn: "on" as const,
+        accountId: "a",
+        subdomain: "s",
+      })),
+    });
+    expect(await h.s.cloudflareSetup({ token: TOKEN })).toMatchObject({
+      ok: false,
+      code: "invalid-url",
+    });
+    expect(h.deps.writeConfig).not.toHaveBeenCalled();
+    expect(h.meta()).toBeUndefined();
+  });
+
+  it("display facts are written only after jarvis.yaml took the relay", async () => {
+    const h = harness(undefined, {
+      writeConfig: vi.fn(async () => ({ ok: false as const, detail: "x" })),
+    });
+    expect(await h.s.cloudflareSetup({ token: TOKEN })).toMatchObject({ code: "write-failed" });
+    expect(h.meta()).toBeUndefined();
+  });
+
+  it("removal leaves no home relay, even with an old custom address in the file", async () => {
+    const h = harness({ network: "custom", rendezvousUrl: "wss://old.example.com/v1/mailbox" });
+    expect((await h.s.cloudflareSetup({ token: TOKEN })).ok).toBe(true);
+    expect((await h.s.cloudflareRemove({ token: TOKEN })).ok).toBe(true);
+    const settings = h.setNetworkCalls.at(-1);
+    expect(settings).toMatchObject({ network: "cloudflare" });
+    expect(resolveHomeRelay(settings).url).toBeUndefined();
+    expect(resolveHomeRelay(settings).issue).toBe("not-set");
   });
 
   it("TURN refused: stored as off with the reason", async () => {
@@ -361,9 +412,9 @@ describe("collab network settings: Cloudflare", () => {
       token: TOKEN,
       accountId: "acc9",
     });
-    expect(h.section()).toEqual({ githubClientId: "Iv1.x" });
+    expect(h.section()).toEqual({ githubClientId: "Iv1.x", network: "cloudflare" });
     expect(h.meta()).toBeUndefined();
-    expect(h.setNetworkCalls.at(-1)).toEqual({});
+    expect(h.setNetworkCalls.at(-1)).toEqual({ network: "cloudflare" });
   });
 
   it("a failed removal keeps the relay", async () => {

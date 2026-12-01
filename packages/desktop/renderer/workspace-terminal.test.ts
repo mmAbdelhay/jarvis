@@ -5,7 +5,7 @@
 // are doubled exactly as session-view.test.ts doubles them. What is under
 // test is Jarvis's half: one terminal per tab, which one is visible, where
 // keystrokes go, and what happens when a tab goes away.
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceTab } from "@jarvis/core";
 import { LOGIN_TERMINAL_DETAIL } from "../src/login-terminal.js";
 import { FakeFitAddon, FakeTerminal } from "./terminal-double.js";
@@ -182,6 +182,14 @@ async function load() {
   loaded = module;
   return module;
 }
+
+// The first fresh import of workspace-terminal.ts transforms its module graph, which can take
+// seconds on a loaded machine. Paid once here with its own budget, so the first test is not the
+// one that hits the 5 s timeout (the same warm-up app.test.ts does).
+beforeAll(async () => {
+  harness();
+  await load();
+}, 60_000);
 
 describe("workspace terminals", () => {
   beforeEach(() => harness());

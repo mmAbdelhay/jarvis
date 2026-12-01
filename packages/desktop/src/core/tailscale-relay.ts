@@ -34,19 +34,6 @@ export function detectTailscaleIp(interfaces: NetworkInterfaces): string | undef
   return undefined;
 }
 
-/** A `disable-features` value with `feature` added and everything already there kept. */
-export function mergeDisableFeatures(existing: string | undefined, feature: string): string {
-  const parts = (existing ?? "")
-    .split(",")
-    .map((p) => p.trim())
-    .filter((p) => p !== "");
-  if (!parts.includes(feature)) parts.push(feature);
-  return parts.join(",");
-}
-
-/** Chromium hides host candidates behind mDNS names, which do not resolve over a tailnet. */
-export const WEBRTC_MDNS_FEATURE = "WebRtcHideLocalIpsWithMdns";
-
 export type TailscaleRelayDeps = {
   /** True while collab.network is "tailscale". */
   wanted: () => boolean;
