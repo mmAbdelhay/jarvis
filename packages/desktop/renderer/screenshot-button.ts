@@ -81,7 +81,14 @@ export function initScreenshotButton(
   const place = (): void => {
     const rect = button.getBoundingClientRect();
     const rtl = document.documentElement.dir === "rtl";
-    toast.style.top = `${Math.round(rect.bottom + 6)}px`;
+    // The button lives in the bottom status bar now: the popover opens above it there.
+    if (rect.top > window.innerHeight / 2) {
+      toast.style.top = "auto";
+      toast.style.bottom = `${Math.round(window.innerHeight - rect.top + 6)}px`;
+    } else {
+      toast.style.top = `${Math.round(rect.bottom + 6)}px`;
+      toast.style.bottom = "auto";
+    }
     if (rtl) {
       toast.style.left = `${Math.round(rect.left)}px`;
       toast.style.right = "auto";

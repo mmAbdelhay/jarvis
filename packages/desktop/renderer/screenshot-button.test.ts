@@ -238,4 +238,16 @@ describe("the topbar screenshot button", () => {
     expect(toast.style.right).toBe("auto");
     document.documentElement.dir = "";
   });
+
+  it("opens the popover above the button when it sits in the bottom status bar", () => {
+    const { fake, push } = api();
+    initScreenshotButton(fake as never);
+    const top = window.innerHeight - 25;
+    el("screenshot-button").getBoundingClientRect = () =>
+      ({ left: 700, right: 722, bottom: top + 22, top }) as DOMRect;
+    push(OK);
+    const toast = el("screenshot-toast");
+    expect(toast.style.top).toBe("auto");
+    expect(toast.style.bottom).toBe("31px");
+  });
 });

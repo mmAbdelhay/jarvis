@@ -5194,7 +5194,8 @@
   min-height: 48px;
   gap: 0;
   padding-inline: 20px 16px;
-  border-color: var(--hairline-soft);
+  border-color: var(--hairline);
+  background: var(--surface-dim);
   white-space: nowrap;
 }
 .brand { margin-inline-end: 16px; font-size: 14px; font-weight: 700; letter-spacing: .24em; }
@@ -5314,7 +5315,6 @@
 .battery-chip[data-battery-state="mid"] { color: var(--warn); }
 .battery-chip[data-battery-state="low"] { color: var(--warn); font-weight: 600; }
 .battery-chip[data-battery-state="critical"] { color: var(--bad); }
-#history-button { margin-inline-start: 4px; width: 32px; height: 32px; border: 0; background: transparent; }
 
 /* The dashboard is one column of three rows now (SYSTEM/core stage/PROVIDERS,
    the projects grid, SESSIONS/CONVERSATION; .dash-links and .field are
@@ -5637,30 +5637,13 @@ textarea.collab-control { resize: vertical; }
 }
 .collab-badge[hidden] { display: none; }
 
-/* Top bar: online stack, inbox bell, my status. */
+/* Top bar: online stack and inbox bell (my status is on my avatar, account-menu.ts). */
 .presence-stack { display: flex; align-items: center; padding-inline-start: 6px; }
 .presence-stack[hidden] { display: none; }
 .presence-stack .collab-av { margin-inline-start: -6px; box-shadow: 0 0 0 2px var(--ground); }
 .presence-more { margin-inline-start: 6px; font-size: 11px; font-weight: 700; color: var(--text-muted); }
 .inbox-button { position: relative; color: var(--text-secondary); }
 .inbox-badge { position: absolute; top: -4px; inset-inline-end: -4px; }
-.my-status {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  height: 26px;
-  padding: 0 10px;
-  border: 0;
-  border-radius: var(--r-control);
-  background: var(--surface);
-  color: var(--text-secondary);
-  font: inherit;
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-}
-.my-status-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--good); }
-.my-status--dnd .my-status-dot { background: var(--warn); }
 
 /* People route: NO display in the base rule (view-display-css.test.ts discipline). */
 .main--people { flex-direction: column; padding: 0; gap: 0; overflow: hidden; min-height: 0; }
@@ -7211,3 +7194,231 @@ textarea.collab-control { resize: vertical; }
 @media (prefers-reduced-motion: reduce) {
   .main--office *, .main--office *::before { animation: none; transition: none; }
 }
+
+/* Beta 2 top bar and bottom status bar (design/collab/beta2/collab-settings.html).
+   The topbar's right end keeps people and attention: the call pill, who is
+   online, the Inbox bell and History together, then my avatar. The machine
+   facts moved to a 28px status bar at the bottom of #app. */
+.topbar .status-group { gap: 6px; padding-inline-start: 16px; }
+.topbar .topbar-divider { height: 20px; background: var(--hairline); margin-inline: 6px; }
+.topbar .presence-stack { margin-inline: 6px; padding-inline-start: 0; }
+.topbar .presence-stack .collab-av { margin-inline-start: -7px; box-shadow: 0 0 0 2px var(--surface-dim); }
+.topbar .presence-stack .collab-av:first-child { margin-inline-start: 0; }
+.topbar .presence-more { font-family: var(--font-mono); font-size: 10.5px; font-weight: 500; }
+.topbar .call-pill { height: 30px; padding-inline: 10px 6px; border-radius: 15px; font-size: 12px; font-weight: 600; }
+.topbar .inbox-button,
+.topbar .history-button {
+  position: relative;
+  width: 34px;
+  height: 34px;
+  margin: 0;
+  border: 0;
+  border-radius: var(--r-control);
+  background: transparent;
+  color: var(--text-muted);
+}
+.topbar .inbox-button:hover,
+.topbar .history-button:hover { border: 0; background: var(--surface-alt); color: var(--text-secondary); }
+.topbar .inbox-button[aria-expanded="true"] { background: var(--selected); color: var(--text); }
+.topbar .inbox-badge {
+  top: 3px;
+  inset-inline-end: 2px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  border: 2px solid var(--surface-dim);
+  box-sizing: border-box;
+  background: var(--accent);
+  color: var(--ground);
+  font: 600 10px var(--font-mono);
+}
+
+/* Me: the avatar (initials, tinted like everyone else's) and my status dot. */
+.account-btn {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  margin-inline-start: 4px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+}
+.account-btn[hidden] { display: none; }
+.account-av .collab-av { width: 30px; height: 30px; font-size: 13px; transition: box-shadow 120ms ease; }
+.account-btn:hover .collab-av,
+.account-btn[aria-expanded="true"] .collab-av { box-shadow: 0 0 0 2px var(--accent-dim); }
+.account-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.account-dot {
+  position: absolute;
+  inset-inline-end: 0;
+  bottom: 0;
+  width: 11px;
+  height: 11px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  border: 2px solid var(--surface-dim);
+  background: var(--good);
+}
+.account-dot--dnd { background: var(--warn); }
+.signin-chip {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  margin-inline-start: 4px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 15px;
+  background: var(--surface-alt);
+  color: var(--text-secondary);
+  font: 600 12px var(--font-ui);
+  cursor: pointer;
+}
+.signin-chip[hidden] { display: none; }
+.signin-chip:hover { background: var(--selected); color: var(--text); }
+.signin-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* The account menu: fixed under the avatar (account-menu.ts places it). */
+.account-menu {
+  position: fixed;
+  z-index: 70;
+  width: 288px;
+  padding: 6px;
+  border-radius: var(--r-panel);
+  background: var(--surface-alt);
+  box-shadow: var(--shadow-modal), 0 0 0 1px var(--hairline);
+  color: var(--text);
+  font: 13px var(--font-ui);
+  -webkit-app-region: no-drag;
+}
+.account-menu[hidden] { display: none; }
+.account-who { display: flex; align-items: center; gap: 12px; padding: 10px 10px 12px; }
+.account-who-av .collab-av { width: 42px; height: 42px; font-size: 16px; }
+.account-who-text { min-width: 0; }
+.account-name { font-weight: 700; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.account-login { color: var(--text-muted); font-size: 12px; }
+.account-verified { display: inline-flex; align-items: center; gap: 4px; margin-top: 3px; color: var(--good); font-size: 11.5px; font-weight: 600; }
+.account-verified--warn { color: var(--warn); }
+.account-verified:empty { display: none; }
+.account-sep { height: 1px; margin: 4px 6px; border: 0; background: var(--hairline); }
+.account-lbl { padding: 8px 10px 4px; color: var(--text-dim); font-size: 10.5px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; }
+.account-mi {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 34px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--r-control);
+  background: transparent;
+  color: var(--text-secondary);
+  font: 13px var(--font-ui);
+  text-align: start;
+  cursor: pointer;
+}
+.account-mi:hover,
+.account-mi:focus-visible { background: var(--selected); color: var(--text); outline: none; }
+.account-mi svg { flex: none; }
+.account-mi[hidden] { display: none; }
+.account-sd { width: 9px; height: 9px; border-radius: 50%; flex: none; }
+.account-sd--available { background: var(--good); }
+.account-sd--dnd { background: var(--warn); }
+.account-k { margin-inline-start: auto; color: var(--text-dim); font: 11px var(--font-mono); }
+.account-check { margin-inline-start: auto; color: var(--accent); }
+.account-k + .account-check { margin-inline-start: 8px; }
+.account-mi[aria-checked="false"] .account-check { display: none; }
+.account-mi--danger { color: var(--bad); }
+.account-mi--danger:hover,
+.account-mi--danger:focus-visible { background: var(--bad-quiet); color: var(--bad); }
+.account-fprow { display: flex; align-items: center; gap: 8px; padding: 6px 10px 8px; }
+.account-fp { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); font: 11.5px var(--font-mono); }
+.account-copy {
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--r-control);
+  background: transparent;
+  color: var(--text-muted);
+  font: 600 12px var(--font-ui);
+  cursor: pointer;
+}
+.account-copy:hover,
+.account-copy:focus-visible { background: var(--surface-dim); color: var(--text-secondary); outline: none; }
+
+/* The bottom status bar. A flex item of #app after every route, so the
+   routes — and the workspace page slot the hosted view is pinned to — end
+   above it (workspace.ts reportWorkspaceBounds measures that slot). */
+.statusbar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0 12px;
+  overflow: hidden;
+  border-top: 1px solid var(--hairline);
+  background: var(--surface-dim);
+  color: var(--text-dim);
+  font: 11px var(--font-mono);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+body.page-fullscreen .statusbar { display: none; }
+.statusbar > * { flex: 0 0 auto; }
+.statusbar .sb-spacer { flex: 1 1 auto; }
+.statusbar .sb-divider { width: 1px; height: 12px; background: var(--hairline); }
+.statusbar .topbar-metrics { gap: 14px; font-size: 11px; color: var(--text-dim); }
+.statusbar .topbar-metrics .unit { font-size: 11px; color: var(--text-dim); }
+.statusbar .sb-item { display: inline-flex; align-items: center; gap: 6px; }
+.statusbar .pill { gap: 6px; font: 11px var(--font-mono); color: var(--text-dim); }
+.statusbar .pill[hidden] { display: none; }
+.statusbar .pill--running { color: var(--text-dim); }
+.statusbar .pill--running:not(.pill--idle) { color: var(--text-secondary); }
+.statusbar .pill--remote { color: var(--text-secondary); }
+.statusbar .pill--remote:hover,
+.statusbar .pill--running:hover { color: var(--text); }
+.statusbar .remote-glyph { width: 12px; height: 12px; }
+.statusbar .prayer-chip { margin: 0; padding: 0; border: 0; gap: 6px; font: 11px var(--font-mono); }
+.statusbar .prayer-label { font-weight: 500; color: var(--text-secondary); }
+.statusbar .battery-chip { margin: 0; font-size: 11px; }
+.statusbar .clock { margin: 0; padding: 0; border: 0; gap: 6px; font-size: 11px; color: var(--text-secondary); }
+.statusbar .clock-date { color: var(--text-secondary); }
+.statusbar .clock-date:not(:empty)::after { content: "·"; margin-inline-start: 6px; color: var(--text-dim); }
+.statusbar .icon-btn {
+  width: auto;
+  height: 22px;
+  margin: 0;
+  padding: 0 2px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-dim);
+}
+.statusbar .icon-btn:hover { border: 0; color: var(--text-secondary); }
+.statusbar .icon-btn[hidden] { display: none; }
+.statusbar .screenshot-btn + .awake-btn { margin-inline-start: -8px; }
+.statusbar .awake-btn.icon-btn--armed { color: var(--warn); }
+.statusbar .awake-btn.icon-btn--on { color: var(--good); }
+/* The design's 12px dividers between the right-hand facts, drawn by each fact
+   itself so a hidden one (no battery, prayer off, bridge off) takes its
+   divider with it. */
+.statusbar .pill--remote:not([hidden]) + .pill--running::before,
+.statusbar .prayer-chip::before,
+.statusbar .battery-chip::before,
+.statusbar .clock::before {
+  content: "";
+  flex: none;
+  width: 1px;
+  height: 12px;
+  margin-inline-end: 8px;
+  background: var(--hairline);
+}
+/* Last, so it out-ranks every .statusbar rule above that sets display. */
+.statusbar .topbar-collapsed { display: none; }

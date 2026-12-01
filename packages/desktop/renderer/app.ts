@@ -45,6 +45,7 @@ import { type CallWindow, createCallWindow } from "./call-window.js";
 import { renderCollabSettings } from "./collab-settings.js";
 import { mountHostKeys } from "./host-key.js";
 import { mountCollabTopbar } from "./collab-topbar.js";
+import { mountAccountMenu } from "./account-menu.js";
 import { mountAddPerson } from "./add-person.js";
 import { type Inbox, mountInbox, wireInboxChord } from "./inbox-view.js";
 import { mountPeopleView } from "./people-view.js";
@@ -57,6 +58,7 @@ import { initScreenshotButton } from "./screenshot-button.js";
 import { initMachineSwitcher } from "./machine-switcher.js";
 import { initBattery, topbarDate } from "./topbar-status.js";
 import { initTopbarFit } from "./topbar-fit.js";
+import { initStatusbar } from "./statusbar.js";
 import { initWorkspaceMenu } from "./workspace-menu.js";
 import { initOffice, type Office } from "./office-view.js";
 import type { OfficeTarget } from "./office-model.js";
@@ -514,6 +516,21 @@ function wireNav(): void {
     } catch (error) {
       console.error(`collab top bar did not initialise: ${String(error)}`);
     }
+    try {
+      mountAccountMenu(window.jarvis, {
+        onAddPerson: () => {
+          releaseVoice();
+          addPerson?.open();
+        },
+        // Settings, then its Collaboration section (the nav link's own click shows it).
+        onOpenSettings: () => {
+          document.getElementById("nav-settings")?.click();
+          document.getElementById("settings-nav-collab")?.click();
+        },
+      });
+    } catch (error) {
+      console.error(`account menu did not initialise: ${String(error)}`);
+    }
     if (inbox !== undefined) wireInboxChord(inbox, hostPlatform);
     try {
       mountHostKeys(window.jarvis);
@@ -758,6 +775,7 @@ function wireNav(): void {
   }).catch(() => undefined);
   void initBattery(navigator as Parameters<typeof initBattery>[0]).catch(() => undefined);
   initTopbarFit(document.querySelector<HTMLElement>(".topbar"));
+  initStatusbar(document.getElementById("statusbar"));
   initFontKeys();
 
   // Tabs shown in windows of their own: answer the host's request for a

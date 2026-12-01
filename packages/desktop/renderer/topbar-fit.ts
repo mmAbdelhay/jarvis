@@ -1,24 +1,27 @@
-// The topbar never wraps and never scrolls, so anything wider than the
-// window used to be clipped off the inline-end edge — the history button
-// first, since it is last. Fixed container-query breakpoints guessed at the
+// The topbar and the status bar never wrap and never scroll, so anything
+// wider than the window used to be clipped off the inline-end edge — the
+// last buttons first. Fixed container-query breakpoints guessed at the
 // width; this measures it instead: show everything, then hide the least
-// important pieces one at a time until the bar fits. The nav, the clock's
-// time and the keep-awake/history buttons are never in the list, so they
-// always stay.
+// important pieces one at a time until the bar fits. The nav, the avatar,
+// the clock's time and the Screenshot/Keep awake buttons are never in a
+// list, so they always stay.
 
-/** Hidden first to last. A selector may match more than one element (the
- *  net readout and its separator go together). */
-export const TOPBAR_COLLAPSE_ORDER: readonly string[] = [
+/** The topbar, hidden first to last. Since the machine facts moved to the
+ *  status bar (beta 2) it holds only the nav and people, so only the
+ *  wordmark gives way. */
+export const TOPBAR_COLLAPSE_ORDER: readonly string[] = [".brand"];
+
+/** The bottom status bar (#statusbar), hidden first to last. A selector may
+ *  match more than one element. */
+export const STATUSBAR_COLLAPSE_ORDER: readonly string[] = [
   "#clock-date",
   "#remote-pill-text",
-  "#topbar-metrics .metric-net",
+  "#header-net",
   "#header-prayer",
-  "#topbar-metrics",
   "#battery-text",
-  ".brand",
-  // Last resort, on a window narrower than the nav plus the pills: the
-  // running count (the Dashboard lists sessions too), then the connection
-  // pill's word — its dot stays.
+  "#topbar-metrics",
+  // Last resort, on a window narrower than the pills: the running count
+  // (the Dashboard lists sessions too), then the voice state's word.
   "#running-pill",
   "#voice-state",
 ];
@@ -31,12 +34,13 @@ export const TOPBAR_COLLAPSED_CLASS = "topbar-collapsed";
 export function fitTopbar(
   bar: HTMLElement,
   overflows: () => boolean = () => bar.scrollWidth > bar.clientWidth,
+  order: readonly string[] = TOPBAR_COLLAPSE_ORDER,
 ): number {
   for (const el of bar.querySelectorAll(`.${TOPBAR_COLLAPSED_CLASS}`)) {
     el.classList.remove(TOPBAR_COLLAPSED_CLASS);
   }
   let steps = 0;
-  for (const selector of TOPBAR_COLLAPSE_ORDER) {
+  for (const selector of order) {
     if (!overflows()) break;
     for (const el of bar.querySelectorAll(selector)) el.classList.add(TOPBAR_COLLAPSED_CLASS);
     steps += 1;
@@ -44,9 +48,12 @@ export function fitTopbar(
   return steps;
 }
 
-/** Keeps the topbar fitted as the window resizes and as its text changes
+/** Keeps a bar fitted as the window resizes and as its text changes
  *  (metrics tick, the prayer label counts down, a pill appears). */
-export function initTopbarFit(bar: HTMLElement | null): void {
+export function initTopbarFit(
+  bar: HTMLElement | null,
+  order: readonly string[] = TOPBAR_COLLAPSE_ORDER,
+): void {
   if (bar === null || typeof ResizeObserver === "undefined") return;
   let queued = false;
   const refit = (): void => {
@@ -54,7 +61,7 @@ export function initTopbarFit(bar: HTMLElement | null): void {
     queued = true;
     requestAnimationFrame(() => {
       queued = false;
-      fitTopbar(bar);
+      fitTopbar(bar, undefined, order);
     });
   };
   new ResizeObserver(refit).observe(bar);

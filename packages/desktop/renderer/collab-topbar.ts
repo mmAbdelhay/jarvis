@@ -1,5 +1,5 @@
-// The three collab controls in the top bar: who is online, the inbox bell, and my status
-// (Available / Do Not Disturb). Mount ONCE: on* pushes cannot be unsubscribed. This is also the
+// The collab controls in the top bar: who is online and the inbox bell. My status (Available / Do
+// Not Disturb) lives on my avatar now (account-menu.ts). Mount ONCE: on* pushes cannot be unsubscribed. This is also the
 // app's one presence heartbeat: asking collabPresence() is what makes the daemon dial contacts, so
 // it runs every minute (not while the window is hidden); the answer feeds the stack here.
 import type { Contact } from "@jarvis/core";
@@ -7,7 +7,6 @@ import type { CollabUpdate } from "../src/core/collab-service.js";
 import type { RendererApi } from "../src/ipc.js";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
 import { avatar, setBadge } from "./collab-ui.js";
-import { DND_EVENT, announceDnd } from "./dnd.js";
 import { inboxCount, nextInvitationExpiry } from "./inbox-count.js";
 
 type Api = Pick<
@@ -17,10 +16,7 @@ type Api = Pick<
   | "collabRequests"
   | "workCards"
   | "coeditStatus"
-  | "callStatus"
-  | "callSetDnd"
   | "onCollab"
-  | "onCall"
   | "onWork"
   | "onCoedit"
 >;
@@ -32,8 +28,6 @@ export function mountCollabTopbar(api: Api, opts: { onInbox: () => void }): void
   const stack = document.getElementById("presence-stack");
   const inbox = document.getElementById("inbox-button");
   const inboxBadge = document.getElementById("inbox-badge");
-  const status = document.getElementById("my-status");
-  const statusLabel = document.getElementById("my-status-label");
 
   let contacts: Contact[] = [];
   let presence: Record<string, string> = {};
@@ -41,7 +35,6 @@ export function mountCollabTopbar(api: Api, opts: { onInbox: () => void }): void
   let cards: readonly { state: string }[] = [];
   let invitations: readonly { expiresAt?: number }[] = [];
   let expiryTimer: ReturnType<typeof setTimeout> | undefined;
-  let dnd = false;
   const lang = PRIMARY_LANGUAGE;
 
   const renderStack = (): void => {
@@ -53,13 +46,11 @@ export function mountCollabTopbar(api: Api, opts: { onInbox: () => void }): void
     for (const c of online.slice(0, MAX_AVATARS)) {
       stack.append(avatar(c.login, { name: c.name, size: "sm" }));
     }
-    const more = online.length - MAX_AVATARS;
-    if (more > 0) {
-      const extra = document.createElement("span");
-      extra.className = "presence-more";
-      extra.textContent = `+${more}`;
-      stack.append(extra);
-    }
+    // The design's "2 online": the count of everyone online, beside the first three faces.
+    const count = document.createElement("span");
+    count.className = "presence-more";
+    count.textContent = MESSAGES.presenceCount(online.length, lang);
+    stack.append(count);
     stack.title = MESSAGES.presenceStackLabel(
       online.map((c) => `@${c.displayLogin}`).join(", "),
       lang,
@@ -78,37 +69,7 @@ export function mountCollabTopbar(api: Api, opts: { onInbox: () => void }): void
     inbox?.setAttribute("aria-label", MESSAGES.inboxButtonLabel(n, lang));
   };
 
-  const renderStatus = (): void => {
-    if (status === null) return;
-    const label = dnd ? MESSAGES.statusDnd(lang) : MESSAGES.statusAvailable(lang);
-    if (statusLabel !== null) statusLabel.textContent = label;
-    status.classList.toggle("my-status--dnd", dnd);
-    status.setAttribute("aria-pressed", String(dnd));
-    status.setAttribute("aria-label", MESSAGES.statusButtonLabel(label, lang));
-  };
-
-  const readCalls = (): void => {
-    api
-      .callStatus()
-      .then((s) => {
-        dnd = s.dnd;
-        renderStatus();
-      })
-      .catch(() => undefined);
-  };
-
-  // The Settings toggle and this pill share one state; either one announces a change.
-  document.addEventListener(DND_EVENT, (e) => {
-    dnd = (e as CustomEvent<boolean>).detail === true;
-    renderStatus();
-  });
   inbox?.addEventListener("click", opts.onInbox);
-  status?.addEventListener("click", () => {
-    api
-      .callSetDnd({ on: !dnd })
-      .then((s) => announceDnd(s.dnd))
-      .catch(() => undefined);
-  });
 
   api.onCollab((update: CollabUpdate) => {
     if ("contacts" in update) contacts = update.contacts;
@@ -126,15 +87,8 @@ export function mountCollabTopbar(api: Api, opts: { onInbox: () => void }): void
     invitations = s.invitations;
     renderInbox();
   });
-  // A call push carries no DND flag; re-read the status unless it is media plumbing. Pairing and
-  // signalling are media plumbing and arrive in bursts.
-  api.onCall((event) => {
-    if (event.type !== "pair" && event.type !== "signal") readCalls();
-  });
-
   renderStack();
   renderInbox();
-  renderStatus();
 
   api
     .collabContacts()
@@ -176,5 +130,4 @@ export function mountCollabTopbar(api: Api, opts: { onInbox: () => void }): void
       renderInbox();
     })
     .catch(() => undefined);
-  readCalls();
 }
