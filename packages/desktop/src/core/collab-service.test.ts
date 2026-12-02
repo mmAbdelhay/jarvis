@@ -65,6 +65,17 @@ function fakeGithub(): FakeGithub {
       fake.pollSignal = signal;
       return fake.token.promise;
     },
+    async pollForGrant(_code: unknown, signal?: AbortSignal) {
+      fake.pollSignal = signal;
+      return { token: await fake.token.promise, scopes: [] };
+    },
+    people: async () => [],
+    follows: async () => false,
+    findGist: async () => undefined,
+    gistFile: async () => undefined,
+    createGist: async () => ({ id: "g", url: "" }),
+    updateGist: async () => "missing" as const,
+    deleteGist: async () => undefined,
     async me() {
       fake.meCalls++;
       await fake.meGate?.promise;

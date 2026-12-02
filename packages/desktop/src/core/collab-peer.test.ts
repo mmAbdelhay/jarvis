@@ -15,7 +15,7 @@ import { parseInviteUri } from "@jarvis/wire";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createPartyline } from "@jarvis/partyline-host";
 import { type ChatService, type ChatUpdate, createChatService } from "./collab-chat.js";
-import { parseCtl, type RoomReply } from "./collab-peer.js";
+import { type CardPolicy, parseCtl, type RoomReply } from "./collab-peer.js";
 import { type CollabService, createCollabService, randomInviteNonce } from "./collab-service.js";
 import type { NetworkSettings } from "./collab-relays.js";
 import { createRoomsHost } from "./rooms-host.js";
@@ -211,6 +211,7 @@ async function mk(
     tailscaleRelay?: () => { url: string } | undefined;
     onLink?: (l: PeerLink) => void;
     roomsCtl?: NonNullable<Parameters<typeof createCollabService>[0]["roomsCtl"]>;
+    cards?: CardPolicy;
   } = {},
 ): Promise<Svc> {
   const home = opts.home ?? (await mkdtemp(join(tmpdir(), `peer-${name}-`)));
@@ -246,6 +247,7 @@ async function mk(
   const svc = createCollabService({
     ...(opts.onLink ? { onLink: opts.onLink } : {}),
     ...(opts.roomsCtl ? { roomsCtl: opts.roomsCtl } : {}),
+    ...(opts.cards ? { cards: opts.cards } : {}),
     dir: home,
     store,
     github,
@@ -2371,5 +2373,194 @@ describe("home relay and contact relays", () => {
       [TS2, "home"],
       [R4, "previous-home"],
     ]);
+  });
+});
+
+describe("collab-peer: card requests (Let people find me on GitHub)", () => {
+  /** Alice's card as bob's lookup would verify it. */
+  const cardOf = (s: Svc) => {
+    const key = s.node().key;
+    return { login: s.name, fp: key.fp, mbox: key.mbox, relay: FAKE_HOME };
+  };
+  const policy = (on: { enabled: boolean; related: Set<string>; asked: string[] }): CardPolicy => ({
+    enabled: () => on.enabled,
+    related: async (login) => {
+      on.asked.push(login);
+      return on.related.has(login.toLowerCase());
+    },
+  });
+
+  it("a verified follower's card request lands in the Inbox; approving connects both", async () => {
+    const net = new Net();
+    const on = { enabled: true, related: new Set(["bob"]), asked: [] as string[] };
+    const a = await mk(net, "alice", { cards: policy(on) });
+    const b = await mk(net, "bob");
+    const r = await b.svc.connectFromCard(cardOf(a));
+    expect(r.ok).toBe(true);
+    expect(stateOf(b, "alice")).toBe("pending-outgoing");
+    await vi.waitFor(async () => expect(await a.svc.requests()).toHaveLength(1));
+    expect(a.store.pendingRequest("bob")?.source).toBe("github-card");
+    expect(on.asked).toEqual(["bob"]);
+    expect(a.notified).toEqual(["bob"]);
+    expect(stateOf(a, "bob")).toBe("pending-incoming");
+    // No invite behind it: the request does not lapse as an "expired invite".
+    expect(await a.svc.requests()).toHaveLength(1);
+
+    await a.svc.approve({ login: "bob" });
+    await vi.waitFor(() => expect(stateOf(b, "alice")).toBe("active"));
+    expect(stateOf(a, "bob")).toBe("active");
+    expect(a.store.outbox()).toEqual([]);
+    expect(b.store.outbox()).toEqual([]);
+  });
+
+  it("is ignored while discoverable is off", async () => {
+    const net = new Net();
+    const on = { enabled: false, related: new Set(["bob"]), asked: [] as string[] };
+    const a = await mk(net, "alice", { cards: policy(on) });
+    const b = await mk(net, "bob");
+    await b.svc.connectFromCard(cardOf(a));
+    await settle();
+    expect(await a.svc.requests()).toEqual([]);
+    expect(a.store.contact("bob")).toBeUndefined();
+    expect(on.asked).toEqual([]);
+    // Nothing reached alice's GitHub lookups: the offer was dropped at the gate.
+    expect(stateOf(b, "alice")).toBe("pending-outgoing");
+  });
+
+  it("is ignored from someone who neither follows alice nor is followed by her", async () => {
+    const net = new Net();
+    const on = { enabled: true, related: new Set<string>(), asked: [] as string[] };
+    const a = await mk(net, "alice", { cards: policy(on) });
+    const m = await mk(net, "mallory");
+    await m.svc.connectFromCard(cardOf(a));
+    await vi.waitFor(() => expect(on.asked).toEqual(["mallory"]));
+    await settle();
+    expect(await a.svc.requests()).toEqual([]);
+    expect(a.store.contact("mallory")).toBeUndefined();
+    expect(a.notified).toEqual([]);
+  });
+
+  it("is ignored when the requester's key is not on their GitHub account", async () => {
+    const net = new Net();
+    const on = { enabled: true, related: new Set(["bob"]), asked: [] as string[] };
+    const a = await mk(net, "alice", { cards: policy(on) });
+    const b = await mk(net, "bob");
+    // The link itself is verified with a cached key; the request re-checks GitHub fresh.
+    const keys = net.keys.get("bob") ?? [];
+    net.gateLogin = "bob";
+    let open!: () => void;
+    net.githubGate = new Promise((r) => {
+      open = r;
+    });
+    await b.svc.connectFromCard(cardOf(a));
+    await settle();
+    net.keys.set("bob", []);
+    open();
+    await settle();
+    expect(await a.svc.requests()).toEqual([]);
+    expect(on.asked).toEqual([]);
+    net.keys.set("bob", keys);
+  });
+
+  it("a declined card request keeps that sender out for a day", async () => {
+    const net = new Net();
+    const on = { enabled: true, related: new Set(["bob"]), asked: [] as string[] };
+    const a = await mk(net, "alice", { cards: policy(on) });
+    const b = await mk(net, "bob");
+    await b.svc.connectFromCard(cardOf(a));
+    await vi.waitFor(async () => expect(await a.svc.requests()).toHaveLength(1));
+    await a.svc.decline({ login: "bob" });
+    await vi.waitFor(() => expect(b.store.contact("alice")).toBeUndefined());
+
+    await b.svc.connectFromCard(cardOf(a));
+    await settle();
+    expect(await a.svc.requests()).toEqual([]);
+    expect(a.node().deps.strangerOfferAllowed("zzzzzzzzzzzzzzzzzzzzzz", "bob")).toBe(false);
+    clock.t += 24 * 60 * 60_000 + 1;
+    expect(a.node().deps.strangerOfferAllowed("zzzzzzzzzzzzzzzzzzzzzz", "bob")).toBe(true);
+  });
+
+  it("rate-limits card offers per sender, and never lets one through when off", async () => {
+    const net = new Net();
+    const on = { enabled: true, related: new Set<string>(), asked: [] as string[] };
+    const a = await mk(net, "alice", { cards: policy(on) });
+    const allowed = (login: string) =>
+      a.node().deps.strangerOfferAllowed("zzzzzzzzzzzzzzzzzzzzzz", login);
+    for (let i = 0; i < 12; i++) expect(allowed("mallory")).toBe(true);
+    expect(allowed("mallory")).toBe(false);
+    expect(allowed("carol")).toBe(true);
+    expect(allowed("alice")).toBe(false);
+    clock.t += 60 * 60_000 + 1;
+    expect(allowed("mallory")).toBe(true);
+    on.enabled = false;
+    expect(allowed("dave")).toBe(false);
+  });
+
+  it("both pressed Connect: the requests cross and both become active, no Inbox card", async () => {
+    const net = new Net();
+    const onA = { enabled: true, related: new Set(["bob"]), asked: [] as string[] };
+    const onB = { enabled: true, related: new Set(["alice"]), asked: [] as string[] };
+    const a = await mk(net, "alice", { cards: policy(onA) });
+    const b = await mk(net, "bob", { cards: policy(onB) });
+    net.hold();
+    const pa = a.svc.connectFromCard(cardOf(b));
+    const pb = b.svc.connectFromCard(cardOf(a));
+    await settle();
+    net.release();
+    await Promise.all([pa, pb]);
+    await vi.waitFor(() => {
+      expect(stateOf(a, "bob")).toBe("active");
+      expect(stateOf(b, "alice")).toBe("active");
+    });
+    expect(a.notified).toEqual([]);
+    expect(b.notified).toEqual([]);
+  });
+
+  it("Connect on someone who already asked us approves their request", async () => {
+    const net = new Net();
+    const on = { enabled: true, related: new Set(["bob"]), asked: [] as string[] };
+    const a = await mk(net, "alice", { cards: policy(on) });
+    const b = await mk(net, "bob");
+    await b.svc.connectFromCard(cardOf(a));
+    await vi.waitFor(async () => expect(await a.svc.requests()).toHaveLength(1));
+    const r = await a.svc.connectFromCard(cardOf(b));
+    expect(r).toMatchObject({ ok: true, contact: { state: "active" } });
+    await vi.waitFor(() => expect(stateOf(b, "alice")).toBe("active"));
+    expect(await a.svc.connectFromCard(cardOf(b))).toEqual({
+      ok: false,
+      reason: "already-contact",
+    });
+    expect(await a.svc.connectFromCard(cardOf(a))).toEqual({ ok: false, reason: "self" });
+  });
+
+  it("an unanswered card request lapses after 7 days and the sender is told", async () => {
+    const net = new Net();
+    const on = { enabled: true, related: new Set(["bob"]), asked: [] as string[] };
+    const a = await mk(net, "alice", { cards: policy(on) });
+    const b = await mk(net, "bob");
+    await b.svc.connectFromCard(cardOf(a));
+    await vi.waitFor(async () => expect(await a.svc.requests()).toHaveLength(1));
+    clock.t += 7 * 86_400_000 + 1;
+    expect(await a.svc.requests()).toEqual([]);
+    await vi.waitFor(() => expect(b.store.contact("alice")).toBeUndefined());
+  });
+
+  it("a card request is strict on the wire: an unknown source is dropped", () => {
+    const base = {
+      t: "contact-request",
+      nonce: "AAAAAAAAAAAAAAAAAAAAAA",
+      inviteFp: `SHA256:${"a".repeat(43)}`,
+      requester: {
+        login: "bob",
+        fp: `SHA256:${"b".repeat(43)}`,
+        mbox: "0".repeat(32),
+        publicSsh: "ssh-ed25519 AAAA",
+      },
+    };
+    expect(parseCtl(JSON.stringify({ ...base, source: "github-card" }))).toMatchObject({
+      source: "github-card",
+    });
+    expect(parseCtl(JSON.stringify({ ...base, source: "other" }))).toBeUndefined();
+    expect(parseCtl(JSON.stringify(base))).not.toHaveProperty("source");
   });
 });

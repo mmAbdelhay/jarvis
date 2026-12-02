@@ -17,6 +17,7 @@ import {
   type DeviceKey,
   GithubError,
   type GithubClient,
+  type GithubGrant,
   type IceServer,
   type InvitePreview,
   type InviteService,
@@ -27,6 +28,7 @@ import {
 } from "@jarvis/platform";
 import { parseInviteUri } from "@jarvis/wire";
 import {
+  type CardPolicy,
   type ChatOutboxKind,
   type CollabPeerDeps,
   createCollabPeer,
@@ -58,6 +60,8 @@ const DAY_MS = 86_400_000;
 const TOKEN_FILE = "github-token.json";
 /** A rooms revoke that takes longer is given up on (logged); the local effects already ran. */
 const REVOKE_TIMEOUT_MS = 5_000;
+/** Sign-out waits at most this long for the discovery gist to be deleted. */
+const SIGN_OUT_CLEANUP_MS = 5_000;
 
 export type CollabStatus =
   | { state: "unconfigured"; error?: string }
@@ -87,6 +91,21 @@ export type CollabUpdate =
 export type InviteFailure = Extract<InvitePreview, { ok: false }>;
 export type AcceptResult = { ok: true; contact: Contact } | InviteFailure;
 
+/** A discovery card already verified against its owner's GitHub keys (collab-discovery.ts). */
+export type VerifiedCard = {
+  /** As GitHub spells it. */
+  login: string;
+  fp: string;
+  mbox: string;
+  relay: string;
+};
+export type CardConnectResult =
+  | { ok: true; contact: Contact }
+  | { ok: false; reason: "self" | "blocked" | "already-contact" | "signed-out" };
+
+/** The signed-in GitHub session, for "Let people find me" (main process only, never IPC). */
+export type GithubSession = { login: string; token: string; scopes: string[] };
+
 export type CollabService = {
   status(): Promise<CollabStatus>;
   signIn(): Promise<CollabStatus>;
@@ -95,6 +114,14 @@ export type CollabService = {
   createInvite(opts: { ttlDays?: number }): Promise<{ uri: string; exp: number }>;
   previewInvite(input: { uri: string }): Promise<InvitePreview>;
   acceptInvite(input: { uri: string }): Promise<AcceptResult>;
+  /** "Connect" from someone's discovery card: a request without an invite (source
+   *  "github-card"). Someone who already asked us is approved instead. */
+  connectFromCard(card: VerifiedCard): Promise<CardConnectResult>;
+  /** The signed-in session (token and granted scopes); undefined when signed out. */
+  githubSession(): Promise<GithubSession | undefined>;
+  /** Takes a token granted with more scopes (the `gist` grant) for the same account: false
+   *  when it belongs to another GitHub account (nothing changes then). */
+  adoptGrant(grant: GithubGrant): Promise<boolean>;
   contacts(): Promise<Contact[]>;
   setRole(input: { login: string; projectId: string; role: Role | null }): Promise<void>;
   removeContact(input: { login: string }): Promise<void>;
@@ -185,6 +212,11 @@ export type CollabServiceDeps = {
   iceLoopbackOnly?: boolean;
   /** A contact request card arrived: desktop notification and phone push. */
   notifyRequest?(displayLogin: string): void;
+  /** "Let people find me on GitHub": who may send a request without an invite. */
+  cards?: CardPolicy;
+  /** Runs before sign-out removes the token (the discovery gist is deleted with it). Bounded:
+   *  a hung call never holds sign-out up. */
+  beforeSignOut?(session: GithubSession): Promise<void>;
   /** Test seams for the peer (timers, fake rendezvous and links). */
   peer?: Pick<CollabPeerDeps, "timers" | "createRendezvous" | "createLinks" | "log">;
 };
@@ -195,6 +227,8 @@ type Profile = {
   name?: string;
   avatarUrl: string;
   keyPublished: boolean;
+  /** The scopes GitHub granted the token; absent for a token from before beta 2 (sign-in's). */
+  scopes?: string[];
 };
 
 export const randomInviteNonce = (): string => randomBytes(16).toString("base64url");
@@ -214,6 +248,9 @@ function parseProfile(text: string): Profile | undefined {
       ...(typeof j["name"] === "string" ? { name: j["name"] } : {}),
       avatarUrl: j["avatarUrl"],
       keyPublished: j["keyPublished"] === true,
+      ...(Array.isArray(j["scopes"]) && j["scopes"].every((x) => typeof x === "string")
+        ? { scopes: j["scopes"] as string[] }
+        : {}),
     };
   } catch {
     return undefined;
@@ -392,6 +429,7 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
       void currentStatus().then((s) => deps.push(s));
     },
     ...(deps.notifyRequest ? { notifyRequest: deps.notifyRequest } : {}),
+    ...(deps.cards ? { cards: deps.cards } : {}),
     ...(deps.onLink ? { onLink: deps.onLink } : {}),
     ...(deps.roomsCtl ? { rooms: deps.roomsCtl } : {}),
     ...deps.peer,
@@ -438,7 +476,8 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
       }
     };
     try {
-      const token = await github.pollForToken(device, mine.abort.signal);
+      const grant = await github.pollForGrant(device, mine.abort.signal);
+      const token = grant.token;
       // The signal is not forwarded to fetch: a cancel can land while the
       // poll is resolving, so re-check before anything touches disk.
       if (cancelled()) return;
@@ -479,6 +518,7 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
         ...(user.name ? { name: user.name } : {}),
         avatarUrl: user.avatarUrl,
         keyPublished,
+        ...(grant.scopes.length > 0 ? { scopes: grant.scopes } : {}),
       };
       await writePrivateFileAtomic(tokenPath, JSON.stringify(next));
       // A cancel or sign-out may have landed during that write.
@@ -572,6 +612,25 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
       attempt?.abort.abort();
       attempt?.begin();
       attempt = undefined;
+      await ready();
+      if (profile && deps.beforeSignOut) {
+        const session: GithubSession = {
+          login: profile.login,
+          token: profile.token,
+          scopes: profile.scopes ?? [],
+        };
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([
+          deps.beforeSignOut(session).catch((e: unknown) => {
+            deps.log?.(`sign-out cleanup failed: ${message(e)}`);
+          }),
+          new Promise<void>((resolve) => {
+            timer = setTimeout(resolve, SIGN_OUT_CLEANUP_MS);
+            timer.unref?.();
+          }),
+        ]);
+        if (timer) clearTimeout(timer);
+      }
       await rm(tokenPath, { force: true });
       profile = undefined;
       profileLoaded = Promise.resolve();
@@ -634,6 +693,70 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
         await peer.queueRequest(contact, { nonce: preview.nonce });
       }
       return { ok: true, contact };
+    },
+
+    async connectFromCard(card) {
+      if (deps.startupError) throw new Error(deps.startupError);
+      await ready();
+      if (!profile) return { ok: false, reason: "signed-out" };
+      const login = normalizeLogin(card.login);
+      if (login === normalizeLogin(profile.login)) return { ok: false, reason: "self" };
+      const existing = deps.store.contact(login);
+      if (existing?.state === "blocked") return { ok: false, reason: "blocked" };
+      if (existing?.state === "active" || existing?.state === "pending-outgoing")
+        return { ok: false, reason: "already-contact" };
+      // They asked us already: Connect is the approval of their request.
+      if (existing?.state === "pending-incoming" && deps.store.pendingRequest(login)) {
+        await peer.approve({ login });
+        const now = deps.store.contact(login);
+        return now ? { ok: true, contact: now } : { ok: false, reason: "already-contact" };
+      }
+      const contact: Contact = {
+        login,
+        displayLogin: card.login,
+        fp: card.fp,
+        mbox: card.mbox,
+        relay: card.relay,
+        state: "pending-outgoing",
+        roles: existing?.roles ?? {},
+        addedAt: deps.now(),
+      };
+      deps.store.upsertContact(contact);
+      pushContacts();
+      await peer.queueRequest(contact, { nonce: deps.randomNonce(), source: "github-card" });
+      return { ok: true, contact };
+    },
+
+    async githubSession() {
+      await ready();
+      return profile
+        ? { login: profile.login, token: profile.token, scopes: profile.scopes ?? [] }
+        : undefined;
+    },
+
+    async adoptGrant(grant) {
+      await ready();
+      const github = deps.github;
+      const before = profile;
+      if (!before || !github) return false;
+      const user = await github.me(grant.token);
+      if (normalizeLogin(user.login) !== normalizeLogin(before.login)) return false;
+      // Signed out (or in again) while GitHub answered: this grant is for nobody now.
+      if (profile !== before) return false;
+      const next: Profile = {
+        ...before,
+        token: grant.token,
+        // GitHub names the token's scopes; when it does not, the old ones still hold.
+        scopes:
+          grant.scopes.length > 0
+            ? grant.scopes
+            : [...new Set([...(before.scopes ?? []), "read:user", "write:ssh_signing_key"])],
+      };
+      await writePrivateFileAtomic(tokenPath, JSON.stringify(next));
+      if (profile !== before) return false;
+      profile = next;
+      tokenRevoked = false;
+      return true;
     },
 
     async contacts() {
