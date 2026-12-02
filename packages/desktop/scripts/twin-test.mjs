@@ -29,6 +29,10 @@ const root =
   process.env.TWIN_ROOT ?? (process.platform === "darwin" ? "/private/tmp/jt" : "/tmp/jt");
 const users = { alice: "Alice Test", bob: "Bob Test" };
 const github = await fakeGithub(users);
+// Connect from GitHub (beta 2): they follow each other, so each sees the other under From GitHub
+// once that one turns on "Let people find me on GitHub".
+github.follow("alice", "bob");
+github.follow("bob", "alice");
 const rendezvous = await startNodeRendezvous({ host: "127.0.0.1", port: 0, iceServers: [] });
 // TWIN_TWO_RELAYS=1: bob gets his own relay, so every message between them crosses two relays
 // (each listens on its own home relay and reaches the other through the other's).

@@ -171,4 +171,112 @@ describe.skipIf(WINDOWS)("collaboration C0b, daemons over a real rendezvous and 
     expect(await requests("dave")).toEqual([]);
     expect(await requests("erin")).toEqual([]);
   }, 240_000);
+
+  it("Connect from GitHub: alice discoverable, bob sees her On Jarvis, connects, alice approves", async () => {
+    const people = { "Alice-Dev": "Alice", bob: "Bob", mallory: "Mallory" };
+    const github = await fakeGithub(people);
+    addCleanup(() => github.close());
+    const rendezvous = await startNodeRendezvous({ host: "127.0.0.1", port: 0, iceServers: [] });
+    addCleanup(() => rendezvous.close());
+    const clients: Record<string, Client> = {};
+    for (const login of Object.keys(people)) {
+      const home = await scratchHome();
+      await seedConfig(home, github.forLogin(login), { url: rendezvous.url });
+      startDaemon(home);
+      const c = await client(home);
+      addCleanup(() => c.stop());
+      clients[login] = c;
+    }
+    const at = (login: string): Client => clients[login] as Client;
+    type Disc = { on: boolean; state: string; userCode?: string; gistUrl?: string };
+    type Row = { login: string; jarvis: string; following: boolean; contact?: string };
+    type People = { state: string; people: Row[] };
+    const discovery = (login: string) => at(login).invoke("collab:discovery", []) as Promise<Disc>;
+    const peopleOf = (login: string) =>
+      at(login).invoke("collab:githubPeople", [{}]) as Promise<People>;
+    const requests = (login: string) =>
+      at(login).invoke("collab:requests", []) as Promise<{ login: string }[]>;
+    const stateOf = async (login: string, other: string) =>
+      ((await at(login).invoke("collab:contacts", [])) as Contact[]).find((c) => c.login === other)
+        ?.state;
+
+    github.follow("bob", "Alice-Dev");
+    github.follow("mallory", "bob");
+    for (const login of Object.keys(people)) await at(login).invoke("collab:signIn", []);
+    for (const login of Object.keys(people)) {
+      await until(
+        () => at(login).invoke("collab:status", []) as Promise<Status>,
+        (v) => v.state === "signed-in" && v.rendezvous === "ready",
+      );
+    }
+    const SIGN_IN = "read:user write:ssh_signing_key";
+    expect(github.scopesAsked("Alice-Dev")).toEqual([SIGN_IN]);
+
+    // 1. Alice turns it on: GitHub's gist permission is asked for now, and only now.
+    expect(await discovery("Alice-Dev")).toMatchObject({ on: false, state: "off" });
+    expect(await at("Alice-Dev").invoke("collab:setDiscoverable", [{ on: true }])).toMatchObject({
+      on: true,
+      state: "needs-permission",
+    });
+    expect(github.scopesAsked("Alice-Dev")).toEqual([SIGN_IN]);
+    expect(await at("Alice-Dev").invoke("collab:discoveryAllow", [])).toMatchObject({
+      state: "authorizing",
+      userCode: "ABCD-1234",
+    });
+    const published = await until(
+      () => discovery("Alice-Dev"),
+      (d) => d.state === "published",
+    );
+    expect(published.gistUrl).toMatch(/^https:\/\/gist\.github\.com\/Alice-Dev\//);
+    expect(github.scopesAsked("Alice-Dev")).toEqual([SIGN_IN, `${SIGN_IN} gist`]);
+    const [card] = Object.values(github.gistsOf("Alice-Dev"));
+    expect(Object.keys(card ?? {})).toEqual(["jarvis-card.json"]);
+    // Bob never asked for gists.
+    expect(github.scopesAsked("bob")).toEqual([SIGN_IN]);
+
+    // 2. Bob follows Alice: she is "On Jarvis" in his Following.
+    await peopleOf("bob");
+    const list = await until(
+      () => peopleOf("bob"),
+      (p) => p.state === "ready" && p.people.some((r) => r.jarvis === "yes"),
+    );
+    expect(list.people.find((r) => r.login === "Alice-Dev")).toMatchObject({
+      jarvis: "yes",
+      following: true,
+    });
+
+    // 3. Connect, no invite: the request lands in Alice's Inbox; she approves.
+    expect(await at("bob").invoke("collab:githubConnect", [{ login: "Alice-Dev" }])).toMatchObject({
+      ok: true,
+      contact: { login: "alice-dev", state: "pending-outgoing" },
+    });
+    await until(
+      () => requests("Alice-Dev"),
+      (r) => r.some((x) => x.login === "bob"),
+    );
+    await at("Alice-Dev").invoke("collab:approve", [{ login: "bob" }]);
+    expect(
+      await until(
+        () => stateOf("bob", "alice-dev"),
+        (s) => s === "active",
+      ),
+    ).toBe("active");
+    expect(await stateOf("Alice-Dev", "bob")).toBe("active");
+
+    // 4. Mallory neither follows Alice nor is followed by her: the card verifies on Mallory's
+    // side, but Alice ignores the request.
+    expect(
+      await at("mallory").invoke("collab:githubConnect", [{ login: "Alice-Dev" }]),
+    ).toMatchObject({ ok: true });
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+    expect((await requests("Alice-Dev")).map((r) => r.login)).not.toContain("mallory");
+    expect(await stateOf("Alice-Dev", "mallory")).toBeUndefined();
+
+    // 5. Off: the gist goes.
+    expect(await at("Alice-Dev").invoke("collab:setDiscoverable", [{ on: false }])).toMatchObject({
+      on: false,
+      state: "off",
+    });
+    expect(github.gistsOf("Alice-Dev")).toEqual({});
+  }, 240_000);
 });

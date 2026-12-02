@@ -91,14 +91,20 @@ export function client(home: string) {
 }
 export type Client = Awaited<ReturnType<typeof client>>;
 
-/** A fake GitHub: device flow, profile, and signing keys. Each daemon gets its
- *  own URL prefix (`forLogin`), and that prefix, not call order, decides who
- *  the device flow signs in as. */
+/** A fake GitHub: device flow, profile, signing keys, and (beta 2, "Connect from GitHub")
+ *  followers/following and public gists. Each daemon gets its own URL prefix (`forLogin`), and
+ *  that prefix, not call order, decides who the device flow signs in as. */
 export type FakeGithub = {
   /** githubApiBase / githubLoginBase for the daemon that signs in as `login`. */
   forLogin(login: string): { apiBase: string; loginBase: string };
   deleteKeys(login: string): void;
   restoreKeys(login: string): void;
+  /** `a` follows `b` on GitHub. */
+  follow(a: string, b: string): void;
+  /** Every scope string a login's device flows asked for, in order. */
+  scopesAsked(login: string): string[];
+  /** A login's public gists: id to file contents. */
+  gistsOf(login: string): Record<string, Record<string, string>>;
   close(): Promise<void>;
 };
 
@@ -106,6 +112,13 @@ export async function fakeGithub(users: Record<string, string>): Promise<FakeGit
   const keys = new Map<string, string[]>();
   const removed = new Map<string, string[]>();
   const tokenCalls = new Map<string, number>();
+  /** "a>b": a follows b (lowercase). */
+  const edges = new Set<string>();
+  const asked = new Map<string, string[]>();
+  /** The scopes each login's token holds (a later grant widens them, as GitHub does). */
+  const granted = new Map<string, Set<string>>();
+  const gists = new Map<string, { owner: string; files: Record<string, string> }>();
+  let gistSeq = 0;
   const nameOf = (login: string): string | undefined => users[login];
   const server: Server = createServer((req, res) => {
     const chunks: Buffer[] = [];
@@ -129,6 +142,10 @@ export async function fakeGithub(users: Record<string, string>): Promise<FakeGit
       const me = nameOf(bearer) === undefined ? undefined : bearer;
       if (req.method === "POST" && path === "/login/device/code") {
         if (caller === undefined || nameOf(caller) === undefined) return send(400, {});
+        const scope = new URLSearchParams(raw).get("scope") ?? "";
+        asked.set(caller.toLowerCase(), [...(asked.get(caller.toLowerCase()) ?? []), scope]);
+        // A new flow starts pending again, like a fresh code on GitHub.
+        tokenCalls.delete(`dc-${caller}`);
         return send(200, {
           device_code: `dc-${caller}`,
           user_code: "ABCD-1234",
@@ -142,7 +159,15 @@ export async function fakeGithub(users: Record<string, string>): Promise<FakeGit
         const n = (tokenCalls.get(device) ?? 0) + 1;
         tokenCalls.set(device, n);
         if (n === 1) return send(200, { error: "authorization_pending" });
-        return send(200, { access_token: `tok-${device.slice(3)}` });
+        const who = device.slice(3).toLowerCase();
+        const wanted = (asked.get(who) ?? []).at(-1)?.split(/\s+/).filter(Boolean) ?? [];
+        const mine = granted.get(who) ?? new Set<string>();
+        for (const sc of wanted) mine.add(sc);
+        granted.set(who, mine);
+        return send(200, {
+          access_token: `tok-${device.slice(3)}`,
+          scope: [...mine].sort().join(","),
+        });
       }
       if (req.method === "GET" && path === "/user") {
         if (!me) return send(401, { message: "Bad credentials" });
@@ -163,6 +188,85 @@ export async function fakeGithub(users: Record<string, string>): Promise<FakeGit
           200,
           (keys.get(login) ?? []).map((key, id) => ({ id, key })),
         );
+      }
+      // ---- followers, following and gists (beta 2) ----
+      const people = /^\/users\/([^/]+)\/(followers|following)$/.exec(path);
+      if (req.method === "GET" && people) {
+        const login = decodeURIComponent(people[1] as string).toLowerCase();
+        const which = people[2];
+        const page = Number(url.searchParams.get("page") ?? "1");
+        const per = Number(url.searchParams.get("per_page") ?? "30");
+        const all = [...edges]
+          .map((e) => e.split(">") as [string, string])
+          .filter(([a, b]) => (which === "followers" ? b === login : a === login))
+          .map(([a, b]) => (which === "followers" ? a : b))
+          .sort()
+          // GitHub spells a login as its owner chose.
+          .map((l) => Object.keys(users).find((u) => u.toLowerCase() === l) ?? l)
+          .map((l) => ({ login: l, avatar_url: "http://127.0.0.1/a.png" }));
+        return send(200, all.slice((page - 1) * per, page * per));
+      }
+      const edge = /^\/users\/([^/]+)\/following\/([^/]+)$/.exec(path);
+      if (req.method === "GET" && edge) {
+        const a = decodeURIComponent(edge[1] as string).toLowerCase();
+        const b = decodeURIComponent(edge[2] as string).toLowerCase();
+        res.writeHead(edges.has(`${a}>${b}`) ? 204 : 404);
+        return res.end();
+      }
+      const listGists = /^\/users\/([^/]+)\/gists$/.exec(path);
+      if (req.method === "GET" && listGists) {
+        const login = decodeURIComponent(listGists[1] as string).toLowerCase();
+        return send(
+          200,
+          [...gists]
+            .filter(([, g]) => g.owner.toLowerCase() === login)
+            .map(([id, g]) => ({
+              id,
+              owner: { login: g.owner },
+              files: Object.fromEntries(Object.keys(g.files).map((f) => [f, { filename: f }])),
+            })),
+        );
+      }
+      const canWriteGists = (): boolean =>
+        me !== undefined && granted.get(me.toLowerCase())?.has("gist") === true;
+      if (req.method === "POST" && path === "/gists") {
+        if (!me) return send(401, { message: "Bad credentials" });
+        if (!canWriteGists()) return send(404, { message: "Not Found" });
+        const body = JSON.parse(raw) as { files: Record<string, { content: string }> };
+        const id = `f${(++gistSeq).toString(16).padStart(8, "0")}`;
+        gists.set(id, {
+          owner: me,
+          files: Object.fromEntries(Object.entries(body.files).map(([k, v]) => [k, v.content])),
+        });
+        return send(201, { id, html_url: `https://gist.github.com/${me}/${id}` });
+      }
+      const oneGist = /^\/gists\/([^/]+)$/.exec(path);
+      if (oneGist) {
+        const id = decodeURIComponent(oneGist[1] as string);
+        const g = gists.get(id);
+        if (req.method === "GET") {
+          if (!g) return send(404, { message: "Not Found" });
+          return send(200, {
+            id,
+            owner: { login: g.owner },
+            files: Object.fromEntries(
+              Object.entries(g.files).map(([f, content]) => [f, { filename: f, content }]),
+            ),
+          });
+        }
+        if (!me) return send(401, { message: "Bad credentials" });
+        if (!g || g.owner !== me) return send(404, { message: "Not Found" });
+        if (!canWriteGists()) return send(404, { message: "Not Found" });
+        if (req.method === "PATCH") {
+          const body = JSON.parse(raw) as { files: Record<string, { content: string }> };
+          for (const [k, v] of Object.entries(body.files)) g.files[k] = v.content;
+          return send(200, { id, html_url: `https://gist.github.com/${me}/${id}` });
+        }
+        if (req.method === "DELETE") {
+          gists.delete(id);
+          res.writeHead(204);
+          return res.end();
+        }
       }
       send(404, { message: "Not Found" });
     });
@@ -185,6 +289,16 @@ export async function fakeGithub(users: Record<string, string>): Promise<FakeGit
       const id = login.toLowerCase();
       keys.set(id, removed.get(id) ?? []);
     },
+    follow: (a, b) => {
+      edges.add(`${a.toLowerCase()}>${b.toLowerCase()}`);
+    },
+    scopesAsked: (login) => [...(asked.get(login.toLowerCase()) ?? [])],
+    gistsOf: (login) =>
+      Object.fromEntries(
+        [...gists]
+          .filter(([, g]) => g.owner.toLowerCase() === login.toLowerCase())
+          .map(([id, g]) => [id, { ...g.files }]),
+      ),
     close: () =>
       new Promise<void>((resolve) => {
         server.closeAllConnections();
