@@ -76,7 +76,7 @@ function fakeGithub(): FakeGithub {
     gistFile: async () => undefined,
     createGist: async () => ({ id: "g", url: "" }),
     updateGist: async () => "missing" as const,
-    deleteGist: async () => undefined,
+    deleteGist: async () => "deleted" as const,
     async me() {
       fake.meCalls++;
       await fake.meGate?.promise;

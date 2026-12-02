@@ -2984,7 +2984,8 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   const collab = createCollabService({
     // Card requests (no invite): only while discoverable is on, from followers and followed.
     cards: {
-      enabled: discoverable,
+      // On, and for the account signed in now (the switch is per account; sign-out turns it off).
+      enabled: () => discoverable() && discoveryRef?.active() === true,
       related: (login) => discoveryRef?.related(login) ?? Promise.resolve(false),
       relatedCached: (login) => discoveryRef?.relatedCached(login),
     },
@@ -3068,6 +3069,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     key: () => collab.deviceKey(),
     homeRelay: () => collab.networkStatus().url,
     enabled: discoverable,
+    selfLogin: () => collab.selfLogin(),
     setEnabled: async (on) => {
       if (collabStartupError !== undefined) return false;
       try {

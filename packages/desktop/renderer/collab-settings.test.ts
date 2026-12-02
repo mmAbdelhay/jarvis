@@ -867,6 +867,42 @@ describe("Settings → Collaboration: Let people find me on GitHub", () => {
     expect(h.api.collabDiscoveryUpdate).toHaveBeenCalled();
   });
 
+  it("View opens only our gist's page", async () => {
+    const h = await mount(signedIn, netInfo(), [], false, {
+      on: true,
+      state: "published",
+      gistUrl: "https://evil.example.com/x",
+      updatedAt: Date.now(),
+    });
+    button("View").click();
+    expect(h.api.plansOpenLink).not.toHaveBeenCalled();
+  });
+
+  it("switched off with the card still up: the remove callout, and errors show while off", async () => {
+    const h = await mount(signedIn, netInfo(), [], false, {
+      on: false,
+      state: "needs-permission",
+      error: "remove-permission",
+    });
+    expect(sw().getAttribute("aria-checked")).toBe("false");
+    expect($("#cs-disc-perm").textContent).toContain("permission to remove your card");
+    $("#cs-disc-allow").click();
+    await flush();
+    expect(h.api.collabDiscoveryAllow).toHaveBeenCalled();
+    h.github({
+      type: "discovery",
+      status: { on: false, state: "error", error: "other-account", cardLogin: "OldMe" },
+    });
+    expect(root.textContent).toContain("still published on @OldMe's GitHub account");
+    h.github({ type: "discovery", status: { on: false, state: "error", error: "github" } });
+    expect(root.querySelector(".cs-disc-retry")).not.toBeNull();
+  });
+
+  it("the switch text says followers can learn this computer's IP addresses", async () => {
+    await mount(signedIn);
+    expect(root.textContent).toContain("can learn this computer's IP addresses");
+  });
+
   it("follows pushes, and names an error in words", async () => {
     const h = await mount(signedIn);
     h.github({ type: "discovery", status: { on: true, state: "error", error: "no-relay" } });

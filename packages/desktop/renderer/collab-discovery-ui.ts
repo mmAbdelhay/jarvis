@@ -101,7 +101,8 @@ export function mountDiscoverySetting(
         button(
           t.view,
           () => {
-            if (/^https:\/\//.test(url)) ctx.open(url);
+            // Only our gist's page: nothing else is opened from what GitHub answered.
+            if (url.startsWith("https://gist.github.com/")) ctx.open(url);
           },
           " cs-btn--sm cs-btn--ghost",
         ),
@@ -130,8 +131,9 @@ export function mountDiscoverySetting(
       allow.id = "cs-disc-allow";
       allow.disabled = busy;
       const body = el("div", "cs-grow");
-      body.append(el("div", undefined, t.permission));
-      if (s.error !== undefined)
+      const removing = s.error === "remove-permission";
+      body.append(el("div", undefined, removing ? t.permissionRemove : t.permission));
+      if (s.error !== undefined && !removing)
         body.append(el("div", "cs-callout-detail", t.errors(s.error, login)));
       callout.append(el("span", "cs-disc-warn", "⚠"), body, allow);
       callout.firstElementChild?.setAttribute("aria-hidden", "true");
@@ -167,11 +169,13 @@ export function mountDiscoverySetting(
         button(t.cancel, () => run(() => api.collabDiscoveryCancel()), " cs-btn--ghost cs-btn--sm"),
       );
       text.append(box, wait);
-    } else if (s.state === "error" && on) {
-      const err = el("div", "cs-error", t.errors(s.error ?? "github", login));
+    } else if (s.state === "error") {
+      // Shown with the switch off too: a card that could not be taken down must be said.
+      const who = s.error === "other-account" && s.cardLogin !== undefined ? s.cardLogin : login;
+      const err = el("div", "cs-error", t.errors(s.error ?? "github", cleanText(who, 39)));
       err.setAttribute("role", "alert");
       text.append(err);
-      if (s.error !== "no-relay") {
+      if (s.error !== "no-relay" && s.error !== "insecure-relay" && s.error !== "other-account") {
         text.append(
           button(
             t.updateNow,

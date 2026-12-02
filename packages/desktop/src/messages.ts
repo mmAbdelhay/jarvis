@@ -3100,6 +3100,7 @@ export const MESSAGES = {
       following: ar ? "تتابعهم" : "Following",
       onJarvis: ar ? "على جارفيس" : "On Jarvis",
       notOnJarvis: ar ? "ليسوا على جارفيس بعد" : "Not on Jarvis yet",
+      notChecked: ar ? "لم يُفحصوا بعد" : "Not checked yet",
       connected: ar ? "متصل" : "Connected",
       relation: (follower: boolean, following: boolean): string => {
         if (follower && following) return ar ? "يتابعك · تتابعه" : "Follows you · you follow";
@@ -3165,8 +3166,8 @@ export const MESSAGES = {
       // Settings → Collaboration → Your identity
       findTitle: ar ? "اسمح للناس بإيجادي على GitHub" : "Let people find me on GitHub",
       findBody: ar
-        ? "يرى متابعوك ومن تتابعهم أنك على جارفيس، ويمكنهم إرسال طلب اتصال دون رابط دعوة. ينشر جارفيس بطاقة صغيرة موقّعة في gist عام على حسابك: عنوان المرحّل وبصمة المفتاح. لا مشاريع ولا جهات اتصال ولا رسائل."
-        : "Your followers and the people you follow see that you're on Jarvis and can send you a connect request without an invite link. Jarvis publishes a small signed card in a public gist on your account: your relay address and key fingerprint. No projects, contacts or messages.",
+        ? "يرى متابعوك ومن تتابعهم أنك على جارفيس، ويمكنهم إرسال طلب اتصال دون رابط دعوة. ينشر جارفيس بطاقة صغيرة موقّعة في gist عام على حسابك: عنوان المرحّل وبصمة المفتاح. لا مشاريع ولا جهات اتصال ولا رسائل. حين يرسل أحد متابعيك طلبًا يمكنه معرفة عناوين IP لجهازك، كما مع رابط الدعوة، لكن لأي شخص يتابعك."
+        : "Your followers and the people you follow see that you're on Jarvis and can send you a connect request without an invite link. Jarvis publishes a small signed card in a public gist on your account: your relay address and key fingerprint. No projects, contacts or messages. Anyone who follows you can learn this computer's IP addresses when they send a request, as with an invite link, but open to every follower.",
       published: ar ? "منشورة" : "Published",
       publishing: ar ? "جارٍ النشر…" : "Publishing…",
       view: ar ? "عرض" : "View",
@@ -3174,6 +3175,9 @@ export const MESSAGES = {
       permission: ar
         ? "يحتاج جارفيس إذنًا لإنشاء gists على حسابك في GitHub. ستؤكد برمز قصير على GitHub، كما عند تسجيل الدخول."
         : "Jarvis needs permission to create gists on your GitHub account. You'll confirm with a short code on GitHub, as when you signed in.",
+      permissionRemove: ar
+        ? "يحتاج جارفيس إذنًا لحذف بطاقتك من gist على حسابك في GitHub. ما زالت منشورة حتى توافق."
+        : "Jarvis needs permission to remove your card from your GitHub gists. It stays published until you allow it.",
       allow: ar ? "اسمح على GitHub" : "Allow on GitHub",
       enterCode: ar ? "أدخل هذا الرمز على GitHub" : "Enter this code on GitHub",
       copyCode: ar ? "نسخ الرمز" : "Copy code",
@@ -3191,6 +3195,9 @@ export const MESSAGES = {
           denied: "GitHub permission was not given.",
           expired: "The code expired; press Allow on GitHub again.",
           "write-failed": "Couldn't save the setting.",
+          "insecure-relay":
+            "Your relay address isn't wss:// (a Tailscale or local relay), so people outside your network couldn't reach it. Use a Cloudflare or wss:// relay to publish your card.",
+          "other-account": `Your card is still published on @${login}'s GitHub account. Sign in as @${login} to remove it, or delete the "Jarvis card" gist there.`,
         };
         const arabic: Record<string, string> = {
           "no-relay": "اضبط أولًا كيف يصل الناس إليك: تحمل البطاقة عنوان المرحّل.",
@@ -3200,6 +3207,9 @@ export const MESSAGES = {
           denied: "لم يُمنح الإذن على GitHub.",
           expired: "انتهى الرمز؛ اضغط «اسمح على GitHub» مجددًا.",
           "write-failed": "تعذّر حفظ الإعداد.",
+          "insecure-relay":
+            "عنوان المرحّل ليس wss:// (مرحّل Tailscale أو محلي)، فلن يصل إليه من هم خارج شبكتك. استخدم مرحّل Cloudflare أو wss:// لنشر بطاقتك.",
+          "other-account": `ما زالت بطاقتك منشورة على حساب @${login} في GitHub. سجّل الدخول باسم @${login} لحذفها، أو احذف gist «Jarvis card» هناك.`,
         };
         return (ar ? arabic : en)[code] ?? (ar ? arabic : en)["github"] ?? "";
       },
@@ -3451,6 +3461,9 @@ export const MESSAGES = {
       sensitiveTag: ar ? "حسّاس" : "sensitive",
       connectRequest: ar ? "طلب اتصال" : "Connect request",
       wantsToConnect: ar ? " يريد الاتصال بك" : " wants to connect",
+      viaGithub: ar
+        ? "عبر GitHub (يتابعك أو تتابعه)، دون رابط دعوة"
+        : "via GitHub (follows you, or you follow them), no invite link",
       agentMessage: ar ? "رسالة إلى وكيلك" : "Message to your agent",
       agentReply: ar ? "رد وكيلك" : "Your agent's reply",
       loadingReply: ar ? "جارٍ تحميل الرد…" : "Loading the reply…",

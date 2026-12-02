@@ -103,9 +103,12 @@ class FakeGithub {
     },
     deleteGist: async (_token: string, id: string) => {
       this.calls.push(`delete:${id}`);
-      this.gists.delete(id);
+      return this.gists.delete(id) ? ("deleted" as const) : ("not-found" as const);
     },
-    signingKeysOf: async (login: string) => this.keys.get(login.toLowerCase()) ?? [],
+    signingKeysOf: async (login: string, o?: { fresh?: boolean }) => {
+      this.calls.push(`keys:${login}${o?.fresh ? ":fresh" : ""}`);
+      return this.keys.get(login.toLowerCase()) ?? [];
+    },
   };
 }
 
@@ -151,6 +154,7 @@ describe("collab discovery", () => {
       key: async () => alice,
       homeRelay: () => relay,
       enabled: () => enabled,
+      selfLogin: () => session?.login,
       setEnabled: async (on) => {
         enabled = on;
         return true;
@@ -289,6 +293,7 @@ describe("collab discovery", () => {
     it("already on at startup with no relay: the reconcile says so (not Publishing… forever)", async () => {
       session = { login: "Alice", token: "tok", scopes: ["gist"] };
       enabled = true;
+      store.putGithubData({ key: "self:discoverable-for", value: "Alice", at: 0 });
       relay = undefined;
       expect(await d.reconcile()).toMatchObject({ on: true, state: "error", error: "no-relay" });
     });
@@ -313,6 +318,82 @@ describe("collab discovery", () => {
       await d.unpublish(session);
       expect(gh.gists.size).toBe(0);
       expect(store.githubData("self:gist")).toBeUndefined();
+    });
+
+    it("off without the gist scope: the card is kept and Allow removes it", async () => {
+      session = { login: "Alice", token: "tok", scopes: ["gist"] };
+      await d.setDiscoverable(true);
+      expect(gh.gists.size).toBe(1);
+      // A token without the gist scope (GitHub would answer 404, which proves nothing).
+      session = { login: "Alice", token: "tok", scopes: ["read:user"] };
+      expect(await d.setDiscoverable(false)).toMatchObject({
+        on: false,
+        state: "needs-permission",
+        error: "remove-permission",
+      });
+      expect(gh.gists.size).toBe(1);
+      expect(store.githubData("self:gist")).toBeDefined();
+      expect(gh.calls.some((c) => c.startsWith("delete:"))).toBe(false);
+      gh.grant = Promise.resolve({ token: "tok2", scopes: ["gist", "read:user"] });
+      expect(await d.allow()).toMatchObject({ state: "authorizing" });
+      await new Promise((r) => setTimeout(r, 5));
+      await d.reconcile();
+      expect(gh.gists.size).toBe(0);
+      expect(store.githubData("self:gist")).toBeUndefined();
+      expect(d.status()).toMatchObject({ on: false, state: "off" });
+    });
+
+    it("a 404 with the gist scope means gone: the record is dropped", async () => {
+      session = { login: "Alice", token: "tok", scopes: ["gist"] };
+      await d.setDiscoverable(true);
+      gh.gists.clear();
+      expect(await d.setDiscoverable(false)).toMatchObject({ state: "off" });
+      expect(store.githubData("self:gist")).toBeUndefined();
+    });
+
+    it("another account signed in: the old card's record is kept and named", async () => {
+      session = { login: "Alice", token: "tok", scopes: ["gist"] };
+      await d.setDiscoverable(true);
+      session = { login: "bob", token: "tb", scopes: ["gist"] };
+      expect(await d.reconcile()).toMatchObject({
+        on: false,
+        state: "error",
+        error: "other-account",
+        cardLogin: "Alice",
+      });
+      expect(store.githubData("self:gist")).toBeDefined();
+      expect(gh.calls.some((c) => c.startsWith("delete:"))).toBe(false);
+    });
+
+    it("the switch belongs to the account that turned it on", async () => {
+      session = { login: "Alice", token: "tok", scopes: ["gist"] };
+      await d.setDiscoverable(true);
+      expect(d.active()).toBe(true);
+      session = { login: "bob", token: "tb", scopes: ["gist"] };
+      expect(d.active()).toBe(false);
+      expect(d.status().on).toBe(false);
+    });
+
+    it("sign-out turns the switch off and deletes the card", async () => {
+      session = { login: "Alice", token: "tok", scopes: ["gist"] };
+      await d.setDiscoverable(true);
+      await d.unpublish(session);
+      expect(enabled).toBe(false);
+      expect(store.githubData("self:discoverable-for")).toBeUndefined();
+      expect(gh.gists.size).toBe(0);
+      expect(d.active()).toBe(false);
+    });
+
+    it("a ws:// home relay is not published (loopback aside)", async () => {
+      session = { login: "Alice", token: "tok", scopes: ["gist"] };
+      relay = "ws://100.101.102.103:8787/v1/mailbox";
+      expect(await d.setDiscoverable(true)).toMatchObject({
+        state: "error",
+        error: "insecure-relay",
+      });
+      expect(gh.calls).toEqual([]);
+      relay = "ws://127.0.0.1:9/v1/mailbox";
+      expect(await d.reconcile()).toMatchObject({ state: "published" });
     });
 
     it("a rate limit while publishing is an error, not a crash", async () => {
@@ -411,6 +492,8 @@ describe("collab discovery", () => {
       await settled();
       expect(await d.connect("bob")).toMatchObject({ ok: true });
       expect(connected).toEqual([{ login: "bob", fp: bob.fp, mbox: bob.mbox, relay: RELAY }]);
+      // Connect re-reads the keys fresh from GitHub, never from a cache.
+      expect(gh.calls).toContain("keys:bob:fresh");
       // Bob took his card down since the list was drawn.
       gh.gists.delete("card-bob");
       expect(await d.connect("bob")).toEqual({ ok: false, reason: "not-on-jarvis" });
@@ -492,6 +575,7 @@ describe("collab discovery: retries", () => {
     const dir = await mkdtemp(join(tmpdir(), "discovery-retry-"));
     const key = await loadOrCreateDeviceKey(dir);
     const store = createSqliteCollabStore(":memory:");
+    store.putGithubData({ key: "self:discoverable-for", value: "Alice", at: 0 });
     const clock = { t: T0 };
     let creates = 0;
     const d = createDiscovery({
@@ -508,6 +592,7 @@ describe("collab discovery: retries", () => {
       key: async () => key,
       homeRelay: () => RELAY,
       enabled: () => true,
+      selfLogin: () => "Alice",
       setEnabled: async () => true,
       connect: async () => ({ ok: false, reason: "signed-out" }),
       now: () => clock.t,

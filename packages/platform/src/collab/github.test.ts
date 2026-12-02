@@ -399,8 +399,8 @@ describe("people and gists", () => {
     });
     expect(calls[1]?.init.method).toBe("PATCH");
     expect(await c.updateGist("tok", "abc123", { "jarvis-card.json": "y" })).toBe("missing");
-    await c.deleteGist("tok", "abc123");
-    await c.deleteGist("tok", "abc123");
+    expect(await c.deleteGist("tok", "abc123")).toBe("deleted");
+    expect(await c.deleteGist("tok", "abc123")).toBe("not-found");
     await expect(c.deleteGist("tok", "abc123")).rejects.toMatchObject({ kind: "http" });
     expect(calls[3]?.init.method).toBe("DELETE");
   });
@@ -426,5 +426,42 @@ describe("incremental scope", () => {
       token: "t2",
       scopes: ["gist", "read:user", "write:ssh_signing_key"],
     });
+  });
+});
+
+describe("gist delete and the rate limit", () => {
+  it("DELETE ignores the soft headroom stop but not a spent quota", async () => {
+    const replies: { status: number; headers?: Record<string, string> }[] = [
+      {
+        status: 204,
+        headers: {
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "10",
+          "x-ratelimit-reset": "9999",
+        },
+      },
+      { status: 204 },
+      { status: 403, headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "9999" } },
+    ];
+    const calls: string[] = [];
+    const c = createGithubClient({
+      fetch: (async (url: string | URL | Request, init?: RequestInit) => {
+        calls.push(`${init?.method ?? "GET"} ${String(url)}`);
+        const r = replies.shift();
+        if (!r) throw new Error("no reply");
+        return new Response(null, { status: r.status, headers: r.headers ?? {} });
+      }) as typeof fetch,
+      clientId: "cid",
+      apiBase: "http://gh.test",
+      now: () => 1_000_000,
+      sleep: async () => undefined,
+    });
+    expect(await c.follows("a", "b")).toBe(true);
+    // Soft stop: lookups refuse, but taking the card down still goes out.
+    await expect(c.follows("a", "c")).rejects.toMatchObject({ kind: "rate-limited" });
+    expect(await c.deleteGist("tok", "abc")).toBe("deleted");
+    await expect(c.deleteGist("tok", "abd")).rejects.toMatchObject({ kind: "rate-limited" });
+    await expect(c.deleteGist("tok", "abe")).rejects.toMatchObject({ kind: "rate-limited" });
+    expect(calls).toHaveLength(3);
   });
 });

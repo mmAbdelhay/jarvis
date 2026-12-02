@@ -215,10 +215,17 @@ export function createGithubClient(deps: {
 
   // ---- people and gists ("Let people find me on GitHub") -------------------------------------
 
-  /** Refuses (rate-limited) once GitHub says the quota is spent or nearly so. */
+  /** Refuses (rate-limited) once GitHub says the quota is spent or nearly so. `limitedUntil`
+   *  is the soft stop (headroom kept for contact key checks); `exhaustedUntil` the hard one
+   *  (GitHub answered 403/429 for the limit), which every call honours. */
   let limitedUntil = 0;
+  let exhaustedUntil = 0;
   const rateLimited = (): GithubError =>
-    new GithubError("rate-limited", "GitHub rate limit reached", limitedUntil || undefined);
+    new GithubError(
+      "rate-limited",
+      "GitHub rate limit reached",
+      Math.max(limitedUntil, exhaustedUntil) || undefined,
+    );
 
   function noteRate(res: Response): void {
     const remaining = Number(res.headers.get("x-ratelimit-remaining"));
@@ -236,9 +243,11 @@ export function createGithubClient(deps: {
   async function api(
     path: string,
     token: string | undefined,
-    init: { method?: string; body?: unknown } = {},
+    init: { method?: string; body?: unknown; ignoreHeadroom?: boolean } = {},
   ): Promise<Response> {
-    if (limitedUntil > deps.now()) throw rateLimited();
+    if (exhaustedUntil > deps.now()) throw rateLimited();
+    // Taking our card down must not wait for the soft stop: only a spent quota stops it.
+    if (!init.ignoreHeadroom && limitedUntil > deps.now()) throw rateLimited();
     const res = await send(`${API}${path}`, {
       method: init.method ?? "GET",
       headers: {
@@ -253,8 +262,14 @@ export function createGithubClient(deps: {
       (res.headers.get("x-ratelimit-remaining") === "0" || res.headers.has("retry-after"))
     ) {
       const retry = Number(res.headers.get("retry-after"));
-      if (limitedUntil <= deps.now()) {
-        limitedUntil = deps.now() + (Number.isFinite(retry) && retry > 0 ? retry * 1000 : 60_000);
+      const reset = Number(res.headers.get("x-ratelimit-reset"));
+      if (exhaustedUntil <= deps.now()) {
+        exhaustedUntil =
+          Number.isFinite(retry) && retry > 0
+            ? deps.now() + retry * 1000
+            : Number.isFinite(reset) && reset > 0
+              ? reset * 1000
+              : deps.now() + 60_000;
       }
       throw rateLimited();
     }
@@ -387,11 +402,13 @@ export function createGithubClient(deps: {
     return { url: typeof j.html_url === "string" ? j.html_url : "" };
   }
 
-  /** Deletes a gist; one already gone is fine. */
-  async function deleteGist(token: string, id: string): Promise<void> {
-    if (!GIST_ID_RE.test(id)) return;
-    const res = await api(`/gists/${id}`, token, { method: "DELETE" });
-    if (res.ok || res.status === 404) return;
+  /** Deletes a gist: "deleted", or "not-found" (GitHub answers 404 both for a gist already gone
+   *  and for a token without the gist scope: only the caller knows which). */
+  async function deleteGist(token: string, id: string): Promise<"deleted" | "not-found"> {
+    if (!GIST_ID_RE.test(id)) return "not-found";
+    const res = await api(`/gists/${id}`, token, { method: "DELETE", ignoreHeadroom: true });
+    if (res.ok) return "deleted";
+    if (res.status === 404) return "not-found";
     throw new GithubError("http", `GitHub delete gist failed: HTTP ${res.status}`);
   }
 

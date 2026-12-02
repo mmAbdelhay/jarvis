@@ -47,6 +47,8 @@ const RELATED_MAX = 1000;
 const PUSH_EVERY = 8;
 
 const SELF_GIST = "self:gist";
+/** The login the switch was turned on for: another account signed in later is not discoverable. */
+const ENABLED_FOR = "self:discoverable-for";
 const peopleKey = (login: string): string => `people:${login.toLowerCase()}`;
 const cardKey = (login: string): string => `card:${login.toLowerCase()}`;
 
@@ -70,7 +72,13 @@ export type DiscoveryError =
   | "wrong-account"
   | "denied"
   | "expired"
-  | "write-failed";
+  | "write-failed"
+  /** The home relay is not wss:// (Tailscale, LAN): a card would point strangers' Jarvis at it. */
+  | "insecure-relay"
+  /** Switched off, but the token cannot delete the gist: Allow on GitHub to remove it. */
+  | "remove-permission"
+  /** The card is on another GitHub account (`cardLogin`): sign in as it to remove it. */
+  | "other-account";
 
 export type DiscoveryStatus = {
   /** collab.discoverable */
@@ -83,6 +91,8 @@ export type DiscoveryStatus = {
   gistUrl?: string;
   updatedAt?: number;
   error?: DiscoveryError;
+  /** other-account: the account the card is still published on. */
+  cardLogin?: string;
 };
 
 export type GithubPersonRow = {
@@ -141,6 +151,8 @@ export type DiscoveryDeps = {
   homeRelay(): string | undefined;
   /** collab.discoverable, read live. */
   enabled(): boolean;
+  /** The signed-in login now (sync), or undefined. */
+  selfLogin(): string | undefined;
   /** Writes collab.discoverable; false when the write failed. */
   setEnabled(on: boolean): Promise<boolean>;
   /** Sends the connect request (collab.connectFromCard). */
@@ -172,6 +184,8 @@ export type Discovery = {
   relatedCached(login: string): boolean | undefined;
   /** Contacts or requests changed: the list's row states follow. */
   contactsChanged(): void;
+  /** The switch is on for the account signed in now (card requests are accepted only then). */
+  active(): boolean;
 };
 
 type SelfGist = {
@@ -199,23 +213,44 @@ function parseJson<T>(text: string | undefined): T | undefined {
 
 const hasGist = (s: GithubSession): boolean => s.scopes.includes(GIST_SCOPE);
 
+/** A card's relay must be wss:// (strangers' Jarvis only dial wss:// for someone not yet a
+ *  contact). Loopback is allowed: it reaches no one else (tests and a single machine). */
+export function cardRelayOk(relay: string): boolean {
+  try {
+    const u = new URL(relay);
+    if (u.protocol === "wss:") return true;
+    return u.hostname === "127.0.0.1" || u.hostname === "localhost" || u.hostname === "[::1]";
+  } catch {
+    return false;
+  }
+}
+
 export function createDiscovery(deps: DiscoveryDeps): Discovery {
   const { store, github } = deps;
   const log = deps.log ?? (() => undefined);
 
   // ---- publishing -----------------------------------------------------------------------------
 
-  let status: DiscoveryStatus = {
-    on: deps.enabled(),
-    state: deps.enabled() ? "publishing" : "off",
+  const enabledFor = (): string | undefined => store.githubData(ENABLED_FOR)?.value;
+  /** On, and on for this account: the config switch alone does not follow an account change. */
+  const isOn = (): boolean => {
+    const self = deps.selfLogin();
+    const forLogin = enabledFor();
+    return (
+      deps.enabled() &&
+      self !== undefined &&
+      forLogin !== undefined &&
+      self.toLowerCase() === forLogin.toLowerCase()
+    );
   };
+  let status: DiscoveryStatus = { on: isOn(), state: isOn() ? "publishing" : "off" };
   let authorizing: { abort: AbortController; code: DeviceCode } | undefined;
   let failedAt = 0;
   let chain: Promise<unknown> = Promise.resolve();
 
   let pushed = "";
   const setStatus = (next: Omit<DiscoveryStatus, "on">): DiscoveryStatus => {
-    status = { on: deps.enabled(), ...next };
+    status = { on: isOn(), ...next };
     // Status pushes arrive often (every rendezvous change reconciles): only a change is sent.
     const text = JSON.stringify(status);
     if (text !== pushed) {
@@ -236,33 +271,52 @@ export function createDiscovery(deps: DiscoveryDeps): Discovery {
   const errorOf = (e: unknown): DiscoveryError =>
     e instanceof GithubError && e.kind === "rate-limited" ? "rate-limited" : "github";
 
-  async function deleteOwn(session: GithubSession): Promise<void> {
+  /**
+   * Takes our card down. The record is dropped only when the gist is known to be gone: GitHub
+   * answers 404 both for a deleted gist and for a token without the gist scope, so a 404 counts
+   * only with that scope. A card on another account, or one this token may not delete, is kept
+   * (and said so) for a later sign-in or grant to remove.
+   */
+  async function deleteOwn(
+    session: GithubSession,
+  ): Promise<"done" | "remove-permission" | "other-account"> {
     const own = selfGist();
-    if (own === undefined) return;
-    if (own.login.toLowerCase() === session.login.toLowerCase()) {
-      await github.deleteGist(session.token, own.id);
-    }
+    if (own === undefined) return "done";
+    if (own.login.toLowerCase() !== session.login.toLowerCase()) return "other-account";
+    if (!hasGist(session)) return "remove-permission";
+    await github.deleteGist(session.token, own.id);
     store.deleteGithubData(SELF_GIST);
+    return "done";
+  }
+
+  /** The switch is off: remove what is left, and say what stops it. */
+  async function offNow(session: GithubSession | undefined): Promise<DiscoveryStatus> {
+    const own = selfGist();
+    if (own === undefined || session === undefined) return setStatus({ state: "off" });
+    try {
+      const r = await deleteOwn(session);
+      if (r === "done") return setStatus({ state: "off" });
+      if (r === "remove-permission")
+        return setStatus({ state: "needs-permission", error: "remove-permission" });
+      return setStatus({ state: "error", error: "other-account", cardLogin: own.login });
+    } catch (e) {
+      log(`discovery: could not delete the card gist (${errorOf(e)})`);
+      return setStatus({ state: "error", error: errorOf(e) });
+    }
   }
 
   async function reconcileNow(force: boolean): Promise<DiscoveryStatus> {
     const session = await deps.session();
-    if (!deps.enabled()) {
-      if (session !== undefined && selfGist() !== undefined) {
-        try {
-          await deleteOwn(session);
-        } catch (e) {
-          log(`discovery: could not delete the card gist (${errorOf(e)})`);
-          return setStatus({ state: "error", error: errorOf(e) });
-        }
-      }
-      return setStatus({ state: "off" });
+    if (!isOn()) {
+      if (authorizing !== undefined) return status;
+      return offNow(session);
     }
     if (session === undefined) return setStatus({ state: "signed-out" });
     if (authorizing !== undefined) return status;
     if (!hasGist(session)) return setStatus({ state: "needs-permission" });
     const relay = parseRelayUrl(deps.homeRelay());
     if (relay === undefined) return setStatus({ state: "error", error: "no-relay" });
+    if (!cardRelayOk(relay)) return setStatus({ state: "error", error: "insecure-relay" });
     const key = await deps.key();
     const own = selfGist();
     const now = deps.now();
@@ -318,7 +372,7 @@ export function createDiscovery(deps: DiscoveryDeps): Discovery {
       };
       store.putGithubData({ key: SELF_GIST, value: JSON.stringify(record), at: now });
       // Switched off while GitHub answered: take it down again.
-      if (!deps.enabled()) return reconcileNow(false);
+      if (!isOn()) return reconcileNow(false);
       return setStatus({ state: "published", gistUrl: url, updatedAt: payload.updatedAt });
     } catch (e) {
       log(`discovery: could not publish the card (${errorOf(e)})`);
@@ -409,13 +463,13 @@ export function createDiscovery(deps: DiscoveryDeps): Discovery {
     deps.push({ type: "people", people: snapshot });
   };
 
-  async function checkOne(login: string, token: string): Promise<void> {
+  async function checkOne(login: string, token: string, fresh = false): Promise<void> {
     const id = await github.findGist(login, CARD_FILE, token);
     let found: CachedCard = {};
     if (id !== undefined) {
       const file = await github.gistFile(id, CARD_FILE, token);
       if (file !== undefined && (file.owner ?? login).toLowerCase() === login.toLowerCase()) {
-        const keys = await github.signingKeysOf(login, { token });
+        const keys = await github.signingKeysOf(login, fresh ? { token, fresh: true } : { token });
         const r = verifyCard(file.content, login, keys, deps.now());
         if (r.ok) found = { card: r.card };
       }
@@ -576,21 +630,31 @@ export function createDiscovery(deps: DiscoveryDeps): Discovery {
   }
 
   return {
-    status: () => ({ ...status, on: deps.enabled() }),
+    status: () => ({ ...status, on: isOn() }),
 
     async setDiscoverable(on) {
+      if (on) {
+        const session = await deps.session();
+        if (session === undefined) return setStatus({ state: "signed-out" });
+        // Recorded first: the switch is this account's, not whoever signs in next.
+        store.putGithubData({ key: ENABLED_FOR, value: session.login, at: deps.now() });
+      }
       if (on !== deps.enabled() && !(await deps.setEnabled(on))) {
         return setStatus({ state: status.state, error: "write-failed" });
       }
-      if (!on && authorizing !== undefined) {
-        authorizing.abort.abort();
-        authorizing = undefined;
+      if (!on) {
+        store.deleteGithubData(ENABLED_FOR);
+        if (authorizing !== undefined) {
+          authorizing.abort.abort();
+          authorizing = undefined;
+        }
       }
       return serial(() => reconcileNow(false));
     },
 
     async allow() {
-      if (!deps.enabled()) return setStatus({ state: "off" });
+      // On, or off with a card still to remove (the token could not delete it).
+      if (!isOn() && selfGist() === undefined) return setStatus({ state: "off" });
       if (authorizing !== undefined) return status;
       const session = await deps.session();
       if (session === undefined) return setStatus({ state: "signed-out" });
@@ -625,12 +689,18 @@ export function createDiscovery(deps: DiscoveryDeps): Discovery {
       authorizing = undefined;
       await serial(async () => {
         try {
-          await deleteOwn(session);
+          const r = await deleteOwn(session);
+          if (r !== "done") log(`discovery: card gist kept on sign-out (${r})`);
         } catch (e) {
           log(`discovery: could not delete the card gist on sign-out (${errorOf(e)})`);
-          // Kept: the next sign-in as this account deletes or replaces it.
+          // Kept: the next sign-in as this account deletes it (the switch is off then).
         }
       });
+      // Signing out turns the switch off: the next account must choose for itself.
+      store.deleteGithubData(ENABLED_FOR);
+      if (deps.enabled() && !(await deps.setEnabled(false).catch(() => false))) {
+        log("discovery: could not turn the switch off on sign-out");
+      }
       // Someone else may sign in next: their lists are not ours.
       store.deleteGithubData("people:");
       store.deleteGithubData("card:");
@@ -639,7 +709,7 @@ export function createDiscovery(deps: DiscoveryDeps): Discovery {
       relatedCache.clear();
       lastSelf = undefined;
       snapshot = { state: "idle", people: [], followers: 0, following: 0, checked: 0, total: 0 };
-      setStatus({ state: deps.enabled() ? "signed-out" : "off" });
+      setStatus({ state: "off" });
     },
 
     async people(opts = {}) {
@@ -689,7 +759,7 @@ export function createDiscovery(deps: DiscoveryDeps): Discovery {
       if (session === undefined) return { ok: false, reason: "signed-out" };
       // Re-verify: the list the owner saw is not trusted (a day old, or changed since).
       try {
-        await checkOne(login, session.token);
+        await checkOne(login, session.token, true);
       } catch (e) {
         return {
           ok: false,
@@ -717,6 +787,7 @@ export function createDiscovery(deps: DiscoveryDeps): Discovery {
 
     related,
     relatedCached,
+    active: isOn,
 
     contactsChanged() {
       if (owner === undefined || snapshot.people.length === 0) return;
