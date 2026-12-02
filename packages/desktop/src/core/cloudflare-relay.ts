@@ -636,6 +636,7 @@ const DNS_WAIT_MS = 120_000;
 const PROBE_RETRY_MS = 90_000;
 /** DoH unreachable this many times in a row: stop waiting for it and just probe. */
 const DOH_GIVE_UP = 3;
+const DOH_TIMEOUT_MS = 5000;
 const DNS_CODES = new Set(["ENOTFOUND", "EAI_AGAIN", "EAI_NONAME", "EAI_NODATA", "ENODATA"]);
 
 const backoff = (attempt: number, capMs: number): number => Math.min(capMs, 1000 * 2 ** attempt);
@@ -648,6 +649,8 @@ async function dohHasAddress(host: string, fetchImpl: FetchLike): Promise<boolea
   const res = await fetchImpl(`${DOH_URL}?name=${encodeURIComponent(host)}&type=A`, {
     method: "GET",
     headers: { accept: "application/dns-json" },
+    // A stalled request must not hold the test past the wait's cap.
+    signal: AbortSignal.timeout(DOH_TIMEOUT_MS),
   });
   if (!res.ok) throw new Error(`DoH HTTP ${res.status}`);
   const json = (await res.json()) as { Status?: number; Answer?: { type?: number }[] };
@@ -726,8 +729,9 @@ export async function testRelayConnection(
       failure = err;
     }
     const reason = failure instanceof Error ? failure.message : String(failure);
-    // The relay answered and said no: waiting will not change that.
-    const terminal = ["auth-refused", "replaced", "refused", "not-a-relay"].includes(reason);
+    // The relay answered and said no: waiting will not change that. (The challenge probe's
+    // "refused" also covers a socket error such as ENOTFOUND, so it is retried.)
+    const terminal = ["auth-refused", "replaced", "not-a-relay"].includes(reason);
     let dns = isDnsError(failure);
     if (!terminal && !dns && host !== "") {
       dns = await lookup(host).then(

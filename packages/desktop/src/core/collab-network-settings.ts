@@ -517,16 +517,17 @@ export function createCollabNetworkSettings(
 
   async function cloudflareRetest(): Promise<NetworkResult> {
     if (switching || running !== undefined) return { ok: false, code: "busy" };
-    const meta = await deps.meta.read().catch(() => undefined);
-    if (meta === undefined) return { ok: false, code: "not-set-up" };
+    // Claimed before the first await, so a setup cannot start in between.
     running = "setup";
-    deps.push({ type: "changed" });
     const progress = (state: CloudflareProgress["state"], detail?: string) =>
       deps.push({
         type: "setup",
         progress: { step: "tested", state, ...(detail === undefined ? {} : { detail }) },
       });
     try {
+      const meta = await deps.meta.read().catch(() => undefined);
+      if (meta === undefined) return { ok: false, code: "not-set-up" };
+      deps.push({ type: "changed" });
       progress("working");
       const partial: CloudflarePartial = {
         scriptUploaded: true,

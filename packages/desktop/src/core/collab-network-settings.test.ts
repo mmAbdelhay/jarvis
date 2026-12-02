@@ -384,6 +384,26 @@ describe("collab network settings: Cloudflare", () => {
     expect((await h.s.info()).running).toBeUndefined();
   });
 
+  it("Try again while a setup runs is busy, and a setup cannot start during a re-test", async () => {
+    let release: (v: { latencyMs: number }) => void = () => undefined;
+    const h = harness(undefined, {
+      testDeployed: vi.fn(
+        () =>
+          new Promise<{ latencyMs: number }>((r) => {
+            release = r;
+          }),
+      ),
+    });
+    await h.deps.meta.write({ relayUrl: CF_URL, setupAt: 500, turn: "on", untested: true });
+    const retest = h.s.cloudflareRetest();
+    expect(await h.s.cloudflareSetup({ token: TOKEN })).toEqual({ ok: false, code: "busy" });
+    expect(await h.s.cloudflareRetest()).toEqual({ ok: false, code: "busy" });
+    await vi.waitFor(() => expect(h.deps.testDeployed).toHaveBeenCalled());
+    release({ latencyMs: 3 });
+    expect((await retest).ok).toBe(true);
+    expect(h.deps.setup).not.toHaveBeenCalled();
+  });
+
   it("Try again with no deployed relay is not set up", async () => {
     const h = harness();
     expect(await h.s.cloudflareRetest()).toEqual({ ok: false, code: "not-set-up" });
