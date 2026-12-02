@@ -34,7 +34,11 @@ import { createThread } from "./people-thread.js";
 
 export type { PeopleApi, PeopleOpts } from "./people-shared.js";
 
-export function mountPeopleView(root: HTMLElement, api: PeopleApi, opts: PeopleOpts): void {
+export function mountPeopleView(
+  root: HTMLElement,
+  api: PeopleApi,
+  opts: PeopleOpts,
+): { openDirect(login: string): void } {
   const s = newState();
   const drafts = new Map<string, string>();
   // Messages count as read only while they can be seen: not behind the Inbox, not in a hidden window.
@@ -310,4 +314,6 @@ export function mountPeopleView(root: HTMLElement, api: PeopleApi, opts: PeopleO
 
   render();
   void Promise.all([loadMeta(), loadRooms(), loadProjects()]).then(render);
+  // Add person → From GitHub → Message: the direct conversation with that contact.
+  return { openDirect: (login) => ctx.select({ kind: "direct", login: lc(login) }) };
 }

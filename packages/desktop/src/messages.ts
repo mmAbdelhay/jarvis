@@ -3085,6 +3085,127 @@ export const MESSAGES = {
     };
   },
 
+  // "Connect from GitHub" (design/collab/beta2/github-friends.html): Add person → From GitHub,
+  // and Settings → Collaboration → "Let people find me on GitHub".
+  githubFriendsUi: (language: "ar" | "en") => {
+    const ar = language === "ar";
+    return {
+      tabsAria: ar ? "طريقة الإضافة" : "How to add",
+      tabGithub: ar ? "من GitHub" : "From GitHub",
+      tabInvite: ar ? "رابط دعوة" : "Invite link",
+      searchPlaceholder: ar ? "ابحث في متابعيك ومن تتابعهم" : "Search your followers and following",
+      searchAria: ar ? "بحث" : "Search",
+      listAria: ar ? "القائمة" : "List",
+      followers: ar ? "المتابِعون" : "Followers",
+      following: ar ? "تتابعهم" : "Following",
+      onJarvis: ar ? "على جارفيس" : "On Jarvis",
+      notOnJarvis: ar ? "ليسوا على جارفيس بعد" : "Not on Jarvis yet",
+      connected: ar ? "متصل" : "Connected",
+      relation: (follower: boolean, following: boolean): string => {
+        if (follower && following) return ar ? "يتابعك · تتابعه" : "Follows you · you follow";
+        if (follower) return ar ? "يتابعك" : "Follows you";
+        return ar ? "تتابعه" : "You follow";
+      },
+      asksYou: ar ? "طلب الاتصال بك" : "Asked to connect",
+      blocked: ar ? "محظور" : "Blocked",
+      connect: ar ? "اتصال" : "Connect",
+      connectAria: (who: string): string => (ar ? `الاتصال بـ ${who}` : `Connect with ${who}`),
+      requestSent: ar ? "أُرسل الطلب" : "Request sent",
+      message: ar ? "رسالة" : "Message",
+      copyInvite: ar ? "نسخ رابط الدعوة" : "Copy invite link",
+      copyInviteAria: (who: string): string =>
+        ar ? `نسخ رابط دعوة لإرساله إلى ${who}` : `Copy an invite link to send ${who}`,
+      copied: ar ? "تم النسخ" : "Copied",
+      checking: ar ? "جارٍ التحقق من الموجودين على جارفيس…" : "Checking who's on Jarvis…",
+      loading: ar ? "جارٍ جلب متابعيك ومن تتابعهم…" : "Loading your followers and following…",
+      footBold: ar ? "على جارفيس" : "On Jarvis",
+      footRest: ar
+        ? " تعني أنهم فعّلوا «اسمح للناس بإيجادي على GitHub». زر الاتصال يرسل طلبًا يوافقون عليه في صندوق الوارد. لا يُشارَك شيء قبل موافقتهم."
+        : ' means they turned on "Let people find me on GitHub". Connect sends a request; they approve it in their Inbox. Nothing is shared until they do.',
+      signedOut: ar
+        ? "سجّل الدخول بـ GitHub لترى متابعيك ومن تتابعهم."
+        : "Sign in with GitHub to see your followers and the people you follow.",
+      emptyTitle: ar ? "لا أحد هنا بعد" : "No one here yet",
+      emptyFollowers: ar ? "لا يتابعك أحد على GitHub بعد." : "Nobody follows you on GitHub yet.",
+      emptyFollowing: ar
+        ? "لا تتابع أحدًا على GitHub بعد."
+        : "You don't follow anyone on GitHub yet.",
+      noMatch: ar ? "لا أحد يطابق البحث." : "Nobody matches that search.",
+      githubFailed: ar ? "تعذّر الوصول إلى GitHub." : "Couldn't reach GitHub.",
+      retry: ar ? "حاول مجددًا" : "Try again",
+      rateLimited: (at: string | undefined): string =>
+        at === undefined
+          ? ar
+            ? "بلغ GitHub حدّ الطلبات؛ لم يُفحص الباقون بعد."
+            : "GitHub's rate limit was reached; the rest aren't checked yet."
+          : ar
+            ? `بلغ GitHub حدّ الطلبات؛ يُفحص الباقون بعد ${at}.`
+            : `GitHub's rate limit was reached; the rest can be checked after ${at}.`,
+      connectFailed: (reason: string): string => {
+        const en: Record<string, string> = {
+          "not-on-jarvis": "They're no longer on Jarvis.",
+          "github-unreachable": "Couldn't reach GitHub to check their card; try again.",
+          "rate-limited": "GitHub's rate limit was reached; try again later.",
+          blocked: "You blocked this person.",
+          "already-contact": "Already in your contacts.",
+          "signed-out": "Sign in with GitHub first.",
+          self: "That's you.",
+        };
+        const arabic: Record<string, string> = {
+          "not-on-jarvis": "لم يعد على جارفيس.",
+          "github-unreachable": "تعذّر الوصول إلى GitHub لفحص بطاقته؛ حاول مجددًا.",
+          "rate-limited": "بلغ GitHub حدّ الطلبات؛ حاول لاحقًا.",
+          blocked: "لقد حظرت هذا الشخص.",
+          "already-contact": "هو بالفعل في جهات اتصالك.",
+          "signed-out": "سجّل الدخول بـ GitHub أولًا.",
+          self: "هذا أنت.",
+        };
+        return (ar ? arabic : en)[reason] ?? (ar ? "تعذّر الاتصال." : "Couldn't connect.");
+      },
+      // Settings → Collaboration → Your identity
+      findTitle: ar ? "اسمح للناس بإيجادي على GitHub" : "Let people find me on GitHub",
+      findBody: ar
+        ? "يرى متابعوك ومن تتابعهم أنك على جارفيس، ويمكنهم إرسال طلب اتصال دون رابط دعوة. ينشر جارفيس بطاقة صغيرة موقّعة في gist عام على حسابك: عنوان المرحّل وبصمة المفتاح. لا مشاريع ولا جهات اتصال ولا رسائل."
+        : "Your followers and the people you follow see that you're on Jarvis and can send you a connect request without an invite link. Jarvis publishes a small signed card in a public gist on your account: your relay address and key fingerprint. No projects, contacts or messages.",
+      published: ar ? "منشورة" : "Published",
+      publishing: ar ? "جارٍ النشر…" : "Publishing…",
+      view: ar ? "عرض" : "View",
+      updateNow: ar ? "حدّث الآن" : "Update now",
+      permission: ar
+        ? "يحتاج جارفيس إذنًا لإنشاء gists على حسابك في GitHub. ستؤكد برمز قصير على GitHub، كما عند تسجيل الدخول."
+        : "Jarvis needs permission to create gists on your GitHub account. You'll confirm with a short code on GitHub, as when you signed in.",
+      allow: ar ? "اسمح على GitHub" : "Allow on GitHub",
+      enterCode: ar ? "أدخل هذا الرمز على GitHub" : "Enter this code on GitHub",
+      copyCode: ar ? "نسخ الرمز" : "Copy code",
+      openDevice: (where: string): string => (ar ? `افتح ${where}` : `Open ${where}`),
+      waiting: ar ? "بانتظار موافقتك على GitHub…" : "Waiting for you to approve on GitHub…",
+      cancel: ar ? "إلغاء" : "Cancel",
+      signedOutNote: ar ? "سجّل الدخول بـ GitHub لاستخدام هذا." : "Sign in with GitHub to use this.",
+      failed: ar ? "تعذّر تغيير الإعداد." : "Couldn't change that setting.",
+      errors: (code: string, login: string): string => {
+        const en: Record<string, string> = {
+          "no-relay": "Set up how people reach you first: the card carries your relay address.",
+          github: "Couldn't reach GitHub; try Update now.",
+          "rate-limited": "GitHub's rate limit was reached; try again later.",
+          "wrong-account": `That GitHub approval was for another account. Approve it signed in as @${login}.`,
+          denied: "GitHub permission was not given.",
+          expired: "The code expired; press Allow on GitHub again.",
+          "write-failed": "Couldn't save the setting.",
+        };
+        const arabic: Record<string, string> = {
+          "no-relay": "اضبط أولًا كيف يصل الناس إليك: تحمل البطاقة عنوان المرحّل.",
+          github: "تعذّر الوصول إلى GitHub؛ جرّب «حدّث الآن».",
+          "rate-limited": "بلغ GitHub حدّ الطلبات؛ حاول لاحقًا.",
+          "wrong-account": `كانت موافقة GitHub لحساب آخر. وافق وأنت مسجّل باسم @${login}.`,
+          denied: "لم يُمنح الإذن على GitHub.",
+          expired: "انتهى الرمز؛ اضغط «اسمح على GitHub» مجددًا.",
+          "write-failed": "تعذّر حفظ الإعداد.",
+        };
+        return (ar ? arabic : en)[code] ?? (ar ? arabic : en)["github"] ?? "";
+      },
+    };
+  },
+
   // The Editor tab's live-session strip (design/collab/Editor-*.dc.html).
   coeditUi: (language: "ar" | "en") => {
     const ar = language === "ar";

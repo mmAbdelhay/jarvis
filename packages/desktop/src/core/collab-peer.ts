@@ -93,6 +93,9 @@ export type CollabPeerDeps = {
   onRendezvousState?(): void;
   /** A new contact request card appeared: desktop notification and phone push. */
   notifyRequest?(displayLogin: string): void;
+  /** "Let people find me on GitHub" (beta 2): connect requests without an invite. Absent: a
+   *  request without an invite is never accepted. */
+  cards?: CardPolicy;
   log?(line: string): void;
   /** A link to an ACTIVE contact was registered or promoted (called synchronously, once per
    *  link): the rooms tunnel registers its "partyline" label here. A link to a pending or
@@ -111,6 +114,17 @@ export type CollabPeerDeps = {
   /** Test seams; default to the real rendezvous client and PeerLinks. */
   createRendezvous?(opts: { url: string; key: DeviceKey }): RendezvousClient;
   createLinks?(deps: PeerLinksDeps): PeerLinks;
+};
+
+/** Who may send us a connect request from our discovery card (no invite). */
+export type CardPolicy = {
+  /** collab.discoverable is on (read live: switching it off stops card requests at once). */
+  enabled(): boolean;
+  /** Does `login` follow us, or do we follow them, on GitHub? Cached by the caller; a failed
+   *  lookup is false. */
+  related(login: string): Promise<boolean>;
+  /** The answer `related` would give from its cache alone, or undefined (not known). */
+  relatedCached?(login: string): boolean | undefined;
 };
 
 export type CollabPeer = {
@@ -136,8 +150,9 @@ export type CollabPeer = {
   approve(input: { login: string }): Promise<void>;
   decline(input: { login: string }): Promise<void>;
   presence(): Presence;
-  /** Queues our contact-request to `inviter` and tries to send it right away. */
-  queueRequest(inviter: Contact, invite: { nonce: string }): Promise<void>;
+  /** Queues our contact-request to `inviter` and tries to send it right away. A "github-card"
+   *  request (their discovery card, no invite) carries our own random `nonce`. */
+  queueRequest(inviter: Contact, invite: { nonce: string; source?: "github-card" }): Promise<void>;
   /** We hold their pending request and just accepted their invite: accept it. */
   queueAccept(contact: Contact, nonce: string): Promise<boolean>;
   /** Sends `{ t: "relay" }` with our current home relay to every connected contact. */
@@ -208,6 +223,18 @@ const JOIN_MAX = 10;
 const LIST_MAX = 10;
 /** room-list per minute per contact across all projects. */
 const LIST_TOTAL_MAX = 30;
+/** Card requests (no invite): pending at once, and offers or requests per sender and overall. */
+const MAX_CARD_REQUESTS = 10;
+const CARD_WINDOW_MS = 60 * 60_000;
+const CARD_PER_LOGIN = 12;
+const CARD_TOTAL = 60;
+/** Follow checks for offers whose login is not authenticated yet (unknown answers only). */
+const RELATION_WINDOW_MS = 10 * 60_000;
+const RELATION_LOOKUPS_MAX = 20;
+/** A declined card request: that sender's next card requests are ignored this long. */
+const CARD_DECLINED_MS = 24 * 60 * 60_000;
+/** A card request nobody answered is dropped (and the sender told) after this. */
+const CARD_REQUEST_TTL_MS = 7 * 86_400_000;
 
 type Requester = {
   login: string;
@@ -219,10 +246,13 @@ type Requester = {
 type Ctl =
   | {
       t: "contact-request";
+      /** Our invite's nonce, or (source "github-card") the requester's own correlation id. */
       nonce: string;
+      /** The key the invite or card named: must be ours. */
       inviteFp: string;
       requester: Requester;
       relay?: string;
+      source?: "github-card";
     }
   | { t: "contact-accept"; nonce: string; relay?: string }
   | { t: "relay"; relay: string }
@@ -338,9 +368,15 @@ export function parseCtl(text: string): Ctl | undefined {
   const keys = Object.keys(j).sort().join(",");
   switch (j["t"]) {
     case "contact-request": {
-      const { nonce, inviteFp, relay } = j;
-      if (keys !== "inviteFp,nonce,requester,t" && keys !== "inviteFp,nonce,relay,requester,t")
+      const { nonce, inviteFp, relay, source } = j;
+      if (
+        keys !== "inviteFp,nonce,requester,t" &&
+        keys !== "inviteFp,nonce,relay,requester,t" &&
+        keys !== "inviteFp,nonce,requester,source,t" &&
+        keys !== "inviteFp,nonce,relay,requester,source,t"
+      )
         return undefined;
+      if (source !== undefined && source !== "github-card") return undefined;
       if (relay !== undefined && parseRelayUrl(relay) === undefined) return undefined;
       if (typeof nonce !== "string" || !INVITE_NONCE_PATTERN.test(nonce)) return undefined;
       if (typeof inviteFp !== "string" || !SSH_FINGERPRINT_PATTERN.test(inviteFp)) return undefined;
@@ -352,6 +388,7 @@ export function parseCtl(text: string): Ctl | undefined {
         inviteFp,
         requester,
         ...(typeof relay === "string" ? { relay } : {}),
+        ...(source === "github-card" ? { source } : {}),
       };
     }
     case "contact-accept": {
@@ -563,6 +600,11 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
 
   function expireCards(): void {
     for (const card of store.pendingRequests()) {
+      if (card.source === "github-card") {
+        // No invite behind it: it lapses on its own clock.
+        if (deps.now() - card.receivedAt > CARD_REQUEST_TTL_MS) void decideOwed(card, "expired");
+        continue;
+      }
       const issued = store.issuedInvite(card.nonce);
       if (issued && issued.consumedAt === undefined && deps.now() < issued.exp) continue;
       // The requester is told why, so its pending contact does not linger.
@@ -1190,6 +1232,7 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
     if (r.mbox !== link.remote.mbox || r.fp !== link.remote.fp) return;
     if (normalizeLogin(r.login) !== normalizeLogin(link.remote.login)) return;
     if ((await deps.key()).fp !== req.inviteFp) return;
+    if (req.source === "github-card") return onCardRequest(link, req, self.login);
     const issued = store.issuedInvite(req.nonce);
     const usable =
       issued !== undefined && issued.consumedAt === undefined && deps.now() < issued.exp;
@@ -1233,25 +1276,7 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
         });
         return;
       case "auto-accept": {
-        // The same device, or a rotated one is a stranger to this contact.
-        if (!existing || existing.fp !== r.fp || existing.mbox !== r.mbox) return;
-        if (req.relay !== undefined && existing.relay !== req.relay) {
-          store.upsertContact({ ...existing, relay: req.relay });
-          pushContacts();
-        }
-        if (existing.state === "pending-outgoing") {
-          const next = transition(existing.state, "receive-request");
-          if (next !== "active") return;
-          store.upsertContact({
-            ...existing,
-            state: "active",
-            ...(req.relay === undefined ? {} : { relay: req.relay }),
-          });
-          store.setContactKey(existing.login, r.publicSsh);
-          store.removeOutboxFor(existing.mbox, "contact-request");
-          store.deleteSentNonce(existing.mbox);
-          pushContacts();
-        }
+        if (!existing || !acceptKnown(link, req, existing)) return;
         // Their request spent one of our invites: it cannot be used again.
         if (usable) store.consumeIssuedInvite(req.nonce, deps.now());
         sendOn(link, { t: "contact-accept", nonce: req.nonce, ...relayField() });
@@ -1264,40 +1289,183 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
           if (cards.length >= MAX_CARDS) return;
           if (cards.filter((c) => c.nonce === req.nonce).length >= MAX_CARDS_PER_NONCE) return;
         }
-        store.putPendingRequest({
-          login: normalizeLogin(r.login),
-          displayLogin: r.login,
-          ...(r.name ? { name: r.name } : {}),
-          fp: r.fp,
-          mbox: r.mbox,
-          publicSsh: r.publicSsh,
-          ...(req.relay === undefined ? {} : { relay: req.relay }),
-          nonce: req.nonce,
-          receivedAt: known?.receivedAt ?? deps.now(),
-        });
-        if (existing?.state === "pending-incoming" && req.relay !== undefined) {
-          store.upsertContact({ ...existing, relay: req.relay });
-          pushContacts();
-        }
-        if (!existing) {
-          store.upsertContact({
-            login: normalizeLogin(r.login),
-            displayLogin: r.login,
-            ...(r.name ? { name: r.name } : {}),
-            fp: r.fp,
-            mbox: r.mbox,
-            ...(req.relay === undefined ? {} : { relay: req.relay }),
-            state: "pending-incoming",
-            roles: {},
-            addedAt: deps.now(),
-          });
-          pushContacts();
-        }
-        pushRequests();
-        if (!known) deps.notifyRequest?.(r.login);
+        putCard(req, existing, known);
         return;
       }
     }
+  }
+
+  /** A request from someone already active or asked by us: the same device (a rotated one is a
+   *  stranger to this contact) becomes or stays active. False: nothing to accept. */
+  function acceptKnown(
+    link: PeerLink,
+    req: Extract<Ctl, { t: "contact-request" }>,
+    existing: Contact,
+  ): boolean {
+    const r = req.requester;
+    if (existing.fp !== r.fp || existing.mbox !== r.mbox) return false;
+    if (req.relay !== undefined && existing.relay !== req.relay) {
+      store.upsertContact({ ...existing, relay: req.relay });
+      pushContacts();
+    }
+    if (existing.state === "pending-outgoing") {
+      const next = transition(existing.state, "receive-request");
+      if (next !== "active") return false;
+      store.upsertContact({
+        ...existing,
+        state: "active",
+        ...(req.relay === undefined ? {} : { relay: req.relay }),
+      });
+      store.setContactKey(existing.login, r.publicSsh);
+      store.removeOutboxFor(existing.mbox, "contact-request");
+      store.deleteSentNonce(existing.mbox);
+      pushContacts();
+      promote(link);
+    }
+    return true;
+  }
+
+  /** Stores (or refreshes) a request card waiting for the owner, and its pending contact. */
+  function putCard(
+    req: Extract<Ctl, { t: "contact-request" }>,
+    existing: Contact | undefined,
+    known: PendingRequest | undefined,
+  ): void {
+    const r = req.requester;
+    store.putPendingRequest({
+      login: normalizeLogin(r.login),
+      displayLogin: r.login,
+      ...(r.name ? { name: r.name } : {}),
+      fp: r.fp,
+      mbox: r.mbox,
+      publicSsh: r.publicSsh,
+      ...(req.relay === undefined ? {} : { relay: req.relay }),
+      nonce: req.nonce,
+      receivedAt: known?.receivedAt ?? deps.now(),
+      ...(req.source === "github-card" ? { source: req.source } : {}),
+    });
+    if (existing?.state === "pending-incoming" && req.relay !== undefined) {
+      store.upsertContact({ ...existing, relay: req.relay });
+      pushContacts();
+    }
+    if (!existing) {
+      store.upsertContact({
+        login: normalizeLogin(r.login),
+        displayLogin: r.login,
+        ...(r.name ? { name: r.name } : {}),
+        fp: r.fp,
+        mbox: r.mbox,
+        ...(req.relay === undefined ? {} : { relay: req.relay }),
+        state: "pending-incoming",
+        roles: {},
+        addedAt: deps.now(),
+      });
+      pushContacts();
+    }
+    pushRequests();
+    if (!known) deps.notifyRequest?.(r.login);
+  }
+
+  // ---- card requests ("Let people find me on GitHub", no invite) ----------------------------
+
+  const cardTimes = new Map<string, number[]>();
+  let cardAll: number[] = [];
+  const cardDeclined = new Map<string, number>();
+  /** Card offers and requests per sender (12/hour) and overall (60/hour); counts this one. */
+  function cardBudget(login: string): boolean {
+    const now = deps.now();
+    const id = normalizeLogin(login);
+    const until = cardDeclined.get(id);
+    if (until !== undefined) {
+      if (until > now) return false;
+      cardDeclined.delete(id);
+    }
+    cardAll = cardAll.filter((t) => now - t < CARD_WINDOW_MS);
+    const mine = (cardTimes.get(id) ?? []).filter((t) => now - t < CARD_WINDOW_MS);
+    if (cardAll.length >= CARD_TOTAL || mine.length >= CARD_PER_LOGIN) {
+      cardTimes.set(id, mine);
+      return false;
+    }
+    cardAll.push(now);
+    mine.push(now);
+    cardTimes.delete(id);
+    cardTimes.set(id, mine);
+    if (cardTimes.size > 500) cardTimes.delete(cardTimes.keys().next().value as string);
+    return true;
+  }
+
+  /** A stranger's offer that carries no live invite nonce: allowed only for a card request,
+   *  and only from someone who follows us or whom we follow, checked before we answer (the
+   *  answer carries our IP addresses). Cheap local checks and the budget go first. */
+  async function cardOfferAllowed(login: string): Promise<boolean> {
+    const cards = deps.cards;
+    if (cards?.enabled() !== true) return false;
+    const c = store.contact(login);
+    if (c?.state === "blocked") return false;
+    const self = deps.self();
+    if (!self || normalizeLogin(self.login) === normalizeLogin(login)) return false;
+    // The offer's login is not authenticated yet (its signature is checked after this gate), so
+    // nothing here is charged to that login: anyone could otherwise use up a real follower's
+    // budget, or everyone's. A known answer is free; an unknown one costs a GitHub lookup, and
+    // those are capped overall for a short window. The per-sender budgets are charged in
+    // onCardRequest, on an authenticated link.
+    const until = cardDeclined.get(normalizeLogin(login));
+    if (until !== undefined && until > deps.now()) return false;
+    let ok = cards.relatedCached?.(login);
+    if (ok === undefined) {
+      if (!relationLookupAllowed()) return false;
+      ok = await cards.related(login).catch(() => false);
+    }
+    return ok && cards.enabled() && store.contact(login)?.state !== "blocked";
+  }
+
+  let relationLookups: number[] = [];
+  /** Uncached follow checks made for not-yet-authenticated offers: 20 per 10 minutes. */
+  function relationLookupAllowed(): boolean {
+    const now = deps.now();
+    relationLookups = relationLookups.filter((t) => now - t < RELATION_WINDOW_MS);
+    if (relationLookups.length >= RELATION_LOOKUPS_MAX) return false;
+    relationLookups.push(now);
+    return true;
+  }
+
+  /**
+   * A connect request from our discovery card. Accepted only while "Let people find me" is on,
+   * from a key listed on the requester's GitHub account, and from someone who follows us or
+   * whom we follow. It lands in the Inbox like any request: nothing is shared until approved.
+   */
+  async function onCardRequest(
+    link: PeerLink,
+    req: Extract<Ctl, { t: "contact-request" }>,
+    ownLogin: string,
+  ): Promise<void> {
+    const r = req.requester;
+    if (normalizeLogin(r.login) === normalizeLogin(ownLogin)) return;
+    const existing = store.contact(r.login);
+    if (existing?.state === "blocked") return;
+    // Someone we already know (they asked before, we asked them, or a repeat after our accept
+    // was lost) needs no discovery card any more.
+    if (existing?.state === "active" || existing?.state === "pending-outgoing") {
+      if (!(await keyListed(link, r))) return;
+      if (!acceptKnown(link, req, existing)) return;
+      sendOn(link, { t: "contact-accept", nonce: req.nonce, ...relayField() });
+      return;
+    }
+    if (deps.cards?.enabled() !== true) return;
+    const known = store.pendingRequest(r.login);
+    // A repeat of a request already waiting is not a new one (the sender retries until we answer).
+    if (!known && !cardBudget(r.login)) return;
+    if (!known) {
+      const cards = store.pendingRequests();
+      if (cards.length >= MAX_CARDS) return;
+      if (cards.filter((c) => c.source === "github-card").length >= MAX_CARD_REQUESTS) return;
+    }
+    if (!(await keyListed(link, r))) return;
+    if (!(await deps.cards.related(r.login).catch(() => false))) return;
+    // Switched off while we were asking GitHub.
+    if (deps.cards.enabled() !== true) return;
+    if (store.contact(r.login)?.state === "blocked") return;
+    putCard(req, existing, known);
   }
 
   async function decideOwed(
@@ -1311,6 +1479,10 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
       ...(req.relay === undefined ? {} : { relay: req.relay }),
     });
     store.deletePendingRequest(req.login);
+    if (req.source === "github-card" && reason === "declined") {
+      cardDeclined.set(normalizeLogin(req.login), deps.now() + CARD_DECLINED_MS);
+      if (cardDeclined.size > 500) cardDeclined.delete(cardDeclined.keys().next().value as string);
+    }
     const c = store.contact(req.login);
     if (c?.state === "pending-incoming") store.removeContact(c.login);
     enqueue(req.mbox, { t: "contact-decline", nonce: req.nonce, reason });
@@ -1402,7 +1574,10 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
       strangerOfferAllowed: (nonce, login) => {
         if (store.contact(login)?.state === "blocked") return false;
         const issued = store.issuedInvite(nonce);
-        return issued !== undefined && issued.consumedAt === undefined && deps.now() < issued.exp;
+        if (issued !== undefined && issued.consumedAt === undefined && deps.now() < issued.exp)
+          return true;
+        // No live invite: only a card request may open a link ("Let people find me" on).
+        return cardOfferAllowed(login);
       },
       log: (line) => log(line),
       now: deps.now,
@@ -1584,18 +1759,26 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
     async approve({ login }) {
       const req = store.pendingRequest(login);
       if (!req) throw new Error("No pending request from that person");
-      const issued = store.issuedInvite(req.nonce);
-      if (issued?.consumedAt !== undefined || issued === undefined) {
-        await decideOwed(req, "replay");
-        return;
-      }
-      if (deps.now() >= issued.exp) {
-        await decideOwed(req, "expired");
-        return;
-      }
-      if (!store.consumeIssuedInvite(req.nonce, deps.now())) {
-        await decideOwed(req, "replay");
-        return;
+      if (req.source === "github-card") {
+        // No invite to spend: the owner's approval is the whole consent.
+        if (deps.now() - req.receivedAt > CARD_REQUEST_TTL_MS) {
+          await decideOwed(req, "expired");
+          return;
+        }
+      } else {
+        const issued = store.issuedInvite(req.nonce);
+        if (issued?.consumedAt !== undefined || issued === undefined) {
+          await decideOwed(req, "replay");
+          return;
+        }
+        if (deps.now() >= issued.exp) {
+          await decideOwed(req, "expired");
+          return;
+        }
+        if (!store.consumeIssuedInvite(req.nonce, deps.now())) {
+          await decideOwed(req, "replay");
+          return;
+        }
       }
       const existing = store.contact(req.login);
       const relay = req.relay ?? existing?.relay;
@@ -1642,6 +1825,7 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
           publicSsh: key.publicSsh,
         },
         ...relayField(),
+        ...(invite.source === "github-card" ? { source: invite.source } : {}),
       });
     },
 
@@ -1651,8 +1835,10 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
         enqueue(contact.mbox, { t: "contact-accept", nonce, ...relayField() });
         return true;
       }
-      // Accepting their invite is the approval of their request: spend our nonce.
-      const spent = store.consumeIssuedInvite(card.nonce, deps.now());
+      // Accepting their invite is the approval of their request: spend our nonce (a card
+      // request spent none).
+      const spent =
+        card.source === "github-card" || store.consumeIssuedInvite(card.nonce, deps.now());
       if (!spent) {
         // The invite behind that card was already used or never ours: not an approval.
         store.removeContact(contact.login);

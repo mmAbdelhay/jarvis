@@ -58,6 +58,12 @@ import type { CallEvent, CallOk, CallResult, CallStatus } from "./core/collab-ca
 import type { MediaKinds, ScreenSource } from "./call-media.js";
 import type { AcceptResult, CollabStatus, CollabUpdate } from "./core/collab-service.js";
 import type {
+  DiscoveryEvent,
+  DiscoveryStatus,
+  GithubConnectResult,
+  GithubPeople,
+} from "./core/collab-discovery.js";
+import type {
   CollabNetworkInfo,
   CollabRelayEvent,
   NetworkResult,
@@ -192,6 +198,9 @@ export type IpcChannels = {
   // Settings → Collaboration (beta 2): relay setup progress, the account picker, the Tailscale
   // relay's state and "re-read collab:network". This window only; never the access key.
   "collab:relay": CollabRelayEvent;
+  // "Let people find me on GitHub" and the From GitHub list (beta 2): this window only (the
+  // gist-scope device-flow code rides on it).
+  "collab:github": DiscoveryEvent;
   // Rooms (A1): the room list with per-host status. Forwarded to phones (reliable); never a token.
   "rooms:update": RoomsUpdate;
   // Live co-editing (B4): the whole session state each time. Forwarded to phones (latest);
@@ -1277,6 +1286,18 @@ export type RendererApi = {
   collabSetClientId(input: { clientId: string | null }): Promise<NetworkResult>;
   collabSetGuard(input: { on: boolean }): Promise<NetworkResult>;
   onCollabRelay(cb: (event: CollabRelayEvent) => void): void;
+  /** "Let people find me on GitHub" (beta 2), all desktop-only. */
+  collabDiscovery(): Promise<DiscoveryStatus>;
+  collabSetDiscoverable(input: { on: boolean }): Promise<DiscoveryStatus>;
+  /** Starts the device flow for the gist scope; the code is in the returned status. */
+  collabDiscoveryAllow(): Promise<DiscoveryStatus>;
+  collabDiscoveryCancel(): Promise<DiscoveryStatus>;
+  /** "Update now": re-signs and rewrites the card. */
+  collabDiscoveryUpdate(): Promise<DiscoveryStatus>;
+  /** Followers and following, who is on Jarvis; progress arrives on onCollabGithub. */
+  collabGithubPeople(input?: { refresh?: boolean }): Promise<GithubPeople>;
+  collabGithubConnect(input: { login: string }): Promise<GithubConnectResult>;
+  onCollabGithub(cb: (event: DiscoveryEvent) => void): void;
   /** Rooms (A1). List and messages are readable by a paired phone; join and leave are desktop-only.
    *  Member tokens never appear in any of these. */
   roomsList(): Promise<RoomsUpdate>;

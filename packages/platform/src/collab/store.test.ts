@@ -145,6 +145,64 @@ describe("collab sqlite store", () => {
     s.close();
   });
 
+  it("keeps a pending request's source (v12): a card request, or none for an invite", () => {
+    const s = createSqliteCollabStore(path);
+    const req = {
+      login: "gaber",
+      displayLogin: "GaBer",
+      fp: "fp",
+      mbox: "m",
+      publicSsh: "k",
+      nonce: "n",
+      receivedAt: 1,
+    };
+    s.putPendingRequest({ ...req, source: "github-card" });
+    expect(s.pendingRequest("gaber")?.source).toBe("github-card");
+    s.putPendingRequest(req);
+    expect(s.pendingRequest("gaber")).not.toHaveProperty("source");
+    s.close();
+  });
+
+  it("stores, replaces and deletes github data by prefix (v12)", () => {
+    const s = createSqliteCollabStore(path);
+    s.putGithubData({ key: "card:alice", value: "a", at: 1 });
+    s.putGithubData({ key: "card:a%b", value: "b", at: 2 });
+    s.putGithubData({ key: "self:gist", value: "g", at: 3 });
+    s.putGithubData({ key: "card:alice", value: "a2", at: 4 });
+    expect(s.githubData("card:alice")).toEqual({ key: "card:alice", value: "a2", at: 4 });
+    s.deleteGithubData("card:");
+    expect(s.githubData("card:alice")).toBeUndefined();
+    expect(s.githubData("card:a%b")).toBeUndefined();
+    expect(s.githubData("self:gist")?.value).toBe("g");
+    s.deleteGithubData("");
+    expect(s.githubData("self:gist")).toBeUndefined();
+    s.close();
+  });
+
+  it("migrates a v11 database: pending_requests.source and github_data are added", () => {
+    const first = createSqliteCollabStore(path);
+    first.putPendingRequest({
+      login: "x",
+      displayLogin: "x",
+      fp: "f",
+      mbox: "m",
+      publicSsh: "k",
+      nonce: "n",
+      receivedAt: 1,
+    });
+    first.close();
+    const raw = new DatabaseSync(path);
+    raw.exec("ALTER TABLE pending_requests DROP COLUMN source");
+    raw.exec("DROP TABLE github_data");
+    raw.exec("PRAGMA user_version = 11");
+    raw.close();
+    const s = createSqliteCollabStore(path);
+    expect(s.pendingRequest("x")).not.toHaveProperty("source");
+    s.putGithubData({ key: "k", value: "v", at: 1 });
+    expect(s.githubData("k")?.value).toBe("v");
+    s.close();
+  });
+
   it("migrates a v10 database: the relay columns are added, old rows have none", () => {
     const first = createSqliteCollabStore(path);
     first.upsertContact(contact());
@@ -359,7 +417,7 @@ describe("collab sqlite store", () => {
     expect(s.contact("gaber")?.blockedFrom).toBeUndefined();
     s.close();
     const raw2 = new DatabaseSync(file);
-    expect(raw2.prepare("PRAGMA user_version").get()).toEqual({ user_version: 11 });
+    expect(raw2.prepare("PRAGMA user_version").get()).toEqual({ user_version: 12 });
     raw2.close();
   });
 
@@ -749,7 +807,7 @@ describe("collab sqlite store", () => {
         expect(s.callPref("dnd")).toBe("1");
         s.close();
         const again = new DatabaseSync(file);
-        expect(again.prepare("PRAGMA user_version").get()).toEqual({ user_version: 11 });
+        expect(again.prepare("PRAGMA user_version").get()).toEqual({ user_version: 12 });
         again.close();
       });
     }
@@ -897,7 +955,7 @@ describe("collab sqlite store", () => {
       raw.close();
       createSqliteCollabStore(file).close();
       const again = new DatabaseSync(file);
-      expect(again.prepare("PRAGMA user_version").get()).toEqual({ user_version: 11 });
+      expect(again.prepare("PRAGMA user_version").get()).toEqual({ user_version: 12 });
       again.close();
     });
 
@@ -911,7 +969,7 @@ describe("collab sqlite store", () => {
           direction TEXT NOT NULL, peer TEXT NOT NULL, members TEXT NOT NULL,
           kind TEXT NOT NULL, outcome TEXT NOT NULL,
           startedAt INTEGER NOT NULL, endedAt INTEGER NOT NULL);
-        PRAGMA user_version = 12;
+        PRAGMA user_version = 13;
       `);
       raw.close();
       createSqliteCollabStore(file).close();
@@ -922,7 +980,7 @@ describe("collab sqlite store", () => {
         .filter((c) => c.pk > 0)
         .map((c) => c.name);
       expect(pk).toEqual(["call"]);
-      expect(again.prepare("PRAGMA user_version").get()).toEqual({ user_version: 12 });
+      expect(again.prepare("PRAGMA user_version").get()).toEqual({ user_version: 13 });
       again.close();
     });
 
@@ -944,7 +1002,7 @@ describe("collab sqlite store", () => {
       expect(s.unreadCount(CONV, "alice")).toBe(1);
       s.close();
       const again = new DatabaseSync(file);
-      expect(again.prepare("PRAGMA user_version").get()).toEqual({ user_version: 11 });
+      expect(again.prepare("PRAGMA user_version").get()).toEqual({ user_version: 12 });
       again.close();
     });
   });

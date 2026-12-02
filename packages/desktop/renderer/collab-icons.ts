@@ -109,6 +109,7 @@ const ICONS = {
       ),
     ],
   },
+  info: { shapes: [["circle", { cx: "12", cy: "12", r: "9" }], p("M12 8h.01M11 12h1v4h1")] },
   minimize: { shapes: [p("M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7")] },
   maximize: { shapes: [p("M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7")] },
 } as const satisfies Record<string, Def>;

@@ -175,7 +175,8 @@ What Collaboration keeps on this machine, and what it sends out:
   `collab.iceLoopbackOnly: true` restricts WebRTC candidates to 127.0.0.1 so two test daemons on one machine can
   connect; it only narrows what this machine offers and is never needed in normal use.
 - **Sent to GitHub**: the device-flow sign-in (client id and the
-  `read:user write:ssh_signing_key` scopes), a request for your profile, the
+  `read:user write:ssh_signing_key` scopes; `gist` too, only when you turn on "Let people
+  find me on GitHub"), a request for your profile, the
   *public* half of the device key uploaded as an SSH signing key titled
   `Jarvis <hostname> <8 chars>` (the machine hostname in that title is publicly
   visible at `/users/<login>/ssh_signing_keys`), and lookups of other people's public signing
@@ -208,7 +209,9 @@ The rendezvous relay (yours or whoever's you configure in
 
 A stranger cannot get your IP addresses by asking: your Jarvis answers an offer
 from someone who is not a contact only if it carries the nonce of one of your
-live (unused, unexpired) invites, and only then looks them up on GitHub. With no
+live (unused, unexpired) invites, and only then looks them up on GitHub. (With
+"Let people find me on GitHub" on, an offer may instead come from someone who
+follows you or whom you follow; see "Connect from GitHub" below.) With no
 outstanding invite, every stranger offer is dropped without a reply. Anyone you
 gave an invite to can, until it is used or expires, make your Jarvis answer
 once, so treat an invite link as something to hand to the intended person.
@@ -254,6 +257,51 @@ reaches a contact through the contact's relay. What is checked:
   main Jarvis window is unrestricted so calls work.
 - **A paired phone** can see your home relay URL in `collab:status`.
 - **Avatar photos** are fetched from an allowlist of GitHub hosts only.
+
+### Connect from GitHub (discovery card)
+
+"Let people find me on GitHub" (`collab.discoverable`, off by default) lets your GitHub
+followers and the people you follow send you a connect request without an invite.
+
+- **What the card publishes.** A public gist on your account (description "Jarvis card")
+  with one file, `jarvis-card.json`: your login, device key fingerprint, mailbox id (a hash
+  of your public key, already public on GitHub), your home relay URL and the time it was
+  signed, signed by the device key under its own domain (`jarvis-card-v1`), so an invite
+  signature can never pass as a card or back. The gist is **public**: anyone can read it,
+  including your relay address. No projects, contacts, messages or token. It is deleted when
+  the setting is turned off and on sign-out (best effort: if GitHub cannot be reached, it is
+  replaced or deleted on the next sign-in as the same account).
+- **The `gist` scope.** Writing a gist needs the OAuth `gist` scope, which also lets the
+  token read and write your other gists. Jarvis asks for it only when you turn the setting
+  on (a second device flow), never at sign-in, and checks the approval was given by the same
+  GitHub account before using the new token. The token stays in `github-token.json` (0600)
+  and is sent only to GitHub's API.
+- **Checking someone's card.** A card is read through GitHub's API (never another host),
+  must be in a gist that login owns, name that login, carry a valid relay URL, be at most
+  30 days old, and verify against a signing key GitHub lists for that login, exactly like an
+  invite. It is checked again when you press Connect. A card's relay is used like an
+  invite's: only for the person you chose to connect to (it may be `ws://`).
+- **Who can send you a card request.** Only while your setting is on, from a key listed on
+  the sender's GitHub account, and from someone who follows you or whom you follow (asked
+  of GitHub and cached: yes for a day, no for an hour). The relationship is checked before
+  your Jarvis answers the WebRTC offer, so a stranger does not learn your IP addresses; it
+  is checked again when the request arrives. Anyone can follow anyone on GitHub, so this
+  gate means "people who follow me", not "people I know": such a request still lands in
+  your Inbox and needs your approval, and nothing is shared before that. Card requests are
+  rate limited (12 an hour per sender, 60 an hour in total, counted only once the sender's
+  key has authenticated the link, so a forged login cannot use up someone else's budget);
+  follow lookups for offers whose answer is not cached are capped at 20 per 10 minutes; at most 10 card
+  requests wait at once, a declined sender is ignored for 24 hours, and an unanswered
+  request lapses after 7 days. With the setting on, any GitHub login can make your Jarvis
+  run a rate-limited key and follow lookup on GitHub; with it off, an offer without a live
+  invite nonce is dropped as before.
+- **Lookups.** Listing who is on Jarvis reads your followers and following (up to 500 of
+  each), each person's public gist list, their card and signing keys, with your token (the
+  authenticated rate limit), at most 4 at a time; it stops early, leaving headroom for
+  contact key checks, when GitHub's rate limit runs low. Results are cached in `collab.db`
+  for 24 hours and cleared on sign-out.
+- **Phones.** These channels and their push feed (which carries the `gist` device-flow
+  code) are desktop-only.
 
 ### Rooms (partyline) between contacts
 

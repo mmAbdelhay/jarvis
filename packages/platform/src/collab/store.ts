@@ -5,7 +5,7 @@ import { type Contact, type ContactState, normalizeLogin, type Role } from "@jar
 
 // Bumped whenever a table shape changes; each bump adds a migration branch
 // in migrate() instead of dropping tables.
-const SCHEMA_VERSION = 11;
+const SCHEMA_VERSION = 12;
 
 export type IssuedInvite = {
   nonce: string;
@@ -36,9 +36,15 @@ export type PendingRequest = {
   publicSsh: string;
   /** The requester's home relay, when the request carried a valid one. */
   relay?: string;
+  /** Invite requests carry our invite's nonce. A "github-card" request (beta 2, "Let people find
+   *  me on GitHub") has no invite: its nonce is the requester's own correlation id. */
   nonce: string;
   receivedAt: number;
+  source?: "github-card";
 };
+
+/** One "Let people find me on GitHub" record (schema v12): a cached lookup or our own gist. */
+export type GithubDataRow = { key: string; value: string; at: number };
 
 export type PartylineMemberRow = {
   team: string;
@@ -265,6 +271,11 @@ export type CollabStore = {
   /** A call preference (schema v9), e.g. "dnd". */
   callPref(key: string): string | undefined;
   setCallPref(key: string, value: string): void;
+  /** "Let people find me on GitHub" (v12): cached follower lists and cards, and our gist id. */
+  githubData(key: string): GithubDataRow | undefined;
+  putGithubData(row: GithubDataRow): void;
+  /** Deletes every row whose key starts with `prefix` ("" deletes them all). */
+  deleteGithubData(prefix: string): void;
   close(): void;
 };
 
@@ -287,17 +298,19 @@ type InviteRow = {
   consumedAt: number | null;
 };
 
-type PendingDbRow = Omit<PendingRequest, "name" | "relay"> & {
+type PendingDbRow = Omit<PendingRequest, "name" | "relay" | "source"> & {
   name: string | null;
   relay: string | null;
+  source?: string | null;
 };
 
 function toRequest(r: PendingDbRow): PendingRequest {
-  const { name, relay, ...rest } = r;
+  const { name, relay, source, ...rest } = r;
   return {
     ...rest,
     ...(name === null ? {} : { name }),
     ...(relay === null || relay === undefined ? {} : { relay }),
+    ...(source === "github-card" ? { source } : {}),
   };
 }
 
@@ -342,7 +355,17 @@ const LATE_COLUMNS: readonly [table: string, column: string, ddl: string][] = [
   // v11 (beta 2): a contact's home relay, and the relay a pending request carried.
   ["contacts", "relay", "relay TEXT"],
   ["pending_requests", "relay", "relay TEXT"],
+  // v12: where a pending request came from (null: an invite; "github-card": a discovery card).
+  ["pending_requests", "source", "source TEXT"],
 ];
+
+const GITHUB_DATA_DDL = `
+  CREATE TABLE IF NOT EXISTS github_data (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    at INTEGER NOT NULL
+  );
+`;
 
 /** Add any LATE_COLUMNS a table lacks (an early build at the current version may miss them). */
 function repairColumns(db: DatabaseSync): void {
@@ -414,6 +437,7 @@ function migrate(db: DatabaseSync): void {
   const version = row?.user_version ?? 0;
   if (version >= SCHEMA_VERSION) {
     repairColumns(db);
+    if (version === SCHEMA_VERSION) db.exec(GITHUB_DATA_DDL);
     // An early build at this version may have keyed call_history by `call` alone. A newer
     // build's database (version above ours) is never rebuilt: its key is its own.
     if (version > SCHEMA_VERSION || !hasTable(db, "call_history")) return;
@@ -630,6 +654,11 @@ function migrate(db: DatabaseSync): void {
     // v10: contacts.blockedFrom (added by repairColumns).
     // v11: contacts.relay and pending_requests.relay (added by repairColumns); old rows get none.
     if (version < 11) repairColumns(db);
+    // v12: pending_requests.source (repairColumns) and the github_data table.
+    if (version < 12) {
+      repairColumns(db);
+      db.exec(GITHUB_DATA_DDL);
+    }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     db.exec("COMMIT");
   } catch (error) {
@@ -834,13 +863,13 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
     },
     putPendingRequest(r) {
       db.prepare(
-        `INSERT INTO pending_requests (login, displayLogin, name, fp, mbox, publicSsh, relay, nonce, receivedAt)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO pending_requests (login, displayLogin, name, fp, mbox, publicSsh, relay, nonce, receivedAt, source)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(login) DO UPDATE SET
            displayLogin = excluded.displayLogin, name = excluded.name, fp = excluded.fp,
            mbox = excluded.mbox, publicSsh = excluded.publicSsh, relay = excluded.relay,
            nonce = excluded.nonce,
-           receivedAt = excluded.receivedAt`,
+           receivedAt = excluded.receivedAt, source = excluded.source`,
       ).run(
         normalizeLogin(r.login),
         r.displayLogin,
@@ -851,6 +880,7 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
         r.relay ?? null,
         r.nonce,
         r.receivedAt,
+        r.source ?? null,
       );
     },
     deletePendingRequest(login) {
@@ -1240,6 +1270,20 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
       db.prepare(
         "INSERT INTO call_prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
       ).run(key, value);
+    },
+    githubData(key) {
+      return db.prepare("SELECT key, value, at FROM github_data WHERE key = ?").get(key) as
+        | GithubDataRow
+        | undefined;
+    },
+    putGithubData(row) {
+      db.prepare(
+        "INSERT INTO github_data (key, value, at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, at = excluded.at",
+      ).run(row.key, row.value, row.at);
+    },
+    deleteGithubData(prefix) {
+      // substr, not LIKE: a key may hold % or _.
+      db.prepare("DELETE FROM github_data WHERE substr(key, 1, ?) = ?").run(prefix.length, prefix);
     },
     close() {
       db.close();

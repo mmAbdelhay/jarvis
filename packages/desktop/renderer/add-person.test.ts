@@ -26,6 +26,16 @@ function build(over: Record<string, unknown> = {}) {
       ok: true as const,
       contact: { login: "alice", state: "pending-outgoing" },
     })),
+    collabGithubPeople: vi.fn(async () => ({
+      state: "ready",
+      people: [],
+      followers: 0,
+      following: 0,
+      checked: 0,
+      total: 0,
+    })),
+    collabGithubConnect: vi.fn(),
+    onCollabGithub: vi.fn(),
     ...over,
   };
   return api;
@@ -87,7 +97,7 @@ describe("Add person", () => {
     await flush();
     expect(api.collabCreateInvite).not.toHaveBeenCalled();
     expect(dialog().querySelector(".addp-link")?.textContent).toBe("");
-    (dialog().querySelectorAll('[role="radio"]')[0] as HTMLElement).click();
+    (dialog().querySelectorAll('.addp-seg [role="radio"]')[0] as HTMLElement).click();
     ap.close();
     ap.open("paste");
     await flush();
@@ -103,7 +113,7 @@ describe("Add person", () => {
     expect(api.collabCreateInvite).toHaveBeenCalledWith({ ttlDays: 7 });
     expect(dialog().querySelector(".addp-link")?.textContent).toBe("jarvis://invite/me#abc");
     expect(text()).toContain("Signed with your device key · expires");
-    const radios = [...dialog().querySelectorAll('[role="radio"]')];
+    const radios = [...dialog().querySelectorAll('.addp-seg [role="radio"]')];
     expect(radios.map((r) => r.textContent)).toEqual(["1 hour", "24 hours", "7 days"]);
     expect(radios[2]?.getAttribute("aria-checked")).toBe("true");
   });
@@ -132,7 +142,7 @@ describe("Add person", () => {
     const api = build();
     mountTracked(api).open();
     await flush();
-    const radios = () => [...dialog().querySelectorAll<HTMLElement>('[role="radio"]')];
+    const radios = () => [...dialog().querySelectorAll<HTMLElement>('.addp-seg [role="radio"]')];
     radios()[0]?.click();
     await makeLink();
     expect(api.collabCreateInvite).toHaveBeenLastCalledWith({ ttlDays: 1 / 24 });

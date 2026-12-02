@@ -62,9 +62,11 @@ export type PeerLinksDeps = {
   /**
    * A non-contact's offer must carry the nonce of an invite we issued. True only
    * for an unconsumed, unexpired one. Checked before any GitHub lookup or answer,
-   * so with no outstanding invite every stranger offer is dropped for free.
+   * so with no outstanding invite every stranger offer is dropped for free. It may
+   * answer later (a discovery-card request asks GitHub whether the sender follows us
+   * or we follow them before we answer, so our addresses go to no one else).
    */
-  strangerOfferAllowed(nonce: string, login: string): boolean;
+  strangerOfferAllowed(nonce: string, login: string): boolean | Promise<boolean>;
   now(): number;
   /** Diagnostics; rate limited here. Never carries keys or tokens. */
   log?(line: string): void;
@@ -737,7 +739,8 @@ export function createPeerLinks(deps: PeerLinksDeps): PeerLinks {
     } else if (env.kind === "offer") {
       // Before any GitHub lookup: a stranger must present a live invite nonce.
       const nonce = env.body.nonce;
-      if (typeof nonce !== "string" || !deps.strangerOfferAllowed(nonce, env.from.login)) return;
+      if (typeof nonce !== "string") return;
+      if (!(await deps.strangerOfferAllowed(nonce, env.from.login))) return;
       const found = await lookupStranger(env.from.login);
       if (found === undefined) return;
       keys = found.keys;

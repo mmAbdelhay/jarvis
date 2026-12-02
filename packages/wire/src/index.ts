@@ -11,6 +11,7 @@ export * from "./voice.js";
 export * from "./workspace-views.js";
 export * from "./transcript.js";
 export * from "./invite.js";
+export * from "./card.js";
 export * from "./collab-signal.js";
 export * from "./attach-upload.js";
 export * from "./claude-view.js";
