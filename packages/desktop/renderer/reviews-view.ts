@@ -276,6 +276,13 @@ export function initReviews(deps: ReviewsViewDeps): ReviewsView {
     const total = items.reduce((sum, item) => sum + item.queued, 0);
     badge.hidden = total === 0;
     badge.textContent = total === 0 ? "" : String(total);
+    // The tile's aria-label is its name; the pill's number joins it there,
+    // since an aria-label hides the tile's own text from a screen reader.
+    const tile = badge.closest("button");
+    const label = tile?.querySelector(".nav-label")?.textContent ?? "";
+    if (tile !== null && tile !== undefined && label !== "") {
+      tile.setAttribute("aria-label", total === 0 ? label : `${label} (${total})`);
+    }
   }
 
   function renderStatus(): void {

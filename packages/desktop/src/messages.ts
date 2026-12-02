@@ -2089,6 +2089,10 @@ export const MESSAGES = {
   navChanges: (language: "ar" | "en"): string => (language === "ar" ? "التغييرات" : "Changes"),
   navSession: (language: "ar" | "en"): string => (language === "ar" ? "الجلسة" : "Session"),
   navPeople: (language: "ar" | "en"): string => (language === "ar" ? "الأشخاص" : "People"),
+  navReviews: (language: "ar" | "en"): string => (language === "ar" ? "المراجعات" : "Reviews"),
+  navWorkspace: (language: "ar" | "en"): string =>
+    language === "ar" ? "مساحة العمل" : "Workspace",
+  navSettings: (language: "ar" | "en"): string => (language === "ar" ? "الإعدادات" : "Settings"),
   // Top bar: inbox bell, my status and the online-contacts stack.
   inboxButtonLabel: (count: number, language: "ar" | "en"): string =>
     count === 0

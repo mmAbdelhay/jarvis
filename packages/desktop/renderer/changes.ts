@@ -302,6 +302,17 @@ async function renderDiff(view: ChangesView): Promise<void> {
   body.replaceChildren(mode === "side" ? renderSideBySide(diff) : renderUnified(diff));
 }
 
+/** Writes a nav tile's label, accessible name and tooltip. A tile without
+ *  its label span (a test's bare button) takes the word as its text. */
+export function setNavLabel(tile: HTMLElement | null, label: string): void {
+  if (tile === null) return;
+  const span = tile.querySelector(".nav-label");
+  if (span !== null) span.textContent = label;
+  else tile.textContent = label;
+  tile.setAttribute("aria-label", label);
+  tile.title = label;
+}
+
 // I2: the Changes view's static English chrome — index.html has no language
 // signal of its own, so this fills in the real (Arabic-primary) text at
 // startup rather than shipping the placeholder English markup as the
@@ -309,14 +320,20 @@ async function renderDiff(view: ChangesView): Promise<void> {
 // wireCommitBar below: app.test.ts's minimal DOM harness doesn't lay down
 // all of this markup, and a missing decorative label there must not throw.
 export function applyStaticChrome(): void {
-  const navDashboard = document.getElementById("nav-dashboard");
-  if (navDashboard !== null) navDashboard.textContent = MESSAGES.navDashboard(PRIMARY_LANGUAGE);
-  const navChanges = document.getElementById("nav-changes");
-  if (navChanges !== null) navChanges.textContent = MESSAGES.navChanges(PRIMARY_LANGUAGE);
-  const navPeople = document.getElementById("nav-people");
-  if (navPeople !== null) navPeople.textContent = MESSAGES.navPeople(PRIMARY_LANGUAGE);
-  const navSession = document.getElementById("nav-session");
-  if (navSession !== null) navSession.textContent = MESSAGES.navSession(PRIMARY_LANGUAGE);
+  // The nav tiles: an icon, then a label span. Only the span is written, so
+  // the icon stays; the same word is the tile's accessible name and tooltip,
+  // which is all that is left once topbar-fit.ts hides the labels.
+  for (const [id, label] of [
+    ["nav-dashboard", MESSAGES.navDashboard(PRIMARY_LANGUAGE)],
+    ["nav-people", MESSAGES.navPeople(PRIMARY_LANGUAGE)],
+    ["nav-changes", MESSAGES.navChanges(PRIMARY_LANGUAGE)],
+    ["nav-reviews", MESSAGES.navReviews(PRIMARY_LANGUAGE)],
+    ["nav-session", MESSAGES.navSession(PRIMARY_LANGUAGE)],
+    ["nav-workspace", MESSAGES.navWorkspace(PRIMARY_LANGUAGE)],
+    ["nav-settings", MESSAGES.navSettings(PRIMARY_LANGUAGE)],
+  ] as const) {
+    setNavLabel(document.getElementById(id), label);
+  }
   const sessionTitle = document.getElementById("session-title");
   if (sessionTitle !== null) sessionTitle.textContent = MESSAGES.navSession(PRIMARY_LANGUAGE);
 

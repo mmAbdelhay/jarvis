@@ -57,8 +57,7 @@ import { initKeepAwake } from "./keep-awake.js";
 import { initScreenshotButton } from "./screenshot-button.js";
 import { initMachineSwitcher } from "./machine-switcher.js";
 import { initBattery, topbarDate } from "./topbar-status.js";
-import { initTopbarFit } from "./topbar-fit.js";
-import { initStatusbar } from "./statusbar.js";
+import { initStatusbar, initTopbar } from "./statusbar.js";
 import { onAgentProgress, progressForSession, refreshAgentProgress } from "./agent-progress.js";
 import { initWorkspaceMenu } from "./workspace-menu.js";
 import { initOffice, type Office } from "./office-view.js";
@@ -776,7 +775,7 @@ function wireNav(): void {
     },
   }).catch(() => undefined);
   void initBattery(navigator as Parameters<typeof initBattery>[0]).catch(() => undefined);
-  initTopbarFit(document.querySelector<HTMLElement>(".topbar"));
+  initTopbar(document.querySelector<HTMLElement>(".topbar"));
   initStatusbar(document.getElementById("statusbar"));
   // An agent pane's to-do count moved: the running pill's tip says it (only
   // the tip; the orbs are the sessions' and stay as they are).

@@ -16,16 +16,31 @@ export function initStatusbar(
 ): void {
   if (bar === null) return;
   initTopbarFit(bar, STATUSBAR_COLLAPSE_ORDER);
-  if (typeof ResizeObserver !== "undefined") {
-    let lastHeight: number | undefined;
-    new ResizeObserver(() => {
-      const height = bar.getBoundingClientRect().height;
-      if (height === lastHeight) return;
-      lastHeight = height;
-      report();
-    }).observe(bar);
-  }
+  reportOnHeightChange(bar, report);
   // After the first layout with the bar in it.
   if (typeof requestAnimationFrame !== "undefined") requestAnimationFrame(() => report());
   else report();
+}
+
+/** The top bar: fitted to the window, and — since the hosted view starts at
+ *  its bottom edge — the workspace bounds re-reported whenever its height
+ *  changes (the icon tiles made it 58 px; page full screen hides it). */
+export function initTopbar(
+  bar: HTMLElement | null,
+  report: () => void = reportWorkspaceBounds,
+): void {
+  if (bar === null) return;
+  initTopbarFit(bar);
+  reportOnHeightChange(bar, report);
+}
+
+function reportOnHeightChange(bar: HTMLElement, report: () => void): void {
+  if (typeof ResizeObserver === "undefined") return;
+  let lastHeight: number | undefined;
+  new ResizeObserver(() => {
+    const height = bar.getBoundingClientRect().height;
+    if (height === lastHeight) return;
+    lastHeight = height;
+    report();
+  }).observe(bar);
 }

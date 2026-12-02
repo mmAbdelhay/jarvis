@@ -5,7 +5,7 @@
 // (views.ts), since a native view would paint over the menu's lower rows.
 //
 // All text goes in through textContent; the raised-hands count shows on the
-// Office item and as a small count on the chevron.
+// Office item and as the pill on the Workspace tile (#nav-office-dot).
 
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
 import { setWorkspaceMenuOpen } from "./views.js";
@@ -44,11 +44,14 @@ export function initWorkspaceMenu(deps: WorkspaceMenuDeps): WorkspaceMenu | unde
   let hands = 0;
 
   // The static labels: index.html carries the English defaults.
+  // Each item is an icon then its label span, so only the span is written.
   more.setAttribute("aria-label", MESSAGES.officeMoreLabel(L));
+  more.title = MESSAGES.officeMoreLabel(L);
   menu.setAttribute("aria-label", MESSAGES.officeMenuLabel(L));
-  if (tabsItem.firstChild !== null) tabsItem.firstChild.textContent = MESSAGES.officeMenuTabs(L);
-  if (officeItem.firstChild !== null)
-    officeItem.firstChild.textContent = MESSAGES.officeMenuOffice(L);
+  const tabsLabel = tabsItem.querySelector(".nav-menu-label");
+  if (tabsLabel !== null) tabsLabel.textContent = MESSAGES.officeMenuTabs(L);
+  const officeLabel = officeItem.querySelector(".nav-menu-label");
+  if (officeLabel !== null) officeLabel.textContent = MESSAGES.officeMenuOffice(L);
 
   function isOpen(): boolean {
     return !menu.hidden;

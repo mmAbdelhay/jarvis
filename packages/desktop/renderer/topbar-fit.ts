@@ -2,15 +2,18 @@
 // wider than the window used to be clipped off the inline-end edge — the
 // last buttons first. Fixed container-query breakpoints guessed at the
 // width; this measures it instead: show everything, then hide the least
-// important pieces one at a time until the bar fits. The nav, the avatar,
+// important pieces one at a time until the bar fits. The nav's tiles, the avatar,
 // the clock's time and the Screenshot/Keep awake buttons are never in a
 // list, so they always stay.
 
 /** The topbar, hidden first to last. Since the machine facts moved to the
- *  status bar (beta 2) it holds the nav and people: the wordmark gives way
- *  first, then the "N online" count, then the faces — so the bell, History
- *  and my avatar at the end are never clipped. */
+ *  status bar (beta 2) it holds the nav and people. The nav tiles' labels go
+ *  first — each tile keeps its icon, and its name stays as the aria-label and
+ *  tooltip, so nothing is lost but width — then the wordmark, then the "N
+ *  online" count, then the faces — so the bell, History and my avatar at the
+ *  end are never clipped. */
 export const TOPBAR_COLLAPSE_ORDER: readonly string[] = [
+  ".nav-label",
   ".brand",
   ".presence-more",
   "#presence-stack",

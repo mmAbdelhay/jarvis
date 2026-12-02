@@ -67,7 +67,9 @@
   --disabled-dot: #3a4152;
   /* Modal scrim and shadow (Add person dialog, Inbox). */
   --scrim: rgba(7, 9, 14, 0.72);
-  --topbar-h: 48px;
+  --topbar-h: 58px;
+  /* Text on a solid --accent fill (the nav tiles' count pills). */
+  --on-accent: var(--ground);
   --shadow-modal: 0 24px 64px rgba(0, 0, 0, 0.5);
   /* Avatar tints (design/collab/Components.dc.html): identity, never state. */
   --tint-0-bg: #173a31;
@@ -5240,8 +5242,8 @@
    sit last: legacy component states keep their behaviour and inherit the new
    visual language from this layer. */
 .topbar {
-  height: 48px;
-  min-height: 48px;
+  height: 58px;
+  min-height: 58px;
   gap: 0;
   padding-inline: 20px 16px;
   border-color: var(--hairline);
@@ -5249,19 +5251,51 @@
   white-space: nowrap;
 }
 .brand { margin-inline-end: 16px; font-size: 14px; font-weight: 700; letter-spacing: .24em; }
-.nav { align-self: stretch; gap: 2px; }
+/* The nav: icon tiles, an icon over a small label (design/collab/beta2/
+   nav-icons.html, option C). The selected tile is the one accent in the bar;
+   a count is a small pill at the tile's top end corner. */
+.nav { align-self: center; align-items: center; gap: 2px; }
 .nav-btn {
-  align-self: stretch;
-  padding-inline: 10px;
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-width: 70px;
+  height: 46px;
+  padding: 0 8px;
   border: 0;
-  border-block-end: 2px solid transparent;
-  border-radius: 0;
+  border-radius: 10px;
   background: transparent;
   color: var(--text-muted);
   font: 600 13px var(--font-ui);
 }
-.nav-btn:hover { background: transparent; color: var(--text); }
-.nav-btn--on { background: transparent; color: var(--text); border-block-end-color: var(--accent); }
+.nav-btn:hover { background: var(--surface-alt); color: var(--text-secondary); }
+.nav-btn--on,
+.nav-btn--on:hover { background: var(--accent-quiet); color: var(--accent-text); }
+.nav-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.nav-ico { flex: none; width: 18px; height: 18px; }
+.nav-label { font-size: 10.5px; font-weight: 600; line-height: 13px; }
+/* Labels hidden (topbar-fit.ts, a narrow window): icon-only tiles, narrower. */
+.nav:has(.nav-label.topbar-collapsed) .nav-btn { min-width: 44px; padding: 0 6px; }
+.nav .nav-count {
+  position: absolute;
+  top: 3px;
+  inset-inline-end: 10px;
+  min-width: 15px;
+  margin: 0;
+  padding: 0 5px;
+  border-radius: 8px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 15px;
+  text-align: center;
+  pointer-events: none;
+}
+.nav .nav-dot { position: absolute; top: 6px; inset-inline-end: 14px; margin: 0; }
 .status-group { margin-inline-start: auto; padding-inline-start: 16px; display: flex; align-items: center; gap: 12px; color: var(--text-secondary); font-size: 12px; }
 .pill { display: flex; align-items: center; gap: 7px; min-height: 0; padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--text-secondary); font: 12px var(--font-ui); }
 .pill:hover { border: 0; background: transparent; }
@@ -5823,7 +5857,7 @@ textarea.collab-control { resize: vertical; }
 
 /* ---- Add person dialog (design/collab/Add-Person.dc.html) ---- */
 /* No display on the base rule: `:not([hidden])` keeps the UA [hidden] rule in charge. */
-.addp-scrim { position: fixed; inset: 48px 0 0 0; z-index: 60; background: var(--scrim); align-items: flex-start; justify-content: center; padding-top: 72px; overflow-y: auto; }
+.addp-scrim { position: fixed; inset: var(--topbar-h) 0 0 0; z-index: 60; background: var(--scrim); align-items: flex-start; justify-content: center; padding-top: 72px; overflow-y: auto; }
 .addp-scrim:not([hidden]) { display: flex; }
 .addp { width: 880px; max-width: calc(100% - 32px); background: var(--surface-alt); border-radius: var(--r-panel); box-shadow: var(--shadow-modal); overflow: hidden; }
 .addp:focus { outline: none; }
@@ -5866,7 +5900,7 @@ textarea.collab-control { resize: vertical; }
 @media (max-width: 760px) { .addp-body { grid-template-columns: minmax(0, 1fr); } }
 
 /* ---- Inbox sheet (design/collab/Inbox.dc.html) ---- */
-.inbox-sheet { position: fixed; inset: 48px 0 0 0; z-index: 55; background: var(--ground); }
+.inbox-sheet { position: fixed; inset: var(--topbar-h) 0 0 0; z-index: 55; background: var(--ground); }
 .inbox-sheet:not([hidden]) { display: block; }
 .inbox-panel { height: 100%; display: grid; grid-template-columns: 420px minmax(0, 1fr); min-height: 0; }
 .inbox-panel:focus { outline: none; }
@@ -6979,9 +7013,34 @@ textarea.collab-control { resize: vertical; }
 
 /* The Workspace split control (workspace-menu.ts): the button, its chevron
    and the Tabs | Office menu, which sits outside the topbar (it clips). */
-.nav-split { display: flex; align-self: stretch; align-items: stretch; -webkit-app-region: no-drag; }
-.nav-btn--more { display: inline-flex; align-items: center; gap: 2px; padding-inline: 4px 8px; }
-.nav-btn--more .nav-count { margin-inline-start: 2px; }
+/* The Workspace tile is the pair: the button (icon over "Workspace") and the
+   chevron beside its label; the pair wears the hover and the selected fill,
+   and the Office count is its pill. */
+.nav-split {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  height: 46px;
+  border-radius: 10px;
+  color: var(--text-muted);
+  -webkit-app-region: no-drag;
+}
+.nav-split:hover { background: var(--surface-alt); }
+.nav-split:has(.nav-btn--on) { background: var(--accent-quiet); }
+.nav-split .nav-btn,
+.nav-split .nav-btn:hover { background: transparent; }
+.nav-split .nav-btn:hover { color: var(--text-secondary); }
+.nav-split:has(.nav-btn--on) .nav-btn { color: var(--accent-text); }
+.nav-split #nav-workspace { min-width: 66px; padding-inline-end: 0; }
+.nav-btn--more {
+  min-width: 0;
+  width: 18px;
+  justify-content: flex-end;
+  padding: 0;
+  padding-inline-end: 6px;
+  padding-block-end: 11px;
+}
+.nav:has(.nav-label.topbar-collapsed) .nav-btn--more { min-width: 0; padding-block-end: 0; justify-content: center; }
 .nav-menu {
   position: fixed;
   z-index: 60;
@@ -7009,7 +7068,18 @@ textarea.collab-control { resize: vertical; }
   text-align: start;
   cursor: pointer;
 }
-.nav-menu-item .nav-count { margin-inline-start: auto; }
+.nav-menu-item { gap: 10px; }
+.nav-menu-item .nav-ico { color: var(--text-secondary); }
+.nav-menu-item .nav-count {
+  margin-inline-start: auto;
+  padding: 0 5px;
+  border-radius: 8px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 15px;
+}
 .nav-menu-item:hover,
 .nav-menu-item:focus-visible { background: var(--selected); }
 .nav-menu-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }

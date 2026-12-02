@@ -82,7 +82,10 @@ export function showView(name: ViewName): void {
     if (candidate === name) on.add(id);
   }
   for (const id of new Set(Object.values(NAV))) {
-    document.getElementById(id)?.classList.toggle("nav-btn--on", on.has(id));
+    const tile = document.getElementById(id);
+    tile?.classList.toggle("nav-btn--on", on.has(id));
+    if (on.has(id)) tile?.setAttribute("aria-current", "page");
+    else tile?.removeAttribute("aria-current");
   }
 
   syncHostedView();
