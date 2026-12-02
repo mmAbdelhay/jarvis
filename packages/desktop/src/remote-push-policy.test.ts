@@ -20,6 +20,7 @@ const DESKTOP_ONLY = new Set([
   "workspace:tabPlans",
   "remote:update",
   "collab:relay",
+  "collab:github",
   "update:state",
   "machine:state",
   "office:changed",

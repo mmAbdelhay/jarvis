@@ -423,6 +423,15 @@ export const INVOKE_CHANNELS = {
   collabTestRelay: "collab:testRelay",
   collabSetClientId: "collab:setClientId",
   collabSetGuard: "collab:setGuard",
+  // Beta 2: "Let people find me on GitHub" and Add person → From GitHub. All desktop-only: they
+  // publish a card on the owner's GitHub account and carry the gist-scope device-flow code.
+  collabDiscovery: "collab:discovery",
+  collabSetDiscoverable: "collab:setDiscoverable",
+  collabDiscoveryAllow: "collab:discoveryAllow",
+  collabDiscoveryCancel: "collab:discoveryCancel",
+  collabDiscoveryUpdate: "collab:discoveryUpdate",
+  collabGithubPeople: "collab:githubPeople",
+  collabGithubConnect: "collab:githubConnect",
   // A1 Task 6: rooms. List and messages are phone-visible reads; join and leave are desktop-only.
   roomsList: "rooms:list",
   roomsJoin: "rooms:join",
@@ -508,6 +517,7 @@ export const PUSH_CHANNELS = {
   onHostKey: "workspace:hostKey",
   onCollab: "collab:update",
   onCollabRelay: "collab:relay",
+  onCollabGithub: "collab:github",
   onRooms: "rooms:update",
   onCoedit: "coedit:update",
   onWork: "work:update",

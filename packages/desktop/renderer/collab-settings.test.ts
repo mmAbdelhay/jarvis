@@ -7,6 +7,7 @@ import type {
   NetworkResult,
 } from "../src/core/collab-network-settings.js";
 import type { CollabStatus, CollabUpdate } from "../src/core/collab-service.js";
+import type { DiscoveryEvent, DiscoveryStatus } from "../src/core/collab-discovery.js";
 import { openCollabSettings, renderCollabSettings } from "./collab-settings.js";
 import { DND_EVENT, announceDnd } from "./dnd.js";
 
@@ -65,9 +66,11 @@ function makeApi(
   info: CollabNetworkInfo = netInfo(),
   contacts: Contact[] = [],
   dnd = false,
+  discovery: DiscoveryStatus = { on: false, state: "off" },
 ) {
   let push: ((u: CollabUpdate) => void) | undefined;
   let relay: ((e: CollabRelayEvent) => void) | undefined;
+  let github: ((e: DiscoveryEvent) => void) | undefined;
   const ok = (i: CollabNetworkInfo): NetworkResult => ({ ok: true, info: i });
   const api = {
     collabStatus: vi.fn(async () => status),
@@ -99,11 +102,32 @@ function makeApi(
     }),
     plansOpenLink: vi.fn(async () => {}),
     restartApp: vi.fn(async () => {}),
+    collabDiscovery: vi.fn(async () => discovery),
+    collabSetDiscoverable: vi.fn(
+      async (i: { on: boolean }): Promise<DiscoveryStatus> =>
+        i.on ? { on: true, state: "needs-permission" } : { on: false, state: "off" },
+    ),
+    collabDiscoveryAllow: vi.fn(
+      async (): Promise<DiscoveryStatus> => ({
+        on: true,
+        state: "authorizing",
+        userCode: "GIST-1234",
+        verificationUri: "https://github.com/login/device",
+      }),
+    ),
+    collabDiscoveryCancel: vi.fn(
+      async (): Promise<DiscoveryStatus> => ({ on: true, state: "needs-permission" }),
+    ),
+    collabDiscoveryUpdate: vi.fn(async (): Promise<DiscoveryStatus> => discovery),
+    onCollabGithub: vi.fn((cb: (e: DiscoveryEvent) => void) => {
+      github = cb;
+    }),
   };
   return {
     api: api as unknown as Api & typeof api,
     push: (u: CollabUpdate) => push?.(u),
     relay: (e: CollabRelayEvent) => relay?.(e),
+    github: (e: DiscoveryEvent) => github?.(e),
   };
 }
 
@@ -144,8 +168,9 @@ async function mount(
   info: CollabNetworkInfo = netInfo(),
   contacts: Contact[] = [],
   dnd = false,
+  discovery?: DiscoveryStatus,
 ) {
-  const h = makeApi(status, info, contacts, dnd);
+  const h = makeApi(status, info, contacts, dnd, discovery);
   const openView = vi.fn();
   const dispose = renderCollabSettings(root, h.api, { openView });
   await flush();
@@ -464,7 +489,9 @@ describe("Settings → Collaboration: how people reach you", () => {
         tailscale: { state: "running", ip: "100.64.0.9", port: 9000 },
       }),
     );
-    expect($("#cs-ts-rule").textContent).toContain('"dst": ["100.64.0.9"], "ip": ["tcp:9000", "udp:*"]');
+    expect($("#cs-ts-rule").textContent).toContain(
+      '"dst": ["100.64.0.9"], "ip": ["tcp:9000", "udp:*"]',
+    );
   });
 
   it("Tailscale not running: nothing switches; Get Tailscale and Check again", async () => {
@@ -706,5 +733,69 @@ describe("Settings → Collaboration: availability, blocked, advanced", () => {
   it("logins from other people are text, never markup", async () => {
     await mount(signedIn, netInfo(), [contact({ displayLogin: "<img src=x onerror=alert(1)>" })]);
     expect(root.querySelector("img")).toBeNull();
+  });
+});
+
+describe("Settings → Collaboration: Let people find me on GitHub", () => {
+  const sw = () => $<HTMLButtonElement>("#cs-discoverable");
+
+  it("is shown signed in only, as a labelled switch, off by default", async () => {
+    await mount({ state: "signed-out" });
+    expect(root.querySelector("#cs-discoverable")).toBeNull();
+    root.replaceChildren();
+    await mount(signedIn);
+    expect(sw().getAttribute("role")).toBe("switch");
+    expect(sw().getAttribute("aria-checked")).toBe("false");
+    const label = document.getElementById(sw().getAttribute("aria-labelledby") ?? "");
+    expect(label?.textContent).toBe("Let people find me on GitHub");
+    expect(root.textContent).toContain("No projects, contacts or messages.");
+    expect(root.querySelector("#cs-disc-perm")).toBeNull();
+  });
+
+  it("turning it on without the gist scope shows the permission callout; Allow shows a code", async () => {
+    const h = await mount(signedIn);
+    sw().click();
+    await flush();
+    expect(h.api.collabSetDiscoverable).toHaveBeenCalledWith({ on: true });
+    expect(sw().getAttribute("aria-checked")).toBe("true");
+    expect($("#cs-disc-perm").textContent).toContain("needs permission to create gists");
+    $("#cs-disc-allow").click();
+    await flush();
+    expect(h.api.collabDiscoveryAllow).toHaveBeenCalled();
+    expect($("#cs-disc-device-code").textContent).toBe("GIST-1234");
+    button("Open github.com/login/device").click();
+    expect(h.api.plansOpenLink).toHaveBeenCalledWith("https://github.com/login/device");
+    button("Cancel").click();
+    await flush();
+    expect(h.api.collabDiscoveryCancel).toHaveBeenCalled();
+  });
+
+  it("published: the gist link, View and Update now", async () => {
+    const h = await mount(signedIn, netInfo(), [], false, {
+      on: true,
+      state: "published",
+      gistUrl: "https://gist.github.com/Alice/abc123",
+      updatedAt: Date.now(),
+    });
+    expect(sw().getAttribute("aria-checked")).toBe("true");
+    const pub = $("#cs-disc-published");
+    expect(pub.textContent).toContain("Published");
+    expect(pub.querySelector("code bdi")?.textContent).toBe("gist.github.com/Alice/abc123");
+    button("View").click();
+    expect(h.api.plansOpenLink).toHaveBeenCalledWith("https://gist.github.com/Alice/abc123");
+    button("Update now").click();
+    await flush();
+    expect(h.api.collabDiscoveryUpdate).toHaveBeenCalled();
+  });
+
+  it("follows pushes, and names an error in words", async () => {
+    const h = await mount(signedIn);
+    h.github({ type: "discovery", status: { on: true, state: "error", error: "no-relay" } });
+    expect(root.textContent).toContain("Set up how people reach you first");
+    h.github({
+      type: "discovery",
+      status: { on: true, state: "needs-permission", error: "wrong-account" },
+    });
+    expect($("#cs-disc-perm").textContent).toContain("signed in as @Alice");
   });
 });

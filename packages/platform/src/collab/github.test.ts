@@ -286,7 +286,11 @@ describe("people and gists", () => {
     Array.from({ length: n }, (_, i) => ({ login: `u${from + i}`, avatar_url: "a" }));
 
   it("pages followers 100 at a time and stops at a short page", async () => {
-    const { c, calls } = client([{ body: page(100) }, { body: page(100, 100) }, { body: page(20, 200) }]);
+    const { c, calls } = client([
+      { body: page(100) },
+      { body: page(100, 100) },
+      { body: page(20, 200) },
+    ]);
     const list = await c.people("Alice", "followers", "tok");
     expect(list).toHaveLength(220);
     expect(calls.map((x) => x.url)).toEqual([

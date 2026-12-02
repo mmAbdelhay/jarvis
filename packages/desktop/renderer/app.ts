@@ -483,6 +483,7 @@ function wireNav(): void {
     inbox?.open();
   };
   let addPerson: ReturnType<typeof mountAddPerson> | undefined;
+  let people: ReturnType<typeof mountPeopleView> | undefined;
   if (window.jarvis !== undefined) {
     try {
       inbox = mountInbox(window.jarvis);
@@ -508,7 +509,13 @@ function wireNav(): void {
       }
     }
     try {
-      addPerson = mountAddPerson(window.jarvis);
+      addPerson = mountAddPerson(window.jarvis, {
+        // From GitHub → Message: the People view, on that contact's conversation.
+        onMessage: (login) => {
+          showView("people");
+          people?.openDirect(login);
+        },
+      });
     } catch (error) {
       console.error(`add person did not initialise: ${String(error)}`);
     }
@@ -545,7 +552,7 @@ function wireNav(): void {
     const peopleRoot = document.getElementById("people-root");
     if (peopleRoot !== null) {
       try {
-        mountPeopleView(peopleRoot, window.jarvis, {
+        people = mountPeopleView(peopleRoot, window.jarvis, {
           // The empty state's two buttons pass nothing; the "+" opens on the invite side.
           onAddPerson: (focus) => addPerson?.open(focus),
           onOpenInbox: openInbox,

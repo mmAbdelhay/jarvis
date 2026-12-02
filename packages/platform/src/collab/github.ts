@@ -307,7 +307,11 @@ export function createGithubClient(deps: {
   }
 
   /** The id of `login`'s public gist holding `file` (its first 100 gists), else undefined. */
-  async function findGist(login: string, file: string, token?: string): Promise<string | undefined> {
+  async function findGist(
+    login: string,
+    file: string,
+    token?: string,
+  ): Promise<string | undefined> {
     const res = await api(`/users/${encodeURIComponent(login)}/gists?per_page=100`, token);
     if (res.status === 404) return undefined;
     const j = await okJson(res, "gists");

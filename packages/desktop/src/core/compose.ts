@@ -53,6 +53,7 @@ import { createCollabCalls } from "./collab-calls.js";
 import { type ChatService, createChatService } from "./collab-chat.js";
 import { createFilesService, type FilesService } from "./collab-files.js";
 import { createCollabService, randomInviteNonce } from "./collab-service.js";
+import { createDiscovery, type Discovery } from "./collab-discovery.js";
 import {
   agentConfigDir,
   createRoomsAgents,
@@ -2971,7 +2972,18 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     },
     log: (line) => console.error(`[collab] ${line}`),
   });
+  // "Let people find me on GitHub" (collab-discovery.ts); created right after collab.
+  let discoveryRef: Discovery | undefined;
+  const discoverable = (): boolean =>
+    config.collab?.discoverable === true && collabStartupError === undefined;
   const collab = createCollabService({
+    // Card requests (no invite): only while discoverable is on, from followers and followed.
+    cards: {
+      enabled: discoverable,
+      related: (login) => discoveryRef?.related(login) ?? Promise.resolve(false),
+    },
+    // Sign-out takes the discovery gist down while the token still works.
+    beforeSignOut: (session) => discoveryRef?.unpublish(session) ?? Promise.resolve(),
     rooms: roomsHost,
     onLink: (link) => {
       roomsTunnelHost.attach(link);
@@ -3012,6 +3024,13 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       if ("contacts" in update) calls.reconcile();
       // Host status in the room list follows presence and contacts.
       if ("contacts" in update || "presence" in update) roomsRemote?.refresh();
+      // The From GitHub list marks contacts and requests.
+      if ("contacts" in update || "requests" in update) discoveryRef?.contactsChanged();
+      // Signed in, or the home relay or rendezvous changed: the card follows (a no-op when
+      // nothing it carries changed).
+      if ("state" in update && update.state === "signed-in") {
+        void discoveryRef?.reconcile().catch(() => undefined);
+      }
       broadcast.send("collab:update", update);
     },
     // Where our home relay is; Settings switches it at runtime with collab.setNetwork().
@@ -3035,6 +3054,48 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     notifyRequest: (login) => notifyCollab(`@${login} wants to connect`),
   });
   collabRef = collab;
+  const discovery = createDiscovery({
+    github: collabGithub,
+    store: collabStore,
+    session: () => collab.githubSession(),
+    adoptGrant: (grant) => collab.adoptGrant(grant),
+    key: () => collab.deviceKey(),
+    homeRelay: () => collab.networkStatus().url,
+    enabled: discoverable,
+    setEnabled: async (on) => {
+      if (collabStartupError !== undefined) return false;
+      try {
+        const written = await writeConfig((current) => {
+          const next: Record<string, unknown> = { ...(current.collab ?? {}) };
+          if (on) next["discoverable"] = true;
+          else delete next["discoverable"];
+          return {
+            ...current,
+            collab:
+              Object.keys(next).length === 0
+                ? undefined
+                : (next as NonNullable<typeof current.collab>),
+          };
+        });
+        return written.ok;
+      } catch {
+        return false;
+      }
+    },
+    connect: (card) => collab.connectFromCard(card),
+    now: () => Date.now(),
+    push: (event) => broadcast.send("collab:github", event),
+    log: (line) => console.error(`[collab] ${line}`),
+  });
+  discoveryRef = discovery;
+  // The card is re-signed weekly (readers drop one older than 30 days): checked every 6 hours.
+  const discoveryTimer = setInterval(
+    () => {
+      void discovery.reconcile().catch(() => undefined);
+    },
+    6 * 60 * 60_000,
+  );
+  discoveryTimer.unref?.();
   // Settings → Collaboration: the connection method, the Cloudflare relay and the GitHub app.
   const cloudflareMetaPath = join(homedir(), ".config/jarvis/collab/cloudflare-relay.json");
   const collabNetwork = createCollabNetworkSettings({
@@ -3522,6 +3583,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   const dispatchTable = createDispatchTable({
     collab,
     collabNetwork,
+    discovery,
     collabProjects,
     rooms: roomsRemoteRef,
     coedit,
@@ -3944,6 +4006,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       // In-flight collab work finishes (bounded) before its database closes.
       await peopleFiles?.close();
       await tailscaleRelay.close();
+      clearInterval(discoveryTimer);
       await collab.stop();
       roomsAgents?.close();
       roomsRemoteRef.close();

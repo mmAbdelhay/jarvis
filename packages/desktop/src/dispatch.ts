@@ -53,6 +53,7 @@ import type { ChatService } from "./core/collab-chat.js";
 import type { FilesService } from "./core/collab-files.js";
 import type { CollabService } from "./core/collab-service.js";
 import type { CollabNetworkSettings } from "./core/collab-network-settings.js";
+import type { Discovery } from "./core/collab-discovery.js";
 import type { Coedit } from "./core/collab-coedit.js";
 import type { WorkService } from "./core/collab-work.js";
 import type { RoomsRemote } from "./core/rooms-remote.js";
@@ -60,6 +61,7 @@ import {
   type AttachUploadResult,
   type ClaudeAnswerResult,
   type ClaudeView,
+  GITHUB_LOGIN_PATTERN,
   isFileId,
   isPrKey,
   isSubscriptionKey,
@@ -491,6 +493,8 @@ export type DispatchDeps = {
   collab: CollabService;
   // Settings → Collaboration (collab-network-settings.ts): method, relay setup, GitHub app.
   collabNetwork: CollabNetworkSettings;
+  // "Let people find me on GitHub" and Add person → From GitHub (collab-discovery.ts).
+  discovery: Discovery;
   // Jarvis projects with their git-remote key (collab:projects).
   collabProjects(): Promise<CollabProject[]>;
   // rooms-remote.ts: room status, join/leave and messages (A1 Task 6).
@@ -1656,6 +1660,27 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
     "collab:testRelay": ([input]) => deps.collabNetwork.testRelay(input),
     "collab:setClientId": ([input]) => deps.collabNetwork.setGithubClientId(input),
     "collab:setGuard": ([input]) => deps.collabNetwork.setAllowGuard(input),
+    "collab:discovery": () => deps.discovery.status(),
+    "collab:setDiscoverable": async ([input]) => {
+      const on = (input as { on?: unknown } | null | undefined)?.on;
+      if (typeof on !== "boolean") throw new Error("on must be a boolean");
+      return deps.discovery.setDiscoverable(on);
+    },
+    "collab:discoveryAllow": () => deps.discovery.allow(),
+    "collab:discoveryCancel": () => deps.discovery.cancelAllow(),
+    "collab:discoveryUpdate": () => deps.discovery.reconcile(true),
+    "collab:githubPeople": async ([input]) => {
+      const refresh = (input as { refresh?: unknown } | null | undefined)?.refresh;
+      if (refresh !== undefined && typeof refresh !== "boolean") {
+        throw new Error("refresh must be a boolean");
+      }
+      return deps.discovery.people(refresh ? { refresh: true } : {});
+    },
+    "collab:githubConnect": async ([input]) => {
+      const login = collabString(input, "login");
+      if (!GITHUB_LOGIN_PATTERN.test(login)) throw new Error("Invalid login");
+      return deps.discovery.connect(login);
+    },
     "rooms:list": () => {
       deps.rooms.refreshIndex();
       return deps.rooms.list();

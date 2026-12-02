@@ -14,12 +14,10 @@ import {
 import { type DeviceKey, sshFingerprint, sshMailbox, verifySsh } from "./device-key.js";
 
 /** The `jarvis-card.json` text for this device: login, key, home relay, signed now. */
-export function signCard(input: {
-  key: DeviceKey;
-  login: string;
-  relay: string;
-  now: number;
-}): { text: string; payload: CardPayload } {
+export function signCard(input: { key: DeviceKey; login: string; relay: string; now: number }): {
+  text: string;
+  payload: CardPayload;
+} {
   const relay = parseRelayUrl(input.relay);
   if (relay === undefined) throw new Error("The home relay is not a relay address");
   const payload: CardPayload = {
@@ -55,7 +53,8 @@ export function verifyCard(
   const signed = parseCardFile(text);
   if (!signed) return { ok: false, reason: "malformed" };
   const { payload } = signed;
-  if (payload.login.toLowerCase() !== login.toLowerCase()) return { ok: false, reason: "wrong-login" };
+  if (payload.login.toLowerCase() !== login.toLowerCase())
+    return { ok: false, reason: "wrong-login" };
   if (now - payload.updatedAt > CARD_MAX_AGE_MS || payload.updatedAt - now > CARD_MAX_SKEW_MS)
     return { ok: false, reason: "stale" };
   const candidates = keys.filter((k) => {

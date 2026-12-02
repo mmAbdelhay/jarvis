@@ -116,6 +116,8 @@ export const REMOTE_PUSH_POLICY: {
   "remote:update": "desktop-only",
   // Settings → Collaboration's own feed (relay setup, Tailscale relay): the laptop's setup.
   "collab:relay": "desktop-only",
+  // "Let people find me on GitHub": the gist-scope device-flow code and the owner's GitHub lists.
+  "collab:github": "desktop-only",
   // The Office's activity changed; this window's own.
   "office:changed": "desktop-only",
 

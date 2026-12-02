@@ -150,10 +150,7 @@ export type CollabPeer = {
   presence(): Presence;
   /** Queues our contact-request to `inviter` and tries to send it right away. A "github-card"
    *  request (their discovery card, no invite) carries our own random `nonce`. */
-  queueRequest(
-    inviter: Contact,
-    invite: { nonce: string; source?: "github-card" },
-  ): Promise<void>;
+  queueRequest(inviter: Contact, invite: { nonce: string; source?: "github-card" }): Promise<void>;
   /** We hold their pending request and just accepted their invite: accept it. */
   queueAccept(contact: Contact, nonce: string): Promise<boolean>;
   /** Sends `{ t: "relay" }` with our current home relay to every connected contact. */
@@ -1330,42 +1327,38 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
     known: PendingRequest | undefined,
   ): void {
     const r = req.requester;
-    {
-      {
-        store.putPendingRequest({
-          login: normalizeLogin(r.login),
-          displayLogin: r.login,
-          ...(r.name ? { name: r.name } : {}),
-          fp: r.fp,
-          mbox: r.mbox,
-          publicSsh: r.publicSsh,
-          ...(req.relay === undefined ? {} : { relay: req.relay }),
-          nonce: req.nonce,
-          receivedAt: known?.receivedAt ?? deps.now(),
-          ...(req.source === "github-card" ? { source: req.source } : {}),
-        });
-        if (existing?.state === "pending-incoming" && req.relay !== undefined) {
-          store.upsertContact({ ...existing, relay: req.relay });
-          pushContacts();
-        }
-        if (!existing) {
-          store.upsertContact({
-            login: normalizeLogin(r.login),
-            displayLogin: r.login,
-            ...(r.name ? { name: r.name } : {}),
-            fp: r.fp,
-            mbox: r.mbox,
-            ...(req.relay === undefined ? {} : { relay: req.relay }),
-            state: "pending-incoming",
-            roles: {},
-            addedAt: deps.now(),
-          });
-          pushContacts();
-        }
-        pushRequests();
-        if (!known) deps.notifyRequest?.(r.login);
-      }
+    store.putPendingRequest({
+      login: normalizeLogin(r.login),
+      displayLogin: r.login,
+      ...(r.name ? { name: r.name } : {}),
+      fp: r.fp,
+      mbox: r.mbox,
+      publicSsh: r.publicSsh,
+      ...(req.relay === undefined ? {} : { relay: req.relay }),
+      nonce: req.nonce,
+      receivedAt: known?.receivedAt ?? deps.now(),
+      ...(req.source === "github-card" ? { source: req.source } : {}),
+    });
+    if (existing?.state === "pending-incoming" && req.relay !== undefined) {
+      store.upsertContact({ ...existing, relay: req.relay });
+      pushContacts();
     }
+    if (!existing) {
+      store.upsertContact({
+        login: normalizeLogin(r.login),
+        displayLogin: r.login,
+        ...(r.name ? { name: r.name } : {}),
+        fp: r.fp,
+        mbox: r.mbox,
+        ...(req.relay === undefined ? {} : { relay: req.relay }),
+        state: "pending-incoming",
+        roles: {},
+        addedAt: deps.now(),
+      });
+      pushContacts();
+    }
+    pushRequests();
+    if (!known) deps.notifyRequest?.(r.login);
   }
 
   // ---- card requests ("Let people find me on GitHub", no invite) ----------------------------

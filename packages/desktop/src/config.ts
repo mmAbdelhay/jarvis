@@ -312,6 +312,9 @@ export type JarvisConfig = {
     iceLoopbackOnly?: boolean;
     /** Opt in to installing the room guard into the default ~/.claude (global hooks). */
     allowGuardInDefaultClaudeDir?: boolean;
+    /** "Let people find me on GitHub" (beta 2): publish a signed card in a public gist and accept
+     *  connect requests from followers and people followed. Default off. */
+    discoverable?: boolean;
   };
   /** The `reviews:` section (PR comments into terminal sessions). Always
    *  set by parseConfig; optional only because Settings drafts from an
@@ -558,6 +561,7 @@ function parseCollab(raw: unknown): {
   collab?: {
     githubClientId?: string;
     allowGuardInDefaultClaudeDir?: boolean;
+    discoverable?: boolean;
     githubApiBase?: string;
     githubLoginBase?: string;
     rendezvousUrl?: string;
@@ -572,6 +576,7 @@ function parseCollab(raw: unknown): {
   const rawId = section["githubClientId"];
   const id = typeof rawId === "string" && rawId.trim() !== "" ? rawId.trim() : undefined;
   const allowGuard = section["allowGuardInDefaultClaudeDir"] === true;
+  const discoverable = section["discoverable"] === true;
   const network = parseCollabNetwork(section["network"]);
   const relayUrl = rendezvousWsUrl(section["relayUrl"]);
   const rendezvous = rendezvousWsUrl(section["rendezvousUrl"]);
@@ -583,7 +588,7 @@ function parseCollab(raw: unknown): {
     relayUrl !== undefined ||
     rendezvous !== undefined ||
     tailscalePort !== undefined;
-  if (id === undefined && !allowGuard && !connection) return {};
+  if (id === undefined && !allowGuard && !discoverable && !connection) return {};
   // The bases exist for tests (see SECURITY.md); an invalid one is ignored.
   const api = httpUrl(section["githubApiBase"]);
   const login = httpUrl(section["githubLoginBase"]);
@@ -591,6 +596,7 @@ function parseCollab(raw: unknown): {
     collab: {
       ...(id === undefined ? {} : { githubClientId: id }),
       ...(allowGuard ? { allowGuardInDefaultClaudeDir: true } : {}),
+      ...(discoverable ? { discoverable: true } : {}),
       ...(network === undefined ? {} : { network }),
       ...(relayUrl === undefined ? {} : { relayUrl }),
       ...(rendezvous === undefined ? {} : { rendezvousUrl: rendezvous }),

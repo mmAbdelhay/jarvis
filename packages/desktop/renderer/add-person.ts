@@ -1,5 +1,7 @@
-// The Add person dialog (design/collab/Add-Person.dc.html): invite someone on the left, paste an
-// invite on the right. Mounted ONCE (a scrim on <body>) and opened/closed; it never remounts.
+// The Add person dialog (design/collab/Add-Person.dc.html, tabs from
+// design/collab/beta2/github-friends.html): "From GitHub" (github-friends.ts) first, then
+// "Invite link": invite someone on the left, paste an invite on the right. Mounted ONCE (a scrim
+// on <body>) and opened/closed; it never remounts.
 //
 // A pasted invite and the name inside it come from another person: textContent only, logins in
 // <bdi>, and the exact text that was previewed is what gets accepted. The QR code and the
@@ -10,14 +12,17 @@ import { cleanText } from "./collab-text.js";
 import { avatar, bdi } from "./collab-ui.js";
 import { icon } from "./collab-icons.js";
 import { createModal, rebuildKeepFocus } from "./collab-modal.js";
+import { type GithubFriendsApi, mountGithubFriends } from "./github-friends.js";
 import { btn, el } from "./people-shared.js";
 
 export type AddPersonApi = Pick<
   RendererApi,
   "collabCreateInvite" | "collabPreviewInvite" | "collabAcceptInvite"
->;
+> &
+  GithubFriendsApi;
 export type AddPerson = {
-  /** `create` focuses the left side, `paste` the right. */
+  /** No argument: the From GitHub tab. `create` / `paste`: the Invite link tab, focused on its
+   *  left or right side. */
   open(focus?: "create" | "paste"): void;
   close(): void;
   isOpen(): boolean;
@@ -78,7 +83,10 @@ const when = (ms: number): string =>
     hour12: false,
   });
 
-export function mountAddPerson(api: AddPersonApi): AddPerson {
+export function mountAddPerson(
+  api: AddPersonApi,
+  opts: { onMessage?(login: string): void } = {},
+): AddPerson {
   const scrim = el("div", "addp-scrim");
   scrim.hidden = true;
   const dialog = el("section", "addp");
@@ -119,6 +127,7 @@ export function mountAddPerson(api: AddPersonApi): AddPerson {
       checkSeq++;
       clearTimeout(checkTimer);
       clearTimeout(copiedTimer);
+      github.reset();
     },
     fallbackFocus: () => document.getElementById("nav-people"),
   });
@@ -418,6 +427,67 @@ export function mountAddPerson(api: AddPersonApi): AddPerson {
   }
 
   // --- frame ----------------------------------------------------------------------------------
+  const github = mountGithubFriends(api, {
+    onMessage: (login) => {
+      modal.hide();
+      opts.onMessage?.(login);
+    },
+  });
+  const TG = () => MESSAGES.githubFriendsUi(PRIMARY_LANGUAGE);
+  type Tab = "github" | "invite";
+  let tab: Tab = "github";
+  const tabs = el("div", "addp-tabs");
+  tabs.setAttribute("role", "tablist");
+  tabs.setAttribute("aria-label", TG().tabsAria);
+  const tabButton = (k: Tab, label: string): HTMLButtonElement => {
+    const b = el("button", "addp-tab", label);
+    b.type = "button";
+    b.id = `addp-tab-${k}`;
+    b.setAttribute("role", "tab");
+    b.setAttribute("aria-controls", `addp-panel-${k}`);
+    b.addEventListener("click", () => select(k));
+    b.addEventListener("keydown", (e) => {
+      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight" && e.key !== "Home" && e.key !== "End")
+        return;
+      e.preventDefault();
+      const next: Tab =
+        e.key === "Home"
+          ? "github"
+          : e.key === "End"
+            ? "invite"
+            : k === "github"
+              ? "invite"
+              : "github";
+      select(next);
+      (next === "github" ? githubTab : inviteTab).focus();
+    });
+    return b;
+  };
+  const githubTab = tabButton("github", TG().tabGithub);
+  const inviteTab = tabButton("invite", TG().tabInvite);
+  tabs.append(githubTab, inviteTab);
+  const githubPanel = el("div", "addp-panel");
+  githubPanel.id = "addp-panel-github";
+  githubPanel.setAttribute("role", "tabpanel");
+  githubPanel.setAttribute("aria-labelledby", "addp-tab-github");
+  githubPanel.append(github.element);
+  function select(k: Tab): void {
+    const changed = k !== tab;
+    tab = k;
+    for (const [b, on] of [
+      [githubTab, k === "github"],
+      [inviteTab, k === "invite"],
+    ] as const) {
+      b.classList.toggle("addp-tab--on", on);
+      b.setAttribute("aria-selected", String(on));
+      b.tabIndex = on ? 0 : -1;
+    }
+    githubPanel.hidden = k !== "github";
+    body.hidden = k !== "invite";
+    // Opening the dialog loads it (open()); switching to it while open loads it here.
+    if (k === "github" && changed && modal.isOpen()) github.show();
+  }
+
   const header = el("div", "addp-head");
   const h = el("h2", "addp-title", T().title);
   h.id = "addp-title";
@@ -428,15 +498,19 @@ export function mountAddPerson(api: AddPersonApi): AddPerson {
   close.addEventListener("click", () => modal.hide());
   header.append(h, el("span", "addp-dim addp-esc", T().escHint), close);
   const body = el("div", "addp-body");
+  body.id = "addp-panel-invite";
+  body.setAttribute("role", "tabpanel");
+  body.setAttribute("aria-labelledby", "addp-tab-invite");
   right.append(pasteHead, pasteLabel, result);
   body.append(left, right);
-  dialog.append(header, body);
+  dialog.append(header, tabs, githubPanel, body);
+  select("github");
   scrim.addEventListener("mousedown", (event) => {
     if (event.target === scrim) modal.hide();
   });
 
   return {
-    open(focus = "create") {
+    open(focus) {
       if (modal.isOpen()) return;
       preview = { kind: "idle" };
       busy = false;
@@ -449,11 +523,15 @@ export function mountAddPerson(api: AddPersonApi): AddPerson {
       leftError = undefined;
       createSeq++;
       renderLeft();
+      select(focus === undefined ? "github" : "invite");
       modal.show(
-        focus === "paste"
-          ? input
-          : (dialog.querySelector<HTMLElement>('[data-k="create"]') ?? null),
+        focus === undefined
+          ? github.focusTarget()
+          : focus === "paste"
+            ? input
+            : (dialog.querySelector<HTMLElement>('[data-k="create"]') ?? null),
       );
+      if (focus === undefined) github.show();
     },
     close: () => modal.hide(),
     isOpen: () => modal.isOpen(),

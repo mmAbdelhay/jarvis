@@ -10,6 +10,7 @@ import type {
 import type { CollabStatus, CollabUpdate } from "../src/core/collab-service.js";
 import type { RendererApi } from "../src/ipc.js";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
+import { mountDiscoverySetting } from "./collab-discovery-ui.js";
 import { avatar } from "./collab-ui.js";
 import { cleanText } from "./collab-text.js";
 import { DND_EVENT, announceDnd } from "./dnd.js";
@@ -45,6 +46,12 @@ type Api = Pick<
   | "collabSetClientId"
   | "collabSetGuard"
   | "onCollabRelay"
+  | "collabDiscovery"
+  | "collabSetDiscoverable"
+  | "collabDiscoveryAllow"
+  | "collabDiscoveryCancel"
+  | "collabDiscoveryUpdate"
+  | "onCollabGithub"
   | "plansOpenLink"
   | "restartApp"
 >;
@@ -604,7 +611,10 @@ export function renderCollabSettings(
   const appErrorHost = el("div");
   appBox.append(appText, appField, appErrorHost);
   appFold.append(appSummary, appBox);
-  idCard.body.append(idBody, appFold);
+  // "Let people find me on GitHub" (collab-discovery-ui.ts), under the signed-in identity.
+  const discoveryHost = el("div", "cs-disc-host");
+  discoveryHost.hidden = true;
+  idCard.body.append(idBody, discoveryHost, appFold);
 
   const netCard = card("cs-h-net", T.network, T.networkSub);
   const choices = el("div", "cs-choices");
@@ -1682,9 +1692,16 @@ export function renderCollabSettings(
     region(advRowHost, () => String(info?.allowGuard === true), advanced),
   ];
 
+  const discovery = mountDiscoverySetting(discoveryHost, api, {
+    login: () => (status?.state === "signed-in" ? status.login : undefined),
+    open: (url) => open(url),
+    copy: (text) => copy("disc-code", text),
+  });
+
   function render(): void {
     if (disposed) return;
     for (const r of regions) r();
+    discovery.render();
     updateChoices();
     updateLiveDot();
     updatePip();
@@ -1765,6 +1782,7 @@ export function renderCollabSettings(
 
   return () => {
     disposed = true;
+    discovery.dispose();
     tokenInput.value = "";
     removeInput.value = "";
     document.removeEventListener(DND_EVENT, onDnd);

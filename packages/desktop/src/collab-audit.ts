@@ -11,6 +11,7 @@ import type { DispatchTable, Handler, Origin, TableChannel } from "./dispatch.js
  *  call start/accept, file accept and co-edit seats. */
 export const COLLAB_AUDITED_CHANNELS = [
   "collab:acceptInvite",
+  "collab:githubConnect",
   "collab:approve",
   "collab:decline",
   "collab:block",

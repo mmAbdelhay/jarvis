@@ -128,7 +128,9 @@ describe("discovery card", () => {
     expect(parseCardFile(JSON.stringify({ ...file, extra: 1 }))).toBeUndefined();
     const card = JSON.parse(file.card) as Record<string, unknown>;
     expect(
-      parseCardFile(JSON.stringify({ card: JSON.stringify({ ...card, name: "x" }), sig: file.sig })),
+      parseCardFile(
+        JSON.stringify({ card: JSON.stringify({ ...card, name: "x" }), sig: file.sig }),
+      ),
     ).toBeUndefined();
     expect(parseCardFile("x".repeat(5000))).toBeUndefined();
     expect(parseCardFile("not json")).toBeUndefined();

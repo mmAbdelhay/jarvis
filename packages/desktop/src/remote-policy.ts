@@ -308,6 +308,15 @@ export const CHANNEL_POLICY = {
   "collab:testRelay": "desktop-only",
   "collab:setClientId": "desktop-only",
   "collab:setGuard": "desktop-only",
+  // "Let people find me on GitHub" publishes on the owner's account (and its device-flow code is
+  // the owner's to enter); the From GitHub list and Connect are the laptop's Add person.
+  "collab:discovery": "desktop-only",
+  "collab:setDiscoverable": "desktop-only",
+  "collab:discoveryAllow": "desktop-only",
+  "collab:discoveryCancel": "desktop-only",
+  "collab:discoveryUpdate": "desktop-only",
+  "collab:githubPeople": "desktop-only",
+  "collab:githubConnect": "desktop-only",
   "collab:cancelSignIn": "desktop-only",
   "collab:signOut": "desktop-only",
   // My own photo for the laptop's top bar: main fetches it over the network (collab-avatar.ts).
