@@ -674,6 +674,9 @@ describe("Inbox sheet", () => {
       collabCreateInvite: vi.fn(),
       collabPreviewInvite: vi.fn(),
       collabAcceptInvite: vi.fn(),
+      collabGithubPeople: vi.fn(() => new Promise(() => undefined)),
+      collabGithubConnect: vi.fn(),
+      onCollabGithub: vi.fn(),
     } as never);
     const b = build();
     const inbox = mountInbox(b.api as unknown as InboxApi);
