@@ -88,8 +88,15 @@ Settings then shows **Published** with the gist's link, **View** and **Update no
 
 Jarvis re-signs the card when your home relay or device key changes and every week (other
 Jarvis installs ignore a card older than 30 days). Turning the switch off, or signing out,
-deletes the gist. You need a home relay first ("How people reach you"): the card carries
-its address.
+deletes the gist; signing out also turns the switch off, and it applies only to the GitHub
+account that turned it on. If the token cannot delete the gist (no `gist` permission),
+Settings says so and offers **Allow on GitHub** to remove it. You need a `wss://` home relay
+first ("How people reach you"; Cloudflare or a custom `wss://` relay): the card carries its
+address, and a Tailscale or local relay is not published.
+
+Anyone who follows you on GitHub can send you a request while this is on, and sending one
+shows them this computer's IP addresses (as an invite does for the one person you send it
+to), before you approve or decline.
 
 **From GitHub.** In **People → Add person → From GitHub**, Jarvis lists your followers and
 the people you follow (up to 500 of each; switch between them, or search by login). It looks
