@@ -187,7 +187,16 @@ export function initUpdateSettings(): void {
     install.disabled = downloadSent;
     installNow.disabled = installSent;
 
-    if (dot !== null) dot.hidden = !(phase === "available" || phase === "ready");
+    const dotOn = phase === "available" || phase === "ready";
+    if (dot !== null) dot.hidden = !dotOn;
+    // The dot alone says nothing to a screen reader: the tile's name carries its meaning.
+    const tile = document.getElementById("nav-settings");
+    if (tile !== null) {
+      const name = MESSAGES.navSettings(language);
+      const label = dotOn ? `${name} — ${MESSAGES.updateNavDot(language)}` : name;
+      tile.setAttribute("aria-label", label);
+      tile.title = label;
+    }
   }
 
   function openConfirm(): void {

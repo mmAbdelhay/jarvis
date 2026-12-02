@@ -5278,7 +5278,7 @@
 .nav-ico { flex: none; width: 18px; height: 18px; }
 .nav-label { font-size: 10.5px; font-weight: 600; line-height: 13px; }
 /* Labels hidden (topbar-fit.ts, a narrow window): icon-only tiles, narrower. */
-.nav:has(.nav-label.topbar-collapsed) .nav-btn { min-width: 44px; padding: 0 6px; }
+.nav:has(.nav-label.topbar-collapsed) .nav-btn { min-width: 40px; padding: 0 4px; }
 .nav .nav-count {
   position: absolute;
   top: 3px;

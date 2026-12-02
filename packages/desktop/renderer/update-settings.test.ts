@@ -83,6 +83,7 @@ describe("Settings → General → Updates", () => {
     expect(line).toContain(MESSAGES.updateLastChecked(formatAgo(at, Date.now(), "en"), "en"));
     expect(shown("settings-update-card")).toBe(false);
     expect(dot().hidden).toBe(true);
+    expect(byId("nav-settings").getAttribute("aria-label")).toBe("Settings");
   });
 
   it("Check now asks main and shows the answer", async () => {
@@ -113,6 +114,10 @@ describe("Settings → General → Updates", () => {
     expect(shown("settings-update-progress")).toBe(false);
     expect(shown("settings-update-confirm")).toBe(false);
     expect(dot().hidden).toBe(false);
+    // The dot's meaning is in the tile's accessible name.
+    expect(byId("nav-settings").getAttribute("aria-label")).toBe(
+      `Settings — ${MESSAGES.updateNavDot("en")}`,
+    );
 
     byId("settings-update-notes-link").click();
     expect(api.openTab).toHaveBeenCalledWith("__personal__", PAGE);

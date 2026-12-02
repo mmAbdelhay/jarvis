@@ -211,7 +211,7 @@ describe("the nav tiles on a narrow window", () => {
 
   it("narrows the tiles once their labels are hidden", () => {
     expect(css).toMatch(
-      /\.nav:has\(\.nav-label\.topbar-collapsed\) \.nav-btn \{[^}]*min-width: 44px/,
+      /\.nav:has\(\.nav-label\.topbar-collapsed\) \.nav-btn \{[^}]*min-width: 40px; padding: 0 4px/,
     );
     // No id or other heavier selector on the Workspace tile outranks that rule.
     expect(css).not.toMatch(/#nav-workspace[^{]*\{[^}]*min-width/);

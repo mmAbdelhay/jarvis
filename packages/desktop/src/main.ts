@@ -198,6 +198,8 @@ function createDesktopHost(client: CoreClient) {
     show: false,
     width: 1440,
     height: 900,
+    // Below this the top bar's tiles, even with their labels hidden, no longer fit.
+    minWidth: 720,
     // Linux and Windows draw the menu bar inside the window; macOS never
     // has and ignores this. See appMenuTemplate for what is in it and why
     // it is not simply removed.
