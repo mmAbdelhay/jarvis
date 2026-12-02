@@ -509,7 +509,12 @@ export function renderCollabSettings(
 
   /** A deployed relay whose test failed: "Try again" re-runs only the test (no key). */
   const retestable = (f: NetworkFailure): boolean =>
-    f.step === "tested" && f.partial?.relayUrl !== undefined && f.code !== "relay-refused";
+    f.step === "tested" &&
+    f.partial?.relayUrl !== undefined &&
+    f.code !== "relay-refused" &&
+    // Another session holds the mailbox, or the address is not a relay: a re-test won't help.
+    f.detail !== "replaced" &&
+    f.detail !== "not-a-relay";
 
   function startRetest(relayUrl?: string): void {
     if (run !== undefined && run.failure === undefined) return;
@@ -537,6 +542,7 @@ export function renderCollabSettings(
         render();
       },
       () => {
+        if (disposed) return;
         if (run !== undefined) run.failure = { ok: false, code: "unknown" };
         render();
       },

@@ -10,6 +10,7 @@ import {
   type CollabNetworkSettingsDeps,
   type CollabRelayEvent,
   createCollabNetworkSettings,
+  type PendingRelay,
 } from "./collab-network-settings.js";
 import { type NetworkSettings, resolveHomeRelay } from "./collab-relays.js";
 import type { NetworkStatus } from "./collab-service.js";
@@ -17,6 +18,7 @@ import type { TailscaleRelayStatus } from "./tailscale-relay.js";
 
 const TOKEN = "cf-secret-token-123";
 const CF_URL = "wss://jarvis-relay.alice.workers.dev/v1/mailbox";
+const OTHER_URL = "wss://jarvis-relay.alice-jarvis.workers.dev/v1/mailbox";
 
 function harness(
   collab: JarvisConfig["collab"] = undefined,
@@ -24,6 +26,7 @@ function harness(
 ) {
   let section = collab;
   let meta: CloudflareMeta | undefined;
+  let pending: PendingRelay | undefined;
   const events: CollabRelayEvent[] = [];
   const setNetworkCalls: NetworkSettings[] = [];
   let tsStatus: TailscaleRelayStatus = { state: "not-running" };
@@ -57,6 +60,12 @@ function harness(
         meta = m;
       },
     },
+    pending: {
+      read: async () => pending,
+      write: async (p) => {
+        pending = p;
+      },
+    },
     setup: vi.fn(async (opts: CloudflareSetupOptions) => {
       opts.onProgress?.({ step: "checked-key", state: "done", detail: "Alice" });
       return {
@@ -87,6 +96,7 @@ function harness(
     setNetworkCalls,
     section: () => section,
     meta: () => meta,
+    pending: () => pending,
     setTs: (v: TailscaleRelayStatus) => {
       tsStatus = v;
     },
@@ -276,7 +286,7 @@ describe("collab network settings: Cloudflare", () => {
     expect(h.deps.writeConfig).not.toHaveBeenCalled();
   });
 
-  it("a failed connection test keeps the deployed relay's address and account in the meta", async () => {
+  it("a failed connection test keeps the deployed relay's address and account as pending", async () => {
     const h = harness(
       { network: "custom", rendezvousUrl: "wss://r/v1/mailbox" },
       {
@@ -295,45 +305,60 @@ describe("collab network settings: Cloudflare", () => {
     const r = await h.s.cloudflareSetup({ token: TOKEN });
     expect(r).toMatchObject({ ok: false, code: "dns-not-ready", step: "tested" });
     expect(h.deps.writeConfig).not.toHaveBeenCalled();
-    expect(h.meta()).toEqual({
+    expect(h.pending()).toEqual({
       relayUrl: CF_URL,
       accountId: "acc1",
       setupAt: 1000,
       turn: { off: "no-permission" },
-      untested: true,
     });
+    expect(h.meta()).toBeUndefined();
     const info = await h.s.info();
     expect(info.cloudflare).toBeUndefined();
     expect(info.cloudflarePending).toEqual({ relayUrl: CF_URL });
-    expect(JSON.stringify(h.meta())).not.toContain(TOKEN);
+    expect(JSON.stringify(h.pending())).not.toContain(TOKEN);
   });
 
-  it("a failed re-test of the relay already in use keeps its tested facts", async () => {
+  it("a failed test of a new relay leaves the relay in use and its meta alone", async () => {
     const h = harness(
       { network: "cloudflare", relayUrl: CF_URL },
       {
         setup: vi.fn(async () => {
           throw new CloudflareRelayError("tested", "unreachable", "msg", {
             detail: "no answer: timeout",
-            partial: { scriptUploaded: true, relayUrl: CF_URL, accountId: "acc1", turn: "on" },
+            partial: { scriptUploaded: true, relayUrl: OTHER_URL, accountId: "acc2", turn: "on" },
           });
         }),
       },
     );
-    await h.deps.meta.write({ relayUrl: CF_URL, accountId: "acc1", setupAt: 5, turn: "on" });
+    const inUse: CloudflareMeta = { relayUrl: CF_URL, accountId: "acc1", setupAt: 5, turn: "on" };
+    await h.deps.meta.write(inUse);
     await h.s.cloudflareSetup({ token: TOKEN });
-    expect(h.meta()).toEqual({ relayUrl: CF_URL, accountId: "acc1", setupAt: 5, turn: "on" });
+    expect(h.meta()).toEqual(inUse);
+    expect(h.section()).toEqual({ network: "cloudflare", relayUrl: CF_URL });
+    expect(h.pending()).toMatchObject({ relayUrl: OTHER_URL, accountId: "acc2" });
+    const info = await h.s.info();
+    expect(info.cloudflare).toEqual(inUse);
+    expect(info.cloudflarePending).toEqual({ relayUrl: OTHER_URL });
+    // Removal still targets the relay in use (A's account) and keeps the other account's pending.
+    expect((await h.s.cloudflareRemove({ token: TOKEN })).ok).toBe(true);
+    expect(vi.mocked(h.deps.remove).mock.calls[0]?.[0].accountId).toBe("acc1");
+    expect(h.pending()).toMatchObject({ relayUrl: OTHER_URL });
+  });
+
+  it("Try again adopts the pending relay over the one in use, then forgets it as pending", async () => {
+    const h = harness({ network: "cloudflare", relayUrl: CF_URL });
+    await h.deps.meta.write({ relayUrl: CF_URL, accountId: "acc1", setupAt: 5, turn: "on" });
+    await h.deps.pending.write({ relayUrl: OTHER_URL, accountId: "acc2", setupAt: 9, turn: "on" });
+    expect((await h.s.cloudflareRetest()).ok).toBe(true);
+    expect(vi.mocked(h.deps.testDeployed).mock.calls[0]?.[0]).toBe(OTHER_URL);
+    expect(h.section()).toMatchObject({ relayUrl: OTHER_URL });
+    expect(h.meta()).toMatchObject({ relayUrl: OTHER_URL, accountId: "acc2", latencyMs: 21 });
+    expect(h.pending()).toBeUndefined();
   });
 
   it("Try again re-runs only the test, with no key, then writes the relay and switches", async () => {
     const h = harness({ network: "custom", rendezvousUrl: "wss://r/v1/mailbox" });
-    await h.deps.meta.write({
-      relayUrl: CF_URL,
-      accountId: "acc1",
-      setupAt: 500,
-      turn: "on",
-      untested: true,
-    });
+    await h.deps.pending.write({ relayUrl: CF_URL, accountId: "acc1", setupAt: 500, turn: "on" });
     const r = await h.s.cloudflareRetest();
     expect(r.ok).toBe(true);
     expect(h.deps.setup).not.toHaveBeenCalled();
@@ -350,6 +375,7 @@ describe("collab network settings: Cloudflare", () => {
       turn: "on",
     });
     expect(r.ok && r.info.cloudflare?.latencyMs).toBe(21);
+    expect(h.pending()).toBeUndefined();
     expect(h.events).toContainEqual({
       type: "setup",
       progress: { step: "tested", state: "working" },
@@ -371,7 +397,7 @@ describe("collab network settings: Cloudflare", () => {
         }),
       },
     );
-    await h.deps.meta.write({ relayUrl: CF_URL, setupAt: 500, turn: "on", untested: true });
+    await h.deps.pending.write({ relayUrl: CF_URL, setupAt: 500, turn: "on" });
     const r = await h.s.cloudflareRetest();
     expect(r).toMatchObject({
       ok: false,
@@ -380,7 +406,8 @@ describe("collab network settings: Cloudflare", () => {
       partial: { relayUrl: CF_URL },
     });
     expect(h.deps.writeConfig).not.toHaveBeenCalled();
-    expect(h.meta()).toMatchObject({ relayUrl: CF_URL, untested: true });
+    expect(h.pending()).toMatchObject({ relayUrl: CF_URL });
+    expect(h.meta()).toBeUndefined();
     expect((await h.s.info()).running).toBeUndefined();
   });
 
@@ -394,7 +421,7 @@ describe("collab network settings: Cloudflare", () => {
           }),
       ),
     });
-    await h.deps.meta.write({ relayUrl: CF_URL, setupAt: 500, turn: "on", untested: true });
+    await h.deps.pending.write({ relayUrl: CF_URL, setupAt: 500, turn: "on" });
     const retest = h.s.cloudflareRetest();
     expect(await h.s.cloudflareSetup({ token: TOKEN })).toEqual({ ok: false, code: "busy" });
     expect(await h.s.cloudflareRetest()).toEqual({ ok: false, code: "busy" });
@@ -402,6 +429,14 @@ describe("collab network settings: Cloudflare", () => {
     release({ latencyMs: 3 });
     expect((await retest).ok).toBe(true);
     expect(h.deps.setup).not.toHaveBeenCalled();
+  });
+
+  it("Try again with nothing pending re-tests only the relay in use", async () => {
+    const h = harness({ network: "cloudflare", relayUrl: CF_URL });
+    await h.deps.meta.write({ relayUrl: CF_URL, accountId: "acc1", setupAt: 5, turn: "on" });
+    expect((await h.s.cloudflareRetest()).ok).toBe(true);
+    expect(vi.mocked(h.deps.testDeployed).mock.calls[0]?.[0]).toBe(CF_URL);
+    expect(h.meta()).toMatchObject({ relayUrl: CF_URL, setupAt: 5, latencyMs: 21 });
   });
 
   it("Try again with no deployed relay is not set up", async () => {

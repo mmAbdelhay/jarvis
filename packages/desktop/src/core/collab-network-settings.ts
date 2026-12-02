@@ -45,9 +45,16 @@ export type CloudflareMeta = {
   setupAt: number;
   latencyMs?: number;
   turn: "on" | { off: TurnOffReason };
-  /** Deployed, but the connection test has not passed yet: jarvis.yaml does not point at it.
-   *  "Try again" re-runs only the test from here, with no key. */
-  untested?: true;
+};
+
+/** A relay a setup deployed whose connection test has not passed yet: jarvis.yaml does not
+ *  point at it, and the relay in use (and its meta) is untouched. "Try again" re-runs only the
+ *  test from here, with no key. Never holds the access key. */
+export type PendingRelay = {
+  relayUrl: string;
+  accountId?: string;
+  setupAt: number;
+  turn: "on" | { off: TurnOffReason };
 };
 
 /** Everything the page draws from, in one read. */
@@ -170,6 +177,11 @@ export type CollabNetworkSettingsDeps = {
     read(): Promise<CloudflareMeta | undefined>;
     write(meta: CloudflareMeta | undefined): Promise<void>;
   };
+  /** The deployed-but-untested relay, stored apart from `meta`. */
+  pending: {
+    read(): Promise<PendingRelay | undefined>;
+    write(pending: PendingRelay | undefined): Promise<void>;
+  };
   setup(opts: CloudflareSetupOptions): Promise<CloudflareSetupResult>;
   remove(opts: CloudflareRemoveOptions): Promise<CloudflareRemoveResult>;
   /** The connection test (testRelayConnection: waits for DNS, then probes with retries). */
@@ -239,15 +251,13 @@ export function createCollabNetworkSettings(
   async function info(): Promise<CollabNetworkInfo> {
     const section = deps.config();
     const status = deps.collab.networkStatus();
-    const stored = await deps.meta.read().catch(() => undefined);
-    const cloudflare =
-      stored !== undefined &&
-      section?.relayUrl !== undefined &&
-      relayKey(stored.relayUrl) === relayKey(section.relayUrl)
-        ? stored
-        : undefined;
+    const cloudflare = await metaFor(section?.relayUrl);
+    const waiting = await deps.pending.read().catch(() => undefined);
+    // A pending relay that is already the one in use is just that relay.
     const pending =
-      cloudflare === undefined && stored?.untested === true ? stored.relayUrl : undefined;
+      waiting !== undefined && relayKey(waiting.relayUrl) !== relayKey(section?.relayUrl ?? "")
+        ? waiting.relayUrl
+        : undefined;
     const configured = section?.githubClientId ?? deps.defaultClientId;
     return {
       ...(section?.network === undefined ? {} : { network: section.network }),
@@ -460,13 +470,15 @@ export function createCollabNetworkSettings(
         await rememberUntested(err);
         return failureOf(err, accountId !== undefined);
       }
-      return await adopt(result.relayUrl, {
+      const done = await adopt(result.relayUrl, {
         relayUrl: result.relayUrl,
         accountId: result.accountId,
         setupAt: deps.now(),
         latencyMs: result.latencyMs,
         turn: result.turn === "on" ? "on" : { off: result.turn.off },
       });
+      if (done.ok) await deps.pending.write(undefined).catch(() => undefined);
+      return done;
     } finally {
       running = undefined;
       choose?.(undefined);
@@ -474,23 +486,21 @@ export function createCollabNetworkSettings(
     }
   }
 
-  /** The relay is deployed but its test failed: keep its address (and account) so "Try again"
-   *  can re-test it without the key and removal knows its account. A relay jarvis.yaml already
-   *  uses keeps its tested facts. */
+  /** The relay is deployed but its test failed: keep its address (and account) apart from the
+   *  relay in use, so "Try again" can re-test it without the key and removal knows its account.
+   *  The meta of the relay jarvis.yaml uses is never touched. */
   async function rememberUntested(err: unknown): Promise<void> {
     if (!(err instanceof CloudflareRelayError) || err.step !== "tested") return;
     const partial = err.extra.partial;
     if (partial?.relayUrl === undefined) return;
-    const current = await deps.meta.read().catch(() => undefined);
-    const same = current !== undefined && relayKey(current.relayUrl) === relayKey(partial.relayUrl);
-    if (same && current.untested !== true) return;
-    await deps.meta
+    const before = await deps.pending.read().catch(() => undefined);
+    const same = before !== undefined && relayKey(before.relayUrl) === relayKey(partial.relayUrl);
+    await deps.pending
       .write({
         relayUrl: partial.relayUrl,
         ...(partial.accountId === undefined ? {} : { accountId: partial.accountId }),
-        setupAt: same ? current.setupAt : deps.now(),
-        turn: partial.turn ?? (same ? current.turn : { off: "failed" }),
-        untested: true,
+        setupAt: same ? before.setupAt : deps.now(),
+        turn: partial.turn ?? { off: "failed" },
       })
       .catch(() => undefined);
   }
@@ -525,7 +535,14 @@ export function createCollabNetworkSettings(
         progress: { step: "tested", state, ...(detail === undefined ? {} : { detail }) },
       });
     try {
-      const meta = await deps.meta.read().catch(() => undefined);
+      // Only the pending relay, or (none pending) the one jarvis.yaml uses.
+      const waiting = await deps.pending.read().catch(() => undefined);
+      const inUse = deps.config()?.relayUrl;
+      const meta: PendingRelay | undefined =
+        waiting ??
+        (inUse === undefined
+          ? undefined
+          : ((await metaFor(inUse)) ?? { relayUrl: inUse, setupAt: deps.now(), turn: "on" }));
       if (meta === undefined) return { ok: false, code: "not-set-up" };
       deps.push({ type: "changed" });
       progress("working");
@@ -548,8 +565,17 @@ export function createCollabNetworkSettings(
         return failure.partial === undefined ? { ...failure, partial } : failure;
       }
       progress("done", `${latencyMs} ms`);
-      const { untested: _untested, ...tested } = meta;
-      return await adopt(meta.relayUrl, { ...tested, latencyMs });
+      const done = await adopt(meta.relayUrl, {
+        relayUrl: meta.relayUrl,
+        ...(meta.accountId === undefined ? {} : { accountId: meta.accountId }),
+        setupAt: meta.setupAt,
+        latencyMs,
+        turn: meta.turn,
+      });
+      if (done.ok && waiting !== undefined) {
+        await deps.pending.write(undefined).catch(() => undefined);
+      }
+      return done;
     } finally {
       running = undefined;
       deps.push({ type: "changed" });
@@ -564,17 +590,24 @@ export function createCollabNetworkSettings(
     deps.push({ type: "changed" });
     try {
       const meta = await metaFor(deps.config()?.relayUrl);
+      const waiting = await deps.pending.read().catch(() => undefined);
+      // The relay in use first; with none, the pending one's account.
+      const accountId = meta !== undefined ? meta.accountId : waiting?.accountId;
       let result: CloudflareRemoveResult;
       try {
         result = await deps.remove({
           token,
-          ...(meta?.accountId === undefined ? {} : { accountId: meta.accountId }),
+          ...(accountId === undefined ? {} : { accountId }),
           onProgress: (progress) => deps.push({ type: "remove", progress }),
         });
       } catch (err) {
-        return failureOf(err, meta?.accountId !== undefined);
+        return failureOf(err, accountId !== undefined);
       }
       await deps.meta.write(undefined).catch(() => undefined);
+      // The pending relay went too when it was in the account just cleared.
+      if (waiting !== undefined && (accountId === undefined || waiting.accountId === accountId)) {
+        await deps.pending.write(undefined).catch(() => undefined);
+      }
       running = undefined;
       switching = true;
       let done: NetworkResult;

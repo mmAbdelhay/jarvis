@@ -431,6 +431,26 @@ describe("Settings → Collaboration: how people reach you", () => {
     expect(root.querySelector("#cs-cf-setup")).not.toBeNull();
   });
 
+  it("a mailbox taken by another session or a non-relay address: Try again goes back to the key form", async () => {
+    for (const detail of ["replaced", "not-a-relay"]) {
+      root.innerHTML = "";
+      const h = await mount(signedIn);
+      h.api.collabCloudflareSetup.mockResolvedValue({
+        ok: false,
+        code: "unreachable",
+        step: "tested",
+        detail,
+        partial: { scriptUploaded: true, relayUrl: CF_URL },
+      });
+      $<HTMLInputElement>("#cs-cf-token").value = TOKEN;
+      $("#cs-cf-setup-go").click();
+      await flush();
+      $("#cs-cf-try-again").click();
+      expect(h.api.collabCloudflareRetest).not.toHaveBeenCalled();
+      expect(root.querySelector("#cs-cf-setup")).not.toBeNull();
+    }
+  });
+
   it("a deployed but untested relay can be tested again from the setup page", async () => {
     const h = await mount(signedIn, netInfo({ cloudflarePending: { relayUrl: CF_URL } }));
     expect($("#cs-cf-pending").textContent).toContain("no key needed");

@@ -637,6 +637,9 @@ const PROBE_RETRY_MS = 90_000;
 /** DoH unreachable this many times in a row: stop waiting for it and just probe. */
 const DOH_GIVE_UP = 3;
 const DOH_TIMEOUT_MS = 5000;
+/** Only the name this setup deploys gets the DNS wait. */
+const RELAY_HOST = /^jarvis-relay\.[a-z0-9-]{1,63}\.workers\.dev$/;
+const LOOKUP_TIMEOUT_MS = 5000;
 const DNS_CODES = new Set(["ENOTFOUND", "EAI_AGAIN", "EAI_NONAME", "EAI_NODATA", "ENODATA"]);
 
 const backoff = (attempt: number, capMs: number): number => Math.min(capMs, 1000 * 2 ** attempt);
@@ -717,7 +720,7 @@ export async function testRelayConnection(
   } catch {
     host = "";
   }
-  if (host.endsWith(".workers.dev")) {
+  if (RELAY_HOST.test(host)) {
     await waitForPublicDns(host, { ...opts, sleep, now }, opts.partial);
   }
   let deadline: number | undefined;
@@ -734,10 +737,18 @@ export async function testRelayConnection(
     const terminal = ["auth-refused", "replaced", "not-a-relay"].includes(reason);
     let dns = isDnsError(failure);
     if (!terminal && !dns && host !== "") {
-      dns = await lookup(host).then(
-        () => false,
-        (err: unknown) => isDnsError(err),
-      );
+      // Bounded: a resolver that hangs must not hold the test.
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      dns = await Promise.race([
+        lookup(host).then(
+          () => false,
+          (err: unknown) => isDnsError(err),
+        ),
+        new Promise<boolean>((resolve) => {
+          timer = setTimeout(() => resolve(false), LOOKUP_TIMEOUT_MS);
+        }),
+      ]);
+      clearTimeout(timer);
     }
     deadline ??= now() + (opts.retryMs ?? PROBE_RETRY_MS);
     const left = deadline - now();

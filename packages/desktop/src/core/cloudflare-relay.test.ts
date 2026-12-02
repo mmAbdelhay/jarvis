@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type DeviceKey, loadOrCreateDeviceKey, type RendezvousClient } from "@jarvis/platform";
 import { startNodeRendezvous } from "@jarvis/rendezvous/node";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   CLOUDFLARE_API,
   CLOUDFLARE_TOKEN_PERMISSIONS,
@@ -597,6 +597,29 @@ describe("testRelayConnection", () => {
     expect(net.elapsed()).toBeLessThan(100_000);
   });
 
+  it("a system lookup that hangs does not hold the test", async () => {
+    vi.useFakeTimers();
+    try {
+      const net = fakeNet();
+      let probed = 0;
+      const run = testRelayConnection(RELAY, key, {
+        ...net.timing,
+        retryMs: 0,
+        lookup: () => new Promise(() => {}),
+        probe: async () => {
+          probed += 1;
+          throw new Error("no answer: connect-failed");
+        },
+      }).catch((e: unknown) => e);
+      await vi.advanceTimersByTimeAsync(5000);
+      const e = expectError(await run, "tested", "unreachable");
+      expect(e.extra.detail).toBe("no answer: connect-failed");
+      expect(probed).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("does not retry a relay that refused the sign-in", async () => {
     const net = fakeNet();
     let probed = 0;
@@ -612,12 +635,15 @@ describe("testRelayConnection", () => {
     expect(probed).toBe(1);
   });
 
-  it("skips the DNS wait for an address that is not on workers.dev", async () => {
+  it("skips the DNS wait for any address but jarvis-relay.<sub>.workers.dev", async () => {
     const net = fakeNet();
-    await testRelayConnection("wss://relay.example.com/v1/mailbox", key, {
-      ...net.timing,
-      probe: probeOk,
-    });
+    for (const url of [
+      "wss://relay.example.com/v1/mailbox",
+      "wss://other.alice.workers.dev/v1/mailbox",
+      "wss://jarvis-relay.a.b.workers.dev/v1/mailbox",
+    ]) {
+      await testRelayConnection(url, key, { ...net.timing, probe: probeOk });
+    }
     expect(net.dohUrls).toHaveLength(0);
   });
 });

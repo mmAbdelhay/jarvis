@@ -118,7 +118,11 @@ import {
   setupCloudflareRelay,
   testRelayConnection,
 } from "./cloudflare-relay.js";
-import { type CloudflareMeta, createCollabNetworkSettings } from "./collab-network-settings.js";
+import {
+  type CloudflareMeta,
+  createCollabNetworkSettings,
+  type PendingRelay,
+} from "./collab-network-settings.js";
 import { createReviewService } from "../review-service.js";
 import {
   createKeepAwake,
@@ -3038,6 +3042,10 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   collabRef = collab;
   // Settings → Collaboration: the connection method, the Cloudflare relay and the GitHub app.
   const cloudflareMetaPath = join(homedir(), ".config/jarvis/collab/cloudflare-relay.json");
+  const cloudflarePendingPath = join(
+    homedir(),
+    ".config/jarvis/collab/cloudflare-relay-pending.json",
+  );
   const collabNetwork = createCollabNetworkSettings({
     collab,
     tailscale: tailscaleRelay,
@@ -3060,6 +3068,19 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       write: async (meta) => {
         if (meta === undefined) await rm(cloudflareMetaPath, { force: true });
         else await writePrivateFileAtomic(cloudflareMetaPath, JSON.stringify(meta));
+      },
+    },
+    pending: {
+      read: async () => {
+        try {
+          return JSON.parse(await readFile(cloudflarePendingPath, "utf8")) as PendingRelay;
+        } catch {
+          return undefined;
+        }
+      },
+      write: async (pending) => {
+        if (pending === undefined) await rm(cloudflarePendingPath, { force: true });
+        else await writePrivateFileAtomic(cloudflarePendingPath, JSON.stringify(pending));
       },
     },
     setup: setupCloudflareRelay,
