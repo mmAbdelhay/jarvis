@@ -2494,6 +2494,10 @@ export const MESSAGES = {
         ? "يمكن لهذا المفتاح استخدام عدة حسابات في Cloudflare. اختر الحساب لمُرحِّلك."
         : "This key can use several Cloudflare accounts. Choose the one for your relay.",
       tryAgain: ar ? "حاول مجددًا" : "Try again",
+      testAgain: ar ? "اختبر الاتصال مجددًا" : "Test the connection again",
+      pendingRelay: ar
+        ? "نُشر مُرحِّلك في Cloudflare لكن اختبار الاتصال لم ينجح بعد. اختبره مجددًا؛ لا حاجة إلى مفتاح."
+        : "Your relay is deployed on Cloudflare, but the connection test hasn't passed yet. Test it again; no key needed.",
       partial: ar
         ? "رُفع المُرحِّل إلى حسابك؛ إعداد جديد أو «احذف مُرحِّلي» ينظّفه."
         : "The relay was uploaded to your account; a new setup or “Remove my relay” cleans it up.",
@@ -2646,6 +2650,12 @@ export const MESSAGES = {
         unreachable: ar
           ? "نُشر المُرحِّل، لكن تعذّر على Jarvis الوصول إليه بعد. قد يستغرق عنوان جديد بضع دقائق؛ حاول مجددًا بعد قليل."
           : "The relay is deployed, but Jarvis couldn't reach it yet. A new address can take a few minutes; try again shortly.",
+        "dns-not-ready": ar
+          ? "لا يستطيع جهاز الماك البحث عن العنوان الجديد بعد (ذاكرة DNS المؤقتة). حاول مجددًا بعد بضع دقائق، أو امسح ذاكرة DNS."
+          : "Your Mac can't look up the new address yet (DNS cache). Try again in a few minutes, or flush DNS.",
+        "dns-not-published": ar
+          ? "نُشر المُرحِّل، لكن Cloudflare لم ينشر عنوانه الجديد بعد. حاول مجددًا بعد بضع دقائق."
+          : "The relay is deployed, but Cloudflare hasn't published its new address yet. Try again in a few minutes.",
         "remove-failed": ar
           ? "تعذّر على Cloudflare حذف المُرحِّل. حاول مجددًا."
           : "Cloudflare couldn't remove the relay. Try again.",

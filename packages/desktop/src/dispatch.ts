@@ -1652,6 +1652,7 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
     "collab:setNetwork": ([input]) => deps.collabNetwork.setNetwork(input),
     "collab:cloudflareSetup": ([input]) => deps.collabNetwork.cloudflareSetup(input),
     "collab:cloudflareChoose": async ([input]) => deps.collabNetwork.cloudflareChooseAccount(input),
+    "collab:cloudflareRetest": () => deps.collabNetwork.cloudflareRetest(),
     "collab:cloudflareRemove": ([input]) => deps.collabNetwork.cloudflareRemove(input),
     "collab:testRelay": ([input]) => deps.collabNetwork.testRelay(input),
     "collab:setClientId": ([input]) => deps.collabNetwork.setGithubClientId(input),

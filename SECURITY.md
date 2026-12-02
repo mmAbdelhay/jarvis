@@ -232,7 +232,12 @@ reaches a contact through the contact's relay. What is checked:
   relay. It cannot forge or alter them.
 - **The Cloudflare access key is never stored.** It is held in memory for one
   setup or removal run and is not written to disk, config, logs, telemetry or
-  error messages. It is not stored in the relay either.
+  error messages. It is not stored in the relay either. After deploying, Jarvis
+  asks Cloudflare's public DNS-over-HTTPS (`cloudflare-dns.com`, no key, only
+  the new `jarvis-relay.<subdomain>.workers.dev` name) until the name exists,
+  so this Mac's resolver does not cache "no such name". A relay whose test
+  failed is remembered (its address and account id, never the key) so "Try
+  again" re-runs only the test.
 - **The Tailscale relay binds only to this Mac's Tailscale address**
   (100.64.0.0/10), never `0.0.0.0`, and stops when Tailscale does. Share only
   this Mac with the people you connect, and add the recommended access rule

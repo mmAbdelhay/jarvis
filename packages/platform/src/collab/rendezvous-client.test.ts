@@ -1,8 +1,9 @@
+import { EventEmitter } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
-import { WebSocketServer } from "ws";
+import { type WebSocket, WebSocketServer } from "ws";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type DeviceKey, loadOrCreateDeviceKey } from "./device-key.js";
 import { createRendezvousClient, type RendezvousClient } from "./rendezvous-client.js";
@@ -274,6 +275,51 @@ describe("rendezvous client", () => {
     expect(nonzero[1]).toBeLessThanOrEqual(20);
     expect(Math.max(...nonzero)).toBeLessThanOrEqual(40);
     expect(nonzero[3]).toBeGreaterThan(30);
+  });
+
+  it("a host that does not resolve yet (ENOTFOUND) is retried with the normal backoff", async () => {
+    // A brand-new workers.dev name: the lookup fails a few times, then the relay answers.
+    let dials = 0;
+    const delays: number[] = [];
+    class NotFoundYet extends EventEmitter {
+      readyState = 0;
+      constructor() {
+        super();
+        dials += 1;
+        setTimeout(() => {
+          this.emit(
+            "error",
+            Object.assign(new Error("getaddrinfo ENOTFOUND jarvis-relay.alice.workers.dev"), {
+              code: "ENOTFOUND",
+            }),
+          );
+          this.emit("close", 1006);
+        }, 1);
+      }
+      send(): void {}
+      terminate(): void {}
+      close(): void {}
+    }
+    const reasons: (string | undefined)[] = [];
+    const c = createRendezvousClient({
+      url: "wss://jarvis-relay.alice.workers.dev/v1/mailbox",
+      key: a,
+      WebSocketImpl: NotFoundYet as unknown as typeof WebSocket,
+      backoff: fast,
+      random: () => 0.5,
+      setTimer: (fn, ms) => {
+        delays.push(ms);
+        return setTimeout(fn, 1);
+      },
+    });
+    clients.push(c);
+    c.onState((_s, reason) => reasons.push(reason));
+    await until(() => dials >= 4);
+    expect(reasons).toContain("connect-failed");
+    expect(delays.length).toBeGreaterThanOrEqual(3);
+    expect(Math.max(...delays)).toBeLessThanOrEqual(fast.maxMs);
+    c.close();
+    expect(c.state()).toMatchObject({ state: "offline" });
   });
 
   it("exposes state() with reason", async () => {

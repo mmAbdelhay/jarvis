@@ -15,9 +15,11 @@ import {
   type RelayProbe,
   relayUploadMetadata,
   removeCloudflareRelay,
+  type RelayTestTiming,
   rendezvousProbe,
   setupCloudflareRelay,
   subdomainBase,
+  testRelayConnection,
 } from "./cloudflare-relay.js";
 
 const TOKEN = "cf-SECRET-token-0123456789abcdef";
@@ -78,6 +80,53 @@ function fakeCloudflare(overrides: Record<string, Route> = {}) {
 
 const probeOk: RelayProbe = async () => ({ latencyMs: 42 });
 
+const dnsAnswer = (types: number[], status = 0): Response =>
+  new Response(
+    JSON.stringify({ Status: status, Answer: types.map((type) => ({ type, data: "x" })) }),
+    { status: 200 },
+  );
+
+/** A fake clock and DNS (public DoH and the system resolver): no real network, no real waits. */
+function fakeNet(
+  opts: {
+    /** DoH answers in turn; the last repeats. "throw": DoH unreachable. */
+    doh?: (number[] | "throw")[];
+    /** System lookup results in turn; the last repeats. */
+    lookup?: ("ok" | "ENOTFOUND")[];
+  } = {},
+) {
+  let clock = 0;
+  const sleeps: number[] = [];
+  const dohUrls: string[] = [];
+  const dohHeaders: unknown[] = [];
+  let lookups = 0;
+  const doh = opts.doh ?? [[1]];
+  const looks = opts.lookup ?? ["ok"];
+  const timing: Required<Pick<RelayTestTiming, "dohFetch" | "lookup" | "sleep" | "now">> = {
+    dohFetch: async (url, init) => {
+      dohUrls.push(url);
+      dohHeaders.push(init.headers);
+      const r = doh[Math.min(dohUrls.length - 1, doh.length - 1)];
+      if (r === "throw" || r === undefined)
+        throw new Error("getaddrinfo ENOTFOUND cloudflare-dns.com");
+      return dnsAnswer(r);
+    },
+    lookup: async () => {
+      const r = looks[Math.min(lookups, looks.length - 1)];
+      lookups += 1;
+      if (r === "ENOTFOUND")
+        throw Object.assign(new Error("getaddrinfo ENOTFOUND"), { code: "ENOTFOUND" });
+      return { address: "104.21.0.1", family: 4 };
+    },
+    sleep: async (ms) => {
+      sleeps.push(ms);
+      clock += ms;
+    },
+    now: () => clock,
+  };
+  return { timing, sleeps, dohUrls, dohHeaders, lookups: () => lookups, elapsed: () => clock };
+}
+
 let dir: string;
 let key: DeviceKey;
 beforeAll(async () => {
@@ -101,6 +150,7 @@ async function run(
       workerSource: WORKER,
       fetch: cf.fetch,
       probe: probeOk,
+      test: fakeNet().timing,
       onProgress: (p) => events.push(p),
       ...extra,
     });
@@ -447,8 +497,128 @@ describe("setupCloudflareRelay — failures", () => {
       },
     });
     const e = expectError(error, "tested", "unreachable");
-    expect(e.extra.partial).toEqual({ scriptUploaded: true, relayUrl: RELAY });
+    expect(e.extra.partial).toEqual({
+      scriptUploaded: true,
+      relayUrl: RELAY,
+      accountId: ACC,
+      turn: "on",
+    });
     expect(events).toContainEqual({ step: "deployed", state: "done", detail: RELAY });
+  });
+
+  it("asks public DNS (never the Cloudflare API fetch) before testing", async () => {
+    const cf = fakeCloudflare();
+    const net = fakeNet({ doh: [[], [], [5, 1]] });
+    const { error, result } = await run(cf, { test: net.timing });
+    expect(error).toBeUndefined();
+    expect(result?.latencyMs).toBe(42);
+    expect(net.dohUrls).toHaveLength(3);
+    expect(cf.list().some((c) => c.includes("dns-query"))).toBe(false);
+  });
+});
+
+describe("testRelayConnection", () => {
+  const HOST = "jarvis-relay.alice.workers.dev";
+
+  it("polls DNS-over-HTTPS until the name has an address, then probes", async () => {
+    const net = fakeNet({ doh: [[], [], [28]] });
+    let probed = 0;
+    const r = await testRelayConnection(RELAY, key, {
+      ...net.timing,
+      probe: async () => {
+        probed += 1;
+        // The system resolver is only reached after public DNS has the name.
+        expect(net.dohUrls).toHaveLength(3);
+        return { latencyMs: 7 };
+      },
+    });
+    expect(r).toEqual({ latencyMs: 7 });
+    expect(probed).toBe(1);
+    expect(net.dohUrls[0]).toBe(`https://cloudflare-dns.com/dns-query?name=${HOST}&type=A`);
+    expect(net.dohHeaders[0]).toEqual({ accept: "application/dns-json" });
+    expect(net.sleeps.length).toBe(2);
+    expect(net.lookups()).toBe(0);
+  });
+
+  it("fails plainly when public DNS never has the name, without probing", async () => {
+    const net = fakeNet({ doh: [[]] });
+    let probed = 0;
+    const err = await testRelayConnection(RELAY, key, {
+      ...net.timing,
+      probe: async () => {
+        probed += 1;
+        return { latencyMs: 1 };
+      },
+      partial: { scriptUploaded: true, relayUrl: RELAY },
+    }).catch((e: unknown) => e);
+    const e = expectError(err, "tested", "dns-not-published");
+    expect(e.message).toContain("has not published");
+    expect(e.extra.partial?.relayUrl).toBe(RELAY);
+    expect(probed).toBe(0);
+    expect(net.elapsed()).toBeGreaterThanOrEqual(120_000);
+    expect(net.elapsed()).toBeLessThan(135_000);
+  });
+
+  it("goes on to the probe when DNS-over-HTTPS itself cannot be reached", async () => {
+    const net = fakeNet({ doh: ["throw"] });
+    const r = await testRelayConnection(RELAY, key, { ...net.timing, probe: probeOk });
+    expect(r.latencyMs).toBe(42);
+    expect(net.dohUrls).toHaveLength(3);
+  });
+
+  it("retries a probe that fails while this Mac cannot look the name up, then succeeds", async () => {
+    const net = fakeNet({ lookup: ["ENOTFOUND", "ENOTFOUND", "ok"] });
+    let probed = 0;
+    const r = await testRelayConnection(RELAY, key, {
+      ...net.timing,
+      probe: async () => {
+        probed += 1;
+        if (probed < 3) throw new Error("no answer: connect-failed");
+        return { latencyMs: 9 };
+      },
+    });
+    expect(r).toEqual({ latencyMs: 9 });
+    expect(probed).toBe(3);
+    expect(net.sleeps.length).toBe(2);
+  });
+
+  it("after ~90 s of lookup failures says so plainly, without the raw connect-failed", async () => {
+    const net = fakeNet({ lookup: ["ENOTFOUND"] });
+    const err = await testRelayConnection(RELAY, key, {
+      ...net.timing,
+      probe: async () => {
+        throw new Error("no answer: connect-failed");
+      },
+    }).catch((e: unknown) => e);
+    const e = expectError(err, "tested", "dns-not-ready");
+    expect(e.message).toContain("can't look up the new address yet (DNS cache)");
+    expect(e.extra.detail).toBeUndefined();
+    expect(net.elapsed()).toBeGreaterThanOrEqual(90_000);
+    expect(net.elapsed()).toBeLessThan(100_000);
+  });
+
+  it("does not retry a relay that refused the sign-in", async () => {
+    const net = fakeNet();
+    let probed = 0;
+    const err = await testRelayConnection(RELAY, key, {
+      ...net.timing,
+      probe: async () => {
+        probed += 1;
+        throw new Error("auth-refused");
+      },
+    }).catch((e: unknown) => e);
+    const e = expectError(err, "tested", "unreachable");
+    expect(e.extra.detail).toBe("auth-refused");
+    expect(probed).toBe(1);
+  });
+
+  it("skips the DNS wait for an address that is not on workers.dev", async () => {
+    const net = fakeNet();
+    await testRelayConnection("wss://relay.example.com/v1/mailbox", key, {
+      ...net.timing,
+      probe: probeOk,
+    });
+    expect(net.dohUrls).toHaveLength(0);
   });
 });
 

@@ -304,6 +304,7 @@ export const CHANNEL_POLICY = {
   "collab:setNetwork": "desktop-only",
   "collab:cloudflareSetup": "desktop-only",
   "collab:cloudflareChoose": "desktop-only",
+  "collab:cloudflareRetest": "desktop-only",
   "collab:cloudflareRemove": "desktop-only",
   "collab:testRelay": "desktop-only",
   "collab:setClientId": "desktop-only",

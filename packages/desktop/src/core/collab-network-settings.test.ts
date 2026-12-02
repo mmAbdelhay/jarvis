@@ -68,6 +68,7 @@ function harness(
       };
     }),
     remove: vi.fn(async () => ({ scriptRemoved: true, turnKeysRemoved: 1 })),
+    testDeployed: vi.fn(async () => ({ latencyMs: 21 })),
     challengeProbe: vi.fn(async () => ({ ok: true as const, latencyMs: 12 })),
     normalizeUrl: (raw) => {
       const u = new URL(raw.trim());
@@ -273,6 +274,120 @@ describe("collab network settings: Cloudflare", () => {
       partial: { scriptUploaded: true, relayUrl: CF_URL },
     });
     expect(h.deps.writeConfig).not.toHaveBeenCalled();
+  });
+
+  it("a failed connection test keeps the deployed relay's address and account in the meta", async () => {
+    const h = harness(
+      { network: "custom", rendezvousUrl: "wss://r/v1/mailbox" },
+      {
+        setup: vi.fn(async () => {
+          throw new CloudflareRelayError("tested", "dns-not-ready", "msg", {
+            partial: {
+              scriptUploaded: true,
+              relayUrl: CF_URL,
+              accountId: "acc1",
+              turn: { off: "no-permission" },
+            },
+          });
+        }),
+      },
+    );
+    const r = await h.s.cloudflareSetup({ token: TOKEN });
+    expect(r).toMatchObject({ ok: false, code: "dns-not-ready", step: "tested" });
+    expect(h.deps.writeConfig).not.toHaveBeenCalled();
+    expect(h.meta()).toEqual({
+      relayUrl: CF_URL,
+      accountId: "acc1",
+      setupAt: 1000,
+      turn: { off: "no-permission" },
+      untested: true,
+    });
+    const info = await h.s.info();
+    expect(info.cloudflare).toBeUndefined();
+    expect(info.cloudflarePending).toEqual({ relayUrl: CF_URL });
+    expect(JSON.stringify(h.meta())).not.toContain(TOKEN);
+  });
+
+  it("a failed re-test of the relay already in use keeps its tested facts", async () => {
+    const h = harness(
+      { network: "cloudflare", relayUrl: CF_URL },
+      {
+        setup: vi.fn(async () => {
+          throw new CloudflareRelayError("tested", "unreachable", "msg", {
+            detail: "no answer: timeout",
+            partial: { scriptUploaded: true, relayUrl: CF_URL, accountId: "acc1", turn: "on" },
+          });
+        }),
+      },
+    );
+    await h.deps.meta.write({ relayUrl: CF_URL, accountId: "acc1", setupAt: 5, turn: "on" });
+    await h.s.cloudflareSetup({ token: TOKEN });
+    expect(h.meta()).toEqual({ relayUrl: CF_URL, accountId: "acc1", setupAt: 5, turn: "on" });
+  });
+
+  it("Try again re-runs only the test, with no key, then writes the relay and switches", async () => {
+    const h = harness({ network: "custom", rendezvousUrl: "wss://r/v1/mailbox" });
+    await h.deps.meta.write({
+      relayUrl: CF_URL,
+      accountId: "acc1",
+      setupAt: 500,
+      turn: "on",
+      untested: true,
+    });
+    const r = await h.s.cloudflareRetest();
+    expect(r.ok).toBe(true);
+    expect(h.deps.setup).not.toHaveBeenCalled();
+    const call = vi.mocked(h.deps.testDeployed).mock.calls[0];
+    expect(call?.[0]).toBe(CF_URL);
+    expect(call?.[2].partial).toMatchObject({ relayUrl: CF_URL, accountId: "acc1" });
+    expect(h.section()).toMatchObject({ network: "cloudflare", relayUrl: CF_URL });
+    expect(h.setNetworkCalls.at(-1)).toMatchObject({ network: "cloudflare", relayUrl: CF_URL });
+    expect(h.meta()).toEqual({
+      relayUrl: CF_URL,
+      accountId: "acc1",
+      setupAt: 500,
+      latencyMs: 21,
+      turn: "on",
+    });
+    expect(r.ok && r.info.cloudflare?.latencyMs).toBe(21);
+    expect(h.events).toContainEqual({
+      type: "setup",
+      progress: { step: "tested", state: "working" },
+    });
+    expect(h.events).toContainEqual({
+      type: "setup",
+      progress: { step: "tested", state: "done", detail: "21 ms" },
+    });
+  });
+
+  it("Try again that fails again writes nothing and keeps the relay for the next try", async () => {
+    const h = harness(
+      { network: "custom", rendezvousUrl: "wss://r/v1/mailbox" },
+      {
+        testDeployed: vi.fn(async (_u, _k, opts) => {
+          throw new CloudflareRelayError("tested", "dns-not-ready", "msg", {
+            ...(opts.partial === undefined ? {} : { partial: opts.partial }),
+          });
+        }),
+      },
+    );
+    await h.deps.meta.write({ relayUrl: CF_URL, setupAt: 500, turn: "on", untested: true });
+    const r = await h.s.cloudflareRetest();
+    expect(r).toMatchObject({
+      ok: false,
+      code: "dns-not-ready",
+      step: "tested",
+      partial: { relayUrl: CF_URL },
+    });
+    expect(h.deps.writeConfig).not.toHaveBeenCalled();
+    expect(h.meta()).toMatchObject({ relayUrl: CF_URL, untested: true });
+    expect((await h.s.info()).running).toBeUndefined();
+  });
+
+  it("Try again with no deployed relay is not set up", async () => {
+    const h = harness();
+    expect(await h.s.cloudflareRetest()).toEqual({ ok: false, code: "not-set-up" });
+    expect(h.deps.testDeployed).not.toHaveBeenCalled();
   });
 
   it("a key that sees no account vs one that cannot see the chosen account", async () => {

@@ -18,6 +18,7 @@
 //   forgot-key   always last, also after a failure
 // Writing collab.relayUrl and switching relays is the caller's job (Settings, Task 5).
 import { randomBytes } from "node:crypto";
+import { lookup as dnsLookup } from "node:dns/promises";
 import { createRendezvousClient, type DeviceKey, type RendezvousClient } from "@jarvis/platform";
 
 export const CLOUDFLARE_API = "https://api.cloudflare.com/client/v4";
@@ -89,12 +90,22 @@ export type CloudflareErrorCode =
   | "upload-failed"
   | "enable-failed"
   | "unreachable"
+  /** Cloudflare has not published the new workers.dev name yet (public DNS has no answer). */
+  | "dns-not-published"
+  /** This Mac's resolver still cannot look the new name up (a cached "no such name"). */
+  | "dns-not-ready"
   | "remove-failed";
 
 export type TurnOffReason = "no-permission" | "not-available" | "failed";
 
-/** What a failed run left behind in the account; removal clears it. */
-export type CloudflarePartial = { scriptUploaded: boolean; relayUrl?: string };
+/** What a failed run left behind in the account; removal clears it. After a failed test it
+ *  also carries what a later re-test needs to finish the switch without the key. */
+export type CloudflarePartial = {
+  scriptUploaded: boolean;
+  relayUrl?: string;
+  accountId?: string;
+  turn?: "on" | { off: TurnOffReason };
+};
 
 export class CloudflareRelayError extends Error {
   constructor(
@@ -141,6 +152,8 @@ export type CloudflareSetupOptions = {
   accountId?: string;
   fetch?: FetchLike;
   probe?: RelayProbe;
+  /** The connection test's DNS wait and retries (fakes in tests). */
+  test?: RelayTestTiming;
 };
 
 export type CloudflareRemoveResult = {
@@ -532,8 +545,8 @@ async function setupTurn(
 }
 
 /**
- * The default probe: one rendezvous client, `ready` within `timeoutMs` (a new workers.dev
- * address can take a while to answer, so the client's own reconnects keep trying), always closed.
+ * The default probe: one rendezvous client, `ready` within `timeoutMs` (the client's own
+ * reconnects keep trying meanwhile), always closed.
  */
 export function rendezvousProbe(
   options: {
@@ -542,7 +555,8 @@ export function rendezvousProbe(
     now?: () => number;
   } = {},
 ): RelayProbe {
-  const timeoutMs = options.timeoutMs ?? 90_000;
+  // Short: testRelayConnection retries a failed probe for another 90 s.
+  const timeoutMs = options.timeoutMs ?? 30_000;
   const now = options.now ?? Date.now;
   const create =
     options.createClient ??
@@ -589,6 +603,158 @@ export function rendezvousProbe(
       c.onState(check);
       check();
     });
+}
+
+// ---------------------------------------------------------------------------------------------
+// The connection test: wait for DNS, then probe with retries
+// ---------------------------------------------------------------------------------------------
+
+/** Cloudflare's public DNS-over-HTTPS (JSON) endpoint. */
+export const DOH_URL = "https://cloudflare-dns.com/dns-query";
+
+export type RelayTestTiming = {
+  /** For the DNS-over-HTTPS query only (never carries the key). */
+  dohFetch?: FetchLike;
+  /** The system resolver; rejects with ENOTFOUND when it cannot find the name. */
+  lookup?: (host: string) => Promise<unknown>;
+  sleep?: (ms: number) => Promise<void>;
+  now?: () => number;
+  /** How long to wait for public DNS to have the new name. */
+  dnsWaitMs?: number;
+  /** How long to keep retrying the probe after it first fails. */
+  retryMs?: number;
+};
+
+export type RelayTestOptions = RelayTestTiming & {
+  probe?: RelayProbe;
+  /** Cloudflare's text for the error detail is scrubbed through this (setup passes its own). */
+  scrub?: (text: string) => string;
+  partial?: CloudflarePartial;
+};
+
+const DNS_WAIT_MS = 120_000;
+const PROBE_RETRY_MS = 90_000;
+/** DoH unreachable this many times in a row: stop waiting for it and just probe. */
+const DOH_GIVE_UP = 3;
+const DNS_CODES = new Set(["ENOTFOUND", "EAI_AGAIN", "EAI_NONAME", "EAI_NODATA", "ENODATA"]);
+
+const backoff = (attempt: number, capMs: number): number => Math.min(capMs, 1000 * 2 ** attempt);
+
+/**
+ * True once public DNS answers the name with an address; false while it says there is none.
+ * Throws when DoH itself cannot be reached (blocked, offline).
+ */
+async function dohHasAddress(host: string, fetchImpl: FetchLike): Promise<boolean> {
+  const res = await fetchImpl(`${DOH_URL}?name=${encodeURIComponent(host)}&type=A`, {
+    method: "GET",
+    headers: { accept: "application/dns-json" },
+  });
+  if (!res.ok) throw new Error(`DoH HTTP ${res.status}`);
+  const json = (await res.json()) as { Status?: number; Answer?: { type?: number }[] };
+  return (json.Answer ?? []).some((a) => a?.type === 1 || a?.type === 28);
+}
+
+/**
+ * Waits until public DNS has a new workers.dev name, so this Mac's resolver never looks it up
+ * (and caches "no such name") before it exists. Resolves "published", or "unknown" when DoH
+ * could not be reached (then the probe decides); rejects as dns-not-published at the cap.
+ */
+async function waitForPublicDns(
+  host: string,
+  t: Required<Pick<RelayTestTiming, "sleep" | "now">> & RelayTestTiming,
+  partial: CloudflarePartial | undefined,
+): Promise<"published" | "unknown"> {
+  const fetchImpl = t.dohFetch ?? ((u, i) => fetch(u, i));
+  const deadline = t.now() + (t.dnsWaitMs ?? DNS_WAIT_MS);
+  let unreachable = 0;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      if (await dohHasAddress(host, fetchImpl)) return "published";
+      unreachable = 0;
+    } catch {
+      unreachable += 1;
+      if (unreachable >= DOH_GIVE_UP) return "unknown";
+    }
+    const left = deadline - t.now();
+    if (left <= 0) break;
+    await t.sleep(Math.min(left, backoff(attempt, 10_000)));
+  }
+  throw new CloudflareRelayError(
+    "tested",
+    "dns-not-published",
+    "The relay is deployed, but Cloudflare has not published its new address yet. Try again in a few minutes.",
+    partial === undefined ? {} : { partial },
+  );
+}
+
+const isDnsError = (err: unknown): boolean => {
+  const code = (err as { code?: unknown } | undefined)?.code;
+  return typeof code === "string" && DNS_CODES.has(code);
+};
+
+/**
+ * Tests a deployed relay: for a workers.dev name, first waits until public DNS has it, then
+ * signs in with `probe`. A failure that is not a refusal is retried with backoff for
+ * `retryMs`; when this Mac still cannot look the name up, the error says so plainly.
+ */
+export async function testRelayConnection(
+  relayUrl: string,
+  key: DeviceKey,
+  opts: RelayTestOptions = {},
+): Promise<{ latencyMs: number }> {
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const now = opts.now ?? Date.now;
+  const lookup = opts.lookup ?? ((host: string) => dnsLookup(host));
+  const probe = opts.probe ?? rendezvousProbe();
+  const clean = opts.scrub ?? ((text: string) => text);
+  const extra = opts.partial === undefined ? {} : { partial: opts.partial };
+  let host: string;
+  try {
+    host = new URL(relayUrl).hostname;
+  } catch {
+    host = "";
+  }
+  if (host.endsWith(".workers.dev")) {
+    await waitForPublicDns(host, { ...opts, sleep, now }, opts.partial);
+  }
+  let deadline: number | undefined;
+  for (let attempt = 0; ; attempt++) {
+    let failure: unknown;
+    try {
+      return await probe(relayUrl, key);
+    } catch (err) {
+      failure = err;
+    }
+    const reason = failure instanceof Error ? failure.message : String(failure);
+    // The relay answered and said no: waiting will not change that.
+    const terminal = ["auth-refused", "replaced", "refused", "not-a-relay"].includes(reason);
+    let dns = isDnsError(failure);
+    if (!terminal && !dns && host !== "") {
+      dns = await lookup(host).then(
+        () => false,
+        (err: unknown) => isDnsError(err),
+      );
+    }
+    deadline ??= now() + (opts.retryMs ?? PROBE_RETRY_MS);
+    const left = deadline - now();
+    if (terminal || left <= 0) {
+      if (dns) {
+        throw new CloudflareRelayError(
+          "tested",
+          "dns-not-ready",
+          "Your Mac can't look up the new address yet (DNS cache). Try again in a few minutes, or flush DNS.",
+          extra,
+        );
+      }
+      throw new CloudflareRelayError(
+        "tested",
+        "unreachable",
+        "The relay is deployed, but Jarvis could not sign in to it yet. A new workers.dev address can take a few minutes to start; try the test again shortly.",
+        { detail: clean(reason), ...extra },
+      );
+    }
+    await sleep(Math.min(left, backoff(attempt + 1, 15_000)));
+  }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -659,20 +825,17 @@ export async function setupCloudflareRelay(
 
     step = "tested";
     progress({ step, state: "working" });
-    let latencyMs: number;
-    try {
-      ({ latencyMs } = await (opts.probe ?? rendezvousProbe())(relayUrl, opts.deviceKey));
-    } catch (err) {
-      throw new CloudflareRelayError(
-        "tested",
-        "unreachable",
-        "The relay is deployed, but Jarvis could not sign in to it yet. A new workers.dev address can take a few minutes to start; try the test again shortly.",
-        {
-          detail: api.scrub(err instanceof Error ? err.message : String(err)),
-          partial: { scriptUploaded: true, relayUrl },
-        },
-      );
-    }
+    const { latencyMs } = await testRelayConnection(relayUrl, opts.deviceKey, {
+      ...opts.test,
+      ...(opts.probe === undefined ? {} : { probe: opts.probe }),
+      scrub: (text) => api.scrub(text),
+      partial: {
+        scriptUploaded: true,
+        relayUrl,
+        accountId,
+        turn: turn === "on" ? "on" : { off: turn.off },
+      },
+    });
     progress({ step, state: "done", detail: `${latencyMs} ms` });
     return { relayUrl, latencyMs, turn, accountId, subdomain };
   } catch (err) {

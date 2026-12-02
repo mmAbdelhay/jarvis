@@ -419,6 +419,7 @@ export const INVOKE_CHANNELS = {
   collabSetNetwork: "collab:setNetwork",
   collabCloudflareSetup: "collab:cloudflareSetup",
   collabCloudflareChoose: "collab:cloudflareChoose",
+  collabCloudflareRetest: "collab:cloudflareRetest",
   collabCloudflareRemove: "collab:cloudflareRemove",
   collabTestRelay: "collab:testRelay",
   collabSetClientId: "collab:setClientId",

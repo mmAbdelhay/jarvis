@@ -1270,6 +1270,8 @@ export type RendererApi = {
   }): Promise<NetworkResult>;
   collabCloudflareSetup(input: { token: string; accountId?: string }): Promise<NetworkResult>;
   collabCloudflareChoose(input: { accountId: string | null }): Promise<void>;
+  /** Re-runs only the connection test of the relay the last setup deployed; no key. */
+  collabCloudflareRetest(): Promise<NetworkResult>;
   collabCloudflareRemove(input: { token: string }): Promise<NetworkResult & { turnLeft?: string }>;
   collabTestRelay(input: { url?: string }): Promise<TestResult>;
   collabSetClientId(input: { clientId: string | null }): Promise<NetworkResult>;

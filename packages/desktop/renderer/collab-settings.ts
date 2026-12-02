@@ -40,6 +40,7 @@ type Api = Pick<
   | "collabSetNetwork"
   | "collabCloudflareSetup"
   | "collabCloudflareChoose"
+  | "collabCloudflareRetest"
   | "collabCloudflareRemove"
   | "collabTestRelay"
   | "collabSetClientId"
@@ -490,6 +491,42 @@ export function renderCollabSettings(
     run = { kind: "setup", steps: {} };
     render();
     api.collabCloudflareSetup({ token }).then(
+      (r) => {
+        if (disposed) return;
+        if (r.ok) {
+          info = r.info;
+          run = undefined;
+          selected = "cloudflare";
+        } else if (run !== undefined) run.failure = r;
+        render();
+      },
+      () => {
+        if (run !== undefined) run.failure = { ok: false, code: "unknown" };
+        render();
+      },
+    );
+  }
+
+  /** A deployed relay whose test failed: "Try again" re-runs only the test (no key). */
+  const retestable = (f: NetworkFailure): boolean =>
+    f.step === "tested" && f.partial?.relayUrl !== undefined && f.code !== "relay-refused";
+
+  function startRetest(relayUrl?: string): void {
+    if (run !== undefined && run.failure === undefined) return;
+    if (run === undefined) {
+      run = {
+        kind: "setup",
+        steps: {
+          "checked-key": { state: "done" },
+          deployed: { state: "done", ...(relayUrl === undefined ? {} : { detail: relayUrl }) },
+        },
+      };
+    }
+    run.failure = undefined;
+    run.steps.tested = { state: "working" };
+    selected = "cloudflare";
+    render();
+    api.collabCloudflareRetest().then(
       (r) => {
         if (disposed) return;
         if (r.ok) {
@@ -985,6 +1022,24 @@ export function renderCollabSettings(
     steps.append(s3);
     const note = el("div", "cs-note");
     note.append(ICON.lock(), document.createTextNode(T.keyNote));
+    const pending = info?.cloudflarePending;
+    if (pending !== undefined) {
+      // Deployed by an earlier setup whose test failed: test it again, no key needed.
+      const box = el("div", "cs-callout cs-callout--warn");
+      box.id = "cs-cf-pending";
+      const body = el("div", "cs-grow");
+      body.append(el("div", undefined, T.pendingRelay));
+      body.append(el("div", "cs-callout-detail", cleanText(pending.relayUrl, MAX_ERROR_LENGTH)));
+      const row = el("div", "cs-row");
+      row.append(
+        btn(T.testAgain, () => startRetest(pending.relayUrl), " cs-btn--sm", {
+          id: "cs-cf-retest",
+        }),
+      );
+      body.append(row);
+      box.append(ICON.warning(), body);
+      panel.append(box);
+    }
     panel.append(steps, note);
     return panel;
   };
@@ -1134,6 +1189,10 @@ export function renderCollabSettings(
       btn(
         T.tryAgain,
         () => {
+          if (retestable(f)) {
+            startRetest();
+            return;
+          }
           run = undefined;
           render();
         },

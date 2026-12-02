@@ -163,7 +163,12 @@ the contact's relay, so nobody has to share a server. Choose the method in
   paste it once. Jarvis uses it for that one setup and then forgets it: it is
   never saved. To enable the call fallback (TURN), also add **Realtime: Edit**
   to the key by hand; without it the relay works and the page says "Call
-  fallback: off". Removing the relay asks for a key again.
+  fallback: off". Removing the relay asks for a key again. A brand-new
+  workers.dev address can take a minute or two to appear; Jarvis waits for it
+  before testing. If the test still fails, **Try again** re-runs only the
+  connection test (no key needed). "Your Mac can't look up the new address
+  yet" means the Mac's DNS cache still says the name does not exist: wait a
+  few minutes or flush DNS.
 - **Tailscale.** Jarvis runs the relay on this Mac's Tailscale address, port
   8787, reachable only over Tailscale. Share only this Mac with each person
   you want to connect. Add the recommended access rule to your tailnet policy

@@ -116,6 +116,7 @@ import {
   removeCloudflareRelay,
   rendezvousProbe,
   setupCloudflareRelay,
+  testRelayConnection,
 } from "./cloudflare-relay.js";
 import { type CloudflareMeta, createCollabNetworkSettings } from "./collab-network-settings.js";
 import { createReviewService } from "../review-service.js";
@@ -3063,6 +3064,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     },
     setup: setupCloudflareRelay,
     remove: removeCloudflareRelay,
+    testDeployed: testRelayConnection,
     authProbe: rendezvousProbe(),
     challengeProbe: (url, opts) => probeRelayChallenge(url, opts),
     normalizeUrl: rendezvousWsUrl,

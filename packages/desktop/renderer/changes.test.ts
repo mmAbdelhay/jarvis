@@ -301,6 +301,7 @@ function stubJarvis(overrides: Partial<RendererApi>): RendererApi {
     collabSetNetwork: vi.fn(),
     collabCloudflareSetup: vi.fn(),
     collabCloudflareChoose: vi.fn(),
+    collabCloudflareRetest: vi.fn(),
     collabCloudflareRemove: vi.fn(),
     collabTestRelay: vi.fn(),
     collabSetClientId: vi.fn(),

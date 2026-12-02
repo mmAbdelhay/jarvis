@@ -23,6 +23,7 @@ import {
   type CloudflareSetupOptions,
   type CloudflareSetupResult,
   type RelayProbe,
+  type RelayTestOptions,
   type TurnOffReason,
 } from "./cloudflare-relay.js";
 import {
@@ -44,6 +45,9 @@ export type CloudflareMeta = {
   setupAt: number;
   latencyMs?: number;
   turn: "on" | { off: TurnOffReason };
+  /** Deployed, but the connection test has not passed yet: jarvis.yaml does not point at it.
+   *  "Try again" re-runs only the test from here, with no key. */
+  untested?: true;
 };
 
 /** Everything the page draws from, in one read. */
@@ -60,6 +64,8 @@ export type CollabNetworkInfo = {
   tailscale: TailscaleRelayStatus;
   /** Set only while it describes the relay jarvis.yaml points at. */
   cloudflare?: CloudflareMeta;
+  /** A relay deployed by a setup whose connection test failed, not in jarvis.yaml yet. */
+  cloudflarePending?: { relayUrl: string };
   /** A setup or removal is running (one at a time). */
   running?: "setup" | "remove";
   /** The prefilled "Create the key" page, and the permissions to add there by hand. */
@@ -124,6 +130,9 @@ export type CollabNetworkSettings = {
   cloudflareSetup(input: unknown): Promise<NetworkResult>;
   cloudflareChooseAccount(input: unknown): void;
   cloudflareRemove(input: unknown): Promise<NetworkResult & { turnLeft?: string }>;
+  /** Re-runs only the connection test of the relay the last setup deployed (no key), and on
+   *  success writes it to jarvis.yaml and switches to it. */
+  cloudflareRetest(input?: unknown): Promise<NetworkResult>;
   /** Without a url: the home relay. Never signs in (that would take our own mailbox). */
   testRelay(input: unknown): Promise<TestResult>;
   setGithubClientId(input: unknown): Promise<NetworkResult>;
@@ -163,6 +172,8 @@ export type CollabNetworkSettingsDeps = {
   };
   setup(opts: CloudflareSetupOptions): Promise<CloudflareSetupResult>;
   remove(opts: CloudflareRemoveOptions): Promise<CloudflareRemoveResult>;
+  /** The connection test (testRelayConnection: waits for DNS, then probes with retries). */
+  testDeployed(url: string, key: DeviceKey, opts: RelayTestOptions): Promise<{ latencyMs: number }>;
   /** The signed-in probe Cloudflare setup uses for a relay we hold no socket on. */
   authProbe?: RelayProbe;
   /** The challenge-only probe (platform probeRelayChallenge). */
@@ -228,7 +239,15 @@ export function createCollabNetworkSettings(
   async function info(): Promise<CollabNetworkInfo> {
     const section = deps.config();
     const status = deps.collab.networkStatus();
-    const cloudflare = await metaFor(section?.relayUrl);
+    const stored = await deps.meta.read().catch(() => undefined);
+    const cloudflare =
+      stored !== undefined &&
+      section?.relayUrl !== undefined &&
+      relayKey(stored.relayUrl) === relayKey(section.relayUrl)
+        ? stored
+        : undefined;
+    const pending =
+      cloudflare === undefined && stored?.untested === true ? stored.relayUrl : undefined;
     const configured = section?.githubClientId ?? deps.defaultClientId;
     return {
       ...(section?.network === undefined ? {} : { network: section.network }),
@@ -240,6 +259,7 @@ export function createCollabNetworkSettings(
       ...(status.issue === undefined ? {} : { issue: status.issue }),
       tailscale: deps.tailscale.status(),
       ...(cloudflare === undefined ? {} : { cloudflare }),
+      ...(pending === undefined ? {} : { cloudflarePending: { relayUrl: pending } }),
       ...(running === undefined ? {} : { running }),
       token: {
         url: CLOUDFLARE_TOKEN_URL,
@@ -437,37 +457,100 @@ export function createCollabNetworkSettings(
           probe: setupProbe,
         });
       } catch (err) {
+        await rememberUntested(err);
         return failureOf(err, accountId !== undefined);
       }
-      // Never write a value the config parser would mark invalid.
-      if (
-        resolveHomeRelay({ network: "cloudflare", relayUrl: result.relayUrl }).issue !== undefined
-      ) {
-        return { ok: false, code: "invalid-url", step: "deployed" };
-      }
-      running = undefined;
-      switching = true;
-      let done: NetworkResult;
-      try {
-        done = await apply({ network: "cloudflare", relayUrl: result.relayUrl }, true);
-      } finally {
-        switching = false;
-      }
-      if (!done.ok) return done;
-      // The display facts follow a relay jarvis.yaml really points at.
-      await deps.meta
-        .write({
-          relayUrl: result.relayUrl,
-          accountId: result.accountId,
-          setupAt: deps.now(),
-          latencyMs: result.latencyMs,
-          turn: result.turn === "on" ? "on" : { off: result.turn.off },
-        })
-        .catch(() => undefined);
-      return { ok: true, info: await info() };
+      return await adopt(result.relayUrl, {
+        relayUrl: result.relayUrl,
+        accountId: result.accountId,
+        setupAt: deps.now(),
+        latencyMs: result.latencyMs,
+        turn: result.turn === "on" ? "on" : { off: result.turn.off },
+      });
     } finally {
       running = undefined;
       choose?.(undefined);
+      deps.push({ type: "changed" });
+    }
+  }
+
+  /** The relay is deployed but its test failed: keep its address (and account) so "Try again"
+   *  can re-test it without the key and removal knows its account. A relay jarvis.yaml already
+   *  uses keeps its tested facts. */
+  async function rememberUntested(err: unknown): Promise<void> {
+    if (!(err instanceof CloudflareRelayError) || err.step !== "tested") return;
+    const partial = err.extra.partial;
+    if (partial?.relayUrl === undefined) return;
+    const current = await deps.meta.read().catch(() => undefined);
+    const same = current !== undefined && relayKey(current.relayUrl) === relayKey(partial.relayUrl);
+    if (same && current.untested !== true) return;
+    await deps.meta
+      .write({
+        relayUrl: partial.relayUrl,
+        ...(partial.accountId === undefined ? {} : { accountId: partial.accountId }),
+        setupAt: same ? current.setupAt : deps.now(),
+        turn: partial.turn ?? (same ? current.turn : { off: "failed" }),
+        untested: true,
+      })
+      .catch(() => undefined);
+  }
+
+  /** Writes a tested relay to jarvis.yaml, switches to it, then stores its display facts. */
+  async function adopt(relayUrl: string, meta: CloudflareMeta): Promise<NetworkResult> {
+    // Never write a value the config parser would mark invalid.
+    if (resolveHomeRelay({ network: "cloudflare", relayUrl }).issue !== undefined) {
+      return { ok: false, code: "invalid-url", step: "deployed" };
+    }
+    running = undefined;
+    switching = true;
+    let done: NetworkResult;
+    try {
+      done = await apply({ network: "cloudflare", relayUrl }, true);
+    } finally {
+      switching = false;
+    }
+    if (!done.ok) return done;
+    // The display facts follow a relay jarvis.yaml really points at.
+    await deps.meta.write(meta).catch(() => undefined);
+    return { ok: true, info: await info() };
+  }
+
+  async function cloudflareRetest(): Promise<NetworkResult> {
+    if (switching || running !== undefined) return { ok: false, code: "busy" };
+    const meta = await deps.meta.read().catch(() => undefined);
+    if (meta === undefined) return { ok: false, code: "not-set-up" };
+    running = "setup";
+    deps.push({ type: "changed" });
+    const progress = (state: CloudflareProgress["state"], detail?: string) =>
+      deps.push({
+        type: "setup",
+        progress: { step: "tested", state, ...(detail === undefined ? {} : { detail }) },
+      });
+    try {
+      progress("working");
+      const partial: CloudflarePartial = {
+        scriptUploaded: true,
+        relayUrl: meta.relayUrl,
+        ...(meta.accountId === undefined ? {} : { accountId: meta.accountId }),
+        turn: meta.turn,
+      };
+      let latencyMs: number;
+      try {
+        const key = await deps.collab.deviceKey();
+        ({ latencyMs } = await deps.testDeployed(meta.relayUrl, key, {
+          probe: setupProbe,
+          partial,
+        }));
+      } catch (err) {
+        progress("failed");
+        const failure = failureOf(err);
+        return failure.partial === undefined ? { ...failure, partial } : failure;
+      }
+      progress("done", `${latencyMs} ms`);
+      const { untested: _untested, ...tested } = meta;
+      return await adopt(meta.relayUrl, { ...tested, latencyMs });
+    } finally {
+      running = undefined;
       deps.push({ type: "changed" });
     }
   }
@@ -559,6 +642,7 @@ export function createCollabNetworkSettings(
       choose?.(typeof id === "string" && id !== "" ? id : undefined);
     },
     cloudflareRemove,
+    cloudflareRetest,
     testRelay,
     setGithubClientId,
     setAllowGuard,

@@ -88,6 +88,7 @@ function makeApi(
       async (_i: { token: string }): Promise<NetworkResult> => ok(cfConnected()),
     ),
     collabCloudflareChoose: vi.fn(async () => {}),
+    collabCloudflareRetest: vi.fn(async (): Promise<NetworkResult> => ok(cfConnected())),
     collabCloudflareRemove: vi.fn(async (_i: { token: string }) => ok(netInfo())),
     collabTestRelay: vi.fn(async () => ({ ok: true as const, latencyMs: 61 })),
     collabSetClientId: vi.fn(async () =>
@@ -379,6 +380,64 @@ describe("Settings → Collaboration: how people reach you", () => {
     expect(root.querySelector('[data-step="deployed"] .cs-m--bad')).not.toBeNull();
     $("#cs-cf-try-again").click();
     expect(root.querySelector("#cs-cf-setup")).not.toBeNull();
+  });
+
+  it("a failed connection test: Try again re-runs only the test, with no key, and switches", async () => {
+    const h = await mount(signedIn);
+    h.api.collabCloudflareSetup.mockResolvedValue({
+      ok: false,
+      code: "dns-not-ready",
+      step: "tested",
+      partial: { scriptUploaded: true, relayUrl: CF_URL },
+    });
+    $<HTMLInputElement>("#cs-cf-token").value = TOKEN;
+    $("#cs-cf-setup-go").click();
+    await flush();
+    const err = $("#cs-cf-error");
+    expect(err.textContent).toContain("can't look up the new address yet (DNS cache)");
+    expect(err.textContent).not.toContain("connect-failed");
+    let release: (r: NetworkResult) => void = () => undefined;
+    h.api.collabCloudflareRetest.mockImplementation(
+      () =>
+        new Promise<NetworkResult>((r) => {
+          release = r;
+        }),
+    );
+    $("#cs-cf-try-again").click();
+    expect(h.api.collabCloudflareRetest).toHaveBeenCalledOnce();
+    expect(h.api.collabCloudflareSetup).toHaveBeenCalledOnce();
+    // Still the checklist (not the key form), the test row working again, no error.
+    expect(root.querySelector("#cs-cf-running")).not.toBeNull();
+    expect(root.querySelector("#cs-cf-setup")).toBeNull();
+    expect(root.querySelector("#cs-cf-error")).toBeNull();
+    release({ ok: true, info: cfConnected() });
+    await flush();
+    expect(root.querySelector("#cs-cf-connected")).not.toBeNull();
+  });
+
+  it("a relay that refused the sign-in: Try again goes back to the key form", async () => {
+    const h = await mount(signedIn);
+    h.api.collabCloudflareSetup.mockResolvedValue({
+      ok: false,
+      code: "relay-refused",
+      step: "tested",
+      partial: { scriptUploaded: true, relayUrl: CF_URL },
+    });
+    $<HTMLInputElement>("#cs-cf-token").value = TOKEN;
+    $("#cs-cf-setup-go").click();
+    await flush();
+    $("#cs-cf-try-again").click();
+    expect(h.api.collabCloudflareRetest).not.toHaveBeenCalled();
+    expect(root.querySelector("#cs-cf-setup")).not.toBeNull();
+  });
+
+  it("a deployed but untested relay can be tested again from the setup page", async () => {
+    const h = await mount(signedIn, netInfo({ cloudflarePending: { relayUrl: CF_URL } }));
+    expect($("#cs-cf-pending").textContent).toContain("no key needed");
+    $("#cs-cf-retest").click();
+    expect(h.api.collabCloudflareRetest).toHaveBeenCalledOnce();
+    await flush();
+    expect(root.querySelector("#cs-cf-connected")).not.toBeNull();
   });
 
   it("signed out: setup is off until sign-in", async () => {
