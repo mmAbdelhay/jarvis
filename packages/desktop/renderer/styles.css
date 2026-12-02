@@ -7031,7 +7031,7 @@ textarea.collab-control { resize: vertical; }
 .nav-split .nav-btn:hover { background: transparent; }
 .nav-split .nav-btn:hover { color: var(--text-secondary); }
 .nav-split:has(.nav-btn--on) .nav-btn { color: var(--accent-text); }
-.nav-split #nav-workspace { min-width: 66px; padding-inline-end: 0; }
+.nav-split .nav-tile { min-width: 66px; padding-inline-end: 0; }
 .nav-btn--more {
   min-width: 0;
   width: 18px;

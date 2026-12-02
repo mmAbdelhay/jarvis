@@ -213,6 +213,8 @@ describe("the nav tiles on a narrow window", () => {
     expect(css).toMatch(
       /\.nav:has\(\.nav-label\.topbar-collapsed\) \.nav-btn \{[^}]*min-width: 44px/,
     );
+    // No id or other heavier selector on the Workspace tile outranks that rule.
+    expect(css).not.toMatch(/#nav-workspace[^{]*\{[^}]*min-width/);
   });
 });
 
