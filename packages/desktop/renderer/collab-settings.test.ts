@@ -435,14 +435,23 @@ describe("Settings → Collaboration: how people reach you", () => {
     const panel = $("#cs-ts-running");
     expect(panel.querySelector(".cs-addr")?.textContent).toBe("100.101.23.4:8787");
     expect(panel.textContent).toContain("this Mac is alice-mbp");
-    expect($("#cs-ts-rule").textContent).toContain('"dst": ["100.101.23.4:8787"]');
-    expect($("#cs-ts-rule").textContent).toContain('"dst": ["100.101.23.4:*"]');
+    const shown = $("#cs-ts-rule").textContent ?? "";
+    expect(shown).toContain('{"src": ["autogroup:member"], "dst": ["*"], "ip": ["*"]},');
+    expect(shown).toContain(
+      '{"src": ["autogroup:shared"], "dst": ["100.101.23.4"], "ip": ["tcp:8787", "udp:*"]}',
+    );
+    // grants syntax: the legacy ACL fields are rejected inside "grants".
+    expect(shown).not.toContain('"action"');
+    expect(shown).not.toContain('"proto"');
+    expect(panel.textContent).toContain('"grants": [ ... ]');
+    expect(panel.textContent).toContain('{"src":["*"],"dst":["*"],"ip":["*"]}');
     expect($("#cs-ts-rule .cs-c").textContent).toContain("only Jarvis on alice-mbp");
     expect($("#cs-ts-rule").textContent).not.toContain('"alice-mbp:');
     $("#cs-ts-copy-rule").click();
     const copiedRule = String(writeText.mock.calls[0]?.[0]);
     expect(copiedRule).toContain("autogroup:shared");
-    expect(copiedRule).toContain('"dst": ["100.101.23.4:8787"]');
+    expect(copiedRule).toContain('"dst": ["100.101.23.4"], "ip": ["tcp:8787", "udp:*"]');
+    expect(copiedRule).not.toContain('"action"');
     expect(copiedRule.split("\n")[0]).toContain("alice-mbp");
     expect(panel.querySelector(".cs-callout--warn")?.textContent).toContain("every app on it");
   });
@@ -455,7 +464,7 @@ describe("Settings → Collaboration: how people reach you", () => {
         tailscale: { state: "running", ip: "100.64.0.9", port: 9000 },
       }),
     );
-    expect($("#cs-ts-rule").textContent).toContain('"dst": ["100.64.0.9:9000"]');
+    expect($("#cs-ts-rule").textContent).toContain('"dst": ["100.64.0.9"], "ip": ["tcp:9000", "udp:*"]');
   });
 
   it("Tailscale not running: nothing switches; Get Tailscale and Check again", async () => {

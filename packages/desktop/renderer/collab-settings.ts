@@ -1297,9 +1297,9 @@ export function renderCollabSettings(
   };
 
   const ruleLines = (host: string, port: number): string[] => [
-    `{"action": "accept", "src": ["autogroup:member"], "dst": ["*:*"]},`,
-    `{"action": "accept", "src": ["autogroup:shared"], "proto": "tcp", "dst": ["${host}:${port}"]},`,
-    `{"action": "accept", "src": ["autogroup:shared"], "proto": "udp", "dst": ["${host}:*"]}`,
+    // Tailscale "grants" syntax (the policy editor rejects the legacy ACL "action" form there).
+    `{"src": ["autogroup:member"], "dst": ["*"], "ip": ["*"]},`,
+    `{"src": ["autogroup:shared"], "dst": ["${host}"], "ip": ["tcp:${port}", "udp:*"]},`,
   ];
 
   const tsRunningPanel = (ts: { ip: string; port: number; hostname?: string }): HTMLElement => {

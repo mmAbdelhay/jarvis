@@ -235,7 +235,9 @@ reaches a contact through the contact's relay. What is checked:
   error messages. It is not stored in the relay either.
 - **The Tailscale relay binds only to this Mac's Tailscale address**
   (100.64.0.0/10), never `0.0.0.0`, and stops when Tailscale does. Share only
-  this Mac with the people you connect, and add the recommended access rule;
+  this Mac with the people you connect, and add the recommended access rule
+  (Tailscale `grants` syntax: `autogroup:shared` may reach only this Mac's IP
+  on `tcp:<port>` and `udp:*`), replacing the default allow-all grant;
   without it, people with access to this Mac can reach everything on it that
   listens on the network.
 - **A relay named by a stranger** (in an invite or request from someone who is

@@ -167,9 +167,20 @@ the contact's relay, so nobody has to share a server. Choose the method in
 - **Tailscale.** Jarvis runs the relay on this Mac's Tailscale address, port
   8787, reachable only over Tailscale. Share only this Mac with each person
   you want to connect. Add the recommended access rule to your tailnet policy
-  (ACL), using this Mac's Tailscale IP; **Copy** it from Settings. Without
-  it, people you share this Mac with can reach every app on it that listens on
-  the network, not just the relay.
+  (Tailscale → Access controls); **Copy** it from Settings. It uses the
+  `grants` syntax and this Mac's Tailscale IP:
+
+  ```jsonc
+  // inside "grants": you keep full access; shared people reach only Jarvis on <this Mac>
+  {"src": ["autogroup:member"], "dst": ["*"], "ip": ["*"]},
+  {"src": ["autogroup:shared"], "dst": ["<this Mac's Tailscale IP>"], "ip": ["tcp:8787", "udp:*"]},
+  ```
+
+  These go inside `"grants": [ ... ]` and replace the default allow-all grant
+  `{"src": ["*"], "dst": ["*"], "ip": ["*"]}`, which otherwise also lets
+  shared people reach every port. Without the rule, people you share this Mac
+  with can reach every app on it that listens on the network, not just the
+  relay.
 - **Custom relay.** Paste the URL of a relay your team runs
   (`wss://…/v1/mailbox`; `ws://` only on a LAN or tailnet). To host one, see
   `packages/rendezvous/README.md`.

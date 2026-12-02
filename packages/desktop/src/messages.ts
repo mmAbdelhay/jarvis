@@ -2580,13 +2580,13 @@ export const MESSAGES = {
       openTailscale: ar ? "فتح Tailscale ↗" : "Open Tailscale ↗",
       tsStep2: ar ? "قيّد ما يمكنهم الوصول إليه" : "Limit what they can reach",
       tsStep2Note: ar
-        ? "أضف هذه القاعدة في Tailscale ← Access controls ليصل من تشاركهم إلى Jarvis فقط."
-        : "Add this rule in Tailscale → Access controls so people you share with reach only Jarvis.",
+        ? 'في Tailscale ← Access controls، ضع هذين السطرين داخل "grants": [ ... ] مكان القاعدة الافتراضية التي تسمح بكل شيء {"src":["*"],"dst":["*"],"ip":["*"]}، وإلا بقي من تشاركهم يصلون إلى كل منفذ. هكذا يصلون إلى Jarvis فقط.'
+        : 'In Tailscale → Access controls, put these inside "grants": [ ... ], replacing the default allow-all grant {"src":["*"],"dst":["*"],"ip":["*"]}; otherwise people you share with still reach every port. Then they reach only Jarvis.',
       showRule: ar ? "عرض القاعدة" : "Show the rule",
       ruleComment: (mac?: string) =>
         mac === undefined
-          ? "// you keep full access; shared people reach only Jarvis"
-          : `// you keep full access; shared people reach only Jarvis on ${mac}`,
+          ? '// inside "grants": you keep full access; shared people reach only Jarvis'
+          : `// inside "grants": you keep full access; shared people reach only Jarvis on ${mac}`,
       tsUse: ar ? "استخدم Tailscale" : "Use Tailscale",
       tsUseNote: ar
         ? "يتحقق Jarvis من أن Tailscale يعمل، ثم ينتقل إليه."
