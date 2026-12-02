@@ -193,6 +193,9 @@ importers:
       '@jarvis/remote':
         specifier: workspace:*
         version: link:../remote
+      '@jarvis/rendezvous':
+        specifier: workspace:*
+        version: link:../rendezvous
       '@jarvis/wire':
         specifier: workspace:*
         version: link:../wire
@@ -245,9 +248,6 @@ importers:
       '@jarvis/partyline-host':
         specifier: workspace:*
         version: link:../partyline-host
-      '@jarvis/rendezvous':
-        specifier: workspace:*
-        version: link:../rendezvous
       '@types/markdown-it':
         specifier: ^14.2.0
         version: 14.2.0
