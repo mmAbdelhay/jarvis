@@ -609,6 +609,7 @@ export function createDiscovery(deps: DiscoveryDeps): Discovery {
       });
       // Someone else may sign in next: their lists are not ours.
       store.deleteGithubData("people:");
+      store.deleteGithubData("card:");
       lookupGen++;
       owner = undefined;
       relatedCache.clear();

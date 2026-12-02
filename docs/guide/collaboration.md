@@ -25,7 +25,8 @@ advanced.
 | Sign in, how people reach you, device key, Do Not Disturb, blocked list | **Settings → Collaboration** |
 | Your status, copying your device key, Add person, Sign out | the avatar menu (your GitHub photo) at the right of the top bar |
 | Contacts, chat, files, calls, roles, Remove / Block / Unblock | **People** (top route) |
-| Invite link and pasting someone's link | **People → Add person** |
+| Your GitHub followers and following who are on Jarvis, invite link, pasting someone's link | **People → Add person** (tabs **From GitHub** and **Invite link**) |
+| "Let people find me on GitHub" | **Settings → Collaboration → Your identity** |
 | Contact requests, proposed edits, agent messages and replies, live-session invitations, missed calls | **Inbox** (the bell in the top bar, next to History, ⌘⇧A; People has a "connect requests waiting" link to it; on a paired phone, its own Inbox) |
 | The project's room, joining and leaving a contact's rooms | **Workspace → Room** tab |
 | What you sent a contact's agent (and its reply), and a read-only **Share view** of a session or terminal | **People** thread header and thread (the same list is in the profile) |
@@ -49,7 +50,11 @@ People view has the same sign-in button.
 
 ### Adding people
 
-**People → Add person** has two parts. **Invite** makes a `jarvis://invite#…`
+**People → Add person** has two tabs. **From GitHub** (the first) lists the people
+who follow you on GitHub and the people you follow, and shows who is on Jarvis (see
+"Connect from GitHub" below). **Invite link** works with anyone.
+
+The **Invite link** tab has two parts. **Invite** makes a `jarvis://invite#…`
 link (you choose how long it lasts: 1 hour, 1 day or 7 days) to send to someone. **Paste a
 link** takes a link you received: the check starts by itself as you paste, asks
 GitHub whether the key that signed it really belongs to that login, then shows
@@ -67,6 +72,46 @@ and a switch in Settings → Collaboration; they are the same setting. Blocked p
 contact that was active returns them to active; one blocked while pending is
 removed and must invite you again. Unblock does not restore their room access:
 rejoin or re-invite them to the rooms you want them in.
+
+### Connect from GitHub
+
+You can connect with people you already know on GitHub without sending an invite link.
+
+**Let people find me on GitHub.** In **Settings → Collaboration → Your identity**, turn on
+**Let people find me on GitHub** (it is off by default). Jarvis then publishes a small
+signed card in a **public gist** on your GitHub account (description "Jarvis card", one file
+`jarvis-card.json`): your login, your device key's fingerprint, your mailbox id, your home
+relay's address and when it was signed. No projects, contacts or messages. Writing a gist
+needs one more GitHub permission (`gist`), which Jarvis asks for only when you turn this on:
+press **Allow on GitHub** and enter the short code on GitHub, as when you signed in.
+Settings then shows **Published** with the gist's link, **View** and **Update now**.
+
+Jarvis re-signs the card when your home relay or device key changes and every week (other
+Jarvis installs ignore a card older than 30 days). Turning the switch off, or signing out,
+deletes the gist. You need a home relay first ("How people reach you"): the card carries
+its address.
+
+**From GitHub.** In **People → Add person → From GitHub**, Jarvis lists your followers and
+the people you follow (up to 500 of each; switch between them, or search by login). It looks
+for a card in each person's public gists and verifies it exactly like an invite: the card
+must be signed by a key on that person's GitHub account, name their login, carry a valid
+relay and be at most 30 days old. People with a valid card are under **On Jarvis**; the rest
+under **Not on Jarvis yet**, with **Copy invite link** (a 7-day invite) to send them. While
+the cards are checked the list says "Checking who's on Jarvis…". Results are kept for 24
+hours; GitHub allows a limited number of lookups an hour, and when that runs out the list
+says so and keeps what it found.
+
+**Connect** checks the person's card again and sends them a connect request; the row then
+says **Request sent**. It lands in their **Inbox** like any request, and nothing is shared
+until they approve. People you are already connected to show **Connected** and **Message**.
+If they already asked you, **Connect** approves their request.
+
+**Who can send you a request this way.** Only while your switch is on, and only someone whose
+key is on their GitHub account **and** who follows you or whom you follow (Jarvis asks GitHub
+before it even answers). Anyone can follow anyone on GitHub, so treat this as "people on
+GitHub who chose to follow me", not as "people I know": you still approve or decline each
+request, and a declined person cannot ask again this way for a day. Requests are rate
+limited per person, and an unanswered one lapses after 7 days.
 
 ## Rooms
 
@@ -221,6 +266,12 @@ first 8 hex characters of this device's mailbox id (an internal identifier, not
 the fingerprint). Invites are signed with the private half, and anyone
 checking an invite fetches your public signing keys from GitHub to verify it.
 
+With **Let people find me on GitHub** on (off by default), Jarvis also asks for the `gist`
+permission, once, when you turn it on, and keeps one public gist on your account with your
+signed card (login, key fingerprint, mailbox id, home relay address, signing time). The gist
+is public: anyone can read it, not only your followers. Turning the setting off or signing
+out deletes it.
+
 ## Where the data lives
 
 | What | Where |
@@ -228,6 +279,7 @@ checking an invite fetches your public signing keys from GitHub to verify it.
 | Device key (private) | `~/.config/jarvis/collab/device-key.pem`, mode 0600 |
 | GitHub token | `~/.config/jarvis/collab/github-token.json`, mode 0600 |
 | Contacts and issued invites | `~/.config/jarvis/collab.db` (next to `jarvis.yaml`, not inside `collab/`) |
+| Your followers/following lists and their cards (kept 24 hours), your card gist's id | `~/.config/jarvis/collab.db` (`github_data`) |
 | Audit of your contact actions (who, which channel, outcome; never content) | `~/.config/jarvis/collab/audit.log`, mode 0600 |
 
 Signing out deletes the token. The device key stays so the same key is reused

@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -774,5 +775,60 @@ describe("collab service", () => {
     const { writePrivateFileAtomic } = await import("@jarvis/platform");
     await writePrivateFileAtomic(tokenPath(), "{not json");
     expect(await svc.status()).toEqual({ state: "signed-out" });
+  });
+});
+
+describe("collab service: Let people find me on GitHub", () => {
+  it("adopts a wider grant for the same account and keeps its scopes on disk", async () => {
+    const github = fakeGithub();
+    const svc = await signedIn(github);
+    expect(await svc.githubSession()).toEqual({ login: "Alice", token: "tok", scopes: [] });
+    expect(
+      await svc.adoptGrant({
+        token: "tok2",
+        scopes: ["gist", "read:user", "write:ssh_signing_key"],
+      }),
+    ).toBe(true);
+    expect(await svc.githubSession()).toEqual({
+      login: "Alice",
+      token: "tok2",
+      scopes: ["gist", "read:user", "write:ssh_signing_key"],
+    });
+    const onDisk = JSON.parse(await readFile(tokenPath(), "utf8")) as Record<string, unknown>;
+    expect(onDisk).toMatchObject({
+      token: "tok2",
+      scopes: ["gist", "read:user", "write:ssh_signing_key"],
+    });
+  });
+
+  it("refuses a grant from another GitHub account", async () => {
+    const github = fakeGithub();
+    const svc = await signedIn(github);
+    github.me = async () => ({ login: "mallory", avatarUrl: "x" });
+    expect(await svc.adoptGrant({ token: "evil", scopes: ["gist"] })).toBe(false);
+    expect((await svc.githubSession())?.token).toBe("tok");
+  });
+
+  it("sign-out runs the cleanup with the token before deleting it", async () => {
+    const github = fakeGithub();
+    const seen: unknown[] = [];
+    const svc = createCollabService({
+      dir: join(dir, "collab"),
+      store,
+      github,
+      hostname: () => "box",
+      now: () => 1_000_000,
+      randomNonce: () => "n".repeat(22),
+      push: (u) => pushes.push(u),
+      beforeSignOut: async (session) => {
+        seen.push(session, existsSync(tokenPath()));
+      },
+    });
+    await svc.signIn();
+    github.token.resolve("tok");
+    await svc.settled();
+    await svc.signOut();
+    expect(seen).toEqual([{ login: "Alice", token: "tok", scopes: [] }, true]);
+    expect(existsSync(tokenPath())).toBe(false);
   });
 });
