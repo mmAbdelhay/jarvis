@@ -316,7 +316,7 @@ async function mk(
               // The real PeerLinks drops a stranger's offer without a live invite nonce.
               const nonce = (mine as { nonce?: string }).nonce;
               const login = me.deps.self()?.login ?? "";
-              if (nonce === undefined || !target.deps.strangerOfferAllowed(nonce, login))
+              if (nonce === undefined || !(await target.deps.strangerOfferAllowed(nonce, login)))
                 throw new Error("rejected");
               const keys = await target.deps.resolveStranger(login);
               if (!keys.some((k) => sshMailbox(k) === me.key.mbox)) throw new Error("rejected");
@@ -1298,8 +1298,8 @@ describe("collab-peer carry-overs", () => {
       addedAt: clock.t,
     });
     const allowed = a.node().deps.strangerOfferAllowed;
-    expect(allowed(live, "bob")).toBe(false);
-    expect(allowed(live, "carol")).toBe(true);
+    expect(await allowed(live, "bob")).toBe(false);
+    expect(await allowed(live, "carol")).toBe(true);
   });
 
   it("a repeated decline after the contact is gone is still acked", async () => {
@@ -2400,7 +2400,8 @@ describe("collab-peer: card requests (Let people find me on GitHub)", () => {
     expect(stateOf(b, "alice")).toBe("pending-outgoing");
     await vi.waitFor(async () => expect(await a.svc.requests()).toHaveLength(1));
     expect(a.store.pendingRequest("bob")?.source).toBe("github-card");
-    expect(on.asked).toEqual(["bob"]);
+    // Asked before answering the offer, and again (cached by the caller) for the request.
+    expect(on.asked).toEqual(["bob", "bob"]);
     expect(a.notified).toEqual(["bob"]);
     expect(stateOf(a, "bob")).toBe("pending-incoming");
     // No invite behind it: the request does not lapse as an "expired invite".
@@ -2458,7 +2459,8 @@ describe("collab-peer: card requests (Let people find me on GitHub)", () => {
     open();
     await settle();
     expect(await a.svc.requests()).toEqual([]);
-    expect(on.asked).toEqual([]);
+    // Only the offer's check ran: the request stopped at the key, before its own.
+    expect(on.asked).toEqual(["bob"]);
     net.keys.set("bob", keys);
   });
 
@@ -2475,25 +2477,40 @@ describe("collab-peer: card requests (Let people find me on GitHub)", () => {
     await b.svc.connectFromCard(cardOf(a));
     await settle();
     expect(await a.svc.requests()).toEqual([]);
-    expect(a.node().deps.strangerOfferAllowed("zzzzzzzzzzzzzzzzzzzzzz", "bob")).toBe(false);
+    expect(await a.node().deps.strangerOfferAllowed("zzzzzzzzzzzzzzzzzzzzzz", "bob")).toBe(false);
     clock.t += 24 * 60 * 60_000 + 1;
-    expect(a.node().deps.strangerOfferAllowed("zzzzzzzzzzzzzzzzzzzzzz", "bob")).toBe(true);
+    expect(await a.node().deps.strangerOfferAllowed("zzzzzzzzzzzzzzzzzzzzzz", "bob")).toBe(true);
   });
 
   it("rate-limits card offers per sender, and never lets one through when off", async () => {
     const net = new Net();
-    const on = { enabled: true, related: new Set<string>(), asked: [] as string[] };
+    const on = {
+      enabled: true,
+      related: new Set(["mallory", "carol", "dave"]),
+      asked: [] as string[],
+    };
     const a = await mk(net, "alice", { cards: policy(on) });
     const allowed = (login: string) =>
       a.node().deps.strangerOfferAllowed("zzzzzzzzzzzzzzzzzzzzzz", login);
-    for (let i = 0; i < 12; i++) expect(allowed("mallory")).toBe(true);
-    expect(allowed("mallory")).toBe(false);
-    expect(allowed("carol")).toBe(true);
-    expect(allowed("alice")).toBe(false);
+    for (let i = 0; i < 12; i++) expect(await allowed("mallory")).toBe(true);
+    expect(await allowed("mallory")).toBe(false);
+    expect(await allowed("carol")).toBe(true);
+    expect(await allowed("alice")).toBe(false);
     clock.t += 60 * 60_000 + 1;
-    expect(allowed("mallory")).toBe(true);
+    expect(await allowed("mallory")).toBe(true);
     on.enabled = false;
-    expect(allowed("dave")).toBe(false);
+    expect(await allowed("dave")).toBe(false);
+  });
+
+  it("answers no offer from someone unrelated: our addresses go only to followers and followed", async () => {
+    const net = new Net();
+    const on = { enabled: true, related: new Set(["bob"]), asked: [] as string[] };
+    const a = await mk(net, "alice", { cards: policy(on) });
+    const allowed = (login: string) =>
+      a.node().deps.strangerOfferAllowed("zzzzzzzzzzzzzzzzzzzzzz", login);
+    expect(await allowed("mallory")).toBe(false);
+    expect(await allowed("bob")).toBe(true);
+    expect(on.asked).toEqual(["mallory", "bob"]);
   });
 
   it("both pressed Connect: the requests cross and both become active, no Inbox card", async () => {

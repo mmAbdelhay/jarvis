@@ -1389,14 +1389,19 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
     return true;
   }
 
-  /** A stranger's offer that carries no live invite nonce: allowed only for a card request. */
-  function cardOfferAllowed(login: string): boolean {
-    if (deps.cards?.enabled() !== true) return false;
+  /** A stranger's offer that carries no live invite nonce: allowed only for a card request,
+   *  and only from someone who follows us or whom we follow, checked before we answer (the
+   *  answer carries our IP addresses). Cheap local checks and the budget go first. */
+  async function cardOfferAllowed(login: string): Promise<boolean> {
+    const cards = deps.cards;
+    if (cards?.enabled() !== true) return false;
     const c = store.contact(login);
     if (c?.state === "blocked") return false;
     const self = deps.self();
     if (!self || normalizeLogin(self.login) === normalizeLogin(login)) return false;
-    return cardBudget(login);
+    if (!cardBudget(login)) return false;
+    if (!(await cards.related(login).catch(() => false))) return false;
+    return cards.enabled() && store.contact(login)?.state !== "blocked";
   }
 
   /**
