@@ -253,8 +253,14 @@ export function mountGithubFriends(
     const byLogin = (a: GithubPersonRow, b: GithubPersonRow) =>
       a.login.toLowerCase() < b.login.toLowerCase() ? -1 : 1;
     const on = shown.filter((r) => r.jarvis === "yes" || r.contact === "active").sort(byLogin);
-    const off = shown.filter((r) => !on.includes(r)).sort(byLogin);
-    out.push(...section(t.onJarvis, on), ...section(t.notOnJarvis, off));
+    // Not looked at yet (still checking, or the rate limit stopped the run): not "not on Jarvis".
+    const unchecked = shown.filter((r) => !on.includes(r) && r.jarvis === "unknown").sort(byLogin);
+    const off = shown.filter((r) => !on.includes(r) && r.jarvis !== "unknown").sort(byLogin);
+    out.push(
+      ...section(t.onJarvis, on),
+      ...section(t.notOnJarvis, off),
+      ...section(t.notChecked, unchecked),
+    );
     if (shown.length === 0 && d.state !== "checking") {
       const empty = el("div", "ghf-empty");
       if (inList.length > 0) empty.textContent = t.noMatch;
@@ -315,12 +321,22 @@ export function mountGithubFriends(
     );
   }
 
+  /** One invite per person per dialog session: copying again re-copies the same link rather than
+   *  minting another (an invite is single use, so two people never share one). */
+  const invites = new Map<string, Promise<{ uri: string }>>();
   function copyInvite(login: string): void {
     const id = login.toLowerCase();
     const mine = seq;
-    api
-      .collabCreateInvite({ ttlDays: INVITE_DAYS })
-      .then((made) => navigator.clipboard.writeText(made.uri))
+    let made = invites.get(id);
+    if (made === undefined) {
+      made = api.collabCreateInvite({ ttlDays: INVITE_DAYS });
+      invites.set(id, made);
+      made.catch(() => {
+        if (invites.get(id) === made) invites.delete(id);
+      });
+    }
+    made
+      .then((m) => navigator.clipboard.writeText(m.uri))
       .then(
         () => {
           if (mine !== seq) return;
@@ -385,6 +401,7 @@ export function mountGithubFriends(
     reset() {
       seq++;
       busy.clear();
+      invites.clear();
       for (const h of timers) clearTimeout(h);
       timers.clear();
       query = "";

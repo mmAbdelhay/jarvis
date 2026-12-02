@@ -5921,7 +5921,7 @@ textarea.collab-control { resize: vertical; }
 .ghf-row:hover { background: var(--surface-alt); }
 .ghf-row .collab-av { width: 34px; height: 34px; flex: none; position: relative; overflow: visible; }
 .ghf-j { position: absolute; inset-inline-end: -3px; bottom: -3px; width: 16px; height: 16px; border-radius: 50%; background: var(--surface); display: grid; place-items: center; }
-.ghf-j i { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); display: block; font-style: normal; font-size: 7px; line-height: 10px; text-align: center; color: var(--ground); font-weight: 800; }
+.ghf-j i { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); display: block; font-style: normal; font-size: 7px; line-height: 10px; text-align: center; color: var(--on-accent); font-weight: 800; }
 .ghf-who { flex: 1; min-width: 0; }
 .ghf-n1 { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ghf-n2 { color: var(--text-dim); font-size: 12px; margin-top: 2px; display: flex; gap: 8px; align-items: center; }

@@ -183,6 +183,35 @@ describe("Add person → From GitHub", () => {
     expect(rowOf("omar-dev").querySelector("button")?.textContent).toBe("Copied");
   });
 
+  it("rows not checked yet are not called 'Not on Jarvis yet'", async () => {
+    const h = build(
+      people([row("bob", { jarvis: "yes" }), row("omar"), row("lina", { jarvis: "unknown" })], {
+        error: "rate-limited",
+      }),
+    );
+    await open(h);
+    expect(sections()).toEqual(["On Jarvis1", "Not on Jarvis yet1", "Not checked yet1"]);
+  });
+
+  it("copying the same row twice reuses its invite; another row gets its own", async () => {
+    const h = build();
+    let n = 0;
+    h.api.collabCreateInvite = vi.fn(async () => ({ uri: `jarvis://invite#${++n}`, exp: 1 }));
+    await open(h);
+    (rowOf("omar-dev").querySelector("button") as HTMLButtonElement).click();
+    await flush();
+    (rowOf("omar-dev").querySelector("button") as HTMLButtonElement).click();
+    await flush();
+    (rowOf("lina").querySelector("button") as HTMLButtonElement).click();
+    await flush();
+    expect(h.api.collabCreateInvite).toHaveBeenCalledTimes(2);
+    expect(writeText.mock.calls.map((c) => c[0])).toEqual([
+      "jarvis://invite#1",
+      "jarvis://invite#1",
+      "jarvis://invite#2",
+    ]);
+  });
+
   it("Message opens the conversation and closes the dialog", async () => {
     const { ap, onMessage } = await open();
     (rowOf("karim").querySelector("button") as HTMLButtonElement).click();
