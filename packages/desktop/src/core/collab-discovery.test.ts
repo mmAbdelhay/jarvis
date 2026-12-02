@@ -449,3 +449,43 @@ describe("collab discovery", () => {
     });
   });
 });
+
+describe("collab discovery: retries", () => {
+  it("a failed publish is not retried on every status push, only after 5 minutes or Update now", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "discovery-retry-"));
+    const key = await loadOrCreateDeviceKey(dir);
+    const store = createSqliteCollabStore(":memory:");
+    const clock = { t: T0 };
+    let creates = 0;
+    const d = createDiscovery({
+      github: {
+        findGist: async () => undefined,
+        createGist: async () => {
+          creates++;
+          throw new GithubError("unreachable", "down");
+        },
+      } as unknown as DiscoveryDeps["github"],
+      store,
+      session: async () => ({ login: "Alice", token: "t", scopes: ["gist"] }),
+      adoptGrant: async () => true,
+      key: async () => key,
+      homeRelay: () => RELAY,
+      enabled: () => true,
+      setEnabled: async () => true,
+      connect: async () => ({ ok: false, reason: "signed-out" }),
+      now: () => clock.t,
+      push: () => undefined,
+    });
+    expect(await d.reconcile()).toMatchObject({ state: "error", error: "github" });
+    await d.reconcile();
+    await d.reconcile();
+    expect(creates).toBe(1);
+    await d.reconcile(true);
+    expect(creates).toBe(2);
+    clock.t += 5 * 60_000;
+    await d.reconcile();
+    expect(creates).toBe(3);
+    store.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+});

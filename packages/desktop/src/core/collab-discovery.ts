@@ -35,6 +35,8 @@ const DAY_MS = 24 * HOUR_MS;
 export const LOOKUP_TTL_MS = DAY_MS;
 /** Our card is re-signed after this even when nothing changed (readers allow 30 days). */
 export const REPUBLISH_MS = 7 * DAY_MS;
+/** A failed publish is not retried on its own before this. */
+const RETRY_MS = 5 * 60_000;
 /** GitHub checks in flight at once. */
 export const LOOKUP_CONCURRENCY = 4;
 /** A follow check's answer is kept this long (yes), or this long (no). */
@@ -206,6 +208,7 @@ export function createDiscovery(deps: DiscoveryDeps): Discovery {
     state: deps.enabled() ? "publishing" : "off",
   };
   let authorizing: { abort: AbortController; code: DeviceCode } | undefined;
+  let failedAt = 0;
   let chain: Promise<unknown> = Promise.resolve();
 
   let pushed = "";
@@ -270,6 +273,9 @@ export function createDiscovery(deps: DiscoveryDeps): Discovery {
     if (same && !force) {
       return setStatus({ state: "published", gistUrl: own.url, updatedAt: own.updatedAt });
     }
+    // A failed publish is retried by Update now at once, otherwise not before 5 minutes: every
+    // status push reconciles, and GitHub must not be asked again on each.
+    if (!force && status.state === "error" && now - failedAt < RETRY_MS) return status;
     if (status.state !== "published") setStatus({ state: "publishing" });
     try {
       const { text, payload } = signCard({ key, login: session.login, relay, now });
@@ -314,6 +320,7 @@ export function createDiscovery(deps: DiscoveryDeps): Discovery {
       return setStatus({ state: "published", gistUrl: url, updatedAt: payload.updatedAt });
     } catch (e) {
       log(`discovery: could not publish the card (${errorOf(e)})`);
+      failedAt = deps.now();
       return setStatus({ state: "error", error: errorOf(e) });
     }
   }
