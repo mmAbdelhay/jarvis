@@ -268,31 +268,48 @@ followers and the people you follow send you a connect request without an invite
   of your public key, already public on GitHub), your home relay URL and the time it was
   signed, signed by the device key under its own domain (`jarvis-card-v1`), so an invite
   signature can never pass as a card or back. The gist is **public**: anyone can read it,
-  including your relay address. No projects, contacts, messages or token. It is deleted when
-  the setting is turned off and on sign-out (best effort: if GitHub cannot be reached, it is
-  replaced or deleted on the next sign-in as the same account).
+  including your relay address. No projects, contacts, messages or token. Only a `wss://`
+  home relay is published (a Tailscale or LAN `ws://` relay is refused, with a note in
+  Settings). The gist is deleted when the setting is turned off and on sign-out, which also
+  turns the setting off. Jarvis forgets the gist only once GitHub confirms it is gone: GitHub
+  answers "not found" both for a deleted gist and for a token without the `gist` scope, so
+  without that scope the card stays published and Settings asks for permission to remove it;
+  a card left on another GitHub account is named in Settings until you sign in as that
+  account (or delete the "Jarvis card" gist on GitHub). If GitHub cannot be reached, Settings
+  says so and **Update now** retries. The setting belongs to the account that turned it on:
+  another account signed in later neither publishes a card nor accepts card requests.
 - **The `gist` scope.** Writing a gist needs the OAuth `gist` scope, which also lets the
   token read and write your other gists. Jarvis asks for it only when you turn the setting
   on (a second device flow), never at sign-in, and checks the approval was given by the same
   GitHub account before using the new token. The token stays in `github-token.json` (0600)
-  and is sent only to GitHub's API.
+  and is sent only to GitHub's API. The new token replaces the old one in that file, but the
+  old token is not revoked on GitHub: it stays valid (with the sign-in scopes) until you
+  revoke the Jarvis app under GitHub, Settings, Applications.
 - **Checking someone's card.** A card is read through GitHub's API (never another host),
   must be in a gist that login owns, name that login, carry a valid relay URL, be at most
   30 days old, and verify against a signing key GitHub lists for that login, exactly like an
-  invite. It is checked again when you press Connect. A card's relay is used like an
-  invite's: only for the person you chose to connect to (it may be `ws://`).
+  invite. It is checked again, with keys read fresh from GitHub, when you press Connect. Until
+  that person accepts, their card's relay is used only when it is `wss://` (or your own home
+  relay), the rule for any relay named by someone who is not yet a contact.
+- **Your IP addresses.** Answering a connect request means a WebRTC connection, which
+  shows the other side this computer's IP addresses (local and public). An invite gives that
+  to the one person you send it to; with this setting on, **anyone who follows you on
+  GitHub** (or whom you follow) can learn them by sending a request, before you approve or
+  decline it. The switch's description in Settings says so.
 - **Who can send you a card request.** Only while your setting is on, from a key listed on
   the sender's GitHub account, and from someone who follows you or whom you follow (asked
   of GitHub and cached: yes for a day, no for an hour). The relationship is checked before
-  your Jarvis answers the WebRTC offer, so a stranger does not learn your IP addresses; it
-  is checked again when the request arrives. Anyone can follow anyone on GitHub, so this
+  your Jarvis answers the WebRTC offer, so someone who neither follows you nor is followed by
+  you does not learn your IP addresses; it is checked again when the request arrives. Anyone can follow anyone on GitHub, so this
   gate means "people who follow me", not "people I know": such a request still lands in
   your Inbox and needs your approval, and nothing is shared before that. Card requests are
   rate limited (12 an hour per sender, 60 an hour in total, counted only once the sender's
   key has authenticated the link, so a forged login cannot use up someone else's budget);
-  follow lookups for offers whose answer is not cached are capped at 20 per 10 minutes; at most 10 card
-  requests wait at once, a declined sender is ignored for 24 hours, and an unanswered
-  request lapses after 7 days. With the setting on, any GitHub login can make your Jarvis
+  follow lookups for offers whose answer is not cached are capped at 20 per 10 minutes. At
+  most 10 card requests wait in your Inbox at once (of the 20 request slots in all), so a
+  burst of card requests can fill those 10 slots for up to 7 days, when an unanswered request
+  lapses; decline them to free the slots. A card request never replaces a request made with
+  one of your invites. A declined sender is ignored for 24 hours (kept across restarts). With the setting on, any GitHub login can make your Jarvis
   run a rate-limited key and follow lookup on GitHub; with it off, an offer without a live
   invite nonce is dropped as before.
 - **Lookups.** Listing who is on Jarvis reads your followers and following (up to 500 of
