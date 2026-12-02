@@ -253,6 +253,7 @@ export function mountInbox(api: InboxApi): Inbox {
         const title = el("div", "inbox-title");
         title.append(login(r.displayLogin), t.wantsToConnect);
         text.append(kind, title, el("div", "inbox-verified", t.verified));
+        if (r.source === "github-card") text.append(el("div", "inbox-note", t.viaGithub));
         actions.append(
           stop(
             btn(

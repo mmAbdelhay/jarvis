@@ -2553,6 +2553,71 @@ describe("collab-peer: card requests (Let people find me on GitHub)", () => {
     expect(await a.svc.connectFromCard(cardOf(a))).toEqual({ ok: false, reason: "self" });
   });
 
+  it("the Inbox card says it came from GitHub", async () => {
+    const net = new Net();
+    const on = { enabled: true, related: new Set(["bob"]), asked: [] as string[] };
+    const a = await mk(net, "alice", { cards: policy(on) });
+    const b = await mk(net, "bob");
+    await b.svc.connectFromCard(cardOf(a));
+    await vi.waitFor(async () => expect(await a.svc.requests()).toHaveLength(1));
+    expect((await a.svc.requests())[0]).toMatchObject({ login: "bob", source: "github-card" });
+  });
+
+  it("a card request never replaces a waiting invite request", async () => {
+    const net = new Net();
+    const on = { enabled: true, related: new Set(["bob"]), asked: [] as string[] };
+    const a = await mk(net, "alice", { cards: policy(on) });
+    const b = await mk(net, "bob");
+    await b.svc.acceptInvite({ uri: await inviteFrom(a) });
+    await vi.waitFor(async () => expect(await a.svc.requests()).toHaveLength(1));
+    const before = a.store.pendingRequest("bob");
+    expect(before?.source).toBeUndefined();
+    // Bob also presses Connect from GitHub (his contact is reset to send it).
+    b.store.removeContact("alice");
+    await b.svc.connectFromCard(cardOf(a));
+    await settle();
+    expect(a.store.pendingRequest("bob")).toEqual(before);
+    // Approving it still spends the invite as before.
+    await a.svc.approve({ login: "bob" });
+    expect(a.store.contact("bob")?.state).toBe("active");
+  });
+
+  it("a declined sender stays out after a restart", async () => {
+    const net = new Net();
+    const dir = await mkdtemp(join(tmpdir(), "peer-decl-"));
+    dirs.push(dir);
+    const dbPath = join(dir, "collab.db");
+    const on = { enabled: true, related: new Set(["bob"]), asked: [] as string[] };
+    const a = await mk(net, "alice", { cards: policy(on), dbPath });
+    const b = await mk(net, "bob");
+    await b.svc.connectFromCard(cardOf(a));
+    await vi.waitFor(async () => expect(await a.svc.requests()).toHaveLength(1));
+    await a.svc.decline({ login: "bob" });
+    a.svc.stop();
+    const a2 = await mk(net, "alice", { cards: policy(on), dbPath, home: a.home });
+    expect(await a2.node().deps.strangerOfferAllowed("zzzzzzzzzzzzzzzzzzzzzz", "bob")).toBe(false);
+    clock.t += 24 * 60 * 60_000 + 1;
+    expect(await a2.node().deps.strangerOfferAllowed("zzzzzzzzzzzzzzzzzzzzzz", "bob")).toBe(true);
+  });
+
+  it("a card's ws:// relay is not dialled until they accept; wss:// is", async () => {
+    const net = new Net();
+    const a = await mk(net, "alice");
+    const b = await mk(net, "bob");
+    const key = a.node().key;
+    const card = (relay: string) => ({ login: "alice", fp: key.fp, mbox: key.mbox, relay });
+    await b.svc.connectFromCard(card("ws://10.0.0.9:8787/v1/mailbox"));
+    await b.node().deps.rendezvous.send(key.mbox, "env");
+    expect(net.sends.filter((x) => x.from === "bob").at(-1)?.url).toBe(FAKE_HOME);
+    expect(net.sockets.some((x) => x.owner === "bob" && x.url.includes("10.0.0.9"))).toBe(false);
+    b.store.removeContact("alice");
+    await b.svc.connectFromCard(card("wss://relay.example.com/v1/mailbox"));
+    await b.node().deps.rendezvous.send(key.mbox, "env2");
+    expect(net.sends.filter((x) => x.from === "bob").at(-1)?.url).toBe(
+      "wss://relay.example.com/v1/mailbox",
+    );
+  });
+
   it("an unanswered card request lapses after 7 days and the sender is told", async () => {
     const net = new Net();
     const on = { enabled: true, related: new Set(["bob"]), asked: [] as string[] };

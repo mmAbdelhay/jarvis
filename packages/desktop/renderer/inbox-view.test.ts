@@ -128,11 +128,12 @@ function build(
   return { api, handlers, state };
 }
 
-const req = (login: string) => ({
+const req = (login: string, over: Record<string, unknown> = {}) => ({
   login,
   displayLogin: login,
   fp: "x",
   receivedAt: NOW,
+  ...over,
 });
 const missed = (peer: string, over: Record<string, unknown> = {}) => ({
   call: `c-${peer}`,
@@ -216,6 +217,14 @@ describe("Inbox list", () => {
     expect(sheet().textContent).toContain("Missed call");
     expect(sheet().textContent).not.toContain("@dave");
     expect(sheet().textContent).not.toContain("@fay");
+  });
+
+  it("a request from a discovery card says it came via GitHub", async () => {
+    await open({ requests: [req("sara", { source: "github-card" }), req("omar")] });
+    const sara = items().find((i) => i.textContent?.includes("@sara"));
+    const omar = items().find((i) => i.textContent?.includes("@omar"));
+    expect(sara?.textContent).toContain("via GitHub (follows you, or you follow them)");
+    expect(omar?.textContent).not.toContain("via GitHub");
   });
 
   it("filters by chip", async () => {

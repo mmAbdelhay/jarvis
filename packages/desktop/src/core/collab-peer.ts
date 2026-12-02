@@ -51,6 +51,8 @@ export type IncomingRequest = {
   name?: string;
   fp: string;
   receivedAt: number;
+  /** "github-card": sent from our discovery card by a GitHub follower or someone we follow. */
+  source?: "github-card";
 };
 export type Presence = Record<string, "online" | "offline">;
 export type PeerUpdate =
@@ -228,6 +230,9 @@ const MAX_CARD_REQUESTS = 10;
 const CARD_WINDOW_MS = 60 * 60_000;
 const CARD_PER_LOGIN = 12;
 const CARD_TOTAL = 60;
+const declinedKey = (login: string): string => `declined:${normalizeLogin(login)}`;
+/** A contact we asked from their discovery card (its relay is held to the stranger rule). */
+const cardOutKey = (mbox: string): string => `cardout:${mbox}`;
 /** Follow checks for offers whose login is not authenticated yet (unknown answers only). */
 const RELATION_WINDOW_MS = 10 * 60_000;
 const RELATION_LOOKUPS_MAX = 20;
@@ -578,6 +583,11 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
   /** The relay a contact we answered or approved listens on: tried first. */
   const relayOf = (mbox: string): string | undefined => {
     const c = contactByMbox(mbox);
+    if (c?.state === "pending-outgoing" && store.githubData(cardOutKey(mbox)) !== undefined) {
+      // A relay from a discovery card, not yet answered: wss:// only (or our own home), like a
+      // stranger's. Their invite we chose to accept may name ws://; a public card may not.
+      return strangerRelay(c.relay);
+    }
     return c?.state === "active" || c?.state === "pending-outgoing" ? c.relay : undefined;
   };
   /** Someone only asking us (card, hint, pending-incoming contact): their offer reached us on our
@@ -619,6 +629,7 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
     ...(r.name ? { name: r.name } : {}),
     fp: r.fp,
     receivedAt: r.receivedAt,
+    ...(r.source === "github-card" ? { source: r.source } : {}),
   });
   const requests = (): IncomingRequest[] => {
     expireCards();
@@ -1370,16 +1381,22 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
 
   const cardTimes = new Map<string, number[]>();
   let cardAll: number[] = [];
-  const cardDeclined = new Map<string, number>();
+  /** A declined card sender is ignored until this time (kept in collab.db across restarts). */
+  const declinedUntil = (login: string): number | undefined => {
+    const row = store.githubData(declinedKey(login));
+    if (row === undefined) return undefined;
+    const until = Number(row.value);
+    if (!Number.isFinite(until) || until <= deps.now()) {
+      store.deleteGithubData(declinedKey(login));
+      return undefined;
+    }
+    return until;
+  };
   /** Card offers and requests per sender (12/hour) and overall (60/hour); counts this one. */
   function cardBudget(login: string): boolean {
     const now = deps.now();
     const id = normalizeLogin(login);
-    const until = cardDeclined.get(id);
-    if (until !== undefined) {
-      if (until > now) return false;
-      cardDeclined.delete(id);
-    }
+    if (declinedUntil(id) !== undefined) return false;
     cardAll = cardAll.filter((t) => now - t < CARD_WINDOW_MS);
     const mine = (cardTimes.get(id) ?? []).filter((t) => now - t < CARD_WINDOW_MS);
     if (cardAll.length >= CARD_TOTAL || mine.length >= CARD_PER_LOGIN) {
@@ -1409,8 +1426,7 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
     // budget, or everyone's. A known answer is free; an unknown one costs a GitHub lookup, and
     // those are capped overall for a short window. The per-sender budgets are charged in
     // onCardRequest, on an authenticated link.
-    const until = cardDeclined.get(normalizeLogin(login));
-    if (until !== undefined && until > deps.now()) return false;
+    if (declinedUntil(login) !== undefined) return false;
     let ok = cards.relatedCached?.(login);
     if (ok === undefined) {
       if (!relationLookupAllowed()) return false;
@@ -1453,6 +1469,8 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
     }
     if (deps.cards?.enabled() !== true) return;
     const known = store.pendingRequest(r.login);
+    // A request they made with one of our invites is never replaced by a card request.
+    if (known !== undefined && known.source !== "github-card") return;
     // A repeat of a request already waiting is not a new one (the sender retries until we answer).
     if (!known && !cardBudget(r.login)) return;
     if (!known) {
@@ -1480,8 +1498,11 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
     });
     store.deletePendingRequest(req.login);
     if (req.source === "github-card" && reason === "declined") {
-      cardDeclined.set(normalizeLogin(req.login), deps.now() + CARD_DECLINED_MS);
-      if (cardDeclined.size > 500) cardDeclined.delete(cardDeclined.keys().next().value as string);
+      store.putGithubData({
+        key: declinedKey(req.login),
+        value: String(deps.now() + CARD_DECLINED_MS),
+        at: deps.now(),
+      });
     }
     const c = store.contact(req.login);
     if (c?.state === "pending-incoming") store.removeContact(c.login);
@@ -1813,6 +1834,9 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
       if (!self) return;
       const key = await deps.key();
       store.setSentNonce(inviter.mbox, invite.nonce);
+      if (invite.source === "github-card") {
+        store.putGithubData({ key: cardOutKey(inviter.mbox), value: "1", at: deps.now() });
+      } else store.deleteGithubData(cardOutKey(inviter.mbox));
       enqueue(inviter.mbox, {
         t: "contact-request",
         nonce: invite.nonce,
