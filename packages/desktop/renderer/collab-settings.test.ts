@@ -464,7 +464,9 @@ describe("Settings → Collaboration: how people reach you", () => {
         tailscale: { state: "running", ip: "100.64.0.9", port: 9000 },
       }),
     );
-    expect($("#cs-ts-rule").textContent).toContain('"dst": ["100.64.0.9"], "ip": ["tcp:9000", "udp:*"]');
+    expect($("#cs-ts-rule").textContent).toContain(
+      '"dst": ["100.64.0.9"], "ip": ["tcp:9000", "udp:*"]',
+    );
   });
 
   it("Tailscale not running: nothing switches; Get Tailscale and Check again", async () => {
