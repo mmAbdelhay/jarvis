@@ -168,6 +168,8 @@ export type Discovery = {
   connect(login: string): Promise<GithubConnectResult>;
   /** Does `login` follow us, or do we follow them? (the receiving side's card rule) */
   related(login: string): Promise<boolean>;
+  /** `related` from the cache and our cached lists only; undefined when unknown. */
+  relatedCached(login: string): boolean | undefined;
   /** Contacts or requests changed: the list's row states follow. */
   contactsChanged(): void;
 };
@@ -529,9 +531,24 @@ export function createDiscovery(deps: DiscoveryDeps): Discovery {
   // ---- the receiving side's rule --------------------------------------------------------------
 
   const relatedCache = new Map<string, { yes: boolean; until: number }>();
+  let lastSelf: string | undefined;
+  function relatedCached(login: string): boolean | undefined {
+    const id = login.toLowerCase();
+    const now = deps.now();
+    const hit = relatedCache.get(id);
+    if (hit !== undefined && hit.until > now) return hit.yes;
+    if (lastSelf === undefined) return undefined;
+    const lists = store.githubData(peopleKey(lastSelf));
+    if (lists === undefined || now - lists.at >= LOOKUP_TTL_MS) return undefined;
+    const p = parseJson<CachedPeople>(lists.value);
+    if (p?.followers.some((x) => x.login.toLowerCase() === id)) return true;
+    if (p?.following.some((x) => x.login.toLowerCase() === id)) return true;
+    return undefined;
+  }
   async function related(login: string): Promise<boolean> {
     const session = await deps.session();
     if (session === undefined) return false;
+    lastSelf = session.login;
     const id = login.toLowerCase();
     const now = deps.now();
     const hit = relatedCache.get(id);
@@ -620,6 +637,7 @@ export function createDiscovery(deps: DiscoveryDeps): Discovery {
       lookupGen++;
       owner = undefined;
       relatedCache.clear();
+      lastSelf = undefined;
       snapshot = { state: "idle", people: [], followers: 0, following: 0, checked: 0, total: 0 };
       setStatus({ state: deps.enabled() ? "signed-out" : "off" });
     },
@@ -642,7 +660,12 @@ export function createDiscovery(deps: DiscoveryDeps): Discovery {
       const listRow = store.githubData(peopleKey(session.login));
       const old = listRow === undefined || deps.now() - listRow.at >= LOOKUP_TTL_MS;
       const running = lookupRun !== undefined;
-      if (!running && (opts.refresh || old || snapshot.state === "idle")) {
+      // A run that stopped (rate limit, a failed check) resumes once the limit has refilled.
+      const resume =
+        snapshot.state === "ready" &&
+        snapshot.people.some((p) => p.jarvis === "unknown") &&
+        (snapshot.rateLimitedUntil === undefined || snapshot.rateLimitedUntil <= deps.now());
+      if (!running && (opts.refresh || old || snapshot.state === "idle" || resume)) {
         const run: Promise<void> = lookup(opts.refresh === true)
           .catch((e: unknown) => {
             log(`discovery: lookup failed (${e instanceof Error ? e.message : "error"})`);
@@ -693,6 +716,7 @@ export function createDiscovery(deps: DiscoveryDeps): Discovery {
     },
 
     related,
+    relatedCached,
 
     contactsChanged() {
       if (owner === undefined || snapshot.people.length === 0) return;

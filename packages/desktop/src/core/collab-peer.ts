@@ -123,6 +123,8 @@ export type CardPolicy = {
   /** Does `login` follow us, or do we follow them, on GitHub? Cached by the caller; a failed
    *  lookup is false. */
   related(login: string): Promise<boolean>;
+  /** The answer `related` would give from its cache alone, or undefined (not known). */
+  relatedCached?(login: string): boolean | undefined;
 };
 
 export type CollabPeer = {
@@ -226,6 +228,9 @@ const MAX_CARD_REQUESTS = 10;
 const CARD_WINDOW_MS = 60 * 60_000;
 const CARD_PER_LOGIN = 12;
 const CARD_TOTAL = 60;
+/** Follow checks for offers whose login is not authenticated yet (unknown answers only). */
+const RELATION_WINDOW_MS = 10 * 60_000;
+const RELATION_LOOKUPS_MAX = 20;
 /** A declined card request: that sender's next card requests are ignored this long. */
 const CARD_DECLINED_MS = 24 * 60 * 60_000;
 /** A card request nobody answered is dropped (and the sender told) after this. */
@@ -1399,9 +1404,29 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
     if (c?.state === "blocked") return false;
     const self = deps.self();
     if (!self || normalizeLogin(self.login) === normalizeLogin(login)) return false;
-    if (!cardBudget(login)) return false;
-    if (!(await cards.related(login).catch(() => false))) return false;
-    return cards.enabled() && store.contact(login)?.state !== "blocked";
+    // The offer's login is not authenticated yet (its signature is checked after this gate), so
+    // nothing here is charged to that login: anyone could otherwise use up a real follower's
+    // budget, or everyone's. A known answer is free; an unknown one costs a GitHub lookup, and
+    // those are capped overall for a short window. The per-sender budgets are charged in
+    // onCardRequest, on an authenticated link.
+    const until = cardDeclined.get(normalizeLogin(login));
+    if (until !== undefined && until > deps.now()) return false;
+    let ok = cards.relatedCached?.(login);
+    if (ok === undefined) {
+      if (!relationLookupAllowed()) return false;
+      ok = await cards.related(login).catch(() => false);
+    }
+    return ok && cards.enabled() && store.contact(login)?.state !== "blocked";
+  }
+
+  let relationLookups: number[] = [];
+  /** Uncached follow checks made for not-yet-authenticated offers: 20 per 10 minutes. */
+  function relationLookupAllowed(): boolean {
+    const now = deps.now();
+    relationLookups = relationLookups.filter((t) => now - t < RELATION_WINDOW_MS);
+    if (relationLookups.length >= RELATION_LOOKUPS_MAX) return false;
+    relationLookups.push(now);
+    return true;
   }
 
   /**

@@ -282,8 +282,10 @@ followers and the people you follow send you a connect request without an invite
   your Jarvis answers the WebRTC offer, so a stranger does not learn your IP addresses; it
   is checked again when the request arrives. Anyone can follow anyone on GitHub, so this
   gate means "people who follow me", not "people I know": such a request still lands in
-  your Inbox and needs your approval, and nothing is shared before that. Card offers and
-  requests are rate limited (12 an hour per sender, 60 an hour in total), at most 10 card
+  your Inbox and needs your approval, and nothing is shared before that. Card requests are
+  rate limited (12 an hour per sender, 60 an hour in total, counted only once the sender's
+  key has authenticated the link, so a forged login cannot use up someone else's budget);
+  follow lookups for offers whose answer is not cached are capped at 20 per 10 minutes; at most 10 card
   requests wait at once, a declined sender is ignored for 24 hours, and an unanswered
   request lapses after 7 days. With the setting on, any GitHub login can make your Jarvis
   run a rate-limited key and follow lookup on GitHub; with it off, an offer without a live

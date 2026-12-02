@@ -2482,24 +2482,27 @@ describe("collab-peer: card requests (Let people find me on GitHub)", () => {
     expect(await a.node().deps.strangerOfferAllowed("zzzzzzzzzzzzzzzzzzzzzz", "bob")).toBe(true);
   });
 
-  it("rate-limits card offers per sender, and never lets one through when off", async () => {
+  it("forged offers under other logins never block a real follower; unknown lookups are capped", async () => {
     const net = new Net();
-    const on = {
-      enabled: true,
-      related: new Set(["mallory", "carol", "dave"]),
-      asked: [] as string[],
-    };
-    const a = await mk(net, "alice", { cards: policy(on) });
+    const on = { enabled: true, related: new Set(["bob"]), asked: [] as string[] };
+    const known = new Map<string, boolean>([["bob", true]]);
+    const a = await mk(net, "alice", {
+      cards: { ...policy(on), relatedCached: (login) => known.get(login.toLowerCase()) },
+    });
     const allowed = (login: string) =>
       a.node().deps.strangerOfferAllowed("zzzzzzzzzzzzzzzzzzzzzz", login);
-    for (let i = 0; i < 12; i++) expect(await allowed("mallory")).toBe(true);
-    expect(await allowed("mallory")).toBe(false);
+    // Forged offers naming bob, and many made-up logins: none of them uses up anything of bob's.
+    for (let i = 0; i < 100; i++) expect(await allowed("bob")).toBe(true);
+    for (let i = 0; i < 30; i++) await allowed(`x${i}`);
+    expect(on.asked.length).toBe(20);
+    expect(await allowed("bob")).toBe(true);
+    expect(await allowed("carol")).toBe(false);
+    clock.t += 10 * 60_000 + 1;
+    on.related.add("carol");
     expect(await allowed("carol")).toBe(true);
     expect(await allowed("alice")).toBe(false);
-    clock.t += 60 * 60_000 + 1;
-    expect(await allowed("mallory")).toBe(true);
     on.enabled = false;
-    expect(await allowed("dave")).toBe(false);
+    expect(await allowed("bob")).toBe(false);
   });
 
   it("answers no offer from someone unrelated: our addresses go only to followers and followed", async () => {

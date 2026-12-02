@@ -2981,6 +2981,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     cards: {
       enabled: discoverable,
       related: (login) => discoveryRef?.related(login) ?? Promise.resolve(false),
+      relatedCached: (login) => discoveryRef?.relatedCached(login),
     },
     // Sign-out takes the discovery gist down while the token still works.
     beforeSignOut: (session) => discoveryRef?.unpublish(session) ?? Promise.resolve(),
@@ -3262,6 +3263,8 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       ]);
     }
     await collab.start();
+    // A start with no home relay pushes no status: the card's state is settled here too.
+    await discovery.reconcile();
   })().catch((error: unknown) => {
     console.error(`[collab] start failed: ${errorMessage(error)}`);
   });

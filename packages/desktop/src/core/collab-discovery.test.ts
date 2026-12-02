@@ -286,6 +286,13 @@ describe("collab discovery", () => {
       });
     });
 
+    it("already on at startup with no relay: the reconcile says so (not Publishing… forever)", async () => {
+      session = { login: "Alice", token: "tok", scopes: ["gist"] };
+      enabled = true;
+      relay = undefined;
+      expect(await d.reconcile()).toMatchObject({ on: true, state: "error", error: "no-relay" });
+    });
+
     it("no home relay: nothing is published", async () => {
       session = { login: "Alice", token: "tok", scopes: ["gist"] };
       relay = undefined;
@@ -410,6 +417,22 @@ describe("collab discovery", () => {
       expect(connected).toHaveLength(1);
     });
 
+    it("a run stopped by the rate limit resumes once it has refilled", async () => {
+      gh.limitAfter = 1;
+      await d.people();
+      const first = await settled();
+      expect(first.error).toBe("rate-limited");
+      gh.limitAfter = Number.POSITIVE_INFINITY;
+      events = [];
+      await d.people();
+      expect(events.some((e) => e.type === "people" && e.people.state === "checking")).toBe(false);
+      clock.t = T0 + 3_600_000;
+      await d.people();
+      const done = await settled();
+      expect(done.people.some((p) => p.jarvis === "unknown")).toBe(false);
+      expect(done.error).toBeUndefined();
+    });
+
     it("signed out: nothing is looked up", async () => {
       session = undefined;
       expect(await d.people()).toMatchObject({ state: "signed-out", people: [] });
@@ -436,6 +459,20 @@ describe("collab discovery", () => {
       await settled();
       gh.calls = [];
       expect(await d.related("BOB")).toBe(true);
+      expect(gh.calls).toEqual([]);
+    });
+
+    it("relatedCached answers from cache only, never calling GitHub", async () => {
+      gh.followers.set("alice", [{ login: "bob" }]);
+      gh.following.set("carol", [{ login: "Alice" }]);
+      expect(d.relatedCached("carol")).toBeUndefined();
+      expect(await d.related("carol")).toBe(true);
+      expect(d.relatedCached("carol")).toBe(true);
+      await d.people();
+      await settled();
+      gh.calls = [];
+      expect(d.relatedCached("bob")).toBe(true);
+      expect(d.relatedCached("mallory")).toBeUndefined();
       expect(gh.calls).toEqual([]);
     });
 
