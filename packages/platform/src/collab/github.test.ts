@@ -260,3 +260,167 @@ describe("endpoint bases", () => {
     expect(calls[1]?.url).toBe("http://127.0.0.1:9/login/device/code");
   });
 });
+
+describe("people and gists", () => {
+  type R = { status?: number; body?: unknown; headers?: Record<string, string> };
+  function client(replies: R[] | ((url: string, init: RequestInit) => R), t = { v: 1_000_000 }) {
+    const calls: { url: string; init: RequestInit }[] = [];
+    const fakeFetch = (async (url: string | URL | Request, init?: RequestInit) => {
+      calls.push({ url: String(url), init: init ?? {} });
+      const r = typeof replies === "function" ? replies(String(url), init ?? {}) : replies.shift();
+      if (!r) throw new Error("no scripted reply");
+      const status = r.status ?? 200;
+      const body = status === 204 ? null : JSON.stringify(r.body ?? {});
+      return new Response(body, { status, headers: r.headers ?? {} });
+    }) as typeof fetch;
+    const c = createGithubClient({
+      fetch: fakeFetch,
+      clientId: "cid",
+      apiBase: "http://gh.test",
+      now: () => t.v,
+      sleep: async () => undefined,
+    });
+    return { c, calls, t };
+  }
+  const page = (n: number, from = 0) =>
+    Array.from({ length: n }, (_, i) => ({ login: `u${from + i}`, avatar_url: "a" }));
+
+  it("pages followers 100 at a time and stops at a short page", async () => {
+    const { c, calls } = client([{ body: page(100) }, { body: page(100, 100) }, { body: page(20, 200) }]);
+    const list = await c.people("Alice", "followers", "tok");
+    expect(list).toHaveLength(220);
+    expect(calls.map((x) => x.url)).toEqual([
+      "http://gh.test/users/Alice/followers?per_page=100&page=1",
+      "http://gh.test/users/Alice/followers?per_page=100&page=2",
+      "http://gh.test/users/Alice/followers?per_page=100&page=3",
+    ]);
+    expect(hdr(calls[0]).Authorization).toBe("Bearer tok");
+  });
+
+  it("caps a list at 500 people and drops malformed logins", async () => {
+    const { c, calls } = client((url) => {
+      const p = Number(new URL(url).searchParams.get("page"));
+      return { body: [...page(100, (p - 1) * 100), { login: "../x" }, { nope: 1 }] };
+    });
+    const list = await c.people("alice", "following");
+    expect(list).toHaveLength(500);
+    expect(calls).toHaveLength(5);
+    expect(list.some((p) => p.login === "../x")).toBe(false);
+  });
+
+  it("stops at GitHub's rate limit and refuses further calls until it refills", async () => {
+    const { c, calls, t } = client([
+      {
+        status: 403,
+        body: { message: "API rate limit exceeded" },
+        headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "2000" },
+      },
+      { body: page(3) },
+    ]);
+    await expect(c.people("alice", "followers")).rejects.toMatchObject({
+      kind: "rate-limited",
+      resetAt: 2_000_000,
+    });
+    await expect(c.follows("a", "b")).rejects.toMatchObject({ kind: "rate-limited" });
+    expect(calls).toHaveLength(1);
+    t.v = 2_000_001;
+    expect(await c.people("alice", "followers")).toHaveLength(3);
+  });
+
+  it("keeps headroom: a nearly spent quota stops lookups early", async () => {
+    const { c, calls } = client([
+      {
+        status: 204,
+        headers: {
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "40",
+          "x-ratelimit-reset": "9999",
+        },
+      },
+    ]);
+    expect(await c.follows("a", "b")).toBe(true);
+    await expect(c.follows("a", "c")).rejects.toBeInstanceOf(GithubError);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("follows: 204 is yes, 404 is no, anything else throws", async () => {
+    const { c, calls } = client([{ status: 204 }, { status: 404 }, { status: 500 }]);
+    expect(await c.follows("bob", "Alice")).toBe(true);
+    expect(calls[0]?.url).toBe("http://gh.test/users/bob/following/Alice");
+    expect(await c.follows("bob", "carol")).toBe(false);
+    await expect(c.follows("bob", "dan")).rejects.toMatchObject({ kind: "http" });
+  });
+
+  it("finds the card gist the login owns, and reads its file through the API", async () => {
+    const { c, calls } = client([
+      {
+        body: [
+          { id: "aa", files: { "other.txt": {} }, owner: { login: "alice" } },
+          { id: "bb", files: { "jarvis-card.json": {} }, owner: { login: "mallory" } },
+          { id: "cc", files: { "jarvis-card.json": {} }, owner: { login: "Alice" } },
+        ],
+      },
+      { body: { owner: { login: "Alice" }, files: { "jarvis-card.json": { content: "{}" } } } },
+      { body: { files: { "jarvis-card.json": { content: "{}", truncated: true } } } },
+      { status: 404 },
+    ]);
+    expect(await c.findGist("alice", "jarvis-card.json")).toBe("cc");
+    expect(await c.gistFile("cc", "jarvis-card.json")).toEqual({ owner: "Alice", content: "{}" });
+    expect(calls[1]?.url).toBe("http://gh.test/gists/cc");
+    expect(await c.gistFile("cc", "jarvis-card.json")).toBeUndefined();
+    expect(await c.gistFile("cc", "jarvis-card.json")).toBeUndefined();
+    expect(await c.gistFile("../x", "jarvis-card.json")).toBeUndefined();
+  });
+
+  it("creates, updates and deletes a public gist", async () => {
+    const { c, calls } = client([
+      { status: 201, body: { id: "abc123", html_url: "https://gist.github.com/alice/abc123" } },
+      { body: { html_url: "https://gist.github.com/alice/abc123" } },
+      { status: 404 },
+      { status: 204 },
+      { status: 404 },
+      { status: 500 },
+    ]);
+    expect(
+      await c.createGist("tok", { description: "Jarvis card", files: { "jarvis-card.json": "x" } }),
+    ).toEqual({ id: "abc123", url: "https://gist.github.com/alice/abc123" });
+    expect(calls[0]?.init.method).toBe("POST");
+    expect(JSON.parse(String(calls[0]?.init.body))).toEqual({
+      description: "Jarvis card",
+      public: true,
+      files: { "jarvis-card.json": { content: "x" } },
+    });
+    expect(await c.updateGist("tok", "abc123", { "jarvis-card.json": "y" })).toEqual({
+      url: "https://gist.github.com/alice/abc123",
+    });
+    expect(calls[1]?.init.method).toBe("PATCH");
+    expect(await c.updateGist("tok", "abc123", { "jarvis-card.json": "y" })).toBe("missing");
+    await c.deleteGist("tok", "abc123");
+    await c.deleteGist("tok", "abc123");
+    await expect(c.deleteGist("tok", "abc123")).rejects.toMatchObject({ kind: "http" });
+    expect(calls[3]?.init.method).toBe("DELETE");
+  });
+});
+
+describe("incremental scope", () => {
+  it("asks for the given scope and reports the scopes granted", async () => {
+    const { client, calls } = make([
+      {
+        body: {
+          device_code: "dc",
+          user_code: "AB-CD",
+          verification_uri: "https://github.com/login/device",
+          interval: 5,
+          expires_in: 900,
+        },
+      },
+      { body: { access_token: "t2", scope: "gist,read:user,write:ssh_signing_key" } },
+    ]);
+    const c = await client.startDeviceFlow("read:user write:ssh_signing_key gist");
+    expect(String(calls[0]?.init.body)).toContain("scope=read%3Auser+write%3Assh_signing_key+gist");
+    expect(await client.pollForGrant(c)).toEqual({
+      token: "t2",
+      scopes: ["gist", "read:user", "write:ssh_signing_key"],
+    });
+  });
+});

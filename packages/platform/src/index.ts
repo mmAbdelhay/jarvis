@@ -58,6 +58,7 @@ export * from "./collab/private-file.js";
 export * from "./collab/github.js";
 export * from "./collab/store.js";
 export * from "./collab/invites.js";
+export * from "./collab/card.js";
 export * from "./collab/rendezvous-client.js";
 export * from "./collab/relay-probe.js";
 export * from "./collab/peer-link.js";
