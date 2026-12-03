@@ -1048,6 +1048,10 @@ describe("people chat, Slack-style (beta 2)", () => {
       ]),
     });
     expect(rowOf(root, "m2").textContent).toContain("message deleted");
+    (rowOf(root, "m2").querySelector('[aria-label="More"]') as HTMLButtonElement | null)?.click();
+    (rowOf(root, "m1").querySelector('[aria-label="More"]') as HTMLButtonElement).click();
+    expect(root.querySelector(".chat-menu")?.textContent).not.toContain("Copy link");
+    (rowOf(root, "m1").querySelector('[aria-label="More"]') as HTMLButtonElement).click();
     (rowOf(root, "m1").querySelector('[aria-label="More"]') as HTMLButtonElement).click();
     byLabel(root, "Delete message").click();
     expect(root.textContent).toContain("Delete this message for everyone?");

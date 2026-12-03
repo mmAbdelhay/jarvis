@@ -1805,6 +1805,14 @@ describe("createSettingsHandlers", () => {
     expect(read.collab).toEqual({ discoverable: true });
     expect(await handlers.saveFromRemote(read)).toEqual({ ok: true });
     expect(disk.collab).toEqual({ discoverable: true, giphyKey: "SECRET" });
+    // A phone cannot set or replace the key either.
+    expect(
+      await handlers.saveFromRemote({ ...read, collab: { discoverable: true, giphyKey: "EVIL" } }),
+    ).toEqual({ ok: true });
+    expect(disk.collab).toEqual({ discoverable: true, giphyKey: "SECRET" });
+    disk = { ...disk, collab: { discoverable: true } };
+    await handlers.saveFromRemote({ ...read, collab: { discoverable: true, giphyKey: "EVIL" } });
+    expect(disk.collab).toEqual({ discoverable: true });
   });
 
   it("saveFromRemote refuses a draft that does not validate and writes nothing", async () => {

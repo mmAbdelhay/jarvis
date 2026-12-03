@@ -134,6 +134,12 @@ describe("isReactionEmoji", () => {
     expect(isReactionEmoji("<script>")).toBe(false);
     expect(isReactionEmoji(undefined)).toBe(false);
     expect(isReactionEmoji("123")).toBe(false);
+    // Digits, # and * only as keycaps.
+    for (const bad of ["1", "#", "*", "👍1", "1👍", "#👍", "\u20e3"]) {
+      expect(isReactionEmoji(bad)).toBe(false);
+    }
+    for (const ok of ["#\ufe0f\u20e3", "*\u20e3", "9\ufe0f\u20e3"])
+      expect(isReactionEmoji(ok)).toBe(true);
   });
 });
 

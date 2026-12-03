@@ -256,7 +256,11 @@ reaches a contact through the contact's relay. What is checked:
   hosted page does not see your LAN or tailnet address through WebRTC. The
   main Jarvis window is unrestricted so calls work.
 - **A paired phone** can see your home relay URL in `collab:status`.
-- **Avatar photos** are fetched from an allowlist of GitHub hosts only.
+- **Avatar photos** are fetched from an allowlist of GitHub hosts only, and
+  only for the signed-in login and active contacts (main checks each request
+  against the core's own lists): a login a peer named (a room member, a
+  co-edit participant, a pending request) shows initials until that person is
+  an active contact.
 
 ### Connect from GitHub (discovery card)
 
@@ -542,7 +546,9 @@ in the sender's `collab.db` outbox until both are online. What is checked:
   renders them in `<Text>`. Both strip bidi, invisible and control characters.
   Since beta 2 a message is a small Markdown-like markup (bold, italic,
   underline, strike, code, code blocks, quotes, lists, links, `@mentions`). The
-  desktop parses it into a tree capped in depth (4) and size (2000 nodes) and
+  desktop parses it in one linear pass (closers come from a per-line index, links,
+  URLs and mentions from bounded patterns; only the first 8000 characters are
+  markup, the rest plain text) into a tree capped in depth (4) and size (2000 nodes) and
   builds every node with `createElement` and `textContent`: peer text never
   reaches `innerHTML` or any attribute but a link's `href`, and an `href` is
   kept only for `http:`/`https:` without credentials (`javascript:`, `data:`,
@@ -572,7 +578,10 @@ in the sender's `collab.db` outbox until both are online. What is checked:
   skin tones and joiners only); an edit is at most 16 KiB. State is last
   writer wins by the author's time, so a replay changes nothing; a delete is a
   tombstone (text emptied, its reactions and pin dropped) that no later op
-  undoes. The receiver answers `op-ack`; an op naming a message it does not
+  undoes. One person holds at most 20 distinct reactions on a message and at
+  most 40 reaction rows (removed ones are remembered so a late add cannot
+  revive them; the oldest go first), and removing a reaction that was never
+  added stores nothing. The receiver answers `op-ack`; an op naming a message it does not
   have yet is not acked, so it comes again after the message. A peer older
   than beta 2 drops unknown frame types without answering; such ops stay in
   the sender's outbox until it expires (7 days).
@@ -582,10 +591,13 @@ in the sender's `collab.db` outbox until both are online. What is checked:
   A reply whose thread signature does not verify is dropped.
 - **Typing (beta 2)**: a `typing` frame (the conversation id only) is sent at
   most every 3 seconds, only on a link that is already open, never queued or
-  stored, and shown only for a member of that conversation. It counts toward
-  the 200 frames a minute.
+  stored, and shown only for a member of that conversation, at most once per
+  contact and conversation every 2 seconds. It counts toward the 200 frames a
+  minute. None is sent while you Appear offline; delivered and read receipts
+  still are (a contact can tell you read their message).
 - **Mentions (beta 2)**: a new message whose text mentions your login (outside
-  code) notifies "@login mentioned you", never the text.
+  code) notifies "@login mentioned you", never the text, at most 3 times a
+  minute per contact (past that it notifies like any message, every 10 s).
 - **Send later (beta 2)**: scheduled messages are kept in this laptop's
   `collab.db` (`scheduled`), unsigned until they are sent: at their time, or
   when the contact's presence shows online. Nothing about them leaves the
@@ -593,11 +605,13 @@ in the sender's `collab.db` outbox until both are online. What is checked:
 - **GIFs (beta 2)**: search and GIF images are fetched by the core (the
   Electron main process or the background daemon), never by the window, whose
   CSP stays `img-src 'self' data:`. A search goes to `api.giphy.com` with the
-  user's own key (`collab.giphyKey`, never handed back to the window: it only
-  learns whether one is set) and the words typed. An image is fetched only
+  user's own key (`collab.giphyKey`, never handed back to the window or a
+  phone: `settings:read` leaves it out, a phone's settings save can neither
+  set nor drop it, and the window only learns whether one is set) and the words typed. An image is fetched only
   from `media.giphy.com` or `media0`–`media9.giphy.com` over https without
   credentials or a port, redirects re-checked against the same rule, with an
-  8 s timeout, an 8 MiB cap and GIF/WebP only (never SVG), and handed to the
+  8 s timeout, an 8 MiB cap read as a stream (abandoned as soon as it passes),
+  GIF/WebP only (never SVG), caches capped by entries and bytes, and handed to the
   window as a `data:` URL. A GIF in a message is the line
   `[GIF <w>x<h>] <https URL>`; a URL on any other host is shown as text and
   never fetched. Privacy: GIPHY sees the user's IP address, searches and the
@@ -610,12 +624,15 @@ in the sender's `collab.db` outbox until both are online. What is checked:
   2 minutes (video) and 11 MiB; the window hands the bytes to the core
   (`files:offerClip`, desktop-only), which checks the WebM header, writes them
   `0600` under `~/.config/jarvis/chat-clips/` (`0700`) with a name it
-  generates, and offers that file like any other: the receiver accepts it
+  generates (deleted after 7 days), and offers that file like any other: the receiver accepts it
   first, and the usual file checks apply. The inline player gets a clip's
   bytes from the core (`files:media`) only for a transfer named like a clip,
   WebM, at most 11 MiB, and (incoming) fully received and hash-checked. The
   window plays it from a `blob:` URL: the CSP adds `media-src blob:` and
-  nothing else.
+  nothing else. A clip longer than any recording is not played, the waveform
+  is drawn only for one up to 2 MB, and a dropped player's URL is revoked. A
+  recording belongs to the conversation it started in: switching conversation,
+  thread or route stops it and releases the microphone and camera.
 - **Choosing a file to send**: only the laptop's own file picker chooses it. The
   picker runs in the main process and gives the window an opaque, single-use
   handle that lasts 10 minutes. It never gives a path. Only the window that
@@ -698,7 +715,9 @@ one or a stranger.
   characters with control and bidi characters removed, the emoji slot holding
   no letters or digits), accepted only from an active contact, kept in memory
   only while their link is up, and its "clear after" is checked on your own
-  clock. It is shown as text only.
+  clock. It is shown as text only. A contact's status frames are rate limited
+  (a burst of 5, then one a second; only the newest of a faster stream is
+  kept), and changes reach the windows at most every 250 ms.
 - **Idle**: the desktop app reads the system idle time (Electron
   `powerMonitor`) every 30 s and passes only that number to the core
   (`status:activity`, desktop-only); it is never sent to contacts, only the

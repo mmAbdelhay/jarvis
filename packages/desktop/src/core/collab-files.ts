@@ -22,6 +22,8 @@ import {
   lstat,
   mkdir,
   open,
+  readdir,
+  rm,
   realpath,
   stat,
   statfs,
@@ -101,6 +103,8 @@ export type ClipKind = "voice" | "video";
 export const CLIP_MAX_BYTES = 11 * 1024 * 1024;
 /** `voice-message-20261203-140512.webm` / `video-clip-20261203-140512.webm`. */
 export const CLIP_NAME_RE = /^(voice-message|video-clip)-\d{8}-\d{6}\.webm$/;
+/** Recorded clips are kept this long after they were written, then deleted. */
+export const CLIP_KEEP_MS = 7 * 86_400_000;
 /** WebM (Matroska EBML) starts with these four bytes. */
 const WEBM_MAGIC = Buffer.from([0x1a, 0x45, 0xdf, 0xa3]);
 const B64_STRICT = /^[A-Za-z0-9+/]*={0,2}$/;
@@ -121,6 +125,9 @@ export type FilesService = ChatFileHandler & {
   list(input?: { conv?: string }): TransferView[];
   /** Writes a recorded clip (WebM, base64) to the clips folder and offers it like a file. */
   offerClip(input: { conv: string; kind: ClipKind; data: string }): Promise<{ xfers: string[] }>;
+  /** Deletes recorded clips older than CLIP_KEEP_MS (runs at start and after each recording).
+   *  Resolves to how many it removed. */
+  pruneClips(): Promise<number>;
   /** A finished clip transfer's bytes for the inline player; undefined for anything that is not
    *  a clip (by name and WebM header) or is too large to play inline. */
   media(input: { xfer: string }): Promise<{ mime: string; data: string } | undefined>;
@@ -198,6 +205,33 @@ export function createFilesService(deps: FilesDeps): FilesService {
     });
   const fileRate = new Map<string, { start: number; count: number }>();
   const lastProgress = new Map<string, number>();
+
+  /** Each clip lives in a folder of its own under clipsDir: old folders go whole. Only plain
+   *  folders directly inside it are looked at; a symlink is never followed. */
+  async function pruneClips(): Promise<number> {
+    const dir = deps.clipsDir?.();
+    if (dir === undefined) return 0;
+    let names: string[];
+    try {
+      names = await readdir(dir);
+    } catch {
+      return 0;
+    }
+    let removed = 0;
+    for (const name of names) {
+      const sub = join(dir, name);
+      try {
+        const info = await lstat(sub);
+        if (!info.isDirectory() || deps.now() - info.mtimeMs < CLIP_KEEP_MS) continue;
+        await rm(sub, { recursive: true, force: true });
+        removed++;
+      } catch {
+        // Gone already, or not ours to touch.
+      }
+    }
+    return removed;
+  }
+  void pruneClips().catch(() => 0);
 
   // A restart ends every transfer that was under way: its link and state are gone.
   for (const t of store.transfers()) {
@@ -746,8 +780,11 @@ export function createFilesService(deps: FilesDeps): FilesService {
       await mkdir(sub, { mode: 0o700 });
       const path = join(sub, clipName(kind, new Date(deps.now())));
       await writeFile(path, bytes, { mode: 0o600, flag: "wx" });
+      void pruneClips().catch(() => 0);
       return this.offer({ conv, path });
     },
+
+    pruneClips: () => pruneClips(),
 
     async media({ xfer }) {
       const t = typeof xfer === "string" ? store.transfer(xfer) : undefined;

@@ -541,7 +541,11 @@ function migrate(db: DatabaseSync): void {
   const version = row?.user_version ?? 0;
   if (version >= SCHEMA_VERSION) {
     repairColumns(db);
-    if (version === SCHEMA_VERSION) db.exec(GITHUB_DATA_DDL + CHAT_V13_DDL);
+    if (version === SCHEMA_VERSION) {
+      db.exec(GITHUB_DATA_DDL + CHAT_V13_DDL);
+      // An early build at this version may lack the thread index (repairColumns added the column).
+      db.exec("CREATE INDEX IF NOT EXISTS messages_by_thread ON messages (conv, thread)");
+    }
     // An early build at this version may have keyed call_history by `call` alone. A newer
     // build's database (version above ours) is never rebuilt: its key is its own.
     if (version > SCHEMA_VERSION || !hasTable(db, "call_history")) return;

@@ -2055,6 +2055,7 @@ describe("dispatch table: collab", () => {
       close: vi.fn(async () => undefined),
       offerClip: vi.fn(async () => ({ xfers: ["x"] })),
       media: vi.fn(async () => undefined),
+      pruneClips: vi.fn(async () => 0),
     });
 
     it("chat:send needs exactly one of conv/to and a string text", async () => {

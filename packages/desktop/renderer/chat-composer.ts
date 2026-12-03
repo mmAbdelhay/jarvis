@@ -12,7 +12,7 @@ import { avatar, bdi } from "./collab-ui.js";
 import { type PeopleApi, T, el, isolate } from "./people-shared.js";
 
 export type MentionCandidate = { login: string; label: string; agent: boolean };
-export type SlashCommand = "call" | "share" | "propose" | "ask-agent" | "snippet";
+export type SlashCommand = "call" | "share-view" | "propose" | "ask-agent" | "snippet";
 export type SlashEntry = { cmd: SlashCommand; desc: string; off?: string };
 export type ClipKind = "voice" | "video";
 export type ClipTarget = { conv: string; thread?: string };
@@ -803,7 +803,7 @@ export function createComposer(o: ComposerOpts): Composer {
   );
 
   // ---- sending -------------------------------------------------------------------------------
-  const COMMAND_RE = /^\/(call|share|propose|ask-agent|snippet)(?:\s+([\s\S]*))?$/;
+  const COMMAND_RE = /^\/(call|share-view|propose|ask-agent|snippet)(?:\s+([\s\S]*))?$/;
   async function sendText(): Promise<void> {
     if (busy) return;
     const text = input.value;

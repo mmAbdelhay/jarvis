@@ -37,8 +37,9 @@ export const MAX_EMOJI_BYTES = 32;
 const ID_RE = /^[A-Za-z0-9_-]{22}$/;
 const LOGIN_CHARS = "[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){0,38}";
 /** Pictographs, flags, keycaps, skin tones, tags and the joiners between them; nothing else. */
+/** A digit, # or * only as a keycap (followed by U+20E3, with or without VS16). */
 const EMOJI_RE =
-  /^(?:\p{Extended_Pictographic}|\p{Regional_Indicator}|\p{Emoji_Modifier}|[‍️⃣#*0-9\u{e0020}-\u{e007f}])+$/u;
+  /^(?:\p{Extended_Pictographic}|\p{Regional_Indicator}|\p{Emoji_Modifier}|[\u200d\ufe0f\u{e0020}-\u{e007f}]|[#*0-9]\ufe0f?\u20e3)+$/u;
 const EMOJI_BASE_RE = /\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20e3/u;
 
 export const chatOpSigData = (o: Omit<ChatOp, "from">): string =>

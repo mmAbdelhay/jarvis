@@ -4631,14 +4631,18 @@ export function createSettingsHandlers(deps: SettingsHandlerDeps): SettingsHandl
       }
       return saveResult(
         await deps.writeConfig((current) => {
-          // The phone read the config without the GIPHY key: the file's key stays.
+          // The GIPHY key is the laptop's (Settings → Collaboration → Chat): whatever a phone's
+          // draft says of it is dropped, and the file's key stays.
           const giphyKey = current.collab?.giphyKey;
-          const collab = validated.value.collab;
+          const { giphyKey: _fromPhone, ...collab } = validated.value.collab ?? {};
+          const hasCollab = validated.value.collab !== undefined || giphyKey !== undefined;
           return {
             ...validated.value,
             remote: current.remote,
             daemon: current.daemon,
-            ...(giphyKey === undefined ? {} : { collab: { ...collab, giphyKey } }),
+            ...(hasCollab
+              ? { collab: { ...collab, ...(giphyKey === undefined ? {} : { giphyKey }) } }
+              : {}),
           };
         }),
       );

@@ -198,7 +198,10 @@ when you are both online.
   or a **voice message** (up to 5 minutes). macOS asks for camera or
   microphone access the first time. A clip is sent as a file: you both need
   to be online, and the other person accepts it before it plays inline.
-- **/** commands: `/call` (voice call), `/share` (share a view of a session or
+  A recording is for the conversation it started in: opening another
+  conversation or leaving People stops it without sending. Recorded clips are
+  deleted from your laptop after 7 days.
+- **/** commands: `/call` (voice call), `/share-view` (share a view of a session or
   terminal), `/propose` (propose an edit), `/ask-agent <question>` (ask their
   agent) and `/snippet` (a code block). The last four work in 1:1
   conversations; `/call` works in groups too.
@@ -210,8 +213,7 @@ when you are both online.
 ### Messages
 
 Hover a message (or tab to it) for **React**, **Reply in thread**, **Edit**
-(your own), **Pin** and **More** (**Delete**, your own; **Copy link**, **Copy
-text**; **Mark unread**, theirs).
+(your own), **Pin** and **More** (**Delete**, your own; **Copy text**; **Mark unread**, theirs).
 
 - **Reactions**: any emoji; yours are highlighted, a click on one toggles it,
   and hovering shows who reacted.
@@ -226,7 +228,8 @@ text**; **Mark unread**, theirs).
 - The magnifier in the header searches the conversation (the last 200
   messages loaded).
 - "X is typing…" shows under the messages while they type. It is never
-  stored.
+  stored, and nobody sees you typing while you Appear offline (read receipts
+  still go out).
 
 On a paired phone the same conversations show as plain text: deleted messages
 say "message deleted", edits are marked, and replies, reactions and pins are

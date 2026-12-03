@@ -239,7 +239,7 @@ export function createThread(ctx: Ctx): PeopleThread {
     });
     return [
       entry("call", T().slashCall, false),
-      entry("share", T().slashShare, true),
+      entry("share-view", T().slashShare, true),
       entry("propose", T().slashPropose, true),
       entry("ask-agent", T().slashAsk(who), true),
       entry("snippet", T().slashSnippet, false),
@@ -260,7 +260,7 @@ export function createThread(ctx: Ctx): PeopleThread {
       return;
     }
     if (c === undefined || c.state !== "active") return;
-    if (cmd === "share") openPop("share", c);
+    if (cmd === "share-view") openPop("share", c);
     else if (cmd === "propose") openPop("edit", c);
     else openPop("agent", c, rest);
   };
@@ -688,11 +688,8 @@ export function createThread(ctx: Ctx): PeopleThread {
         ),
       );
     }
+    // "Copy link" comes back once jarvis://chat links open the message.
     items.push(
-      item(T().copyLink, () => {
-        copy(`jarvis://chat/${conv}/${m.id}`);
-        closeFloat();
-      }),
       item(T().copyText, () => {
         copy(plainText(m.text));
         closeFloat();

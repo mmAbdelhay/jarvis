@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -16,6 +16,7 @@ import {
   FILE_CHUNK_BYTES,
   FILE_INBOUND_MAX,
   FILE_MAX_BYTES,
+  CLIP_KEEP_MS,
   CLIP_MAX_BYTES,
   CLIP_NAME_RE,
   clipName,
@@ -772,5 +773,21 @@ describe("collab-files: recorded clips (beta 2)", () => {
     await expect(
       b.files.offerClip({ conv, kind: "voice", data: webm(10).toString("base64") }),
     ).rejects.toThrow();
+  });
+
+  it("deletes recorded clips older than 7 days, and nothing else", async () => {
+    const clips = await tmp("clips-");
+    const a = await person("alice", { clipsDir: () => clips });
+    for (const name of ["old", "new"]) {
+      await mkdir(join(clips, name));
+      await writeFile(join(clips, name, "voice-message-20261203-140000.webm"), "x");
+    }
+    await writeFile(join(clips, "stray.txt"), "x");
+    const old = (clock.t - CLIP_KEEP_MS - 60_000) / 1000;
+    await utimes(join(clips, "old"), old, old);
+    const now = clock.t / 1000;
+    await utimes(join(clips, "new"), now, now);
+    expect(await a.files.pruneClips()).toBe(1);
+    expect((await readdir(clips)).sort()).toEqual(["new", "stray.txt"]);
   });
 });
