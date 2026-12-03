@@ -191,6 +191,8 @@ const PREVIEW_MAX = 120;
 const MESSAGES_DEFAULT = 200;
 const MESSAGES_MAX = 1000;
 const LOG_EVERY_MS = 60_000;
+/** Distinct emoji one person may have on one message at a time. */
+export const REACTIONS_PER_PERSON_MAX = 20;
 /** A typing frame goes out at most this often per conversation. */
 export const TYPING_EVERY_MS = 3_000;
 /** A scheduled time may be at most this far ahead. */
@@ -456,6 +458,13 @@ export function createChatService(deps: ChatDeps): ChatService {
     }
   }
 
+  /** A new reaction past REACTIONS_PER_PERSON_MAX on one message, by one person. */
+  function overReactionCap(o: ChatOp): boolean {
+    if (o.op !== "react") return false;
+    const mine = store.reactions(o.conv).filter((r) => r.id === o.target && r.login === o.from);
+    return !mine.some((r) => r.emoji === o.value) && mine.length >= REACTIONS_PER_PERSON_MAX;
+  }
+
   /** Applies a stored op (ours or a member's) to the store; true when something changed. */
   function applyOp(o: ChatOp): boolean {
     switch (o.op) {
@@ -520,7 +529,8 @@ export function createChatService(deps: ChatDeps): ChatService {
       );
       return;
     }
-    const changed = applyOp(o);
+    // Past the cap it is acked (so it is not sent again) and not applied.
+    const changed = overReactionCap(o) ? false : applyOp(o);
     ack();
     if (changed) deps.push({ conv: o.conv });
   }
@@ -702,6 +712,7 @@ export function createChatService(deps: ChatDeps): ChatService {
       target: { sender: m.sender, deleted: m.deleted === true },
     });
     if (!checked.ok) throw new Error(`Invalid (${checked.reason})`);
+    if (overReactionCap(o)) throw new Error("Too many reactions");
     const sig = key.sign(chatOpSigData(o));
     applyOp(o);
     fanOut(conv, self, "chat:op", JSON.stringify({ t: "op", ...o, sig }));

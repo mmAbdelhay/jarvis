@@ -7956,7 +7956,7 @@ body.page-fullscreen .statusbar { display: none; }
 .chat-srow b { font-family: var(--font-mono); font-size: 12.5px; color: var(--accent-text); white-space: nowrap; }
 .chat-srow span { color: var(--text-muted); font-size: 12.5px; }
 .chat-float { position: absolute; inset: 0; pointer-events: none; z-index: 6; }
-.chat-float-box { position: absolute; pointer-events: auto; transform: translateY(-100%); }
+.chat-float-box { position: absolute; pointer-events: auto; max-block-size: calc(100% - 16px); overflow-y: auto; }
 .chat-menu { display: flex; flex-direction: column; min-inline-size: 200px; padding: 6px; }
 .chat-menu-item { text-align: start; padding: 7px 10px; border-radius: 8px; border: 0; background: none; color: var(--text-secondary); font: inherit; font-size: 13px; cursor: pointer; }
 .chat-menu-item:hover, .chat-menu-item:focus-visible { background: var(--selected); color: var(--text); outline: none; }
@@ -7988,3 +7988,8 @@ body.page-fullscreen .statusbar { display: none; }
 .chat-side-sep { display: flex; align-items: center; gap: 10px; color: var(--text-dim); font-size: 11px; margin: 6px 10px; }
 .chat-side-sep::after { content: ""; flex: 1; block-size: 1px; background: var(--hairline); }
 .chat-side .chat-comp { margin: 0 12px 12px; }
+
+/* Settings → Collaboration → Chat (the GIPHY key). */
+.cs-giphy-note { color: var(--text-muted); font-size: 12.5px; line-height: 1.55; margin-top: 10px; }
+.cs-linkbtn { border: 0; background: none; padding: 0; font: inherit; color: var(--accent-text); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.cs-linkbtn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }

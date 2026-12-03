@@ -336,7 +336,15 @@ const DATA: Record<EmojiCategory, string> = {
 `,
 };
 
+/** The picker's tabs (the design's five, after Frequent); food and drink sit under Nature. */
 export const EMOJI_CATEGORIES: readonly EmojiCategory[] = [
+  "smileys",
+  "people",
+  "nature",
+  "objects",
+  "symbols",
+];
+const SOURCES: readonly EmojiCategory[] = [
   "smileys",
   "people",
   "nature",
@@ -345,12 +353,13 @@ export const EMOJI_CATEGORIES: readonly EmojiCategory[] = [
   "symbols",
 ];
 
-export const EMOJIS: readonly Emoji[] = EMOJI_CATEGORIES.flatMap((cat) =>
-  DATA[cat]
+export const EMOJIS: readonly Emoji[] = SOURCES.flatMap((source) =>
+  DATA[source]
     .trim()
     .split("\n")
     .map((line) => {
       const space = line.indexOf(" ");
+      const cat: EmojiCategory = source === "food" ? "nature" : source;
       return { e: line.slice(0, space), words: line.slice(space + 1).toLowerCase(), cat };
     }),
 );

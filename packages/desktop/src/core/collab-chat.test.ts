@@ -610,6 +610,22 @@ describe("collab-chat: reactions, edits, deletes, threads, pins (beta 2)", () =>
     await expect(b.chat.react({ conv, id, emoji: "<b>hi</b>", on: true })).rejects.toThrow();
   });
 
+  it("caps one person's distinct reactions on one message", async () => {
+    const { a, b, conv, id } = await dm();
+    const many = [..."😀😃😄😁😆😅🤣😂🙂🙃😉😊😇🥰😍🤩😘😋😛😜"];
+    for (const emoji of many) await b.chat.react({ conv, id, emoji, on: true });
+    await expect(b.chat.react({ conv, id, emoji: "🔥", on: true })).rejects.toThrow(/Too many/);
+    await flush(b, [a]);
+    // A peer that ignores the cap: the 21st is acked and not applied.
+    a.links
+      .get("bob")
+      ?.deliver("chat", await op(b, { conv, op: "react", target: id, value: "🔥" }));
+    await settle();
+    const mine = a.chat.messages({ conv })[0]?.reactions ?? [];
+    expect(mine).toHaveLength(20);
+    expect(mine.some((r) => r.emoji === "🔥")).toBe(false);
+  });
+
   it("syncs an edit by the author and a delete as a tombstone", async () => {
     const { a, b, conv, id } = await dm();
     clock.t += 1_000;

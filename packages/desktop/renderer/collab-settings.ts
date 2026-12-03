@@ -752,7 +752,7 @@ export function renderCollabSettings(
     const parts: HTMLElement[] = [giphyInput, save];
     if (giphySet) parts.push(btn(T.giphyRemove, () => saveGiphy(null), " cs-btn--ghost"));
     giphyRow.replaceChildren(...parts);
-    const note = el("div", "cs-sub cs-giphy-note", T.giphyNote);
+    const note = el("div", "cs-giphy-note", T.giphyNote);
     const get = el("button", "cs-linkbtn", T.giphyGetKey);
     get.type = "button";
     get.addEventListener("click", () => {

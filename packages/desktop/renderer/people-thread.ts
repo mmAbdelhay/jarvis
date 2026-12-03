@@ -506,17 +506,22 @@ export function createThread(ctx: Ctx): PeopleThread {
   };
   const openFloat = (anchor: HTMLElement, node: HTMLElement, focus?: () => void): void => {
     closeFloat();
+    node.classList.add("chat-float-box");
+    floating.replaceChildren(node);
+    // Above the anchor when it fits, else below it; always inside the view, on the anchor's
+    // inline-end edge (physical left/right, so RTL lines up too).
     const r = anchor.getBoundingClientRect();
     const host = root.getBoundingClientRect();
-    node.classList.add("chat-float-box");
-    const top = Math.max(8, r.top - host.top - 8);
-    node.style.insetBlockStart = `${top}px`;
+    const h = node.offsetHeight;
+    const above = r.top - host.top - 6 - h;
+    const below = r.bottom - host.top + 6;
+    const top = above >= 8 ? above : Math.max(8, Math.min(below, host.height - h - 8));
+    node.style.top = `${Math.round(top)}px`;
     if (getComputedStyle(root).direction === "rtl") {
-      node.style.insetInlineStart = `${Math.max(8, r.left - host.left)}px`;
+      node.style.left = `${Math.max(8, Math.round(r.left - host.left))}px`;
     } else {
-      node.style.insetInlineEnd = `${Math.max(8, host.right - r.right)}px`;
+      node.style.right = `${Math.max(8, Math.round(host.right - r.right))}px`;
     }
-    floating.replaceChildren(node);
     const onDown = (e: MouseEvent): void => {
       if (!node.contains(e.target as Node) && e.target !== anchor) closeFloat();
     };

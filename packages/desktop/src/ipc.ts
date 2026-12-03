@@ -4576,6 +4576,14 @@ export type SettingsHandlerDeps = {
   language: "ar" | "en";
 };
 
+/** The config as Settings reads it: without the GIPHY key (beta 2), which only Settings →
+ *  Collaboration → Chat writes and which no window or phone ever reads back. */
+export function withoutGiphyKey(config: JarvisConfig): JarvisConfig {
+  if (config.collab?.giphyKey === undefined) return config;
+  const { giphyKey: _key, ...collab } = config.collab;
+  return { ...config, collab };
+}
+
 export function createSettingsHandlers(deps: SettingsHandlerDeps): SettingsHandlers {
   const saveResult = (result: { ok: true } | { ok: false; detail: string }): SettingsSaveResult =>
     result.ok
@@ -4588,7 +4596,7 @@ export function createSettingsHandlers(deps: SettingsHandlerDeps): SettingsHandl
         };
 
   return {
-    read: () => deps.readConfig(),
+    read: async () => withoutGiphyKey(await deps.readConfig()),
 
     async save(draft) {
       return saveResult(await deps.writeConfig(draft as JarvisConfig));
@@ -4610,11 +4618,17 @@ export function createSettingsHandlers(deps: SettingsHandlerDeps): SettingsHandl
         };
       }
       return saveResult(
-        await deps.writeConfig((current) => ({
-          ...validated.value,
-          remote: current.remote,
-          daemon: current.daemon,
-        })),
+        await deps.writeConfig((current) => {
+          // The phone read the config without the GIPHY key: the file's key stays.
+          const giphyKey = current.collab?.giphyKey;
+          const collab = validated.value.collab;
+          return {
+            ...validated.value,
+            remote: current.remote,
+            daemon: current.daemon,
+            ...(giphyKey === undefined ? {} : { collab: { ...collab, giphyKey } }),
+          };
+        }),
       );
     },
 
