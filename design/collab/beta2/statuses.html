@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Statuses — avatar menu, out of office, how contacts see it</title>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{
+  --ground:#0b0d12;--surface:#10131b;--surface-alt:#151826;--surface-dim:#0e1119;
+  --hairline:#1f2433;--border:#23283a;--text:#f4f5f7;--text-secondary:#c9d0e0;--text-muted:#9aa1b2;--text-dim:#7c8598;--text-faint:#5c6478;
+  --accent:#5ca3ff;--accent-quiet:#14203a;--accent-text:#8cbeff;--good:#3ecf8e;--warn:#f5b93f;--bad:#ff6b6b;--ooo:#b38cff;--off:#7c8598;
+  --selected:#1e2433;--r-ctl:9px;--r-panel:14px;--sans:"Manrope",system-ui,sans-serif;--mono:"JetBrains Mono",ui-monospace,monospace;
+}
+*{box-sizing:border-box}
+body{margin:0;background:#05060a;color:var(--text);font-family:var(--sans);font-size:13px;-webkit-font-smoothing:antialiased;padding:28px}
+button{font:inherit;color:inherit;cursor:pointer;border:0;background:transparent}
+.row{display:flex;gap:28px;align-items:flex-start;justify-content:center;flex-wrap:wrap}
+.cap{color:#8a90a0;font-size:12px;letter-spacing:.08em;text-transform:uppercase;margin:0 0 10px}
+.menu{width:300px;background:var(--surface-alt);border-radius:var(--r-panel);box-shadow:0 18px 50px rgba(0,0,0,.55),0 0 0 1px var(--hairline);padding:6px}
+.who{display:flex;gap:12px;align-items:center;padding:10px 10px 12px}
+.av{width:42px;height:42px;border-radius:50%;display:grid;place-items:center;font-weight:700;color:#fff;background:linear-gradient(140deg,#3d6fb6,#22375e);position:relative;flex:none}
+.av .st{position:absolute;right:-2px;bottom:-2px;width:16px;height:16px;border-radius:50%;border:2.5px solid var(--surface-alt);display:grid;place-items:center}
+.name{font-weight:700;font-size:14px}.login{color:var(--text-muted);font-size:12px}
+.msgchip{display:flex;align-items:center;gap:8px;margin:0 8px 8px;padding:8px 10px;border-radius:10px;background:var(--surface);box-shadow:inset 0 0 0 1px var(--border);color:var(--text-dim);font-size:12.5px}
+.msgchip.set{color:var(--text-secondary)}
+.msgchip .x{margin-inline-start:auto;color:var(--text-dim)}
+hr{border:0;height:1px;background:var(--hairline);margin:4px 6px}
+.lbl{font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--text-dim);font-weight:700;padding:8px 10px 4px}
+.mi{display:flex;align-items:center;gap:12px;width:100%;min-height:34px;padding:0 10px;border-radius:var(--r-ctl);text-align:start;color:var(--text-secondary)}
+.mi:hover{background:var(--selected);color:var(--text)}
+.mi.on{background:var(--selected);color:var(--text)}
+.mi .k{margin-inline-start:auto;color:var(--text-dim);font-size:11.5px}
+.mi .chk{margin-inline-start:auto;color:var(--accent)}
+.ic{width:18px;height:18px;border-radius:50%;display:grid;place-items:center;flex:none}
+.ic svg{width:11px;height:11px;stroke:#0b0d12;stroke-width:3;fill:none;stroke-linecap:round;stroke-linejoin:round}
+.i-av{background:var(--good)}.i-busy{background:var(--bad)}.i-dnd{background:var(--bad)}.i-brb{background:var(--warn)}.i-away{background:var(--warn)}
+.i-off{background:transparent;box-shadow:inset 0 0 0 2px var(--off)}.i-off svg{stroke:var(--off)}
+.i-ooo{background:var(--ooo)}
+.dlg{width:420px;background:var(--surface);border-radius:var(--r-panel);box-shadow:0 18px 50px rgba(0,0,0,.55),0 0 0 1px var(--hairline);overflow:hidden}
+.dh{padding:16px 20px;background:var(--surface-alt);font-weight:700;font-size:15px;display:flex;align-items:center;gap:10px}
+.db{padding:16px 20px;display:flex;flex-direction:column;gap:12px}
+.f label{display:block;font-size:12px;font-weight:600;color:var(--text-secondary);margin-bottom:6px}
+.inp{height:36px;border-radius:var(--r-ctl);background:var(--surface-alt);box-shadow:inset 0 0 0 1px var(--border);display:flex;align-items:center;gap:8px;padding:0 12px;color:var(--text)}
+.ta{min-height:70px;align-items:flex-start;padding:10px 12px;line-height:1.5;color:var(--text-secondary)}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{height:28px;padding:0 10px;border-radius:14px;background:var(--surface-alt);color:var(--text-secondary);font-size:12px;font-weight:600;display:inline-flex;align-items:center}
+.chip.on{background:var(--accent-quiet);color:var(--accent-text);box-shadow:inset 0 0 0 1px #2b4a7a}
+.tog{display:flex;align-items:center;gap:10px;color:var(--text-secondary);font-size:12.5px}
+.sw{width:36px;height:22px;border-radius:11px;background:var(--accent);position:relative;flex:none}.sw::after{content:"";position:absolute;top:3px;left:17px;width:16px;height:16px;border-radius:50%;background:#fff}
+.df{display:flex;justify-content:flex-end;gap:8px;padding:12px 20px 16px}
+.btn{height:34px;padding:0 14px;border-radius:var(--r-ctl);background:var(--surface-alt);color:var(--text-secondary);font-weight:600}
+.btn.primary{background:var(--text);color:#0b0d12}
+.people{width:300px;background:var(--ground);border-radius:var(--r-panel);padding:10px;border:1px solid #1c1f2a}
+.prow{display:flex;gap:10px;align-items:center;padding:8px;border-radius:10px}
+.prow .av{width:34px;height:34px;font-size:13px}
+.prow .av .st{width:13px;height:13px;border-color:var(--ground)}
+.pn{font-weight:700}.ps{color:var(--text-muted);font-size:12px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:210px}
+.banner{width:520px;margin:0;border-radius:12px;background:#221a33;color:#d9c8ff;padding:10px 14px;font-size:12.5px;display:flex;gap:10px;align-items:center}
+.notes{max-width:1100px;margin:24px auto 0;color:#9aa1b2;font-size:13px;line-height:1.7}
+.notes b{color:#dde}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute"><defs>
+<symbol id="ck" viewBox="0 0 24 24"><path d="M6 12.5l4 4 8-9"/></symbol>
+<symbol id="mn" viewBox="0 0 24 24"><path d="M7 12h10"/></symbol>
+<symbol id="cl" viewBox="0 0 24 24"><path d="M12 7v5l3 2"/></symbol>
+<symbol id="xx" viewBox="0 0 24 24"><path d="M8 8l8 8M16 8l-8 8"/></symbol>
+<symbol id="pl" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+</defs></svg>
+
+<div class="row">
+  <div>
+    <p class="cap">Avatar menu → status</p>
+    <div class="menu">
+      <div class="who"><div class="av">A<span class="st i-ooo"><svg viewBox="0 0 24 24" style="width:9px;height:9px;stroke:#0b0d12;stroke-width:3;fill:none"><use href="#pl"/></svg></span></div><div><div class="name">Muhammad Abdelhay</div><div class="login">@mmAbdelhay</div></div></div>
+      <div class="msgchip set">🌴 Back on Sunday<span class="x">✕</span></div>
+      <hr>
+      <div class="lbl">Status</div>
+      <button class="mi"><span class="ic i-av"><svg><use href="#ck"/></svg></span>Available</button>
+      <button class="mi"><span class="ic i-busy"></span>Busy<span class="k">calls still ring</span></button>
+      <button class="mi"><span class="ic i-dnd"><svg><use href="#mn"/></svg></span>Do not disturb<span class="k">no rings</span></button>
+      <button class="mi"><span class="ic i-brb"><svg><use href="#cl"/></svg></span>Be right back</button>
+      <button class="mi"><span class="ic i-away"><svg><use href="#cl"/></svg></span>Appear away</button>
+      <button class="mi"><span class="ic i-off"><svg><use href="#xx"/></svg></span>Appear offline</button>
+      <button class="mi on"><span class="ic i-ooo"><svg><use href="#pl"/></svg></span>Out of office<span class="chk">✓</span></button>
+      <hr>
+      <button class="mi">✎&nbsp;&nbsp;Set status message…</button>
+      <button class="mi" style="color:var(--text-muted)">Reset status</button>
+    </div>
+  </div>
+
+  <div>
+    <p class="cap">Set status message / Out of office</p>
+    <div class="dlg">
+      <div class="dh"><span class="ic i-ooo"><svg><use href="#pl"/></svg></span>Out of office</div>
+      <div class="db">
+        <div class="f"><label>Status message</label><div class="inp">🌴 <span>Back on Sunday</span></div></div>
+        <div class="f"><label>Clear after</label><div class="chips"><span class="chip">1 hour</span><span class="chip">Today</span><span class="chip">This week</span><span class="chip on">Sun 7 Dec, 9:00</span><span class="chip">Never</span></div></div>
+        <div class="f"><label>Automatic reply (optional)</label><div class="inp ta">I'm out until Sunday. For urgent things, ask my agent.</div></div>
+        <div class="tog"><span class="sw"></span>Send the reply once per person, only when they message me</div>
+      </div>
+      <div class="df"><button class="btn">Cancel</button><button class="btn primary">Save</button></div>
+    </div>
+  </div>
+
+  <div>
+    <p class="cap">How Gaber sees you</p>
+    <div class="people">
+      <div class="prow"><div class="av">A<span class="st i-ooo"></span></div><div><div class="pn">Muhammad Abdelhay</div><div class="ps">Out of office · 🌴 Back on Sunday</div></div></div>
+      <div class="prow"><div class="av" style="background:linear-gradient(140deg,#9a5a2e,#5a2f17)">S<span class="st i-busy"></span></div><div><div class="pn">Sara</div><div class="ps">Busy · In a meeting until 15:00</div></div></div>
+      <div class="prow"><div class="av" style="background:linear-gradient(140deg,#4f8a5b,#244530)">K<span class="st i-brb"></span></div><div><div class="pn">Karim</div><div class="ps">Be right back</div></div></div>
+      <div class="prow"><div class="av" style="background:linear-gradient(140deg,#7a4f9a,#3b2550)">L<span class="st i-off"></span></div><div><div class="pn">Lina</div><div class="ps">Offline</div></div></div>
+    </div>
+    <p class="cap" style="margin-top:20px">In the chat with you</p>
+    <div class="banner">🌴 <span><b>Muhammad is out of office</b> until Sun 7 Dec — “Back on Sunday”. Messages still arrive.</span></div>
+  </div>
+</div>
+
+<div class="notes">
+  <b>Statuses</b> — Available (green ✓) · Busy (red, calls still ring, notifications quiet) · Do not disturb (red –, calls don't ring) · Be right back (amber clock) · Appear away (amber clock) · Appear offline (grey ✕: contacts see you offline, you still get everything) · <b>Out of office</b> (purple →, with message, end date and an optional one-time automatic reply).<br>
+  <b>Status message</b> — emoji + short text with "clear after"; shown under your name to contacts, in the chat header and as a banner for out of office.<br>
+  <b>Automatic</b> — Jarvis sets "Away" after 10 minutes idle and back to Available when you return (only if you were Available); "In a call" shows automatically during calls.
+</div>
+</body>
+</html>
