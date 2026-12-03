@@ -84,8 +84,33 @@ const reasonText = (reason: string): string =>
   T().reasons[reason] ?? (PRIMARY_LANGUAGE === "en" ? REASONS[reason] : undefined) ?? T().failed;
 
 // Media the core handed over, kept across re-renders (a push must not restart a playing clip).
-const gifCache = new Map<string, Promise<string | undefined>>();
-const players = new Map<string, HTMLElement>();
+/** GIF data: URLs by GIPHY URL, at most GIF_CACHE_MAX entries and GIF_CACHE_BYTES characters. */
+const GIF_CACHE_MAX = 100;
+const GIF_CACHE_BYTES = 24 * 1024 * 1024;
+const gifCache = new Map<string, { p: Promise<string | undefined>; size: number }>();
+let gifCacheBytes = 0;
+function trimGifCache(): void {
+  while (gifCache.size > GIF_CACHE_MAX || gifCacheBytes > GIF_CACHE_BYTES) {
+    const [k, v] = gifCache.entries().next().value as [string, { size: number }];
+    gifCache.delete(k);
+    gifCacheBytes -= v.size;
+  }
+}
+/** Clip players by transfer, with the blob: URL each holds (revoked when it is dropped). */
+const PLAYERS_MAX = 50;
+const players = new Map<string, { el: HTMLElement; url?: string; media?: HTMLMediaElement }>();
+function dropPlayer(xfer: string): void {
+  const p = players.get(xfer);
+  if (p === undefined) return;
+  players.delete(xfer);
+  p.media?.pause();
+  if (p.url !== undefined) URL.revokeObjectURL(p.url);
+}
+/** The waveform is drawn only for a voice message this small; above it the bars stay flat. */
+const WAVE_DECODE_MAX_BYTES = 2 * 1024 * 1024;
+/** Longest clips the recorder makes, with a little slack: a longer one is not played. */
+const VOICE_MAX_SEC = 5 * 60 + 5;
+const VIDEO_MAX_SEC = 2 * 60 + 5;
 
 function base64Of(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -767,13 +792,20 @@ export function createThread(ctx: Ctx): PeopleThread {
     box.style.blockSize = `${Math.min(h, 320)}px`;
     const img = el("img");
     img.alt = T().gifAlt("");
-    let p = gifCache.get(g.url);
-    if (p === undefined) {
-      p = ctx.api.chatGifMedia({ url: g.url }).catch(() => undefined);
-      gifCache.set(g.url, p);
-      if (gifCache.size > 100) gifCache.delete(gifCache.keys().next().value as string);
+    let entry = gifCache.get(g.url);
+    if (entry === undefined) {
+      const fresh = { p: ctx.api.chatGifMedia({ url: g.url }).catch(() => undefined), size: 0 };
+      entry = fresh;
+      gifCache.set(g.url, fresh);
+      void fresh.p.then((src) => {
+        if (gifCache.get(g.url) !== fresh) return;
+        fresh.size = src?.length ?? 0;
+        gifCacheBytes += fresh.size;
+        trimGifCache();
+      });
+      trimGifCache();
     }
-    void p.then((src) => {
+    void entry.p.then((src) => {
       if (src?.startsWith("data:image/")) img.src = src;
       else box.classList.add("is-failed");
     });
@@ -783,7 +815,10 @@ export function createThread(ctx: Ctx): PeopleThread {
 
   const clipPlayer = (t: TransferView): HTMLElement => {
     const cached = players.get(t.xfer);
-    if (cached !== undefined) return cached;
+    if (cached !== undefined) return cached.el;
+    const slot: { el: HTMLElement; url?: string; media?: HTMLMediaElement } = {
+      el: document.createElement("div"),
+    };
     const voice = t.name.startsWith("voice-message-");
     const box = el("div", voice ? "chat-voice" : "chat-video");
     const playBtn = el("button", "chat-play");
@@ -808,12 +843,15 @@ export function createThread(ctx: Ctx): PeopleThread {
       }
       const blob = blobOf(got.data, got.mime);
       const url = URL.createObjectURL(blob);
+      slot.url = url;
+      const maxSec = voice ? VOICE_MAX_SEC : VIDEO_MAX_SEC;
       if (voice) {
         const a = new Audio();
         a.src = url;
         media = a;
-        // The waveform: peaks of the decoded audio, drawn as bars.
+        // The waveform: peaks of the decoded audio, drawn as bars, for a small clip only.
         try {
+          if (blob.size > WAVE_DECODE_MAX_BYTES) throw new Error("too large to draw");
           const ac = new AudioContext();
           const buf = await ac.decodeAudioData(await blob.arrayBuffer());
           const ch = buf.getChannelData(0);
@@ -838,7 +876,21 @@ export function createThread(ctx: Ctx): PeopleThread {
         box.replaceChildren(v);
       }
       const m = media;
+      slot.media = m;
+      // Longer than any clip Jarvis records: refused (a recorder's WebM may not know its
+      // duration up front, so playback is also stopped past the limit).
+      const refuse = (): void => {
+        m.pause();
+        m.removeAttribute("src");
+        m.load();
+        playBtn.disabled = true;
+        time.textContent = T().clipUnavailable;
+      };
       m.addEventListener("timeupdate", () => {
+        if (m.currentTime > maxSec) {
+          refuse();
+          return;
+        }
         if (!voice) return;
         time.textContent = `${fmtDur(m.currentTime)} / ${fmtDur(m.duration)}`;
         const played =
@@ -848,6 +900,10 @@ export function createThread(ctx: Ctx): PeopleThread {
         });
       });
       m.addEventListener("loadedmetadata", () => {
+        if (Number.isFinite(m.duration) && m.duration > maxSec) {
+          refuse();
+          return;
+        }
         if (voice) time.textContent = `0:00 / ${fmtDur(m.duration)}`;
       });
       m.addEventListener("ended", () => {
@@ -876,8 +932,9 @@ export function createThread(ctx: Ctx): PeopleThread {
       box.append(playBtn, label);
       playBtn.addEventListener("click", () => label.remove(), { once: true });
     }
-    players.set(t.xfer, box);
-    if (players.size > 50) players.delete(players.keys().next().value as string);
+    slot.el = box;
+    players.set(t.xfer, slot);
+    while (players.size > PLAYERS_MAX) dropPlayer(players.keys().next().value as string);
     return box;
   };
 

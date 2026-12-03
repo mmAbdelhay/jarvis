@@ -1304,3 +1304,69 @@ describe("people chat: recordings belong to their conversation (beta 2)", () => 
     expect(api.filesOfferClip).not.toHaveBeenCalled();
   });
 });
+
+describe("people chat: clip players are bounded (beta 2)", () => {
+  it("revokes a dropped player's blob URL and refuses a clip longer than any recording", async () => {
+    const created: string[] = [];
+    const revoked: string[] = [];
+    vi.stubGlobal(
+      "URL",
+      Object.assign(URL, {
+        createObjectURL: () => {
+          created.push(`blob:${created.length}`);
+          return created.at(-1) as string;
+        },
+        revokeObjectURL: (u: string) => revoked.push(u),
+      }),
+    );
+    vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(async () => undefined);
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => undefined);
+    vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => undefined);
+    const media: HTMLMediaElement[] = [];
+    const add = HTMLMediaElement.prototype.addEventListener;
+    vi.spyOn(HTMLMediaElement.prototype, "addEventListener").mockImplementation(function (
+      this: HTMLMediaElement,
+      ...args: Parameters<typeof add>
+    ) {
+      if (!media.includes(this)) media.push(this);
+      return add.apply(this, args);
+    });
+    const clip = (n: number) => ({
+      xfer: `x${String(n).padStart(21, "0")}`,
+      conv: "d1",
+      peer: "bob",
+      direction: "out",
+      name: `voice-message-20261203-1400${String(n % 60).padStart(2, "0")}.webm`,
+      size: 10,
+      sha256: "0".repeat(64),
+      state: "done",
+      received: 10,
+      createdAt: NOW + n,
+      updatedAt: NOW + n,
+    });
+    let transfers = [clip(0)];
+    const { root, handlers } = build({
+      filesList: vi.fn(async () => transfers),
+      filesMedia: vi.fn(async () => ({ mime: "audio/webm", data: btoa("\x1a\x45\xdf\xa3") })),
+    });
+    await flush();
+    rowFor(root, "Bob Test").click();
+    await flush();
+    const play = root.querySelector(".chat-voice .chat-play") as HTMLButtonElement;
+    play.click();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(created).toEqual(["blob:0"]);
+    // A media element that says it is 10 minutes long is refused.
+    const m = media[0] as HTMLMediaElement;
+    Object.defineProperty(m, "duration", { value: 600, configurable: true });
+    m.dispatchEvent(new Event("loadedmetadata"));
+    expect(play.disabled).toBe(true);
+    expect(root.querySelector(".chat-voice")?.textContent).toContain("Can't be played here");
+    // 60 newer clips push the first player out of the cache: its URL is revoked.
+    transfers = Array.from({ length: 60 }, (_, n) => clip(n + 1));
+    handlers.chat?.({ conv: "d1" });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(revoked).toContain("blob:0");
+    vi.unstubAllGlobals();
+  });
+});

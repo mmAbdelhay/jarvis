@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   cleanGifUrl,
   createGiphy,
@@ -146,6 +146,31 @@ describe("createGiphy", () => {
     const before = g.seen.length;
     await giphy.media("https://media2.giphy.com/media/a/giphy.gif");
     expect(g.seen.length).toBe(before);
+  });
+
+  it("cuts off a streamed GIF past the cap without buffering it whole", async () => {
+    let reads = 0;
+    const cancel = vi.fn(async () => undefined);
+    const chunk = new Uint8Array(1024 * 1024);
+    const streamed = {
+      ...res(200, "", "image/gif"),
+      arrayBuffer: async () => {
+        throw new Error("must stream");
+      },
+      body: {
+        getReader: () => ({
+          read: async () => {
+            reads++;
+            return { done: false, value: chunk };
+          },
+          cancel,
+        }),
+      },
+    };
+    const giphy = createGiphy({ fetch: async () => streamed, key: () => undefined });
+    expect(await giphy.media("https://media2.giphy.com/media/huge/giphy.gif")).toBeUndefined();
+    expect(cancel).toHaveBeenCalled();
+    expect(reads).toBe(Math.floor(GIF_MAX_BYTES / chunk.byteLength) + 1);
   });
 
   it("follows a redirect only to another GIPHY media host", async () => {

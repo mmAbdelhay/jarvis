@@ -17,6 +17,8 @@ export const GIF_TIMEOUT_MS = 8_000;
 export const GIF_QUERY_MAX = 50;
 export const GIF_PAGE = 24;
 const GIF_CACHE_MAX = 64;
+/** The GIF cache also stops at this many bytes of data: URLs. */
+export const GIF_CACHE_BYTES = 32 * 1024 * 1024;
 const SEARCH_MAX_BYTES = 2 * 1024 * 1024;
 const MAX_REDIRECTS = 3;
 const IMAGE_TYPES: ReadonlySet<string> = new Set(["image/gif", "image/webp"]);
@@ -27,6 +29,13 @@ export type GifResponse = {
   ok: boolean;
   headers: { get(name: string): string | null };
   arrayBuffer(): Promise<ArrayBuffer>;
+  /** When present, read as a stream and cut off past the cap (never buffered whole). */
+  body?: {
+    getReader(): {
+      read(): Promise<{ done: boolean; value?: Uint8Array }>;
+      cancel(): Promise<void>;
+    };
+  } | null;
 };
 export type GifFetch = (
   url: string,
@@ -106,12 +115,40 @@ export function createGiphy(deps: GiphyDeps): Giphy {
   const base = deps.apiBase ?? GIPHY_API_BASE;
   const timeoutMs = deps.timeoutMs ?? GIF_TIMEOUT_MS;
   const cache = new Map<string, string>();
+  let cacheBytes = 0;
+  const remember = (key: string, data: string): void => {
+    cache.set(key, data);
+    cacheBytes += data.length;
+    while (cache.size > GIF_CACHE_MAX || cacheBytes > GIF_CACHE_BYTES) {
+      const [k, v] = cache.entries().next().value as [string, string];
+      cache.delete(k);
+      cacheBytes -= v.length;
+    }
+  };
 
+  /** The body, or undefined past `max` bytes: a stream is cut off as soon as it goes over. */
   async function readCapped(r: GifResponse, max: number): Promise<Buffer | undefined> {
     const declared = Number(r.headers.get("content-length") ?? Number.NaN);
     if (Number.isFinite(declared) && declared > max) return undefined;
-    const bytes = Buffer.from(await r.arrayBuffer());
-    return bytes.byteLength === 0 || bytes.byteLength > max ? undefined : bytes;
+    const reader = r.body?.getReader();
+    if (reader === undefined) {
+      const bytes = Buffer.from(await r.arrayBuffer());
+      return bytes.byteLength === 0 || bytes.byteLength > max ? undefined : bytes;
+    }
+    const parts: Buffer[] = [];
+    let total = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value === undefined) continue;
+      total += value.byteLength;
+      if (total > max) {
+        await reader.cancel().catch(() => undefined);
+        return undefined;
+      }
+      parts.push(Buffer.from(value));
+    }
+    return total === 0 ? undefined : Buffer.concat(parts, total);
   }
 
   async function media(raw: string): Promise<string | undefined> {
@@ -149,8 +186,7 @@ export function createGiphy(deps: GiphyDeps): Giphy {
         const bytes = await readCapped(r, GIF_MAX_BYTES);
         if (!bytes) return undefined;
         const data = `data:${type};base64,${bytes.toString("base64")}`;
-        cache.set(first, data);
-        if (cache.size > GIF_CACHE_MAX) cache.delete(cache.keys().next().value as string);
+        remember(first, data);
         return data;
       }
       return undefined;
