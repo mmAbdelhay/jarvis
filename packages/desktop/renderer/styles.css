@@ -80,6 +80,10 @@
   --chat-gif-tag-fg: #dddddd;
   --chat-send-split: rgba(0, 0, 0, 0.25);
   --chat-flash: #1d2a44;
+  /* Themed scrollbars on Linux and Windows (macOS keeps its overlay scrollbars). */
+  --scrollbar-size: 10px;
+  --scrollbar-thumb: #2a3042;
+  --scrollbar-thumb-hover: #3a4258;
   /* The status dialog (statuses). */
   --status-dlg-shadow: 0 18px 50px rgba(0, 0, 0, 0.55), 0 0 0 1px var(--hairline);
   --disabled-dot: #3a4152;
@@ -7977,18 +7981,7 @@ body.page-fullscreen .statusbar { display: none; }
 }
 .status-chip--on { background: var(--accent-quiet); color: var(--accent-text); box-shadow: inset 0 0 0 1px var(--accent-dim); }
 .status-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.status-pick {
-  margin-top: 8px;
-  height: 32px;
-  padding: 0 10px;
-  border: 0;
-  border-radius: 9px;
-  background: var(--surface-alt);
-  box-shadow: inset 0 0 0 1px var(--border);
-  color: var(--text);
-  font: inherit;
-  color-scheme: dark;
-}
+.status-pick { margin-top: 8px; }
 .status-pick[hidden] { display: none; }
 .status-tog { display: flex; align-items: center; gap: 10px; color: var(--text-secondary); font-size: 12.5px; }
 .status-sw {
@@ -8313,3 +8306,46 @@ body.page-fullscreen .statusbar { display: none; }
 .calls-pick-row:hover, .calls-pick-row:focus-visible { background: var(--selected); outline: none; }
 .people-main[hidden] { display: none; }
 .calls-search { flex: none; }
+
+/* Scrollbars (beta 5): Linux and Windows draw classic scrollbars (a light track with arrow
+   buttons on GTK); every scrolling area gets a thin themed one there. macOS keeps its own
+   overlay scrollbars (styling them would make them permanent). */
+body:not(.platform-darwin) ::-webkit-scrollbar { inline-size: var(--scrollbar-size); block-size: var(--scrollbar-size); width: var(--scrollbar-size); height: var(--scrollbar-size); }
+body:not(.platform-darwin) ::-webkit-scrollbar-track, body:not(.platform-darwin) ::-webkit-scrollbar-corner { background: transparent; }
+body:not(.platform-darwin) ::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
+body:not(.platform-darwin) ::-webkit-scrollbar-thumb { background: var(--scrollbar-thumb); border-radius: var(--scrollbar-size); border: 2px solid transparent; background-clip: padding-box; }
+body:not(.platform-darwin) ::-webkit-scrollbar-thumb:hover { background-color: var(--scrollbar-thumb-hover); }
+
+/* The chat feed spans the conversation's width, like the composer (beta 5 feedback). */
+.chat-feed { max-width: none; margin: 0; gap: 4px; padding: 16px 18px; }
+.chat-msg.is-first { margin-block-start: 10px; }
+.chat-col { max-inline-size: max(65%, 280px); }
+
+/* The date and time picker (date-time-picker.ts): Send later, and the status dialog. */
+.dtp { display: flex; flex-direction: column; gap: 10px; min-inline-size: 280px; }
+.dtp-quick { display: flex; flex-wrap: wrap; gap: 6px; }
+.dtp-qp { block-size: 28px; padding: 0 10px; border-radius: 14px; border: 0; background: var(--surface); box-shadow: inset 0 0 0 1px var(--border); color: var(--text-secondary); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
+.dtp-qp:hover, .dtp-qp:focus-visible { background: var(--selected); color: var(--text); outline: none; }
+.dtp-head { display: flex; align-items: center; gap: 6px; }
+.dtp-title { flex: 1; text-align: center; font-weight: 700; font-size: 13px; }
+.dtp-nav { inline-size: 28px; block-size: 28px; border-radius: 8px; border: 0; background: var(--surface); color: var(--text-secondary); font: inherit; font-size: 16px; cursor: pointer; }
+.dtp-nav:hover, .dtp-nav:focus-visible { background: var(--selected); color: var(--text); outline: none; }
+.dtp-grid { display: flex; flex-direction: column; gap: 2px; }
+.dtp-row { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
+.dtp-dow-n { text-align: center; font-size: 10.5px; font-weight: 700; color: var(--text-dim); padding: 2px 0; }
+.dtp-day { block-size: 30px; border-radius: 8px; border: 0; background: none; color: var(--text-secondary); font: inherit; font-size: 12.5px; cursor: pointer; }
+.dtp-day:hover:not(:disabled) { background: var(--selected); color: var(--text); }
+.dtp-day:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.dtp-day.is-out { color: var(--text-faint); }
+.dtp-day.is-today { box-shadow: inset 0 0 0 1px var(--accent-dim); }
+.dtp-day.is-sel { background: var(--accent); color: var(--on-accent); font-weight: 700; }
+.dtp-day:disabled { color: var(--text-faint); opacity: 0.45; cursor: default; }
+.dtp-time { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.dtp-time-l { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text-muted); }
+.dtp-time-in { inline-size: 76px; block-size: 30px; padding: 0 8px; border: 0; border-radius: 8px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--border); color: var(--text); font-family: var(--font-mono); font-size: 13px; color-scheme: dark; }
+.dtp-time-in:focus { outline: none; box-shadow: inset 0 0 0 1px var(--accent); }
+.dtp-time-in[aria-invalid="true"] { box-shadow: inset 0 0 0 1px var(--bad); }
+.dtp-time-hint { font-size: 11px; color: var(--text-faint); }
+.dtp-tz { margin-inline-start: auto; font-size: 11px; color: var(--text-dim); }
+.chat-laterpop--pick { inline-size: 320px; }
+.chat-later-actions { display: flex; justify-content: flex-end; gap: 8px; }

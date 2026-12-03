@@ -3,6 +3,7 @@
 // time, never) and, for Out of office, the optional automatic reply with its switch. Built once,
 // on first open, and appended to <body>; collab-modal.ts gives it Esc, the Tab trap and the
 // hosted-view hold.
+import { createDateTimePicker } from "./date-time-picker.js";
 import type { ChosenStatus, SetStatusInput } from "../src/core/collab-status.js";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
 import { createModal, type Modal } from "./collab-modal.js";
@@ -114,16 +115,19 @@ function build(): Dialog {
   ];
   let clear: ClearAfter = "never";
   const chipEls = new Map<ClearAfter, HTMLButtonElement>();
-  const picker = el("input", "status-pick");
-  picker.type = "datetime-local";
-  picker.setAttribute("aria-label", T.pickLabel);
+  // Jarvis's own date and time picker (date-time-picker.ts), the same as Send later's.
+  const picker = createDateTimePicker({ initial: Date.now() + 24 * HOUR, quickPicks: true });
+  const pickerBox = el("div", "status-pick");
+  pickerBox.setAttribute("role", "group");
+  pickerBox.setAttribute("aria-label", T.pickLabel);
+  pickerBox.append(picker.el);
   const paintChips = (): void => {
     for (const [k, b] of chipEls) {
       b.setAttribute("aria-checked", String(k === clear));
       b.tabIndex = k === clear ? 0 : -1;
       b.classList.toggle("status-chip--on", k === clear);
     }
-    picker.hidden = clear !== "pick";
+    pickerBox.hidden = clear !== "pick";
   };
   for (const [k, label] of choices) {
     const b = el("button", "status-chip", label);
@@ -148,7 +152,7 @@ function build(): Dialog {
     paintChips();
     chipEls.get(clear)?.focus();
   });
-  clearField.append(clearLabel, chips, picker);
+  clearField.append(clearLabel, chips, pickerBox);
 
   // Out of office: the automatic reply and its switch.
   const replyField = el("div", "status-f");
@@ -211,7 +215,7 @@ function build(): Dialog {
       return;
     }
     const e = emoji.value.trim();
-    const until = clearAfterAt(clear, new Date(), parseLocalInput(picker.value));
+    const until = clearAfterAt(clear, new Date(), picker.value());
     if (clear === "pick" && (until === undefined || until <= Date.now())) {
       error.textContent = T.badDate;
       return;
@@ -247,10 +251,10 @@ function build(): Dialog {
     clearLabel.textContent = status === "ooo" ? T.endsAt : T.clearAfter;
     if (mine?.until !== undefined && mine.until > Date.now()) {
       clear = "pick";
-      picker.value = localInputValue(mine.until);
+      picker.set(mine.until);
     } else {
       clear = status === "ooo" ? "week" : "never";
-      picker.value = localInputValue(Date.now() + 24 * HOUR);
+      picker.set(Date.now() + 24 * HOUR);
     }
     const ooo = status === "ooo";
     replyField.hidden = !ooo;

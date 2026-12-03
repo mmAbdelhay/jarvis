@@ -199,4 +199,16 @@ describe("renderer buttons", () => {
 
     expect(styled).toBe(true);
   });
+
+  it("themes scrollbars on Linux and Windows (no buttons, transparent track), not on macOS", () => {
+    expect(css).toMatch(
+      /body:not\(\.platform-darwin\) ::-webkit-scrollbar \{[^}]*var\(--scrollbar-size\)/,
+    );
+    expect(css).toMatch(/::-webkit-scrollbar-button \{ display: none/);
+    expect(css).toMatch(/::-webkit-scrollbar-track[^{]*\{ background: transparent/);
+    expect(css).toMatch(/::-webkit-scrollbar-thumb \{ background: var\(--scrollbar-thumb\)/);
+    expect(css).toMatch(
+      /::-webkit-scrollbar-thumb:hover \{ background-color: var\(--scrollbar-thumb-hover\)/,
+    );
+  });
 });

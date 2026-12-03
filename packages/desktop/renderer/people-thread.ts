@@ -162,6 +162,8 @@ export function createThread(ctx: Ctx): PeopleThread {
   const scheduledHost = el("div", "chat-scheduled");
   const side = el("aside", "chat-side");
   side.hidden = true;
+  const sideTop = el("div", "chat-side-h");
+  const sideList = el("div", "chat-side-list");
   const floating = el("div", "chat-float");
   // Out of office: a banner at the top of the chat with that person (status-ui.ts).
   const oooBanner = el("div", "status-ooo-banner");
@@ -1268,10 +1270,14 @@ export function createThread(ctx: Ctx): PeopleThread {
         openThread = undefined;
         threadComposer.cancelRecording();
       }
-      side.replaceChildren();
+      sideTop.replaceChildren();
+      sideList.replaceChildren();
       return;
     }
-    const top = el("div", "chat-side-h");
+    // The composer stays where it is: re-attaching it would take the focus out of it.
+    if (threadComposer.el.parentElement !== side) side.append(sideTop, sideList, threadComposer.el);
+    const top = sideTop;
+    top.replaceChildren();
     top.append(el("b", undefined, T().thread));
     top.append(
       iconBtn(T().closeThread, "close", () => {
@@ -1281,7 +1287,8 @@ export function createThread(ctx: Ctx): PeopleThread {
         composer.focus();
       }),
     );
-    const list = el("div", "chat-side-list");
+    const list = sideList;
+    list.replaceChildren();
     linkAttachments();
     const names = s.selection?.kind === "group";
     list.append(messageRow(parent, { first: true, last: true, inThread: true, names }));
@@ -1303,7 +1310,6 @@ export function createThread(ctx: Ctx): PeopleThread {
         }),
       );
     });
-    side.replaceChildren(top, list, threadComposer.el);
     side.onkeydown = (e) => {
       if (e.key === "Escape" && !e.defaultPrevented) {
         openThread = undefined;

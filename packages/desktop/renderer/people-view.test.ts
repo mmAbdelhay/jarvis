@@ -1703,3 +1703,62 @@ describe("people: the Calls page", () => {
     expect(rows(root).every((r) => r.textContent?.includes("Bob Test"))).toBe(true);
   });
 });
+
+describe("people chat: focus stays in the composer (beta 5 feedback)", () => {
+  it("keeps the thread reply box focused after sending, and the main one too", async () => {
+    const { root, api } = build({
+      chatMessages: vi.fn(async () => [
+        msg("p1", { text: "parent", replies: 1, lastReplyAt: NOW + 1, repliers: ["bob"] }),
+        msg("r1", { text: "reply", thread: "p1", at: NOW + 1 }),
+      ]),
+    });
+    await flush();
+    rowFor(root, "Bob Test").click();
+    await flush();
+    (root.querySelector(".chat-thread-sum") as HTMLButtonElement).click();
+    const reply = root.querySelector(".chat-side .people-input") as HTMLTextAreaElement;
+    reply.focus();
+    reply.value = "another";
+    reply.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+    );
+    await flush();
+    await flush();
+    expect(api.chatSend).toHaveBeenCalledWith({ conv: "d1", text: "another", thread: "p1" });
+    expect(document.activeElement).toBe(root.querySelector(".chat-side .people-input"));
+    const main = root.querySelector(
+      ".people-main > .chat-comp .people-input",
+    ) as HTMLTextAreaElement;
+    main.focus();
+    main.value = "hello";
+    main.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+    );
+    await flush();
+    await flush();
+    expect(document.activeElement).toBe(main);
+  });
+
+  it("schedules with Jarvis's own picker (no native date input)", async () => {
+    const { root, api } = build();
+    await flush();
+    rowFor(root, "Bob Test").click();
+    await flush();
+    const input = root.querySelector(".people-input") as HTMLTextAreaElement;
+    input.value = "later";
+    input.dispatchEvent(new Event("input"));
+    byLabel(root, "Send later").click();
+    const custom = [...root.querySelectorAll<HTMLElement>(".chat-mrow")].find((r) =>
+      r.textContent?.startsWith("Custom"),
+    ) as HTMLElement;
+    custom.click();
+    expect(root.querySelector('input[type="datetime-local"]')).toBeNull();
+    const picker = root.querySelector(".chat-laterpop .dtp") as HTMLElement;
+    expect(picker).not.toBeNull();
+    (picker.querySelector(".dtp-qp:nth-child(2)") as HTMLButtonElement).click();
+    await flush();
+    expect(api.chatSchedule).toHaveBeenCalledWith(
+      expect.objectContaining({ conv: "d1", text: "later", sendAt: expect.any(Number) }),
+    );
+  });
+});

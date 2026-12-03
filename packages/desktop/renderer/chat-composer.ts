@@ -8,6 +8,7 @@
 import type { GifResult } from "../src/core/giphy.js";
 import { type Format, applyFormat, gifLine, mentionQuery, slashQuery } from "./chat-markup.js";
 import { createEmojiPicker, noteEmojiUse } from "./chat-emoji-picker.js";
+import { createDateTimePicker } from "./date-time-picker.js";
 import { replaceShortcodes, searchShortcodes } from "./emoji-data.js";
 import { avatar, bdi } from "./collab-ui.js";
 import { type PeopleApi, T, el, isolate } from "./people-shared.js";
@@ -497,7 +498,9 @@ export function createComposer(o: ComposerOpts): Composer {
       b.append(img);
       b.addEventListener("click", () => {
         closePop();
-        void o.send(gifLine({ url: g.url, width: g.width, height: g.height }));
+        void o
+          .send(gifLine({ url: g.url, width: g.width, height: g.height }))
+          .then(() => input.focus());
       });
       return b;
     };
@@ -551,21 +554,26 @@ export function createComposer(o: ComposerOpts): Composer {
       });
     });
   const customLater = (): void => {
-    const box = el("div", "chat-pop chat-laterpop");
-    const label = el("label", "chat-pop-lbl", T_.laterPick);
-    const at = el("input", "chat-pop-search");
-    at.type = "datetime-local";
-    const d = new Date(Date.now() + 60 * 60_000);
-    const p = (n: number): string => String(n).padStart(2, "0");
-    at.value = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
-    label.append(at);
+    const box = el("div", "chat-pop chat-laterpop chat-laterpop--pick");
+    box.setAttribute("role", "dialog");
+    box.setAttribute("aria-label", T_.laterPick);
+    const label = el("div", "chat-pop-lbl", T_.laterPick);
     const err = el("div", "people-error");
     err.hidden = true;
+    // Jarvis's own picker (date-time-picker.ts): quick picks, a month calendar, a time field.
+    const picker = createDateTimePicker({
+      // An hour from now, on the 15-minute grid.
+      initial: Math.ceil((Date.now() + 60 * 60_000) / 900_000) * 900_000,
+      onQuickPick: (t) => {
+        closePop();
+        scheduleText({ sendAt: t });
+      },
+    });
     const go = el("button", "people-btn people-btn--pri", T_.schedule);
     go.type = "button";
     go.addEventListener("click", () => {
-      const t = new Date(at.value).getTime();
-      if (!Number.isFinite(t) || t <= Date.now()) {
+      const t = picker.value();
+      if (t === undefined || t <= Date.now()) {
         err.textContent = T_.laterPast;
         err.hidden = false;
         return;
@@ -573,9 +581,14 @@ export function createComposer(o: ComposerOpts): Composer {
       closePop();
       scheduleText({ sendAt: t });
     });
-    box.append(label, err, go);
+    const cancel = el("button", "people-btn", T_.cancel);
+    cancel.type = "button";
+    cancel.addEventListener("click", () => closePop());
+    const actions = el("div", "chat-later-actions");
+    actions.append(cancel, go);
+    box.append(label, picker.el, err, actions);
     openPop("later", box);
-    at.focus();
+    picker.focus();
   };
   const scheduleText = (when: { sendAt?: number; whenOnline?: true }): void => {
     const text = replaceShortcodes(input.value);
@@ -864,6 +877,10 @@ export function createComposer(o: ComposerOpts): Composer {
     render();
     const ok = await o.send(text).catch(() => false);
     busy = false;
+    // Back to typing: nothing (a re-render, the thread panel) may have taken the focus away
+    // unless the user moved it somewhere on purpose.
+    const away = document.activeElement;
+    if (away === null || away === document.body || root.contains(away)) input.focus();
     // Keep what they typed unless they have started something new.
     if (!ok && input.value === "") {
       input.value = text;
