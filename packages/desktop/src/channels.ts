@@ -500,6 +500,8 @@ export const INVOKE_CHANNELS = {
   chatGifSearch: "chat:gifSearch",
   chatGifMedia: "chat:gifMedia",
   collabSetGiphyKey: "collab:setGiphyKey",
+  chatPrefs: "chat:prefs",
+  chatSetPrefs: "chat:setPrefs",
   filesOfferClip: "files:offerClip",
   chatArmClip: "chat:armClip",
   filesMedia: "files:media",

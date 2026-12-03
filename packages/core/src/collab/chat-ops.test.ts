@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { Conversation } from "./chat.js";
 import {
+  attachmentLine,
   type ChatOp,
+  chatPreview,
+  fileLabel,
+  parseAttachmentLine,
   chatOpSigData,
   gifLine,
   isGifMediaUrl,
@@ -183,5 +187,31 @@ describe("mentionsOf", () => {
     expect(mentionsOf("mail me@bob.com")).toEqual([]);
     expect(mentionsOf("`@bob` and ```\n@carol\n```")).toEqual([]);
     expect(mentionsOf("@-bad @ok_")).toEqual([]);
+  });
+});
+
+describe("attachments and previews", () => {
+  const sha = "a".repeat(64);
+  it("round-trips an attachment line and labels clips", () => {
+    expect(parseAttachmentLine(attachmentLine({ name: "report.pdf", sha256: sha }))).toEqual({
+      name: "report.pdf",
+      sha256: sha,
+    });
+    expect(attachmentLine({ name: "a]b\nc", sha256: sha })).toBe(`📎 a b c [att:${sha}]`);
+    expect(parseAttachmentLine(`📎 x [att:${"z".repeat(64)}]`)).toBeUndefined();
+    expect(fileLabel("voice-message-20261203-140000.webm")).toBe("🎤 Voice message");
+    expect(fileLabel("video-clip-20261203-140000.webm")).toBe("🎥 Video clip");
+    expect(fileLabel("x.pdf")).toBe("📎 x.pdf");
+  });
+  it("previews text without markup, GIFs and attachments by kind, capped", () => {
+    expect(chatPreview("**hi** _there_ [docs](https://x.dev) `code`")).toBe("hi there docs code");
+    expect(chatPreview("> quoted\n- item")).toBe("quoted item");
+    expect(chatPreview("[GIF 10x10] https://media2.giphy.com/media/a/giphy.gif")).toBe("GIF");
+    expect(
+      chatPreview(attachmentLine({ name: "voice-message-20261203-140000.webm", sha256: sha })),
+    ).toBe("🎤 Voice message");
+    const long = chatPreview("x".repeat(200));
+    expect([...long]).toHaveLength(80);
+    expect(long.endsWith("…")).toBe(true);
   });
 });

@@ -522,6 +522,11 @@ export type DispatchDeps = {
     media(url: string): Promise<string | undefined>;
     setKey(key: string | null): Promise<boolean>;
   };
+  /** Chat notification preferences (collab.messagePreviews). */
+  chatPrefs?: {
+    previews(): boolean;
+    setPreviews(on: boolean): Promise<boolean>;
+  };
   // Reviews (Task 10): review-service.ts's createReviewService, built once
   // in compose.ts. Narrowed to the calls the reviews:* channels make —
   // never onChanged/onNotify (compose.ts wires those to the broadcaster
@@ -1915,6 +1920,12 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
     "chat:cancelScheduled": async ([input]) =>
       deps.peopleChat.cancelScheduled({ sid: collabString(input, "sid") }),
     "chat:gifStatus": async () => ({ configured: deps.chatGifs?.configured() ?? false }),
+    "chat:prefs": async () => ({ previews: deps.chatPrefs?.previews() ?? true }),
+    "chat:setPrefs": async ([input]) => {
+      const previews = boolField(input, "previews");
+      const ok = (await deps.chatPrefs?.setPreviews(previews).catch(() => false)) ?? false;
+      return { ok, previews: deps.chatPrefs?.previews() ?? true };
+    },
     "chat:gifSearch": async ([input]) => {
       if (!deps.chatGifs) return { ok: false, reason: "failed" };
       const o = (input ?? {}) as Record<string, unknown>;

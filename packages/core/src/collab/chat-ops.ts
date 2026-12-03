@@ -186,3 +186,49 @@ export function mentionsOf(text: string): string[] {
   for (const m of plain.matchAll(MENTION_RE)) out.add((m[2] as string).toLowerCase());
   return [...out];
 }
+
+// ---- attachments and previews ---------------------------------------------------------------
+
+/** A file (or recorded clip) offered in a conversation is also announced as a message, so it
+ *  takes reactions, threads, pins and deletes like any other: `📎 <name> [att:<sha256>]`. A peer
+ *  without this shows the line as text; the file itself still comes as an offer. */
+export type AttachmentRef = { name: string; sha256: string };
+
+const ATT_LINE_RE = /^📎 (.{1,200}) \[att:([0-9a-f]{64})\]$/u;
+
+export function attachmentLine(a: AttachmentRef): string {
+  const name = [...a.name.replace(/[\r\n[\]]/g, " ")].slice(0, 200).join("").trim() || "file";
+  return `📎 ${name} [att:${a.sha256}]`;
+}
+
+export function parseAttachmentLine(text: string): AttachmentRef | undefined {
+  const m = ATT_LINE_RE.exec(text);
+  return m === null ? undefined : { name: m[1] as string, sha256: m[2] as string };
+}
+
+/** What a recorded clip's (or any file's) notification says. */
+export function fileLabel(name: string): string {
+  if (/^voice-message-\d{8}-\d{6}\.webm$/.test(name)) return "🎤 Voice message";
+  if (/^video-clip-\d{8}-\d{6}\.webm$/.test(name)) return "🎥 Video clip";
+  return `📎 ${name}`;
+}
+
+export const PREVIEW_MAX = 80;
+
+/** A short, plain preview of a message for a notification: markup dropped, a GIF as "GIF", an
+ *  attachment as its file label, at most PREVIEW_MAX characters. */
+export function chatPreview(text: string): string {
+  const t = text.trim();
+  if (parseGifLine(t) !== undefined) return "GIF";
+  const att = parseAttachmentLine(t);
+  if (att !== undefined) return fileLabel(att.name);
+  const plain = t
+    .replace(/```[^\n]*\n?([\s\S]*?)```/g, "$1")
+    .replace(/\[([^\]\n]{1,300})\]\([^)\s]{1,2048}\)/g, "$1")
+    .replace(/(\*\*|__|~~|[*_`])/g, "")
+    .replace(/^\s*(?:>|[-*•]|\d{1,4}[.)])\s+/gm, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  const chars = [...plain];
+  return chars.length > PREVIEW_MAX ? `${chars.slice(0, PREVIEW_MAX - 1).join("")}…` : plain;
+}

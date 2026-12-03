@@ -1841,6 +1841,13 @@ describe("parseConfig collab", () => {
     }
   });
 
+  it("keeps collab.messagePreviews only when it is false", () => {
+    expect(parseConfig({ ...valid, collab: { messagePreviews: false } }).collab).toEqual({
+      messagePreviews: false,
+    });
+    expect(parseConfig({ ...valid, collab: { messagePreviews: true } }).collab).toBeUndefined();
+  });
+
   it("normalizes rendezvousUrl: http(s) becomes ws(s), other text is kept to be reported", () => {
     const cfg = (rendezvousUrl: unknown) =>
       parseConfig({ ...valid, collab: { githubClientId: "cid", rendezvousUrl } }).collab;

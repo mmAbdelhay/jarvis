@@ -317,6 +317,8 @@ export type JarvisConfig = {
     discoverable?: boolean;
     /** The user's own GIPHY API key for the chat's GIF picker (beta 2). Absent: no GIF search. */
     giphyKey?: string;
+    /** "Show message previews in notifications" (beta 5). Absent: on; only `false` is stored. */
+    messagePreviews?: false;
   };
   /** The `reviews:` section (PR comments into terminal sessions). Always
    *  set by parseConfig; optional only because Settings drafts from an
@@ -572,6 +574,7 @@ function parseCollab(raw: unknown): {
     relayUrl?: string;
     tailscalePort?: number;
     giphyKey?: string;
+    messagePreviews?: false;
   };
 } {
   if (typeof raw !== "object" || raw === null) return {};
@@ -596,7 +599,15 @@ function parseCollab(raw: unknown): {
     relayUrl !== undefined ||
     rendezvous !== undefined ||
     tailscalePort !== undefined;
-  if (id === undefined && !allowGuard && !discoverable && !connection && giphyKey === undefined) {
+  const noPreviews = section["messagePreviews"] === false;
+  if (
+    id === undefined &&
+    !allowGuard &&
+    !discoverable &&
+    !connection &&
+    giphyKey === undefined &&
+    !noPreviews
+  ) {
     return {};
   }
   // The bases exist for tests (see SECURITY.md); an invalid one is ignored.
@@ -608,6 +619,7 @@ function parseCollab(raw: unknown): {
       ...(allowGuard ? { allowGuardInDefaultClaudeDir: true } : {}),
       ...(discoverable ? { discoverable: true } : {}),
       ...(giphyKey === undefined ? {} : { giphyKey }),
+      ...(noPreviews ? { messagePreviews: false as const } : {}),
       ...(network === undefined ? {} : { network }),
       ...(relayUrl === undefined ? {} : { relayUrl }),
       ...(rendezvous === undefined ? {} : { rendezvousUrl: rendezvous }),

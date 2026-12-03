@@ -59,7 +59,7 @@ type Api = Pick<
   | "restartApp"
 > &
   // Beta 2: the chat's GIPHY key (optional so older test doubles stay valid).
-  Partial<Pick<RendererApi, "chatGifStatus" | "collabSetGiphyKey">>;
+  Partial<Pick<RendererApi, "chatGifStatus" | "collabSetGiphyKey" | "chatPrefs" | "chatSetPrefs">>;
 
 /** Where the header's People and Workspace links go (showView, injected for tests). */
 export type CollabSettingsNav = { openView(name: "people" | "workspace"): void };
@@ -789,7 +789,44 @@ export function renderCollabSettings(
   giphyInput.addEventListener("keydown", (e) => {
     if (e.key === "Enter") saveGiphy(giphyInput.value);
   });
-  chatCard.body.append(giphyRow, giphyMsg);
+  // "Show message previews in notifications" (collab.messagePreviews, default on).
+  const previewRow = el("div", "cs-toggle-row");
+  const previewText = el("div", "cs-grow");
+  const previewTitle = el("div", "cs-t", T.previewsTitle);
+  previewTitle.id = "cs-previews-t";
+  previewText.append(previewTitle, el("div", "cs-td", T.previewsDesc));
+  const previewSwitch = el("button", "cs-switch");
+  previewSwitch.type = "button";
+  previewSwitch.id = "cs-previews";
+  previewSwitch.setAttribute("role", "switch");
+  previewSwitch.setAttribute("aria-labelledby", "cs-previews-t");
+  let previewsOn = true;
+  const drawPreviews = (): void => previewSwitch.setAttribute("aria-checked", String(previewsOn));
+  previewSwitch.addEventListener("click", () => {
+    const next = !previewsOn;
+    previewsOn = next;
+    drawPreviews();
+    api.chatSetPrefs?.({ previews: next }).then(
+      (r) => {
+        previewsOn = r.previews;
+        drawPreviews();
+      },
+      () => {
+        previewsOn = !next;
+        drawPreviews();
+      },
+    );
+  });
+  previewRow.append(previewText, previewSwitch);
+  drawPreviews();
+  api.chatPrefs?.().then(
+    (r) => {
+      previewsOn = r.previews;
+      drawPreviews();
+    },
+    () => undefined,
+  );
+  chatCard.body.append(previewRow, giphyRow, giphyMsg);
   drawGiphy();
   api.chatGifStatus?.().then(
     (r) => {

@@ -11,6 +11,8 @@ import { createHash, randomBytes } from "node:crypto";
 import {
   type ChatOp,
   type ChatOpKind,
+  chatPreview,
+  parseAttachmentLine,
   type Contact,
   type Conversation,
   chatOpSigData,
@@ -108,6 +110,9 @@ export type ScheduledView = {
   createdAt: number;
 };
 
+/** What a chat notification may show beside the login: the contact's name, and a preview. */
+export type NotifyInfo = { name?: string; preview: string };
+
 /** "@from is typing" in `conv` (ephemeral, never stored). */
 export type ChatTyping = { conv: string; from: string };
 
@@ -124,10 +129,11 @@ export type ChatDeps = {
   outbox: ChatOutbox;
   now(): number;
   push(update: ChatUpdate): void;
-  /** A new message arrived: "@login sent you a message" (never the text). */
-  notify(displayLogin: string): void;
-  /** A new message mentions us: "@login mentioned you" (never the text). Defaults to notify. */
-  notifyMention?(displayLogin: string): void;
+  /** A new message arrived. `info` carries the sender's name and a short plain preview
+   *  (chat-ops chatPreview); compose decides whether to show it (collab.messagePreviews). */
+  notify(displayLogin: string, info?: NotifyInfo): void;
+  /** A new message mentions us. Defaults to notify. */
+  notifyMention?(displayLogin: string, info?: NotifyInfo): void;
   /** A member is typing (pushed to clients; never stored). */
   typing?(update: ChatTyping): void;
   /** True while we "Appear offline": no typing frames go out (receipts still do). */
@@ -459,16 +465,22 @@ export function createChatService(deps: ChatDeps): ChatService {
     const last = lastNotify.get(from.login);
     // A mention notifies as one, up to MENTION_NOTIFY_MAX a minute per contact; anything else
     // (and mentions past that) at most every 10 s per contact.
+    // An attachment's message is announced by its file offer's own notification.
+    if (parseAttachmentLine(m.text.trim()) !== undefined) return;
+    const info: NotifyInfo = {
+      ...(from.name === undefined ? {} : { name: from.name }),
+      preview: chatPreview(m.text),
+    };
     const recent = (mentionTimes.get(from.login) ?? []).filter((t) => now - t < MENTION_WINDOW_MS);
     if (mentionsOf(m.text).includes(self) && recent.length < MENTION_NOTIFY_MAX) {
       recent.push(now);
       mentionTimes.set(from.login, recent);
       if (mentionTimes.size > 200) mentionTimes.delete(mentionTimes.keys().next().value as string);
       lastNotify.set(from.login, now);
-      (deps.notifyMention ?? deps.notify)(from.displayLogin);
+      (deps.notifyMention ?? deps.notify)(from.displayLogin, info);
     } else if (last === undefined || now - last >= NOTIFY_EVERY_MS) {
       lastNotify.set(from.login, now);
-      deps.notify(from.displayLogin);
+      deps.notify(from.displayLogin, info);
     }
   }
 

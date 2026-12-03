@@ -54,6 +54,7 @@ import { createStatusService, type StatusService } from "./collab-status.js";
 import { type ChatService, createChatService } from "./collab-chat.js";
 import { createFilesService, type FilesService } from "./collab-files.js";
 import { createGiphy, validGiphyKey } from "./giphy.js";
+import { type ChatNotifyKind, chatNotification } from "./chat-notify.js";
 import { createCollabService, randomInviteNonce } from "./collab-service.js";
 import { createDiscovery, type Discovery } from "./collab-discovery.js";
 import {
@@ -142,6 +143,7 @@ import { createSetupHandlers } from "../ipc.js";
 import { createBrainRooms, lateBrainRooms } from "./rooms-brain.js";
 import {
   AgentRegistry,
+  attachmentLine,
   ChangeTracker,
   Orchestrator,
   ProviderMonitor,
@@ -2696,6 +2698,18 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       })),
     );
   };
+  /** A chat notification (chat-notify.ts): "Name: preview" with previews on. */
+  const notifyChat = (
+    login: string,
+    info: { name?: string; preview: string } | undefined,
+    kind: ChatNotifyKind,
+  ): void => {
+    const n = chatNotification(login, info, kind, {
+      previews: config.collab?.messagePreviews !== false,
+      pushDetails: remoteAccess.pushSettings().includeProjectNames,
+    });
+    notifyCollab(n.body, n.pushBody);
+  };
   const roomsHost = createRoomsHost({
     store: collabStore,
     dbPath: join(homedir(), ".config/jarvis/partyline/rooms.db"),
@@ -3191,9 +3205,10 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       // Out of office: the automatic reply, once per person (collab-status.ts).
       if ("conv" in update && typeof update.conv === "string") statusRef?.chatChanged(update.conv);
     },
-    // Never the text: the push leaves the laptop through Expo.
-    notify: (login) => notifyCollab(`@${login} sent you a message`),
-    notifyMention: (login) => notifyCollab(`@${login} mentioned you`),
+    // The sender's name and a short preview, unless "Show message previews in notifications"
+    // is off; a phone's push carries the preview only when its settings allow content.
+    notify: (login, info) => notifyChat(login, info, "message"),
+    notifyMention: (login, info) => notifyChat(login, info, "mention"),
     // Ephemeral: its own push, so chat:update's shape stays what paired phones parse.
     typing: (update) => broadcast.send("chat:typingUpdate", update),
     online: async (login) => (await collab.presence())[login] === "online",
@@ -3213,8 +3228,13 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     // R-B1-3: received files land in ~/Downloads/Jarvis/<login>/, after the user accepts.
     downloadsRoot: () => join(homedir(), "Downloads", "Jarvis"),
     push: (update) => broadcast.send("chat:update", update),
-    // Never the file name: it is the sender's text.
-    notify: (login) => notifyCollab(`@${login} wants to send you a file`),
+    // The file's label ("🎤 Voice message", "📎 name") only with message previews on.
+    notify: (login, info) => notifyChat(login, info, "file"),
+    announce: (conv, attachment) => {
+      peopleChat
+        ?.send({ conv, text: attachmentLine(attachment) })
+        .catch((e: unknown) => console.error(`[collab] attachment message: ${errorMessage(e)}`));
+    },
     log: (line) => console.error(`[collab] ${line}`),
     // Recorded voice and video clips wait here (0700) until they are offered.
     clipsDir: () => join(homedir(), ".config/jarvis/chat-clips"),
@@ -3685,8 +3705,28 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     },
   };
 
+  const chatPrefs = {
+    previews: (): boolean => config.collab?.messagePreviews !== false,
+    async setPreviews(on: boolean): Promise<boolean> {
+      const written = await writeConfig((current) => {
+        const next: Record<string, unknown> = { ...(current.collab ?? {}) };
+        if (on) delete next["messagePreviews"];
+        else next["messagePreviews"] = false;
+        return {
+          ...current,
+          collab:
+            Object.keys(next).length === 0
+              ? undefined
+              : (next as NonNullable<typeof current.collab>),
+        };
+      });
+      return written.ok;
+    },
+  };
+
   const dispatchTable = createDispatchTable({
     chatGifs,
+    chatPrefs,
     collab,
     collabNetwork,
     discovery,

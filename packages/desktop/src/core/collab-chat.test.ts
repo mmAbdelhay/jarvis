@@ -79,6 +79,7 @@ type Person = {
   typings: { conv: string; from: string }[];
   online: Set<string>;
   hidden?: boolean;
+  infos: { name?: string; preview: string }[];
 };
 
 const T0 = 1_700_000_000_000;
@@ -104,6 +105,7 @@ async function person(login: string): Promise<Person> {
     mentioned: [] as string[],
     typings: [] as { conv: string; from: string }[],
     online: new Set<string>(),
+    infos: [] as { name?: string; preview: string }[],
   } as Person;
   p.chat = createChatService({
     store,
@@ -111,7 +113,10 @@ async function person(login: string): Promise<Person> {
     key: async () => key,
     now: () => clock.t,
     push: (u) => p.pushes.push(u),
-    notify: (l) => p.notified.push(l),
+    notify: (l, info) => {
+      p.notified.push(l);
+      if (info) p.infos.push(info);
+    },
     notifyMention: (l) => p.mentioned.push(l),
     typing: (u) => p.typings.push(u),
     online: (l) => p.online.has(l),
@@ -777,6 +782,19 @@ describe("collab-chat: reactions, edits, deletes, threads, pins (beta 2)", () =>
     await a.chat.send({ conv, text: "`@bob` in code is not a mention" });
     await flush(a, [b]);
     expect(b.mentioned).toEqual(["ALICE"]);
+  });
+
+  it("hands the notifier a plain preview, and none for an attachment's message", async () => {
+    const { a, b, conv } = await dm();
+    clock.t += 20_000;
+    await a.chat.send({ conv, text: "**see** [docs](https://x.dev)" });
+    await flush(a, [b]);
+    expect(b.infos.at(-1)).toEqual({ preview: "see docs" });
+    clock.t += 20_000;
+    const before = b.notified.length;
+    await a.chat.send({ conv, text: `📎 a.pdf [att:${"b".repeat(64)}]` });
+    await flush(a, [b]);
+    expect(b.notified).toHaveLength(before);
   });
 
   it("sends no typing while we appear offline", async () => {

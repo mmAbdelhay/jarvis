@@ -1447,6 +1447,9 @@ export type RendererApi = {
   chatGifSearch(input: { query: string; offset?: number }): Promise<GifSearchResult>;
   /** A GIF on GIPHY's media hosts as a data: URL (the core fetches it); undefined otherwise. */
   chatGifMedia(input: { url: string }): Promise<string | undefined>;
+  /** Settings → Collaboration → Chat: "Show message previews in notifications". */
+  chatPrefs(): Promise<{ previews: boolean }>;
+  chatSetPrefs(input: { previews: boolean }): Promise<{ ok: boolean; previews: boolean }>;
   /** Settings → Collaboration: saves collab.giphyKey (null clears it). */
   collabSetGiphyKey(input: { key: string | null }): Promise<{ ok: boolean; configured: boolean }>;
   /** A recorded voice message or video clip (WebM, base64): written by the core to its own

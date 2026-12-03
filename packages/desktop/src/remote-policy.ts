@@ -409,6 +409,8 @@ export const CHANNEL_POLICY = {
   "chat:gifSearch": "desktop-only",
   "chat:gifMedia": "desktop-only",
   "collab:setGiphyKey": "desktop-only",
+  "chat:prefs": "desktop-only",
+  "chat:setPrefs": "desktop-only",
   "files:offerClip": "desktop-only",
   "chat:armClip": "desktop-only",
   "files:media": "desktop-only",

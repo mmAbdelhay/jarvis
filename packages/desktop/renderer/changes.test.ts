@@ -396,6 +396,8 @@ function stubJarvis(overrides: Partial<RendererApi>): RendererApi {
     filesOfferClip: vi.fn(async () => ({ xfers: [] })),
     filesMedia: vi.fn(async () => undefined),
     chatArmClip: vi.fn(async () => false),
+    chatPrefs: vi.fn(async () => ({ previews: true })),
+    chatSetPrefs: vi.fn(async () => ({ ok: true, previews: true })),
     onChatTyping: vi.fn(),
     filesPick: vi.fn(async () => null),
     filesOffer: vi.fn(async () => ({ xfers: [] })),

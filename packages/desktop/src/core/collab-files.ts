@@ -30,7 +30,13 @@ import {
   unlink,
 } from "node:fs/promises";
 import { basename, isAbsolute, join, resolve } from "node:path";
-import { type Contact, normalizeLogin, UNSAFE_NAME_CHARS } from "@jarvis/core";
+import {
+  type AttachmentRef,
+  type Contact,
+  fileLabel,
+  normalizeLogin,
+  UNSAFE_NAME_CHARS,
+} from "@jarvis/core";
 import type { CollabStore, PeerLink, TransferRow } from "@jarvis/platform";
 import type { ChatFileHandler, ChatUpdate } from "./collab-chat.js";
 
@@ -83,7 +89,12 @@ export type FilesDeps = {
   downloadsRoot(): string;
   push(update: ChatUpdate): void;
   /** An offer arrived: "@login wants to send you a file" (never the name). */
-  notify(displayLogin: string): void;
+  /** `info`: the contact's name and the file's label ("🎤 Voice message", "📎 name"); compose
+   *  shows them only with message previews on. */
+  notify(displayLogin: string, info?: { name?: string; preview: string }): void;
+  /** A file was offered in `conv`: announce it as a message (chat-ops attachmentLine), so it
+   *  takes reactions, threads and pins. Best effort. */
+  announce?(conv: string, attachment: AttachmentRef): void;
   log?(line: string): void;
   randomId?(): string;
   /** Bytes free for an unprivileged user on the disk holding `dir` (default: statfs). */
@@ -421,7 +432,10 @@ export function createFilesService(deps: FilesDeps): FilesService {
       updatedAt: now,
     });
     deps.push({ conv });
-    deps.notify(from.displayLogin);
+    deps.notify(from.displayLogin, {
+      ...(from.name === undefined ? {} : { name: from.name }),
+      preview: fileLabel(sanitizeFileName(name)),
+    });
   }
 
   function onData(link: PeerLink, from: Contact, msg: Record<string, unknown>): void {
@@ -690,6 +704,14 @@ export function createFilesService(deps: FilesDeps): FilesService {
         }
       }
       deps.push({ conv });
+      // One offer reached someone: the conversation gets its message (reactions, threads, pins).
+      if (xfers.some((x) => store.transfer(x)?.state !== "failed")) {
+        try {
+          deps.announce?.(conv, { name, sha256 });
+        } catch {
+          // The file still went; only its message is missing.
+        }
+      }
       return { xfers };
     },
 

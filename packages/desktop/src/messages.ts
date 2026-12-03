@@ -2385,7 +2385,15 @@ export const MESSAGES = {
     return {
       // Beta 2: the chat's GIF picker (GIPHY, with the user's own key).
       chatCard: ar ? "الدردشة" : "Chat",
-      chatCardSub: ar ? "صور GIF في محادثات الأشخاص" : "GIFs in people chat",
+      chatCardSub: ar
+        ? "الإشعارات وصور GIF في محادثات الأشخاص"
+        : "Notifications and GIFs in people chat",
+      previewsTitle: ar
+        ? "عرض معاينة الرسائل في الإشعارات"
+        : "Show message previews in notifications",
+      previewsDesc: ar
+        ? "اسم المرسل وبداية رسالته. على الهاتف فقط إذا سمحت إعدادات الإشعارات بالتفاصيل."
+        : "The sender's name and the start of their message. On your phone only when its notification settings allow details.",
       giphyLabel: ar ? "مفتاح GIPHY API" : "GIPHY API key",
       giphyPlaceholder: ar ? "ألصق مفتاحك من GIPHY" : "Paste your GIPHY key",
       giphyNote: ar

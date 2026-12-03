@@ -62,6 +62,8 @@ type Person = {
   downloads: string;
   notified: string[];
   pushes: number;
+  previews: string[];
+  announced: { conv: string; name: string; sha256: string }[];
 };
 type End = PeerLink & {
   closed: boolean;
@@ -105,6 +107,8 @@ async function person(login: string, opts: Opts = {}): Promise<Person> {
     downloads: await tmp(`dl-${login}-`),
     notified: [] as string[],
     pushes: 0,
+    previews: [] as string[],
+    announced: [] as { conv: string; name: string; sha256: string }[],
   } as Person;
   p.chat = createChatService({
     store,
@@ -130,7 +134,11 @@ async function person(login: string, opts: Opts = {}): Promise<Person> {
     push: () => {
       p.pushes++;
     },
-    notify: (l) => p.notified.push(l),
+    notify: (l, info) => {
+      p.notified.push(l);
+      if (info) p.previews.push(info.preview);
+    },
+    announce: (conv, a) => p.announced.push({ conv, ...a }),
     ...opts,
   });
   p.chat.setFiles(p.files);
@@ -745,12 +753,15 @@ describe("collab-files: recorded clips (beta 2)", () => {
     });
     const out = a.files.list()[0];
     expect(out?.name).toMatch(CLIP_NAME_RE);
+    // Announced as a message (reactions, threads), notified as a voice message.
+    expect(a.announced).toEqual([{ conv, name: out?.name, sha256: out?.sha256 }]);
     expect(await a.files.media({ xfer: xfers[0] as string })).toEqual({
       mime: "audio/webm",
       data: bytes.toString("base64"),
     });
     await settle();
     const incoming = b.files.list()[0];
+    expect(b.previews).toEqual(["🎤 Voice message"]);
     // Not before it was accepted and verified.
     expect(await b.files.media({ xfer: incoming?.xfer as string })).toBeUndefined();
     await b.files.accept({ xfer: incoming?.xfer as string });
