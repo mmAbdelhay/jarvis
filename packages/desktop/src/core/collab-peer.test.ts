@@ -730,6 +730,28 @@ describe("collab-peer: presence statuses", () => {
     await vi.waitFor(async () => expect(await a.svc.presence()).toEqual({ bob: "online" }));
   });
 
+  it("a flood of status frames is rate limited; the newest one still lands", async () => {
+    const alice = hooks({ status: "available" });
+    const bob = hooks({ status: "available" });
+    const { a, b } = await pair(alice.hooks, bob.hooks);
+    await vi.waitFor(() =>
+      expect(b.svc.contactStatuses()).toEqual({ alice: { status: "available" } }),
+    );
+    const ctl = (await a.svc.link(b.node().key.mbox)).channel("ctl");
+    const changesBefore = bob.h.changes;
+    // Under the link's own ctl flood limit, well over the status rate.
+    for (let n = 0; n < 30; n++) {
+      ctl.send(JSON.stringify({ t: "status", status: n % 2 === 0 ? "busy" : "available" }));
+    }
+    ctl.send(JSON.stringify({ t: "status", status: "ooo" }));
+    await settle();
+    // A burst of 5 applied at most, the onChange push throttled to one plus a trailing one.
+    expect(bob.h.changes - changesBefore).toBeLessThanOrEqual(2);
+    expect(b.svc.contactStatuses()).not.toEqual({ alice: { status: "ooo" } });
+    b.timers.fireTimeout(1_000);
+    expect(b.svc.contactStatuses()).toEqual({ alice: { status: "ooo" } });
+  });
+
   it("a contact's status goes with its last link", async () => {
     const alice = hooks({ status: "busy" });
     const bob = hooks({ status: "available" });

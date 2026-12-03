@@ -237,6 +237,12 @@ const OUTBOX_BACKOFF_MAX_MS = 30 * 60_000;
 const HINTS_MAX = 1000;
 const DRAIN_MAX_MS = 3_000;
 const LOG_EVERY_MS = 60_000;
+/** Status frames per contact: a burst of STATUS_BURST, then one a second; the newest of a
+ *  faster stream is applied when the second is up. */
+const STATUS_BURST = 5;
+const STATUS_EVERY_MS = 1_000;
+/** Status changes reach the status service (and so the windows) at most every 250 ms. */
+const STATUS_PUSH_MS = 250;
 const JOIN_WINDOW_MS = 60_000;
 const JOIN_MAX = 10;
 /** room-list has its own budget, apart from joins. */
@@ -698,12 +704,50 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
     }
     return out;
   };
-  const statusChanged = (): void => {
+  const fireStatusChanged = (): void => {
     try {
       deps.status?.onChange?.();
     } catch (e) {
       log(`collab status: ${String(e)}`);
     }
+  };
+  // Leading and trailing: the first change goes at once, a burst after it as one more.
+  let statusPushedAt: number | undefined;
+  let statusPushTimer: unknown;
+  const statusChanged = (): void => {
+    const now = deps.now();
+    if (statusPushedAt === undefined || now - statusPushedAt >= STATUS_PUSH_MS) {
+      statusPushedAt = now;
+      fireStatusChanged();
+      return;
+    }
+    if (statusPushTimer !== undefined) return;
+    statusPushTimer = timers.setTimeout(() => {
+      statusPushTimer = undefined;
+      statusPushedAt = deps.now();
+      fireStatusChanged();
+    }, STATUS_PUSH_MS);
+  };
+  const statusBucket = new Map<string, { tokens: number; at: number }>();
+  const statusPending = new Map<string, ContactStatus>();
+  const statusTimers = new Map<string, unknown>();
+  /** A status frame may be applied now (token bucket per contact). */
+  const statusAllowed = (login: string): boolean => {
+    const now = deps.now();
+    const b = statusBucket.get(login) ?? { tokens: STATUS_BURST, at: now };
+    b.tokens = Math.min(STATUS_BURST, b.tokens + (now - b.at) / STATUS_EVERY_MS);
+    b.at = now;
+    statusBucket.set(login, b);
+    if (statusBucket.size > 500) statusBucket.delete(statusBucket.keys().next().value as string);
+    if (b.tokens < 1) return false;
+    b.tokens -= 1;
+    return true;
+  };
+  const applyPeerStatus = (login: string, st: ContactStatus): void => {
+    const before = JSON.stringify(peerStatus.get(login) ?? null);
+    peerStatus.set(login, st);
+    if (JSON.stringify(st) !== before) statusChanged();
+    pushPresenceIfChanged();
   };
   const dropPeerStatus = (login: string): void => {
     if (peerStatus.delete(login)) statusChanged();
@@ -1177,10 +1221,27 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
         if (c?.state !== "active") return;
         statusCapable.add(c.login);
         const { t: _t, ...st } = msg;
-        const before = JSON.stringify(peerStatus.get(c.login) ?? null);
-        peerStatus.set(c.login, st);
-        if (JSON.stringify(st) !== before) statusChanged();
-        pushPresenceIfChanged();
+        if (statusAllowed(c.login)) {
+          statusPending.delete(c.login);
+          applyPeerStatus(c.login, st);
+          return;
+        }
+        // Too fast: keep only the newest, applied once the contact's second is up.
+        statusPending.set(c.login, st);
+        if (!statusTimers.has(c.login)) {
+          const login = c.login;
+          statusTimers.set(
+            login,
+            timers.setTimeout(() => {
+              statusTimers.delete(login);
+              const next = statusPending.get(login);
+              statusPending.delete(login);
+              if (next !== undefined && store.contact(login)?.state === "active") {
+                applyPeerStatus(login, next);
+              }
+            }, STATUS_EVERY_MS),
+          );
+        }
         return;
       }
       case "room-join": {
