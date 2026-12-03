@@ -192,7 +192,7 @@ when you are both online.
   says how to add one. See "GIFs and privacy" below.
 - **@** (or typing `@`) suggests the people in the conversation and their
   agents. A mention is highlighted, and the person you mention gets a
-  notification "@yourlogin mentioned you" (never the text). Mentioning an agent
+  notification "Name mentioned you: …". Mentioning an agent
   highlights it only; use **Ask agent** or `/ask-agent` to send it something.
 - The camera and microphone buttons record a **video clip** (up to 2 minutes)
   or a **voice message** (up to 5 minutes). macOS asks for camera or
@@ -211,6 +211,20 @@ when you are both online.
   are signed and sent at that time, while Jarvis is running.
 
 ### Messages
+
+Your messages are on the right in blue bubbles, theirs on the left with their
+photo (and, in a group, their name) once per run. Times, "Read" and reactions
+sit under the bubble. Typing `:joy:`, `:+1:`, `:fire:` and other Slack-style
+shortcodes turns them into emoji (a list appears after a colon and two letters).
+
+### Notifications
+
+A new message shows a notification with the sender's name and the start of
+the message ("Mohamed Gaber: iknow"; a GIF says GIF, a voice note "🎤 Voice
+message", a file "📎 name"). Turn **Show message previews in notifications**
+off in **Settings → Collaboration → Chat** to get only "@login sent you a
+message". Your phone shows the preview only when its notification settings
+allow details. Busy and Do not disturb keep chat notifications quiet.
 
 Hover a message (or tab to it) for **React**, **Reply in thread**, **Edit**
 (your own), **Pin** and **More** (**Delete**, your own; **Copy text**; **Mark unread**, theirs).

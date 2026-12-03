@@ -555,8 +555,16 @@ in the sender's `collab.db` outbox until both are online. What is checked:
   `file:` and the rest stay plain text). A click on a link never navigates the
   window: it goes through `plans:openLink`, which checks the URL again before
   `shell.openExternal`. The phone shows the markup as plain text.
-  Desktop notifications and phone pushes say only "@login sent you a message"
-  or "@login wants to send you a file", never the text or the file name.
+  Notifications (beta 5): with **Show message previews in notifications** on
+  (Settings → Collaboration → Chat, `collab.messagePreviews`, on by default) a
+  desktop notification shows the sender's name and the first 80 characters of
+  the message as plain text ("Mohamed Gaber: iknow"; a GIF as "GIF", a voice
+  note as "🎤 Voice message", a file as "📎 <name>"). A phone push carries that
+  preview only when the push settings allow details (`remote.push.
+  includeProjectNames`); otherwise, and with previews off, both say only
+  "@login sent you a message" or "@login wants to send you a file". Busy and Do
+  not disturb still silence them. A preview pushed to a phone goes through
+  Expo's push service, as every push does.
 - **Files**: an offer (`file-offer`: name, size, sha256) writes nothing. The
   user must accept "name (size) from @login?" first. Accepted bytes go to a
   `0600` `.part` file in `~/Downloads/Jarvis/<login>/`. The finished file is
@@ -589,6 +597,11 @@ in the sender's `collab.db` outbox until both are online. What is checked:
   signed apart (`jarvis-chat-thread-v1`, the conversation, the reply's id and
   the parent id), so the B1 message signature and older peers are unchanged.
   A reply whose thread signature does not verify is dropped.
+- **Attachments as messages (beta 5)**: an offered file or clip is also
+  announced as an ordinary signed message, `📎 <name> [att:<sha256>]`, so it
+  takes reactions, threads and pins; the window shows the transfer inside that
+  message only when a transfer with the same hash came from the same person.
+  Shortcodes (`:joy:`) are turned into emoji from a bundled table, as text.
 - **Typing (beta 2)**: a `typing` frame (the conversation id only) is sent at
   most every 3 seconds, only on a link that is already open, never queued or
   stored, and shown only for a member of that conversation, at most once per
@@ -596,7 +609,8 @@ in the sender's `collab.db` outbox until both are online. What is checked:
   minute. None is sent while you Appear offline; delivered and read receipts
   still are (a contact can tell you read their message).
 - **Mentions (beta 2)**: a new message whose text mentions your login (outside
-  code) notifies "@login mentioned you", never the text, at most 3 times a
+  code) notifies "@login mentioned you" (with previews on: "Name mentioned you:
+  <preview>"), at most 3 times a
   minute per contact (past that it notifies like any message, every 10 s).
 - **Send later (beta 2)**: scheduled messages are kept in this laptop's
   `collab.db` (`scheduled`), unsigned until they are sent: at their time, or
