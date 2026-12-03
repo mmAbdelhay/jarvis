@@ -118,6 +118,8 @@ export const REMOTE_PUSH_POLICY: {
   "collab:relay": "desktop-only",
   // "Let people find me on GitHub": the gist-scope device-flow code and the owner's GitHub lists.
   "collab:github": "desktop-only",
+  // Beta 2: typing in people chat is shown on the laptop only (phones keep plain chat).
+  "chat:typingUpdate": "desktop-only",
   // The Office's activity changed; this window's own.
   "office:changed": "desktop-only",
 

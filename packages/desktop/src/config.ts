@@ -315,6 +315,8 @@ export type JarvisConfig = {
     /** "Let people find me on GitHub" (beta 2): publish a signed card in a public gist and accept
      *  connect requests from followers and people followed. Default off. */
     discoverable?: boolean;
+    /** The user's own GIPHY API key for the chat's GIF picker (beta 2). Absent: no GIF search. */
+    giphyKey?: string;
   };
   /** The `reviews:` section (PR comments into terminal sessions). Always
    *  set by parseConfig; optional only because Settings drafts from an
@@ -569,6 +571,7 @@ function parseCollab(raw: unknown): {
     network?: CollabNetwork | (string & {});
     relayUrl?: string;
     tailscalePort?: number;
+    giphyKey?: string;
   };
 } {
   if (typeof raw !== "object" || raw === null) return {};
@@ -581,6 +584,11 @@ function parseCollab(raw: unknown): {
   const relayUrl = rendezvousWsUrl(section["relayUrl"]);
   const rendezvous = rendezvousWsUrl(section["rendezvousUrl"]);
   const tailscalePort = parseTailscalePort(section["tailscalePort"]);
+  const rawGiphy = section["giphyKey"];
+  const giphyKey =
+    typeof rawGiphy === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(rawGiphy.trim())
+      ? rawGiphy.trim()
+      : undefined;
   // The connection settings alone keep the section (setup writes them; the client id may be
   // built in rather than in the file).
   const connection =
@@ -588,7 +596,9 @@ function parseCollab(raw: unknown): {
     relayUrl !== undefined ||
     rendezvous !== undefined ||
     tailscalePort !== undefined;
-  if (id === undefined && !allowGuard && !discoverable && !connection) return {};
+  if (id === undefined && !allowGuard && !discoverable && !connection && giphyKey === undefined) {
+    return {};
+  }
   // The bases exist for tests (see SECURITY.md); an invalid one is ignored.
   const api = httpUrl(section["githubApiBase"]);
   const login = httpUrl(section["githubLoginBase"]);
@@ -597,6 +607,7 @@ function parseCollab(raw: unknown): {
       ...(id === undefined ? {} : { githubClientId: id }),
       ...(allowGuard ? { allowGuardInDefaultClaudeDir: true } : {}),
       ...(discoverable ? { discoverable: true } : {}),
+      ...(giphyKey === undefined ? {} : { giphyKey }),
       ...(network === undefined ? {} : { network }),
       ...(relayUrl === undefined ? {} : { relayUrl }),
       ...(rendezvous === undefined ? {} : { rendezvousUrl: rendezvous }),

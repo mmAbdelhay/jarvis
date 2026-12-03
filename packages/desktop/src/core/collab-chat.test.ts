@@ -9,6 +9,7 @@ import {
   loadOrCreateDeviceKey,
   type PeerLink,
 } from "@jarvis/platform";
+import { chatOpSigData, chatThreadSigData } from "@jarvis/core";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   CHAT_RATE_MAX,
@@ -74,6 +75,9 @@ type Person = {
   links: Map<string, End>;
   logs: string[];
   released: string[];
+  mentioned: string[];
+  typings: { conv: string; from: string }[];
+  online: Set<string>;
 };
 
 const T0 = 1_700_000_000_000;
@@ -96,6 +100,9 @@ async function person(login: string): Promise<Person> {
     links: new Map<string, End>(),
     logs: [] as string[],
     released: [] as string[],
+    mentioned: [] as string[],
+    typings: [] as { conv: string; from: string }[],
+    online: new Set<string>(),
   } as Person;
   p.chat = createChatService({
     store,
@@ -104,6 +111,9 @@ async function person(login: string): Promise<Person> {
     now: () => clock.t,
     push: (u) => p.pushes.push(u),
     notify: (l) => p.notified.push(l),
+    notifyMention: (l) => p.mentioned.push(l),
+    typing: (u) => p.typings.push(u),
+    online: (l) => p.online.has(l),
     log: (l) => p.logs.push(l),
     outbox: {
       enqueue: (toMbox, kind, payload) => p.outbox.push({ id: ++seq, toMbox, kind, payload }),
@@ -551,5 +561,262 @@ describe("collab-chat: review fixes", () => {
     a.links.get("bob")?.deliver("chat", JSON.stringify({ t: "conv-reach", conv, missing: [] }));
     await settle();
     expect(a.chat.list()[0]?.cantReach).toEqual([{ from: "carol", to: "bob" }]);
+  });
+});
+
+// ---- beta 2: Slack-style chat ---------------------------------------------------------------
+
+describe("collab-chat: reactions, edits, deletes, threads, pins (beta 2)", () => {
+  async function dm() {
+    const a = await person("alice");
+    const b = await person("bob");
+    befriend(a, b);
+    linkPair(a, b);
+    const { conv, id } = await a.chat.send({ to: "bob", text: "hello" });
+    await flush(a, [b]);
+    return { a, b, conv, id };
+  }
+  const op = async (from: Person, o: Record<string, unknown>) => {
+    const full = {
+      id: `op${String(++seq).padStart(20, "0")}`,
+      from: from.login,
+      at: clock.t,
+      ...o,
+    };
+    const sig = from.key.sign(
+      chatOpSigData(full as unknown as Parameters<typeof chatOpSigData>[0]),
+    );
+    return JSON.stringify({ t: "op", ...full, sig });
+  };
+
+  it("syncs a reaction both ways, toggles it, and counts who reacted", async () => {
+    const { a, b, conv, id } = await dm();
+    await b.chat.react({ conv, id, emoji: "👍", on: true });
+    expect(b.outbox.map((e) => e.kind)).toEqual(["chat:op"]);
+    await flush(b, [a]);
+    // Acked: the op left bob's outbox.
+    expect(b.outbox).toEqual([]);
+    await a.chat.react({ conv, id, emoji: "👍", on: true });
+    await flush(a, [b]);
+    expect(a.chat.messages({ conv })[0]?.reactions).toEqual([
+      { emoji: "👍", count: 2, mine: true, by: ["alice", "bob"] },
+    ]);
+    expect(b.chat.messages({ conv })[0]?.reactions[0]).toMatchObject({ count: 2, mine: true });
+    await b.chat.react({ conv, id, emoji: "👍", on: false });
+    await flush(b, [a]);
+    expect(a.chat.messages({ conv })[0]?.reactions).toEqual([
+      { emoji: "👍", count: 1, mine: true, by: ["alice"] },
+    ]);
+    await expect(b.chat.react({ conv, id, emoji: "<b>hi</b>", on: true })).rejects.toThrow();
+  });
+
+  it("syncs an edit by the author and a delete as a tombstone", async () => {
+    const { a, b, conv, id } = await dm();
+    clock.t += 1_000;
+    await a.chat.edit({ conv, id, text: "hello, edited" });
+    await flush(a, [b]);
+    expect(b.chat.messages({ conv })[0]).toMatchObject({ text: "hello, edited", edited: true });
+    await a.chat.remove({ conv, id });
+    await flush(a, [b]);
+    expect(b.chat.messages({ conv })[0]).toMatchObject({ text: "", deleted: true, edited: false });
+    expect(a.chat.messages({ conv })[0]).toMatchObject({ text: "", deleted: true });
+    await expect(a.chat.edit({ conv, id, text: "back" })).rejects.toThrow();
+  });
+
+  it("refuses an edit or delete of someone else's message, locally and from a peer", async () => {
+    const { a, b, conv, id } = await dm();
+    await expect(b.chat.edit({ conv, id, text: "mine now" })).rejects.toThrow(/author/);
+    await expect(b.chat.remove({ conv, id })).rejects.toThrow(/author/);
+    // A hand-made, correctly signed op from bob editing alice's message.
+    a.links.get("bob")?.deliver("chat", await op(b, { conv, op: "edit", target: id, value: "x" }));
+    a.links.get("bob")?.deliver("chat", await op(b, { conv, op: "delete", target: id, value: "" }));
+    await settle();
+    expect(a.chat.messages({ conv })[0]).toMatchObject({
+      text: "hello",
+      edited: false,
+      deleted: false,
+    });
+  });
+
+  it("drops an op with a bad signature or a forged from, and ops from non-members", async () => {
+    const { a, conv, id } = await dm();
+    const c = await person("carol");
+    befriend(a, c);
+    const [ac] = linkPair(a, c);
+    // carol is a contact of alice but not in the alice–bob conversation.
+    ac.deliver("chat", await op(c, { conv, op: "react", target: id, value: "🔥" }));
+    // bob's op signed by carol's key.
+    const forged = JSON.parse(await op(c, { conv, op: "react", target: id, value: "🔥" }));
+    forged.from = "bob";
+    a.links.get("bob")?.deliver("chat", JSON.stringify(forged));
+    // carol claiming to be bob on her own link.
+    ac.deliver("chat", JSON.stringify(forged));
+    await settle();
+    expect(a.chat.messages({ conv })[0]?.reactions).toEqual([]);
+    expect(a.logs.some((l) => /bad signature/.test(l))).toBe(true);
+  });
+
+  it("waits for a message an op names: no ack, so the op comes again", async () => {
+    const a = await person("alice");
+    const b = await person("bob");
+    befriend(a, b);
+    const { conv, id } = await a.chat.send({ to: "bob", text: "first" });
+    // bob has the conversation already (his own message), not alice's.
+    linkPair(a, b);
+    await b.chat.send({ to: "alice", text: "hi" });
+    await a.chat.react({ conv, id, emoji: "🎉", on: true });
+    // Only the op goes first.
+    const msgFrame = a.outbox.find((e) => e.kind === "chat:msg");
+    a.outbox = a.outbox.filter((e) => e.kind === "chat:op");
+    await flush(a, [b]);
+    expect(a.outbox.map((e) => e.kind)).toEqual(["chat:op"]);
+    if (msgFrame) a.outbox.unshift(msgFrame);
+    await flush(a, [b]);
+    expect(a.outbox).toEqual([]);
+    expect(b.chat.messages({ conv }).find((m) => m.id === id)?.reactions).toMatchObject([
+      { emoji: "🎉", count: 1 },
+    ]);
+  });
+
+  it("carries a thread reply's parent (signed), flattens a reply to a reply, counts replies", async () => {
+    const { a, b, conv, id } = await dm();
+    clock.t += 60_000;
+    const r1 = await b.chat.send({ conv, text: "in thread", thread: id });
+    await flush(b, [a]);
+    const r2 = await a.chat.send({ conv, text: "reply to reply", thread: r1.id });
+    await flush(a, [b]);
+    const view = b.chat.messages({ conv });
+    expect(view.find((m) => m.id === r1.id)?.thread).toBe(id);
+    expect(view.find((m) => m.id === r2.id)?.thread).toBe(id);
+    expect(view.find((m) => m.id === id)).toMatchObject({
+      replies: 2,
+      lastReplyAt: view.find((m) => m.id === r2.id)?.at,
+      repliers: ["bob", "alice"],
+    });
+    await expect(
+      a.chat.send({ conv, text: "x", thread: "nopenopenopenopenopeno" }),
+    ).rejects.toThrow();
+  });
+
+  it("drops a message whose thread parent is not covered by its signature", async () => {
+    const { a, b, conv, id } = await dm();
+    const msgId = "MMMMMMMMMMMMMMMMMMMMMM";
+    const at = clock.t + 5;
+    const frame = {
+      t: "msg",
+      id: msgId,
+      conv,
+      from: "bob",
+      at,
+      text: "sneaky",
+      sig: b.key.sign(chatSigData(conv, msgId, at, "sneaky")),
+      thread: id,
+      tsig: b.key.sign(chatThreadSigData(conv, msgId, "OTHEROTHEROTHEROTHEROT")),
+    };
+    a.links.get("bob")?.deliver("chat", JSON.stringify(frame));
+    await settle();
+    expect(a.chat.messages({ conv }).map((m) => m.text)).toEqual(["hello"]);
+  });
+
+  it("pins in a group: every member sees it, and an unpin", async () => {
+    const a = await person("alice");
+    const b = await person("bob");
+    const c = await person("carol");
+    befriend(a, b, c);
+    linkPair(a, b);
+    linkPair(a, c);
+    linkPair(b, c);
+    const { conv } = await a.chat.createGroup({ members: ["bob", "carol"] });
+    await flush(a, [b, c]);
+    const { id } = await b.chat.send({ conv, text: "pin me" });
+    await flush(b, [a, c]);
+    await c.chat.pin({ conv, id, on: true });
+    await flush(c, [a, b]);
+    for (const p of [a, b, c]) expect(p.chat.messages({ conv })[0]?.pinned).toBe(true);
+    await a.chat.pin({ conv, id, on: false });
+    await flush(a, [b, c]);
+    for (const p of [a, b, c]) expect(p.chat.messages({ conv })[0]?.pinned).toBe(false);
+  });
+
+  it("sends typing only on live links, throttled, and never stores it", async () => {
+    const { a, b, conv } = await dm();
+    a.chat.typing({ conv });
+    a.chat.typing({ conv });
+    await settle();
+    expect(b.typings).toEqual([{ conv, from: "alice" }]);
+    expect(a.outbox).toEqual([]);
+    clock.t += 3_000;
+    a.chat.typing({ conv });
+    await settle();
+    expect(b.typings).toHaveLength(2);
+  });
+
+  it("notifies a mention as a mention, without the text", async () => {
+    const { a, b, conv } = await dm();
+    await a.chat.send({ conv, text: "hey @Bob look" });
+    await flush(a, [b]);
+    expect(b.mentioned).toEqual(["ALICE"]);
+    await a.chat.send({ conv, text: "`@bob` in code is not a mention" });
+    await flush(a, [b]);
+    expect(b.mentioned).toEqual(["ALICE"]);
+  });
+
+  it("marks unread from a message, locally", async () => {
+    const { b, conv, id } = await dm();
+    b.chat.markRead({ conv });
+    expect(b.chat.list()[0]?.unread).toBe(0);
+    b.chat.markUnread({ conv, id });
+    expect(b.chat.list()[0]?.unread).toBe(1);
+    expect(b.chat.messages({ conv })[0]?.unread).toBe(true);
+  });
+});
+
+describe("collab-chat: send later (beta 2)", () => {
+  it("sends a scheduled message at its time, once", async () => {
+    const a = await person("alice");
+    const b = await person("bob");
+    befriend(a, b);
+    linkPair(a, b);
+    const { sid, conv } = await a.chat.schedule({
+      to: "bob",
+      text: "later",
+      sendAt: clock.t + 60_000,
+    });
+    expect(a.chat.scheduledList({ conv })).toMatchObject([{ sid, text: "later" }]);
+    await a.chat.tick();
+    expect(a.chat.messages({ conv })).toEqual([]);
+    clock.t += 60_000;
+    await a.chat.tick();
+    await a.chat.tick();
+    await flush(a, [b]);
+    expect(b.chat.messages({ conv }).map((m) => m.text)).toEqual(["later"]);
+    expect(a.chat.scheduledList({ conv })).toEqual([]);
+  });
+
+  it("sends when the contact comes online, and can be cancelled", async () => {
+    const a = await person("alice");
+    const b = await person("bob");
+    befriend(a, b);
+    const one = await a.chat.schedule({ to: "bob", text: "when online", whenOnline: true });
+    const two = await a.chat.schedule({ to: "bob", text: "cancelled", whenOnline: true });
+    a.chat.cancelScheduled({ sid: two.sid });
+    await a.chat.tick();
+    expect(a.chat.messages({ conv: one.conv })).toEqual([]);
+    a.online.add("bob");
+    await a.chat.tick();
+    expect(a.chat.messages({ conv: one.conv }).map((m) => m.text)).toEqual(["when online"]);
+  });
+
+  it("refuses a schedule without exactly one of a time or online, and online in a group", async () => {
+    const a = await person("alice");
+    const b = await person("bob");
+    const c = await person("carol");
+    befriend(a, b, c);
+    await expect(a.chat.schedule({ to: "bob", text: "x" })).rejects.toThrow();
+    await expect(
+      a.chat.schedule({ to: "bob", text: "x", sendAt: clock.t, whenOnline: true }),
+    ).rejects.toThrow();
+    const { conv } = await a.chat.createGroup({ members: ["bob", "carol"] });
+    await expect(a.chat.schedule({ conv, text: "x", whenOnline: true })).rejects.toThrow(/1:1/);
   });
 });

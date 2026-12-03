@@ -2002,6 +2002,16 @@ describe("dispatch table: collab", () => {
       markRead: vi.fn(),
       createGroup: vi.fn(async () => ({ conv: "g" })),
       setFiles: vi.fn(),
+      react: vi.fn(async () => undefined),
+      edit: vi.fn(async () => undefined),
+      remove: vi.fn(async () => undefined),
+      pin: vi.fn(async () => undefined),
+      typing: vi.fn(),
+      markUnread: vi.fn(),
+      schedule: vi.fn(async () => ({ sid: "s", conv: "c" })),
+      scheduledList: vi.fn(() => []),
+      cancelScheduled: vi.fn(),
+      tick: vi.fn(async () => undefined),
     });
     const files = () => ({
       onFrame: vi.fn(),
@@ -2011,6 +2021,8 @@ describe("dispatch table: collab", () => {
       decline: vi.fn(async () => undefined),
       list: vi.fn(() => []),
       close: vi.fn(async () => undefined),
+      offerClip: vi.fn(async () => ({ xfers: ["x"] })),
+      media: vi.fn(async () => undefined),
     });
 
     it("chat:send needs exactly one of conv/to and a string text", async () => {
@@ -2053,6 +2065,35 @@ describe("dispatch table: collab", () => {
       await call(table, "chat:markRead", { conv: "c" });
       expect(c.markRead).toHaveBeenCalledWith({ conv: "c" });
       await expect(call(table, "chat:markRead", {})).rejects.toThrow();
+    });
+
+    it("beta 2 chat ops check their shapes before the service", async () => {
+      const c = chat();
+      const table = createDispatchTable(fakeDeps({ peopleChat: c }));
+      await call(table, "chat:react", { conv: "c", id: "i", emoji: "👍", on: true });
+      expect(c.react).toHaveBeenLastCalledWith({ conv: "c", id: "i", emoji: "👍", on: true });
+      await call(table, "chat:edit", { conv: "c", id: "i", text: "new" });
+      expect(c.edit).toHaveBeenLastCalledWith({ conv: "c", id: "i", text: "new" });
+      await call(table, "chat:delete", { conv: "c", id: "i" });
+      expect(c.remove).toHaveBeenLastCalledWith({ conv: "c", id: "i" });
+      await call(table, "chat:pin", { conv: "c", id: "i", on: false });
+      expect(c.pin).toHaveBeenLastCalledWith({ conv: "c", id: "i", on: false });
+      await call(table, "chat:send", { conv: "c", text: "r", thread: "p" });
+      expect(c.send).toHaveBeenLastCalledWith({ conv: "c", text: "r", thread: "p" });
+      await call(table, "chat:schedule", { to: "bob", text: "later", sendAt: 5 });
+      expect(c.schedule).toHaveBeenLastCalledWith({ to: "bob", text: "later", sendAt: 5 });
+      for (const [ch, bad] of [
+        ["chat:react", { conv: "c", id: "i", emoji: "👍", on: "yes" }],
+        ["chat:react", { conv: "c", id: "i", emoji: "x".repeat(65), on: true }],
+        ["chat:edit", { conv: "c", id: "i", text: 5 }],
+        ["chat:delete", { conv: "c" }],
+        ["chat:pin", { conv: "c", id: "i" }],
+        ["chat:schedule", { to: "bob", text: "x", sendAt: "soon" }],
+        ["chat:schedule", { to: "bob", text: "x", whenOnline: "yes" }],
+        ["chat:send", { conv: "c", text: "x", thread: 3 }],
+      ] as const) {
+        await expect(call(table, ch, bad)).rejects.toThrow();
+      }
     });
 
     it("chat:createGroup takes up to 4 logins and an optional string title", async () => {

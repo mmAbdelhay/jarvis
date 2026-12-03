@@ -89,8 +89,15 @@ import type {
   RoomsUpdate,
   RoomTasksResult,
 } from "./core/rooms-remote.js";
-import type { ChatMessageView, ChatSummary, ChatUpdate } from "./core/collab-chat.js";
-import type { TransferView } from "./core/collab-files.js";
+import type {
+  ChatMessageView,
+  ChatSummary,
+  ChatTyping,
+  ChatUpdate,
+  ScheduledView,
+} from "./core/collab-chat.js";
+import type { ClipKind, TransferView } from "./core/collab-files.js";
+import type { GifSearchResult } from "./core/giphy.js";
 import type { BindChoice, OwnerStatus, RemoteStatus, SetOwnerPasswordResult } from "@jarvis/remote";
 import type {
   AttachUploadResult,
@@ -216,6 +223,8 @@ export type IpcChannels = {
   // People chat (B1): which conversation (or the list) changed; clients refetch. Forwarded to
   // phones (reliable). Never message text.
   "chat:update": ChatUpdate;
+  // Beta 2: "@login is typing" in a conversation; ephemeral, this laptop's window only.
+  "chat:typingUpdate": ChatTyping;
   "turn:new": Turn;
   "voice:listening": boolean;
   "voice:speaking": boolean;
@@ -1397,7 +1406,46 @@ export type RendererApi = {
     conv?: string;
     to?: string;
     text: string;
+    /** A reply in the thread of this message. */
+    thread?: string;
   }): Promise<{ conv: string; id: string }>;
+  /** Beta 2 (Slack-style chat). Reactions, edits, deletes and pins are signed ops sent to every
+   *  member; only the author may edit or delete. Desktop-only for now (remote-policy). */
+  chatReact(input: { conv: string; id: string; emoji: string; on: boolean }): Promise<void>;
+  chatEdit(input: { conv: string; id: string; text: string }): Promise<void>;
+  chatDelete(input: { conv: string; id: string }): Promise<void>;
+  chatPin(input: { conv: string; id: string; on: boolean }): Promise<void>;
+  /** "X is typing…" to the members connected now (throttled, never stored). */
+  chatTyping(input: { conv: string }): Promise<void>;
+  chatMarkUnread(input: { conv: string; id: string }): Promise<void>;
+  /** Send later: at `sendAt`, or when the other person of a 1:1 is online. Local only. */
+  chatSchedule(input: {
+    conv?: string;
+    to?: string;
+    text: string;
+    thread?: string;
+    sendAt?: number;
+    whenOnline?: true;
+  }): Promise<{ sid: string; conv: string }>;
+  chatScheduled(input: { conv: string }): Promise<ScheduledView[]>;
+  chatCancelScheduled(input: { sid: string }): Promise<void>;
+  /** Whether a GIPHY key is set (never the key). */
+  chatGifStatus(): Promise<{ configured: boolean }>;
+  /** GIPHY search ("" is trending), run by the core with the user's key. */
+  chatGifSearch(input: { query: string; offset?: number }): Promise<GifSearchResult>;
+  /** A GIF on GIPHY's media hosts as a data: URL (the core fetches it); undefined otherwise. */
+  chatGifMedia(input: { url: string }): Promise<string | undefined>;
+  /** Settings → Collaboration: saves collab.giphyKey (null clears it). */
+  collabSetGiphyKey(input: { key: string | null }): Promise<{ ok: boolean; configured: boolean }>;
+  /** A recorded voice message or video clip (WebM, base64): written by the core to its own
+   *  folder and offered like a picked file. Desktop-only. */
+  filesOfferClip(input: {
+    conv: string;
+    kind: ClipKind;
+    data: string;
+  }): Promise<{ xfers: string[] }>;
+  /** A clip transfer's bytes for the inline player; undefined when it is not a playable clip. */
+  filesMedia(input: { xfer: string }): Promise<{ mime: string; data: string } | undefined>;
   chatMarkRead(input: { conv: string }): Promise<void>;
   chatCreateGroup(input: { members: string[]; title?: string }): Promise<{ conv: string }>;
   /** The host's native picker for a file to send: an opaque, single-use handle (never a path)
@@ -1409,6 +1457,7 @@ export type RendererApi = {
   filesDecline(input: { xfer: string }): Promise<void>;
   filesList(input?: { conv?: string }): Promise<TransferView[]>;
   onChat(cb: (update: ChatUpdate) => void): void;
+  onChatTyping(cb: (update: ChatTyping) => void): void;
   /** Registers this device's Expo push token — remote-legal, and acts only
    *  on the calling device: the laptop never learns any device id but the
    *  authenticated one, whatever this call's own arguments carry. */

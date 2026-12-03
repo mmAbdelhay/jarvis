@@ -9,15 +9,23 @@
 // only ever stored and handed on as data; renderers show it with textContent.
 import { createHash, randomBytes } from "node:crypto";
 import {
+  type ChatOp,
+  type ChatOpKind,
   type Contact,
   type Conversation,
+  chatOpSigData,
+  chatThreadSigData,
+  isReactionEmoji,
   MAX_GROUP_MEMBERS,
   MAX_TEXT_BYTES,
+  mentionsOf,
   normalizeLogin,
   UNSAFE_NAME_CHARS,
   validateGroup,
   validateIncomingMessage,
+  validateIncomingOp,
   validateIncomingReceipt,
+  validThreadParent,
 } from "@jarvis/core";
 import {
   type ChatMessageRow,
@@ -57,16 +65,51 @@ export type ChatSummary = {
   cantReach: { from: string; to: string }[];
 };
 
+export type ChatReactionView = {
+  emoji: string;
+  count: number;
+  /** We are one of them. */
+  mine: boolean;
+  by: string[];
+};
+
 export type ChatMessageView = {
   id: string;
   from: string;
   at: number;
+  /** The markup text (chat-markup.ts renders it); "" for a deleted message. */
   text: string;
   mine: boolean;
   /** For our own messages: who has it, and who has read it. */
   delivered: string[];
   read: string[];
+  /** A reply in a thread: the thread's first message. */
+  thread?: string;
+  /** A thread's first message: its replies among the messages returned, and the newest one. */
+  replies?: number;
+  lastReplyAt?: number;
+  repliers?: string[];
+  reactions: ChatReactionView[];
+  edited: boolean;
+  deleted: boolean;
+  pinned: boolean;
+  /** From someone else, after this side's read mark. */
+  unread: boolean;
 };
+
+/** A message waiting to be sent later (local only). */
+export type ScheduledView = {
+  sid: string;
+  conv: string;
+  text: string;
+  thread?: string;
+  sendAt?: number;
+  whenOnline?: string;
+  createdAt: number;
+};
+
+/** "@from is typing" in `conv` (ephemeral, never stored). */
+export type ChatTyping = { conv: string; from: string };
 
 export type ChatFileHandler = {
   /** A `file-*` frame on the chat label from an active contact (already rate-limited). */
@@ -83,6 +126,12 @@ export type ChatDeps = {
   push(update: ChatUpdate): void;
   /** A new message arrived: "@login sent you a message" (never the text). */
   notify(displayLogin: string): void;
+  /** A new message mentions us: "@login mentioned you" (never the text). Defaults to notify. */
+  notifyMention?(displayLogin: string): void;
+  /** A member is typing (pushed to clients; never stored). */
+  typing?(update: ChatTyping): void;
+  /** True while that contact is online ("send when online"). */
+  online?(login: string): boolean | Promise<boolean>;
   log?(line: string): void;
   randomId?(): string;
   files?: ChatFileHandler;
@@ -96,8 +145,37 @@ export type ChatService = {
   attach(link: PeerLink): void;
   list(): ChatSummary[];
   messages(input: { conv: string; limit?: number }): ChatMessageView[];
-  send(input: { conv?: string; to?: string; text: string }): Promise<{ conv: string; id: string }>;
+  send(input: {
+    conv?: string;
+    to?: string;
+    text: string;
+    thread?: string;
+  }): Promise<{ conv: string; id: string }>;
   markRead(input: { conv: string }): void;
+  /** Adds (`on`) or removes our reaction `emoji` to a message. */
+  react(input: { conv: string; id: string; emoji: string; on: boolean }): Promise<void>;
+  /** Replaces the text of one of our own messages. */
+  edit(input: { conv: string; id: string; text: string }): Promise<void>;
+  /** Deletes one of our own messages: a tombstone everywhere. */
+  remove(input: { conv: string; id: string }): Promise<void>;
+  pin(input: { conv: string; id: string; on: boolean }): Promise<void>;
+  /** Tells the members who are connected now that we are typing (throttled). */
+  typing(input: { conv: string }): void;
+  /** Moves our read mark back to just before message `id` (local only). */
+  markUnread(input: { conv: string; id: string }): void;
+  /** Stores a message to send at `sendAt`, or when `whenOnline` (a 1:1 only) is online. */
+  schedule(input: {
+    conv?: string;
+    to?: string;
+    text: string;
+    thread?: string;
+    sendAt?: number;
+    whenOnline?: boolean;
+  }): Promise<{ sid: string; conv: string }>;
+  scheduledList(input: { conv: string }): ScheduledView[];
+  cancelScheduled(input: { sid: string }): void;
+  /** Sends the scheduled messages that are due (compose runs it on a timer). */
+  tick(): Promise<void>;
   createGroup(input: { members: string[]; title?: string }): Promise<{ conv: string }>;
   /** Sets the file-frame handler (collab-files), wired after both exist. */
   setFiles(files: ChatFileHandler): void;
@@ -113,6 +191,11 @@ const PREVIEW_MAX = 120;
 const MESSAGES_DEFAULT = 200;
 const MESSAGES_MAX = 1000;
 const LOG_EVERY_MS = 60_000;
+/** A typing frame goes out at most this often per conversation. */
+export const TYPING_EVERY_MS = 3_000;
+/** A scheduled time may be at most this far ahead. */
+const SCHEDULE_MAX_AHEAD_MS = 366 * 86_400_000;
+const SCHEDULED_MAX = 200;
 
 const ID_RE = /^[A-Za-z0-9_-]{22}$/;
 /** Ids live in two disjoint spaces: a 1:1 id starts with "d" (derived from the two logins), a
@@ -156,6 +239,10 @@ export function createChatService(deps: ChatDeps): ChatService {
   const attached = new WeakSet<PeerLink>();
   const rate = new Map<string, { start: number; count: number }>();
   const lastNotify = new Map<string, number>();
+  /** The newest live link per contact mailbox: typing goes only where a link already is. */
+  const liveLinks = new Map<string, PeerLink>();
+  const lastTyping = new Map<string, number>();
+  let ticking = false;
   const lastLog = new Map<string, number>();
   const logLimited = (key: string, line: string): void => {
     const t = deps.now();
@@ -276,6 +363,16 @@ export function createChatService(deps: ChatDeps): ChatService {
         return;
       case "conv-reach":
         return onConvReach(from, self, msg);
+      case "op":
+        return onOp(link, from, msg, await keyOf(from));
+      case "op-ack":
+        if (typeof msg.id === "string" && ID_RE.test(msg.id)) {
+          const id = msg.id;
+          deps.outbox.drop(from.mbox, "chat:op", (p) => parseFrame(p)?.id === id);
+        }
+        return;
+      case "typing":
+        return onTyping(from, self, msg);
       default:
         if (typeof msg.t === "string" && msg.t.startsWith("file-")) files?.onFrame(link, from, msg);
     }
@@ -318,6 +415,19 @@ export function createChatService(deps: ChatDeps): ChatService {
       );
       return;
     }
+    // A reply carries its thread parent with its own signature (older peers ignore both).
+    let thread: string | undefined;
+    if (msg.thread !== undefined) {
+      if (
+        !validThreadParent(msg.thread, m.id) ||
+        typeof msg.tsig !== "string" ||
+        !verifySsh(key, chatThreadSigData(m.conv, m.id, msg.thread), msg.tsig)
+      ) {
+        return;
+      }
+      // Threads are one level deep: a reply to a reply belongs to the first message's thread.
+      thread = store.chatMessage(m.conv, msg.thread)?.thread ?? msg.thread;
+    }
     const conv = stored ?? ensureDirect(self, from.login);
     if (!conv) return;
     const fresh = store.putChatMessage({
@@ -328,6 +438,7 @@ export function createChatService(deps: ChatDeps): ChatService {
       text: m.text,
       sig: msg.sig,
       receivedAt: deps.now(),
+      ...(thread === undefined ? {} : { thread }),
     });
     // A repeat too: our earlier receipt may have been lost, and it keeps the sender retrying.
     sendLive(link, { t: "rcpt", conv: m.conv, id: m.id, kind: "delivered", at: deps.now() });
@@ -335,10 +446,90 @@ export function createChatService(deps: ChatDeps): ChatService {
     deps.push({ conv: m.conv });
     const now = deps.now();
     const last = lastNotify.get(from.login);
-    if (last === undefined || now - last >= NOTIFY_EVERY_MS) {
+    // A mention is always worth a notification; plain messages at most every 10 s per contact.
+    if (mentionsOf(m.text).includes(self)) {
+      lastNotify.set(from.login, now);
+      (deps.notifyMention ?? deps.notify)(from.displayLogin);
+    } else if (last === undefined || now - last >= NOTIFY_EVERY_MS) {
       lastNotify.set(from.login, now);
       deps.notify(from.displayLogin);
     }
+  }
+
+  /** Applies a stored op (ours or a member's) to the store; true when something changed. */
+  function applyOp(o: ChatOp): boolean {
+    switch (o.op) {
+      case "react":
+      case "unreact":
+        return store.putReaction({
+          conv: o.conv,
+          id: o.target,
+          login: o.from,
+          emoji: o.value,
+          active: o.op === "react",
+          at: o.at,
+        });
+      case "edit":
+        return store.editChatMessage(o.conv, o.target, o.value, o.at);
+      case "delete":
+        return store.deleteChatMessage(o.conv, o.target, o.at);
+      case "pin":
+      case "unpin":
+        return store.putPin({
+          conv: o.conv,
+          id: o.target,
+          active: o.op === "pin",
+          by: o.from,
+          at: o.at,
+        });
+    }
+  }
+
+  function onOp(
+    link: PeerLink,
+    from: Contact,
+    msg: Record<string, unknown>,
+    key: string | undefined,
+  ): void {
+    // From the link's own contact only, about a conversation we have.
+    if (typeof msg.from !== "string" || normalizeLogin(msg.from) !== from.login) return;
+    if (typeof msg.conv !== "string" || !ID_RE.test(msg.conv)) return;
+    if (typeof msg.target !== "string" || !ID_RE.test(msg.target)) return;
+    const stored = store.conversation(msg.conv);
+    if (!stored) return;
+    const target = store.chatMessage(msg.conv, msg.target);
+    const checked = validateIncomingOp(msg, {
+      conv: toCore(stored),
+      now: deps.now(),
+      ...(target ? { target: { sender: target.sender, deleted: target.deleted === true } } : {}),
+    });
+    const ack = (): void => sendLive(link, { t: "op-ack", conv: msg.conv, id: msg.id });
+    if (!checked.ok) {
+      // Not here yet: no ack, so the sender tries again later (after the message itself).
+      if (checked.reason === "unknown-target" && !target) return;
+      // Never acceptable (not the author, a bad emoji …): acked so it is not sent again.
+      if (checked.reason !== "malformed") ack();
+      logLimited(`op:${from.login}`, `collab chat: refused an op from ${from.login}`);
+      return;
+    }
+    const o = checked.op;
+    if (typeof msg.sig !== "string" || !key || !verifySsh(key, chatOpSigData(o), msg.sig)) {
+      logLimited(
+        `sig:${from.login}`,
+        `collab chat: dropped an op from ${from.login} with a bad signature`,
+      );
+      return;
+    }
+    const changed = applyOp(o);
+    ack();
+    if (changed) deps.push({ conv: o.conv });
+  }
+
+  function onTyping(from: Contact, self: string, msg: Record<string, unknown>): void {
+    if (typeof msg.conv !== "string" || !ID_RE.test(msg.conv)) return;
+    const c = store.conversation(msg.conv);
+    if (!c?.members.includes(from.login) || from.login === self) return;
+    deps.typing?.({ conv: msg.conv, from: from.login });
   }
 
   function onReceipt(from: Contact, self: string, msg: Record<string, unknown>): void {
@@ -486,6 +677,105 @@ export function createChatService(deps: ChatDeps): ChatService {
     }
   }
 
+  /** Our own op on a message of `conv`: checked like a member's, applied here, then queued to
+   *  every other member (`chat:op`, dropped when they ack it). */
+  async function ownOp(convId: string, target: string, op: ChatOpKind, value: string) {
+    const self = requireSelf();
+    const conv = store.conversation(convId);
+    if (!conv) throw new Error("No such conversation");
+    const m = store.chatMessage(conv.id, target);
+    if (!m) throw new Error("No such message");
+    if (m.deleted && op !== "delete") throw new Error("That message was deleted");
+    if ((op === "edit" || op === "delete") && m.sender !== self) {
+      throw new Error("Only the author can do that");
+    }
+    const key = await deps.key();
+    // An edit is newer than the message and than its last edit, whatever the clock says.
+    const at =
+      op === "edit" || op === "delete"
+        ? Math.max(deps.now(), (m.editedAt ?? m.at) + 1)
+        : deps.now();
+    const o: ChatOp = { id: randomId(), conv: conv.id, from: self, at, op, target, value };
+    const checked = validateIncomingOp(o, {
+      conv: toCore(conv),
+      now: deps.now(),
+      target: { sender: m.sender, deleted: m.deleted === true },
+    });
+    if (!checked.ok) throw new Error(`Invalid (${checked.reason})`);
+    const sig = key.sign(chatOpSigData(o));
+    applyOp(o);
+    fanOut(conv, self, "chat:op", JSON.stringify({ t: "op", ...o, sig }));
+    deps.push({ conv: conv.id });
+  }
+
+  /** The conversation a send names: `to` (a contact, 1:1 created on first use) or `conv`. */
+  function targetConv(self: string, convId: string | undefined, to: string | undefined) {
+    let conv: ConversationRow | undefined;
+    if (to !== undefined) {
+      const other = normalizeLogin(to);
+      if (other === self || !activeContact(other)) throw new Error("Not a contact");
+      conv = ensureDirect(self, other);
+    } else if (convId !== undefined) {
+      conv = store.conversation(convId);
+    }
+    if (!conv) throw new Error("No such conversation");
+    return conv;
+  }
+
+  const checkText = (text: unknown): string => {
+    if (typeof text !== "string" || text.trim() === "") throw new Error("Message is empty");
+    if (Buffer.byteLength(text, "utf8") > MAX_TEXT_BYTES) throw new Error("Message is too long");
+    return text;
+  };
+
+  /** The thread a reply joins: an existing message of `conv`, flattened to its thread's root. */
+  function threadRoot(conv: string, parent: string | undefined): string | undefined {
+    if (parent === undefined) return undefined;
+    if (typeof parent !== "string" || !ID_RE.test(parent)) throw new Error("No such thread");
+    const p = store.chatMessage(conv, parent);
+    if (!p) throw new Error("No such thread");
+    return p.thread ?? p.id;
+  }
+
+  async function sendNow(
+    self: string,
+    conv: ConversationRow,
+    text: string,
+    thread: string | undefined,
+  ): Promise<{ conv: string; id: string }> {
+    const key = await deps.key();
+    const [prev] = store.chatMessages(conv.id, 1);
+    // Monotonic per conversation, so our own messages keep their order on every side.
+    const at = Math.max(deps.now(), (prev?.at ?? 0) + 1);
+    const id = randomId();
+    const sig = key.sign(chatSigData(conv.id, id, at, text));
+    const tsig =
+      thread === undefined ? undefined : key.sign(chatThreadSigData(conv.id, id, thread));
+    store.putChatMessage({
+      conv: conv.id,
+      id,
+      sender: self,
+      at,
+      text,
+      sig,
+      receivedAt: deps.now(),
+      ...(thread === undefined ? {} : { thread }),
+    });
+    const frame = {
+      t: "msg",
+      id,
+      conv: conv.id,
+      from: self,
+      at,
+      text,
+      sig,
+      ...(thread === undefined ? {} : { thread, tsig }),
+    };
+    fanOut(conv, self, "chat:msg", JSON.stringify(frame));
+    deps.push({ conv: conv.id });
+    return { conv: conv.id, id };
+  }
+
   return {
     attach(link) {
       if (link.remote.stranger || attached.has(link)) return;
@@ -496,6 +786,15 @@ export function createChatService(deps: ChatDeps): ChatService {
         return;
       }
       attached.add(link);
+      const mbox = link.remote.mbox;
+      liveLinks.set(mbox, link);
+      try {
+        link.onClose(() => {
+          if (liveLinks.get(mbox) === link) liveLinks.delete(mbox);
+        });
+      } catch {
+        // A link without close events is replaced by the next attach.
+      }
       // One frame at a time per link: a key lookup must not reorder messages.
       let chain: Promise<void> = Promise.resolve();
       channel.onMessage((text) => {
@@ -541,51 +840,171 @@ export function createChatService(deps: ChatDeps): ChatService {
       const n = Math.max(1, Math.min(MESSAGES_MAX, Math.floor(limit ?? MESSAGES_DEFAULT)));
       const rows = store.chatMessages(conv, n);
       const view = receiptView(conv, rows);
+      const readSeq = store.conversation(conv)?.readSeq ?? 0;
+      const reactions = new Map<string, Map<string, string[]>>();
+      for (const r of store.reactions(conv)) {
+        const byEmoji = reactions.get(r.id) ?? new Map<string, string[]>();
+        byEmoji.set(r.emoji, [...(byEmoji.get(r.emoji) ?? []), r.login]);
+        reactions.set(r.id, byEmoji);
+      }
+      const pinned = new Set(store.pins(conv).map((p) => p.id));
+      const threads = new Map<string, { n: number; last: number; who: string[] }>();
+      for (const r of rows) {
+        if (r.thread === undefined) continue;
+        const t = threads.get(r.thread) ?? { n: 0, last: 0, who: [] };
+        t.n++;
+        t.last = Math.max(t.last, r.at);
+        if (!t.who.includes(r.sender)) t.who.push(r.sender);
+        threads.set(r.thread, t);
+      }
       return rows.map((r) => {
         const mine = r.sender === self;
+        const t = threads.get(r.id);
         return {
           id: r.id,
           from: r.sender,
           at: r.at,
-          text: r.text,
+          text: r.deleted ? "" : r.text,
           mine,
           ...(mine ? view(r) : { delivered: [], read: [] }),
+          ...(r.thread === undefined ? {} : { thread: r.thread }),
+          ...(t === undefined ? {} : { replies: t.n, lastReplyAt: t.last, repliers: t.who }),
+          reactions: [...(reactions.get(r.id) ?? [])].map(([emoji, by]) => ({
+            emoji,
+            count: by.length,
+            mine: by.includes(self),
+            by,
+          })),
+          edited: r.editedAt !== undefined && !r.deleted,
+          deleted: r.deleted === true,
+          pinned: pinned.has(r.id),
+          unread: !mine && r.seq > readSeq && !r.deleted,
         };
       });
     },
 
-    async send({ conv: convId, to, text }) {
+    async send({ conv: convId, to, text, thread }) {
       const self = requireSelf();
-      if (typeof text !== "string" || text.trim() === "") throw new Error("Message is empty");
-      if (Buffer.byteLength(text, "utf8") > MAX_TEXT_BYTES) throw new Error("Message is too long");
-      let conv: ConversationRow | undefined;
-      if (to !== undefined) {
-        const other = normalizeLogin(to);
-        if (other === self || !activeContact(other)) throw new Error("Not a contact");
-        conv = ensureDirect(self, other);
-      } else if (convId !== undefined) {
-        conv = store.conversation(convId);
+      checkText(text);
+      const conv = targetConv(self, convId, to);
+      return sendNow(self, conv, text, threadRoot(conv.id, thread));
+    },
+
+    async react({ conv, id, emoji, on }) {
+      if (!isReactionEmoji(emoji)) throw new Error("Not an emoji");
+      await ownOp(conv, id, on ? "react" : "unreact", emoji);
+    },
+
+    async edit({ conv, id, text }) {
+      checkText(text);
+      await ownOp(conv, id, "edit", text);
+    },
+
+    async remove({ conv, id }) {
+      await ownOp(conv, id, "delete", "");
+    },
+
+    async pin({ conv, id, on }) {
+      await ownOp(conv, id, on ? "pin" : "unpin", "");
+    },
+
+    typing({ conv }) {
+      const self = selfLogin();
+      const c = self === undefined ? undefined : store.conversation(conv);
+      if (!self || !c) return;
+      const now = deps.now();
+      const last = lastTyping.get(c.id);
+      if (last !== undefined && now - last < TYPING_EVERY_MS) return;
+      lastTyping.set(c.id, now);
+      if (lastTyping.size > 100) lastTyping.delete(lastTyping.keys().next().value as string);
+      for (const m of c.members) {
+        if (m === self) continue;
+        const contact = activeContact(m);
+        const link = contact && liveLinks.get(contact.mbox);
+        if (link) sendLive(link, { t: "typing", conv: c.id });
       }
-      if (!conv) throw new Error("No such conversation");
-      const key = await deps.key();
-      const [prev] = store.chatMessages(conv.id, 1);
-      // Monotonic per conversation, so our own messages keep their order on every side.
-      const at = Math.max(deps.now(), (prev?.at ?? 0) + 1);
-      const id = randomId();
-      const sig = key.sign(chatSigData(conv.id, id, at, text));
-      store.putChatMessage({
+    },
+
+    markUnread({ conv, id }) {
+      requireSelf();
+      if (!store.conversation(conv)) throw new Error("No such conversation");
+      store.markUnreadFrom(conv, id);
+      deps.push({ list: true });
+      deps.push({ conv });
+    },
+
+    async schedule({ conv: convId, to, text, thread, sendAt, whenOnline }) {
+      const self = requireSelf();
+      checkText(text);
+      if ((sendAt === undefined) === (whenOnline !== true)) {
+        throw new Error("Choose a time or when they are online");
+      }
+      if (
+        sendAt !== undefined &&
+        (!Number.isSafeInteger(sendAt) || sendAt > deps.now() + SCHEDULE_MAX_AHEAD_MS)
+      ) {
+        throw new Error("That time is not valid");
+      }
+      if (store.scheduled().length >= SCHEDULED_MAX) throw new Error("Too many scheduled messages");
+      const conv = targetConv(self, convId, to);
+      const root = threadRoot(conv.id, thread);
+      let other: string | undefined;
+      if (whenOnline === true) {
+        if (conv.kind !== "direct") throw new Error("Only in a 1:1 conversation");
+        other = conv.members.find((m) => m !== self);
+      }
+      const sid = randomId();
+      store.putScheduled({
+        sid,
         conv: conv.id,
-        id,
-        sender: self,
-        at,
         text,
-        sig,
-        receivedAt: deps.now(),
+        ...(root === undefined ? {} : { thread: root }),
+        ...(sendAt === undefined ? {} : { sendAt }),
+        ...(other === undefined ? {} : { whenOnline: other }),
+        createdAt: deps.now(),
       });
-      const frame = { t: "msg", id, conv: conv.id, from: self, at, text, sig };
-      fanOut(conv, self, "chat:msg", JSON.stringify(frame));
       deps.push({ conv: conv.id });
-      return { conv: conv.id, id };
+      return { sid, conv: conv.id };
+    },
+
+    scheduledList({ conv }) {
+      return store.scheduled().filter((x) => x.conv === conv);
+    },
+
+    cancelScheduled({ sid }) {
+      const row = store.scheduled().find((x) => x.sid === sid);
+      if (row && store.deleteScheduled(sid)) deps.push({ conv: row.conv });
+    },
+
+    async tick() {
+      const self = selfLogin();
+      if (!self || ticking) return;
+      ticking = true;
+      try {
+        for (const x of store.scheduled()) {
+          const due =
+            x.sendAt !== undefined
+              ? x.sendAt <= deps.now()
+              : x.whenOnline !== undefined && (await deps.online?.(x.whenOnline)) === true;
+          if (!due) continue;
+          // Taken off first: a failure is logged, never sent twice.
+          if (!store.deleteScheduled(x.sid)) continue;
+          const conv = store.conversation(x.conv);
+          if (!conv) continue;
+          const thread =
+            x.thread !== undefined && store.chatMessage(conv.id, x.thread) ? x.thread : undefined;
+          try {
+            await sendNow(self, conv, x.text, thread);
+          } catch (e) {
+            log(
+              `collab chat: a scheduled message failed: ${e instanceof Error ? e.message : "error"}`,
+            );
+            deps.push({ conv: conv.id });
+          }
+        }
+      } finally {
+        ticking = false;
+      }
     },
 
     markRead({ conv }) {
