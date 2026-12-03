@@ -2676,7 +2676,8 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   // `pushBody` defaults to the desktop text; the approval notice passes one without the action.
   // `kind` lets a tap route somewhere (B2: "call" opens the phone's call screen).
   const notifyCollab = (body: string, pushBody: string = body, kind?: "call"): void => {
-    // Busy: calls still ring, everything else stays quiet (collab-status.ts).
+    // Busy / Do not disturb: calls are decided by collab-calls (Busy rings, DND declines);
+    // everything else stays quiet (collab-status.ts).
     if (kind !== "call" && statusRef?.quiet() === true) return;
     host.showNotification("Jarvis", body);
     if (!remoteAccess.pushSettings().enabled) return;

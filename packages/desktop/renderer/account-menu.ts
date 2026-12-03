@@ -1,8 +1,9 @@
-// Me, at the end of the top bar (design/collab/beta2/collab-settings.html): my avatar with my
-// status dot, and the account menu it opens — status (Available / Do Not Disturb), my device key,
-// Add person, Collaboration settings, View on GitHub and Sign out. Signed out, a "Sign in" chip
-// stands in its place. It replaces the old "Available" chip and owns the top bar's half of Do Not
-// Disturb: the same callSetDnd + DND_EVENT the Settings toggle uses.
+// Me, at the end of the top bar (design/collab/beta2/collab-settings.html, statuses.html): my
+// avatar with my status dot, and the account menu it opens — my status message, the statuses
+// (Available … Out of office), Set status message…, Reset status, my device key, Add person,
+// Collaboration settings, View on GitHub and Sign out. Signed out, a "Sign in" chip stands in its
+// place. Statuses go through status-ui.ts (status:set); Do not disturb is the same preference the
+// Settings switch flips, and status-ui announces DND_EVENT when it changes.
 //
 // Mount ONCE: on* pushes cannot be unsubscribed. The menu sits outside the topbar (which clips
 // overflow) and holds the hosted page off screen while open, since a native view paints over DOM.
@@ -12,8 +13,22 @@ import type { RendererApi } from "../src/ipc.js";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
 import { cleanText } from "./collab-text.js";
 import { avatar, bdi } from "./collab-ui.js";
-import { DND_EVENT, announceDnd } from "./dnd.js";
+import type { ChosenStatus } from "../src/core/collab-status.js";
+import { DND_EVENT } from "./dnd.js";
 import { holdMachineView } from "./machine-switcher.js";
+import { openStatusDialog } from "./status-dialog.js";
+import {
+  choiceLabel,
+  initStatusStore,
+  messageText,
+  myStatus,
+  onStatusChange,
+  paintDot,
+  refreshStatus,
+  setStatus,
+  statusIcon,
+  statusLabel,
+} from "./status-ui.js";
 import { setHostedOverlay } from "./views.js";
 
 type Api = Pick<
@@ -21,13 +36,24 @@ type Api = Pick<
   | "collabStatus"
   | "collabSignIn"
   | "collabSignOut"
-  | "callStatus"
-  | "callSetDnd"
   | "onCollab"
-  | "onCall"
   | "plansOpenLink"
   | "collabMyAvatar"
+  | "statusGet"
+  | "statusSet"
+  | "onStatus"
 >;
+
+/** The menu's statuses, in the design's order, with their hints. */
+const MENU_STATUSES: readonly ChosenStatus[] = [
+  "available",
+  "busy",
+  "dnd",
+  "brb",
+  "away",
+  "offline",
+  "ooo",
+];
 
 export type AccountMenuOptions = {
   /** Opens the existing Add person dialog. */
@@ -77,8 +103,13 @@ export function mountAccountMenu(api: Api, opts: AccountMenuOptions): AccountMen
   const verified = $("account-verified");
   const fpEl = $("account-fp");
   const copyBtn = $("account-copy-key");
-  const available = $("account-available");
-  const dndItem = $("account-dnd");
+  const group = $("account-status-group");
+  const msgChip = $("account-msg");
+  const msgText = $("account-msg-text");
+  const msgClear = $("account-msg-clear");
+  const setMessage = $("account-set-message");
+  const resetStatus = $("account-reset-status");
+  const S = MESSAGES.statusUi(opts.language ?? PRIMARY_LANGUAGE);
   const addPerson = $("account-add-person");
   const settings = $("account-settings");
   const github = $("account-github");
@@ -86,7 +117,6 @@ export function mountAccountMenu(api: Api, opts: AccountMenuOptions): AccountMen
   const copyStatus = $("account-copy-status");
 
   let status: CollabStatus | undefined;
-  let dnd = false;
   let copiedTimer: ReturnType<typeof setTimeout> | undefined;
   /** My GitHub photo (a data: URL from main), and which avatarUrl it was asked for. */
   let photo: string | undefined;
@@ -99,9 +129,35 @@ export function mountAccountMenu(api: Api, opts: AccountMenuOptions): AccountMen
   };
   menu.setAttribute("aria-label", T.menu);
   setText("account-status-label", T.status);
-  setText("account-available-label", T.available);
-  setText("account-dnd-label", T.dnd);
-  setText("account-dnd-hint", T.dndHint);
+  setText("account-set-message-label", S.setMessage);
+  setText("account-reset-status-label", S.reset);
+  msgClear?.setAttribute("aria-label", S.clearMessage);
+  if (msgClear !== null) msgClear.title = S.clearMessage;
+  // The status rows: one menuitemradio each, its icon and its hint (Busy, Do not disturb).
+  const rows = new Map<ChosenStatus, HTMLButtonElement>();
+  for (const st of MENU_STATUSES) {
+    const row = document.createElement("button");
+    row.type = "button";
+    row.className = "account-mi";
+    row.id = `account-status-${st}`;
+    row.setAttribute("role", "menuitemradio");
+    row.setAttribute("aria-checked", "false");
+    row.tabIndex = -1;
+    const label = document.createElement("span");
+    label.textContent = choiceLabel(st);
+    row.append(statusIcon(st), label);
+    const hint = st === "busy" ? S.busyHint : st === "dnd" ? S.dndHint : undefined;
+    if (hint !== undefined) {
+      const k = document.createElement("span");
+      k.className = "account-k";
+      k.textContent = hint;
+      row.append(k);
+    }
+    row.append(checkIcon(14, 2.6, "account-check"));
+    row.addEventListener("click", () => pick(st));
+    rows.set(st, row);
+    group?.append(row);
+  }
   setText("account-key-label", T.deviceKey);
   setText("account-add-person-label", T.addPerson);
   setText("account-settings-label", T.settings);
@@ -119,7 +175,11 @@ export function mountAccountMenu(api: Api, opts: AccountMenuOptions): AccountMen
 
   const items = (): HTMLElement[] =>
     [...menu.querySelectorAll<HTMLElement>('[role^="menuitem"]')].filter(
-      (item) => !item.hidden && !(item as HTMLButtonElement).disabled,
+      (item) =>
+        !item.hidden &&
+        // The message chip's ✕ hides with its chip.
+        (item.parentElement?.closest("[hidden]") ?? menu) === menu &&
+        !(item as HTMLButtonElement).disabled,
     );
 
   const isOpen = (): boolean => !menu.hidden;
@@ -163,7 +223,14 @@ export function mountAccountMenu(api: Api, opts: AccountMenuOptions): AccountMen
     if (returnFocus && !button.hidden) button.focus();
   };
 
-  const statusLabel = (): string => (dnd ? T.dnd : T.available);
+  /** The shown status, said aloud ("Away, automatically, after 10 minutes idle"). */
+  const spokenStatus = (): string => {
+    const mine = myStatus();
+    if (mine === undefined) return S.available;
+    const auto =
+      mine.auto === "idle" ? `, ${S.autoIdle}` : mine.auto === "call" ? `, ${S.autoCall}` : "";
+    return `${statusLabel(mine.shown)}${auto}`;
+  };
 
   const render = (): void => {
     const s = status;
@@ -171,9 +238,14 @@ export function mountAccountMenu(api: Api, opts: AccountMenuOptions): AccountMen
     button.hidden = !signedIn;
     // Nothing until the first answer: a chip that flips to an avatar a moment later is noise.
     chip.hidden = s === undefined || signedIn;
-    dot?.classList.toggle("account-dot--dnd", dnd);
-    available?.setAttribute("aria-checked", String(!dnd));
-    dndItem?.setAttribute("aria-checked", String(dnd));
+    const mine = myStatus();
+    if (dot !== null) paintDot(dot, mine?.shown ?? "available", "account-dot");
+    for (const [st, row] of rows) {
+      row.setAttribute("aria-checked", String((mine?.chosen ?? "available") === st));
+    }
+    const msg = messageText(mine?.message);
+    if (msgChip !== null) msgChip.hidden = msg === "";
+    if (msgText !== null) msgText.textContent = msg;
     if (s?.state !== "signed-in") {
       close(false);
       button.removeAttribute("title");
@@ -185,7 +257,7 @@ export function mountAccountMenu(api: Api, opts: AccountMenuOptions): AccountMen
       withPhoto(avatar(login, display === "" ? {} : { name: display }), photo);
     avatarSlot?.replaceChildren(art());
     menuAvatar?.replaceChildren(art());
-    button.setAttribute("aria-label", T.button(login, statusLabel()));
+    button.setAttribute("aria-label", T.button(login, spokenStatus()));
     if (name !== null) name.replaceChildren(bdi(display === "" ? `@${login}` : display));
     loginEl?.replaceChildren(bdi(`@${login}`));
     if (loginEl !== null) loginEl.hidden = display === "";
@@ -225,22 +297,16 @@ export function mountAccountMenu(api: Api, opts: AccountMenuOptions): AccountMen
       .catch(() => undefined);
   };
 
-  const setDnd = (on: boolean): void => {
-    if (on === dnd) return;
-    api
-      .callSetDnd({ on })
-      .then((s) => announceDnd(s.dnd))
-      .catch(() => undefined);
-  };
-
-  const readDnd = (): void => {
-    api
-      .callStatus()
-      .then((s) => {
-        dnd = s.dnd;
-        render();
-      })
-      .catch(() => undefined);
+  /** A status row: Out of office opens the dialog (its end date and reply); the others apply
+   *  at once and keep the menu open, so the check visibly moves. */
+  const pick = (st: ChosenStatus): void => {
+    if (st === "ooo") {
+      close(false);
+      openStatusDialog("ooo");
+      return;
+    }
+    if (myStatus()?.chosen === st) return;
+    setStatus({ status: st }).catch(() => undefined);
   };
 
   // --- the avatar and the chip ---
@@ -310,9 +376,20 @@ export function mountAccountMenu(api: Api, opts: AccountMenuOptions): AccountMen
   window.addEventListener("blur", () => close(false));
   window.addEventListener("resize", () => close(false));
 
-  // Picking a status keeps the menu open, so the check visibly moves.
-  available?.addEventListener("click", () => setDnd(false));
-  dndItem?.addEventListener("click", () => setDnd(true));
+  setMessage?.addEventListener("click", () => {
+    close(false);
+    openStatusDialog();
+  });
+  resetStatus?.addEventListener("click", () => {
+    setStatus({ reset: true }).catch(() => undefined);
+  });
+  msgClear?.addEventListener("click", () => {
+    const mine = myStatus();
+    if (mine === undefined) return;
+    setStatus({ status: mine.chosen, message: null, until: null }).catch(() => undefined);
+    // The chip goes; focus moves to the first status row.
+    focusItem(0);
+  });
   copyBtn?.addEventListener("click", () => {
     if (status?.state !== "signed-in") return;
     const done = (): void => {
@@ -350,21 +427,17 @@ export function mountAccountMenu(api: Api, opts: AccountMenuOptions): AccountMen
   });
 
   // --- state ---
-  // The Settings toggle and this menu share one state; either one announces a change.
-  document.addEventListener(DND_EVENT, (e) => {
-    dnd = (e as CustomEvent<boolean>).detail === true;
-    render();
-  });
+  // The Settings switch flips Do not disturb: read the status again (its push follows too).
+  document.addEventListener(DND_EVENT, () => refreshStatus());
+  initStatusStore(api);
+  onStatusChange(render);
   api.onCollab((update: CollabUpdate) => {
     if (!("state" in update)) return;
+    const was = status?.state;
     status = update;
+    if (was !== update.state) refreshStatus();
     loadPhoto();
     render();
-  });
-  // A call push carries no DND flag; re-read the status unless it is media plumbing. Pairing and
-  // signalling are media plumbing and arrive in bursts.
-  api.onCall((event) => {
-    if (event.type !== "pair" && event.type !== "signal") readDnd();
   });
 
   render();
@@ -376,7 +449,6 @@ export function mountAccountMenu(api: Api, opts: AccountMenuOptions): AccountMen
       render();
     })
     .catch(() => undefined);
-  readDnd();
 
   return { isOpen, close: () => close(false) };
 }
@@ -400,9 +472,10 @@ export function withPhoto(art: HTMLElement, photo: string | undefined): HTMLElem
   return art;
 }
 
-function checkIcon(size: number, stroke: number): SVGSVGElement {
+function checkIcon(size: number, stroke: number, className?: string): SVGSVGElement {
   const ns = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(ns, "svg");
+  if (className !== undefined) svg.setAttribute("class", className);
   svg.setAttribute("width", String(size));
   svg.setAttribute("height", String(size));
   svg.setAttribute("viewBox", "0 0 24 24");

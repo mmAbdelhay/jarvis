@@ -3,6 +3,7 @@
 // remote images, so there is never an <img>.
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
 import { formatAgo } from "./format.js";
+import { type StatusDisplay, statusDot } from "./status-ui.js";
 
 export type Presence = "online" | "offline" | "connecting";
 export type AvatarSize = "sm" | "md" | "lg";
@@ -41,12 +42,14 @@ export function presenceDot(state: Presence): HTMLElement {
 
 export function avatar(
   login: string,
-  opts: { name?: string; size?: AvatarSize; presence?: Presence } = {},
+  opts: { name?: string; size?: AvatarSize; presence?: Presence; status?: StatusDisplay } = {},
 ): HTMLElement {
   const el = document.createElement("span");
   el.className = `collab-av collab-av--${opts.size ?? "md"} collab-av--t${tintFor(login)}`;
   el.textContent = initialsOf(login, opts.name);
-  if (opts.presence !== undefined) el.append(presenceDot(opts.presence));
+  // A presence status (status-ui.ts) replaces the plain online/offline dot.
+  if (opts.status !== undefined) el.append(statusDot(opts.status));
+  else if (opts.presence !== undefined) el.append(presenceDot(opts.presence));
   return el;
 }
 

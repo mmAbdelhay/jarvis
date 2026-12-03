@@ -46,6 +46,7 @@ import { openCollabSettings, renderCollabSettings } from "./collab-settings.js";
 import { mountHostKeys } from "./host-key.js";
 import { mountCollabTopbar } from "./collab-topbar.js";
 import { mountAccountMenu } from "./account-menu.js";
+import { initStatusStore } from "./status-ui.js";
 import { mountAddPerson } from "./add-person.js";
 import { type Inbox, mountInbox, wireInboxChord } from "./inbox-view.js";
 import { mountPeopleView } from "./people-view.js";
@@ -517,6 +518,12 @@ function wireNav(): void {
       });
     } catch (error) {
       console.error(`add person did not initialise: ${String(error)}`);
+    }
+    try {
+      // Presence statuses: one store every collab view reads (status-ui.ts).
+      initStatusStore(window.jarvis);
+    } catch (error) {
+      console.error(`statuses did not initialise: ${String(error)}`);
     }
     try {
       mountCollabTopbar(window.jarvis, { onInbox: () => inbox?.toggle() });

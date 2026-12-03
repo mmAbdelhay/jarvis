@@ -99,12 +99,14 @@
         <div id="account-verified" class="account-verified"></div>
       </div>
     </div>
+    <div id="account-msg" class="account-msgchip" role="none" hidden><span id="account-msg-text" class="account-msg-text"></span><button id="account-msg-clear" class="account-msg-x" type="button" role="menuitem" tabindex="-1" aria-label="Clear status message">✕</button></div>
     <hr class="account-sep" role="none" />
     <div id="account-status-label" class="account-lbl" role="none">Status</div>
-    <fieldset class="account-group" aria-labelledby="account-status-label">
-    <button id="account-available" class="account-mi" type="button" role="menuitemradio" aria-checked="true" tabindex="-1"><span class="account-sd account-sd--available" aria-hidden="true"></span><span id="account-available-label">Available</span><svg class="account-check" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><path d="M5 12l5 5L20 7"></path></svg></button>
-    <button id="account-dnd" class="account-mi" type="button" role="menuitemradio" aria-checked="false" tabindex="-1"><span class="account-sd account-sd--dnd" aria-hidden="true"></span><span id="account-dnd-label">Do Not Disturb</span><span id="account-dnd-hint" class="account-k">no ringing</span><svg class="account-check" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><path d="M5 12l5 5L20 7"></path></svg></button>
-    </fieldset>
+    <!-- The statuses (status-ui.ts icons), built by account-menu.ts as menuitemradio rows. -->
+    <fieldset id="account-status-group" class="account-group" aria-labelledby="account-status-label"></fieldset>
+    <hr class="account-sep" role="none" />
+    <button id="account-set-message" class="account-mi" type="button" role="menuitem" tabindex="-1"><span aria-hidden="true">✎</span><span id="account-set-message-label">Set status message…</span></button>
+    <button id="account-reset-status" class="account-mi account-mi--muted" type="button" role="menuitem" tabindex="-1"><span id="account-reset-status-label">Reset status</span></button>
     <hr class="account-sep" role="none" />
     <div id="account-key-label" class="account-lbl" role="none">Device key</div>
     <div class="account-fprow" role="none">

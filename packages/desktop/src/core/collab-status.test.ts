@@ -292,13 +292,17 @@ describe("the status service", () => {
     expect(t.svc.wire()).toEqual({ status: "offline" });
   });
 
-  it("Busy quiets notifications; others do not", () => {
+  it("Busy and Do not disturb quiet notifications; others do not", () => {
     const t = setup();
     expect(t.svc.quiet()).toBe(false);
     t.svc.set({ status: "busy" });
     expect(t.svc.quiet()).toBe(true);
     t.svc.set({ status: "dnd" });
-    expect(t.svc.quiet()).toBe(false);
+    expect(t.svc.quiet()).toBe(true);
+    for (const s of ["brb", "away", "offline", "ooo", "available"] as const) {
+      t.svc.set({ status: s });
+      expect(t.svc.quiet()).toBe(false);
+    }
   });
 
   it("reset clears status and message", () => {

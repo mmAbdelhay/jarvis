@@ -2145,6 +2145,75 @@ export const MESSAGES = {
       statusBar: ar ? "الحالة" : "Status",
     };
   },
+  // Presence statuses (status-ui.ts, status-dialog.ts; design/collab/beta2/statuses.html).
+  statusUi: (language: "ar" | "en") => {
+    const ar = language === "ar";
+    return {
+      available: ar ? "متاح" : "Available",
+      busy: ar ? "مشغول" : "Busy",
+      dnd: ar ? "عدم الإزعاج" : "Do not disturb",
+      brb: ar ? "سأعود قريبًا" : "Be right back",
+      away: ar ? "بالخارج" : "Away",
+      appearAway: ar ? "الظهور بالخارج" : "Appear away",
+      offline: ar ? "غير متصل" : "Offline",
+      appearOffline: ar ? "الظهور غير متصل" : "Appear offline",
+      ooo: ar ? "خارج المكتب" : "Out of office",
+      inCall: ar ? "في مكالمة" : "In a call",
+      online: ar ? "متصل" : "Online",
+      busyHint: ar ? "المكالمات ترنّ" : "calls still ring",
+      dndHint: ar ? "بلا رنين" : "no rings",
+      autoIdle: ar ? "تلقائيًا بعد ١٠ دقائق خمول" : "automatically, after 10 minutes idle",
+      autoCall: ar ? "تلقائيًا أثناء المكالمة" : "automatically, during a call",
+      setMessage: ar ? "تعيين رسالة الحالة…" : "Set status message…",
+      reset: ar ? "إعادة ضبط الحالة" : "Reset status",
+      clearMessage: ar ? "مسح رسالة الحالة" : "Clear status message",
+      /** "Out of office · 🌴 Back on Sunday" */
+      line: (status: string, message: string): string =>
+        message === "" ? status : `${status} · ${message}`,
+      // The dialog
+      dialogLabel: (status: string): string =>
+        ar ? `رسالة الحالة: ${status}` : `Status message: ${status}`,
+      message: ar ? "رسالة الحالة" : "Status message",
+      emoji: ar ? "رمز تعبيري" : "Emoji",
+      messagePlaceholder: ar ? "ما الذي تفعله؟" : "What's happening?",
+      clearAfter: ar ? "المسح بعد" : "Clear after",
+      endsAt: ar ? "ينتهي في" : "Ends",
+      hour: ar ? "ساعة" : "1 hour",
+      today: ar ? "اليوم" : "Today",
+      week: ar ? "هذا الأسبوع" : "This week",
+      pick: ar ? "اختيار تاريخ…" : "Pick a date…",
+      never: ar ? "أبدًا" : "Never",
+      pickLabel: ar ? "التاريخ والوقت" : "Date and time",
+      autoReply: ar ? "الرد التلقائي (اختياري)" : "Automatic reply (optional)",
+      autoReplyPlaceholder: ar
+        ? "أنا خارج المكتب حتى الأحد. للأمور العاجلة اسأل وكيلي."
+        : "I'm out until Sunday. For urgent things, ask my agent.",
+      autoReplySwitch: ar
+        ? "إرسال الرد مرة واحدة لكل شخص، فقط عندما يراسلني"
+        : "Send the reply once per person, only when they message me",
+      cancel: ar ? "إلغاء" : "Cancel",
+      save: ar ? "حفظ" : "Save",
+      tooLong: ar ? "الرسالة أطول من ١٠٠ حرف." : "The message is longer than 100 characters.",
+      badDate: ar ? "اختر وقتًا في المستقبل." : "Choose a time in the future.",
+      failed: ar ? "تعذّر حفظ الحالة." : "Couldn't save the status.",
+      // Out of office banner in a chat: "Muhammad is out of office until Sun 7 Dec".
+      oooBanner: (who: string, until: string | undefined): string =>
+        until === undefined
+          ? ar
+            ? `${who} خارج المكتب`
+            : `${who} is out of office`
+          : ar
+            ? `${who} خارج المكتب حتى ${until}`
+            : `${who} is out of office until ${until}`,
+      oooStillArrive: ar ? "الرسائل تصل كالمعتاد." : "Messages still arrive.",
+      // Settings → Collaboration → Availability
+      current: ar ? "حالتك" : "Your status",
+      change: ar ? "تغيير…" : "Change…",
+      dndShortcut: ar
+        ? "اختصار لحالة «عدم الإزعاج»: لا ترنّ المكالمات."
+        : "A shortcut for the Do not disturb status: calls don't ring.",
+    };
+  },
   // The Session view's empty state, before the agent has printed anything.
   // Distinct from "this session produced no output at all": a just-started
   // process routinely sits here for a second or two.

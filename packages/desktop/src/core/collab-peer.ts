@@ -714,6 +714,8 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
     if (s === lastPresence) return;
     lastPresence = s;
     deps.push({ presence: p });
+    // Statuses are listed for contacts shown online: theirs come and go with presence.
+    statusChanged();
   };
 
   /** Our home relay for the handshake and announcements: the one we listen on. */

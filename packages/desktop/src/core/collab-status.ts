@@ -295,7 +295,7 @@ export type StatusService = {
   refresh(): void;
   /** What contacts are told now. */
   wire(): ContactStatus;
-  /** Notifications other than calls stay quiet (Busy). */
+  /** Notifications other than calls stay quiet (Busy, Do not disturb). */
   quiet(): boolean;
   /** A chat conversation changed (chat:update `{conv}`): maybe the automatic reply. */
   chatChanged(conv: string): void;
@@ -444,7 +444,12 @@ export function createStatusService(deps: StatusServiceDeps): StatusService {
     },
     refresh,
     wire: () => wireOf(view()),
-    quiet: () => load().status === "busy",
+    // Busy and Do not disturb (whose Settings copy already promised "Messages still arrive
+    // quietly"); calls are decided elsewhere (Busy rings, DND declines).
+    quiet: () => {
+      const st = load().status;
+      return st === "busy" || st === "dnd";
+    },
     chatChanged(conv) {
       const s = load();
       if (s.status !== "ooo" || s.autoReply === undefined) return;

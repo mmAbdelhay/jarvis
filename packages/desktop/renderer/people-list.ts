@@ -6,6 +6,7 @@ import type { ChatSummary } from "../src/core/collab-chat.js";
 import { cleanText } from "./collab-text.js";
 import { icon } from "./collab-icons.js";
 import { avatar, badge, bdi } from "./collab-ui.js";
+import { contactDisplay, contactLine } from "./status-ui.js";
 import {
   type Ctx,
   T,
@@ -91,6 +92,9 @@ export function createList(ctx: Ctx): PeopleList {
     if (c.state === "blocked") return [T().blocked];
     // Presence is only online/offline: there is no last-seen time to show.
     if (!online(s, c.login)) return [T().offlineNever];
+    // A presence status: "Busy · In a meeting until 15:00" (status-ui.ts).
+    const line = contactLine(c.login, true);
+    if (line !== undefined) return [bdi(line)];
     const first = Object.keys(c.roles)[0];
     if (first === undefined) return [T().online];
     return [`${T().online} · ${T().on} `, el("span", "mono", cleanText(projectName(s, first), 40))];
@@ -124,7 +128,7 @@ export function createList(ctx: Ctx): PeopleList {
         const selected = s.selection?.kind === "direct" && s.selection.login === c.login;
         const row = rowShell(selected, () => ctx.select({ kind: "direct", login: c.login }));
         row.append(
-          avatar(c.login, { name: c.name, presence: online(s, c.login) ? "online" : "offline" }),
+          avatar(c.login, { name: c.name, status: contactDisplay(c.login, online(s, c.login)) }),
           rowText(bdi(displayName(c)), contactSub(c)),
         );
         const n = directConv(c)?.unread ?? 0;

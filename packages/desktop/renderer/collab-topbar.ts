@@ -7,6 +7,7 @@ import type { CollabUpdate } from "../src/core/collab-service.js";
 import type { RendererApi } from "../src/ipc.js";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
 import { avatar, setBadge } from "./collab-ui.js";
+import { contactDisplay, onStatusChange } from "./status-ui.js";
 import { inboxCount, nextInvitationExpiry } from "./inbox-count.js";
 
 type Api = Pick<
@@ -44,7 +45,9 @@ export function mountCollabTopbar(api: Api, opts: { onInbox: () => void }): void
     stack.replaceChildren();
     if (online.length === 0) return;
     for (const c of online.slice(0, MAX_AVATARS)) {
-      stack.append(avatar(c.login, { name: c.name, size: "sm" }));
+      stack.append(
+        avatar(c.login, { name: c.name, size: "sm", status: contactDisplay(c.login, true) }),
+      );
     }
     // The design's "2 online": the count of everyone online, beside the first three faces.
     const count = document.createElement("span");
@@ -70,6 +73,8 @@ export function mountCollabTopbar(api: Api, opts: { onInbox: () => void }): void
   };
 
   inbox?.addEventListener("click", opts.onInbox);
+  // A contact's status changed: the stack's dots follow.
+  onStatusChange(renderStack);
 
   api.onCollab((update: CollabUpdate) => {
     if ("contacts" in update) contacts = update.contacts;

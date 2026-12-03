@@ -15,6 +15,8 @@ import {
 } from "./account-menu.js";
 import { announceDnd } from "./dnd.js";
 import { MESSAGES } from "../src/messages.js";
+import { resetStatusDialog } from "./status-dialog.js";
+import { resetStatusStore } from "./status-ui.js";
 
 const html = readFileSync("packages/desktop/renderer/index.html", "utf8");
 const topbar = html.match(/<div class="topbar">[\s\S]*?\n {2}<\/div>/)?.[0] ?? "";
@@ -34,9 +36,43 @@ const SIGNED_IN = {
   rendezvous: "ready" as const,
 };
 
+type Mine = {
+  chosen: string;
+  shown: string;
+  auto?: string;
+  message?: { emoji?: string; text: string };
+  until?: number;
+  autoReply?: string;
+};
+
 function build(status: unknown = SIGNED_IN) {
-  const handlers: { collab?: (u: unknown) => void; call?: (e: unknown) => void } = {};
+  const handlers: {
+    collab?: (u: unknown) => void;
+    call?: (e: unknown) => void;
+    status?: (u: unknown) => void;
+  } = {};
+  // A stand-in for the core's status service: what status:get answers, status:set changes.
+  const fake: { mine: Mine } = { mine: { chosen: "available", shown: "available" } };
+  const snap = () => ({ mine: { ...fake.mine }, contacts: {} });
   const api = {
+    statusGet: vi.fn(async () => snap()),
+    statusSet: vi.fn(async (input: Record<string, unknown>) => {
+      if (input["reset"] === true) fake.mine = { chosen: "available", shown: "available" };
+      else {
+        const next: Mine = { ...fake.mine, chosen: String(input["status"]) };
+        next.shown = next.chosen;
+        delete next.auto;
+        if (input["message"] === null) delete next.message;
+        else if (input["message"] !== undefined) next.message = input["message"] as Mine["message"];
+        if (input["until"] === null) delete next.until;
+        else if (typeof input["until"] === "number") next.until = input["until"];
+        fake.mine = next;
+      }
+      return snap();
+    }),
+    onStatus: vi.fn((cb: (u: unknown) => void) => {
+      handlers.status = cb;
+    }),
     collabStatus: vi.fn(async () => status),
     collabSignIn: vi.fn(async () => ({
       state: "signing-in",
@@ -56,7 +92,7 @@ function build(status: unknown = SIGNED_IN) {
     collabMyAvatar: vi.fn(async (): Promise<string | undefined> => undefined),
   };
   const opts = { onAddPerson: vi.fn(), onOpenSettings: vi.fn(), language: "en" as const };
-  return { api, handlers, opts };
+  return { api, handlers, opts, fake, snap };
 }
 
 const $ = (id: string): HTMLElement => document.getElementById(id) as HTMLElement;
@@ -70,6 +106,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  resetStatusDialog();
+  resetStatusStore();
   document.body.innerHTML = "";
 });
 
@@ -119,7 +157,7 @@ describe("the avatar and the Sign in chip", () => {
     expect($("signin-chip").hidden).toBe(true);
     expect($("account-avatar").textContent).toBe("A");
     expect($("account-button").getAttribute("aria-label")).toBe("@alice, Available. Account menu");
-    expect($("account-dot").classList.contains("account-dot--dnd")).toBe(false);
+    expect($("account-dot").classList.contains("status-ic--available")).toBe(true);
   });
 
   it("signed out: the Sign in chip opens Collaboration settings and starts sign-in", async () => {
@@ -168,7 +206,7 @@ describe("the account menu", () => {
     expect($("account-menu").hidden).toBe(false);
     expect($("account-button").getAttribute("aria-expanded")).toBe("true");
     expect(holds.calls).toEqual([[ACCOUNT_MENU_HOLD, true]]);
-    expect(document.activeElement?.id).toBe("account-available");
+    expect(document.activeElement?.id).toBe("account-status-available");
   });
 
   it("shows who I am, verified, and my key shortened in <bdi> with the whole key in its title", async () => {
@@ -194,13 +232,19 @@ describe("the account menu", () => {
     $("account-button").click();
     const menu = $("account-menu");
     key(menu, "ArrowDown");
-    expect(document.activeElement?.id).toBe("account-dnd");
+    expect(document.activeElement?.id).toBe("account-status-busy");
+    for (let i = 0; i < 5; i++) key(menu, "ArrowDown");
+    expect(document.activeElement?.id).toBe("account-status-ooo");
+    key(menu, "ArrowDown");
+    expect(document.activeElement?.id).toBe("account-set-message");
+    key(menu, "ArrowDown");
+    expect(document.activeElement?.id).toBe("account-reset-status");
     key(menu, "ArrowDown");
     expect(document.activeElement?.id).toBe("account-copy-key");
     key(menu, "End");
     expect(document.activeElement?.id).toBe("account-sign-out");
     key(menu, "ArrowDown");
-    expect(document.activeElement?.id).toBe("account-available");
+    expect(document.activeElement?.id).toBe("account-status-available");
     key(menu, "ArrowUp");
     expect(document.activeElement?.id).toBe("account-sign-out");
     key(menu, "Escape");
@@ -297,31 +341,192 @@ describe("the account menu", () => {
   });
 
   it("groups the status radios under their label", async () => {
-    const group = $("account-available").parentElement as HTMLElement;
+    await mounted();
+    const group = $("account-status-available").parentElement as HTMLElement;
     // A fieldset: the group role, natively.
     expect(group.tagName).toBe("FIELDSET");
     expect(group.getAttribute("aria-labelledby")).toBe("account-status-label");
-    expect(group.contains($("account-dnd"))).toBe(true);
+    const rows = [...group.querySelectorAll('[role="menuitemradio"]')];
+    expect(rows.map((r) => r.id)).toEqual([
+      "account-status-available",
+      "account-status-busy",
+      "account-status-dnd",
+      "account-status-brb",
+      "account-status-away",
+      "account-status-offline",
+      "account-status-ooo",
+    ]);
+    expect(rows.map((r) => r.textContent)).toEqual([
+      "Available",
+      "Busycalls still ring",
+      "Do not disturbno rings",
+      "Be right back",
+      "Appear away",
+      "Appear offline",
+      "Out of office",
+    ]);
+    // Each row's icon is the design's: green check, red, red minus, amber clocks, grey ✕, purple →.
+    expect(
+      rows.map((r) =>
+        r.querySelector(".status-ic")?.className.replace("status-ic status-ic--", ""),
+      ),
+    ).toEqual(["available", "busy", "dnd", "brb", "away", "offline", "ooo"]);
+    expect($("account-status-busy").querySelector(".status-ic svg")).toBeNull();
+    expect($("account-status-available").getAttribute("aria-checked")).toBe("true");
+  });
+});
+
+describe("statuses from the menu", () => {
+  async function mounted(mine?: Mine) {
+    const built = build();
+    if (mine !== undefined) built.fake.mine = mine;
+    mountAccountMenu(built.api as never, built.opts);
+    await flush();
+    return built;
+  }
+
+  it("a status applies at once and the check moves; the menu stays open", async () => {
+    const { api } = await mounted();
+    $("account-button").click();
+    $("account-status-brb").click();
+    await flush();
+    expect(api.statusSet).toHaveBeenCalledWith({ status: "brb" });
+    expect($("account-status-brb").getAttribute("aria-checked")).toBe("true");
+    expect($("account-status-available").getAttribute("aria-checked")).toBe("false");
+    expect($("account-dot").classList.contains("status-ic--brb")).toBe(true);
+    expect($("account-button").getAttribute("aria-label")).toBe(
+      "@alice, Be right back. Account menu",
+    );
+    expect($("account-menu").hidden).toBe(false);
+  });
+
+  it("says when Away is automatic", async () => {
+    await mounted({ chosen: "available", shown: "away", auto: "idle" });
+    expect($("account-button").getAttribute("aria-label")).toBe(
+      "@alice, Away, automatically, after 10 minutes idle. Account menu",
+    );
+    expect($("account-dot").classList.contains("status-ic--away")).toBe(true);
+    expect($("account-status-available").getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("follows a status push (In a call)", async () => {
+    const { handlers } = await mounted();
+    handlers.status?.({
+      mine: { chosen: "available", shown: "in-call", auto: "call" },
+      contacts: {},
+    });
+    expect($("account-dot").classList.contains("status-ic--in-call")).toBe(true);
+    expect($("account-button").getAttribute("aria-label")).toContain("In a call");
+  });
+
+  it("shows my message in a chip; its ✕ clears it", async () => {
+    const { api } = await mounted({
+      chosen: "busy",
+      shown: "busy",
+      message: { emoji: "📅", text: "In a meeting" },
+      until: Date.now() + 60_000,
+    });
+    $("account-button").click();
+    expect($("account-msg").hidden).toBe(false);
+    expect($("account-msg-text").textContent).toBe("📅 In a meeting");
+    expect($("account-msg-clear").getAttribute("aria-label")).toBe("Clear status message");
+    $("account-msg-clear").click();
+    await flush();
+    expect(api.statusSet).toHaveBeenCalledWith({ status: "busy", message: null, until: null });
+    expect($("account-msg").hidden).toBe(true);
+  });
+
+  it("Reset status goes back to Available with no message", async () => {
+    const { api } = await mounted({ chosen: "ooo", shown: "ooo", message: { text: "Away" } });
+    $("account-button").click();
+    $("account-reset-status").click();
+    await flush();
+    expect(api.statusSet).toHaveBeenCalledWith({ reset: true });
+    expect($("account-status-available").getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("Out of office opens the dialog with the automatic reply; Save sends it all", async () => {
+    const { api } = await mounted();
+    $("account-button").click();
+    $("account-status-ooo").click();
+    expect($("account-menu").hidden).toBe(true);
+    expect(api.statusSet).not.toHaveBeenCalled();
+    const dlg = document.querySelector('[role="dialog"]') as HTMLElement;
+    expect(dlg).not.toBeNull();
+    expect(dlg.querySelector(".status-dlg-h")?.textContent).toBe("Out of office");
+    expect(($("status-dlg-reply").closest(".status-f") as HTMLElement).hidden).toBe(false);
+    expect(document.activeElement?.id).toBe("status-dlg-text");
+    (dlg.querySelector(".status-emoji") as HTMLInputElement).value = "🌴";
+    ($("status-dlg-text") as HTMLInputElement).value = "Back on Sunday";
+    $("status-dlg-switch").click();
+    expect($("status-dlg-switch").getAttribute("aria-checked")).toBe("true");
+    ($("status-dlg-reply") as HTMLTextAreaElement).value = "I'm out until Sunday.";
+    const never = [...dlg.querySelectorAll<HTMLElement>('[role="radio"]')].find(
+      (b) => b.textContent === "Never",
+    );
+    never?.click();
+    (dlg.querySelector(".status-btn--primary") as HTMLButtonElement).click();
+    await flush();
+    expect(api.statusSet).toHaveBeenCalledWith({
+      status: "ooo",
+      message: { emoji: "🌴", text: "Back on Sunday" },
+      until: null,
+      autoReply: "I'm out until Sunday.",
+    });
+    expect((dlg.parentElement as HTMLElement).hidden).toBe(true);
+  });
+
+  it("Set status message… keeps my status and has no automatic reply", async () => {
+    const { api } = await mounted({ chosen: "busy", shown: "busy" });
+    $("account-button").click();
+    $("account-set-message").click();
+    const dlg = document.querySelector('[role="dialog"]') as HTMLElement;
+    expect(dlg.querySelector(".status-dlg-h")?.textContent).toBe("Busy");
+    expect(($("status-dlg-reply").closest(".status-f") as HTMLElement).hidden).toBe(true);
+    ($("status-dlg-text") as HTMLInputElement).value = "In a meeting";
+    const hour = [...dlg.querySelectorAll<HTMLElement>('[role="radio"]')].find(
+      (b) => b.textContent === "1 hour",
+    );
+    hour?.click();
+    expect(hour?.getAttribute("aria-checked")).toBe("true");
+    const before = Date.now();
+    (dlg.querySelector(".status-btn--primary") as HTMLButtonElement).click();
+    await flush();
+    const sent = api.statusSet.mock.calls.at(-1)?.[0] as Record<string, unknown>;
+    expect(sent["status"]).toBe("busy");
+    expect(sent["message"]).toEqual({ text: "In a meeting" });
+    expect(sent["until"]).toBeGreaterThanOrEqual(before + 3_600_000 - 5);
+    expect("autoReply" in sent).toBe(false);
+  });
+
+  it("the dialog's Cancel and Esc change nothing", async () => {
+    const { api } = await mounted();
+    $("account-button").click();
+    $("account-set-message").click();
+    const dlg = document.querySelector('[role="dialog"]') as HTMLElement;
+    key(dlg, "Escape");
+    expect((dlg.parentElement as HTMLElement).hidden).toBe(true);
+    expect(api.statusSet).not.toHaveBeenCalled();
   });
 });
 
 describe("Do Not Disturb from the menu", () => {
-  it("uses the same setting as Settings: callSetDnd, then the shared announcement", async () => {
+  it("the Do not disturb status is the Settings setting: the shared announcement follows", async () => {
     const { api, opts } = build();
     mountAccountMenu(api as never, opts);
     await flush();
     const heard: boolean[] = [];
     document.addEventListener("jarvis:dnd", (e) => heard.push((e as CustomEvent<boolean>).detail));
     $("account-button").click();
-    $("account-dnd").click();
+    $("account-status-dnd").click();
     await flush();
-    expect(api.callSetDnd).toHaveBeenCalledWith({ on: true });
+    expect(api.statusSet).toHaveBeenCalledWith({ status: "dnd" });
     expect(heard).toEqual([true]);
-    expect($("account-dnd").getAttribute("aria-checked")).toBe("true");
-    expect($("account-available").getAttribute("aria-checked")).toBe("false");
-    expect($("account-dot").classList.contains("account-dot--dnd")).toBe(true);
+    expect($("account-status-dnd").getAttribute("aria-checked")).toBe("true");
+    expect($("account-status-available").getAttribute("aria-checked")).toBe("false");
+    expect($("account-dot").classList.contains("status-ic--dnd")).toBe(true);
     expect($("account-button").getAttribute("aria-label")).toBe(
-      "@alice, Do Not Disturb. Account menu",
+      "@alice, Do not disturb. Account menu",
     );
     // Picking a status keeps the menu open.
     expect($("account-menu").hidden).toBe(false);
@@ -332,23 +537,19 @@ describe("Do Not Disturb from the menu", () => {
     mountAccountMenu(api as never, opts);
     await flush();
     $("account-button").click();
-    $("account-available").click();
-    expect(api.callSetDnd).not.toHaveBeenCalled();
+    $("account-status-available").click();
+    expect(api.statusSet).not.toHaveBeenCalled();
   });
 
-  it("follows the Settings toggle and re-reads after a call push", async () => {
-    const { api, handlers, opts } = build();
+  it("follows the Settings toggle: it re-reads the status", async () => {
+    const { api, fake, opts } = build();
     mountAccountMenu(api as never, opts);
     await flush();
+    fake.mine = { chosen: "dnd", shown: "dnd" };
     announceDnd(true);
-    expect($("account-dot").classList.contains("account-dot--dnd")).toBe(true);
-    handlers.call?.({ type: "ended" });
     await flush();
-    expect($("account-dot").classList.contains("account-dot--dnd")).toBe(false);
-    const reads = api.callStatus.mock.calls.length;
-    handlers.call?.({ type: "signal" });
-    await flush();
-    expect(api.callStatus.mock.calls.length).toBe(reads);
+    expect($("account-dot").classList.contains("status-ic--dnd")).toBe(true);
+    expect(api.callSetDnd).not.toHaveBeenCalled();
   });
 });
 

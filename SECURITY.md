@@ -611,6 +611,37 @@ rendezvous. What is checked and what is exposed:
   (`call:armMedia`, `call:screenSources`, `call:pickScreen`) are never a
   phone's.
 
+### Presence statuses
+
+Your status (Available, Busy, Do not disturb, Be right back, Away, Out of office,
+In a call) and your status message (an emoji and up to 100 characters, and when
+it clears) are sent **to active contacts only**, as a `status` frame on the
+contact's encrypted PeerLink (`ctl` label). Nothing about your status is
+published to GitHub or sent to the rendezvous, a pending contact, a blocked
+one or a stranger.
+
+- **Appear offline** sends contacts a bare "offline" with no message. A
+  contact on an older Jarvis (which does not understand status frames) gets no
+  answer to its pings instead, so it shows you offline too. Messages, files,
+  calls and rooms keep working.
+- **The automatic reply text never leaves your laptop as part of your status.**
+  It is sent only as an ordinary signed chat message, once per person per
+  out-of-office period, to an active contact who messaged you during it; never
+  to a non-contact and never in answer to another automatic reply. Who got it
+  is stored in `collab.db` (call preferences) for that period.
+- **What a contact sends is untrusted**: a status frame is parsed strictly
+  (known fields only, a known status, at most 1 KiB, the message at most 100
+  characters with control and bidi characters removed, the emoji slot holding
+  no letters or digits), accepted only from an active contact, kept in memory
+  only while their link is up, and its "clear after" is checked on your own
+  clock. It is shown as text only.
+- **Idle**: the desktop app reads the system idle time (Electron
+  `powerMonitor`) every 30 s and passes only that number to the core
+  (`status:activity`, desktop-only); it is never sent to contacts, only the
+  resulting "Away".
+- **Desktop only**: `status:get`, `status:set` and `status:activity` are never a
+  phone's, and `status:update` is not forwarded to phones.
+
 ## What a paired phone can do with collaboration
 
 A paired phone acts through its laptop over the existing bridge, and only

@@ -10,6 +10,8 @@ import type { CollabStatus, CollabUpdate } from "../src/core/collab-service.js";
 import type { DiscoveryEvent, DiscoveryStatus } from "../src/core/collab-discovery.js";
 import { openCollabSettings, renderCollabSettings } from "./collab-settings.js";
 import { DND_EVENT, announceDnd } from "./dnd.js";
+import { initStatusStore, resetStatusStore } from "./status-ui.js";
+import { resetStatusDialog } from "./status-dialog.js";
 
 type Api = Parameters<typeof renderCollabSettings>[1];
 
@@ -783,6 +785,31 @@ describe("Settings → Collaboration: availability, blocked, advanced", () => {
     expect($("#settings-collab-dnd").getAttribute("aria-checked")).toBe("false");
     announceDnd(true);
     expect($("#settings-collab-dnd").getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("shows my status and opens the status dialog; DND stays its shortcut", async () => {
+    let push: ((u: unknown) => void) | undefined;
+    initStatusStore({
+      statusGet: vi.fn(async () => ({
+        mine: { chosen: "busy", shown: "busy", message: { text: "In a meeting" } },
+        contacts: {},
+      })),
+      statusSet: vi.fn(),
+      onStatus: vi.fn((cb: (u: unknown) => void) => {
+        push = cb;
+      }),
+    } as never);
+    await flush();
+    await mount(signedIn);
+    expect(root.querySelector(".cs-status-now")?.textContent).toBe("Busy · In a meeting");
+    push?.({ mine: { chosen: "ooo", shown: "ooo" }, contacts: {} });
+    expect(root.querySelector(".cs-status-now")?.textContent).toBe("Out of office");
+    $("#settings-collab-status").click();
+    const dlg = document.querySelector('[role="dialog"]') as HTMLElement;
+    expect(dlg.querySelector(".status-dlg-h")?.textContent).toBe("Out of office");
+    expect($("#settings-collab-dnd").getAttribute("role")).toBe("switch");
+    resetStatusDialog();
+    resetStatusStore();
   });
 
   it("blocked people with Unblock; empty when none", async () => {

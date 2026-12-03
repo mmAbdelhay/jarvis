@@ -22,8 +22,8 @@ advanced.
 
 | What | Where |
 |---|---|
-| Sign in, how people reach you, device key, Do Not Disturb, blocked list | **Settings → Collaboration** |
-| Your status, copying your device key, Add person, Sign out | the avatar menu (your GitHub photo) at the right of the top bar |
+| Sign in, how people reach you, device key, your status and Do Not Disturb, blocked list | **Settings → Collaboration** |
+| Your status and status message, copying your device key, Add person, Sign out | the avatar menu (your GitHub photo) at the right of the top bar |
 | Contacts, chat, files, calls, roles, Remove / Block / Unblock | **People** (top route) |
 | Your GitHub followers and following who are on Jarvis, invite link, pasting someone's link | **People → Add person** (tabs **From GitHub** and **Invite link**) |
 | "Let people find me on GitHub" | **Settings → Collaboration → Your identity** |
@@ -64,10 +64,57 @@ contacts as pending and sends them a request (see Rendezvous below); they
 become active once the other person approves in their Inbox. You must be signed
 in to add someone.
 
+### Your status
+
+Your status is in the avatar menu (the dot on your photo at the right of the top
+bar shows it):
+
+| Status | Icon | What it does |
+|---|---|---|
+| **Available** | green ✓ | Calls ring, notifications show. |
+| **Busy** | red | Calls still ring; other notifications (messages, files, requests) stay quiet. |
+| **Do not disturb** | red – | Calls don't ring (the caller sees you're unavailable and you get a missed call); notifications stay quiet. |
+| **Be right back** | amber clock | A label only. |
+| **Appear away** | amber clock | A label only. |
+| **Appear offline** | grey ✕ | Contacts see you offline; you still get everything (messages, files, calls, room access keep working). |
+| **Out of office** | purple → | With an end date, a message and an optional automatic reply (below). |
+
+Jarvis also changes what contacts see on its own, without changing your choice:
+
+- **Away** after 10 minutes without keyboard or mouse activity, and back to
+  Available as soon as you return. This only happens when you chose Available.
+  (The idle time comes from the desktop app; a daemon with no app open never
+  marks you away.)
+- **In a call** while a call is connected (not over Do not disturb, Out of
+  office or Appear offline).
+
+**Set status message…** opens a small window: an emoji and up to 100 characters
+("📅 In a meeting until 15:00"), and **Clear after**: 1 hour, Today, This week,
+a date and time you pick, or Never. When that time comes, your status goes back
+to Available and the message clears. **Reset status** does the same at once;
+the ✕ on the message in the menu clears only the message.
+
+Choosing **Out of office** opens the same window with an end date (**Ends**) and
+an **Automatic reply**. With the switch on, each contact who messages you while
+you're out gets that reply once (it starts with "[Automatic reply]"). It is not
+sent again to the same person during the same absence (even after a restart),
+never to someone who is not an active contact, and never in answer to another
+automatic reply. Starting a new absence starts over.
+
+Contacts see your status and message under your name in People, in the chat
+header, on your profile and in the top bar's online stack, and out of office
+also shows as a banner at the top of a chat with you ("Muhammad is out of
+office until Sun 7 Dec — “Back on Sunday”. Messages still arrive."). A contact
+on an older Jarvis sees you as plain online or offline (Appear offline also
+shows them offline), and you see them the same way. Your status is kept across
+restarts.
+
 ### Do Not Disturb and blocking
 
-Do Not Disturb is the status (Available or Do Not Disturb) in the avatar menu
-and a switch in Settings → Collaboration; they are the same setting. Blocked people are listed in Settings
+Do Not Disturb is a status in the avatar menu and a switch in Settings →
+Collaboration (Availability, which also shows your current status and a
+**Change…** button for the status window); the switch is a shortcut for the Do
+not disturb status, and both are the same setting. Blocked people are listed in Settings
 → Collaboration with **Unblock**, and in their People profile. Unblocking a
 contact that was active returns them to active; one blocked while pending is
 removed and must invite you again. Unblock does not restore their room access:

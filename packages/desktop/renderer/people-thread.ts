@@ -8,6 +8,7 @@ import { PRIMARY_LANGUAGE } from "../src/messages.js";
 import { REASONS, cleanText, formatSize } from "./collab-text.js";
 import { icon } from "./collab-icons.js";
 import { avatar, bdi } from "./collab-ui.js";
+import { contactDisplay, contactLine, renderOooBanner } from "./status-ui.js";
 import {
   type Ctx,
   T,
@@ -82,7 +83,10 @@ export function createThread(ctx: Ctx): PeopleThread {
   const sendBtn = btn("", () => sendText(), "people-btn people-btn--pri");
   sendBtn.append(icon("send", 15), T().send);
   composer.append(attach, snippet, input, hint, sendBtn);
-  root.append(head, thread, popHost, errorSlot, offlineNote, composer);
+  // Out of office: a banner at the top of the chat with that person (status-ui.ts).
+  const oooBanner = el("div", "status-ooo-banner");
+  oooBanner.hidden = true;
+  root.append(head, oooBanner, thread, popHost, errorSlot, offlineNote, composer);
 
   let pop: Pop | undefined;
   let lastKey = "";
@@ -331,6 +335,7 @@ export function createThread(ctx: Ctx): PeopleThread {
 
   const renderHead = (): void => {
     head.replaceChildren();
+    oooBanner.hidden = true;
     const sel = s.selection;
     if (sel === undefined) return;
     if (sel.kind === "direct") {
@@ -345,12 +350,15 @@ export function createThread(ctx: Ctx): PeopleThread {
         t.append(" ", handle);
       }
       const sub = el("div", "people-head-sub");
+      const line = contactLine(c.login, online(s, c.login));
+      if (line !== undefined) sub.append(bdi(line), " · ");
       sub.append(...roleLine(c));
       text.append(t, sub);
       head.append(
-        avatar(c.login, { name: c.name, presence: online(s, c.login) ? "online" : "offline" }),
+        avatar(c.login, { name: c.name, status: contactDisplay(c.login, online(s, c.login)) }),
         text,
       );
+      renderOooBanner(oooBanner, c.login, displayName(c), online(s, c.login));
       if (c.state === "active") {
         const on = online(s, c.login);
         const off = T().callOff(isolate(at(c.displayLogin)));
@@ -583,6 +591,7 @@ export function createThread(ctx: Ctx): PeopleThread {
       renderThread();
     } else {
       head.replaceChildren();
+      oooBanner.hidden = true;
       thread.replaceChildren(el("div", "people-note", T().pickConversation));
       lastKey = "";
       lastCount = 0;
