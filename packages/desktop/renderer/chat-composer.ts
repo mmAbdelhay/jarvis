@@ -7,7 +7,8 @@
 // typed is exactly what is sent and stored.
 import type { GifResult } from "../src/core/giphy.js";
 import { type Format, applyFormat, gifLine, mentionQuery, slashQuery } from "./chat-markup.js";
-import { createEmojiPicker } from "./chat-emoji-picker.js";
+import { createEmojiPicker, noteEmojiUse } from "./chat-emoji-picker.js";
+import { replaceShortcodes, searchShortcodes } from "./emoji-data.js";
 import { avatar, bdi } from "./collab-ui.js";
 import { type PeopleApi, T, el, isolate } from "./people-shared.js";
 
@@ -188,7 +189,7 @@ export function createComposer(o: ComposerOpts): Composer {
   });
 
   // ---- popovers ------------------------------------------------------------------------------
-  type PopKind = "emoji" | "gif" | "mention" | "slash" | "later";
+  type PopKind = "emoji" | "gif" | "mention" | "slash" | "later" | "shortcode";
   let pop: { kind: PopKind; el: HTMLElement; keys?: (e: KeyboardEvent) => boolean } | undefined;
   const closePop = (refocus = true): void => {
     if (pop === undefined) return;
@@ -312,6 +313,37 @@ export function createComposer(o: ComposerOpts): Composer {
         const at = mentionQuery(input.value, input.selectionStart);
         if (at === undefined) return;
         input.setRangeText(`@${m.login} `, at.at, input.selectionStart, "end");
+        closePop();
+        render();
+      },
+    );
+  };
+
+  // :shortcodes, Slack-style: ":" and two letters suggest emoji.
+  const SHORTCODE_TYPED = /(^|[\s([{])(:[a-z0-9_+-]{2,32})$/;
+  const shortcodePop = (): void => {
+    const m = SHORTCODE_TYPED.exec(input.value.slice(0, input.selectionStart).toLowerCase());
+    const found = m ? searchShortcodes((m[2] as string).slice(1)) : [];
+    if (m === null || found.length === 0) {
+      if (pop?.kind === "shortcode") closePop(false);
+      return;
+    }
+    const typed = m[2] as string;
+    listPop(
+      "shortcode",
+      "chat-mentionpop chat-codepop",
+      found.map((x) => {
+        const row = el("div");
+        row.append(
+          el("span", "chat-code-emoji", x.emoji),
+          el("span", "chat-mrow-x", `:${x.code}:`),
+        );
+        return { value: x.emoji, row };
+      }),
+      (emoji) => {
+        const end = input.selectionStart;
+        input.setRangeText(emoji, end - typed.length, end, "end");
+        noteEmojiUse(emoji);
         closePop();
         render();
       },
@@ -546,7 +578,7 @@ export function createComposer(o: ComposerOpts): Composer {
     at.focus();
   };
   const scheduleText = (when: { sendAt?: number; whenOnline?: true }): void => {
-    const text = input.value;
+    const text = replaceShortcodes(input.value);
     if (text.trim() === "") return;
     input.value = "";
     grow();
@@ -806,7 +838,8 @@ export function createComposer(o: ComposerOpts): Composer {
   const COMMAND_RE = /^\/(call|share-view|propose|ask-agent|snippet)(?:\s+([\s\S]*))?$/;
   async function sendText(): Promise<void> {
     if (busy) return;
-    const text = input.value;
+    // :joy: and friends go out as the emoji (older peers and phones show them as typed).
+    const text = replaceShortcodes(input.value);
     if (text.trim() === "") return;
     const cmd = o.thread ? null : COMMAND_RE.exec(text.trim());
     if (cmd) {
@@ -853,6 +886,7 @@ export function createComposer(o: ComposerOpts): Composer {
     render();
     mentionPop();
     slashPop();
+    if (pop?.kind !== "mention" && pop?.kind !== "slash") shortcodePop();
     const now = Date.now();
     if (input.value.trim() !== "" && now - lastTyping >= TYPING_EVERY_MS) {
       lastTyping = now;

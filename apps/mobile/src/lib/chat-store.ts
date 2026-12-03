@@ -169,7 +169,8 @@ export function parseMessages(v: unknown): ChatMessage[] | undefined {
       id: m.id,
       from: m.from,
       at: m.at,
-      text: cleanText(m.text),
+      // A desktop file announcement ("📎 name [att:<sha256>]") reads as "📎 name" here.
+      text: cleanText(m.text).replace(/ \[att:[0-9a-f]{64}\]$/, ""),
       mine: m.mine,
       delivered: Array.isArray(m.delivered) ? m.delivered.filter(isLogin) : [],
       read: Array.isArray(m.read) ? m.read.filter(isLogin) : [],

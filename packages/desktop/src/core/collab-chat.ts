@@ -864,7 +864,14 @@ export function createChatService(deps: ChatDeps): ChatService {
           creator: c.creator,
           unread: store.unreadCount(c.id, self),
           ...(last
-            ? { last: { from: last.sender, at: last.at, text: last.text.slice(0, PREVIEW_MAX) } }
+            ? {
+                last: {
+                  from: last.sender,
+                  at: last.at,
+                  // The list's preview: plain, a GIF as "GIF", a file by its label.
+                  text: chatPreview(last.text).slice(0, PREVIEW_MAX),
+                },
+              }
             : {}),
           unreachable: c.members.filter((m) => m !== self && !activeContact(m)),
           cantReach:

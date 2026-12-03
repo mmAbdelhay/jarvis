@@ -21,7 +21,13 @@ import {
   createComposer,
 } from "./chat-composer.js";
 import { createEmojiPicker, noteEmojiUse } from "./chat-emoji-picker.js";
-import { parseGifLine, parseMarkup, plainText, renderMarkup } from "./chat-markup.js";
+import {
+  parseAttachmentLine,
+  parseGifLine,
+  parseMarkup,
+  plainText,
+  renderMarkup,
+} from "./chat-markup.js";
 import { REASONS, cleanText, formatSize } from "./collab-text.js";
 import { icon } from "./collab-icons.js";
 import { avatar, bdi } from "./collab-ui.js";
@@ -979,16 +985,59 @@ export function createThread(ctx: Ctx): PeopleThread {
   };
 
   /** The message's own content: a tombstone, a GIF, a lone code block, or formatted text. */
+  /** An attachment's message, linked to its transfer by the file's hash (one transfer each). */
+  let attachments = new Map<string, TransferView>();
+  const linkAttachments = (): Set<string> => {
+    attachments = new Map();
+    const claimed = new Set<string>();
+    for (const m of s.messages) {
+      const a = m.deleted ? undefined : parseAttachmentLine(m.text.trim());
+      if (a === undefined) continue;
+      const candidates = s.transfers.filter(
+        (t) =>
+          !claimed.has(t.xfer) &&
+          t.sha256 === a.sha256 &&
+          (m.mine ? t.direction === "out" : t.direction === "in" && lc(t.peer) === lc(m.from)),
+      );
+      const t = candidates.sort(
+        (x, y) => Math.abs(x.createdAt - m.at) - Math.abs(y.createdAt - m.at),
+      )[0];
+      if (t === undefined) continue;
+      claimed.add(t.xfer);
+      attachments.set(m.id, t);
+    }
+    return claimed;
+  };
+
+  const bubbleClass = (m: ChatMessageView): string =>
+    `people-msg${m.mine ? " people-msg--mine" : ""}`;
+
   const content = (m: ChatMessageView): HTMLElement => {
-    if (m.deleted) return el("div", "people-msg chat-deleted", T().deleted);
+    if (m.deleted) return el("div", `${bubbleClass(m)} chat-deleted`, T().deleted);
     if (editing?.id === m.id) return editing.box;
+    const att = parseAttachmentLine(m.text.trim());
+    if (att !== undefined) {
+      const t = attachments.get(m.id);
+      if (t !== undefined) return fileCard(t);
+      // The offer has not arrived (or was for someone else): the name, waiting.
+      const card = el("div", `people-file${m.mine ? " people-file--mine" : ""}`);
+      const info = el("div", "people-file-info");
+      const name = el("div", "people-file-name");
+      name.append(pathBdi(att.name));
+      info.append(name, el("div", "people-file-meta", T().fileWaiting));
+      const glyphEl = el("span", "people-ibtn");
+      glyphEl.append(icon("file", 16));
+      card.append(glyphEl, info);
+      return card;
+    }
     const gif = parseGifLine(m.text.trim());
     if (gif !== undefined) return gifCard(gif);
     const blocks = parseMarkup(m.text.trim());
     if (blocks.length === 1 && blocks[0]?.t === "pre") {
       return snippetCard(cleanText(blocks[0].lang), cleanText(blocks[0].v));
     }
-    const body = el("div", "people-msg chat-text");
+    // One bubble, its direction from its own text (dir=auto), on the speaker's side.
+    const body = el("div", `${bubbleClass(m)} chat-text`);
     body.dir = "auto";
     body.append(
       renderMarkup(m.text, {
@@ -997,6 +1046,7 @@ export function createThread(ctx: Ctx): PeopleThread {
         codeBlock: snippetCard,
       }),
     );
+    if (m.edited) body.append(" ", el("span", "chat-edited", T().edited));
     return body;
   };
 
@@ -1043,52 +1093,118 @@ export function createThread(ctx: Ctx): PeopleThread {
   };
 
   /** One Slack-style row: avatar, name and time, the content, reactions and the thread line. */
-  const messageRow = (
-    m: ChatMessageView,
-    opts: { compact: boolean; inThread: boolean },
-  ): HTMLElement => {
+  /** One bubble row: theirs on the start side with the avatar (and, in a group, the name) once
+   *  per run; ours on the end side in the user bubble colour. Reactions, the thread line and the
+   *  time sit under the bubble on the same side; the action bar appears beside the bubble. */
+  type RowOpts = { first: boolean; last: boolean; inThread: boolean; names: boolean };
+  const rowShell = (
+    mine: boolean,
+    from: string,
+    o: RowOpts,
+  ): { row: HTMLElement; col: HTMLElement } => {
     const row = el(
       "div",
-      `chat-msg${opts.compact ? " chat-msg--compact" : ""}${m.mine ? " people-line--mine" : ""}${flash === m.id ? " is-flash" : ""}`,
+      `chat-msg people-line${mine ? " people-line--mine" : ""}${o.first ? " is-first" : ""}${o.last ? " is-last" : ""}`,
     );
-    row.dataset["id"] = m.id;
     row.tabIndex = -1;
-    const gutter = el("div", "chat-gutter");
-    if (opts.compact) gutter.append(el("span", "chat-gutter-t mono", clock(m.at)));
-    else gutter.append(avatar(m.from, { size: "sm" }));
-    const body = el("div", "chat-body");
-    if (!opts.compact) {
-      const meta = el("div", "chat-meta");
-      const who = el("span", "chat-who people-who");
-      if (m.mine) who.textContent = T().you;
-      else {
-        const c = contactOf(s, m.from);
-        who.append(bdi(c !== undefined ? displayName(c) : at(m.from)));
-      }
-      meta.append(who, el("span", "chat-t mono", clock(m.at)));
-      if (m.edited) meta.append(el("span", "chat-edited", T().edited));
-      if (m.pinned) {
-        const p = el("span", "chat-pinned-flag");
-        p.append(ICONS.pin());
-        p.title = T().pin;
-        meta.append(p);
-      }
-      body.append(meta);
-    } else if (m.edited) {
-      body.classList.add("has-edited");
+    if (!mine) {
+      row.append(o.first ? avatar(from, { size: "sm" }) : el("span", "people-av-gap"));
     }
-    body.append(content(m));
-    if (opts.compact && m.edited) body.append(el("span", "chat-edited", T().edited));
+    const col = el("div", "people-col chat-col");
+    if (!mine && o.first && o.names) {
+      const who = el("div", "people-who chat-who");
+      const c = contactOf(s, from);
+      who.append(bdi(c !== undefined ? displayName(c) : at(from)));
+      col.append(who);
+    }
+    row.append(col);
+    return { row, col };
+  };
+
+  const messageRow = (m: ChatMessageView, o: RowOpts): HTMLElement => {
+    const { row, col } = rowShell(m.mine, m.from, o);
+    row.dataset["id"] = m.id;
+    if (flash === m.id) row.classList.add("is-flash");
+    if (m.thread !== undefined && !o.inThread) {
+      row.classList.add("chat-msg--reply");
+      col.append(el("div", "chat-reply-note", T().inThread));
+    }
+    col.append(content(m));
     const r = reactions(m);
-    if (r) body.append(r);
-    if (!opts.inThread) {
+    if (r) col.append(r);
+    if (!o.inThread) {
       const t = threadSummary(m);
-      if (t) body.append(t);
+      if (t) col.append(t);
     }
-    row.append(gutter, body);
-    if (!m.deleted && editing?.id !== m.id) row.append(hoverBar(m, opts.inThread));
+    const under: (Node | string)[] = [];
+    if (m.pinned) {
+      const p = el("span", "chat-pinned-flag");
+      p.append(ICONS.pin());
+      p.title = T().pin;
+      under.push(p);
+    }
+    // Their time under the last bubble of a run (ours is the receipt line after the run).
+    if (!m.mine && o.last) under.push(el("span", "chat-t mono", clock(m.at)));
+    if (under.length > 0) {
+      const line = el("div", "chat-under");
+      line.append(...under);
+      col.append(line);
+    }
+    if (!m.deleted && editing?.id !== m.id) col.append(hoverBar(m, o.inThread));
     return row;
   };
+
+  /** A transfer with no message of its own (an older peer's offer): its card, and an action
+   *  bar with what applies to a file (copy its name). */
+  const fileRow = (t: TransferView, o: RowOpts): HTMLElement => {
+    const mine = t.direction === "out";
+    const { row, col } = rowShell(mine, mine ? (selfLogin() ?? "") : t.peer, o);
+    col.append(fileCard(t));
+    if (!mine && o.last) {
+      const line = el("div", "chat-under");
+      line.append(el("span", "chat-t mono", clock(t.createdAt)));
+      col.append(line);
+    }
+    const bar = el("div", "chat-hover");
+    bar.setAttribute("role", "toolbar");
+    bar.setAttribute("aria-label", T().messageActions);
+    const b = el("button", "chat-hover-b", "⋯");
+    b.type = "button";
+    b.setAttribute("aria-label", T().more);
+    b.title = T().more;
+    b.addEventListener("click", () => {
+      const menu = el("div", "chat-pop chat-menu");
+      menu.setAttribute("role", "menu");
+      const item = el("button", "chat-menu-item", T().copyText);
+      item.type = "button";
+      item.setAttribute("role", "menuitem");
+      item.addEventListener("click", () => {
+        copy(t.name);
+        closeFloat();
+      });
+      menu.append(item);
+      openFloat(b, menu, () => item.focus());
+    });
+    bar.append(b);
+    col.append(bar);
+    return row;
+  };
+
+  /** Sender of an item, and whether two items read as one run (same sender, close in time,
+   *  both replies or neither). */
+  const fromOf = (it: Item): string =>
+    it.kind === "msg"
+      ? lc(it.m.from)
+      : it.t.direction === "out"
+        ? (selfLogin() ?? "")
+        : lc(it.t.peer);
+  const sameRun = (a: Item | undefined, b: Item | undefined): boolean =>
+    a !== undefined &&
+    b !== undefined &&
+    fromOf(a) === fromOf(b) &&
+    b.at - a.at < RUN_MS &&
+    (a.kind === "msg" ? a.m.thread === undefined : true) ===
+      (b.kind === "msg" ? b.m.thread === undefined : true);
 
   // ---- thread side panel ---------------------------------------------------------------------
 
@@ -1125,19 +1241,27 @@ export function createThread(ctx: Ctx): PeopleThread {
       }),
     );
     const list = el("div", "chat-side-list");
-    list.append(messageRow(parent, { compact: false, inThread: true }));
+    linkAttachments();
+    const names = s.selection?.kind === "group";
+    list.append(messageRow(parent, { first: true, last: true, inThread: true, names }));
     const replies = s.messages.filter((m) => m.thread === parent.id);
     if (replies.length > 0) {
       const sep = el("div", "chat-side-sep");
       sep.append(el("span", undefined, T().replies(replies.length)));
       list.append(sep);
     }
-    let prev: ChatMessageView | undefined;
-    for (const m of replies) {
-      const compact = prev !== undefined && prev.from === m.from && m.at - prev.at < RUN_MS;
-      list.append(messageRow(m, { compact, inThread: true }));
-      prev = m;
-    }
+    const runOf = replies.map((m): Item => ({ at: m.at, kind: "msg", m }));
+    runOf.forEach((it, i) => {
+      if (it.kind !== "msg") return;
+      list.append(
+        messageRow(it.m, {
+          first: !sameRun(runOf[i - 1], it),
+          last: !sameRun(it, runOf[i + 1]),
+          inThread: true,
+          names,
+        }),
+      );
+    });
     side.replaceChildren(top, list, threadComposer.el);
     side.onkeydown = (e) => {
       if (e.key === "Escape" && !e.defaultPrevented) {
@@ -1413,9 +1537,15 @@ export function createThread(ctx: Ctx): PeopleThread {
       return true;
     });
     searchCount.textContent = q === "" ? "" : T().searchResults(visibleMsgs.length);
+    // Transfers announced by a message are shown in that message's bubble.
+    const claimed = linkAttachments();
     const items: Item[] = [
       ...visibleMsgs.map((m): Item => ({ at: m.at, kind: "msg", m })),
-      ...(q === "" ? s.transfers.map((t): Item => ({ at: t.createdAt, kind: "file", t })) : []),
+      ...(q === ""
+        ? s.transfers
+            .filter((t) => !claimed.has(t.xfer))
+            .map((t): Item => ({ at: t.createdAt, kind: "file", t }))
+        : []),
     ].sort((a, b) => a.at - b.at);
     for (const w of summary?.unreachable ?? []) {
       const note = el("div", "people-note");
@@ -1424,20 +1554,18 @@ export function createThread(ctx: Ctx): PeopleThread {
       thread.append(note);
     }
     if (items.length === 0) thread.append(el("div", "people-note", T().noMessages));
-    const lastOfRun = new Map<number, ChatMessageView>();
-    items.forEach((it, i) => {
-      const next = items[i + 1];
-      if (it.kind === "msg" && it.m.mine && !(next?.kind === "msg" && next.m.mine)) {
-        lastOfRun.set(i, it.m);
-      }
+    // A day line or the unread line breaks a run.
+    const breakAt = items.map((it, i) => {
+      const prevDay = i === 0 ? "" : new Date((items[i - 1] as Item).at).toDateString();
+      const marked = it.kind === "msg" && it.m.id === marker.id && q === "";
+      return i === 0 || new Date(it.at).toDateString() !== prevDay || marked;
     });
-    let day = "";
-    let prev: Item | undefined;
+    const names = sel.kind === "group";
     items.forEach((it, i) => {
-      const d = new Date(it.at).toDateString();
-      if (d !== day) {
-        day = d;
-        prev = undefined;
+      if (
+        i === 0 ||
+        new Date(it.at).toDateString() !== new Date((items[i - 1] as Item).at).toDateString()
+      ) {
         const sep = el("div", "people-day");
         sep.append(el("span"), el("span", "people-lbl", dayLabel(it.at)), el("span"));
         thread.append(sep);
@@ -1446,44 +1574,22 @@ export function createThread(ctx: Ctx): PeopleThread {
         const line = el("div", "chat-unread-line");
         line.append(el("span"), el("span", "chat-unread-lbl", T().newMarker));
         thread.append(line);
-        prev = undefined;
       }
+      const o: RowOpts = {
+        first: breakAt[i] === true || !sameRun(items[i - 1], it),
+        last: breakAt[i + 1] === true || !sameRun(it, items[i + 1]),
+        inThread: false,
+        names,
+      };
       if (it.kind === "file") {
-        const t = it.t;
-        const from = t.direction === "in" ? t.peer : (selfLogin() ?? "");
-        const row = el("div", `chat-msg${t.direction === "out" ? " people-line--mine" : ""}`);
-        const gutter = el("div", "chat-gutter");
-        gutter.append(avatar(from, { size: "sm" }));
-        const body = el("div", "chat-body");
-        const meta = el("div", "chat-meta");
-        const who = el("span", "chat-who people-who");
-        if (t.direction === "out") who.textContent = T().you;
-        else who.append(bdi(at(t.peer)));
-        meta.append(who, el("span", "chat-t mono", clock(t.createdAt)));
-        body.append(meta, fileCard(t));
-        row.append(gutter, body);
-        thread.append(row);
-        prev = it;
+        thread.append(fileRow(it.t, o));
         return;
       }
-      const m = it.m;
-      const compact =
-        prev?.kind === "msg" &&
-        prev.m.from === m.from &&
-        m.at - prev.m.at < RUN_MS &&
-        !prev.m.deleted &&
-        (prev.m.thread === undefined) === (m.thread === undefined);
-      const row = messageRow(m, { compact, inThread: false });
-      if (m.thread !== undefined) {
-        row.classList.add("chat-msg--reply");
-        row.querySelector(".chat-meta")?.append(el("span", "chat-edited", T().inThread));
-      }
-      thread.append(row);
-      prev = it;
-      const last = lastOfRun.get(i);
-      if (last !== undefined) {
+      thread.append(messageRow(it.m, o));
+      // Our receipt and time, under the last bubble of our run.
+      if (it.m.mine && o.last) {
         const rc = el("div", "people-receipt mono");
-        rc.append(icon("checks", 14), `${receiptWord(last, members)} · ${clock(last.at)}`);
+        rc.append(icon("checks", 14), `${receiptWord(it.m, members)} · ${clock(it.m.at)}`);
         thread.append(rc);
       }
     });

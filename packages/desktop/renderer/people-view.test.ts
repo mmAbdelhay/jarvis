@@ -1374,3 +1374,127 @@ describe("people chat: clip players are bounded (beta 2)", () => {
     vi.unstubAllGlobals();
   });
 });
+
+describe("people chat: bubbles (beta 5)", () => {
+  const SHA = "c".repeat(64);
+  const open = async (over: Record<string, unknown> = {}) => {
+    const built = build(over);
+    await flush();
+    rowFor(built.root, "Bob Test").click();
+    await flush();
+    return built;
+  };
+  const row = (root: HTMLElement, id: string) =>
+    root.querySelector(`.people-thread [data-id="${id}"]`) as HTMLElement;
+
+  it("puts ours on the end side in the user bubble, theirs with the avatar once per run", async () => {
+    const { root } = await open({
+      chatMessages: vi.fn(async () => [
+        msg("t1", { text: "one" }),
+        msg("t2", { text: "two", at: NOW + 1 }),
+        msg("m1", { from: "me", mine: true, text: "mine", at: NOW + 2 }),
+      ]),
+    });
+    expect(row(root, "t1").querySelector(".collab-av")).not.toBeNull();
+    expect(row(root, "t2").querySelector(".collab-av")).toBeNull();
+    expect(row(root, "t2").querySelector(".people-av-gap")).not.toBeNull();
+    // Their time under the last bubble of the run only.
+    expect(row(root, "t1").querySelector(".chat-under")).toBeNull();
+    expect(row(root, "t2").querySelector(".chat-under")?.textContent).toMatch(/\d\d:\d\d/);
+    const mine = row(root, "m1");
+    expect(mine.classList.contains("people-line--mine")).toBe(true);
+    expect(mine.querySelector(".people-msg--mine")?.textContent).toBe("mine");
+    expect(mine.querySelector(".collab-av")).toBeNull();
+    // 1:1: no names over bubbles. Our receipt right after our run.
+    expect(root.querySelector(".people-thread .chat-who")).toBeNull();
+    expect(mine.nextElementSibling?.classList.contains("people-receipt")).toBe(true);
+  });
+
+  it("keeps an Arabic message inside its own bubble (dir=auto on the bubble only)", async () => {
+    const { root } = await open({
+      chatMessages: vi.fn(async () => [msg("a1", { text: "يا عم بطل لعب\nانا بقول ايه" })]),
+    });
+    const bubble = row(root, "a1").querySelector(".people-msg") as HTMLElement;
+    expect(bubble.getAttribute("dir")).toBe("auto");
+    expect(bubble.querySelector("[dir]")).toBeNull();
+    expect(bubble.textContent).toContain("يا عم بطل لعب");
+    expect(row(root, "a1").classList.contains("people-line--mine")).toBe(false);
+  });
+
+  it("names the sender over the first bubble of each run in a group", async () => {
+    const { root } = build({
+      chatList: vi.fn(async () => [
+        conv("g1", ["me", "bob", "sara"], { kind: "group", title: "Team" }),
+      ]),
+      chatMessages: vi.fn(async () => [
+        msg("b1", { text: "hi" }),
+        msg("b2", { text: "again", at: NOW + 1 }),
+        msg("s1", { from: "sara", text: "yo", at: NOW + 2 }),
+      ]),
+    });
+    await flush();
+    rowFor(root, "Team").click();
+    await flush();
+    const names = [...root.querySelectorAll(".people-thread .chat-who")].map((n) => n.textContent);
+    expect(names).toEqual(["Bob Test", "@sara"]);
+  });
+
+  it("shows a file or voice note inside its message, with the full action bar", async () => {
+    const voice = {
+      xfer: "v".repeat(22),
+      conv: "d1",
+      peer: "bob",
+      direction: "in",
+      name: "voice-message-20261203-140000.webm",
+      size: 10,
+      sha256: SHA,
+      state: "done",
+      received: 10,
+      path: "/x",
+      createdAt: NOW,
+      updatedAt: NOW,
+    };
+    const { root } = await open({
+      chatMessages: vi.fn(async () => [
+        msg("v1", { text: `📎 voice-message-20261203-140000.webm [att:${SHA}]` }),
+        msg("g1", { text: "[GIF 10x10] https://media2.giphy.com/media/a/giphy.gif", at: NOW + 1 }),
+        msg("c1", { text: "```\ncode\n```", at: NOW + 2 }),
+      ]),
+      filesList: vi.fn(async () => [voice]),
+    });
+    expect(row(root, "v1").querySelector(".chat-voice")).not.toBeNull();
+    // Shown once: inside its message, not as a row of its own.
+    expect(root.querySelectorAll(".people-thread .chat-voice")).toHaveLength(1);
+    for (const id of ["v1", "g1", "c1"]) {
+      const labels = [...row(root, id).querySelectorAll(".chat-hover button")].map((b) =>
+        b.getAttribute("aria-label"),
+      );
+      expect(labels).toEqual(["React", "Reply in thread", "Pin", "More"]);
+    }
+  });
+
+  it("turns :shortcodes: into emoji when shown, and when typed and sent", async () => {
+    const { root, api } = await open({
+      chatMessages: vi.fn(async () => [msg("e1", { text: "lol :joy: and `:joy:` :nope:" })]),
+    });
+    expect(row(root, "e1").querySelector(".people-msg")?.textContent).toBe(
+      "lol 😂 and :joy: :nope:",
+    );
+    const input = root.querySelector(".people-input") as HTMLTextAreaElement;
+    input.value = "nice :ro";
+    input.setSelectionRange(8, 8);
+    input.dispatchEvent(new Event("input"));
+    const pop = root.querySelector(".chat-codepop") as HTMLElement;
+    expect(pop.textContent).toContain(":rocket:");
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+    );
+    expect(input.value).toBe("nice 🚀");
+    input.value = "on :fire: :+1:";
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+    );
+    await flush();
+    expect(api.chatSend).toHaveBeenLastCalledWith({ conv: "d1", text: "on 🔥 👍" });
+  });
+});

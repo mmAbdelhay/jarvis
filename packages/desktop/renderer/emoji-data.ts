@@ -383,3 +383,121 @@ export function searchEmoji(query: string, limit = 90): Emoji[] {
   if (q.length === 0) return [];
   return EMOJIS.filter((x) => q.every((w) => x.words.includes(w) || x.e === w)).slice(0, limit);
 }
+
+// ---- Slack-style shortcodes ----------------------------------------------------------------
+
+/** The common Slack names, then each bundled emoji's first search word. */
+const ALIASES: Record<string, string> = {
+  "+1": "👍",
+  thumbsup: "👍",
+  "-1": "👎",
+  thumbsdown: "👎",
+  joy: "😂",
+  sad: "😢",
+  cry: "😢",
+  sob: "😭",
+  fire: "🔥",
+  rocket: "🚀",
+  heart: "❤️",
+  tada: "🎉",
+  eyes: "👀",
+  pray: "🙏",
+  ok_hand: "👌",
+  wave: "👋",
+  clap: "👏",
+  smile: "😄",
+  grinning: "😀",
+  laughing: "😆",
+  satisfied: "😆",
+  wink: "😉",
+  thinking: "🤔",
+  thinking_face: "🤔",
+  "100": "💯",
+  white_check_mark: "✅",
+  heavy_check_mark: "✔️",
+  x: "❌",
+  warning: "⚠️",
+  sweat_smile: "😅",
+  rofl: "🤣",
+  sunglasses: "😎",
+  partying_face: "🥳",
+  raised_hands: "🙌",
+  muscle: "💪",
+  star: "⭐",
+  sparkles: "✨",
+  bug: "🐛",
+  coffee: "☕",
+  beer: "🍺",
+  pizza: "🍕",
+  skull: "💀",
+  robot_face: "🤖",
+  angry: "😡",
+  rage: "😡",
+  scream: "😱",
+  facepalm: "🤦",
+  shrug: "🤷",
+  see_no_evil: "🙈",
+  heart_eyes: "😍",
+  blush: "😊",
+  kissing_heart: "😘",
+  slightly_smiling_face: "🙂",
+  upside_down_face: "🙃",
+  zzz: "💤",
+  boom: "💥",
+  bulb: "💡",
+  rainbow: "🌈",
+  sunny: "☀️",
+  crescent_moon: "🌙",
+  "flag-eg": "🇪🇬",
+  "flag-sa": "🇸🇦",
+  broken_heart: "💔",
+  ok: "🆗",
+  hugging_face: "🤗",
+  innocent: "😇",
+  neutral_face: "😐",
+  grimacing: "😬",
+  confused: "😕",
+  disappointed: "😞",
+  pensive: "😔",
+  sleeping: "😴",
+  mask: "😷",
+  exploding_head: "🤯",
+  pleading_face: "🥺",
+  salute: "🫡",
+};
+
+const SHORTCODE_RE = /^[a-z0-9_+-]{1,32}$/;
+
+export const SHORTCODES: ReadonlyMap<string, string> = (() => {
+  const m = new Map<string, string>(Object.entries(ALIASES));
+  for (const x of EMOJIS) {
+    const first = x.words.split(" ")[0] ?? "";
+    if (SHORTCODE_RE.test(first) && !m.has(first)) m.set(first, x.e);
+  }
+  return m;
+})();
+
+/** Shortcodes starting with `prefix` (lowercase), the Slack names first. */
+export function searchShortcodes(prefix: string, limit = 8): { code: string; emoji: string }[] {
+  const p = prefix.toLowerCase();
+  const out: { code: string; emoji: string }[] = [];
+  for (const [code, emoji] of SHORTCODES) {
+    if (code.startsWith(p)) out.push({ code, emoji });
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+const SHORTCODE_IN_TEXT = /:([a-z0-9_+-]{1,32}):/g;
+
+/** Known `:shortcode:`s in `text` become their emoji, outside `code` and ``` blocks. */
+export function replaceShortcodes(text: string): string {
+  return text
+    .split(/(```[\s\S]*?```|`[^`\n]*`)/)
+    .map((part, i) =>
+      i % 2 === 1
+        ? part
+        : part.replace(SHORTCODE_IN_TEXT, (all, code: string) => SHORTCODES.get(code) ?? all),
+    )
+    .join("");
+}

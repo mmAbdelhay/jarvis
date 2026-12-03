@@ -1,8 +1,14 @@
 // @vitest-environment jsdom
-import { gifLine as coreGifLine, parseGifLine as coreParseGifLine } from "@jarvis/core";
+import {
+  attachmentLine as coreAttachmentLine,
+  gifLine as coreGifLine,
+  parseAttachmentLine as coreParseAttachmentLine,
+  parseGifLine as coreParseGifLine,
+} from "@jarvis/core";
 import { describe, expect, it, vi } from "vitest";
 import {
   applyFormat,
+  parseAttachmentLine,
   MARKUP_MAX_CHARS,
   MAX_NODES,
   mentionQuery,
@@ -149,6 +155,21 @@ describe("chat markup: rendering peer text safely", () => {
     const count =
       blocks[0]?.t === "p" ? (blocks[0].lines[0] ?? []).filter((n) => n.t === "code").length : 0;
     expect(count).toBe(MAX_NODES);
+  });
+});
+
+describe("chat markup: attachment lines match the core", () => {
+  it("parses what the core writes, and refuses what it refuses", () => {
+    const line = coreAttachmentLine({ name: "a b.pdf", sha256: "e".repeat(64) });
+    expect(parseAttachmentLine(line)).toEqual(coreParseAttachmentLine(line));
+    for (const bad of ["📎 x [att:zz]", `x 📎 a [att:${"e".repeat(64)}]`]) {
+      expect(parseAttachmentLine(bad)).toBeUndefined();
+      expect(coreParseAttachmentLine(bad)).toBeUndefined();
+    }
+  });
+  it("renders :shortcodes: as emoji, linear and outside code", () => {
+    const host = render(":joy: :+1: `:fire:` :unknown: http://x.dev:80:");
+    expect(host.textContent).toBe("😂 👍 :fire: :unknown: http://x.dev:80:");
   });
 });
 

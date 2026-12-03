@@ -259,6 +259,11 @@ describe("chat parsers", () => {
     expect(changed).toMatchObject({ edited: true });
     expect(changed).not.toHaveProperty("reactions");
     expect(rich?.text).toBe("**bold**");
+    const [att] =
+      parseMessages([
+        { ...MESSAGE, text: `📎 voice-message-20261203-140000.webm [att:${"d".repeat(64)}]` },
+      ]) ?? [];
+    expect(att?.text).toBe("📎 voice-message-20261203-140000.webm");
   });
 
   it("receipts count everyone else in the conversation", () => {

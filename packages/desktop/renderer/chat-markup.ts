@@ -11,6 +11,7 @@
 // for http(s) without credentials, and a click on it never navigates the window — it goes to
 // the caller's guarded open-external path. The tree is capped in depth and size.
 import { cleanText } from "./collab-text.js";
+import { SHORTCODES } from "./emoji-data.js";
 
 export type Inline =
   | { t: "text"; v: string }
@@ -37,6 +38,8 @@ const URL_AT = /https?:\/\/[^\s<>"`]{1,2048}/iy;
 const LINK_AT = /\[([^\]\n]{1,300})\]\(([^)\s]{1,2048})\)/y;
 const WORD = /[\p{L}\p{N}_]/u;
 const SPACE = /\s/;
+/** A Slack-style `:shortcode:` (an older Jarvis or a phone sends them as text). */
+const SHORTCODE_AT = /:([a-z0-9_+-]{1,32}):/y;
 
 /** Only this much of a message is parsed as markup; anything after it is shown as plain text. */
 export const MARKUP_MAX_CHARS = 8_000;
@@ -191,6 +194,16 @@ function parseRange(
           i += url.length;
           continue;
         }
+      }
+    }
+    if (ch === ":") {
+      SHORTCODE_AT.lastIndex = i;
+      const m = SHORTCODE_AT.exec(s);
+      const emoji = m && i + m[0].length <= to ? SHORTCODES.get(m[1] as string) : undefined;
+      if (m && emoji !== undefined) {
+        buf += emoji;
+        i += m[0].length;
+        continue;
       }
     }
     if (ch === "@" && !WORD.test(prev) && prev !== "@") {
@@ -377,7 +390,6 @@ function inlineNodes(nodes: Inline[], o: RenderOptions, parent: HTMLElement): vo
 function lineBlock(tag: "p" | "blockquote", lines: Inline[][], o: RenderOptions): HTMLElement {
   const e = document.createElement(tag);
   e.className = tag === "p" ? "chat-p" : "chat-quote";
-  e.dir = "auto";
   lines.forEach((l, i) => {
     if (i > 0) e.append(document.createElement("br"));
     inlineNodes(l, o, e);
@@ -406,7 +418,6 @@ export function renderMarkup(text: string, o: RenderOptions): DocumentFragment {
       if (b.t === "ol" && b.start !== 1) list.setAttribute("start", String(b.start));
       for (const item of b.items) {
         const li = document.createElement("li");
-        li.dir = "auto";
         inlineNodes(item, o, li);
         list.append(li);
       }
@@ -467,6 +478,15 @@ export function parseGifLine(text: string): GifRef | undefined {
 }
 
 export const gifLine = (g: GifRef): string => `[GIF ${g.width}x${g.height}] ${g.url}`;
+
+// ---- attachment lines (the same format as @jarvis/core's chat-ops.ts; a test keeps them equal)
+
+const ATT_LINE_RE = /^📎 (.{1,200}) \[att:([0-9a-f]{64})\]$/u;
+
+export function parseAttachmentLine(text: string): { name: string; sha256: string } | undefined {
+  const m = ATT_LINE_RE.exec(text);
+  return m === null ? undefined : { name: m[1] as string, sha256: m[2] as string };
+}
 
 // ---- composer helpers ----------------------------------------------------------------------
 

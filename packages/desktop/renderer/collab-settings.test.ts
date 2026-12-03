@@ -941,3 +941,31 @@ describe("Settings → Collaboration: Let people find me on GitHub", () => {
     expect($("#cs-disc-perm").textContent).toContain("signed in as @Alice");
   });
 });
+
+describe("Settings → Collaboration: Chat card (beta 5)", () => {
+  it("toggles message previews in notifications", async () => {
+    const h = makeApi(signedIn, cfConnected(), [], false);
+    const chatSetPrefs = vi.fn(async (input: { previews: boolean }) => ({
+      ok: true,
+      previews: input.previews,
+    }));
+    const api = {
+      ...h.api,
+      chatGifStatus: vi.fn(async () => ({ configured: false })),
+      collabSetGiphyKey: vi.fn(async () => ({ ok: true, configured: true })),
+      chatPrefs: vi.fn(async () => ({ previews: true })),
+      chatSetPrefs,
+    };
+    renderCollabSettings(root, api, { openView: vi.fn() });
+    await flush();
+    const sw = root.querySelector<HTMLButtonElement>("#cs-previews") as HTMLButtonElement;
+    expect(sw.getAttribute("aria-checked")).toBe("true");
+    expect(root.querySelector("#cs-previews-t")?.textContent).toBe(
+      "Show message previews in notifications",
+    );
+    sw.click();
+    await flush();
+    expect(chatSetPrefs).toHaveBeenCalledWith({ previews: false });
+    expect(sw.getAttribute("aria-checked")).toBe("false");
+  });
+});
