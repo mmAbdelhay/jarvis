@@ -3,6 +3,7 @@ import { gifLine as coreGifLine, parseGifLine as coreParseGifLine } from "@jarvi
 import { describe, expect, it, vi } from "vitest";
 import {
   applyFormat,
+  MARKUP_MAX_CHARS,
   MAX_NODES,
   mentionQuery,
   parseGifLine,
@@ -198,5 +199,45 @@ describe("chat markup: composer helpers", () => {
     expect(mentionQuery("mail me@x", 9)).toBeUndefined();
     expect(slashQuery("/ca", 3)).toBe("ca");
     expect(slashQuery("hi /ca", 6)).toBeUndefined();
+  });
+});
+
+describe("chat markup: adversarial input stays fast (linear parsing)", () => {
+  const cases: Record<string, string> = {
+    star: "*x ".repeat(5400),
+    under: "_x ".repeat(5400),
+    tilde: "~~x ".repeat(4000),
+    dstar: "**x ".repeat(4000),
+    mixed: "*_~".repeat(5400),
+    ticks: "`a ".repeat(5400),
+    opens: "*".repeat(16000),
+    links: "[a](https://x.dev/".repeat(900),
+    urls: "http://http://".repeat(1100),
+    parens: `https://x.dev/${")".repeat(2000)} `.repeat(7),
+    nesting: "**_~~__a ".repeat(1700),
+    mentions: "@a@b ".repeat(3200),
+    lines: "*x\n".repeat(5400),
+  };
+  it.each(Object.entries(cases))("%s renders and flattens within budget", (_name, text) => {
+    const t0 = performance.now();
+    const host = document.createElement("div");
+    host.append(renderMarkup(text, { onLink: () => undefined }));
+    plainText(text);
+    expect(performance.now() - t0).toBeLessThan(1500);
+    expect(host.textContent?.length ?? 0).toBeGreaterThan(0);
+  });
+  it("is linear without the safety net too (one 16 KB line)", () => {
+    for (const unit of ["*x ", "_x ", "~~x ", "**x ", "*_~", "`a "]) {
+      const t0 = performance.now();
+      parseInline(unit.repeat(Math.floor(16_000 / unit.length)));
+      expect(performance.now() - t0).toBeLessThan(500);
+    }
+  });
+
+  it("shows everything past the markup limit as plain text", () => {
+    const text = `${"a".repeat(MARKUP_MAX_CHARS)}**not bold**`;
+    const host = render(text);
+    expect(host.querySelector("strong")).toBeNull();
+    expect(host.textContent).toContain("**not bold**");
   });
 });

@@ -30,10 +30,16 @@ export const MAX_DEPTH = 4;
 export const MAX_NODES = 2_000;
 const HREF_MAX = 2_048;
 const LOGIN = "[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}";
-const MENTION_AT = new RegExp(`^@(${LOGIN})(?![A-Za-z0-9_-])`);
-const URL_AT = /^https?:\/\/[^\s<>"`]+/i;
-const LINK_AT = /^\[([^\]\n]{1,300})\]\(([^)\s]{1,2048})\)/;
+// Sticky, bounded patterns: each is tried at one position and reads at most a fixed number of
+// characters, so the inline scan stays linear in the text.
+const MENTION_AT = new RegExp(`@(${LOGIN})(?![A-Za-z0-9_-])`, "y");
+const URL_AT = /https?:\/\/[^\s<>"`]{1,2048}/iy;
+const LINK_AT = /\[([^\]\n]{1,300})\]\(([^)\s]{1,2048})\)/y;
 const WORD = /[\p{L}\p{N}_]/u;
+const SPACE = /\s/;
+
+/** Only this much of a message is parsed as markup; anything after it is shown as plain text. */
+export const MARKUP_MAX_CHARS = 8_000;
 
 /** The URL a link may open: http(s) only, no credentials; undefined for anything else. */
 export function safeHref(raw: string): string | undefined {
@@ -49,21 +55,29 @@ export function safeHref(raw: string): string | undefined {
   return u.toString();
 }
 
-/** Trailing punctuation is not part of a bare URL ("see https://x.dev."). */
+/** Trailing punctuation is not part of a bare URL ("see https://x.dev."). One pass. */
 function trimUrl(url: string): string {
-  let out = url;
-  while (/[.,;:!?'")\]]$/.test(out)) {
-    if (out.endsWith(")") && (out.match(/\(/g)?.length ?? 0) >= (out.match(/\)/g)?.length ?? 0)) {
-      break;
-    }
-    out = out.slice(0, -1);
+  let opens = 0;
+  let closes = 0;
+  for (const ch of url) {
+    if (ch === "(") opens++;
+    else if (ch === ")") closes++;
   }
-  return out;
+  let end = url.length;
+  while (end > 0 && ".,;:!?'\")]".includes(url[end - 1] as string)) {
+    if (url[end - 1] === ")") {
+      if (opens >= closes) break;
+      closes--;
+    }
+    end--;
+  }
+  return url.slice(0, end);
 }
 
 type Budget = { nodes: number };
 
-const PAIRS: readonly [string, "b" | "i" | "u" | "s"][] = [
+type Kind = "b" | "i" | "u" | "s";
+const PAIRS: readonly [string, Kind][] = [
   ["**", "b"],
   ["__", "u"],
   ["~~", "s"],
@@ -71,23 +85,56 @@ const PAIRS: readonly [string, "b" | "i" | "u" | "s"][] = [
   ["_", "i"],
 ];
 
-/** The end of a `delim` span opened at `from` (content non-empty, not space-padded). */
-function closing(s: string, delim: string, from: number): number {
-  let j = s.indexOf(delim, from);
-  while (j !== -1) {
-    const content = s.slice(from, j);
-    const after = s[j + delim.length];
-    const okAfter = delim !== "_" || after === undefined || !WORD.test(after);
-    if (content !== "" && !/^\s|\s$/.test(content) && okAfter && !content.includes("\n")) {
-      // A single * or _ must not close inside a double one ("**a*" is not italic "a").
-      if (!(delim.length === 1 && s[j + 1] === delim)) return j;
+/**
+ * One line, scanned once: for each delimiter the positions where it may close a span (content
+ * not space-padded at its end, a single * or _ not part of a double one, a closing _ not inside
+ * a word), and every backtick. A span's closer is then a binary search, never a rescan.
+ */
+type LineIndex = { line: string; closers: Map<string, number[]>; ticks: number[] };
+
+function indexLine(line: string): LineIndex {
+  const closers = new Map<string, number[]>(PAIRS.map(([d]) => [d, []]));
+  const ticks: number[] = [];
+  for (let j = 0; j < line.length; j++) {
+    const ch = line[j] as string;
+    if (ch === "`") {
+      ticks.push(j);
+      continue;
     }
-    j = s.indexOf(delim, j + delim.length);
+    if (ch !== "*" && ch !== "_" && ch !== "~") continue;
+    if (j === 0 || SPACE.test(line[j - 1] as string)) continue;
+    const next = line[j + 1];
+    for (const [d] of PAIRS) {
+      if (!line.startsWith(d, j)) continue;
+      if (d.length === 1 && next === d) continue;
+      const after = line[j + d.length];
+      if (d === "_" && after !== undefined && WORD.test(after)) continue;
+      closers.get(d)?.push(j);
+    }
   }
-  return -1;
+  return { line, closers, ticks };
 }
 
-export function parseInline(s: string, depth = 0, budget: Budget = { nodes: 0 }): Inline[] {
+/** The first value in sorted `list` that is ≥ `min`, or -1. */
+function firstAtLeast(list: number[], min: number): number {
+  let lo = 0;
+  let hi = list.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if ((list[mid] as number) < min) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo < list.length ? (list[lo] as number) : -1;
+}
+
+function parseRange(
+  ix: LineIndex,
+  from: number,
+  to: number,
+  depth: number,
+  budget: Budget,
+): Inline[] {
+  const s = ix.line;
   const out: Inline[] = [];
   let buf = "";
   const flush = (): void => {
@@ -99,33 +146,34 @@ export function parseInline(s: string, depth = 0, budget: Budget = { nodes: 0 })
     budget.nodes++;
     out.push(node);
   };
-  let i = 0;
-  while (i < s.length) {
+  let i = from;
+  while (i < to) {
     if (budget.nodes >= MAX_NODES) {
-      buf += s.slice(i);
+      buf += s.slice(i, to);
       break;
     }
-    const rest = s.slice(i);
     const ch = s[i] as string;
     const prev = i === 0 ? "" : (s[i - 1] as string);
     if (ch === "`") {
-      const j = s.indexOf("`", i + 1);
-      if (j > i + 1 && !s.slice(i + 1, j).includes("\n")) {
+      const j = firstAtLeast(ix.ticks, i + 1);
+      if (j > i + 1 && j < to) {
         push({ t: "code", v: s.slice(i + 1, j) });
         i = j + 1;
         continue;
       }
     }
     if (ch === "[") {
-      const m = LINK_AT.exec(rest);
-      const href = m ? safeHref(m[2] as string) : undefined;
+      LINK_AT.lastIndex = i;
+      const m = LINK_AT.exec(s);
+      const href = m && i + m[0].length <= to ? safeHref(m[2] as string) : undefined;
       if (m && href) {
+        const labelEnd = i + 1 + (m[1] as string).length;
         push({
           t: "link",
           href,
           c:
             depth < MAX_DEPTH
-              ? parseInline(m[1] as string, depth + 1, budget)
+              ? parseRange(ix, i + 1, labelEnd, depth + 1, budget)
               : [{ t: "text", v: m[1] as string }],
         });
         i += m[0].length;
@@ -133,10 +181,11 @@ export function parseInline(s: string, depth = 0, budget: Budget = { nodes: 0 })
       }
     }
     if ((ch === "h" || ch === "H") && !WORD.test(prev)) {
-      const m = URL_AT.exec(rest);
+      URL_AT.lastIndex = i;
+      const m = URL_AT.exec(s);
       if (m) {
-        const url = trimUrl(m[0]);
-        const href = safeHref(url);
+        const url = trimUrl(m[0].slice(0, to - i));
+        const href = url === "" ? undefined : safeHref(url);
         if (href) {
           push({ t: "link", href, c: [{ t: "text", v: url }] });
           i += url.length;
@@ -145,8 +194,9 @@ export function parseInline(s: string, depth = 0, budget: Budget = { nodes: 0 })
       }
     }
     if (ch === "@" && !WORD.test(prev) && prev !== "@") {
-      const m = MENTION_AT.exec(rest);
-      if (m) {
+      MENTION_AT.lastIndex = i;
+      const m = MENTION_AT.exec(s);
+      if (m && i + m[0].length <= to) {
         push({ t: "mention", login: (m[1] as string).toLowerCase() });
         i += m[0].length;
         continue;
@@ -155,12 +205,15 @@ export function parseInline(s: string, depth = 0, budget: Budget = { nodes: 0 })
     if (depth < MAX_DEPTH && (ch === "*" || ch === "_" || ch === "~")) {
       let done = false;
       for (const [delim, kind] of PAIRS) {
-        if (!rest.startsWith(delim)) continue;
+        if (!s.startsWith(delim, i)) continue;
         // `_` opens only at a word boundary, so snake_case_names stay text.
         if (delim[0] === "_" && WORD.test(prev)) continue;
-        const end = closing(s, delim, i + delim.length);
-        if (end === -1) continue;
-        push({ t: kind, c: parseInline(s.slice(i + delim.length, end), depth + 1, budget) });
+        const start = i + delim.length;
+        // Content must not start with a space.
+        if (start >= to || SPACE.test(s[start] as string)) continue;
+        const end = firstAtLeast(ix.closers.get(delim) ?? [], start + 1);
+        if (end === -1 || end + delim.length > to) continue;
+        push({ t: kind, c: parseRange(ix, start, end, depth + 1, budget) });
         i = end + delim.length;
         done = true;
         break;
@@ -174,6 +227,12 @@ export function parseInline(s: string, depth = 0, budget: Budget = { nodes: 0 })
   return out;
 }
 
+/** One line of inline markup. Linear: each delimiter's closer comes from the line's index. */
+export function parseInline(s: string, depth = 0, budget: Budget = { nodes: 0 }): Inline[] {
+  const line = s.includes("\n") ? s.replace(/\n/g, " ") : s;
+  return parseRange(indexLine(line), 0, line.length, depth, budget);
+}
+
 const UL = /^\s{0,3}[-*•]\s+(.*)$/;
 const OL = /^\s{0,3}(\d{1,4})[.)]\s+(.*)$/;
 const QUOTE = /^>\s?(.*)$/;
@@ -181,7 +240,11 @@ const FENCE_OPEN = /^```([^`\n]*)$/;
 
 export function parseMarkup(text: string): Block[] {
   const budget: Budget = { nodes: 0 };
-  const lines = text.replace(/\r\n?/g, "\n").split("\n");
+  const all = text.replace(/\r\n?/g, "\n");
+  // The safety net: past MARKUP_MAX_CHARS the rest is one plain-text paragraph.
+  const head = all.length > MARKUP_MAX_CHARS ? all.slice(0, MARKUP_MAX_CHARS) : all;
+  const tail = all.length > MARKUP_MAX_CHARS ? all.slice(MARKUP_MAX_CHARS) : "";
+  const lines = head.split("\n");
   const blocks: Block[] = [];
   let i = 0;
   while (i < lines.length) {
@@ -249,6 +312,9 @@ export function parseMarkup(text: string): Block[] {
       if (FENCE_OPEN.test(l)) break;
     }
     blocks.push({ t: "p", lines: para });
+  }
+  if (tail !== "") {
+    blocks.push({ t: "p", lines: tail.split("\n").map((v) => [{ t: "text", v }]) });
   }
   return blocks;
 }
