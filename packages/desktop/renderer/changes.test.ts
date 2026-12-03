@@ -368,6 +368,13 @@ function stubJarvis(overrides: Partial<RendererApi>): RendererApi {
     callScreenSources: vi.fn(async () => ({ ok: true as const, sources: [] })),
     callPickScreen: vi.fn(async () => false),
     onCall: vi.fn(),
+    statusGet: vi.fn(async () => ({
+      mine: { chosen: "available" as const, shown: "available" as const },
+      contacts: {},
+    })),
+    statusSet: vi.fn(),
+    statusActivity: vi.fn(async () => undefined),
+    onStatus: vi.fn(),
     chatList: vi.fn(async () => []),
     chatMessages: vi.fn(async () => []),
     chatSend: vi.fn(async () => ({ conv: "c", id: "i" })),

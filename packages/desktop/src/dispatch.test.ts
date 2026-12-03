@@ -1815,6 +1815,9 @@ describe("dispatch table: collab", () => {
     approve: vi.fn(async () => undefined),
     decline: vi.fn(async () => undefined),
     presence: vi.fn(async () => ({})),
+    contactStatuses: vi.fn(() => ({})),
+    broadcastStatus: vi.fn(),
+    reachable: vi.fn(() => false),
     start: vi.fn(async () => undefined),
     stop: vi.fn(),
     settled: vi.fn(),
@@ -1942,6 +1945,35 @@ describe("dispatch table: collab", () => {
         call(table, "call:start", { logins: ["a", "b", "c", "d"], kind: "audio" }),
       ).rejects.toThrow();
       expect(c.start).toHaveBeenCalledTimes(2);
+    });
+
+    it("status:* reach the status service; call:setDnd refreshes the status", async () => {
+      const c = calls();
+      const snap = { mine: { chosen: "busy", shown: "busy" }, contacts: {} };
+      const status = {
+        get: vi.fn(() => snap),
+        set: vi.fn(() => snap),
+        reset: vi.fn(() => snap),
+        activity: vi.fn(),
+        refresh: vi.fn(),
+        wire: vi.fn(),
+        quiet: vi.fn(),
+        chatChanged: vi.fn(),
+        stop: vi.fn(),
+      };
+      const table = createDispatchTable(fakeDeps({ calls: c, status } as never));
+      expect(await call(table, "status:get")).toBe(snap);
+      await call(table, "status:set", { status: "busy" });
+      expect(status.set).toHaveBeenCalledWith({ status: "busy" });
+      await call(table, "status:set", { reset: true });
+      expect(status.reset).toHaveBeenCalled();
+      await call(table, "status:activity", { idleMs: 5 });
+      expect(status.activity).toHaveBeenCalledWith({ idleMs: 5 });
+      await call(table, "call:setDnd", { on: true });
+      expect(c.setDnd).toHaveBeenCalledWith(true);
+      expect(status.refresh).toHaveBeenCalled();
+      const none = createDispatchTable(fakeDeps({ calls: c }));
+      await expect(async () => call(none, "status:get")).rejects.toThrow("not available");
     });
 
     it("accept, decline and hangup need a call id and carry the origin", async () => {

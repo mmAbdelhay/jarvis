@@ -105,6 +105,55 @@ describe.skipIf(WINDOWS)("collaboration C0b, daemons over a real rendezvous and 
       ),
     ).toBe("online");
 
+    // 3b. Statuses: A goes out of office with a message and an automatic reply; B sees the
+    // status and message, never the reply text, and gets the reply once however often it writes.
+    type StatusSnap = {
+      mine: { chosen: string; shown: string };
+      contacts: Record<string, { status: string; message?: { emoji?: string; text: string } }>;
+    };
+    const statusOf = (login: string) => at(login).invoke("status:get", []) as Promise<StatusSnap>;
+    const set = (await at("Alice-Dev").invoke("status:set", [
+      {
+        status: "ooo",
+        message: { emoji: "🌴", text: "Back on Sunday" },
+        until: Date.now() + 3 * 86_400_000,
+        autoReply: "I'm out until Sunday.",
+      },
+    ])) as StatusSnap;
+    expect(set.mine).toMatchObject({ chosen: "ooo", shown: "ooo" });
+    const seen = await until(
+      () => statusOf("bob"),
+      (v) => v.contacts["alice-dev"]?.status === "ooo",
+    );
+    expect(seen.contacts["alice-dev"]).toMatchObject({
+      status: "ooo",
+      message: { emoji: "🌴", text: "Back on Sunday" },
+    });
+    expect(JSON.stringify(seen)).not.toContain("out until Sunday");
+    type Msg = { from: string; text: string; mine: boolean };
+    const sent = (await at("bob").invoke("chat:send", [{ to: "alice-dev", text: "hi alice" }])) as {
+      conv: string;
+    };
+    const fromAlice = async (): Promise<Msg[]> =>
+      ((await at("bob").invoke("chat:messages", [{ conv: sent.conv }])) as Msg[]).filter(
+        (m) => !m.mine,
+      );
+    const replies = await until(fromAlice, (m) => m.length >= 1);
+    expect(replies.map((m) => m.text)).toEqual(["[Automatic reply] I'm out until Sunday."]);
+    await at("bob").invoke("chat:send", [{ conv: sent.conv, text: "are you there?" }]);
+    await until(
+      async () => (await at("Alice-Dev").invoke("chat:messages", [{ conv: sent.conv }])) as Msg[],
+      (m) => m.some((x) => x.text === "are you there?"),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    expect((await fromAlice()).length).toBe(1);
+    // Back: B sees A available again.
+    await at("Alice-Dev").invoke("status:set", [{ reset: true }]);
+    await until(
+      () => statusOf("bob"),
+      (v) => v.contacts["alice-dev"]?.status === "available",
+    );
+
     // 4. Single use. D accepts the invite B already used: A drops D's offer
     // before any lookup (a spent invite is not a live nonce), so A shows no
     // card and D's request just stays pending on its side.

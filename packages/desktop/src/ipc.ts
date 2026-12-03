@@ -55,6 +55,7 @@ import type {
 import type { InvitePreview } from "@jarvis/platform";
 import type { IncomingRequest, Presence } from "./core/collab-peer.js";
 import type { CallEvent, CallOk, CallResult, CallStatus } from "./core/collab-calls.js";
+import type { SetStatusInput, StatusPush } from "./core/collab-status.js";
 import type { MediaKinds, ScreenSources } from "./call-media.js";
 import type { AcceptResult, CollabStatus, CollabUpdate } from "./core/collab-service.js";
 import type {
@@ -213,6 +214,8 @@ export type IpcChannels = {
   "work:viewingUpdate": { viewing: WorkViewing[] };
   // Calls (B2): to the renderer and paired phones (reliable). Media events name the owning device.
   "call:event": CallEvent;
+  // Beta 2: my status (chosen and shown) and what contacts told us. This window only.
+  "status:update": StatusPush;
   // People chat (B1): which conversation (or the list) changed; clients refetch. Forwarded to
   // phones (reliable). Never message text.
   "chat:update": ChatUpdate;
@@ -1391,6 +1394,13 @@ export type RendererApi = {
   /** Desktop-only: the user's pick, which the next getDisplayMedia shares. */
   callPickScreen(input: { id: string }): Promise<boolean>;
   onCall(cb: (event: CallEvent) => void): void;
+  /** Presence statuses (beta 2). Contact messages are untrusted text: textContent only. */
+  statusGet(): Promise<StatusPush>;
+  /** A status, message, "clear after" and automatic reply; `{ reset: true }` is Reset status. */
+  statusSet(input: SetStatusInput | { reset: true }): Promise<StatusPush>;
+  /** The app's idle report (main.ts, Electron powerMonitor); not the renderer's. */
+  statusActivity(input: { idleMs: number }): Promise<void>;
+  onStatus(cb: (update: StatusPush) => void): void;
   /** People chat (B1). Message text is a contact's untrusted text: render with textContent only.
    *  createGroup and filesOffer are desktop-only; the rest are readable/usable by a paired phone. */
   chatList(): Promise<ChatSummary[]>;

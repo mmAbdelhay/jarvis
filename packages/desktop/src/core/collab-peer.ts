@@ -7,6 +7,7 @@
 // answered. collab-service.ts owns identity and invites and delegates here.
 import { type Contact, decideIncomingRequest, normalizeLogin, transition } from "@jarvis/core";
 import { memberName } from "./rooms-host.js";
+import { type ContactStatus, parseStatusFrame } from "./collab-status.js";
 import {
   createRelayRouter,
   type HomeRelay,
@@ -112,10 +113,19 @@ export type CollabPeerDeps = {
     list?(contact: Contact, project: string): Promise<RoomListReply>;
     reply?(contact: Contact, msg: RoomReply): void;
   };
+  /** Presence statuses (collab-status.ts): what we tell contacts, and a contact's changed. */
+  status?: PeerStatusHooks;
   timers?: PeerTimers;
   /** Test seams; default to the real rendezvous client and PeerLinks. */
   createRendezvous?(opts: { url: string; key: DeviceKey }): RendezvousClient;
   createLinks?(deps: PeerLinksDeps): PeerLinks;
+};
+
+export type PeerStatusHooks = {
+  /** What connected contacts are told now. */
+  wire(): ContactStatus;
+  /** A contact's status arrived, changed or went (its last link closed). */
+  onChange?(): void;
 };
 
 /** Who may send us a connect request from our discovery card (no invite). */
@@ -152,6 +162,14 @@ export type CollabPeer = {
   approve(input: { login: string }): Promise<void>;
   decline(input: { login: string }): Promise<void>;
   presence(): Presence;
+  /** Statuses contacts sent us, for the ones shown online. A contact on an older Jarvis sends
+   *  none and is not listed (plain online/offline). */
+  contactStatuses(): Record<string, ContactStatus>;
+  /** Our status changed: sends it to every connected contact (deduplicated per link). */
+  broadcastStatus(): void;
+  /** Reachable over a live link (pong-based), whatever status it shows: rooms use this, so a
+   *  contact who appears offline still serves its rooms. */
+  reachable(login: string): boolean;
   /** Queues our contact-request to `inviter` and tries to send it right away. A "github-card"
    *  request (their discovery card, no invite) carries our own random `nonce`. */
   queueRequest(inviter: Contact, invite: { nonce: string; source?: "github-card" }): Promise<void>;
@@ -278,7 +296,8 @@ type Ctl =
     }
   | { t: "room-denied"; project: string; reason: "no-role" | "no-project" }
   | { t: "room-list"; project: string }
-  | { t: "room-rooms"; project: string; rooms: ListedRoom[] };
+  | { t: "room-rooms"; project: string; rooms: ListedRoom[] }
+  | ({ t: "status" } & ContactStatus);
 
 /** `host/owner/repo` as projectKeyFromRemote writes it: lowercase, no dot segments. */
 const PROJECT_KEY = /^[a-z0-9._-]+(?:\/[a-z0-9._-]+)+$/;
@@ -461,6 +480,10 @@ export function parseCtl(text: string): Ctl | undefined {
       if (typeof team !== "string" || !TEAM.test(team)) return undefined;
       return { t: "room-joined", project, team, members };
     }
+    case "status": {
+      const st = parseStatusFrame(j);
+      return st === undefined ? undefined : { t: "status", ...st };
+    }
     case "room-denied": {
       if (keys !== "project,reason,t") return undefined;
       const project = parseProject(j["project"]);
@@ -517,6 +540,16 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
   /** Links already handed to onLink (Slice-1 I1: only once their peer is an active contact). */
   const notified = new WeakSet<PeerLink>();
   const lastPong = new Map<string, number>();
+  /** Statuses contacts sent (validated), by login; gone with their last link. */
+  const peerStatus = new Map<string, ContactStatus>();
+  /** Contacts whose Jarvis sends statuses (it understands ours). */
+  const statusCapable = new Set<string>();
+  /** The status frame last sent on each link: a change is sent once. */
+  const sentStatus = new WeakMap<PeerLink, string>();
+  /** Links whose peer pinged us, so it holds us as an active contact and keeps what we send:
+   *  a status sent before that (mid-handshake) may have been dropped, so the first ping's
+   *  answer carries it again. */
+  const statusHeard = new WeakSet<PeerLink>();
   const strangerTimers = new Set<unknown>();
   /** Keys for a peer that is no longer a contact (a decline we still owe). */
   type Hint = { login: string; fp: string; publicSsh: string; relay?: string };
@@ -638,15 +671,42 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
   const pushRequests = (): void => deps.push({ requests: requests() });
   const pushContacts = (): void => deps.push({ contacts: store.contacts() });
 
+  const reachableLogin = (login: string): boolean => {
+    const at = lastPong.get(login);
+    return at !== undefined && deps.now() - at < ONLINE_MS;
+  };
   const presenceMap = (): Presence => {
     const out: Presence = {};
-    const now = deps.now();
     for (const c of store.contacts()) {
       if (c.state !== "active") continue;
-      const at = lastPong.get(c.login);
-      out[c.login] = at !== undefined && now - at < ONLINE_MS ? "online" : "offline";
+      // Appear offline: reachable, shown offline.
+      const shown = reachableLogin(c.login) && peerStatus.get(c.login)?.status !== "offline";
+      out[c.login] = shown ? "online" : "offline";
     }
     return out;
+  };
+  const contactStatuses = (): Record<string, ContactStatus> => {
+    const out: Record<string, ContactStatus> = {};
+    const now = deps.now();
+    for (const c of store.contacts()) {
+      if (c.state !== "active" || !reachableLogin(c.login)) continue;
+      const st = peerStatus.get(c.login);
+      if (st === undefined || st.status === "offline") continue;
+      // Their "clear after" passed on our clock: the message goes, the status stays until
+      // they send the next one.
+      out[c.login] = st.until !== undefined && st.until <= now ? { status: st.status } : { ...st };
+    }
+    return out;
+  };
+  const statusChanged = (): void => {
+    try {
+      deps.status?.onChange?.();
+    } catch (e) {
+      log(`collab status: ${String(e)}`);
+    }
+  };
+  const dropPeerStatus = (login: string): void => {
+    if (peerStatus.delete(login)) statusChanged();
   };
   const pushPresenceIfChanged = (): void => {
     const p = presenceMap();
@@ -654,6 +714,8 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
     if (s === lastPresence) return;
     lastPresence = s;
     deps.push({ presence: p });
+    // Statuses are listed for contacts shown online: theirs come and go with presence.
+    statusChanged();
   };
 
   /** Our home relay for the handshake and announcements: the one we listen on. */
@@ -666,6 +728,35 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
   const sendOn = (link: PeerLink, msg: Ctl): void => {
     link.channel("ctl").send(JSON.stringify(msg));
   };
+  /** Our status to the contact on `link`, when it differs from what that link last got. */
+  const sendStatus = (link: PeerLink, onPing = false): void => {
+    if (!deps.status || closedLinks.has(link)) return;
+    if (onPing && !statusHeard.has(link)) {
+      statusHeard.add(link);
+      sentStatus.delete(link);
+    }
+    if (contactByMbox(link.remote.mbox)?.state !== "active") return;
+    let text: string;
+    try {
+      text = JSON.stringify({ t: "status", ...deps.status.wire() });
+    } catch (e) {
+      log(`collab status: ${String(e)}`);
+      return;
+    }
+    if (sentStatus.get(link) === text) return;
+    try {
+      link.channel("ctl").send(text);
+      sentStatus.set(link, text);
+    } catch {
+      // the link is going away
+    }
+  };
+  /** Appear offline hides us from a contact whose Jarvis does not know statuses by not
+   *  answering its pings; one that sent a status gets the pong and our "offline". */
+  const hideFrom = (login: string): boolean =>
+    deps.status !== undefined &&
+    !statusCapable.has(login) &&
+    deps.status.wire().status === "offline";
 
   // ---- contact keys ----------------------------------------------------
 
@@ -755,6 +846,8 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
       }
     }
     sendRelay(link);
+    // Our status first, so a contact's Jarvis knows we speak statuses before its first ping.
+    sendStatus(link);
     try {
       deps.onLink?.(link);
     } catch (e) {
@@ -820,7 +913,10 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
       // Another live link to the same contact keeps their presence.
       if (live.has(link.remote.mbox)) return;
       const c = contactByMbox(link.remote.mbox);
-      if (c && lastPong.delete(c.login)) pushPresenceIfChanged();
+      if (!c) return;
+      const had = lastPong.delete(c.login);
+      dropPeerStatus(c.login);
+      if (had) pushPresenceIfChanged();
     });
   }
 
@@ -1062,13 +1158,28 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
       }
       case "ping": {
         const c = contactByMbox(link.remote.mbox);
-        if (c?.state === "active") sendOn(link, { t: "pong", n: msg.n });
+        if (c?.state !== "active") return;
+        if (!hideFrom(c.login)) sendOn(link, { t: "pong", n: msg.n });
+        sendStatus(link, true);
         return;
       }
       case "pong": {
         const c = contactByMbox(link.remote.mbox);
         if (c?.state !== "active") return;
         lastPong.set(c.login, deps.now());
+        sendStatus(link);
+        pushPresenceIfChanged();
+        return;
+      }
+      case "status": {
+        // Contacts only (a stranger link never gets here), active ones.
+        const c = contactByMbox(link.remote.mbox);
+        if (c?.state !== "active") return;
+        statusCapable.add(c.login);
+        const { t: _t, ...st } = msg;
+        const before = JSON.stringify(peerStatus.get(c.login) ?? null);
+        peerStatus.set(c.login, st);
+        if (JSON.stringify(st) !== before) statusChanged();
         pushPresenceIfChanged();
         return;
       }
@@ -1541,6 +1652,10 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
     hintedOut.clear();
     connecting.clear();
     lastPong.clear();
+    if (peerStatus.size > 0) {
+      peerStatus.clear();
+      statusChanged();
+    }
     keyChecked.clear();
     rvState = home.url === undefined ? "unconfigured" : "offline";
     pushPresenceIfChanged();
@@ -1723,6 +1838,15 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
       presenceDemand();
       return presenceMap();
     },
+    contactStatuses,
+    broadcastStatus() {
+      for (const c of store.contacts()) {
+        if (c.state !== "active") continue;
+        const link = live.get(c.mbox);
+        if (link && !closedLinks.has(link)) sendStatus(link);
+      }
+    },
+    reachable: (login) => reachableLogin(normalizeLogin(login)),
     idle: () => flushing ?? Promise.resolve(),
     link: (mbox) => getLink(mbox),
     async contactKey(contact) {
@@ -1918,6 +2042,7 @@ export function createCollabPeer(deps: CollabPeerDeps): CollabPeer {
         );
       }
       lastPong.delete(normalizeLogin(login));
+      dropPeerStatus(normalizeLogin(login));
       pushRequests();
       pushPresenceIfChanged();
     },

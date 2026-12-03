@@ -161,6 +161,10 @@ export const CHANNEL_POLICY = {
   // this window shows. Never run for a phone.
   "office:activity": "desktop-only",
   "office:viewing": "desktop-only",
+  // Presence statuses (beta 2): set on the laptop; the idle report is the app's own.
+  "status:get": "desktop-only",
+  "status:set": "desktop-only",
+  "status:activity": "desktop-only",
   // What a tab shows right now, for the hover card: never leaves the laptop.
   "office:screen": "desktop-only",
   "office:pageShot": "desktop-only",

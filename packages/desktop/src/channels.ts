@@ -470,6 +470,11 @@ export const INVOKE_CHANNELS = {
   callState: "call:state",
   callStatus: "call:status",
   callSetDnd: "call:setDnd",
+  // Beta 2: presence statuses (collab-status.ts). Desktop-only: my status, its message and the
+  // automatic reply are set on the laptop; status:activity is the app's idle report (main.ts).
+  statusGet: "status:get",
+  statusSet: "status:set",
+  statusActivity: "status:activity",
   // The Electron host's half (call-media.ts): arming the camera/microphone
   // from a click, and the screen-share picker. Desktop-only.
   callArmMedia: "call:armMedia",
@@ -525,6 +530,7 @@ export const PUSH_CHANNELS = {
   onWork: "work:update",
   onWorkViewing: "work:viewingUpdate",
   onCall: "call:event",
+  onStatus: "status:update",
   onChat: "chat:update",
   onPlansChanged: "plans:changed",
   onReviewsChanged: "reviews:changed",

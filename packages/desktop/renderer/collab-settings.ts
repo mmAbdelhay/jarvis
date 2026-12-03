@@ -14,6 +14,8 @@ import { mountDiscoverySetting } from "./collab-discovery-ui.js";
 import { avatar } from "./collab-ui.js";
 import { cleanText } from "./collab-text.js";
 import { DND_EVENT, announceDnd } from "./dnd.js";
+import { openStatusDialog } from "./status-dialog.js";
+import { messageText, myStatus, onStatusChange, statusIcon, statusLabel } from "./status-ui.js";
 
 // Settings → Collaboration (design/collab/beta2/collab-settings.html): your identity, how people
 // reach you (Cloudflare relay, Tailscale, custom relay), availability, blocked people, advanced.
@@ -1629,7 +1631,29 @@ export function renderCollabSettings(
     return row;
   };
 
+  /** My status and its message, and the same dialog the avatar menu opens. */
+  const statusRow = (): HTMLElement => {
+    const S = MESSAGES.statusUi(PRIMARY_LANGUAGE);
+    const mine = myStatus();
+    const row = el("div", "cs-toggle-row cs-status-row");
+    const tx = el("div", "cs-grow");
+    const t = el("div", "cs-t", S.current);
+    const now = el("div", "cs-td cs-status-now");
+    const shown = mine?.shown ?? "available";
+    now.append(
+      statusIcon(shown),
+      el("span", "", S.line(statusLabel(shown), messageText(mine?.message))),
+    );
+    tx.append(t, now);
+    row.append(
+      tx,
+      btn(S.change, () => openStatusDialog(), " cs-btn--sm", { id: "settings-collab-status" }),
+    );
+    return row;
+  };
+
   const availability = (): Node[] => [
+    statusRow(),
     toggleRow(
       "cs-dnd-label",
       T.dnd,
@@ -1748,7 +1772,7 @@ export function renderCollabSettings(
       () => switchError ?? "",
       () => (switchError === undefined ? [] : [el("div", "cs-error", switchError)]),
     ),
-    region(avCard.body, () => String(dnd), availability),
+    region(avCard.body, () => `${dnd}|${JSON.stringify(myStatus() ?? null)}`, availability),
     region(
       blCard.body,
       () => JSON.stringify(contacts.filter((c) => c.state === "blocked")),
@@ -1823,6 +1847,9 @@ export function renderCollabSettings(
     render();
   };
   document.addEventListener(DND_EVENT, onDnd);
+  const stopStatus = onStatusChange(() => {
+    if (!disposed) render();
+  });
 
   api.onCollab(apply);
   api.onCollabRelay(onRelay);
@@ -1851,6 +1878,7 @@ export function renderCollabSettings(
     tokenInput.value = "";
     removeInput.value = "";
     document.removeEventListener(DND_EVENT, onDnd);
+    stopStatus();
     pip.remove();
   };
 }

@@ -33,9 +33,11 @@ import {
   type CollabPeerDeps,
   createCollabPeer,
   type IncomingRequest,
+  type PeerStatusHooks,
   type Presence,
   type RendezvousStatus,
 } from "./collab-peer.js";
+import type { ContactStatus } from "./collab-status.js";
 import {
   type CollabNetwork,
   type HomeRelayIssue,
@@ -134,6 +136,12 @@ export type CollabService = {
   approve(input: { login: string }): Promise<void>;
   decline(input: { login: string }): Promise<void>;
   presence(): Promise<Presence>;
+  /** See CollabPeer.contactStatuses. */
+  contactStatuses(): Record<string, ContactStatus>;
+  /** See CollabPeer.broadcastStatus. */
+  broadcastStatus(): void;
+  /** See CollabPeer.reachable. */
+  reachable(login: string): boolean;
   /** Connects to the rendezvous when already signed in (daemon startup). */
   start(): Promise<void>;
   /** Closes the rendezvous client and every PeerLink, then waits (bounded) for in-flight work. */
@@ -217,6 +225,8 @@ export type CollabServiceDeps = {
   /** Runs before sign-out removes the token (the discovery gist is deleted with it). Bounded:
    *  a hung call never holds sign-out up. */
   beforeSignOut?(session: GithubSession): Promise<void>;
+  /** Presence statuses (collab-status.ts), handed to the peer. */
+  status?: PeerStatusHooks;
   /** Test seams for the peer (timers, fake rendezvous and links). */
   peer?: Pick<CollabPeerDeps, "timers" | "createRendezvous" | "createLinks" | "log">;
 };
@@ -432,6 +442,7 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
     ...(deps.cards ? { cards: deps.cards } : {}),
     ...(deps.onLink ? { onLink: deps.onLink } : {}),
     ...(deps.roomsCtl ? { rooms: deps.roomsCtl } : {}),
+    ...(deps.status ? { status: deps.status } : {}),
     ...deps.peer,
   });
 
@@ -827,6 +838,9 @@ export function createCollabService(deps: CollabServiceDeps): CollabService {
     async presence() {
       return peer.presence();
     },
+    contactStatuses: () => peer.contactStatuses(),
+    broadcastStatus: () => peer.broadcastStatus(),
+    reachable: (login) => peer.reachable(login),
     async start() {
       await ready();
       if (profile && !stopped) await peer.start();

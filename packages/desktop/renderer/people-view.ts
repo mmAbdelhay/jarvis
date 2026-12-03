@@ -27,6 +27,7 @@ import {
   selectedConv,
 } from "./people-shared.js";
 import { createPresenceCache } from "./collab-presence.js";
+import { onStatusChange } from "./status-ui.js";
 import { hasOpenModal, onModalClosed } from "./collab-modal.js";
 import { type PeopleOutgoing, createOutgoing } from "./people-outgoing.js";
 import { type PeopleShares, createShares } from "./people-share.js";
@@ -312,6 +313,8 @@ export function mountPeopleView(
   document.addEventListener("visibilitychange", reread);
   onModalClosed(reread);
 
+  // Presence statuses (status-ui.ts): dots, lines and the out-of-office banner follow.
+  onStatusChange(render);
   render();
   void Promise.all([loadMeta(), loadRooms(), loadProjects()]).then(render);
   // Add person → From GitHub → Message: the direct conversation with that contact.

@@ -4,6 +4,7 @@ import type { Role } from "@jarvis/core";
 import { cleanText } from "./collab-text.js";
 import { icon } from "./collab-icons.js";
 import { avatar, bdi } from "./collab-ui.js";
+import { contactDisplay, contactLine } from "./status-ui.js";
 import {
   type Ctx,
   T,
@@ -89,10 +90,7 @@ export function createProfile(ctx: Ctx): { el: HTMLElement; render(): void } {
       root.append(name);
       for (const m of g.members.filter((x) => !isSelf(s, x))) {
         const row = el("div", "people-prow");
-        row.append(
-          avatar(m, { size: "sm", presence: online(s, m) ? "online" : "offline" }),
-          bdi(at(m)),
-        );
+        row.append(avatar(m, { size: "sm", status: contactDisplay(m, online(s, m)) }), bdi(at(m)));
         root.append(row);
       }
       return;
@@ -106,10 +104,14 @@ export function createProfile(ctx: Ctx): { el: HTMLElement; render(): void } {
     const nameEl = el("div", "people-profile-name");
     nameEl.append(bdi(displayName(c)));
     const sub = el("div", "people-muted");
-    sub.append(bdi(at(c.displayLogin)), ` · ${isOn ? T().online : T().offlineNever}`);
+    // A presence status replaces plain "online": "Out of office · 🌴 Back on Sunday".
+    const line = contactLine(c.login, isOn);
+    sub.append(bdi(at(c.displayLogin)), " · ");
+    if (line !== undefined) sub.append(bdi(line));
+    else sub.append(isOn ? T().online : T().offlineNever);
     nm.append(nameEl, sub);
     top.append(
-      avatar(c.login, { name: c.name, size: "lg", presence: isOn ? "online" : "offline" }),
+      avatar(c.login, { name: c.name, size: "lg", status: contactDisplay(c.login, isOn) }),
       nm,
     );
     root.append(top);

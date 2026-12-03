@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createModal } from "./collab-modal.js";
 import { type PeopleApi, mountPeopleView } from "./people-view.js";
+import { initStatusStore, resetStatusStore } from "./status-ui.js";
 
 const flush = async (): Promise<void> => {
   for (let i = 0; i < 12; i++) await Promise.resolve();
@@ -908,5 +909,49 @@ describe("outgoing work", () => {
     expect(cards[0]?.textContent).toContain("Edit for");
     expect(cards[0]?.textContent).toContain("Fix typo");
     expect(cards[0]?.textContent).toContain("applied");
+  });
+});
+
+describe("people view: presence statuses", () => {
+  afterEach(() => resetStatusStore());
+
+  it("rows, the chat header and the profile show the status; out of office adds a banner", async () => {
+    let push: ((u: unknown) => void) | undefined;
+    initStatusStore({
+      statusGet: vi.fn(async () => ({
+        mine: { chosen: "available", shown: "available" },
+        contacts: { bob: { status: "ooo", message: { emoji: "🌴", text: "Back on Sunday" } } },
+      })),
+      statusSet: vi.fn(),
+      onStatus: vi.fn((cb: (u: unknown) => void) => {
+        push = cb;
+      }),
+    } as never);
+    const { root } = build();
+    await flush();
+    const row = rowFor(root, "Bob Test");
+    expect(row.querySelector(".people-row-sub")?.textContent).toBe(
+      "Out of office · 🌴 Back on Sunday",
+    );
+    expect(row.querySelector(".status-dot")?.getAttribute("aria-label")).toBe("Out of office");
+    // Sara is offline: the grey dot, whatever she sent.
+    expect(rowFor(root, "sara").querySelector(".status-dot")?.getAttribute("aria-label")).toBe(
+      "Offline",
+    );
+    row.click();
+    await flush();
+    const banner = root.querySelector(".status-ooo-banner") as HTMLElement;
+    expect(banner.hidden).toBe(false);
+    expect(banner.textContent).toContain("Bob Test is out of office");
+    expect(root.querySelector(".people-head-sub")?.textContent).toContain("Out of office");
+    // Back: the banner goes with the next push.
+    push?.({
+      mine: { chosen: "available", shown: "available" },
+      contacts: { bob: { status: "available" } },
+    });
+    expect(banner.hidden).toBe(true);
+    expect(rowFor(root, "Bob Test").querySelector(".status-dot")?.getAttribute("aria-label")).toBe(
+      "Available",
+    );
   });
 });

@@ -50,6 +50,7 @@ import { faviconIntake, type FaviconIntake } from "./favicon-intake.js";
 import { createDispatchTable, type DispatchTable, remoteCallOrigin } from "../dispatch.js";
 import { withCollabAudit } from "../collab-audit.js";
 import { createCollabCalls } from "./collab-calls.js";
+import { createStatusService, type StatusService } from "./collab-status.js";
 import { type ChatService, createChatService } from "./collab-chat.js";
 import { createFilesService, type FilesService } from "./collab-files.js";
 import { createCollabService, randomInviteNonce } from "./collab-service.js";
@@ -2675,6 +2676,9 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   // `pushBody` defaults to the desktop text; the approval notice passes one without the action.
   // `kind` lets a tap route somewhere (B2: "call" opens the phone's call screen).
   const notifyCollab = (body: string, pushBody: string = body, kind?: "call"): void => {
+    // Busy / Do not disturb: calls are decided by collab-calls (Busy rings, DND declines);
+    // everything else stays quiet (collab-status.ts).
+    if (kind !== "call" && statusRef?.quiet() === true) return;
     host.showNotification("Jarvis", body);
     if (!remoteAccess.pushSettings().enabled) return;
     const data: Record<string, string> = kind === undefined ? {} : { kind };
@@ -2932,12 +2936,18 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   });
   // Calls (B2): the `call` label on every contact link; `collab` is assigned just below.
   let collabRef: ReturnType<typeof createCollabService> | undefined;
+  // Presence statuses (beta 2): created once collab and chat exist (below).
+  let statusRef: StatusService | undefined;
   const calls = createCollabCalls({
     store: collabStore,
     identity: async () => collabRef?.identity(),
     link: (mbox) => collabRef?.link(mbox) ?? Promise.reject(new Error("collab-not-ready")),
     iceServers: () => collabRef?.iceServers() ?? [],
-    push: (event) => broadcast.send("call:event", event),
+    push: (event) => {
+      broadcast.send("call:event", event);
+      // "In a call" follows the calls (a derived status, never stored).
+      if (event.type === "update" || event.type === "ended") statusRef?.refresh();
+    },
     // The push text is "@login is calling" and nothing more (no call id or call kind); the
     // payload's push kind "call" only makes a tap open the phone's call screen.
     notify: (body) => notifyCollab(body, body, "call"),
@@ -3007,6 +3017,11 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       reply: (contact, msg) => roomsRemote?.onReply(contact, msg),
     },
     log: (line) => console.error(`[collab] ${line}`),
+    // Presence statuses: what contacts are told, and theirs changing.
+    status: {
+      wire: () => statusRef?.wire() ?? { status: "available" },
+      onChange: () => statusRef?.refresh(),
+    },
     dir: join(homedir(), ".config/jarvis/collab"),
     store: collabStore,
     github:
@@ -3170,7 +3185,11 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       release: (toMbox) => collab.releaseChat(toMbox),
     },
     now: () => Date.now(),
-    push: (update) => broadcast.send("chat:update", update),
+    push: (update) => {
+      broadcast.send("chat:update", update);
+      // Out of office: the automatic reply, once per person (collab-status.ts).
+      if ("conv" in update && typeof update.conv === "string") statusRef?.chatChanged(update.conv);
+    },
     // Never the text: the push leaves the laptop through Expo.
     notify: (login) => notifyCollab(`@${login} sent you a message`),
     log: (line) => console.error(`[collab] ${line}`),
@@ -3188,6 +3207,19 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     log: (line) => console.error(`[collab] ${line}`),
   });
   peopleChat.setFiles(peopleFiles);
+  const chatRef = peopleChat;
+  statusRef = createStatusService({
+    store: collabStore,
+    now: () => Date.now(),
+    self: () => collab.selfLogin(),
+    inCall: () => calls.status().calls.some((c) => c.phase === "connected"),
+    contactStatuses: () => collab.contactStatuses(),
+    broadcast: () => collab.broadcastStatus(),
+    push: (update) => broadcast.send("status:update", update),
+    sendChat: (login, text) => chatRef.send({ to: login, text }),
+    log: (line) => console.error(`[collab] ${line}`),
+  });
+  const status = statusRef;
   roomsMemberLink = (mbox) => collab.link(mbox);
   workLink = (mbox) => collab.link(mbox);
   roomsMemberOnline = (link) => collab.isOnline(link);
@@ -3209,7 +3241,11 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     isLive: isConfigDirLive,
     requestJoin: (mbox, project) => collab.requestRoomJoin(mbox, project),
     requestList: (mbox, project) => collab.requestRoomList(mbox, project),
-    online: async (login) => (await collab.presence())[login] === "online",
+    // Reachability, not the status shown: a host who appears offline still serves its rooms.
+    online: async (login) => {
+      await collab.presence();
+      return collab.reachable(login);
+    },
     local: {
       hosted: (key) => roomsHost.hosted(key),
       viewerToken: (key) => roomsHost.localMember(key, "jarvis-rooms-view"),
@@ -3617,6 +3653,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     coedit,
     work,
     calls,
+    status,
     peopleChat,
     peopleFiles,
     setup,
@@ -4031,6 +4068,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       await coeditSocket.then((socket) => socket.close()).catch(() => undefined);
       // Live calls hang up (best effort) while their links are still open.
       calls.close();
+      status.stop();
       // In-flight collab work finishes (bounded) before its database closes.
       await peopleFiles?.close();
       await tailscaleRelay.close();
