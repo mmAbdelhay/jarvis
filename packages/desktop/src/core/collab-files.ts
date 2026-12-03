@@ -15,6 +15,8 @@ import { createHash, type Hash, randomBytes } from "node:crypto";
 import { constants as fsc } from "node:fs";
 import {
   chmod,
+  readFile,
+  writeFile,
   type FileHandle,
   link as fsLink,
   lstat,
@@ -88,7 +90,26 @@ export type FilesDeps = {
   inactivityMs?: number;
   /** Overrides FILE_MIN_DEADLINE_MS (tests). */
   minDeadlineMs?: number;
+  /** Where recorded voice and video clips are kept before they are offered (an app-owned,
+   *  0700 folder). Unset: clips cannot be sent. */
+  clipsDir?(): string;
 };
+
+/** A recorded clip (beta 2): sent as an ordinary file, named so the chat shows a player. */
+export type ClipKind = "voice" | "video";
+/** Clips are small enough to cross the daemon's control socket in one frame, both ways. */
+export const CLIP_MAX_BYTES = 11 * 1024 * 1024;
+/** `voice-message-20261203-140512.webm` / `video-clip-20261203-140512.webm`. */
+export const CLIP_NAME_RE = /^(voice-message|video-clip)-\d{8}-\d{6}\.webm$/;
+/** WebM (Matroska EBML) starts with these four bytes. */
+const WEBM_MAGIC = Buffer.from([0x1a, 0x45, 0xdf, 0xa3]);
+const B64_STRICT = /^[A-Za-z0-9+/]*={0,2}$/;
+
+export function clipName(kind: ClipKind, at: Date): string {
+  const p = (n: number): string => String(n).padStart(2, "0");
+  const stamp = `${at.getFullYear()}${p(at.getMonth() + 1)}${p(at.getDate())}-${p(at.getHours())}${p(at.getMinutes())}${p(at.getSeconds())}`;
+  return `${kind === "voice" ? "voice-message" : "video-clip"}-${stamp}.webm`;
+}
 
 export type FilesService = ChatFileHandler & {
   /** Registers the `file` label on a contact link. Idempotent; strangers are ignored. */
@@ -98,6 +119,11 @@ export type FilesService = ChatFileHandler & {
   accept(input: { xfer: string }): Promise<void>;
   decline(input: { xfer: string }): Promise<void>;
   list(input?: { conv?: string }): TransferView[];
+  /** Writes a recorded clip (WebM, base64) to the clips folder and offers it like a file. */
+  offerClip(input: { conv: string; kind: ClipKind; data: string }): Promise<{ xfers: string[] }>;
+  /** A finished clip transfer's bytes for the inline player; undefined for anything that is not
+   *  a clip (by name and WebM header) or is too large to play inline. */
+  media(input: { xfer: string }): Promise<{ mime: string; data: string } | undefined>;
   /** Ends every transfer in progress (shutdown); their rows are marked failed. */
   close(): Promise<void>;
 };
@@ -694,6 +720,51 @@ export function createFilesService(deps: FilesDeps): FilesService {
       } catch {
         // Offline: their offer simply expires.
       }
+    },
+
+    async offerClip({ conv, kind, data }) {
+      const dir = deps.clipsDir?.();
+      if (dir === undefined) throw new Error("Clips are not available");
+      if (kind !== "voice" && kind !== "video") throw new Error("Unknown clip kind");
+      if (typeof data !== "string" || data.length > Math.ceil(CLIP_MAX_BYTES / 3) * 4 + 4) {
+        throw new Error("The clip is too long");
+      }
+      if (!B64_STRICT.test(data)) throw new Error("Not a clip");
+      const bytes = Buffer.from(data, "base64");
+      if (bytes.byteLength < 4 || bytes.byteLength > CLIP_MAX_BYTES) throw new Error("Not a clip");
+      if (!bytes.subarray(0, 4).equals(WEBM_MAGIC)) throw new Error("Not a WebM clip");
+      if (!store.conversation(conv)) throw new Error("No such conversation");
+      await mkdir(dir, { recursive: true, mode: 0o700 });
+      await chmod(dir, 0o700).catch(() => {});
+      // A folder of its own per clip keeps the name readable and never clashes.
+      const sub = join(
+        dir,
+        randomId()
+          .replace(/[^A-Za-z0-9]/g, "")
+          .slice(0, 16) || "clip",
+      );
+      await mkdir(sub, { mode: 0o700 });
+      const path = join(sub, clipName(kind, new Date(deps.now())));
+      await writeFile(path, bytes, { mode: 0o600, flag: "wx" });
+      return this.offer({ conv, path });
+    },
+
+    async media({ xfer }) {
+      const t = typeof xfer === "string" ? store.transfer(xfer) : undefined;
+      if (!t?.path || !CLIP_NAME_RE.test(t.name) || t.size > CLIP_MAX_BYTES) return undefined;
+      // Ours: the clip we wrote. Theirs: only once every byte arrived and the hash matched.
+      if (t.direction === "in" && t.state !== "done") return undefined;
+      let bytes: Buffer;
+      try {
+        const info = await lstat(t.path);
+        if (!info.isFile() || info.size > CLIP_MAX_BYTES) return undefined;
+        bytes = await readFile(t.path);
+      } catch {
+        return undefined;
+      }
+      if (!bytes.subarray(0, 4).equals(WEBM_MAGIC)) return undefined;
+      const mime = t.name.startsWith("voice-message-") ? "audio/webm" : "video/webm";
+      return { mime, data: bytes.toString("base64") };
     },
 
     list(input) {

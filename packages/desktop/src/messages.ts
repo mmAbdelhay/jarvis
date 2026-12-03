@@ -2383,6 +2383,23 @@ export const MESSAGES = {
   collabSettingsUi: (language: "ar" | "en") => {
     const ar = language === "ar";
     return {
+      // Beta 2: the chat's GIF picker (GIPHY, with the user's own key).
+      chatCard: ar ? "الدردشة" : "Chat",
+      chatCardSub: ar ? "صور GIF في محادثات الأشخاص" : "GIFs in people chat",
+      giphyLabel: ar ? "مفتاح GIPHY API" : "GIPHY API key",
+      giphyPlaceholder: ar ? "ألصق مفتاحك من GIPHY" : "Paste your GIPHY key",
+      giphyNote: ar
+        ? "يبحث Jarvis عن صور GIF ويجلبها من GIPHY بمفتاحك. ترى GIPHY عنوان IP وما تبحث عنه، ويجلب جهاز من تراسله صورة GIF التي ترسلها من GIPHY أيضًا. الرسائل نفسها لا تمر بـ GIPHY."
+        : "Jarvis searches and fetches GIFs from GIPHY with your key. GIPHY sees your IP address and what you search, and the person you send a GIF to fetches it from GIPHY too. Messages themselves never go through GIPHY.",
+      giphyGetKey: ar ? "احصل على مفتاح" : "Get a key",
+      giphySave: ar ? "حفظ" : "Save",
+      giphyRemove: ar ? "إزالة المفتاح" : "Remove key",
+      giphySet: ar ? "المفتاح محفوظ" : "Key saved",
+      giphyNone: ar ? "بلا مفتاح" : "No key",
+      giphyInvalid: ar
+        ? "هذا لا يبدو مفتاح GIPHY (حروف وأرقام فقط)."
+        : "That doesn't look like a GIPHY key (letters and numbers only).",
+      giphyFailed: ar ? "تعذّر حفظ المفتاح." : "Couldn't save the key.",
       title: ar ? "التعاون" : "Collaboration",
       intro: ar
         ? {
@@ -2897,6 +2914,129 @@ export const MESSAGES = {
   peopleUi: (language: "ar" | "en") => {
     const ar = language === "ar";
     return {
+      // ---- beta 2: Slack-style chat ----
+      fmtBold: ar ? "عريض (⌘B)" : "Bold (⌘B)",
+      fmtItalic: ar ? "مائل (⌘I)" : "Italic (⌘I)",
+      fmtUnderline: ar ? "تسطير (⌘U)" : "Underline (⌘U)",
+      fmtStrike: ar ? "يتوسطه خط" : "Strikethrough",
+      fmtLink: ar ? "رابط" : "Link",
+      fmtOl: ar ? "قائمة مرقّمة" : "Numbered list",
+      fmtUl: ar ? "قائمة نقطية" : "Bulleted list",
+      fmtQuote: ar ? "اقتباس" : "Quote",
+      fmtCode: ar ? "شيفرة" : "Code",
+      fmtCodeBlock: ar ? "كتلة شيفرة" : "Code block",
+      formatting: ar ? "التنسيق" : "Formatting",
+      showFormatting: ar ? "إظهار التنسيق" : "Show formatting",
+      hideFormatting: ar ? "إخفاء التنسيق" : "Hide formatting",
+      emoji: ar ? "رموز تعبيرية" : "Emoji",
+      gif: "GIF",
+      mention: ar ? "إشارة" : "Mention",
+      recordVideo: ar ? "تسجيل مقطع فيديو" : "Record video clip",
+      recordVoice: ar ? "تسجيل رسالة صوتية" : "Record voice message",
+      commands: ar ? "الأوامر" : "Commands",
+      sendLater: ar ? "إرسال لاحقًا" : "Send later",
+      searchEmoji: ar ? "ابحث عن رمز" : "Search emoji",
+      frequent: ar ? "الأكثر استخدامًا" : "Frequent",
+      frequentlyUsed: ar ? "الأكثر استخدامًا" : "Frequently used",
+      emojiCat: (c: string): string => {
+        const m: Record<string, [string, string]> = {
+          smileys: ["Smileys", "الوجوه"],
+          people: ["People", "الأشخاص"],
+          nature: ["Nature", "الطبيعة"],
+          food: ["Food", "الطعام"],
+          objects: ["Objects", "الأشياء"],
+          symbols: ["Symbols", "الرموز"],
+        };
+        const l = m[c];
+        return l === undefined ? c : ar ? l[1] : l[0];
+      },
+      noEmoji: ar ? "لا رموز مطابقة" : "No matching emoji",
+      searchGifs: ar ? "ابحث عن GIF" : "Search GIFs",
+      gifTrending: ar ? "الرائج" : "Trending",
+      gifReactions: ar ? "ردود الفعل" : "Reactions",
+      gifThanks: ar ? "شكرًا" : "Thanks",
+      gifNote: ar ? "عمليات البحث تذهب إلى خدمة GIF" : "Searches go to the GIF service",
+      gifNoKey: ar
+        ? "تحتاج صور GIF إلى مفتاح GIPHY API خاص بك. أضفه من الإعدادات ← التعاون ← الدردشة."
+        : "GIFs need your own GIPHY API key. Add it in Settings → Collaboration → Chat.",
+      gifOpenSettings: ar ? "افتح الإعدادات" : "Open Settings",
+      gifBadKey: ar
+        ? "رفضت GIPHY المفتاح. راجعه في الإعدادات ← التعاون."
+        : "GIPHY refused the key. Check it in Settings → Collaboration.",
+      gifFailed: ar ? "تعذّر الوصول إلى خدمة GIF." : "Couldn't reach the GIF service.",
+      gifNone: ar ? "لا صور GIF" : "No GIFs found",
+      gifLoading: ar ? "جارٍ التحميل…" : "Loading…",
+      laterIn30: ar ? "بعد 30 دقيقة" : "In 30 minutes",
+      laterTomorrow: ar ? "غدًا الساعة 9:00" : "Tomorrow at 9:00",
+      laterOnline: (who: string): string => (ar ? `عندما يتصل ${who}` : `When ${who} is online`),
+      laterCustom: ar ? "وقت مخصص…" : "Custom time…",
+      laterPick: ar ? "اختر الوقت" : "Pick a time",
+      schedule: ar ? "جدولة" : "Schedule",
+      scheduledFor: (time: string): string => (ar ? `مجدولة لـ ${time}` : `Scheduled for ${time}`),
+      scheduledOnline: (who: string): string =>
+        ar ? `تُرسل عندما يتصل ${who}` : `Sends when ${who} is online`,
+      scheduledTitle: ar ? "رسائل مجدولة" : "Scheduled messages",
+      laterPast: ar ? "اختر وقتًا في المستقبل." : "Pick a time in the future.",
+      slashCall: ar ? "ابدأ مكالمة صوتية" : "Start a voice call",
+      slashShare: ar ? "شارك عرضًا لجلسة أو طرفية" : "Share a view of a session or terminal",
+      slashPropose: ar ? "اقترح تعديلًا على هذا المشروع" : "Propose an edit to this project",
+      slashAsk: (who: string): string =>
+        ar ? `اسأل وكيل ${who} شيئًا` : `Ask ${who}'s agent something`,
+      slashSnippet: ar ? "أرسل مقتطف شيفرة" : "Send a code snippet",
+      slashDirectOnly: ar ? "في المحادثات الفردية فقط" : "Only in a 1:1 conversation",
+      recording: ar ? "جارٍ التسجيل" : "Recording",
+      stopRecording: ar ? "إيقاف وإرسال" : "Stop and send",
+      cancelRecording: ar ? "إلغاء التسجيل" : "Cancel recording",
+      micDenied: ar
+        ? "لا يستطيع Jarvis استخدام الميكروفون أو الكاميرا. اسمح له من إعدادات النظام ← الخصوصية."
+        : "Jarvis can't use the microphone or camera. Allow it in System Settings → Privacy.",
+      clipNeedsOnline: ar
+        ? "تُرسل المقاطع كملفات: يجب أن تكونا متصلين، ويقبلها الطرف الآخر ليشغّلها."
+        : "Clips go as files: you both need to be online, and they accept it to play it.",
+      clipTooBig: ar ? "المقطع كبير جدًا للإرسال." : "That clip is too large to send.",
+      typing: (who: string): string => (ar ? `${who} يكتب…` : `${who} is typing…`),
+      typingMany: ar ? "عدة أشخاص يكتبون…" : "Several people are typing…",
+      react: ar ? "تفاعل" : "React",
+      addReaction: ar ? "أضف تفاعلًا" : "Add reaction",
+      reactedWith: (who: string, emoji: string): string =>
+        ar ? `${who} تفاعل بـ ${emoji}` : `${who} reacted with ${emoji}`,
+      replyThread: ar ? "الرد في سلسلة" : "Reply in thread",
+      edit: ar ? "تعديل" : "Edit",
+      pin: ar ? "تثبيت" : "Pin",
+      unpin: ar ? "إلغاء التثبيت" : "Unpin",
+      more: ar ? "المزيد" : "More",
+      messageActions: ar ? "إجراءات الرسالة" : "Message actions",
+      deleteMessage: ar ? "حذف الرسالة" : "Delete message",
+      deleteConfirm: ar ? "حذف هذه الرسالة لدى الجميع؟" : "Delete this message for everyone?",
+      copyLink: ar ? "نسخ الرابط" : "Copy link",
+      copyText: ar ? "نسخ النص" : "Copy text",
+      markUnread: ar ? "تعليم كغير مقروءة" : "Mark unread",
+      edited: ar ? "(معدّلة)" : "(edited)",
+      deleted: ar ? "تم حذف الرسالة" : "message deleted",
+      replies: (n: number): string => (ar ? `${n} ردود` : `${n} ${n === 1 ? "reply" : "replies"}`),
+      lastReply: (time: string): string => (ar ? `آخر رد ${time}` : `Last reply ${time}`),
+      thread: ar ? "سلسلة" : "Thread",
+      closeThread: ar ? "إغلاق السلسلة" : "Close thread",
+      replyPlaceholder: ar ? "رد…" : "Reply…",
+      newMarker: ar ? "جديد" : "New",
+      pinnedCount: (n: number): string => (ar ? `${n} مثبّتة` : `${n} pinned`),
+      pinnedTitle: ar ? "الرسائل المثبّتة" : "Pinned messages",
+      noPinned: ar ? "لا شيء مثبّت بعد" : "Nothing pinned yet",
+      searchConv: ar ? "ابحث في هذه المحادثة" : "Search this conversation",
+      searchResults: (n: number): string =>
+        ar ? `${n} نتيجة` : `${n} result${n === 1 ? "" : "s"}`,
+      save: ar ? "حفظ" : "Save",
+      editHint: ar ? "Esc للإلغاء · ⏎ للحفظ" : "Esc to cancel · ⏎ to save",
+      voiceMessage: ar ? "رسالة صوتية" : "Voice message",
+      videoClip: ar ? "مقطع فيديو" : "Video clip",
+      play: ar ? "تشغيل" : "Play",
+      pause: ar ? "إيقاف مؤقت" : "Pause",
+      clipWaiting: ar ? "اقبله لتشغيله" : "Accept it to play it",
+      clipUnavailable: ar ? "لا يمكن تشغيله هنا" : "Can't be played here",
+      gifAlt: (title: string): string => (title === "" ? "GIF" : `GIF: ${title}`),
+      copyCode: ar ? "نسخ الشيفرة" : "Copy code",
+      inThread: ar ? "رد في سلسلة" : "replied in a thread",
+      agentSuffix: ar ? " (وكيل)" : "'s agent",
       search: ar ? "ابحث عن شخص أو غرفة" : "Find person or room",
       addPerson: ar ? "إضافة شخص" : "Add person",
       direct: ar ? "مباشر" : "Direct",

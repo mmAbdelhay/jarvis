@@ -57,7 +57,9 @@ type Api = Pick<
   | "onCollabGithub"
   | "plansOpenLink"
   | "restartApp"
->;
+> &
+  // Beta 2: the chat's GIPHY key (optional so older test doubles stay valid).
+  Partial<Pick<RendererApi, "chatGifStatus" | "collabSetGiphyKey">>;
 
 /** Where the header's People and Workspace links go (showView, injected for tests). */
 export type CollabSettingsNav = { openView(name: "people" | "workspace"): void };
@@ -730,6 +732,73 @@ export function renderCollabSettings(
   advBody.append(advFold);
   advCard.append(advBody);
 
+  // --- chat: the GIF picker's GIPHY key ----------------------------------------------------------
+  const chatCard = card("cs-h-chat", T.chatCard, T.chatCardSub);
+  const giphyInput = el("input", "cs-input");
+  giphyInput.id = "cs-giphy-key";
+  giphyInput.type = "password";
+  giphyInput.dir = "ltr";
+  giphyInput.spellcheck = false;
+  giphyInput.autocomplete = "off";
+  giphyInput.placeholder = T.giphyPlaceholder;
+  giphyInput.setAttribute("aria-label", T.giphyLabel);
+  let giphySet = false;
+  let giphyError: string | undefined;
+  const giphyRow = el("div", "cs-field");
+  const giphyMsg = el("div");
+  const drawGiphy = (): void => {
+    chatCard.chipHost.replaceChildren(
+      giphySet ? chip("good", T.giphySet) : chip("off", T.giphyNone),
+    );
+    const save = btn(T.giphySave, () => saveGiphy(giphyInput.value), "", { id: "cs-giphy-save" });
+    const parts: HTMLElement[] = [giphyInput, save];
+    if (giphySet) parts.push(btn(T.giphyRemove, () => saveGiphy(null), " cs-btn--ghost"));
+    giphyRow.replaceChildren(...parts);
+    const note = el("div", "cs-giphy-note", T.giphyNote);
+    const get = el("button", "cs-linkbtn", T.giphyGetKey);
+    get.type = "button";
+    get.addEventListener("click", () => {
+      api.plansOpenLink("https://developers.giphy.com/dashboard/").catch(() => undefined);
+    });
+    note.append(" ", get);
+    giphyMsg.replaceChildren(
+      note,
+      ...(giphyError === undefined ? [] : [el("div", "cs-error", giphyError)]),
+    );
+  };
+  const saveGiphy = (raw: string | null): void => {
+    const key = raw === null ? null : raw.trim();
+    if (key !== null && !/^[A-Za-z0-9_-]{1,128}$/.test(key)) {
+      giphyError = T.giphyInvalid;
+      drawGiphy();
+      return;
+    }
+    api.collabSetGiphyKey?.({ key }).then(
+      (r) => {
+        giphyError = r.ok ? undefined : T.giphyFailed;
+        giphySet = r.configured;
+        if (r.ok) giphyInput.value = "";
+        drawGiphy();
+      },
+      () => {
+        giphyError = T.giphyFailed;
+        drawGiphy();
+      },
+    );
+  };
+  giphyInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") saveGiphy(giphyInput.value);
+  });
+  chatCard.body.append(giphyRow, giphyMsg);
+  drawGiphy();
+  api.chatGifStatus?.().then(
+    (r) => {
+      giphySet = r.configured;
+      drawGiphy();
+    },
+    () => undefined,
+  );
+
   root.replaceChildren(
     header,
     restartHost,
@@ -738,6 +807,7 @@ export function renderCollabSettings(
     netCard.card,
     avCard.card,
     blCard.card,
+    ...(api.chatGifStatus === undefined ? [] : [chatCard.card]),
     advCard,
   );
 

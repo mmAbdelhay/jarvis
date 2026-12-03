@@ -53,6 +53,7 @@ import { createCollabCalls } from "./collab-calls.js";
 import { createStatusService, type StatusService } from "./collab-status.js";
 import { type ChatService, createChatService } from "./collab-chat.js";
 import { createFilesService, type FilesService } from "./collab-files.js";
+import { createGiphy, validGiphyKey } from "./giphy.js";
 import { createCollabService, randomInviteNonce } from "./collab-service.js";
 import { createDiscovery, type Discovery } from "./collab-discovery.js";
 import {
@@ -3192,8 +3193,17 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     },
     // Never the text: the push leaves the laptop through Expo.
     notify: (login) => notifyCollab(`@${login} sent you a message`),
+    notifyMention: (login) => notifyCollab(`@${login} mentioned you`),
+    // Ephemeral: its own push, so chat:update's shape stays what paired phones parse.
+    typing: (update) => broadcast.send("chat:typingUpdate", update),
+    online: async (login) => (await collab.presence())[login] === "online",
     log: (line) => console.error(`[collab] ${line}`),
   });
+  // Scheduled messages ("Send later"): due ones go out on this tick.
+  const scheduledTimer = setInterval(() => {
+    void peopleChat?.tick().catch(() => undefined);
+  }, 10_000);
+  scheduledTimer.unref?.();
   peopleFiles = createFilesService({
     store: collabStore,
     self: () => collab.selfLogin(),
@@ -3205,6 +3215,8 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     // Never the file name: it is the sender's text.
     notify: (login) => notifyCollab(`@${login} wants to send you a file`),
     log: (line) => console.error(`[collab] ${line}`),
+    // Recorded voice and video clips wait here (0700) until they are offered.
+    clipsDir: () => join(homedir(), ".config/jarvis/chat-clips"),
   });
   peopleChat.setFiles(peopleFiles);
   const chatRef = peopleChat;
@@ -3644,7 +3656,36 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     log: (token) => console.warn(token),
   });
 
+  // GIFs in chat: GIPHY search with the user's own key, and GIF images, fetched here only.
+  const giphy = createGiphy({
+    fetch: (url, init) => fetch(url, init),
+    key: () => config.collab?.giphyKey,
+  });
+  const chatGifs = {
+    configured: () => giphy.configured(),
+    search: giphy.search,
+    media: giphy.media,
+    async setKey(key: string | null): Promise<boolean> {
+      if (key !== null && !validGiphyKey(key)) return false;
+      if (collabStartupError !== undefined) return false;
+      const written = await writeConfig((current) => {
+        const next: Record<string, unknown> = { ...(current.collab ?? {}) };
+        if (key === null) delete next["giphyKey"];
+        else next["giphyKey"] = key;
+        return {
+          ...current,
+          collab:
+            Object.keys(next).length === 0
+              ? undefined
+              : (next as NonNullable<typeof current.collab>),
+        };
+      });
+      return written.ok;
+    },
+  };
+
   const dispatchTable = createDispatchTable({
+    chatGifs,
     collab,
     collabNetwork,
     discovery,
@@ -4073,6 +4114,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       await peopleFiles?.close();
       await tailscaleRelay.close();
       clearInterval(discoveryTimer);
+      clearInterval(scheduledTimer);
       await collab.stop();
       roomsAgents?.close();
       roomsRemoteRef.close();

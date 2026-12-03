@@ -167,6 +167,89 @@ GitHub who chose to follow me", not as "people I know": you still approve or dec
 request, and a declined person cannot ask again this way for a day. Requests are rate
 limited per person, and an unanswered one lapses after 7 days.
 
+## Chat
+
+Open **People** and pick a person or a group. Messages go straight from your
+Jarvis to theirs over the same encrypted connection as calls, signed with your
+device key. A message to someone offline waits on your laptop and is delivered
+when you are both online.
+
+### Writing
+
+- **⏎** sends, **⇧⏎** starts a new line.
+- **Aa** shows or hides the formatting bar: bold (**⌘B**), italic (**⌘I**),
+  underline (**⌘U**), strikethrough, link, numbered and bulleted lists, quote,
+  inline code and a code block. Formatting is stored as plain markup
+  (`**bold**`, `_italic_`, `__underline__`, `~~strike~~`, `` `code` ``,
+  ```` ``` ```` blocks, `[label](https://…)`, `- ` and `1. ` lists, `> `
+  quotes), so the Jarvis app on a phone shows it readably as it is.
+- **＋** sends a file (the other person accepts it first).
+- The smiley opens the emoji picker: search, categories and the ones you use
+  most. It is built in and never goes online.
+- **GIF** searches GIPHY. It needs your own GIPHY API key: get one at
+  developers.giphy.com and paste it in **Settings → Collaboration → Chat**
+  (stored as `collab.giphyKey` in `jarvis.yaml`). Without a key the button
+  says how to add one. See "GIFs and privacy" below.
+- **@** (or typing `@`) suggests the people in the conversation and their
+  agents. A mention is highlighted, and the person you mention gets a
+  notification "@yourlogin mentioned you" (never the text). Mentioning an agent
+  highlights it only; use **Ask agent** or `/ask-agent` to send it something.
+- The camera and microphone buttons record a **video clip** (up to 2 minutes)
+  or a **voice message** (up to 5 minutes). macOS asks for camera or
+  microphone access the first time. A clip is sent as a file: you both need
+  to be online, and the other person accepts it before it plays inline.
+- **/** commands: `/call` (voice call), `/share` (share a view of a session or
+  terminal), `/propose` (propose an edit), `/ask-agent <question>` (ask their
+  agent) and `/snippet` (a code block). The last four work in 1:1
+  conversations; `/call` works in groups too.
+- **Send ▾** schedules the message: in 30 minutes, tomorrow at 9:00, when the
+  person is next online (1:1 only), or a time you pick. Scheduled messages
+  wait on your laptop (shown above the message box, with a ✕ to cancel) and
+  are signed and sent at that time, while Jarvis is running.
+
+### Messages
+
+Hover a message (or tab to it) for **React**, **Reply in thread**, **Edit**
+(your own), **Pin** and **More** (**Delete**, your own; **Copy link**, **Copy
+text**; **Mark unread**, theirs).
+
+- **Reactions**: any emoji; yours are highlighted, a click on one toggles it,
+  and hovering shows who reacted.
+- **Threads**: replies open in a panel at the side. The message shows "N
+  replies · Last reply HH:MM". Threads work in groups.
+- **Edit** and **Delete** change the message for everyone; an edited message
+  says "(edited)", a deleted one "message deleted". Only the author can edit or
+  delete a message.
+- **Pins** are per conversation; "N pinned" in the header lists them.
+- **Mark unread** brings back the red "New" line above that message; the
+  conversation stays unread until you leave it.
+- The magnifier in the header searches the conversation (the last 200
+  messages loaded).
+- "X is typing…" shows under the messages while they type. It is never
+  stored.
+
+On a paired phone the same conversations show as plain text: deleted messages
+say "message deleted", edits are marked, and replies, reactions and pins are
+not shown yet.
+
+### With an older Jarvis
+
+Reactions, edits, deletes, pins, thread links and typing are new kinds of
+chat frames. A Jarvis from before beta 2 ignores them: it still shows every
+message (formatting as plain markup, a GIF as its link, a reply as an ordinary
+message) but not the reactions, edits, deletes or pins. Your Jarvis keeps
+offering those changes to it for up to 7 days, then drops them.
+
+### GIFs and privacy
+
+GIF search and GIF images are fetched by Jarvis itself, never by the window,
+and only from GIPHY (`api.giphy.com` for search, `media*.giphy.com` for
+images). GIPHY sees your IP address, what you search for, and which GIFs you
+view. A GIF you send is sent as its GIPHY link; the other person's Jarvis
+fetches it from GIPHY the same way, so GIPHY sees their IP address too. Your
+messages themselves never go through GIPHY. With no key, nothing is searched,
+but GIFs other people send still show.
+
 ## Rooms
 
 A contact whose role on a project is `agent-chat` or higher can join that
@@ -360,6 +443,9 @@ out deletes it.
 | Contacts and issued invites | `~/.config/jarvis/collab.db` (next to `jarvis.yaml`, not inside `collab/`) |
 | Your followers/following lists and their cards (kept 24 hours), your card gist's id | `~/.config/jarvis/collab.db` (`github_data`) |
 | Audit of your contact actions (who, which channel, outcome; never content) | `~/.config/jarvis/collab/audit.log`, mode 0600 |
+| Chat messages, reactions, pins, scheduled messages | `~/.config/jarvis/collab.db` |
+| Voice messages and video clips you recorded (before and after sending) | `~/.config/jarvis/chat-clips/`, mode 0700 |
+| Your GIPHY API key | `~/.config/jarvis/jarvis.yaml` (`collab.giphyKey`) |
 
 Signing out deletes the token. The device key stays so the same key is reused
 the next time you sign in.

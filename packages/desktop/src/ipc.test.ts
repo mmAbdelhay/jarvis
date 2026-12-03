@@ -1786,6 +1786,27 @@ describe("createSettingsHandlers", () => {
     expect(disk.projects).toEqual({ acme: "/p/acme", extra: "/p/extra" });
   });
 
+  it("never reads the GIPHY key back, and a phone's save keeps the file's key", async () => {
+    let disk: JarvisConfig = {
+      ...sampleConfig,
+      collab: { discoverable: true, giphyKey: "SECRET" },
+    };
+    const handlers = createSettingsHandlers(
+      settingsDeps({
+        readConfig: () => Promise.resolve(disk),
+        writeConfig: (input) => {
+          disk = typeof input === "function" ? input(disk) : input;
+          return Promise.resolve({ ok: true });
+        },
+      }),
+    );
+    const read = await handlers.read();
+    expect(JSON.stringify(read)).not.toContain("SECRET");
+    expect(read.collab).toEqual({ discoverable: true });
+    expect(await handlers.saveFromRemote(read)).toEqual({ ok: true });
+    expect(disk.collab).toEqual({ discoverable: true, giphyKey: "SECRET" });
+  });
+
   it("saveFromRemote refuses a draft that does not validate and writes nothing", async () => {
     const written: unknown[] = [];
     const handlers = createSettingsHandlers(

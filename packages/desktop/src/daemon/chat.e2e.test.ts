@@ -31,6 +31,12 @@ type Message = {
   mine: boolean;
   delivered: string[];
   read: string[];
+  thread?: string;
+  replies?: number;
+  reactions: { emoji: string; count: number; mine: boolean }[];
+  edited: boolean;
+  deleted: boolean;
+  pinned: boolean;
 };
 type Transfer = { xfer: string; direction: string; state: string; path?: string; size: number };
 
@@ -239,5 +245,63 @@ describe.skipIf(WINDOWS)("people chat B1, daemons over a real rendezvous and Web
         )
       ).find((x) => x.xfer === xfer)?.state,
     ).toBe("done");
-  }, 420_000);
+
+    // 5. Beta 2: reactions, a thread, an edit, a pin and a delete reach the other side; a
+    //    group reaction reaches every member.
+    const byText = async (login: string, conv: string, text: string) =>
+      (await messages(login, conv)).find((m) => m.text === text);
+    const target = (await byText("alice", dm, "hey alice")) as Message;
+    await at("alice").invoke("chat:react", [{ conv: dm, id: target.id, emoji: "🚀", on: true }]);
+    expect(
+      (
+        await until(
+          () => byText("bob", dm, "hey alice"),
+          (m) => (m?.reactions.length ?? 0) > 0,
+          60_000,
+        )
+      )?.reactions,
+    ).toEqual([{ emoji: "🚀", count: 1, mine: false, by: ["alice"] }]);
+    const reply = (await at("alice").invoke("chat:send", [
+      { conv: dm, text: "in a thread", thread: target.id },
+    ])) as { id: string };
+    expect(
+      await until(
+        () => byText("bob", dm, "in a thread"),
+        (m) => m?.thread === target.id,
+        60_000,
+      ),
+    ).toMatchObject({ id: reply.id, thread: target.id });
+    expect((await byText("bob", dm, "hey alice"))?.replies).toBe(1);
+    await at("bob").invoke("chat:edit", [{ conv: dm, id: target.id, text: "hey alice (edited)" }]);
+    await until(
+      () => byText("alice", dm, "hey alice (edited)"),
+      (m) => m?.edited === true,
+      60_000,
+    );
+    await at("alice").invoke("chat:pin", [{ conv: dm, id: target.id, on: true }]);
+    await until(
+      () => byText("bob", dm, "hey alice (edited)"),
+      (m) => m?.pinned === true,
+      60_000,
+    );
+    // Only the author may edit: Alice editing Bob's message is refused before it leaves.
+    await expect(
+      at("alice").invoke("chat:edit", [{ conv: dm, id: target.id, text: "mine now" }]),
+    ).rejects.toThrow();
+    await at("bob").invoke("chat:delete", [{ conv: dm, id: target.id }]);
+    await until(
+      async () => (await messages("alice", dm)).find((m) => m.id === target.id),
+      (m) => m?.deleted === true && m.text === "" && m.pinned === false,
+      60_000,
+    );
+    const hello = (await byText("carol", group, "hello team")) as Message;
+    await at("carol").invoke("chat:react", [{ conv: group, id: hello.id, emoji: "👍", on: true }]);
+    for (const login of ["alice", "bob"]) {
+      await until(
+        () => byText(login, group, "hello team"),
+        (m) => m?.reactions[0]?.emoji === "👍",
+        60_000,
+      );
+    }
+  }, 540_000);
 });

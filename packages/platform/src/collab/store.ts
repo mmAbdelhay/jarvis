@@ -5,7 +5,7 @@ import { type Contact, type ContactState, normalizeLogin, type Role } from "@jar
 
 // Bumped whenever a table shape changes; each bump adds a migration branch
 // in migrate() instead of dropping tables.
-const SCHEMA_VERSION = 12;
+const SCHEMA_VERSION = 13;
 
 export type IssuedInvite = {
   nonce: string;
@@ -136,9 +136,41 @@ export type ChatMessageRow = {
   receivedAt: number;
   /** Local, monotonic across all conversations: the order this side stored messages in. */
   seq: number;
+  /** v13: the thread parent's id, for a reply in a thread. */
+  thread?: string;
+  /** v13: when the author last edited it (their clock). */
+  editedAt?: number;
+  /** v13: the author deleted it; `text` is then "". */
+  deleted?: true;
 };
 /** A message to store: the store hands out its `seq`. */
-export type NewChatMessage = Omit<ChatMessageRow, "seq">;
+export type NewChatMessage = Omit<ChatMessageRow, "seq" | "editedAt" | "deleted">;
+
+/** One person's reaction to a message (v13). Last writer wins by `at`; `active` false is a
+ *  removed reaction, kept so an older "add" arriving late cannot bring it back. */
+export type ReactionRow = {
+  conv: string;
+  id: string;
+  login: string;
+  emoji: string;
+  active: boolean;
+  at: number;
+};
+
+/** A message's pin state in a conversation (v13), last writer wins by `at`. */
+export type PinRow = { conv: string; id: string; active: boolean; by: string; at: number };
+
+/** A message the user scheduled (v13): sent by the chat service at `sendAt`, or once
+ *  `whenOnline` (a login) is online. Local only; nothing is signed until it is sent. */
+export type ScheduledRow = {
+  sid: string;
+  conv: string;
+  text: string;
+  thread?: string;
+  sendAt?: number;
+  whenOnline?: string;
+  createdAt: number;
+};
 
 /** A group member's report (to the creator) of the other members it cannot reach. */
 export type ConvReachRow = { conv: string; reporter: string; missing: string[]; at: number };
@@ -249,6 +281,24 @@ export type CollabStore = {
   unreadCount(conv: string, self: string): number;
   /** Those messages, in receive order. */
   unreadMessages(conv: string, self: string): ChatMessageRow[];
+  /** v13: replaces the text of a message that is not deleted, when `at` is newer than its
+   *  last edit. False when nothing changed. */
+  editChatMessage(conv: string, id: string, text: string, at: number): boolean;
+  /** v13: a tombstone (text emptied, its reactions and pin dropped). False when unknown or
+   *  already deleted. */
+  deleteChatMessage(conv: string, id: string, at: number): boolean;
+  /** v13: moves the read mark back to just before message `id` (mark unread). */
+  markUnreadFrom(conv: string, id: string): void;
+  /** v13: last writer wins. False when the row is unchanged or older than the stored one. */
+  putReaction(r: ReactionRow): boolean;
+  /** Active reactions of `conv`, oldest first. */
+  reactions(conv: string): ReactionRow[];
+  putPin(p: PinRow): boolean;
+  /** Active pins of `conv`, newest first. */
+  pins(conv: string): PinRow[];
+  putScheduled(s: ScheduledRow): void;
+  scheduled(): ScheduledRow[];
+  deleteScheduled(sid: string): boolean;
   /** Replaces `reporter`'s report for `conv`. */
   putConvReach(r: ConvReachRow): void;
   convReach(conv: string): ConvReachRow[];
@@ -330,6 +380,23 @@ type TransferDbRow = Omit<TransferRow, "path" | "error" | "direction" | "state">
   error: string | null;
 };
 
+type MessageDbRow = Omit<ChatMessageRow, "thread" | "editedAt" | "deleted"> & {
+  thread?: string | null;
+  editedAt?: number | null;
+  deleted?: number;
+};
+
+/** A message row with its v13 columns only when they say something (old rows compare equal). */
+function toChatMessage(r: MessageDbRow): ChatMessageRow {
+  const { thread, editedAt, deleted, ...rest } = r;
+  return {
+    ...rest,
+    ...(thread === null || thread === undefined ? {} : { thread }),
+    ...(editedAt === null || editedAt === undefined ? {} : { editedAt }),
+    ...(deleted === 1 ? { deleted: true as const } : {}),
+  };
+}
+
 function toTransfer(r: TransferDbRow): TransferRow {
   const { path, error, direction, state, ...rest } = r;
   return {
@@ -357,7 +424,41 @@ const LATE_COLUMNS: readonly [table: string, column: string, ddl: string][] = [
   ["pending_requests", "relay", "relay TEXT"],
   // v12: where a pending request came from (null: an invite; "github-card": a discovery card).
   ["pending_requests", "source", "source TEXT"],
+  // v13 (Slack-style chat): threads, edits and tombstones.
+  ["messages", "thread", "thread TEXT"],
+  ["messages", "editedAt", "editedAt INTEGER"],
+  ["messages", "deleted", "deleted INTEGER NOT NULL DEFAULT 0"],
 ];
+
+/** v13: reactions, pins and scheduled messages. They go with their conversation. */
+const CHAT_V13_DDL = `
+  CREATE TABLE IF NOT EXISTS reactions (
+    conv TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    id TEXT NOT NULL,
+    login TEXT NOT NULL,
+    emoji TEXT NOT NULL,
+    active INTEGER NOT NULL,
+    at INTEGER NOT NULL,
+    PRIMARY KEY (conv, id, login, emoji)
+  );
+  CREATE TABLE IF NOT EXISTS pins (
+    conv TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    id TEXT NOT NULL,
+    active INTEGER NOT NULL,
+    by TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    PRIMARY KEY (conv, id)
+  );
+  CREATE TABLE IF NOT EXISTS scheduled (
+    sid TEXT PRIMARY KEY,
+    conv TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    text TEXT NOT NULL,
+    thread TEXT,
+    sendAt INTEGER,
+    whenOnline TEXT,
+    createdAt INTEGER NOT NULL
+  );
+`;
 
 const GITHUB_DATA_DDL = `
   CREATE TABLE IF NOT EXISTS github_data (
@@ -437,7 +538,7 @@ function migrate(db: DatabaseSync): void {
   const version = row?.user_version ?? 0;
   if (version >= SCHEMA_VERSION) {
     repairColumns(db);
-    if (version === SCHEMA_VERSION) db.exec(GITHUB_DATA_DDL);
+    if (version === SCHEMA_VERSION) db.exec(GITHUB_DATA_DDL + CHAT_V13_DDL);
     // An early build at this version may have keyed call_history by `call` alone. A newer
     // build's database (version above ours) is never rebuilt: its key is its own.
     if (version > SCHEMA_VERSION || !hasTable(db, "call_history")) return;
@@ -658,6 +759,12 @@ function migrate(db: DatabaseSync): void {
     if (version < 12) {
       repairColumns(db);
       db.exec(GITHUB_DATA_DDL);
+    }
+    // v13: messages.thread/editedAt/deleted (repairColumns), reactions, pins and scheduled.
+    if (version < 13) {
+      repairColumns(db);
+      db.exec(CHAT_V13_DDL);
+      db.exec("CREATE INDEX IF NOT EXISTS messages_by_thread ON messages (conv, thread)");
     }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     db.exec("COMMIT");
@@ -1081,9 +1188,9 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
             seq: number;
           };
           db.prepare(
-            `INSERT INTO messages (conv, id, sender, at, text, sig, receivedAt, seq)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-          ).run(m.conv, m.id, m.sender, m.at, m.text, m.sig, m.receivedAt, seq);
+            `INSERT INTO messages (conv, id, sender, at, text, sig, receivedAt, seq, thread)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          ).run(m.conv, m.id, m.sender, m.at, m.text, m.sig, m.receivedAt, seq, m.thread ?? null);
           // A running count keeps the cap O(log n) per insert: only the oldest one goes.
           db.prepare("UPDATE conversations SET msgCount = msgCount + 1 WHERE id = ?").run(m.conv);
           const n = db.prepare("SELECT msgCount FROM conversations WHERE id = ?").get(m.conv) as
@@ -1095,6 +1202,8 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
               .get(m.conv) as { id: string };
             db.prepare("DELETE FROM messages WHERE conv = ? AND id = ?").run(m.conv, oldest.id);
             db.prepare("DELETE FROM receipts WHERE conv = ? AND id = ?").run(m.conv, oldest.id);
+            db.prepare("DELETE FROM reactions WHERE conv = ? AND id = ?").run(m.conv, oldest.id);
+            db.prepare("DELETE FROM pins WHERE conv = ? AND id = ?").run(m.conv, oldest.id);
             db.prepare("INSERT OR IGNORE INTO chat_pruned (conv, id) VALUES (?, ?)").run(
               m.conv,
               oldest.id,
@@ -1113,32 +1222,142 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
       }
     },
     chatMessage(conv, id) {
-      return db.prepare("SELECT * FROM messages WHERE conv = ? AND id = ?").get(conv, id) as
-        | ChatMessageRow
+      const r = db.prepare("SELECT * FROM messages WHERE conv = ? AND id = ?").get(conv, id) as
+        | MessageDbRow
         | undefined;
+      return r ? toChatMessage(r) : undefined;
     },
     chatMessages(conv, limit) {
       const rows = db
         .prepare("SELECT * FROM messages WHERE conv = ? ORDER BY at DESC, id DESC LIMIT ?")
-        .all(conv, limit) as ChatMessageRow[];
-      return rows.reverse();
+        .all(conv, limit) as MessageDbRow[];
+      return rows.reverse().map(toChatMessage);
+    },
+    editChatMessage(conv, id, text, at) {
+      const res = db
+        .prepare(
+          `UPDATE messages SET text = ?, editedAt = ?
+           WHERE conv = ? AND id = ? AND deleted = 0 AND ? >= at AND ? > COALESCE(editedAt, -1)`,
+        )
+        .run(text, at, conv, id, at, at);
+      return Number(res.changes) === 1;
+    },
+    deleteChatMessage(conv, id, at) {
+      db.exec("BEGIN");
+      try {
+        const res = db
+          .prepare(
+            `UPDATE messages SET text = '', deleted = 1, editedAt = ?
+             WHERE conv = ? AND id = ? AND deleted = 0`,
+          )
+          .run(at, conv, id);
+        db.prepare("DELETE FROM reactions WHERE conv = ? AND id = ?").run(conv, id);
+        db.prepare("DELETE FROM pins WHERE conv = ? AND id = ?").run(conv, id);
+        db.exec("COMMIT");
+        return Number(res.changes) === 1;
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
+    },
+    markUnreadFrom(conv, id) {
+      db.prepare(
+        `UPDATE conversations SET readSeq = (SELECT seq - 1 FROM messages WHERE conv = ? AND id = ?)
+         WHERE id = ? AND EXISTS (SELECT 1 FROM messages WHERE conv = ? AND id = ?)`,
+      ).run(conv, id, conv, conv, id);
+    },
+    putReaction(r) {
+      const res = db
+        .prepare(
+          `INSERT INTO reactions (conv, id, login, emoji, active, at) VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT(conv, id, login, emoji) DO UPDATE SET active = excluded.active, at = excluded.at
+           WHERE excluded.at >= reactions.at AND excluded.active != reactions.active`,
+        )
+        .run(r.conv, r.id, r.login, r.emoji, r.active ? 1 : 0, r.at);
+      return Number(res.changes) === 1;
+    },
+    reactions(conv) {
+      const rows = db
+        .prepare(
+          `SELECT conv, id, login, emoji, active, at FROM reactions
+           WHERE conv = ? AND active = 1 ORDER BY at ASC, login ASC`,
+        )
+        .all(conv) as (Omit<ReactionRow, "active"> & { active: number })[];
+      return rows.map((r) => ({ ...r, active: r.active === 1 }));
+    },
+    putPin(p) {
+      const res = db
+        .prepare(
+          `INSERT INTO pins (conv, id, active, by, at) VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(conv, id) DO UPDATE SET active = excluded.active, by = excluded.by,
+             at = excluded.at
+           WHERE excluded.at >= pins.at AND excluded.active != pins.active`,
+        )
+        .run(p.conv, p.id, p.active ? 1 : 0, p.by, p.at);
+      return Number(res.changes) === 1;
+    },
+    pins(conv) {
+      const rows = db
+        .prepare(
+          "SELECT conv, id, active, by, at FROM pins WHERE conv = ? AND active = 1 ORDER BY at DESC",
+        )
+        .all(conv) as (Omit<PinRow, "active"> & { active: number })[];
+      return rows.map((r) => ({ ...r, active: r.active === 1 }));
+    },
+    putScheduled(x) {
+      db.prepare(
+        `INSERT INTO scheduled (sid, conv, text, thread, sendAt, whenOnline, createdAt)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      ).run(
+        x.sid,
+        x.conv,
+        x.text,
+        x.thread ?? null,
+        x.sendAt ?? null,
+        x.whenOnline ?? null,
+        x.createdAt,
+      );
+    },
+    scheduled() {
+      const rows = db.prepare("SELECT * FROM scheduled ORDER BY createdAt ASC, sid ASC").all() as {
+        sid: string;
+        conv: string;
+        text: string;
+        thread: string | null;
+        sendAt: number | null;
+        whenOnline: string | null;
+        createdAt: number;
+      }[];
+      return rows.map((r) => ({
+        sid: r.sid,
+        conv: r.conv,
+        text: r.text,
+        ...(r.thread === null ? {} : { thread: r.thread }),
+        ...(r.sendAt === null ? {} : { sendAt: r.sendAt }),
+        ...(r.whenOnline === null ? {} : { whenOnline: r.whenOnline }),
+        createdAt: r.createdAt,
+      }));
+    },
+    deleteScheduled(sid) {
+      return Number(db.prepare("DELETE FROM scheduled WHERE sid = ?").run(sid).changes) === 1;
     },
     unreadCount(conv, self) {
       const r = db
         .prepare(
           `SELECT COUNT(*) AS n FROM messages m JOIN conversations c ON c.id = m.conv
-           WHERE m.conv = ? AND m.sender != ? AND m.seq > c.readSeq`,
+           WHERE m.conv = ? AND m.sender != ? AND m.seq > c.readSeq AND m.deleted = 0`,
         )
         .get(conv, self) as { n: number };
       return Number(r.n);
     },
     unreadMessages(conv, self) {
-      return db
+      const rows = db
         .prepare(
           `SELECT m.* FROM messages m JOIN conversations c ON c.id = m.conv
            WHERE m.conv = ? AND m.sender != ? AND m.seq > c.readSeq ORDER BY m.seq ASC`,
         )
-        .all(conv, self) as ChatMessageRow[];
+        .all(conv, self) as MessageDbRow[];
+      return rows.map(toChatMessage);
     },
     putConvReach(r) {
       db.prepare(

@@ -38,6 +38,23 @@ export type PeopleApi = Pick<
   | "chatSend"
   | "chatMarkRead"
   | "chatCreateGroup"
+  | "chatReact"
+  | "chatEdit"
+  | "chatDelete"
+  | "chatPin"
+  | "chatTyping"
+  | "chatMarkUnread"
+  | "chatSchedule"
+  | "chatScheduled"
+  | "chatCancelScheduled"
+  | "chatGifStatus"
+  | "chatGifSearch"
+  | "chatGifMedia"
+  | "chatArmClip"
+  | "filesOfferClip"
+  | "filesMedia"
+  | "onChatTyping"
+  | "plansOpenLink"
   | "filesPick"
   | "filesOffer"
   | "filesAccept"
@@ -95,6 +112,8 @@ export type PeopleState = {
   query: string;
   /** Shown in a fixed slot above the composer. */
   error: string | undefined;
+  /** A conversation the user marked unread: not marked read again until they leave it. */
+  holdRead?: string;
   /** Shown at the top of the profile. */
   profileError: string | undefined;
   /** Read-only shares: what I give, what I receive, which viewers are open, and their text. */

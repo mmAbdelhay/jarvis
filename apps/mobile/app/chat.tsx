@@ -348,7 +348,8 @@ function ChatScreen() {
                     <Text style={styles.sender}>@{m.from}</Text>
                   )}
                   <Text selectable style={styles.bubbleText}>
-                    {m.text}
+                    {m.deleted ? t(language, "chat.deleted") : m.text}
+                    {m.edited ? ` ${t(language, "chat.edited")}` : ""}
                   </Text>
                 </View>
               );

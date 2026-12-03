@@ -53,6 +53,7 @@ export const ELECTRON_BOUND_CHANNELS: readonly (ElectronBoundChannel & DesktopOn
   "background:restart",
   "background:stopNow",
   "call:armMedia",
+  "chat:armClip",
   "call:screenSources",
   "call:pickScreen",
   "machine:show",
@@ -164,6 +165,8 @@ export type DesktopOnlyDeps = {
     sources(): Promise<ScreenSources>;
     pick(id: string): boolean;
   };
+  /** Beta 2: the microphone/camera arm for a chat voice message or video clip. */
+  clipMedia?: { arm(kinds: MediaKinds): Promise<boolean> };
   /** Tailnet machines: other machines' web clients over this window
    *  (machine-views.ts). */
   machines: Pick<MachineViews, "show" | "showLocal" | "setBounds" | "close">;
@@ -401,6 +404,12 @@ export function registerDesktopOnly(deps: DesktopOnlyDeps): void {
     const { audio, video } = kinds as Record<string, unknown>;
     if (typeof audio !== "boolean" || typeof video !== "boolean") return false;
     return deps.callMedia.arm({ audio, video });
+  });
+  deps.handle("chat:armClip", async (_event, kinds) => {
+    if (typeof kinds !== "object" || kinds === null || deps.clipMedia === undefined) return false;
+    const { audio, video } = kinds as Record<string, unknown>;
+    if (audio !== true || typeof video !== "boolean") return false;
+    return deps.clipMedia.arm({ audio, video });
   });
   deps.handle("call:screenSources", () => deps.callMedia.sources());
   deps.handle("call:pickScreen", (_event, input) => {

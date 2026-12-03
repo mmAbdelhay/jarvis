@@ -1832,6 +1832,15 @@ describe("parseConfig collab", () => {
     ).toBeUndefined();
   });
 
+  it("keeps collab.giphyKey alone in the section, and drops a key that is not one", () => {
+    expect(parseConfig({ ...valid, collab: { giphyKey: " Ab12_x " } }).collab).toEqual({
+      giphyKey: "Ab12_x",
+    });
+    for (const giphyKey of ["", "has space", "<script>", 42, "x".repeat(129)]) {
+      expect(parseConfig({ ...valid, collab: { giphyKey } }).collab).toBeUndefined();
+    }
+  });
+
   it("normalizes rendezvousUrl: http(s) becomes ws(s), other text is kept to be reported", () => {
     const cfg = (rendezvousUrl: unknown) =>
       parseConfig({ ...valid, collab: { githubClientId: "cid", rendezvousUrl } }).collab;

@@ -85,6 +85,7 @@ export function mountPeopleView(
       s.selection = next;
       s.error = undefined;
       s.profileError = undefined;
+      delete s.holdRead;
       thread.setDraft(drafts.get(selKey(next)) ?? "");
       s.messages = [];
       s.transfers = [];
@@ -108,7 +109,7 @@ export function mountPeopleView(
         if (gen !== threadGen) return;
         s.messages = m;
         s.transfers = t;
-        if (summary.unread > 0 && visible()) {
+        if (summary.unread > 0 && visible() && s.holdRead !== summary.id) {
           summary.unread = 0;
           await api.chatMarkRead({ conv: summary.id });
         }

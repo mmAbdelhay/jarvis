@@ -52,6 +52,7 @@ import type { CollabCalls } from "./core/collab-calls.js";
 import type { StatusService } from "./core/collab-status.js";
 import type { ChatService } from "./core/collab-chat.js";
 import type { FilesService } from "./core/collab-files.js";
+import type { GifSearchResult } from "./core/giphy.js";
 import type { CollabService } from "./core/collab-service.js";
 import type { CollabNetworkSettings } from "./core/collab-network-settings.js";
 import type { Discovery } from "./core/collab-discovery.js";
@@ -268,6 +269,7 @@ export type ElectronBoundChannel =
   | "background:stopNow"
   // B2: the camera/microphone arm and the screen picker (call-media.ts).
   | "call:armMedia"
+  | "chat:armClip"
   | "call:screenSources"
   | "call:pickScreen"
   // Tailnet machines: the machine views are this window's own
@@ -512,6 +514,14 @@ export type DispatchDeps = {
   // collab-chat.ts / collab-files.ts: people chat and file transfer (B1).
   peopleChat: ChatService;
   peopleFiles: FilesService;
+  /** GIFs in chat (giphy.ts): search with the user's key, GIF images as data: URLs. The key
+   *  itself never leaves the core: clients only learn whether one is set. */
+  chatGifs?: {
+    configured(): boolean;
+    search(input: { query: string; offset?: number }): Promise<GifSearchResult>;
+    media(url: string): Promise<string | undefined>;
+    setKey(key: string | null): Promise<boolean>;
+  };
   // Reviews (Task 10): review-service.ts's createReviewService, built once
   // in compose.ts. Narrowed to the calls the reviews:* channels make —
   // never onChanged/onNotify (compose.ts wires those to the broadcaster
@@ -673,6 +683,20 @@ function callId(input: unknown): string {
   const id = (input as Record<string, unknown> | null | undefined)?.["call"];
   if (!isCallId(id)) throw new Error("call must be a call id");
   return id;
+}
+
+/** A required boolean field. */
+function boolField(input: unknown, field: string): boolean {
+  const value = (input as Record<string, unknown> | null | undefined)?.[field];
+  if (typeof value !== "boolean") throw new Error(`${field} must be true or false`);
+  return value;
+}
+
+/** A required string field of at most `max` characters (the service checks the content). */
+function cappedString(input: unknown, field: string, max: number): string {
+  const value = (input as Record<string, unknown> | null | undefined)?.[field];
+  if (typeof value !== "string" || value.length > max) throw new Error(`${field} must be a string`);
+  return value;
 }
 
 /** An optional string field of a chat:/files: payload: absent, or a non-empty string. */
@@ -1827,11 +1851,90 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
       if ((conv === undefined) === (to === undefined)) throw new Error("conv or to is required");
       const text = (input as Record<string, unknown>)["text"];
       if (typeof text !== "string") throw new Error("text must be a string");
+      const thread = optionalString(input, "thread");
       return deps.peopleChat.send({
         ...(conv === undefined ? {} : { conv }),
         ...(to === undefined ? {} : { to }),
         text,
+        ...(thread === undefined ? {} : { thread }),
       });
+    },
+    // Beta 2 (Slack-style chat): ops on existing messages; the service checks ids, authorship
+    // and content, these only the shapes.
+    "chat:react": async ([input]) =>
+      deps.peopleChat.react({
+        conv: collabString(input, "conv"),
+        id: collabString(input, "id"),
+        emoji: cappedString(input, "emoji", 64),
+        on: boolField(input, "on"),
+      }),
+    "chat:edit": async ([input]) =>
+      deps.peopleChat.edit({
+        conv: collabString(input, "conv"),
+        id: collabString(input, "id"),
+        text: cappedString(input, "text", 64 * 1024),
+      }),
+    "chat:delete": async ([input]) =>
+      deps.peopleChat.remove({ conv: collabString(input, "conv"), id: collabString(input, "id") }),
+    "chat:pin": async ([input]) =>
+      deps.peopleChat.pin({
+        conv: collabString(input, "conv"),
+        id: collabString(input, "id"),
+        on: boolField(input, "on"),
+      }),
+    "chat:typing": async ([input]) => deps.peopleChat.typing({ conv: collabString(input, "conv") }),
+    "chat:markUnread": async ([input]) =>
+      deps.peopleChat.markUnread({
+        conv: collabString(input, "conv"),
+        id: collabString(input, "id"),
+      }),
+    "chat:schedule": async ([input]) => {
+      const conv = optionalString(input, "conv");
+      const to = optionalString(input, "to");
+      if ((conv === undefined) === (to === undefined)) throw new Error("conv or to is required");
+      const o = (input ?? {}) as Record<string, unknown>;
+      const sendAt = o["sendAt"];
+      if (sendAt !== undefined && (typeof sendAt !== "number" || !Number.isSafeInteger(sendAt))) {
+        throw new Error("sendAt must be a time");
+      }
+      const whenOnline = o["whenOnline"];
+      if (whenOnline !== undefined && whenOnline !== true)
+        throw new Error("whenOnline must be true");
+      const thread = optionalString(input, "thread");
+      return deps.peopleChat.schedule({
+        ...(conv === undefined ? {} : { conv }),
+        ...(to === undefined ? {} : { to }),
+        text: cappedString(input, "text", 64 * 1024),
+        ...(thread === undefined ? {} : { thread }),
+        ...(sendAt === undefined ? {} : { sendAt }),
+        ...(whenOnline === true ? { whenOnline } : {}),
+      });
+    },
+    "chat:scheduled": async ([input]) =>
+      deps.peopleChat.scheduledList({ conv: collabString(input, "conv") }),
+    "chat:cancelScheduled": async ([input]) =>
+      deps.peopleChat.cancelScheduled({ sid: collabString(input, "sid") }),
+    "chat:gifStatus": async () => ({ configured: deps.chatGifs?.configured() ?? false }),
+    "chat:gifSearch": async ([input]) => {
+      if (!deps.chatGifs) return { ok: false, reason: "failed" };
+      const o = (input ?? {}) as Record<string, unknown>;
+      const offset = o["offset"];
+      return deps.chatGifs.search({
+        query: cappedString(input, "query", 200),
+        ...(typeof offset === "number" ? { offset } : {}),
+      });
+    },
+    "chat:gifMedia": async ([input]) =>
+      deps.chatGifs?.media(cappedString(input, "url", 600)) ?? undefined,
+    "collab:setGiphyKey": async ([input]) => {
+      const key = (input as Record<string, unknown> | null | undefined)?.["key"];
+      if (key !== null && (typeof key !== "string" || key.length > 200)) {
+        throw new Error("key must be a string or null");
+      }
+      const trimmed = typeof key === "string" ? key.trim() : null;
+      const ok =
+        (await deps.chatGifs?.setKey(trimmed === "" ? null : trimmed).catch(() => false)) ?? false;
+      return { ok, configured: deps.chatGifs?.configured() ?? false };
     },
     "chat:markRead": async ([input]) =>
       deps.peopleChat.markRead({ conv: collabString(input, "conv") }),
@@ -1858,6 +1961,16 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
         conv: collabString(input, "conv"),
         path: collabString(input, "path"),
       }),
+    "files:offerClip": async ([input]) => {
+      const kind = (input as Record<string, unknown> | null | undefined)?.["kind"];
+      if (kind !== "voice" && kind !== "video") throw new Error("kind must be voice or video");
+      return deps.peopleFiles.offerClip({
+        conv: collabString(input, "conv"),
+        kind,
+        data: cappedString(input, "data", 16 * 1024 * 1024),
+      });
+    },
+    "files:media": async ([input]) => deps.peopleFiles.media({ xfer: collabString(input, "xfer") }),
     "files:accept": async ([input]) =>
       deps.peopleFiles.accept({ xfer: collabString(input, "xfer") }),
     "files:decline": async ([input]) =>

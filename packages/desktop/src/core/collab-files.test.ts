@@ -16,6 +16,9 @@ import {
   FILE_CHUNK_BYTES,
   FILE_INBOUND_MAX,
   FILE_MAX_BYTES,
+  CLIP_MAX_BYTES,
+  CLIP_NAME_RE,
+  clipName,
   FILE_RATE_MAX,
   type FilesService,
   sanitizeFileName,
@@ -33,6 +36,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 });
 
 type Opts = {
+  clipsDir?: () => string;
   freeSpace?: (dir: string) => Promise<number>;
   inactivityMs?: number;
   minDeadlineMs?: number;
@@ -701,5 +705,72 @@ describe("collab-files: review fixes", () => {
     await until(() => b.files.list()[0]?.state === "failed");
     expect(b.files.list()[0]).toMatchObject({ error: "too slow" });
     expect(await readdir(join(b.downloads, "alice"))).toEqual([]);
+  });
+});
+
+describe("collab-files: recorded clips (beta 2)", () => {
+  const webm = (n: number): Buffer =>
+    Buffer.concat([Buffer.from([0x1a, 0x45, 0xdf, 0xa3]), randomBytes(n)]);
+
+  it("names clips so the chat shows a player", () => {
+    const name = clipName("voice", new Date(2026, 11, 3, 14, 5, 9));
+    expect(name).toBe("voice-message-20261203-140509.webm");
+    expect(CLIP_NAME_RE.test(name)).toBe(true);
+    expect(CLIP_NAME_RE.test(clipName("video", new Date()))).toBe(true);
+    expect(CLIP_NAME_RE.test("voice-message-1.webm.exe")).toBe(false);
+  });
+
+  it("writes a clip to its own 0600 file, offers it, and plays it on both sides once it arrived", async () => {
+    const clips = await tmp("clips-");
+    const a = await person("alice", { clipsDir: () => clips });
+    const b = await person("bob");
+    befriend(a, b);
+    connect(a, b);
+    const conv = directConvId("alice", "bob");
+    const bytes = webm(2000);
+    const { xfers } = await a.files.offerClip({
+      conv,
+      kind: "voice",
+      data: bytes.toString("base64"),
+    });
+    const out = a.files.list()[0];
+    expect(out?.name).toMatch(CLIP_NAME_RE);
+    expect(await a.files.media({ xfer: xfers[0] as string })).toEqual({
+      mime: "audio/webm",
+      data: bytes.toString("base64"),
+    });
+    await settle();
+    const incoming = b.files.list()[0];
+    // Not before it was accepted and verified.
+    expect(await b.files.media({ xfer: incoming?.xfer as string })).toBeUndefined();
+    await b.files.accept({ xfer: incoming?.xfer as string });
+    await until(() => b.files.list()[0]?.state === "done");
+    expect((await b.files.media({ xfer: incoming?.xfer as string }))?.data).toBe(
+      bytes.toString("base64"),
+    );
+  });
+
+  it("refuses what is not a WebM clip, or too large, and plays no other file", async () => {
+    const clips = await tmp("clips-");
+    const a = await person("alice", { clipsDir: () => clips });
+    const b = await person("bob");
+    befriend(a, b);
+    connect(a, b);
+    const conv = directConvId("alice", "bob");
+    const offer = (data: string) => a.files.offerClip({ conv, kind: "video", data });
+    await expect(offer(Buffer.from("<html>").toString("base64"))).rejects.toThrow();
+    await expect(offer("not base64!")).rejects.toThrow();
+    await expect(offer(webm(CLIP_MAX_BYTES).toString("base64"))).rejects.toThrow();
+    await expect(
+      a.files.offerClip({ conv, kind: "exe" as "video", data: webm(10).toString("base64") }),
+    ).rejects.toThrow();
+    // A plain file that happens to be WebM is not a clip.
+    const { xfers } = await a.files.offer({ conv, path: await fileOf(webm(10), "movie.webm") });
+    expect(await a.files.media({ xfer: xfers[0] as string })).toBeUndefined();
+    expect(await a.files.media({ xfer: "nope" })).toBeUndefined();
+    // Without a clips folder, nothing is written.
+    await expect(
+      b.files.offerClip({ conv, kind: "voice", data: webm(10).toString("base64") }),
+    ).rejects.toThrow();
   });
 });

@@ -1287,6 +1287,8 @@ export const STRINGS = {
   "chat.message": { en: "Message", ar: "مراسلة" },
   "chat.placeholder": { en: "Message", ar: "رسالة" },
   "chat.send": { en: "Send", ar: "إرسال" },
+  "chat.deleted": { en: "message deleted", ar: "تم حذف الرسالة" },
+  "chat.edited": { en: "(edited)", ar: "(معدّلة)" },
   "chat.you": { en: "You", ar: "أنت" },
   "chat.receipt.sent": { en: "Sent", ar: "أُرسلت" },
   "chat.receipt.delivered": { en: "Delivered", ar: "وصلت" },

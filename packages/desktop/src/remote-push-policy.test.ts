@@ -21,6 +21,7 @@ const DESKTOP_ONLY = new Set([
   "remote:update",
   "collab:relay",
   "collab:github",
+  "chat:typingUpdate",
   "update:state",
   "machine:state",
   "office:changed",

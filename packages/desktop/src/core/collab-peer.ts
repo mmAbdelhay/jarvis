@@ -208,7 +208,7 @@ export type CollabPeer = {
   cancelRoomDenied(mbox: string, project: string): void;
 };
 
-export type ChatOutboxKind = "chat:msg" | "chat:conv" | "chat:rcpt";
+export type ChatOutboxKind = "chat:msg" | "chat:conv" | "chat:rcpt" | "chat:op";
 const isChatKind = (kind: string): boolean => kind.startsWith("chat:");
 
 const CTL_MAX_BYTES = 16 * 1024;

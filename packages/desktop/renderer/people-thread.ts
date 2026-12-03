@@ -1,10 +1,26 @@
 // The People view's middle column: header, thread, the Ask agent / Propose edit popovers, the
-// error slot and the composer. The composer and each open popover are built once and kept, so a
-// push (or any re-render) never drops typed text; only the thread and header are rebuilt.
+// error slot and the composer (design/collab/beta2/chat-composer.html, Slack-style). The
+// composer, the thread panel's composer and each open popover are built once and kept, so a push
+// (or any re-render) never drops typed text; only the thread and header are rebuilt.
+//
+// Everything a contact wrote is untrusted: message text goes through chat-markup.ts, which builds
+// nodes with textContent only; names and logins are cleaned and isolated in <bdi>; GIFs and clips
+// arrive as data/blob URLs the core fetched or read, never as remote URLs in the page.
 import type { Contact } from "@jarvis/core";
-import type { ChatMessageView } from "../src/core/collab-chat.js";
+import type { ChatMessageView, ScheduledView } from "../src/core/collab-chat.js";
 import type { TransferView } from "../src/core/collab-files.js";
 import { PRIMARY_LANGUAGE } from "../src/messages.js";
+import {
+  type ClipKind,
+  type Composer,
+  ICONS,
+  type MentionCandidate,
+  type SlashCommand,
+  type SlashEntry,
+  createComposer,
+} from "./chat-composer.js";
+import { createEmojiPicker, noteEmojiUse } from "./chat-emoji-picker.js";
+import { parseGifLine, parseMarkup, plainText, renderMarkup } from "./chat-markup.js";
 import { REASONS, cleanText, formatSize } from "./collab-text.js";
 import { icon } from "./collab-icons.js";
 import { avatar, bdi } from "./collab-ui.js";
@@ -32,10 +48,13 @@ import {
   selectedConv,
 } from "./people-shared.js";
 
-const MAX_TEXT_BYTES = 16 * 1024;
 const MAX_SNIPPET_LINES = 200;
 const NEAR_BOTTOM_PX = 80;
-const FENCE = /^```([^\n]*)\n([\s\S]*?)\n?```$/;
+/** Consecutive messages from one sender within this run together (no repeated name). */
+const RUN_MS = 5 * 60_000;
+const TYPING_SHOW_MS = 6_000;
+const CLIP_NAME_RE = /^(voice-message|video-clip)-\d{8}-\d{6}\.webm$/;
+const WAVE_BARS = 40;
 
 type Item =
   | { at: number; kind: "msg"; m: ChatMessageView }
@@ -61,11 +80,44 @@ function receiptWord(m: ChatMessageView, members: number): string {
 const reasonText = (reason: string): string =>
   T().reasons[reason] ?? (PRIMARY_LANGUAGE === "en" ? REASONS[reason] : undefined) ?? T().failed;
 
+// Media the core handed over, kept across re-renders (a push must not restart a playing clip).
+const gifCache = new Map<string, Promise<string | undefined>>();
+const players = new Map<string, HTMLElement>();
+
+function base64Of(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => {
+      const s = String(r.result);
+      resolve(s.slice(s.indexOf(",") + 1));
+    };
+    r.onerror = () => reject(new Error("read failed"));
+    r.readAsDataURL(blob);
+  });
+}
+
+function blobOf(data: string, mime: string): Blob {
+  const bin = atob(data);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new Blob([bytes], { type: mime });
+}
+
+const fmtDur = (s: number): string => {
+  const t = Number.isFinite(s) ? Math.max(0, Math.round(s)) : 0;
+  return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`;
+};
+
 export function createThread(ctx: Ctx): PeopleThread {
   const { s } = ctx;
-  const root = el("main", "people-main");
+  const root = el("main", "people-main chat-main");
   const head = el("div", "people-head");
-  const thread = el("div", "people-thread");
+  const searchBar = el("div", "chat-search");
+  searchBar.hidden = true;
+  const thread = el("div", "people-thread chat-feed");
+  thread.setAttribute("role", "log");
+  const typingLine = el("div", "chat-typing");
+  typingLine.setAttribute("aria-live", "polite");
   const popHost = el("div", "people-pop-host");
   popHost.hidden = true;
   const errorSlot = el("div", "people-error people-error--slot");
@@ -73,82 +125,210 @@ export function createThread(ctx: Ctx): PeopleThread {
   errorSlot.hidden = true;
   const offlineNote = el("div", "people-note people-note--bar");
   offlineNote.hidden = true;
-  const composer = el("div", "people-composer");
-  const attach = iconBtn(T().attach, "paperclip", () => sendFile(), 17);
-  const snippet = iconBtn(T().insertSnippet, "code", () => insertFence(), 17);
-  const input = el("textarea", "people-input");
-  input.rows = 1;
-  input.dir = "auto";
-  const hint = el("span", "people-hint", T().composerHint);
-  const sendBtn = btn("", () => sendText(), "people-btn people-btn--pri");
-  sendBtn.append(icon("send", 15), T().send);
-  composer.append(attach, snippet, input, hint, sendBtn);
+  const scheduledHost = el("div", "chat-scheduled");
+  const side = el("aside", "chat-side");
+  side.hidden = true;
+  const floating = el("div", "chat-float");
   // Out of office: a banner at the top of the chat with that person (status-ui.ts).
   const oooBanner = el("div", "status-ooo-banner");
   oooBanner.hidden = true;
-  root.append(head, oooBanner, thread, popHost, errorSlot, offlineNote, composer);
 
   let pop: Pop | undefined;
   let lastKey = "";
   let lastCount = 0;
+  let openThread: string | undefined;
+  let editing: { id: string; box: HTMLElement; input: HTMLTextAreaElement } | undefined;
+  let searchQuery = "";
+  let pinsOpen = false;
+  let marker: { key: string; id: string | undefined } = { key: "", id: undefined };
+  let scheduled: ScheduledView[] = [];
+  let scheduledKey = "";
+  const typing = new Map<string, Map<string, number>>();
+  let flash: string | undefined;
 
-  const growInput = (): void => {
-    input.style.height = "auto";
-    input.style.height = `${input.scrollHeight}px`;
-  };
-  input.addEventListener("input", growInput);
-  input.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
-      e.preventDefault();
-      sendText();
-    }
-  });
-
-  function insertFence(): void {
-    const start = input.selectionStart;
-    const end = input.selectionEnd;
-    const fence = "```\n\n```";
-    input.setRangeText(fence, start, end, "end");
-    const caret = start + 4;
-    input.setSelectionRange(caret, caret);
-    input.focus();
-    growInput();
-  }
-
-  function sendText(): void {
-    const text = input.value;
+  const convId = (): string | undefined => selectedConv(s)?.id;
+  const target = (): { conv: string } | { to: string } | undefined => {
+    const summary = selectedConv(s);
     const sel = s.selection;
-    if (sel === undefined || text.trim() === "") return;
-    if (new TextEncoder().encode(text).length > MAX_TEXT_BYTES) {
-      ctx.fail(T().limit16k);
+    if (summary !== undefined) return { conv: summary.id };
+    if (sel?.kind === "direct") return { to: sel.login };
+    return undefined;
+  };
+  const selfLogin = (): string | undefined =>
+    s.status?.state === "signed-in" ? lc(s.status.login) : undefined;
+  const directContact = (): Contact | undefined => {
+    const sel = s.selection;
+    return sel?.kind === "direct" ? contactOf(s, sel.login) : undefined;
+  };
+  const refresh = async (): Promise<void> => {
+    await ctx.refreshConvs();
+    await ctx.loadThread();
+  };
+  const okThenLoad = (): Promise<void> => {
+    s.error = undefined;
+    return ctx.loadThread();
+  };
+  const clearError = (): void => {
+    if (s.error === undefined) return;
+    s.error = undefined;
+    ctx.render();
+  };
+  const openLink = (href: string): void => {
+    ctx.api.plansOpenLink(href).catch(() => ctx.fail(T().failed));
+  };
+  const copy = (text: string): void => {
+    void navigator.clipboard?.writeText(text).catch(() => undefined);
+  };
+
+  // ---- composers -----------------------------------------------------------------------------
+
+  const mentionCandidates = (): MentionCandidate[] => {
+    const summary = selectedConv(s);
+    const sel = s.selection;
+    const logins =
+      summary?.members ?? (sel?.kind === "direct" ? [sel.login, selfLogin() ?? ""] : []);
+    const out: MentionCandidate[] = [];
+    for (const login of logins) {
+      if (login === "" || isSelf(s, login)) continue;
+      const c = contactOf(s, login);
+      const name = c !== undefined ? displayName(c) : at(login);
+      out.push({ login: lc(login), label: name, agent: false });
+    }
+    for (const m of [...out]) {
+      out.push({ login: `${m.login}-agent`, label: `${m.label}${T().agentSuffix}`, agent: true });
+    }
+    return out;
+  };
+
+  const commands = (): SlashEntry[] => {
+    const c = directContact();
+    const off = c === undefined ? T().slashDirectOnly : undefined;
+    const who = c !== undefined ? isolate(displayName(c)) : "";
+    const entry = (cmd: SlashCommand, desc: string, gated: boolean): SlashEntry => ({
+      cmd,
+      desc,
+      ...(gated && off !== undefined ? { off } : {}),
+    });
+    return [
+      entry("call", T().slashCall, false),
+      entry("share", T().slashShare, true),
+      entry("propose", T().slashPropose, true),
+      entry("ask-agent", T().slashAsk(who), true),
+      entry("snippet", T().slashSnippet, false),
+    ];
+  };
+
+  const runCommand = (cmd: SlashCommand, rest: string): void => {
+    const c = directContact();
+    const summary = selectedConv(s);
+    if (cmd === "snippet") {
+      composer.insert("```\n\n```", 4);
       return;
     }
-    const summary = selectedConv(s);
-    const target =
-      summary !== undefined
-        ? { conv: summary.id }
-        : sel.kind === "direct"
-          ? { to: sel.login }
-          : undefined;
-    if (target === undefined) return;
-    input.value = "";
-    growInput();
+    if (cmd === "call") {
+      const logins =
+        c !== undefined ? [c.login] : (summary?.members.filter((m) => !isSelf(s, m)) ?? []);
+      if (logins.length > 0) call(logins, "audio");
+      return;
+    }
+    if (c === undefined || c.state !== "active") return;
+    if (cmd === "share") openPop("share", c);
+    else if (cmd === "propose") openPop("edit", c);
+    else openPop("agent", c, rest);
+  };
+
+  const sendTo = async (text: string, thread?: string): Promise<boolean> => {
+    const t = target();
+    if (t === undefined) return false;
     s.error = undefined;
-    ctx.api
-      .chatSend({ ...target, text })
-      .then(async () => {
+    try {
+      await ctx.api.chatSend({ ...t, text, ...(thread === undefined ? {} : { thread }) });
+      await refresh();
+      return true;
+    } catch {
+      ctx.fail(T().failed);
+      return false;
+    }
+  };
+
+  const sendClip = (kind: ClipKind, blob: Blob): void => {
+    const conv = convId();
+    if (conv === undefined) {
+      ctx.fail(T().clipNeedsOnline);
+      return;
+    }
+    base64Of(blob)
+      .then((data) => ctx.api.filesOfferClip({ conv, kind, data }))
+      .then(okThenLoad, () => ctx.fail(T().clipNeedsOnline));
+  };
+
+  const baseComposer = {
+    api: ctx.api,
+    mentions: mentionCandidates,
+    commands,
+    attach: () => sendFile(),
+    clip: sendClip,
+    typing: () => {
+      const conv = convId();
+      if (conv !== undefined) ctx.api.chatTyping({ conv }).catch(() => undefined);
+    },
+    openSettings: () => ctx.opts.onOpenCollabSettings?.(),
+    fail: (m: string) => ctx.fail(m),
+    runCommand,
+  };
+
+  const composer: Composer = createComposer({
+    ...baseComposer,
+    placeholder: () => {
+      const c = directContact();
+      const g = s.selection?.kind === "group" ? selectedConv(s) : undefined;
+      const name = c !== undefined ? at(c.displayLogin) : g !== undefined ? groupName(s, g) : "";
+      return name === "" ? "" : T().messageTo(isolate(name));
+    },
+    laterOnline: () => {
+      const c = directContact();
+      return c !== undefined ? at(c.displayLogin) : undefined;
+    },
+    send: (text) => sendTo(text),
+    schedule: async (text, when) => {
+      const t = target();
+      if (t === undefined) return false;
+      try {
+        await ctx.api.chatSchedule({ ...t, text, ...when });
         await ctx.refreshConvs();
-        await ctx.loadThread();
-      })
-      .catch(() => {
-        // Keep what they typed unless they have started something new.
-        if (input.value === "") {
-          input.value = text;
-          growInput();
-        }
+        scheduledKey = "";
+        await loadScheduled();
+        return true;
+      } catch {
         ctx.fail(T().failed);
-      });
-  }
+        return false;
+      }
+    },
+  });
+
+  const threadComposer: Composer = createComposer({
+    ...baseComposer,
+    thread: true,
+    placeholder: () => T().replyPlaceholder,
+    laterOnline: () => undefined,
+    send: (text) => (openThread === undefined ? Promise.resolve(false) : sendTo(text, openThread)),
+    schedule: async () => false,
+  });
+
+  root.append(
+    head,
+    oooBanner,
+    searchBar,
+    thread,
+    typingLine,
+    popHost,
+    errorSlot,
+    offlineNote,
+    scheduledHost,
+    composer.el,
+    side,
+    floating,
+  );
 
   function sendFile(): void {
     const summary = selectedConv(s);
@@ -163,20 +343,38 @@ export function createThread(ctx: Ctx): PeopleThread {
       .catch(() => ctx.fail(T().failed));
   }
 
-  const clearError = (): void => {
-    if (s.error === undefined) return;
-    s.error = undefined;
-    ctx.render();
-  };
-  const okThenLoad = (): Promise<void> => {
-    s.error = undefined;
-    return ctx.loadThread();
-  };
   const call = (logins: string[], kind: "audio" | "video"): void => {
     ctx.opts.startCall(logins, kind).then(clearError, () => ctx.fail(T().failed));
   };
 
-  // ---- popovers (built once per open) ------------------------------------------------------
+  // ---- typing --------------------------------------------------------------------------------
+
+  ctx.api.onChatTyping?.((u) => {
+    const byConv = typing.get(u.conv) ?? new Map<string, number>();
+    byConv.set(lc(u.from), Date.now() + TYPING_SHOW_MS);
+    typing.set(u.conv, byConv);
+    renderTyping();
+    setTimeout(renderTyping, TYPING_SHOW_MS + 50);
+  });
+
+  function renderTyping(): void {
+    const conv = convId();
+    const now = Date.now();
+    const who = [...(conv === undefined ? [] : (typing.get(conv) ?? new Map<string, number>()))]
+      .filter(([, until]) => until > now)
+      .map(([l]) => l);
+    typingLine.replaceChildren();
+    typingLine.hidden = who.length === 0;
+    if (who.length === 0) return;
+    const dots = el("span", "chat-dots");
+    dots.append(el("i"), el("i"), el("i"));
+    const first = who[0] as string;
+    const c = contactOf(s, first);
+    const name = c !== undefined ? displayName(c) : at(first);
+    typingLine.append(dots, who.length > 1 ? T().typingMany : T().typing(isolate(name)));
+  }
+
+  // ---- popovers (built once per open) --------------------------------------------------------
 
   const closePop = (): void => {
     pop = undefined;
@@ -184,7 +382,7 @@ export function createThread(ctx: Ctx): PeopleThread {
     popHost.hidden = true;
   };
 
-  const openPop = (kind: "agent" | "edit" | "share", c: Contact): void => {
+  const openPop = (kind: "agent" | "edit" | "share", c: Contact, prefill = ""): void => {
     if (pop?.kind === kind) {
       closePop();
       return;
@@ -204,7 +402,7 @@ export function createThread(ctx: Ctx): PeopleThread {
     let busy = false;
     let sendBtn: HTMLButtonElement | undefined;
     // Rebuilt when the project list changes; the chosen project stays chosen.
-    const refresh = (): void => {
+    const refreshPop = (): void => {
       const keep = proj.value;
       proj.replaceChildren();
       for (const p of s.projects) {
@@ -222,7 +420,7 @@ export function createThread(ctx: Ctx): PeopleThread {
         sendBtn.title = s.projects.length === 0 ? T().noProjectsSend : "";
       }
     };
-    refresh();
+    refreshPop();
     const submit = (
       label: string,
       run: () => Promise<{ ok: true } | { ok: false; reason: string }>,
@@ -248,13 +446,13 @@ export function createThread(ctx: Ctx): PeopleThread {
             })
             .finally(() => {
               busy = false;
-              refresh();
+              refreshPop();
             });
         },
         "people-btn people-btn--pri",
       );
       sendBtn = b;
-      refresh();
+      refreshPop();
       return b;
     };
     const title = el("div", "people-lbl");
@@ -262,6 +460,7 @@ export function createThread(ctx: Ctx): PeopleThread {
       const text = el("textarea", "people-control people-control--area");
       text.placeholder = T().agentPlaceholder;
       text.dir = "auto";
+      text.value = prefill;
       title.append(`${T().agentTitlePre} `, bdi(at(c.displayLogin)), T().agentTitlePost);
       box.append(
         title,
@@ -298,12 +497,589 @@ export function createThread(ctx: Ctx): PeopleThread {
       );
     }
     box.append(btn(T().cancel, closePop, "people-link"));
-    pop = { kind, key: selKey(s.selection), el: box, refresh };
+    pop = { kind, key: selKey(s.selection), el: box, refresh: refreshPop };
     popHost.replaceChildren(box);
     popHost.hidden = false;
   };
 
-  // ---- header ------------------------------------------------------------------------------
+  /** A small floating menu or picker next to `anchor` (reactions, More). Esc closes it. */
+  let floatClose: (() => void) | undefined;
+  const closeFloat = (): void => {
+    floatClose?.();
+    floatClose = undefined;
+    floating.replaceChildren();
+  };
+  const openFloat = (anchor: HTMLElement, node: HTMLElement, focus?: () => void): void => {
+    closeFloat();
+    node.classList.add("chat-float-box");
+    floating.replaceChildren(node);
+    // Above the anchor when it fits, else below it; always inside the view, on the anchor's
+    // inline-end edge (physical left/right, so RTL lines up too).
+    const r = anchor.getBoundingClientRect();
+    const host = root.getBoundingClientRect();
+    const h = node.offsetHeight;
+    const above = r.top - host.top - 6 - h;
+    const below = r.bottom - host.top + 6;
+    const top = above >= 8 ? above : Math.max(8, Math.min(below, host.height - h - 8));
+    node.style.top = `${Math.round(top)}px`;
+    if (getComputedStyle(root).direction === "rtl") {
+      node.style.left = `${Math.max(8, Math.round(r.left - host.left))}px`;
+    } else {
+      node.style.right = `${Math.max(8, Math.round(host.right - r.right))}px`;
+    }
+    const onDown = (e: MouseEvent): void => {
+      if (!node.contains(e.target as Node) && e.target !== anchor) closeFloat();
+    };
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        closeFloat();
+        anchor.focus();
+      }
+    };
+    document.addEventListener("mousedown", onDown);
+    node.addEventListener("keydown", onKey);
+    floatClose = () => document.removeEventListener("mousedown", onDown);
+    focus?.();
+  };
+
+  // ---- message actions -----------------------------------------------------------------------
+
+  const act = (p: Promise<unknown>): void => {
+    p.then(
+      () => refresh(),
+      () => ctx.fail(T().failed),
+    );
+  };
+
+  const react = (m: ChatMessageView, emoji: string, on: boolean): void => {
+    const conv = convId();
+    if (conv === undefined) return;
+    if (on) noteEmojiUse(emoji);
+    act(ctx.api.chatReact({ conv, id: m.id, emoji, on }));
+  };
+
+  const reactPicker = (m: ChatMessageView, anchor: HTMLElement): void => {
+    const picker = createEmojiPicker({
+      onPick: (e) => {
+        closeFloat();
+        const mine = (m.reactions ?? []).some((r) => r.emoji === e && r.mine);
+        if (!mine) react(m, e, true);
+      },
+      onClose: () => {
+        closeFloat();
+        anchor.focus();
+      },
+    });
+    openFloat(anchor, picker.el, () => picker.focus());
+  };
+
+  const startEdit = (m: ChatMessageView): void => {
+    const input = el("textarea", "people-input chat-edit-input");
+    input.dir = "auto";
+    input.value = m.text;
+    const box = el("div", "chat-edit");
+    const save = (): void => {
+      const conv = convId();
+      const text = input.value;
+      if (conv === undefined || text.trim() === "" || text === m.text) {
+        editing = undefined;
+        ctx.render();
+        return;
+      }
+      editing = undefined;
+      act(ctx.api.chatEdit({ conv, id: m.id, text }));
+    };
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        editing = undefined;
+        ctx.render();
+      } else if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+        e.preventDefault();
+        save();
+      }
+    });
+    const row = el("div", "chat-edit-row");
+    row.append(
+      el("span", "chat-hint", T().editHint),
+      btn(T().cancel, () => {
+        editing = undefined;
+        ctx.render();
+      }),
+      btn(T().save, save, "people-btn people-btn--pri"),
+    );
+    box.append(input, row);
+    editing = { id: m.id, box, input };
+    ctx.render();
+    input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
+  };
+
+  const moreMenu = (m: ChatMessageView, anchor: HTMLElement): void => {
+    const conv = convId();
+    if (conv === undefined) return;
+    const menu = el("div", "chat-pop chat-menu");
+    menu.setAttribute("role", "menu");
+    const item = (label: string, run: () => void, danger = false): HTMLButtonElement => {
+      const b = el("button", `chat-menu-item${danger ? " is-danger" : ""}`, label);
+      b.type = "button";
+      b.setAttribute("role", "menuitem");
+      b.addEventListener("click", run);
+      return b;
+    };
+    const items: HTMLButtonElement[] = [];
+    if (m.mine && !m.deleted) {
+      items.push(
+        item(
+          T().deleteMessage,
+          () => {
+            menu.replaceChildren(
+              el("div", "chat-menu-q", T().deleteConfirm),
+              item(
+                T().deleteMessage,
+                () => {
+                  closeFloat();
+                  act(ctx.api.chatDelete({ conv, id: m.id }));
+                },
+                true,
+              ),
+              item(T().cancel, closeFloat),
+            );
+            (menu.querySelector("button") as HTMLButtonElement | null)?.focus();
+          },
+          true,
+        ),
+      );
+    }
+    items.push(
+      item(T().copyLink, () => {
+        copy(`jarvis://chat/${conv}/${m.id}`);
+        closeFloat();
+      }),
+      item(T().copyText, () => {
+        copy(plainText(m.text));
+        closeFloat();
+      }),
+    );
+    if (!m.mine) {
+      items.push(
+        item(T().markUnread, () => {
+          closeFloat();
+          s.holdRead = conv;
+          marker = { key: selKey(s.selection), id: m.id };
+          act(ctx.api.chatMarkUnread({ conv, id: m.id }));
+        }),
+      );
+    }
+    menu.append(...items);
+    menu.addEventListener("keydown", (e) => {
+      const list = [...menu.querySelectorAll<HTMLButtonElement>("button")];
+      const i = list.indexOf(document.activeElement as HTMLButtonElement);
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        const d = e.key === "ArrowDown" ? 1 : -1;
+        list[(i + d + list.length) % list.length]?.focus();
+      }
+    });
+    openFloat(anchor, menu, () => items[0]?.focus());
+  };
+
+  const hoverBar = (m: ChatMessageView, inThread: boolean): HTMLElement => {
+    const bar = el("div", "chat-hover");
+    bar.setAttribute("role", "toolbar");
+    bar.setAttribute("aria-label", T().messageActions);
+    const b = (label: string, content: Node | string, run: (me: HTMLButtonElement) => void) => {
+      const x = el("button", "chat-hover-b");
+      x.type = "button";
+      x.setAttribute("aria-label", label);
+      x.title = label;
+      x.append(content);
+      x.addEventListener("click", () => run(x));
+      bar.append(x);
+      return x;
+    };
+    b(T().react, "☺", (me) => reactPicker(m, me));
+    if (!inThread) b(T().replyThread, ICONS.thread(), () => openThreadPanel(m.id));
+    if (m.mine) b(T().edit, ICONS.edit(), () => startEdit(m));
+    b(m.pinned ? T().unpin : T().pin, ICONS.pin(), () => {
+      const conv = convId();
+      if (conv !== undefined) act(ctx.api.chatPin({ conv, id: m.id, on: !m.pinned }));
+    });
+    b(T().more, "⋯", (me) => moreMenu(m, me));
+    return bar;
+  };
+
+  // ---- message parts -------------------------------------------------------------------------
+
+  const snippetCard = (lang: string, code: string): HTMLElement => {
+    const lines = code.split("\n");
+    const shown = lines.slice(0, MAX_SNIPPET_LINES);
+    const card = el("div", "people-snippet");
+    const bar = el("div", "people-snippet-bar");
+    bar.append(
+      el("span", "people-snippet-lang mono", lang === "" ? T().codeLabel : lang.slice(0, 24)),
+    );
+    const copyBtn = iconBtn(
+      T().copyCode,
+      "copy",
+      () => {
+        void navigator.clipboard?.writeText(lines.join("\n")).then(
+          () => {
+            copyBtn.title = T().copied;
+          },
+          () => undefined,
+        );
+      },
+      14,
+    );
+    bar.append(copyBtn);
+    const pre = el("pre", "people-snippet-pre mono");
+    pre.dir = "ltr";
+    shown.forEach((line, i) => {
+      const row = el("div", "people-snippet-line");
+      row.append(el("span", "people-snippet-no", String(i + 1)), el("span", undefined, line));
+      pre.append(row);
+    });
+    if (lines.length > shown.length) {
+      pre.append(el("div", "people-snippet-more", T().moreLines(lines.length - shown.length)));
+    }
+    card.append(bar, pre);
+    return card;
+  };
+
+  const gifCard = (g: { url: string; width: number; height: number }): HTMLElement => {
+    const box = el("div", "chat-gif");
+    const w = Math.min(240, g.width);
+    const h = Math.round((w / g.width) * g.height);
+    box.style.inlineSize = `${w}px`;
+    box.style.blockSize = `${Math.min(h, 320)}px`;
+    const img = el("img");
+    img.alt = T().gifAlt("");
+    let p = gifCache.get(g.url);
+    if (p === undefined) {
+      p = ctx.api.chatGifMedia({ url: g.url }).catch(() => undefined);
+      gifCache.set(g.url, p);
+      if (gifCache.size > 100) gifCache.delete(gifCache.keys().next().value as string);
+    }
+    void p.then((src) => {
+      if (src?.startsWith("data:image/")) img.src = src;
+      else box.classList.add("is-failed");
+    });
+    box.append(img, el("span", "chat-gif-tag", "GIF"));
+    return box;
+  };
+
+  const clipPlayer = (t: TransferView): HTMLElement => {
+    const cached = players.get(t.xfer);
+    if (cached !== undefined) return cached;
+    const voice = t.name.startsWith("voice-message-");
+    const box = el("div", voice ? "chat-voice" : "chat-video");
+    const playBtn = el("button", "chat-play");
+    playBtn.type = "button";
+    playBtn.setAttribute("aria-label", T().play);
+    playBtn.textContent = "▶";
+    const wave = el("span", "chat-wave");
+    const bars = Array.from({ length: WAVE_BARS }, () => {
+      const i = el("i");
+      i.style.height = "6px";
+      wave.append(i);
+      return i;
+    });
+    const time = el("span", "chat-voice-d mono", voice ? "0:00" : T().videoClip);
+    let media: HTMLMediaElement | undefined;
+    const load = async (): Promise<HTMLMediaElement | undefined> => {
+      if (media !== undefined) return media;
+      const got = await ctx.api.filesMedia({ xfer: t.xfer }).catch(() => undefined);
+      if (got === undefined) {
+        time.textContent = T().clipUnavailable;
+        return undefined;
+      }
+      const blob = blobOf(got.data, got.mime);
+      const url = URL.createObjectURL(blob);
+      if (voice) {
+        const a = new Audio();
+        a.src = url;
+        media = a;
+        // The waveform: peaks of the decoded audio, drawn as bars.
+        try {
+          const ac = new AudioContext();
+          const buf = await ac.decodeAudioData(await blob.arrayBuffer());
+          const ch = buf.getChannelData(0);
+          const step = Math.max(1, Math.floor(ch.length / WAVE_BARS));
+          bars.forEach((bar, n) => {
+            let peak = 0;
+            for (let k = n * step; k < Math.min(ch.length, (n + 1) * step); k += 64) {
+              peak = Math.max(peak, Math.abs(ch[k] ?? 0));
+            }
+            bar.style.height = `${4 + Math.round(Math.min(1, peak) * 20)}px`;
+          });
+          void ac.close();
+        } catch {
+          // Bars stay flat.
+        }
+      } else {
+        const v = el("video", "chat-video-el");
+        v.controls = true;
+        v.preload = "metadata";
+        v.src = url;
+        media = v;
+        box.replaceChildren(v);
+      }
+      const m = media;
+      m.addEventListener("timeupdate", () => {
+        if (!voice) return;
+        time.textContent = `${fmtDur(m.currentTime)} / ${fmtDur(m.duration)}`;
+        const played =
+          Number.isFinite(m.duration) && m.duration > 0 ? m.currentTime / m.duration : 0;
+        bars.forEach((b, n) => {
+          b.classList.toggle("is-played", n / WAVE_BARS < played);
+        });
+      });
+      m.addEventListener("loadedmetadata", () => {
+        if (voice) time.textContent = `0:00 / ${fmtDur(m.duration)}`;
+      });
+      m.addEventListener("ended", () => {
+        playBtn.textContent = "▶";
+        playBtn.setAttribute("aria-label", T().play);
+      });
+      return m;
+    };
+    playBtn.addEventListener("click", () => {
+      void load().then((m) => {
+        if (m === undefined) return;
+        if (m.paused) {
+          void m.play().catch(() => undefined);
+          playBtn.textContent = "❚❚";
+          playBtn.setAttribute("aria-label", T().pause);
+        } else {
+          m.pause();
+          playBtn.textContent = "▶";
+          playBtn.setAttribute("aria-label", T().play);
+        }
+      });
+    });
+    if (voice) box.append(playBtn, wave, time);
+    else {
+      const label = el("span", "chat-video-lbl", T().videoClip);
+      box.append(playBtn, label);
+      playBtn.addEventListener("click", () => label.remove(), { once: true });
+    }
+    players.set(t.xfer, box);
+    if (players.size > 50) players.delete(players.keys().next().value as string);
+    return box;
+  };
+
+  const fileCard = (t: TransferView): HTMLElement => {
+    const clip = CLIP_NAME_RE.test(t.name);
+    const playable = clip && (t.direction === "out" || t.state === "done");
+    if (playable) return clipPlayer(t);
+    const card = el("div", `people-file${t.direction === "out" ? " people-file--mine" : ""}`);
+    const glyphEl = el("span", "people-ibtn");
+    glyphEl.append(icon("file", 16));
+    const info = el("div", "people-file-info");
+    const nameLine = el("div", "people-file-name");
+    nameLine.append(
+      clip
+        ? el("span", undefined, t.name.startsWith("voice") ? T().voiceMessage : T().videoClip)
+        : pathBdi(t.name),
+    );
+    const meta = el("div", "people-file-meta");
+    if (t.state === "accepted" || t.state === "streaming") {
+      meta.textContent = T().fileMoving(formatSize(t.received), formatSize(t.size));
+    } else if (t.state === "done" && t.direction === "in") {
+      meta.append(`${T().savedTo} `, pathBdi(t.path ?? T().downloads, 300));
+    } else {
+      let line = formatSize(t.size);
+      if (t.state === "offered")
+        line += ` · ${clip && t.direction === "in" ? T().clipWaiting : T().fileWaiting}`;
+      else if (t.state === "declined") line += ` · ${T().fileDeclined}`;
+      else if (t.state === "failed")
+        line += ` · ${T().fileFailed}: ${cleanText(t.error ?? "", 120)}`;
+      meta.textContent = line;
+    }
+    info.append(nameLine, meta);
+    card.append(glyphEl, info);
+    if (t.direction === "in" && t.state === "offered") {
+      card.append(
+        btn(T().accept, () => {
+          ctx.api.filesAccept({ xfer: t.xfer }).then(okThenLoad, () => ctx.fail(T().failed));
+        }),
+        btn(T().decline, () => {
+          ctx.api.filesDecline({ xfer: t.xfer }).then(okThenLoad, () => ctx.fail(T().failed));
+        }),
+      );
+    }
+    return card;
+  };
+
+  /** The message's own content: a tombstone, a GIF, a lone code block, or formatted text. */
+  const content = (m: ChatMessageView): HTMLElement => {
+    if (m.deleted) return el("div", "people-msg chat-deleted", T().deleted);
+    if (editing?.id === m.id) return editing.box;
+    const gif = parseGifLine(m.text.trim());
+    if (gif !== undefined) return gifCard(gif);
+    const blocks = parseMarkup(m.text.trim());
+    if (blocks.length === 1 && blocks[0]?.t === "pre") {
+      return snippetCard(cleanText(blocks[0].lang), cleanText(blocks[0].v));
+    }
+    const body = el("div", "people-msg chat-text");
+    body.dir = "auto";
+    body.append(
+      renderMarkup(m.text, {
+        ...(selfLogin() === undefined ? {} : { self: selfLogin() as string }),
+        onLink: openLink,
+        codeBlock: snippetCard,
+      }),
+    );
+    return body;
+  };
+
+  const reactions = (m: ChatMessageView): HTMLElement | undefined => {
+    const list = m.reactions ?? [];
+    if (list.length === 0 || m.deleted) return undefined;
+    const row = el("div", "chat-reacts");
+    for (const r of list) {
+      const b = el("button", `chat-react${r.mine ? " is-mine" : ""}`);
+      b.type = "button";
+      b.setAttribute("aria-pressed", String(r.mine));
+      const who = r.by.map((l) => at(l)).join(", ");
+      b.title = T().reactedWith(who, r.emoji);
+      b.setAttribute("aria-label", `${r.emoji} ${r.count}`);
+      b.append(
+        el("span", "chat-react-e", r.emoji),
+        el("span", "chat-react-n mono", String(r.count)),
+      );
+      b.addEventListener("click", () => react(m, r.emoji, !r.mine));
+      row.append(b);
+    }
+    const add = el("button", "chat-react chat-react--add", "☺+");
+    add.type = "button";
+    add.setAttribute("aria-label", T().addReaction);
+    add.title = T().addReaction;
+    add.addEventListener("click", () => reactPicker(m, add));
+    row.append(add);
+    return row;
+  };
+
+  const threadSummary = (m: ChatMessageView): HTMLElement | undefined => {
+    if (!m.replies) return undefined;
+    const b = el("button", "chat-thread-sum");
+    b.type = "button";
+    const minis = el("span", "chat-thread-avs");
+    for (const l of (m.repliers ?? []).slice(0, 3)) minis.append(avatar(l, { size: "sm" }));
+    b.append(
+      minis,
+      el("span", undefined, T().replies(m.replies)),
+      el("span", "chat-thread-last", T().lastReply(clock(m.lastReplyAt ?? m.at))),
+    );
+    b.addEventListener("click", () => openThreadPanel(m.id));
+    return b;
+  };
+
+  /** One Slack-style row: avatar, name and time, the content, reactions and the thread line. */
+  const messageRow = (
+    m: ChatMessageView,
+    opts: { compact: boolean; inThread: boolean },
+  ): HTMLElement => {
+    const row = el(
+      "div",
+      `chat-msg${opts.compact ? " chat-msg--compact" : ""}${m.mine ? " people-line--mine" : ""}${flash === m.id ? " is-flash" : ""}`,
+    );
+    row.dataset["id"] = m.id;
+    row.tabIndex = -1;
+    const gutter = el("div", "chat-gutter");
+    if (opts.compact) gutter.append(el("span", "chat-gutter-t mono", clock(m.at)));
+    else gutter.append(avatar(m.from, { size: "sm" }));
+    const body = el("div", "chat-body");
+    if (!opts.compact) {
+      const meta = el("div", "chat-meta");
+      const who = el("span", "chat-who people-who");
+      if (m.mine) who.textContent = T().you;
+      else {
+        const c = contactOf(s, m.from);
+        who.append(bdi(c !== undefined ? displayName(c) : at(m.from)));
+      }
+      meta.append(who, el("span", "chat-t mono", clock(m.at)));
+      if (m.edited) meta.append(el("span", "chat-edited", T().edited));
+      if (m.pinned) {
+        const p = el("span", "chat-pinned-flag");
+        p.append(ICONS.pin());
+        p.title = T().pin;
+        meta.append(p);
+      }
+      body.append(meta);
+    } else if (m.edited) {
+      body.classList.add("has-edited");
+    }
+    body.append(content(m));
+    if (opts.compact && m.edited) body.append(el("span", "chat-edited", T().edited));
+    const r = reactions(m);
+    if (r) body.append(r);
+    if (!opts.inThread) {
+      const t = threadSummary(m);
+      if (t) body.append(t);
+    }
+    row.append(gutter, body);
+    if (!m.deleted && editing?.id !== m.id) row.append(hoverBar(m, opts.inThread));
+    return row;
+  };
+
+  // ---- thread side panel ---------------------------------------------------------------------
+
+  function openThreadPanel(id: string): void {
+    openThread = id;
+    renderSide();
+    threadComposer.render();
+    threadComposer.focus();
+  }
+
+  function renderSide(): void {
+    const parent =
+      openThread === undefined ? undefined : s.messages.find((m) => m.id === openThread);
+    side.hidden = parent === undefined;
+    root.classList.toggle("chat-main--side", parent !== undefined);
+    if (parent === undefined) {
+      if (openThread !== undefined && s.messages.length > 0) openThread = undefined;
+      side.replaceChildren();
+      return;
+    }
+    const top = el("div", "chat-side-h");
+    top.append(el("b", undefined, T().thread));
+    top.append(
+      iconBtn(T().closeThread, "close", () => {
+        openThread = undefined;
+        renderSide();
+        composer.focus();
+      }),
+    );
+    const list = el("div", "chat-side-list");
+    list.append(messageRow(parent, { compact: false, inThread: true }));
+    const replies = s.messages.filter((m) => m.thread === parent.id);
+    if (replies.length > 0) {
+      const sep = el("div", "chat-side-sep");
+      sep.append(el("span", undefined, T().replies(replies.length)));
+      list.append(sep);
+    }
+    let prev: ChatMessageView | undefined;
+    for (const m of replies) {
+      const compact = prev !== undefined && prev.from === m.from && m.at - prev.at < RUN_MS;
+      list.append(messageRow(m, { compact, inThread: true }));
+      prev = m;
+    }
+    side.replaceChildren(top, list, threadComposer.el);
+    side.onkeydown = (e) => {
+      if (e.key === "Escape" && !e.defaultPrevented) {
+        openThread = undefined;
+        renderSide();
+        composer.focus();
+      }
+    };
+    list.scrollTop = list.scrollHeight;
+  }
+
+  // ---- header --------------------------------------------------------------------------------
 
   const roleLine = (c: Contact): Array<Node | string> => {
     const state = online(s, c.login) ? T().online : T().offlineNever;
@@ -333,6 +1109,58 @@ export function createThread(ctx: Ctx): PeopleThread {
     return b;
   };
 
+  const pinnedButton = (): HTMLElement[] => {
+    const pinned = s.messages.filter((m) => m.pinned && !m.deleted);
+    if (pinned.length === 0) return [];
+    const b = el("button", "people-btn chat-pins-btn");
+    b.type = "button";
+    b.append(ICONS.pin(), T().pinnedCount(pinned.length));
+    b.setAttribute("aria-expanded", String(pinsOpen));
+    b.addEventListener("click", () => {
+      pinsOpen = !pinsOpen;
+      if (!pinsOpen) {
+        closeFloat();
+        return;
+      }
+      const box = el("div", "chat-pop chat-pins");
+      box.append(el("div", "chat-pop-lbl", T().pinnedTitle));
+      for (const m of pinned) {
+        const item = el("button", "chat-pin-item");
+        item.type = "button";
+        const who = el("b");
+        who.append(m.mine ? T().you : bdi(at(m.from)));
+        const text = el("span", "chat-pin-text");
+        text.dir = "auto";
+        text.textContent = cleanText(plainText(m.text), 140);
+        item.append(who, el("span", "chat-t mono", clock(m.at)), text);
+        item.addEventListener("click", () => {
+          closeFloat();
+          pinsOpen = false;
+          jumpTo(m.id);
+        });
+        box.append(item);
+      }
+      openFloat(b, box, () => (box.querySelector("button") as HTMLButtonElement | null)?.focus());
+      floatClose = ((prev) => () => {
+        prev?.();
+        pinsOpen = false;
+      })(floatClose);
+    });
+    return [b];
+  };
+
+  const searchButton = (): HTMLButtonElement => {
+    const b = iconBtn(T().searchConv, "search", () => {
+      searchBar.hidden = !searchBar.hidden;
+      if (searchBar.hidden) {
+        searchQuery = "";
+        renderThread();
+      } else (searchBar.querySelector("input") as HTMLInputElement | null)?.focus();
+    });
+    b.setAttribute("aria-pressed", String(!searchBar.hidden));
+    return b;
+  };
+
   const renderHead = (): void => {
     head.replaceChildren();
     oooBanner.hidden = true;
@@ -357,6 +1185,8 @@ export function createThread(ctx: Ctx): PeopleThread {
       head.append(
         avatar(c.login, { name: c.name, status: contactDisplay(c.login, online(s, c.login)) }),
         text,
+        ...pinnedButton(),
+        searchButton(),
       );
       renderOooBanner(oooBanner, c.login, displayName(c), online(s, c.login));
       if (c.state === "active") {
@@ -390,6 +1220,8 @@ export function createThread(ctx: Ctx): PeopleThread {
       head.append(
         stack,
         text,
+        ...pinnedButton(),
+        searchButton(),
         el("span", "people-sep"),
         callBtn(T().groupVoiceCall, "phone", anyOn, T().groupOffline, () => call(others, "audio")),
         callBtn(T().groupVideoCall, "video", anyOn, T().groupOffline, () => call(others, "video")),
@@ -403,82 +1235,90 @@ export function createThread(ctx: Ctx): PeopleThread {
     head.append(toggle);
   };
 
-  // ---- thread ------------------------------------------------------------------------------
-
-  const snippetCard = (text: string): HTMLElement | undefined => {
-    const m = FENCE.exec(text.trim());
-    if (m === null) return undefined;
-    const lang = cleanText(m[1] ?? "").trim();
-    const lines = cleanText(m[2] ?? "").split("\n");
-    const shown = lines.slice(0, MAX_SNIPPET_LINES);
-    const card = el("div", "people-snippet");
-    const bar = el("div", "people-snippet-bar");
-    bar.append(
-      el("span", "people-snippet-lang mono", lang === "" ? T().codeLabel : lang.slice(0, 24)),
-    );
-    const copy = iconBtn(
-      T().copySnippet,
-      "copy",
-      () => {
-        void navigator.clipboard?.writeText(lines.join("\n")).then(
-          () => {
-            copy.title = T().copied;
-          },
-          () => undefined,
-        );
-      },
-      14,
-    );
-    bar.append(copy);
-    const pre = el("pre", "people-snippet-pre mono");
-    pre.dir = "ltr";
-    shown.forEach((line, i) => {
-      const row = el("div", "people-snippet-line");
-      row.append(el("span", "people-snippet-no", String(i + 1)), el("span", undefined, line));
-      pre.append(row);
-    });
-    if (lines.length > shown.length) {
-      pre.append(el("div", "people-snippet-more", T().moreLines(lines.length - shown.length)));
+  // Search within the conversation: the loaded messages whose text matches, the rest hidden.
+  const searchInput = el("input", "chat-search-input people-control");
+  searchInput.type = "search";
+  searchInput.placeholder = T().searchConv;
+  searchInput.setAttribute("aria-label", T().searchConv);
+  searchInput.dir = "auto";
+  const searchCount = el("span", "chat-search-n mono");
+  searchInput.addEventListener("input", () => {
+    searchQuery = searchInput.value.trim().toLowerCase();
+    renderThread();
+  });
+  searchInput.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      searchInput.value = "";
+      searchQuery = "";
+      searchBar.hidden = true;
+      renderThread();
+      composer.focus();
     }
-    card.append(bar, pre);
-    return card;
-  };
+  });
+  const searchIcon = el("span", "chat-search-ic");
+  searchIcon.append(ICONS.search());
+  searchBar.append(searchIcon, searchInput, searchCount);
 
-  const fileCard = (t: TransferView): HTMLElement => {
-    const card = el("div", `people-file${t.direction === "out" ? " people-file--mine" : ""}`);
-    const glyph = el("span", "people-ibtn");
-    glyph.append(icon("file", 16));
-    const info = el("div", "people-file-info");
-    const name = pathBdi(t.name);
-    const nameLine = el("div", "people-file-name");
-    nameLine.append(name);
-    const meta = el("div", "people-file-meta");
-    if (t.state === "accepted" || t.state === "streaming") {
-      meta.textContent = T().fileMoving(formatSize(t.received), formatSize(t.size));
-    } else if (t.state === "done" && t.direction === "in") {
-      meta.append(`${T().savedTo} `, pathBdi(t.path ?? T().downloads, 300));
-    } else {
-      let line = formatSize(t.size);
-      if (t.state === "offered") line += ` · ${T().fileWaiting}`;
-      else if (t.state === "declined") line += ` · ${T().fileDeclined}`;
-      else if (t.state === "failed")
-        line += ` · ${T().fileFailed}: ${cleanText(t.error ?? "", 120)}`;
-      meta.textContent = line;
+  function jumpTo(id: string): void {
+    const m = s.messages.find((x) => x.id === id);
+    if (m?.thread !== undefined && s.messages.some((x) => x.id === m.thread)) {
+      openThreadPanel(m.thread);
+      return;
     }
-    info.append(nameLine, meta);
-    card.append(glyph, info);
-    if (t.direction === "in" && t.state === "offered") {
-      card.append(
-        btn(T().accept, () => {
-          ctx.api.filesAccept({ xfer: t.xfer }).then(okThenLoad, () => ctx.fail(T().failed));
-        }),
-        btn(T().decline, () => {
-          ctx.api.filesDecline({ xfer: t.xfer }).then(okThenLoad, () => ctx.fail(T().failed));
+    flash = id;
+    renderThread();
+    const row = thread.querySelector<HTMLElement>(`[data-id="${CSS.escape(id)}"]`);
+    row?.scrollIntoView({ block: "center" });
+    row?.focus();
+    setTimeout(() => {
+      if (flash === id) flash = undefined;
+      row?.classList.remove("is-flash");
+    }, 1600);
+  }
+
+  // ---- scheduled messages --------------------------------------------------------------------
+
+  async function loadScheduled(): Promise<void> {
+    const conv = convId();
+    const key = conv ?? "";
+    if (key === scheduledKey) return;
+    scheduledKey = key;
+    scheduled = conv === undefined ? [] : await ctx.api.chatScheduled({ conv }).catch(() => []);
+    renderScheduled();
+  }
+
+  function renderScheduled(): void {
+    scheduledHost.replaceChildren();
+    scheduledHost.hidden = scheduled.length === 0;
+    for (const x of scheduled) {
+      const row = el("div", "chat-sched-row");
+      const when =
+        x.sendAt !== undefined
+          ? T().scheduledFor(`${dayLabel(x.sendAt)} ${clock(x.sendAt)}`)
+          : T().scheduledOnline(isolate(at(x.whenOnline ?? "")));
+      const text = el("span", "chat-sched-text");
+      text.dir = "auto";
+      text.textContent = cleanText(plainText(x.text), 80);
+      row.append(
+        el("span", "chat-sched-ic", "🕘"),
+        el("span", "chat-sched-when", when),
+        text,
+        iconBtn(T().cancel, "close", () => {
+          ctx.api.chatCancelScheduled({ sid: x.sid }).then(
+            () => {
+              scheduledKey = "";
+              void loadScheduled();
+            },
+            () => ctx.fail(T().failed),
+          );
         }),
       );
+      scheduledHost.append(row);
     }
-    return card;
-  };
+  }
+
+  // ---- thread --------------------------------------------------------------------------------
 
   const renderThread = (): void => {
     const wasNearBottom =
@@ -486,12 +1326,25 @@ export function createThread(ctx: Ctx): PeopleThread {
     thread.replaceChildren();
     const sel = s.selection;
     if (sel === undefined) return;
+    const key = selKey(sel);
     const summary = selectedConv(s);
     const members = summary?.members.length ?? 2;
-    const isGroup = sel.kind === "group";
+    // The unread line: where this conversation's unread messages began when it was opened.
+    if (marker.key !== key && s.messages.length > 0) {
+      marker = { key, id: s.messages.find((m) => m.unread && !m.mine)?.id };
+    }
+    const ids = new Set(s.messages.map((m) => m.id));
+    const q = searchQuery;
+    const visibleMsgs = s.messages.filter((m) => {
+      // Replies live in their thread panel, unless their first message is not loaded.
+      if (m.thread !== undefined && ids.has(m.thread) && q === "") return false;
+      if (q !== "") return !m.deleted && plainText(m.text).toLowerCase().includes(q);
+      return true;
+    });
+    searchCount.textContent = q === "" ? "" : T().searchResults(visibleMsgs.length);
     const items: Item[] = [
-      ...s.messages.map((m): Item => ({ at: m.at, kind: "msg", m })),
-      ...s.transfers.map((t): Item => ({ at: t.createdAt, kind: "file", t })),
+      ...visibleMsgs.map((m): Item => ({ at: m.at, kind: "msg", m })),
+      ...(q === "" ? s.transfers.map((t): Item => ({ at: t.createdAt, kind: "file", t })) : []),
     ].sort((a, b) => a.at - b.at);
     for (const w of summary?.unreachable ?? []) {
       const note = el("div", "people-note");
@@ -508,50 +1361,62 @@ export function createThread(ctx: Ctx): PeopleThread {
       }
     });
     let day = "";
-    let lastFrom: string | undefined;
+    let prev: Item | undefined;
     items.forEach((it, i) => {
       const d = new Date(it.at).toDateString();
       if (d !== day) {
         day = d;
-        lastFrom = undefined;
+        prev = undefined;
         const sep = el("div", "people-day");
         sep.append(el("span"), el("span", "people-lbl", dayLabel(it.at)), el("span"));
         thread.append(sep);
       }
-      const from = it.kind === "msg" ? it.m.from : it.t.direction === "in" ? it.t.peer : "";
-      const mine = it.kind === "msg" ? it.m.mine : it.t.direction === "out";
-      const wrap = el("div", `people-line${mine ? " people-line--mine" : ""}`);
-      if (!mine) {
-        wrap.append(lastFrom !== from ? avatar(from, { size: "sm" }) : el("span", "people-av-gap"));
+      if (it.kind === "msg" && it.m.id === marker.id && q === "") {
+        const line = el("div", "chat-unread-line");
+        line.append(el("span"), el("span", "chat-unread-lbl", T().newMarker));
+        thread.append(line);
+        prev = undefined;
       }
-      const col = el("div", "people-col");
-      if (!mine && isGroup && lastFrom !== from) {
-        const nm = el("div", "people-who");
-        nm.append(bdi(at(from)));
-        col.append(nm);
+      if (it.kind === "file") {
+        const t = it.t;
+        const from = t.direction === "in" ? t.peer : (selfLogin() ?? "");
+        const row = el("div", `chat-msg${t.direction === "out" ? " people-line--mine" : ""}`);
+        const gutter = el("div", "chat-gutter");
+        gutter.append(avatar(from, { size: "sm" }));
+        const body = el("div", "chat-body");
+        const meta = el("div", "chat-meta");
+        const who = el("span", "chat-who people-who");
+        if (t.direction === "out") who.textContent = T().you;
+        else who.append(bdi(at(t.peer)));
+        meta.append(who, el("span", "chat-t mono", clock(t.createdAt)));
+        body.append(meta, fileCard(t));
+        row.append(gutter, body);
+        thread.append(row);
+        prev = it;
+        return;
       }
-      if (it.kind === "file") col.append(fileCard(it.t));
-      else {
-        const snip = snippetCard(it.m.text);
-        if (snip !== undefined) col.append(snip);
-        else {
-          const bubble = el("div", `people-msg${mine ? " people-msg--mine" : ""}`);
-          bubble.dir = "auto";
-          bubble.textContent = cleanText(it.m.text);
-          col.append(bubble);
-        }
+      const m = it.m;
+      const compact =
+        prev?.kind === "msg" &&
+        prev.m.from === m.from &&
+        m.at - prev.m.at < RUN_MS &&
+        !prev.m.deleted &&
+        (prev.m.thread === undefined) === (m.thread === undefined);
+      const row = messageRow(m, { compact, inThread: false });
+      if (m.thread !== undefined) {
+        row.classList.add("chat-msg--reply");
+        row.querySelector(".chat-meta")?.append(el("span", "chat-edited", T().inThread));
       }
-      wrap.append(col);
-      thread.append(wrap);
-      lastFrom = mine ? "" : from;
-      const m = lastOfRun.get(i);
-      if (m !== undefined) {
+      thread.append(row);
+      prev = it;
+      const last = lastOfRun.get(i);
+      if (last !== undefined) {
         const rc = el("div", "people-receipt mono");
-        rc.append(icon("checks", 14), `${receiptWord(m, members)} · ${clock(m.at)}`);
+        rc.append(icon("checks", 14), `${receiptWord(last, members)} · ${clock(last.at)}`);
         thread.append(rc);
       }
     });
-    if (sel.kind === "direct") {
+    if (sel.kind === "direct" && q === "") {
       const login = sel.login;
       for (const o of s.owned) {
         if (!o.participants.some((p) => lc(p.login) === login && p.state === "joined")) continue;
@@ -565,14 +1430,19 @@ export function createThread(ctx: Ctx): PeopleThread {
         line.append(el("span", "people-system-dot"), text);
         thread.append(line);
       }
-    }
-    if (sel.kind === "direct") {
       thread.append(...ctx.outgoing.cards(sel.login), ...ctx.shares.cards(sel.login));
     }
-    const key = selKey(sel);
     const count = items.length;
-    if (key !== lastKey || count > lastCount || wasNearBottom)
+    if (flash === undefined && (key !== lastKey || count > lastCount || wasNearBottom))
       thread.scrollTop = thread.scrollHeight;
+    if (key !== lastKey) {
+      openThread = undefined;
+      editing = undefined;
+      searchQuery = "";
+      searchInput.value = "";
+      searchBar.hidden = true;
+      closeFloat();
+    }
     lastKey = key;
     lastCount = count;
   };
@@ -587,26 +1457,28 @@ export function createThread(ctx: Ctx): PeopleThread {
 
     head.hidden = !has;
     if (has) {
-      renderHead();
       renderThread();
+      renderHead();
+      renderSide();
+      void loadScheduled();
     } else {
       head.replaceChildren();
       oooBanner.hidden = true;
       thread.replaceChildren(el("div", "people-note", T().pickConversation));
+      side.hidden = true;
       lastKey = "";
       lastCount = 0;
     }
+    renderTyping();
 
     errorSlot.hidden = s.error === undefined;
     errorSlot.textContent = s.error ?? "";
 
     const blocked = c?.state === "blocked";
     const isOffline = c !== undefined && !blocked && !online(s, c.login);
-    const name = c !== undefined ? at(c.displayLogin) : g !== undefined ? groupName(s, g) : "";
-    composer.hidden = !has || blocked;
-    input.placeholder = name === "" ? "" : T().messageTo(isolate(name));
-    input.setAttribute("aria-label", input.placeholder);
-    attach.disabled = selectedConv(s) === undefined;
+    composer.el.hidden = !has || blocked;
+    composer.render();
+    threadComposer.render();
     offlineNote.hidden = !isOffline;
     offlineNote.replaceChildren();
     if (isOffline && c !== undefined) {
@@ -617,10 +1489,9 @@ export function createThread(ctx: Ctx): PeopleThread {
   return {
     el: root,
     render,
-    getDraft: () => input.value,
+    getDraft: () => composer.getDraft(),
     setDraft(text) {
-      input.value = text;
-      growInput();
+      composer.setDraft(text);
     },
   };
 }
