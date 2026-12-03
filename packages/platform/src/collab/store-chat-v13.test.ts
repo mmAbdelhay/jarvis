@@ -3,7 +3,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { type ConversationRow, createSqliteCollabStore, type NewChatMessage } from "./store.js";
+import {
+  type ConversationRow,
+  createSqliteCollabStore,
+  type NewChatMessage,
+  REACTION_ROWS_MAX,
+} from "./store.js";
 
 const id22 = (seed: string): string => seed.padEnd(22, "x").slice(0, 22);
 const CONV = id22("conv");
@@ -157,6 +162,56 @@ describe("chat (schema v13): threads, edits, deletes, reactions, pins, scheduled
     expect(s.deleteScheduled("s1")).toBe(false);
     s.deleteConversation(CONV);
     expect(s.scheduled()).toEqual([]);
+    s.close();
+  });
+
+  it("stores no removal of a reaction that was never there", () => {
+    const s = createSqliteCollabStore(":memory:");
+    s.putConversation(conv());
+    s.putChatMessage(msg());
+    expect(
+      s.putReaction({ conv: CONV, id: A, login: "bob", emoji: "👍", active: false, at: 5 }),
+    ).toBe(false);
+    // Nothing remembered: a later add still applies.
+    expect(
+      s.putReaction({ conv: CONV, id: A, login: "bob", emoji: "👍", active: true, at: 1 }),
+    ).toBe(true);
+    s.close();
+  });
+
+  it("keeps at most REACTION_ROWS_MAX rows per person per message, pruning old removed ones", () => {
+    const s = createSqliteCollabStore(":memory:");
+    s.putConversation(conv());
+    s.putChatMessage(msg());
+    const emoji = (n: number): string => String.fromCodePoint(0x1f600 + n);
+    // 60 add-then-remove pairs: removed rows pile up, the oldest are pruned.
+    for (let n = 0; n < 60; n++) {
+      s.putReaction({ conv: CONV, id: A, login: "bob", emoji: emoji(n), active: true, at: n * 2 });
+      s.putReaction({
+        conv: CONV,
+        id: A,
+        login: "bob",
+        emoji: emoji(n),
+        active: false,
+        at: n * 2 + 1,
+      });
+    }
+    // All REACTION_ROWS_MAX rows held active: one more is refused.
+    for (let n = 0; n < REACTION_ROWS_MAX; n++) {
+      s.putReaction({
+        conv: CONV,
+        id: A,
+        login: "bob",
+        emoji: emoji(100 + n),
+        active: true,
+        at: 500 + n,
+      });
+    }
+    expect(s.reactions(CONV)).toHaveLength(REACTION_ROWS_MAX);
+    expect(
+      s.putReaction({ conv: CONV, id: A, login: "bob", emoji: "🔥", active: true, at: 999 }),
+    ).toBe(false);
+    expect(s.reactions(CONV)).toHaveLength(REACTION_ROWS_MAX);
     s.close();
   });
 });

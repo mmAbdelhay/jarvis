@@ -130,6 +130,8 @@ export type ChatDeps = {
   notifyMention?(displayLogin: string): void;
   /** A member is typing (pushed to clients; never stored). */
   typing?(update: ChatTyping): void;
+  /** True while we "Appear offline": no typing frames go out (receipts still do). */
+  appearOffline?(): boolean;
   /** True while that contact is online ("send when online"). */
   online?(login: string): boolean | Promise<boolean>;
   log?(line: string): void;
@@ -191,6 +193,11 @@ const PREVIEW_MAX = 120;
 const MESSAGES_DEFAULT = 200;
 const MESSAGES_MAX = 1000;
 const LOG_EVERY_MS = 60_000;
+/** Mention notifications per contact per minute; past it a mention notifies like any message. */
+export const MENTION_NOTIFY_MAX = 3;
+const MENTION_WINDOW_MS = 60_000;
+/** Typing frames from one contact about one conversation are shown at most this often. */
+const TYPING_RECEIVE_EVERY_MS = 2_000;
 /** Distinct emoji one person may have on one message at a time. */
 export const REACTIONS_PER_PERSON_MAX = 20;
 /** A typing frame goes out at most this often per conversation. */
@@ -244,6 +251,8 @@ export function createChatService(deps: ChatDeps): ChatService {
   /** The newest live link per contact mailbox: typing goes only where a link already is. */
   const liveLinks = new Map<string, PeerLink>();
   const lastTyping = new Map<string, number>();
+  const mentionTimes = new Map<string, number[]>();
+  const typingSeen = new Map<string, number>();
   let ticking = false;
   const lastLog = new Map<string, number>();
   const logLimited = (key: string, line: string): void => {
@@ -448,8 +457,13 @@ export function createChatService(deps: ChatDeps): ChatService {
     deps.push({ conv: m.conv });
     const now = deps.now();
     const last = lastNotify.get(from.login);
-    // A mention is always worth a notification; plain messages at most every 10 s per contact.
-    if (mentionsOf(m.text).includes(self)) {
+    // A mention notifies as one, up to MENTION_NOTIFY_MAX a minute per contact; anything else
+    // (and mentions past that) at most every 10 s per contact.
+    const recent = (mentionTimes.get(from.login) ?? []).filter((t) => now - t < MENTION_WINDOW_MS);
+    if (mentionsOf(m.text).includes(self) && recent.length < MENTION_NOTIFY_MAX) {
+      recent.push(now);
+      mentionTimes.set(from.login, recent);
+      if (mentionTimes.size > 200) mentionTimes.delete(mentionTimes.keys().next().value as string);
       lastNotify.set(from.login, now);
       (deps.notifyMention ?? deps.notify)(from.displayLogin);
     } else if (last === undefined || now - last >= NOTIFY_EVERY_MS) {
@@ -539,6 +553,13 @@ export function createChatService(deps: ChatDeps): ChatService {
     if (typeof msg.conv !== "string" || !ID_RE.test(msg.conv)) return;
     const c = store.conversation(msg.conv);
     if (!c?.members.includes(from.login) || from.login === self) return;
+    // At most one shown per contact and conversation every 2 s, whatever they send.
+    const k = `${from.login}\n${c.id}`;
+    const now = deps.now();
+    const seen = typingSeen.get(k);
+    if (seen !== undefined && now - seen < TYPING_RECEIVE_EVERY_MS) return;
+    typingSeen.set(k, now);
+    if (typingSeen.size > 200) typingSeen.delete(typingSeen.keys().next().value as string);
     deps.typing?.({ conv: msg.conv, from: from.login });
   }
 
@@ -922,7 +943,7 @@ export function createChatService(deps: ChatDeps): ChatService {
     typing({ conv }) {
       const self = selfLogin();
       const c = self === undefined ? undefined : store.conversation(conv);
-      if (!self || !c) return;
+      if (!self || !c || deps.appearOffline?.() === true) return;
       const now = deps.now();
       const last = lastTyping.get(c.id);
       if (last !== undefined && now - last < TYPING_EVERY_MS) return;

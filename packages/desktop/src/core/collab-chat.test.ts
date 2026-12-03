@@ -78,6 +78,7 @@ type Person = {
   mentioned: string[];
   typings: { conv: string; from: string }[];
   online: Set<string>;
+  hidden?: boolean;
 };
 
 const T0 = 1_700_000_000_000;
@@ -114,6 +115,7 @@ async function person(login: string): Promise<Person> {
     notifyMention: (l) => p.mentioned.push(l),
     typing: (u) => p.typings.push(u),
     online: (l) => p.online.has(l),
+    appearOffline: () => p.hidden === true,
     log: (l) => p.logs.push(l),
     outbox: {
       enqueue: (toMbox, kind, payload) => p.outbox.push({ id: ++seq, toMbox, kind, payload }),
@@ -775,6 +777,41 @@ describe("collab-chat: reactions, edits, deletes, threads, pins (beta 2)", () =>
     await a.chat.send({ conv, text: "`@bob` in code is not a mention" });
     await flush(a, [b]);
     expect(b.mentioned).toEqual(["ALICE"]);
+  });
+
+  it("sends no typing while we appear offline", async () => {
+    const { a, b, conv } = await dm();
+    a.hidden = true;
+    a.chat.typing({ conv });
+    await settle();
+    expect(b.typings).toEqual([]);
+  });
+
+  it("limits mention notifications to 3 a minute per contact", async () => {
+    const { a, b, conv } = await dm();
+    for (let n = 0; n < 5; n++) {
+      clock.t += 1;
+      await a.chat.send({ conv, text: `@bob ping ${n}` });
+    }
+    await flush(a, [b]);
+    expect(b.mentioned).toEqual(["ALICE", "ALICE", "ALICE"]);
+    clock.t += 60_000;
+    await a.chat.send({ conv, text: "@bob again" });
+    await flush(a, [b]);
+    expect(b.mentioned).toHaveLength(4);
+  });
+
+  it("shows a contact's typing at most every 2 s per conversation, whatever they send", async () => {
+    const { a, b, conv } = await dm();
+    for (let n = 0; n < 5; n++)
+      a.links.get("bob")?.deliver("chat", JSON.stringify({ t: "typing", conv }));
+    await settle();
+    expect(a.typings).toHaveLength(1);
+    clock.t += 2_000;
+    a.links.get("bob")?.deliver("chat", JSON.stringify({ t: "typing", conv }));
+    await settle();
+    expect(a.typings).toHaveLength(2);
+    void b;
   });
 
   it("marks unread from a message, locally", async () => {

@@ -203,6 +203,9 @@ export type TransferRow = {
   updatedAt: number;
 };
 
+/** Reaction rows (shown and removed) kept per person per message; the oldest removed go first. */
+export const REACTION_ROWS_MAX = 40;
+
 /** Messages kept per conversation; the oldest go first. */
 export const CHAT_MESSAGES_MAX = 5000;
 /** Ids of pruned messages remembered, so a replay of one is not stored (and unread) again. */
@@ -1267,14 +1270,56 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
       ).run(conv, id, conv, conv, id);
     },
     putReaction(r) {
-      const res = db
+      const existing = db
         .prepare(
-          `INSERT INTO reactions (conv, id, login, emoji, active, at) VALUES (?, ?, ?, ?, ?, ?)
-           ON CONFLICT(conv, id, login, emoji) DO UPDATE SET active = excluded.active, at = excluded.at
-           WHERE excluded.at >= reactions.at AND excluded.active != reactions.active`,
+          "SELECT 1 AS x FROM reactions WHERE conv = ? AND id = ? AND login = ? AND emoji = ?",
         )
-        .run(r.conv, r.id, r.login, r.emoji, r.active ? 1 : 0, r.at);
-      return Number(res.changes) === 1;
+        .get(r.conv, r.id, r.login, r.emoji);
+      // Removing a reaction that was never there stores nothing.
+      if (existing === undefined && !r.active) return false;
+      db.exec("BEGIN");
+      try {
+        const res = db
+          .prepare(
+            `INSERT INTO reactions (conv, id, login, emoji, active, at) VALUES (?, ?, ?, ?, ?, ?)
+             ON CONFLICT(conv, id, login, emoji) DO UPDATE SET active = excluded.active, at = excluded.at
+             WHERE excluded.at >= reactions.at AND excluded.active != reactions.active`,
+          )
+          .run(r.conv, r.id, r.login, r.emoji, r.active ? 1 : 0, r.at);
+        let changed = Number(res.changes) === 1;
+        if (changed && existing === undefined) {
+          // At most REACTION_ROWS_MAX rows per person per message: the oldest removed ones go.
+          const count = (): number =>
+            Number(
+              (
+                db
+                  .prepare(
+                    "SELECT COUNT(*) AS n FROM reactions WHERE conv = ? AND id = ? AND login = ?",
+                  )
+                  .get(r.conv, r.id, r.login) as { n: number }
+              ).n,
+            );
+          const over = count() - REACTION_ROWS_MAX;
+          if (over > 0) {
+            db.prepare(
+              `DELETE FROM reactions WHERE rowid IN (
+                 SELECT rowid FROM reactions WHERE conv = ? AND id = ? AND login = ? AND active = 0
+                 ORDER BY at ASC LIMIT ?)`,
+            ).run(r.conv, r.id, r.login, over);
+          }
+          if (count() > REACTION_ROWS_MAX) {
+            db.prepare(
+              "DELETE FROM reactions WHERE conv = ? AND id = ? AND login = ? AND emoji = ?",
+            ).run(r.conv, r.id, r.login, r.emoji);
+            changed = false;
+          }
+        }
+        db.exec("COMMIT");
+        return changed;
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
     },
     reactions(conv) {
       const rows = db

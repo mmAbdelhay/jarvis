@@ -3197,6 +3197,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     // Ephemeral: its own push, so chat:update's shape stays what paired phones parse.
     typing: (update) => broadcast.send("chat:typingUpdate", update),
     online: async (login) => (await collab.presence())[login] === "online",
+    appearOffline: () => statusRef?.wire().status === "offline",
     log: (line) => console.error(`[collab] ${line}`),
   });
   // Scheduled messages ("Send later"): due ones go out on this tick.
