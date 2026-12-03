@@ -68,6 +68,7 @@ describe("the channel table", () => {
       "session:output",
       "sessions:update",
       "setup:output",
+      "status:update",
       "terminal:claudeViewChanged",
       "terminal:data",
       "terminal:exit",

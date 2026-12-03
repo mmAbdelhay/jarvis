@@ -15,7 +15,8 @@ import { parseInviteUri } from "@jarvis/wire";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createPartyline } from "@jarvis/partyline-host";
 import { type ChatService, type ChatUpdate, createChatService } from "./collab-chat.js";
-import { type CardPolicy, parseCtl, type RoomReply } from "./collab-peer.js";
+import { type CardPolicy, type PeerStatusHooks, parseCtl, type RoomReply } from "./collab-peer.js";
+import type { ContactStatus } from "./collab-status.js";
 import { type CollabService, createCollabService, randomInviteNonce } from "./collab-service.js";
 import type { NetworkSettings } from "./collab-relays.js";
 import { createRoomsHost } from "./rooms-host.js";
@@ -212,6 +213,7 @@ async function mk(
     onLink?: (l: PeerLink) => void;
     roomsCtl?: NonNullable<Parameters<typeof createCollabService>[0]["roomsCtl"]>;
     cards?: CardPolicy;
+    status?: PeerStatusHooks;
   } = {},
 ): Promise<Svc> {
   const home = opts.home ?? (await mkdtemp(join(tmpdir(), `peer-${name}-`)));
@@ -248,6 +250,7 @@ async function mk(
     ...(opts.onLink ? { onLink: opts.onLink } : {}),
     ...(opts.roomsCtl ? { roomsCtl: opts.roomsCtl } : {}),
     ...(opts.cards ? { cards: opts.cards } : {}),
+    ...(opts.status ? { status: opts.status } : {}),
     dir: home,
     store,
     github,
@@ -646,6 +649,95 @@ describe("collab-peer: presence", () => {
     await vi.waitFor(async () => expect(await a.svc.presence()).toEqual({ bob: "online" }));
     await a.svc.block({ login: "bob" });
     expect(await a.svc.presence()).toEqual({});
+  });
+});
+
+describe("collab-peer: presence statuses", () => {
+  async function pair(aStatus?: PeerStatusHooks, bStatus?: PeerStatusHooks) {
+    const net = new Net();
+    const a = await mk(net, "alice", aStatus ? { status: aStatus } : {});
+    const b = await mk(net, "bob", bStatus ? { status: bStatus } : {});
+    await b.svc.acceptInvite({ uri: await inviteFrom(a) });
+    await vi.waitFor(async () => expect(await a.svc.requests()).toHaveLength(1));
+    await a.svc.approve({ login: "bob" });
+    await vi.waitFor(() => expect(stateOf(b, "alice")).toBe("active"));
+    a.timers.fire(20_000);
+    b.timers.fire(20_000);
+    return { a, b };
+  }
+  const hooks = (wire: ContactStatus) => {
+    const h = { current: wire, changes: 0 };
+    return {
+      h,
+      hooks: {
+        wire: () => h.current,
+        onChange: () => {
+          h.changes++;
+        },
+      } satisfies PeerStatusHooks,
+    };
+  };
+
+  it("a contact receives our status and message, and its changes", async () => {
+    const alice = hooks({ status: "ooo", message: { emoji: "🌴", text: "Back on Sunday" } });
+    const bob = hooks({ status: "available" });
+    const { a, b } = await pair(alice.hooks, bob.hooks);
+    await vi.waitFor(() =>
+      expect(b.svc.contactStatuses()).toEqual({
+        alice: { status: "ooo", message: { emoji: "🌴", text: "Back on Sunday" } },
+      }),
+    );
+    expect(bob.h.changes).toBeGreaterThan(0);
+    await vi.waitFor(() =>
+      expect(a.svc.contactStatuses()).toEqual({ bob: { status: "available" } }),
+    );
+    alice.h.current = { status: "busy" };
+    a.svc.broadcastStatus();
+    await vi.waitFor(() => expect(b.svc.contactStatuses()).toEqual({ alice: { status: "busy" } }));
+  });
+
+  it("appear offline: a contact sees offline, the link stays reachable", async () => {
+    const alice = hooks({ status: "offline" });
+    const bob = hooks({ status: "available" });
+    const { a, b } = await pair(alice.hooks, bob.hooks);
+    await vi.waitFor(async () => expect(await a.svc.presence()).toEqual({ bob: "online" }));
+    // Bob's pings get answered (alice knows bob speaks statuses) but he shows her offline.
+    b.timers.fire(20_000);
+    await vi.waitFor(() => expect(b.svc.reachable("alice")).toBe(true));
+    expect(await b.svc.presence()).toEqual({ alice: "offline" });
+    expect(b.svc.contactStatuses()).toEqual({});
+    // Back to Available: shown online at once.
+    alice.h.current = { status: "available" };
+    a.svc.broadcastStatus();
+    await vi.waitFor(async () => expect(await b.svc.presence()).toEqual({ alice: "online" }));
+  });
+
+  it("an older peer (no statuses) is shown plain online, and sees appear offline as offline", async () => {
+    const alice = hooks({ status: "available" });
+    const { a, b } = await pair(alice.hooks, undefined);
+    await vi.waitFor(async () => expect(await a.svc.presence()).toEqual({ bob: "online" }));
+    expect(a.svc.contactStatuses()).toEqual({});
+    await vi.waitFor(async () => expect(await b.svc.presence()).toEqual({ alice: "online" }));
+    // Alice appears offline: bob's Jarvis does not know statuses, so his pings go unanswered.
+    alice.h.current = { status: "offline" };
+    a.svc.broadcastStatus();
+    clock.t += 51_000;
+    b.timers.fire(20_000);
+    b.timers.fire(5_000);
+    await vi.waitFor(async () => expect(await b.svc.presence()).toEqual({ alice: "offline" }));
+    // Alice still sees bob.
+    a.timers.fire(20_000);
+    await vi.waitFor(async () => expect(await a.svc.presence()).toEqual({ bob: "online" }));
+  });
+
+  it("a contact's status goes with its last link", async () => {
+    const alice = hooks({ status: "busy" });
+    const bob = hooks({ status: "available" });
+    const { a, b } = await pair(alice.hooks, bob.hooks);
+    await vi.waitFor(() => expect(b.svc.contactStatuses()).toEqual({ alice: { status: "busy" } }));
+    await b.svc.block({ login: "alice" });
+    expect(b.svc.contactStatuses()).toEqual({});
+    expect(a).toBeDefined();
   });
 });
 
@@ -1361,6 +1453,21 @@ describe("parseCtl", () => {
     expect(parseCtl("[]")).toBeUndefined();
     expect(parseCtl("{")).toBeUndefined();
     expect(parseCtl(JSON.stringify({ t: "ping", n: 1, pad: "x".repeat(17_000) }))).toBeUndefined();
+  });
+
+  it("accepts a strict status frame", () => {
+    expect(parseCtl(JSON.stringify({ t: "status", status: "brb" }))).toEqual({
+      t: "status",
+      status: "brb",
+    });
+    expect(
+      parseCtl(JSON.stringify({ t: "status", status: "busy", message: { text: "x" }, until: 9 })),
+    ).toEqual({ t: "status", status: "busy", message: { text: "x" }, until: 9 });
+    expect(parseCtl(JSON.stringify({ t: "status", status: "busy", n: 1 }))).toBeUndefined();
+    expect(parseCtl(JSON.stringify({ t: "status", status: "asleep" }))).toBeUndefined();
+    expect(
+      parseCtl(JSON.stringify({ t: "status", status: "busy", message: { text: "y".repeat(900) } })),
+    ).toBeUndefined();
   });
 });
 

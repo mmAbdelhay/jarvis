@@ -14,6 +14,7 @@ import {
   dialog,
   globalShortcut,
   ipcMain,
+  powerMonitor,
   powerSaveBlocker,
   screen,
   session,
@@ -126,6 +127,8 @@ let focusAppWindow: () => void = () => {};
 // Keep awake (keep-awake.ts): at most one OS stay-awake, for this app's
 // whole life — the core asks for it through DesktopHost.setStayAwake.
 const stayAwake = createPowerBlocker(powerSaveBlocker);
+/** How often the system idle time is reported to the core (presence statuses). */
+const IDLE_REPORT_MS = 30_000;
 app.on("will-quit", () => stayAwake.set(false));
 
 /** One app per user data directory (single-instance.ts, review I1). */
@@ -483,7 +486,30 @@ function createDesktopHost(client: CoreClient) {
   // jarvisd keeps running after the window closes, so it would never ask.
   // Detaching first also stops a core timer from calling isFocused() on a
   // destroyed BrowserWindow, which throws.
+  // Presence statuses: the system idle time, which only an app can read (powerMonitor). The core
+  // decides what it means (Away after 10 minutes, only from Available); a core in jarvisd with
+  // no app attached gets no report and treats the user as not idle.
+  const reportIdle = (): void => {
+    let idleMs: number;
+    try {
+      idleMs = powerMonitor.getSystemIdleTime() * 1000;
+    } catch {
+      return;
+    }
+    client.invoke("status:activity", [{ idleMs }]).catch(() => undefined);
+  };
+  const idleTimer = setInterval(reportIdle, IDLE_REPORT_MS);
+  reportIdle();
+  const reportActive = (): void => {
+    client.invoke("status:activity", [{ idleMs: 0 }]).catch(() => undefined);
+  };
+  powerMonitor.on("unlock-screen", reportActive);
+  powerMonitor.on("resume", reportActive);
+
   window.on("closed", () => {
+    clearInterval(idleTimer);
+    powerMonitor.off("unlock-screen", reportActive);
+    powerMonitor.off("resume", reportActive);
     // The pop-outs go with the main window; their pages are views, destroyed
     // just below with the rest.
     popouts.closeAll();

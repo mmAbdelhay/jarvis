@@ -49,6 +49,7 @@ import type { OfficeActivity } from "./office-activity.js";
 import type { OfficeScreen } from "./office-screen.js";
 import { bracketedSubmit } from "./bracketed.js";
 import type { CollabCalls } from "./core/collab-calls.js";
+import type { StatusService } from "./core/collab-status.js";
 import type { ChatService } from "./core/collab-chat.js";
 import type { FilesService } from "./core/collab-files.js";
 import type { CollabService } from "./core/collab-service.js";
@@ -505,6 +506,8 @@ export type DispatchDeps = {
   work: WorkService;
   /** Calls (B2): the daemon's signaling relay. */
   calls: CollabCalls;
+  /** Presence statuses (collab-status.ts). Absent: status:* refuses. */
+  status?: StatusService;
   // collab-chat.ts / collab-files.ts: people chat and file transfer (B1).
   peopleChat: ChatService;
   peopleFiles: FilesService;
@@ -656,6 +659,11 @@ function coeditFiles(input: unknown): string[] | "open" {
 export const remoteCallOrigin = (deviceId: string): string => `remote:${deviceId}`;
 
 /** The device a call request came from; collab-calls lets only that device signal. */
+function needStatus(deps: DispatchDeps): StatusService {
+  if (deps.status === undefined) throw new Error("Statuses are not available");
+  return deps.status;
+}
+
 function callOrigin(origin: Origin): string {
   return origin.kind === "remote" ? remoteCallOrigin(origin.deviceId) : "desktop";
 }
@@ -1782,7 +1790,21 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
     "call:setDnd": async ([input]) => {
       const on = (input as Record<string, unknown> | null | undefined)?.["on"];
       if (typeof on !== "boolean") throw new Error("on must be a boolean");
-      return deps.calls.setDnd(on);
+      const out = deps.calls.setDnd(on);
+      // The DND switch is a shortcut for the Do not disturb status: contacts see the change.
+      deps.status?.refresh();
+      return out;
+    },
+    "status:get": () => needStatus(deps).get(),
+    "status:set": ([input]) => {
+      const s = needStatus(deps);
+      if ((input as Record<string, unknown> | null | undefined)?.["reset"] === true) {
+        return s.reset();
+      }
+      return s.set(input);
+    },
+    "status:activity": ([input]) => {
+      needStatus(deps).activity(input);
     },
     "chat:list": () => deps.peopleChat.list(),
     "chat:messages": async ([input]) => {

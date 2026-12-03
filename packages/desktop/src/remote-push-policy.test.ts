@@ -28,6 +28,7 @@ const DESKTOP_ONLY = new Set([
   "popout:handover",
   "popout:focusPane",
   "screenshot:result",
+  "status:update",
 ]);
 
 describe("REMOTE_PUSH_POLICY", () => {
