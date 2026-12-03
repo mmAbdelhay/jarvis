@@ -224,7 +224,29 @@ the message ("Mohamed Gaber: iknow"; a GIF says GIF, a voice note "🎤 Voice
 message", a file "📎 name"). Turn **Show message previews in notifications**
 off in **Settings → Collaboration → Chat** to get only "@login sent you a
 message". Your phone shows the preview only when its notification settings
-allow details. Busy and Do not disturb keep chat notifications quiet.
+allow details.
+
+Notifications are the system's own, so they show while Jarvis is hidden or
+minimised; clicking one opens that conversation. No notification appears for
+the conversation you are looking at. A short sound plays with each new message
+(**Notification sounds** in the same card turns it off). An incoming call
+shows a notification with **Accept** and **Decline** (macOS; elsewhere a click
+opens the call), bounces the Dock icon or flashes the window, and rings until
+it is answered or stops. A missed call shows one too. **Send a test
+notification** in that card checks that the system lets Jarvis show them (if
+nothing appears, allow Jarvis in System Settings → Notifications).
+
+Busy: messages notify without sound (and not on your phone); calls still ring.
+Do not disturb: no message notifications or sounds, and calls do not ring
+(callers hear you are unavailable). Appear offline changes nothing here.
+
+### Calling someone who is offline
+
+The call buttons stay pressable. Pressing one tells you the person is offline
+and leaves them a missed call: it waits on your laptop and appears in their
+Inbox and call history, with its time, when their Jarvis is back. **Notify me
+when … is online** alerts you once when they come online (it is forgotten
+after that, if you remove or block them, or when Jarvis restarts).
 
 Hover a message (or tab to it) for **React**, **Reply in thread**, **Edit**
 (your own), **Pin** and **More** (**Delete**, your own; **Copy text**; **Mark unread**, theirs).

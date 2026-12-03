@@ -597,6 +597,20 @@ in the sender's `collab.db` outbox until both are online. What is checked:
   signed apart (`jarvis-chat-thread-v1`, the conversation, the reply's id and
   the parent id), so the B1 message signature and older peers are unchanged.
   A reply whose thread signature does not verify is dropped.
+- **Native alerts (beta 5)**: the core sends this laptop's app a `collab:alert`
+  (never forwarded to phones); main shows it with Electron's Notification. A
+  click only focuses Jarvis and opens the conversation or person it names; a
+  call's Accept and Decline do what the call toast's buttons do. The window is
+  not background-throttled so a call can ring while it is hidden. The message
+  sound is Web Audio (no audio file). `chat:viewing` (which conversation is in
+  sight) and `collab:testNotification` are main's, desktop-only.
+- **Missed calls left for someone offline (beta 5)**: a `missed` frame on the
+  `chat` label, queued in the outbox (`chat:missed`) until the contact is
+  online and acks it, signed by the caller's device key over
+  `jarvis-missed-call-v1`, the id, the callee, the time and the kind. It is
+  accepted only from that contact, for us, not from the future, and recorded
+  once in the call history (a replay records and notifies nothing). "Notify me
+  when … is online" is kept in memory only and only for active contacts.
 - **Attachments as messages (beta 5)**: an offered file or clip is also
   announced as an ordinary signed message, `📎 <name> [att:<sha256>]`, so it
   takes reactions, threads and pins; the window shows the transfer inside that
