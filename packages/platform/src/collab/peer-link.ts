@@ -18,7 +18,7 @@ import {
 } from "@jarvis/wire";
 import { RTCPeerConnection, type RTCDataChannel } from "werift";
 import { type DeviceKey, sshFingerprint, sshMailbox, verifySsh } from "./device-key.js";
-import type { RendezvousClient } from "./rendezvous-client.js";
+import type { IceServer, RendezvousClient } from "./rendezvous-client.js";
 
 export type PeerRemote = { login: string; fp: string; mbox: string; stranger?: boolean };
 export type Channel = {
@@ -171,7 +171,7 @@ function fingerprintsOf(sdp: string): string[] | undefined {
 
 export function createPeerLinks(deps: PeerLinksDeps): PeerLinks {
   const { key, rendezvous } = deps;
-  const timeoutMs = deps.connectTimeoutMs ?? 20_000;
+  const timeoutMs = deps.connectTimeoutMs ?? 45_000;
   const maxMessage = deps.maxMessageBytes ?? MAX_MESSAGE;
   const links = new Map<string, Internal>();
   const incomingCbs: ((l: PeerLink) => void)[] = [];
@@ -391,7 +391,7 @@ export function createPeerLinks(deps: PeerLinksDeps): PeerLinks {
     offerTs: number,
   ): Internal => {
     const pc = new RTCPeerConnection({
-      iceServers: rendezvous.iceServers().map((s) => ({ ...s })),
+      iceServers: nodeIceServers(rendezvous.iceServers()),
       // Never fall back to werift's built-in public STUN server: only relay-provided ICE.
       iceUseDefaultStunServer: false,
       maxMessageSize: MAX_MESSAGE,
@@ -886,4 +886,26 @@ export function createPeerLinks(deps: PeerLinksDeps): PeerLinks {
       for (const l of [...links.values()]) teardown(l);
     },
   };
+}
+
+/**
+ * ICE servers as this Node-side PeerLink (werift) should use them. werift gathers
+ * every candidate before the offer can be sent, so one unreachable server stalls
+ * the whole offer: Cloudflare lists TURN over UDP on port 443, which many office
+ * firewalls drop silently, and that alone held gathering for ~12 s (longer than a
+ * connect attempt), so no offer ever left. UDP TURN is kept on its standard port
+ * only; TCP and TLS TURN cover networks that block UDP.
+ */
+export function nodeIceServers(servers: readonly IceServer[]): IceServer[] {
+  const out: IceServer[] = [];
+  for (const s of servers) {
+    const urls = (Array.isArray(s.urls) ? s.urls : [s.urls]).filter((u) => {
+      const m = /^turns?:[^?]*:(\d+)(\?transport=(udp|tcp))?$/i.exec(u);
+      if (!m || !u.toLowerCase().startsWith("turn:")) return true;
+      const udp = (m[3] ?? "udp").toLowerCase() === "udp";
+      return !udp || m[1] === "3478";
+    });
+    if (urls.length > 0) out.push({ ...s, urls });
+  }
+  return out;
 }

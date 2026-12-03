@@ -119,6 +119,32 @@ describe("checkAgent", () => {
 });
 
 describe("checkAll", () => {
+  it("retries a probe that only timed out, with a longer limit", async () => {
+    let calls = 0;
+    const slowOnce: CommandRunner = () => {
+      calls += 1;
+      const delay = calls === 1 ? 50 : 30;
+      return new Promise((resolve) =>
+        setTimeout(() => resolve({ code: 0, stdout: "2.1.335", stderr: "" }), delay),
+      );
+    };
+    const [result] = await checkAll([{ id: "slow", command: "slow" }], slowOnce, 20);
+    expect(calls).toBe(2);
+    expect(result?.ok).toBe(true);
+    expect(result?.detail).toBe("2.1.335");
+  });
+
+  it("does not retry a real failure", async () => {
+    let calls = 0;
+    const failing: CommandRunner = async () => {
+      calls += 1;
+      return { code: 1, stdout: "", stderr: "boom" };
+    };
+    const [result] = await checkAll([{ id: "bad", command: "bad" }], failing, 20);
+    expect(calls).toBe(1);
+    expect(result?.ok).toBe(false);
+  });
+
   it("checks every agent and preserves order", async () => {
     const agents: AgentConfig[] = [
       { id: "a", command: "a" },
@@ -206,7 +232,8 @@ describe("checkAll", () => {
       };
 
       const pending = checkAll(agents, run, 1000);
-      await vi.advanceTimersByTimeAsync(1000);
+      // First probe (1 s) plus its single, longer retry (3 s).
+      await vi.advanceTimersByTimeAsync(1000 + 3000);
       const results = await pending;
 
       expect(results.map((r) => r.id)).toEqual(["hangs", "fine"]);

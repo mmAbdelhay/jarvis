@@ -10,7 +10,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RTCPeerConnection } from "werift";
 import { type DeviceKey, loadOrCreateDeviceKey } from "./device-key.js";
-import { createPeerLinks, type PeerLink, type PeerLinks } from "./peer-link.js";
+import { createPeerLinks, nodeIceServers, type PeerLink, type PeerLinks } from "./peer-link.js";
 import { createRendezvousClient, type RendezvousClient } from "./rendezvous-client.js";
 
 // Tests only: see rendezvous-client.test.ts for why the relay import is computed.
@@ -1080,4 +1080,45 @@ describe("peer links", () => {
       remote.mockRestore();
     }
   }, 20000);
+});
+
+describe("nodeIceServers", () => {
+  it("drops TURN over UDP on non-standard ports, keeps everything else", () => {
+    const out = nodeIceServers([
+      { urls: "stun:stun.cloudflare.com:3478" },
+      {
+        urls: [
+          "turn:turn.cloudflare.com:3478?transport=udp",
+          "turn:turn.cloudflare.com:3478?transport=tcp",
+          "turns:turn.cloudflare.com:5349?transport=tcp",
+          "turn:turn.cloudflare.com:443?transport=udp",
+          "turn:turn.cloudflare.com:80?transport=tcp",
+          "turns:turn.cloudflare.com:443?transport=tcp",
+        ],
+        username: "u",
+        credential: "c",
+      },
+    ]);
+    expect(out).toEqual([
+      { urls: ["stun:stun.cloudflare.com:3478"] },
+      {
+        urls: [
+          "turn:turn.cloudflare.com:3478?transport=udp",
+          "turn:turn.cloudflare.com:3478?transport=tcp",
+          "turns:turn.cloudflare.com:5349?transport=tcp",
+          "turn:turn.cloudflare.com:80?transport=tcp",
+          "turns:turn.cloudflare.com:443?transport=tcp",
+        ],
+        username: "u",
+        credential: "c",
+      },
+    ]);
+  });
+
+  it("treats a TURN URL with no transport as UDP", () => {
+    expect(nodeIceServers([{ urls: "turn:t.example:443" }])).toEqual([]);
+    expect(nodeIceServers([{ urls: "turn:t.example:3478" }])).toEqual([
+      { urls: ["turn:t.example:3478"] },
+    ]);
+  });
 });

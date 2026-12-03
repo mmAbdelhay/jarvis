@@ -87,8 +87,22 @@ export async function checkAll(
   // checkAgent never rejects (all failure paths, including a timeout, are
   // caught and folded into a `{ ok: false }` result), so one agent timing
   // out cannot fail Promise.all or affect any other agent's result.
-  return Promise.all(agents.map((agent) => checkAgent(agent, run, timeoutMs)));
+  //
+  // A probe that only timed out gets one more, longer try: at startup the
+  // machine is busiest (sessions importing, servers starting), and launcher
+  // wrappers that repair the CLI after an auto-update can take several
+  // seconds once. A real failure (non-zero exit, broken marker) is final.
+  return Promise.all(
+    agents.map(async (agent) => {
+      const first = await checkAgent(agent, run, timeoutMs);
+      if (first.ok || !first.detail.includes("timed out")) return first;
+      return checkAgent(agent, run, timeoutMs * RETRY_TIMEOUT_FACTOR);
+    }),
+  );
 }
+
+/** How much longer the single retry of a timed-out probe may take. */
+export const RETRY_TIMEOUT_FACTOR = 3;
 
 function firstLine(text: string): string {
   return (
