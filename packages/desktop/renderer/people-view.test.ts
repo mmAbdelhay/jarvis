@@ -1297,7 +1297,7 @@ describe("people chat: recordings belong to their conversation (beta 2)", () => 
   });
 
   it("drops the recording when the People view is hidden (another route)", async () => {
-    const { root, api } = await start();
+    const { api } = await start();
     (document.getElementById("view-people") as HTMLElement).hidden = true;
     await new Promise((r) => setTimeout(r, 300));
     expect(track.stop).toHaveBeenCalled();
