@@ -1,6 +1,15 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from "vitest";
-import { avatar, badge, bdi, initialsOf, presenceDot, relativeSeen, tintFor } from "./collab-ui.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  avatar,
+  badge,
+  bdi,
+  initialsOf,
+  presenceDot,
+  relativeSeen,
+  setAvatarPhotoLoader,
+  tintFor,
+} from "./collab-ui.js";
 
 describe("tintFor", () => {
   it("is stable per login, case-insensitive, and one of three tints", () => {
@@ -69,5 +78,58 @@ describe("relativeSeen", () => {
     const now = 10_000_000_000;
     expect(relativeSeen(now - 5_000, now)).toBe("just now");
     expect(relativeSeen(now - 2 * 3_600_000, now)).toBe("2h ago");
+  });
+});
+
+describe("avatar photos by login", () => {
+  const PHOTO = "data:image/png;base64,AAAA";
+  const flush = async () => {
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+  };
+  afterEach(() => {
+    setAvatarPhotoLoader(undefined);
+    document.body.replaceChildren();
+  });
+
+  it("keeps the initials only, with no loader", () => {
+    const a = avatar("gaber");
+    expect(a.querySelector("img")).toBeNull();
+    expect(a.textContent).toBe("G");
+  });
+
+  it("asks main once per login and lays the photo on every avatar of that login", async () => {
+    const loader = vi.fn(async (login: string) => (login === "gaber" ? PHOTO : undefined));
+    setAvatarPhotoLoader(loader);
+    const one = avatar("Gaber");
+    const two = avatar("@gaber", { size: "sm" });
+    const other = avatar("sara");
+    document.body.append(one, two, other);
+    await flush();
+    expect(loader.mock.calls).toEqual([["gaber"], ["sara"]]);
+    expect(one.querySelector("img")?.getAttribute("src")).toBe(PHOTO);
+    expect(two.querySelector("img")?.getAttribute("src")).toBe(PHOTO);
+    // Initials stay underneath as the fallback.
+    expect(one.textContent).toBe("G");
+    expect(other.querySelector("img")).toBeNull();
+    // Later avatars get it at once from the cache; a miss is not asked again.
+    const three = avatar("gaber");
+    avatar("sara");
+    expect(three.querySelector("img")?.getAttribute("src")).toBe(PHOTO);
+    expect(loader).toHaveBeenCalledTimes(2);
+  });
+
+  it("never puts anything but a data: image in an <img>", async () => {
+    setAvatarPhotoLoader(async () => "https://avatars.githubusercontent.com/u/1");
+    const a = avatar("gaber");
+    document.body.append(a);
+    await flush();
+    expect(a.querySelector("img")).toBeNull();
+    setAvatarPhotoLoader(async () => {
+      throw new Error("offline");
+    });
+    const b = avatar("gaber");
+    document.body.append(b);
+    await flush();
+    expect(b.querySelector("img")).toBeNull();
   });
 });

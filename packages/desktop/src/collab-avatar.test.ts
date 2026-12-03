@@ -3,6 +3,7 @@ import {
   MAX_AVATAR_BYTES,
   avatarRequestUrl,
   avatarTestOrigin,
+  avatarUrlForLogin,
   createAvatarCache,
   type AvatarFetch,
   type AvatarResponse,
@@ -41,6 +42,51 @@ function files() {
 const flush = async (): Promise<void> => {
   for (let i = 0; i < 6; i++) await Promise.resolve();
 };
+
+describe("avatarUrlForLogin", () => {
+  it("builds the GitHub avatars URL for a login and nothing else", () => {
+    expect(avatarUrlForLogin("gaber")).toBe("https://avatars.githubusercontent.com/gaber");
+    expect(avatarUrlForLogin("@Gaber-Dev")).toBe("https://avatars.githubusercontent.com/gaber-dev");
+    for (const bad of [
+      "",
+      "-x",
+      "x-",
+      "a--b",
+      "a/b",
+      "../u/1",
+      "a?s=1",
+      "a#b",
+      "x".repeat(40),
+      7,
+      null,
+    ])
+      expect(avatarUrlForLogin(bad)).toBeUndefined();
+  });
+
+  it("goes through the same allowlist, redirect rule and cache as my own photo", async () => {
+    const fetch = vi.fn<AvatarFetch>(async (url) =>
+      url.startsWith("https://avatars.githubusercontent.com/gaber?")
+        ? response({
+            status: 302,
+            headers: {
+              get: (n: string) =>
+                n === "location" ? "https://avatars.githubusercontent.com/u/9?v=4" : null,
+            },
+          })
+        : response(),
+    );
+    const cache = createAvatarCache({ fetch, files: files(), dir: "/c" });
+    const url = avatarUrlForLogin("gaber")!;
+    expect(await cache.get(url)).toBe(PNG_DATA);
+    expect(fetch.mock.calls.map(([u]) => u)).toEqual([
+      "https://avatars.githubusercontent.com/gaber?s=64",
+      "https://avatars.githubusercontent.com/u/9?v=4&s=64",
+    ]);
+    // Cached: the second ask is answered from memory.
+    expect(await cache.get(url)).toBe(PNG_DATA);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+});
 
 describe("avatarRequestUrl", () => {
   it("allows only https on the GitHub avatars host, and asks for 64 px", () => {

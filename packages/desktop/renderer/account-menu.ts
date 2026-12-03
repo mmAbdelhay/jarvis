@@ -11,7 +11,7 @@ import type { CollabStatus, CollabUpdate } from "../src/core/collab-service.js";
 import type { RendererApi } from "../src/ipc.js";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
 import { cleanText } from "./collab-text.js";
-import { avatar, bdi } from "./collab-ui.js";
+import { avatar, bdi, putPhoto } from "./collab-ui.js";
 import { DND_EVENT, announceDnd } from "./dnd.js";
 import { holdMachineView } from "./machine-switcher.js";
 import { setHostedOverlay } from "./views.js";
@@ -390,13 +390,8 @@ export function isImageDataUrl(url: string): boolean {
  *  fails to decode removes itself. */
 export function withPhoto(art: HTMLElement, photo: string | undefined): HTMLElement {
   if (photo === undefined) return art;
-  const img = document.createElement("img");
-  img.className = "collab-av-img";
-  img.alt = "";
-  img.decoding = "async";
-  img.addEventListener("error", () => img.remove());
-  img.src = photo;
-  art.append(img);
+  // One <img> per avatar: avatar() may already have laid the login's photo on.
+  putPhoto(art, photo);
   return art;
 }
 

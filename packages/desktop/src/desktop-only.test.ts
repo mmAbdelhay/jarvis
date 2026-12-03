@@ -457,6 +457,28 @@ describe("desktop-only registrations", () => {
     });
   });
 
+  describe("collab:avatarFor", () => {
+    it("passes only a short string login to main, and a failure is undefined", async () => {
+      const avatarFor = vi.fn(async (login: string) =>
+        login === "gaber" ? "data:image/png;base64,AAAA" : undefined,
+      );
+      const handle = vi.fn();
+      registerDesktopOnly({ ...fakeDesktopDeps(), avatarFor, handle });
+      const listener = handle.mock.calls.find(([c]) => c === "collab:avatarFor")![1] as (
+        event: unknown,
+        ...args: unknown[]
+      ) => Promise<unknown>;
+      await expect(listener({}, { login: "gaber" })).resolves.toBe("data:image/png;base64,AAAA");
+      await expect(listener({}, { login: 7 })).resolves.toBeUndefined();
+      await expect(listener({}, "gaber")).resolves.toBeUndefined();
+      await expect(listener({}, { login: "x".repeat(41) })).resolves.toBeUndefined();
+      expect(avatarFor).toHaveBeenCalledTimes(1);
+      avatarFor.mockRejectedValueOnce(new Error("offline"));
+      await expect(listener({}, { login: "gaber" })).resolves.toBeUndefined();
+      expect(CHANNEL_POLICY["collab:avatarFor"]).toBe("desktop-only");
+    });
+  });
+
   describe("plans:openLink", () => {
     function openLinkListener(deps: ReturnType<typeof fakeDesktopDeps>) {
       const handle = vi.fn();
@@ -535,6 +557,7 @@ describe("isAllowedPlanLinkUrl", () => {
 function fakeDesktopDeps(): DesktopOnlyDeps {
   return {
     myAvatar: vi.fn(async () => undefined),
+    avatarFor: vi.fn(async () => undefined),
     handle: vi.fn(),
     window: { getBounds: () => ({ x: 0, y: 0, width: 800, height: 600 }) } as never,
     screen: { getDisplayMatching: () => ({ scaleFactor: 2 }) },

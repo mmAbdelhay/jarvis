@@ -47,7 +47,7 @@ import { createFileHandles, rendererArgs } from "./file-handles.js";
 import { coeditExtensionPath, partylineBundlePath, relayWorkerPath } from "./partyline-bundle.js";
 import { createPowerBlocker } from "./keep-awake.js";
 import { createElectronScreenshots } from "./electron-screenshot.js";
-import { avatarTestOrigin, createAvatarCache } from "./collab-avatar.js";
+import { avatarTestOrigin, avatarUrlForLogin, createAvatarCache } from "./collab-avatar.js";
 import {
   countRunning,
   createUpdater,
@@ -915,6 +915,10 @@ app.whenReady().then(async () => {
         return status.state === "signed-in" && typeof status.avatarUrl === "string"
           ? avatars.get(status.avatarUrl)
           : undefined;
+      },
+      avatarFor: async (login) => {
+        const url = avatarUrlForLogin(login);
+        return url === undefined ? undefined : avatars.get(url);
       },
     });
     views.onDevToolsClosed((tabId) => local("workspace:devtoolsClosed", tabId));

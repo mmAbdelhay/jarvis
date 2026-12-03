@@ -42,6 +42,7 @@ import {
   setPrayerSnapshot,
 } from "./prayer.js";
 import { type CallWindow, createCallWindow } from "./call-window.js";
+import { setAvatarPhotoLoader } from "./collab-ui.js";
 import { openCollabSettings, renderCollabSettings } from "./collab-settings.js";
 import { mountHostKeys } from "./host-key.js";
 import { mountCollabTopbar } from "./collab-topbar.js";
@@ -463,6 +464,9 @@ function reportViewing(): void {
 }
 
 function wireNav(): void {
+  // Contacts' GitHub photos on every avatar: main fetches them (collab-avatar.ts) as data: URLs.
+  if (typeof window.jarvis?.collabAvatarFor === "function")
+    setAvatarPhotoLoader((login) => window.jarvis.collabAvatarFor({ login }));
   // Leaving the Session view hands speech back to the brain: while a
   // session's terminal is open, ⌥Space types into that agent, and once it
   // is not, speaking is addressed to Jarvis again.

@@ -292,7 +292,8 @@ export type ElectronBoundChannel =
   | "screenshot:menu"
   | "screenshot:save"
   // My GitHub photo: main fetches and caches it (collab-avatar.ts).
-  | "collab:myAvatar";
+  | "collab:myAvatar"
+  | "collab:avatarFor";
 
 export type TableChannel = Exclude<InvokeChannel, ElectronBoundChannel>;
 

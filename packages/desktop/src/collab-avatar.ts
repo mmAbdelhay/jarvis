@@ -56,6 +56,21 @@ export type AvatarCache = {
   get(avatarUrl: string): Promise<string | undefined>;
 };
 
+/** A GitHub login as GitHub allows one: 1–39 letters, digits and single inner hyphens. */
+const GITHUB_LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/;
+
+/**
+ * A contact's photo by GitHub login (collab:avatarFor): GitHub serves it at
+ * avatars.githubusercontent.com/<login>, which redirects on the same host to the numbered photo.
+ * Undefined for anything that is not a login, so nothing else reaches the URL.
+ */
+export function avatarUrlForLogin(login: unknown): string | undefined {
+  if (typeof login !== "string") return undefined;
+  const bare = login.startsWith("@") ? login.slice(1) : login;
+  if (!GITHUB_LOGIN.test(bare)) return undefined;
+  return `https://${AVATAR_HOSTS[0]}/${bare.toLowerCase()}`;
+}
+
 /** The URL to request for `raw`, or undefined if it is not one we may fetch. */
 export function avatarRequestUrl(raw: string, testOrigin?: string): string | undefined {
   let url: URL;

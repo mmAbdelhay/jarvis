@@ -1,6 +1,7 @@
 // Shared collab UI primitives (design/collab/Components.dc.html): avatar, presence dot,
-// count badge, bidi isolation and "seen" times. Initials on a tint only; the CSP blocks
-// remote images, so there is never an <img>.
+// count badge, bidi isolation and "seen" times. An avatar is initials on a tint, with the
+// person's GitHub photo laid over it once main has fetched it (collab:avatarFor). The CSP
+// stays `img-src 'self' data:`: the photo only ever arrives as a data: URL.
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
 import { formatAgo } from "./format.js";
 
@@ -39,6 +40,57 @@ export function presenceDot(state: Presence): HTMLElement {
   return dot;
 }
 
+/** Asks main for a login's photo (window.jarvis.collabAvatarFor); set once by the app. */
+export type PhotoLoader = (login: string) => Promise<string | undefined>;
+
+let photoLoader: PhotoLoader | undefined;
+/** Per login (lowercased, no "@"): the photo, or null once asked and missing (never re-asked
+ *  this window: a contact without a reachable photo keeps the initials). */
+const photos = new Map<string, string | null>();
+
+/** Only a data: image is ever put in an <img> (the CSP allows nothing else anyway). */
+function isPhoto(url: unknown): url is string {
+  return typeof url === "string" && /^data:image\/(?:png|jpeg|webp);base64,/.test(url);
+}
+
+const photoKey = (login: string): string => login.replace(/^@/, "").toLowerCase();
+
+/** Wires avatars to main's photo fetch; without it (tests, a minimal harness) only initials. */
+export function setAvatarPhotoLoader(loader: PhotoLoader | undefined): void {
+  photoLoader = loader;
+  photos.clear();
+}
+
+/** Lays `photo` over an avatar's initials (which stay underneath as the fallback). */
+export function putPhoto(art: HTMLElement, photo: string): void {
+  if (!isPhoto(photo)) return;
+  let img = art.querySelector<HTMLImageElement>("img.collab-av-img");
+  if (img === null) {
+    img = document.createElement("img");
+    img.className = "collab-av-img";
+    img.alt = "";
+    img.decoding = "async";
+    const own = img;
+    img.addEventListener("error", () => own.remove());
+    art.append(img);
+  }
+  if (img.src !== photo) img.src = photo;
+}
+
+function askPhoto(key: string): void {
+  if (photoLoader === undefined || photos.has(key)) return;
+  photos.set(key, null);
+  photoLoader(key)
+    .then((url) => {
+      if (!isPhoto(url)) return;
+      photos.set(key, url);
+      for (const art of document.querySelectorAll<HTMLElement>(".collab-av[data-login]")) {
+        if (art.dataset["login"] === key) putPhoto(art, url);
+      }
+    })
+    .catch(() => undefined);
+}
+
 export function avatar(
   login: string,
   opts: { name?: string; size?: AvatarSize; presence?: Presence } = {},
@@ -46,6 +98,11 @@ export function avatar(
   const el = document.createElement("span");
   el.className = `collab-av collab-av--${opts.size ?? "md"} collab-av--t${tintFor(login)}`;
   el.textContent = initialsOf(login, opts.name);
+  const key = photoKey(login);
+  el.dataset["login"] = key;
+  const known = photos.get(key);
+  if (typeof known === "string") putPhoto(el, known);
+  else askPhoto(key);
   if (opts.presence !== undefined) el.append(presenceDot(opts.presence));
   return el;
 }
