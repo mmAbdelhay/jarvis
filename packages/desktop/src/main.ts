@@ -86,7 +86,7 @@ import { appImageOf } from "./daemon/service-linux.js";
 import { claimSingleInstance } from "./single-instance.js";
 import { openBridgeWebUrl } from "./open-external-guard.js";
 import { createDesktopAlerts } from "./desktop-alerts.js";
-import type { CollabAlert } from "./core/collab-alerts.js";
+import type { CollabAlert } from "./collab-alert-types.js";
 import type { RemoteStatus } from "@jarvis/remote";
 
 /**

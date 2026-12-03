@@ -5,21 +5,8 @@
 // with a click target, Accept/Decline on a call, the Dock bounce) and skips a message alert for
 // the conversation the user is looking at in a focused window.
 
-export type CollabAlertKind = "message" | "call" | "call-end" | "missed-call" | "online" | "other";
-
-export type CollabAlert = {
-  kind: CollabAlertKind;
-  title: string;
-  body: string;
-  /** The conversation a click opens (messages). */
-  conv?: string;
-  /** The contact a click opens (missed calls, "is online"), or the caller. */
-  login?: string;
-  /** The call (incoming call, its end). */
-  call?: string;
-  /** The window plays the message sound (never for calls: the call window rings). */
-  sound: boolean;
-};
+export type { CollabAlert, CollabAlertKind } from "../collab-alert-types.js";
+import type { CollabAlertKind } from "../collab-alert-types.js";
 
 export type StatusNow = "available" | "away" | "busy" | "dnd" | "ooo" | "offline" | string;
 
