@@ -70,7 +70,7 @@ describe("chat (schema v13): threads, edits, deletes, reactions, pins, scheduled
     expect(s.chatMessage(CONV, B)?.thread).toBe(A);
     s.close();
     const again = new DatabaseSync(path);
-    expect(again.prepare("PRAGMA user_version").get()).toEqual({ user_version: 13 });
+    expect(again.prepare("PRAGMA user_version").get()).toEqual({ user_version: 14 });
     again.close();
   });
 
@@ -212,6 +212,43 @@ describe("chat (schema v13): threads, edits, deletes, reactions, pins, scheduled
       s.putReaction({ conv: CONV, id: A, login: "bob", emoji: "🔥", active: true, at: 999 }),
     ).toBe(false);
     expect(s.reactions(CONV)).toHaveLength(REACTION_ROWS_MAX);
+    s.close();
+  });
+});
+
+describe("call history (schema v14): talk time and screen sharing", () => {
+  it("adds answeredAt and screen to a v13 history; old rows read as before", () => {
+    const first = createSqliteCollabStore(path);
+    const row = {
+      call: "c1",
+      caller: "bob",
+      direction: "in" as const,
+      peer: "bob",
+      members: "alice,bob",
+      kind: "audio" as const,
+      outcome: "completed",
+      startedAt: 1,
+      endedAt: 10,
+    };
+    first.putCallHistory(row);
+    first.close();
+    const raw = new DatabaseSync(path);
+    raw.exec(`
+      ALTER TABLE call_history DROP COLUMN answeredAt;
+      ALTER TABLE call_history DROP COLUMN screen;
+      PRAGMA user_version = 13;
+    `);
+    raw.close();
+    const s = createSqliteCollabStore(path);
+    expect(s.callHistory(10)).toEqual([row]);
+    s.putCallHistory({ ...row, call: "c2", answeredAt: 4, screen: true, endedAt: 20 });
+    expect(s.callHistory(10)[0]).toEqual({
+      ...row,
+      call: "c2",
+      answeredAt: 4,
+      screen: true,
+      endedAt: 20,
+    });
     s.close();
   });
 });

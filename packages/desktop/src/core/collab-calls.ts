@@ -223,6 +223,10 @@ type Live = {
   excluded: Set<string>;
   /** Our pending request to the arbiter for the slot. */
   shareWait?: { done(r: ShareVerdict): void; promise: Promise<ShareVerdict>; timer: unknown };
+  /** For the call history (Calls page): when it first connected, and whether a screen was
+   *  shared at any point. */
+  connectedAt?: number;
+  screenShared?: boolean;
 };
 
 const newSession = (offerer: boolean): Session => ({
@@ -329,7 +333,18 @@ export function createCollabCalls(deps: CallsDeps): CollabCalls {
     }
   }
 
+  /** Notes, for the history, that the call connected and whether a screen is being shared. */
+  function noteHistory(live: Live): void {
+    if (live.call.phase === "connected" && live.connectedAt === undefined) {
+      live.connectedAt = deps.now();
+    }
+    if (live.sharer !== "" || live.ownerScreen || Object.values(live.media).some((m) => m.screen)) {
+      live.screenShared = true;
+    }
+  }
+
   function record(live: Live, reason: CallEndReason): void {
+    noteHistory(live);
     const c = live.call;
     const incoming = c.caller !== c.self;
     const peer = incoming ? c.caller : (c.members.find((m) => m !== c.self) ?? c.caller);
@@ -344,6 +359,8 @@ export function createCollabCalls(deps: CallsDeps): CollabCalls {
         outcome: reason,
         startedAt: live.startedAt,
         endedAt: deps.now(),
+        ...(live.connectedAt === undefined ? {} : { answeredAt: live.connectedAt }),
+        ...(live.screenShared ? { screen: true as const } : {}),
       });
     } catch (e) {
       deps.log?.(`call: history write failed: ${e instanceof Error ? e.message : String(e)}`);
@@ -406,6 +423,7 @@ export function createCollabCalls(deps: CallsDeps): CollabCalls {
 
   function run(live: Live, effects: CallEffect[]): void {
     const c = live.call;
+    noteHistory(live);
     let changed = effects.length > 0;
     for (const e of effects) {
       switch (e.t) {
@@ -724,6 +742,7 @@ export function createCollabCalls(deps: CallsDeps): CollabCalls {
           return logLimited("state-rate", from);
         }
         live.media[from] = { mic: frame.mic, cam: frame.cam, screen: frame.screen };
+        noteHistory(live);
         deps.push({ type: "update", call: view(live) });
         return;
       }

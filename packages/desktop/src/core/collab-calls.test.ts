@@ -599,6 +599,8 @@ describe("collab-calls", () => {
     await sharer.calls.hangup("desktop", call);
     await flush();
     expect(await other.calls.state("desktop", call, on)).toEqual({ ok: true });
+    // The history of whoever shared says a screen was shared.
+    expect(sharer.store.callHistory(1)[0]).toMatchObject({ call, screen: true });
   });
 
   it("a share request the call host never answers fails as unreachable, not busy", async () => {
@@ -853,6 +855,9 @@ describe("collab-calls", () => {
     await flush();
     expect(of(alice, "ended")[0]).toMatchObject({ call, reason: "completed" });
     expect(alice.store.callHistory(1)[0]).toMatchObject({ call, caller: "alice" });
+    // Answered: the history knows when (the Calls page shows the talk time from it).
+    expect(alice.store.callHistory(1)[0]?.answeredAt).toEqual(expect.any(Number));
+    expect(alice.store.callHistory(1)[0]?.screen).toBeUndefined();
     expect(of(bob, "ended")[0]?.call).toBe(call);
   });
 

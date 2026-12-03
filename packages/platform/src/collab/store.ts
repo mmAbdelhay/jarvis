@@ -5,7 +5,7 @@ import { type Contact, type ContactState, normalizeLogin, type Role } from "@jar
 
 // Bumped whenever a table shape changes; each bump adds a migration branch
 // in migrate() instead of dropping tables.
-const SCHEMA_VERSION = 13;
+const SCHEMA_VERSION = 14;
 
 export type IssuedInvite = {
   nonce: string;
@@ -103,6 +103,11 @@ export type CallHistoryRow = {
   outcome: string;
   startedAt: number;
   endedAt: number;
+  /** v14: when someone answered (the talk time is endedAt − answeredAt). Absent: never, or a
+   *  call recorded before v14. */
+  answeredAt?: number;
+  /** v14: someone shared a screen during the call. */
+  screen?: true;
 };
 
 /** Calls kept in the history. */
@@ -431,6 +436,9 @@ const LATE_COLUMNS: readonly [table: string, column: string, ddl: string][] = [
   ["messages", "thread", "thread TEXT"],
   ["messages", "editedAt", "editedAt INTEGER"],
   ["messages", "deleted", "deleted INTEGER NOT NULL DEFAULT 0"],
+  // v14 (Calls page): talk time and screen sharing in the call history.
+  ["call_history", "answeredAt", "answeredAt INTEGER"],
+  ["call_history", "screen", "screen INTEGER NOT NULL DEFAULT 0"],
 ];
 
 /** v13: reactions, pins and scheduled messages. They go with their conversation. */
@@ -498,6 +506,8 @@ const CALL_HISTORY_DDL = `
     outcome TEXT NOT NULL,
     startedAt INTEGER NOT NULL,
     endedAt INTEGER NOT NULL,
+    answeredAt INTEGER,
+    screen INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (call, caller)
   );
   CREATE INDEX IF NOT EXISTS call_history_ended ON call_history (endedAt);
@@ -767,12 +777,14 @@ function migrate(db: DatabaseSync): void {
       repairColumns(db);
       db.exec(GITHUB_DATA_DDL);
     }
+    // v14: call_history.answeredAt and screen (repairColumns), below.
     // v13: messages.thread/editedAt/deleted (repairColumns), reactions, pins and scheduled.
     if (version < 13) {
       repairColumns(db);
       db.exec(CHAT_V13_DDL);
       db.exec("CREATE INDEX IF NOT EXISTS messages_by_thread ON messages (conv, thread)");
     }
+    if (version < 14) repairColumns(db);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     db.exec("COMMIT");
   } catch (error) {
@@ -1490,23 +1502,35 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
       );
     },
     callHistory(limit) {
-      return db
+      const rows = db
         .prepare(
-          `SELECT call, caller, direction, peer, members, kind, outcome, startedAt, endedAt
+          `SELECT call, caller, direction, peer, members, kind, outcome, startedAt, endedAt,
+             answeredAt, screen
            FROM call_history ORDER BY endedAt DESC, call DESC LIMIT ?`,
         )
-        .all(limit) as CallHistoryRow[];
+        .all(limit) as (Omit<CallHistoryRow, "answeredAt" | "screen"> & {
+        answeredAt: number | null;
+        screen: number;
+      })[];
+      // The v14 fields only when they say something (older rows read as before).
+      return rows.map(({ answeredAt, screen, ...r }) => ({
+        ...r,
+        ...(answeredAt === null ? {} : { answeredAt }),
+        ...(screen === 1 ? { screen: true as const } : {}),
+      }));
     },
     putCallHistory(r) {
       db.exec("BEGIN");
       try {
         db.prepare(
           `INSERT INTO call_history
-             (call, caller, direction, peer, members, kind, outcome, startedAt, endedAt)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+             (call, caller, direction, peer, members, kind, outcome, startedAt, endedAt,
+              answeredAt, screen)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(call, caller) DO UPDATE SET direction = excluded.direction, peer = excluded.peer,
              members = excluded.members, kind = excluded.kind, outcome = excluded.outcome,
-             startedAt = excluded.startedAt, endedAt = excluded.endedAt`,
+             startedAt = excluded.startedAt, endedAt = excluded.endedAt,
+             answeredAt = excluded.answeredAt, screen = excluded.screen`,
         ).run(
           r.call,
           r.caller,
@@ -1517,6 +1541,8 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
           r.outcome,
           r.startedAt,
           r.endedAt,
+          r.answeredAt ?? null,
+          r.screen === true ? 1 : 0,
         );
         db.prepare(
           `DELETE FROM call_history WHERE rowid NOT IN (

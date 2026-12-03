@@ -417,7 +417,7 @@ describe("collab sqlite store", () => {
     expect(s.contact("gaber")?.blockedFrom).toBeUndefined();
     s.close();
     const raw2 = new DatabaseSync(file);
-    expect(raw2.prepare("PRAGMA user_version").get()).toEqual({ user_version: 13 });
+    expect(raw2.prepare("PRAGMA user_version").get()).toEqual({ user_version: 14 });
     raw2.close();
   });
 
@@ -807,7 +807,7 @@ describe("collab sqlite store", () => {
         expect(s.callPref("dnd")).toBe("1");
         s.close();
         const again = new DatabaseSync(file);
-        expect(again.prepare("PRAGMA user_version").get()).toEqual({ user_version: 13 });
+        expect(again.prepare("PRAGMA user_version").get()).toEqual({ user_version: 14 });
         again.close();
       });
     }
@@ -955,7 +955,7 @@ describe("collab sqlite store", () => {
       raw.close();
       createSqliteCollabStore(file).close();
       const again = new DatabaseSync(file);
-      expect(again.prepare("PRAGMA user_version").get()).toEqual({ user_version: 13 });
+      expect(again.prepare("PRAGMA user_version").get()).toEqual({ user_version: 14 });
       again.close();
     });
 
@@ -969,7 +969,7 @@ describe("collab sqlite store", () => {
           direction TEXT NOT NULL, peer TEXT NOT NULL, members TEXT NOT NULL,
           kind TEXT NOT NULL, outcome TEXT NOT NULL,
           startedAt INTEGER NOT NULL, endedAt INTEGER NOT NULL);
-        PRAGMA user_version = 14;
+        PRAGMA user_version = 15;
       `);
       raw.close();
       createSqliteCollabStore(file).close();
@@ -980,7 +980,7 @@ describe("collab sqlite store", () => {
         .filter((c) => c.pk > 0)
         .map((c) => c.name);
       expect(pk).toEqual(["call"]);
-      expect(again.prepare("PRAGMA user_version").get()).toEqual({ user_version: 14 });
+      expect(again.prepare("PRAGMA user_version").get()).toEqual({ user_version: 15 });
       again.close();
     });
 
@@ -1002,7 +1002,7 @@ describe("collab sqlite store", () => {
       expect(s.unreadCount(CONV, "alice")).toBe(1);
       s.close();
       const again = new DatabaseSync(file);
-      expect(again.prepare("PRAGMA user_version").get()).toEqual({ user_version: 13 });
+      expect(again.prepare("PRAGMA user_version").get()).toEqual({ user_version: 14 });
       again.close();
     });
   });
