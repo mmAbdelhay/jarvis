@@ -33,6 +33,10 @@ export type ChatMessage = {
   mine: boolean;
   delivered: string[];
   read: string[];
+  /** Beta 2 (desktop): the author deleted it (its text is then ""), or edited it. The phone
+   *  shows the rest of the new chat (formatting, reactions, threads) as plain text. */
+  deleted?: true;
+  edited?: true;
 };
 
 export type TransferState = "offered" | "accepted" | "streaming" | "done" | "declined" | "failed";
@@ -169,6 +173,8 @@ export function parseMessages(v: unknown): ChatMessage[] | undefined {
       mine: m.mine,
       delivered: Array.isArray(m.delivered) ? m.delivered.filter(isLogin) : [],
       read: Array.isArray(m.read) ? m.read.filter(isLogin) : [],
+      ...(m.deleted === true ? { deleted: true as const } : {}),
+      ...(m.edited === true && m.deleted !== true ? { edited: true as const } : {}),
     });
   }
   return out;

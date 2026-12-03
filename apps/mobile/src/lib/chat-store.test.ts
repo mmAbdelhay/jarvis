@@ -247,6 +247,20 @@ describe("chat parsers", () => {
     expect(cleanText("x".repeat(20), 5)).toBe("xxxxx");
   });
 
+  it("keeps a desktop beta 2 message readable: deleted and edited flags, extra fields ignored", () => {
+    const [gone, changed, rich] =
+      parseMessages([
+        { ...MESSAGE, id: "a".repeat(22), text: "", deleted: true, edited: false },
+        { ...MESSAGE, id: "b".repeat(22), edited: true, reactions: [{ emoji: "👍" }] },
+        { ...MESSAGE, id: "c".repeat(22), text: "**bold**", thread: "a".repeat(22) },
+      ]) ?? [];
+    expect(gone).toMatchObject({ text: "", deleted: true });
+    expect(gone).not.toHaveProperty("edited");
+    expect(changed).toMatchObject({ edited: true });
+    expect(changed).not.toHaveProperty("reactions");
+    expect(rich?.text).toBe("**bold**");
+  });
+
   it("receipts count everyone else in the conversation", () => {
     const mine = { ...MESSAGE, mine: true, from: "me" };
     expect(receiptOf({ ...mine, delivered: [], read: [] }, 2)).toBe("sent");
