@@ -12,6 +12,7 @@ import type { TransferView } from "../src/core/collab-files.js";
 import { PRIMARY_LANGUAGE } from "../src/messages.js";
 import {
   type ClipKind,
+  type ClipTarget,
   type Composer,
   ICONS,
   type MentionCandidate,
@@ -67,6 +68,8 @@ export type PeopleThread = {
   render(): void;
   getDraft(): string;
   setDraft(text: string): void;
+  /** Drops any recording in progress (conversation switch, route change, dispose). */
+  cancelRecording(): void;
 };
 
 /** "Sent" / "Delivered" / "Read": the English words are shared with mobile and the tests. */
@@ -251,12 +254,9 @@ export function createThread(ctx: Ctx): PeopleThread {
     }
   };
 
-  const sendClip = (kind: ClipKind, blob: Blob): void => {
-    const conv = convId();
-    if (conv === undefined) {
-      ctx.fail(T().clipNeedsOnline);
-      return;
-    }
+  /** The clip goes where it was recorded, whatever is open when it ends. */
+  const sendClip = (kind: ClipKind, blob: Blob, target: ClipTarget): void => {
+    const conv = target.conv;
     base64Of(blob)
       .then((data) => ctx.api.filesOfferClip({ conv, kind, data }))
       .then(okThenLoad, () => ctx.fail(T().clipNeedsOnline));
@@ -268,6 +268,10 @@ export function createThread(ctx: Ctx): PeopleThread {
     commands,
     attach: () => sendFile(),
     clip: sendClip,
+    clipTarget: (): ClipTarget | undefined => {
+      const conv = convId();
+      return conv === undefined ? undefined : { conv };
+    },
     typing: () => {
       const conv = convId();
       if (conv !== undefined) ctx.api.chatTyping({ conv }).catch(() => undefined);
@@ -309,6 +313,12 @@ export function createThread(ctx: Ctx): PeopleThread {
   const threadComposer: Composer = createComposer({
     ...baseComposer,
     thread: true,
+    clipTarget: (): ClipTarget | undefined => {
+      const conv = convId();
+      return conv === undefined || openThread === undefined
+        ? undefined
+        : { conv, thread: openThread };
+    },
     placeholder: () => T().replyPlaceholder,
     laterOnline: () => undefined,
     send: (text) => (openThread === undefined ? Promise.resolve(false) : sendTo(text, openThread)),
@@ -1029,6 +1039,8 @@ export function createThread(ctx: Ctx): PeopleThread {
   // ---- thread side panel ---------------------------------------------------------------------
 
   function openThreadPanel(id: string): void {
+    // A recording in another thread's panel was meant for that thread.
+    if (openThread !== id) threadComposer.cancelRecording();
     openThread = id;
     renderSide();
     threadComposer.render();
@@ -1041,7 +1053,10 @@ export function createThread(ctx: Ctx): PeopleThread {
     side.hidden = parent === undefined;
     root.classList.toggle("chat-main--side", parent !== undefined);
     if (parent === undefined) {
-      if (openThread !== undefined && s.messages.length > 0) openThread = undefined;
+      if (openThread !== undefined && s.messages.length > 0) {
+        openThread = undefined;
+        threadComposer.cancelRecording();
+      }
       side.replaceChildren();
       return;
     }
@@ -1050,6 +1065,7 @@ export function createThread(ctx: Ctx): PeopleThread {
     top.append(
       iconBtn(T().closeThread, "close", () => {
         openThread = undefined;
+        threadComposer.cancelRecording();
         renderSide();
         composer.focus();
       }),
@@ -1072,6 +1088,7 @@ export function createThread(ctx: Ctx): PeopleThread {
     side.onkeydown = (e) => {
       if (e.key === "Escape" && !e.defaultPrevented) {
         openThread = undefined;
+        threadComposer.cancelRecording();
         renderSide();
         composer.focus();
       }
@@ -1437,6 +1454,8 @@ export function createThread(ctx: Ctx): PeopleThread {
       thread.scrollTop = thread.scrollHeight;
     if (key !== lastKey) {
       openThread = undefined;
+      composer.cancelRecording();
+      threadComposer.cancelRecording();
       editing = undefined;
       searchQuery = "";
       searchInput.value = "";
@@ -1490,6 +1509,10 @@ export function createThread(ctx: Ctx): PeopleThread {
     el: root,
     render,
     getDraft: () => composer.getDraft(),
+    cancelRecording() {
+      composer.cancelRecording();
+      threadComposer.cancelRecording();
+    },
     setDraft(text) {
       composer.setDraft(text);
     },

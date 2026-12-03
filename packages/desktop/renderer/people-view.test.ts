@@ -1232,3 +1232,75 @@ describe("people chat, Slack-style (beta 2)", () => {
     ).toBe("m1");
   });
 });
+
+describe("people chat: recordings belong to their conversation (beta 2)", () => {
+  const stops: Array<() => void> = [];
+  let track: { stop: ReturnType<typeof vi.fn> };
+  beforeEach(() => {
+    track = { stop: vi.fn() };
+    const stream = { getTracks: () => [track] };
+    Object.defineProperty(navigator, "mediaDevices", {
+      value: { getUserMedia: vi.fn(async () => stream) },
+      configurable: true,
+    });
+    class FakeRecorder extends EventTarget {
+      static isTypeSupported = () => true;
+      state: "inactive" | "recording" = "inactive";
+      start(): void {
+        this.state = "recording";
+      }
+      stop(): void {
+        this.state = "inactive";
+        const data = new Blob([new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 1, 2])]);
+        this.dispatchEvent(Object.assign(new Event("dataavailable"), { data }));
+        this.dispatchEvent(new Event("stop"));
+      }
+    }
+    vi.stubGlobal("MediaRecorder", FakeRecorder);
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    for (const s of stops.splice(0)) s();
+  });
+  const settle = () => new Promise((r) => setTimeout(r, 20));
+  const start = async () => {
+    const built = build({
+      chatArmClip: vi.fn(async () => true),
+      filesOfferClip: vi.fn(async () => ({ xfers: ["x"] })),
+    });
+    await flush();
+    rowFor(built.root, "Bob Test").click();
+    await flush();
+    byLabel(built.root, "Record voice message").click();
+    await settle();
+    expect(built.root.querySelector(".chat-rec")?.hasAttribute("hidden")).toBe(false);
+    return built;
+  };
+
+  it("sends a finished clip to the conversation it was recorded in", async () => {
+    const { root, api } = await start();
+    byLabel(root, "Stop and send").click();
+    await settle();
+    expect(api.filesOfferClip).toHaveBeenCalledWith(
+      expect.objectContaining({ conv: "d1", kind: "voice" }),
+    );
+    expect(track.stop).toHaveBeenCalled();
+  });
+
+  it("drops the recording and releases the microphone when another conversation opens", async () => {
+    const { root, api } = await start();
+    rowFor(root, "sara").click();
+    await settle();
+    expect(track.stop).toHaveBeenCalled();
+    expect(api.filesOfferClip).not.toHaveBeenCalled();
+    expect((root.querySelector(".chat-rec") as HTMLElement).hidden).toBe(true);
+  });
+
+  it("drops the recording when the People view is hidden (another route)", async () => {
+    const { root, api } = await start();
+    (document.getElementById("view-people") as HTMLElement).hidden = true;
+    await new Promise((r) => setTimeout(r, 300));
+    expect(track.stop).toHaveBeenCalled();
+    expect(api.filesOfferClip).not.toHaveBeenCalled();
+  });
+});

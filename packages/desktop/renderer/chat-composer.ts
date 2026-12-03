@@ -15,6 +15,7 @@ export type MentionCandidate = { login: string; label: string; agent: boolean };
 export type SlashCommand = "call" | "share" | "propose" | "ask-agent" | "snippet";
 export type SlashEntry = { cmd: SlashCommand; desc: string; off?: string };
 export type ClipKind = "voice" | "video";
+export type ClipTarget = { conv: string; thread?: string };
 
 export type ComposerApi = Pick<
   PeopleApi,
@@ -35,7 +36,10 @@ export type ComposerOpts = {
   schedule(text: string, when: { sendAt?: number; whenOnline?: true }): Promise<boolean>;
   runCommand(cmd: SlashCommand, rest: string): void;
   attach(): void;
-  clip(kind: ClipKind, data: Blob): void;
+  /** Where a recording started now will go (the conversation, and thread, of this moment);
+   *  undefined refuses to record. Taken when recording starts, never when it ends. */
+  clipTarget(): ClipTarget | undefined;
+  clip(kind: ClipKind, data: Blob, target: ClipTarget): void;
   typing(): void;
   openSettings(): void;
   fail(message: string): void;
@@ -47,6 +51,9 @@ export type Composer = {
   getDraft(): string;
   setDraft(text: string): void;
   focus(): void;
+  /** Stops a recording (or one still starting) and throws it away: the microphone and camera
+   *  are released. Called on a conversation switch, a route change and thread-panel close. */
+  cancelRecording(): void;
   /** Re-reads the placeholder and the send button's state. */
   render(): void;
   /** Inserts text at the caret (a picked emoji, a snippet fence). */
@@ -564,8 +571,11 @@ export function createComposer(o: ComposerOpts): Composer {
     timer: ReturnType<typeof setInterval>;
     cancelled: boolean;
     audio?: AudioContext;
+    target: ClipTarget;
   };
   let rec: Rec | undefined;
+  /** Bumped by every cancel: a start still waiting for the arm or getUserMedia gives up. */
+  let recGen = 0;
   const stopTracks = (s: MediaStream): void => {
     for (const t of s.getTracks()) t.stop();
   };
@@ -591,11 +601,17 @@ export function createComposer(o: ComposerOpts): Composer {
       o.fail(T_.clipTooBig);
       return;
     }
-    o.clip(r.kind, blob);
+    o.clip(r.kind, blob, r.target);
   };
   const startRecording = async (kind: ClipKind): Promise<void> => {
     if (rec !== undefined) return;
     closePop(false);
+    const target = o.clipTarget();
+    if (target === undefined) {
+      o.fail(T_.clipNeedsOnline);
+      return;
+    }
+    const gen = ++recGen;
     let stream: MediaStream;
     try {
       if (!(await o.api.chatArmClip({ audio: true, video: kind === "video" }))) {
@@ -608,7 +624,11 @@ export function createComposer(o: ComposerOpts): Composer {
           : { audio: true, video: { width: { ideal: 640 }, height: { ideal: 360 } } },
       );
     } catch {
-      o.fail(T_.micDenied);
+      if (gen === recGen) o.fail(T_.micDenied);
+      return;
+    }
+    if (gen !== recGen || rec !== undefined) {
+      stopTracks(stream);
       return;
     }
     const mime =
@@ -639,7 +659,13 @@ export function createComposer(o: ComposerOpts): Composer {
       bytes: 0,
       started,
       cancelled: false,
+      target,
       timer: setInterval(() => {
+        // Out of sight (another route, the view gone): the recording is dropped, not sent.
+        if (!root.isConnected || root.closest("[hidden]") !== null) {
+          endRecording(false);
+          return;
+        }
         const ms = Date.now() - started;
         const sec = Math.floor(ms / 1000);
         clock.textContent = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
@@ -880,6 +906,10 @@ export function createComposer(o: ComposerOpts): Composer {
       render();
     },
     focus: () => input.focus(),
+    cancelRecording() {
+      recGen++;
+      endRecording(false);
+    },
     render,
     insert,
   };

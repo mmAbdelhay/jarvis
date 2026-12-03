@@ -82,6 +82,8 @@ export function mountPeopleView(
     render: () => render(),
     select(next: Selection) {
       drafts.set(selKey(s.selection), thread.getDraft());
+      // A recording belongs to the conversation it started in: switching drops it.
+      if (selKey(next) !== selKey(s.selection)) thread.cancelRecording();
       s.selection = next;
       s.error = undefined;
       s.profileError = undefined;
