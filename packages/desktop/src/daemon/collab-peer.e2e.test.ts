@@ -111,8 +111,7 @@ describe.skipIf(WINDOWS)("collaboration C0b, daemons over a real rendezvous and 
       mine: { chosen: string; shown: string };
       contacts: Record<string, { status: string; message?: { emoji?: string; text: string } }>;
     };
-    const statusOf = (login: string) =>
-      at(login).invoke("status:get", []) as Promise<StatusSnap>;
+    const statusOf = (login: string) => at(login).invoke("status:get", []) as Promise<StatusSnap>;
     const set = (await at("Alice-Dev").invoke("status:set", [
       {
         status: "ooo",
@@ -143,8 +142,7 @@ describe.skipIf(WINDOWS)("collaboration C0b, daemons over a real rendezvous and 
     expect(replies.map((m) => m.text)).toEqual(["[Automatic reply] I'm out until Sunday."]);
     await at("bob").invoke("chat:send", [{ conv: sent.conv, text: "are you there?" }]);
     await until(
-      async () =>
-        (await at("Alice-Dev").invoke("chat:messages", [{ conv: sent.conv }])) as Msg[],
+      async () => (await at("Alice-Dev").invoke("chat:messages", [{ conv: sent.conv }])) as Msg[],
       (m) => m.some((x) => x.text === "are you there?"),
     );
     await new Promise((resolve) => setTimeout(resolve, 1500));
