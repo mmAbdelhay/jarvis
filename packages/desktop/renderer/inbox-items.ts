@@ -22,7 +22,13 @@ export type InboxSourceData = {
   cards: readonly WorkCard[];
   invitations: readonly CoeditInvitation[];
   history: readonly CallRow[];
+  /** Missed calls the user dismissed (`caller:call`): off the Inbox, still in the history. */
+  dismissed?: readonly string[];
 };
+
+/** A missed call's dismiss key (inbox:dismissCall). */
+export const callKey = (row: Pick<CallRow, "caller" | "call">): string =>
+  `${row.caller}:${row.call}`;
 
 export type Filter = "all" | "edits" | "connect" | "agent" | "calls";
 export const FILTERS: readonly Filter[] = ["all", "edits", "connect", "agent", "calls"];
@@ -105,9 +111,14 @@ export function buildItems(data: InboxSourceData, now: number): Item[] {
       .slice(0, MAX_NOTICES)
       .map((i) => i.key),
   );
+  const dismissed = new Set(data.dismissed ?? []);
   const calls: Item[] = data.history
     .filter(
-      (h) => h.direction === "in" && MISSED.has(h.outcome) && now - h.startedAt <= CALL_WINDOW_MS,
+      (h) =>
+        h.direction === "in" &&
+        MISSED.has(h.outcome) &&
+        now - h.startedAt <= CALL_WINDOW_MS &&
+        !dismissed.has(callKey(h)),
     )
     .sort((a, b) => b.startedAt - a.startedAt)
     .slice(0, MAX_CALLS)
@@ -143,6 +154,16 @@ export function matches(item: Item, filter: Filter): boolean {
     case "calls":
       return item.kind === "call";
   }
+}
+
+/** The header line: "N waiting for you", or, when only missed calls are listed, "N missed calls". */
+export function headerLine(
+  waiting: number,
+  items: readonly Item[],
+  t: { waiting(n: number): string; missedCalls(n: number): string },
+): string {
+  const calls = items.filter((i) => i.kind === "call").length;
+  return waiting === 0 && calls > 0 ? t.missedCalls(calls) : t.waiting(waiting);
 }
 
 /** Whether the badge counts this item (notices, missed calls and working agents are listed only). */

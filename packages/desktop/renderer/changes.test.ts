@@ -399,6 +399,8 @@ function stubJarvis(overrides: Partial<RendererApi>): RendererApi {
     chatPrefs: vi.fn(async () => ({ previews: true, sounds: true })),
     chatSetPrefs: vi.fn(async () => ({ ok: true, previews: true, sounds: true })),
     chatOfflineCall: vi.fn(async () => ({ id: "i" })),
+    inboxDismissedCalls: vi.fn(async () => []),
+    inboxDismissCall: vi.fn(async () => []),
     collabNotifyOnline: vi.fn(async () => ({ on: true })),
     chatViewing: vi.fn(async () => {}),
     collabTestNotification: vi.fn(async () => ({ supported: true })),

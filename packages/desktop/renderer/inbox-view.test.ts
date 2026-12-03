@@ -715,3 +715,72 @@ describe("Inbox sheet", () => {
     expect(b.api.onCoedit).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("Inbox: missed calls (beta 5)", () => {
+  async function openWith(history: unknown[], dismissed: string[] = []) {
+    const b = build({ history });
+    const api = {
+      ...b.api,
+      collabContacts: vi.fn(async () => [
+        {
+          login: "gaber",
+          displayLogin: "gaber",
+          name: "Mohamed Gaber",
+          state: "active",
+          roles: {},
+        },
+      ]),
+      inboxDismissedCalls: vi.fn(async () => [...dismissed]),
+      inboxDismissCall: vi.fn(async ({ key }: { key: string }) => {
+        dismissed.push(key);
+        return [...dismissed];
+      }),
+    };
+    const opts = { startCall: vi.fn(), openChat: vi.fn() };
+    const inbox = mountInbox(api as unknown as InboxApi, opts);
+    opened.push(inbox);
+    await flush();
+    inbox.open();
+    await flush();
+    return { api, opts, inbox };
+  }
+
+  it("says how many missed calls when nothing else waits, in the header", async () => {
+    await openWith([missed("gaber"), missed("eve", { call: "c2" })]);
+    expect(document.querySelector(".inbox-head")?.textContent).toContain("2 missed calls");
+    expect(document.querySelector(".inbox-head")?.textContent).not.toContain("0 waiting");
+  });
+
+  it("shows the name, @login, the kind and the relative time, with Call back, Video, Message, Dismiss", async () => {
+    const { opts } = await openWith([missed("gaber", { kind: "video" })]);
+    const card = items()[0] as HTMLElement;
+    expect(card.textContent).toContain("Mohamed Gaber");
+    expect(card.textContent).toContain("@gaber");
+    expect(card.textContent).toContain("Video call · ");
+    expect(card.textContent).toContain("1 min ago");
+    buttonNamed(card, "Call back")?.click();
+    expect(opts.startCall).toHaveBeenLastCalledWith(["gaber"], "audio");
+    expect(sheet().hidden).toBe(true);
+  });
+
+  it("calls back with video, opens the chat, and dismisses (off the list, not the history)", async () => {
+    const { api, opts, inbox } = await openWith([missed("gaber")]);
+    buttonNamed(items()[0] as HTMLElement, "Video")?.click();
+    expect(opts.startCall).toHaveBeenLastCalledWith(["gaber"], "video");
+    inbox.open();
+    await flush();
+    buttonNamed(items()[0] as HTMLElement, "Message")?.click();
+    expect(opts.openChat).toHaveBeenCalledWith("gaber");
+    inbox.open();
+    await flush();
+    buttonNamed(items()[0] as HTMLElement, "Dismiss")?.click();
+    await flush();
+    expect(api.inboxDismissCall).toHaveBeenCalledWith({ key: "gaber:c-gaber" });
+    expect(items()).toHaveLength(0);
+  });
+
+  it("leaves out a call dismissed earlier (on any device)", async () => {
+    await openWith([missed("gaber")], ["gaber:c-gaber"]);
+    expect(items()).toHaveLength(0);
+  });
+});

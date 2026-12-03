@@ -492,7 +492,17 @@ function wireNav(): void {
   let people: ReturnType<typeof mountPeopleView> | undefined;
   if (window.jarvis !== undefined) {
     try {
-      inbox = mountInbox(window.jarvis);
+      inbox = mountInbox(window.jarvis, {
+        // A missed call's Call back / Video: the call window (created later, looked up now).
+        startCall: (logins, kind) => {
+          void calls?.start(logins, kind).catch(() => undefined);
+        },
+        // Its Message: the 1:1 conversation in People.
+        openChat: (login) => {
+          showView("people");
+          people?.openDirect(login);
+        },
+      });
     } catch (error) {
       console.error(`inbox did not initialise: ${String(error)}`);
     }

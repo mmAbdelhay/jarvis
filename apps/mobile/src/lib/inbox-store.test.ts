@@ -149,3 +149,22 @@ describe("inboxStoreFor", () => {
     }
   });
 });
+
+describe("missed calls dismissed", () => {
+  it("reads the dismissed list, dismisses one, and re-reads it on a history push", async () => {
+    const { client, socket } = createEnv();
+    const store = createInboxStore({ client });
+    const off = store.subscribe(() => {});
+    await answer(socket, "inbox:dismissedCalls", ["alice:c0"]);
+    expect(store.get().dismissed).toEqual(["alice:c0"]);
+    const done = store.dismissCall("alice:c1");
+    await flush();
+    expect(reqs(socket, "inbox:dismissCall")[0]).toMatchObject({ a: [{ key: "alice:c1" }] });
+    await answer(socket, "inbox:dismissCall", ["alice:c0", "alice:c1"]);
+    expect(await done).toBe(true);
+    expect(store.get().dismissed).toEqual(["alice:c0", "alice:c1"]);
+    await push(socket, "call:event", { type: "history" });
+    expect(reqs(socket, "inbox:dismissedCalls")).toHaveLength(2);
+    off();
+  });
+});

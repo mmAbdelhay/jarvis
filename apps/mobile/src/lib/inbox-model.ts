@@ -93,10 +93,25 @@ export type InboxItem =
 export const MAX_CALL_ITEMS = 5;
 
 /** Every Inbox row, newest first. */
+/** The header's "N missed calls" key, by count (Arabic has a dual and 3–10 / 11+ forms). */
+export function missedKey(
+  n: number,
+): "inbox.missed1" | "inbox.missed2" | "inbox.missedN" | "inbox.missedMany" {
+  if (n === 1) return "inbox.missed1";
+  if (n === 2) return "inbox.missed2";
+  return n <= 10 ? "inbox.missedN" : "inbox.missedMany";
+}
+
+/** A missed call's dismiss key, shared with the laptop (inbox:dismissCall): `caller:call`; an
+ *  incoming call's caller is its peer. */
+export const callKey = (row: Pick<CallHistoryRow, "peer" | "call">): string =>
+  `${row.peer}:${row.call}`;
+
 export function inboxItems(
-  s: InboxSources & { history: readonly CallHistoryRow[] },
+  s: InboxSources & { history: readonly CallHistoryRow[]; dismissed?: readonly string[] },
   now: number,
 ): InboxItem[] {
+  const dismissed = new Set(s.dismissed ?? []);
   const items: InboxItem[] = [];
   for (const r of s.requests) {
     items.push({ kind: "request", key: `r:${r.login}`, at: r.receivedAt, request: r });
@@ -115,6 +130,7 @@ export function inboxItems(
   for (const row of s.history) {
     if (calls >= MAX_CALL_ITEMS) break;
     if (row.direction !== "in" || !MISSED_OUTCOMES.has(row.outcome)) continue;
+    if (dismissed.has(callKey(row))) continue;
     calls += 1;
     items.push({ kind: "call", key: `c:${row.call}`, at: row.endedAt, row });
   }

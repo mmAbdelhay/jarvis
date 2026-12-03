@@ -2154,6 +2154,23 @@ describe("dispatch table: collab", () => {
       await expect(call(table, "collab:notifyOnline", { login: "bob" })).rejects.toThrow();
     });
 
+    it("inbox:dismissCall takes a caller:call key only", async () => {
+      const list: string[] = [];
+      const inboxDismissed = {
+        list: vi.fn(() => [...list]),
+        add: vi.fn((k: string) => {
+          list.push(k);
+          return [...list];
+        }),
+      };
+      const table = createDispatchTable(fakeDeps({ inboxDismissed }));
+      expect(await call(table, "inbox:dismissCall", { key: "gaber:c1" })).toEqual(["gaber:c1"]);
+      expect(await call(table, "inbox:dismissedCalls")).toEqual(["gaber:c1"]);
+      for (const key of ["", "x", "../x:y", "a:b c", 5]) {
+        await expect(call(table, "inbox:dismissCall", { key })).rejects.toThrow();
+      }
+    });
+
     it("chat:createGroup takes up to 4 logins and an optional string title", async () => {
       const c = chat();
       const table = createDispatchTable(fakeDeps({ peopleChat: c }));

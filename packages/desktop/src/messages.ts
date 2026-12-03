@@ -3727,6 +3727,29 @@ export const MESSAGES = {
       title: ar ? "الوارد" : "Inbox",
       close: ar ? "إغلاق" : "Close",
       waiting: (n: number): string => (ar ? `${n} بانتظارك` : `${n} waiting for you`),
+      /** The header when only missed calls are listed (they are never counted as waiting). */
+      missedCalls: (n: number): string => {
+        if (!ar) return `${n} missed call${n === 1 ? "" : "s"}`;
+        if (n === 1) return "مكالمة فائتة واحدة";
+        if (n === 2) return "مكالمتان فائتتان";
+        if (n >= 3 && n <= 10) return `${n} مكالمات فائتة`;
+        return `${n} مكالمة فائتة`;
+      },
+      voiceCall: ar ? "مكالمة صوتية" : "Voice call",
+      videoCall: ar ? "مكالمة فيديو" : "Video call",
+      callBack: ar ? "معاودة الاتصال" : "Call back",
+      callBackVideo: ar ? "فيديو" : "Video",
+      message: ar ? "رسالة" : "Message",
+      dismiss: ar ? "تجاهل" : "Dismiss",
+      ago: (ms: number): string => {
+        const min = Math.max(0, Math.floor(ms / 60_000));
+        if (min < 1) return ar ? "الآن" : "just now";
+        if (min < 60) return ar ? `منذ ${min} د` : `${min} min ago`;
+        const h = Math.floor(min / 60);
+        if (h < 24) return ar ? `منذ ${h} س` : `${h} h ago`;
+        const d = Math.floor(h / 24);
+        return ar ? `منذ ${d} يوم` : `${d} d ago`;
+      },
       nothing: ar ? "لا شيء بانتظارك." : "Nothing is waiting for you.",
       filters: ar
         ? {

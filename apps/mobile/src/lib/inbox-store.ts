@@ -10,13 +10,20 @@ import { inboxCount, type InboxSources } from "./inbox-model";
 import type { RpcClient } from "./rpc-client";
 import { parseSnapshot } from "./work-store";
 
-export type InboxView = InboxSources & { history: CallHistoryRow[]; count: number };
+export type InboxView = InboxSources & {
+  history: CallHistoryRow[];
+  /** Missed calls dismissed on any device (`caller:call`). */
+  dismissed: string[];
+  count: number;
+};
 
 export type InboxStore = {
   get(): InboxView;
   subscribe(listener: (view: InboxView) => void): () => void;
   /** Re-reads every source (the Inbox screen calls it on focus). */
   refresh(): void;
+  /** Dismisses a missed call (off the Inbox on every device; it stays in the call history). */
+  dismissCall(key: string): Promise<boolean>;
 };
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -30,11 +37,20 @@ const MAX_DELAY = 2_147_483_647;
 export function createInboxStore(deps: { client: RpcClient; now?: () => number }): InboxStore {
   const now = deps.now ?? Date.now;
   const listeners = new Set<(view: InboxView) => void>();
-  let view: InboxView = { requests: [], cards: [], invitations: [], history: [], count: 0 };
+  let view: InboxView = {
+    requests: [],
+    cards: [],
+    invitations: [],
+    history: [],
+    dismissed: [],
+    count: 0,
+  };
   let teardown: (() => void) | undefined;
   let expiry: ReturnType<typeof setTimeout> | undefined;
 
-  function setView(patch: Partial<InboxSources & { history: CallHistoryRow[] }>): void {
+  function setView(
+    patch: Partial<InboxSources & { history: CallHistoryRow[]; dismissed: string[] }>,
+  ): void {
     const next = { ...view, ...patch };
     const at = now();
     view = { ...next, count: inboxCount(next, at) };
@@ -73,6 +89,12 @@ export function createInboxStore(deps: { client: RpcClient; now?: () => number }
       const status = parseCallStatus(v);
       if (status) setView({ history: status.history });
     });
+  const readDismissed = () =>
+    read("inbox:dismissedCalls", (v) => {
+      if (Array.isArray(v)) {
+        setView({ dismissed: v.filter((x): x is string => typeof x === "string").slice(-300) });
+      }
+    });
 
   function refresh(): void {
     if (teardown === undefined) return;
@@ -80,6 +102,7 @@ export function createInboxStore(deps: { client: RpcClient; now?: () => number }
     void readCards();
     void readCoedit();
     void readCalls();
+    void readDismissed();
   }
 
   function start(): () => void {
@@ -99,6 +122,10 @@ export function createInboxStore(deps: { client: RpcClient; now?: () => number }
       }),
       deps.client.onPush("call:event", (payload) => {
         if (isRecord(payload) && payload.type === "ended") void readCalls();
+        if (isRecord(payload) && payload.type === "history") {
+          void readCalls();
+          void readDismissed();
+        }
       }),
       deps.client.onState((state) => {
         if (state === "open") refresh();
@@ -114,6 +141,14 @@ export function createInboxStore(deps: { client: RpcClient; now?: () => number }
   return {
     get: () => view,
     refresh,
+    async dismissCall(key) {
+      const result = await deps.client.call("inbox:dismissCall", [{ key }], {
+        whenNotOpen: "reject",
+      });
+      if (!result.ok || !Array.isArray(result.value)) return false;
+      setView({ dismissed: result.value.filter((x): x is string => typeof x === "string") });
+      return true;
+    },
     subscribe(listener) {
       listeners.add(listener);
       if (teardown === undefined) {

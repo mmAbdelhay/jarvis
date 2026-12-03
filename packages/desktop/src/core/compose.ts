@@ -3815,6 +3815,24 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   const dispatchTable = createDispatchTable({
     chatGifs,
     chatPrefs,
+    // The Inbox's dismissed missed calls: a capped list in call preferences; the history keeps
+    // the calls. Other clients re-read it on the history push.
+    inboxDismissed: {
+      list: (): string[] => {
+        try {
+          const v = JSON.parse(collabStore.callPref("inbox-dismissed-calls") ?? "[]") as unknown;
+          return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+        } catch {
+          return [];
+        }
+      },
+      add(key: string): string[] {
+        const next = [...this.list().filter((k) => k !== key), key].slice(-300);
+        collabStore.setCallPref("inbox-dismissed-calls", JSON.stringify(next));
+        broadcast.send("call:event", { type: "history" });
+        return next;
+      },
+    },
     notifyOnline: (login, on) => {
       const l = login.toLowerCase();
       if (on && collabStore.contact(l)?.state !== "active") return false;

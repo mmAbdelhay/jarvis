@@ -21,7 +21,9 @@ import {
   type InboxSourceData,
   type Item,
   buildItems,
+  callKey,
   chipCounts,
+  headerLine,
   matches,
 } from "./inbox-items.js";
 import { type ActResult, createReview } from "./inbox-review.js";
@@ -42,11 +44,22 @@ export type InboxApi = Pick<
   | "coeditStatus"
   | "coeditJoin"
   | "callStatus"
+  | "collabContacts"
+  | "inboxDismissedCalls"
+  | "inboxDismissCall"
   | "onCollab"
   | "onWork"
   | "onCoedit"
   | "onCall"
 >;
+
+/** What a missed call's actions need from the app (the call window, the People view). */
+export type InboxOpts = {
+  /** Places a call through the call window; called from the button's click. */
+  startCall?(logins: string[], kind: "audio" | "video"): void;
+  /** Opens the 1:1 conversation with that contact. */
+  openChat?(login: string): void;
+};
 
 export type Inbox = {
   open(): void;
@@ -63,8 +76,24 @@ const reasonText = (reason: string | undefined): string => {
   return ar ?? REASONS[key] ?? T().failed;
 };
 
-export function mountInbox(api: InboxApi): Inbox {
+export function mountInbox(api: InboxApi, opts: InboxOpts = {}): Inbox {
   let data: InboxSourceData = { requests: [], cards: [], invitations: [], history: [] };
+  /** Contacts' names (and states), for the missed-call cards' name line. */
+  let names = new Map<string, string>();
+  const readNames = (): Promise<void> =>
+    keep(api.collabContacts?.() ?? Promise.resolve([]), (v) => {
+      names = new Map(
+        v.flatMap((c) =>
+          c.name !== undefined && cleanText(c.name).trim() !== ""
+            ? [[c.login, cleanText(c.name, 60)] as [string, string]]
+            : [],
+        ),
+      );
+    });
+  const readDismissed = (): Promise<void> =>
+    keep(api.inboxDismissedCalls?.() ?? Promise.resolve([]), (v) => {
+      data = { ...data, dismissed: v };
+    });
   let filter: Filter = "all";
   let selected: string | undefined;
   let error: string | undefined;
@@ -148,11 +177,14 @@ export function mountInbox(api: InboxApi): Inbox {
       keep(api.callStatus(), (v) => {
         data = { ...data, history: v.history };
       }),
+      readDismissed(),
+      readNames(),
     ]);
     render();
   }
 
   api.onCollab((update: CollabUpdate) => {
+    if ("contacts" in update) void readNames().then(() => render(true));
     if (!("requests" in update)) return;
     data = { ...data, requests: update.requests };
     render();
@@ -167,10 +199,12 @@ export function mountInbox(api: InboxApi): Inbox {
   });
   api.onCall((event) => {
     if (event.type !== "ended" && event.type !== "history") return;
-    void keep(api.callStatus(), (v) => {
-      data = { ...data, history: v.history };
-      render();
-    });
+    void Promise.all([
+      keep(api.callStatus(), (v) => {
+        data = { ...data, history: v.history };
+      }),
+      readDismissed(),
+    ]).then(() => render());
   });
   void load();
 
@@ -420,11 +454,49 @@ export function mountInbox(api: InboxApi): Inbox {
         kind.textContent =
           r.outcome === "declined" ? t.declinedCall : t.missedCall(r.kind === "video");
         kind.classList.add("inbox-kind--bad");
+        // The name line like the other cards: the contact's name, then @login.
         const title = el("div", "inbox-title");
-        title.append(login(r.peer));
-        sub.append(Object.assign(el("span", "mono"), { textContent: `${clock(r.startedAt)}` }));
-        text.append(kind, title, sub);
-        box.append(avatar(r.peer), text);
+        const name = names.get(r.peer.toLowerCase());
+        if (name !== undefined) title.append(bdi(name), " ", el("span", "inbox-muted"));
+        (title.lastElementChild ?? title).append(login(r.peer));
+        sub.append(
+          `${r.kind === "video" ? t.videoCall : t.voiceCall} · `,
+          Object.assign(el("span", "mono"), {
+            textContent: `${clock(r.startedAt)} · ${t.ago(Date.now() - r.startedAt)}`,
+          }),
+        );
+        const dismiss = (): void =>
+          run(item.key, async () => {
+            data = { ...data, dismissed: await api.inboxDismissCall({ key: callKey(r) }) };
+            return { ok: true };
+          });
+        actions.append(
+          stop(
+            btn(
+              t.callBack,
+              () => {
+                modal.hide();
+                opts.startCall?.([r.peer], "audio");
+              },
+              "people-btn inbox-btn-good",
+            ),
+          ),
+          stop(
+            btn(t.callBackVideo, () => {
+              modal.hide();
+              opts.startCall?.([r.peer], "video");
+            }),
+          ),
+          stop(
+            btn(t.message, () => {
+              modal.hide();
+              opts.openChat?.(r.peer);
+            }),
+          ),
+          stop(btn(t.dismiss, dismiss, "people-link")),
+        );
+        text.append(kind, title, sub, actions);
+        box.append(avatar(r.peer, name === undefined ? {} : { name }), text);
         break;
       }
     }
@@ -491,7 +563,7 @@ export function mountInbox(api: InboxApi): Inbox {
     const h = el("h1", "inbox-title-h", t.title);
     head.append(
       h,
-      el("span", "inbox-muted", t.waiting(waiting)),
+      el("span", "inbox-muted", headerLine(waiting, all, t)),
       el("span", "inbox-grow"),
       el("span", "mono inbox-dim", keyLabel("inbox", hostPlatform())),
     );

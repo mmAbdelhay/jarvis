@@ -23,7 +23,7 @@ import { END_KEY } from "@/lib/call-store";
 import { dayTime } from "@/lib/collab-ui";
 import { type CollabState, createCollabStore } from "@/lib/collab-store";
 import { type Language, t } from "@/lib/i18n";
-import { editGate, type InboxItem, inboxItems } from "@/lib/inbox-model";
+import { callKey, editGate, type InboxItem, inboxItems, missedKey } from "@/lib/inbox-model";
 import { useLanguage } from "@/lib/language-context";
 import { useRpcClient } from "@/lib/rpc-context";
 import { theme } from "@/lib/theme";
@@ -100,9 +100,11 @@ function InboxScreen() {
       cards: workView.cards,
       invitations: inbox.invitations,
       history: inbox.history,
+      dismissed: inbox.dismissed,
     },
     now,
   );
+  const missedCount = items.filter((i) => i.kind === "call").length;
   const error = collabView.requestError ?? workView.error;
 
   return (
@@ -132,11 +134,13 @@ function InboxScreen() {
           {t(language, "inbox.title")}
         </Text>
         <Text style={styles.muted}>
-          {count === 0
-            ? t(language, "inbox.none")
-            : t(language, count === 1 ? "inbox.waiting1" : "inbox.waiting", {
-                count: String(count),
-              })}
+          {count === 0 && missedCount > 0
+            ? t(language, missedKey(missedCount), { count: String(missedCount) })
+            : count === 0
+              ? t(language, "inbox.none")
+              : t(language, count === 1 ? "inbox.waiting1" : "inbox.waiting", {
+                  count: String(count),
+                })}
         </Text>
       </View>
       {error !== undefined && (
@@ -159,6 +163,8 @@ function InboxScreen() {
           onCallBack={(login, kind) =>
             router.push({ pathname: "/call", params: { to: login, kind } })
           }
+          onMessage={(login) => router.push({ pathname: "/chat", params: { to: login } })}
+          onDismiss={(key) => void inbox.dismissCall(key)}
         />
       ))}
     </ScrollView>
@@ -175,6 +181,8 @@ function Item(props: {
   onApprove(login: string): void;
   onDecline(login: string): void;
   onCallBack(login: string, kind: "audio" | "video"): void;
+  onMessage(login: string): void;
+  onDismiss(key: string): void;
 }) {
   const { item, language } = props;
   switch (item.kind) {
@@ -261,14 +269,29 @@ function Item(props: {
               {dayTime(row.endedAt, props.now, language)} · {t(language, END_KEY[row.outcome])}
             </Text>
           </View>
-          <TouchableOpacity
-            style={styles.callBack}
-            accessibilityRole="button"
-            accessibilityLabel={t(language, "inbox.callBack", { login: row.peer })}
-            onPress={() => props.onCallBack(row.peer, row.kind)}
-          >
-            <Text style={styles.callBackIcon}>✆</Text>
-          </TouchableOpacity>
+          <Actions>
+            <Btn
+              good
+              label={t(language, "inbox.callBackVoice")}
+              disabled={false}
+              onPress={() => props.onCallBack(row.peer, "audio")}
+            />
+            <Btn
+              label={t(language, "inbox.callBackVideo")}
+              disabled={false}
+              onPress={() => props.onCallBack(row.peer, "video")}
+            />
+            <Btn
+              label={t(language, "inbox.message")}
+              disabled={false}
+              onPress={() => props.onMessage(row.peer)}
+            />
+            <Btn
+              label={t(language, "inbox.dismiss")}
+              disabled={false}
+              onPress={() => props.onDismiss(callKey(row))}
+            />
+          </Actions>
         </Card>
       );
     }

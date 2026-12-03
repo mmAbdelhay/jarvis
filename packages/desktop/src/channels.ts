@@ -503,6 +503,8 @@ export const INVOKE_CHANNELS = {
   chatPrefs: "chat:prefs",
   chatSetPrefs: "chat:setPrefs",
   chatOfflineCall: "chat:offlineCall",
+  inboxDismissedCalls: "inbox:dismissedCalls",
+  inboxDismissCall: "inbox:dismissCall",
   collabNotifyOnline: "collab:notifyOnline",
   chatViewing: "chat:viewing",
   collabTestNotification: "collab:testNotification",

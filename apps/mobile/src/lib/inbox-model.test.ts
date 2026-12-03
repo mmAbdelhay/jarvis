@@ -2,7 +2,15 @@ import { describe, expect, it } from "vitest";
 import type { CallHistoryRow } from "./call-store";
 import type { CoeditInvitationView } from "./coedit-store";
 import type { IncomingRequest } from "./collab-store";
-import { editGate, inboxCount, inboxItems, isGitPath, isRefusedEdit } from "./inbox-model";
+import {
+  callKey,
+  editGate,
+  inboxCount,
+  inboxItems,
+  isGitPath,
+  isRefusedEdit,
+  missedKey,
+} from "./inbox-model";
 import type { WorkCard } from "./work-store";
 
 const req = (login: string, receivedAt = 1): IncomingRequest => ({
@@ -136,5 +144,25 @@ describe("inboxItems", () => {
       "c:declined-in",
     ]);
     expect(items.find((i) => i.key === "w:g")).toMatchObject({ kind: "edit", refused: true });
+  });
+});
+
+describe("missed calls in the Inbox", () => {
+  it("leaves out dismissed ones (key caller:call, shared with the laptop)", () => {
+    const history = [call("missed"), call("no-answer")];
+    expect(callKey(history[0] as CallHistoryRow)).toBe("alice:missed-in");
+    const items = inboxItems(
+      { requests: [], cards: [], invitations: [], history, dismissed: ["alice:missed-in"] },
+      0,
+    );
+    expect(items.map((i) => i.key)).toEqual(["c:no-answer-in"]);
+  });
+  it("picks the header's plural form", () => {
+    expect([1, 2, 5, 11].map(missedKey)).toEqual([
+      "inbox.missed1",
+      "inbox.missed2",
+      "inbox.missedN",
+      "inbox.missedMany",
+    ]);
   });
 });

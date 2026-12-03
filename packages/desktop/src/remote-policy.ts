@@ -411,6 +411,9 @@ export const CHANNEL_POLICY = {
   "collab:setGiphyKey": "desktop-only",
   "chat:prefs": "desktop-only",
   "chat:offlineCall": "desktop-only",
+  // The Inbox's dismissed missed calls: the phone's Inbox lists them too.
+  "inbox:dismissedCalls": "remote",
+  "inbox:dismissCall": "remote",
   "collab:notifyOnline": "desktop-only",
   "chat:viewing": "desktop-only",
   "collab:testNotification": "desktop-only",
@@ -723,6 +726,8 @@ export const REMOTE_EFFECT = {
   "call:state": "input",
   "call:status": "read",
   "chat:list": "read",
+  "inbox:dismissedCalls": "read",
+  "inbox:dismissCall": "mutate",
   "chat:messages": "read",
   "chat:send": "mutate",
   "chat:markRead": "mutate",

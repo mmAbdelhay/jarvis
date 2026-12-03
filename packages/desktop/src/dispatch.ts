@@ -530,6 +530,8 @@ export type DispatchDeps = {
     sounds(): boolean;
     set(input: { previews?: boolean; sounds?: boolean }): Promise<boolean>;
   };
+  /** The Inbox's dismissed missed calls (a call preference; history keeps the calls). */
+  inboxDismissed?: { list(): string[]; add(key: string): string[] };
   /** "Notify me when @login is online" (compose's online watch). */
   notifyOnline?(login: string, on: boolean): boolean;
   // Reviews (Task 10): review-service.ts's createReviewService, built once
@@ -1943,6 +1945,13 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
         previews: deps.chatPrefs?.previews() ?? true,
         sounds: deps.chatPrefs?.sounds() ?? true,
       };
+    },
+    "inbox:dismissedCalls": async () => deps.inboxDismissed?.list() ?? [],
+    "inbox:dismissCall": async ([input]) => {
+      const key = cappedString(input, "key", 100);
+      if (!/^[a-z0-9-]{1,39}:[A-Za-z0-9_-]{1,64}$/.test(key))
+        throw new Error("key must be a call key");
+      return deps.inboxDismissed?.add(key) ?? [];
     },
     "chat:offlineCall": async ([input]) => {
       const kind = (input as Record<string, unknown> | null | undefined)?.["kind"];

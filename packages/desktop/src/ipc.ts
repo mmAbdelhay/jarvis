@@ -1462,6 +1462,10 @@ export type RendererApi = {
     previews?: boolean;
     sounds?: boolean;
   }): Promise<{ ok: boolean; previews: boolean; sounds: boolean }>;
+  /** The Inbox's missed calls the user dismissed (keys `caller:call`); they stay in the call
+   *  history. Shared by the laptop and paired phones. */
+  inboxDismissedCalls(): Promise<string[]>;
+  inboxDismissCall(input: { key: string }): Promise<string[]>;
   /** Beta 5: calling a contact who is offline queues a "missed call" notice for them. */
   chatOfflineCall(input: { to: string; kind: "audio" | "video" }): Promise<{ id: string }>;
   /** "Notify me when @login is online" (one time), or cancel it. */
