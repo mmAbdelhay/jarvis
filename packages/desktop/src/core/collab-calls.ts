@@ -34,6 +34,7 @@ import {
   stepCall,
 } from "@jarvis/core";
 import {
+  CALL_HISTORY_MAX,
   type CallHistoryRow,
   type CollabStore,
   type IceServer,
@@ -317,7 +318,7 @@ export function createCollabCalls(deps: CallsDeps): CollabCalls {
     return {
       dnd: dnd(),
       calls: [...calls.values()].map(view),
-      history: deps.store.callHistory(50),
+      history: deps.store.callHistory(CALL_HISTORY_MAX),
     };
   }
 

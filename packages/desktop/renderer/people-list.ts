@@ -24,6 +24,8 @@ import {
 
 export type PeopleList = {
   el: HTMLElement;
+  /** Where the Calls page puts its left part (search, Call button, devices). */
+  callsHost: HTMLElement;
   render(): void;
   /** The requests footer for the empty states; undefined with nothing waiting. */
   requestsFooter(): HTMLElement | undefined;
@@ -48,7 +50,40 @@ export function createList(ctx: Ctx): PeopleList {
   const body = el("div", "people-list-body");
   const foot = el("div", "people-requests-host");
   foot.hidden = true;
-  root.append(searchRow, groupHost, body, foot);
+  // Chats · Calls · Groups (design/collab/beta2/calls-page.html).
+  const tabs = el("div", "people-tabs");
+  tabs.setAttribute("role", "tablist");
+  tabs.setAttribute("aria-label", T().peopleTabs);
+  const order = ["chats", "calls", "groups"] as const;
+  const tabButtons = order.map((k) => {
+    const b = el(
+      "button",
+      "people-tab",
+      k === "chats" ? T().tabChats : k === "calls" ? T().tabCalls : T().tabGroups,
+    );
+    b.type = "button";
+    b.setAttribute("role", "tab");
+    b.dataset["tab"] = k;
+    b.addEventListener("click", () => {
+      s.tab = k;
+      ctx.render();
+    });
+    b.addEventListener("keydown", (e) => {
+      const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+      if (step === 0) return;
+      e.preventDefault();
+      const rtl = getComputedStyle(root).direction === "rtl" ? -1 : 1;
+      const next = order[(order.indexOf(k) + step * rtl + 3) % 3] as (typeof order)[number];
+      s.tab = next;
+      ctx.render();
+      (tabs.querySelector(`[data-tab="${next}"]`) as HTMLButtonElement | null)?.focus();
+    });
+    return b;
+  });
+  tabs.append(...tabButtons);
+  const callsHost = el("div", "people-calls-host");
+  callsHost.hidden = true;
+  root.append(tabs, searchRow, groupHost, body, callsHost, foot);
 
   search.addEventListener("input", () => {
     s.query = search.value;
@@ -116,12 +151,25 @@ export function createList(ctx: Ctx): PeopleList {
   };
 
   const render = (): void => {
+    for (const b of tabButtons) {
+      const on = b.dataset["tab"] === s.tab;
+      b.classList.toggle("is-on", on);
+      b.setAttribute("aria-selected", String(on));
+      b.tabIndex = on ? 0 : -1;
+    }
+    const calls = s.tab === "calls";
+    searchRow.hidden = calls;
+    groupHost.hidden = calls;
+    body.hidden = calls;
+    callsHost.hidden = !calls;
     const nodes: HTMLElement[] = [];
+    const showChats = s.tab === "chats";
+    const showGroups = s.tab !== "calls";
     const direct = s.contacts.filter(
       (c) =>
         (c.state === "active" || c.state === "blocked") && matches(c.login, c.displayLogin, c.name),
     );
-    if (direct.length > 0) {
+    if (direct.length > 0 && showChats) {
       const sec = el("div", "people-section");
       sec.append(el("div", "people-lbl", T().direct));
       for (const c of direct) {
@@ -160,7 +208,7 @@ export function createList(ctx: Ctx): PeopleList {
       newGroup.append(plus, rowText(T().newGroup, [T().newGroupHint]));
       groupSec.append(newGroup);
     }
-    if (groupSec.childElementCount > 1) nodes.push(groupSec);
+    if (groupSec.childElementCount > 1 && showGroups) nodes.push(groupSec);
 
     const roomRows: HTMLElement[] = [];
     for (const entry of s.rooms) {
@@ -181,7 +229,7 @@ export function createList(ctx: Ctx): PeopleList {
         }
       }
     }
-    if (roomRows.length > 0) {
+    if (roomRows.length > 0 && showChats) {
       const sec = el("div", "people-section");
       sec.append(el("div", "people-lbl", T().rooms), ...roomRows);
       nodes.push(sec);
@@ -280,5 +328,5 @@ export function createList(ctx: Ctx): PeopleList {
     render();
   }
 
-  return { el: root, render, requestsFooter };
+  return { el: root, callsHost, render, requestsFooter };
 }

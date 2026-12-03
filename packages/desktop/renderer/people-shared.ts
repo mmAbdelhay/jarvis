@@ -121,6 +121,8 @@ export type PeopleState = {
   offlineCall?: { login: string; kind: "audio" | "video" };
   /** Logins with a pending "Notify me when … is online". */
   watching: Set<string>;
+  /** The left column's tab (Chats · Calls · Groups); Calls shows the Calls page. */
+  tab: "chats" | "calls" | "groups";
   /** Shown at the top of the profile. */
   profileError: string | undefined;
   /** Read-only shares: what I give, what I receive, which viewers are open, and their text. */
@@ -151,6 +153,7 @@ export const newState = (): PeopleState => ({
   error: undefined,
   profileError: undefined,
   watching: new Set(),
+  tab: "chats",
   shares: [],
   viewing: [],
   viewerOpen: new Set(),
@@ -172,6 +175,8 @@ export type Ctx = {
   reloadContacts(): Promise<void>;
   refreshConvs(): Promise<void>;
   fail(message: string, scope?: "main" | "profile"): void;
+  /** The Calls tab, showing only the calls with `login` when given (the profile's link). */
+  showCalls(login?: string): void;
 };
 
 export const T = () => MESSAGES.peopleUi(PRIMARY_LANGUAGE);

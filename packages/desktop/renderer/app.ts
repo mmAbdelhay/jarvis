@@ -45,6 +45,7 @@ import { browserCallAudio } from "./call-audio.js";
 import { setAvatarPhotoLoader } from "./collab-ui.js";
 import { type CallWindow, createCallWindow } from "./call-window.js";
 import { browserChatSound } from "./chat-sound.js";
+import { routeToSpeaker, withPreferredDevices } from "./call-devices.js";
 import { openCollabSettings, renderCollabSettings } from "./collab-settings.js";
 import { mountHostKeys } from "./host-key.js";
 import { mountCollabTopbar } from "./collab-topbar.js";
@@ -768,10 +769,13 @@ function wireNav(): void {
     const callRoot = document.createElement("div");
     callRoot.id = "call-root";
     document.body.append(callRoot);
+    // …and the speaker picked there, for every audio and video element of a call.
+    routeToSpeaker(callRoot);
     const audio = browserCallAudio();
     calls = createCallWindow(callRoot, {
       api: window.jarvis,
-      devices: navigator.mediaDevices,
+      // The microphone and camera picked on the Calls page (call-devices.ts).
+      devices: withPreferredDevices(navigator.mediaDevices),
       createPeer: (config) => new RTCPeerConnection(config),
       host: window,
       ...(audio !== undefined ? { audio } : {}),

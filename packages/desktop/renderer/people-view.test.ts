@@ -1538,3 +1538,168 @@ describe("people chat: notifications target (beta 5)", () => {
     void root;
   });
 });
+
+describe("people: the Calls page", () => {
+  const H = (over: Record<string, unknown>) => ({
+    call: "c",
+    caller: "bob",
+    direction: "in",
+    peer: "bob",
+    members: "bob,me",
+    kind: "audio",
+    outcome: "completed",
+    startedAt: NOW - 3_600_000,
+    endedAt: NOW - 3_600_000 + 600_000,
+    ...over,
+  });
+  const history = [
+    H({
+      call: "c1",
+      direction: "out",
+      caller: "me",
+      kind: "video",
+      screen: true,
+      answeredAt: NOW - 3_600_000 + 12_000,
+    }),
+    H({ call: "c2", outcome: "missed", startedAt: NOW - 1_800_000 }),
+    H({
+      call: "c3",
+      members: "bob,me,sara",
+      startedAt: NOW - 7_200_000,
+      answeredAt: NOW - 7_200_000,
+    }),
+    H({
+      call: "c4",
+      peer: "sara",
+      caller: "me",
+      members: "me,sara",
+      direction: "out",
+      outcome: "declined",
+      startedAt: NOW - 86_400_000 * 2,
+    }),
+  ];
+  const openCalls = async (over: Record<string, unknown> = {}) => {
+    const built = build({
+      callStatus: vi.fn(async () => ({ dnd: false, calls: [], history })),
+      chatList: vi.fn(async () => [
+        conv("d1", ["me", "bob"]),
+        conv("g1", ["me", "bob", "sara"], { kind: "group", title: "Team" }),
+      ]),
+      ...over,
+    });
+    await flush();
+    byLabel(built.root, "Calls").click();
+    await flush();
+    return built;
+  };
+  const rows = (root: HTMLElement) => [...root.querySelectorAll<HTMLElement>(".calls-row")];
+
+  it("has Chats · Calls · Groups tabs; Groups lists only groups", async () => {
+    const { root } = build({
+      chatList: vi.fn(async () => [
+        conv("g1", ["me", "bob", "sara"], { kind: "group", title: "Team" }),
+      ]),
+    });
+    await flush();
+    const tabs = [...root.querySelectorAll('[role="tab"]')].map((t) => t.textContent);
+    expect(tabs).toEqual(["Chats", "Calls", "Groups"]);
+    byLabel(root, "Groups").click();
+    await flush();
+    expect(root.querySelector(".people-list")?.textContent).toContain("Team");
+    expect(root.querySelector(".people-list")?.textContent).not.toContain("Bob Test");
+  });
+
+  it("lists the history by day with direction, video, screen shared, time and talk time", async () => {
+    const { root } = await openCalls();
+    const r = rows(root);
+    expect(r).toHaveLength(4);
+    // Names are wrapped in Unicode isolates; read without them.
+    const text = r.map((x) => (x.textContent ?? "").replace(/[\u2066-\u2069]/g, ""));
+    expect(text[0]).toContain("Missed voice call");
+    expect(r[0]?.querySelector(".calls-sub")?.classList.contains("is-missed")).toBe(true);
+    expect(text[1]).toContain("Outgoing · Video · screen shared");
+    expect(text[1]).toContain("9m 48s");
+    expect(text[2]).toContain("Incoming group call from Bob Test");
+    expect(text[2]).toContain("Bob Test, @sara");
+    expect(text[3]).toContain("Outgoing · declined");
+    expect(text[3]).toContain("—");
+    const days = [...root.querySelectorAll(".calls-day")].map((d) => d.textContent);
+    expect(days[0]).toBe("Today");
+  });
+
+  it("filters: Missed (with its count), Incoming, Outgoing, Video", async () => {
+    const { root } = await openCalls();
+    const chip = (name: string) =>
+      [...root.querySelectorAll<HTMLButtonElement>(".calls-chip")].find((c) =>
+        c.textContent?.startsWith(name),
+      ) as HTMLButtonElement;
+    expect(chip("Missed").textContent).toBe("Missed1");
+    chip("Missed").click();
+    expect(rows(root)).toHaveLength(1);
+    chip("Outgoing").click();
+    expect(rows(root)).toHaveLength(2);
+    chip("Video").click();
+    expect(rows(root)).toHaveLength(1);
+    chip("Incoming").click();
+    expect(rows(root)).toHaveLength(2);
+  });
+
+  it("calls back an online contact through the call window, an offline one with a missed call", async () => {
+    const { root, opts, api } = await openCalls();
+    byLabel(rows(root)[0] as HTMLElement, "Call back").click();
+    expect(opts.startCall).toHaveBeenCalledWith(["bob"], "audio");
+    byLabel(rows(root)[3] as HTMLElement, "Call back").click();
+    await flush();
+    expect(api.chatOfflineCall).toHaveBeenCalledWith({ to: "sara", kind: "audio" });
+    expect(root.querySelector(".calls-notice")?.textContent).toContain("is offline");
+  });
+
+  it("Message opens the 1:1 chat", async () => {
+    const { root } = await openCalls();
+    byLabel(rows(root)[0] as HTMLElement, "Message").click();
+    await flush();
+    expect(root.querySelector(".people-shell--calls")).toBeNull();
+    expect(root.querySelector(".people-head")?.textContent).toContain("Bob Test");
+  });
+
+  it("finds a contact by name to call, with a big Call button", async () => {
+    const { root, opts } = await openCalls();
+    const search = root.querySelector<HTMLInputElement>(".calls-search-input") as HTMLInputElement;
+    search.value = "sar";
+    search.dispatchEvent(new Event("input"));
+    const big = root.querySelector<HTMLButtonElement>(".calls-big") as HTMLButtonElement;
+    expect(big.textContent).toContain("Call");
+    expect(big.textContent).toContain("sara");
+    search.value = "bob";
+    search.dispatchEvent(new Event("input"));
+    root.querySelector<HTMLButtonElement>(".calls-big")?.click();
+    expect(opts.startCall).toHaveBeenCalledWith(["bob"], "audio");
+  });
+
+  it("pins and unpins people in Speed dial", async () => {
+    const { root, opts } = await openCalls();
+    byLabel(root.querySelector(".calls-right") as HTMLElement, "Add to speed dial").click();
+    const pick = [...root.querySelectorAll<HTMLButtonElement>(".calls-pick-row")].find((b) =>
+      b.textContent?.includes("Bob Test"),
+    ) as HTMLButtonElement;
+    pick.click();
+    const tile = root.querySelector(".calls-fv:not(.calls-fv--add)") as HTMLElement;
+    expect(tile.textContent).toContain("Bob Test");
+    byLabel(tile, "Video call").click();
+    expect(opts.startCall).toHaveBeenCalledWith(["bob"], "video");
+    byLabel(tile, "Remove").click();
+    expect(root.querySelector(".calls-fv:not(.calls-fv--add)")).toBeNull();
+  });
+
+  it("the profile's See all calls opens the page filtered to that person", async () => {
+    const { root } = build({ callStatus: vi.fn(async () => ({ dnd: false, calls: [], history })) });
+    await flush();
+    rowFor(root, "Bob Test").click();
+    await flush();
+    byLabel(root.querySelector(".people-profile") as HTMLElement, "See all calls").click();
+    await flush();
+    expect(root.querySelector(".people-shell--calls")).not.toBeNull();
+    expect(root.querySelector(".calls-peer")?.textContent).toContain("With");
+    expect(rows(root).every((r) => r.textContent?.includes("Bob Test"))).toBe(true);
+  });
+});

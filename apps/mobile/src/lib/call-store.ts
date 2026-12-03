@@ -158,7 +158,52 @@ export type CallHistoryRow = {
   outcome: CallEndReason;
   startedAt: number;
   endedAt: number;
+  /** When someone answered (talk time); absent: never, or recorded before the laptop kept it. */
+  answeredAt?: number;
+  /** A screen was shared during it. */
+  screen?: true;
 };
+
+export type HistoryFilter = "all" | "missed" | "incoming" | "outgoing" | "video";
+export const HISTORY_FILTERS: readonly HistoryFilter[] = [
+  "all",
+  "missed",
+  "incoming",
+  "outgoing",
+  "video",
+];
+
+const MISSED_REASONS = new Set(["missed", "cancelled", "no-answer"]);
+export const isMissedCall = (r: Pick<CallHistoryRow, "direction" | "outcome">): boolean =>
+  r.direction === "in" && MISSED_REASONS.has(r.outcome);
+
+/** The laptop's Calls page filters, for the phone's recent calls. */
+export function filterCallHistory(
+  rows: readonly CallHistoryRow[],
+  f: HistoryFilter,
+): CallHistoryRow[] {
+  return rows.filter((r) =>
+    f === "all"
+      ? true
+      : f === "missed"
+        ? isMissedCall(r)
+        : f === "incoming"
+          ? r.direction === "in"
+          : f === "outgoing"
+            ? r.direction === "out"
+            : r.kind === "video",
+  );
+}
+
+/** "23m 08s" / "1h 02m", or "" when nobody answered (or it predates talk times). */
+export function talkTime(r: Pick<CallHistoryRow, "answeredAt" | "endedAt">): string {
+  if (r.answeredAt === undefined) return "";
+  const sec = Math.max(0, Math.round((r.endedAt - r.answeredAt) / 1000));
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const p = (n: number): string => String(n).padStart(2, "0");
+  return h > 0 ? `${h}h ${p(m)}m` : `${m}m ${p(sec % 60)}s`;
+}
 
 export type CallError =
   | "not-signed-in"
@@ -198,7 +243,7 @@ const MAX_BUFFERED = 64;
 const MAX_MEMBERS = 4;
 const MAX_ICE_SERVERS = 8;
 const MAX_URL_LENGTH = 512;
-export const HISTORY_SHOWN = 20;
+export const HISTORY_SHOWN = 100;
 export const BANNER_MS = 5_000;
 
 const CALL_ID_RE = /^[A-Za-z0-9_-]{22}$/;
@@ -454,6 +499,8 @@ function parseHistory(v: unknown): CallHistoryRow[] | undefined {
       outcome: r.outcome as CallEndReason,
       startedAt: r.startedAt,
       endedAt: r.endedAt,
+      ...(isTime(r.answeredAt) ? { answeredAt: r.answeredAt } : {}),
+      ...(r.screen === true ? { screen: true as const } : {}),
     });
   }
   return out;

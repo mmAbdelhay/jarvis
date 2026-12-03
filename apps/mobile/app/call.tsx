@@ -30,8 +30,13 @@ import {
   type CallScreenState,
   createCallStore,
   END_KEY,
+  filterCallHistory,
+  HISTORY_FILTERS,
+  type HistoryFilter,
   type IncomingCall,
+  isMissedCall,
   screenShareSupported,
+  talkTime,
 } from "@/lib/call-store";
 import { confirmTarget, trackSeen } from "@/lib/call-view";
 import { dayTime, elapsed } from "@/lib/collab-ui";
@@ -112,6 +117,7 @@ function CallScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ to?: string; kind?: string }>();
   const [dismissed, setDismissed] = useState<string | undefined>(undefined);
+  const [historyFilter, setHistoryFilter] = useState<HistoryFilter>("all");
   const now = useNow();
   // The store keeps no start times: the screen times from when it first saw a ring / connect.
   const [seen, setSeen] = useState<Record<string, number>>({});
@@ -289,7 +295,28 @@ function CallScreen() {
       ))}
 
       {view.history.length > 0 && <Text style={styles.label}>{t(language, "call.history")}</Text>}
-      {view.history.map((r) => (
+      {view.history.length > 0 && (
+        <View style={styles.filters} accessibilityRole="tablist">
+          {HISTORY_FILTERS.map((f) => {
+            const n = f === "missed" ? view.history.filter(isMissedCall).length : 0;
+            const label = t(language, `call.filter.${f}`) + (n > 0 ? ` (${n})` : "");
+            return (
+              <TouchableOpacity
+                key={f}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: historyFilter === f }}
+                style={[styles.filter, historyFilter === f && styles.filterOn]}
+                onPress={() => setHistoryFilter(f)}
+              >
+                <Text style={[styles.filterText, historyFilter === f && styles.filterTextOn]}>
+                  {label}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+      )}
+      {filterCallHistory(view.history, historyFilter).map((r) => (
         <View key={r.call} style={styles.line}>
           <Avatar login={r.peer} size={32} />
           <View style={styles.grow}>
@@ -304,9 +331,21 @@ function CallScreen() {
                 (r.outcome === "missed" || r.outcome === "declined") && styles.dangerText,
               ]}
             >
-              {`${dayTime(r.endedAt, now, language)} · ${t(language, END_KEY[r.outcome])}`}
+              {`${dayTime(r.endedAt, now, language)} · ${t(language, END_KEY[r.outcome])}${
+                talkTime(r) === "" ? "" : ` · ${talkTime(r)}`
+              }${r.screen === true ? ` · ${t(language, "call.screenShared")}` : ""}`}
             </Text>
           </View>
+          <Pill
+            label={t(language, "call.callBack")}
+            disabled={view.pending}
+            onPress={() => void store.start(r.peer, "audio")}
+          />
+          <Pill
+            label={t(language, "call.video")}
+            disabled={view.pending}
+            onPress={() => void store.start(r.peer, "video")}
+          />
         </View>
       ))}
     </ScrollView>
@@ -667,6 +706,16 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   line: { flexDirection: "row", alignItems: "center", gap: 10 },
+  filters: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
+  filter: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 15,
+    backgroundColor: theme.colors.surfaceAlt,
+  },
+  filterOn: { backgroundColor: theme.colors.primary },
+  filterText: { color: theme.colors.textMuted, fontFamily: theme.font.bold, fontSize: 12 },
+  filterTextOn: { color: theme.colors.background },
   grow: { flex: 1, minWidth: 0 },
   label: {
     color: theme.colors.textMuted,

@@ -33,6 +33,7 @@ import { hasOpenModal, onModalClosed } from "./collab-modal.js";
 import { type PeopleOutgoing, createOutgoing } from "./people-outgoing.js";
 import { type PeopleShares, createShares } from "./people-share.js";
 import { createThread } from "./people-thread.js";
+import { type PeopleCalls, createCalls } from "./people-calls.js";
 
 export type { PeopleApi, PeopleOpts } from "./people-shared.js";
 
@@ -73,6 +74,7 @@ export function mountPeopleView(
   let list!: ReturnType<typeof createList>;
   let thread!: ReturnType<typeof createThread>;
   let profile!: ReturnType<typeof createProfile>;
+  let calls!: PeopleCalls;
   const shell = el("div", "people-shell");
   const empty = el("div", "people-empty");
   empty.hidden = true;
@@ -98,6 +100,7 @@ export function mountPeopleView(
       s.profileError = undefined;
       delete s.holdRead;
       delete s.offlineCall;
+      if (s.tab === "calls") s.tab = next.kind === "group" ? "groups" : "chats";
       thread.setDraft(drafts.get(selKey(next)) ?? "");
       s.messages = [];
       s.transfers = [];
@@ -139,6 +142,11 @@ export function mountPeopleView(
       guard(api.chatList(), (v) => {
         s.convs = v;
       }),
+    showCalls(login) {
+      s.tab = "calls";
+      calls.showPeer(login);
+      render();
+    },
     fail(message, scope = "main") {
       if (scope === "profile") s.profileError = message;
       else s.error = message;
@@ -151,7 +159,11 @@ export function mountPeopleView(
   list = createList(ctx);
   thread = createThread(ctx);
   profile = createProfile(ctx);
-  shell.append(list.el, thread.el, profile.el);
+  calls = createCalls(ctx);
+  list.callsHost.append(calls.left);
+  calls.mid.hidden = true;
+  calls.right.hidden = true;
+  shell.append(list.el, thread.el, profile.el, calls.mid, calls.right);
   root.replaceChildren(shell, empty);
 
   const loadMeta = async (): Promise<void> => {
@@ -254,10 +266,21 @@ export function mountPeopleView(
       (sel.kind === "group"
         ? selectedConv(s) !== undefined
         : contactOf(s, sel.login) !== undefined);
-    shell.classList.toggle("people-shell--no-profile", !s.profileOpen || !has);
+    const onCalls = s.tab === "calls";
+    shell.classList.toggle("people-shell--calls", onCalls);
+    shell.classList.toggle("people-shell--no-profile", !onCalls && (!s.profileOpen || !has));
     list.render();
-    thread.render();
-    profile.render();
+    thread.el.hidden = onCalls;
+    calls.mid.hidden = !onCalls;
+    calls.right.hidden = !onCalls;
+    if (onCalls) {
+      profile.el.hidden = true;
+      calls.render();
+    } else {
+      calls.stop();
+      thread.render();
+      profile.render();
+    }
     afterRender();
   }
 
@@ -337,7 +360,7 @@ export function mountPeopleView(
   const viewingNow = (): string | undefined =>
     root.closest("[hidden]") === null ? selectedConv(s)?.id : undefined;
   const reportViewing = (): void => {
-    const conv = viewingNow() ?? null;
+    const conv = (s.tab === "calls" ? undefined : viewingNow()) ?? null;
     if (conv === reportedViewing) return;
     reportedViewing = conv;
     api.chatViewing?.({ conv }).catch(() => undefined);

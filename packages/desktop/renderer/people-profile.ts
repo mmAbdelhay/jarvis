@@ -228,6 +228,9 @@ export function createProfile(ctx: Ctx): { el: HTMLElement; render(): void } {
       );
       callsBox.append(row);
     }
+    if (mine.length > 0) {
+      callsBox.append(btn(T().seeAllCalls, () => ctx.showCalls(c.login), "people-link"));
+    }
     root.append(callsBox);
 
     const actions = el("div", "people-actions");

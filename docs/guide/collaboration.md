@@ -240,6 +240,23 @@ Busy: messages notify without sound (and not on your phone); calls still ring.
 Do not disturb: no message notifications or sounds, and calls do not ring
 (callers hear you are unavailable). Appear offline changes nothing here.
 
+### The Calls page
+
+**People → Calls** (the left column has **Chats · Calls · Groups**) is where
+calls live. On the left, type a name to call someone (voice or video), or use
+the big **Call** button for the person picked. Below that are your call
+devices: microphone (with a live level while testing), speaker and camera.
+The call window uses them. **Test sound** plays a short tone on the speaker and
+shows the microphone level for a few seconds; device names appear once Jarvis
+may use the microphone. In the middle is your call history by day, with
+**All · Missed · Incoming · Outgoing · Video**: who, in or out (missed in red),
+voice or video, "declined", "screen shared", the time and how long you talked.
+Hover a row for **Call back · Video · Message**. On the right, **Speed dial**
+keeps people you call often (on this computer) one click away. A contact's
+profile has **See all calls**, which opens this page with only their calls.
+The phone's call screen lists the same recent calls with the same filters and
+**Call back**.
+
 ### Calling someone who is offline
 
 The call buttons stay pressable. Pressing one tells you the person is offline
