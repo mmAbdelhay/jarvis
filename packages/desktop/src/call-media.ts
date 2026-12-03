@@ -100,7 +100,14 @@ export function createCallMedia<S extends CapturerSource>(deps: CallMediaDeps<S>
     },
     async sources() {
       // Listing first: on macOS that is what registers Jarvis under Screen Recording (and asks).
-      const all = (await deps.getSources()).slice(0, MAX_SOURCES);
+      let all: S[];
+      try {
+        all = (await deps.getSources()).slice(0, MAX_SOURCES);
+      } catch (error) {
+        // macOS refuses the listing outright without Screen Recording: say so, not "failed".
+        if (deps.platform !== "darwin") throw error;
+        all = [];
+      }
       if (deps.platform === "darwin" && (deps.screenAccess?.() ?? "granted") !== "granted") {
         listed = new Map();
         return { ok: false, reason: "screen-permission" };

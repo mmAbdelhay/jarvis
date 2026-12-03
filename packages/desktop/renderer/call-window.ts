@@ -196,7 +196,7 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
   const levels = new Map<string, LevelState>();
   const watchers = new Map<string, () => void>();
   /** Nodes that follow a level, registered by render() the way clocks are. */
-  let meters: { key: string; el: HTMLElement; kind: "bars" | "ring" }[] = [];
+  let meters: { key: string; el: HTMLElement; kind: "bars" | "ring" | "label" }[] = [];
   /** The looping tone now playing. */
   let tone: { kind: "ringtone" | "ringback"; stop: () => void } | undefined;
   /** The peers' <audio> elements live here, outside the re-rendered tree, so they never move. */
@@ -317,6 +317,8 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
       if (m.kind === "bars") {
         m.el.dataset["bars"] = String(muted ? 0 : meterBars(state.level));
         m.el.classList.toggle("call-meter--muted", muted);
+      } else if (m.kind === "label") {
+        m.el.hidden = muted || !state.speaking;
       } else {
         m.el.classList.toggle("call-speaking", !muted && state.speaking);
       }
@@ -718,6 +720,8 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
     if (disposed) return;
     switch (e.type) {
       case "update":
+        // A push carries no DND flag and DND may change elsewhere (the phone): re-read it.
+        readDnd();
         if (e.call.phase === "ended") forget(e.call.call);
         else views.set(e.call.call, e.call);
         render();
@@ -1007,6 +1011,13 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
     if (!opts.showVideo) t.append(avatar(login, { size: "lg" }));
     const name = el("span", "call-tile-label");
     name.append(el("bdi", undefined, label));
+    if (opts.level !== undefined) {
+      // Spelled out, not colour alone (design/collab/Calls.dc.html).
+      const words = el("span", "call-speaking-label", T.speaking);
+      words.hidden = isMuted(opts.level) || !levelOf(opts.level).speaking;
+      meters.push({ key: opts.level, el: words, kind: "label" });
+      name.append(words);
+    }
     if (opts.muted) {
       const m = icon("mic-off", 12);
       m.classList.add("call-muted-icon");
@@ -1374,6 +1385,16 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
   };
 
   const onUnload = (): void => hangup(false);
+  function readDnd(): void {
+    void api
+      .callStatus()
+      .then((s) => {
+        if (disposed || s.dnd === dnd) return;
+        dnd = s.dnd;
+        render();
+      })
+      .catch(noop);
+  }
   const onDnd = (e: Event): void => {
     dnd = (e as CustomEvent<boolean>).detail === true;
     render();

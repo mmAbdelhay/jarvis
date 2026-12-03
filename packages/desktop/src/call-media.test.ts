@@ -151,6 +151,13 @@ describe("screen-share picker", () => {
     expect(media.pick("screen:1")).toBe(false);
     const fresh = setup("darwin", [source("screen:1")], "not-determined");
     expect(await fresh.media.sources()).toEqual({ ok: false, reason: "screen-permission" });
+    // A listing that throws for want of the permission still says where to allow it.
+    const thrown = setup("darwin", [], "denied");
+    vi.mocked(thrown.deps.getSources).mockRejectedValueOnce(new Error("refused"));
+    expect(await thrown.media.sources()).toEqual({ ok: false, reason: "screen-permission" });
+    const linux = setup("linux", []);
+    vi.mocked(linux.deps.getSources).mockRejectedValueOnce(new Error("portal"));
+    await expect(linux.media.sources()).rejects.toThrow("portal");
   });
 
   it("ignores the macOS status elsewhere, and reports an empty list (a cancelled portal)", async () => {

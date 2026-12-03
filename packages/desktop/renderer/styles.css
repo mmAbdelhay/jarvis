@@ -5689,6 +5689,8 @@ textarea.collab-control { resize: vertical; }
 .call-meter--pill .call-meter-bar:nth-child(4) { height: 12px; }
 .call-tile.call-speaking { box-shadow: inset 0 0 0 2px var(--good); animation: call-speak 1.2s ease-in-out infinite; }
 @keyframes call-speak { 50% { box-shadow: inset 0 0 0 3px color-mix(in srgb, var(--good) 70%, transparent); } }
+.call-speaking-label { color: var(--good); font-size: 11px; font-weight: 600; }
+.call-speaking-label[hidden] { display: none; }
 .call-pill-avatars .collab-av.call-speaking { box-shadow: 0 0 0 2px var(--good); }
 .call-pill-off { opacity: 0.55; }
 @media (prefers-reduced-motion: reduce) { .call-ring, .call-tile.call-speaking { animation: none; } .call-meter-bar { transition: none; } }

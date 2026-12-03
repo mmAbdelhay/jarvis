@@ -1288,9 +1288,13 @@ describe("mic meter and speaking ring", () => {
     const myTile = () => t.root.querySelector<HTMLElement>(".call-tile")!;
     expect(meter().getAttribute("aria-label")).toBe("Microphone level");
     expect(meter().dataset["bars"]).toBe("0");
+    const words = () => myTile().querySelector<HTMLElement>(".call-speaking-label")!;
+    expect(words().hidden).toBe(true);
     mine.level(0.5);
     expect(meter().dataset["bars"]).toBe("4");
     expect(myTile().classList.contains("call-speaking")).toBe(true);
+    expect(words().hidden).toBe(false);
+    expect(words().textContent).toBe("speaking");
     t.click("Mute");
     expect(meter().classList.contains("call-meter--muted")).toBe(true);
     expect(meter().dataset["bars"]).toBe("0");
@@ -1447,6 +1451,17 @@ describe("ringtone, ringback and the end cue", () => {
     expect(a.playing()).toEqual(["ringtone"]);
     document.dispatchEvent(new CustomEvent("jarvis:dnd", { detail: true }));
     expect(a.playing()).toEqual([]);
+  });
+
+  it("re-reads Do Not Disturb on a call push (it may have changed on the phone)", async () => {
+    const a = fakeAudio();
+    const t = setupWith({ dnd: true, calls: [], history: [] }, { audio: a.audio });
+    await flush();
+    t.api.callStatus.mockResolvedValue({ dnd: false, calls: [], history: [] });
+    t.emit({ type: "update", call: view() });
+    expect(a.playing()).toEqual([]);
+    await flush();
+    expect(a.playing()).toEqual(["ringtone"]);
   });
 
   it("plays the ringback while my call rings out, until someone answers", async () => {
