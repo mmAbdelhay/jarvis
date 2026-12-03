@@ -540,6 +540,15 @@ in the sender's `collab.db` outbox until both are online. What is checked:
 - **Display**: every message text, login, group title and file name is
   untrusted. The desktop panel renders them with `textContent` only. The phone
   renders them in `<Text>`. Both strip bidi, invisible and control characters.
+  Since beta 2 a message is a small Markdown-like markup (bold, italic,
+  underline, strike, code, code blocks, quotes, lists, links, `@mentions`). The
+  desktop parses it into a tree capped in depth (4) and size (2000 nodes) and
+  builds every node with `createElement` and `textContent`: peer text never
+  reaches `innerHTML` or any attribute but a link's `href`, and an `href` is
+  kept only for `http:`/`https:` without credentials (`javascript:`, `data:`,
+  `file:` and the rest stay plain text). A click on a link never navigates the
+  window: it goes through `plans:openLink`, which checks the URL again before
+  `shell.openExternal`. The phone shows the markup as plain text.
   Desktop notifications and phone pushes say only "@login sent you a message"
   or "@login wants to send you a file", never the text or the file name.
 - **Files**: an offer (`file-offer`: name, size, sha256) writes nothing. The
@@ -552,6 +561,61 @@ in the sender's `collab.db` outbox until both are online. What is checked:
   `_.._.ssh_authorized_keys`. `Downloads/Jarvis` and `<login>` are created
   `0700`. A `<login>` folder that is a symlink, or that resolves anywhere else,
   is refused.
+- **Reactions, edits, deletes, pins (beta 2)**: each is an `op` frame on the
+  `chat` label, signed by the author's device key over `jarvis-chat-op-v1`,
+  the conversation, the op id, its time, the kind, the target message and the
+  value. It is accepted only from the contact at the other end of the link,
+  only when `from` is that contact and a member of the conversation, only for
+  a message this side has, and only when the signature verifies. Only the
+  author of a message may edit or delete it (any member may react or pin). A
+  reaction is one emoji of at most 32 bytes (pictographs, flags, keycaps,
+  skin tones and joiners only); an edit is at most 16 KiB. State is last
+  writer wins by the author's time, so a replay changes nothing; a delete is a
+  tombstone (text emptied, its reactions and pin dropped) that no later op
+  undoes. The receiver answers `op-ack`; an op naming a message it does not
+  have yet is not acked, so it comes again after the message. A peer older
+  than beta 2 drops unknown frame types without answering; such ops stay in
+  the sender's outbox until it expires (7 days).
+- **Threads (beta 2)**: a reply carries its first message's id in `thread`,
+  signed apart (`jarvis-chat-thread-v1`, the conversation, the reply's id and
+  the parent id), so the B1 message signature and older peers are unchanged.
+  A reply whose thread signature does not verify is dropped.
+- **Typing (beta 2)**: a `typing` frame (the conversation id only) is sent at
+  most every 3 seconds, only on a link that is already open, never queued or
+  stored, and shown only for a member of that conversation. It counts toward
+  the 200 frames a minute.
+- **Mentions (beta 2)**: a new message whose text mentions your login (outside
+  code) notifies "@login mentioned you", never the text.
+- **Send later (beta 2)**: scheduled messages are kept in this laptop's
+  `collab.db` (`scheduled`), unsigned until they are sent: at their time, or
+  when the contact's presence shows online. Nothing about them leaves the
+  laptop before that.
+- **GIFs (beta 2)**: search and GIF images are fetched by the core (the
+  Electron main process or the background daemon), never by the window, whose
+  CSP stays `img-src 'self' data:`. A search goes to `api.giphy.com` with the
+  user's own key (`collab.giphyKey`, never handed back to the window: it only
+  learns whether one is set) and the words typed. An image is fetched only
+  from `media.giphy.com` or `media0`–`media9.giphy.com` over https without
+  credentials or a port, redirects re-checked against the same rule, with an
+  8 s timeout, an 8 MiB cap and GIF/WebP only (never SVG), and handed to the
+  window as a `data:` URL. A GIF in a message is the line
+  `[GIF <w>x<h>] <https URL>`; a URL on any other host is shown as text and
+  never fetched. Privacy: GIPHY sees the user's IP address, searches and the
+  GIFs viewed, and the receiver's Jarvis fetches a sent GIF from GIPHY too.
+  Message text never goes to GIPHY.
+- **Voice messages and video clips (beta 2)**: recorded in the window with
+  `MediaRecorder` after a click arms the microphone (and camera) for one
+  `getUserMedia` within 15 seconds (`chat:armClip`, the same one-grant arm as
+  a call's, macOS asking for access). A clip is at most 5 minutes (voice) or
+  2 minutes (video) and 11 MiB; the window hands the bytes to the core
+  (`files:offerClip`, desktop-only), which checks the WebM header, writes them
+  `0600` under `~/.config/jarvis/chat-clips/` (`0700`) with a name it
+  generates, and offers that file like any other: the receiver accepts it
+  first, and the usual file checks apply. The inline player gets a clip's
+  bytes from the core (`files:media`) only for a transfer named like a clip,
+  WebM, at most 11 MiB, and (incoming) fully received and hash-checked. The
+  window plays it from a `blob:` URL: the CSP adds `media-src blob:` and
+  nothing else.
 - **Choosing a file to send**: only the laptop's own file picker chooses it. The
   picker runs in the main process and gives the window an opaque, single-use
   handle that lasts 10 minutes. It never gives a path. Only the window that
@@ -670,7 +734,11 @@ these collaboration channels are open to it:
   line never holds the text). Plus the pushed `chat:update`, a refetch hint
   carrying only a conversation id. Creating a group (`chat:createGroup`) and
   offering a file (`files:offer`, which takes a path on the laptop) stay on the
-  laptop.
+  laptop. So do the beta 2 channels (`chat:react`, `chat:edit`,
+  `chat:delete`, `chat:pin`, `chat:typing`, `chat:markUnread`,
+  `chat:schedule`, `chat:scheduled`, `chat:cancelScheduled`, the GIF channels,
+  `collab:setGiphyKey`, `files:offerClip`, `files:media`, `chat:armClip`) and
+  the `chat:typingUpdate` push. `chat:send` takes an optional `thread`.
 - **Working together**: `work:cards`, `work:body` and `work:viewing` (read,
   rate-limited, never audited), the pushed `work:update` (light: no message,
   reply or diff bodies, which are fetched one card at a time with
