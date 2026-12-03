@@ -53,7 +53,12 @@ import { createFileHandles, rendererArgs } from "./file-handles.js";
 import { coeditExtensionPath, partylineBundlePath, relayWorkerPath } from "./partyline-bundle.js";
 import { createPowerBlocker } from "./keep-awake.js";
 import { createElectronScreenshots } from "./electron-screenshot.js";
-import { avatarTestOrigin, avatarUrlForLogin, createAvatarCache } from "./collab-avatar.js";
+import {
+  avatarTestOrigin,
+  avatarUrlForLogin,
+  createAvatarCache,
+  photoAllowed,
+} from "./collab-avatar.js";
 import {
   countRunning,
   createUpdater,
@@ -989,7 +994,20 @@ app.whenReady().then(async () => {
           ? avatars.get(status.avatarUrl)
           : undefined;
       },
+      // Only the signed-in login and active contacts (collab-avatar.ts photoAllowed), checked
+      // here against the core's own lists, never against what the window passed.
       avatarFor: async (login) => {
+        const status = (await client.invoke("collab:status", [])) as {
+          state?: unknown;
+          login?: unknown;
+        };
+        if (status.state !== "signed-in") return undefined;
+        const self = typeof status.login === "string" ? status.login : undefined;
+        const contacts = (await client.invoke("collab:contacts", [])) as {
+          login: string;
+          state: string;
+        }[];
+        if (!photoAllowed(login, self, Array.isArray(contacts) ? contacts : [])) return undefined;
         const url = avatarUrlForLogin(login);
         return url === undefined ? undefined : avatars.get(url);
       },

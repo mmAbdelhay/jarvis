@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  photoAllowed,
   MAX_AVATAR_BYTES,
   avatarRequestUrl,
   avatarTestOrigin,
@@ -85,6 +86,24 @@ describe("avatarUrlForLogin", () => {
     // Cached: the second ask is answered from memory.
     expect(await cache.get(url)).toBe(PNG_DATA);
     expect(fetch).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("photoAllowed", () => {
+  const contacts = [
+    { login: "bob", state: "active" },
+    { login: "eve", state: "pending-incoming" },
+    { login: "mal", state: "blocked" },
+  ];
+  it("allows the signed-in login and active contacts only", () => {
+    expect(photoAllowed("me", "me", contacts)).toBe(true);
+    expect(photoAllowed("@Bob", "me", contacts)).toBe(true);
+    expect(photoAllowed("eve", "me", contacts)).toBe(false);
+    expect(photoAllowed("mal", "me", contacts)).toBe(false);
+    expect(photoAllowed("stranger", "me", contacts)).toBe(false);
+    expect(photoAllowed("me", undefined, contacts)).toBe(false);
+    expect(photoAllowed("../x", "me", contacts)).toBe(false);
+    expect(photoAllowed(5, "me", contacts)).toBe(false);
   });
 });
 

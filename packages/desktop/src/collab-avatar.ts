@@ -71,6 +71,23 @@ export function avatarUrlForLogin(login: unknown): string | undefined {
   return `https://${AVATAR_HOSTS[0]}/${bare.toLowerCase()}`;
 }
 
+/**
+ * Whose photo main may fetch: the signed-in login, and active contacts, nobody else. A name a
+ * peer supplied (a room member, a co-edit participant, a pending request) shows initials until
+ * that person is an active contact, so no one can make this laptop fetch arbitrary logins.
+ */
+export function photoAllowed(
+  login: unknown,
+  self: string | undefined,
+  contacts: readonly { login: string; state: string }[],
+): boolean {
+  if (typeof login !== "string") return false;
+  const bare = (login.startsWith("@") ? login.slice(1) : login).toLowerCase();
+  if (!GITHUB_LOGIN.test(bare)) return false;
+  if (self !== undefined && bare === self.toLowerCase()) return true;
+  return contacts.some((c) => c.state === "active" && c.login.toLowerCase() === bare);
+}
+
 /** The URL to request for `raw`, or undefined if it is not one we may fetch. */
 export function avatarRequestUrl(raw: string, testOrigin?: string): string | undefined {
   let url: URL;
