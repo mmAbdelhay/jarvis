@@ -99,6 +99,7 @@ import type {
 } from "./core/collab-chat.js";
 import type { ClipKind, TransferView } from "./core/collab-files.js";
 import type { GifSearchResult } from "./core/giphy.js";
+import type { CollabAlert } from "./core/collab-alerts.js";
 import type { BindChoice, OwnerStatus, RemoteStatus, SetOwnerPasswordResult } from "@jarvis/remote";
 import type {
   AttachUploadResult,
@@ -228,6 +229,13 @@ export type IpcChannels = {
   "chat:update": ChatUpdate;
   // Beta 2: "@login is typing" in a conversation; ephemeral, this laptop's window only.
   "chat:typingUpdate": ChatTyping;
+  // Beta 5: a collaboration alert for this laptop's app (main shows it natively, the window
+  // sounds it). Never forwarded to phones (they get their own push).
+  "collab:alert": CollabAlert;
+  // Main → window: a notification was clicked; open that conversation (or person).
+  "chat:openTarget": { conv?: string; login?: string };
+  // Main → window: Accept or Decline pressed on an incoming call's notification.
+  "call:notificationAction": { call: string; action: "accept" | "decline" };
   "turn:new": Turn;
   "voice:listening": boolean;
   "voice:speaking": boolean;
@@ -1447,9 +1455,22 @@ export type RendererApi = {
   chatGifSearch(input: { query: string; offset?: number }): Promise<GifSearchResult>;
   /** A GIF on GIPHY's media hosts as a data: URL (the core fetches it); undefined otherwise. */
   chatGifMedia(input: { url: string }): Promise<string | undefined>;
-  /** Settings → Collaboration → Chat: "Show message previews in notifications". */
-  chatPrefs(): Promise<{ previews: boolean }>;
-  chatSetPrefs(input: { previews: boolean }): Promise<{ ok: boolean; previews: boolean }>;
+  /** Settings → Collaboration → Chat: "Show message previews in notifications" and
+   *  "Notification sounds". */
+  chatPrefs(): Promise<{ previews: boolean; sounds: boolean }>;
+  chatSetPrefs(input: {
+    previews?: boolean;
+    sounds?: boolean;
+  }): Promise<{ ok: boolean; previews: boolean; sounds: boolean }>;
+  /** Beta 5: calling a contact who is offline queues a "missed call" notice for them. */
+  chatOfflineCall(input: { to: string; kind: "audio" | "video" }): Promise<{ id: string }>;
+  /** "Notify me when @login is online" (one time), or cancel it. */
+  collabNotifyOnline(input: { login: string; on: boolean }): Promise<{ on: boolean }>;
+  /** Desktop-only (main): the conversation this window shows now (or none), so a message alert
+   *  for it is skipped while the window has focus. */
+  chatViewing(input: { conv: string | null }): Promise<void>;
+  /** Desktop-only (main): sends a test notification; false when this system has none. */
+  collabTestNotification(): Promise<{ supported: boolean }>;
   /** Settings → Collaboration: saves collab.giphyKey (null clears it). */
   collabSetGiphyKey(input: { key: string | null }): Promise<{ ok: boolean; configured: boolean }>;
   /** A recorded voice message or video clip (WebM, base64): written by the core to its own
@@ -1476,6 +1497,9 @@ export type RendererApi = {
   filesList(input?: { conv?: string }): Promise<TransferView[]>;
   onChat(cb: (update: ChatUpdate) => void): void;
   onChatTyping(cb: (update: ChatTyping) => void): void;
+  onCollabAlert(cb: (alert: CollabAlert) => void): void;
+  onChatOpen(cb: (target: { conv?: string; login?: string }) => void): void;
+  onCallNotificationAction(cb: (a: { call: string; action: "accept" | "decline" }) => void): void;
   /** Registers this device's Expo push token — remote-legal, and acts only
    *  on the calling device: the laptop never learns any device id but the
    *  authenticated one, whatever this call's own arguments carry. */

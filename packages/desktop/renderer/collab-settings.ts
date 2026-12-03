@@ -59,7 +59,16 @@ type Api = Pick<
   | "restartApp"
 > &
   // Beta 2: the chat's GIPHY key (optional so older test doubles stay valid).
-  Partial<Pick<RendererApi, "chatGifStatus" | "collabSetGiphyKey" | "chatPrefs" | "chatSetPrefs">>;
+  Partial<
+    Pick<
+      RendererApi,
+      | "chatGifStatus"
+      | "collabSetGiphyKey"
+      | "chatPrefs"
+      | "chatSetPrefs"
+      | "collabTestNotification"
+    >
+  >;
 
 /** Where the header's People and Workspace links go (showView, injected for tests). */
 export type CollabSettingsNav = { openView(name: "people" | "workspace"): void };
@@ -789,44 +798,87 @@ export function renderCollabSettings(
   giphyInput.addEventListener("keydown", (e) => {
     if (e.key === "Enter") saveGiphy(giphyInput.value);
   });
-  // "Show message previews in notifications" (collab.messagePreviews, default on).
-  const previewRow = el("div", "cs-toggle-row");
-  const previewText = el("div", "cs-grow");
-  const previewTitle = el("div", "cs-t", T.previewsTitle);
-  previewTitle.id = "cs-previews-t";
-  previewText.append(previewTitle, el("div", "cs-td", T.previewsDesc));
-  const previewSwitch = el("button", "cs-switch");
-  previewSwitch.type = "button";
-  previewSwitch.id = "cs-previews";
-  previewSwitch.setAttribute("role", "switch");
-  previewSwitch.setAttribute("aria-labelledby", "cs-previews-t");
-  let previewsOn = true;
-  const drawPreviews = (): void => previewSwitch.setAttribute("aria-checked", String(previewsOn));
-  previewSwitch.addEventListener("click", () => {
-    const next = !previewsOn;
-    previewsOn = next;
-    drawPreviews();
-    api.chatSetPrefs?.({ previews: next }).then(
-      (r) => {
-        previewsOn = r.previews;
-        drawPreviews();
-      },
-      () => {
-        previewsOn = !next;
-        drawPreviews();
-      },
-    );
-  });
-  previewRow.append(previewText, previewSwitch);
-  drawPreviews();
+  // Notification preferences (collab.messagePreviews, collab.notificationSounds; both on by
+  // default) and a test notification.
+  const prefs = { previews: true, sounds: true };
+  const prefSwitches: Record<"previews" | "sounds", HTMLButtonElement> = {
+    previews: el("button", "cs-switch"),
+    sounds: el("button", "cs-switch"),
+  };
+  const drawPrefs = (): void => {
+    for (const k of ["previews", "sounds"] as const) {
+      prefSwitches[k].setAttribute("aria-checked", String(prefs[k]));
+    }
+  };
+  const prefRow = (k: "previews" | "sounds", title: string, desc: string): HTMLElement => {
+    const row = el("div", "cs-toggle-row");
+    const text = el("div", "cs-grow");
+    const t = el("div", "cs-t", title);
+    t.id = `cs-${k}-t`;
+    text.append(t, el("div", "cs-td", desc));
+    const sw = prefSwitches[k];
+    sw.type = "button";
+    sw.id = `cs-${k}`;
+    sw.setAttribute("role", "switch");
+    sw.setAttribute("aria-labelledby", t.id);
+    sw.addEventListener("click", () => {
+      const next = !prefs[k];
+      prefs[k] = next;
+      drawPrefs();
+      api.chatSetPrefs?.({ [k]: next }).then(
+        (r) => {
+          prefs.previews = r.previews;
+          prefs.sounds = r.sounds;
+          drawPrefs();
+        },
+        () => {
+          prefs[k] = !next;
+          drawPrefs();
+        },
+      );
+    });
+    row.append(text, sw);
+    return row;
+  };
+  const previewRow = prefRow("previews", T.previewsTitle, T.previewsDesc);
+  const soundsRow = prefRow("sounds", T.soundsTitle, T.soundsDesc);
+  drawPrefs();
   api.chatPrefs?.().then(
     (r) => {
-      previewsOn = r.previews;
-      drawPreviews();
+      prefs.previews = r.previews;
+      prefs.sounds = r.sounds;
+      drawPrefs();
     },
     () => undefined,
   );
-  chatCard.body.append(previewRow, giphyRow, giphyMsg);
+  const testRow = el("div", "cs-toggle-row");
+  const testText = el("div", "cs-grow");
+  const testNote = el("div", "cs-td", T.testNote);
+  testNote.setAttribute("aria-live", "polite");
+  testText.append(el("div", "cs-t", T.testTitle), testNote);
+  const testBtn = btn(
+    T.testButton,
+    () => {
+      api.collabTestNotification?.().then(
+        (r) => {
+          testNote.textContent = r.supported ? T.testSent : T.testUnsupported;
+        },
+        () => {
+          testNote.textContent = T.testUnsupported;
+        },
+      );
+    },
+    " cs-btn--ghost",
+    { id: "cs-test-notification" },
+  );
+  testRow.append(testText, testBtn);
+  chatCard.body.append(
+    previewRow,
+    soundsRow,
+    ...(api.collabTestNotification === undefined ? [] : [testRow]),
+    giphyRow,
+    giphyMsg,
+  );
   drawGiphy();
   api.chatGifStatus?.().then(
     (r) => {

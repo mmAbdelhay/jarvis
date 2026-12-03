@@ -2044,6 +2044,7 @@ describe("dispatch table: collab", () => {
       scheduledList: vi.fn(() => []),
       cancelScheduled: vi.fn(),
       tick: vi.fn(async () => undefined),
+      offlineCall: vi.fn(async () => ({ id: "i" })),
     });
     const files = () => ({
       onFrame: vi.fn(),
@@ -2127,6 +2128,30 @@ describe("dispatch table: collab", () => {
       ] as const) {
         await expect(call(table, ch, bad)).rejects.toThrow();
       }
+    });
+
+    it("beta 5: offline calls and notification preferences check their shapes", async () => {
+      const c = chat();
+      const prefs = {
+        previews: vi.fn(() => true),
+        sounds: vi.fn(() => false),
+        set: vi.fn(async () => true),
+      };
+      const notifyOnline = vi.fn(() => true);
+      const table = createDispatchTable(
+        fakeDeps({ peopleChat: c, chatPrefs: prefs, notifyOnline }),
+      );
+      await call(table, "chat:offlineCall", { to: "bob", kind: "video" });
+      expect(c.offlineCall).toHaveBeenCalledWith({ to: "bob", kind: "video" });
+      await expect(call(table, "chat:offlineCall", { to: "bob", kind: "phone" })).rejects.toThrow();
+      expect(await call(table, "chat:prefs")).toEqual({ previews: true, sounds: false });
+      await call(table, "chat:setPrefs", { sounds: true });
+      expect(prefs.set).toHaveBeenCalledWith({ sounds: true });
+      await expect(call(table, "chat:setPrefs", { sounds: "yes" })).rejects.toThrow();
+      expect(await call(table, "collab:notifyOnline", { login: "bob", on: true })).toEqual({
+        on: true,
+      });
+      await expect(call(table, "collab:notifyOnline", { login: "bob" })).rejects.toThrow();
     });
 
     it("chat:createGroup takes up to 4 logins and an optional string title", async () => {

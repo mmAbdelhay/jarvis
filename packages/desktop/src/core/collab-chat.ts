@@ -18,6 +18,7 @@ import {
   chatOpSigData,
   chatThreadSigData,
   isReactionEmoji,
+  MAX_CLOCK_SKEW_MS,
   MAX_GROUP_MEMBERS,
   MAX_TEXT_BYTES,
   mentionsOf,
@@ -30,6 +31,7 @@ import {
   validThreadParent,
 } from "@jarvis/core";
 import {
+  CALL_HISTORY_MAX,
   type ChatMessageRow,
   type CollabStore,
   type ConversationRow,
@@ -111,7 +113,7 @@ export type ScheduledView = {
 };
 
 /** What a chat notification may show beside the login: the contact's name, and a preview. */
-export type NotifyInfo = { name?: string; preview: string };
+export type NotifyInfo = { name?: string; preview: string; conv?: string };
 
 /** "@from is typing" in `conv` (ephemeral, never stored). */
 export type ChatTyping = { conv: string; from: string };
@@ -136,6 +138,9 @@ export type ChatDeps = {
   notifyMention?(displayLogin: string, info?: NotifyInfo): void;
   /** A member is typing (pushed to clients; never stored). */
   typing?(update: ChatTyping): void;
+  /** A missed call from a contact arrived (queued while we were offline): it is already in the
+   *  call history; tell the windows and notify. */
+  missedCall?(from: Contact, at: number, kind: "audio" | "video"): void;
   /** True while we "Appear offline": no typing frames go out (receipts still do). */
   appearOffline?(): boolean;
   /** True while that contact is online ("send when online"). */
@@ -184,6 +189,9 @@ export type ChatService = {
   cancelScheduled(input: { sid: string }): void;
   /** Sends the scheduled messages that are due (compose runs it on a timer). */
   tick(): Promise<void>;
+  /** A call to a contact who is offline: a signed "missed call" notice queued in the outbox,
+   *  shown in their call history when they are back. Ours records it as unanswered. */
+  offlineCall(input: { to: string; kind: "audio" | "video" }): Promise<{ id: string }>;
   createGroup(input: { members: string[]; title?: string }): Promise<{ conv: string }>;
   /** Sets the file-frame handler (collab-files), wired after both exist. */
   setFiles(files: ChatFileHandler): void;
@@ -216,6 +224,10 @@ const ID_RE = /^[A-Za-z0-9_-]{22}$/;
 /** Ids live in two disjoint spaces: a 1:1 id starts with "d" (derived from the two logins), a
  *  group id with "g" (random). A group can therefore never take over a 1:1 conversation's id. */
 const GROUP_ID_RE = /^g[A-Za-z0-9_-]{21}$/;
+
+/** A call placed while the contact was offline, delivered when they are back (beta 5). */
+export const missedSigData = (id: string, to: string, at: number, kind: string): string =>
+  `jarvis-missed-call-v1\n${id}\n${to}\n${at}\n${kind}`;
 
 export const chatSigData = (conv: string, id: string, at: number, text: string): string =>
   `jarvis-chat-v1\n${conv}\n${id}\n${at}\n${text}`;
@@ -390,6 +402,14 @@ export function createChatService(deps: ChatDeps): ChatService {
         return;
       case "typing":
         return onTyping(from, self, msg);
+      case "missed":
+        return onMissed(link, from, self, msg, await keyOf(from));
+      case "missed-ack":
+        if (typeof msg.id === "string" && ID_RE.test(msg.id)) {
+          const id = msg.id;
+          deps.outbox.drop(from.mbox, "chat:missed", (p) => parseFrame(p)?.id === id);
+        }
+        return;
       default:
         if (typeof msg.t === "string" && msg.t.startsWith("file-")) files?.onFrame(link, from, msg);
     }
@@ -470,6 +490,7 @@ export function createChatService(deps: ChatDeps): ChatService {
     const info: NotifyInfo = {
       ...(from.name === undefined ? {} : { name: from.name }),
       preview: chatPreview(m.text),
+      conv: m.conv,
     };
     const recent = (mentionTimes.get(from.login) ?? []).filter((t) => now - t < MENTION_WINDOW_MS);
     if (mentionsOf(m.text).includes(self) && recent.length < MENTION_NOTIFY_MAX) {
@@ -559,6 +580,43 @@ export function createChatService(deps: ChatDeps): ChatService {
     const changed = overReactionCap(o) ? false : applyOp(o);
     ack();
     if (changed) deps.push({ conv: o.conv });
+  }
+
+  function onMissed(
+    link: PeerLink,
+    from: Contact,
+    self: string,
+    msg: Record<string, unknown>,
+    key: string | undefined,
+  ): void {
+    const { id, to, at, kind, sig } = msg;
+    if (typeof msg.from !== "string" || normalizeLogin(msg.from) !== from.login) return;
+    if (typeof id !== "string" || !ID_RE.test(id)) return;
+    if (typeof to !== "string" || normalizeLogin(to) !== self) return;
+    if (typeof at !== "number" || !Number.isSafeInteger(at) || at < 0) return;
+    if (at > deps.now() + MAX_CLOCK_SKEW_MS) return;
+    if (kind !== "audio" && kind !== "video") return;
+    if (typeof sig !== "string" || !key || !verifySsh(key, missedSigData(id, to, at, kind), sig)) {
+      logLimited(`sig:${from.login}`, `collab chat: dropped a missed call from ${from.login}`);
+      return;
+    }
+    sendLive(link, { t: "missed-ack", id });
+    // Stored once: a repeat (our ack was lost) changes nothing and notifies nobody.
+    if (store.callHistory(CALL_HISTORY_MAX).some((r) => r.call === id && r.caller === from.login)) {
+      return;
+    }
+    store.putCallHistory({
+      call: id,
+      caller: from.login,
+      direction: "in",
+      peer: from.login,
+      members: [from.login, self].sort().join(","),
+      kind,
+      outcome: "missed",
+      startedAt: at,
+      endedAt: at,
+    });
+    deps.missedCall?.(from, at, kind);
   }
 
   function onTyping(from: Contact, self: string, msg: Record<string, unknown>): void {
@@ -1016,6 +1074,35 @@ export function createChatService(deps: ChatDeps): ChatService {
       });
       deps.push({ conv: conv.id });
       return { sid, conv: conv.id };
+    },
+
+    async offlineCall({ to, kind }) {
+      const self = requireSelf();
+      const other = normalizeLogin(to);
+      const contact = activeContact(other);
+      if (other === self || !contact) throw new Error("Not a contact");
+      if (kind !== "audio" && kind !== "video") throw new Error("Unknown call kind");
+      const key = await deps.key();
+      const id = randomId();
+      const at = deps.now();
+      const sig = key.sign(missedSigData(id, other, at, kind));
+      store.putCallHistory({
+        call: id,
+        caller: self,
+        direction: "out",
+        peer: other,
+        members: [other, self].sort().join(","),
+        kind,
+        outcome: "no-answer",
+        startedAt: at,
+        endedAt: at,
+      });
+      deps.outbox.enqueue(
+        contact.mbox,
+        "chat:missed",
+        JSON.stringify({ t: "missed", id, from: self, to: other, at, kind, sig }),
+      );
+      return { id };
     },
 
     scheduledList({ conv }) {

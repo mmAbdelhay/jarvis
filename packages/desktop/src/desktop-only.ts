@@ -54,6 +54,8 @@ export const ELECTRON_BOUND_CHANNELS: readonly (ElectronBoundChannel & DesktopOn
   "background:stopNow",
   "call:armMedia",
   "chat:armClip",
+  "chat:viewing",
+  "collab:testNotification",
   "call:screenSources",
   "call:pickScreen",
   "machine:show",
@@ -165,6 +167,8 @@ export type DesktopOnlyDeps = {
     sources(): Promise<ScreenSources>;
     pick(id: string): boolean;
   };
+  /** Beta 5: native collaboration alerts (desktop-alerts.ts). */
+  alerts?: { setViewing(conv: string | undefined): void; test(): boolean };
   /** Beta 2: the microphone/camera arm for a chat voice message or video clip. */
   clipMedia?: { arm(kinds: MediaKinds): Promise<boolean> };
   /** Tailnet machines: other machines' web clients over this window
@@ -411,6 +415,13 @@ export function registerDesktopOnly(deps: DesktopOnlyDeps): void {
     if (audio !== true || typeof video !== "boolean") return false;
     return deps.clipMedia.arm({ audio, video });
   });
+  // Beta 5: which conversation this window shows (a message alert for it is skipped while the
+  // window has focus), and Settings' "Send a test notification".
+  deps.handle("chat:viewing", (_event, input) => {
+    const conv = (input as { conv?: unknown } | null | undefined)?.conv;
+    deps.alerts?.setViewing(typeof conv === "string" && conv.length <= 64 ? conv : undefined);
+  });
+  deps.handle("collab:testNotification", () => ({ supported: deps.alerts?.test() ?? false }));
   deps.handle("call:screenSources", () => deps.callMedia.sources());
   deps.handle("call:pickScreen", (_event, input) => {
     const id = (input as { id?: unknown } | null | undefined)?.id;

@@ -82,6 +82,9 @@ function build(over: Record<string, unknown> = {}) {
     filesOfferClip: vi.fn(async () => ({ xfers: [] })),
     filesMedia: vi.fn(async () => undefined),
     plansOpenLink: vi.fn(async () => undefined),
+    chatOfflineCall: vi.fn(async () => ({ id: "x" })),
+    collabNotifyOnline: vi.fn(async () => ({ on: true })),
+    chatViewing: vi.fn(async () => undefined),
     onChatTyping: vi.fn((cb: (u?: unknown) => void) => {
       handlers.typing = cb;
     }),
@@ -326,18 +329,28 @@ describe("people view", () => {
     }
   });
 
-  it("disables the call buttons for an offline contact", async () => {
+  it("an offline contact's call buttons leave a missed call, with a one-time online alert", async () => {
     const { root, api, opts } = build();
     await flush();
     rowFor(root, "@sara").click();
     await flush();
-    expect(byLabel(root, "Voice call").disabled).toBe(true);
-    expect(byLabel(root, "Video call").disabled).toBe(true);
+    const offVoice = byLabel(root, "Voice call");
+    expect(offVoice.disabled).toBe(false);
     expect(root.querySelector(".people-note--bar")?.textContent).toContain("offline");
+    offVoice.click();
+    await flush();
+    expect(api.chatOfflineCall).toHaveBeenCalledWith({ to: "sara", kind: "audio" });
+    expect(opts.startCall).not.toHaveBeenCalled();
+    const notice = root.querySelector(".chat-offline-call") as HTMLElement;
+    expect(notice.textContent).toContain("is offline. They'll see a missed call from you");
+    byLabel(notice, "Notify me when").click();
+    await flush();
+    expect(api.collabNotifyOnline).toHaveBeenCalledWith({ login: "sara", on: true });
+    expect(root.querySelector(".chat-offline-call")?.textContent).toContain("We'll tell you when");
     rowFor(root, "Bob Test").click();
     await flush();
+    expect(root.querySelector(".chat-offline-call")).toBeNull();
     const voice = byLabel(root, "Voice call");
-    expect(voice.disabled).toBe(false);
     voice.click();
     expect(opts.startCall).toHaveBeenCalledWith(["bob"], "audio");
     expect(api.callStart).not.toHaveBeenCalled();
@@ -1496,5 +1509,32 @@ describe("people chat: bubbles (beta 5)", () => {
     );
     await flush();
     expect(api.chatSend).toHaveBeenLastCalledWith({ conv: "d1", text: "on 🔥 👍" });
+  });
+});
+
+describe("people chat: notifications target (beta 5)", () => {
+  it("tells main which conversation is in sight, and opens one a notification names", async () => {
+    const { root, api } = build();
+    await flush();
+    const view = mountPeopleView(
+      document.getElementById("people-root") as HTMLElement,
+      api as unknown as PeopleApi,
+      {
+        onAddPerson: vi.fn(),
+        onOpenInbox: vi.fn(),
+        startCall: vi.fn(async () => undefined),
+      },
+    );
+    await flush();
+    view.open({ conv: "d1" });
+    await flush();
+    expect(view.viewing()).toBe("d1");
+    expect(api.chatViewing).toHaveBeenLastCalledWith({ conv: "d1" });
+    (document.getElementById("view-people") as HTMLElement).hidden = true;
+    await flush();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(view.viewing()).toBeUndefined();
+    expect(api.chatViewing).toHaveBeenLastCalledWith({ conv: null });
+    void root;
   });
 });

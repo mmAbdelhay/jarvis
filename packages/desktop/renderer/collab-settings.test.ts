@@ -945,16 +945,18 @@ describe("Settings → Collaboration: Let people find me on GitHub", () => {
 describe("Settings → Collaboration: Chat card (beta 5)", () => {
   it("toggles message previews in notifications", async () => {
     const h = makeApi(signedIn, cfConnected(), [], false);
-    const chatSetPrefs = vi.fn(async (input: { previews: boolean }) => ({
+    const chatSetPrefs = vi.fn(async (input: { previews?: boolean; sounds?: boolean }) => ({
       ok: true,
-      previews: input.previews,
+      previews: input.previews ?? true,
+      sounds: input.sounds ?? true,
     }));
     const api = {
       ...h.api,
       chatGifStatus: vi.fn(async () => ({ configured: false })),
       collabSetGiphyKey: vi.fn(async () => ({ ok: true, configured: true })),
-      chatPrefs: vi.fn(async () => ({ previews: true })),
+      chatPrefs: vi.fn(async () => ({ previews: true, sounds: true })),
       chatSetPrefs,
+      collabTestNotification: vi.fn(async () => ({ supported: true })),
     };
     renderCollabSettings(root, api, { openView: vi.fn() });
     await flush();
@@ -967,5 +969,15 @@ describe("Settings → Collaboration: Chat card (beta 5)", () => {
     await flush();
     expect(chatSetPrefs).toHaveBeenCalledWith({ previews: false });
     expect(sw.getAttribute("aria-checked")).toBe("false");
+    const sounds = root.querySelector<HTMLButtonElement>("#cs-sounds") as HTMLButtonElement;
+    expect(root.querySelector("#cs-sounds-t")?.textContent).toBe("Notification sounds");
+    sounds.click();
+    await flush();
+    expect(chatSetPrefs).toHaveBeenLastCalledWith({ sounds: false });
+    expect(sounds.getAttribute("aria-checked")).toBe("false");
+    root.querySelector<HTMLButtonElement>("#cs-test-notification")?.click();
+    await flush();
+    expect(api.collabTestNotification).toHaveBeenCalled();
+    expect(root.textContent).toContain("Sent. If it didn't appear");
   });
 });

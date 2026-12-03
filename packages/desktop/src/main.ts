@@ -85,6 +85,8 @@ import { launchDaemonFromApp } from "./daemon/app-launcher.js";
 import { appImageOf } from "./daemon/service-linux.js";
 import { claimSingleInstance } from "./single-instance.js";
 import { openBridgeWebUrl } from "./open-external-guard.js";
+import { createDesktopAlerts } from "./desktop-alerts.js";
+import type { CollabAlert } from "./core/collab-alerts.js";
 import type { RemoteStatus } from "@jarvis/remote";
 
 /**
@@ -253,6 +255,9 @@ function createDesktopHost(client: CoreClient) {
       // `window.jarvis.send`. These already match Electron 44's implicit
       // defaults; stated explicitly so a future edit that weakens them
       // is visible in review.
+      // Beta 5: a call must ring, and a message sound play, while the window is hidden,
+      // minimised or behind other apps; a throttled background page would hold its audio.
+      backgroundThrottling: false,
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
@@ -559,6 +564,32 @@ function createDesktopHost(client: CoreClient) {
     toWindow(channel, payload);
   }
 
+  // Beta 5: the core's collaboration alerts, shown natively (desktop-alerts.ts).
+  const alerts = createDesktopAlerts({
+    platform: process.platform,
+    supported: () => Notification.isSupported(),
+    create: (options) => new Notification(options),
+    isFocused: () => window.isFocused() || popouts.anyFocused(),
+    focus: () => {
+      if (window.isDestroyed()) return;
+      if (window.isMinimized()) window.restore();
+      window.show();
+      window.focus();
+    },
+    open: (target) => local("chat:openTarget", target),
+    callAction: (call, action) => local("call:notificationAction", { call, action }),
+    bounce: () => app.dock?.bounce("critical") ?? -1,
+    cancelBounce: (id) => app.dock?.cancelBounce(id),
+    flash: (on) => {
+      if (!window.isDestroyed()) window.flashFrame(on);
+    },
+    labels: MESSAGES.collabAlerts(PRIMARY_LANGUAGE),
+  });
+  const stopAlerts = client.onPush((channel, payload) => {
+    if (channel === "collab:alert") alerts.handle(payload as CollabAlert);
+  });
+  window.on("closed", stopAlerts);
+
   // Cmd+Q and every quit that closes windows one by one: a pop-out vetoes
   // its own close (it returns its tab first), so it must be gone before then.
   app.on("before-quit", () => popouts.closeAll());
@@ -584,6 +615,7 @@ function createDesktopHost(client: CoreClient) {
     mainContentsId,
     callMedia,
     clipMedia,
+    alerts,
   };
 }
 
@@ -812,6 +844,7 @@ app.whenReady().then(async () => {
       mainContentsId,
       callMedia,
       clipMedia,
+      alerts,
     } = createDesktopHost(client);
     appWindow = window;
     appPopouts = popouts;
@@ -985,6 +1018,7 @@ app.whenReady().then(async () => {
       },
       callMedia,
       clipMedia,
+      alerts,
       myAvatar: async () => {
         const status = (await client.invoke("collab:status", [])) as {
           state?: unknown;

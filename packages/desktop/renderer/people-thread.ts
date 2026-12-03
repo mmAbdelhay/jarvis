@@ -388,6 +388,47 @@ export function createThread(ctx: Ctx): PeopleThread {
     ctx.opts.startCall(logins, kind).then(clearError, () => ctx.fail(T().failed));
   };
 
+  /** A call to someone offline: a missed call queued for them, and a notice here. */
+  const offlineCall = (c: Contact, kind: "audio" | "video"): void => {
+    ctx.api.chatOfflineCall({ to: c.login, kind }).then(
+      () => {
+        s.offlineCall = { login: c.login, kind };
+        s.error = undefined;
+        ctx.render();
+      },
+      () => ctx.fail(T().failed),
+    );
+  };
+
+  const offlineCallNotice = (c: Contact): HTMLElement => {
+    const box = el("div", "chat-offline-call");
+    box.setAttribute("role", "status");
+    const name = isolate(displayName(c));
+    box.append(el("span", "chat-offline-call-text", T().offlineCallNotice(name)));
+    if (s.watching.has(c.login)) {
+      box.append(el("span", "chat-offline-call-set", T().notifyOnlineSet(name)));
+    } else {
+      box.append(
+        btn(T().notifyWhenOnline(name), () => {
+          ctx.api.collabNotifyOnline({ login: c.login, on: true }).then(
+            (r) => {
+              if (r.on) s.watching.add(c.login);
+              ctx.render();
+            },
+            () => ctx.fail(T().failed),
+          );
+        }),
+      );
+    }
+    box.append(
+      iconBtn(T().cancel, "close", () => {
+        delete s.offlineCall;
+        ctx.render();
+      }),
+    );
+    return box;
+  };
+
   // ---- typing --------------------------------------------------------------------------------
 
   ctx.api.onChatTyping?.((u) => {
@@ -1387,13 +1428,24 @@ export function createThread(ctx: Ctx): PeopleThread {
       if (c.state === "active") {
         const on = online(s, c.login);
         const off = T().callOff(isolate(at(c.displayLogin)));
+        // Offline: still pressable — it leaves a missed call they see when they are back.
+        const offlineBtn = (label: string, name: "phone" | "video", kind: "audio" | "video") => {
+          const b = iconBtn(label, name, () => offlineCall(c, kind), name === "video" ? 17 : 16);
+          b.title = T().offlineCallTitle(isolate(displayName(c)));
+          b.classList.add("is-offline");
+          return b;
+        };
         head.append(
           labelBtn(T().askAgent, "robot", () => openPop("agent", c)),
           labelBtn(T().proposeEdit, "code", () => openPop("edit", c)),
           ...ctx.shares.headerControls(c, () => openPop("share", c)),
           el("span", "people-sep"),
-          callBtn(T().voiceCall, "phone", on, off, () => call([c.login], "audio")),
-          callBtn(T().videoCall, "video", on, off, () => call([c.login], "video")),
+          on
+            ? callBtn(T().voiceCall, "phone", on, off, () => call([c.login], "audio"))
+            : offlineBtn(T().voiceCall, "phone", "audio"),
+          on
+            ? callBtn(T().videoCall, "video", on, off, () => call([c.login], "video"))
+            : offlineBtn(T().videoCall, "video", "video"),
         );
       }
     } else {
@@ -1662,6 +1714,12 @@ export function createThread(ctx: Ctx): PeopleThread {
     offlineNote.replaceChildren();
     if (isOffline && c !== undefined) {
       offlineNote.append(bdi(at(c.displayLogin)), T().offlineQueueTail);
+    }
+    // Back online: the "notify me" watch has fired (main showed it); the notice goes too.
+    if (c !== undefined && online(s, c.login)) s.watching.delete(c.login);
+    if (s.offlineCall !== undefined && c?.login === s.offlineCall.login && !online(s, c.login)) {
+      offlineNote.hidden = false;
+      offlineNote.replaceChildren(offlineCallNotice(c));
     }
   };
 

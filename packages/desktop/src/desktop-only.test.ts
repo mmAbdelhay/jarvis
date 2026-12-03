@@ -81,6 +81,25 @@ describe("desktop-only registrations", () => {
     }
   });
 
+  // Beta 5: which conversation is in sight, and the test notification, go to main's alerts.
+  it("routes chat:viewing and collab:testNotification to the native alerts", async () => {
+    const alerts = { setViewing: vi.fn(), test: vi.fn(() => true) };
+    const handle = vi.fn();
+    registerDesktopOnly({ ...fakeDesktopDeps(), alerts, handle });
+    const listener = (channel: string) =>
+      handle.mock.calls.find(([c]) => c === channel)![1] as (
+        event: unknown,
+        ...args: unknown[]
+      ) => Promise<unknown>;
+    await listener("chat:viewing")({}, { conv: "d1" });
+    expect(alerts.setViewing).toHaveBeenLastCalledWith("d1");
+    await listener("chat:viewing")({}, { conv: null });
+    expect(alerts.setViewing).toHaveBeenLastCalledWith(undefined);
+    await listener("chat:viewing")({}, { conv: "x".repeat(65) });
+    expect(alerts.setViewing).toHaveBeenLastCalledWith(undefined);
+    expect(await listener("collab:testNotification")({})).toEqual({ supported: true });
+  });
+
   it("routes the update channels to the updater, ignoring any arguments", async () => {
     const deps = fakeDesktopDeps();
     const handle = vi.fn();

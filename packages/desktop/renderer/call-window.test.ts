@@ -285,6 +285,23 @@ describe("incoming call toast", () => {
     expect(t.devices.getUserMedia).not.toHaveBeenCalled();
   });
 
+  it("answers from the native notification's buttons, for the call ringing here only", async () => {
+    const t = setup();
+    t.emit({ type: "update", call: view() });
+    t.win.answer("other-call", "decline");
+    await flush();
+    expect(t.api.callDecline).not.toHaveBeenCalled();
+    t.win.answer(CALL, "decline");
+    await flush();
+    expect(t.api.callDecline).toHaveBeenCalledWith({ call: CALL });
+    const u = setup();
+    u.emit({ type: "update", call: view() });
+    u.win.answer(CALL, "accept");
+    await flush();
+    expect(u.api.callArmMedia).toHaveBeenCalled();
+    expect(u.api.callAccept).toHaveBeenCalledWith({ call: CALL });
+  });
+
   it("hides once another of my devices answered", () => {
     const t = setup();
     t.emit({ type: "update", call: view() });

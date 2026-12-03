@@ -80,6 +80,7 @@ type Person = {
   online: Set<string>;
   hidden?: boolean;
   infos: { name?: string; preview: string }[];
+  missed: { from: string; at: number; kind: string }[];
 };
 
 const T0 = 1_700_000_000_000;
@@ -106,6 +107,7 @@ async function person(login: string): Promise<Person> {
     typings: [] as { conv: string; from: string }[],
     online: new Set<string>(),
     infos: [] as { name?: string; preview: string }[],
+    missed: [] as { from: string; at: number; kind: string }[],
   } as Person;
   p.chat = createChatService({
     store,
@@ -121,6 +123,7 @@ async function person(login: string): Promise<Person> {
     typing: (u) => p.typings.push(u),
     online: (l) => p.online.has(l),
     appearOffline: () => p.hidden === true,
+    missedCall: (from, at, kind) => p.missed.push({ from: from.login, at, kind }),
     log: (l) => p.logs.push(l),
     outbox: {
       enqueue: (toMbox, kind, payload) => p.outbox.push({ id: ++seq, toMbox, kind, payload }),
@@ -789,7 +792,7 @@ describe("collab-chat: reactions, edits, deletes, threads, pins (beta 2)", () =>
     clock.t += 20_000;
     await a.chat.send({ conv, text: "**see** [docs](https://x.dev)" });
     await flush(a, [b]);
-    expect(b.infos.at(-1)).toEqual({ preview: "see docs" });
+    expect(b.infos.at(-1)).toEqual({ preview: "see docs", conv });
     clock.t += 20_000;
     const before = b.notified.length;
     await a.chat.send({ conv, text: `📎 a.pdf [att:${"b".repeat(64)}]` });
@@ -889,5 +892,70 @@ describe("collab-chat: send later (beta 2)", () => {
     ).rejects.toThrow();
     const { conv } = await a.chat.createGroup({ members: ["bob", "carol"] });
     await expect(a.chat.schedule({ conv, text: "x", whenOnline: true })).rejects.toThrow(/1:1/);
+  });
+});
+
+describe("collab-chat: calling someone offline (beta 5)", () => {
+  it("queues a signed missed call, delivered when they are back, recorded once on each side", async () => {
+    const a = await person("alice");
+    const b = await person("bob");
+    befriend(a, b);
+    const { id } = await a.chat.offlineCall({ to: "bob", kind: "video" });
+    expect(a.store.callHistory(10)[0]).toMatchObject({
+      call: id,
+      direction: "out",
+      peer: "bob",
+      outcome: "no-answer",
+      kind: "video",
+    });
+    expect(a.outbox.map((e) => e.kind)).toEqual(["chat:missed"]);
+    await flush(a, [b]); // bob is offline: nothing goes
+    expect(b.missed).toEqual([]);
+    linkPair(a, b);
+    await flush(a, [b]);
+    expect(b.missed).toEqual([{ from: "alice", at: clock.t, kind: "video" }]);
+    expect(b.store.callHistory(10)[0]).toMatchObject({
+      call: id,
+      caller: "alice",
+      direction: "in",
+      outcome: "missed",
+    });
+    // Acked: it left alice's outbox; a replay records and notifies nothing more.
+    expect(a.outbox).toEqual([]);
+    const frame = JSON.stringify({
+      t: "missed",
+      id,
+      from: "alice",
+      to: "bob",
+      at: clock.t,
+      kind: "video",
+      sig: "x",
+    });
+    b.links.get("alice")?.deliver("chat", frame);
+    await settle();
+    expect(b.missed).toHaveLength(1);
+    expect(b.store.callHistory(10)).toHaveLength(1);
+  });
+
+  it("drops a forged or unsigned missed call, and refuses one to a non-contact", async () => {
+    const a = await person("alice");
+    const b = await person("bob");
+    befriend(a, b);
+    linkPair(a, b);
+    b.links.get("alice")?.deliver(
+      "chat",
+      JSON.stringify({
+        t: "missed",
+        id: "MMMMMMMMMMMMMMMMMMMMMM",
+        from: "alice",
+        to: "bob",
+        at: clock.t,
+        kind: "audio",
+        sig: "bad",
+      }),
+    );
+    await settle();
+    expect(b.missed).toEqual([]);
+    await expect(a.chat.offlineCall({ to: "zed", kind: "audio" })).rejects.toThrow();
   });
 });

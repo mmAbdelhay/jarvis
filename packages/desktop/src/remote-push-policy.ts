@@ -120,6 +120,10 @@ export const REMOTE_PUSH_POLICY: {
   "collab:github": "desktop-only",
   // Beta 2: typing in people chat is shown on the laptop only (phones keep plain chat).
   "chat:typingUpdate": "desktop-only",
+  // Beta 5: this laptop's own alerts, and main's answers to its notifications.
+  "collab:alert": "desktop-only",
+  "chat:openTarget": "desktop-only",
+  "call:notificationAction": "desktop-only",
   // The Office's activity changed; this window's own.
   "office:changed": "desktop-only",
 

@@ -21,6 +21,7 @@ import {
   btn,
   contactOf,
   el,
+  isSelf,
   lc,
   newState,
   selKey,
@@ -39,8 +40,16 @@ export function mountPeopleView(
   root: HTMLElement,
   api: PeopleApi,
   opts: PeopleOpts,
-): { openDirect(login: string): void } {
+): {
+  openDirect(login: string): void;
+  /** A notification was clicked: that conversation, or that person's 1:1. */
+  open(target: { conv?: string; login?: string }): void;
+  /** The conversation shown now, when the view is in sight. */
+  viewing(): string | undefined;
+} {
   const s = newState();
+  /** Runs after every render (set once mounted: tells main which conversation is in sight). */
+  let afterRender = (): void => {};
   const drafts = new Map<string, string>();
   // Messages count as read only while they can be seen: not behind the Inbox, not in a hidden window.
   const visible = (): boolean =>
@@ -88,6 +97,7 @@ export function mountPeopleView(
       s.error = undefined;
       s.profileError = undefined;
       delete s.holdRead;
+      delete s.offlineCall;
       thread.setDraft(drafts.get(selKey(next)) ?? "");
       s.messages = [];
       s.transfers = [];
@@ -248,6 +258,7 @@ export function mountPeopleView(
     list.render();
     thread.render();
     profile.render();
+    afterRender();
   }
 
   api.onChat((update: ChatUpdate) => {
@@ -320,6 +331,38 @@ export function mountPeopleView(
   onStatusChange(render);
   render();
   void Promise.all([loadMeta(), loadRooms(), loadProjects()]).then(render);
+  // Which conversation is in sight, told to main (a message alert for it is skipped while the
+  // window has focus); sent only when it changes.
+  let reportedViewing: string | null | undefined;
+  const viewingNow = (): string | undefined =>
+    root.closest("[hidden]") === null ? selectedConv(s)?.id : undefined;
+  const reportViewing = (): void => {
+    const conv = viewingNow() ?? null;
+    if (conv === reportedViewing) return;
+    reportedViewing = conv;
+    api.chatViewing?.({ conv }).catch(() => undefined);
+  };
+  const observer =
+    typeof MutationObserver === "function" ? new MutationObserver(reportViewing) : undefined;
+  for (let n: HTMLElement | null = root; n !== null; n = n.parentElement) {
+    observer?.observe(n, { attributes: true, attributeFilter: ["hidden"] });
+  }
+  afterRender = reportViewing;
+  reportViewing();
+
   // Add person → From GitHub → Message: the direct conversation with that contact.
-  return { openDirect: (login) => ctx.select({ kind: "direct", login: lc(login) }) };
+  return {
+    openDirect: (login) => ctx.select({ kind: "direct", login: lc(login) }),
+    open(target) {
+      const conv =
+        target.conv === undefined ? undefined : s.convs.find((c) => c.id === target.conv);
+      if (conv?.kind === "group") ctx.select({ kind: "group", conv: conv.id });
+      else if (conv !== undefined) {
+        const other = conv.members.find((m) => !isSelf(s, m));
+        if (other !== undefined) ctx.select({ kind: "direct", login: lc(other) });
+      } else if (target.login !== undefined)
+        ctx.select({ kind: "direct", login: lc(target.login) });
+    },
+    viewing: viewingNow,
+  };
 }

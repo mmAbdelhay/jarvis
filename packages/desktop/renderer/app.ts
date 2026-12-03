@@ -44,6 +44,7 @@ import {
 import { browserCallAudio } from "./call-audio.js";
 import { setAvatarPhotoLoader } from "./collab-ui.js";
 import { type CallWindow, createCallWindow } from "./call-window.js";
+import { browserChatSound } from "./chat-sound.js";
 import { openCollabSettings, renderCollabSettings } from "./collab-settings.js";
 import { mountHostKeys } from "./host-key.js";
 import { mountCollabTopbar } from "./collab-topbar.js";
@@ -768,6 +769,25 @@ function wireNav(): void {
     });
   } catch {
     // No WebRTC or no call channels in a minimal test harness.
+  }
+  // Beta 5: native notifications are main's (desktop-alerts.ts); the window plays the message
+  // sound, opens what a click names, and answers a call from its notification's buttons.
+  try {
+    const chatSound = browserChatSound();
+    window.jarvis.onCollabAlert?.((alert) => {
+      if (alert.kind !== "message" || !alert.sound) return;
+      // Already looking at that conversation in a focused window: no sound.
+      if (document.hasFocus() && alert.conv !== undefined && people?.viewing() === alert.conv)
+        return;
+      chatSound.message();
+    });
+    window.jarvis.onChatOpen?.((target) => {
+      showView("people");
+      people?.open(target);
+    });
+    window.jarvis.onCallNotificationAction?.((a) => calls?.answer(a.call, a.action));
+  } catch {
+    // A minimal test harness without these pushes.
   }
   try {
     const collabRoot = document.getElementById("settings-section-collab");

@@ -55,6 +55,9 @@ export type PeopleApi = Pick<
   | "filesMedia"
   | "onChatTyping"
   | "plansOpenLink"
+  | "chatOfflineCall"
+  | "collabNotifyOnline"
+  | "chatViewing"
   | "filesPick"
   | "filesOffer"
   | "filesAccept"
@@ -114,6 +117,10 @@ export type PeopleState = {
   error: string | undefined;
   /** A conversation the user marked unread: not marked read again until they leave it. */
   holdRead?: string;
+  /** "@x is offline. They'll see a missed call…" (beta 5), for that 1:1 only. */
+  offlineCall?: { login: string; kind: "audio" | "video" };
+  /** Logins with a pending "Notify me when … is online". */
+  watching: Set<string>;
   /** Shown at the top of the profile. */
   profileError: string | undefined;
   /** Read-only shares: what I give, what I receive, which viewers are open, and their text. */
@@ -143,6 +150,7 @@ export const newState = (): PeopleState => ({
   query: "",
   error: undefined,
   profileError: undefined,
+  watching: new Set(),
   shares: [],
   viewing: [],
   viewerOpen: new Set(),

@@ -270,6 +270,8 @@ export type ElectronBoundChannel =
   // B2: the camera/microphone arm and the screen picker (call-media.ts).
   | "call:armMedia"
   | "chat:armClip"
+  | "chat:viewing"
+  | "collab:testNotification"
   | "call:screenSources"
   | "call:pickScreen"
   // Tailnet machines: the machine views are this window's own
@@ -522,11 +524,14 @@ export type DispatchDeps = {
     media(url: string): Promise<string | undefined>;
     setKey(key: string | null): Promise<boolean>;
   };
-  /** Chat notification preferences (collab.messagePreviews). */
+  /** Chat notification preferences (collab.messagePreviews, collab.notificationSounds). */
   chatPrefs?: {
     previews(): boolean;
-    setPreviews(on: boolean): Promise<boolean>;
+    sounds(): boolean;
+    set(input: { previews?: boolean; sounds?: boolean }): Promise<boolean>;
   };
+  /** "Notify me when @login is online" (compose's online watch). */
+  notifyOnline?(login: string, on: boolean): boolean;
   // Reviews (Task 10): review-service.ts's createReviewService, built once
   // in compose.ts. Narrowed to the calls the reviews:* channels make —
   // never onChanged/onNotify (compose.ts wires those to the broadcaster
@@ -1920,12 +1925,33 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
     "chat:cancelScheduled": async ([input]) =>
       deps.peopleChat.cancelScheduled({ sid: collabString(input, "sid") }),
     "chat:gifStatus": async () => ({ configured: deps.chatGifs?.configured() ?? false }),
-    "chat:prefs": async () => ({ previews: deps.chatPrefs?.previews() ?? true }),
+    "chat:prefs": async () => ({
+      previews: deps.chatPrefs?.previews() ?? true,
+      sounds: deps.chatPrefs?.sounds() ?? true,
+    }),
     "chat:setPrefs": async ([input]) => {
-      const previews = boolField(input, "previews");
-      const ok = (await deps.chatPrefs?.setPreviews(previews).catch(() => false)) ?? false;
-      return { ok, previews: deps.chatPrefs?.previews() ?? true };
+      const o = (input ?? {}) as Record<string, unknown>;
+      const next: { previews?: boolean; sounds?: boolean } = {};
+      for (const k of ["previews", "sounds"] as const) {
+        if (o[k] === undefined) continue;
+        if (typeof o[k] !== "boolean") throw new Error(`${k} must be true or false`);
+        next[k] = o[k];
+      }
+      const ok = (await deps.chatPrefs?.set(next).catch(() => false)) ?? false;
+      return {
+        ok,
+        previews: deps.chatPrefs?.previews() ?? true,
+        sounds: deps.chatPrefs?.sounds() ?? true,
+      };
     },
+    "chat:offlineCall": async ([input]) => {
+      const kind = (input as Record<string, unknown> | null | undefined)?.["kind"];
+      if (kind !== "audio" && kind !== "video") throw new Error("kind must be audio or video");
+      return deps.peopleChat.offlineCall({ to: collabString(input, "to"), kind });
+    },
+    "collab:notifyOnline": async ([input]) => ({
+      on: deps.notifyOnline?.(collabString(input, "login"), boolField(input, "on")) ?? false,
+    }),
     "chat:gifSearch": async ([input]) => {
       if (!deps.chatGifs) return { ok: false, reason: "failed" };
       const o = (input ?? {}) as Record<string, unknown>;

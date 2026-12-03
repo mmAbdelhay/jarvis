@@ -91,7 +91,7 @@ export type FilesDeps = {
   /** An offer arrived: "@login wants to send you a file" (never the name). */
   /** `info`: the contact's name and the file's label ("🎤 Voice message", "📎 name"); compose
    *  shows them only with message previews on. */
-  notify(displayLogin: string, info?: { name?: string; preview: string }): void;
+  notify(displayLogin: string, info?: { name?: string; preview: string; conv?: string }): void;
   /** A file was offered in `conv`: announce it as a message (chat-ops attachmentLine), so it
    *  takes reactions, threads and pins. Best effort. */
   announce?(conv: string, attachment: AttachmentRef): void;
@@ -435,6 +435,7 @@ export function createFilesService(deps: FilesDeps): FilesService {
     deps.notify(from.displayLogin, {
       ...(from.name === undefined ? {} : { name: from.name }),
       preview: fileLabel(sanitizeFileName(name)),
+      conv,
     });
   }
 

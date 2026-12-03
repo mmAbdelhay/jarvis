@@ -49,12 +49,13 @@ import { createHostLink, type DesktopHost } from "./host-link.js";
 import { faviconIntake, type FaviconIntake } from "./favicon-intake.js";
 import { createDispatchTable, type DispatchTable, remoteCallOrigin } from "../dispatch.js";
 import { withCollabAudit } from "../collab-audit.js";
-import { createCollabCalls } from "./collab-calls.js";
+import { type CallEvent, createCollabCalls } from "./collab-calls.js";
 import { createStatusService, type StatusService } from "./collab-status.js";
 import { type ChatService, createChatService } from "./collab-chat.js";
 import { createFilesService, type FilesService } from "./collab-files.js";
 import { createGiphy, validGiphyKey } from "./giphy.js";
 import { type ChatNotifyKind, chatNotification } from "./chat-notify.js";
+import { alertPolicy, type CollabAlert, createOnlineWatch } from "./collab-alerts.js";
 import { createCollabService, randomInviteNonce } from "./collab-service.js";
 import { createDiscovery, type Discovery } from "./collab-discovery.js";
 import {
@@ -2675,21 +2676,19 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       : deps.partylineBundle === undefined
         ? "no partyline bundle"
         : undefined;
-  // The desktop notification, and an Expo push to paired phones when push is on.
-  // `pushBody` defaults to the desktop text; the approval notice passes one without the action.
-  // `kind` lets a tap route somewhere (B2: "call" opens the phone's call screen).
-  const notifyCollab = (body: string, pushBody: string = body, kind?: "call"): void => {
-    // Busy / Do not disturb: calls are decided by collab-calls (Busy rings, DND declines);
-    // everything else stays quiet (collab-status.ts).
-    if (kind !== "call" && statusRef?.quiet() === true) return;
-    host.showNotification("Jarvis", body);
+  // Collaboration alerts (collab-alerts.ts): the desktop app shows them natively (main.ts's
+  // desktop-alerts.ts, with a click target) and the window sounds them; an Expo push goes to
+  // paired phones when push is on. Status rules: Do not disturb shows nothing, Busy shows
+  // without sound or push, calls are rung by the call service.
+  const soundsOn = (): boolean => config.collab?.notificationSounds !== false;
+  const sendPushes = (body: string, kind?: "call"): void => {
     if (!remoteAccess.pushSettings().enabled) return;
     const data: Record<string, string> = kind === undefined ? {} : { kind };
     remoteAccess.sendPush(
       remoteAccess.pushTargets().map((target) => ({
         to: target.token,
         title: MESSAGES.pushTitle(target.language),
-        body: pushBody,
+        body,
         data,
         sound: "default" as const,
         priority: "high" as const,
@@ -2698,17 +2697,37 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       })),
     );
   };
+  const notifyAlert = (alert: Omit<CollabAlert, "sound">, pushBody?: string): void => {
+    const policy = alertPolicy(alert.kind, statusRef?.get().mine.chosen, soundsOn());
+    if (!policy.show) return;
+    broadcast.local("collab:alert", { ...alert, sound: policy.sound });
+    if (policy.push && pushBody !== undefined) {
+      sendPushes(pushBody, alert.kind === "call" ? "call" : undefined);
+    }
+  };
+  // `pushBody` defaults to the desktop text; the approval notice passes one without the action.
+  const notifyCollab = (body: string, pushBody: string = body): void =>
+    notifyAlert({ kind: "other", title: "Jarvis", body }, pushBody);
   /** A chat notification (chat-notify.ts): "Name: preview" with previews on. */
   const notifyChat = (
     login: string,
-    info: { name?: string; preview: string } | undefined,
+    info: { name?: string; preview: string; conv?: string } | undefined,
     kind: ChatNotifyKind,
   ): void => {
     const n = chatNotification(login, info, kind, {
       previews: config.collab?.messagePreviews !== false,
       pushDetails: remoteAccess.pushSettings().includeProjectNames,
     });
-    notifyCollab(n.body, n.pushBody);
+    notifyAlert(
+      {
+        kind: "message",
+        title: "Jarvis",
+        body: n.body,
+        login: login.toLowerCase(),
+        ...(info?.conv === undefined ? {} : { conv: info.conv }),
+      },
+      n.pushBody,
+    );
   };
   const roomsHost = createRoomsHost({
     store: collabStore,
@@ -2953,6 +2972,45 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   let collabRef: ReturnType<typeof createCollabService> | undefined;
   // Presence statuses (beta 2): created once collab and chat exist (below).
   let statusRef: StatusService | undefined;
+  // "Notify me when @x is online": one-time, fired from the presence pushes below.
+  const onlineWatch = createOnlineWatch();
+  /** Incoming calls ringing here: their native alert, and a missed-call one if they lapse. */
+  const ringing = new Map<string, { caller: string; kind: "audio" | "video" }>();
+  const callAlerts = (event: CallEvent): void => {
+    if (event.type === "update") {
+      const v = event.call;
+      const rings = v.direction === "in" && v.phase !== "ended" && v.status[v.self] === "ringing";
+      if (rings && !ringing.has(v.call)) {
+        ringing.set(v.call, { caller: v.caller, kind: v.kind });
+        notifyAlert({
+          kind: "call",
+          title: "Jarvis",
+          body: v.kind === "video" ? `@${v.caller} is video calling` : `@${v.caller} is calling`,
+          call: v.call,
+          login: v.caller,
+        });
+      } else if (!rings && ringing.has(v.call)) {
+        ringing.delete(v.call);
+        if (v.phase === "ended") return;
+        notifyAlert({ kind: "call-end", title: "Jarvis", body: "", call: v.call });
+      }
+      return;
+    }
+    if (event.type !== "ended") return;
+    const r = ringing.get(event.call);
+    if (r === undefined) return;
+    ringing.delete(event.call);
+    notifyAlert({ kind: "call-end", title: "Jarvis", body: "", call: event.call });
+    // It rang here and nobody here answered it.
+    if (event.reason === "cancelled" || event.reason === "missed" || event.reason === "no-answer") {
+      notifyAlert({
+        kind: "missed-call",
+        title: "Jarvis",
+        body: `Missed ${r.kind === "video" ? "video" : "voice"} call from @${r.caller}`,
+        login: r.caller,
+      });
+    }
+  };
   const calls = createCollabCalls({
     store: collabStore,
     identity: async () => collabRef?.identity(),
@@ -2962,10 +3020,12 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       broadcast.send("call:event", event);
       // "In a call" follows the calls (a derived status, never stored).
       if (event.type === "update" || event.type === "ended") statusRef?.refresh();
+      callAlerts(event);
     },
-    // The push text is "@login is calling" and nothing more (no call id or call kind); the
-    // payload's push kind "call" only makes a tap open the phone's call screen.
-    notify: (body) => notifyCollab(body, body, "call"),
+    // The phone's push: "@login is calling" and nothing more (no call id or call kind); the
+    // payload's push kind "call" only makes a tap open the phone's call screen. The desktop's
+    // own alert (with Accept and Decline) comes from the call events (callAlerts).
+    notify: (body) => sendPushes(body, "call"),
     now: () => Date.now(),
     // Only the device behind the origin, owner-unlocked; the desktop origin never matches.
     ownerConnected: (origin) =>
@@ -3061,6 +3121,17 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       if ("contacts" in update) calls.reconcile();
       // Host status in the room list follows presence and contacts.
       if ("contacts" in update || "presence" in update) roomsRemote?.refresh();
+      if ("presence" in update) {
+        const active = (l: string): boolean => collabStore.contact(l)?.state === "active";
+        for (const login of onlineWatch.presence(update.presence, active)) {
+          const c = collabStore.contact(login);
+          const who = c?.name?.trim() ? c.name.trim() : `@${c?.displayLogin ?? login}`;
+          notifyAlert(
+            { kind: "online", title: "Jarvis", body: `${who} is online`, login },
+            `${who} is online`,
+          );
+        }
+      }
       // The From GitHub list marks contacts and requests.
       if ("contacts" in update || "requests" in update) discoveryRef?.contactsChanged();
       // Signed in, or the home relay or rendezvous changed: the card follows (a no-op when
@@ -3213,6 +3284,16 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     typing: (update) => broadcast.send("chat:typingUpdate", update),
     online: async (login) => (await collab.presence())[login] === "online",
     appearOffline: () => statusRef?.wire().status === "offline",
+    // A call placed while we were offline: already in the call history.
+    missedCall: (from, _at, kind) => {
+      broadcast.send("call:event", { type: "history" });
+      const who = from.name?.trim() ? from.name.trim() : `@${from.displayLogin}`;
+      const body = `Missed ${kind === "video" ? "video" : "voice"} call from ${who}`;
+      notifyAlert(
+        { kind: "missed-call", title: "Jarvis", body, login: from.login },
+        `Missed call from @${from.displayLogin}`,
+      );
+    },
     log: (line) => console.error(`[collab] ${line}`),
   });
   // Scheduled messages ("Send later"): due ones go out on this tick.
@@ -3707,11 +3788,18 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
 
   const chatPrefs = {
     previews: (): boolean => config.collab?.messagePreviews !== false,
-    async setPreviews(on: boolean): Promise<boolean> {
+    sounds: (): boolean => config.collab?.notificationSounds !== false,
+    async set(input: { previews?: boolean; sounds?: boolean }): Promise<boolean> {
       const written = await writeConfig((current) => {
         const next: Record<string, unknown> = { ...(current.collab ?? {}) };
-        if (on) delete next["messagePreviews"];
-        else next["messagePreviews"] = false;
+        // Only `false` is stored: absent means on.
+        for (const [k, on] of [
+          ["messagePreviews", input.previews],
+          ["notificationSounds", input.sounds],
+        ] as const) {
+          if (on === true) delete next[k];
+          else if (on === false) next[k] = false;
+        }
         return {
           ...current,
           collab:
@@ -3727,6 +3815,12 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   const dispatchTable = createDispatchTable({
     chatGifs,
     chatPrefs,
+    notifyOnline: (login, on) => {
+      const l = login.toLowerCase();
+      if (on && collabStore.contact(l)?.state !== "active") return false;
+      onlineWatch.set(l, on);
+      return onlineWatch.has(l);
+    },
     collab,
     collabNetwork,
     discovery,

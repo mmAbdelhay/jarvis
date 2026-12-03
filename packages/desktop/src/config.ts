@@ -319,6 +319,8 @@ export type JarvisConfig = {
     giphyKey?: string;
     /** "Show message previews in notifications" (beta 5). Absent: on; only `false` is stored. */
     messagePreviews?: false;
+    /** "Notification sounds" (beta 5): the message sound. Absent: on; only `false` is stored. */
+    notificationSounds?: false;
   };
   /** The `reviews:` section (PR comments into terminal sessions). Always
    *  set by parseConfig; optional only because Settings drafts from an
@@ -575,6 +577,7 @@ function parseCollab(raw: unknown): {
     tailscalePort?: number;
     giphyKey?: string;
     messagePreviews?: false;
+    notificationSounds?: false;
   };
 } {
   if (typeof raw !== "object" || raw === null) return {};
@@ -600,13 +603,15 @@ function parseCollab(raw: unknown): {
     rendezvous !== undefined ||
     tailscalePort !== undefined;
   const noPreviews = section["messagePreviews"] === false;
+  const noSounds = section["notificationSounds"] === false;
   if (
     id === undefined &&
     !allowGuard &&
     !discoverable &&
     !connection &&
     giphyKey === undefined &&
-    !noPreviews
+    !noPreviews &&
+    !noSounds
   ) {
     return {};
   }
@@ -620,6 +625,7 @@ function parseCollab(raw: unknown): {
       ...(discoverable ? { discoverable: true } : {}),
       ...(giphyKey === undefined ? {} : { giphyKey }),
       ...(noPreviews ? { messagePreviews: false as const } : {}),
+      ...(noSounds ? { notificationSounds: false as const } : {}),
       ...(network === undefined ? {} : { network }),
       ...(relayUrl === undefined ? {} : { relayUrl }),
       ...(rendezvous === undefined ? {} : { rendezvousUrl: rendezvous }),

@@ -2380,6 +2380,17 @@ export const MESSAGES = {
   // Settings → Collaboration (collab-settings.ts): identity, network, Do Not Disturb, blocked.
   // Settings → Collaboration (design/collab/beta2/collab-settings.html). A string array is a
   // sentence with bold parts: every odd item is drawn bold (collab-settings.ts rich()).
+  /** Native collaboration alerts (desktop-alerts.ts). */
+  collabAlerts: (language: "ar" | "en") => {
+    const ar = language === "ar";
+    return {
+      accept: ar ? "قبول" : "Accept",
+      decline: ar ? "رفض" : "Decline",
+      test: "Jarvis",
+      testBody: ar ? "الإشعارات تعمل." : "Notifications are working.",
+    };
+  },
+
   collabSettingsUi: (language: "ar" | "en") => {
     const ar = language === "ar";
     return {
@@ -2388,6 +2399,21 @@ export const MESSAGES = {
       chatCardSub: ar
         ? "الإشعارات وصور GIF في محادثات الأشخاص"
         : "Notifications and GIFs in people chat",
+      soundsTitle: ar ? "أصوات الإشعارات" : "Notification sounds",
+      soundsDesc: ar
+        ? "صوت قصير لكل رسالة جديدة. المكالمات ترن دائمًا، إلا في وضع عدم الإزعاج."
+        : "A short sound for each new message. Calls always ring, except in Do not disturb.",
+      testTitle: ar ? "إشعارات سطح المكتب" : "Desktop notifications",
+      testNote: ar
+        ? "إن لم يظهر شيء، فإشعارات Jarvis متوقفة في إعدادات النظام ← الإشعارات."
+        : "If nothing appears, notifications for Jarvis are turned off in System Settings → Notifications.",
+      testButton: ar ? "أرسل إشعارًا تجريبيًا" : "Send a test notification",
+      testSent: ar
+        ? "تم الإرسال. إن لم يظهر، فعّل إشعارات Jarvis في إعدادات النظام ← الإشعارات."
+        : "Sent. If it didn't appear, allow notifications for Jarvis in System Settings → Notifications.",
+      testUnsupported: ar
+        ? "هذا النظام لا يدعم إشعارات سطح المكتب."
+        : "This system has no desktop notifications.",
       previewsTitle: ar
         ? "عرض معاينة الرسائل في الإشعارات"
         : "Show message previews in notifications",
@@ -3045,6 +3071,19 @@ export const MESSAGES = {
       copyCode: ar ? "نسخ الشيفرة" : "Copy code",
       inThread: ar ? "رد في سلسلة" : "replied in a thread",
       agentSuffix: ar ? " (وكيل)" : "'s agent",
+      // Beta 5: calling someone offline.
+      offlineCallNotice: (who: string): string =>
+        ar
+          ? `${who} غير متصل. سيرى مكالمة فائتة منك عندما يعود.`
+          : `${who} is offline. They'll see a missed call from you when they're back.`,
+      notifyWhenOnline: (who: string): string =>
+        ar ? `نبّهني عندما يتصل ${who}` : `Notify me when ${who} is online`,
+      notifyOnlineSet: (who: string): string =>
+        ar ? `سننبّهك عندما يتصل ${who}.` : `We'll tell you when ${who} is online.`,
+      offlineCallTitle: (who: string): string =>
+        ar
+          ? `${who} غير متصل: اضغط ليرى مكالمة فائتة`
+          : `${who} is offline: press to leave a missed call`,
       search: ar ? "ابحث عن شخص أو غرفة" : "Find person or room",
       addPerson: ar ? "إضافة شخص" : "Add person",
       direct: ar ? "مباشر" : "Direct",

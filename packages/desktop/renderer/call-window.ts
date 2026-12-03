@@ -67,6 +67,9 @@ export type CallWindowDeps = {
 export type CallWindow = {
   /** Places a call; call it from a click handler. */
   start(logins: string[], kind: CallKind): Promise<void>;
+  /** Accept or Decline pressed on an incoming call's native notification (beta 5): the same
+   *  as the toast's buttons, for a call that is still ringing here. */
+  answer(call: string, action: "accept" | "decline"): void;
   dispose(): void;
 };
 
@@ -1427,6 +1430,12 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
 
   return {
     start: (logins, kind) => begin(kind, () => api.callStart({ logins, kind }), false),
+    answer(call, action) {
+      const v = incoming();
+      if (v === undefined || v.call !== call) return;
+      if (action === "accept") acceptCall(v);
+      else declineCall(v);
+    },
     dispose() {
       hangup(false);
       disposed = true;
