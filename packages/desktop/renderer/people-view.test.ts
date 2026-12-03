@@ -65,6 +65,25 @@ function build(over: Record<string, unknown> = {}) {
     chatSend: vi.fn(async () => ({ conv: "d1", id: "n" })),
     chatMarkRead: vi.fn(async () => undefined),
     chatCreateGroup: vi.fn(async () => ({ conv: "g1" })),
+    chatReact: vi.fn(async () => undefined),
+    chatEdit: vi.fn(async () => undefined),
+    chatDelete: vi.fn(async () => undefined),
+    chatPin: vi.fn(async () => undefined),
+    chatTyping: vi.fn(async () => undefined),
+    chatMarkUnread: vi.fn(async () => undefined),
+    chatSchedule: vi.fn(async () => ({ sid: "s1", conv: "d1" })),
+    chatScheduled: vi.fn(async () => []),
+    chatCancelScheduled: vi.fn(async () => undefined),
+    chatGifStatus: vi.fn(async () => ({ configured: false })),
+    chatGifSearch: vi.fn(async () => ({ ok: false, reason: "no-key" })),
+    chatGifMedia: vi.fn(async () => undefined),
+    chatArmClip: vi.fn(async () => false),
+    filesOfferClip: vi.fn(async () => ({ xfers: [] })),
+    filesMedia: vi.fn(async () => undefined),
+    plansOpenLink: vi.fn(async () => undefined),
+    onChatTyping: vi.fn((cb: (u?: unknown) => void) => {
+      handlers.typing = cb;
+    }),
     filesPick: vi.fn(async () => null),
     filesOffer: vi.fn(async () => ({ xfers: [] })),
     filesAccept: vi.fn(async () => undefined),
@@ -599,7 +618,7 @@ describe("people view", () => {
     expect(root.querySelectorAll(".people-call-row .people-bad").length).toBe(3);
   });
 
-  it("inserts a code fence at the caret", async () => {
+  it("inserts a code block at the caret from the formatting toolbar", async () => {
     const { root } = build();
     await flush();
     rowFor(root, "Bob Test").click();
@@ -607,8 +626,8 @@ describe("people view", () => {
     const input = root.querySelector<HTMLTextAreaElement>(".people-input") as HTMLTextAreaElement;
     input.value = "ab";
     input.setSelectionRange(1, 1);
-    byLabel(root, "Insert code snippet").click();
-    expect(input.value).toBe("a```\n\n```b");
+    byLabel(root, "Code block").click();
+    expect(input.value).toBe("a\n```\n\n```b");
   });
 
   it("caps long snippets and uses svg icons only", async () => {
@@ -908,5 +927,263 @@ describe("outgoing work", () => {
     expect(cards[0]?.textContent).toContain("Edit for");
     expect(cards[0]?.textContent).toContain("Fix typo");
     expect(cards[0]?.textContent).toContain("applied");
+  });
+});
+
+describe("people chat, Slack-style (beta 2)", () => {
+  const open = async (over: Record<string, unknown> = {}) => {
+    const built = build(over);
+    await flush();
+    rowFor(built.root, "Bob Test").click();
+    await flush();
+    return built;
+  };
+  const rowOf = (root: HTMLElement, id: string): HTMLElement =>
+    root.querySelector(`.people-thread [data-id="${id}"]`) as HTMLElement;
+  const key = (target: Element, k: string, init: KeyboardEventInit = {}) =>
+    target.dispatchEvent(
+      new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...init }),
+    );
+
+  it("renders formatting, and a peer's HTML stays text", async () => {
+    const { root } = await open({
+      chatMessages: vi.fn(async () => [
+        msg("m1", { text: "**bold** and <img src=x onerror=alert(1)> [x](javascript:alert(1))" }),
+      ]),
+    });
+    const body = root.querySelector(".people-thread .people-msg") as HTMLElement;
+    expect(body.querySelector("strong")?.textContent).toBe("bold");
+    expect(body.querySelector("img,a")).toBeNull();
+    expect(body.textContent).toContain("<img src=x onerror=alert(1)>");
+  });
+
+  it("opens a link through the guarded open-external path", async () => {
+    const { root, api } = await open({
+      chatMessages: vi.fn(async () => [msg("m1", { text: "see https://example.com/x" })]),
+    });
+    (root.querySelector(".chat-link") as HTMLElement).click();
+    expect(api.plansOpenLink).toHaveBeenCalledWith("https://example.com/x");
+  });
+
+  it("toggles a reaction: yours is highlighted, a click removes it", async () => {
+    const { root, api } = await open({
+      chatMessages: vi.fn(async () => [
+        msg("m1", { reactions: [{ emoji: "👍", count: 2, mine: true, by: ["me", "bob"] }] }),
+      ]),
+    });
+    const chip = root.querySelector(".chat-react") as HTMLButtonElement;
+    expect(chip.classList.contains("is-mine")).toBe(true);
+    expect(chip.textContent).toBe("👍2");
+    chip.click();
+    expect(api.chatReact).toHaveBeenCalledWith({ conv: "d1", id: "m1", emoji: "👍", on: false });
+  });
+
+  it("edits only your own message, in place, and shows (edited)", async () => {
+    const { root, api } = await open({
+      chatMessages: vi.fn(async () => [
+        msg("m1", { text: "theirs" }),
+        msg("m2", { from: "me", mine: true, text: "mine", at: NOW + 1, edited: true }),
+      ]),
+    });
+    expect(rowOf(root, "m1").querySelector('[aria-label="Edit"]')).toBeNull();
+    expect(rowOf(root, "m2").textContent).toContain("(edited)");
+    (rowOf(root, "m2").querySelector('[aria-label="Edit"]') as HTMLButtonElement).click();
+    const box = root.querySelector(".chat-edit-input") as HTMLTextAreaElement;
+    expect(box.value).toBe("mine");
+    box.value = "mine, fixed";
+    key(box, "Enter");
+    expect(api.chatEdit).toHaveBeenCalledWith({ conv: "d1", id: "m2", text: "mine, fixed" });
+  });
+
+  it("deletes your own message after a confirm, and shows a tombstone", async () => {
+    const { root, api } = await open({
+      chatMessages: vi.fn(async () => [
+        msg("m1", { from: "me", mine: true, text: "oops" }),
+        msg("m2", { text: "", deleted: true, at: NOW + 1 }),
+      ]),
+    });
+    expect(rowOf(root, "m2").textContent).toContain("message deleted");
+    (rowOf(root, "m1").querySelector('[aria-label="More"]') as HTMLButtonElement).click();
+    byLabel(root, "Delete message").click();
+    expect(root.textContent).toContain("Delete this message for everyone?");
+    byLabel(root.querySelector(".chat-menu") as HTMLElement, "Delete message").click();
+    expect(api.chatDelete).toHaveBeenCalledWith({ conv: "d1", id: "m1" });
+  });
+
+  it("keeps replies in the thread panel and sends a reply into the thread", async () => {
+    const { root, api } = await open({
+      chatMessages: vi.fn(async () => [
+        msg("p1", { text: "parent", replies: 2, lastReplyAt: NOW + 2, repliers: ["bob", "me"] }),
+        msg("r1", { text: "first reply", thread: "p1", at: NOW + 1 }),
+        msg("r2", { from: "me", mine: true, text: "second reply", thread: "p1", at: NOW + 2 }),
+      ]),
+    });
+    const feed = root.querySelector(".people-thread") as HTMLElement;
+    expect(feed.textContent).not.toContain("first reply");
+    expect(feed.textContent).toContain("2 replies");
+    (feed.querySelector(".chat-thread-sum") as HTMLButtonElement).click();
+    const side = root.querySelector(".chat-side") as HTMLElement;
+    expect(side.hidden).toBe(false);
+    expect(side.textContent).toContain("first reply");
+    expect(side.textContent).toContain("second reply");
+    const reply = side.querySelector(".people-input") as HTMLTextAreaElement;
+    reply.value = "third";
+    key(reply, "Enter");
+    await flush();
+    expect(api.chatSend).toHaveBeenCalledWith({ conv: "d1", text: "third", thread: "p1" });
+  });
+
+  it("shows who is typing, then forgets it", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "Date"] });
+    try {
+      const { root, handlers } = await open();
+      handlers.typing?.({ conv: "d1", from: "bob" });
+      const line = root.querySelector(".chat-typing") as HTMLElement;
+      expect(line.hidden).toBe(false);
+      expect(line.textContent).toContain("is typing…");
+      vi.advanceTimersByTime(7_000);
+      expect(line.hidden).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("draws the unread line before the first unread message", async () => {
+    const { root } = await open({
+      chatMessages: vi.fn(async () => [
+        msg("m1", { text: "old" }),
+        msg("m2", { text: "new one", unread: true, at: NOW + 1 }),
+      ]),
+    });
+    const line = root.querySelector(".chat-unread-line") as HTMLElement;
+    expect(line.nextElementSibling?.getAttribute("data-id")).toBe("m2");
+  });
+
+  it("lists pinned messages in the header and searches the conversation", async () => {
+    const { root } = await open({
+      chatMessages: vi.fn(async () => [
+        msg("m1", { text: "alpha release", pinned: true }),
+        msg("m2", { text: "beta notes", at: NOW + 1 }),
+      ]),
+    });
+    const pins = root.querySelector(".chat-pins-btn") as HTMLButtonElement;
+    expect(pins.textContent).toContain("1 pinned");
+    pins.click();
+    expect(root.querySelector(".chat-pins")?.textContent).toContain("alpha release");
+    byLabel(root, "Search this conversation").click();
+    const search = root.querySelector(".chat-search-input") as HTMLInputElement;
+    search.value = "beta";
+    search.dispatchEvent(new Event("input"));
+    expect(rowOf(root, "m1")).toBeNull();
+    expect(rowOf(root, "m2")).not.toBeNull();
+    expect(root.querySelector(".chat-search-n")?.textContent).toBe("1 result");
+  });
+
+  it("explains how to add a GIPHY key when there is none", async () => {
+    const { root, opts } = await open();
+    byLabel(root, "GIF").click();
+    await flush();
+    expect(root.querySelector(".chat-gifpop")?.textContent).toContain("GIPHY API key");
+    byLabel(root.querySelector(".chat-gifpop") as HTMLElement, "Open Settings").click();
+    expect(opts.onOpenCollabSettings).toHaveBeenCalled();
+  });
+
+  it("autocompletes a mention from the conversation's people", async () => {
+    const { root } = await open();
+    const input = root.querySelector(".people-input") as HTMLTextAreaElement;
+    input.value = "hi @bo";
+    input.setSelectionRange(6, 6);
+    input.dispatchEvent(new Event("input"));
+    const pop = root.querySelector(".chat-mentionpop") as HTMLElement;
+    expect(pop.textContent).toContain("@bob");
+    expect(pop.textContent).toContain("@bob-agent");
+    key(input, "Enter");
+    expect(input.value).toBe("hi @bob ");
+    expect(root.querySelector(".chat-mentionpop")).toBeNull();
+  });
+
+  it("formats with ⌘B and the toolbar, and hides the toolbar with Aa", async () => {
+    const { root } = await open();
+    const input = root.querySelector(".people-input") as HTMLTextAreaElement;
+    input.value = "make bold";
+    input.setSelectionRange(5, 9);
+    key(input, "b", { metaKey: true });
+    expect(input.value).toBe("make **bold**");
+    byLabel(root, "Hide formatting").click();
+    expect((root.querySelector(".chat-tb") as HTMLElement).hidden).toBe(true);
+    for (const label of [
+      "Bold",
+      "Italic",
+      "Underline",
+      "Strikethrough",
+      "Link",
+      "Numbered list",
+      "Bulleted list",
+      "Quote",
+      "Code",
+      "Code block",
+    ]) {
+      expect(root.querySelector(`.chat-tb [aria-label^="${label}"]`)).not.toBeNull();
+    }
+  });
+
+  it("schedules a message for later and lists it", async () => {
+    const { root, api } = await open();
+    const input = root.querySelector(".people-input") as HTMLTextAreaElement;
+    input.value = "ping later";
+    input.dispatchEvent(new Event("input"));
+    byLabel(root, "Send later").click();
+    const later = root.querySelector(".chat-laterpop") as HTMLElement;
+    expect(later.textContent).toContain("When ");
+    ([...later.querySelectorAll(".chat-mrow")][0] as HTMLElement).click();
+    await flush();
+    const call = (api.chatSchedule as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as {
+      conv: string;
+      text: string;
+      sendAt: number;
+    };
+    expect(call).toMatchObject({ conv: "d1", text: "ping later" });
+    expect(call.sendAt).toBeGreaterThan(Date.now() + 29 * 60_000);
+    expect(input.value).toBe("");
+  });
+
+  it("opens the emoji picker, moves with the keyboard and closes with Esc", async () => {
+    const { root } = await open();
+    byLabel(root, "Emoji").click();
+    const picker = root.querySelector(".chat-emoji") as HTMLElement;
+    const search = picker.querySelector("input") as HTMLInputElement;
+    search.value = "rocket";
+    search.dispatchEvent(new Event("input"));
+    key(search, "Enter");
+    const input = root.querySelector(".people-input") as HTMLTextAreaElement;
+    expect(input.value).toBe("🚀");
+    byLabel(root, "Emoji").click();
+    key(root.querySelector(".chat-emoji") as HTMLElement, "Escape");
+    expect(root.querySelector(".chat-emoji")).toBeNull();
+  });
+
+  it("runs /call from the composer", async () => {
+    const { root, opts } = await open();
+    const input = root.querySelector(".people-input") as HTMLTextAreaElement;
+    input.value = "/call";
+    key(input, "Enter");
+    expect(opts.startCall).toHaveBeenCalledWith(["bob"], "audio");
+  });
+
+  it("marks a message unread and keeps it unread while the conversation is open", async () => {
+    const { root, api } = await open({
+      chatList: vi.fn(async () => [conv("d1", ["me", "bob"], { unread: 1 })]),
+      chatMessages: vi.fn(async () => [msg("m1", { text: "read me later" })]),
+    });
+    expect(api.chatMarkRead).toHaveBeenCalledTimes(1);
+    (rowOf(root, "m1").querySelector('[aria-label="More"]') as HTMLButtonElement).click();
+    byLabel(root, "Mark unread").click();
+    expect(api.chatMarkUnread).toHaveBeenCalledWith({ conv: "d1", id: "m1" });
+    await flush();
+    // The refresh after it does not mark it read again.
+    expect(api.chatMarkRead).toHaveBeenCalledTimes(1);
+    expect(
+      root.querySelector(".chat-unread-line")?.nextElementSibling?.getAttribute("data-id"),
+    ).toBe("m1");
   });
 });

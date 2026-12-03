@@ -495,6 +495,7 @@ export const INVOKE_CHANNELS = {
   chatGifMedia: "chat:gifMedia",
   collabSetGiphyKey: "collab:setGiphyKey",
   filesOfferClip: "files:offerClip",
+  chatArmClip: "chat:armClip",
   filesMedia: "files:media",
   filesPick: "files:pick",
   filesOffer: "files:offer",

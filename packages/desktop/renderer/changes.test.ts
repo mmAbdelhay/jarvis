@@ -387,6 +387,7 @@ function stubJarvis(overrides: Partial<RendererApi>): RendererApi {
     collabSetGiphyKey: vi.fn(async () => ({ ok: true, configured: true })),
     filesOfferClip: vi.fn(async () => ({ xfers: [] })),
     filesMedia: vi.fn(async () => undefined),
+    chatArmClip: vi.fn(async () => false),
     onChatTyping: vi.fn(),
     filesPick: vi.fn(async () => null),
     filesOffer: vi.fn(async () => ({ xfers: [] })),

@@ -260,6 +260,14 @@ function createDesktopHost(client: CoreClient) {
   // Jarvis's own renderers are the main window's and a pop-out's, and
   // nothing else: the check is by webContents id, against the live windows.
   // Call media stays the main window's (its call window is the only caller).
+  // Beta 2: a chat voice message or video clip, recorded from a click on its button
+  // (chat:armClip): the same one-grant, 15-second arm as a call's, with no call needed.
+  const clipMedia = createCallMedia({
+    platform: process.platform,
+    askForMediaAccess: (kind) => systemPreferences.askForMediaAccess(kind),
+    getSources: async () => [],
+    callLive: async () => true,
+  });
   window.webContents.session.setPermissionRequestHandler(
     (requesting, permission, callback, details) => {
       const mediaTypes =
@@ -270,7 +278,7 @@ function createDesktopHost(client: CoreClient) {
           requesting.id === window.webContents.id || popouts.tabOf(requesting.id) !== undefined,
           requesting.id === window.webContents.id &&
             permission === "media" &&
-            callMedia.allowsMedia(mediaTypes),
+            (callMedia.allowsMedia(mediaTypes) || clipMedia.allowsMedia(mediaTypes)),
         ),
       );
     },
@@ -279,7 +287,9 @@ function createDesktopHost(client: CoreClient) {
     (requesting, permission, _origin, details) => {
       const mediaType = (details as { mediaType?: string }).mediaType ?? "";
       return decidePermissionCheck(permission, requesting?.id === window.webContents.id, {
-        mediaArmed: permission === "media" && callMedia.checkMedia(mediaType),
+        mediaArmed:
+          permission === "media" &&
+          (callMedia.checkMedia(mediaType) || clipMedia.checkMedia(mediaType)),
         picking: permission === "display-capture" && callMedia.hasPick(),
       });
     },
@@ -516,7 +526,17 @@ function createDesktopHost(client: CoreClient) {
     );
   }
 
-  return { window, views, machines, local, popouts, reportViewing, mainContentsId, callMedia };
+  return {
+    window,
+    views,
+    machines,
+    local,
+    popouts,
+    reportViewing,
+    mainContentsId,
+    callMedia,
+    clipMedia,
+  };
 }
 
 /**
@@ -734,8 +754,17 @@ app.whenReady().then(async () => {
         : inProcessCoreClient(inProcessCore as Awaited<ReturnType<typeof createCore>>),
       (line) => console.error(line),
     );
-    const { window, views, machines, local, popouts, reportViewing, mainContentsId, callMedia } =
-      createDesktopHost(client);
+    const {
+      window,
+      views,
+      machines,
+      local,
+      popouts,
+      reportViewing,
+      mainContentsId,
+      callMedia,
+      clipMedia,
+    } = createDesktopHost(client);
     appWindow = window;
     appPopouts = popouts;
     focusAppWindow = () => {
@@ -907,6 +936,7 @@ app.whenReady().then(async () => {
         stopNow: () => settle(() => mode.stopNow()),
       },
       callMedia,
+      clipMedia,
       myAvatar: async () => {
         const status = (await client.invoke("collab:status", [])) as {
           state?: unknown;

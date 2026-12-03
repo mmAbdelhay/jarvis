@@ -1444,6 +1444,9 @@ export type RendererApi = {
     kind: ClipKind;
     data: string;
   }): Promise<{ xfers: string[] }>;
+  /** Desktop-only, from the record button's click: arms the microphone (and camera for a
+   *  video clip) for one getUserMedia, like a call's arm. False when the OS refused. */
+  chatArmClip(kinds: { audio: true; video: boolean }): Promise<boolean>;
   /** A clip transfer's bytes for the inline player; undefined when it is not a playable clip. */
   filesMedia(input: { xfer: string }): Promise<{ mime: string; data: string } | undefined>;
   chatMarkRead(input: { conv: string }): Promise<void>;

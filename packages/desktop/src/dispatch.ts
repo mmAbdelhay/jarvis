@@ -268,6 +268,7 @@ export type ElectronBoundChannel =
   | "background:stopNow"
   // B2: the camera/microphone arm and the screen picker (call-media.ts).
   | "call:armMedia"
+  | "chat:armClip"
   | "call:screenSources"
   | "call:pickScreen"
   // Tailnet machines: the machine views are this window's own
