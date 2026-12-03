@@ -70,7 +70,7 @@ describe("desktop-only registrations", () => {
     expect(await listener("call:armMedia")({}, { audio: true, video: false })).toBe(true);
     expect(deps.callMedia.arm).toHaveBeenCalledWith({ audio: true, video: false });
 
-    expect(await listener("call:screenSources")({})).toHaveLength(1);
+    expect(await listener("call:screenSources")({})).toMatchObject({ ok: true, sources: [{}] });
     expect(await listener("call:pickScreen")({}, { id: 7 })).toBe(false);
     expect(await listener("call:pickScreen")({}, { id: "x".repeat(300) })).toBe(false);
     expect(deps.callMedia.pick).not.toHaveBeenCalled();
@@ -598,7 +598,10 @@ function fakeDesktopDeps(): DesktopOnlyDeps {
     },
     callMedia: {
       arm: vi.fn(async () => true),
-      sources: vi.fn(async () => [{ id: "screen:1", name: "Screen", thumbnail: "" }]),
+      sources: vi.fn(async () => ({
+        ok: true as const,
+        sources: [{ id: "screen:1", name: "Screen", thumbnail: "" }],
+      })),
       pick: vi.fn(() => true),
     },
     machines: {

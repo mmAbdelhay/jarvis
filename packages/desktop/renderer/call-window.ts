@@ -3,9 +3,11 @@ import type { ScreenSource } from "../src/call-media.js";
 import type { CallError, CallEvent, CallView } from "../src/core/collab-calls.js";
 import type { RendererApi } from "../src/ipc.js";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
+import { type CallAudio, type LevelState, meterBars, nextLevel, SILENT } from "./call-audio.js";
 import { hasOpenModal } from "./collab-modal.js";
 import { icon, type IconName } from "./collab-icons.js";
 import { avatar } from "./collab-ui.js";
+import { DND_EVENT } from "./dnd.js";
 import { hostPlatform } from "./keys.js";
 import { setHostedOverlay } from "./views.js";
 
@@ -56,6 +58,10 @@ export type CallWindowDeps = {
   pill?: HTMLElement | null;
   /** Holds the native workspace view hidden (views.ts `setHostedOverlay("call", open)`). */
   setHold?: (open: boolean) => void;
+  /** Mic levels and the ring/ringback/end tones (call-audio.ts); silent and meterless without it. */
+  audio?: CallAudio;
+  /** The app's route (views.ts): moving to another one minimizes the call to the pill. */
+  route?: { current(): string; onChange(listener: (name: string) => void): () => void };
 };
 
 export type CallWindow = {
@@ -97,6 +103,9 @@ type Peer = {
   /** Signals for one peer are applied strictly in order. */
   chain: Promise<void>;
   video: HTMLVideoElement;
+  /** The peer's voice. Never the <video>: while the camera is off its video track has no
+   *  frames, and Chromium holds such an element short of playing — the voice with it. */
+  audio: HTMLAudioElement;
   failed: boolean;
   /** We closed it ourselves: its "closed" state is not news for the daemon. */
   closing: boolean;
@@ -125,6 +134,32 @@ function candidateOf(c: RTCIceCandidate): IceCandidate {
 }
 
 const noop = (): void => {};
+
+/** Starts playback, ignoring a refusal (autoplay, a detached element, jsdom). */
+function play(media: HTMLMediaElement): void {
+  try {
+    const p = media.play() as Promise<void> | undefined;
+    if (p !== undefined && typeof p.catch === "function") p.catch(noop);
+  } catch {
+    // Not implemented here (tests) or refused.
+  }
+}
+
+/** My own level's key (peers are keyed by login, which never has a NUL). */
+const SELF = "\u0000self";
+
+/** What getUserMedia's failure means for the person, by DOMException name. */
+function mediaFailure(e: unknown, video: boolean): string {
+  const name = (e as { name?: unknown } | null)?.name;
+  if (name === "NotFoundError" || name === "OverconstrainedError") return T.noDevice;
+  if (name === "NotReadableError" || name === "AbortError") return T.deviceBusy;
+  return permissionCopy(video);
+}
+
+function permissionCopy(video: boolean): string {
+  if (hostPlatform() === "darwin") return video ? T.permissionVideoMac : T.permissionAudioMac;
+  return video ? T.permissionVideo : T.permissionAudio;
+}
 
 export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallWindow {
   const { api, devices } = deps;
@@ -155,6 +190,19 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
   /** Calls I declined: gone from the toast at once, whatever the daemon's push says. */
   const declined = new Set<string>();
   let held = false;
+  /** Do Not Disturb: no ringtone (the daemon already declines new calls while it is on). */
+  let dnd = false;
+  /** Each speaker's level (SELF for me); written by the meters, read when painting. */
+  const levels = new Map<string, LevelState>();
+  const watchers = new Map<string, () => void>();
+  /** Nodes that follow a level, registered by render() the way clocks are. */
+  let meters: { key: string; el: HTMLElement; kind: "bars" | "ring" }[] = [];
+  /** The looping tone now playing. */
+  let tone: { kind: "ringtone" | "ringback"; stop: () => void } | undefined;
+  /** The peers' <audio> elements live here, outside the re-rendered tree, so they never move. */
+  const sinks = el("div");
+  sinks.hidden = true;
+  root.ownerDocument.body.append(sinks);
   let clockTimer: ReturnType<typeof setInterval> | undefined;
   let clocks: { el: HTMLElement; since: number; fmt: (t: string) => string }[] = [];
   const setHold = deps.setHold ?? ((open: boolean) => setHostedOverlay("call", open));
@@ -196,7 +244,7 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
   };
 
   async function openMedia(audio: boolean, video: boolean): Promise<MediaStream | undefined> {
-    const copy = video ? T.permissionVideo : T.permissionAudio;
+    const copy = permissionCopy(video);
     let armed = false;
     try {
       armed = await api.callArmMedia({ audio, video });
@@ -207,15 +255,117 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
       setError(copy);
       return undefined;
     }
+    let stream: MediaStream;
     try {
-      return await devices.getUserMedia({
+      stream = await devices.getUserMedia({
         audio,
         video: video ? (low ? VIDEO_LOW : VIDEO_HD) : false,
       });
-    } catch {
-      setError(copy);
+    } catch (e) {
+      setError(mediaFailure(e, video));
       return undefined;
     }
+    // A voice call must carry a microphone from the start; a stream without one is a failure.
+    if (audio && stream.getAudioTracks().length === 0) {
+      stopStream(stream);
+      setError(T.noDevice);
+      return undefined;
+    }
+    return stream;
+  }
+
+  // ---- levels: the meter, the speaking ring, the pill's voice dot ----
+
+  function isMuted(key: string): boolean {
+    if (key === SELF) return !mic;
+    const v = active !== undefined ? views.get(active.call) : undefined;
+    return v?.media[key]?.mic === false;
+  }
+
+  function levelOf(key: string): LevelState {
+    return isMuted(key) ? SILENT : (levels.get(key) ?? SILENT);
+  }
+
+  function watchLevel(key: string, track: MediaStreamTrack | undefined): void {
+    unwatch(key);
+    if (track === undefined || deps.audio === undefined) return;
+    watchers.set(
+      key,
+      deps.audio.watch(track, (raw) => {
+        if (!watchers.has(key)) return;
+        const before = levels.get(key) ?? SILENT;
+        const next = nextLevel(before, raw, isMuted(key), Date.now());
+        levels.set(key, next);
+        if (next.speaking !== before.speaking || meterBars(next.level) !== meterBars(before.level))
+          paintLevels(key);
+      }),
+    );
+  }
+
+  function unwatch(key: string): void {
+    watchers.get(key)?.();
+    watchers.delete(key);
+    levels.delete(key);
+  }
+
+  /** Writes the level into the registered nodes directly: a render() here would drop focus. */
+  function paintLevels(only?: string): void {
+    for (const m of meters) {
+      if (only !== undefined && m.key !== only) continue;
+      const muted = isMuted(m.key);
+      const state = levelOf(m.key);
+      if (m.kind === "bars") {
+        m.el.dataset["bars"] = String(muted ? 0 : meterBars(state.level));
+        m.el.classList.toggle("call-meter--muted", muted);
+      } else {
+        m.el.classList.toggle("call-speaking", !muted && state.speaking);
+      }
+    }
+  }
+
+  /** The four-bar meter for `key` (mine beside the mic button, and in the pill). */
+  function meter(key: string, extra = ""): HTMLElement {
+    const node = el("span", `call-meter${extra}`);
+    node.setAttribute("role", "img");
+    const muted = isMuted(key);
+    node.setAttribute("aria-label", muted ? T.micOff : T.micLevel);
+    for (let i = 0; i < 4; i++) node.append(el("span", "call-meter-bar"));
+    meters.push({ key, el: node, kind: "bars" });
+    return node;
+  }
+
+  /** A node that shows the speaking ring while `key` speaks. */
+  function ring<E extends HTMLElement>(key: string, node: E): E {
+    meters.push({ key, el: node, kind: "ring" });
+    return node;
+  }
+
+  // ---- tones ----
+
+  function outgoingRinging(): boolean {
+    if (active === undefined) return false;
+    const v = views.get(active.call);
+    return v?.direction === "out" && v.phase === "ringing" && peers.size === 0;
+  }
+
+  function syncTone(): void {
+    const want: "ringtone" | "ringback" | undefined =
+      active === undefined
+        ? pending === 0 && !dnd && incoming() !== undefined
+          ? "ringtone"
+          : undefined
+        : outgoingRinging()
+          ? "ringback"
+          : undefined;
+    if (tone?.kind === want) return;
+    tone?.stop();
+    tone = undefined;
+    if (want !== undefined && deps.audio !== undefined && !disposed)
+      tone = { kind: want, stop: deps.audio.loop(want) };
+  }
+
+  function endCue(): void {
+    deps.audio?.cue("end");
   }
 
   function sendState(): void {
@@ -229,6 +379,7 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
   function lost(): void {
     if (active === undefined) return;
     teardown();
+    endCue();
     showBanner(T.lost);
     render();
   }
@@ -276,6 +427,7 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
     cam = camTrack !== undefined;
     localVideo.srcObject = stream;
     active = { call, owner, kind };
+    watchLevel(SELF, stream.getAudioTracks()[0]);
     minimized = false;
     activeSince = Date.now();
     const queued = buffered;
@@ -357,6 +509,8 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
     camTrack = undefined;
     screenTrack = undefined;
     localVideo.srcObject = null;
+    for (const key of [...watchers.keys()]) unwatch(key);
+    levels.clear();
     mic = false;
     cam = false;
     low = false;
@@ -367,10 +521,11 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
     buffered = [];
   }
 
-  function hangup(): void {
+  function hangup(cue = true): void {
     if (active === undefined) return;
     const { call } = active;
     teardown();
+    if (cue) endCue();
     render();
     void api.callHangup({ call }).catch(noop);
   }
@@ -383,6 +538,9 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
       // Already closed.
     }
     p.video.srcObject = null;
+    p.audio.srcObject = null;
+    p.audio.remove();
+    if (watchers.has(p.with)) unwatch(p.with);
   }
 
   function videoSenders(pc: RTCPeerConnection): RTCRtpSender[] {
@@ -428,6 +586,11 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
     const video = el("video", "call-video");
     video.autoplay = true;
     video.playsInline = true;
+    // Picture only: the voice plays from `audio` below.
+    video.muted = true;
+    const audio = el("audio");
+    audio.autoplay = true;
+    sinks.append(audio);
     const p: Peer = {
       with: e.with,
       offerer: e.offerer,
@@ -438,6 +601,7 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
       sentIce: 0,
       chain: Promise.resolve(),
       video,
+      audio,
       failed: false,
       closing: false,
     };
@@ -460,6 +624,12 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
         stream = gathered;
       }
       if (video.srcObject !== stream) video.srcObject = stream;
+      if (ev.track.kind === "audio") {
+        // The voice on its own stream: it plays whether or not any video frame ever arrives.
+        audio.srcObject = typeof MediaStream === "undefined" ? stream : new MediaStream([ev.track]);
+        play(audio);
+        if (peers.get(p.with) === p) watchLevel(p.with, ev.track);
+      }
     };
     pc.onconnectionstatechange = () => {
       const state = pc.connectionState;
@@ -567,6 +737,7 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
         forget(e.call);
         if (active?.call === e.call) {
           teardown();
+          endCue();
           showBanner(T.ended[e.reason]);
         }
         render();
@@ -610,6 +781,7 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
     if (t === undefined) return;
     mic = !mic;
     t.enabled = mic;
+    if (!mic) levels.set(SELF, SILENT);
     sendState();
     render();
   }
@@ -631,7 +803,13 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
     }
     error = undefined;
     try {
-      picker = await api.callScreenSources();
+      const r = await api.callScreenSources();
+      if (!r.ok) {
+        picker = undefined;
+        setError(r.reason === "screen-permission" ? T.screenPermission : T.noScreens);
+        return;
+      }
+      picker = r.sources;
     } catch {
       picker = undefined;
       setError(T.listFailed);
@@ -659,7 +837,7 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
       }
     }
     if (track === undefined) {
-      setError(T.shareFailed);
+      setError(hostPlatform() === "darwin" ? T.screenPermission : T.shareFailedLinux);
       return;
     }
     if (active === undefined) {
@@ -814,12 +992,16 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
     login: string,
     video: HTMLVideoElement,
     label: string,
-    opts: { showVideo: boolean; notes: string[]; muted: boolean; extra?: string },
+    opts: { showVideo: boolean; notes: string[]; muted: boolean; extra?: string; level?: string },
   ): HTMLElement {
     const t = el(
       "div",
       `call-tile${opts.extra ?? ""}${opts.showVideo ? "" : " call-tile--novideo"}`,
     );
+    if (opts.level !== undefined) {
+      ring(opts.level, t);
+      if (!isMuted(opts.level) && levelOf(opts.level).speaking) t.classList.add("call-speaking");
+    }
     video.classList.toggle("call-video--off", !opts.showVideo);
     t.append(video);
     if (!opts.showVideo) t.append(avatar(login, { size: "lg" }));
@@ -894,6 +1076,7 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
         showVideo: cam,
         notes: [],
         muted: !mic,
+        level: SELF,
       }),
     );
     for (const login of list) {
@@ -920,6 +1103,7 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
             showVideo: false,
             notes: [],
             muted: media?.mic === false,
+            level: login,
           });
           tiles.push(side);
         } else {
@@ -928,6 +1112,7 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
               showVideo: shows,
               notes,
               muted: media?.mic === false,
+              level: login,
             }),
           );
         }
@@ -955,13 +1140,18 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
     );
     share.disabled = blocked;
     const controls = el("div", "call-controls");
-    controls.append(
+    const micGroup = el("span", "call-mic");
+    micGroup.append(
       control(
         mic ? "mic" : "mic-off",
         mic ? T.mute : T.unmute,
         toggleMic,
         mic ? "" : " call-ctl--off",
       ),
+      meter(SELF),
+    );
+    controls.append(
+      micGroup,
       control(
         cam ? "camera" : "camera-off",
         cam ? T.cameraOffAction : T.cameraOn,
@@ -1067,14 +1257,27 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
       pill.className = "call-pill";
       pill.setAttribute("aria-label", T.pillLabel(iso(handles(list)), now));
       const stack = el("span", "call-pill-avatars");
-      for (const m of list.slice(0, 3)) stack.append(avatar(m, { size: "sm" }));
+      for (const m of list.slice(0, 3)) stack.append(ring(m, avatar(m, { size: "sm" })));
       const clock = el("span", "call-pill-clock", now);
       clocks.push({ el: clock, since, fmt: (t) => t });
       const mark = icon(mic ? "mic" : "mic-off", 14);
       mark.classList.add("call-pill-mic");
+      if (!mic) mark.classList.add("call-pill-off");
       mark.setAttribute("aria-hidden", "false");
       mark.setAttribute("aria-label", mic ? T.micOn : T.micOff);
-      pill.replaceChildren(icon("phone", 14), stack, clock, mark);
+      const camMark = icon(cam ? "camera" : "camera-off", 14);
+      camMark.classList.add("call-pill-cam");
+      if (!cam) camMark.classList.add("call-pill-off");
+      camMark.setAttribute("aria-hidden", "false");
+      camMark.setAttribute("aria-label", cam ? T.camOnState : T.camOffState);
+      pill.replaceChildren(
+        icon("phone", 14),
+        stack,
+        clock,
+        mark,
+        meter(SELF, " call-meter--pill"),
+        camMark,
+      );
     } else if (elsewhere().length > 0) {
       pill.hidden = false;
       pill.className = "call-pill call-pill--note";
@@ -1102,6 +1305,7 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
   function render(): void {
     if (disposed) return;
     clocks = [];
+    meters = [];
     const children: HTMLElement[] = [];
     if (active !== undefined) children.push(overlay(active));
     else {
@@ -1116,6 +1320,8 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
     if (banner !== undefined && pillEl() === null) children.push(el("div", "call-banner", banner));
     root.replaceChildren(...children);
     renderPill();
+    paintLevels();
+    syncTone();
     // The native view paints over the DOM: hide it while the toast, the window or an error is up (banners and the other-device state live in the pill).
     const want =
       active !== undefined ? !minimized : incoming() !== undefined || error !== undefined;
@@ -1167,7 +1373,21 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
     }
   };
 
-  const onUnload = (): void => hangup();
+  const onUnload = (): void => hangup(false);
+  const onDnd = (e: Event): void => {
+    dnd = (e as CustomEvent<boolean>).detail === true;
+    render();
+  };
+  /** Moving to another route while the call window is open tucks it into the pill. */
+  let route = deps.route?.current();
+  const stopRoute = deps.route?.onChange((name) => {
+    const moved = name !== route;
+    route = name;
+    if (!moved || active === undefined || minimized) return;
+    minimized = true;
+    render();
+  });
+  root.ownerDocument.addEventListener(DND_EVENT, onDnd);
   root.ownerDocument.addEventListener("keydown", onKey);
   pillEl()?.addEventListener("click", onPillClick);
   deps.host.addEventListener("pagehide", onUnload);
@@ -1178,6 +1398,7 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
     .callStatus()
     .then((s) => {
       if (disposed) return;
+      dnd = s.dnd;
       for (const v of s.calls) if (!views.has(v.call) && v.phase !== "ended") views.set(v.call, v);
       render();
     })
@@ -1186,8 +1407,13 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
   return {
     start: (logins, kind) => begin(kind, () => api.callStart({ logins, kind }), false),
     dispose() {
-      hangup();
+      hangup(false);
       disposed = true;
+      tone?.stop();
+      tone = undefined;
+      stopRoute?.();
+      root.ownerDocument.removeEventListener(DND_EVENT, onDnd);
+      sinks.remove();
       stopHeartbeat();
       if (bannerTimer !== undefined) clearTimeout(bannerTimer);
       if (clockTimer !== undefined) clearInterval(clockTimer);

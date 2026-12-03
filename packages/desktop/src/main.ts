@@ -26,7 +26,12 @@ import { windowChrome } from "./window-chrome.js";
 import { rendererSink } from "./broadcast.js";
 import { INVOKE_CHANNELS, preloadChannelArgs, type PushChannels } from "./channels.js";
 import { createCore } from "./core/compose.js";
-import { mergeDisableFeatures, WEBRTC_MDNS_FEATURE } from "./chromium-features.js";
+import {
+  mergeDisableFeatures,
+  mergeEnableFeatures,
+  PIPEWIRE_CAPTURER_FEATURE,
+  WEBRTC_MDNS_FEATURE,
+} from "./chromium-features.js";
 import { inProcessCoreClient, type CoreChannel, type CoreClient } from "./core/core-client.js";
 import type { SocketCoreClient } from "./core/socket-core-client.js";
 import { switchableCoreClient } from "./core/switchable-core-client.js";
@@ -119,6 +124,16 @@ app.commandLine.appendSwitch(
   "disable-features",
   mergeDisableFeatures(app.commandLine.getSwitchValue("disable-features"), WEBRTC_MDNS_FEATURE),
 );
+// Screen sharing under Wayland (the Linux AppImage) goes through xdg-desktop-portal and PipeWire.
+if (process.platform === "linux") {
+  app.commandLine.appendSwitch(
+    "enable-features",
+    mergeEnableFeatures(
+      app.commandLine.getSwitchValue("enable-features"),
+      PIPEWIRE_CAPTURER_FEATURE,
+    ),
+  );
+}
 
 /** The app's window, once there is one: a second instance brings it forward. */
 let focusAppWindow: () => void = () => {};
@@ -250,6 +265,8 @@ function createDesktopHost(client: CoreClient) {
         types: ["screen", "window"],
         thumbnailSize: { width: 320, height: 180 },
       }),
+    screenAccess: () =>
+      process.platform === "darwin" ? systemPreferences.getMediaAccessStatus("screen") : "granted",
     callLive: async () => {
       const s = (await client.invoke("call:status", [])) as {
         calls?: { phase?: unknown }[];

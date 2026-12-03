@@ -13,7 +13,7 @@ import type { ReportedRect } from "./ipc.js";
 import { isMachineTarget, type MachineViews } from "./machine-views.js";
 import { errorMessage, MESSAGES } from "./messages.js";
 import type { DesktopOnlyChannel } from "./remote-policy.js";
-import type { MediaKinds, ScreenSource } from "./call-media.js";
+import type { MediaKinds, ScreenSources } from "./call-media.js";
 import { tabMenuTemplate } from "./tab-menu.js";
 import type { Popouts } from "./popout.js";
 import { screenshotMenuTemplate, type ScreenshotOutcome, type Screenshots } from "./screenshot.js";
@@ -161,7 +161,7 @@ export type DesktopOnlyDeps = {
   /** B2: call-media.ts, bound to systemPreferences and desktopCapturer. */
   callMedia: {
     arm(kinds: MediaKinds): Promise<boolean>;
-    sources(): Promise<ScreenSource[]>;
+    sources(): Promise<ScreenSources>;
     pick(id: string): boolean;
   };
   /** Tailnet machines: other machines' web clients over this window

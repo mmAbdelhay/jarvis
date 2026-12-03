@@ -15,6 +15,16 @@ const MAX_SOURCE_NAME = 128;
 
 export type MediaKinds = { audio: boolean; video: boolean };
 export type ScreenSource = { id: string; name: string; thumbnail: string };
+/**
+ * The picker's list, or why there is none:
+ * - `screen-permission`: macOS has not granted Screen Recording to Jarvis (System Settings →
+ *   Privacy & Security → Screen Recording; macOS only applies it after a restart);
+ * - `no-sources`: the OS listed nothing (on Linux under Wayland: the portal dialog was cancelled,
+ *   or xdg-desktop-portal / PipeWire is missing).
+ */
+export type ScreenSources =
+  | { ok: true; sources: ScreenSource[] }
+  | { ok: false; reason: "screen-permission" | "no-sources" };
 
 type CapturerSource = { id: string; name: string; thumbnail: { toDataURL(): string } };
 
@@ -24,6 +34,8 @@ export type CallMediaDeps<S extends CapturerSource> = {
   askForMediaAccess(kind: "microphone" | "camera"): Promise<boolean>;
   /** desktopCapturer.getSources for screens and windows. */
   getSources(): Promise<S[]>;
+  /** systemPreferences.getMediaAccessStatus("screen") (macOS only; elsewhere "granted"). */
+  screenAccess?(): string;
   /** The daemon has a call that is not over (call:status). */
   callLive(): Promise<boolean>;
   now?(): number;
@@ -32,13 +44,18 @@ export type CallMediaDeps<S extends CapturerSource> = {
 export type CallMedia<S extends CapturerSource> = {
   /** Called from the renderer's click handler. False when the OS refused. */
   arm(kinds: MediaKinds): Promise<boolean>;
-  /** The permission handler's answer for a "media" request of these types; a yes uses the arm. */
+  /**
+   * The permission handler's answer for a "media" request of these types; a yes uses the arm.
+   * Electron sends getDisplayMedia through the same handler as "media" with no media types
+   * (web_contents_permission_helper.cc lists only camera/microphone devices): that one is
+   * allowed while a picked screen waits, and the display-media handler then takes the pick.
+   */
   allowsMedia(mediaTypes: readonly string[]): boolean;
   /** The permission-check handler's answer for one media type (does not use the arm). */
   checkMedia(mediaType: string): boolean;
   /** A picked source is waiting for getDisplayMedia. */
   hasPick(): boolean;
-  sources(): Promise<ScreenSource[]>;
+  sources(): Promise<ScreenSources>;
   /** The user picked one of the listed sources. */
   pick(id: string): boolean;
   /** The picked source, once; the display-media handler's answer. */
@@ -64,6 +81,8 @@ export function createCallMedia<S extends CapturerSource>(deps: CallMediaDeps<S>
       return true;
     },
     allowsMedia(mediaTypes) {
+      // getDisplayMedia: no device types. Only for the screen the user just picked.
+      if (mediaTypes.length === 0) return picked !== undefined && now() <= picked.until;
       if (armed === undefined || now() > armed.until || mediaTypes.length === 0) return false;
       const kinds = armed;
       const ok = mediaTypes.every((t) =>
@@ -80,9 +99,15 @@ export function createCallMedia<S extends CapturerSource>(deps: CallMediaDeps<S>
       return picked !== undefined && now() <= picked.until;
     },
     async sources() {
+      // Listing first: on macOS that is what registers Jarvis under Screen Recording (and asks).
       const all = (await deps.getSources()).slice(0, MAX_SOURCES);
+      if (deps.platform === "darwin" && (deps.screenAccess?.() ?? "granted") !== "granted") {
+        listed = new Map();
+        return { ok: false, reason: "screen-permission" };
+      }
       listed = new Map(all.map((s) => [s.id, s]));
-      return all.map((s) => {
+      if (all.length === 0) return { ok: false, reason: "no-sources" };
+      const sources = all.map((s) => {
         const url = s.thumbnail.toDataURL();
         return {
           id: s.id,
@@ -90,6 +115,7 @@ export function createCallMedia<S extends CapturerSource>(deps: CallMediaDeps<S>
           thumbnail: url.startsWith("data:image/") ? url : "",
         };
       });
+      return { ok: true, sources };
     },
     pick(id) {
       const source = listed.get(id);

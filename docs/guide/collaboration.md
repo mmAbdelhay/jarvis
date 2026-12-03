@@ -162,6 +162,26 @@ media is peer-to-peer, the contacts you call learn your IP addresses.
   pill as "On another device · Hang up" (it does not hide the Editor); the "Call
   ended" notice and call errors while the window is minimised also show briefly
   in that pill.
+- **Sound and voice on the desktop**: an incoming call rings (a soft looping
+  tone, silent under Do Not Disturb) until you answer or decline, or it times
+  out; an outgoing call plays a ringback until someone answers; a short tone
+  plays when a call you are in ends, from either side. A voice call sends your
+  microphone from the start; the camera never has to be turned on. The meter
+  beside the mic button shows your live level (it stays still while muted), and
+  whoever is speaking gets a ring around their tile. Going to another route
+  during a call minimises the window to the top-bar pill, which shows your mic
+  and camera state, your level and a ring on whoever is speaking.
+- **Permissions on the desktop**: on macOS, Jarvis asks for the microphone (and
+  the camera for video) the first time you answer or place a call. If it was
+  refused, allow Jarvis in System Settings → Privacy & Security → Microphone /
+  Camera. Sharing your screen needs System Settings → Privacy & Security →
+  Screen Recording; macOS applies it only after Jarvis restarts. On Linux under
+  Wayland, screen sharing goes through the system's sharing dialog
+  (xdg-desktop-portal with PipeWire must be installed).
+- **Photos**: contacts show their GitHub photo wherever their avatar appears
+  (People, chat, profile, the top bar, calls, the Inbox). Jarvis fetches it
+  itself from avatars.githubusercontent.com and keeps a copy under its data
+  folder; without one it shows their initials.
 - **Phone**: **Collaboration → Calls** lists incoming calls, your active
   contacts and recent history. The phone calls one person at a time, voice
   first; turn the camera on during the call. Leaving the screen or sending the

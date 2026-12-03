@@ -365,7 +365,7 @@ function stubJarvis(overrides: Partial<RendererApi>): RendererApi {
     callStatus: vi.fn(async () => ({ dnd: false, calls: [], history: [] })),
     callSetDnd: vi.fn(async () => ({ dnd: false, calls: [], history: [] })),
     callArmMedia: vi.fn(async () => false),
-    callScreenSources: vi.fn(async () => []),
+    callScreenSources: vi.fn(async () => ({ ok: true as const, sources: [] })),
     callPickScreen: vi.fn(async () => false),
     onCall: vi.fn(),
     chatList: vi.fn(async () => []),

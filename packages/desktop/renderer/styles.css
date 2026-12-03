@@ -5672,7 +5672,26 @@ textarea.collab-control { resize: vertical; }
 .call-pill-avatars { display: flex; }
 .call-pill-avatars .collab-av { margin-inline-start: -4px; box-shadow: 0 0 0 2px var(--good-quiet); }
 .call-pill-clock { font-family: var(--font-mono); font-size: 12px; font-variant-numeric: tabular-nums; }
-@media (prefers-reduced-motion: reduce) { .call-ring { animation: none; } }
+/* The voice: my level beside the mic button (and in the pill), a ring on whoever is speaking. A muted mic never moves. */
+.call-mic { display: inline-flex; align-items: center; gap: 6px; }
+.call-meter { display: inline-flex; align-items: flex-end; gap: 2px; height: 14px; flex: none; }
+.call-meter-bar { width: 3px; border-radius: 1px; background: color-mix(in srgb, var(--text-secondary) 35%, transparent); transition: background 80ms linear; }
+.call-meter-bar:nth-child(1) { height: 4px; }
+.call-meter-bar:nth-child(2) { height: 7px; }
+.call-meter-bar:nth-child(3) { height: 10px; }
+.call-meter-bar:nth-child(4) { height: 14px; }
+.call-meter[data-bars="1"] .call-meter-bar:nth-child(-n+1),
+.call-meter[data-bars="2"] .call-meter-bar:nth-child(-n+2),
+.call-meter[data-bars="3"] .call-meter-bar:nth-child(-n+3),
+.call-meter[data-bars="4"] .call-meter-bar:nth-child(-n+4) { background: var(--good); }
+.call-meter--muted .call-meter-bar { background: color-mix(in srgb, var(--bad) 35%, transparent); }
+.call-meter--pill { height: 12px; }
+.call-meter--pill .call-meter-bar:nth-child(4) { height: 12px; }
+.call-tile.call-speaking { box-shadow: inset 0 0 0 2px var(--good); animation: call-speak 1.2s ease-in-out infinite; }
+@keyframes call-speak { 50% { box-shadow: inset 0 0 0 3px color-mix(in srgb, var(--good) 70%, transparent); } }
+.call-pill-avatars .collab-av.call-speaking { box-shadow: 0 0 0 2px var(--good); }
+.call-pill-off { opacity: 0.55; }
+@media (prefers-reduced-motion: reduce) { .call-ring, .call-tile.call-speaking { animation: none; } .call-meter-bar { transition: none; } }
 .call-error { color: var(--bad); max-width: 360px; }
 .call-banner { color: var(--text-secondary); }
 

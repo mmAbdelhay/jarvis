@@ -11,6 +11,13 @@ export function mergeDisableFeatures(existing: string | undefined, feature: stri
   return parts.join(",");
 }
 
+/** The same merge for an `enable-features` value. */
+export const mergeEnableFeatures = mergeDisableFeatures;
+
 /** Chromium hides host candidates behind mDNS names, which do not resolve over a tailnet
  *  (Tailscale mode calls need the real host candidates). */
 export const WEBRTC_MDNS_FEATURE = "WebRtcHideLocalIpsWithMdns";
+
+/** Chromium's PipeWire screen capturer: the only way to capture a screen under Wayland (through
+ *  the xdg-desktop-portal picker). On by default in recent Chromium; stated so it stays on. */
+export const PIPEWIRE_CAPTURER_FEATURE = "WebRTCPipeWireCapturer";

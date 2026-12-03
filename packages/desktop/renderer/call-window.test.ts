@@ -134,11 +134,14 @@ function view(over: Partial<CallView> = {}): CallView {
 
 const windows: { dispose(): void }[] = [];
 
-function setup() {
-  return setupWith({ dnd: false, calls: [], history: [] });
+function setup(extra: Partial<CallWindowDeps> = {}) {
+  return setupWith({ dnd: false, calls: [], history: [] }, extra);
 }
 
-function setupWith(status: { dnd: boolean; calls: CallView[]; history: [] }) {
+function setupWith(
+  status: { dnd: boolean; calls: CallView[]; history: [] },
+  extra: Partial<CallWindowDeps> = {},
+) {
   let push: ((e: CallEvent) => void) | undefined;
   const api = {
     callStart: vi.fn(async (_i: { logins: string[]; kind: CallKind }) => ({
@@ -156,10 +159,18 @@ function setupWith(status: { dnd: boolean; calls: CallView[]; history: [] }) {
     callSignal: vi.fn(async () => ({ ok: true as const })),
     callState: vi.fn(async () => ({ ok: true as const })),
     callArmMedia: vi.fn(async () => true),
-    callScreenSources: vi.fn(async () => [
-      { id: "screen:1", name: "Entire screen", thumbnail: "data:image/png;base64,AA" },
-      { id: "window:2", name: "<b>Editor</b>", thumbnail: "" },
-    ]),
+    callScreenSources: vi.fn(
+      async (): Promise<
+        | { ok: true; sources: { id: string; name: string; thumbnail: string }[] }
+        | { ok: false; reason: "screen-permission" | "no-sources" }
+      > => ({
+        ok: true,
+        sources: [
+          { id: "screen:1", name: "Entire screen", thumbnail: "data:image/png;base64,AA" },
+          { id: "window:2", name: "<b>Editor</b>", thumbnail: "" },
+        ],
+      }),
+    ),
     callPickScreen: vi.fn(async () => true),
     callStatus: vi.fn(async () => status),
     onCall: vi.fn((cb: (e: CallEvent) => void) => {
@@ -201,6 +212,7 @@ function setupWith(status: { dnd: boolean; calls: CallView[]; history: [] }) {
       return p;
     },
     host,
+    ...extra,
   } as unknown as CallWindowDeps;
   const win = createCallWindow(root, deps);
   windows.push(win);
@@ -220,8 +232,8 @@ const flush = async () => {
 };
 
 /** Rings, accepts, and returns once the accept resolved. */
-async function accepted(kind: CallKind = "video") {
-  const t = setup();
+async function accepted(kind: CallKind = "video", extra: Partial<CallWindowDeps> = {}) {
+  const t = setup(extra);
   t.emit({ type: "update", call: view({ kind }) });
   t.click("Accept");
   await flush();
@@ -1149,5 +1161,375 @@ describe("hold for the other-device box, errors and banners", () => {
     expect(t.pill.textContent).toContain("Call ended");
     expect(t.root.querySelector(".call-banner")).toBeNull();
     expect(last(t)).toBe(false);
+  });
+});
+
+/** A stand-in for call-audio.ts: records level watchers, looping tones and cues. */
+function fakeAudio() {
+  const watched: {
+    track: FakeTrack;
+    level: (raw: number) => void;
+    stop: ReturnType<typeof vi.fn>;
+  }[] = [];
+  const loops: { kind: string; stop: ReturnType<typeof vi.fn> }[] = [];
+  const audio = {
+    watch: vi.fn((track: FakeTrack, level: (raw: number) => void) => {
+      const stop = vi.fn();
+      watched.push({ track, level, stop });
+      return stop;
+    }),
+    loop: vi.fn((kind: string) => {
+      const stop = vi.fn();
+      loops.push({ kind, stop });
+      return stop;
+    }),
+    cue: vi.fn(),
+  };
+  /** The looping tones still playing. */
+  const playing = () => loops.filter((l) => l.stop.mock.calls.length === 0).map((l) => l.kind);
+  return {
+    audio: audio as unknown as CallWindowDeps["audio"],
+    fake: audio,
+    watched,
+    loops,
+    playing,
+  };
+}
+
+describe("voice-only calls (no camera ever)", () => {
+  it("offers an audio track, sendrecv, from the start", async () => {
+    const t = await accepted("audio");
+    t.emit(pair(1));
+    await flush();
+    const pc = t.peers[0]!;
+    const audio = pc.transceivers.find((x) => x.receiver.track.kind === "audio")!;
+    expect(audio.direction).toBe("sendrecv");
+    expect(audio.sender.track?.kind).toBe("audio");
+    expect(audio.sender.track).toBe(t.tracks.find((x) => x.kind === "audio"));
+    expect(t.devices.getUserMedia).toHaveBeenCalledTimes(1);
+  });
+
+  it("answers an offer with the microphone attached", async () => {
+    const t = await accepted("audio");
+    t.emit(pair(1, "alice", false));
+    await flush();
+    t.emit({
+      type: "signal",
+      call: CALL,
+      owner: OWNER,
+      sess: SESS,
+      from: "alice",
+      signal: { type: "offer", sdp: "o" },
+    });
+    await flush();
+    const audio = t.peers[0]!.transceivers.find((x) => x.receiver.track.kind === "audio")!;
+    expect(audio.direction).toBe("sendrecv");
+    expect(audio.sender.track?.kind).toBe("audio");
+  });
+
+  it("plays the peer's voice from an <audio> of its own, not the camera-less <video>", async () => {
+    vi.stubGlobal("MediaStream", FakeStream);
+    try {
+      const t = await accepted("audio");
+      t.emit(pair(1));
+      await flush();
+      const voice = new FakeTrack("audio");
+      const remote = new FakeStream([voice, new FakeTrack("video")]);
+      t.peers[0]!.ontrack!({ track: voice, streams: [remote] });
+      const sink = document.querySelector("audio") as unknown as {
+        srcObject: FakeStream | null;
+        autoplay: boolean;
+      };
+      expect(sink).not.toBeNull();
+      expect(sink.autoplay).toBe(true);
+      // Only the voice: no video track to wait on for a first frame.
+      expect(sink.srcObject?.tracks).toEqual([voice]);
+      // The tile's <video> is muted so the voice is not played twice.
+      const video = t.root.querySelector<HTMLVideoElement>(".call-tile:not(:first-child) video");
+      expect(video?.muted).toBe(true);
+      // Re-rendering never moves the sink, and hanging up removes it.
+      t.click("Mute");
+      expect(document.querySelector("audio")).toBe(sink);
+      t.click("Hang up");
+      expect(document.querySelector("audio")).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("explains a refused or missing microphone in plain words", async () => {
+    const t = setup();
+    t.devices.getUserMedia.mockRejectedValueOnce(
+      Object.assign(new Error("x"), { name: "NotAllowedError" }),
+    );
+    t.emit({ type: "update", call: view({ kind: "audio" }) });
+    t.click("Accept");
+    await flush();
+    expect(t.root.textContent).toContain(
+      "Allow Jarvis in System Settings → Privacy & Security → Microphone",
+    );
+    t.devices.getUserMedia.mockRejectedValueOnce(
+      Object.assign(new Error("x"), { name: "NotFoundError" }),
+    );
+    t.click("Accept");
+    await flush();
+    expect(t.root.textContent).toContain("No microphone or camera found");
+    expect(t.api.callAccept).not.toHaveBeenCalled();
+  });
+});
+
+describe("mic meter and speaking ring", () => {
+  it("moves with my level, rings my tile while I speak, and never moves while muted", async () => {
+    const a = fakeAudio();
+    const t = await accepted("audio", { audio: a.audio });
+    const mine = a.watched[0]!;
+    expect(mine.track.kind).toBe("audio");
+    const meter = () => t.root.querySelector<HTMLElement>(".call-mic .call-meter")!;
+    const myTile = () => t.root.querySelector<HTMLElement>(".call-tile")!;
+    expect(meter().getAttribute("aria-label")).toBe("Microphone level");
+    expect(meter().dataset["bars"]).toBe("0");
+    mine.level(0.5);
+    expect(meter().dataset["bars"]).toBe("4");
+    expect(myTile().classList.contains("call-speaking")).toBe(true);
+    t.click("Mute");
+    expect(meter().classList.contains("call-meter--muted")).toBe(true);
+    expect(meter().dataset["bars"]).toBe("0");
+    expect(meter().getAttribute("aria-label")).toBe("Microphone muted");
+    mine.level(0.9);
+    expect(meter().dataset["bars"]).toBe("0");
+    expect(myTile().classList.contains("call-speaking")).toBe(false);
+  });
+
+  it("rings a peer's tile from their own audio track, unless they muted", async () => {
+    vi.stubGlobal("MediaStream", FakeStream);
+    try {
+      const a = fakeAudio();
+      const t = await accepted("audio", { audio: a.audio });
+      t.emit({
+        type: "update",
+        call: view({
+          kind: "audio",
+          owner: OWNER,
+          phase: "connected",
+          status: { alice: "joined", me: "joined" },
+        }),
+      });
+      t.emit(pair(1));
+      await flush();
+      const voice = new FakeTrack("audio");
+      t.peers[0]!.ontrack!({ track: voice, streams: [] });
+      const theirs = a.watched.find((w) => w.track === voice)!;
+      const tile = () => t.root.querySelectorAll<HTMLElement>(".call-tile")[1]!;
+      theirs.level(0.4);
+      expect(tile().classList.contains("call-speaking")).toBe(true);
+      t.emit({
+        type: "update",
+        call: view({
+          kind: "audio",
+          owner: OWNER,
+          phase: "connected",
+          status: { alice: "joined", me: "joined" },
+          media: { alice: { mic: false, cam: false, screen: false } },
+        }),
+      });
+      expect(tile().classList.contains("call-speaking")).toBe(false);
+      t.click("Hang up");
+      expect(theirs.stop).toHaveBeenCalled();
+      expect(a.watched[0]!.stop).toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe("minimized pill", () => {
+  it("shows mic and camera state and my voice level", async () => {
+    const a = fakeAudio();
+    const t = await accepted("audio", { audio: a.audio });
+    t.click("Minimize to top bar");
+    const label = (sel: string) => t.pill.querySelector(sel)?.getAttribute("aria-label");
+    expect(label(".call-pill-mic")).toBe("Microphone on");
+    expect(label(".call-pill-cam")).toBe("Camera off");
+    const meter = t.pill.querySelector<HTMLElement>(".call-meter")!;
+    a.watched[0]!.level(0.3);
+    expect(Number(meter.dataset["bars"])).toBeGreaterThan(0);
+    // Restore, turn the camera on, mute, minimize again.
+    t.pill.click();
+    t.click("Camera on");
+    await flush();
+    t.click("Mute");
+    t.click("Minimize to top bar");
+    expect(label(".call-pill-mic")).toBe("Microphone muted");
+    expect(label(".call-pill-cam")).toBe("Camera on");
+    expect(t.pill.querySelector<HTMLElement>(".call-meter")!.dataset["bars"]).toBe("0");
+  });
+});
+
+describe("auto-minimize on another route", () => {
+  function route() {
+    let current = "people";
+    const listeners = new Set<(n: string) => void>();
+    return {
+      dep: {
+        current: () => current,
+        onChange: (l: (n: string) => void) => {
+          listeners.add(l);
+          return () => listeners.delete(l);
+        },
+      },
+      go(name: string) {
+        current = name;
+        for (const l of listeners) l(name);
+      },
+      count: () => listeners.size,
+    };
+  }
+
+  it("tucks the open call window into the pill when the route changes, not on the same route", async () => {
+    const r = route();
+    const t = await accepted("audio", { route: r.dep });
+    const overlay = () => t.root.querySelector<HTMLElement>(".call-overlay")!;
+    expect(overlay().hidden).toBe(false);
+    r.go("people");
+    expect(overlay().hidden).toBe(false);
+    r.go("workspace");
+    expect(overlay().hidden).toBe(true);
+    expect(t.pill.hidden).toBe(false);
+    // Restored from the pill, it stays open until the next move.
+    t.pill.click();
+    expect(overlay().hidden).toBe(false);
+    r.go("dashboard");
+    expect(overlay().hidden).toBe(true);
+  });
+
+  it("does nothing without a call, and lets go of the route on dispose", () => {
+    const r = route();
+    const t = setup({ route: r.dep });
+    r.go("settings");
+    expect(t.pill.hidden).toBe(true);
+    t.win.dispose();
+    expect(r.count()).toBe(0);
+  });
+});
+
+describe("ringtone, ringback and the end cue", () => {
+  it("rings while an incoming call rings, and stops on accept", async () => {
+    const a = fakeAudio();
+    const t = setup({ audio: a.audio });
+    t.emit({ type: "update", call: view() });
+    expect(a.playing()).toEqual(["ringtone"]);
+    t.click("Accept");
+    await flush();
+    expect(a.playing()).toEqual([]);
+  });
+
+  it("stops on decline and on the caller giving up (timeout)", () => {
+    const a = fakeAudio();
+    const t = setup({ audio: a.audio });
+    t.emit({ type: "update", call: view() });
+    t.click("Decline");
+    expect(a.playing()).toEqual([]);
+    t.emit({ type: "update", call: view({ call: "d".repeat(22) }) });
+    expect(a.playing()).toEqual(["ringtone"]);
+    t.emit({ type: "ended", call: "d".repeat(22), reason: "missed" });
+    expect(a.playing()).toEqual([]);
+    // No end cue for a call I never joined.
+    expect(a.fake.cue).not.toHaveBeenCalled();
+  });
+
+  it("stays silent under Do Not Disturb, and stops when it is turned on", async () => {
+    const a = fakeAudio();
+    const t = setupWith({ dnd: true, calls: [], history: [] }, { audio: a.audio });
+    await flush();
+    t.emit({ type: "update", call: view() });
+    expect(a.playing()).toEqual([]);
+    document.dispatchEvent(new CustomEvent("jarvis:dnd", { detail: false }));
+    expect(a.playing()).toEqual(["ringtone"]);
+    document.dispatchEvent(new CustomEvent("jarvis:dnd", { detail: true }));
+    expect(a.playing()).toEqual([]);
+  });
+
+  it("plays the ringback while my call rings out, until someone answers", async () => {
+    const a = fakeAudio();
+    const t = setup({ audio: a.audio });
+    await t.win.start(["alice"], "audio");
+    await flush();
+    t.emit({
+      type: "update",
+      call: view({
+        kind: "audio",
+        direction: "out",
+        caller: "me",
+        owner: OWNER,
+        status: { alice: "ringing", me: "joined" },
+      }),
+    });
+    expect(a.playing()).toEqual(["ringback"]);
+    t.emit({
+      type: "update",
+      call: view({
+        kind: "audio",
+        direction: "out",
+        caller: "me",
+        owner: OWNER,
+        phase: "connected",
+        status: { alice: "joined", me: "joined" },
+      }),
+    });
+    expect(a.playing()).toEqual([]);
+  });
+
+  it("plays the end cue when I hang up and when the other side does, not on unload", async () => {
+    const a = fakeAudio();
+    const t = await accepted("audio", { audio: a.audio });
+    t.click("Hang up");
+    expect(a.fake.cue).toHaveBeenCalledTimes(1);
+    expect(a.fake.cue).toHaveBeenCalledWith("end");
+    const u = await accepted("audio", { audio: a.audio });
+    u.emit({ type: "ended", call: CALL, reason: "completed" });
+    expect(a.fake.cue).toHaveBeenCalledTimes(2);
+    const w = await accepted("audio", { audio: a.audio });
+    w.host.dispatchEvent(new Event("pagehide"));
+    w.win.dispose();
+    expect(a.fake.cue).toHaveBeenCalledTimes(2);
+  });
+
+  it("stops any tone on dispose", () => {
+    const a = fakeAudio();
+    const t = setup({ audio: a.audio });
+    t.emit({ type: "update", call: view() });
+    t.win.dispose();
+    expect(a.playing()).toEqual([]);
+  });
+});
+
+describe("screen-share errors", () => {
+  it("tells a macOS user exactly where to allow Screen Recording", async () => {
+    const t = await accepted();
+    t.api.callScreenSources.mockResolvedValueOnce({ ok: false, reason: "screen-permission" });
+    t.click("Share screen");
+    await flush();
+    expect(t.root.textContent).toContain(
+      "Allow Jarvis in System Settings → Privacy & Security → Screen Recording, then restart Jarvis.",
+    );
+    expect(t.root.querySelector(".call-picker")).toBeNull();
+  });
+
+  it("says what Linux needs when nothing can be listed", async () => {
+    const t = await accepted();
+    t.api.callScreenSources.mockResolvedValueOnce({ ok: false, reason: "no-sources" });
+    t.click("Share screen");
+    await flush();
+    expect(t.root.textContent).toContain("xdg-desktop-portal and PipeWire");
+  });
+
+  it("points at Screen Recording when the share itself is refused (macOS)", async () => {
+    const t = await accepted();
+    t.devices.getDisplayMedia.mockRejectedValueOnce(new Error("NotAllowedError"));
+    t.click("Share screen");
+    await flush();
+    t.click("Entire screen");
+    await flush();
+    expect(t.root.textContent).toContain("Privacy & Security → Screen Recording");
   });
 });

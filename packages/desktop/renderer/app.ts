@@ -41,8 +41,9 @@ import {
   renderPrayer,
   setPrayerSnapshot,
 } from "./prayer.js";
-import { type CallWindow, createCallWindow } from "./call-window.js";
+import { browserCallAudio } from "./call-audio.js";
 import { setAvatarPhotoLoader } from "./collab-ui.js";
+import { type CallWindow, createCallWindow } from "./call-window.js";
 import { openCollabSettings, renderCollabSettings } from "./collab-settings.js";
 import { mountHostKeys } from "./host-key.js";
 import { mountCollabTopbar } from "./collab-topbar.js";
@@ -749,11 +750,14 @@ function wireNav(): void {
     const callRoot = document.createElement("div");
     callRoot.id = "call-root";
     document.body.append(callRoot);
+    const audio = browserCallAudio();
     calls = createCallWindow(callRoot, {
       api: window.jarvis,
       devices: navigator.mediaDevices,
       createPeer: (config) => new RTCPeerConnection(config),
       host: window,
+      ...(audio !== undefined ? { audio } : {}),
+      route: { current: currentView, onChange: onViewChange },
     });
   } catch {
     // No WebRTC or no call channels in a minimal test harness.

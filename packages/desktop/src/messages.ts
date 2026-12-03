@@ -3380,6 +3380,10 @@ export const MESSAGES = {
         ar ? `العودة إلى المكالمة مع ${names}، ${clock}` : `Return to call with ${names}, ${clock}`,
       micOn: ar ? "الميكروفون يعمل" : "Microphone on",
       micOff: ar ? "الميكروفون مكتوم" : "Microphone muted",
+      camOnState: ar ? "الكاميرا تعمل" : "Camera on",
+      camOffState: ar ? "الكاميرا متوقفة" : "Camera off",
+      micLevel: ar ? "مستوى صوت الميكروفون" : "Microphone level",
+      speaking: ar ? "يتحدث" : "speaking",
       elsewhere: ar ? "في مكالمة على جهاز آخر" : "In a call on another device",
       pillConfirm: ar
         ? "إنهاء المكالمة على جهازك الآخر؟"
@@ -3392,6 +3396,27 @@ export const MESSAGES = {
       shareFailed: ar
         ? "تعذّرت مشاركة تلك الشاشة. تحقق من إذن تسجيل الشاشة."
         : "Couldn't share that screen. Check screen-recording permission.",
+      screenPermission: ar
+        ? "لا يستطيع Jarvis تسجيل شاشتك. اسمح لـ Jarvis في إعدادات النظام ← الخصوصية والأمان ← تسجيل الشاشة، ثم أعد تشغيل Jarvis."
+        : "Jarvis can't record your screen. Allow Jarvis in System Settings → Privacy & Security → Screen Recording, then restart Jarvis.",
+      noScreens: ar
+        ? "لا توجد شاشات للمشاركة. على Linux اختر شاشة في نافذة المشاركة الخاصة بالنظام؛ يحتاج Wayland إلى xdg-desktop-portal وPipeWire."
+        : "No screens to share. On Linux, choose a screen in the system's sharing dialog; Wayland needs xdg-desktop-portal and PipeWire.",
+      shareFailedLinux: ar
+        ? "تعذّرت مشاركة تلك الشاشة. اسمح بها في نافذة المشاركة الخاصة بالنظام؛ يحتاج Wayland إلى xdg-desktop-portal وPipeWire."
+        : "Couldn't share that screen. Allow it in the system's sharing dialog; Wayland needs xdg-desktop-portal and PipeWire.",
+      permissionAudioMac: ar
+        ? "لا يستطيع Jarvis استخدام الميكروفون. اسمح لـ Jarvis في إعدادات النظام ← الخصوصية والأمان ← الميكروفون، ثم حاول مجددًا."
+        : "Jarvis can't use the microphone. Allow Jarvis in System Settings → Privacy & Security → Microphone, then try again.",
+      permissionVideoMac: ar
+        ? "لا يستطيع Jarvis استخدام الكاميرا أو الميكروفون. اسمح لـ Jarvis في إعدادات النظام ← الخصوصية والأمان ← الكاميرا والميكروفون، ثم حاول مجددًا."
+        : "Jarvis can't use the camera or microphone. Allow Jarvis in System Settings → Privacy & Security → Camera and Microphone, then try again.",
+      noDevice: ar
+        ? "لم يُعثر على ميكروفون أو كاميرا. وصّل واحدًا ثم حاول مجددًا."
+        : "No microphone or camera found. Connect one and try again.",
+      deviceBusy: ar
+        ? "الميكروفون أو الكاميرا قيد الاستخدام في تطبيق آخر."
+        : "The microphone or camera is in use by another app.",
       lost: ar
         ? "انتهت المكالمة — فُقد الاتصال بـ Jarvis"
         : "Call ended — lost the connection to Jarvis",

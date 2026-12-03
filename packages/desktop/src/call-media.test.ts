@@ -8,10 +8,11 @@ function source(id: string, name = id): Source {
   return { id, name, thumbnail: { toDataURL: () => `data:image/png;base64,${id}` } };
 }
 
-function setup(platform: NodeJS.Platform = "darwin", sources: Source[] = []) {
+function setup(platform: NodeJS.Platform = "darwin", sources: Source[] = [], screen = "granted") {
   let now = 1_000;
   const deps: CallMediaDeps<Source> = {
     platform,
+    screenAccess: vi.fn(() => screen),
     askForMediaAccess: vi.fn(async () => true),
     getSources: vi.fn(async () => sources),
     callLive: vi.fn(async () => true),
@@ -111,7 +112,7 @@ describe("screen-share picker", () => {
     const long = "x".repeat(500);
     const { media } = setup("linux", [source("screen:1", long), source("window:2", "Editor")]);
     const listed = await media.sources();
-    expect(listed).toEqual([
+    expect(listed.ok && listed.sources).toEqual([
       { id: "screen:1", name: "x".repeat(128), thumbnail: "data:image/png;base64,screen:1" },
       { id: "window:2", name: "Editor", thumbnail: "data:image/png;base64,window:2" },
     ]);
@@ -138,6 +139,45 @@ describe("screen-share picker", () => {
       thumbnail: { toDataURL: () => "javascript:alert(1)" },
     };
     const { media } = setup("linux", [odd]);
-    expect((await media.sources())[0]?.thumbnail).toBe("");
+    const listed = await media.sources();
+    expect(listed.ok && listed.sources[0]?.thumbnail).toBe("");
+  });
+
+  it("says Screen Recording is off on macOS, after the listing that registers Jarvis", async () => {
+    const { media, deps } = setup("darwin", [source("screen:1")], "denied");
+    expect(await media.sources()).toEqual({ ok: false, reason: "screen-permission" });
+    expect(deps.getSources).toHaveBeenCalledOnce();
+    // Nothing listed while refused: nothing to pick.
+    expect(media.pick("screen:1")).toBe(false);
+    const fresh = setup("darwin", [source("screen:1")], "not-determined");
+    expect(await fresh.media.sources()).toEqual({ ok: false, reason: "screen-permission" });
+  });
+
+  it("ignores the macOS status elsewhere, and reports an empty list (a cancelled portal)", async () => {
+    const linux = setup("linux", [source("screen:1")], "denied");
+    expect((await linux.media.sources()).ok).toBe(true);
+    const empty = setup("linux", []);
+    expect(await empty.media.sources()).toEqual({ ok: false, reason: "no-sources" });
+  });
+});
+
+describe("getDisplayMedia through the permission handler", () => {
+  it("allows a request with no media types only while a picked screen waits", async () => {
+    const { media, advance } = setup("linux", [source("screen:1")]);
+    // Electron's display-capture request: permission "media", mediaTypes [].
+    expect(decidePermission("media", true, media.allowsMedia([]))).toBe(false);
+    await media.sources();
+    media.pick("screen:1");
+    expect(decidePermission("media", true, media.allowsMedia([]))).toBe(true);
+    // Not consumed here: the display-media handler takes the pick.
+    expect(media.hasPick()).toBe(true);
+    // The pick does not open the camera or microphone.
+    expect(media.allowsMedia(["video"])).toBe(false);
+    expect(media.allowsMedia(["audio"])).toBe(false);
+    expect(media.takeSource()?.id).toBe("screen:1");
+    expect(media.allowsMedia([])).toBe(false);
+    media.pick("screen:1");
+    advance(PICK_MS + 1);
+    expect(media.allowsMedia([])).toBe(false);
   });
 });
