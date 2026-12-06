@@ -481,27 +481,49 @@ export function createThread(ctx: Ctx): PeopleThread {
     const box = el("div", "people-pop");
     const err = el("div", "people-error");
     err.hidden = true;
+    // THEIR projects: the ones they let us target (their `grants`), by what the role permits.
+    // The key sent is theirs, so their own role check stays the authority.
     const proj = el("select", "people-control");
     proj.setAttribute("aria-label", T().project);
+    const grantNote = el("div", "people-note people-grant-note");
+    const offlineHint = el("div", "people-muted people-grant-offline");
     let busy = false;
     let sendBtn: HTMLButtonElement | undefined;
-    // Rebuilt when the project list changes; the chosen project stays chosen.
+    const permits =
+      kind === "agent"
+        ? new Set(["agent-chat", "propose-edits", "live-edit"])
+        : new Set(["propose-edits", "live-edit"]);
+    const hintFor = (role: string): string =>
+      kind === "agent"
+        ? role === "live-edit"
+          ? T().grantStraightIn
+          : T().grantApproves
+        : T().grantApprovesEdit;
+    // Rebuilt when their grants change; the chosen project stays chosen.
     const refreshPop = (): void => {
       const keep = proj.value;
+      const all = s.grants[c.login] ?? [];
+      const usable = all.filter((g) => permits.has(g.role));
       proj.replaceChildren();
-      for (const p of s.projects) {
-        const o = el("option", undefined, cleanText(p.name, 60));
-        o.value = p.key;
+      for (const g of usable) {
+        const o = el("option", undefined, `${cleanText(g.name, 60)} — ${hintFor(g.role)}`);
+        o.value = g.key;
         proj.append(o);
       }
-      if (s.projects.length === 0) {
-        const o = el("option", undefined, T().noProjects);
-        o.value = "";
-        proj.append(o);
-      } else if (s.projects.some((p) => p.key === keep)) proj.value = keep;
+      if (usable.some((g) => g.key === keep)) proj.value = keep;
+      proj.hidden = usable.length === 0;
+      grantNote.hidden = usable.length > 0;
+      grantNote.textContent =
+        all.length === 0
+          ? T().grantsNone(isolate(at(c.displayLogin)))
+          : T().grantsNoneFor(isolate(at(c.displayLogin)));
+      const on = online(s, c.login);
+      offlineHint.hidden = on || usable.length === 0;
+      offlineHint.textContent = T().grantsOffline(isolate(at(c.displayLogin)));
       if (sendBtn !== undefined) {
-        sendBtn.disabled = busy || s.projects.length === 0;
-        sendBtn.title = s.projects.length === 0 ? T().noProjectsSend : "";
+        sendBtn.disabled = busy || usable.length === 0 || !on;
+        sendBtn.title =
+          usable.length === 0 ? grantNote.textContent : on ? "" : offlineHint.textContent;
       }
     };
     refreshPop();
@@ -549,7 +571,9 @@ export function createThread(ctx: Ctx): PeopleThread {
       box.append(
         title,
         proj,
+        grantNote,
         text,
+        offlineHint,
         err,
         submit(T().send, () =>
           ctx.api.workSendMessage({ login: c.login, project: proj.value, text: text.value }),
@@ -567,8 +591,10 @@ export function createThread(ctx: Ctx): PeopleThread {
       box.append(
         title,
         proj,
+        grantNote,
         t,
         diff,
+        offlineHint,
         err,
         submit(T().sendProposal, () =>
           ctx.api.workProposeEdit({

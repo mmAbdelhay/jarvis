@@ -184,6 +184,20 @@ export function createProfile(ctx: Ctx): { el: HTMLElement; render(): void } {
     roles.append(el("div", "people-muted", T().roleHint));
     root.append(roles);
 
+    // The other way round: what they let me do on their projects (their `grants`).
+    const theirs = el("div", "people-roles people-grants");
+    theirs.append(heading(T().grantsLetYou(at(c.displayLogin))));
+    const granted = s.grants[c.login] ?? [];
+    if (granted.length === 0) theirs.append(el("div", "people-muted", T().grantsLetYouNone));
+    for (const g of granted) {
+      const row = el("div", "people-role-row");
+      const label = el("span", "mono people-role-name", cleanText(g.name, 40));
+      label.dir = "ltr";
+      row.append(label, el("span", "people-muted", T().grantPlain(g.role)));
+      theirs.append(row);
+    }
+    root.append(theirs);
+
     const together = el("div", "people-together");
     together.append(heading(T().together));
     let any = false;

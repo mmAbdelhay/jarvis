@@ -8,6 +8,9 @@
 // session they would act on.
 import { randomBytes } from "node:crypto";
 import {
+  cleanGrantName,
+  type Grant,
+  MAX_GRANTS,
   AGENT_MSG_PER_MINUTE,
   buildEnvelope,
   type Contact,
@@ -192,6 +195,9 @@ export type WorkSnapshot = {
   shares: WorkShare[];
   /** Shares we receive; their text comes from `work:viewing`. */
   viewing: WorkViewing[];
+  /** What each contact lets us target (their `grants`): their project keys, names, our role.
+   *  Absent from an older core. */
+  grants?: Record<string, Grant[]>;
 };
 
 export type WorkResult = { ok: true; id?: string } | { ok: false; reason: string };
@@ -260,6 +266,12 @@ export type WorkDeps = {
   };
   newId?(): string;
   log(line: string): void;
+  /** Where the contacts' grants to us are kept (collab.db contact_grants). Absent: none kept. */
+  grants?: {
+    all(): Record<string, Grant[]>;
+    set(login: string, grants: Grant[]): void;
+    clear(login: string): void;
+  };
 };
 
 export type WorkService = {
@@ -288,8 +300,12 @@ export type WorkService = {
   shareStop(input: unknown): Promise<WorkResult>;
   /** Incoming shares with their text; `{id}` narrows to one. */
   viewing(input: unknown): WorkViewingText[];
-  /** Roles or contacts changed: pending cards that lost their role expire. */
+  /** Roles or contacts changed: pending cards that lost their role expire, each connected
+   *  contact is told what it may target now (if that changed), and grants from people who are
+   *  no longer active contacts are forgotten. */
   reconcile(): void;
+  /** Project names may have changed: re-sends the grants that differ. */
+  refreshGrants(): Promise<void>;
   close(): void;
 };
 
@@ -418,7 +434,48 @@ export function createWorkService(deps: WorkDeps): WorkService {
     outgoing: [...outgoing.values()].map((o) => ({ ...o })).sort((a, b) => b.at - a.at),
     shares: [...shares.values()].map((e) => ({ ...e.share })).sort((a, b) => b.at - a.at),
     viewing: [...viewings.values()].map(({ text: _text, ...v }) => v).sort((a, b) => b.at - a.at),
+    grants: grantsToUs(),
   });
+
+  // ---- grants: what each contact may target here, told to them -----------------------------
+
+  /** Links up now, so a role change reaches the contact at once. */
+  const liveLinks = new Set<PeerLink>();
+  const sentGrants = new WeakMap<PeerLink, string>();
+  const grantsToUs = (): Record<string, Grant[]> => {
+    const all = deps.grants?.all() ?? {};
+    const out: Record<string, Grant[]> = {};
+    for (const [login, list] of Object.entries(all)) {
+      if (activeContact(login) !== undefined) out[login] = list;
+    }
+    return out;
+  };
+  /** The projects `c` has a role on here, by name (never a path). */
+  async function grantsFor(c: Contact): Promise<Grant[]> {
+    const projects = await deps.projects().catch(() => [] as WorkProject[]);
+    const out: Grant[] = [];
+    for (const [key, role] of Object.entries(c.roles)) {
+      if (!isProjectKey(key) || out.length >= MAX_GRANTS) continue;
+      const name = projects.find((p) => p.key === key)?.name ?? key.split("/").pop() ?? key;
+      out.push({ key, name: cleanGrantName(name) || key, role });
+    }
+    return out.sort((a, b) => a.name.localeCompare(b.name));
+  }
+  async function sendGrants(link: PeerLink): Promise<void> {
+    const c = contactByMbox(link.remote.mbox);
+    if (c === undefined || closed) return;
+    const raw = serializeWorkFrame({ type: "grants", projects: await grantsFor(c) });
+    if (raw === undefined || sentGrants.get(link) === raw) return;
+    try {
+      link.channel(WORK_LABEL).send(raw);
+      sentGrants.set(link, raw);
+    } catch {
+      // The link is going; the next one sends them.
+    }
+  }
+  async function refreshGrants(): Promise<void> {
+    await Promise.all([...liveLinks].map((l) => sendGrants(l)));
+  }
   const push = (): void => {
     if (closed) return;
     deps.push(snapshot());
@@ -1006,6 +1063,11 @@ export function createWorkService(deps: WorkDeps): WorkService {
     const contact = contactByMbox(link.remote.mbox);
     if (contact === undefined || contact.login !== link.remote.login.toLowerCase()) return;
     switch (frame.type) {
+      case "grants":
+        // What they let us target, kept so the pickers show it while they are offline.
+        deps.grants?.set(contact.login, frame.projects);
+        push();
+        return;
       case "agent-msg":
         return onAgentMsg(contact, frame);
       case "agent-reply":
@@ -1080,6 +1142,14 @@ export function createWorkService(deps: WorkDeps): WorkService {
         return;
       }
       attached.add(link);
+      liveLinks.add(link);
+      try {
+        link.onClose(() => liveLinks.delete(link));
+      } catch {
+        // No close events: dropped when the contact goes.
+      }
+      // A link to a contact: tell them what they may target here.
+      void sendGrants(link).catch(() => undefined);
       let windowStart = deps.now();
       let count = 0;
       channel.onMessage((text) => {
@@ -1378,8 +1448,19 @@ export function createWorkService(deps: WorkDeps): WorkService {
         expire(entry);
         changed = true;
       }
+      // Grants from people who are no longer active contacts go (removed, blocked).
+      for (const login of Object.keys(deps.grants?.all() ?? {})) {
+        if (activeContact(login) !== undefined) continue;
+        deps.grants?.clear(login);
+        changed = true;
+      }
+      for (const l of [...liveLinks])
+        if (contactByMbox(l.remote.mbox) === undefined) liveLinks.delete(l);
+      void refreshGrants().catch(() => undefined);
       if (changed) push();
     },
+
+    refreshGrants,
 
     close() {
       for (const entry of [...shares.values()]) stopShare(entry, false);

@@ -1,6 +1,7 @@
 import type { Contact, Role } from "@jarvis/core";
 import type { PeerLink } from "@jarvis/platform";
-import { describe, expect, it } from "vitest";
+import type { Grant } from "@jarvis/core";
+import { describe, expect, it, vi } from "vitest";
 import {
   createWorkService,
   HOLD_MAX_MS,
@@ -33,6 +34,8 @@ function contact(login: string, roles: Record<string, Role> = {}): Contact {
 function fakeLink(remote: Contact, opts: { stranger?: boolean } = {}) {
   const handlers = new Map<string, (text: string) => void>();
   const sent: Array<{ label: string; frame: Record<string, unknown> }> = [];
+  /** `grants` frames, kept apart so the other tests see only their own traffic. */
+  const grantsSent: Array<Record<string, unknown>> = [];
   const link: PeerLink = {
     remote: {
       login: remote.login,
@@ -44,7 +47,11 @@ function fakeLink(remote: Contact, opts: { stranger?: boolean } = {}) {
     channel(label) {
       if (opts.stranger) throw new Error("stranger-link");
       return {
-        send: (text) => sent.push({ label, frame: JSON.parse(text) as Record<string, unknown> }),
+        send: (text) => {
+          const frame = JSON.parse(text) as Record<string, unknown>;
+          if (frame["type"] === "grants") grantsSent.push(frame);
+          else sent.push({ label, frame });
+        },
         onMessage: (cb) => handlers.set(label, cb),
       };
     },
@@ -54,6 +61,7 @@ function fakeLink(remote: Contact, opts: { stranger?: boolean } = {}) {
   return {
     link,
     sent,
+    grantsSent,
     deliver: (frame: Record<string, unknown>) => handlers.get("work")?.(JSON.stringify(frame)),
     hasWork: () => handlers.has("work"),
   };
@@ -88,7 +96,13 @@ function harness(init: {
   const started: string[] = [];
   const applied: Array<{ path: string; diff: string }> = [];
   let ids = 0;
+  const grantStore = new Map<string, Grant[]>();
   const deps: WorkDeps = {
+    grants: {
+      all: () => Object.fromEntries(grantStore),
+      set: (login, g) => grantStore.set(login, g),
+      clear: (login) => grantStore.delete(login),
+    },
     contacts: () => contacts,
     link: async (mbox) => {
       const c = contacts.find((x) => x.mbox === mbox);
@@ -185,6 +199,7 @@ function harness(init: {
   };
   return {
     service,
+    grantStore,
     deps,
     writes,
     notes,
@@ -1371,5 +1386,80 @@ describe("work: view-only shares (viewer side)", () => {
     inbound.deliver({ type: "share-data", id: "share-remote-2", seq: 0, chunk: "late\n" });
     await flush();
     expect(h.service.viewing({ id: "share-remote-2" })[0]?.text).toBe("");
+  });
+});
+
+describe("work: grants (what a contact may target here)", () => {
+  const flushAll = async () => {
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+  };
+
+  it("tells a contact its projects and roles when the link comes up, by name, never a path", async () => {
+    const { inbound } = await setup("agent-chat");
+    await flushAll();
+    expect(inbound.grantsSent).toEqual([
+      { type: "grants", projects: [{ key: KEY, name: "app", role: "agent-chat" }] },
+    ]);
+    expect(JSON.stringify(inbound.grantsSent)).not.toContain("/p/app");
+  });
+
+  it("sends again when the role changes (and only then)", async () => {
+    const { h, bob, inbound } = await setup("agent-chat");
+    await flushAll();
+    h.service.reconcile();
+    await flushAll();
+    expect(inbound.grantsSent).toHaveLength(1);
+    bob.roles[KEY] = "live-edit";
+    bob.roles["github.com/acme/other"] = "propose-edits";
+    h.service.reconcile();
+    await flushAll();
+    expect(inbound.grantsSent.at(-1)).toEqual({
+      type: "grants",
+      projects: [
+        { key: KEY, name: "app", role: "live-edit" },
+        { key: "github.com/acme/other", name: "other", role: "propose-edits" },
+      ],
+    });
+    delete bob.roles[KEY];
+    delete bob.roles["github.com/acme/other"];
+    h.service.reconcile();
+    await flushAll();
+    expect(inbound.grantsSent.at(-1)).toEqual({ type: "grants", projects: [] });
+  });
+
+  it("keeps what a contact grants us, shows it in the snapshot, and forgets it when they go", async () => {
+    const { h, bob, inbound } = await setup(undefined);
+    inbound.deliver({
+      type: "grants",
+      projects: [{ key: "github.com/bob/api", name: "API", role: "agent-chat" }],
+    });
+    await flushAll();
+    expect(h.grantStore.get("bob")).toEqual([
+      { key: "github.com/bob/api", name: "API", role: "agent-chat" },
+    ]);
+    expect(h.service.snapshot().grants).toEqual({
+      bob: [{ key: "github.com/bob/api", name: "API", role: "agent-chat" }],
+    });
+    bob.state = "blocked";
+    h.service.reconcile();
+    expect(h.grantStore.has("bob")).toBe(false);
+    expect(h.service.snapshot().grants).toEqual({});
+  });
+
+  it("drops an unknown or malformed frame without closing the link (what an older peer does)", async () => {
+    const { h, inbound } = await setup("agent-chat");
+    const closed = vi.spyOn(inbound.link, "close");
+    inbound.deliver({ type: "grants-v2", projects: [] });
+    inbound.deliver({ type: "grants", projects: "nope" });
+    await flushAll();
+    expect(closed).not.toHaveBeenCalled();
+    expect(h.grantStore.has("bob")).toBe(false);
+  });
+
+  it("an owner's check stays the authority: a grant we hold changes nothing on their side", async () => {
+    const { h, inbound } = await setup(undefined);
+    inbound.deliver({ type: "agent-msg", id: "msg-12345678", project: KEY, text: "hi" });
+    await flushAll();
+    expect(h.service.cards()).toEqual([]);
   });
 });

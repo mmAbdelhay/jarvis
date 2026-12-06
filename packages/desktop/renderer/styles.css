@@ -5871,6 +5871,10 @@ textarea.collab-control { resize: vertical; }
 .people-roles .people-lbl, .people-together .people-lbl, .people-calls .people-lbl { padding: 0; }
 .people-role-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .people-role-name { font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* "@x lets you": the project name keeps its width, the plain-words role wraps beside it. */
+.people-grants .people-role-row { align-items: baseline; }
+.people-grants .people-role-name { flex: none; max-inline-size: 45%; }
+.people-grants .people-role-row > .people-muted { flex: 1; min-inline-size: 0; text-align: end; }
 .people-role-select { flex: none; }
 .people-card { display: flex; align-items: center; gap: 10px; background: var(--surface-alt); border: 0; border-radius: var(--r-control); padding: 9px 10px; color: var(--text); font: inherit; text-align: start; width: 100%; }
 .people-call-row { display: flex; justify-content: space-between; gap: 8px; font-size: 12.5px; color: var(--text-secondary); }

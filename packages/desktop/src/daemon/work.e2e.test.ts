@@ -69,12 +69,12 @@ async function fakeAgent(home: string): Promise<{ command: string; input: string
   return { command, input };
 }
 
-async function scratchRepo(home: string): Promise<string> {
+async function scratchRepo(home: string, key = KEY): Promise<string> {
   const repo = join(home, "repo");
   await mkdir(repo);
   const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, stdio: "ignore" });
   git("init", "-q");
-  git("remote", "add", "origin", `https://${KEY}.git`);
+  git("remote", "add", "origin", `https://${key}.git`);
   await writeFile(join(repo, "hello.txt"), "old line\n");
   await mkdir(join(home, "outside"));
   await symlink(join(home, "outside"), join(repo, "link"));
@@ -124,7 +124,8 @@ describe.skipIf(WINDOWS)("working together B3, daemons over a real rendezvous an
     for (const login of Object.keys(NAMES)) {
       const home = await scratchHome();
       homes[login] = home;
-      const repo = await scratchRepo(home);
+      // Bob has his own project only: he targets Alice's by what she grants him.
+      const repo = await scratchRepo(home, login === "alice" ? KEY : "github.com/bob/own");
       const agent = await fakeAgent(home);
       if (login === "alice") {
         agentInput = agent.input;
@@ -182,11 +183,14 @@ describe.skipIf(WINDOWS)("working together B3, daemons over a real rendezvous an
       () => invoke<{ login: string; state: string }[]>("bob", "collab:contacts"),
       (cs) => cs.some((c) => c.login === "alice" && c.state === "active"),
     );
-    await invoke("alice", "collab:setRole", {
-      login: "bob",
-      projectId: KEY,
-      role: "propose-edits",
-    });
+    // Alice grants Bob agent-chat on her project; Bob is told (his picker's source), by name.
+    const grantsFromAlice = async () =>
+      (await invoke<WorkSnapshot>("bob", "work:cards")).grants?.["alice"];
+    await invoke("alice", "collab:setRole", { login: "bob", projectId: KEY, role: "agent-chat" });
+    expect(await until(grantsFromAlice, (g) => (g?.length ?? 0) > 0)).toEqual([
+      { key: KEY, name: "repo", role: "agent-chat" },
+    ]);
+    expect(JSON.stringify(await grantsFromAlice())).not.toContain(homes["alice"] as string);
 
     // 2. Bob asks Alice's agent. Nothing reaches the agent before Alice approves.
     const sent = await invoke<{ ok: boolean; id: string }>("bob", "work:sendMessage", {
@@ -223,6 +227,14 @@ describe.skipIf(WINDOWS)("working together B3, daemons over a real rendezvous an
     ).toMatchObject({ ok: true });
     await until(outgoing(sent.id), (o) => o?.state === "replied");
     expect((await body("bob", sent.id))?.reply).toBe("FAKE-REPLY all good");
+
+    // Alice raises Bob to propose-edits: he hears of it at once.
+    await invoke("alice", "collab:setRole", {
+      login: "bob",
+      projectId: KEY,
+      role: "propose-edits",
+    });
+    await until(grantsFromAlice, (g) => g?.[0]?.role === "propose-edits");
 
     // 3. Bob proposes an edit; Alice applies it. Git applies it to the working tree only.
     const edit = await invoke<{ ok: boolean; id: string }>("bob", "work:proposeEdit", {

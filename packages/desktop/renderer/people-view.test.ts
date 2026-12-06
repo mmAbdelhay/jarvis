@@ -99,7 +99,14 @@ function build(over: Record<string, unknown> = {}) {
     coeditStatus: vi.fn(async () => ({ owned: [], joined: [], invitations: [] })),
     workSendMessage: vi.fn(async () => ({ ok: true })),
     workProposeEdit: vi.fn(async () => ({ ok: true })),
-    workCards: vi.fn(async () => ({ cards: [], outgoing: [], shares: [], viewing: [] })),
+    // Bob lets me target his project "shared" (k1) as propose-edits.
+    workCards: vi.fn(async () => ({
+      cards: [],
+      outgoing: [],
+      shares: [],
+      viewing: [],
+      grants: { bob: [{ key: "k1", name: "shared", role: "propose-edits" }] },
+    })),
     workBody: vi.fn(async () => undefined),
     workShareStart: vi.fn(async () => ({ ok: true })),
     workShareStop: vi.fn(async () => ({ ok: true })),
@@ -544,7 +551,7 @@ describe("people view", () => {
     ) as HTMLTextAreaElement;
     ask.value = "typing";
     handlers.chat?.({ list: true });
-    handlers.collab?.({ presence: {} });
+    handlers.collab?.({ presence: { bob: "online" } });
     await flush();
     expect(root.querySelector<HTMLTextAreaElement>(".people-pop textarea")).toBe(ask);
     expect(ask.value).toBe("typing");
@@ -562,13 +569,84 @@ describe("people view", () => {
     );
   });
 
-  it("disables Send in the popovers with no projects", async () => {
-    const { root } = build({ collabProjects: vi.fn(async () => []) });
+  it("lists the contact's grants, not my own projects, by what the role permits", async () => {
+    const { root, handlers } = build({
+      collabProjects: vi.fn(async () => [{ name: "mine-only", key: "k-mine" }]),
+    });
+    await flush();
+    handlers.work?.({
+      cards: [],
+      outgoing: [],
+      shares: [],
+      viewing: [],
+      grants: {
+        bob: [
+          { key: "github.com/bob/api", name: "API", role: "agent-chat" },
+          { key: "github.com/bob/web", name: "Web", role: "live-edit" },
+          { key: "github.com/bob/docs", name: "Docs", role: "chat" },
+        ],
+      },
+    });
+    rowFor(root, "Bob Test").click();
+    await flush();
+    byLabel(root, "Ask agent").click();
+    const opts = [...root.querySelectorAll<HTMLOptionElement>(".people-pop option")];
+    expect(opts.map((o) => o.value)).toEqual(["github.com/bob/api", "github.com/bob/web"]);
+    expect(opts[0]?.textContent).toContain("approves each message");
+    expect(opts[1]?.textContent).toContain("goes straight in");
+    expect(root.querySelector(".people-pop")?.textContent).not.toContain("mine-only");
+    // Propose edit needs propose-edits or more: only Web.
+    byLabel(root, "Propose edit").click();
+    expect(
+      [...root.querySelectorAll<HTMLOptionElement>(".people-pop option")].map((o) => o.value),
+    ).toEqual(["github.com/bob/web"]);
+  });
+
+  it("disables Send and says how to get access when the contact grants nothing", async () => {
+    const { root } = build({
+      workCards: vi.fn(async () => ({
+        cards: [],
+        outgoing: [],
+        shares: [],
+        viewing: [],
+        grants: {},
+      })),
+    });
     await flush();
     rowFor(root, "Bob Test").click();
     await flush();
     byLabel(root, "Ask agent").click();
-    expect(byLabel(root.querySelector(".people-pop") as HTMLElement, "Send").disabled).toBe(true);
+    const pop = root.querySelector(".people-pop") as HTMLElement;
+    expect(byLabel(pop, "Send").disabled).toBe(true);
+    expect(pop.querySelectorAll("option").length).toBe(0);
+    expect(pop.querySelector<HTMLElement>(".people-grant-note")?.hidden).toBe(false);
+    expect(pop.textContent).toContain("hasn't given you access to any project yet");
+  });
+
+  it("disables Send with a hint while the contact is offline", async () => {
+    const { root, handlers } = build();
+    await flush();
+    rowFor(root, "Bob Test").click();
+    await flush();
+    handlers.collab?.({ presence: {} });
+    await flush();
+    byLabel(root, "Ask agent").click();
+    const pop = root.querySelector(".people-pop") as HTMLElement;
+    expect(byLabel(pop, "Send").disabled).toBe(true);
+    const hint = pop.querySelector<HTMLElement>(".people-grant-offline");
+    expect(hint?.hidden).toBe(false);
+    expect(hint?.textContent).toContain("offline");
+  });
+
+  it("shows what the contact lets me do in the profile", async () => {
+    const { root } = build();
+    await flush();
+    rowFor(root, "Bob Test").click();
+    await flush();
+    const panel = root.querySelector(".people-grants") as HTMLElement | null;
+    expect(panel?.textContent).toContain("lets you");
+    expect(panel?.textContent).toContain("shared");
+    expect(panel?.textContent).toContain("propose edits");
   });
 
   it("re-reads call history only for ended and history events", async () => {
@@ -713,8 +791,7 @@ describe("people view", () => {
   });
 
   it("refreshes the popover's projects without losing its text", async () => {
-    let projects = [{ name: "shared", key: "k1" }];
-    const { root, handlers } = build({ collabProjects: vi.fn(async () => projects) });
+    const { root, handlers } = build();
     await flush();
     rowFor(root, "Bob Test").click();
     await flush();
@@ -724,12 +801,19 @@ describe("people view", () => {
     ) as HTMLTextAreaElement;
     ask.value = "typed";
     expect(root.querySelectorAll(".people-pop option").length).toBe(1);
-    projects = [
-      { name: "shared", key: "k1" },
-      { name: "other", key: "k2" },
-    ];
-    // A requests push refetches contacts, which reloads projects (a presence push carries its own map).
-    handlers.collab?.({ requests: [] });
+    // Bob grants one more project: a work push carries it.
+    handlers.work?.({
+      cards: [],
+      outgoing: [],
+      shares: [],
+      viewing: [],
+      grants: {
+        bob: [
+          { key: "k1", name: "shared", role: "propose-edits" },
+          { key: "k2", name: "other", role: "agent-chat" },
+        ],
+      },
+    });
     await flush();
     expect(root.querySelector<HTMLTextAreaElement>(".people-pop textarea")?.value).toBe("typed");
     expect(root.querySelectorAll(".people-pop option").length).toBe(2);

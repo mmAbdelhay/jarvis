@@ -487,3 +487,62 @@ describe("sensitivePaths", () => {
     });
   });
 });
+
+describe("grants frame", () => {
+  const g = (o: Record<string, unknown>) => ({
+    key: "github.com/acme/app",
+    name: "App",
+    role: "agent-chat",
+    ...o,
+  });
+  const parse = (projects: unknown, extra: Record<string, unknown> = {}) =>
+    parseWorkFrame(JSON.stringify({ type: "grants", projects, ...extra }));
+
+  it("parses the projects the sender lets us target", () => {
+    expect(
+      parse([g({}), g({ key: "github.com/acme/web", name: "Web", role: "live-edit" })]),
+    ).toEqual({
+      type: "grants",
+      projects: [
+        { key: "github.com/acme/app", name: "App", role: "agent-chat" },
+        { key: "github.com/acme/web", name: "Web", role: "live-edit" },
+      ],
+    });
+    expect(parse([])).toEqual({ type: "grants", projects: [] });
+  });
+
+  it("drops entries that do not check out, keeps the rest", () => {
+    const out = parse([
+      g({ key: "../etc" }),
+      g({ role: "owner" }),
+      g({ name: 5 }),
+      { ...g({}), path: "/Users/x" },
+      g({ name: "A‮b​  " }),
+      g({ name: "x".repeat(100), key: "github.com/acme/long" }),
+      g({}), // a duplicate key
+    ]);
+    expect(out).toEqual({
+      type: "grants",
+      projects: [
+        { key: "github.com/acme/app", name: "Ab", role: "agent-chat" },
+        { key: "github.com/acme/long", name: "x".repeat(60), role: "agent-chat" },
+      ],
+    });
+  });
+
+  it("refuses a malformed frame or more than 50 projects", () => {
+    expect(parse("nope")).toBeUndefined();
+    expect(parse([g({})], { id: "abcdefgh" })).toBeUndefined();
+    expect(parseWorkFrame(JSON.stringify({ type: "grants" }))).toBeUndefined();
+    expect(
+      parse(Array.from({ length: 51 }, (_, i) => g({ key: `github.com/a/p${i}` }))),
+    ).toBeUndefined();
+    expect(
+      parse(Array.from({ length: 50 }, (_, i) => g({ key: `github.com/a/p${i}` })))?.type,
+    ).toBe("grants");
+  });
+
+  it("an unknown frame type is dropped (what an older peer does with grants)", () => {
+    expect(parseWorkFrame(JSON.stringify({ type: "grants-v9", projects: [] }))).toBeUndefined();
+  });
+});

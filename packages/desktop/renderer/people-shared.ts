@@ -1,6 +1,6 @@
 // Shared by the People view's modules (list, thread, profile): the one small state object, the
 // DOM helpers and the selectors that read it. Nothing here touches the api or the document.
-import type { Contact } from "@jarvis/core";
+import type { Contact, Grant } from "@jarvis/core";
 import type { ChatMessageView, ChatSummary } from "../src/core/collab-chat.js";
 import type { CoeditOwnedStatus } from "../src/core/collab-coedit.js";
 import type { TransferView } from "../src/core/collab-files.js";
@@ -121,6 +121,8 @@ export type PeopleState = {
   offlineCall?: { login: string; kind: "audio" | "video" };
   /** Logins with a pending "Notify me when … is online". */
   watching: Set<string>;
+  /** What each contact lets us target (their `grants`): their projects and our role. */
+  grants: Record<string, Grant[]>;
   /** The left column's tab (Chats · Calls · Groups); Calls shows the Calls page. */
   tab: "chats" | "calls" | "groups";
   /** Shown at the top of the profile. */
@@ -153,6 +155,7 @@ export const newState = (): PeopleState => ({
   error: undefined,
   profileError: undefined,
   watching: new Set(),
+  grants: {},
   tab: "chats",
   shares: [],
   viewing: [],

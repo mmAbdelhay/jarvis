@@ -70,7 +70,7 @@ describe("chat (schema v13): threads, edits, deletes, reactions, pins, scheduled
     expect(s.chatMessage(CONV, B)?.thread).toBe(A);
     s.close();
     const again = new DatabaseSync(path);
-    expect(again.prepare("PRAGMA user_version").get()).toEqual({ user_version: 14 });
+    expect(again.prepare("PRAGMA user_version").get()).toEqual({ user_version: 15 });
     again.close();
   });
 
@@ -250,5 +250,31 @@ describe("call history (schema v14): talk time and screen sharing", () => {
       endedAt: 20,
     });
     s.close();
+  });
+});
+
+describe("contact grants (schema v15)", () => {
+  it("adds the table to a v14 database and keeps the latest grants per contact", () => {
+    createSqliteCollabStore(path).close();
+    const raw = new DatabaseSync(path);
+    raw.exec("DROP TABLE contact_grants; PRAGMA user_version = 14;");
+    raw.close();
+    const s = createSqliteCollabStore(path);
+    expect(s.contactGrants("bob")).toBeUndefined();
+    const g = [{ key: "github.com/acme/app", name: "App", role: "agent-chat" as const }];
+    s.putContactGrants("bob", g, 1);
+    s.putContactGrants(
+      "bob",
+      [...g, { key: "github.com/acme/web", name: "Web", role: "live-edit" as const }],
+      2,
+    );
+    expect(s.contactGrants("bob")).toHaveLength(2);
+    expect(Object.keys(s.allContactGrants())).toEqual(["bob"]);
+    s.deleteContactGrants("bob");
+    expect(s.contactGrants("bob")).toBeUndefined();
+    s.close();
+    const again = new DatabaseSync(path);
+    expect(again.prepare("PRAGMA user_version").get()).toEqual({ user_version: 15 });
+    again.close();
   });
 });

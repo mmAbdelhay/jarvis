@@ -3071,6 +3071,44 @@ export const MESSAGES = {
       copyCode: ar ? "نسخ الشيفرة" : "Copy code",
       inThread: ar ? "رد في سلسلة" : "replied in a thread",
       agentSuffix: ar ? " (وكيل)" : "'s agent",
+      // Grants: what a contact lets you target (their projects and your role there).
+      grantsNone: (who: string): string =>
+        ar
+          ? `لم يمنحك ${who} الوصول إلى أي مشروع بعد — اطلب منه ضبط دورك في لوحة ملفك لديه (الدور لكل مشروع).`
+          : `${who} hasn't given you access to any project yet — ask them to set your role in their profile panel (Role per project).`,
+      grantsNoneFor: (who: string): string =>
+        ar
+          ? `لا يسمح لك ${who} بهذا في أي مشروع بعد — اطلب منه رفع دورك (الدور لكل مشروع).`
+          : `${who} doesn't let you do this on any project yet — ask them to raise your role (Role per project).`,
+      grantApproves: ar ? "يوافق على كل رسالة" : "approves each message",
+      grantApprovesEdit: ar ? "يوافق على كل تعديل" : "approves each edit",
+      grantStraightIn: ar ? "يصل مباشرة" : "goes straight in",
+      grantsOffline: (who: string): string =>
+        ar
+          ? `${who} غير متصل: الإرسال يعود عند اتصاله.`
+          : `${who} is offline: you can send once they're back.`,
+      grantsLetYou: (who: string): string => (ar ? `يسمح لك ${who} بـ` : `${who} lets you`),
+      grantsLetYouNone: ar ? "لا شيء بعد." : "Nothing yet.",
+      grantPlain: (role: string): string => {
+        const m: Record<string, [string, string]> = {
+          viewer: ["see what they share", "رؤية ما يشاركه"],
+          chat: ["chat", "الدردشة"],
+          "agent-chat": [
+            "ask their agent (they approve each message)",
+            "سؤال وكيله (يوافق على كل رسالة)",
+          ],
+          "propose-edits": [
+            "ask their agent and propose edits (they approve each)",
+            "سؤال وكيله واقتراح تعديلات (يوافق على كل منها)",
+          ],
+          "live-edit": [
+            "ask their agent (goes straight in) and propose edits",
+            "سؤال وكيله (يصل مباشرة) واقتراح تعديلات",
+          ],
+        };
+        const l = m[role];
+        return l === undefined ? role : ar ? l[1] : l[0];
+      },
       // The Calls page (design/collab/beta2/calls-page.html).
       tabChats: ar ? "المحادثات" : "Chats",
       tabCalls: ar ? "المكالمات" : "Calls",

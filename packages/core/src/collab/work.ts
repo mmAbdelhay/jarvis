@@ -1,3 +1,6 @@
+import { ROLES } from "./roles.js";
+import type { Role } from "./types.js";
+
 // B3, working together: the pure rules for the `work` PeerLink label. Frames are
 // untrusted (they come from a contact), so each one is parsed against its exact
 // key set, field patterns and size caps; anything else is dropped.
@@ -28,7 +31,15 @@ export const MAX_WORK_FRAME_BYTES = 255 * 1024;
 export const AGENT_MSG_PER_MINUTE = 10;
 export const EDIT_PROPOSE_PER_MINUTE = 5;
 
+/** One project a contact's owner lets us target, as the owner told us (`grants`). */
+export type Grant = { key: string; name: string; role: Role };
+
+/** At most this many projects in one `grants` frame. */
+export const MAX_GRANTS = 50;
+export const MAX_GRANT_NAME = 60;
+
 export type WorkFrame =
+  | { type: "grants"; projects: Grant[] }
   | { type: "agent-msg"; id: string; project: string; session?: string; text: string }
   | { type: "agent-reply"; id: string; text: string; final: boolean }
   | { type: "edit-propose"; id: string; project: string; title: string; diff: string }
@@ -69,6 +80,11 @@ export function revealInvisible(text: string): string {
   );
 }
 
+/** A project name for a `grants` entry: invisible characters gone, trimmed, ≤ 60 code points. */
+export function cleanGrantName(raw: string): string {
+  return [...raw.replace(CONTROLS, "").trim()].slice(0, MAX_GRANT_NAME).join("").trim();
+}
+
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
@@ -94,7 +110,37 @@ const isText = (v: unknown, max: number, min = 0): v is string =>
 
 const utf8Length = (s: string): number => new TextEncoder().encode(s).length;
 
+/**
+ * `grants`: the projects the sender lets us target and our role on each (name, key, role —
+ * never a path). The frame is refused when it is not this exact shape or lists more than
+ * MAX_GRANTS; within it, an entry that does not check out is dropped. A peer without this
+ * frame type drops it like any frame it does not know (the link stays up).
+ */
+function validGrants(o: Record<string, unknown>): WorkFrame | undefined {
+  if (!exactKeys(o, ["type", "projects"])) return undefined;
+  const list = o["projects"];
+  if (!Array.isArray(list) || list.length > MAX_GRANTS) return undefined;
+  const projects: Grant[] = [];
+  const seen = new Set<string>();
+  for (const e of list) {
+    if (!isObject(e) || !exactKeys(e, ["key", "name", "role"])) continue;
+    const { key, name, role } = e;
+    if (!isProjectKey(key) || seen.has(key)) continue;
+    if (typeof role !== "string" || !(ROLES as readonly string[]).includes(role)) continue;
+    if (typeof name !== "string" || name.length > 1000) continue;
+    const clean = cleanGrantName(name);
+    seen.add(key);
+    projects.push({
+      key,
+      name: clean === "" ? (key.split("/").pop() ?? key) : clean,
+      role: role as Role,
+    });
+  }
+  return { type: "grants", projects };
+}
+
 function validFrame(o: Record<string, unknown>): WorkFrame | undefined {
+  if (o["type"] === "grants") return validGrants(o);
   if (!isId(o["id"])) return undefined;
   const id = o["id"];
   switch (o["type"]) {

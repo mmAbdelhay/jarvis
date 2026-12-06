@@ -6,6 +6,7 @@
 // Everything a contact wrote (names, logins, message text, file names, project and room titles)
 // is untrusted: textContent only, bidi/invisible marks dropped (cleanText), logins in <bdi>,
 // bubbles dir="auto".
+import type { Grant } from "@jarvis/core";
 import type { ChatUpdate } from "../src/core/collab-chat.js";
 import type { WorkOutgoing, WorkShare, WorkViewing } from "../src/core/collab-work.js";
 import { icon } from "./collab-icons.js";
@@ -301,18 +302,30 @@ export function mountPeopleView(
     shares?: WorkShare[];
     viewing?: WorkViewing[];
     outgoing?: WorkOutgoing[];
+    grants?: Record<string, Grant[]>;
   }): void => {
+    if (next.grants !== undefined) s.grants = next.grants;
     shares.set(next);
     if (next.outgoing !== undefined) outgoing.set(next.outgoing);
     render();
     void shares.refresh();
   };
   api.onWork((snap) =>
-    applyWork({ shares: snap.shares, viewing: snap.viewing, outgoing: snap.outgoing }),
+    applyWork({
+      shares: snap.shares,
+      viewing: snap.viewing,
+      outgoing: snap.outgoing,
+      ...(snap.grants === undefined ? {} : { grants: snap.grants }),
+    }),
   );
   api.onWorkViewing((u) => applyWork({ viewing: u.viewing }));
   void guard(api.workCards(), (snap) =>
-    applyWork({ shares: snap.shares, viewing: snap.viewing, outgoing: snap.outgoing }),
+    applyWork({
+      shares: snap.shares,
+      viewing: snap.viewing,
+      outgoing: snap.outgoing,
+      ...(snap.grants === undefined ? {} : { grants: snap.grants }),
+    }),
   );
   api.onCall((event) => {
     // Only a finished call changes the history; signals and pairing are media plumbing.

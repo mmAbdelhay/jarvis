@@ -5,7 +5,7 @@ import { type Contact, type ContactState, normalizeLogin, type Role } from "@jar
 
 // Bumped whenever a table shape changes; each bump adds a migration branch
 // in migrate() instead of dropping tables.
-const SCHEMA_VERSION = 14;
+const SCHEMA_VERSION = 15;
 
 export type IssuedInvite = {
   nonce: string;
@@ -109,6 +109,9 @@ export type CallHistoryRow = {
   /** v14: someone shared a screen during the call. */
   screen?: true;
 };
+
+/** What a contact lets us target (their `grants` frame, v15): project key, name, our role. */
+export type ContactGrant = { key: string; name: string; role: Role };
 
 /** Calls kept in the history. */
 export const CALL_HISTORY_MAX = 200;
@@ -304,6 +307,12 @@ export type CollabStore = {
   putPin(p: PinRow): boolean;
   /** Active pins of `conv`, newest first. */
   pins(conv: string): PinRow[];
+  /** v15: the projects a contact last said we may target, or undefined (never told). */
+  contactGrants(login: string): ContactGrant[] | undefined;
+  /** v15: every contact's grants, by login. */
+  allContactGrants(): Record<string, ContactGrant[]>;
+  putContactGrants(login: string, grants: ContactGrant[], at: number): void;
+  deleteContactGrants(login: string): void;
   putScheduled(s: ScheduledRow): void;
   scheduled(): ScheduledRow[];
   deleteScheduled(sid: string): boolean;
@@ -442,6 +451,15 @@ const LATE_COLUMNS: readonly [table: string, column: string, ddl: string][] = [
 ];
 
 /** v13: reactions, pins and scheduled messages. They go with their conversation. */
+/** v15: what each contact lets us target (their latest `grants` frame). */
+const GRANTS_V15_DDL = `
+  CREATE TABLE IF NOT EXISTS contact_grants (
+    login TEXT PRIMARY KEY,
+    grants TEXT NOT NULL,
+    at INTEGER NOT NULL
+  );
+`;
+
 const CHAT_V13_DDL = `
   CREATE TABLE IF NOT EXISTS reactions (
     conv TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
@@ -552,7 +570,7 @@ function migrate(db: DatabaseSync): void {
   if (version >= SCHEMA_VERSION) {
     repairColumns(db);
     if (version === SCHEMA_VERSION) {
-      db.exec(GITHUB_DATA_DDL + CHAT_V13_DDL);
+      db.exec(GITHUB_DATA_DDL + CHAT_V13_DDL + GRANTS_V15_DDL);
       // An early build at this version may lack the thread index (repairColumns added the column).
       db.exec("CREATE INDEX IF NOT EXISTS messages_by_thread ON messages (conv, thread)");
     }
@@ -785,6 +803,7 @@ function migrate(db: DatabaseSync): void {
       db.exec("CREATE INDEX IF NOT EXISTS messages_by_thread ON messages (conv, thread)");
     }
     if (version < 14) repairColumns(db);
+    if (version < 15) db.exec(GRANTS_V15_DDL);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     db.exec("COMMIT");
   } catch (error) {
@@ -1364,6 +1383,43 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
         )
         .all(conv) as (Omit<PinRow, "active"> & { active: number })[];
       return rows.map((r) => ({ ...r, active: r.active === 1 }));
+    },
+    contactGrants(login) {
+      const r = db.prepare("SELECT grants FROM contact_grants WHERE login = ?").get(login) as
+        | { grants: string }
+        | undefined;
+      if (r === undefined) return undefined;
+      try {
+        const v = JSON.parse(r.grants) as unknown;
+        return Array.isArray(v) ? (v as ContactGrant[]) : [];
+      } catch {
+        return [];
+      }
+    },
+    allContactGrants() {
+      const out: Record<string, ContactGrant[]> = {};
+      const rows = db.prepare("SELECT login, grants FROM contact_grants").all() as {
+        login: string;
+        grants: string;
+      }[];
+      for (const r of rows) {
+        try {
+          const v = JSON.parse(r.grants) as unknown;
+          out[r.login] = Array.isArray(v) ? (v as ContactGrant[]) : [];
+        } catch {
+          out[r.login] = [];
+        }
+      }
+      return out;
+    },
+    putContactGrants(login, grants, at) {
+      db.prepare(
+        `INSERT INTO contact_grants (login, grants, at) VALUES (?, ?, ?)
+         ON CONFLICT(login) DO UPDATE SET grants = excluded.grants, at = excluded.at`,
+      ).run(login, JSON.stringify(grants), at);
+    },
+    deleteContactGrants(login) {
+      db.prepare("DELETE FROM contact_grants WHERE login = ?").run(login);
     },
     putScheduled(x) {
       db.prepare(

@@ -1805,6 +1805,8 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   // back the exact `current` object it was given — remote-idle.ts's own
   // "already off" no-op — skips the disk write (and the re-apply below)
   // entirely.
+  /** The work service, once created (config saves re-send the contacts' grants). */
+  let workRef: { refreshGrants(): Promise<void> } | undefined;
   const writeConfig = serialize(
     async (input: JarvisConfig | ((current: JarvisConfig) => JarvisConfig) | DaemonToggle) => {
       // Task 23: Settings' background toggle, in this same queue — the
@@ -1849,6 +1851,8 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
         }
         // I4: a removed project or agent (or one that no longer carries the guard) keeps no
         // room MCP config with a member token in it.
+        // A renamed or removed project: contacts learn the new names (work grants).
+        void workRef?.refreshGrants().catch(() => undefined);
         void roomsAgents?.retain(Object.values(config.projects)).catch((error: unknown) => {
           console.error(`[rooms] cleanup after save failed: ${errorMessage(error)}`);
         });
@@ -2889,6 +2893,12 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     return agent !== undefined && isClaudeAgent(agent) ? agentConfigDir(agent) : undefined;
   };
   const work = createWorkService({
+    // What each contact lets us target (their `grants`), kept in collab.db (v15).
+    grants: {
+      all: () => collabStore.allContactGrants(),
+      set: (login, g) => collabStore.putContactGrants(login, g, Date.now()),
+      clear: (login) => collabStore.deleteContactGrants(login),
+    },
     contacts: () => collabStore.contacts(),
     link: (mbox) => workLink(mbox),
     projects: async () =>
@@ -2968,6 +2978,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     },
     log: (line) => console.error(`[collab] ${line}`),
   });
+  workRef = work;
   // Calls (B2): the `call` label on every contact link; `collab` is assigned just below.
   let collabRef: ReturnType<typeof createCollabService> | undefined;
   // Presence statuses (beta 2): created once collab and chat exist (below).
