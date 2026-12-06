@@ -76,12 +76,7 @@ export function editGate(card: WorkCard, body: WorkBody | undefined): EditGate {
   return { kind: "ready" };
 }
 
-const MISSED_OUTCOMES = new Set<CallHistoryRow["outcome"]>([
-  "missed",
-  "no-answer",
-  "cancelled",
-  "declined",
-]);
+const MISSED_OUTCOMES = new Set<string>(["missed", "no-answer", "cancelled", "declined"]);
 
 export type InboxItem =
   | { kind: "request"; key: string; at: number; request: IncomingRequest }
@@ -90,7 +85,33 @@ export type InboxItem =
   | { kind: "invite"; key: string; at: number; invitation: CoeditInvitationView }
   | { kind: "call"; key: string; at: number; row: CallHistoryRow };
 
-export const MAX_CALL_ITEMS = 5;
+/** The laptop's own window and cap (renderer/inbox-items.ts): older missed calls are history,
+ *  not Inbox. The phone and the laptop list the same missed calls. */
+export const CALL_WINDOW_MS = 7 * 86_400_000;
+export const MAX_CALL_ITEMS = 10;
+
+/** Why a call-history row is, or is not, an Inbox card: the one rule the Inbox and the Calls
+ *  list share, so a missed call in one is never silently absent from the other. */
+export type MissedCallState =
+  | "in-inbox"
+  /** Dismissed from the Inbox (on any device); still in the call history. */
+  | "dismissed"
+  /** Older than the Inbox window: history only. */
+  | "old"
+  /** Not a missed or declined incoming call. */
+  | "none";
+
+export function missedCallState(
+  row: Pick<CallHistoryRow, "direction" | "outcome" | "peer" | "call" | "startedAt">,
+  dismissed: ReadonlySet<string> | readonly string[],
+  now: number,
+): MissedCallState {
+  if (row.direction !== "in" || !MISSED_OUTCOMES.has(row.outcome)) return "none";
+  const set = dismissed instanceof Set ? dismissed : new Set(dismissed);
+  if (set.has(callKey(row))) return "dismissed";
+  if (now - row.startedAt > CALL_WINDOW_MS) return "old";
+  return "in-inbox";
+}
 
 /** Every Inbox row, newest first. */
 /** The header's "N missed calls" key, by count (Arabic has a dual and 3–10 / 11+ forms). */
@@ -126,12 +147,11 @@ export function inboxItems(
   for (const i of liveInvitations(s.invitations, now)) {
     items.push({ kind: "invite", key: `i:${i.sid}`, at: i.expiresAt, invitation: i });
   }
-  let calls = 0;
-  for (const row of s.history) {
-    if (calls >= MAX_CALL_ITEMS) break;
-    if (row.direction !== "in" || !MISSED_OUTCOMES.has(row.outcome)) continue;
-    if (dismissed.has(callKey(row))) continue;
-    calls += 1;
+  const missed = s.history
+    .filter((row) => missedCallState(row, dismissed, now) === "in-inbox")
+    .sort((a, b) => b.startedAt - a.startedAt)
+    .slice(0, MAX_CALL_ITEMS);
+  for (const row of missed) {
     items.push({ kind: "call", key: `c:${row.call}`, at: row.endedAt, row });
   }
   return items.sort((a, b) => b.at - a.at);
