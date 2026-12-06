@@ -26,6 +26,7 @@ import type { ConnectionStore } from "@/lib/connection-store";
 import { shouldConnectOnRoute } from "@/lib/dashboard-entry";
 import type { Language } from "@/lib/i18n";
 import { isRtl, t } from "@/lib/i18n";
+import { rootDirection } from "@/lib/platform-rtl";
 import { ApplyLanguageContext, LanguageContext } from "@/lib/language-context";
 import type { MachineId } from "@/lib/machine-index";
 import { MachinesContext, NavigatorGateContext } from "@/lib/machine-context";
@@ -288,7 +289,7 @@ export default function RootLayout() {
   return (
     <ApplyLanguageContext.Provider value={applyLanguage}>
       <LanguageContext.Provider value={language}>
-        <View style={{ flex: 1, direction: isRtl(language) ? "rtl" : "ltr" }}>
+        <View style={{ flex: 1, direction: rootDirection(language) }}>
           <MachinesContext.Provider value={sessions}>
             <NavigatorGateContext.Provider value={gate}>
               <PhoneUpdateProvider store={phoneUpdateStore}>

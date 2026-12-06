@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   Linking,
-  Modal,
   ScrollView,
   StyleSheet,
   Text,
@@ -9,6 +8,7 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
+import { DirModal } from "@/components/DirModal";
 import WebView, { type WebViewMessageEvent } from "react-native-webview";
 import { sendNotesText, t, type Language } from "../lib/i18n";
 import type { PlansStore } from "../lib/plans-store";
@@ -247,7 +247,12 @@ export function PlanSheet(props: {
 }) {
   const { height } = useWindowDimensions();
   return (
-    <Modal transparent animationType="slide" visible={props.visible} onRequestClose={props.onClose}>
+    <DirModal
+      transparent
+      animationType="slide"
+      visible={props.visible}
+      onRequestClose={props.onClose}
+    >
       <View style={styles.backdrop}>
         <View style={[styles.sheet, { height: height * 0.82 }]}>
           <View style={styles.grabber} />
@@ -260,7 +265,7 @@ export function PlanSheet(props: {
           />
         </View>
       </View>
-    </Modal>
+    </DirModal>
   );
 }
 

@@ -28,6 +28,7 @@ function setup(over: { volume?: NoteVolume; previews?: boolean; viewing?: string
     volume: over.volume ?? "normal",
     previews: over.previews ?? true,
     viewing: over.viewing,
+    foreground: true,
   };
   let conversations: unknown[] = [conv(C1, 0)];
   rpc.answer("collab:status", () => ({ state: "signed-in", login: "Me" }));
@@ -40,6 +41,7 @@ function setup(over: { volume?: NoteVolume; previews?: boolean; viewing?: string
     language: () => "en",
     previews: () => state.previews,
     volume: () => state.volume as NoteVolume,
+    foreground: () => state.foreground,
     viewing: () => state.viewing,
     nameOf: (login) => (login === "alice" ? "Alice A." : undefined),
     log: () => undefined,
@@ -137,6 +139,17 @@ describe("connected notifier: messages", () => {
     t.rpc.pushTo("chat:update", {});
     await flush();
     expect(t.shown).toEqual([]);
+  });
+
+  it("a conversation left open in a backgrounded app still notifies", async () => {
+    const t = setup({ viewing: C1 });
+    t.state.foreground = false;
+    t.notifier.start();
+    await flush();
+    t.setConversations([conv(C1, 1)]);
+    t.rpc.pushTo("chat:update", {});
+    await flush();
+    expect(t.shown).toHaveLength(1);
   });
 
   it("Busy is silent (quiet channel), Do not disturb shows nothing", async () => {

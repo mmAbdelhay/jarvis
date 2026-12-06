@@ -130,6 +130,8 @@ const config: ExpoConfig = {
       "CAMERA",
       "RECORD_AUDIO",
       "REQUEST_INSTALL_PACKAGES",
+      // The light tap on selections (src/lib/haptics.ts, react-native's Vibration).
+      "VIBRATE",
       // Connected mode (notifications without Firebase; modules/jarvis-connected): a typed
       // foreground service keeps the bridge alive in the background (Android 14 needs the
       // type's own permission: remoteMessaging has no 6-hour limit, unlike dataSync), the

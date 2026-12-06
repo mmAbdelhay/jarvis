@@ -33,7 +33,8 @@ import { Icon } from "@/components/Icon";
 import { IconButton } from "@/components/IconButton";
 import { RenameField } from "@/components/RenameField";
 import { dialogs } from "@/lib/dialog";
-import { isRtl, t } from "@/lib/i18n";
+import { t } from "@/lib/i18n";
+import { platformRtl } from "@/lib/platform-rtl";
 import type { Language } from "@/lib/i18n";
 import {
   closeLaptopTab,
@@ -151,7 +152,7 @@ export default function WorkspaceScreen() {
   const tabParam = sessionRouteId(params.tab);
   const paneParam = sessionRouteId(params.pane);
   const projectParam = sessionRouteId(params.project);
-  const split = splitLayout({ language, platformRtl: isRtl(language) });
+  const split = splitLayout({ language, platformRtl: platformRtl(language) });
 
   useFocusEffect(
     useCallback(() => {

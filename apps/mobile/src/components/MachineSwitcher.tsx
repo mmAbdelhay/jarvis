@@ -6,16 +6,8 @@
 // wiring.
 import { useRouter } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
-import {
-  Modal,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from "react-native";
+import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { DirModal } from "@/components/DirModal";
 import { Icon } from "@/components/Icon";
 import { clientPlatformFor } from "@/lib/client-platform";
 import { realClock } from "@/lib/clock";
@@ -296,7 +288,7 @@ export function MachineSwitcher(props: { visible: boolean; onClose(): void }) {
   const self = entries.find((entry) => entry.id === machineId);
 
   return (
-    <Modal transparent animationType="slide" visible={visible} onRequestClose={onClose}>
+    <DirModal transparent animationType="slide" visible={visible} onRequestClose={onClose}>
       <Pressable
         style={styles.backdrop}
         accessibilityLabel={t(language, "common.cancel")}
@@ -392,7 +384,7 @@ export function MachineSwitcher(props: { visible: boolean; onClose(): void }) {
           </ScrollView>
         </Pressable>
       </Pressable>
-    </Modal>
+    </DirModal>
   );
 }
 

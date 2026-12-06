@@ -24,6 +24,7 @@ export const PHONE2_STRINGS = {
   "status.messageTitle": { en: "Status message", ar: "رسالة الحالة" },
   "status.loading": { en: "Loading your status…", ar: "جارٍ تحميل حالتك…" },
   "status.until": { en: "until {date}", ar: "حتى {date}" },
+  "status.untilTime": { en: "until {time}", ar: "حتى {time}" },
   "status.setMessage": { en: "Set status message…", ar: "تعيين رسالة الحالة…" },
   "status.reset": { en: "Reset status", ar: "إعادة ضبط الحالة" },
   "status.emoji": { en: "Emoji", ar: "رمز تعبيري" },
@@ -166,6 +167,10 @@ export const PHONE2_STRINGS = {
   "notify.serviceText": {
     en: "Keeping your messages and calls coming in",
     ar: "لتصلك رسائلك ومكالماتك",
+  },
+  "notify.locked": {
+    en: "Jarvis locked itself. Open it to keep notifications coming.",
+    ar: "قفل Jarvis نفسه. افتحه لتستمر الإشعارات.",
   },
   "notify.channel.messages": { en: "Messages", ar: "الرسائل" },
   "notify.channel.quiet": { en: "Messages (quiet)", ar: "الرسائل (هادئة)" },

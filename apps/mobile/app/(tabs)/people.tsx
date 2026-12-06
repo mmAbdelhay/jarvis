@@ -486,8 +486,20 @@ function directLine(row: DirectRow, language: Language, custom?: ContactStatus):
   if (row.pending) return t(language, "people.pending");
   if (row.last !== undefined)
     return row.last.mine ? t(language, "people.you", { text: row.last.text }) : row.last.text;
-  if (custom?.message !== undefined) {
-    return `${custom.message.emoji ?? ""} ${custom.message.text}`.trim();
+  if (custom !== undefined && (custom.message !== undefined || custom.status !== "available")) {
+    // statuses.html: "Busy · In a meeting until 15:00".
+    const label = custom.status === "available" ? "" : t(language, STATUS_LABEL[custom.status]);
+    const message =
+      custom.message === undefined
+        ? ""
+        : `${custom.message.emoji ?? ""} ${custom.message.text}`.trim();
+    const until =
+      custom.until === undefined
+        ? ""
+        : t(language, "status.untilTime", { time: hhmm(custom.until) });
+    return [label, [message, until].filter((x) => x !== "").join(" ")]
+      .filter((x) => x !== "")
+      .join(" · ");
   }
   const presence = t(language, row.online ? "people.online" : "people.offline");
   return row.projects.length > 0 ? `${presence} · ${row.projects.join(", ")}` : presence;

@@ -7,10 +7,10 @@
 
 import { useGlobalSearchParams, usePathname, useRouter } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Platform } from "react-native";
-import { type NoteVolume, createConnectedNotifier } from "./connected-notifier";
+import { AppState, Platform } from "react-native";
+import { type Notifier, type NoteVolume, createConnectedNotifier } from "./connected-notifier";
 import { connectedPrefs } from "./connected-prefs-instance";
-import { connectedService } from "./connected-service";
+import { type CallAction, connectedService } from "./connected-service";
 import { parseContacts } from "./collab-store";
 import { t } from "./i18n";
 import { useLanguage } from "./language-context";
@@ -55,8 +55,14 @@ export function ConnectedModeHost(props: { registration: PushRegistration }): nu
   });
   latest.current = { language, prefs, chosen: status.mine?.chosen, pathname, conv: params.conv };
   const names = useRef(new Map<string, string>());
+  const notifierRef = useRef<Notifier | undefined>(undefined);
 
   const on = view.phase === "on" && view.connected === true;
+  // The foreground service: only where the native module exists, only in connected mode, only
+  // while the person has "Stay connected in the background" on.
+  const service = on && prefs.keepConnected && Platform.OS === "android";
+  const serviceRef = useRef(service);
+  serviceRef.current = service;
 
   useEffect(() => {
     if (!on) return;
@@ -67,6 +73,7 @@ export function ConnectedModeHost(props: { registration: PushRegistration }): nu
       language: () => latest.current.language,
       previews: () => latest.current.prefs.notificationPreviews,
       volume: () => volumeFor(latest.current.chosen),
+      foreground: () => AppState.currentState === "active",
       viewing: () => (latest.current.pathname === "/chat" ? latest.current.conv : undefined),
       nameOf: (login) => names.current.get(login.toLowerCase()),
       log: (line) => console.log(line),
@@ -83,16 +90,22 @@ export function ConnectedModeHost(props: { registration: PushRegistration }): nu
     const offState = client.onState((s) => {
       if (s === "open") readNames();
     });
+    notifier.setKeepAlive(serviceRef.current);
     notifier.start();
+    notifierRef.current = notifier;
     return () => {
       offState();
       notifier.stop();
+      notifierRef.current = undefined;
     };
   }, [on, client]);
 
-  // The foreground service: only where the native module exists, only in connected mode, only
-  // while the person has "Stay connected in the background" on.
-  const service = on && prefs.keepConnected && Platform.OS === "android";
+  // With the service running the four feeds stay on the wire in the background (the client
+  // otherwise drops every subscription when the app backgrounds).
+  useEffect(() => {
+    notifierRef.current?.setKeepAlive(service);
+  }, [service]);
+
   useEffect(() => {
     if (!service || !connectedService.available()) return;
     const started = connectedService.start(
@@ -107,14 +120,21 @@ export function ConnectedModeHost(props: { registration: PushRegistration }): nu
   const handled = useMemo(() => new Set<string>(), []);
   useEffect(() => {
     if (!on) return;
-    const act = (event: { action: "accept" | "decline"; call: string }) => {
+    const act = (event: CallAction) => {
+      // Accept and Decline act once per call; opening the notification can be done again.
       const key = `${event.action}:${event.call}`;
-      if (handled.has(key)) return;
-      handled.add(key);
+      if (event.action !== "open") {
+        if (handled.has(key)) return;
+        handled.add(key);
+      }
       if (event.action === "decline") {
         void client.call("call:decline", [{ call: event.call }], { whenNotOpen: "reject" });
-      } else {
+      } else if (event.action === "accept") {
+        // The call screen shows the ringing call; it may answer on `accept=<call>`.
         router.push(acceptRoute(event.call));
+      } else {
+        // The notification (or its full-screen intent) was opened: show the call screen.
+        if (latest.current.pathname !== "/call") router.push("/call");
       }
     };
     const off = connectedService.onCallAction(act);

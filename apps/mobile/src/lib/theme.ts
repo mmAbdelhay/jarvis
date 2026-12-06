@@ -65,6 +65,8 @@ export const theme = {
     scrim: "rgba(3,4,7,0.72)",
     // Collab boards (design/collab/Phone-*.dc.html).
     successQuiet: "#143226",
+    // Out of office (design/collab/beta2/statuses.html --ooo).
+    ooo: "#B38CFF",
   },
   /** Avatar tints (background, initials), picked per login by collab-ui tintFor. */
   avatarTints: [

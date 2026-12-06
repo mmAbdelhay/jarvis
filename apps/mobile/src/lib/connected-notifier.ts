@@ -25,7 +25,7 @@ export type LocalNote = {
   title: string;
   body: string;
   /** Read back by the tap planner (local-tap.ts): only `kind` and an id, never text. */
-  data: { kind: "chat" | "inbox" | "call"; conv?: string; call?: string };
+  data: { kind: "chat" | "inbox" | "call" | "home"; conv?: string; call?: string };
 };
 
 export type CallNote = {
@@ -48,13 +48,16 @@ export type NotifySink = {
 export type NoteVolume = "normal" | "silent" | "none";
 
 export type NotifierDeps = {
-  client: Pick<RpcClient, "call" | "onPush" | "onState" | "subscribe" | "unsubscribe" | "state">;
+  client: Pick<RpcClient, "call" | "onPush" | "onState" | "subscribe" | "unsubscribe" | "state"> &
+    Partial<Pick<RpcClient, "pinSubscription">>;
   sink: NotifySink;
   language(): Language;
   /** "Show message previews in notifications". */
   previews(): boolean;
   /** From my status: Busy silent, Do not disturb nothing. */
   volume(): NoteVolume;
+  /** The app is on screen (AppState active). */
+  foreground(): boolean;
   /** A conversation on screen right now (foreground chat): its messages need no note. */
   viewing(): string | undefined;
   /** A display name for a login, when the phone knows one. */
@@ -62,7 +65,16 @@ export type NotifierDeps = {
   log(line: string): void;
 };
 
-export type Notifier = { start(): void; stop(): void };
+export type Notifier = {
+  start(): void;
+  stop(): void;
+  /** Keeps the four feeds on the wire while the app is in the background. Without it the
+   *  client drops every subscription on a background (rpc-client.ts `setAppActive`) and
+   *  nothing would arrive; the foreground service is what makes it worth holding them. */
+  setKeepAlive(on: boolean): void;
+};
+
+const FEEDS = ["chat:update", "call:event", "collab:update", "work:update"] as const;
 
 /** "Name: preview", or the fixed line when previews are off or there is nothing to show. */
 export function messageBody(
@@ -95,6 +107,14 @@ export function createConnectedNotifier(deps: NotifierDeps): Notifier {
   let seenCards: Set<string> | undefined;
   const ringing = new Map<string, { caller: string; video: boolean }>();
   let listGeneration = 0;
+  let keepAlive = false;
+  /** Opened at least once this run: only then is a later "locked" an idle lock. */
+  let wasOpen = false;
+  let lockNoted = false;
+
+  function applyPins(): void {
+    for (const feed of FEEDS) deps.client.pinSubscription?.(feed, running && keepAlive);
+  }
 
   const call = (channel: string, args: unknown[] = []) =>
     deps.client.call(channel, args, { whenNotOpen: "reject" });
@@ -130,7 +150,7 @@ export function createConnectedNotifier(deps: NotifierDeps): Notifier {
       const was = before.get(c.id) ?? 0;
       if (c.unread <= was || c.last === undefined) continue;
       if (self !== undefined && c.last.from.toLowerCase() === self) continue;
-      if (deps.viewing() === c.id) continue;
+      if (deps.foreground() && deps.viewing() === c.id) continue;
       const from = c.last.from;
       emit({
         id: `chat:${c.id}`,
@@ -258,20 +278,52 @@ export function createConnectedNotifier(deps: NotifierDeps): Notifier {
         }),
         deps.client.onPush("work:update", noteCards),
         deps.client.onState((s) => {
-          if (s === "open") void baseline();
+          if (s === "open") {
+            wasOpen = true;
+            if (lockNoted) {
+              lockNoted = false;
+              void deps.sink.cancel("locked").catch(() => undefined);
+            }
+            void baseline();
+          } else if (s === "locked" && wasOpen && !deps.foreground() && !lockNoted) {
+            // The idle lock (Settings) ended the session while the app is away: the laptop
+            // refuses everything but sign-in, so nothing can arrive until it is unlocked.
+            lockNoted = true;
+            emit({
+              id: "locked",
+              channel: "quiet",
+              title: t(lang(), "app.title"),
+              body: t(lang(), "notify.locked"),
+              data: { kind: "home" },
+            });
+          }
         }),
       );
-      for (const channel of ["chat:update", "call:event", "collab:update", "work:update"]) {
+      for (const channel of FEEDS) {
         deps.client.subscribe(channel);
-        offs.push(() => deps.client.unsubscribe(channel));
+        offs.push(() => {
+          deps.client.pinSubscription?.(channel, false);
+          deps.client.unsubscribe(channel);
+        });
       }
-      if (deps.client.state() === "open") void baseline();
+      if (deps.client.state() === "open") {
+        wasOpen = true;
+        void baseline();
+      }
+      applyPins();
+    },
+    setKeepAlive(on) {
+      keepAlive = on;
+      if (running) applyPins();
     },
     stop() {
       if (!running) return;
       running = false;
       listGeneration += 1;
       for (const off of offs.splice(0)) off();
+      wasOpen = false;
+      lockNoted = false;
+      void deps.sink.cancel("locked").catch(() => undefined);
       for (const id of ringing.keys()) void deps.sink.cancelCall(id).catch(() => undefined);
       ringing.clear();
       unread = undefined;

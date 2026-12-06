@@ -17,6 +17,8 @@ export function planLocalTap(data: unknown): { route: string } | undefined {
       return { route: "/inbox" };
     case "call":
       return { route: "/call" };
+    case "home":
+      return { route: "/" };
     default:
       return undefined;
   }

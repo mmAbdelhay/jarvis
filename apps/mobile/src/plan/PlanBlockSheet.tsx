@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { Modal, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
+import { StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
+import { DirModal } from "@/components/DirModal";
 import { dialogs } from "../lib/dialog";
 import { t, type Language } from "../lib/i18n";
 import type { PlansStore } from "../lib/plans-store";
@@ -63,7 +64,7 @@ export function PlanBlockSheet(props: {
   }
 
   return (
-    <Modal transparent animationType="slide" visible onRequestClose={props.onClose}>
+    <DirModal transparent animationType="slide" visible onRequestClose={props.onClose}>
       <View style={styles.backdrop}>
         <View style={styles.sheet}>
           <View style={styles.grabber} />
@@ -148,7 +149,7 @@ export function PlanBlockSheet(props: {
           )}
         </View>
       </View>
-    </Modal>
+    </DirModal>
   );
 }
 

@@ -1,4 +1,5 @@
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { DirModal } from "@/components/DirModal";
 import { t } from "@/lib/i18n";
 import { useLanguage } from "@/lib/language-context";
 import type { MergedRow } from "@/lib/sessions-merge";
@@ -15,7 +16,12 @@ export function SessionPickerSheet(props: {
 }) {
   const language = useLanguage();
   return (
-    <Modal transparent animationType="slide" visible={props.visible} onRequestClose={props.onClose}>
+    <DirModal
+      transparent
+      animationType="slide"
+      visible={props.visible}
+      onRequestClose={props.onClose}
+    >
       <Pressable
         style={styles.backdrop}
         accessibilityLabel={t(language, "common.cancel")}
@@ -47,7 +53,7 @@ export function SessionPickerSheet(props: {
           </ScrollView>
         </Pressable>
       </Pressable>
-    </Modal>
+    </DirModal>
   );
 }
 

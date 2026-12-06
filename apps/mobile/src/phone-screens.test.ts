@@ -59,7 +59,7 @@ describe("language switch", () => {
   it("is applied by the root: strings, native RTL flag and the root view's direction", () => {
     const layout = read("app", "_layout.tsx");
     expect(layout).toMatch(/ApplyLanguageContext\.Provider/);
-    expect(layout).toMatch(/direction: isRtl\(language\) \? "rtl" : "ltr"/);
+    expect(layout).toMatch(/direction: rootDirection\(language\)/);
     expect(layout).toMatch(/I18nManager\.forceRTL\(isRtl\(next\)\)/);
     expect(read("app", "settings.tsx")).toMatch(/onLanguageApplied: applyLanguage/);
   });

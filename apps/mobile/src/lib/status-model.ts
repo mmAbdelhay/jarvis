@@ -131,20 +131,23 @@ export const STATUS_CHOICE_LABEL: Record<ChosenStatus, MessageKey> = {
 };
 
 /** The dot colour keys; the screens map them onto theme colours. */
-export type StatusTone = "good" | "warn" | "bad" | "idle" | "call";
+export type StatusTone = "good" | "warn" | "bad" | "idle" | "call" | "ooo";
 export function statusTone(s: ShownStatus): StatusTone {
   switch (s) {
     case "available":
       return "good";
-    case "busy":
     case "in-call":
       return "call";
+    // statuses.html: Busy and Do not disturb are red, Be right back and Away amber, Out of
+    // office purple, offline grey.
+    case "busy":
     case "dnd":
       return "bad";
     case "brb":
     case "away":
-    case "ooo":
       return "warn";
+    case "ooo":
+      return "ooo";
     case "offline":
       return "idle";
   }

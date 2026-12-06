@@ -3,7 +3,9 @@
 // module so the rest of the app (and the tests) never touch it directly.
 declare function require(id: string): unknown;
 
-export type CallAction = { action: "accept" | "decline"; call: string };
+/** accept: the Accept button; decline: the Decline button; open: the notification itself (tap or
+ *  full-screen) was opened. All three bring up or answer through the call screen. */
+export type CallAction = { action: "accept" | "decline" | "open"; call: string };
 
 export type ConnectedNative = {
   startService(title: string, text: string): boolean;
@@ -30,7 +32,9 @@ export type ConnectedService = {
 const isAction = (v: unknown): v is CallAction =>
   typeof v === "object" &&
   v !== null &&
-  ((v as CallAction).action === "accept" || (v as CallAction).action === "decline") &&
+  ((v as CallAction).action === "accept" ||
+    (v as CallAction).action === "decline" ||
+    (v as CallAction).action === "open") &&
   typeof (v as CallAction).call === "string" &&
   /^[A-Za-z0-9_-]{1,64}$/.test((v as CallAction).call);
 

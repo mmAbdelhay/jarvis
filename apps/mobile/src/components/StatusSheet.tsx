@@ -63,7 +63,9 @@ export const toneColor = (tone: StatusTone): string =>
         ? theme.colors.danger
         : tone === "call"
           ? theme.colors.accent
-          : theme.colors.disabledDot;
+          : tone === "ooo"
+            ? theme.colors.ooo
+            : theme.colors.disabledDot;
 
 /** "Sun 7 Dec" for the Out of office end. */
 export function untilText(ms: number, language: Language): string {

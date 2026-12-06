@@ -7,7 +7,8 @@ import { WideShell } from "@/components/WideShell";
 import { realClock } from "@/lib/clock";
 import { clientPlatformFor } from "@/lib/client-platform";
 import { dialogs } from "@/lib/dialog";
-import { isRtl, platformKey, t } from "@/lib/i18n";
+import { platformKey, t } from "@/lib/i18n";
+import { platformRtl } from "@/lib/platform-rtl";
 import { useApplyLanguage, useLanguage } from "@/lib/language-context";
 import { connectedPrefs } from "@/lib/connected-prefs-instance";
 import { useMachineSessions, useNavigatorGate } from "@/lib/machine-context";
@@ -71,7 +72,7 @@ function SettingsScreen() {
   const wideLayout = settingsWideLayout({
     language,
     // The root view carries the direction (live language switch), not the native flag.
-    platformRtl: isRtl(language),
+    platformRtl: platformRtl(language),
   });
 
   const store = useMemo(

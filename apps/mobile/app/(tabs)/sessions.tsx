@@ -22,7 +22,8 @@ import type { ProjectSummary } from "@/lib/dashboard-store";
 import { createHistoryStore, type HistoryState } from "@/lib/history-store";
 import { createHomeStore, type HomeView } from "@/lib/home-store";
 import type { Language, MessageKey } from "@/lib/i18n";
-import { STRINGS, isRtl, t } from "@/lib/i18n";
+import { STRINGS, t } from "@/lib/i18n";
+import { platformRtl } from "@/lib/platform-rtl";
 import { useLanguage } from "@/lib/language-context";
 import { loadProjectChoices } from "@/lib/new-session";
 import { useRpcClient } from "@/lib/rpc-context";
@@ -146,7 +147,7 @@ export default function SessionsScreen() {
     found: selected !== undefined,
   });
   const split = sessionsSplit(kind, selectedId, presence);
-  const layout = splitLayout({ language, platformRtl: isRtl(language) });
+  const layout = splitLayout({ language, platformRtl: platformRtl(language) });
   const paneDirection = { direction: layout.paneDirection };
   const clearSelection = useCallback(() => router.setParams({ id: undefined }), [router]);
   // Android's hardware Back on an inherited selection returns to the list,

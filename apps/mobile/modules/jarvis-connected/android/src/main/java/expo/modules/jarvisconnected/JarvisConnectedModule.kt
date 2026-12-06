@@ -88,6 +88,7 @@ class JarvisConnectedModule : Module() {
   companion object {
     const val CALL_CHANNEL = "jarvis-calls"
     const val ACTION_ACCEPT = "dev.jarvis.mobile.CALL_ACCEPT"
+    const val ACTION_OPEN = "dev.jarvis.mobile.CALL_OPEN"
     const val ACTION_DECLINE = "decline"
     const val EXTRA_CALL = "call"
     const val EXTRA_ACTION = "action"
@@ -104,11 +105,15 @@ class JarvisConnectedModule : Module() {
     }
 
     fun acceptFromIntent(intent: Intent?) {
-      if (intent?.action != ACTION_ACCEPT) return
-      val call = intent.getStringExtra(EXTRA_CALL) ?: return
-      // Consumed: a rotation or a re-delivery must not accept twice.
+      val action = when (intent?.action) {
+        ACTION_ACCEPT -> "accept"
+        ACTION_OPEN -> "open"
+        else -> return
+      }
+      val call = intent?.getStringExtra(EXTRA_CALL) ?: return
+      // Consumed: a rotation or a re-delivery must not act twice.
       intent.action = null
-      deliver("accept", call)
+      deliver(action, call)
     }
 
     private fun notificationId(call: String): Int = 7300 + (call.hashCode() and 0xFFFF)
@@ -151,7 +156,8 @@ class JarvisConnectedModule : Module() {
       // Opening the notification (or the full-screen intent) shows the call screen's own
       // incoming view, where Accept starts the media.
       val open = PendingIntent.getActivity(
-        context, code, launchIntent(context).putExtra(EXTRA_CALL, id), flags,
+        context, code,
+        launchIntent(context).setAction(ACTION_OPEN).putExtra(EXTRA_CALL, id), flags,
       )
       val accept = PendingIntent.getActivity(
         context, code + 1,

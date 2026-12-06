@@ -27,9 +27,12 @@ describe("the status list", () => {
     expect(STATUS_CHOICE_LABEL.away).toBe("status.appearAway");
     expect(STATUS_CHOICE_LABEL.offline).toBe("status.appearOffline");
   });
-  it("tones: green for available, red for do not disturb, nothing loud for offline", () => {
+  it("tones follow the design: green available, red busy and do not disturb, amber away, purple out of office", () => {
     expect(statusTone("available")).toBe("good");
+    expect(statusTone("busy")).toBe("bad");
     expect(statusTone("dnd")).toBe("bad");
+    expect(statusTone("brb")).toBe("warn");
+    expect(statusTone("ooo")).toBe("ooo");
     expect(statusTone("offline")).toBe("idle");
     expect(statusTone("in-call")).toBe("call");
   });
