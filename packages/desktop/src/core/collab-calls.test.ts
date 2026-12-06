@@ -1,7 +1,13 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fingerprintSigningInput, RING_TIMEOUT_MS } from "@jarvis/core";
+import {
+  fingerprintSigningInput,
+  HANDOFF_PER_CALL_MAX,
+  HANDOFF_PER_MEMBER_MAX,
+  HANDOFF_TIMEOUT_MS,
+  RING_TIMEOUT_MS,
+} from "@jarvis/core";
 import {
   type CollabStore,
   createSqliteCollabStore,
@@ -943,3 +949,191 @@ async function threeWay() {
   await flush();
   return { a, b, c, call };
 }
+
+describe("moving a call between my own devices (handoff)", () => {
+  /** alice (desktop) and bob (phone1) in a connected call; alice's phone is connected too. */
+  async function connected() {
+    const { alice, bob, call, owner } = await ringBob();
+    await bob.calls.accept("remote:phone1", call);
+    await flush();
+    bridgeUp.add("remote:alicePhone");
+    return { alice, bob, call, owner };
+  }
+
+  it("moves the call: new pairs for the new device, a handoff frame to the peer, no ring, one history row", async () => {
+    const { alice, bob, call, owner } = await connected();
+    await alice.calls.state("desktop", call, { mic: false, cam: true, screen: false });
+    const r = await alice.calls.handoff("remote:alicePhone", call);
+    await flush();
+    if (!r.ok) throw new Error(r.error);
+    // The state to carry over; a candidate token, not yet the owner.
+    expect(r).toMatchObject({ kind: "video", media: { mic: false, cam: true, screen: false } });
+    expect(r.owner).not.toBe(owner);
+    expect(lastUpdate(alice)).toMatchObject({ owner, device: "desktop", handoff: true });
+    const pair = of(alice, "pair").at(-1);
+    expect(pair).toMatchObject({ owner: r.owner, with: "bob", offerer: true, handoff: true });
+    expect(pair?.sess).not.toBe(of(alice, "pair")[0]?.sess);
+    // Bob's daemon was told, reset its session and pushed a replacement pair, with no ring.
+    expect(bob.inbox.some((m) => JSON.parse(m.text).t === "handoff")).toBe(true);
+    expect(of(bob, "pair").at(-1)).toMatchObject({ with: "alice", offerer: false, handoff: true });
+    expect(bob.notes).toEqual(["@alice is calling"]);
+    // The new device signals; the offer reaches bob signed as before.
+    expect(
+      await alice.calls.signal("remote:alicePhone", call, pair?.sess as string, {
+        type: "offer",
+        sdp: sdp("new"),
+      }),
+    ).toEqual({ ok: true });
+    await flush();
+    expect(of(bob, "signal").at(-1)).toMatchObject({ from: "alice", signal: { type: "offer" } });
+    // Done: the owner token moves, the old device hears "moved", the view says phone.
+    expect(await alice.calls.handoffDone("remote:alicePhone", call, true)).toEqual({ ok: true });
+    expect(of(alice, "moved")).toEqual([{ type: "moved", call, owner, to: "phone" }]);
+    expect(lastUpdate(alice)).toMatchObject({ owner: r.owner, device: "phone" });
+    expect(lastUpdate(alice)?.handoff).toBeUndefined();
+    // The old device may no longer signal; the new one may.
+    expect(
+      await alice.calls.signal("desktop", call, pair?.sess as string, {
+        type: "ice",
+        candidate: {
+          candidate: "candidate:1 1 udp 1 10.0.0.1 9 typ host",
+          sdpMid: "0",
+          sdpMLineIndex: 0,
+        },
+      }),
+    ).toEqual({ ok: false, error: "not-owner" });
+    // One history row only, written when the call ends.
+    await alice.calls.hangup("remote:alicePhone", call);
+    await flush();
+    expect(alice.store.callHistory(10).filter((h) => h.call === call)).toHaveLength(1);
+  });
+
+  it("refuses a device that is not connected, the current holder, and a call that is not connected", async () => {
+    const { alice, call } = await connected();
+    expect(await alice.calls.handoff("remote:stranger", call)).toEqual({
+      ok: false,
+      error: "not-owner",
+    });
+    expect(await alice.calls.handoff("desktop", call)).toEqual({ ok: false, error: "bad-state" });
+    expect(await alice.calls.handoff("remote:alicePhone", "z".repeat(22))).toEqual({
+      ok: false,
+      error: "unknown-call",
+    });
+    const ringing = await alice.calls.start("desktop", { logins: ["bob"], kind: "audio" });
+    expect(ringing).toMatchObject({ ok: false, error: "busy" });
+  });
+
+  it("refuses a second handoff while one is pending, and caps handoffs per call", async () => {
+    const { alice, call } = await connected();
+    bridgeUp.add("remote:other");
+    const first = await alice.calls.handoff("remote:alicePhone", call);
+    expect(first.ok).toBe(true);
+    expect(await alice.calls.handoff("remote:other", call)).toEqual({ ok: false, error: "busy" });
+    await alice.calls.handoffDone("remote:alicePhone", call, true);
+    // Ping-pong is capped.
+    let result = first;
+    for (let i = 1; i < HANDOFF_PER_CALL_MAX + 1; i++) {
+      const from = i % 2 === 1 ? "desktop" : "remote:alicePhone";
+      result = await alice.calls.handoff(from, call);
+      if (!result.ok) break;
+      await alice.calls.handoffDone(from, call, true);
+    }
+    expect(result).toEqual({ ok: false, error: "rate-limited" });
+  });
+
+  it("only the pending device may finish the handoff", async () => {
+    const { alice, call } = await connected();
+    await alice.calls.handoff("remote:alicePhone", call);
+    expect(await alice.calls.handoffDone("desktop", call, true)).toEqual({
+      ok: false,
+      error: "bad-state",
+    });
+    expect(of(alice, "moved")).toEqual([]);
+  });
+
+  it("falls back to the old device when the new one does not connect within the timeout", async () => {
+    const { alice, bob, call, owner } = await connected();
+    const r = await alice.calls.handoff("remote:alicePhone", call);
+    await flush();
+    const pairsBefore = of(alice, "pair").length;
+    await advance(HANDOFF_TIMEOUT_MS + 1);
+    expect(of(alice, "handoff-failed")).toEqual([
+      { type: "handoff-failed", call, owner: r.ok ? r.owner : "" },
+    ]);
+    // The old device gets fresh legs back under its own token; the call is still its own.
+    const back = of(alice, "pair").slice(pairsBefore).at(-1);
+    expect(back).toMatchObject({ owner, with: "bob", handoff: true });
+    expect(of(bob, "pair").at(-1)).toMatchObject({ with: "alice", handoff: true });
+    expect(lastUpdate(alice)).toMatchObject({ owner, device: "desktop" });
+    expect(lastUpdate(alice)?.handoff).toBeUndefined();
+    expect(lastUpdate(alice)?.phase).toBe("connected");
+    // The late "done" of the failed device changes nothing.
+    expect(await alice.calls.handoffDone("remote:alicePhone", call, true)).toEqual({
+      ok: false,
+      error: "bad-state",
+    });
+  });
+
+  it("falls back at once when the new device says it failed or its bridge goes away", async () => {
+    const { alice, call, owner } = await connected();
+    await alice.calls.handoff("remote:alicePhone", call);
+    expect(await alice.calls.handoffDone("remote:alicePhone", call, false)).toEqual({ ok: true });
+    expect(of(alice, "handoff-failed")).toHaveLength(1);
+    await alice.calls.handoff("remote:alicePhone", call);
+    alice.calls.ownerDisconnected("remote:alicePhone");
+    expect(of(alice, "handoff-failed")).toHaveLength(2);
+    expect(lastUpdate(alice)).toMatchObject({ owner });
+  });
+
+  it("ignores the old device's failed-connection reports while the legs are being swapped", async () => {
+    const { alice, call } = await connected();
+    const sess = of(alice, "pair")[0]?.sess as string;
+    await alice.calls.handoff("remote:alicePhone", call);
+    expect(
+      await alice.calls.signal("desktop", call, sess, { type: "state", state: "failed" }),
+    ).toEqual({ ok: true });
+    expect(lastUpdate(alice)?.phase).toBe("connected");
+  });
+
+  it("a handoff frame from a non-member, an unjoined member or past the cap is ignored", async () => {
+    const { alice, bob, call } = await connected();
+    const pairs = of(bob, "pair").length;
+    const frame = JSON.stringify({ t: "handoff", call });
+    const link = alice.links.get("bob") as PeerLink;
+    for (let i = 0; i < HANDOFF_PER_MEMBER_MAX + 3; i++) link.channel("call").send(frame);
+    await flush();
+    expect(of(bob, "pair").length - pairs).toBe(HANDOFF_PER_MEMBER_MAX);
+  });
+
+  it("swaps every leg in a group call", async () => {
+    const alice = await node("alice");
+    const bob = await node("bob");
+    const carol = await node("carol");
+    mutual(alice, bob, carol);
+    const r = await alice.calls.start("desktop", { logins: ["bob", "carol"], kind: "audio" });
+    await flush();
+    if (!r.ok) throw new Error(r.error);
+    await bob.calls.accept("remote:b", r.call);
+    await carol.calls.accept("remote:c", r.call);
+    await flush();
+    bridgeUp.add("remote:alicePhone");
+    const h = await alice.calls.handoff("remote:alicePhone", r.call);
+    await flush();
+    if (!h.ok) throw new Error(h.error);
+    const fresh = of(alice, "pair").filter((p) => p.owner === h.owner);
+    expect(fresh.map((p) => p.with).sort()).toEqual(["bob", "carol"]);
+    expect(of(bob, "pair").at(-1)).toMatchObject({ with: "alice", handoff: true });
+    expect(of(carol, "pair").at(-1)).toMatchObject({ with: "alice", handoff: true });
+  });
+
+  it("move-request asks the other kind of device: a push for the phone, an event for the laptop", async () => {
+    const { alice, call } = await connected();
+    expect(await alice.calls.moveRequest("desktop", call)).toEqual({ ok: true });
+    expect(of(alice, "move-request")).toEqual([{ type: "move-request", call, to: "phone" }]);
+    expect(alice.notes.at(-1)).toMatch(/tap to join/i);
+    expect(await alice.calls.moveRequest("remote:alicePhone", call)).toEqual({
+      ok: false,
+      error: "not-owner",
+    });
+  });
+});

@@ -1829,6 +1829,16 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
       }
       return deps.calls.state(callOrigin(origin), callId(input), media, repair);
     },
+    // Beta 2: moving a live call between my own devices (core/collab/call-handoff.ts).
+    "call:handoff": async ([input], origin) =>
+      deps.calls.handoff(callOrigin(origin), callId(input)),
+    "call:handoffDone": async ([input], origin) => {
+      const ok = (input as Record<string, unknown> | null | undefined)?.["ok"];
+      if (typeof ok !== "boolean") throw new Error("ok must be a boolean");
+      return deps.calls.handoffDone(callOrigin(origin), callId(input), ok);
+    },
+    "call:moveRequest": async ([input], origin) =>
+      deps.calls.moveRequest(callOrigin(origin), callId(input)),
     "call:status": () => deps.calls.status(),
     "call:setDnd": async ([input]) => {
       const on = (input as Record<string, unknown> | null | undefined)?.["on"];

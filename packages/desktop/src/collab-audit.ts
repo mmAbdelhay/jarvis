@@ -24,6 +24,7 @@ export const COLLAB_AUDITED_CHANNELS = [
   "work:reject",
   "call:start",
   "call:accept",
+  "call:handoff",
   "files:accept",
   "coedit:invite",
   "coedit:kick",

@@ -297,7 +297,10 @@ describe("remote policy", () => {
     expect(calls.sort()).toEqual([
       "call:accept",
       "call:decline",
+      "call:handoff",
+      "call:handoffDone",
       "call:hangup",
+      "call:moveRequest",
       "call:setDnd",
       "call:signal",
       "call:start",
