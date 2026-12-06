@@ -3888,7 +3888,9 @@ export const MESSAGES = {
             ? `في مكالمة مع ${names} على ${device === "phone" ? "هاتفك" : "حاسوبك"}. انقر لنقل المكالمة إلى هنا.`
             : `In a call with ${names} on your ${device === "phone" ? "phone" : "laptop"}. Click to move the call here.`,
         moving: ar ? "جارٍ نقل المكالمة…" : "Moving the call…",
-        failed: ar ? "تعذّر نقل المكالمة؛ بقيت على الجهاز الآخر." : "Couldn't move the call; it stays on the other device.",
+        failed: ar
+          ? "تعذّر نقل المكالمة؛ بقيت على الجهاز الآخر."
+          : "Couldn't move the call; it stays on the other device.",
         movedTo: (device: "desktop" | "phone"): string =>
           ar
             ? `نُقلت المكالمة إلى ${device === "phone" ? "هاتفك" : "حاسوبك"}`
