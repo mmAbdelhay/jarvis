@@ -278,6 +278,31 @@ describe.skipIf(WINDOWS)("working together B3, daemons over a real rendezvous an
     const refused = await until(outgoing(viaLink.id), (o) => o?.state === "failed");
     expect(refused?.detail).toBe("refused: symlink");
 
+    // 4b. One request (the Request button): Bob attaches a change; Alice's card offers Apply
+    // (his role allows it) and she answers in the chat instead; Bob hears so.
+    const asked = await invoke<{ ok: boolean; id: string }>("bob", "work:request", {
+      login: "alice",
+      project: KEY,
+      text: "Can you also bump the line?",
+      diff: EDIT.replace("+new line from bob", "+newer line from bob").replace(
+        "-old line",
+        "-new line from bob",
+      ),
+    });
+    expect(asked).toMatchObject({ ok: true });
+    const request = await newCard("request", seen);
+    expect(request).toMatchObject({
+      login: "bob",
+      state: "pending",
+      hasDiff: true,
+      canApply: true,
+    });
+    expect((await body("alice", request.id))?.text).toBe("Can you also bump the line?");
+    expect(await invoke("alice", "work:approve", { id: request.id, as: "chat" })).toMatchObject({
+      ok: true,
+    });
+    expect((await until(outgoing(asked.id), (o) => o?.state === "in-chat"))?.kind).toBe("request");
+
     // 5. Alice shares the agent session with Bob, view only; then stops it.
     const sessions = await invoke<{ id: string; project: string | null }[]>(
       "alice",

@@ -784,3 +784,74 @@ describe("Inbox: missed calls (beta 5)", () => {
     expect(items()).toHaveLength(0);
   });
 });
+
+describe("Inbox request cards (Handle it as)", () => {
+  const request = (id: string, over: Record<string, unknown> = {}) =>
+    agent(id, {
+      kind: "request",
+      title: "Make it 45 s",
+      targets: [
+        { id: "s-new", label: "jarvis · Claude #2" },
+        { id: "s-old", label: "jarvis · Claude #1" },
+      ],
+      canApply: false,
+      ...over,
+    });
+  const seg = (): HTMLElement => sheet().querySelector(".inbox-seg") as HTMLElement;
+
+  it("shows the request and asks my agent in the most recent session by default", async () => {
+    const { api } = await open({
+      cards: [request("r1")],
+      bodies: { r1: { text: "Make it 45 s" } },
+    });
+    expect(items()[0]?.textContent).toContain("Request");
+    expect(items()[0]?.textContent).toContain("Make it 45 s");
+    expect([...seg().querySelectorAll("button")].map((b) => b.textContent)).toEqual([
+      "Ask my agent",
+      "Apply the change",
+      "Just reply in chat",
+    ]);
+    // No change attached: Apply is off.
+    expect(buttonNamed(seg(), "Apply the change")?.disabled).toBe(true);
+    expect(sheet().querySelector<HTMLSelectElement>(".inbox-session select")?.value).toBe("s-new");
+    buttonNamed(sheet(), "Approve")?.click();
+    await flush();
+    expect(api.workApprove).toHaveBeenCalledWith({ id: "r1", as: "agent", sessionId: "s-new" });
+  });
+
+  it("applies an attached change when the role allows it", async () => {
+    const { api } = await open({
+      cards: [request("r2", { canApply: true, hasDiff: true, paths: ["a.ts"] })],
+      bodies: { r2: { text: "fix", diff: PLAIN_DIFF } },
+    });
+    buttonNamed(seg(), "Apply the change")?.click();
+    await flush();
+    expect(sheet().querySelector(".inbox-session")).toBeNull();
+    buttonNamed(sheet(), "Approve")?.click();
+    await flush();
+    expect(api.workApprove).toHaveBeenCalledWith({ id: "r2", as: "apply" });
+  });
+
+  it("Just reply in chat opens the chat with the request quoted", async () => {
+    const b = build({ cards: [request("r3")], bodies: { r3: { text: "line one\nline two" } } });
+    const openChat = vi.fn();
+    const inbox = mountInbox(b.api as unknown as InboxApi, { openChat });
+    opened.push(inbox);
+    await flush();
+    inbox.open();
+    await flush();
+    buttonNamed(seg(), "Just reply in chat")?.click();
+    await flush();
+    buttonNamed(sheet(), "Approve")?.click();
+    await flush();
+    expect(b.api.workApprove).toHaveBeenCalledWith({ id: "r3", as: "chat" });
+    expect(openChat).toHaveBeenCalledWith("bob", "> line one\n> line two\n\n");
+  });
+
+  it("Decline rejects the request", async () => {
+    const { api } = await open({ cards: [request("r4")], bodies: { r4: { text: "x" } } });
+    buttonNamed(sheet(), "Decline")?.click();
+    await flush();
+    expect(api.workReject).toHaveBeenCalledWith({ id: "r4" });
+  });
+});

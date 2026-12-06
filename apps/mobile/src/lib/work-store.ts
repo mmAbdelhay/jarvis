@@ -30,11 +30,17 @@ export type WorkCardState =
   | "applied"
   | "failed"
   | "expired"
-  | "ended";
+  | "ended"
+  /** A request the owner answers in the chat. */
+  | "in-chat";
+
+/** How the owner handles a pending request. */
+export type HandleAs = "agent" | "apply" | "chat";
 
 export type WorkCard = {
   id: string;
-  kind: "agent-msg" | "edit";
+  /** `request`: one request; the owner picks how to handle it (HandleAs). */
+  kind: "agent-msg" | "edit" | "request";
   login: string;
   projectName: string;
   state: WorkCardState;
@@ -50,6 +56,12 @@ export type WorkCard = {
   detail?: string;
   /** C1: live-edit held this message back: the session is acting on a room's instructions. */
   guardBlocked?: true;
+  /** request: a change (diff) is attached. */
+  hasDiff?: true;
+  /** request, pending: the change can be applied (their role allows it). */
+  canApply?: boolean;
+  /** Pending: the live agent sessions it could go to, most recent first. */
+  targets?: { id: string; label: string }[];
 };
 
 /** A card's bodies from `work:body`: text and reply cleaned; the diff as sent (capped), revealed when shown. */
@@ -87,7 +99,8 @@ export type WorkStore = {
   open(): void;
   close(): void;
   refresh(): void;
-  approve(id: string): Promise<void>;
+  /** `as` (and `sessionId`): how a pending request is handled. */
+  approve(id: string, how?: { as: HandleAs; sessionId?: string }): Promise<void>;
   reject(id: string): Promise<void>;
   /** Sends the reply revision on screen; refused locally when it is not the card's current one. */
   sendReply(id: string): Promise<void>;
@@ -153,6 +166,7 @@ const CARD_STATES = new Set<string>([
   "failed",
   "expired",
   "ended",
+  "in-chat",
 ]);
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 
@@ -167,7 +181,7 @@ export function parseCard(v: unknown): WorkCard | undefined {
     !isRecord(v) ||
     typeof v.id !== "string" ||
     !ID_PATTERN.test(v.id) ||
-    (v.kind !== "agent-msg" && v.kind !== "edit") ||
+    (v.kind !== "agent-msg" && v.kind !== "edit" && v.kind !== "request") ||
     typeof v.login !== "string" ||
     typeof v.state !== "string" ||
     !CARD_STATES.has(v.state)
@@ -187,6 +201,20 @@ export function parseCard(v: unknown): WorkCard | undefined {
   if (isRevision(v.replyRev)) card.replyRev = v.replyRev;
   if (v.replyMore === true) card.replyMore = true;
   if (v.guardBlocked === true) card.guardBlocked = true;
+  if (v.hasDiff === true) card.hasDiff = true;
+  if (typeof v.canApply === "boolean") card.canApply = v.canApply;
+  if (Array.isArray(v.targets)) {
+    card.targets = v.targets
+      .filter(
+        (x): x is { id: string; label: string } =>
+          isRecord(x) &&
+          typeof x.id === "string" &&
+          ID_PATTERN.test(x.id) &&
+          typeof x.label === "string",
+      )
+      .slice(0, 20)
+      .map((x) => ({ id: x.id, label: clean(x.label, 80) }));
+  }
   if (typeof v.title === "string") card.title = clean(v.title, 120);
   const paths = pathList(v.paths);
   if (paths !== undefined) card.paths = paths;
@@ -480,7 +508,7 @@ export function createWorkStore(deps: { client: RpcClient; appState?: AppStateLi
     refresh() {
       if (attached) load();
     },
-    approve: (id) => act("work:approve", id, { id }),
+    approve: (id, how) => act("work:approve", id, { id, ...(how ?? {}) }),
     reject: (id) => act("work:reject", id, { id }),
     sendReply(id) {
       const card = state.cards.find((c) => c.id === id);

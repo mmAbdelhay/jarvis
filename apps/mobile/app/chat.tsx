@@ -97,13 +97,17 @@ function ChatScreen() {
   const client = useRpcClient();
   const insets = useSafeAreaInsets();
   const wide = useLayoutClass().kind === "wide";
-  const params = useLocalSearchParams<{ to?: string; conv?: string }>();
+  // `draft`: what the composer starts with (a request quoted from the Inbox, to answer it here).
+  const params = useLocalSearchParams<{ to?: string; conv?: string; draft?: string }>();
   const store = useMemo(() => createChatStore({ client, appState: AppState }), [client]);
   const collab = useMemo(() => createCollabStore({ client, appState: AppState }), [client]);
   const [view, setView] = useState<ChatState>(store.get());
   const [collabView, setCollabView] = useState<CollabState>(collab.get());
   const [refreshing, setRefreshing] = useState(false);
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useState(() => {
+    const d = Array.isArray(params.draft) ? params.draft[0] : params.draft;
+    return typeof d === "string" ? d.slice(0, 4000) : "";
+  });
   const [newTo, setNewTo] = useState("");
   const scroll = useRef<ScrollView>(null);
   // The route's ?to= / ?conv= opens that chat once the list is in.

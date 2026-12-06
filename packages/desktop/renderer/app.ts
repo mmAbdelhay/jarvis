@@ -499,9 +499,9 @@ function wireNav(): void {
           void calls?.start(logins, kind).catch(() => undefined);
         },
         // Its Message: the 1:1 conversation in People.
-        openChat: (login) => {
+        openChat: (login, draft) => {
           showView("people");
-          people?.openDirect(login);
+          people?.openDirect(login, draft);
         },
       });
     } catch (error) {

@@ -87,7 +87,9 @@ export type WorkCardState =
   | "failed"
   | "expired"
   /** The agent session ended before a reply was ready. */
-  | "ended";
+  | "ended"
+  /** A request the owner chose to answer in the chat. */
+  | "in-chat";
 
 /** A live Claude Code session a pending message could go to, most recent first. */
 export type WorkTarget = {
@@ -106,7 +108,11 @@ export const GUARD_BLOCKED_TEXT = "This session is blocked by a room guard";
  */
 export type WorkCard = {
   id: string;
-  kind: "agent-msg" | "edit";
+  /**
+   * `request`: one request, pending, that the owner handles as an agent message (it becomes
+   * `agent-msg`), as a change to apply (it becomes `edit`), or in the chat (`in-chat`).
+   */
+  kind: "agent-msg" | "edit" | "request";
   login: string;
   project: string;
   projectName: string;
@@ -138,15 +144,19 @@ export type WorkCard = {
   sensitive?: string[];
   /** edit: why it failed (git's own message; the owner's eyes only). */
   detail?: string;
+  /** request: a change (diff) is attached; its paths and sensitive paths are set. */
+  hasDiff?: true;
+  /** request, pending: the change can be applied (a diff, and their role allows apply-edit). */
+  canApply?: boolean;
 };
 
 /** Something we sent a contact, and what came back. Light, like a card. */
 export type WorkOutgoing = {
   id: string;
-  kind: "agent-msg" | "edit";
+  kind: "agent-msg" | "edit" | "request";
   login: string;
   project: string;
-  state: "sent" | "replied" | "declined" | "applied" | "rejected" | "failed";
+  state: "sent" | "replied" | "declined" | "applied" | "rejected" | "failed" | "in-chat";
   at: number;
   title?: string;
   hasReply?: boolean;
@@ -294,6 +304,8 @@ export type WorkService = {
   refreshReply(input: unknown): Promise<WorkResult>;
   sendMessage(input: unknown): Promise<WorkResult>;
   proposeEdit(input: unknown): Promise<WorkResult>;
+  /** `{login, project, text, diff?}`: one request; the owner picks how to handle it. */
+  request(input: unknown): Promise<WorkResult>;
   /** Desktop-only: `{login, sessionId}` or `{login, terminalId}`. */
   shareStart(input: unknown): Promise<WorkResult>;
   /** Ends a share we give, or one we view (telling its owner). */
@@ -425,8 +437,14 @@ export function createWorkService(deps: WorkDeps): WorkService {
     cards: [...cards.values()]
       .map((e) => {
         const card = { ...e.card };
-        if (card.kind === "agent-msg" && card.state === "pending") {
+        if ((card.kind === "agent-msg" || card.kind === "request") && card.state === "pending") {
           card.targets = targetsFor(card.projectName);
+        }
+        if (card.kind === "request" && card.state === "pending") {
+          card.canApply =
+            card.hasDiff === true &&
+            allowed(card.login, card.project, "propose-edit") !== "deny" &&
+            allowed(card.login, card.project, "apply-edit") !== "deny";
         }
         return card;
       })
@@ -450,21 +468,24 @@ export function createWorkService(deps: WorkDeps): WorkService {
     }
     return out;
   };
-  /** The projects `c` has a role on here, by name (never a path). */
-  async function grantsFor(c: Contact): Promise<Grant[]> {
-    const projects = await deps.projects().catch(() => [] as WorkProject[]);
+  /** The projects `c` has a role on here (and still here), by name — never a path. */
+  function grantsFor(c: Contact, projects: WorkProject[]): Grant[] {
     const out: Grant[] = [];
     for (const [key, role] of Object.entries(c.roles)) {
       if (!isProjectKey(key) || out.length >= MAX_GRANTS) continue;
-      const name = projects.find((p) => p.key === key)?.name ?? key.split("/").pop() ?? key;
-      out.push({ key, name: cleanGrantName(name) || key, role });
+      const p = projects.find((x) => x.key === key);
+      // A project no longer here is not offered: their request would be dropped.
+      if (p === undefined) continue;
+      out.push({ key, name: cleanGrantName(p.name) || key, role });
     }
     return out.sort((a, b) => a.name.localeCompare(b.name));
   }
   async function sendGrants(link: PeerLink): Promise<void> {
+    const projects = await deps.projects().catch(() => [] as WorkProject[]);
+    // Read the roles after the await, so a later change is never overtaken by an older send.
     const c = contactByMbox(link.remote.mbox);
     if (c === undefined || closed) return;
-    const raw = serializeWorkFrame({ type: "grants", projects: await grantsFor(c) });
+    const raw = serializeWorkFrame({ type: "grants", projects: grantsFor(c, projects) });
     if (raw === undefined || sentGrants.get(link) === raw) return;
     try {
       link.channel(WORK_LABEL).send(raw);
@@ -796,7 +817,7 @@ export function createWorkService(deps: WorkDeps): WorkService {
   ): void {
     const mine = outgoing.get(frame.id);
     // Only a reply to a message we sent that contact.
-    if (mine === undefined || mine.kind !== "agent-msg" || mine.login !== contact.login) return;
+    if (mine === undefined || mine.kind === "edit" || mine.login !== contact.login) return;
     if (mine.state !== "sent" && mine.state !== "replied") return;
     const text = cleanAgentText(frame.text, MAX_REPLY_TEXT).trim();
     mine.state = text === "" ? "declined" : "replied";
@@ -932,6 +953,82 @@ export function createWorkService(deps: WorkDeps): WorkService {
     return pending < MAX_PENDING_PER_CONTACT;
   }
 
+  /**
+   * One request. It needs message-agent (agent-chat or more); a change attached to it also
+   * needs propose-edit. With no change, live-edit sends it straight to a live session that is
+   * free of a room guard, like an agent message; otherwise it waits for the owner as a card.
+   */
+  async function onRequest(
+    contact: Contact,
+    frame: Extract<WorkFrame, { type: "request" }>,
+  ): Promise<void> {
+    if (!agentRate.allow(contact.login)) return;
+    if (frame.diff !== undefined && !editRate.allow(contact.login)) return;
+    if (!admissible(contact, frame.id)) return;
+    const decision = decide(roleFor(contact, frame.project), "message-agent");
+    if (decision === "deny") return;
+    if (
+      frame.diff !== undefined &&
+      decide(roleFor(contact, frame.project), "propose-edit") === "deny"
+    ) {
+      return;
+    }
+    const project = await projectFor(frame.project);
+    if (project === undefined) return;
+    const text = cleanAgentText(frame.text).trim();
+    if (text === "") return;
+    const check = frame.diff === undefined ? undefined : validateDiff(frame.diff);
+    if (check !== undefined && !check.ok) {
+      await send(contact.mbox, {
+        type: "edit-result",
+        id: frame.id,
+        status: "failed",
+        detail: `refused: ${check.reason}`,
+      });
+      return;
+    }
+    const id = newId();
+    const firstLine = cleanTitle(text.split("\n")[0] ?? "");
+    const target = liveSessionsFor(project.name)[0];
+    const straightIn =
+      check === undefined &&
+      decision === "allow" &&
+      target !== undefined &&
+      !guardMarked(target.id);
+    const entry: CardEntry = {
+      remoteId: frame.id,
+      mbox: contact.mbox,
+      body: { id, text, ...(frame.diff === undefined ? {} : { diff: frame.diff }) },
+      card: {
+        id,
+        kind: straightIn ? "agent-msg" : "request",
+        login: contact.login,
+        project: frame.project,
+        projectName: project.name,
+        state: "pending",
+        at: deps.now(),
+        title: firstLine === "" ? "(untitled)" : firstLine,
+        ...(check?.ok === true
+          ? {
+              hasDiff: true as const,
+              paths: check.paths,
+              sensitive: sensitivePaths(check.paths, check.executable),
+            }
+          : {}),
+      },
+    };
+    cards.set(id, entry);
+    prune();
+    if (straightIn && target !== undefined) {
+      entry.auto = true;
+      deliver(entry, target.id);
+      deps.notify(`@${contact.login} messaged your agent in ${project.name}`);
+    } else {
+      deps.notify(`@${contact.login} sent you a request in ${project.name}`);
+    }
+    push();
+  }
+
   async function onEditPropose(
     contact: Contact,
     frame: Extract<WorkFrame, { type: "edit-propose" }>,
@@ -982,13 +1079,18 @@ export function createWorkService(deps: WorkDeps): WorkService {
     frame: Extract<WorkFrame, { type: "edit-result" }>,
   ): void {
     const mine = outgoing.get(frame.id);
-    if (mine === undefined || mine.kind !== "edit" || mine.login !== contact.login) return;
+    if (mine === undefined || mine.kind === "agent-msg" || mine.login !== contact.login) return;
     if (mine.state !== "sent") return;
-    mine.state = frame.status;
+    // Only a request can be answered in the chat.
+    if (frame.status === "chat" && mine.kind !== "request") return;
+    mine.state = frame.status === "chat" ? "in-chat" : frame.status;
     const detail = cleanAgentText(frame.detail, MAX_DETAIL).trim();
     if (detail !== "") mine.detail = detail;
+    const what = mine.kind === "request" ? "request" : "edit";
     deps.notify(
-      `@${contact.login} ${frame.status === "applied" ? "applied" : frame.status === "rejected" ? "rejected" : "could not apply"} your edit`,
+      frame.status === "chat"
+        ? `@${contact.login} will answer your request in the chat`
+        : `@${contact.login} ${frame.status === "applied" ? "applied" : frame.status === "rejected" ? "declined" : "could not apply"} your ${what}`,
     );
     push();
   }
@@ -1070,6 +1172,8 @@ export function createWorkService(deps: WorkDeps): WorkService {
         return;
       case "agent-msg":
         return onAgentMsg(contact, frame);
+      case "request":
+        return onRequest(contact, frame);
       case "agent-reply":
         return onAgentReply(contact, frame);
       case "edit-propose":
@@ -1186,6 +1290,34 @@ export function createWorkService(deps: WorkDeps): WorkService {
       if (!entry || !isObject(input)) return { ok: false, reason: "unknown-card" };
       const card = entry.card;
       if (card.state !== "pending") return { ok: false, reason: "not-pending" };
+      if (card.kind === "request") {
+        // The owner picks how to handle it; each way keeps that way's own checks.
+        const as = input["as"];
+        if (as === "chat") {
+          card.state = "in-chat";
+          delete card.targets;
+          delete card.canApply;
+          push();
+          await send(entry.mbox, {
+            type: "edit-result",
+            id: entry.remoteId,
+            status: "chat",
+            detail: "",
+          });
+          return { ok: true };
+        }
+        if (as === "apply") {
+          if (entry.body.diff === undefined) return { ok: false, reason: "no-diff" };
+          card.kind = "edit";
+          delete card.targets;
+          delete card.canApply;
+          delete card.hasDiff;
+          return approveEdit(entry, input, from?.remote === true);
+        }
+        if (as !== "agent") return { ok: false, reason: "invalid" };
+        card.kind = "agent-msg";
+        delete card.canApply;
+      }
       if (card.kind === "edit") return approveEdit(entry, input, from?.remote === true);
       if (allowed(card.login, card.project, "message-agent") === "deny") {
         expire(entry);
@@ -1329,6 +1461,56 @@ export function createWorkService(deps: WorkDeps): WorkService {
       return { ok: true, id };
     },
 
+    async request(input) {
+      if (!isObject(input)) return { ok: false, reason: "invalid" };
+      const { login, project, text, diff } = input;
+      if (typeof login !== "string" || !LOGIN.test(login)) return { ok: false, reason: "invalid" };
+      if (!isProjectKey(project)) return { ok: false, reason: "invalid" };
+      if (typeof text !== "string" || text.length > MAX_AGENT_TEXT * 2) {
+        return { ok: false, reason: "invalid" };
+      }
+      if (diff !== undefined && typeof diff !== "string") return { ok: false, reason: "invalid" };
+      const clean = cleanAgentText(text).trim();
+      if (clean === "") return { ok: false, reason: "invalid" };
+      const change = diff === undefined || diff.trim() === "" ? undefined : diff;
+      if (change !== undefined) {
+        if (change.length > MAX_DIFF_BYTES) return { ok: false, reason: "too-large" };
+        const check = validateDiff(change);
+        if (!check.ok) return { ok: false, reason: check.reason };
+      }
+      const contact = activeContact(login);
+      if (!contact) return { ok: false, reason: "not-a-contact" };
+      const id = newId();
+      const frame: WorkFrame = {
+        type: "request",
+        id,
+        project,
+        text: clean,
+        ...(change === undefined ? {} : { diff: change }),
+      };
+      if (serializeWorkFrame(frame) === undefined) return { ok: false, reason: "too-large" };
+      const ok = await send(contact.mbox, frame);
+      if (!ok) return { ok: false, reason: "offline" };
+      const title = cleanTitle(clean.split("\n")[0] ?? "");
+      outgoing.set(id, {
+        id,
+        kind: "request",
+        login,
+        project,
+        state: "sent",
+        at: deps.now(),
+        title: title === "" ? "(untitled)" : title,
+      });
+      outgoingBodies.set(id, {
+        id,
+        text: clean,
+        ...(change === undefined ? {} : { diff: change }),
+      });
+      prune();
+      push();
+      return { ok: true, id };
+    },
+
     async shareStart(input) {
       if (!isObject(input)) return { ok: false, reason: "invalid" };
       const { login, sessionId, terminalId } = input;
@@ -1441,7 +1623,7 @@ export function createWorkService(deps: WorkDeps): WorkService {
       let changed = false;
       for (const entry of cards.values()) {
         if (!OPEN_STATES.includes(entry.card.state)) continue;
-        const action = entry.card.kind === "agent-msg" ? "message-agent" : "propose-edit";
+        const action = entry.card.kind === "edit" ? "propose-edit" : "message-agent";
         const c = activeContact(entry.card.login);
         const decision = c === undefined ? "deny" : decide(roleFor(c, entry.card.project), action);
         if (decision !== "deny") continue;

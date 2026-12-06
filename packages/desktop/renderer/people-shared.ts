@@ -68,6 +68,7 @@ export type PeopleApi = Pick<
   | "callStatus"
   | "coeditStatus"
   | "workSendMessage"
+  | "workRequest"
   | "workProposeEdit"
   | "workCards"
   | "workBody"

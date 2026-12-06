@@ -546,3 +546,35 @@ describe("grants frame", () => {
     expect(parseWorkFrame(JSON.stringify({ type: "grants-v9", projects: [] }))).toBeUndefined();
   });
 });
+
+describe("request frame", () => {
+  const base = {
+    type: "request",
+    id: "req-12345678",
+    project: "github.com/acme/app",
+    text: "Make it 45 s",
+  };
+  const p = (o: Record<string, unknown>) => parseWorkFrame(JSON.stringify(o));
+  it("parses a request, with or without a diff", () => {
+    expect(p(base)).toEqual(base);
+    expect(p({ ...base, diff: "diff --git a/x b/x\n" })).toEqual({
+      ...base,
+      diff: "diff --git a/x b/x\n",
+    });
+  });
+  it("refuses extra keys, a bad project, oversized text or an empty diff", () => {
+    expect(p({ ...base, title: "t" })).toBeUndefined();
+    expect(p({ ...base, project: "../x" })).toBeUndefined();
+    expect(p({ ...base, text: "x".repeat(4001) })).toBeUndefined();
+    expect(p({ ...base, diff: "" })).toBeUndefined();
+    expect(p({ ...base, diff: 5 })).toBeUndefined();
+  });
+  it("an edit-result may say the owner answers in chat", () => {
+    expect(p({ type: "edit-result", id: "req-12345678", status: "chat", detail: "" })?.type).toBe(
+      "edit-result",
+    );
+    expect(
+      p({ type: "edit-result", id: "req-12345678", status: "later", detail: "" }),
+    ).toBeUndefined();
+  });
+});

@@ -43,7 +43,19 @@ export type WorkFrame =
   | { type: "agent-msg"; id: string; project: string; session?: string; text: string }
   | { type: "agent-reply"; id: string; text: string; final: boolean }
   | { type: "edit-propose"; id: string; project: string; title: string; diff: string }
-  | { type: "edit-result"; id: string; status: "applied" | "rejected" | "failed"; detail: string }
+  | {
+      type: "edit-result";
+      id: string;
+      /** `chat`: the owner answers a request in the chat instead (requests only). */
+      status: "applied" | "rejected" | "failed" | "chat";
+      detail: string;
+    }
+  /**
+   * One request to the owner, who decides how to handle it (ask their agent, apply the
+   * attached change, or answer in chat). Replaces sending agent-msg / edit-propose; those
+   * two still parse, for older peers.
+   */
+  | { type: "request"; id: string; project: string; text: string; diff?: string }
   | { type: "share-offer"; id: string; kind: "transcript" | "terminal"; title: string }
   | { type: "share-data"; id: string; seq: number; chunk: string }
   | { type: "share-stop"; id: string };
@@ -175,9 +187,26 @@ function validFrame(o: Record<string, unknown>): WorkFrame | undefined {
     case "edit-result": {
       if (!exactKeys(o, ["type", "id", "status", "detail"])) return undefined;
       const { status, detail } = o;
-      if (status !== "applied" && status !== "rejected" && status !== "failed") return undefined;
+      if (
+        status !== "applied" &&
+        status !== "rejected" &&
+        status !== "failed" &&
+        status !== "chat"
+      ) {
+        return undefined;
+      }
       if (!isText(detail, MAX_DETAIL)) return undefined;
       return { type: "edit-result", id, status, detail };
+    }
+    case "request": {
+      if (!exactKeys(o, ["type", "id", "project", "text"], ["diff"])) return undefined;
+      const { project, text, diff } = o;
+      if (!isProjectKey(project) || !isText(text, MAX_AGENT_TEXT)) return undefined;
+      if (diff === undefined) return { type: "request", id, project, text };
+      if (typeof diff !== "string" || diff === "" || utf8Length(diff) > MAX_DIFF_BYTES) {
+        return undefined;
+      }
+      return { type: "request", id, project, text, diff };
     }
     case "share-offer": {
       if (!exactKeys(o, ["type", "id", "kind", "title"])) return undefined;

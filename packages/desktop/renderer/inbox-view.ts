@@ -29,6 +29,7 @@ import {
 import { type ActResult, createReview } from "./inbox-review.js";
 import { btn, clock, el, pathBdi } from "./people-shared.js";
 import { hostPlatform, keyLabel, matchChord } from "./keys.js";
+import { renderWorkDiff } from "./work-diff.js";
 
 export type InboxApi = Pick<
   RendererApi,
@@ -58,7 +59,8 @@ export type InboxOpts = {
   /** Places a call through the call window; called from the button's click. */
   startCall?(logins: string[], kind: "audio" | "video"): void;
   /** Opens the 1:1 conversation with that contact. */
-  openChat?(login: string): void;
+  /** `draft`: what goes in the composer (a request, quoted, to answer it there). */
+  openChat?(login: string, draft?: string): void;
 };
 
 export type Inbox = {
@@ -105,6 +107,8 @@ export function mountInbox(api: InboxApi, opts: InboxOpts = {}): Inbox {
   const fetching = new Set<string>();
   /** The session picked on an agent card with more than one. */
   const picked = new Map<string, string>();
+  /** A pending request's "Handle it as" choice, per card. */
+  const handleAs = new Map<string, "agent" | "apply" | "chat">();
 
   const sheet = el("div", "inbox-sheet");
   sheet.hidden = true;
@@ -311,6 +315,10 @@ export function mountInbox(api: InboxApi, opts: InboxOpts = {}): Inbox {
       }
       case "agent": {
         const c = item.card;
+        if (c.kind === "request") {
+          requestCard(c, { box, text, kind, sub, actions, login, run, stop });
+          break;
+        }
         const q = el("div", "inbox-quote", cleanText(agentBody(c)?.text ?? "", 400));
         q.dir = "auto";
         kind.textContent = c.state === "reply-ready" ? t.agentReply : t.agentMessage;
@@ -503,6 +511,129 @@ export function mountInbox(api: InboxApi, opts: InboxOpts = {}): Inbox {
     return box;
   };
 
+  /**
+   * A pending request (design/collab/beta2/call-extras.html 01 B): the request, then "Handle it
+   * as" Ask my agent (pick the session) · Apply the change (a change attached and their role
+   * allows it) · Just reply in chat (the chat opens with it quoted), then Decline / Approve.
+   */
+  function requestCard(
+    c: WorkCard,
+    p: {
+      box: HTMLElement;
+      text: HTMLElement;
+      kind: HTMLElement;
+      sub: HTMLElement;
+      actions: HTMLElement;
+      login(l: string): HTMLElement;
+      run(id: string, call: () => Promise<ActResult>): void;
+      stop(b: HTMLButtonElement): HTMLButtonElement;
+    },
+  ): void {
+    const t = T();
+    const key = `card:${c.id}`;
+    const body = agentBody(c);
+    p.kind.textContent = t.requestKind;
+    const q = el("div", "inbox-quote", cleanText(body?.text ?? "", 400));
+    q.dir = "auto";
+    p.sub.append(p.login(c.login), " · ", pathBdi(c.projectName, 80));
+    const n = c.paths?.length ?? 0;
+    if (c.hasDiff === true) p.sub.append(` · ${t.files(n)}`);
+    p.sub.append(" · ", Object.assign(el("span", "mono"), { textContent: clock(c.at) }));
+    p.text.append(p.kind, q, p.sub);
+    const canApply = c.canApply === true;
+    let mode = handleAs.get(c.id) ?? "agent";
+    if (mode === "apply" && !canApply) mode = "agent";
+    p.text.append(el("div", "inbox-hint", t.handleAs));
+    const seg = el("div", "inbox-seg");
+    seg.setAttribute("role", "radiogroup");
+    seg.setAttribute("aria-label", t.handleAs);
+    const choice = (value: "agent" | "apply" | "chat", label: string, off = false) => {
+      const b = el("button", `inbox-seg-btn${mode === value ? " is-on" : ""}`, label);
+      b.type = "button";
+      b.setAttribute("role", "radio");
+      b.setAttribute("aria-checked", String(mode === value));
+      b.disabled = off;
+      if (off) b.title = t.handleApplyOff;
+      b.addEventListener("click", (e) => {
+        e.stopPropagation();
+        handleAs.set(c.id, value);
+        render(true);
+      });
+      return b;
+    };
+    seg.append(
+      choice("agent", t.handleAgent),
+      choice("apply", t.handleApply, !canApply),
+      choice("chat", t.handleChat),
+    );
+    p.text.append(seg);
+    if ((c.sensitive?.length ?? 0) > 0 && mode === "apply") {
+      p.text.append(
+        el(
+          "div",
+          "inbox-note inbox-note--warn",
+          `${t.sensitiveBannerTitle} ${(c.sensitive ?? []).join(", ")}`,
+        ),
+      );
+    }
+    const targets = c.targets ?? [];
+    let sessionSel: HTMLSelectElement | undefined;
+    if (mode === "agent") {
+      if (c.guardBlocked === true)
+        p.text.append(el("div", "inbox-note inbox-note--warn", t.guardBlocked));
+      const line = el("div", "inbox-hint inbox-session");
+      line.append(`${t.agentSession} `);
+      if (targets.length === 0) line.append(t.newSession);
+      else {
+        sessionSel = el("select", "collab-control inbox-select");
+        sessionSel.setAttribute("aria-label", t.agentSession);
+        for (const tg of targets) {
+          const o = el("option", undefined, cleanText(tg.label, 80));
+          o.value = tg.id;
+          sessionSel.append(o);
+        }
+        // The default: the most recent session on that project (the list is most recent first).
+        sessionSel.value = picked.get(c.id) ?? targets[0]?.id ?? "";
+        sessionSel.addEventListener("click", (e) => e.stopPropagation());
+        sessionSel.addEventListener("change", () => picked.set(c.id, sessionSel?.value ?? ""));
+        line.append(sessionSel);
+      }
+      p.text.append(line);
+    }
+    const approve = (): void => {
+      if (mode === "chat") {
+        const quoted = (body?.text ?? "")
+          .split("\n")
+          .map((l) => `> ${l}`)
+          .join("\n");
+        p.run(key, () => api.workApprove({ id: c.id, as: "chat" }));
+        modal.hide();
+        opts.openChat?.(c.login, `${quoted}\n\n`);
+        return;
+      }
+      if (mode === "apply") {
+        // A sensitive change is never applied from here: the card turns into the full diff
+        // review, whose own confirmation applies it.
+        p.run(key, () => api.workApprove({ id: c.id, as: "apply" }));
+        return;
+      }
+      const sessionId = sessionSel?.value ?? targets[0]?.id;
+      p.run(key, () =>
+        api.workApprove(
+          sessionId === undefined || sessionId === ""
+            ? { id: c.id, as: "agent" }
+            : { id: c.id, as: "agent", sessionId },
+        ),
+      );
+    };
+    p.actions.append(
+      p.stop(btn(t.decline, () => p.run(key, () => api.workReject({ id: c.id })))),
+      p.stop(btn(t.approve, approve, "people-btn inbox-btn-good")),
+    );
+    p.text.append(p.actions);
+    p.box.append(avatar(c.login), p.text);
+  }
+
   // --- frame ----------------------------------------------------------------------------------
   const visibleItems = (items: readonly Item[]): Item[] => items.filter((i) => matches(i, filter));
 
@@ -519,7 +650,8 @@ export function mountInbox(api: InboxApi, opts: InboxOpts = {}): Inbox {
     if (item.kind === "agent") {
       const head = el("div", "inbox-main-head");
       const text = el("div", "inbox-main-text");
-      text.append(el("div", "inbox-main-title", t.agentMessage));
+      const isRequest = item.card.kind === "request";
+      text.append(el("div", "inbox-main-title", isRequest ? t.requestKind : t.agentMessage));
       const sub = el("div", "inbox-main-sub");
       sub.append(
         bdi(`@${cleanText(item.card.login, 39)}`),
@@ -532,6 +664,11 @@ export function mountInbox(api: InboxApi, opts: InboxOpts = {}): Inbox {
       const pre = el("pre", "inbox-message", agentBody(item.card)?.text ?? "");
       pre.dir = "auto";
       body.append(pre);
+      const change = isRequest ? agentBody(item.card)?.diff : undefined;
+      if (change !== undefined) {
+        // Shown line by line, invisible characters made visible: nothing applies from here.
+        body.append(el("div", "inbox-hint", t.attachedChange), renderWorkDiff(change).element);
+      }
       if (item.card.state === "reply-ready") {
         const reply = el("pre", "inbox-message", replyOf(item.card) ?? t.loadingReply);
         reply.dir = "auto";

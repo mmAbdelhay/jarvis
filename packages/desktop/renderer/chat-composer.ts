@@ -14,7 +14,9 @@ import { avatar, bdi } from "./collab-ui.js";
 import { type PeopleApi, T, el, isolate } from "./people-shared.js";
 
 export type MentionCandidate = { login: string; label: string; agent: boolean };
-export type SlashCommand = "call" | "share-view" | "propose" | "ask-agent" | "snippet";
+export type SlashCommand = "call" | "share-view" | "request" | "snippet";
+/** Older names that open the Request popover. */
+const REQUEST_ALIASES = new Set(["ask", "ask-agent", "propose"]);
 export type SlashEntry = { cmd: SlashCommand; desc: string; off?: string };
 export type ClipKind = "voice" | "video";
 export type ClipTarget = { conv: string; thread?: string };
@@ -373,8 +375,8 @@ export function createComposer(o: ComposerOpts): Composer {
       }),
       (cmd) => {
         closePop();
-        if (cmd === "ask-agent") {
-          input.value = "/ask-agent ";
+        if (cmd === "request") {
+          input.value = "/request ";
           input.setSelectionRange(input.value.length, input.value.length);
           render();
           return;
@@ -848,7 +850,7 @@ export function createComposer(o: ComposerOpts): Composer {
   );
 
   // ---- sending -------------------------------------------------------------------------------
-  const COMMAND_RE = /^\/(call|share-view|propose|ask-agent|snippet)(?:\s+([\s\S]*))?$/;
+  const COMMAND_RE = /^\/(call|share-view|request|ask|ask-agent|propose|snippet)(?:\s+([\s\S]*))?$/;
   async function sendText(): Promise<void> {
     if (busy) return;
     // :joy: and friends go out as the emoji (older peers and phones show them as typed).
@@ -856,7 +858,8 @@ export function createComposer(o: ComposerOpts): Composer {
     if (text.trim() === "") return;
     const cmd = o.thread ? null : COMMAND_RE.exec(text.trim());
     if (cmd) {
-      const entry = o.commands().find((c) => c.cmd === cmd[1]);
+      const name = (REQUEST_ALIASES.has(cmd[1] ?? "") ? "request" : cmd[1]) as SlashCommand;
+      const entry = o.commands().find((c) => c.cmd === name);
       if (entry?.off !== undefined) {
         o.fail(entry.off);
         return;
@@ -864,7 +867,7 @@ export function createComposer(o: ComposerOpts): Composer {
       input.value = "";
       grow();
       render();
-      o.runCommand(cmd[1] as SlashCommand, cmd[2] ?? "");
+      o.runCommand(name, cmd[2] ?? "");
       return;
     }
     if (new TextEncoder().encode(text).length > MAX_TEXT_BYTES) {

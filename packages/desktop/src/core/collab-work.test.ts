@@ -199,6 +199,7 @@ function harness(init: {
   };
   return {
     service,
+    contacts,
     grantStore,
     deps,
     writes,
@@ -1446,6 +1447,27 @@ describe("work: grants (what a contact may target here)", () => {
     expect(h.service.snapshot().grants).toEqual({});
   });
 
+  it("forgets the grants of a removed contact", async () => {
+    const { h, inbound } = await setup(undefined);
+    inbound.deliver({
+      type: "grants",
+      projects: [{ key: "github.com/bob/api", name: "API", role: "chat" }],
+    });
+    await flushAll();
+    expect(h.grantStore.has("bob")).toBe(true);
+    h.contacts.length = 0;
+    h.service.reconcile();
+    expect(h.grantStore.has("bob")).toBe(false);
+  });
+
+  it("never offers a project that is no longer here", async () => {
+    const { h, bob, inbound } = await setup("agent-chat");
+    bob.roles["github.com/acme/gone"] = "live-edit";
+    h.service.reconcile();
+    await flushAll();
+    expect(JSON.stringify(inbound.grantsSent.at(-1))).not.toContain("gone");
+  });
+
   it("drops an unknown or malformed frame without closing the link (what an older peer does)", async () => {
     const { h, inbound } = await setup("agent-chat");
     const closed = vi.spyOn(inbound.link, "close");
@@ -1461,5 +1483,167 @@ describe("work: grants (what a contact may target here)", () => {
     inbound.deliver({ type: "agent-msg", id: "msg-12345678", project: KEY, text: "hi" });
     await flushAll();
     expect(h.service.cards()).toEqual([]);
+  });
+});
+
+describe("work: requests (one button; the owner picks how to handle it)", () => {
+  const req = (over: Record<string, unknown> = {}) => ({
+    type: "request",
+    id: "remote-req-001",
+    project: KEY,
+    text: "Make the reconnect timeout 45 s\nand add a test",
+    ...over,
+  });
+
+  it("needs agent-chat to arrive, and propose-edits to carry a change", async () => {
+    for (const role of [undefined, "viewer", "chat"] as const) {
+      const { h, inbound } = await setup(role);
+      inbound.deliver(req());
+      await flush();
+      expect(h.service.cards()).toEqual([]);
+    }
+    const { h, inbound } = await setup("agent-chat");
+    inbound.deliver(req({ diff: DIFF }));
+    await flush();
+    expect(h.service.cards()).toEqual([]);
+    inbound.deliver(req({ id: "remote-req-002" }));
+    await flush();
+    expect(h.service.cards()[0]).toMatchObject({
+      kind: "request",
+      state: "pending",
+      title: "Make the reconnect timeout 45 s",
+      canApply: false,
+      targets: [{ id: "s-app", label: "s-app" }],
+    });
+    expect(h.notes.at(-1)).toBe("@bob sent you a request in app");
+  });
+
+  it("a change is shown with its paths; Apply needs a role that allows apply-edit", async () => {
+    const { h, inbound } = await setup("propose-edits");
+    inbound.deliver(req({ diff: DIFF }));
+    await flush();
+    const card = h.service.cards()[0];
+    expect(card).toMatchObject({
+      kind: "request",
+      hasDiff: true,
+      canApply: true,
+      paths: ["src/a.ts"],
+    });
+    expect(h.service.body({ id: card?.id })).toMatchObject({ diff: DIFF });
+  });
+
+  it("refuses an unsafe change at once with the reason", async () => {
+    const { h, inbound } = await setup("propose-edits");
+    inbound.deliver(req({ diff: DIFF.replaceAll("src/a.ts", "../x") }));
+    await flush();
+    expect(h.service.cards()).toEqual([]);
+    expect(sentFrames(h).at(-1)).toMatchObject({
+      type: "edit-result",
+      id: "remote-req-001",
+      status: "failed",
+    });
+  });
+
+  it("handled as Ask my agent: it becomes an agent message in the picked session", async () => {
+    const { h, inbound } = await setup("agent-chat");
+    inbound.deliver(req());
+    await flush();
+    const id = h.service.cards()[0]?.id;
+    expect(await h.service.approve({ id, as: "agent", sessionId: "s-app" })).toEqual({ ok: true });
+    expect(h.service.cards()[0]?.kind).toBe("agent-msg");
+    expect(h.writes[0]?.id).toBe("s-app");
+    expect(h.writes[0]?.data).toContain("Make the reconnect timeout 45 s");
+  });
+
+  it("handled as Apply the change: applied in the project and the sender is told", async () => {
+    const { h, inbound } = await setup("propose-edits");
+    inbound.deliver(req({ diff: DIFF }));
+    await flush();
+    const id = h.service.cards()[0]?.id;
+    expect(await h.service.approve({ id, as: "apply" })).toEqual({ ok: true });
+    expect(h.applied).toEqual([{ path: "/p/app", diff: DIFF }]);
+    expect(h.service.cards()[0]).toMatchObject({ kind: "edit", state: "applied" });
+    expect(sentFrames(h).at(-1)).toEqual({
+      type: "edit-result",
+      id: "remote-req-001",
+      status: "applied",
+      detail: "",
+    });
+  });
+
+  it("Apply is refused without a change", async () => {
+    const { h, inbound } = await setup("live-edit");
+    h.deps.sessions.list().length = 0; // no live session: live-edit still waits for the owner
+    inbound.deliver(req());
+    await flush();
+    const id = h.service.cards()[0]?.id;
+    expect(await h.service.approve({ id, as: "apply" })).toEqual({ ok: false, reason: "no-diff" });
+    expect(await h.service.approve({ id, as: "later" })).toEqual({ ok: false, reason: "invalid" });
+  });
+
+  it("handled in the chat: the sender hears so; Decline tells them it was declined", async () => {
+    const { h, inbound } = await setup("agent-chat");
+    inbound.deliver(req());
+    inbound.deliver(req({ id: "remote-req-002" }));
+    await flush();
+    const [a, b] = h.service.cards();
+    expect(await h.service.approve({ id: a?.id, as: "chat" })).toEqual({ ok: true });
+    expect(h.service.cards().find((c) => c.id === a?.id)?.state).toBe("in-chat");
+    expect(await h.service.reject({ id: b?.id })).toEqual({ ok: true });
+    const results = sentFrames(h).filter((f) => f["type"] === "edit-result");
+    expect(results.map((f) => [f["id"], f["status"]]).sort()).toEqual([
+      ["remote-req-001", expect.any(String)],
+      ["remote-req-002", expect.any(String)],
+    ]);
+    expect(results.map((f) => f["status"]).sort()).toEqual(["chat", "rejected"]);
+  });
+
+  it("live-edit with no change goes straight to a live session, like an agent message", async () => {
+    const { h, inbound } = await setup("live-edit");
+    inbound.deliver(req());
+    await flush();
+    expect(h.service.cards()[0]).toMatchObject({ kind: "agent-msg" });
+    expect(h.writes[0]?.id).toBe("s-app");
+  });
+
+  it("the sender: one request frame, and every outcome ends the outgoing item", async () => {
+    const { h, inbound } = await setup("agent-chat");
+    const r = await h.service.request({ login: "bob", project: KEY, text: "please", diff: DIFF });
+    expect(r).toMatchObject({ ok: true });
+    const id = (r as { id: string }).id;
+    expect(sentFrames(h).at(-1)).toEqual({
+      type: "request",
+      id,
+      project: KEY,
+      text: "please",
+      diff: DIFF,
+    });
+    const state = () => h.service.outgoing().find((o) => o.id === id)?.state;
+    expect(state()).toBe("sent");
+    inbound.deliver({ type: "edit-result", id, status: "chat", detail: "" });
+    expect(state()).toBe("in-chat");
+    const r2 = (await h.service.request({ login: "bob", project: KEY, text: "q" })) as {
+      id: string;
+    };
+    inbound.deliver({ type: "agent-reply", id: r2.id, text: "done", final: true });
+    expect(h.service.outgoing().find((o) => o.id === r2.id)?.state).toBe("replied");
+    expect(await h.service.request({ login: "bob", project: KEY, text: "  " })).toEqual({
+      ok: false,
+      reason: "invalid",
+    });
+    expect(
+      await h.service.request({ login: "bob", project: KEY, text: "x", diff: "nope" }),
+    ).toMatchObject({
+      ok: false,
+    });
+  });
+
+  it("a pending request expires when the role drops below agent-chat", async () => {
+    const { h, bob, inbound } = await setup("agent-chat");
+    inbound.deliver(req());
+    await flush();
+    bob.roles[KEY] = "chat";
+    h.service.reconcile();
+    expect(h.service.cards()[0]?.state).toBe("expired");
   });
 });

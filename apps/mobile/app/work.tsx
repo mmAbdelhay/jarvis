@@ -39,6 +39,7 @@ const DONE_KEY: Partial<Record<WorkCard["state"], MessageKey>> = {
   applying: "work.state.applying",
   "waiting-idle": "work.state.waitingIdle",
   ended: "work.state.ended",
+  "in-chat": "work.state.inChat",
 };
 
 function Button(props: {

@@ -364,6 +364,7 @@ export const CHANNEL_POLICY = {
   "work:sendReply": "remote",
   "work:refreshReply": "remote",
   "work:sendMessage": "desktop-only",
+  "work:request": "desktop-only",
   "work:proposeEdit": "desktop-only",
   // R-B3-4: only the laptop starts a share; a phone may stop one and watch what it receives.
   "work:shareStart": "desktop-only",

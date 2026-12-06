@@ -5845,6 +5845,11 @@ textarea.collab-control { resize: vertical; }
 .people-snippet-line { white-space: pre; }
 .people-snippet-no { display: inline-block; min-width: 2.5ch; margin-inline-end: 1.5ch; color: var(--text-dim); text-align: end; user-select: none; }
 .people-note { color: var(--text-muted); font-size: 12px; padding: 4px 10px; }
+/* Request: the change folds away under "Attach a change (diff)". */
+.people-attach > summary { cursor: pointer; color: var(--text-muted); font-size: 12px; font-weight: 600; padding: 2px 0; }
+.people-attach[open] > summary { margin-bottom: 6px; }
+.people-attach[hidden] { display: none; }
+.people-attach .people-control { box-sizing: border-box; inline-size: 100%; min-block-size: 120px; font-family: var(--font-mono); font-size: 12px; }
 .people-pop-host { padding: 0 28px; width: 100%; max-width: var(--measure); margin: 0 auto; }
 .people-pop-host[hidden] { display: none; }
 .people-pop, .people-group-pick { display: flex; flex-direction: column; gap: 8px; background: var(--surface); border-radius: var(--r-panel); padding: 12px; margin-bottom: 8px; }
@@ -6050,6 +6055,14 @@ textarea.collab-control { resize: vertical; }
 .inbox-banner-title { font-weight: 800; }
 .inbox-banner-body { color: var(--text-secondary); font-size: 12.5px; font-weight: 400; }
 .inbox-hint { color: var(--text-muted); font-size: 12px; }
+/* A request's "Handle it as" (design/collab/beta2/call-extras.html 01 B). */
+.inbox-seg { display: flex; gap: 4px; padding: 3px; border-radius: var(--r-control); background: var(--surface-alt); margin: 6px 0 8px; }
+.inbox-seg-btn { flex: 1; min-inline-size: 0; border: 0; background: transparent; color: var(--text-muted); font: inherit; font-size: 12px; font-weight: 600; padding: 6px 8px; border-radius: 7px; cursor: pointer; }
+.inbox-seg-btn.is-on { background: var(--selected); color: var(--text); }
+.inbox-seg-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.inbox-seg-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.inbox-session { display: flex; align-items: center; gap: 8px; }
+.inbox-session .inbox-select { margin-top: 0; width: auto; flex: 1; min-inline-size: 0; }
 .inbox-file { background: var(--surface); border-radius: var(--r-panel); overflow: hidden; }
 .inbox-file-bar { display: flex; align-items: center; gap: 10px; padding: 9px 14px; background: var(--surface-alt); color: var(--warn); }
 .inbox-file-name { flex: 1; min-width: 0; font-size: 12.5px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

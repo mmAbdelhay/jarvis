@@ -2861,8 +2861,11 @@ export const MESSAGES = {
         ar ? `إلى وكيل ${who}: ${text}` : `To ${who}'s agent: ${text}`,
       editFor: (who: string, title: string): string =>
         ar ? `تعديل لـ ${who}: ${title}` : `Edit for ${who}: ${title}`,
+      requestTo: (who: string, text: string): string =>
+        ar ? `طلب إلى ${who}: ${text}` : `Request to ${who}: ${text}`,
       reply: ar ? "ردّ الوكيل" : "Agent reply",
       states: {
+        "in-chat": ar ? "يرد في المحادثة" : "answering in chat",
         sent: ar ? "أُرسل" : "sent",
         replied: ar ? "ردّ" : "replied",
         declined: ar ? "رُفض" : "declined",
@@ -3016,6 +3019,10 @@ export const MESSAGES = {
       slashPropose: ar ? "اقترح تعديلًا على هذا المشروع" : "Propose an edit to this project",
       slashAsk: (who: string): string =>
         ar ? `اسأل وكيل ${who} شيئًا` : `Ask ${who}'s agent something`,
+      slashRequest: (who: string): string =>
+        ar
+          ? `اطلب شيئًا من ${who} (وكيله، أو تغييرًا يطبّقه)`
+          : `Ask ${who} for something (their agent, or a change to apply)`,
       slashSnippet: ar ? "أرسل مقتطف شيفرة" : "Send a code snippet",
       slashDirectOnly: ar ? "في المحادثات الفردية فقط" : "Only in a 1:1 conversation",
       recording: ar ? "جارٍ التسجيل" : "Recording",
@@ -3263,6 +3270,14 @@ export const MESSAGES = {
         return { text: base + (t === undefined ? "" : ar ? t[1] : t[0]), missed };
       },
       blockedTitle: ar ? "محظور" : "is blocked",
+      request: ar ? "طلب" : "Request",
+      requestTitlePre: ar ? "طلب إلى" : "Request to",
+      requestTitlePost: "",
+      requestPlaceholder: ar ? "ماذا تحتاج؟" : "What do you need?",
+      attachChange: ar ? "إرفاق تغيير (diff)" : "Attach a change (diff)",
+      requestHow: ar
+        ? "يختار هو كيف يتعامل معه: وكيله، أو تطبيق التغيير، أو الرد في المحادثة."
+        : "They choose how to handle it: their agent, applying the change, or a reply in chat.",
       agentTitlePre: ar ? "اسأل وكيل" : "Ask",
       agentTitlePost: ar ? "" : "'s agent",
       hostedByPre: ar ? "يستضيفها" : "hosted by",
@@ -3886,6 +3901,18 @@ export const MESSAGES = {
       approve: ar ? "موافقة" : "Approve",
       decline: ar ? "رفض" : "Decline",
       letAgentAnswer: ar ? "دع الوكيل يجيب" : "Let agent answer",
+      requestKind: ar ? "طلب" : "Request",
+      attachedChange: ar ? "التغيير المرفق" : "The attached change",
+      handleAs: ar ? "التعامل معه كـ" : "Handle it as",
+      handleAgent: ar ? "اسأل وكيلي" : "Ask my agent",
+      handleApply: ar ? "طبّق التغيير" : "Apply the change",
+      handleChat: ar ? "رد في المحادثة فقط" : "Just reply in chat",
+      handleApplyOff: ar
+        ? "لا يوجد تغيير مرفق، أو دوره لا يسمح بالتطبيق."
+        : "No change attached, or their role doesn't allow applying it.",
+      agentSession: ar ? "جلسة الوكيل:" : "Agent session:",
+      newSession: ar ? "جلسة جديدة" : "a new session",
+      inChat: ar ? "تُجيب في المحادثة" : "Answering in chat",
       join: ar ? "انضمام" : "Join",
       guardBlocked: ar ? "هذه الجلسة محظورة بحارس غرفة" : "This session is blocked by a room guard",
       files: (n: number): string => (ar ? `${n} ملفات` : `${n} file${n === 1 ? "" : "s"}`),

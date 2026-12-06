@@ -227,6 +227,43 @@ describe("createWorkStore", () => {
     expect(reqs(socket, "work:approve").map((r) => r.a)).toEqual([[{ id: "c1" }]]);
   });
 
+  it("handles a request as the owner picked (as, sessionId), never with confirmSensitive", async () => {
+    const { socket, store } = openStore();
+    await answer(socket, "work:cards", SNAP);
+    void store.approve("c1", { as: "agent", sessionId: "s1" });
+    expect(reqs(socket, "work:approve")[0]?.a).toEqual([
+      { id: "c1", as: "agent", sessionId: "s1" },
+    ]);
+  });
+
+  it("parses a request card with its handling hints", () => {
+    expect(
+      parseCard({
+        id: "r1",
+        kind: "request",
+        login: "bob",
+        projectName: "app",
+        state: "pending",
+        at: 1,
+        hasDiff: true,
+        canApply: false,
+        targets: [
+          { id: "s1", label: "Claude #2" },
+          { id: "bad id!", label: "x" },
+        ],
+      }),
+    ).toMatchObject({
+      kind: "request",
+      hasDiff: true,
+      canApply: false,
+      targets: [{ id: "s1", label: "Claude #2" }],
+    });
+    expect(parseCard({ id: "r2", kind: "request", login: "bob", state: "in-chat" })?.state).toBe(
+      "in-chat",
+    );
+    expect(parseCard({ id: "r3", kind: "nope", login: "bob", state: "pending" })).toBeUndefined();
+  });
+
   it("rejects and stops a share by id", async () => {
     const { socket, store } = openStore();
     void store.reject("c2");

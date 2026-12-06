@@ -22,7 +22,7 @@ import { WideShell } from "@/components/WideShell";
 import { END_KEY } from "@/lib/call-store";
 import { dayTime } from "@/lib/collab-ui";
 import { type CollabState, createCollabStore } from "@/lib/collab-store";
-import { type Language, t } from "@/lib/i18n";
+import { type Language, type MessageKey, t } from "@/lib/i18n";
 import { callKey, editGate, type InboxItem, inboxItems, missedKey } from "@/lib/inbox-model";
 import { useLanguage } from "@/lib/language-context";
 import { useRpcClient } from "@/lib/rpc-context";
@@ -32,6 +32,7 @@ import { useLayoutClass } from "@/lib/use-layout-class";
 import { diffLines } from "@/lib/work-diff";
 import {
   createWorkStore,
+  type HandleAs,
   type WorkBody,
   type WorkCard,
   type WorkState,
@@ -163,7 +164,12 @@ function InboxScreen() {
           onCallBack={(login, kind) =>
             router.push({ pathname: "/call", params: { to: login, kind } })
           }
-          onMessage={(login) => router.push({ pathname: "/chat", params: { to: login } })}
+          onMessage={(login, draft) =>
+            router.push({
+              pathname: "/chat",
+              params: draft === undefined ? { to: login } : { to: login, draft },
+            })
+          }
           onDismiss={(key) => void inbox.dismissCall(key)}
         />
       ))}
@@ -181,7 +187,8 @@ function Item(props: {
   onApprove(login: string): void;
   onDecline(login: string): void;
   onCallBack(login: string, kind: "audio" | "video"): void;
-  onMessage(login: string): void;
+  /** `draft`: what goes in the composer (a request, quoted). */
+  onMessage(login: string, draft?: string): void;
   onDismiss(key: string): void;
 }) {
   const { item, language } = props;
@@ -226,6 +233,18 @@ function Item(props: {
         />
       );
     case "agent":
+      if (item.card.kind === "request" && item.card.state === "pending") {
+        return (
+          <RequestItem
+            card={item.card}
+            body={props.workView.bodies[item.card.id]}
+            busy={props.workView.busy.includes(item.card.id)}
+            language={language}
+            work={props.work}
+            onChat={props.onMessage}
+          />
+        );
+      }
       return (
         <AgentItem
           card={item.card}
@@ -407,6 +426,107 @@ function EditItem(props: {
   );
 }
 
+/**
+ * A pending request (design/collab/beta2/call-extras.html 01 B), as on the laptop: the request,
+ * "Handle it as" Ask my agent · Apply the change · Just reply in chat, then Decline / Approve.
+ * A change touching sensitive files, or one not shown in full, is applied only on the laptop.
+ */
+function RequestItem(props: {
+  card: WorkCard;
+  body: WorkBody | undefined;
+  busy: boolean;
+  language: Language;
+  work: WorkStore;
+  onChat(login: string, draft?: string): void;
+}) {
+  const { card, body, language, busy, work } = props;
+  const [mode, setMode] = useState<HandleAs>("agent");
+  const [target, setTarget] = useState(0);
+  const targets = card.targets ?? [];
+  const diff = body?.diff === undefined ? undefined : diffLines(body.diff);
+  const sensitive = (card.sensitive?.length ?? 0) > 0;
+  const applyOk = card.canApply === true && !sensitive && diff !== undefined && !diff.truncated;
+  const choice = (value: HandleAs, key: MessageKey, off = false) => (
+    <TouchableOpacity
+      key={value}
+      style={[styles.segBtn, mode === value && styles.segOn, off && styles.disabled]}
+      disabled={off}
+      accessibilityRole="radio"
+      accessibilityState={{ checked: mode === value, disabled: off }}
+      onPress={() => setMode(value)}
+    >
+      <Text style={[styles.segText, mode === value && styles.segTextOn]}>{t(language, key)}</Text>
+    </TouchableOpacity>
+  );
+  const session = targets[target % Math.max(1, targets.length)];
+  const approve = () => {
+    if (mode === "chat") {
+      const quoted = (body?.text ?? "")
+        .split("\n")
+        .map((l) => `> ${l}`)
+        .join("\n");
+      void work.approve(card.id, { as: "chat" });
+      props.onChat(card.login, `${quoted}\n\n`);
+      return;
+    }
+    if (mode === "apply") {
+      void work.approve(card.id, { as: "apply" });
+      return;
+    }
+    void work.approve(
+      card.id,
+      session === undefined ? { as: "agent" } : { as: "agent", sessionId: session.id },
+    );
+  };
+  return (
+    <Card login={card.login}>
+      <Kind text={t(language, "inbox.kind.workRequest")} />
+      <Text style={styles.small}>
+        {t(language, "inbox.agentMeta", { login: card.login, project: card.projectName })}
+      </Text>
+      {body?.text !== undefined && (
+        <Text selectable style={styles.quote}>
+          “{body.text}”
+        </Text>
+      )}
+      <Text style={styles.label}>{t(language, "inbox.handleAs")}</Text>
+      <View style={styles.seg} accessibilityRole="radiogroup">
+        {choice("agent", "inbox.handleAgent")}
+        {choice("apply", "inbox.handleApply", !applyOk)}
+        {choice("chat", "inbox.handleChat")}
+      </View>
+      {card.hasDiff === true && sensitive && (
+        <Text style={styles.error}>{t(language, "work.sensitiveLaptop")}</Text>
+      )}
+      {mode === "apply" && card.paths !== undefined && (
+        <Text style={styles.paths}>{card.paths.join("\n")}</Text>
+      )}
+      {mode === "agent" && (
+        <TouchableOpacity
+          disabled={targets.length < 2}
+          accessibilityRole="button"
+          onPress={() => setTarget((n) => n + 1)}
+        >
+          <Text style={styles.small}>
+            {t(language, "inbox.agentSession", {
+              session: session?.label ?? t(language, "inbox.newSession"),
+            })}
+            {targets.length > 1 ? " ▾" : ""}
+          </Text>
+        </TouchableOpacity>
+      )}
+      <Actions>
+        <Btn
+          label={t(language, "work.reject")}
+          disabled={busy}
+          onPress={() => void work.reject(card.id)}
+        />
+        <Btn good label={t(language, "collab.approve")} disabled={busy} onPress={approve} />
+      </Actions>
+    </Card>
+  );
+}
+
 function AgentItem(props: {
   card: WorkCard;
   body: WorkBody | undefined;
@@ -557,6 +677,30 @@ const styles = StyleSheet.create({
     marginTop: 6,
   },
   link: { color: theme.colors.accentText, fontFamily: theme.font.bold },
+  seg: {
+    flexDirection: "row",
+    gap: 4,
+    padding: 3,
+    borderRadius: 10,
+    backgroundColor: theme.colors.surfaceAlt,
+    marginVertical: 6,
+  },
+  segBtn: {
+    flex: 1,
+    minHeight: 36,
+    borderRadius: 8,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 4,
+  },
+  segOn: { backgroundColor: theme.colors.selected },
+  segText: {
+    color: theme.colors.textMuted,
+    fontFamily: theme.font.semibold,
+    fontSize: 12,
+    textAlign: "center",
+  },
+  segTextOn: { color: theme.colors.text },
   time: { color: theme.colors.textDim, fontFamily: theme.font.mono, fontSize: 11.5 },
   error: { color: theme.colors.danger, fontFamily: theme.font.body, fontSize: 12.5 },
   warn: { color: theme.colors.warning, fontFamily: theme.font.body, fontSize: 12.5, marginTop: 4 },

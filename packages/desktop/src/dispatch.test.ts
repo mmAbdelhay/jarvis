@@ -2303,6 +2303,7 @@ describe("dispatch table: collab", () => {
       sendReply: vi.fn(async () => ({ ok: true as const })),
       refreshReply: vi.fn(async () => ({ ok: true as const })),
       sendMessage: vi.fn(async () => ({ ok: true as const })),
+      request: vi.fn(async () => ({ ok: true as const })),
       proposeEdit: vi.fn(async () => ({ ok: true as const })),
       shareStart: vi.fn(async () => ({ ok: true as const })),
       shareStop: vi.fn(async () => ({ ok: true as const })),
@@ -2332,6 +2333,8 @@ describe("dispatch table: collab", () => {
       expect(w.refreshReply).toHaveBeenCalledWith({ id: "card-0001" });
       await call(table, "work:sendMessage", { login: "bob", project: "p", text: "hi" });
       expect(w.sendMessage).toHaveBeenCalledWith({ login: "bob", project: "p", text: "hi" });
+      await call(table, "work:request", { login: "bob", project: "p", text: "hi" });
+      expect(w.request).toHaveBeenCalledWith({ login: "bob", project: "p", text: "hi" });
       await call(table, "work:proposeEdit", { login: "bob", project: "p", title: "t", diff: "d" });
       expect(w.proposeEdit).toHaveBeenCalledWith({
         login: "bob",

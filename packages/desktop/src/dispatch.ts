@@ -1788,6 +1788,7 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
     "work:sendReply": ([input]) => deps.work.sendReply(input),
     "work:refreshReply": ([input]) => deps.work.refreshReply(input),
     "work:sendMessage": ([input]) => deps.work.sendMessage(input),
+    "work:request": ([input]) => deps.work.request(input),
     "work:proposeEdit": ([input]) => deps.work.proposeEdit(input),
     "work:shareStart": ([input]) => deps.work.shareStart(input),
     "work:shareStop": ([input]) => deps.work.shareStop(input),

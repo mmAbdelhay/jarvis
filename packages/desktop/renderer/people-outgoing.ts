@@ -59,12 +59,15 @@ export function createOutgoing(ctx: Ctx): PeopleOutgoing {
         .reverse();
       return mine.map((o) => {
         const who = isolate(at(o.login));
-        const body = o.kind === "agent-msg" ? s.outBodies.get(keyOf(o)) : undefined;
-        if (o.kind === "agent-msg") fetchBody(o);
+        const withText = o.kind === "agent-msg" || o.kind === "request";
+        const body = withText ? s.outBodies.get(keyOf(o)) : undefined;
+        if (withText) fetchBody(o);
         const what =
           o.kind === "agent-msg"
             ? TO().toAgent(who, cleanText(body?.text ?? "", MAX_TEXT))
-            : TO().editFor(who, cleanText(o.title ?? "", MAX_TEXT));
+            : o.kind === "request"
+              ? TO().requestTo(who, cleanText(body?.text ?? o.title ?? "", MAX_TEXT))
+              : TO().editFor(who, cleanText(o.title ?? "", MAX_TEXT));
         const box = el("div", "people-out-card");
         const line = el("div", "people-system");
         line.append(

@@ -455,6 +455,7 @@ export const INVOKE_CHANNELS = {
   workSendReply: "work:sendReply",
   workRefreshReply: "work:refreshReply",
   workSendMessage: "work:sendMessage",
+  workRequest: "work:request",
   workProposeEdit: "work:proposeEdit",
   workShareStart: "work:shareStart",
   workShareStop: "work:shareStop",

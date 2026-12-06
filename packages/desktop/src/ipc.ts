@@ -1369,6 +1369,8 @@ export type RendererApi = {
   workCards(): Promise<WorkSnapshot>;
   workApprove(input: {
     id: string;
+    /** A pending request: how the owner handles it. */
+    as?: "agent" | "apply" | "chat";
     sessionId?: string;
     editedDiff?: string;
     /** I2: the owner confirmed applying a diff that touches sensitive paths (desktop only). */
@@ -1379,6 +1381,13 @@ export type RendererApi = {
   workSendReply(input: { id: string; rev: number }): Promise<WorkResult>;
   workRefreshReply(input: { id: string }): Promise<WorkResult>;
   workSendMessage(input: { login: string; project: string; text: string }): Promise<WorkResult>;
+  /** One request (text, and a diff when their role allows); the owner picks how to handle it. */
+  workRequest(input: {
+    login: string;
+    project: string;
+    text: string;
+    diff?: string;
+  }): Promise<WorkResult>;
   workProposeEdit(input: {
     login: string;
     project: string;

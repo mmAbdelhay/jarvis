@@ -43,7 +43,8 @@ export function mountPeopleView(
   api: PeopleApi,
   opts: PeopleOpts,
 ): {
-  openDirect(login: string): void;
+  /** `draft`: put in the composer (a request quoted, to answer it in the chat). */
+  openDirect(login: string, draft?: string): void;
   /** A notification was clicked: that conversation, or that person's 1:1. */
   open(target: { conv?: string; login?: string }): void;
   /** The conversation shown now, when the view is in sight. */
@@ -388,7 +389,10 @@ export function mountPeopleView(
 
   // Add person → From GitHub → Message: the direct conversation with that contact.
   return {
-    openDirect: (login) => ctx.select({ kind: "direct", login: lc(login) }),
+    openDirect: (login, draft) => {
+      ctx.select({ kind: "direct", login: lc(login) });
+      if (draft !== undefined) thread.setDraft(draft);
+    },
     open(target) {
       const conv =
         target.conv === undefined ? undefined : s.convs.find((c) => c.id === target.conv);

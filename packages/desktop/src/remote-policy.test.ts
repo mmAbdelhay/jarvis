@@ -283,6 +283,7 @@ describe("remote policy", () => {
       ]),
     );
     expect(isRemoteAllowed("work:sendMessage")).toBe(false);
+    expect(isRemoteAllowed("work:request")).toBe(false);
     expect(isRemoteAllowed("work:shareStart")).toBe(false);
     expect(isRemoteAllowed("work:proposeEdit")).toBe(false);
   });

@@ -6,7 +6,7 @@
 // Everything a contact wrote is untrusted: message text goes through chat-markup.ts, which builds
 // nodes with textContent only; names and logins are cleaned and isolated in <bdi>; GIFs and clips
 // arrive as data/blob URLs the core fetched or read, never as remote URLs in the page.
-import type { Contact } from "@jarvis/core";
+import type { Contact, Grant } from "@jarvis/core";
 import type { ChatMessageView, ScheduledView } from "../src/core/collab-chat.js";
 import type { TransferView } from "../src/core/collab-files.js";
 import { PRIMARY_LANGUAGE } from "../src/messages.js";
@@ -67,7 +67,7 @@ type Item =
   | { at: number; kind: "msg"; m: ChatMessageView }
   | { at: number; kind: "file"; t: TransferView };
 
-type Pop = { kind: "agent" | "edit" | "share"; key: string; el: HTMLElement; refresh(): void };
+type Pop = { kind: "request" | "share"; key: string; el: HTMLElement; refresh(): void };
 
 export type PeopleThread = {
   el: HTMLElement;
@@ -248,8 +248,7 @@ export function createThread(ctx: Ctx): PeopleThread {
     return [
       entry("call", T().slashCall, false),
       entry("share-view", T().slashShare, true),
-      entry("propose", T().slashPropose, true),
-      entry("ask-agent", T().slashAsk(who), true),
+      entry("request", T().slashRequest(who), true),
       entry("snippet", T().slashSnippet, false),
     ];
   };
@@ -268,9 +267,9 @@ export function createThread(ctx: Ctx): PeopleThread {
       return;
     }
     if (c === undefined || c.state !== "active") return;
+    // /request, and /ask, /ask-agent and /propose as its aliases: one Request popover.
     if (cmd === "share-view") openPop("share", c);
-    else if (cmd === "propose") openPop("edit", c);
-    else openPop("agent", c, rest);
+    else openPop("request", c, rest);
   };
 
   const sendTo = async (text: string, thread?: string): Promise<boolean> => {
@@ -466,9 +465,9 @@ export function createThread(ctx: Ctx): PeopleThread {
     popHost.hidden = true;
   };
 
-  const openPop = (kind: "agent" | "edit" | "share", c: Contact, prefill = ""): void => {
+  const openPop = (kind: "request" | "share", c: Contact, prefill = ""): void => {
     if (pop?.kind === kind) {
-      closePop();
+      if (prefill === "") closePop();
       return;
     }
     if (kind === "share") {
@@ -478,35 +477,42 @@ export function createThread(ctx: Ctx): PeopleThread {
       popHost.hidden = false;
       return;
     }
-    const box = el("div", "people-pop");
+    // One request: what they need, on one of THEIR projects (their `grants`, agent-chat or
+    // more), with a change attached when the role allows proposing edits. The owner picks how
+    // to handle it. The key sent is theirs, so their own role check stays the authority.
+    const box = el("div", "people-pop people-request");
     const err = el("div", "people-error");
     err.hidden = true;
-    // THEIR projects: the ones they let us target (their `grants`), by what the role permits.
-    // The key sent is theirs, so their own role check stays the authority.
     const proj = el("select", "people-control");
     proj.setAttribute("aria-label", T().project);
     const grantNote = el("div", "people-note people-grant-note");
     const offlineHint = el("div", "people-muted people-grant-offline");
+    const text = el("textarea", "people-control people-control--area");
+    text.placeholder = T().requestPlaceholder;
+    text.setAttribute("aria-label", T().requestPlaceholder);
+    text.dir = "auto";
+    text.value = prefill;
+    const attach = el("details", "people-attach");
+    const summary = el("summary", undefined, T().attachChange);
+    const diff = el("textarea", "people-control people-control--area mono");
+    diff.placeholder = T().editDiff;
+    diff.setAttribute("aria-label", T().attachChange);
+    diff.dir = "ltr";
+    attach.append(summary, diff);
     let busy = false;
     let sendBtn: HTMLButtonElement | undefined;
-    const permits =
-      kind === "agent"
-        ? new Set(["agent-chat", "propose-edits", "live-edit"])
-        : new Set(["propose-edits", "live-edit"]);
-    const hintFor = (role: string): string =>
-      kind === "agent"
-        ? role === "live-edit"
-          ? T().grantStraightIn
-          : T().grantApproves
-        : T().grantApprovesEdit;
+    const ASK = new Set(["agent-chat", "propose-edits", "live-edit"]);
+    const EDIT = new Set(["propose-edits", "live-edit"]);
+    let usable: Grant[] = [];
     // Rebuilt when their grants change; the chosen project stays chosen.
     const refreshPop = (): void => {
       const keep = proj.value;
       const all = s.grants[c.login] ?? [];
-      const usable = all.filter((g) => permits.has(g.role));
+      usable = all.filter((g) => ASK.has(g.role));
       proj.replaceChildren();
       for (const g of usable) {
-        const o = el("option", undefined, `${cleanText(g.name, 60)} — ${hintFor(g.role)}`);
+        const hint = g.role === "live-edit" ? T().grantStraightIn : T().grantApproves;
+        const o = el("option", undefined, `${cleanText(g.name, 60)} — ${hint}`);
         o.value = g.key;
         proj.append(o);
       }
@@ -517,6 +523,9 @@ export function createThread(ctx: Ctx): PeopleThread {
         all.length === 0
           ? T().grantsNone(isolate(at(c.displayLogin)))
           : T().grantsNoneFor(isolate(at(c.displayLogin)));
+      // A change only where the role allows proposing edits.
+      const role = usable.find((g) => g.key === proj.value)?.role;
+      attach.hidden = role === undefined || !EDIT.has(role);
       const on = online(s, c.login);
       offlineHint.hidden = on || usable.length === 0;
       offlineHint.textContent = T().grantsOffline(isolate(at(c.displayLogin)));
@@ -526,90 +535,60 @@ export function createThread(ctx: Ctx): PeopleThread {
           usable.length === 0 ? grantNote.textContent : on ? "" : offlineHint.textContent;
       }
     };
-    refreshPop();
-    const submit = (
-      label: string,
-      run: () => Promise<{ ok: true } | { ok: false; reason: string }>,
-    ): HTMLButtonElement => {
-      const b = btn(
-        label,
-        () => {
-          if (busy) return;
-          busy = true;
-          b.disabled = true;
-          err.hidden = true;
-          run()
-            .then((r) => {
-              if (r.ok) closePop();
-              else {
-                err.textContent = reasonText(r.reason);
-                err.hidden = false;
-              }
-            })
-            .catch(() => {
-              err.textContent = T().failed;
-              err.hidden = false;
-            })
-            .finally(() => {
-              busy = false;
-              refreshPop();
-            });
-        },
-        "people-btn people-btn--pri",
-      );
-      sendBtn = b;
-      refreshPop();
-      return b;
-    };
-    const title = el("div", "people-lbl");
-    if (kind === "agent") {
-      const text = el("textarea", "people-control people-control--area");
-      text.placeholder = T().agentPlaceholder;
-      text.dir = "auto";
-      text.value = prefill;
-      title.append(`${T().agentTitlePre} `, bdi(at(c.displayLogin)), T().agentTitlePost);
-      box.append(
-        title,
-        proj,
-        grantNote,
-        text,
-        offlineHint,
-        err,
-        submit(T().send, () =>
-          ctx.api.workSendMessage({ login: c.login, project: proj.value, text: text.value }),
-        ),
-      );
-    } else {
-      const t = el("input", "people-control");
-      t.placeholder = T().editTitle;
-      t.maxLength = 120;
-      t.dir = "auto";
-      const diff = el("textarea", "people-control people-control--area mono");
-      diff.placeholder = T().editDiff;
-      diff.dir = "ltr";
-      title.textContent = T().proposeEdit;
-      box.append(
-        title,
-        proj,
-        grantNote,
-        t,
-        diff,
-        offlineHint,
-        err,
-        submit(T().sendProposal, () =>
-          ctx.api.workProposeEdit({
+    proj.addEventListener("change", refreshPop);
+    const send = btn(
+      T().send,
+      () => {
+        if (busy) return;
+        busy = true;
+        refreshPop();
+        err.hidden = true;
+        const change = attach.hidden ? "" : diff.value;
+        ctx.api
+          .workRequest({
             login: c.login,
             project: proj.value,
-            title: t.value,
-            diff: diff.value,
-          }),
-        ),
-      );
-    }
-    box.append(btn(T().cancel, closePop, "people-link"));
+            text: text.value,
+            ...(change.trim() === "" ? {} : { diff: change }),
+          })
+          .then((r) => {
+            if (r.ok) closePop();
+            else {
+              err.textContent = reasonText(r.reason);
+              err.hidden = false;
+            }
+          })
+          .catch(() => {
+            err.textContent = T().failed;
+            err.hidden = false;
+          })
+          .finally(() => {
+            busy = false;
+            refreshPop();
+          });
+      },
+      "people-btn people-btn--pri",
+    );
+    sendBtn = send;
+    refreshPop();
+    const title = el("div", "people-lbl");
+    title.append(`${T().requestTitlePre} `, bdi(at(c.displayLogin)), T().requestTitlePost);
+    box.append(
+      title,
+      proj,
+      grantNote,
+      text,
+      attach,
+      el("div", "people-muted", T().requestHow),
+      offlineHint,
+      err,
+      send,
+      btn(T().cancel, closePop, "people-link"),
+    );
     pop = { kind, key: selKey(s.selection), el: box, refresh: refreshPop };
     popHost.replaceChildren(box);
     popHost.hidden = false;
+    text.focus();
   };
 
   /** A small floating menu or picker next to `anchor` (reactions, More). Esc closes it. */
@@ -1468,8 +1447,7 @@ export function createThread(ctx: Ctx): PeopleThread {
           return b;
         };
         head.append(
-          labelBtn(T().askAgent, "robot", () => openPop("agent", c)),
-          labelBtn(T().proposeEdit, "code", () => openPop("edit", c)),
+          labelBtn(T().request, "robot", () => openPop("request", c)),
           ...ctx.shares.headerControls(c, () => openPop("share", c)),
           el("span", "people-sep"),
           on

@@ -98,6 +98,7 @@ function build(over: Record<string, unknown> = {}) {
     callStatus: vi.fn(async () => ({ dnd: false, calls: [], history: [] })),
     coeditStatus: vi.fn(async () => ({ owned: [], joined: [], invitations: [] })),
     workSendMessage: vi.fn(async () => ({ ok: true })),
+    workRequest: vi.fn(async () => ({ ok: true })),
     workProposeEdit: vi.fn(async () => ({ ok: true })),
     // Bob lets me target his project "shared" (k1) as propose-edits.
     workCards: vi.fn(async () => ({
@@ -510,17 +511,13 @@ describe("people view", () => {
     expect(opts.onOpenInbox).toHaveBeenCalled();
     rowFor(root, "Bob Test").click();
     await flush();
-    byLabel(root, "Ask agent").click();
+    byLabel(root, "Request").click();
     const text = root.querySelector<HTMLTextAreaElement>(
       ".people-pop textarea",
     ) as HTMLTextAreaElement;
     text.value = "do it";
     byLabel(root.querySelector(".people-pop") as HTMLElement, "Send").click();
-    expect(api.workSendMessage).toHaveBeenCalledWith({
-      login: "bob",
-      project: "k1",
-      text: "do it",
-    });
+    expect(api.workRequest).toHaveBeenCalledWith({ login: "bob", project: "k1", text: "do it" });
   });
 
   it("shows a rejected send in the error slot and keeps the text", async () => {
@@ -538,14 +535,14 @@ describe("people view", () => {
     expect(input.value).toBe("keep me");
   });
 
-  it("keeps popover fields across a push and shows the reason for a rejected diff", async () => {
+  it("keeps popover fields across a push and shows the reason for a refused change", async () => {
     const { root, api, handlers } = build({
-      workProposeEdit: vi.fn(async () => ({ ok: false, reason: "git-dir" })),
+      workRequest: vi.fn(async () => ({ ok: false, reason: "git-dir" })),
     });
     await flush();
     rowFor(root, "Bob Test").click();
     await flush();
-    byLabel(root, "Ask agent").click();
+    byLabel(root, "Request").click();
     const ask = root.querySelector<HTMLTextAreaElement>(
       ".people-pop textarea",
     ) as HTMLTextAreaElement;
@@ -555,18 +552,43 @@ describe("people view", () => {
     await flush();
     expect(root.querySelector<HTMLTextAreaElement>(".people-pop textarea")).toBe(ask);
     expect(ask.value).toBe("typing");
-    byLabel(root, "Propose edit").click();
-    const diff = root.querySelector<HTMLTextAreaElement>(
-      ".people-pop textarea",
-    ) as HTMLTextAreaElement;
+    // propose-edits on k1: a change can be attached (folded away until opened).
+    const attach = root.querySelector<HTMLDetailsElement>(
+      ".people-pop details",
+    ) as HTMLDetailsElement;
+    expect(attach.hidden).toBe(false);
+    expect(attach.open).toBe(false);
+    expect(attach.querySelector("summary")?.textContent).toBe("Attach a change (diff)");
+    const diff = attach.querySelector("textarea") as HTMLTextAreaElement;
     diff.value = "diff --git a/.git/x b/.git/x";
-    byLabel(root.querySelector(".people-pop") as HTMLElement, "Send proposal").click();
+    byLabel(root.querySelector(".people-pop") as HTMLElement, "Send").click();
     await flush();
-    expect(api.workProposeEdit).toHaveBeenCalled();
+    expect(api.workRequest).toHaveBeenCalledWith({
+      login: "bob",
+      project: "k1",
+      text: "typing",
+      diff: "diff --git a/.git/x b/.git/x",
+    });
     expect(root.querySelector(".people-pop .people-error")?.textContent).toContain(".git");
-    expect(root.querySelector<HTMLTextAreaElement>(".people-pop textarea")?.value).toBe(
-      "diff --git a/.git/x b/.git/x",
-    );
+    expect(diff.value).toBe("diff --git a/.git/x b/.git/x");
+  });
+
+  it("one Request button replaces Ask agent and Propose edit; /ask and /propose open it", async () => {
+    const { root } = build();
+    await flush();
+    rowFor(root, "Bob Test").click();
+    await flush();
+    expect(root.querySelector('[aria-label="Ask agent"]')).toBeNull();
+    expect(root.querySelector('[aria-label="Propose edit"]')).toBeNull();
+    const input = root.querySelector<HTMLTextAreaElement>(".people-input") as HTMLTextAreaElement;
+    for (const cmd of ["/ask how?", "/propose", "/request"]) {
+      const open = root.querySelector(".people-pop.people-request");
+      if (open !== null) byLabel(open as HTMLElement, "Cancel").click();
+      input.value = cmd;
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      await flush();
+      expect(root.querySelector(".people-pop.people-request")).not.toBeNull();
+    }
   });
 
   it("lists the contact's grants, not my own projects, by what the role permits", async () => {
@@ -589,17 +611,21 @@ describe("people view", () => {
     });
     rowFor(root, "Bob Test").click();
     await flush();
-    byLabel(root, "Ask agent").click();
+    byLabel(root, "Request").click();
     const opts = [...root.querySelectorAll<HTMLOptionElement>(".people-pop option")];
     expect(opts.map((o) => o.value)).toEqual(["github.com/bob/api", "github.com/bob/web"]);
     expect(opts[0]?.textContent).toContain("approves each message");
     expect(opts[1]?.textContent).toContain("goes straight in");
     expect(root.querySelector(".people-pop")?.textContent).not.toContain("mine-only");
-    // Propose edit needs propose-edits or more: only Web.
-    byLabel(root, "Propose edit").click();
-    expect(
-      [...root.querySelectorAll<HTMLOptionElement>(".people-pop option")].map((o) => o.value),
-    ).toEqual(["github.com/bob/web"]);
+    // A change can be attached only where the role is propose-edits or more (Web, not API).
+    const pick = root.querySelector<HTMLSelectElement>(".people-pop select") as HTMLSelectElement;
+    const attach = root.querySelector<HTMLDetailsElement>(
+      ".people-pop details",
+    ) as HTMLDetailsElement;
+    expect(attach.hidden).toBe(true);
+    pick.value = "github.com/bob/web";
+    pick.dispatchEvent(new Event("change"));
+    expect(attach.hidden).toBe(false);
   });
 
   it("disables Send and says how to get access when the contact grants nothing", async () => {
@@ -615,7 +641,7 @@ describe("people view", () => {
     await flush();
     rowFor(root, "Bob Test").click();
     await flush();
-    byLabel(root, "Ask agent").click();
+    byLabel(root, "Request").click();
     const pop = root.querySelector(".people-pop") as HTMLElement;
     expect(byLabel(pop, "Send").disabled).toBe(true);
     expect(pop.querySelectorAll("option").length).toBe(0);
@@ -630,7 +656,7 @@ describe("people view", () => {
     await flush();
     handlers.collab?.({ presence: {} });
     await flush();
-    byLabel(root, "Ask agent").click();
+    byLabel(root, "Request").click();
     const pop = root.querySelector(".people-pop") as HTMLElement;
     expect(byLabel(pop, "Send").disabled).toBe(true);
     const hint = pop.querySelector<HTMLElement>(".people-grant-offline");
@@ -795,7 +821,7 @@ describe("people view", () => {
     await flush();
     rowFor(root, "Bob Test").click();
     await flush();
-    byLabel(root, "Ask agent").click();
+    byLabel(root, "Request").click();
     const ask = root.querySelector<HTMLTextAreaElement>(
       ".people-pop textarea",
     ) as HTMLTextAreaElement;
