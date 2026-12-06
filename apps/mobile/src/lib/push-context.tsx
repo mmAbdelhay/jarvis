@@ -17,6 +17,7 @@ import type React from "react";
 import { t } from "./i18n";
 import { useLanguage } from "./language-context";
 import { machineStore } from "./machine-store-instance";
+import { ConnectedModeHost } from "./connected-mode-host";
 import { createNativeNotificationsAdapter } from "./native-notifications";
 import type { NotificationsAdapter } from "./notifications";
 import { filePrefsStore } from "./prefs-file";
@@ -106,7 +107,12 @@ export function PushProvider(props: { children: React.ReactNode }): React.JSX.El
     return null;
   }
 
-  return <PushContext.Provider value={registration}>{props.children}</PushContext.Provider>;
+  return (
+    <PushContext.Provider value={registration}>
+      <ConnectedModeHost registration={registration} />
+      {props.children}
+    </PushContext.Provider>
+  );
 }
 
 export function usePushRegistration(): PushRegistration {

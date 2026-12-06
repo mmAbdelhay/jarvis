@@ -271,6 +271,15 @@ and [FCM credentials](https://docs.expo.dev/push-notifications/fcm-credentials/)
 never committed, and every developer or CI machine that builds Android needs
 its own copy.
 
+**Without Firebase (connected mode).** A build with no `google-services.json`
+still notifies: Settings → Notifications turns on local notifications while the
+app is connected (messages, calls with Accept/Decline, missed calls, requests),
+and on Android a quiet foreground service ("Jarvis is connected") keeps the
+bridge alive in the background. That is `modules/jarvis-connected` (a new native
+module: rebuild the development build and the EAS `preview` APK) plus
+`src/lib/connected-notifier.ts`. Maintainer steps for closed-app push are in
+[docs/guide/phone-notifications.md](../../docs/guide/phone-notifications.md).
+
 Continue the manual pass on a device; these checks have not been run here:
 
 19. Rebuild the development build (`react-native-webview` is new). Open a

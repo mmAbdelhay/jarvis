@@ -13,6 +13,7 @@ import { loadPrefs, savePrefs } from "./prefs";
 import { type PushData, parsePushData } from "@jarvis/wire";
 import type { MachineId } from "./machine-index";
 import type { MachineSessions } from "./machine-sessions";
+import { planLocalTap } from "./local-tap";
 import { planNavigation } from "./notification-tap";
 import type { NotificationResponse } from "./notifications";
 import type { PushPrefs, PushRegistrationDeps } from "./push-registration";
@@ -74,6 +75,17 @@ export async function handleNotificationTap(
   },
   response: NotificationResponse,
 ): Promise<void> {
+  // A connected-mode notification (local-notifications.ts): this machine's own, so it opens
+  // here, with no machine to find and no session list to wait for.
+  {
+    const plan = planLocalTap(response.data);
+    if (plan !== undefined) {
+      if (recordHandledId(deps.handledIds, response.id, MAX_HANDLED_IDS)) {
+        deps.router.push(plan.route);
+      }
+      return;
+    }
+  }
   const parsed = parsePushData(response.data);
   if (parsed === undefined) return;
   if (!recordHandledId(deps.handledIds, response.id, MAX_HANDLED_IDS)) return;

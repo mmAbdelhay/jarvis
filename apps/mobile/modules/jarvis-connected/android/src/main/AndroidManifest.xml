@@ -1,0 +1,23 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <!-- Connected mode (notifications without Firebase). Merged into the app's manifest.
+       - FOREGROUND_SERVICE + FOREGROUND_SERVICE_REMOTE_MESSAGING: Android 14 requires a typed
+         foreground service; remoteMessaging ("transfer text messages between devices") is the
+         honest type for a bridge that relays chat and call signalling, and unlike dataSync it
+         has no 6-hour limit on Android 15.
+       - POST_NOTIFICATIONS: Android 13+ runtime permission for every notification here.
+       - USE_FULL_SCREEN_INTENT: an incoming call rings over the lock screen. -->
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" />
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+  <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+
+  <application>
+    <service
+      android:name="expo.modules.jarvisconnected.ConnectedService"
+      android:exported="false"
+      android:foregroundServiceType="remoteMessaging" />
+    <receiver
+      android:name="expo.modules.jarvisconnected.CallActionReceiver"
+      android:exported="false" />
+  </application>
+</manifest>

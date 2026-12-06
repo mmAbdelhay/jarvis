@@ -209,6 +209,7 @@ function baseDeps(overrides: Partial<SettingsStoreDeps> = {}): {
   navigateCalls: number[];
   unpairCalls: number[];
   connectFromStoredCalls: number[];
+  appliedLanguages: string[];
   logs: string[];
   authCalls: string[];
 } {
@@ -230,6 +231,7 @@ function baseDeps(overrides: Partial<SettingsStoreDeps> = {}): {
   const unpairCalls: number[] = [];
   const connectFromStoredCalls: number[] = [];
   const logs: string[] = [];
+  const appliedLanguages: string[] = [];
 
   const deps: SettingsStoreDeps = {
     prefs,
@@ -256,6 +258,13 @@ function baseDeps(overrides: Partial<SettingsStoreDeps> = {}): {
       navigateCalls.push(1);
     },
     push,
+    connectedPrefs: {
+      get: () => ({ keepConnected: true, notificationPreviews: true }),
+      set: async () => undefined,
+    },
+    onLanguageApplied: (language) => {
+      appliedLanguages.push(language);
+    },
     log: (line) => logs.push(line),
     auth: {
       logout: async () => {
@@ -273,6 +282,7 @@ function baseDeps(overrides: Partial<SettingsStoreDeps> = {}): {
 
   return {
     deps,
+    appliedLanguages,
     fake,
     clock,
     connection,
@@ -319,8 +329,8 @@ describe("createSettingsStore: initial load", () => {
 });
 
 describe("createSettingsStore: setLanguage", () => {
-  it("persists the new language and sets restartRequired", async () => {
-    const { deps, prefs } = baseDeps();
+  it("persists the new language and applies it at once, with no restart notice", async () => {
+    const { deps, prefs, appliedLanguages } = baseDeps();
     const store = createSettingsStore(deps);
     await flush();
 
@@ -329,7 +339,8 @@ describe("createSettingsStore: setLanguage", () => {
     await store.setLanguage("ar");
 
     expect(store.get().language).toBe("ar");
-    expect(store.get().restartRequired).toBe(true);
+    expect(store.get().restartRequired).toBe(false);
+    expect(appliedLanguages).toEqual(["ar"]);
     expect(prefs.written).toEqual([
       JSON.stringify({
         language: "ar",

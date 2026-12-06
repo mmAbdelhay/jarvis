@@ -26,7 +26,7 @@ import type { ConnectionStore } from "@/lib/connection-store";
 import { shouldConnectOnRoute } from "@/lib/dashboard-entry";
 import type { Language } from "@/lib/i18n";
 import { isRtl, t } from "@/lib/i18n";
-import { LanguageContext } from "@/lib/language-context";
+import { ApplyLanguageContext, LanguageContext } from "@/lib/language-context";
 import type { MachineId } from "@/lib/machine-index";
 import { MachinesContext, NavigatorGateContext } from "@/lib/machine-context";
 import {
@@ -273,30 +273,42 @@ export default function RootLayout() {
     };
   }, [sessions]);
 
+  // Live language switch (Settings): the direction is the root view's own, so every screen
+  // flips at once; the native RTL flag is also set so the next launch starts the same way.
+  const applyLanguage = useCallback((next: Language) => {
+    I18nManager.allowRTL(true);
+    I18nManager.forceRTL(isRtl(next));
+    setLanguage(next);
+  }, []);
+
   if (language === null || !fontsLoaded || !started) {
     return null;
   }
 
   return (
-    <LanguageContext.Provider value={language}>
-      <MachinesContext.Provider value={sessions}>
-        <NavigatorGateContext.Provider value={gate}>
-          <PhoneUpdateProvider store={phoneUpdateStore}>
-            <NotificationTapHost adapter={notifications} />
-            <Fragment key={scope.generation}>
-              <ScopedTree
-                scope={scope}
-                sessions={sessions}
-                language={language}
-                switchingRef={switchingRef}
-                gate={gate}
-                revoked={revoked}
-              />
-            </Fragment>
-          </PhoneUpdateProvider>
-        </NavigatorGateContext.Provider>
-      </MachinesContext.Provider>
-    </LanguageContext.Provider>
+    <ApplyLanguageContext.Provider value={applyLanguage}>
+      <LanguageContext.Provider value={language}>
+        <View style={{ flex: 1, direction: isRtl(language) ? "rtl" : "ltr" }}>
+          <MachinesContext.Provider value={sessions}>
+            <NavigatorGateContext.Provider value={gate}>
+              <PhoneUpdateProvider store={phoneUpdateStore}>
+                <NotificationTapHost adapter={notifications} />
+                <Fragment key={scope.generation}>
+                  <ScopedTree
+                    scope={scope}
+                    sessions={sessions}
+                    language={language}
+                    switchingRef={switchingRef}
+                    gate={gate}
+                    revoked={revoked}
+                  />
+                </Fragment>
+              </PhoneUpdateProvider>
+            </NavigatorGateContext.Provider>
+          </MachinesContext.Provider>
+        </View>
+      </LanguageContext.Provider>
+    </ApplyLanguageContext.Provider>
   );
 }
 

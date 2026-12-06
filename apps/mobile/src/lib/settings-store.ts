@@ -21,6 +21,7 @@
 // keychain failure becomes a typed outcome instead of an unhandled rejection.
 
 import { PUSH_UNREGISTER_CHANNEL } from "@jarvis/wire";
+import type { ConnectedPrefs } from "./connected-prefs";
 import type { ConnectStoredOutcome } from "./connect-stored";
 import type { Clock } from "./clock";
 import type { ConnectionStore, ConnectionView } from "./connection-store";
@@ -67,6 +68,9 @@ export type SettingsView = {
   // Task 13 (browser build only): "Keep me signed in on this browser";
   // off until prefs load, as loadPrefs's own default.
   keepSignedIn: boolean;
+  // Connected mode (notifications without Firebase): both default on until prefs load.
+  keepConnected: boolean;
+  notificationPreviews: boolean;
   laptop?: SettingsLaptop;
   fingerprintTail?: string;
   // M10 Task 5, rule 10: mirrors `deps.push.get()` — the push controller
@@ -121,6 +125,8 @@ export type SettingsStore = {
   setLanguage(language: Language): Promise<void>;
   setSpeakReplies(on: boolean): Promise<void>;
   setNotifications(on: boolean): Promise<void>;
+  setKeepConnected(on: boolean): Promise<void>;
+  setNotificationPreviews(on: boolean): Promise<void>;
   setIdleLockMinutes(minutes: IdleLockMinutes): Promise<void>;
   setKeepSignedIn(on: boolean): Promise<void>;
   logout(): Promise<void>;
@@ -166,6 +172,10 @@ export type SettingsStoreDeps = {
   // flow, token handling and registration retries all live in
   // push-registration.ts, not here.
   push: Pick<PushRegistration, "get" | "subscribe" | "setEnabled">;
+  /** The two connected-mode switches; the connected-mode host reads the same object. */
+  connectedPrefs: Pick<ConnectedPrefs, "get" | "set">;
+  /** A language was saved: the app applies it now (no restart). */
+  onLanguageApplied?(language: Language): void;
   // Phase 0 owner login: this machine's auth session (machine-sessions.ts).
   auth: Pick<AuthSession, "logout" | "storagePolicyChanged">;
   /** The idle window is one preference: every machine's session takes it. */
@@ -191,6 +201,8 @@ export function createSettingsStore(deps: SettingsStoreDeps): SettingsStore {
     speakReplies: true,
     idleLockMinutes: DEFAULT_IDLE_LOCK_MINUTES,
     keepSignedIn: false,
+    keepConnected: deps.connectedPrefs.get().keepConnected,
+    notificationPreviews: deps.connectedPrefs.get().notificationPreviews,
     notifications: deps.push.get(),
     hasOtherMachines: hasOtherMachines(),
     connection: deps.connection.get(),
@@ -288,6 +300,8 @@ export function createSettingsStore(deps: SettingsStoreDeps): SettingsStore {
       speakReplies: prefs.speakReplies,
       idleLockMinutes: prefs.idleLockMinutes,
       keepSignedIn: prefs.keepSignedIn,
+      keepConnected: prefs.keepConnected !== false,
+      notificationPreviews: prefs.notificationPreviews !== false,
     });
   }
 
@@ -333,7 +347,9 @@ export function createSettingsStore(deps: SettingsStoreDeps): SettingsStore {
     // wrote in between, no matter which of the two writes it independently.
     const current = await loadPrefs(deps.prefs, deps.localeTag);
     await savePrefs(deps.prefs, { ...current, language, speakReplies: view.speakReplies });
-    setView({ language, restartRequired: true });
+    // Applied at once by the app (RTL direction, strings): no restart notice.
+    setView({ language });
+    deps.onLanguageApplied?.(language);
   }
 
   async function setSpeakReplies(on: boolean): Promise<void> {
@@ -350,6 +366,16 @@ export function createSettingsStore(deps: SettingsStoreDeps): SettingsStore {
 
   async function setNotifications(on: boolean): Promise<void> {
     await deps.push.setEnabled(on);
+  }
+
+  async function setKeepConnected(on: boolean): Promise<void> {
+    await deps.connectedPrefs.set({ keepConnected: on });
+    setView({ keepConnected: on });
+  }
+
+  async function setNotificationPreviews(on: boolean): Promise<void> {
+    await deps.connectedPrefs.set({ notificationPreviews: on });
+    setView({ notificationPreviews: on });
   }
 
   // Same re-read-then-write discipline as setLanguage: never clobbers a
@@ -499,6 +525,8 @@ export function createSettingsStore(deps: SettingsStoreDeps): SettingsStore {
     setLanguage,
     setSpeakReplies,
     setNotifications,
+    setKeepConnected,
+    setNotificationPreviews,
     setIdleLockMinutes,
     setKeepSignedIn,
     logout,
