@@ -3,6 +3,7 @@ import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { Icon } from "@/components/Icon";
 import { WideShell } from "@/components/WideShell";
 import { realClock } from "@/lib/clock";
 import { clientPlatformFor } from "@/lib/client-platform";
@@ -239,9 +240,10 @@ function SettingsScreen() {
         <TouchableOpacity
           style={styles.back}
           onPress={() => router.back()}
+          accessibilityRole="button"
           accessibilityLabel={t(language, "common.back")}
         >
-          <Text style={styles.backText}>‹</Text>
+          <Icon name="back" size={24} color={theme.colors.textSecondary} />
         </TouchableOpacity>
         <Text style={styles.title}>{t(language, "settings.title")}</Text>
       </View>
@@ -256,7 +258,6 @@ const styles = StyleSheet.create({
   wideTitle: { color: theme.colors.text, fontSize: 26, fontFamily: theme.font.extrabold },
   phoneContent: { paddingHorizontal: 20, paddingBottom: 34, gap: 8 },
   header: { flexDirection: "row", alignItems: "center", marginStart: -8, marginBottom: 4 },
-  back: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
-  backText: { color: theme.colors.textSecondary, fontSize: 34, lineHeight: 36 },
+  back: { width: 48, height: 48, alignItems: "center", justifyContent: "center" },
   title: { color: theme.colors.text, fontSize: 22, fontFamily: theme.font.bold },
 });

@@ -273,3 +273,27 @@ export function liveContactStatus(
   }
   return s;
 }
+
+/** The glyph drawn inside a status dot (design/collab/beta2/statuses.html), so a status is
+ *  never told apart by colour alone: Available check, Do not disturb minus, Be right back and
+ *  Away a clock, Out of office an arrow, Appear offline a cross on an empty ring. Busy and
+ *  In a call are the plain filled dot. */
+export type StatusGlyph = "check" | "minus" | "clock" | "close" | "arrowRight" | undefined;
+export function statusGlyph(s: ShownStatus): StatusGlyph {
+  switch (s) {
+    case "available":
+      return "check";
+    case "dnd":
+      return "minus";
+    case "brb":
+    case "away":
+      return "clock";
+    case "offline":
+      return "close";
+    case "ooo":
+      return "arrowRight";
+    case "busy":
+    case "in-call":
+      return undefined;
+  }
+}

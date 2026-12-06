@@ -110,7 +110,7 @@ function CollabScreen() {
       )}
       <View style={styles.navList}>
         <NavRow
-          icon="send"
+          icon="chat"
           title={t(language, "collab.nav.chat")}
           description={t(language, "collab.nav.chatDesc")}
           onPress={() => router.push("/chat")}
@@ -128,7 +128,7 @@ function CollabScreen() {
           onPress={() => router.push("/work")}
         />
         <NavRow
-          icon="people"
+          icon="inbox"
           title={t(language, "collab.nav.inbox")}
           description={t(language, "collab.nav.inboxDesc")}
           onPress={() => router.push("/inbox")}

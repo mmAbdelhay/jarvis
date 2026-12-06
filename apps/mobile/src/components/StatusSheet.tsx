@@ -11,13 +11,15 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Switch,
   Text,
   TextInput,
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Avatar } from "@/components/Avatar";
+import { AppSwitch } from "@/components/AppSwitch";
+import { StatusIcon } from "@/components/StatusIcon";
+import { Icon } from "@/components/Icon";
 import { DateTimePicker } from "@/components/DateTimePicker";
 import { tap } from "@/lib/haptics";
 import { type Language, isRtl, t } from "@/lib/i18n";
@@ -36,8 +38,6 @@ import {
   STATUS_LIST,
   STATUS_TEXT_MAX,
   type StatusDraft,
-  type StatusTone,
-  statusTone,
 } from "@/lib/status-model";
 import type { MessageKey } from "@/lib/i18n";
 import { theme } from "@/lib/theme";
@@ -53,19 +53,6 @@ const CLEAR_KEY: Record<ClearAfter, MessageKey> = {
   pick: "status.pick",
   never: "status.never",
 };
-
-export const toneColor = (tone: StatusTone): string =>
-  tone === "good"
-    ? theme.colors.success
-    : tone === "warn"
-      ? theme.colors.warning
-      : tone === "bad"
-        ? theme.colors.danger
-        : tone === "call"
-          ? theme.colors.accent
-          : tone === "ooo"
-            ? theme.colors.ooo
-            : theme.colors.disabledDot;
 
 /** "Sun 7 Dec" for the Out of office end. */
 export function untilText(ms: number, language: Language): string {
@@ -157,12 +144,30 @@ export function StatusSheet(props: { visible: boolean; login: string; onClose():
                 </Text>
                 <Text style={styles.sub} numberOfLines={2}>
                   {`@${props.login} · ${t(language, STATUS_LABEL[shown])}`}
-                  {mine?.message === undefined
-                    ? ""
-                    : ` · ${mine.message.emoji ?? ""} ${mine.message.text}`.trimEnd()}
                 </Text>
               </View>
             </View>
+
+            {draft === undefined && mine?.message !== undefined && (
+              <View style={styles.msgChip}>
+                <Text style={styles.msgChipText} numberOfLines={2}>
+                  {`${mine.message.emoji ?? ""} ${mine.message.text}`.trim()}
+                </Text>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={t(language, "status.clearMessage")}
+                  disabled={status.saving}
+                  hitSlop={4}
+                  style={styles.msgChipX}
+                  onPress={() => {
+                    tap();
+                    void status.store.set({ status: mine.chosen, message: null, until: null });
+                  }}
+                >
+                  <Icon name="close" size={16} color={theme.colors.textMuted} />
+                </Pressable>
+              </View>
+            )}
 
             {status.phase === "loading" && mine === undefined && (
               <Text style={styles.note}>{t(language, "status.loading")}</Text>
@@ -198,7 +203,7 @@ export function StatusSheet(props: { visible: boolean; login: string; onClose():
                       onPress={() => void pickStatus(s)}
                       style={[styles.row, selected && styles.rowOn]}
                     >
-                      <View style={[styles.dot, { backgroundColor: toneColor(statusTone(s)) }]} />
+                      <StatusIcon status={s} size={18} ring={theme.colors.ground} />
                       <View style={styles.rowText}>
                         <Text style={styles.rowTitle}>{t(language, labelKey)}</Text>
                         {hint !== undefined && (
@@ -347,11 +352,10 @@ function Editor(props: {
         <View style={styles.reply}>
           <View style={styles.switchRow}>
             <Text style={styles.switchText}>{t(language, "status.autoReplySwitch")}</Text>
-            <Switch
+            <AppSwitch
               value={draft.autoReplyOn}
               onValueChange={(autoReplyOn) => props.onChange({ autoReplyOn })}
               accessibilityLabel={t(language, "status.autoReply")}
-              trackColor={{ true: theme.colors.accent, false: theme.colors.disabledDot }}
             />
           </View>
           {draft.autoReplyOn && (
@@ -440,7 +444,23 @@ const styles = StyleSheet.create({
     borderRadius: 12,
   },
   rowOn: { backgroundColor: theme.colors.selected },
-  dot: { width: 12, height: 12, borderRadius: 6 },
+  msgChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingStart: 12,
+    borderRadius: 10,
+    backgroundColor: theme.colors.surface,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+  },
+  msgChipText: {
+    flex: 1,
+    color: theme.colors.textSecondary,
+    fontFamily: theme.font.body,
+    fontSize: 13,
+  },
+  msgChipX: { width: 48, height: 48, alignItems: "center", justifyContent: "center" },
   rowText: { flex: 1, minWidth: 0 },
   rowTitle: { color: theme.colors.text, fontFamily: theme.font.semibold, fontSize: 15, flex: 1 },
   rowHint: { color: theme.colors.textMuted, fontFamily: theme.font.body, fontSize: 12 },

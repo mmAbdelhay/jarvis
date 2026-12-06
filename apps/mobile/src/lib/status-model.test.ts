@@ -228,3 +228,17 @@ describe("contact status for the chat banner", () => {
     expect(liveContactStatus({ status: "busy" }, NOW)?.status).toBe("busy");
   });
 });
+
+import { statusGlyph } from "./status-model";
+describe("statusGlyph", () => {
+  it("every status that shares a colour has its own shape", () => {
+    expect(statusGlyph("busy")).toBeUndefined();
+    expect(statusGlyph("dnd")).toBe("minus");
+    expect(statusGlyph("brb")).toBe("clock");
+    expect(statusGlyph("available")).toBe("check");
+    expect(statusGlyph("offline")).toBe("close");
+    expect(statusGlyph("ooo")).toBe("arrowRight");
+    // Busy and Do not disturb are both red: the glyph tells them apart.
+    expect(statusGlyph("busy")).not.toBe(statusGlyph("dnd"));
+  });
+});

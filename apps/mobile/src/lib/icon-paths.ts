@@ -215,6 +215,18 @@ export const ICONS = {
     shapes: [path("M10 6h11M10 12h11M10 18h11M4 5l1.5-1v4M3.5 13h3l-3 3.5h3.2")],
   },
   upload: { strokeWidth: 1.9, shapes: [path("M12 16V4M7 9l5-5 5 5M5 20h14")] },
+  minus: { strokeWidth: 3.2, shapes: [path("M6 12h12")] },
+  arrowRight: { strokeWidth: 2.8, mirror: true, shapes: [path("M5 12h14M13 6l6 6-6 6")] },
+  // The row chevron: points the way the language reads.
+  chevronEnd: { strokeWidth: 2.2, mirror: true, shapes: [path("M9 6l6 6-6 6")] },
+  chat: {
+    strokeWidth: 1.9,
+    shapes: [path("M4 5h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H9l-5 4V6a1 1 0 0 1 1-1z")],
+  },
+  inbox: {
+    strokeWidth: 1.9,
+    shapes: [path("M4 13l2.5-7h11L20 13v6H4zM4 13h5l1 2h4l1-2h5")],
+  },
   refresh: { strokeWidth: 1.9, shapes: [path("M20 11a8 8 0 1 0-2 6M20 5v6h-6")] },
   // The call screen (design/collab/beta2/phone-chat.html screen 4).
   micOff: {

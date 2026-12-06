@@ -1,8 +1,9 @@
 import { useMemo } from "react";
+import { AppSwitch } from "@/components/AppSwitch";
 import { connectedService } from "@/lib/connected-service";
 import { LaptopSettingsSection } from "./LaptopSettingsSection";
 import { UpdatesSection } from "./UpdatesSection";
-import { Linking, Platform, StyleSheet, Switch, Text, TouchableOpacity, View } from "react-native";
+import { Linking, Platform, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { PasskeyRegisterForm } from "@/components/PasskeyRegisterForm";
 import { SETTINGS_CARD, SETTINGS_CARD_TITLE } from "@/components/SettingsCard";
 import type { ClientPlatform } from "@/lib/client-platform";
@@ -114,7 +115,7 @@ export function SettingsSections(props: Props): React.JSX.Element {
             <Text style={styles.switchHint}>
               {t(props.language, platformKey("settings.speakRepliesHint", props.platform))}
             </Text>
-            <Switch
+            <AppSwitch
               value={props.view.speakReplies}
               accessibilityLabel={t(props.language, "settings.speakReplies")}
               onValueChange={props.onSpeakReplies}
@@ -128,7 +129,7 @@ export function SettingsSections(props: Props): React.JSX.Element {
           <Text style={sectionTitle}>{t(props.language, "settings.notifications")}</Text>
           <View style={styles.switchRow}>
             <Text style={styles.switchHint}>{t(props.language, "settings.notificationsHint")}</Text>
-            <Switch
+            <AppSwitch
               value={notificationsSwitchValue(props.view.notifications)}
               accessibilityLabel={t(props.language, "settings.notifications")}
               onValueChange={props.onValueChange}
@@ -157,7 +158,7 @@ export function SettingsSections(props: Props): React.JSX.Element {
                     <Text style={styles.switchHint}>
                       {t(props.language, "settings.keepConnected")}
                     </Text>
-                    <Switch
+                    <AppSwitch
                       value={props.view.keepConnected}
                       accessibilityLabel={t(props.language, "settings.keepConnected")}
                       onValueChange={(on) => void props.store.setKeepConnected(on)}
@@ -186,7 +187,7 @@ export function SettingsSections(props: Props): React.JSX.Element {
                   <Text style={styles.switchHint}>
                     {t(props.language, "settings.notificationPreviews")}
                   </Text>
-                  <Switch
+                  <AppSwitch
                     value={props.view.notificationPreviews}
                     accessibilityLabel={t(props.language, "settings.notificationPreviews")}
                     onValueChange={(on) => void props.store.setNotificationPreviews(on)}
@@ -324,7 +325,7 @@ export function SettingsSections(props: Props): React.JSX.Element {
               </Text>
               <View style={styles.switchRow}>
                 <Text style={styles.switchHint}>{t(props.language, "auth.keepSignedInHint")}</Text>
-                <Switch
+                <AppSwitch
                   value={props.view.keepSignedIn}
                   accessibilityLabel={t(props.language, "auth.keepSignedIn")}
                   // Bound to the store's view: a failed write leaves it as it was.
@@ -415,7 +416,7 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     gap: theme.spacing.sm,
   },
-  switchHint: { flex: 1, color: theme.colors.textMuted, fontSize: theme.font.size.sm },
+  switchHint: { flex: 1, color: theme.colors.textSecondary, fontSize: 14, lineHeight: 20 },
   card: {
     backgroundColor: theme.colors.surface,
     borderColor: theme.colors.hairline,
@@ -427,7 +428,7 @@ const styles = StyleSheet.create({
   cardLine: { color: theme.colors.textDim, fontFamily: theme.font.mono, fontSize: 11 },
   button: {
     backgroundColor: theme.colors.primary,
-    minHeight: 44,
+    minHeight: 48,
     borderRadius: theme.radius.small,
     paddingHorizontal: 12,
     justifyContent: "center",

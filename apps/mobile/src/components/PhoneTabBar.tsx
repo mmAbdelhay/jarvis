@@ -47,7 +47,7 @@ export function PhoneTabBar(
           return (
             <View key="talk" style={styles.slot}>
               <TouchableOpacity
-                accessibilityRole="button"
+                accessibilityRole="tab"
                 accessibilityLabel={t(props.language, "nav.talk")}
                 accessibilityState={{ selected: active }}
                 onPress={() => props.navigation.navigate(slot.route)}
@@ -77,11 +77,17 @@ export function PhoneTabBar(
               <Icon name={slot.icon} size={22} color={color} />
               {slot.badge !== undefined ? (
                 <View style={styles.badge}>
-                  <Text style={styles.badgeText}>{slot.badge}</Text>
+                  <Text style={styles.badgeText} maxFontSizeMultiplier={1.3}>
+                    {slot.badge}
+                  </Text>
                 </View>
               ) : null}
             </View>
-            <Text style={[styles.label, { color }, active && styles.labelActive]} numberOfLines={1}>
+            <Text
+              style={[styles.label, { color }, active && styles.labelActive]}
+              numberOfLines={1}
+              maxFontSizeMultiplier={1.3}
+            >
               {t(props.language, slot.label)}
             </Text>
           </TouchableOpacity>
@@ -109,7 +115,7 @@ const styles = StyleSheet.create({
     top: -6,
     end: -12,
     minWidth: 18,
-    height: 18,
+    minHeight: 18,
     paddingHorizontal: 4,
     borderRadius: 999,
     backgroundColor: theme.colors.warning,

@@ -17,6 +17,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Avatar } from "@/components/Avatar";
+import { Icon } from "@/components/Icon";
 import { WidePanel } from "@/components/WidePanel";
 import { WideShell } from "@/components/WideShell";
 import { END_KEY } from "@/lib/call-store";
@@ -128,7 +129,7 @@ function InboxScreen() {
             accessibilityLabel={t(language, "common.back")}
             onPress={() => router.back()}
           >
-            <Text style={styles.backIcon}>{language === "ar" ? "›" : "‹"}</Text>
+            <Icon name="back" size={24} color={theme.colors.text} />
           </TouchableOpacity>
         )}
         <Text style={styles.title} accessibilityRole="header">
@@ -656,7 +657,6 @@ const styles = StyleSheet.create({
   content: { paddingHorizontal: 12, paddingBottom: 24, gap: 10 },
   head: { paddingHorizontal: 4, paddingTop: 10, paddingBottom: 8 },
   back: { width: 48, height: 48, marginStart: -10, alignItems: "center", justifyContent: "center" },
-  backIcon: { color: theme.colors.text, fontSize: 28, lineHeight: 30 },
   title: {
     color: theme.colors.text,
     fontFamily: theme.font.bold,
