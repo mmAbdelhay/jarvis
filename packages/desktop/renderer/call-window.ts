@@ -255,7 +255,7 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
       createPipView(X.pip, {
         speaker: pipSpeaker,
         self: () => ({ stream: local ?? null, showVideo: cam }),
-        caption: () => undefined,
+        caption: () => captions.latestCaption(),
         mic: () => mic,
         cam: () => cam,
         labels: {
@@ -317,18 +317,41 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
     micOn: () => mic,
     render: () => render(),
   });
-  // Screenshots in the twin harness inject caption lines instead of downloading the model.
-  if (document.documentElement.dataset["jarvisTwin"] === "1") {
-    const w = window as unknown as { __jarvisCallDebug?: Record<string, unknown> };
-    w.__jarvisCallDebug = {
-      ...w.__jarvisCallDebug,
-      injectCaption: (c: { login: string; id: number; final: boolean; text: string; lang: string }) => {
-        captions.forceOn();
-        captions.receive(c.login, { t: "cap", id: c.id, final: c.final, text: c.text, lang: c.lang });
-      },
-      latestCaption: () => captions.latestCaption(),
-    };
-  }
+  // The twin harness (scripts/twin-test.mjs) sets <html data-jarvis-twin="1"> and drives the call
+  // from here: it injects caption lines instead of downloading the model, and starts calls.
+  Object.defineProperty(window, "__jarvisCallDebug", {
+    configurable: true,
+    get: () =>
+      document.documentElement.dataset["jarvisTwin"] === "1"
+        ? {
+            injectCaption: (c: {
+              login: string;
+              id: number;
+              final: boolean;
+              text: string;
+              lang: string;
+            }) => {
+              captions.forceOn();
+              captions.receive(c.login, {
+                t: "cap",
+                id: c.id,
+                final: c.final,
+                text: c.text,
+                lang: c.lang,
+              });
+            },
+            latestCaption: () => captions.latestCaption(),
+            start: (logins: string[], kind: CallKind) => handle.start(logins, kind),
+            react: (e: string) => extras.react(e),
+            hand: () => extras.toggleHand(),
+            popOut: () => presenter.popOut(),
+            pip: () => presenter.pip(false),
+            dock: () => presenter.dock(),
+            appFocus: (f: boolean) => presenter.appFocus(f),
+            mode: () => mode,
+          }
+        : undefined,
+  });
   /** Nodes that follow a level, registered by render() the way clocks are. */
   let meters: { key: string; el: HTMLElement; kind: "bars" | "ring" | "label" }[] = [];
   /** The looping tone now playing. */
@@ -1660,7 +1683,7 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
     })
     .catch(noop);
 
-  return {
+  const handle: CallWindow = {
     start: (logins, kind) => begin(kind, () => api.callStart({ logins, kind }), false),
     answer(call, action) {
       const v = incoming();
@@ -1706,4 +1729,5 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
       root.replaceChildren();
     },
   };
+  return handle;
 }

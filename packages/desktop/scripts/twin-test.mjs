@@ -44,7 +44,7 @@ const bobRendezvous =
 const electron = require("electron");
 const apps = [];
 const state = { rendezvous: rendezvous.url, bobRendezvous: bobRendezvous.url, users: {} };
-let port = 9301;
+let port = Number(process.env.TWIN_PORT_BASE ?? 9301);
 for (const login of Object.keys(users)) {
   const home = join(root, login);
   const project = join(home, "proj");
@@ -70,9 +70,23 @@ for (const login of Object.keys(users)) {
   const devtools = port++;
   const child = spawn(
     electron,
-    [desktop, `--user-data-dir=${join(home, "ud")}`, `--remote-debugging-port=${devtools}`],
+    [
+      desktop,
+      `--user-data-dir=${join(home, "ud")}`,
+      `--remote-debugging-port=${devtools}`,
+      // TWIN_FAKE_MEDIA=1: Chromium's fake camera and microphone, no OS permission prompt.
+      ...(process.env.TWIN_FAKE_MEDIA === "1"
+        ? ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"]
+        : []),
+    ],
     {
-      env: { ...process.env, HOME: home, USERPROFILE: home, JARVIS_TWIN: login },
+      env: {
+        ...process.env,
+        HOME: home,
+        USERPROFILE: home,
+        JARVIS_TWIN: login,
+        ...(process.env.TWIN_FAKE_MEDIA === "1" ? { JARVIS_TWIN_FAKE_MEDIA: "1" } : {}),
+      },
       stdio: ["ignore", "inherit", "inherit"],
     },
   );

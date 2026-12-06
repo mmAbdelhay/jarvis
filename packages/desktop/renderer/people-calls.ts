@@ -15,6 +15,8 @@ import {
   readDevicePrefs,
   writeDevicePrefs,
 } from "./call-devices.js";
+import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
+import { readPipPrefs, writePipPrefs } from "./call-popout.js";
 import { ICONS } from "./chat-composer.js";
 import { icon } from "./collab-icons.js";
 import { avatar, bdi } from "./collab-ui.js";
@@ -352,6 +354,13 @@ export function createCalls(ctx: Ctx): PeopleCalls {
     const unnamed = [...options.mic, ...options.camera].some((o) => /\s\d+$/.test(o.label));
     if (unnamed) devBox.append(noLabels);
     devBox.append(testBtn);
+    const pip = el("label", "calls-dev calls-dev--check");
+    const box = el("input");
+    box.type = "checkbox";
+    box.checked = readPipPrefs().auto;
+    box.addEventListener("change", () => writePipPrefs({ auto: box.checked }));
+    pip.append(box, el("span", "calls-dev-k", MESSAGES.callExtrasUi(PRIMARY_LANGUAGE).pip.setting));
+    devBox.append(pip);
   }
   const loadDevices = async (): Promise<void> => {
     try {

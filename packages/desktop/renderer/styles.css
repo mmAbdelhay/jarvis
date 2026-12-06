@@ -72,7 +72,7 @@
   --selected: #1e2433;
   /* A menu or popover floating over the content (the call's reaction picker, background menu). */
   --raised: #1a1e2c;
-  --scrim: rgba(5, 6, 10, 0.82);
+  --call-scrim: rgba(5, 6, 10, 0.82);
   /* People chat, beta 2 (design/collab/beta2/chat-composer.html). */
   --chat-code-text: #e7c38b;
   --chat-pop-shadow: 0 18px 50px rgba(0, 0, 0, 0.55), 0 0 0 1px var(--hairline);
@@ -5767,7 +5767,7 @@ html.call-pip-doc body { margin: 0; background: var(--terminal-ground); color: v
 .call-pip-main[hidden], .call-pip-self[hidden] { display: none; }
 .call-pip-name { position: absolute; inset-inline-start: var(--s2); top: var(--s2); background: color-mix(in srgb, var(--terminal-ground) 70%, transparent); border-radius: var(--r-control); padding: 2px 8px; font-size: 11.5px; font-weight: 700; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .call-pip-self { position: absolute; inset-inline-end: var(--s2); bottom: 46px; width: 28%; aspect-ratio: 16 / 10; object-fit: cover; border-radius: var(--r-control); border: 1.5px solid var(--good); transform: scaleX(-1); background: var(--surface-alt); }
-.call-pip-caption { position: absolute; inset-inline: var(--s2); bottom: 44px; background: var(--scrim); border-radius: var(--r-control); padding: 4px 8px; font-size: 10.5px; line-height: 1.4; max-height: 3.2em; overflow: hidden; }
+.call-pip-caption { position: absolute; inset-inline: var(--s2); bottom: 44px; background: var(--call-scrim); border-radius: var(--r-control); padding: 4px 8px; font-size: 10.5px; line-height: 1.4; max-height: 3.2em; overflow: hidden; }
 .call-pip-caption[hidden] { display: none; }
 .call-pip-who { color: var(--accent-text); font-weight: 700; margin-inline-end: 6px; }
 .call-pip-bar { position: absolute; inset-inline: 0; bottom: 0; height: 38px; display: flex; align-items: center; justify-content: center; gap: 6px; background: linear-gradient(transparent, color-mix(in srgb, var(--terminal-ground) 70%, transparent)); }
@@ -5776,7 +5776,7 @@ html.call-pip-doc body { margin: 0; background: var(--terminal-ground); color: v
 .call-pip-btn--end { width: 36px; background: var(--bad); color: var(--ground); }
 .call-pip-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 /* Captions (design/collab/beta2/call-extras.html): the bar over the controls, and its popover. */
-.call-captions { align-self: center; max-width: min(640px, 100%); background: var(--scrim); border-radius: var(--r-control); padding: var(--s2) var(--s3); line-height: 1.55; }
+.call-captions { align-self: center; max-width: min(640px, 100%); background: var(--call-scrim); border-radius: var(--r-control); padding: var(--s2) var(--s3); line-height: 1.55; }
 .call-caption-name { color: var(--accent-text); font-weight: 700; margin-inline-end: var(--s2); }
 .call-caption-text--interim { color: var(--text-secondary); }
 .call-caption-orig { color: var(--text-dim); font-size: 12px; }
