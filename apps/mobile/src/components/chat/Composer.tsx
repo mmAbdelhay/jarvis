@@ -470,6 +470,19 @@ export function Composer(props: ComposerProps) {
           </ScrollView>
         )}
 
+        {props.scheduledCount > 0 && (
+          <Pressable
+            style={styles.chip}
+            hitSlop={{ top: 6, bottom: 6 }}
+            accessibilityRole="button"
+            onPress={props.onShowScheduled}
+          >
+            <Icon name="clock" size={13} color={theme.colors.warning} />
+            <Text style={styles.chipText}>
+              {t(language, "chat.later.pending", { count: String(props.scheduledCount) })}
+            </Text>
+          </Pressable>
+        )}
         {recording ? (
           <View style={styles.recBar} accessibilityLiveRegion="polite">
             <Animated.View style={[styles.recDot, { opacity: reduce ? 1 : pulse }]} />
@@ -564,24 +577,10 @@ export function Composer(props: ComposerProps) {
           >
             <Text style={styles.aa}>@</Text>
           </Pressable>
-          {props.scheduledCount > 0 && (
-            <Pressable
-              style={styles.chip}
-              hitSlop={{ top: 6, bottom: 6 }}
-              accessibilityRole="button"
-              onPress={props.onShowScheduled}
-            >
-              <Icon name="clock" size={13} color={theme.colors.warning} />
-              <Text style={styles.chipText}>
-                {t(language, "chat.later.pending", { count: String(props.scheduledCount) })}
-              </Text>
-            </Pressable>
-          )}
-          <View style={styles.spacer} />
-          {empty && props.editing !== true ? (
+          {props.editing !== true && (
             <Pressable
               {...(tapMode ? {} : micPan.panHandlers)}
-              style={[styles.mic, recording && styles.micOn]}
+              style={[styles.tool, recording && styles.micOn]}
               accessibilityRole="button"
               accessibilityLabel={
                 tapMode
@@ -607,31 +606,31 @@ export function Composer(props: ComposerProps) {
                 color={recording ? theme.colors.sendOn : theme.colors.textSecondary}
               />
             </Pressable>
-          ) : (
-            <View style={[styles.send, !canSend && styles.sendOff]}>
+          )}
+          <View style={styles.spacer} />
+          <View style={[styles.send, !canSend && styles.sendOff]}>
+            <Pressable
+              style={styles.sendMain}
+              disabled={!canSend}
+              accessibilityRole="button"
+              accessibilityState={{ disabled: !canSend }}
+              accessibilityLabel={t(language, "chat.send")}
+              onPress={props.onSend}
+            >
+              <Icon name="send" size={20} color={theme.colors.sendOn} />
+            </Pressable>
+            {props.editing !== true && (
               <Pressable
-                style={styles.sendMain}
+                style={styles.sendMore}
                 disabled={!canSend}
                 accessibilityRole="button"
-                accessibilityState={{ disabled: !canSend }}
-                accessibilityLabel={t(language, "chat.send")}
-                onPress={props.onSend}
+                accessibilityLabel={t(language, "chat.composer.sendMore")}
+                onPress={() => setSendMenu(true)}
               >
-                <Icon name="send" size={20} color={theme.colors.sendOn} />
+                <Icon name="chevronDown" size={16} color={theme.colors.sendOn} />
               </Pressable>
-              {props.editing !== true && (
-                <Pressable
-                  style={styles.sendMore}
-                  disabled={!canSend}
-                  accessibilityRole="button"
-                  accessibilityLabel={t(language, "chat.composer.sendMore")}
-                  onPress={() => setSendMenu(true)}
-                >
-                  <Icon name="chevronDown" size={16} color={theme.colors.sendOn} />
-                </Pressable>
-              )}
-            </View>
-          )}
+            )}
+          </View>
         </View>
       </View>
 
@@ -781,7 +780,7 @@ const styles = StyleSheet.create({
   },
   recCancel: { color: theme.colors.danger, fontFamily: theme.font.bold },
   tools: { flexDirection: "row", alignItems: "center", gap: 2, marginTop: 6 },
-  tool: { width: 44, height: 48, borderRadius: 11, alignItems: "center", justifyContent: "center" },
+  tool: { width: 42, height: 48, borderRadius: 11, alignItems: "center", justifyContent: "center" },
   toolOn: { backgroundColor: theme.colors.selected },
   aa: { color: theme.colors.textSecondary, fontFamily: theme.font.bold, fontSize: 15 },
   aaOn: { color: theme.colors.text },
@@ -803,14 +802,6 @@ const styles = StyleSheet.create({
   },
   chipText: { color: theme.colors.warningText, fontFamily: theme.font.semibold, fontSize: 11.5 },
   spacer: { flex: 1 },
-  mic: {
-    width: 52,
-    height: 48,
-    borderRadius: 14,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: theme.colors.surfaceAlt,
-  },
   micOn: { backgroundColor: theme.colors.danger },
   send: {
     flexDirection: "row",

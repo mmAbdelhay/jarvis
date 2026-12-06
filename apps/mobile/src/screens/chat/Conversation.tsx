@@ -26,7 +26,8 @@ import { AttachmentCard } from "@/components/chat/AttachmentCard";
 import { ChatHeader } from "@/components/chat/ChatHeader";
 import { Composer } from "@/components/chat/Composer";
 import { EmojiSheet } from "@/components/chat/EmojiSheet";
-import { MenuSheet, type MenuRow } from "@/components/chat/MenuSheet";
+import { type MenuRow, MenuPopover } from "@/components/chat/MenuSheet";
+import type { Anchor } from "@/components/chat/ChatHeader";
 import { MessageBubble } from "@/components/chat/MessageBubble";
 import { MessageSheet } from "@/components/chat/MessageSheet";
 import { PinnedBar, PinnedSheet } from "@/components/chat/PinnedBar";
@@ -99,6 +100,7 @@ export function Conversation(
   const [actionFor, setActionFor] = useState<ChatMessage | undefined>();
   const [reactFor, setReactFor] = useState<ChatMessage | undefined>();
   const [menu, setMenu] = useState(false);
+  const [anchor, setAnchor] = useState<Anchor | undefined>();
   const [pinnedOpen, setPinnedOpen] = useState(false);
   const [searching, setSearching] = useState(false);
   const [profile, setProfile] = useState(false);
@@ -591,7 +593,10 @@ export function Conversation(
           onBack={goBack}
           onProfile={() => peer !== undefined && setProfile(true)}
           onCall={call}
-          onMore={() => setMenu(true)}
+          onMore={(a) => {
+            setAnchor(a);
+            setMenu(true);
+          }}
         />
       )}
 
@@ -870,12 +875,7 @@ export function Conversation(
             void store.react(m.id, e, true);
         }}
       />
-      <MenuSheet
-        visible={menu}
-        title={t(language, "chat.menu.title")}
-        rows={menuRows}
-        onClose={() => setMenu(false)}
-      />
+      <MenuPopover visible={menu} anchor={anchor} rows={menuRows} onClose={() => setMenu(false)} />
       <PinnedSheet
         visible={pinnedOpen}
         language={language}

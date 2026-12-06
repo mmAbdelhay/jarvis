@@ -4,18 +4,9 @@
 // optional one-time automatic reply. Opened from my avatar on the People tab.
 
 import { useEffect, useState } from "react";
-import {
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from "react-native";
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { Sheet } from "./Sheet";
 import { Avatar } from "@/components/Avatar";
 import { AppSwitch } from "@/components/AppSwitch";
 import { StatusIcon } from "@/components/StatusIcon";
@@ -65,8 +56,8 @@ export function untilText(ms: number, language: Language): string {
 
 export function StatusSheet(props: { visible: boolean; login: string; onClose(): void }) {
   const language = useLanguage();
-  const insets = useSafeAreaInsets();
-  const reduce = useReduceMotion();
+  const _insets = useSafeAreaInsets();
+  const _reduce = useReduceMotion();
   const status = useStatus();
   const mine = status.mine;
   const [draft, setDraft] = useState<StatusDraft | undefined>(undefined);
@@ -106,163 +97,135 @@ export function StatusSheet(props: { visible: boolean; login: string; onClose():
   };
 
   const shown = mine?.shown ?? "available";
-  const rtl = isRtl(language);
+  const _rtl = isRtl(language);
   return (
-    <Modal
-      transparent
-      visible={props.visible}
-      animationType={reduce ? "none" : "slide"}
-      onRequestClose={props.onClose}
-      statusBarTranslucent
-      navigationBarTranslucent
-    >
-      <KeyboardAvoidingView
-        style={styles.fill}
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
-      >
-        <Pressable
-          style={styles.backdrop}
-          accessibilityRole="button"
-          accessibilityLabel={t(language, "common.cancel")}
-          onPress={props.onClose}
-        />
-        <View
-          style={[
-            styles.sheet,
-            { paddingBottom: Math.max(insets.bottom, 12), direction: rtl ? "rtl" : "ltr" },
-          ]}
-        >
-          <View style={styles.grabber} />
-          <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.body}>
-            <View style={styles.head}>
-              <Avatar login={props.login} size={44} />
-              <View style={styles.headText}>
-                <Text style={styles.title} accessibilityRole="header">
-                  {draft === undefined
-                    ? t(language, "status.myStatus")
-                    : t(language, "status.messageTitle")}
-                </Text>
-                <Text style={styles.sub} numberOfLines={2}>
-                  {`@${props.login} · ${t(language, STATUS_LABEL[shown])}`}
-                </Text>
-              </View>
-            </View>
-
-            {draft === undefined && mine?.message !== undefined && (
-              <View style={styles.msgChip}>
-                <Text style={styles.msgChipText} numberOfLines={2}>
-                  {`${mine.message.emoji ?? ""} ${mine.message.text}`.trim()}
-                </Text>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={t(language, "status.clearMessage")}
-                  disabled={status.saving}
-                  hitSlop={4}
-                  style={styles.msgChipX}
-                  onPress={() => {
-                    tap();
-                    void status.store.set({ status: mine.chosen, message: null, until: null });
-                  }}
-                >
-                  <Icon name="close" size={16} color={theme.colors.textMuted} />
-                </Pressable>
-              </View>
-            )}
-
-            {status.phase === "loading" && mine === undefined && (
-              <Text style={styles.note}>{t(language, "status.loading")}</Text>
-            )}
-            {status.phase === "error" && mine === undefined && (
-              <View style={styles.errorBox}>
-                <Text style={styles.errorText}>{t(language, "status.err.load")}</Text>
-                <Pressable
-                  accessibilityRole="button"
-                  style={styles.retry}
-                  onPress={() => status.store.refresh()}
-                >
-                  <Text style={styles.retryText}>{t(language, "common.retry")}</Text>
-                </Pressable>
-              </View>
-            )}
-
-            {draft === undefined && mine !== undefined && (
-              <View accessibilityRole="radiogroup">
-                {STATUS_LIST.map((s) => {
-                  const hint = STATUS_HINT[s];
-                  const selected = mine.chosen === s;
-                  const labelKey = STATUS_CHOICE_LABEL[s];
-                  return (
-                    <Pressable
-                      key={s}
-                      accessibilityRole="radio"
-                      accessibilityState={{ selected, disabled: status.saving }}
-                      accessibilityLabel={`${t(language, labelKey)}${
-                        hint === undefined ? "" : `, ${t(language, hint)}`
-                      }`}
-                      disabled={status.saving}
-                      onPress={() => void pickStatus(s)}
-                      style={[styles.row, selected && styles.rowOn]}
-                    >
-                      <StatusIcon status={s} size={18} ring={theme.colors.ground} />
-                      <View style={styles.rowText}>
-                        <Text style={styles.rowTitle}>{t(language, labelKey)}</Text>
-                        {hint !== undefined && (
-                          <Text style={styles.rowHint}>{t(language, hint)}</Text>
-                        )}
-                        {s === "ooo" && selected && mine.until !== undefined && (
-                          <Text style={styles.rowHint}>
-                            {t(language, "status.until", { date: untilText(mine.until, language) })}
-                          </Text>
-                        )}
-                      </View>
-                      {selected && <Text style={styles.check}>✓</Text>}
-                    </Pressable>
-                  );
-                })}
-                <Pressable
-                  accessibilityRole="button"
-                  style={styles.row}
-                  onPress={() => {
-                    tap();
-                    setDraft(draftFrom(mine, mine.chosen, Date.now()));
-                  }}
-                >
-                  <Text style={styles.rowAction}>{t(language, "status.setMessage")}</Text>
-                </Pressable>
-                <Pressable
-                  accessibilityRole="button"
-                  style={styles.row}
-                  disabled={status.saving}
-                  onPress={() => void status.store.reset().then((ok) => ok && props.onClose())}
-                >
-                  <Text style={styles.rowAction}>{t(language, "status.reset")}</Text>
-                </Pressable>
-                {status.error !== undefined && (
-                  <Text style={styles.errorText} accessibilityLiveRegion="polite">
-                    {t(language, status.error)}
-                  </Text>
-                )}
-              </View>
-            )}
-
-            {draft !== undefined && (
-              <Editor
-                language={language}
-                draft={draft}
-                onChange={(patch) => {
-                  setError(undefined);
-                  setDraft({ ...draft, ...patch });
-                }}
-                error={error}
-                saving={status.saving}
-                onCancel={() => setDraft(undefined)}
-                onSave={() => void save()}
-              />
-            )}
-          </ScrollView>
+    <Sheet visible={props.visible} onClose={props.onClose} tall>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.body}>
+        <View style={styles.head}>
+          <Avatar login={props.login} size={44} />
+          <View style={styles.headText}>
+            <Text style={styles.title} accessibilityRole="header">
+              {draft === undefined
+                ? t(language, "status.myStatus")
+                : t(language, "status.messageTitle")}
+            </Text>
+            <Text style={styles.sub} numberOfLines={2}>
+              {`@${props.login} · ${t(language, STATUS_LABEL[shown])}`}
+            </Text>
+          </View>
         </View>
-      </KeyboardAvoidingView>
-    </Modal>
+
+        {draft === undefined && mine?.message !== undefined && (
+          <View style={styles.msgChip}>
+            <Text style={styles.msgChipText} numberOfLines={2}>
+              {`${mine.message.emoji ?? ""} ${mine.message.text}`.trim()}
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={t(language, "status.clearMessage")}
+              disabled={status.saving}
+              hitSlop={4}
+              style={styles.msgChipX}
+              onPress={() => {
+                tap();
+                void status.store.set({ status: mine.chosen, message: null, until: null });
+              }}
+            >
+              <Icon name="close" size={16} color={theme.colors.textMuted} />
+            </Pressable>
+          </View>
+        )}
+
+        {status.phase === "loading" && mine === undefined && (
+          <Text style={styles.note}>{t(language, "status.loading")}</Text>
+        )}
+        {status.phase === "error" && mine === undefined && (
+          <View style={styles.errorBox}>
+            <Text style={styles.errorText}>{t(language, "status.err.load")}</Text>
+            <Pressable
+              accessibilityRole="button"
+              style={styles.retry}
+              onPress={() => status.store.refresh()}
+            >
+              <Text style={styles.retryText}>{t(language, "common.retry")}</Text>
+            </Pressable>
+          </View>
+        )}
+
+        {draft === undefined && mine !== undefined && (
+          <View accessibilityRole="radiogroup">
+            {STATUS_LIST.map((s) => {
+              const hint = STATUS_HINT[s];
+              const selected = mine.chosen === s;
+              const labelKey = STATUS_CHOICE_LABEL[s];
+              return (
+                <Pressable
+                  key={s}
+                  accessibilityRole="radio"
+                  accessibilityState={{ selected, disabled: status.saving }}
+                  accessibilityLabel={`${t(language, labelKey)}${
+                    hint === undefined ? "" : `, ${t(language, hint)}`
+                  }`}
+                  disabled={status.saving}
+                  onPress={() => void pickStatus(s)}
+                  style={[styles.row, selected && styles.rowOn]}
+                >
+                  <StatusIcon status={s} size={18} ring={theme.colors.ground} />
+                  <View style={styles.rowText}>
+                    <Text style={styles.rowTitle}>{t(language, labelKey)}</Text>
+                    {hint !== undefined && <Text style={styles.rowHint}>{t(language, hint)}</Text>}
+                    {s === "ooo" && selected && mine.until !== undefined && (
+                      <Text style={styles.rowHint}>
+                        {t(language, "status.until", { date: untilText(mine.until, language) })}
+                      </Text>
+                    )}
+                  </View>
+                  {selected && <Text style={styles.check}>✓</Text>}
+                </Pressable>
+              );
+            })}
+            <Pressable
+              accessibilityRole="button"
+              style={styles.row}
+              onPress={() => {
+                tap();
+                setDraft(draftFrom(mine, mine.chosen, Date.now()));
+              }}
+            >
+              <Text style={styles.rowAction}>{t(language, "status.setMessage")}</Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              style={styles.row}
+              disabled={status.saving}
+              onPress={() => void status.store.reset().then((ok) => ok && props.onClose())}
+            >
+              <Text style={styles.rowAction}>{t(language, "status.reset")}</Text>
+            </Pressable>
+            {status.error !== undefined && (
+              <Text style={styles.errorText} accessibilityLiveRegion="polite">
+                {t(language, status.error)}
+              </Text>
+            )}
+          </View>
+        )}
+
+        {draft !== undefined && (
+          <Editor
+            language={language}
+            draft={draft}
+            onChange={(patch) => {
+              setError(undefined);
+              setDraft({ ...draft, ...patch });
+            }}
+            error={error}
+            saving={status.saving}
+            onCancel={() => setDraft(undefined)}
+            onSave={() => void save()}
+          />
+        )}
+      </ScrollView>
+    </Sheet>
   );
 }
 
@@ -400,24 +363,6 @@ function Editor(props: {
 }
 
 const styles = StyleSheet.create({
-  fill: { flex: 1, justifyContent: "flex-end" },
-  backdrop: { ...StyleSheet.absoluteFill, backgroundColor: "rgba(0,0,0,0.55)" },
-  sheet: {
-    maxHeight: "92%",
-    backgroundColor: theme.colors.ground,
-    borderTopStartRadius: 22,
-    borderTopEndRadius: 22,
-    borderTopWidth: 1,
-    borderColor: theme.colors.border,
-  },
-  grabber: {
-    width: 40,
-    height: 5,
-    alignSelf: "center",
-    marginTop: 8,
-    borderRadius: 3,
-    backgroundColor: theme.colors.handle,
-  },
   body: { padding: 16, gap: 6 },
   head: { flexDirection: "row", alignItems: "center", gap: 12, paddingBottom: 8 },
   headText: { flex: 1, minWidth: 0 },

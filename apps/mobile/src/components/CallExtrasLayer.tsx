@@ -13,14 +13,14 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Switch,
   Text,
   Vibration,
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
-import { DirModal } from "@/components/DirModal";
+import { AppSwitch } from "@/components/AppSwitch";
+import { Sheet } from "@/components/Sheet";
 import { Icon } from "@/components/Icon";
 import type { CaptionsController, CaptionsState, SpokenLang } from "@/lib/call-captions";
 import { SPOKEN_LANGS } from "@/lib/call-captions";
@@ -360,72 +360,48 @@ export function CaptionsSheet(props: {
   onClose: () => void;
 }) {
   const { language, captions, controller } = props;
-  const insets = useSafeAreaInsets();
   const notice = engineNotice(captions.engine);
   const langName = (l: string): string => t(language, `call.lang.${l}` as MessageKey);
   return (
-    <DirModal
-      transparent
-      statusBarTranslucent
-      navigationBarTranslucent
-      animationType="slide"
-      visible={props.visible}
-      onRequestClose={props.onClose}
-    >
-      <View style={styles.sheetRoot}>
-        <Pressable
-          style={styles.scrim}
-          accessibilityRole="button"
-          accessibilityLabel={t(language, "call.cc.done")}
-          onPress={props.onClose}
-        />
-        <View
-          style={[styles.sheet, { paddingBottom: insets.bottom + 12 }]}
-          accessibilityViewIsModal
-        >
-          <View style={styles.grabber} />
-          <ScrollView>
-            <View style={styles.sheetRow}>
-              <Text style={styles.sheetTitle}>{t(language, "call.cc.show")}</Text>
-              <Switch
-                accessibilityLabel={t(language, "call.cc.show")}
-                value={captions.on}
-                trackColor={{ true: theme.colors.accent, false: theme.colors.disabledDot }}
-                thumbColor={theme.colors.text}
-                onValueChange={(on) => controller.setOn(on)}
-              />
-            </View>
-            <Text style={styles.sheetLabel}>{t(language, "call.cc.speak")}</Text>
-            <View style={styles.choices}>
-              {SPOKEN_LANGS.map((l: SpokenLang) => (
-                <Choice
-                  key={l}
-                  label={langName(l)}
-                  on={captions.settings.spoken === l}
-                  onPress={() => controller.setSpoken(l)}
-                />
-              ))}
-            </View>
-            <Text style={styles.sheetLabel}>{t(language, "call.cc.translate")}</Text>
-            <View style={styles.choices}>
-              {TRANSLATE_CHOICES.map((l) => (
-                <Choice
-                  key={l}
-                  label={l === "off" ? t(language, "call.cc.off") : langName(l)}
-                  on={captions.settings.translateTo === l}
-                  onPress={() => controller.setTranslateTo(l)}
-                />
-              ))}
-            </View>
-            {notice !== undefined && <Text style={styles.warn}>{t(language, notice)}</Text>}
-            <Text style={styles.sheetNote}>{t(language, "call.cc.note")}</Text>
-          </ScrollView>
-          <Pressable accessibilityRole="button" style={styles.done} onPress={props.onClose}>
-            <Text style={styles.doneText}>{t(language, "call.cc.done")}</Text>
-          </Pressable>
+    <Sheet visible={props.visible} onClose={props.onClose} tall>
+      <ScrollView>
+        <View style={styles.sheetRow}>
+          <Text style={styles.sheetTitle}>{t(language, "call.cc.show")}</Text>
+          <AppSwitch
+            accessibilityLabel={t(language, "call.cc.show")}
+            value={captions.on}
+            onValueChange={(on) => controller.setOn(on)}
+          />
         </View>
-      </View>
-    </DirModal>
+        <Text style={styles.sheetLabel}>{t(language, "call.cc.speak")}</Text>
+        <View style={styles.choices}>
+          {SPOKEN_LANGS.map((l: SpokenLang) => (
+            <Choice
+              key={l}
+              label={langName(l)}
+              on={captions.settings.spoken === l}
+              onPress={() => controller.setSpoken(l)}
+            />
+          ))}
+        </View>
+        <Text style={styles.sheetLabel}>{t(language, "call.cc.translate")}</Text>
+        <View style={styles.choices}>
+          {TRANSLATE_CHOICES.map((l) => (
+            <Choice
+              key={l}
+              label={l === "off" ? t(language, "call.cc.off") : langName(l)}
+              on={captions.settings.translateTo === l}
+              onPress={() => controller.setTranslateTo(l)}
+            />
+          ))}
+        </View>
+        {notice !== undefined && <Text style={styles.warn}>{t(language, notice)}</Text>}
+        <Text style={styles.sheetNote}>{t(language, "call.cc.note")}</Text>
+      </ScrollView>
+      <Pressable accessibilityRole="button" style={styles.done} onPress={props.onClose}>
+        <Text style={styles.doneText}>{t(language, "call.cc.done")}</Text>
+      </Pressable>
+    </Sheet>
   );
 }
 

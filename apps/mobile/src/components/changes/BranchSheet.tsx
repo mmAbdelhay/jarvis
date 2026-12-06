@@ -1,16 +1,6 @@
 import { useState } from "react";
-import {
-  KeyboardAvoidingView,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  View,
-} from "react-native";
-import { DirModal } from "@/components/DirModal";
+import { ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
+import { Sheet } from "@/components/Sheet";
 import type { ChangesState, ChangesStore } from "@/lib/changes-store";
 import { type Language, t } from "@/lib/i18n";
 import { theme } from "@/lib/theme";
@@ -30,111 +20,77 @@ export function BranchSheet(props: {
   const branches = state.branches;
   const blankName = newBranch.trim() === "";
   return (
-    <DirModal
-      transparent
-      animationType="slide"
+    <Sheet
       visible={props.visible}
-      onRequestClose={props.onClose}
+      onClose={props.onClose}
+      tall
+      title={t(language, "changes.branches")}
     >
-      <KeyboardAvoidingView
-        style={styles.fill}
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
-      >
-        <Pressable
-          style={styles.backdrop}
-          accessibilityLabel={t(language, "common.cancel")}
-          onPress={props.onClose}
-        >
-          <Pressable style={styles.sheet} accessible={false}>
-            <View style={styles.grabber} />
-            <Text style={styles.title}>{t(language, "changes.branches")}</Text>
-            <ScrollView style={styles.list} contentContainerStyle={styles.listContent}>
-              {branches?.local.map((branch) => {
-                const current = !branches.detached && branches.current === branch;
-                return (
-                  <TouchableOpacity
-                    key={branch}
-                    disabled={disabled || current}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: current }}
-                    style={[styles.row, current && styles.rowCurrent]}
-                    onPress={() => {
-                      props.onClose();
-                      void store.switchBranch(branch, false);
-                    }}
-                  >
-                    <Text style={styles.branchName} numberOfLines={1}>
-                      {branch}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-              <View style={styles.createRow}>
-                <TextInput
-                  style={styles.input}
-                  value={newBranch}
-                  onChangeText={setNewBranch}
-                  placeholder={t(language, "changes.newBranchPlaceholder")}
-                  placeholderTextColor={theme.colors.textDim}
-                  accessibilityLabel={t(language, "changes.newBranchPlaceholder")}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                />
-                <TouchableOpacity
-                  disabled={disabled || blankName}
-                  accessibilityRole="button"
-                  style={[styles.button, (disabled || blankName) && styles.disabled]}
-                  onPress={() => {
-                    const name = newBranch.trim();
-                    props.onClose();
-                    setNewBranch("");
-                    void store.switchBranch(name, true);
-                  }}
-                >
-                  <Text style={styles.buttonText}>{t(language, "changes.createBranch")}</Text>
-                </TouchableOpacity>
-              </View>
-              {state.worktree && (
-                <TouchableOpacity
-                  disabled={disabled}
-                  accessibilityRole="button"
-                  style={[styles.row, disabled && styles.disabled]}
-                  onPress={() => {
-                    props.onClose();
-                    void store.removeWorktree();
-                  }}
-                >
-                  <Text style={styles.removeText}>{t(language, "changes.removeWorktree")}</Text>
-                </TouchableOpacity>
-              )}
-            </ScrollView>
-          </Pressable>
-        </Pressable>
-      </KeyboardAvoidingView>
-    </DirModal>
+      <ScrollView style={styles.list} contentContainerStyle={styles.listContent}>
+        {branches?.local.map((branch) => {
+          const current = !branches.detached && branches.current === branch;
+          return (
+            <TouchableOpacity
+              key={branch}
+              disabled={disabled || current}
+              accessibilityRole="button"
+              accessibilityState={{ selected: current }}
+              style={[styles.row, current && styles.rowCurrent]}
+              onPress={() => {
+                props.onClose();
+                void store.switchBranch(branch, false);
+              }}
+            >
+              <Text style={styles.branchName} numberOfLines={1}>
+                {branch}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+        <View style={styles.createRow}>
+          <TextInput
+            style={styles.input}
+            value={newBranch}
+            onChangeText={setNewBranch}
+            placeholder={t(language, "changes.newBranchPlaceholder")}
+            placeholderTextColor={theme.colors.textDim}
+            accessibilityLabel={t(language, "changes.newBranchPlaceholder")}
+            autoCapitalize="none"
+            autoCorrect={false}
+          />
+          <TouchableOpacity
+            disabled={disabled || blankName}
+            accessibilityRole="button"
+            style={[styles.button, (disabled || blankName) && styles.disabled]}
+            onPress={() => {
+              const name = newBranch.trim();
+              props.onClose();
+              setNewBranch("");
+              void store.switchBranch(name, true);
+            }}
+          >
+            <Text style={styles.buttonText}>{t(language, "changes.createBranch")}</Text>
+          </TouchableOpacity>
+        </View>
+        {state.worktree && (
+          <TouchableOpacity
+            disabled={disabled}
+            accessibilityRole="button"
+            style={[styles.row, disabled && styles.disabled]}
+            onPress={() => {
+              props.onClose();
+              void store.removeWorktree();
+            }}
+          >
+            <Text style={styles.removeText}>{t(language, "changes.removeWorktree")}</Text>
+          </TouchableOpacity>
+        )}
+      </ScrollView>
+    </Sheet>
   );
 }
 
 const styles = StyleSheet.create({
-  fill: { flex: 1 },
-  backdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.55)", justifyContent: "flex-end" },
-  sheet: {
-    maxHeight: "80%",
-    backgroundColor: theme.colors.ground,
-    borderTopStartRadius: theme.radius.sheet,
-    borderTopEndRadius: theme.radius.sheet,
-    borderTopWidth: 1,
-    borderColor: theme.colors.border,
-    paddingBottom: theme.spacing.lg,
-  },
-  grabber: {
-    width: 40,
-    height: 5,
-    alignSelf: "center",
-    marginTop: 8,
-    borderRadius: 3,
-    backgroundColor: theme.colors.handle,
-  },
   title: {
     ...theme.type.headerTitle,
     color: theme.colors.text,

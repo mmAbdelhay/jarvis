@@ -2,6 +2,7 @@
 // there), the name on one line (ellipsis), one status line — the custom status text, or
 // "typing…" in the accent colour — then Call, Video and ⋯ (40dp looks, 48dp touch targets).
 // Tapping the name or photo opens the profile.
+import { useRef } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import type { HeaderStatus } from "@/lib/chat-model";
 import { type Language, t } from "@/lib/i18n";
@@ -22,7 +23,7 @@ export function ChatHeader(props: {
   onBack(): void;
   onProfile(): void;
   onCall(kind: "audio" | "video"): void;
-  onMore(): void;
+  onMore(anchor: Anchor): void;
 }) {
   const { language } = props;
   return (
@@ -88,23 +89,42 @@ export function ChatHeader(props: {
           />
         </>
       )}
-      <HeaderButton icon="more" label={t(language, "chat.more")} onPress={props.onMore} />
+      <HeaderButton
+        icon="more"
+        label={t(language, "chat.more")}
+        onPress={() => undefined}
+        onAnchor={props.onMore}
+      />
     </View>
   );
 }
 
+export type Anchor = { x: number; y: number; width: number; height: number };
+
 function HeaderButton(props: {
+  /** Called with the button's window rectangle instead of onPress: a popover anchors to it. */
+  onAnchor?: (a: Anchor) => void;
   icon: "phone" | "video" | "more";
   label: string;
   hint?: string;
   onPress(): void;
 }) {
+  const ref = useRef<View>(null);
   return (
     <Pressable
+      ref={ref}
       style={({ pressed }) => [styles.btnHit, pressed && styles.pressed]}
-      onPress={props.onPress}
+      disabled={props.hint !== undefined}
+      onPress={() => {
+        if (props.onAnchor === undefined) props.onPress();
+        else
+          ref.current?.measureInWindow((x, y, width, height) =>
+            props.onAnchor?.({ x, y, width, height }),
+          );
+      }}
       accessibilityRole="button"
       accessibilityLabel={props.label}
+      accessibilityState={{ disabled: props.hint !== undefined }}
       {...(props.hint === undefined ? {} : { accessibilityHint: props.hint })}
     >
       <View style={[styles.btn, props.hint !== undefined && styles.disabled]}>

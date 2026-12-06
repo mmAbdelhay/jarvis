@@ -35,8 +35,9 @@ describe("call screen follows design screen 4", () => {
     expect(call).toContain("headerShown: !wide && !live");
   });
 
-  it("builds the captions sheet on DirModal, not a raw Modal, and the hand note is not a live region", () => {
-    expect(extras).toContain("<DirModal");
+  it("builds the captions sheet on the shared Sheet (DirModal inside), not a raw Modal, and the hand note is not a live region", () => {
+    expect(extras).toContain("<Sheet");
+    expect(extras).toContain("<AppSwitch");
     expect(/<Modal[\s>]/.test(extras)).toBe(false);
     const hand = extras.slice(
       extras.indexOf("export function HandNote"),

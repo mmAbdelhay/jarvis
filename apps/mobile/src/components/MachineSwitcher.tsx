@@ -7,7 +7,7 @@
 import { useRouter } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
-import { DirModal } from "@/components/DirModal";
+import { Sheet } from "@/components/Sheet";
 import { Icon } from "@/components/Icon";
 import { clientPlatformFor } from "@/lib/client-platform";
 import { realClock } from "@/lib/clock";
@@ -288,103 +288,91 @@ export function MachineSwitcher(props: { visible: boolean; onClose(): void }) {
   const self = entries.find((entry) => entry.id === machineId);
 
   return (
-    <DirModal transparent animationType="slide" visible={visible} onRequestClose={onClose}>
-      <Pressable
-        style={styles.backdrop}
-        accessibilityLabel={t(language, "common.cancel")}
-        onPress={onClose}
-      >
-        <Pressable style={styles.sheet} accessible={false}>
-          <View style={styles.grabber} />
-          <Text style={styles.title} numberOfLines={1}>
-            {t(language, "machines.title")}
-          </Text>
-          <ScrollView style={styles.scroll} contentContainerStyle={styles.list}>
-            {PLATFORM === "web" && (
-              <WebMachineRows
-                visible={visible}
-                selfLabel={self !== undefined ? machineLabel(self.record) : ""}
-                selfName={self?.record.name}
-                discovered={discovered}
-              />
-            )}
-            {PLATFORM !== "web" &&
-              rows.map((row) =>
-                row.kind === "found" ? (
-                  <Pressable
-                    key={`found:${row.joinText}`}
-                    accessibilityRole="button"
-                    onPress={() => {
-                      onClose();
-                      openJoinWithName(gate, row.joinText, () => router.push("/pair"));
-                    }}
-                    style={styles.row}
-                  >
-                    <View style={styles.rowText}>
-                      <Text style={styles.name} numberOfLines={1}>
-                        {row.label}
-                      </Text>
-                      <Text style={styles.subtitle} numberOfLines={1}>
-                        {row.subtitle}
-                      </Text>
-                    </View>
-                    <View style={styles.rowEnd}>
-                      <Text style={styles.current}>{t(language, "machines.foundAdd")}</Text>
-                    </View>
-                  </Pressable>
-                ) : (
-                  <Pressable
-                    key={row.id}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: row.active }}
-                    onPress={() =>
-                      tapSwitcherRow(row, {
-                        switchTo: sessions.switchTo,
-                        close: onClose,
-                        notice: () => dialogs.notice(t(language, "machines.openFailed")),
-                        log: (line) => console.warn(line),
-                      })
-                    }
-                    style={[styles.row, row.active && styles.rowActive]}
-                  >
-                    <View style={styles.rowText}>
-                      <Text style={styles.name} numberOfLines={1}>
-                        {row.label}
-                      </Text>
-                      <Text style={styles.subtitle} numberOfLines={1}>
-                        {row.subtitle}
-                      </Text>
-                    </View>
-                    <View style={styles.rowEnd}>
-                      {row.active && (
-                        <Text style={styles.current}>{t(language, "machines.current")}</Text>
-                      )}
-                      <View style={styles.onlineGroup}>
-                        <View style={[styles.dot, { backgroundColor: ONLINE_COLOR[row.online] }]} />
-                        <Text style={styles.onlineText}>{t(language, ONLINE_KEY[row.online])}</Text>
-                      </View>
-                    </View>
-                  </Pressable>
-                ),
-              )}
-            {addMachineRowVisible(PLATFORM) && (
+    <Sheet visible={visible} onClose={onClose} title={t(language, "machines.title")}>
+      <ScrollView style={styles.scroll} contentContainerStyle={styles.list}>
+        {PLATFORM === "web" && (
+          <WebMachineRows
+            visible={visible}
+            selfLabel={self !== undefined ? machineLabel(self.record) : ""}
+            selfName={self?.record.name}
+            discovered={discovered}
+          />
+        )}
+        {PLATFORM !== "web" &&
+          rows.map((row) =>
+            row.kind === "found" ? (
               <Pressable
+                key={`found:${row.joinText}`}
                 accessibilityRole="button"
                 onPress={() => {
                   onClose();
-                  gate.navigate(() => router.push("/pair"));
+                  openJoinWithName(gate, row.joinText, () => router.push("/pair"));
                 }}
                 style={styles.row}
               >
-                <Text style={styles.name} numberOfLines={1}>
-                  {t(language, "machines.add")}
-                </Text>
+                <View style={styles.rowText}>
+                  <Text style={styles.name} numberOfLines={1}>
+                    {row.label}
+                  </Text>
+                  <Text style={styles.subtitle} numberOfLines={1}>
+                    {row.subtitle}
+                  </Text>
+                </View>
+                <View style={styles.rowEnd}>
+                  <Text style={styles.current}>{t(language, "machines.foundAdd")}</Text>
+                </View>
               </Pressable>
-            )}
-          </ScrollView>
-        </Pressable>
-      </Pressable>
-    </DirModal>
+            ) : (
+              <Pressable
+                key={row.id}
+                accessibilityRole="button"
+                accessibilityState={{ selected: row.active }}
+                onPress={() =>
+                  tapSwitcherRow(row, {
+                    switchTo: sessions.switchTo,
+                    close: onClose,
+                    notice: () => dialogs.notice(t(language, "machines.openFailed")),
+                    log: (line) => console.warn(line),
+                  })
+                }
+                style={[styles.row, row.active && styles.rowActive]}
+              >
+                <View style={styles.rowText}>
+                  <Text style={styles.name} numberOfLines={1}>
+                    {row.label}
+                  </Text>
+                  <Text style={styles.subtitle} numberOfLines={1}>
+                    {row.subtitle}
+                  </Text>
+                </View>
+                <View style={styles.rowEnd}>
+                  {row.active && (
+                    <Text style={styles.current}>{t(language, "machines.current")}</Text>
+                  )}
+                  <View style={styles.onlineGroup}>
+                    <View style={[styles.dot, { backgroundColor: ONLINE_COLOR[row.online] }]} />
+                    <Text style={styles.onlineText}>{t(language, ONLINE_KEY[row.online])}</Text>
+                  </View>
+                </View>
+              </Pressable>
+            ),
+          )}
+        {addMachineRowVisible(PLATFORM) && (
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => {
+              onClose();
+              gate.navigate(() => router.push("/pair"));
+            }}
+            style={styles.row}
+          >
+            <Text style={styles.name} numberOfLines={1}>
+              {t(language, "machines.add")}
+            </Text>
+          </Pressable>
+        )}
+      </ScrollView>
+    </Sheet>
   );
 }
 
@@ -515,30 +503,6 @@ export function MachineSwitcherButton(props: { variant: "pill" | "brand" | "rail
 }
 
 const styles = StyleSheet.create({
-  backdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.55)", justifyContent: "flex-end" },
-  sheet: {
-    maxHeight: "80%",
-    backgroundColor: theme.colors.ground,
-    borderTopStartRadius: theme.radius.sheet,
-    borderTopEndRadius: theme.radius.sheet,
-    borderTopWidth: 1,
-    borderColor: theme.colors.border,
-    paddingBottom: theme.spacing.lg,
-  },
-  grabber: {
-    width: 40,
-    height: 5,
-    alignSelf: "center",
-    marginTop: 8,
-    borderRadius: 3,
-    backgroundColor: theme.colors.handle,
-  },
-  title: {
-    ...theme.type.headerTitle,
-    color: theme.colors.text,
-    paddingHorizontal: 16,
-    paddingTop: 12,
-  },
   scroll: { flexGrow: 0 },
   list: { padding: 16, gap: 8 },
   row: {
