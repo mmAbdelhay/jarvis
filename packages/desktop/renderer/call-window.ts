@@ -5,6 +5,12 @@ import type { RendererApi } from "../src/ipc.js";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
 import { EXT_CHANNEL_ID, EXT_CHANNEL_LABEL } from "../src/call-ext.js";
 import { type CallAudio, type LevelState, meterBars, nextLevel, SILENT } from "./call-audio.js";
+import {
+  type BackgroundController,
+  type BackgroundEngine,
+  browserBackgroundEngine,
+  createBackgroundController,
+} from "./call-background.js";
 import { type CallExtras, createCallExtras } from "./call-extras.js";
 import { hasOpenModal } from "./collab-modal.js";
 import { icon, type IconName } from "./collab-icons.js";
@@ -70,6 +76,8 @@ export type CallWindow = {
   /** Places a call; call it from a click handler. */
   start(logins: string[], kind: CallKind): Promise<void>;
   /** Accept or Decline pressed on an incoming call's native notification (beta 5): the same
+  /** Camera background effects (call-background.ts); the real one where the window supports it. */
+  background?: BackgroundEngine | null;
    *  as the toast's buttons, for a call that is still ringing here. */
   answer(call: string, action: "accept" | "decline"): void;
   dispose(): void;
@@ -291,6 +299,36 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
   function isMuted(key: string): boolean {
     if (key === SELF) return !mic;
     const v = active !== undefined ? views.get(active.call) : undefined;
+  // Camera background (call-background.ts): the processed track, when an effect is on, is what
+  // goes to the peers and to my own tile; the raw camTrack stays for constraints and stop.
+  const bgEngine = deps.background === undefined ? browserBackgroundEngine() : deps.background;
+  const bg: BackgroundController | undefined =
+    bgEngine === undefined || bgEngine === null
+      ? undefined
+      : createBackgroundController({
+          engine: bgEngine,
+          strings: X.bg,
+          raw: () => camTrack,
+          render: () => render(),
+          notice: (text) => setError(text),
+          onTrack: () => {
+            if (screenTrack === undefined) sendVideo(outgoingCam() ?? null);
+            selfView();
+          },
+        });
+  /** What the peers get of my camera: the processed track while an effect is on. */
+  function outgoingCam(): MediaStreamTrack | undefined {
+    return bg?.track() ?? camTrack;
+  }
+  function selfView(): void {
+    const t = bg?.track();
+    localVideo.srcObject =
+      t !== undefined && typeof MediaStream !== "undefined"
+        ? new MediaStream([t])
+        : (local ?? null);
+    play(localVideo);
+  }
+
     return v?.media[key]?.mic === false;
   }
 
@@ -517,6 +555,7 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
     stopHeartbeat();
     for (const p of peers.values()) closePeer(p);
     peers.clear();
+    if (camTrack !== undefined) void bg?.attach();
     stopStream(local);
     camTrack?.stop();
     screenTrack?.stop();
@@ -594,6 +633,8 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
     const queued = p.pendingIce;
     p.pendingIce = [];
     for (const c of queued) await p.pc.addIceCandidate(c);
+    presenter.callEnded();
+    bg?.detach();
   }
 
   function onPair(e: Extract<CallEvent, { type: "pair" }>): void {
@@ -672,7 +713,7 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
     if (e.offerer) {
       const streams = local !== undefined ? [local] : [];
       const audio = local?.getAudioTracks()[0];
-      const video = screenTrack ?? camTrack;
+      const video = screenTrack ?? outgoingCam();
       pc.addTransceiver(audio ?? "audio", { direction: "sendrecv", streams });
       pc.addTransceiver(video ?? "video", { direction: "sendrecv", streams });
       p.chain = p.chain
@@ -690,7 +731,7 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
     await p.pc.setRemoteDescription({ type: "offer", sdp });
     p.remoteSet = true;
     const audio = local?.getAudioTracks()[0];
-    const video = screenTrack ?? camTrack;
+    const video = screenTrack ?? outgoingCam();
     for (const t of p.pc.getTransceivers()) {
       const kind = t.receiver.track.kind;
       t.direction = "sendrecv";
@@ -821,7 +862,7 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
     if (screenTrack === undefined) return;
     screenTrack.stop();
     screenTrack = undefined;
-    sendVideo(camTrack ?? null);
+    sendVideo(outgoingCam() ?? null);
     sendState();
     render();
   }
@@ -853,6 +894,8 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
     picker = undefined;
     render();
     if (active === undefined) return;
+      bg?.detach();
+      selfView();
     let ok = false;
     try {
       ok = await api.callPickScreen({ id });
@@ -872,6 +915,7 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
       return;
     }
     if (active === undefined) {
+    void bg?.attach();
       track.stop();
       return;
     }
@@ -1111,7 +1155,7 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
     const tiles: HTMLElement[] = [];
     const me = v?.self ?? "";
     tiles.push(
-      tile(me, localVideo, T.you, {
+      tile(me, localVideo, bg?.tag() === undefined ? T.you : `${T.you} · ${bg.tag()}`, {
         showVideo: cam,
         notes: [],
         muted: !mic,
@@ -1265,6 +1309,7 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
         setConfirming(false);
         for (const v of elsewhere()) void api.callHangup({ call: v.call }).catch(noop);
       }
+      ...(bg !== undefined && cam ? [bg.button()] : []),
       return;
     }
     if (!minimized) return;
@@ -1510,3 +1555,6 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
     },
   };
 }
+    const target = e.target as Element | null;
+    if (bg?.open() && target?.closest?.(".call-bgwrap") === null) bg.close();
+      bg?.dispose();

@@ -3813,6 +3813,33 @@ export const MESSAGES = {
           ? "انقر مرتين للعودة إلى المكالمة الكاملة"
           : "Double-click to go back to the full call",
         nobody: ar ? "لا أحد يتحدث" : "Nobody is talking",
+      bg: {
+        button: ar ? "الخلفية" : "Background",
+        menu: ar ? "خلفية الكاميرا" : "Camera background",
+        none: ar ? "بدون" : "None",
+        blur: ar ? "تمويه" : "Blur",
+        scenes: {
+          office: ar ? "مكتب" : "Office",
+          plants: ar ? "نباتات" : "Plants",
+          night: ar ? "ليل" : "Night",
+          wood: ar ? "خشب" : "Wood",
+          dusk: ar ? "غروب" : "Dusk",
+        },
+        addImage: ar ? "＋ صورة" : "＋ Image",
+        yourImage: ar ? "صورتك" : "Your image",
+        tag: (name: string): string => (ar ? `خلفية ${name}` : `${name} background`),
+        note: ar
+          ? "تعمل على جهازك؛ الطرف الآخر يستلم الفيديو النهائي فقط. معاينة قبل التطبيق."
+          : "Runs on your computer; the other side only gets the finished video. A preview before you join.",
+        preview: ar ? "معاينة الكاميرا مع الخلفية" : "Camera preview with the background",
+        apply: ar ? "تطبيق" : "Apply",
+        cancel: ar ? "إلغاء" : "Cancel",
+        failed: ar
+          ? "تعذّر تشغيل مؤثرات الخلفية على هذا الجهاز؛ تظهر الكاميرا كما هي."
+          : "Background effects can't run on this computer; your camera is shown as it is.",
+        imageFailed: ar ? "تعذّر استخدام تلك الصورة." : "That image couldn't be used.",
+        needCamera: ar ? "شغّل الكاميرا لاختيار خلفية" : "Turn the camera on to choose a background",
+      },
       },
     };
   },
