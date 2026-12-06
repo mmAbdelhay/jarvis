@@ -306,6 +306,7 @@ describe("remote policy", () => {
       "call:start",
       "call:state",
       "call:status",
+      "call:translate",
     ]);
     for (const c of calls) expect(isRemoteAllowed(c)).toBe(true);
     // The Electron host's media arm and screen picker never are.

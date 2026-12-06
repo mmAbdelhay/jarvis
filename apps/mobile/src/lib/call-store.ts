@@ -27,6 +27,19 @@ import type {
   MediaState,
   MemberStatus,
 } from "@jarvis/core";
+import {
+  type CaptionsController,
+  createCaptionsController,
+  type KeyValueStore,
+  type Recognizer,
+  type TranslateAsk,
+} from "./call-captions";
+import {
+  type CallExtrasStore,
+  createCallExtrasStore,
+  type ExtChannel,
+  SELF_KEY,
+} from "./call-extras-store";
 import { type AppStateLike, clean, parseContacts } from "./collab-store";
 import type { MessageKey } from "./i18n";
 import type { RpcClient } from "./rpc-client";
@@ -44,6 +57,8 @@ export type RtcTrack = {
   enabled: boolean;
   stop(): void;
   applyConstraints?(constraints: VideoQuality): Promise<void>;
+  /** The camera's front/back flip (react-native-webrtc's track._switchCamera). */
+  _switchCamera?(): void;
 };
 
 export type RtcStream = {
@@ -72,6 +87,10 @@ export type RtcPeer = {
   setRemote(type: "offer" | "answer", sdp: string): Promise<void>;
   addIce(candidate: IceCandidate): Promise<void>;
   close(): void;
+  /** The negotiated call-extras data channel (reactions, hand, captions); absent in a fake. */
+  openExt?(): ExtChannel | undefined;
+  /** My own microphone's level 0-1 from the connection's stats, when the platform reports it. */
+  localAudioLevel?(): Promise<number | undefined>;
   onIce(fn: (candidate: IceCandidate) => void): void;
   onTrack(fn: (track: RtcTrack, stream: RtcStream | undefined) => void): void;
   onState(fn: (state: string) => void): void;
@@ -114,6 +133,8 @@ export type CallView = {
   status: Record<string, MemberStatus>;
   phase: "ringing" | "connected" | "ended";
   owner?: string;
+  /** Which kind of device holds the call ("In a call ... on your laptop"). */
+  device?: "desktop" | "phone";
   startedAt: number;
   media: Record<string, MediaState>;
 };
@@ -148,6 +169,12 @@ export type CallEvent =
       signal: DeviceSignal;
     }
   | { type: "ended"; call: string; reason: CallEndReason }
+  /** The call moved to my other device: the device holding `owner` lets go (no hang-up). */
+  | { type: "moved"; call: string; owner: string; to: "desktop" | "phone" }
+  /** The move to the device holding `owner` failed; the old device keeps the call. */
+  | { type: "handoff-failed"; call: string; owner: string }
+  /** My other device asks this one to take the call. */
+  | { type: "move-request"; call: string; to: "desktop" | "phone" }
   | { type: "history" };
 
 export type CallHistoryRow = {
@@ -240,11 +267,28 @@ export const MAX_ICE = 64;
 const MAX_SDP_BYTES = 64 * 1024;
 const MAX_ICE_BYTES = 2 * 1024;
 const MAX_BUFFERED = 64;
+/** A handoff to this phone is given up after this long (the laptop's own limit is 15 s). */
+const HANDOFF_WAIT_MS = 14_000;
+
+type HandoffResult = {
+  call: string;
+  owner: string;
+  kind: CallKind;
+  media: { mic: boolean; cam: boolean };
+};
+function parseHandoffResult(v: unknown): HandoffResult | undefined {
+  if (!isRecord(v) || v.ok !== true || !isCallId(v.call) || !isCallId(v.owner)) return undefined;
+  if (v.kind !== "audio" && v.kind !== "video") return undefined;
+  const m = parseMedia(v.media);
+  return m ? { call: v.call, owner: v.owner, kind: v.kind, media: { mic: m.mic, cam: m.cam } } : undefined;
+}
 const MAX_MEMBERS = 4;
 const MAX_ICE_SERVERS = 8;
 const MAX_URL_LENGTH = 512;
 export const HISTORY_SHOWN = 100;
 export const BANNER_MS = 5_000;
+/** How long after the app is left the system has to put the call into picture-in-picture. */
+export const PIP_GRACE_MS = 1_500;
 
 const CALL_ID_RE = /^[A-Za-z0-9_-]{22}$/;
 const LOGIN_RE = /^[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){0,38}$/;
@@ -329,6 +373,7 @@ export function parseCallView(v: unknown): CallView | undefined {
     members.push(m);
   }
   if (v.owner !== undefined && !isCallId(v.owner)) return undefined;
+  if (v.device !== undefined && v.device !== "desktop" && v.device !== "phone") return undefined;
   if (!isRecord(v.status) || !isRecord(v.media)) return undefined;
   const status: Record<string, MemberStatus> = Object.create(null);
   for (const m of members) {
@@ -353,6 +398,7 @@ export function parseCallView(v: unknown): CallView | undefined {
     status,
     phase: v.phase,
     ...(v.owner === undefined ? {} : { owner: v.owner }),
+    ...(v.device === undefined ? {} : { device: v.device }),
     startedAt: v.startedAt,
     media,
   };
@@ -468,6 +514,16 @@ export function parseCallEvent(v: unknown): CallEvent | undefined {
       if (!isCallId(v.call) || typeof v.reason !== "string" || !END_REASONS.has(v.reason))
         return undefined;
       return { type: "ended", call: v.call, reason: v.reason as CallEndReason };
+    case "moved":
+      if (!isCallId(v.call) || !isCallId(v.owner)) return undefined;
+      if (v.to !== "desktop" && v.to !== "phone") return undefined;
+      return { type: "moved", call: v.call, owner: v.owner, to: v.to };
+    case "handoff-failed":
+      if (!isCallId(v.call) || !isCallId(v.owner)) return undefined;
+      return { type: "handoff-failed", call: v.call, owner: v.owner };
+    case "move-request":
+      if (!isCallId(v.call) || (v.to !== "desktop" && v.to !== "phone")) return undefined;
+      return { type: "move-request", call: v.call, to: v.to };
     case "history":
       return { type: "history" };
     default:
@@ -558,7 +614,12 @@ export type IncomingCall = { call: string; kind: CallKind; caller: string; other
 export type CallContact = { login: string; displayLogin: string; name?: string };
 
 /** A live call another of the user's devices holds (or a crashed one left behind). */
-export type ElsewhereCall = { call: string; members: string[] };
+export type ElsewhereCall = {
+  call: string;
+  members: string[];
+  /** Which kind of device holds it, when the laptop said. */
+  device?: "desktop" | "phone";
+};
 
 export type CallScreenState = {
   phase: "idle" | "loading" | "ready";
@@ -587,9 +648,19 @@ export type CallStore = {
   hangup(): void;
   /** Hangs up a call held by another device. */
   hangupCall(call: string): Promise<void>;
+  /** "Join here": takes a live call my laptop holds over to this phone (call-handoff). */
+  moveHere(call: string): Promise<void>;
+  /** "Move to laptop": asks the laptop to take the live call back. */
+  moveToLaptop(): void;
   toggleMic(): void;
   toggleCam(): Promise<void>;
+  /** Front/back camera. */
+  flipCamera(): void;
   toggleScreen(): Promise<void>;
+  /** Reactions, raised hands and caption lines of the live call (call-extras-store.ts). */
+  extras: CallExtrasStore;
+  /** Captions: my own on-device recognizer and the translation of others' (call-captions.ts). */
+  captions: CaptionsController;
   setDnd(on: boolean): Promise<void>;
 };
 
@@ -624,6 +695,19 @@ export function createCallStore(deps: {
   onCallConfirmed?: () => void;
   /** Registers a hook run right before the phone locks itself (returns unsubscribe). */
   onBeforeLock?: (fn: () => void) => () => void;
+  /** On-device speech recognition for my own captions (call-speech.ts); captions can only be read without it. */
+  recognizer?: Recognizer;
+  /** Where the caption settings are kept (this phone only). */
+  captionStore?: KeyValueStore;
+  /** Someone raised a hand: chime or vibrate. */
+  onHandRaised?: (login: string) => void;
+  /** Android picture-in-picture (call-pip.ts): keeps a live call up while the app is left. */
+  pip?: {
+    available(): boolean;
+    arm(on: boolean): void;
+    isInPip(): boolean;
+    onChange(fn: (inPip: boolean) => void): () => void;
+  };
 }): CallStore {
   const { client, media } = deps;
   const startTimer = deps.setTimeout ?? ((fn, ms) => setTimeout(fn, ms));
@@ -656,6 +740,55 @@ export function createCallStore(deps: {
   let unsubscribeState: (() => void) | undefined;
   let appStateSub: { remove(): void } | undefined;
   let unsubscribeBeforeLock: (() => void) | undefined;
+  let pipGrace: unknown;
+  let pipUnsub: (() => void) | undefined;
+  let lastAppState = "active";
+  let speechTimer: unknown;
+  const noRecognizer: Recognizer = {
+    start: async (_l, on) => on.error("unavailable"),
+    stop: noop,
+  };
+  const ask: TranslateAsk = async (input) => {
+    const r = await client.call("call:translate", [input], { whenNotOpen: "reject" });
+    const v = r.ok ? (r.value as { ok?: unknown; text?: unknown } | null) : null;
+    return v !== null && v.ok === true && typeof v.text === "string"
+      ? { ok: true, text: v.text }
+      : { ok: false };
+  };
+  const captions: CaptionsController = createCaptionsController({
+    recognizer: deps.recognizer ?? noRecognizer,
+    store: deps.captionStore ?? { read: async () => undefined, write: async () => {} },
+    ask,
+    send: (m) => extras.sendCaption(m),
+    micOn: () => mic,
+  });
+  const extras: CallExtrasStore = createCallExtrasStore({
+    onHandRaised: (l) => deps.onHandRaised?.(l),
+    onCaption: (l, seg) => captions.onCaption(l, seg),
+  });
+  /** While my hand is up and my mic is on, my own level lowers it after sustained speech. */
+  function syncSpeechWatch(): void {
+    const want = active !== undefined && mic && extras.get().hands.includes(SELF_KEY);
+    if (want === (speechTimer !== undefined)) return;
+    if (!want) {
+      stopTimer(speechTimer);
+      speechTimer = undefined;
+      return;
+    }
+    const tick = (): void => {
+      const pc = [...peers.values()][0]?.pc;
+      void (pc?.localAudioLevel?.() ?? Promise.resolve(undefined))
+        .then((lvl) => {
+          if (lvl !== undefined) extras.speech(lvl > 0.05);
+        })
+        .catch(noop)
+        .finally(() => {
+          if (speechTimer !== undefined) speechTimer = startTimer(tick, 250);
+        });
+    };
+    speechTimer = startTimer(tick, 250);
+  }
+  extras.subscribe(syncSpeechWatch);
   let state = snapshot();
 
   function snapshot(): CallScreenState {
@@ -679,7 +812,11 @@ export function createCallStore(deps: {
     if (pending === 0) {
       for (const v of views.values()) {
         if (v.phase === "ended" || v.owner === undefined || v.owner === active?.owner) continue;
-        elsewhere.push({ call: v.call, members: v.members.filter((m) => m !== v.self) });
+        elsewhere.push({
+          call: v.call,
+          members: v.members.filter((m) => m !== v.self),
+          ...(v.device === undefined ? {} : { device: v.device }),
+        });
       }
     }
     let activeView: ActiveCall | undefined;
@@ -953,6 +1090,79 @@ export function createCallStore(deps: {
     }, noop);
   }
 
+  // ---- moving a call between my own devices (core/collab/call-handoff.ts) ----
+  // Same flow as the laptop window: ask the laptop (call:handoff), open media, join with the
+  // candidate token, report done once every leg is connected; the laptop falls back after 15 s.
+
+  let handoff: { call: string; expect: number; timer: unknown } | undefined;
+
+  function finishHandoff(ok: boolean): void {
+    const h = handoff;
+    if (h === undefined) return;
+    stopTimer(h.timer);
+    handoff = undefined;
+    void call("call:handoffDone", { call: h.call, ok }).catch(noop);
+  }
+
+  function checkHandoff(): void {
+    const h = handoff;
+    if (h === undefined || active?.call !== h.call) return;
+    const all = [...peers.values()];
+    if (all.length >= h.expect && all.every((p) => p.state === "connected")) finishHandoff(true);
+  }
+
+  async function moveHere(callId: string): Promise<void> {
+    const v = views.get(callId);
+    if (v === undefined || active !== undefined || pending > 0) return;
+    pending++;
+    error = undefined;
+    emit();
+    let stream: RtcStream | undefined;
+    try {
+      const r = await call("call:handoff", { call: callId });
+      const parsed = r.ok ? parseHandoffResult(r.value) : undefined;
+      if (parsed === undefined) {
+        buffered = [];
+        error = "call.err.handoff";
+        return;
+      }
+      stream = await openMedia(true, parsed.media.cam);
+      if (stream === undefined || !visible) {
+        stopStream(stream);
+        buffered = [];
+        void call("call:handoffDone", { call: callId, ok: false }).catch(noop);
+        return;
+      }
+      handoff = {
+        call: callId,
+        expect: v.members.filter((m) => m !== v.self && v.status[m] === "joined").length,
+        timer: startTimer(() => {
+          if (handoff?.call !== callId) return;
+          finishHandoff(false);
+          if (active?.call === callId) {
+            teardown();
+            error = "call.err.handoff";
+            emit();
+          }
+        }, HANDOFF_WAIT_MS),
+      };
+      join(parsed.call, parsed.owner, parsed.kind, stream);
+      if (!parsed.media.mic) {
+        const t = local?.getAudioTracks()[0];
+        if (t !== undefined) {
+          t.enabled = false;
+          mic = false;
+          sendState();
+        }
+      }
+      checkHandoff();
+    } finally {
+      pending--;
+      if (pending === 0) buffered = [];
+      emit();
+    }
+  }
+
   function join(callId: string, owner: string, kind: CallKind, stream: RtcStream): void {
     local = stream;
     camTrack = stream.getVideoTracks()[0];
@@ -962,6 +1172,7 @@ export function createCallStore(deps: {
     // Hang-ups and signals still reach a backgrounded screen share.
     client.pinSubscription?.("call:event", true);
     deps.onCallActive?.(true);
+    deps.pip?.arm(true);
     const held = buffered;
     buffered = [];
     for (const e of held) onEvent(e);
@@ -999,6 +1210,7 @@ export function createCallStore(deps: {
 
   function closePeer(p: Peer): void {
     p.closing = true;
+    extras.detach(p.with);
     try {
       p.pc.close();
     } catch {
@@ -1016,6 +1228,11 @@ export function createCallStore(deps: {
     }
     for (const p of peers.values()) closePeer(p);
     peers.clear();
+    extras.reset();
+    captions.reset();
+    deps.pip?.arm(false);
+    if (pipGrace !== undefined) stopTimer(pipGrace);
+    pipGrace = undefined;
     stopStream(local);
     camTrack?.stop();
     screenTrack?.stop();
@@ -1087,6 +1304,8 @@ export function createCallStore(deps: {
       closing: false,
     };
     peers.set(e.with, p);
+    const ext = pc.openExt?.();
+    if (ext !== undefined) extras.attach(e.with, ext);
     pc.onIce((c) => {
       if (peers.get(p.with) !== p || c.candidate === "" || p.sentIce >= MAX_ICE) return;
       p.sentIce++;
@@ -1109,6 +1328,7 @@ export function createCallStore(deps: {
       } else if (s === "connected") {
         p.state = "connected";
         emit();
+        checkHandoff();
       }
     });
     setQuality(Math.max(e.peers, peers.size));
@@ -1209,6 +1429,28 @@ export function createCallStore(deps: {
         }
         emit();
         return;
+      case "moved":
+        // The laptop now holds the call: let go of the legs without hanging up.
+        if (active !== undefined && e.owner === active.owner) {
+          handoff = undefined;
+          teardown();
+          showBanner("call.moved.laptop");
+          emit();
+        }
+        return;
+      case "handoff-failed":
+        if (active !== undefined && e.owner === active.owner) {
+          if (handoff !== undefined) stopTimer(handoff.timer);
+          handoff = undefined;
+          teardown();
+          error = "call.err.handoff";
+          emit();
+        }
+        return;
+      case "move-request":
+        // The laptop asks this phone to take the call: the banner already offers "Join here".
+        if (e.to === "phone") loadAll(true);
+        return;
       case "history":
         refreshHistory();
         return;
@@ -1216,7 +1458,10 @@ export function createCallStore(deps: {
   }
 
   function onAppState(next: string): void {
+    lastAppState = next;
     if (next === "active") {
+      if (pipGrace !== undefined) stopTimer(pipGrace);
+      pipGrace = undefined;
       attach();
       return;
     }
@@ -1226,6 +1471,18 @@ export function createCallStore(deps: {
     // service, and on iOS the call's audio session (UIBackgroundModes audio) while the
     // broadcast extension runs, keep the app alive.
     if (screenTrack !== undefined) return;
+    // Picture-in-picture: leaving the app during a call shrinks it to a floating window instead.
+    // The system enters it just after the app pauses, so ask again a moment later.
+    if (active !== undefined && deps.pip?.available() === true) {
+      if (pipGrace !== undefined) stopTimer(pipGrace);
+      pipGrace = startTimer(() => {
+        pipGrace = undefined;
+        if (deps.pip?.isInPip() === true) return;
+        hangup();
+        detach();
+      }, PIP_GRACE_MS);
+      return;
+    }
     // Otherwise no background calling in v1: the OS would suspend the media and the bridge.
     hangup();
     detach();
@@ -1245,6 +1502,13 @@ export function createCallStore(deps: {
       phase = "loading";
       emit();
       appStateSub = deps.appState?.addEventListener("change", onAppState);
+      // The floating window was closed (not expanded): the call goes with it.
+      pipUnsub = deps.pip?.onChange((inPip) => {
+        if (!inPip && lastAppState === "background" && active !== undefined) {
+          hangup();
+          detach();
+        }
+      });
       // A lock would cut the bridge: hang up first, while the laptop can still hear it.
       unsubscribeBeforeLock = deps.onBeforeLock?.(hangup);
       attach();
@@ -1256,6 +1520,8 @@ export function createCallStore(deps: {
       visible = false;
       appStateSub?.remove();
       appStateSub = undefined;
+      pipUnsub?.();
+      pipUnsub = undefined;
       unsubscribeBeforeLock?.();
       unsubscribeBeforeLock = undefined;
       if (bannerTimer !== undefined) stopTimer(bannerTimer);
@@ -1291,6 +1557,13 @@ export function createCallStore(deps: {
       if (!r.ok) setError("call.err.bad-state");
     },
     hangup,
+    moveHere,
+    moveToLaptop() {
+      if (active === undefined) return;
+      void call("call:moveRequest", { call: active.call }).then((r) => {
+        if (r.ok) showBanner("call.moved.asked");
+      }, noop);
+    },
     async hangupCall(callId) {
       if (!isCallId(callId) || callId === active?.call) return;
       const r = await call("call:hangup", { call: callId });
@@ -1301,9 +1574,15 @@ export function createCallStore(deps: {
       if (t === undefined) return;
       mic = !mic;
       t.enabled = mic;
+      captions.micChanged(mic);
       sendState();
       emit();
     },
+    flipCamera() {
+      camTrack?._switchCamera?.();
+    },
+    extras,
+    captions,
     async toggleCam() {
       if (active === undefined) return;
       if (cam && camTrack !== undefined) {

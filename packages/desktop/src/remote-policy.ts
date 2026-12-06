@@ -385,6 +385,8 @@ export const CHANNEL_POLICY = {
   "call:moveRequest": "remote",
   "call:status": "remote",
   "call:setDnd": "remote",
+  // Phone captions: one final caption translated by this laptop's Claude (narrow, capped, rate-limited).
+  "call:translate": "remote",
   // The Electron host's own media gate and screen picker: never a phone's.
   "call:armMedia": "desktop-only",
   "call:screenSources": "desktop-only",
@@ -731,6 +733,7 @@ export const REMOTE_EFFECT = {
   "call:decline": "mutate",
   "call:hangup": "mutate",
   "call:setDnd": "mutate",
+  "call:translate": "input",
   "call:signal": "input",
   "call:state": "input",
   "call:handoff": "mutate",

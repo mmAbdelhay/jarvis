@@ -1429,6 +1429,8 @@ export type RendererApi = {
   callMoveRequest(input: { call: string }): Promise<CallOk>;
   callStatus(): Promise<CallStatus>;
   callSetDnd(input: { on: boolean }): Promise<CallStatus>;
+  /** A phone asks this laptop to translate one final caption (call-translate.ts). */
+  callTranslate(input: { text: string; from: string; to: string }): Promise<TranslateResult>;
   /** Desktop-only: arms the camera/microphone for getUserMedia; called from a
    *  click. False when the OS refused access. */
   callArmMedia(kinds: MediaKinds): Promise<boolean>;

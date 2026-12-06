@@ -4227,3 +4227,20 @@ describe("terminal:split / terminal:closePane from another device", () => {
     expect(deps.terminalLayout.announce).not.toHaveBeenCalled();
   });
 });
+
+describe("call:translate (a phone's captions)", () => {
+  it("answers unavailable without a translator and forwards the input to one", async () => {
+    const none = createDispatchTable(fakeDeps({}));
+    expect(await call(none, "call:translate", { text: "x", from: "ar", to: "en" })).toEqual({
+      ok: false,
+      reason: "unavailable",
+    });
+    const translate = vi.fn(async () => ({ ok: true, text: "hello" }));
+    const table = createDispatchTable(fakeDeps({ captionTranslate: translate }));
+    expect(await call(table, "call:translate", { text: "x", from: "ar", to: "en" })).toEqual({
+      ok: true,
+      text: "hello",
+    });
+    expect(translate).toHaveBeenCalledWith({ text: "x", from: "ar", to: "en" });
+  });
+});

@@ -16,3 +16,4 @@ export * from "./collab-signal.js";
 export * from "./attach-upload.js";
 export * from "./claude-view.js";
 export * from "./release.js";
+export * from "./call-ext.js";

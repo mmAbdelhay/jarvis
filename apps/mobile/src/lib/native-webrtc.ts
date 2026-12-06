@@ -8,6 +8,8 @@ import type {
   MediaStreamTrack as RnMediaStreamTrack,
   RTCPeerConnection as RnPeerConnection,
 } from "react-native-webrtc";
+import { EXT_CHANNEL_ID, EXT_CHANNEL_LABEL } from "@jarvis/wire";
+import type { ExtChannel } from "./call-extras-store";
 import {
   type CallMedia,
   type RtcPeer,
@@ -75,6 +77,51 @@ function wrapPeer(pc: RnPeerConnection): RtcPeer {
         sdpMLineIndex: c.sdpMLineIndex,
       }),
     close: () => pc.close(),
+    openExt() {
+      // Negotiated with a fixed id on both sides, so it is in the first offer (no renegotiation);
+      // a peer that never creates it leaves it closed, which only silences the extras.
+      try {
+        const dc = pc.createDataChannel(EXT_CHANNEL_LABEL, {
+          negotiated: true,
+          id: EXT_CHANNEL_ID,
+        }) as unknown as {
+          readyState: string;
+          send(text: string): void;
+          close(): void;
+        };
+        const channel: ExtChannel = {
+          get open() {
+            return dc.readyState === "open";
+          },
+          send: (text) => dc.send(text),
+          onMessage: (fn) => on<{ data: unknown }>(dc, "message", (e) => fn(e.data)),
+          onOpen: (fn) => on(dc, "open", () => fn()),
+          close: () => dc.close(),
+        };
+        return channel;
+      } catch {
+        return undefined;
+      }
+    },
+    async localAudioLevel() {
+      try {
+        const report = (await pc.getStats()) as unknown as {
+          forEach(cb: (stat: { type?: string; kind?: string; audioLevel?: number }) => void): void;
+        };
+        let level: number | undefined;
+        report.forEach((stat) => {
+          if (
+            stat.type === "media-source" &&
+            stat.kind === "audio" &&
+            typeof stat.audioLevel === "number"
+          )
+            level = stat.audioLevel;
+        });
+        return level;
+      } catch {
+        return undefined;
+      }
+    },
     onIce(fn) {
       on<IceEvent>(pc, "icecandidate", (e) => {
         const c = e.candidate;

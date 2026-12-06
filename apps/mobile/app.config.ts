@@ -200,6 +200,7 @@ const config: ExpoConfig = {
     ["./plugins/ios-screen-share.cjs", { enabled: IOS_SCREEN_SHARE }],
     // Android screen share: react-native-webrtc's media-projection foreground service.
     "./plugins/android-screen-share.cjs",
+    "./plugins/android-call-pip.cjs",
   ],
   extra: {
     router: {

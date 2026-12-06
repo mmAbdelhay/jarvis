@@ -376,6 +376,7 @@ function stubJarvis(overrides: Partial<RendererApi>): RendererApi {
     callCaptionModelCancel: vi.fn(),
     callCaptionModelDelete: vi.fn(),
     callTranslateCaption: vi.fn(),
+    callTranslate: vi.fn(),
     onCallCaptionModel: vi.fn(),
     onCall: vi.fn(),
     statusGet: vi.fn(async () => ({
