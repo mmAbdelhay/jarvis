@@ -3,6 +3,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Icon } from "@/components/Icon";
 import type { IconName } from "@/lib/icon-paths";
 import { t, type Language, type MessageKey } from "@/lib/i18n";
+import { PHONE_BAR_ORDER, TAB_ICONS } from "@/lib/tab-model";
 import { theme } from "@/lib/theme";
 
 /** The parts of the navigator's tab-bar props this bar uses. */
@@ -13,34 +14,31 @@ export type TabBarInput = {
 
 type Slot =
   | { kind: "tab"; route: string; label: MessageKey; icon: IconName; badge?: string }
-  | { kind: "talk"; route: string }
-  | { kind: "link"; label: MessageKey; icon: IconName; onPress(): void };
+  | { kind: "talk"; route: string };
 
 /**
- * The phone's bottom bar: Home, People (with the inbox badge), Sessions, a
- * raised Talk button in the middle (the Voice tab), Workspace, and Changes —
- * which is a screen of its own above the tabs, so it is a link rather than a
- * tab.
+ * The phone's bottom bar (beta 6): Home · People (with the inbox badge) · the raised Talk
+ * button (the Voice tab) · Sessions · Workspace — four tabs, two on each side, so the mic is
+ * exactly centred. Changes lives inside Workspace ([Files | Changes]). The row follows the
+ * layout direction, so it mirrors in RTL with the mic still in the middle.
  */
 export function PhoneTabBar(
-  props: TabBarInput & { language: Language; peopleBadge: string | undefined; onChanges(): void },
+  props: TabBarInput & { language: Language; peopleBadge: string | undefined },
 ) {
   const insets = useSafeAreaInsets();
   const current = props.state.routes[props.state.index]?.name;
-  const slots: Slot[] = [
-    { kind: "tab", route: "dashboard", label: "nav.dashboard", icon: "home" },
-    {
+  const slots: Slot[] = PHONE_BAR_ORDER.map((route): Slot => {
+    if (route === "voice") return { kind: "talk", route };
+    return {
       kind: "tab",
-      route: "people",
-      label: "nav.people",
-      icon: "people",
-      ...(props.peopleBadge === undefined ? {} : { badge: props.peopleBadge }),
-    },
-    { kind: "tab", route: "sessions", label: "nav.sessions", icon: "sessions" },
-    { kind: "talk", route: "voice" },
-    { kind: "tab", route: "workspace", label: "nav.workspace", icon: "workspace" },
-    { kind: "link", label: "nav.changes", icon: "changes", onPress: props.onChanges },
-  ];
+      route,
+      label: `nav.${route}`,
+      icon: TAB_ICONS[route],
+      ...(route === "people" && props.peopleBadge !== undefined
+        ? { badge: props.peopleBadge }
+        : {}),
+    };
+  });
   return (
     <View style={[styles.bar, { paddingBottom: Math.max(insets.bottom, 26) }]}>
       {slots.map((slot) => {
@@ -60,21 +58,24 @@ export function PhoneTabBar(
             </View>
           );
         }
-        const active = slot.kind === "tab" && current === slot.route;
+        const active = current === slot.route;
         const color = active ? theme.colors.accent : theme.colors.textDim;
         return (
           <TouchableOpacity
             key={slot.label}
-            accessibilityRole={slot.kind === "tab" ? "tab" : "link"}
-            accessibilityState={{ selected: active }}
-            onPress={() =>
-              slot.kind === "tab" ? props.navigation.navigate(slot.route) : slot.onPress()
+            accessibilityRole="tab"
+            accessibilityLabel={
+              slot.badge === undefined
+                ? t(props.language, slot.label)
+                : `${t(props.language, slot.label)}, ${slot.badge}`
             }
+            accessibilityState={{ selected: active }}
+            onPress={() => props.navigation.navigate(slot.route)}
             style={styles.slot}
           >
             <View>
               <Icon name={slot.icon} size={22} color={color} />
-              {slot.kind === "tab" && slot.badge !== undefined ? (
+              {slot.badge !== undefined ? (
                 <View style={styles.badge}>
                   <Text style={styles.badgeText}>{slot.badge}</Text>
                 </View>

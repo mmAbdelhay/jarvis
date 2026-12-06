@@ -132,7 +132,23 @@ export default function WorkspaceScreen() {
   const sideContent = contentWidth(windowWidth, "rail");
   const filesAside = wide && workspaceShowsFilesAside(sideContent);
   const planDock = wide && workspaceShowsPlanDock(sideContent);
-  const params = useLocalSearchParams<{ tab?: string; pane?: string; project?: string }>();
+  const params = useLocalSearchParams<{
+    tab?: string;
+    pane?: string;
+    project?: string;
+    /** Beta 6: "changes" opens the Changes section (what /changes leads to on a phone). */
+    section?: string;
+    /** With section=changes: the session whose changes to show. */
+    session?: string;
+  }>();
+  const sectionParam = sessionRouteId(params.section);
+  const changesSession = sessionRouteId(params.session);
+  const [section, setSection] = useState<"files" | "changes">(
+    sectionParam === "changes" ? "changes" : "files",
+  );
+  useEffect(() => {
+    if (sectionParam === "changes" || sectionParam === "files") setSection(sectionParam);
+  }, [sectionParam]);
   const tabParam = sessionRouteId(params.tab);
   const paneParam = sessionRouteId(params.pane);
   const projectParam = sessionRouteId(params.project);
@@ -468,6 +484,7 @@ export default function WorkspaceScreen() {
         />
       }
     >
+      {!wide && <SectionSwitch section={section} language={language} onPick={setSection} />}
       <View style={styles.titleRow}>
         <Text style={styles.title}>{t(language, "workspace.title")}</Text>
         <TouchableOpacity
@@ -527,6 +544,18 @@ export default function WorkspaceScreen() {
       )}
     </ScrollView>
   );
+
+  // Phone: Changes is a section of Workspace (the bottom bar stays), [Files | Changes].
+  if (!wide && section === "changes") {
+    return (
+      <View style={styles.root}>
+        <View style={[styles.sectionTop, { paddingTop: insets.top + 12 }]}>
+          <SectionSwitch section={section} language={language} onPick={setSection} />
+        </View>
+        <ChangesScreen sessionId={changesSession} embedded />
+      </View>
+    );
+  }
 
   return (
     // One tree for both layouts: the inline content sits in the same slot
@@ -692,6 +721,34 @@ export default function WorkspaceScreen() {
           </View>
         )}
       </View>
+    </View>
+  );
+}
+
+/** Workspace's two sections on a phone: the project's files and tabs, or its git changes. */
+function SectionSwitch(props: {
+  section: "files" | "changes";
+  language: Language;
+  onPick(section: "files" | "changes"): void;
+}) {
+  const item = (value: "files" | "changes", label: string) => {
+    const on = props.section === value;
+    return (
+      <TouchableOpacity
+        key={value}
+        style={[styles.sectionBtn, on && styles.sectionOn]}
+        accessibilityRole="tab"
+        accessibilityState={{ selected: on }}
+        onPress={() => props.onPick(value)}
+      >
+        <Text style={[styles.sectionText, on && styles.sectionTextOn]}>{label}</Text>
+      </TouchableOpacity>
+    );
+  };
+  return (
+    <View style={styles.sectionBar} accessibilityRole="tablist">
+      {item("files", t(props.language, "workspace.sectionFiles"))}
+      {item("changes", t(props.language, "nav.changes"))}
     </View>
   );
 }
@@ -884,6 +941,25 @@ function ProjectSection(props: {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: theme.colors.background },
+  sectionTop: { paddingHorizontal: 16, paddingBottom: 8 },
+  sectionBar: {
+    flexDirection: "row",
+    gap: 4,
+    padding: 3,
+    borderRadius: 12,
+    backgroundColor: theme.colors.surfaceAlt,
+    marginBottom: 12,
+  },
+  sectionBtn: {
+    flex: 1,
+    minHeight: 44,
+    borderRadius: 9,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  sectionOn: { backgroundColor: theme.colors.selected },
+  sectionText: { color: theme.colors.textMuted, fontFamily: theme.font.semibold, fontSize: 14 },
+  sectionTextOn: { color: theme.colors.text },
   // The desktop's content measure; a phone is narrower than it anyway.
   column: { flex: 1, width: "100%", maxWidth: 1180, alignSelf: "center" },
   // The wide Workspace uses the whole content width: the tab strip, the

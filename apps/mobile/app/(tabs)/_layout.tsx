@@ -1,4 +1,4 @@
-import { Tabs, useRouter } from "expo-router";
+import { Tabs } from "expo-router";
 import { PhoneTabBar, type TabBarInput } from "@/components/PhoneTabBar";
 import { WideShell } from "@/components/WideShell";
 import { t } from "@/lib/i18n";
@@ -25,14 +25,8 @@ export default function TabLayout() {
 function TabsNavigator(props: { wide: boolean }) {
   const language = useLanguage();
   const badge = tabBadge(useInbox().count);
-  const router = useRouter();
   const phoneBar = (input: TabBarInput) => (
-    <PhoneTabBar
-      {...input}
-      language={language}
-      peopleBadge={badge}
-      onChanges={() => router.push("/changes")}
-    />
+    <PhoneTabBar {...input} language={language} peopleBadge={badge} />
   );
   return (
     <Tabs tabBar={props.wide ? noTabBar : phoneBar} screenOptions={{ headerShown: false }}>
