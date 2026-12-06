@@ -161,9 +161,10 @@ export const CHANNEL_POLICY = {
   // this window shows. Never run for a phone.
   "office:activity": "desktop-only",
   "office:viewing": "desktop-only",
-  // Presence statuses (beta 2): set on the laptop; the idle report is the app's own.
-  "status:get": "desktop-only",
-  "status:set": "desktop-only",
+  // Presence statuses (beta 2): a paired phone reads and sets the owner's own status (a paired
+  // device is the owner; status:set is audited). The idle report is the laptop app's own.
+  "status:get": "remote",
+  "status:set": "remote",
   "status:activity": "desktop-only",
   // What a tab shows right now, for the hover card: never leaves the laptop.
   "office:screen": "desktop-only",
@@ -732,6 +733,8 @@ export const REMOTE_EFFECT = {
   "call:decline": "mutate",
   "call:hangup": "mutate",
   "call:setDnd": "mutate",
+  "status:get": "read",
+  "status:set": "mutate",
   "call:signal": "input",
   "call:state": "input",
   "call:status": "read",

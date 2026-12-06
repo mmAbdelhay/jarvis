@@ -34,7 +34,7 @@ const DESKTOP_ONLY = new Set([
   "popout:handover",
   "popout:focusPane",
   "screenshot:result",
-  "status:update",
+  // status:update is forwarded to a phone (latest-only), so it is not listed here.
 ]);
 
 describe("REMOTE_PUSH_POLICY", () => {
@@ -54,6 +54,10 @@ describe("REMOTE_PUSH_POLICY", () => {
     for (const channel of DESKTOP_ONLY) {
       expect(policies.has(channel)).toBe(false);
     }
+  });
+
+  it("forwards status:update to a phone as latest-only", () => {
+    expect(REMOTE_PUSH_POLICY["status:update"]).toEqual({ kind: "latest" });
   });
 
   it("forwards work:update to a phone as latest-only", () => {
