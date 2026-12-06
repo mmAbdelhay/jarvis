@@ -452,6 +452,17 @@ function ScopedTree(props: {
                   }}
                 />
                 <Stack.Screen
+                  name="thread"
+                  options={{
+                    // A thread draws its own header and composer; wide: its panel's.
+                    headerShown: false,
+                    animation: wide ? "none" : "default",
+                    headerTitle: t(language, "chat.thread.title"),
+                    headerStyle: { backgroundColor: theme.colors.background },
+                    headerTintColor: theme.colors.text,
+                  }}
+                />
+                <Stack.Screen
                   name="inbox"
                   options={{
                     // Draws its own header (Phone boards) with a back button; wide: its panel's.

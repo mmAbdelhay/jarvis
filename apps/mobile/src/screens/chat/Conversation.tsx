@@ -1,0 +1,923 @@
+// One conversation, or one thread of it (design/collab/beta2/phone-chat.html): header, pinned bar,
+// the feed with grouped bubbles, day separators, receipts and the typing line, and the composer.
+// All the actions (react, reply, pin, edit, delete, copy, ask my agent, search, send later, GIFs,
+// attachments, voice notes) are wired here; the logic they need lives in src/lib (chat-model,
+// chat-store, chat-upload) and is unit tested.
+import { useRouter } from "expo-router";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  ActivityIndicator,
+  Keyboard,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+  Platform,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  Share,
+  StyleSheet,
+  Text,
+  type TextInput,
+  View,
+} from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { AttachmentCard } from "@/components/chat/AttachmentCard";
+import { ChatHeader } from "@/components/chat/ChatHeader";
+import { Composer } from "@/components/chat/Composer";
+import { EmojiSheet } from "@/components/chat/EmojiSheet";
+import { MenuSheet, type MenuRow } from "@/components/chat/MenuSheet";
+import { MessageBubble } from "@/components/chat/MessageBubble";
+import { MessageSheet } from "@/components/chat/MessageSheet";
+import { PinnedBar, PinnedSheet } from "@/components/chat/PinnedBar";
+import { ProfileSheet } from "@/components/chat/ProfileSheet";
+import { SearchPanel } from "@/components/chat/SearchPanel";
+import { Icon } from "@/components/Icon";
+import { WidePanel } from "@/components/WidePanel";
+import { agentAsk, agentMentions, askMyAgentText } from "@/lib/chat-agent";
+import { chatLocal } from "@/lib/chat-local-file";
+import { gifLine } from "@/lib/chat-markup";
+import { createMediaCache, nativeMediaFiles } from "@/lib/chat-media";
+import {
+  attachmentView,
+  headerStatus,
+  isEditable,
+  linkAttachments,
+  messageActions,
+  type MessageAction,
+  oneLine,
+  pinnedMessages,
+  quoteOf,
+  scheduleLabel,
+  threadOf,
+  typingLine,
+} from "@/lib/chat-model";
+import { CHAT_PICKERS } from "@/lib/chat-pickers";
+import { createChatUploader, type UploadKind, type UploadState } from "@/lib/chat-upload";
+import { conversationName, type ChatMessage, type GifPick } from "@/lib/chat-store";
+import { chatRows, directPeer } from "@/lib/chat-view";
+import { isOnline } from "@/lib/collab-ui";
+import { dialogs } from "@/lib/dialog";
+import type { PickedFile } from "@/lib/document-picker";
+import { t } from "@/lib/i18n";
+import { useLanguage } from "@/lib/language-context";
+import { keyboardAvoidingBehavior, keyboardBottomPadding } from "@/lib/keyboard-offset";
+import { nativeRecordingFiles } from "@/lib/native-recording-files";
+import { theme } from "@/lib/theme";
+import { useKeyboardHeight } from "@/lib/use-keyboard-height";
+import { useReduceMotion } from "@/lib/use-reduce-motion";
+import { plainText } from "@/lib/chat-markup";
+import { KeyboardAvoidingView } from "react-native";
+import type { useChatStores } from "./use-chat-stores";
+
+type Stores = ReturnType<typeof useChatStores>;
+
+export function Conversation(
+  props: Stores & { thread?: string; fromRoute: boolean; wide: boolean },
+) {
+  const { store, collab, work, view, collabView, workView, client } = props;
+  const language = useLanguage();
+  const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const reduce = useReduceMotion();
+  const keyboardHeight = useKeyboardHeight();
+  const inThread = props.thread !== undefined;
+
+  const [draft, setDraft] = useState("");
+  const [editing, setEditing] = useState<string | undefined>();
+  const [note, setNote] = useState<string | undefined>();
+  const [picking, setPicking] = useState<
+    { login: string; grants: { key: string; name: string }[] } | undefined
+  >();
+  const [actionFor, setActionFor] = useState<ChatMessage | undefined>();
+  const [reactFor, setReactFor] = useState<ChatMessage | undefined>();
+  const [menu, setMenu] = useState(false);
+  const [pinnedOpen, setPinnedOpen] = useState(false);
+  const [searching, setSearching] = useState(false);
+  const [profile, setProfile] = useState(false);
+  const [highlight, setHighlight] = useState<string | undefined>();
+  const [refreshing, setRefreshing] = useState(false);
+  const [offlineNote, setOfflineNote] = useState(false);
+  const [local, setLocal] = useState(chatLocal.get());
+  const [upload, setUpload] = useState<UploadState>({ phase: "idle" });
+  const input = useRef<TextInput>(null);
+  const scroll = useRef<ScrollView>(null);
+  const rowY = useRef(new Map<string, number>());
+  const nearEnd = useRef(true);
+
+  useEffect(() => {
+    const off = chatLocal.subscribe(setLocal);
+    void chatLocal.load();
+    return off;
+  }, []);
+
+  const open = view.open;
+  const conv = open !== undefined && "conv" in open ? open.conv : undefined;
+  const summary = conv === undefined ? undefined : view.conversations.find((c) => c.id === conv);
+  const memberCount = summary?.members.length ?? 2;
+  const peer = directPeer(open, summary, view.self);
+  const members = summary?.members ?? (peer !== undefined ? [peer] : []);
+  const online = peer === undefined ? undefined : isOnline(collabView.presence, peer);
+  const peerContact =
+    peer === undefined
+      ? undefined
+      : collabView.contacts.find((c) => c.login.toLowerCase() === peer.toLowerCase());
+  const peerStatus = peer === undefined ? undefined : view.statuses[peer.toLowerCase()];
+  const title =
+    peerContact?.name !== undefined && peerContact.name !== ""
+      ? peerContact.name
+      : summary !== undefined
+        ? conversationName(summary, view.self)
+        : open !== undefined && "to" in open
+          ? `@${open.to}`
+          : t(language, "chat.title");
+  const muted = conv !== undefined && local.muted.includes(conv);
+  const canCall = peer !== undefined && peerContact?.state === "active";
+
+  // ---- the media cache and the uploader live as long as the store ----
+  const cache = useMemo(
+    () => createMediaCache({ fetch: (x) => store.media(x), files: nativeMediaFiles }),
+    [store],
+  );
+  useEffect(() => () => cache.clear(), [cache]);
+  const uploader = useMemo(
+    () =>
+      createChatUploader({
+        client,
+        files: nativeRecordingFiles,
+        pickers: CHAT_PICKERS,
+        offer: (id, voice) => store.offerUpload(id, voice),
+      }),
+    [client, store],
+  );
+  useEffect(() => {
+    const off = uploader.subscribe(setUpload);
+    return () => {
+      off();
+      uploader.dispose();
+    };
+  }, [uploader]);
+
+  // ---- the feed ----
+  const now = Date.now();
+  const rows = useMemo(
+    () =>
+      chatRows(
+        view.messages,
+        memberCount,
+        Date.now(),
+        language,
+        props.thread === undefined ? {} : { thread: props.thread },
+      ),
+    [view.messages, memberCount, language, props.thread],
+  );
+  const attachments = useMemo(
+    () => linkAttachments(view.messages, view.transfers),
+    [view.messages, view.transfers],
+  );
+  const pinned = useMemo(() => pinnedMessages(view.messages), [view.messages]);
+  const thread = props.thread === undefined ? undefined : threadOf(view.messages, props.thread);
+
+  const toEnd = useCallback((force = false) => {
+    if (!force && !nearEnd.current) return;
+    requestAnimationFrame(() => scroll.current?.scrollToEnd({ animated: false }));
+  }, []);
+  useEffect(() => {
+    const sub = Keyboard.addListener(
+      Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow",
+      () => toEnd(true),
+    );
+    return () => sub.remove();
+  }, [toEnd]);
+  const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
+    nearEnd.current = contentOffset.y + layoutMeasurement.height >= contentSize.height - 120;
+  };
+
+  const jumpTo = (id: string) => {
+    setSearching(false);
+    setHighlight(id);
+    setTimeout(() => setHighlight((h) => (h === id ? undefined : h)), 2600);
+    // The feed is laid out when the search panel closes.
+    setTimeout(() => {
+      const y = rowY.current.get(id);
+      if (y !== undefined) scroll.current?.scrollTo({ y: Math.max(0, y - 90), animated: !reduce });
+    }, 60);
+    nearEnd.current = false;
+  };
+
+  // ---- sending ----
+  const sendText = async (text: string): Promise<boolean> =>
+    store.send(text, props.thread === undefined ? undefined : { thread: props.thread });
+
+  const sendDraft = (project?: string) => {
+    const text = draft;
+    setNote(undefined);
+    if (editing !== undefined) {
+      void store.edit(editing, text).then((ok) => {
+        if (ok) {
+          setEditing(undefined);
+          setDraft("");
+        }
+      });
+      return;
+    }
+    const agents = inThread ? [] : agentMentions(text, members, view.self);
+    if (agents.length > 1) {
+      setNote(t(language, "chat.agentOne"));
+      return;
+    }
+    const login = agents[0];
+    if (login === undefined) {
+      void sendText(text).then((ok) => {
+        if (ok) {
+          setDraft("");
+          nearEnd.current = true;
+        }
+      });
+      return;
+    }
+    let key = project;
+    if (key === undefined) {
+      const ask = agentAsk(workView.grants, login, isOnline(collabView.presence, login) === true);
+      if (ask.kind !== "ready") {
+        setNote(
+          t(
+            language,
+            ask.kind === "older"
+              ? "chat.agentOlder"
+              : ask.kind === "offline"
+                ? "chat.agentOffline"
+                : "chat.agentNoAccess",
+            { login },
+          ),
+        );
+        return;
+      }
+      if (ask.grants.length > 1) {
+        setPicking({ login, grants: ask.grants });
+        return;
+      }
+      key = ask.grants[0]?.key;
+    }
+    if (key === undefined) return;
+    setPicking(undefined);
+    void store.sendToAgent(text, login, key).then((r) => {
+      if (r.ok) {
+        setDraft("");
+        work.refresh();
+      } else if (r.reason === "empty") setNote(t(language, "chat.agentEmpty"));
+    });
+  };
+
+  const sendGif = (g: GifPick) => {
+    void sendText(gifLine({ url: g.url, width: g.width, height: g.height }));
+  };
+  const schedule = (input: { sendAt?: number; whenOnline?: boolean }) => {
+    if (draft.trim() === "") {
+      setNote(t(language, "chat.later.empty"));
+      return;
+    }
+    void store
+      .schedule({
+        text: draft,
+        ...input,
+        ...(props.thread === undefined ? {} : { thread: props.thread }),
+      })
+      .then((ok) => {
+        if (!ok) return;
+        setDraft("");
+        setNote(
+          input.whenOnline === true
+            ? t(language, "chat.later.doneOnline", { name: title })
+            : t(language, "chat.later.done", {
+                when: scheduleLabel(input.sendAt ?? Date.now(), Date.now(), language),
+              }),
+        );
+      });
+  };
+  useEffect(() => {
+    if (conv !== undefined) void store.loadScheduled();
+  }, [conv, store]);
+
+  const attach = (kind: UploadKind) => void uploader.start(kind);
+  const sendVoice = (file: PickedFile) => void uploader.start("voice", file);
+  const request = () => {
+    if (peer !== undefined) {
+      setDraft((d) => `${d}${d !== "" && !d.endsWith(" ") ? " " : ""}@${peer}-agent `);
+      setNote(t(language, "chat.request.hint"));
+    } else setDraft((d) => `${d}@`);
+    setTimeout(() => input.current?.focus(), 80);
+  };
+
+  // ---- message actions ----
+  const toggleReaction = (id: string, emoji: string) => {
+    const m = view.messages.find((x) => x.id === id);
+    const mine = m?.reactions.find((r) => r.emoji === emoji)?.mine === true;
+    void store.react(id, emoji, !mine);
+  };
+  const doAction = (m: ChatMessage, a: Exclude<MessageAction, "react">) => {
+    switch (a) {
+      case "thread":
+        if (conv !== undefined) router.push({ pathname: "/thread", params: { conv, root: m.id } });
+        return;
+      case "askAgent":
+        void client
+          .call("input:send", [askMyAgentText(m.from, plainText(m.text)), language], {
+            whenNotOpen: "reject",
+          })
+          .then((r) => {
+            if (r.ok) router.push("/voice");
+            else setNote(t(language, "chat.err.action"));
+          });
+        return;
+      case "pin":
+      case "unpin":
+        void store.pin(m.id, a === "pin");
+        return;
+      case "copy":
+        void Share.share({ message: plainText(m.text) }).catch(() => undefined);
+        return;
+      case "edit":
+        setEditing(m.id);
+        setDraft(m.text);
+        setTimeout(() => input.current?.focus(), 80);
+        return;
+      case "delete":
+        dialogs.confirm({
+          title: t(language, "chat.delete.confirm"),
+          cancelText: t(language, "chat.cancel"),
+          confirmText: t(language, "chat.sheet.delete"),
+          destructive: true,
+          onConfirm: () => void store.remove(m.id),
+        });
+    }
+  };
+  const quoteReply = (m: ChatMessage) => {
+    if (m.deleted) return;
+    setDraft((d) => `${quoteOf(m)}${d}`);
+    setTimeout(() => input.current?.focus(), 80);
+  };
+
+  const call = (kind: "audio" | "video") => {
+    if (peer === undefined) return;
+    if (online !== true) {
+      void store.offlineCall(peer, kind).then((ok) => setOfflineNote(ok));
+      return;
+    }
+    router.push({ pathname: "/call", params: { to: peer, kind } });
+  };
+
+  const goBack = () => {
+    if (inThread) router.back();
+    else if (open !== undefined && !props.fromRoute) {
+      store.back();
+      setDraft("");
+    } else if (router.canGoBack()) router.back();
+    else store.back();
+  };
+
+  const status = headerStatus({
+    language,
+    typing: view.typing,
+    group: peer === undefined,
+    memberCount,
+    online,
+    status: peerStatus,
+  });
+
+  const menuRows: MenuRow[] = [
+    ...(peer !== undefined
+      ? [
+          {
+            key: "request",
+            label: t(language, "chat.menu.requestGeneric"),
+            icon: "robot" as const,
+            onPress: request,
+          },
+        ]
+      : []),
+    {
+      key: "pinned",
+      label: t(language, "chat.menu.pinned"),
+      icon: "pin",
+      onPress: () => setPinnedOpen(true),
+    },
+    {
+      key: "search",
+      label: t(language, "chat.menu.search"),
+      icon: "search",
+      onPress: () => setSearching(true),
+    },
+    ...(peer !== undefined
+      ? [
+          {
+            key: "profile",
+            label: t(language, "chat.menu.profile"),
+            icon: "user" as const,
+            onPress: () => setProfile(true),
+          },
+        ]
+      : []),
+    {
+      key: "mute",
+      label: t(language, muted ? "chat.menu.unmute" : "chat.menu.mute"),
+      icon: "bellOff",
+      onPress: () => conv !== undefined && chatLocal.toggleMuted(conv),
+    },
+  ];
+
+  const askedBy = (id: string) => view.messages.find((x) => x.id === id);
+  const reactEmoji = (m: ChatMessage) => m.reactions.filter((r) => r.mine).map((r) => r.emoji);
+  const typing = typingLine(view.typing, language);
+
+  const refresh = () => {
+    setRefreshing(true);
+    store.refresh();
+    collab.refresh();
+    setTimeout(() => setRefreshing(false), 250);
+  };
+
+  const body = (
+    <KeyboardAvoidingView
+      behavior={keyboardAvoidingBehavior(Platform.OS)}
+      style={[
+        styles.container,
+        props.wide ? undefined : { paddingTop: insets.top },
+        { paddingBottom: keyboardBottomPadding(Platform.OS, keyboardHeight, insets.bottom) },
+      ]}
+    >
+      {inThread ? (
+        <View style={styles.threadHeader}>
+          <Pressable
+            style={styles.threadBack}
+            accessibilityRole="button"
+            accessibilityLabel={t(language, "chat.back")}
+            onPress={goBack}
+          >
+            <Icon name="back" size={22} color={theme.colors.text} />
+          </Pressable>
+          <View style={styles.threadTitleBox}>
+            <Text style={styles.threadTitle} numberOfLines={1} accessibilityRole="header">
+              {t(language, "chat.thread.title")}
+            </Text>
+            <Text style={styles.threadSub} numberOfLines={1}>
+              {title}
+            </Text>
+          </View>
+        </View>
+      ) : (
+        <ChatHeader
+          language={language}
+          title={title}
+          status={status}
+          {...(peer === undefined ? {} : { peer })}
+          {...(peerContact?.name === undefined ? {} : { peerName: peerContact.name })}
+          {...(online === undefined ? {} : { online })}
+          canCall={canCall}
+          muted={muted}
+          onBack={goBack}
+          onProfile={() => peer !== undefined && setProfile(true)}
+          onCall={call}
+          onMore={() => setMenu(true)}
+        />
+      )}
+
+      {searching && !inThread ? (
+        <SearchPanel
+          language={language}
+          messages={view.messages}
+          onJump={jumpTo}
+          onClose={() => setSearching(false)}
+        />
+      ) : (
+        <>
+          {!inThread && pinned.length > 0 && (
+            <PinnedBar language={language} pinned={pinned} onOpen={() => setPinnedOpen(true)} />
+          )}
+          <ScrollView
+            ref={scroll}
+            style={styles.list}
+            contentContainerStyle={styles.feed}
+            keyboardShouldPersistTaps="handled"
+            scrollEventThrottle={100}
+            onScroll={onScroll}
+            onContentSizeChange={() => toEnd()}
+            onLayout={() => toEnd(true)}
+            refreshControl={
+              <RefreshControl
+                refreshing={refreshing}
+                onRefresh={refresh}
+                tintColor={theme.colors.primary}
+              />
+            }
+          >
+            {view.error !== undefined && (
+              <Text selectable style={styles.error} accessibilityLiveRegion="polite">
+                {t(language, view.error)}
+              </Text>
+            )}
+            {peerStatus?.status === "ooo" && !inThread && (
+              <Text style={styles.ooo}>
+                {peerStatus.until !== undefined
+                  ? t(language, "chat.ooo.until", {
+                      when: scheduleLabel(peerStatus.until, now, language),
+                    })
+                  : t(language, "chat.ooo")}
+              </Text>
+            )}
+            {peer !== undefined && online === false && !inThread && (
+              <Text style={styles.offline}>{t(language, "chat.offlineNote", { login: peer })}</Text>
+            )}
+            {offlineNote && peer !== undefined && (
+              <Text style={styles.offline}>{t(language, "chat.missedLeft", { login: peer })}</Text>
+            )}
+            {(summary?.unreachable ?? []).map((login) => (
+              <Text key={login} style={styles.error}>
+                {t(language, "chat.unreachable", { login })}
+              </Text>
+            ))}
+            {(summary?.cantReach ?? []).map((r) => (
+              <Text key={`${r.from}>${r.to}`} style={styles.error}>
+                {t(language, "chat.cantReach", r)}
+              </Text>
+            ))}
+            {view.phase === "loading" && view.messages.length === 0 && (
+              <ActivityIndicator style={styles.loading} color={theme.colors.primary} />
+            )}
+            {view.phase === "ready" &&
+              conv !== undefined &&
+              view.messages.length === 0 &&
+              view.error === undefined && (
+                <Text style={styles.empty}>{t(language, "chat.emptyChat")}</Text>
+              )}
+            {inThread && thread?.root === undefined && view.messages.length > 0 && (
+              <Text style={styles.empty}>{t(language, "chat.thread.gone")}</Text>
+            )}
+            {rows.map((row) => {
+              if (row.kind === "day") {
+                return (
+                  <Text key={row.key} style={styles.day}>
+                    {row.label}
+                  </Text>
+                );
+              }
+              if (row.kind === "receipt") {
+                return (
+                  <Text key={row.key} style={styles.receipt}>
+                    {row.text}
+                  </Text>
+                );
+              }
+              const m = row.message;
+              const sentReq = m.mine ? workView.sent.find((x) => x.chat?.msg === m.id) : undefined;
+              const answered =
+                sentReq !== undefined && view.messages.some((x) => parseReplyOf(x.text) === m.id);
+              const link = attachments.get(m.id);
+              return (
+                <View
+                  key={row.key}
+                  onLayout={(e) => rowY.current.set(m.id, e.nativeEvent.layout.y)}
+                >
+                  <MessageBubble
+                    message={m}
+                    language={language}
+                    {...(view.self === undefined ? {} : { self: view.self })}
+                    showSender={peer === undefined}
+                    first={row.first}
+                    last={row.last}
+                    highlighted={highlight === m.id}
+                    {...(m.att === undefined || m.deleted
+                      ? {}
+                      : { attachment: attachmentView(m, link) })}
+                    cache={cache}
+                    busy={link !== undefined && view.busy.includes(link.xfer)}
+                    {...(parseReplyOf(m.text) === undefined
+                      ? {}
+                      : { asked: askedBy(parseReplyOf(m.text) as string) })}
+                    {...(sentReq === undefined ? {} : { request: { sent: sentReq, answered } })}
+                    inThread={inThread}
+                    onOpenThread={(id) =>
+                      conv !== undefined &&
+                      router.push({ pathname: "/thread", params: { conv, root: id } })
+                    }
+                    onToggleReaction={toggleReaction}
+                    onLongPress={setActionFor}
+                    onReply={quoteReply}
+                    onAccept={(x) => void store.accept(x)}
+                    onDecline={(x) => void store.decline(x)}
+                  />
+                </View>
+              );
+            })}
+            {/* Transfers that no message announces (an older Jarvis): shown as cards. */}
+            {orphanTransfers(view.messages, view.transfers).map((x) => (
+              <View key={x.xfer} style={x.direction === "out" ? styles.orphanMine : styles.orphan}>
+                <AttachmentCard
+                  view={attachmentView(
+                    {
+                      id: x.xfer,
+                      from: x.peer,
+                      at: 0,
+                      text: "",
+                      mine: x.direction === "out",
+                      delivered: [],
+                      read: [],
+                      reactions: [],
+                    },
+                    x,
+                  )}
+                  message={{
+                    id: x.xfer,
+                    from: x.peer,
+                    at: 0,
+                    text: "",
+                    mine: x.direction === "out",
+                    delivered: [],
+                    read: [],
+                    reactions: [],
+                  }}
+                  language={language}
+                  cache={cache}
+                  busy={view.busy.includes(x.xfer)}
+                  onAccept={(id) => void store.accept(id)}
+                  onDecline={(id) => void store.decline(id)}
+                  onLongPress={() => undefined}
+                />
+              </View>
+            ))}
+            {typing !== undefined && (
+              <Text style={styles.typing} accessibilityLiveRegion="polite">
+                {typing}
+              </Text>
+            )}
+          </ScrollView>
+
+          {picking !== undefined && (
+            <View style={styles.pickRow}>
+              <Text style={styles.pickTitle}>
+                {t(language, "chat.agentPick", { login: picking.login })}
+              </Text>
+              {picking.grants.map((g) => (
+                <Pressable
+                  key={g.key}
+                  style={styles.pickBtn}
+                  accessibilityRole="button"
+                  onPress={() => sendDraft(g.key)}
+                >
+                  <Text style={styles.pickText}>{g.name}</Text>
+                </Pressable>
+              ))}
+              <Pressable
+                style={styles.pickBtn}
+                accessibilityRole="button"
+                onPress={() => setPicking(undefined)}
+              >
+                <Text style={styles.pickText}>{t(language, "chat.cancel")}</Text>
+              </Pressable>
+            </View>
+          )}
+
+          {open !== undefined && (
+            <View style={props.wide || keyboardHeight > 0 ? undefined : { paddingBottom: 0 }}>
+              <Composer
+                language={language}
+                draft={draft}
+                setDraft={setDraft}
+                placeholder={
+                  inThread
+                    ? t(language, "chat.thread.placeholder")
+                    : peer !== undefined
+                      ? t(language, "chat.messageTo", { login: peer })
+                      : t(language, "chat.placeholder")
+                }
+                sending={view.sending}
+                members={members}
+                {...(view.self === undefined ? {} : { self: view.self })}
+                store={store}
+                onSend={() => sendDraft()}
+                onSchedule={schedule}
+                onTyping={() => store.typing()}
+                onSendGif={sendGif}
+                upload={upload}
+                onAttach={attach}
+                onVoice={sendVoice}
+                onRetryUpload={() => void uploader.retry()}
+                onCancelUpload={() => uploader.cancel()}
+                onDismissUpload={() => uploader.dismiss()}
+                onRequest={request}
+                {...(peer === undefined ? {} : { onlineName: title })}
+                editing={editing !== undefined}
+                onCancelEdit={() => {
+                  setEditing(undefined);
+                  setDraft("");
+                }}
+                scheduledCount={view.scheduled.length}
+                onShowScheduled={() => {
+                  const first = view.scheduled[0];
+                  if (first === undefined) return;
+                  dialogs.confirm({
+                    title: t(language, "chat.later.cancel"),
+                    message: `${oneLine(first.text, 80)}${first.sendAt === undefined ? "" : ` · ${scheduleLabel(first.sendAt, Date.now(), language)}`}`,
+                    cancelText: t(language, "chat.cancel"),
+                    confirmText: t(language, "chat.later.cancel"),
+                    destructive: true,
+                    onConfirm: () => void store.cancelScheduled(first.sid),
+                  });
+                }}
+                {...(note === undefined ? {} : { note })}
+                inputRef={input}
+              />
+            </View>
+          )}
+        </>
+      )}
+
+      <MessageSheet
+        visible={actionFor !== undefined}
+        language={language}
+        actions={
+          actionFor === undefined
+            ? []
+            : messageActions(actionFor, {
+                inThread,
+                editable: isEditable(actionFor),
+                canAskAgent: actionFor.att === undefined,
+              })
+        }
+        mine={actionFor === undefined ? [] : reactEmoji(actionFor)}
+        onReact={(e) => actionFor !== undefined && toggleReaction(actionFor.id, e)}
+        onMoreEmoji={() => setReactFor(actionFor)}
+        onAction={(a) => actionFor !== undefined && doAction(actionFor, a)}
+        onClose={() => setActionFor(undefined)}
+      />
+      <EmojiSheet
+        visible={reactFor !== undefined}
+        language={language}
+        onClose={() => setReactFor(undefined)}
+        onPick={(e) => {
+          const m = reactFor;
+          setReactFor(undefined);
+          if (m !== undefined && !m.reactions.some((r) => r.emoji === e && r.mine))
+            void store.react(m.id, e, true);
+        }}
+      />
+      <MenuSheet
+        visible={menu}
+        title={t(language, "chat.menu.title")}
+        rows={menuRows}
+        onClose={() => setMenu(false)}
+      />
+      <PinnedSheet
+        visible={pinnedOpen}
+        language={language}
+        pinned={pinned}
+        onJump={jumpTo}
+        onClose={() => setPinnedOpen(false)}
+      />
+      {peer !== undefined && (
+        <ProfileSheet
+          visible={profile}
+          language={language}
+          login={peer}
+          {...(peerContact?.name === undefined ? {} : { name: peerContact.name })}
+          presence={t(language, online === true ? "people.online" : "people.offline")}
+          {...(peerStatus?.text === undefined
+            ? {}
+            : {
+                status: peerStatus.emoji
+                  ? `${peerStatus.emoji} ${peerStatus.text}`
+                  : peerStatus.text,
+              })}
+          canCall={canCall}
+          onCall={call}
+          onRequest={request}
+          onClose={() => setProfile(false)}
+        />
+      )}
+    </KeyboardAvoidingView>
+  );
+  return props.wide ? <WidePanel title={title}>{body}</WidePanel> : body;
+}
+
+const REPLY_RE = /^\[Agent reply ([A-Za-z0-9_-]{8,64})\]\n/;
+const parseReplyOf = (text: string): string | undefined => REPLY_RE.exec(text)?.[1];
+
+/** Transfers no message announces (a file from an older Jarvis, which sends no message line). */
+function orphanTransfers(
+  messages: readonly ChatMessage[],
+  transfers: readonly import("@/lib/chat-store").Transfer[],
+) {
+  const linked = linkAttachments(messages, transfers);
+  const claimed = new Set([...linked.values()].map((x) => x.xfer));
+  return transfers.filter((x) => !claimed.has(x.xfer));
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1, backgroundColor: theme.colors.ground },
+  list: { flex: 1 },
+  feed: { paddingHorizontal: 12, paddingVertical: 10, flexGrow: 1, justifyContent: "flex-end" },
+  threadHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    minHeight: 56,
+    backgroundColor: theme.colors.ground,
+    borderBottomWidth: 1,
+    borderBottomColor: theme.colors.hairline,
+  },
+  threadBack: { width: 48, height: 48, alignItems: "center", justifyContent: "center" },
+  threadTitleBox: { flex: 1, minWidth: 0 },
+  threadTitle: { color: theme.colors.text, fontFamily: theme.font.bold, fontSize: 15 },
+  threadSub: { color: theme.colors.textMuted, fontFamily: theme.font.body, fontSize: 12 },
+  day: {
+    alignSelf: "center",
+    color: theme.colors.textDim,
+    fontFamily: theme.font.bold,
+    fontSize: 10.5,
+    letterSpacing: 1.1,
+    textTransform: "uppercase",
+    marginVertical: 8,
+  },
+  receipt: {
+    alignSelf: "flex-end",
+    color: theme.colors.textDim,
+    fontFamily: theme.font.mono,
+    fontSize: 10.5,
+    marginTop: 2,
+    marginHorizontal: 4,
+  },
+  typing: {
+    color: theme.colors.textDim,
+    fontFamily: theme.font.body,
+    fontSize: 12,
+    paddingHorizontal: 4,
+    paddingTop: 6,
+  },
+  error: {
+    color: theme.colors.danger,
+    fontFamily: theme.font.body,
+    fontSize: 12.5,
+    paddingVertical: 4,
+  },
+  offline: {
+    color: theme.colors.warning,
+    fontFamily: theme.font.body,
+    fontSize: 12.5,
+    paddingVertical: 4,
+  },
+  ooo: {
+    backgroundColor: theme.colors.oooGround,
+    color: theme.colors.oooText,
+    fontFamily: theme.font.body,
+    fontSize: 12.5,
+    borderRadius: 10,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    marginBottom: 6,
+    overflow: "hidden",
+  },
+  empty: {
+    color: theme.colors.textMuted,
+    fontFamily: theme.font.body,
+    fontSize: 13.5,
+    textAlign: "center",
+    padding: 24,
+  },
+  loading: { padding: 24 },
+  orphan: {
+    alignSelf: "flex-start",
+    marginTop: 8,
+    maxWidth: "86%",
+    padding: 10,
+    borderRadius: 14,
+    backgroundColor: theme.colors.surfaceAlt,
+  },
+  orphanMine: {
+    alignSelf: "flex-end",
+    marginTop: 8,
+    maxWidth: "86%",
+    padding: 10,
+    borderRadius: 14,
+    backgroundColor: theme.colors.chatMine,
+  },
+  pickRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  pickTitle: {
+    width: "100%",
+    color: theme.colors.textMuted,
+    fontFamily: theme.font.semibold,
+    fontSize: 12,
+  },
+  pickBtn: {
+    minHeight: 44,
+    paddingHorizontal: 12,
+    borderRadius: 10,
+    justifyContent: "center",
+    backgroundColor: theme.colors.surfaceAlt,
+  },
+  pickText: { color: theme.colors.text, fontFamily: theme.font.semibold, fontSize: 13 },
+});

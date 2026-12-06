@@ -1,0 +1,327 @@
+// One message: grouped bubbles (mine end-aligned, theirs start-aligned), the sender label in a
+// group chat, the content by kind (deleted, attachment, agent reply, GIF, formatted text),
+// reactions under it, the "N replies" link, the time, and the gestures: long-press (haptic) for
+// the action sheet, swipe toward the reading end to quote-reply.
+import { memo, useMemo, useRef } from "react";
+import { Animated, Image, PanResponder, Pressable, StyleSheet, Text, View } from "react-native";
+import { agentChipText, parseAgentReply } from "@/lib/chat-agent";
+import { gifSize, parseGifLine } from "@/lib/chat-gif";
+import type { AttachmentView } from "@/lib/chat-model";
+import { threadSummary } from "@/lib/chat-model";
+import type { MediaCache } from "@/lib/chat-media";
+import type { ChatMessage } from "@/lib/chat-store";
+import { hhmm } from "@/lib/collab-ui";
+import { tap as haptic } from "@/lib/haptics";
+import { isRtl, type Language, t } from "@/lib/i18n";
+import { theme } from "@/lib/theme";
+import type { WorkSent } from "@/lib/work-store";
+import { Icon } from "../Icon";
+import { AttachmentCard } from "./AttachmentCard";
+import { MarkupText } from "./MarkupText";
+
+export type BubbleProps = {
+  message: ChatMessage;
+  language: Language;
+  self?: string;
+  /** Show @login above the first message of a group (group chats). */
+  showSender: boolean;
+  first: boolean;
+  last: boolean;
+  highlighted: boolean;
+  attachment?: AttachmentView;
+  cache: MediaCache;
+  busy: boolean;
+  /** The message an agent reply answers, for its quote. */
+  asked?: ChatMessage;
+  /** My request that asked someone's agent, and whether it was answered. */
+  request?: { sent: WorkSent; answered: boolean };
+  /** Inside a thread there is no "N replies" link. */
+  inThread: boolean;
+  onOpenThread(id: string): void;
+  onToggleReaction(id: string, emoji: string): void;
+  onLongPress(m: ChatMessage): void;
+  onReply(m: ChatMessage): void;
+  onAccept(xfer: string): void;
+  onDecline(xfer: string): void;
+};
+
+const SWIPE_TRIGGER = 56;
+
+function BubbleImpl(props: BubbleProps) {
+  const { message: m, language } = props;
+  const rtl = isRtl(language);
+  const x = useRef(new Animated.Value(0)).current;
+  // Latest props for the responder, which is created once.
+  const latest = useRef(props);
+  latest.current = props;
+
+  const pan = useMemo(
+    () =>
+      PanResponder.create({
+        onMoveShouldSetPanResponder: (_e, g) =>
+          Math.abs(g.dx) > 14 && Math.abs(g.dx) > Math.abs(g.dy) * 2,
+        onPanResponderMove: (_e, g) => {
+          // Only toward the reading end (right in LTR, left in RTL), a little way.
+          const toward = rtl ? -g.dx : g.dx;
+          x.setValue(Math.max(0, Math.min(toward, 72)) * (rtl ? -1 : 1));
+        },
+        onPanResponderRelease: (_e, g) => {
+          const toward = rtl ? -g.dx : g.dx;
+          if (toward >= SWIPE_TRIGGER) {
+            haptic();
+            latest.current.onReply(latest.current.message);
+          }
+          Animated.spring(x, { toValue: 0, useNativeDriver: true, bounciness: 0 }).start();
+        },
+        onPanResponderTerminate: () => {
+          Animated.spring(x, { toValue: 0, useNativeDriver: true, bounciness: 0 }).start();
+        },
+      }),
+    [rtl, x],
+  );
+
+  const agentReply = m.deleted ? undefined : parseAgentReply(m.text);
+  const gif = m.deleted || agentReply !== undefined ? undefined : parseGifLine(m.text);
+  const summary = props.inThread ? undefined : threadSummary(m, language);
+  const name = m.mine ? t(language, "chat.message.mine") : `@${m.from}`;
+  const label = t(language, "chat.message.a11y", { name, time: hhmm(m.at) });
+
+  let body: React.ReactNode;
+  if (m.deleted) {
+    body = <Text style={styles.deleted}>{t(language, "chat.deleted")}</Text>;
+  } else if (props.attachment !== undefined) {
+    body = (
+      <AttachmentCard
+        view={props.attachment}
+        message={m}
+        language={language}
+        cache={props.cache}
+        busy={props.busy}
+        onAccept={props.onAccept}
+        onDecline={props.onDecline}
+        onLongPress={() => {
+          haptic();
+          props.onLongPress(m);
+        }}
+      />
+    );
+  } else if (agentReply !== undefined) {
+    body = (
+      <View>
+        <View style={styles.agentHead}>
+          <Icon name="robot" size={14} color={theme.colors.chatAgentText} />
+          <Text style={styles.agentWho}>{t(language, "chat.agentOf", { login: m.from })}</Text>
+        </View>
+        {props.asked !== undefined && !props.asked.deleted && (
+          <Text style={styles.agentQuote} numberOfLines={3}>
+            {props.asked.text}
+          </Text>
+        )}
+        <MarkupText
+          text={agentReply.reply}
+          {...(props.self === undefined ? {} : { self: props.self })}
+        />
+      </View>
+    );
+  } else if (gif !== undefined) {
+    body = (
+      <Image
+        source={{ uri: gif.url }}
+        style={[styles.gif, gifSize(gif, 240)]}
+        resizeMode="cover"
+        accessibilityLabel={t(language, "chat.gif")}
+      />
+    );
+  } else {
+    body = <MarkupText text={m.text} {...(props.self === undefined ? {} : { self: props.self })} />;
+  }
+
+  const isAgent = agentReply !== undefined;
+  return (
+    <View
+      style={[
+        styles.wrap,
+        m.mine ? styles.wrapMine : styles.wrapTheirs,
+        props.first ? styles.gapFirst : styles.gapTight,
+      ]}
+    >
+      {props.showSender && !m.mine && props.first && !isAgent && (
+        <Text style={styles.sender}>@{m.from}</Text>
+      )}
+      <Animated.View
+        style={{ transform: [{ translateX: x }], maxWidth: "86%" }}
+        {...pan.panHandlers}
+      >
+        <Pressable
+          accessible
+          accessibilityLabel={label}
+          accessibilityHint={t(language, "chat.sheet.title")}
+          accessibilityActions={[{ name: "longpress", label: t(language, "chat.sheet.title") }]}
+          onAccessibilityAction={() => props.onLongPress(m)}
+          delayLongPress={320}
+          onLongPress={() => {
+            haptic();
+            props.onLongPress(m);
+          }}
+          style={[
+            styles.bubble,
+            m.mine ? styles.mine : styles.theirs,
+            isAgent && styles.agent,
+            m.mine && props.last && styles.tailMine,
+            !m.mine && props.last && styles.tailTheirs,
+            props.highlighted && styles.highlight,
+            props.attachment?.kind === "image" && styles.noPad,
+          ]}
+        >
+          {m.pinned === true && (
+            <View style={styles.pinRow}>
+              <Icon name="pin" size={11} color={theme.colors.warning} />
+              <Text style={styles.pinText}>{t(language, "chat.pinnedFlag")}</Text>
+            </View>
+          )}
+          {body}
+          {m.edited && !m.deleted && (
+            <Text style={styles.edited}>{t(language, "chat.edited")}</Text>
+          )}
+        </Pressable>
+      </Animated.View>
+
+      {m.reactions.length > 0 && !m.deleted && (
+        <View style={[styles.reactions, m.mine && styles.reactionsMine]}>
+          {m.reactions.map((r) => (
+            <Pressable
+              key={r.emoji}
+              style={[styles.reaction, r.mine && styles.reactionMine]}
+              accessibilityRole="button"
+              accessibilityState={{ selected: r.mine }}
+              accessibilityLabel={t(language, "chat.reaction.a11y", {
+                emoji: r.emoji,
+                count: String(r.count),
+              })}
+              hitSlop={{ top: 8, bottom: 8 }}
+              onPress={() => props.onToggleReaction(m.id, r.emoji)}
+            >
+              <Text style={styles.reactionText}>
+                {r.emoji} {r.count}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+      )}
+
+      {summary !== undefined && (
+        <Pressable
+          style={styles.thread}
+          accessibilityRole="link"
+          accessibilityLabel={`${summary}. ${t(language, "chat.reply.open")}`}
+          onPress={() => props.onOpenThread(m.id)}
+        >
+          <Text style={styles.threadText}>{summary}</Text>
+        </Pressable>
+      )}
+
+      {props.request !== undefined && (
+        <Text
+          style={[
+            styles.chip,
+            (props.request.sent.state === "refused" || props.request.sent.state === "no-answer") &&
+              styles.chipBad,
+          ]}
+        >
+          {agentChipText(props.request.sent, props.request.answered, language)}
+        </Text>
+      )}
+
+      {props.last && !m.deleted && <Text style={styles.meta}>{hhmm(m.at)}</Text>}
+    </View>
+  );
+}
+
+export const MessageBubble = memo(BubbleImpl);
+
+const styles = StyleSheet.create({
+  wrap: { maxWidth: "100%" },
+  wrapMine: { alignItems: "flex-end" },
+  wrapTheirs: { alignItems: "flex-start" },
+  gapFirst: { marginTop: 8 },
+  gapTight: { marginTop: 2 },
+  sender: {
+    color: theme.colors.textMuted,
+    fontFamily: theme.font.semibold,
+    fontSize: 11.5,
+    marginBottom: 2,
+    marginStart: 6,
+  },
+  bubble: {
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderRadius: 16,
+    minHeight: 36,
+    justifyContent: "center",
+  },
+  noPad: { padding: 4 },
+  mine: { backgroundColor: theme.colors.chatMine },
+  theirs: { backgroundColor: theme.colors.surfaceAlt },
+  tailMine: { borderBottomEndRadius: 5 },
+  tailTheirs: { borderBottomStartRadius: 5 },
+  agent: {
+    backgroundColor: theme.colors.chatAgentGround,
+    borderWidth: 1,
+    borderColor: theme.colors.chatAgentBorder,
+  },
+  highlight: { borderWidth: 2, borderColor: theme.colors.warning },
+  deleted: {
+    color: theme.colors.textMuted,
+    fontFamily: theme.font.body,
+    fontStyle: "italic",
+    fontSize: 13.5,
+  },
+  edited: { color: theme.colors.textDim, fontFamily: theme.font.body, fontSize: 11, marginTop: 2 },
+  gif: { borderRadius: 12, backgroundColor: theme.colors.surface },
+  agentHead: { flexDirection: "row", alignItems: "center", gap: 6, marginBottom: 3 },
+  agentWho: { color: theme.colors.chatAgentText, fontFamily: theme.font.extrabold, fontSize: 11.5 },
+  agentQuote: {
+    color: theme.colors.textMuted,
+    fontFamily: theme.font.body,
+    fontSize: 12,
+    marginBottom: 4,
+    borderStartWidth: 2,
+    borderStartColor: theme.colors.chatAgentBorder,
+    paddingStart: 8,
+  },
+  pinRow: { flexDirection: "row", alignItems: "center", gap: 4, marginBottom: 3 },
+  pinText: { color: theme.colors.warning, fontFamily: theme.font.semibold, fontSize: 10.5 },
+  reactions: { flexDirection: "row", flexWrap: "wrap", gap: 4, marginTop: 3 },
+  reactionsMine: { justifyContent: "flex-end" },
+  reaction: {
+    minHeight: 28,
+    paddingHorizontal: 8,
+    borderRadius: 11,
+    backgroundColor: theme.colors.surfaceAlt,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    justifyContent: "center",
+  },
+  reactionMine: {
+    backgroundColor: theme.colors.accentSoft,
+    borderColor: theme.colors.reactionMineBorder,
+  },
+  reactionText: { color: theme.colors.text, fontFamily: theme.font.semibold, fontSize: 12 },
+  thread: { minHeight: 36, justifyContent: "center", paddingHorizontal: 4 },
+  threadText: { color: theme.colors.accentText, fontFamily: theme.font.bold, fontSize: 12 },
+  chip: {
+    color: theme.colors.warning,
+    fontFamily: theme.font.body,
+    fontSize: 11.5,
+    marginTop: 3,
+    marginHorizontal: 4,
+  },
+  chipBad: { color: theme.colors.danger },
+  meta: {
+    color: theme.colors.textDim,
+    fontFamily: theme.font.mono,
+    fontSize: 10.5,
+    marginTop: 2,
+    marginHorizontal: 4,
+  },
+});
