@@ -4,9 +4,9 @@
 // deep link: `?to=<login>&kind=` (a chat's call button) only opens a confirm panel whose
 // Start tap places the call. Leaving the screen hangs up (store.close).
 import Constants from "expo-constants";
-import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import type React from "react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   AppState,
   findNodeHandle,
@@ -23,10 +23,13 @@ import {
   type ViewProps,
 } from "react-native";
 import { Avatar } from "@/components/Avatar";
+import { Icon } from "@/components/Icon";
 import {
+  CallButton,
+  CallControls,
+  CallGradient,
   CaptionBar,
   CaptionsSheet,
-  ExtraControls,
   FloatLayer,
   HandBadge,
   HandNote,
@@ -58,7 +61,10 @@ import { type Language, t } from "@/lib/i18n";
 import { useLanguage } from "@/lib/language-context";
 import { createNativeCallMedia } from "@/lib/native-webrtc";
 import { useAuthSession, useRpcClient } from "@/lib/rpc-context";
+import { useLayoutClass } from "@/lib/use-layout-class";
 import { theme } from "@/lib/theme";
+import type { IconName } from "@/lib/icon-paths";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 // Declared locally, not imported from `@types/node` (as in native-speaker.ts).
 declare function require(id: string): unknown;
@@ -138,6 +144,13 @@ function CallScreen() {
   const [dismissed, setDismissed] = useState<string | undefined>(undefined);
   const [historyFilter, setHistoryFilter] = useState<HistoryFilter>("all");
   const now = useNow();
+  // The live call draws edge to edge under the system bars (design screen 4): no native header.
+  const navigation = useNavigation();
+  const wide = useLayoutClass().kind === "wide";
+  const live = view.active !== undefined;
+  useLayoutEffect(() => {
+    navigation.setOptions({ headerShown: !wide && !live });
+  }, [navigation, wide, live]);
   // The store keeps no start times: the screen times from when it first saw a ring / connect.
   const [seen, setSeen] = useState<Record<string, number>>({});
   const seenIds = [
@@ -230,7 +243,7 @@ function CallScreen() {
         <View style={styles.bigActions}>
           <RoundAction
             label={t(language, "call.cancel")}
-            glyph="✕"
+            icon="close"
             color={theme.colors.selected}
             glyphColor={theme.colors.text}
             onPress={() => {
@@ -240,7 +253,7 @@ function CallScreen() {
           />
           <RoundAction
             label={t(language, "call.start")}
-            glyph="✆"
+            icon="phone"
             color={theme.colors.success}
             disabled={view.pending}
             onPress={() => {
@@ -291,7 +304,13 @@ function CallScreen() {
 
       <View style={[styles.card, styles.line]}>
         <Text style={styles.rowText}>{t(language, "call.dnd")}</Text>
-        <Switch value={view.dnd} onValueChange={(on) => void store.setDnd(on)} />
+        <Switch
+          value={view.dnd}
+          accessibilityLabel={t(language, "call.dnd")}
+          trackColor={{ true: theme.colors.accent, false: theme.colors.disabledDot }}
+          thumbColor={theme.colors.text}
+          onValueChange={(on) => void store.setDnd(on)}
+        />
       </View>
 
       <Text style={styles.label}>{t(language, "call.contacts")}</Text>
@@ -331,12 +350,14 @@ function CallScreen() {
                 key={f}
                 accessibilityRole="tab"
                 accessibilityState={{ selected: historyFilter === f }}
-                style={[styles.filter, historyFilter === f && styles.filterOn]}
+                style={styles.filterTarget}
                 onPress={() => setHistoryFilter(f)}
               >
-                <Text style={[styles.filterText, historyFilter === f && styles.filterTextOn]}>
-                  {label}
-                </Text>
+                <View style={[styles.filter, historyFilter === f && styles.filterOn]}>
+                  <Text style={[styles.filterText, historyFilter === f && styles.filterTextOn]}>
+                    {label}
+                  </Text>
+                </View>
               </TouchableOpacity>
             );
           })}
@@ -428,14 +449,14 @@ function IncomingView(props: {
       <View style={styles.bigActions}>
         <RoundAction
           label={t(language, "call.decline")}
-          glyph="✕"
+          icon="phoneDown"
           color={theme.colors.danger}
           disabled={props.pending}
           onPress={() => props.onDecline(call.call)}
         />
         <RoundAction
           label={t(language, "call.accept")}
-          glyph="✆"
+          icon="phone"
           color={theme.colors.success}
           disabled={props.pending}
           onPress={() => props.onAccept(call.call)}
@@ -453,89 +474,127 @@ function ActiveCallView(props: {
   timer: string | undefined;
 }) {
   const { active, state, language, store } = props;
+  const insets = useSafeAreaInsets();
   const names = active.members.map((m) => `@${m.login}`).join(", ");
   const { extras, captions } = useExtras(store);
   useHandAlert(extras, language);
   const [sheet, setSheet] = useState(false);
   const handLabel = t(language, "call.hand.badge");
+  const single = active.members.length === 1;
+  const subtitle =
+    active.phase === "connected" && props.timer !== undefined
+      ? props.timer
+      : `${t(language, "call.phase.ringing")} · ${t(language, `call.kind.${active.kind}`)}`;
+  const tiles = active.members.map((m) => {
+    const peer = active.peers.find((p) => p.login === m.login);
+    const status =
+      peer !== undefined
+        ? t(language, `call.peer.${peer.state}`)
+        : m.status !== undefined
+          ? t(language, `call.member.${m.status}`)
+          : "";
+    return (
+      <View
+        key={m.login}
+        style={[
+          styles.tile,
+          single && styles.tileFull,
+          !single && peer?.state === "connected" && styles.tileLive,
+        ]}
+      >
+        {peer?.url !== undefined ? (
+          <RTCView streamURL={peer.url} style={styles.fill} objectFit="cover" />
+        ) : (
+          <Avatar login={m.login} size={single ? 120 : 72} ring={theme.colors.surfaceAlt} />
+        )}
+        {(!single || peer?.url === undefined) && (
+          <Text style={single ? styles.fullStatus : styles.chip} numberOfLines={1}>
+            {status === ""
+              ? `@${m.login}`
+              : single
+                ? status
+                : t(language, "call.tileStatus", { login: m.login, status })}
+          </Text>
+        )}
+        {extras.hands.includes(m.login) && <HandBadge label={`@${m.login}: ${handLabel}`} />}
+      </View>
+    );
+  });
   return (
-    <View style={styles.container}>
-      <View style={styles.callHead}>
-        <View style={styles.grow}>
-          <Text style={styles.rowTitle} numberOfLines={1}>
+    <View style={styles.callRoot}>
+      <View style={[styles.remote, !single && styles.remoteGrid]}>{tiles}</View>
+      <FloatLayer floats={extras.floats} />
+      <View style={[styles.topShade, { height: insets.top + 96 }]} pointerEvents="none">
+        <CallGradient direction="down" />
+      </View>
+      <View style={[styles.top, { paddingTop: insets.top + 6 }]}>
+        <View style={styles.grow} accessible accessibilityRole="header">
+          <Text style={styles.topName} numberOfLines={1}>
             {names}
           </Text>
-          <Text style={[styles.time, active.phase === "connected" && styles.successText]}>
-            {active.phase === "connected" && props.timer !== undefined
-              ? props.timer
-              : `${t(language, "call.phase.ringing")} · ${t(language, `call.kind.${active.kind}`)}`}
+          <Text style={[styles.topTime, active.phase === "connected" && styles.successText]}>
+            {subtitle}
           </Text>
         </View>
+        {store.pipAvailable() && (
+          <CallButton icon="pip" label={t(language, "call.pip")} onPress={() => store.enterPip()} />
+        )}
+        <CallButton
+          icon="laptop"
+          label={t(language, "call.handoff.moveToLaptop")}
+          onPress={() => store.moveToLaptop()}
+        />
+      </View>
+      {/* My own camera: design screen 4's 92x130 tile, top-end. */}
+      <View style={[styles.self, { top: insets.top + 64 }]}>
+        {active.localUrl !== undefined && active.cam ? (
+          <RTCView streamURL={active.localUrl} style={styles.fill} objectFit="cover" mirror />
+        ) : (
+          <View style={styles.selfOff}>
+            <Icon name="videoOff" size={22} color={theme.colors.textMuted} />
+            <Text style={styles.selfOffText}>{t(language, "call.you")}</Text>
+          </View>
+        )}
+        {extras.hands.includes(SELF_KEY) && (
+          <HandBadge label={`${t(language, "call.you")}: ${handLabel}`} />
+        )}
+        {!active.mic && (
+          <View
+            style={styles.selfMuted}
+            accessible
+            accessibilityRole="image"
+            accessibilityLabel={t(language, "call.tag.muted")}
+          >
+            <Icon name="micOff" size={12} color={theme.colors.danger} />
+          </View>
+        )}
       </View>
       {state.error !== undefined && (
-        <Text selectable style={[styles.error, styles.pad]}>
+        <Text selectable style={[styles.error, styles.callError, { top: insets.top + 64 }]}>
           {t(language, state.error)}
         </Text>
       )}
-      <View style={styles.grid}>
-        {active.members.map((m) => {
-          const peer = active.peers.find((p) => p.login === m.login);
-          const status =
-            peer !== undefined
-              ? t(language, `call.peer.${peer.state}`)
-              : m.status !== undefined
-                ? t(language, `call.member.${m.status}`)
-                : "";
-          return (
-            <View
-              key={m.login}
-              style={[styles.tile, peer?.state === "connected" && styles.tileLive]}
-            >
-              {peer?.url !== undefined ? (
-                <RTCView streamURL={peer.url} style={styles.fill} objectFit="cover" />
-              ) : (
-                <Avatar login={m.login} size={72} ring={theme.colors.surfaceAlt} />
-              )}
-              <Text style={styles.chip} numberOfLines={1}>
-                {status === ""
-                  ? `@${m.login}`
-                  : t(language, "call.tileStatus", { login: m.login, status })}
-              </Text>
-              {extras.hands.includes(m.login) && <HandBadge label={`@${m.login}: ${handLabel}`} />}
-            </View>
-          );
-        })}
-        <View style={[styles.tile, styles.tileWide]}>
-          {active.localUrl !== undefined && active.cam ? (
-            <RTCView streamURL={active.localUrl} style={styles.fill} objectFit="cover" mirror />
-          ) : (
-            <Text style={styles.youGlyph}>{t(language, "call.you")}</Text>
-          )}
-          {extras.hands.includes(SELF_KEY) && (
-            <HandBadge label={`${t(language, "call.you")}: ${handLabel}`} />
-          )}
-          <Text style={styles.chip} numberOfLines={1}>
-            {[
-              t(language, "call.you"),
-              ...(active.mic ? [] : [t(language, "call.tag.muted")]),
-              ...(active.cam ? [] : [t(language, "call.tag.camOff")]),
-            ].join(" · ")}
-          </Text>
-        </View>
-        <FloatLayer floats={extras.floats} />
-      </View>
-      {extras.note !== undefined && <HandNote login={extras.note.login} language={language} />}
-      <CaptionBar extras={extras} captions={captions} language={language} />
-      <ExtraControls
+      <CallControls
         language={language}
         extras={extras}
         captions={captions}
+        mic={active.mic}
+        cam={active.cam}
+        screen={active.screen}
+        canShare={state.canShareScreen}
         canFlip={active.cam}
         onReact={(e) => store.extras.react(e)}
         onHand={() => store.extras.toggleHand()}
         onFlip={() => store.flipCamera()}
         onCaptions={() => setSheet(true)}
-      />
+        onMic={() => store.toggleMic()}
+        onCam={() => void store.toggleCam()}
+        onShare={() => void store.toggleScreen()}
+        onEnd={() => store.hangup()}
+      >
+        {extras.note !== undefined && <HandNote login={extras.note.login} language={language} />}
+        <CaptionBar extras={extras} captions={captions} language={language} />
+      </CallControls>
       <CaptionsSheet
         visible={sheet}
         language={language}
@@ -543,76 +602,13 @@ function ActiveCallView(props: {
         controller={store.captions}
         onClose={() => setSheet(false)}
       />
-      <View style={styles.controls}>
-        <Control
-          label={t(language, active.mic ? "call.mute" : "call.unmute")}
-          glyph={active.mic ? "🎙" : "🔇"}
-          inverted={!active.mic}
-          onPress={() => store.toggleMic()}
-        />
-        <Control
-          label={t(language, active.cam ? "call.camOff" : "call.camOn")}
-          glyph="▶︎"
-          inverted={!active.cam}
-          onPress={() => void store.toggleCam()}
-        />
-        {state.canShareScreen && (
-          <Control
-            label={t(language, active.screen ? "call.stopShare" : "call.shareScreen")}
-            glyph="▭"
-            inverted={active.screen}
-            onPress={() => void store.toggleScreen()}
-          />
-        )}
-        <Control
-          label={t(language, "call.handoff.moveToLaptop")}
-          glyph="⇄"
-          onPress={() => store.moveToLaptop()}
-        />
-        <Control
-          label={t(language, "call.hangup")}
-          glyph="✕"
-          danger
-          onPress={() => store.hangup()}
-        />
-      </View>
     </View>
-  );
-}
-
-function Control(props: {
-  label: string;
-  glyph: string;
-  onPress: () => void;
-  inverted?: boolean;
-  danger?: boolean;
-}) {
-  return (
-    <TouchableOpacity
-      style={[
-        styles.control,
-        props.inverted && styles.controlInverted,
-        props.danger && styles.controlDanger,
-      ]}
-      onPress={props.onPress}
-      accessibilityRole="button"
-      accessibilityLabel={props.label}
-    >
-      <Text
-        style={[
-          styles.controlGlyph,
-          (props.inverted || props.danger) && { color: theme.colors.ground },
-        ]}
-      >
-        {props.glyph}
-      </Text>
-    </TouchableOpacity>
   );
 }
 
 function RoundAction(props: {
   label: string;
-  glyph: string;
+  icon: IconName;
   color: string;
   glyphColor?: string;
   onPress: () => void;
@@ -627,9 +623,7 @@ function RoundAction(props: {
         accessibilityRole="button"
         accessibilityLabel={props.label}
       >
-        <Text style={[styles.roundGlyph, { color: props.glyphColor ?? theme.colors.ground }]}>
-          {props.glyph}
-        </Text>
+        <Icon name={props.icon} size={30} color={props.glyphColor ?? theme.colors.ground} />
       </TouchableOpacity>
       <Text style={styles.roundLabel}>{props.label}</Text>
     </View>
@@ -643,6 +637,7 @@ function Pill(props: { label: string; onPress: () => void; danger?: boolean; dis
       disabled={props.disabled}
       onPress={props.onPress}
       accessibilityRole="button"
+      accessibilityLabel={props.label}
     >
       <Text style={[styles.pillText, props.danger && { color: theme.colors.ground }]}>
         {props.label}
@@ -693,44 +688,79 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  roundGlyph: { fontSize: 28, fontFamily: theme.font.bold },
   roundLabel: { color: theme.colors.textSecondary, fontFamily: theme.font.bold, fontSize: 13 },
-  callHead: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    paddingTop: 16,
-    paddingBottom: 10,
-    paddingHorizontal: 16,
-  },
-  pad: { paddingHorizontal: 16 },
-  grid: {
-    flex: 1,
+  callRoot: { flex: 1, backgroundColor: theme.colors.terminalGround },
+  remote: { ...StyleSheet.absoluteFill },
+  remoteGrid: {
     flexDirection: "row",
     flexWrap: "wrap",
     gap: 8,
-    paddingHorizontal: 12,
+    padding: 8,
+    paddingTop: 96,
+    paddingBottom: 260,
     alignContent: "stretch",
   },
   tile: {
     flexGrow: 1,
     flexBasis: "45%",
-    minHeight: 160,
+    minHeight: 140,
     backgroundColor: theme.colors.surfaceAlt,
     borderRadius: 16,
     alignItems: "center",
     justifyContent: "center",
     overflow: "hidden",
   },
+  tileFull: { flexBasis: "100%", borderRadius: 0, backgroundColor: theme.colors.terminalGround },
   tileLive: { borderWidth: 2, borderColor: theme.colors.success },
-  tileWide: { flexBasis: "100%" },
   fill: { position: "absolute", top: 0, bottom: 0, start: 0, end: 0 },
+  topShade: { position: "absolute", top: 0, start: 0, end: 0 },
+  top: {
+    position: "absolute",
+    top: 0,
+    start: 0,
+    end: 0,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingHorizontal: 14,
+  },
+  topName: { color: theme.colors.text, fontFamily: theme.font.bold, fontSize: 15 },
+  topTime: { color: theme.colors.textSecondary, fontFamily: theme.font.mono, fontSize: 12 },
+  self: {
+    position: "absolute",
+    end: 12,
+    width: 92,
+    height: 130,
+    borderRadius: 12,
+    borderWidth: 2,
+    borderColor: theme.colors.success,
+    backgroundColor: theme.colors.surfaceAlt,
+    overflow: "hidden",
+  },
+  selfOff: { flex: 1, alignItems: "center", justifyContent: "center", gap: 6 },
+  selfOffText: { color: theme.colors.textMuted, fontFamily: theme.font.bold, fontSize: 12 },
+  selfMuted: {
+    position: "absolute",
+    start: 6,
+    bottom: 6,
+    backgroundColor: theme.colors.callCaption,
+    borderRadius: 8,
+    padding: 4,
+  },
+  callError: { position: "absolute", start: 14, end: 120 },
+  fullStatus: {
+    position: "absolute",
+    bottom: "38%",
+    color: theme.colors.textSecondary,
+    fontFamily: theme.font.body,
+    fontSize: 15,
+  },
   chip: {
     position: "absolute",
     start: 8,
     bottom: 8,
     maxWidth: "90%",
-    backgroundColor: theme.colors.scrim,
+    backgroundColor: theme.colors.callCaption,
     borderRadius: 6,
     overflow: "hidden",
     paddingVertical: 2,
@@ -739,25 +769,6 @@ const styles = StyleSheet.create({
     fontFamily: theme.font.bold,
     fontSize: 12,
   },
-  youGlyph: { color: theme.colors.textDim, fontFamily: theme.font.bold, fontSize: 16 },
-  controls: {
-    flexDirection: "row",
-    justifyContent: "space-around",
-    paddingTop: 20,
-    paddingBottom: 34,
-    paddingHorizontal: 20,
-  },
-  control: {
-    width: 60,
-    height: 60,
-    borderRadius: 30,
-    backgroundColor: theme.colors.selected,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  controlInverted: { backgroundColor: theme.colors.text },
-  controlDanger: { backgroundColor: theme.colors.danger },
-  controlGlyph: { color: theme.colors.text, fontSize: 22 },
   card: {
     backgroundColor: theme.colors.surface,
     borderRadius: 16,
@@ -766,10 +777,13 @@ const styles = StyleSheet.create({
   },
   line: { flexDirection: "row", alignItems: "center", gap: 10 },
   filters: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
+  // MD3 chip: 32dp drawn inside a 48dp target.
+  filterTarget: { minHeight: 48, justifyContent: "center" },
   filter: {
+    minHeight: 32,
+    justifyContent: "center",
     paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 15,
+    borderRadius: 16,
     backgroundColor: theme.colors.surfaceAlt,
   },
   filterOn: { backgroundColor: theme.colors.primary },
@@ -799,7 +813,7 @@ const styles = StyleSheet.create({
   banner: { color: theme.colors.textMuted, fontFamily: theme.font.body, fontSize: 14 },
   actions: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   pill: {
-    height: 40,
+    minHeight: 48,
     borderRadius: 12,
     backgroundColor: theme.colors.selected,
     paddingHorizontal: 14,

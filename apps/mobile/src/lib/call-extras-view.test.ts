@@ -49,3 +49,27 @@ describe("engineNotice", () => {
     expect(engineNotice({ error: "failed" })).toBe("call.cc.failed");
   });
 });
+
+describe("caption legibility over video", () => {
+  it("keeps 4.5:1 for the original line and the main line over the brightest frame", async () => {
+    const { contrastRatio, overFrame } = await import("./call-extras-view");
+    const { theme } = await import("./theme");
+    const worst = overFrame(theme.colors.callCaption, "#FFFFFF");
+    expect(contrastRatio(theme.colors.textSecondary, worst)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(theme.colors.text, worst)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(theme.colors.accentText, worst)).toBeGreaterThanOrEqual(4.5);
+    // The old dim line over the old scrim did not.
+    const old = overFrame("rgba(3,4,7,0.72)", "#FFFFFF");
+    expect(contrastRatio(theme.colors.textDim, old)).toBeLessThan(4.5);
+  });
+});
+
+describe("lineDirection", () => {
+  it("follows the first strong letter", async () => {
+    const { lineDirection } = await import("./call-extras-view");
+    expect(lineDirection("شايف الشاشة")).toBe("rtl");
+    expect(lineDirection("12 الـ reconnect")).toBe("rtl");
+    expect(lineDirection("Can you see")).toBe("ltr");
+    expect(lineDirection("... ")).toBe("ltr");
+  });
+});

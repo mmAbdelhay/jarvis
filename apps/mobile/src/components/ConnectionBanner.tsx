@@ -17,26 +17,28 @@ import { platformKey, t } from "@/lib/i18n";
 import { useLanguage } from "@/lib/language-context";
 import { theme } from "@/lib/theme";
 
+/** The connection view and the banner decision for it (also tells TopBanners whether one shows). */
+export function useConnectionBanner(store: ConnectionStore, revoked: boolean) {
+  const [view, setView] = useState<ConnectionView>(store.get());
+  useEffect(() => store.subscribe(setView), [store]);
+  return { view, model: bannerModel(view, revoked) };
+}
+
 export function ConnectionBanner({
-  store,
+  view,
+  model,
   onRetry,
   onPairAgain,
-  revoked,
+  topInset = 0,
 }: {
-  store: ConnectionStore;
+  view: ConnectionView;
+  model: NonNullable<ReturnType<typeof bannerModel>>;
   onRetry: () => void;
   onPairAgain: () => void;
-  revoked: boolean;
+  /** The status-bar height, when this is the first banner under it. */
+  topInset?: number;
 }) {
   const language = useLanguage();
-  const [view, setView] = useState<ConnectionView>(store.get());
-
-  useEffect(() => store.subscribe(setView), [store]);
-
-  const model = bannerModel(view, revoked);
-  if (model === undefined) {
-    return null;
-  }
 
   function confirmPairAgain(): void {
     dialogs.confirm({
@@ -68,13 +70,19 @@ export function ConnectionBanner({
   // instead of the two disagreeing.
   if (view.state === "closed") {
     return (
-      <TouchableOpacity style={styles.banner} onPress={onRetry}>
+      <TouchableOpacity
+        style={[styles.banner, { paddingTop: topInset + theme.spacing.sm }]}
+        accessibilityRole="button"
+        onPress={onRetry}
+      >
         {content}
       </TouchableOpacity>
     );
   }
 
-  return <View style={styles.banner}>{content}</View>;
+  return (
+    <View style={[styles.banner, { paddingTop: topInset + theme.spacing.sm }]}>{content}</View>
+  );
 }
 
 const styles = StyleSheet.create({
@@ -86,17 +94,18 @@ const styles = StyleSheet.create({
     backgroundColor: theme.colors.surfaceAlt,
     borderBottomColor: theme.colors.border,
     borderBottomWidth: 1,
-    paddingVertical: theme.spacing.sm,
+    paddingBottom: theme.spacing.sm,
     paddingHorizontal: theme.spacing.md,
   },
   text: {
     color: theme.colors.text,
+    fontFamily: theme.font.body,
     fontSize: theme.font.size.sm,
     textAlign: "center",
   },
   retry: {
     color: theme.colors.primary,
+    fontFamily: theme.font.bold,
     fontSize: theme.font.size.sm,
-    fontWeight: theme.font.weight.bold,
   },
 });
