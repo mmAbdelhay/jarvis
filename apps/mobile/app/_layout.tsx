@@ -14,6 +14,7 @@ import {
 import type React from "react";
 import { AppState, I18nManager, Platform, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
+import { CallElsewhereBanner } from "@/components/CallElsewhereBanner";
 import { ConnectionBanner } from "@/components/ConnectionBanner";
 import { APP_FONTS } from "@/lib/app-fonts";
 import { appActivityFor } from "@/lib/app-lifecycle";
@@ -379,6 +380,7 @@ function ScopedTree(props: {
                 onPairAgain={handlePairAgain}
                 revoked={revoked}
               />
+              <CallElsewhereBanner />
               <Stack screenOptions={{ headerShown: false }}>
                 <Stack.Screen name="(tabs)" />
                 {/* Wide layout: Settings draws the same shell as the tabs,

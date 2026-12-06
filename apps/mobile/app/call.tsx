@@ -254,6 +254,13 @@ function CallScreen() {
           <Text style={styles.rowText}>{t(language, "call.elsewhere")}</Text>
           <Text style={styles.meta}>{c.members.map((m) => `@${m}`).join(", ")}</Text>
           <View style={styles.actions}>
+            {c.device === "desktop" && (
+              <Pill
+                label={t(language, "call.handoff.join")}
+                disabled={view.pending}
+                onPress={() => void store.moveHere(c.call)}
+              />
+            )}
             <Pill
               label={t(language, "call.hangup")}
               danger
@@ -510,6 +517,11 @@ function ActiveCallView(props: {
             onPress={() => void store.toggleScreen()}
           />
         )}
+        <Control
+          label={t(language, "call.handoff.moveToLaptop")}
+          glyph="⇄"
+          onPress={() => store.moveToLaptop()}
+        />
         <Control
           label={t(language, "call.hangup")}
           glyph="✕"

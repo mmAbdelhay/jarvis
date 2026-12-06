@@ -1561,7 +1561,9 @@ export function createCallStore(deps: {
     moveToLaptop() {
       if (active === undefined) return;
       void call("call:moveRequest", { call: active.call }).then((r) => {
-        if (r.ok) showBanner("call.moved.asked");
+        if (!r.ok) return;
+        showBanner("call.moved.asked");
+        emit();
       }, noop);
     },
     async hangupCall(callId) {

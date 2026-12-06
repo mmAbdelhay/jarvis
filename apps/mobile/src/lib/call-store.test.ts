@@ -908,3 +908,144 @@ describe("createCallStore", () => {
 function socketHas(socket: FakeSocket, needle: string): boolean {
   return socket.sent.some((s) => s.includes(needle) && s.includes("call:event"));
 }
+
+describe("moving a call between my own devices", () => {
+  const held = (over: Record<string, unknown> = {}) =>
+    view({
+      owner: OTHER_OWNER,
+      device: "desktop",
+      direction: "out",
+      caller: "me",
+      phase: "connected",
+      status: { gaber: "joined", me: "joined" },
+      ...over,
+    });
+  const HANDOFF_OK = {
+    ok: true,
+    call: CALL,
+    owner: OWNER,
+    kind: "video",
+    media: { mic: false, cam: true, screen: false },
+  };
+
+  it("parses the device and the new events", () => {
+    expect(parseCallEvent({ type: "moved", call: CALL, owner: OWNER, to: "phone" })).toEqual({
+      type: "moved",
+      call: CALL,
+      owner: OWNER,
+      to: "phone",
+    });
+    expect(
+      parseCallEvent({ type: "moved", call: CALL, owner: OWNER, to: "tablet" }),
+    ).toBeUndefined();
+    expect(parseCallEvent({ type: "handoff-failed", call: CALL, owner: OWNER })).toBeDefined();
+    expect(parseCallEvent({ type: "move-request", call: CALL, to: "phone" })).toBeDefined();
+    expect(parseCallEvent({ type: "move-request", call: CALL, to: "x" })).toBeUndefined();
+    expect(parseCallEvent({ type: "update", call: held() })).toMatchObject({
+      call: { device: "desktop" },
+    });
+    expect(parseCallEvent({ type: "update", call: held({ device: "watch" }) })).toBeUndefined();
+  });
+
+  it("lists the device that holds the call, and Join here asks the laptop, opens media and joins with the carried state", async () => {
+    const env = await openLoaded({}, { ...STATUS, calls: [held()] });
+    expect(env.store.get().elsewhere).toEqual([
+      { call: CALL, members: ["gaber"], device: "desktop" },
+    ]);
+    const moving = env.store.moveHere(CALL);
+    await flush();
+    expect(argOf(reqs(env.socket, "call:handoff")[0])).toEqual({ call: CALL });
+    await answer(env.socket, "call:handoff", HANDOFF_OK);
+    await moving;
+    // Camera on, microphone muted: carried over from the laptop.
+    expect(env.opened[0]).toMatchObject({ audio: true });
+    expect(env.store.get().active).toMatchObject({ call: CALL, mic: false });
+    expect(argOf(reqs(env.socket, "call:state").at(-1))).toMatchObject({ mic: false });
+    // The pair for the candidate token builds a peer; done goes out once it connects.
+    await push(env.socket, pair());
+    expect(reqs(env.socket, "call:handoffDone")).toHaveLength(0);
+    (env.peers[0] as FakePeer).fireState("connected");
+    await flush();
+    expect(argOf(reqs(env.socket, "call:handoffDone")[0])).toEqual({ call: CALL, ok: true });
+    // ...and only once.
+    (env.peers[0] as FakePeer).fireState("connected");
+    await flush();
+    expect(reqs(env.socket, "call:handoffDone")).toHaveLength(1);
+  });
+
+  it("buffers the new device's pair events that arrive while the handoff is in flight", async () => {
+    const env = await openLoaded({}, { ...STATUS, calls: [held()] });
+    const moving = env.store.moveHere(CALL);
+    await flush();
+    await push(env.socket, pair());
+    expect(env.peers).toHaveLength(0);
+    await answer(env.socket, "call:handoff", HANDOFF_OK);
+    await moving;
+    expect(env.peers).toHaveLength(1);
+  });
+
+  it("a refused handoff shows an error and opens no media", async () => {
+    const env = await openLoaded({}, { ...STATUS, calls: [held()] });
+    const moving = env.store.moveHere(CALL);
+    await flush();
+    await answer(env.socket, "call:handoff", { ok: false, error: "busy" });
+    await moving;
+    expect(env.store.get().error).toBe("call.err.handoff");
+    expect(env.opened).toHaveLength(0);
+    expect(env.store.get().active).toBeUndefined();
+  });
+
+  it("refused camera permission tells the laptop to keep the call", async () => {
+    const env = await openLoaded({ deny: true }, { ...STATUS, calls: [held()] });
+    const moving = env.store.moveHere(CALL);
+    await flush();
+    await answer(env.socket, "call:handoff", HANDOFF_OK);
+    await moving;
+    expect(argOf(reqs(env.socket, "call:handoffDone")[0])).toEqual({ call: CALL, ok: false });
+  });
+
+  it("gives up after the wait: tells the laptop it failed, lets go, never hangs up", async () => {
+    const env = await openLoaded({}, { ...STATUS, calls: [held()] });
+    const moving = env.store.moveHere(CALL);
+    await flush();
+    await answer(env.socket, "call:handoff", HANDOFF_OK);
+    await moving;
+    await push(env.socket, pair());
+    // The handoff timer is the last one armed (after the heartbeat's).
+    for (const t of env.timers.splice(0)) t();
+    await flush();
+    expect(argOf(reqs(env.socket, "call:handoffDone")[0])).toEqual({ call: CALL, ok: false });
+    expect(reqs(env.socket, "call:hangup")).toHaveLength(0);
+    expect(env.store.get().active).toBeUndefined();
+  });
+
+  it("when the call moves to the laptop the phone lets go without hanging up", async () => {
+    const env = await inCall();
+    await push(env.socket, { type: "moved", call: CALL, owner: OWNER, to: "desktop" });
+    expect(reqs(env.socket, "call:hangup")).toHaveLength(0);
+    expect(env.store.get().active).toBeUndefined();
+    expect(env.store.get().banner).toBe("call.moved.laptop");
+    expect(env.streams[0]?.tracks.every((t) => (t as FakeTrack).stopped)).toBe(true);
+  });
+
+  it("a handoff-failed event for this phone's token drops it quietly", async () => {
+    const env = await openLoaded({}, { ...STATUS, calls: [held()] });
+    const moving = env.store.moveHere(CALL);
+    await flush();
+    await answer(env.socket, "call:handoff", HANDOFF_OK);
+    await moving;
+    await push(env.socket, { type: "handoff-failed", call: CALL, owner: OWNER });
+    expect(env.store.get().active).toBeUndefined();
+    expect(env.store.get().error).toBe("call.err.handoff");
+    expect(reqs(env.socket, "call:hangup")).toHaveLength(0);
+  });
+
+  it("Move to laptop asks the laptop and says so", async () => {
+    const env = await inCall();
+    env.store.moveToLaptop();
+    await flush();
+    expect(argOf(reqs(env.socket, "call:moveRequest")[0])).toEqual({ call: CALL });
+    await answer(env.socket, "call:moveRequest", { ok: true });
+    expect(env.store.get().banner).toBe("call.moved.asked");
+  });
+});
