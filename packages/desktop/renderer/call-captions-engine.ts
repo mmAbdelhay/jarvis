@@ -56,6 +56,8 @@ export function createSegmenter(firstId = 1): Segmenter {
   let loud = 0;
   let quiet = 0;
   let sinceInterim = 0;
+  /** Loud frames in the open utterance (the pre-roll and the closing quiet do not count). */
+  let spoke = 0;
   let id = 0;
   const preroll: Float32Array[] = [];
 
@@ -72,9 +74,8 @@ export function createSegmenter(firstId = 1): Segmenter {
 
   function close(out: SegmentRequest[]): void {
     // Trailing quiet is trimmed to a short tail; the utterance may be only a click.
-    const speech = frames.length - quiet;
-    if (ms(speech) >= MIN_UTTERANCE_MS) {
-      const keep = frames.slice(0, speech + 2);
+    if (ms(spoke) >= MIN_UTTERANCE_MS) {
+      const keep = frames.slice(0, frames.length - quiet + 2);
       out.push({ id, final: true, audio: concat(keep) });
     }
     frames = [];
@@ -82,6 +83,7 @@ export function createSegmenter(firstId = 1): Segmenter {
     loud = 0;
     quiet = 0;
     sinceInterim = 0;
+    spoke = 0;
   }
 
   function frame(f: Float32Array, out: SegmentRequest[]): void {
@@ -98,10 +100,12 @@ export function createSegmenter(firstId = 1): Segmenter {
         preroll.length = 0;
         quiet = 0;
         sinceInterim = frames.length;
+        spoke = START_FRAMES;
       }
       return;
     }
     frames.push(f);
+    if (level >= VAD_ON) spoke++;
     if (level < VAD_OFF) quiet++;
     else if (level >= VAD_ON) quiet = 0;
     else quiet++;

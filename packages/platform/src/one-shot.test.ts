@@ -26,7 +26,8 @@ describe("claudeOneShot", () => {
       maxTurns: 1,
       model: "haiku",
     });
-    expect((seen?.["env"] as Record<string, unknown>)["ANTHROPIC_API_KEY"]).toBeUndefined();
+    const env = (seen?.["env"] ?? {}) as Record<string, unknown>;
+    expect(env["ANTHROPIC_API_KEY"]).toBeUndefined();
   });
 
   it("answers undefined when there is no text or the query throws", async () => {

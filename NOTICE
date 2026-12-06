@@ -28,3 +28,8 @@ app, under its own licence:
 - MediaPipe Selfie Segmenter model (selfie_segmenter.tflite, float16,
   https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite),
   Apache-2.0, Copyright Google LLC, beside the library in the same directory.
+
+- @huggingface/transformers 3.7.6 (Apache-2.0) and onnxruntime-web (MIT), copied
+  from node_modules into dist/renderer/vendor/captions at build time for the
+  on-device caption worker. The Whisper model (OpenAI, MIT; ONNX conversion by
+  Xenova, Xenova/whisper-base) is not shipped: it is downloaded on first use.

@@ -25,6 +25,8 @@ const DESKTOP_ONLY = new Set([
   "collab:alert",
   "chat:openTarget",
   "call:notificationAction",
+  "call:captionModel",
+  "window:appFocus",
   "update:state",
   "machine:state",
   "office:changed",

@@ -45,6 +45,7 @@ describe("the channel table", () => {
   it("covers every push channel the renderer can listen to", () => {
     expect(Object.values(PUSH_CHANNELS).sort()).toEqual([
       "awake:changed",
+      "call:captionModel",
       "call:event",
       "call:notificationAction",
       "chat:openTarget",
@@ -83,6 +84,7 @@ describe("the channel table", () => {
       "voice:listening",
       "voice:notice",
       "voice:speaking",
+      "window:appFocus",
       "work:update",
       "work:viewingUpdate",
       "workspace:devtoolsClosed",

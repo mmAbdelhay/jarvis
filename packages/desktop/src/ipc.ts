@@ -57,6 +57,8 @@ import type { IncomingRequest, Presence } from "./core/collab-peer.js";
 import type { CallEvent, CallOk, CallResult, CallStatus } from "./core/collab-calls.js";
 import type { SetStatusInput, StatusPush } from "./core/collab-status.js";
 import type { MediaKinds, ScreenSources } from "./call-media.js";
+import type { TranslateResult } from "./call-translate.js";
+import type { ModelProgress, ModelStatus } from "./whisper-model.js";
 import type { AcceptResult, CollabStatus, CollabUpdate } from "./core/collab-service.js";
 import type {
   DiscoveryEvent,
@@ -236,6 +238,10 @@ export type IpcChannels = {
   "chat:openTarget": { conv?: string; login?: string };
   // Main → window: Accept or Decline pressed on an incoming call's notification.
   "call:notificationAction": { call: string; action: "accept" | "decline" };
+  // Main → window: the speech model download for captions (whisper-model.ts).
+  "call:captionModel": ModelProgress;
+  // Main → window: the app (any of its windows) gained or lost the keyboard; drives the call PiP.
+  "window:appFocus": { focused: boolean };
   "turn:new": Turn;
   "voice:listening": boolean;
   "voice:speaking": boolean;
@@ -1410,6 +1416,14 @@ export type RendererApi = {
   callScreenSources(): Promise<ScreenSources>;
   /** Desktop-only: the user's pick, which the next getDisplayMedia shares. */
   callPickScreen(input: { id: string }): Promise<boolean>;
+  /** Desktop-only (beta 2 captions): the on-device speech model's state, and its download. */
+  callCaptionModelStatus(): Promise<ModelStatus>;
+  callCaptionModelDownload(): Promise<boolean>;
+  callCaptionModelCancel(): Promise<void>;
+  callCaptionModelDelete(): Promise<void>;
+  /** Desktop-only: one final caption translated through the user's own Claude (call-translate.ts). */
+  callTranslateCaption(input: { text: string; from: string; to: string }): Promise<TranslateResult>;
+  onCallCaptionModel(cb: (p: ModelProgress) => void): void;
   onCall(cb: (event: CallEvent) => void): void;
   /** Presence statuses (beta 2). Contact messages are untrusted text: textContent only. */
   statusGet(): Promise<StatusPush>;
@@ -1504,6 +1518,7 @@ export type RendererApi = {
   onCollabAlert(cb: (alert: CollabAlert) => void): void;
   onChatOpen(cb: (target: { conv?: string; login?: string }) => void): void;
   onCallNotificationAction(cb: (a: { call: string; action: "accept" | "decline" }) => void): void;
+  onAppFocus(cb: (a: { focused: boolean }) => void): void;
   /** Registers this device's Expo push token — remote-legal, and acts only
    *  on the calling device: the laptop never learns any device id but the
    *  authenticated one, whatever this call's own arguments carry. */

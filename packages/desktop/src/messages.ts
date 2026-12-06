@@ -3794,8 +3794,7 @@ export const MESSAGES = {
         open: ar ? "فتح المكالمة في نافذة منفصلة" : "Pop the call out into its own window",
         dock: ar ? "إعادة المكالمة إلى النافذة الرئيسية" : "Bring the call back to the main window",
         windowTitle: (names: string): string => (ar ? `مكالمة مع ${names}` : `Call with ${names}`),
-        pill: (names: string, clock: string): string =>
-          ar ? `في مكالمة · ${names} · ${clock}` : `In call · ${names} · ${clock}`,
+        pillName: (names: string): string => (ar ? `في مكالمة · ${names}` : `In call · ${names}`),
         pillLabel: (names: string, clock: string): string =>
           ar
             ? `في مكالمة مع ${names}، ${clock}. تفتح نافذة المكالمة.`
@@ -3813,6 +3812,55 @@ export const MESSAGES = {
           ? "انقر مرتين للعودة إلى المكالمة الكاملة"
           : "Double-click to go back to the full call",
         nobody: ar ? "لا أحد يتحدث" : "Nobody is talking",
+      },
+      captions: {
+        button: ar ? "الترجمة النصية" : "Captions",
+        panel: ar ? "إعدادات الترجمة النصية" : "Caption settings",
+        show: ar ? "إظهار الترجمة النصية" : "Show captions",
+        translateTo: ar ? "ترجمة إلى" : "Translate to",
+        iSpeak: ar ? "أتحدث" : "I speak",
+        off: ar ? "بدون ترجمة (الأصل فقط)" : "Off (original only)",
+        auto: ar ? "كشف تلقائي" : "Auto-detect",
+        you: ar ? "أنت" : "You",
+        live: ar ? "ترجمة نصية مباشرة" : "Live captions",
+        note: ar
+          ? "يُحوَّل كلامك إلى نص على جهازك ويُرسل النص فقط إلى الآخرين. لا يغادر أي صوت جهازك، ولا يُحفظ شيء بعد المكالمة."
+          : "Your speech is turned into text on this computer and only the text is sent to the others. No audio leaves it, and nothing is kept after the call.",
+        language: (code: string): string => {
+          const names: Record<string, [string, string]> = {
+            en: ["English", "الإنجليزية"],
+            ar: ["Arabic", "العربية"],
+            "ar-EG": ["Arabic (Egypt)", "العربية (مصر)"],
+            fr: ["French", "الفرنسية"],
+            es: ["Spanish", "الإسبانية"],
+            de: ["German", "الألمانية"],
+            tr: ["Turkish", "التركية"],
+            ur: ["Urdu", "الأردية"],
+            hi: ["Hindi", "الهندية"],
+            pt: ["Portuguese", "البرتغالية"],
+            ru: ["Russian", "الروسية"],
+          };
+          const n = names[code];
+          return n === undefined ? code : n[ar ? 1 : 0];
+        },
+        model: {
+          title: (mb: number): string =>
+            ar ? `نموذج الكلام · ${mb} ميغابايت` : `Speech model · ${mb} MB`,
+          missing: ar
+            ? "نزّل النموذج لتحويل صوتك إلى نص. يمكنك قراءة ترجمة الآخرين دونه."
+            : "Download it to caption your own voice. You can still read everyone else's captions without it.",
+          ready: ar ? "جاهز · مخزّن على هذا الجهاز" : "Ready · stored on this computer",
+          download: ar ? "تنزيل" : "Download",
+          cancel: ar ? "إلغاء" : "Cancel",
+          remove: ar ? "حذف" : "Delete",
+          progress: (pct: number): string => (ar ? `جارٍ التنزيل… ${pct}٪` : `Downloading… ${pct}%`),
+          failed: ar ? "تعذّر التنزيل. حاول مجددًا." : "The download failed. Try again.",
+          loading: ar ? "جارٍ تحميل نموذج الكلام…" : "Loading the speech model…",
+          engineFailed: ar
+            ? "تعذّر تحويل ميكروفونك إلى نص الآن."
+            : "Your microphone can't be captioned right now.",
+        },
+      },
       bg: {
         button: ar ? "الخلفية" : "Background",
         menu: ar ? "خلفية الكاميرا" : "Camera background",
@@ -3839,7 +3887,6 @@ export const MESSAGES = {
           : "Background effects can't run on this computer; your camera is shown as it is.",
         imageFailed: ar ? "تعذّر استخدام تلك الصورة." : "That image couldn't be used.",
         needCamera: ar ? "شغّل الكاميرا لاختيار خلفية" : "Turn the camera on to choose a background",
-      },
       },
     };
   },

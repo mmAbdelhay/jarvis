@@ -480,6 +480,13 @@ export const INVOKE_CHANNELS = {
   callArmMedia: "call:armMedia",
   callScreenSources: "call:screenSources",
   callPickScreen: "call:pickScreen",
+  // Beta 2 captions: the speech model's download (whisper-model.ts) and translating one final
+  // caption through the user's own Claude (call-translate.ts). Desktop-only.
+  callCaptionModelStatus: "call:captionModelStatus",
+  callCaptionModelDownload: "call:captionModelDownload",
+  callCaptionModelCancel: "call:captionModelCancel",
+  callCaptionModelDelete: "call:captionModelDelete",
+  callTranslateCaption: "call:translateCaption",
   // B1: people chat and file transfer. createGroup and filesOffer are desktop-only (remote-policy).
   chatList: "chat:list",
   chatMessages: "chat:messages",
@@ -555,12 +562,14 @@ export const PUSH_CHANNELS = {
   onWork: "work:update",
   onWorkViewing: "work:viewingUpdate",
   onCall: "call:event",
+  onCallCaptionModel: "call:captionModel",
   onStatus: "status:update",
   onChat: "chat:update",
   onChatTyping: "chat:typingUpdate",
   onCollabAlert: "collab:alert",
   onChatOpen: "chat:openTarget",
   onCallNotificationAction: "call:notificationAction",
+  onAppFocus: "window:appFocus",
   onPlansChanged: "plans:changed",
   onReviewsChanged: "reviews:changed",
   onAwakeChanged: "awake:changed",

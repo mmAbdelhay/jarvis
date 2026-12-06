@@ -712,6 +712,37 @@ rendezvous. What is checked and what is exposed:
   per 10 s, 5 rings per minute, 2 offers/answers and a capped number of ICE
   candidates per session); an ended call id is remembered so a replayed ring
   never rings again. Screen sharing in a group waits for the creator's grant.
+- **Call extras (reactions, raised hand, captions)**: they travel as small JSON
+  messages on a negotiated `RTCDataChannel` of each peer connection, so they are
+  protected by the same signed DTLS fingerprint as the media and never touch the
+  daemon or the rendezvous. Every message is size-capped (1 KB), shape-checked
+  and whitelisted (six emoji, a boolean, a capped caption segment with control and
+  bidi-override characters removed); reactions are rate-limited (5 per 3 s) on
+  sending and again per sender on receipt; everything is attributed to the peer
+  whose channel delivered it and painted with `textContent`. A peer that never
+  opens the channel (the phone) only loses the extras. Background effects run
+  entirely on the device (MediaPipe, bundled with the app) and a chosen picture
+  never leaves the computer.
+- **Pop-out and picture-in-picture windows**: the call stays in the main
+  window's renderer, which opens an empty `about:blank` window under one of two
+  fixed names and draws the call into it, so its media permissions, owner token
+  and heartbeat are unchanged. Main allows no other `window.open`; the windows
+  are sandboxed with no preload and no node, and they deny popups and navigation.
+  The renderer CSP gained `'wasm-unsafe-eval'`, `worker-src 'self' blob:` and
+  `connect-src 'self'` so the bundled wasm modules can load; no remote origin was
+  added.
+- **Captions and translation**: with "Show captions" on, each person's own
+  microphone is turned to text **on their own computer** (Whisper, in a worker;
+  no audio is ever sent or stored). Only caption text (at most 320 characters
+  per segment) goes to the other participants, over the DTLS-protected data
+  channel, and nothing is kept after the call. The speech model is fetched once
+  by the main process from Hugging Face (`Xenova/whisper-base` at one pinned
+  commit, a fixed list of file names, each checked for size and sha256 before it
+  is moved into `userData/models`); no renderer fetches anything. Translation
+  sends only a **final** caption to Claude, through the user's own Claude access
+  (`call:translateCaption`: single turn, no tools, no session saved, the caption
+  fenced as untrusted text, length/rate/concurrency capped and cached); if Claude
+  is unavailable the original is shown. Caption text is never logged.
 - **No recording**: Jarvis never records or stores call media. The call
   history in `collab.db` holds only who, when, kind, duration and how it ended.
 - **Notifications**: the desktop notification and the phone push say only

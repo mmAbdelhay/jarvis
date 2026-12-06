@@ -78,14 +78,13 @@ export function buildPrompt(i: TranslateInput): string {
   return `Translate from ${from} into ${NAMES[i.to]}.\n<caption>${text}</caption>`;
 }
 
+// biome-ignore lint/suspicious/noControlCharactersInRegex: stripping them is the point
+const CONTROLS = /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g;
+
 /** The model's answer made safe to show: one line, no fence or wrapping quotes, capped. */
 export function cleanOutput(raw: string): string | undefined {
   let t = raw.replace(/<\/?caption>/gi, "");
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: stripping them is the point
-  t = t
-    .replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
+  t = t.replace(CONTROLS, " ").replace(/\s+/g, " ").trim();
   t = t.replace(/^["“”«»'`]+|["“”«»'`]+$/g, "").trim();
   t = [...t].slice(0, MAX_OUTPUT_CHARS).join("");
   return t === "" ? undefined : t;
