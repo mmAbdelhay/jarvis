@@ -2059,6 +2059,48 @@ describe("dispatch table: collab", () => {
       pruneClips: vi.fn(async () => 0),
     });
 
+    it("chat:sendToAgent sends the message, then a Request to that member's agent without the mention", async () => {
+      const c = chat();
+      c.list.mockReturnValue([{ id: "g1", members: ["me", "alice", "bob"] }] as never);
+      const request = vi.fn(async () => ({ ok: true as const, id: "o1" }));
+      const table = createDispatchTable(fakeDeps({ peopleChat: c, work: { request } as never }));
+      const r = await call(table, "chat:sendToAgent", {
+        conv: "g1",
+        text: "@alice-agent can you check the build? cc @bob",
+        agent: "alice",
+        project: "github.com/acme/app",
+      });
+      expect(c.send).toHaveBeenLastCalledWith({
+        conv: "g1",
+        text: "@alice-agent can you check the build? cc @bob",
+      });
+      expect(request).toHaveBeenCalledWith({
+        login: "alice",
+        project: "github.com/acme/app",
+        text: "can you check the build? cc @bob",
+        chat: { conv: "c", msg: "i" },
+      });
+      expect(r).toEqual({ ok: true, conv: "c", id: "i", request: { ok: true, id: "o1" } });
+      // Only a member's agent; never an empty request.
+      expect(
+        await call(table, "chat:sendToAgent", {
+          conv: "g1",
+          text: "@carol-agent hi",
+          agent: "carol",
+          project: "p",
+        }),
+      ).toEqual({ ok: false, reason: "not-in-chat" });
+      expect(
+        await call(table, "chat:sendToAgent", {
+          to: "alice",
+          text: "@alice-agent  ",
+          agent: "alice",
+          project: "p",
+        }),
+      ).toEqual({ ok: false, reason: "empty" });
+      expect(request).toHaveBeenCalledTimes(1);
+    });
+
     it("chat:send needs exactly one of conv/to and a string text", async () => {
       const c = chat();
       const table = createDispatchTable(fakeDeps({ peopleChat: c }));

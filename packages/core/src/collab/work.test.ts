@@ -593,3 +593,21 @@ describe("edit-result refused / received", () => {
     expect(p("received", "x")).toBeUndefined();
   });
 });
+
+describe("request from a chat", () => {
+  const base = { type: "request", id: "req-12345678", project: "github.com/acme/app", text: "hi" };
+  const p = (o: Record<string, unknown>) => parseWorkFrame(JSON.stringify(o));
+  it("carries the conversation and message, strictly", () => {
+    const chat = { conv: "conv_ABCDEFGH12", msg: "msg_ABCDEFGH1234" };
+    expect(p({ ...base, chat })).toEqual({ ...base, chat });
+    expect(p({ ...base, chat: { ...chat, extra: 1 } })).toBeUndefined();
+    expect(p({ ...base, chat: { conv: "../x", msg: chat.msg } })).toBeUndefined();
+    expect(p({ ...base, chat: "x" })).toBeUndefined();
+  });
+  it("the agent reply line round-trips", async () => {
+    const { AGENT_REPLY_LINE_RE, agentReplyText } = await import("./work.js");
+    const text = agentReplyText("msg_ABCDEFGH1234", "Done.\nSee PR");
+    expect(AGENT_REPLY_LINE_RE.exec(text)?.[1]).toBe("msg_ABCDEFGH1234");
+    expect(text.replace(AGENT_REPLY_LINE_RE, "")).toBe("Done.\nSee PR");
+  });
+});

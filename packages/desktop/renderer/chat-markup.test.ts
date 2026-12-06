@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import {
+  agentReplyText as coreAgentReplyText,
   attachmentLine as coreAttachmentLine,
   gifLine as coreGifLine,
   parseAttachmentLine as coreParseAttachmentLine,
@@ -7,6 +8,7 @@ import {
 } from "@jarvis/core";
 import { describe, expect, it, vi } from "vitest";
 import {
+  parseAgentReply,
   applyFormat,
   parseAttachmentLine,
   MARKUP_MAX_CHARS,
@@ -260,5 +262,16 @@ describe("chat markup: adversarial input stays fast (linear parsing)", () => {
     const host = render(text);
     expect(host.querySelector("strong")).toBeNull();
     expect(host.textContent).toContain("**not bold**");
+  });
+});
+
+describe("agent reply lines", () => {
+  it("reads what @jarvis/core writes, and nothing else", () => {
+    expect(parseAgentReply(coreAgentReplyText("msg_ABCDEFGH1234", "Done.\nSee PR"))).toEqual({
+      msg: "msg_ABCDEFGH1234",
+      reply: "Done.\nSee PR",
+    });
+    expect(parseAgentReply("[Agent reply x] hi")).toBeUndefined();
+    expect(parseAgentReply("hello [Agent reply msg_ABCDEFGH1234]\nhi")).toBeUndefined();
   });
 });

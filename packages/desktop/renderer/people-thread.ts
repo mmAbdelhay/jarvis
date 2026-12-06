@@ -23,6 +23,7 @@ import {
 import { createEmojiPicker, noteEmojiUse } from "./chat-emoji-picker.js";
 import {
   parseAttachmentLine,
+  parseAgentReply,
   parseGifLine,
   parseMarkup,
   plainText,
@@ -272,9 +273,117 @@ export function createThread(ctx: Ctx): PeopleThread {
     else openPop("request", c, rest);
   };
 
+  /** The members whose agent this text mentions (@x-agent), in the open conversation. */
+  const agentMentions = (text: string): string[] => {
+    const summary = selectedConv(s);
+    const sel = s.selection;
+    const members = summary?.members ?? (sel?.kind === "direct" ? [sel.login] : []);
+    const out: string[] = [];
+    for (const m of members) {
+      const login = lc(m);
+      if (login === "" || isSelf(s, login)) continue;
+      if (new RegExp(`@${login}-agent(?![A-Za-z0-9-])`, "i").test(text)) out.push(login);
+    }
+    return out;
+  };
+
+  /** One of `grants`, picked by the user in a small menu above the composer (or none). */
+  const chooseProject = (grants: Grant[], who: string): Promise<Grant | undefined> =>
+    new Promise((resolve) => {
+      let done = false;
+      const finish = (g: Grant | undefined): void => {
+        if (done) return;
+        done = true;
+        closeFloat();
+        resolve(g);
+      };
+      const menu = el("div", "chat-pop chat-menu chat-agent-pick");
+      menu.setAttribute("role", "menu");
+      menu.append(el("div", "chat-menu-title", T().agentPickProject(isolate(at(who)))));
+      for (const g of grants) {
+        const item = el(
+          "button",
+          "chat-menu-item",
+          `${cleanText(g.name, 60)} — ${g.role === "live-edit" ? T().grantStraightIn : T().grantApproves}`,
+        );
+        item.type = "button";
+        item.setAttribute("role", "menuitem");
+        item.addEventListener("click", () => finish(g));
+        menu.append(item);
+      }
+      const cancel = el("button", "chat-menu-item", T().cancel);
+      cancel.type = "button";
+      cancel.setAttribute("role", "menuitem");
+      cancel.addEventListener("click", () => finish(undefined));
+      menu.append(cancel);
+      openFloat(composer.el, menu, () => menu.querySelector<HTMLButtonElement>("button")?.focus());
+      const prev = floatClose;
+      floatClose = () => {
+        prev?.();
+        if (!done) {
+          done = true;
+          resolve(undefined);
+        }
+      };
+    });
+
+  /**
+   * A message mentioning @x-agent is also a Request to x (their agent) on one of the projects
+   * x granted: the only one, or the one picked. Without a grant (or with an older Jarvis, or
+   * offline) the note says why and nothing is sent; the text stays in the composer.
+   */
+  const sendToAgent = async (text: string, login: string): Promise<boolean> => {
+    const t = target();
+    if (t === undefined) return false;
+    const c = contactOf(s, login);
+    const who = c?.displayLogin ?? login;
+    const all = s.grants[login];
+    const usable = (all ?? []).filter((g) =>
+      ["agent-chat", "propose-edits", "live-edit"].includes(g.role),
+    );
+    if (!online(s, login)) {
+      ctx.fail(T().grantsOffline(isolate(at(who))));
+      return false;
+    }
+    if (all === undefined) {
+      ctx.fail(T().grantsOlder(isolate(at(who))));
+      return false;
+    }
+    if (usable.length === 0) {
+      ctx.fail(
+        all.length === 0 ? T().grantsNone(isolate(at(who))) : T().grantsNoneFor(isolate(at(who))),
+      );
+      return false;
+    }
+    const grant = usable.length === 1 ? usable[0] : await chooseProject(usable, who);
+    if (grant === undefined) return false;
+    s.error = undefined;
+    try {
+      const r = await ctx.api.chatSendToAgent({ ...t, text, agent: login, project: grant.key });
+      if (!r.ok) {
+        ctx.fail(r.reason === "empty" ? T().agentAskEmpty : T().failed);
+        return false;
+      }
+      if (!r.request.ok) ctx.fail(reasonText(r.request.reason));
+      await refresh();
+      return true;
+    } catch {
+      ctx.fail(T().failed);
+      return false;
+    }
+  };
+
   const sendTo = async (text: string, thread?: string): Promise<boolean> => {
     const t = target();
     if (t === undefined) return false;
+    if (thread === undefined) {
+      const agents = agentMentions(text);
+      if (agents.length > 1) {
+        ctx.fail(T().agentOneAtATime);
+        return false;
+      }
+      if (agents[0] !== undefined) return sendToAgent(text, agents[0]);
+    }
     s.error = undefined;
     try {
       await ctx.api.chatSend({ ...t, text, ...(thread === undefined ? {} : { thread }) });
@@ -1081,6 +1190,8 @@ export function createThread(ctx: Ctx): PeopleThread {
       card.append(glyphEl, info);
       return card;
     }
+    const agentReply = parseAgentReply(m.text);
+    if (agentReply !== undefined) return agentReplyCard(m, agentReply.msg, agentReply.reply);
     const gif = parseGifLine(m.text.trim());
     if (gif !== undefined) return gifCard(gif);
     const blocks = parseMarkup(m.text.trim());
@@ -1099,6 +1210,61 @@ export function createThread(ctx: Ctx): PeopleThread {
     );
     if (m.edited) body.append(" ", el("span", "chat-edited", T().edited));
     return body;
+  };
+
+  /** The agent's reviewed reply, posted by its owner's Jarvis: "@x's agent", a robot badge, the
+   *  request it answers quoted, then the reply. */
+  const agentReplyCard = (m: ChatMessageView, msgId: string, reply: string): HTMLElement => {
+    const card = el("div", "chat-agent-reply");
+    card.dir = "auto";
+    const head = el("div", "chat-agent-head");
+    const badge = el("span", "chat-agent-badge");
+    badge.append(icon("robot", 14));
+    const c = contactOf(s, m.from);
+    head.append(
+      badge,
+      el(
+        "span",
+        "chat-agent-who",
+        T().agentOf(isolate(c !== undefined ? displayName(c) : at(m.from))),
+      ),
+    );
+    card.append(head);
+    const asked = s.messages.find((x) => x.id === msgId);
+    if (asked !== undefined && !asked.deleted) {
+      const q = el("div", "chat-agent-quote", cleanText(asked.text, 200));
+      q.dir = "auto";
+      card.append(q);
+    }
+    const body = el("div", "chat-agent-body");
+    body.append(
+      renderMarkup(reply, {
+        ...(selfLogin() === undefined ? {} : { self: selfLogin() as string }),
+        onLink: openLink,
+        codeBlock: snippetCard,
+      }),
+    );
+    card.append(body);
+    return card;
+  };
+
+  /** Under my message that asked someone's agent: where the request stands. */
+  const agentChip = (m: ChatMessageView): HTMLElement | undefined => {
+    if (!m.mine) return undefined;
+    const o = s.outgoing.find((x) => x.chat?.msg === m.id);
+    if (o === undefined) return undefined;
+    const c = contactOf(s, o.login);
+    const who = isolate(at(c?.displayLogin ?? o.login));
+    const chip = el("div", `chat-agent-chip chat-agent-chip--${o.state}`);
+    const glyph = el("span", "chat-agent-chip-i");
+    glyph.append(icon("robot", 12));
+    const answered = s.messages.some((x) => parseAgentReply(x.text)?.msg === m.id);
+    chip.append(
+      glyph,
+      T().agentChip(who, answered ? "answered" : o.state, o.acked === true, o.detail ?? ""),
+    );
+    chip.setAttribute("role", "status");
+    return chip;
   };
 
   const reactions = (m: ChatMessageView): HTMLElement | undefined => {
@@ -1181,6 +1347,8 @@ export function createThread(ctx: Ctx): PeopleThread {
       col.append(el("div", "chat-reply-note", T().inThread));
     }
     col.append(content(m));
+    const chip = agentChip(m);
+    if (chip) col.append(chip);
     const r = reactions(m);
     if (r) col.append(r);
     if (!o.inThread) {

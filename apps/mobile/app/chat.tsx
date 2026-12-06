@@ -18,7 +18,17 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Avatar } from "@/components/Avatar";
 import { Icon } from "@/components/Icon";
+import {
+  agentAsk,
+  agentChipText,
+  agentMentions,
+  applyMention,
+  mentionOptions,
+  mentionQuery,
+  parseAgentReply,
+} from "@/lib/chat-agent";
 import { gifSize, parseGifLine } from "@/lib/chat-gif";
+import { createWorkStore, type WorkGrant, type WorkState } from "@/lib/work-store";
 import { keyboardAvoidingBehavior, keyboardBottomPadding } from "@/lib/keyboard-offset";
 import { useKeyboardHeight } from "@/lib/use-keyboard-height";
 import { WidePanel } from "@/components/WidePanel";
@@ -112,6 +122,12 @@ function ChatScreen() {
   const collab = useMemo(() => createCollabStore({ client, appState: AppState }), [client]);
   const [view, setView] = useState<ChatState>(store.get());
   const [collabView, setCollabView] = useState<CollabState>(collab.get());
+  // Grants (whose agent may be asked) and sent requests (the chips): the work snapshot.
+  const work = useMemo(() => createWorkStore({ client, appState: AppState }), [client]);
+  const [workView, setWorkView] = useState<WorkState>(work.get());
+  // @x-agent with more than one project: which one, before anything is sent.
+  const [picking, setPicking] = useState<{ login: string; grants: WorkGrant[] } | undefined>();
+  const [agentNote, setAgentNote] = useState<string | undefined>();
   const [refreshing, setRefreshing] = useState(false);
   const [draft, setDraft] = useState(() => {
     const d = Array.isArray(params.draft) ? params.draft[0] : params.draft;
@@ -144,17 +160,21 @@ function ChatScreen() {
     useCallback(() => {
       const unsubscribe = store.subscribe(setView);
       const offCollab = collab.subscribe(setCollabView);
+      const offWork = work.subscribe(setWorkView);
       store.open();
       collab.open();
+      work.open();
       setView(store.get());
       setCollabView(collab.get());
       return () => {
         unsubscribe();
         offCollab();
+        offWork();
         store.close();
         collab.close();
+        work.close();
       };
-    }, [store, collab]),
+    }, [store, collab, work]),
   );
 
   useEffect(() => {
@@ -211,6 +231,59 @@ function ChatScreen() {
     }
     router.push({ pathname: "/call", params: { to: peer, kind } });
   };
+  const members = summary?.members ?? (peer !== undefined ? [peer] : []);
+  const query = open === undefined ? undefined : mentionQuery(draft);
+  const options = query === undefined ? [] : mentionOptions(query, members, view.self);
+
+  /** Sends the draft: a plain message, or (with @x-agent) also a Request to x's agent. */
+  const sendDraft = (project?: string) => {
+    const text = draft;
+    const agents = agentMentions(text, members, view.self);
+    setAgentNote(undefined);
+    if (agents.length > 1) {
+      setAgentNote(t(language, "chat.agentOne"));
+      return;
+    }
+    const login = agents[0];
+    if (login === undefined) {
+      void store.send(text).then((ok) => {
+        if (ok) setDraft("");
+      });
+      return;
+    }
+    let key = project;
+    if (key === undefined) {
+      const ask = agentAsk(workView.grants, login, isOnline(collabView.presence, login) === true);
+      if (ask.kind !== "ready") {
+        setAgentNote(
+          t(
+            language,
+            ask.kind === "older"
+              ? "chat.agentOlder"
+              : ask.kind === "offline"
+                ? "chat.agentOffline"
+                : "chat.agentNoAccess",
+            { login },
+          ),
+        );
+        return;
+      }
+      if (ask.grants.length > 1) {
+        setPicking({ login, grants: ask.grants });
+        return;
+      }
+      key = ask.grants[0]?.key;
+    }
+    if (key === undefined) return;
+    setPicking(undefined);
+    void store.sendToAgent(text, login, key).then((r) => {
+      if (r.ok) {
+        setDraft("");
+        work.refresh();
+      } else if (r.reason === "empty") setAgentNote(t(language, "chat.agentEmpty"));
+    });
+  };
+
   // Calls need a contact (not a group, not someone still pending).
   const canCall = peer !== undefined && peerContact?.state === "active";
 
@@ -399,6 +472,32 @@ function ChatScreen() {
                   </Text>
                 );
               const m = row.message;
+              const agentReply = m.deleted ? undefined : parseAgentReply(m.text);
+              if (agentReply !== undefined) {
+                const asked = view.messages.find((x) => x.id === agentReply.msg);
+                return (
+                  <View key={row.key} style={[styles.agentReply, row.first && styles.runStart]}>
+                    <View style={styles.agentHead}>
+                      <Icon name="robot" size={14} color={theme.colors.accentText} />
+                      <Text style={styles.agentWho}>
+                        {t(language, "chat.agentOf", { login: m.from })}
+                      </Text>
+                    </View>
+                    {asked !== undefined && !asked.deleted && (
+                      <Text style={styles.agentQuote} numberOfLines={3}>
+                        {asked.text}
+                      </Text>
+                    )}
+                    <Text selectable style={styles.bubbleText}>
+                      {agentReply.reply}
+                    </Text>
+                  </View>
+                );
+              }
+              const sentReq = m.mine ? workView.sent.find((x) => x.chat?.msg === m.id) : undefined;
+              const answered =
+                sentReq !== undefined &&
+                view.messages.some((x) => parseAgentReply(x.text)?.msg === m.id);
               const gif = m.deleted ? undefined : parseGifLine(m.text);
               return (
                 <View
@@ -431,6 +530,20 @@ function ChatScreen() {
                       {m.deleted ? t(language, "chat.deleted") : m.text}
                       {m.edited ? ` ${t(language, "chat.edited")}` : ""}
                     </Text>
+                  )}
+                  {sentReq !== undefined && (
+                    <View style={styles.agentChip} accessibilityRole="text">
+                      <Icon name="robot" size={12} color={theme.colors.accentText} />
+                      <Text
+                        style={[
+                          styles.agentChipText,
+                          (sentReq.state === "refused" || sentReq.state === "no-answer") &&
+                            styles.agentChipBad,
+                        ]}
+                      >
+                        {agentChipText(sentReq, answered, language)}
+                      </Text>
+                    </View>
                   )}
                 </View>
               );
@@ -483,6 +596,52 @@ function ChatScreen() {
         )}
       </ScrollView>
 
+      {open !== undefined && agentNote !== undefined && (
+        <Text style={styles.agentNote} accessibilityLiveRegion="polite">
+          {agentNote}
+        </Text>
+      )}
+      {open !== undefined && picking !== undefined && (
+        <View style={styles.pickRow}>
+          <Text style={styles.pickTitle}>
+            {t(language, "chat.agentPick", { login: picking.login })}
+          </Text>
+          {picking.grants.map((g) => (
+            <TouchableOpacity
+              key={g.key}
+              style={styles.pickBtn}
+              accessibilityRole="button"
+              onPress={() => sendDraft(g.key)}
+            >
+              <Text style={styles.pickText}>{g.name}</Text>
+            </TouchableOpacity>
+          ))}
+          <TouchableOpacity
+            style={styles.pickBtn}
+            accessibilityRole="button"
+            onPress={() => setPicking(undefined)}
+          >
+            <Text style={styles.pickText}>{t(language, "chat.cancel")}</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+      {open !== undefined && options.length > 0 && (
+        <ScrollView horizontal style={styles.mentionRow} keyboardShouldPersistTaps="always">
+          {options.map((o) => (
+            <TouchableOpacity
+              key={o}
+              style={styles.mentionBtn}
+              accessibilityRole="button"
+              onPress={() => setDraft(applyMention(draft, o))}
+            >
+              {o.endsWith("-agent") && (
+                <Icon name="robot" size={13} color={theme.colors.accentText} />
+              )}
+              <Text style={styles.mentionText}>@{o}</Text>
+            </TouchableOpacity>
+          ))}
+        </ScrollView>
+      )}
       {open !== undefined && (
         <View
           style={[
@@ -507,11 +666,7 @@ function ChatScreen() {
           <TouchableOpacity
             style={[styles.send, (view.sending || draft.trim() === "") && styles.disabled]}
             disabled={view.sending || draft.trim() === ""}
-            onPress={() => {
-              void store.send(draft).then((ok) => {
-                if (ok) setDraft("");
-              });
-            }}
+            onPress={() => sendDraft()}
             accessibilityRole="button"
             accessibilityLabel={t(language, "chat.send")}
           >
@@ -525,6 +680,63 @@ function ChatScreen() {
 
 const styles = StyleSheet.create({
   gif: { borderRadius: 10, backgroundColor: theme.colors.surfaceAlt },
+  agentReply: {
+    alignSelf: "flex-start",
+    maxWidth: "85%",
+    gap: 4,
+    paddingVertical: 9,
+    paddingHorizontal: 12,
+    borderRadius: 14,
+    backgroundColor: theme.colors.surfaceAlt,
+    borderStartWidth: 3,
+    borderStartColor: theme.colors.accent,
+  },
+  agentHead: { flexDirection: "row", alignItems: "center", gap: 6 },
+  agentWho: { color: theme.colors.accentText, fontFamily: theme.font.bold, fontSize: 12 },
+  agentQuote: { color: theme.colors.textMuted, fontFamily: theme.font.body, fontSize: 12 },
+  agentChip: { flexDirection: "row", alignItems: "center", gap: 5, marginTop: 4 },
+  agentChipText: { color: theme.colors.textMuted, fontFamily: theme.font.body, fontSize: 11.5 },
+  agentChipBad: { color: theme.colors.danger },
+  agentNote: {
+    color: theme.colors.warning,
+    fontFamily: theme.font.body,
+    fontSize: 12.5,
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+  },
+  pickRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  pickTitle: {
+    width: "100%",
+    color: theme.colors.textMuted,
+    fontFamily: theme.font.semibold,
+    fontSize: 12,
+  },
+  pickBtn: {
+    minHeight: 40,
+    paddingHorizontal: 12,
+    borderRadius: 10,
+    justifyContent: "center",
+    backgroundColor: theme.colors.surfaceAlt,
+  },
+  pickText: { color: theme.colors.text, fontFamily: theme.font.semibold, fontSize: 13 },
+  mentionRow: { flexGrow: 0, paddingHorizontal: 10, paddingVertical: 4 },
+  mentionBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    minHeight: 40,
+    paddingHorizontal: 12,
+    marginEnd: 6,
+    borderRadius: 999,
+    backgroundColor: theme.colors.surfaceAlt,
+  },
+  mentionText: { color: theme.colors.text, fontFamily: theme.font.semibold, fontSize: 13 },
   container: { flex: 1, backgroundColor: theme.colors.ground },
   header: {
     flexDirection: "row",

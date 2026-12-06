@@ -152,6 +152,13 @@ export const ICONS = {
       ),
     ],
   },
+  robot: {
+    strokeWidth: 2,
+    shapes: [
+      { kind: "rect", attrs: { x: 3, y: 8, width: 18, height: 12, rx: 3 } },
+      path("M12 8V4M8 13v2M16 13v2"),
+    ],
+  },
   video: {
     strokeWidth: 1.8,
     shapes: [

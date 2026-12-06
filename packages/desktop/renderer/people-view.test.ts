@@ -99,6 +99,12 @@ function build(over: Record<string, unknown> = {}) {
     coeditStatus: vi.fn(async () => ({ owned: [], joined: [], invitations: [] })),
     workSendMessage: vi.fn(async () => ({ ok: true })),
     workRequest: vi.fn(async () => ({ ok: true })),
+    chatSendToAgent: vi.fn(async () => ({
+      ok: true,
+      conv: "conv-bob",
+      id: "m-new",
+      request: { ok: true, id: "o-new" },
+    })),
     workProposeEdit: vi.fn(async () => ({ ok: true })),
     // Bob lets me target his project "shared" (k1) as propose-edits.
     workCards: vi.fn(async () => ({
@@ -1902,6 +1908,119 @@ describe("people chat: focus stays in the composer (beta 5 feedback)", () => {
     await flush();
     expect(api.chatSchedule).toHaveBeenCalledWith(
       expect.objectContaining({ conv: "d1", text: "later", sendAt: expect.any(Number) }),
+    );
+  });
+});
+
+describe("People @x-agent in a chat message", () => {
+  const sendText = async (root: HTMLElement, text: string) => {
+    const input = root.querySelector<HTMLTextAreaElement>(".people-input") as HTMLTextAreaElement;
+    input.value = text;
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await flush();
+    return input;
+  };
+  const openChat = async (over: Record<string, unknown> = {}) => {
+    const h = build(over);
+    await flush();
+    rowFor(h.root, "Bob Test").click();
+    await flush();
+    return h;
+  };
+
+  it("sends the message and a Request to bob's agent on his only granted project", async () => {
+    const { root, api } = await openChat();
+    await sendText(root, "@bob-agent why does the build fail?");
+    expect(api.chatSendToAgent).toHaveBeenCalledWith({
+      conv: "d1",
+      text: "@bob-agent why does the build fail?",
+      agent: "bob",
+      project: "k1",
+    });
+    expect(api.chatSend).not.toHaveBeenCalled();
+  });
+
+  it("a plain mention of bob is just a message", async () => {
+    const { root, api } = await openChat();
+    await sendText(root, "@bob hi");
+    expect(api.chatSend).toHaveBeenCalled();
+    expect(api.chatSendToAgent).not.toHaveBeenCalled();
+  });
+
+  it("without a grant it says why and keeps the text", async () => {
+    const { root, api } = await openChat({
+      workCards: vi.fn(async () => ({
+        cards: [],
+        outgoing: [],
+        shares: [],
+        viewing: [],
+        grants: { bob: [] },
+      })),
+    });
+    const input = await sendText(root, "@bob-agent hi");
+    expect(api.chatSendToAgent).not.toHaveBeenCalled();
+    expect(root.textContent).toContain("hasn't given you access");
+    expect(input.value).toBe("@bob-agent hi");
+  });
+
+  it("with two projects, asks which one first", async () => {
+    const { root, api } = await openChat({
+      workCards: vi.fn(async () => ({
+        cards: [],
+        outgoing: [],
+        shares: [],
+        viewing: [],
+        grants: {
+          bob: [
+            { key: "k1", name: "shared", role: "agent-chat" },
+            { key: "k2", name: "web", role: "live-edit" },
+          ],
+        },
+      })),
+    });
+    await sendText(root, "@bob-agent hi");
+    const menu = root.querySelector(".chat-agent-pick") as HTMLElement;
+    expect(menu.textContent).toContain("Which of");
+    const web = [...menu.querySelectorAll("button")].find((b) => b.textContent?.startsWith("web"));
+    web?.click();
+    await flush();
+    expect(api.chatSendToAgent).toHaveBeenCalledWith(expect.objectContaining({ project: "k2" }));
+  });
+
+  it("shows where the request stands under my message, and the agent's reply as the agent", async () => {
+    const { root } = await openChat({
+      chatMessages: vi.fn(async () => [
+        msg("m-ask-0001", { from: "me", mine: true, text: "@bob-agent why?" }),
+        msg("m-rep-0001", { text: "[Agent reply m-ask-0001]\nA missing **env** var." }),
+      ]),
+      workCards: vi.fn(async () => ({
+        cards: [],
+        shares: [],
+        viewing: [],
+        grants: { bob: [{ key: "k1", name: "shared", role: "agent-chat" }] },
+        outgoing: [
+          {
+            id: "o1",
+            kind: "request",
+            login: "bob",
+            project: "k1",
+            state: "sent",
+            acked: true,
+            at: NOW,
+            chat: { conv: "d1", msg: "m-ask-0001" },
+          },
+        ],
+      })),
+    });
+    await flush();
+    const chip = root.querySelector(".chat-agent-chip") as HTMLElement;
+    expect(chip.textContent).toContain("agent · answered");
+    const reply = root.querySelector(".chat-agent-reply") as HTMLElement;
+    expect(reply.textContent).toContain("Bob Test");
+    expect(reply.textContent).toContain("'s agent");
+    expect(reply.querySelector(".chat-agent-quote")?.textContent).toBe("@bob-agent why?");
+    expect(reply.querySelector(".chat-agent-body strong, .chat-agent-body b")?.textContent).toBe(
+      "env",
     );
   });
 });

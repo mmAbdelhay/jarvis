@@ -3109,6 +3109,40 @@ export const MESSAGES = {
           ? `إصدار Jarvis لدى ${who} أقدم — اطلب منه التحديث إلى الإصدار التجريبي 6 لإرسال الطلبات.`
           : `${who}'s Jarvis is older — ask them to update to beta 6 to send requests.`,
       grantApproves: ar ? "يوافق على كل رسالة" : "approves each message",
+      // @x-agent in a chat message (beta 6).
+      agentPickProject: (who: string): string =>
+        ar ? `أي مشروع لدى ${who}؟` : `Which of ${who}'s projects?`,
+      agentAskEmpty: ar
+        ? "اكتب ما تحتاجه بعد الإشارة إلى الوكيل."
+        : "Write what you need after the agent mention.",
+      agentOneAtATime: ar ? "اذكر وكيلًا واحدًا في كل رسالة." : "Mention one agent per message.",
+      agentOf: (who: string): string => (ar ? `وكيل ${who}` : `${who}'s agent`),
+      /** The chip under my message that asked an agent. */
+      agentChip: (who: string, state: string, acked: boolean, detail: string): string => {
+        const to = ar ? `← وكيل ${who}` : `→ ${who}'s agent`;
+        const reasons: Record<string, [string, string]> = {
+          "no-access": ["you don't have access to this project", "ليس لديك وصول إلى هذا المشروع"],
+          "no-project": ["that project isn't set up on their side", "هذا المشروع غير مُعدّ لديه"],
+          empty: ["the request was empty", "كان الطلب فارغًا"],
+          expired: ["it expired (your role changed)", "انتهت صلاحيته (تغيّر دورك)"],
+        };
+        const words: Record<string, [string, string]> = {
+          answered: ["answered", "أجاب"],
+          replied: ["answered", "أجاب"],
+          "in-chat": ["answering in chat", "يرد في المحادثة"],
+          declined: ["declined", "رُفض"],
+          rejected: ["declined", "رُفض"],
+          failed: ["failed", "فشل"],
+          "no-answer": ["no answer — they may need to update", "لا رد — قد يحتاج إلى التحديث"],
+          sent: acked ? ["waiting for approval", "بانتظار الموافقة"] : ["sent", "أُرسل"],
+        };
+        const why = reasons[detail];
+        const w: [string, string] =
+          state === "refused"
+            ? [`declined: ${why?.[0] ?? "refused"}`, `رُفض: ${why?.[1] ?? "مرفوض"}`]
+            : (words[state] ?? [state, state]);
+        return `${to} · ${ar ? w[1] : w[0]}`;
+      },
       grantApprovesEdit: ar ? "يوافق على كل تعديل" : "approves each edit",
       grantStraightIn: ar ? "يصل مباشرة" : "goes straight in",
       grantsOffline: (who: string): string =>
@@ -4042,6 +4076,9 @@ export const MESSAGES = {
       letAgentAnswer: ar ? "دع الوكيل يجيب" : "Let agent answer",
       requestKind: ar ? "طلب" : "Request",
       attachedChange: ar ? "التغيير المرفق" : "The attached change",
+      requestInChat: ar
+        ? "طُلب في محادثة: الرد الذي ترسله يظهر فيها أيضًا."
+        : "Asked in a chat: the reply you send also appears there.",
       handleAs: ar ? "التعامل معه كـ" : "Handle it as",
       handleAgent: ar ? "اسأل وكيلي" : "Ask my agent",
       handleApply: ar ? "طبّق التغيير" : "Apply the change",

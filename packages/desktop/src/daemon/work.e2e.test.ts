@@ -240,6 +240,42 @@ describe.skipIf(WINDOWS)("working together B3, daemons over a real rendezvous an
     await until(outgoing(sent.id), (o) => o?.state === "replied");
     expect((await body("bob", sent.id))?.reply).toBe("FAKE-REPLY all good");
 
+    // 2b. @alice-agent in the chat: Bob's message is also a Request; Alice handles it as an
+    // agent message; the reviewed reply lands in their chat as the agent's message.
+    const chatAsk = await invoke<{
+      ok: boolean;
+      conv: string;
+      id: string;
+      request: { ok: boolean; id: string };
+    }>("bob", "chat:sendToAgent", {
+      to: "alice",
+      text: "@alice-agent What does hello.txt say now?",
+      agent: "alice",
+      project: KEY,
+    });
+    expect(chatAsk).toMatchObject({ ok: true, request: { ok: true } });
+    const fromChat = await newCard("request", seen);
+    expect(fromChat).toMatchObject({ login: "bob", inChat: true });
+    expect((await body("alice", fromChat.id))?.text).toBe("What does hello.txt say now?");
+    expect(await invoke("alice", "work:approve", { id: fromChat.id, as: "agent" })).toMatchObject({
+      ok: true,
+    });
+    await until(card(fromChat.id), (c) => c?.state === "reply-ready", 45_000);
+    const chatReview = await body("alice", fromChat.id);
+    expect(
+      await invoke("alice", "work:sendReply", { id: fromChat.id, rev: chatReview?.replyRev }),
+    ).toMatchObject({ ok: true });
+    const inChat = await until(
+      () =>
+        invoke<{ text: string; from: string }[]>("bob", "chat:messages", { conv: chatAsk.conv }),
+      (ms) => ms.some((m) => m.text.startsWith(`[Agent reply ${chatAsk.id}]`)),
+      30_000,
+    );
+    expect(inChat.find((m) => m.text.startsWith("[Agent reply"))).toMatchObject({
+      from: "alice",
+      text: `[Agent reply ${chatAsk.id}]\nFAKE-REPLY all good`,
+    });
+
     // Alice raises Bob to propose-edits: he hears of it at once.
     await invoke("alice", "collab:setRole", {
       login: "bob",

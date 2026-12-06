@@ -1732,3 +1732,71 @@ describe("work: never a silent drop (refusals, acknowledgements, no answer)", ()
     expect(state(c.id)?.state).toBe("replied");
   });
 });
+
+describe("work: requests asked in a chat (@x-agent)", () => {
+  const chatRef = { conv: "conv_ABCDEFGH12", msg: "msg_ABCDEFGH1234" };
+
+  it("checks the message is theirs, and posts the reviewed reply in that chat", async () => {
+    const { h, inbound } = await setup("agent-chat");
+    const posted: Array<{ conv: string; text: string }> = [];
+    h.deps.chat = {
+      has: (conv, msg, from) => conv === chatRef.conv && msg === chatRef.msg && from === "bob",
+      post: async (conv, text) => {
+        posted.push({ conv, text });
+        return true;
+      },
+    };
+    inbound.deliver({
+      type: "request",
+      id: "remote-req-chat1",
+      project: KEY,
+      text: "why does the build fail?",
+      chat: chatRef,
+    });
+    await flush();
+    const card = h.service.cards()[0];
+    expect(card).toMatchObject({ kind: "request", inChat: true });
+    await h.service.approve({ id: card?.id, as: "agent", sessionId: "s-app" });
+    const pasted = h.writes[0]?.data ?? "";
+    h.transcripts.set("s-app", [
+      { role: "user", text: pasted.slice(6, -6) },
+      { role: "assistant", text: "A missing env var." },
+    ]);
+    await h.advance(200);
+    h.output("s-app", "working\r\n");
+    await h.advance(REPLY_QUIET_MS + 10);
+    expect(h.service.cards()[0]?.state).toBe("reply-ready");
+    expect(await h.service.sendReply({ id: card?.id, rev: 1 })).toEqual({ ok: true });
+    expect(posted).toEqual([
+      { conv: chatRef.conv, text: `[Agent reply ${chatRef.msg}]\nA missing env var.` },
+    ]);
+  });
+
+  it("ignores a chat reference to a message they did not write", async () => {
+    const { h, inbound } = await setup("agent-chat");
+    h.deps.chat = { has: () => false, post: async () => true };
+    inbound.deliver({
+      type: "request",
+      id: "remote-req-chat2",
+      project: KEY,
+      text: "x",
+      chat: chatRef,
+    });
+    await flush();
+    expect(h.service.cards()[0]?.inChat).toBeUndefined();
+  });
+
+  it("the sender keeps the chat message on its outgoing item (for the thread's chip)", async () => {
+    const { h } = await setup("agent-chat");
+    const r = (await h.service.request({
+      login: "bob",
+      project: KEY,
+      text: "x",
+      chat: chatRef,
+    })) as {
+      id: string;
+    };
+    expect(h.service.outgoing().find((o) => o.id === r.id)?.chat).toEqual(chatRef);
+    expect(sentFrames(h).at(-1)).toMatchObject({ type: "request", chat: chatRef });
+  });
+});

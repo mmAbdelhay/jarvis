@@ -479,6 +479,17 @@ export function parseGifLine(text: string): GifRef | undefined {
 
 export const gifLine = (g: GifRef): string => `[GIF ${g.width}x${g.height}] ${g.url}`;
 
+// ---- an agent's reply posted in the chat (the same line as @jarvis/core's work.ts) ----------
+
+const AGENT_REPLY_LINE_RE = /^\[Agent reply ([A-Za-z0-9_-]{8,64})\]\n/;
+
+/** `[Agent reply <message id>]` + newline + the reply: which message it answers, and the reply. */
+export function parseAgentReply(text: string): { msg: string; reply: string } | undefined {
+  const m = AGENT_REPLY_LINE_RE.exec(text);
+  if (m === null) return undefined;
+  return { msg: m[1] as string, reply: text.slice(m[0].length) };
+}
+
 // ---- attachment lines (the same format as @jarvis/core's chat-ops.ts; a test keeps them equal)
 
 const ATT_LINE_RE = /^📎 (.{1,200}) \[att:([0-9a-f]{64})\]$/u;

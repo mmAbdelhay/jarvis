@@ -540,6 +540,8 @@ export function mountInbox(api: InboxApi, opts: InboxOpts = {}): Inbox {
     if (c.hasDiff === true) p.sub.append(` · ${t.files(n)}`);
     p.sub.append(" · ", Object.assign(el("span", "mono"), { textContent: clock(c.at) }));
     p.text.append(p.kind, q, p.sub);
+    // Asked in a chat (@you-agent): the reply you send also appears in that conversation.
+    if (c.inChat === true) p.text.append(el("div", "inbox-note", t.requestInChat));
     const canApply = c.canApply === true;
     let mode = handleAs.get(c.id) ?? "agent";
     if (mode === "apply" && !canApply) mode = "agent";

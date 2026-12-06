@@ -1445,6 +1445,16 @@ export type RendererApi = {
    *  createGroup and filesOffer are desktop-only; the rest are readable/usable by a paired phone. */
   chatList(): Promise<ChatSummary[]>;
   chatMessages(input: { conv: string; limit?: number }): Promise<ChatMessageView[]>;
+  /** Beta 6: a chat message mentioning @x-agent, also sent to x's agent as a Request. */
+  chatSendToAgent(input: {
+    conv?: string;
+    to?: string;
+    text: string;
+    agent: string;
+    project: string;
+  }): Promise<
+    { ok: true; conv: string; id: string; request: WorkResult } | { ok: false; reason: string }
+  >;
   chatSend(input: {
     conv?: string;
     to?: string;

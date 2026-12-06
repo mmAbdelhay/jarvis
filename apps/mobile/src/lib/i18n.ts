@@ -2104,6 +2104,53 @@ export const STRINGS = {
   "chat.videoCall": { en: "Video call", ar: "مكالمة فيديو" },
   "chat.messageTo": { en: "Message @{login}", ar: "راسل \u2066@{login}\u2069" },
   "workspace.sectionFiles": { en: "Files", ar: "الملفات" },
+  "chat.agentOf": { en: "@{login}'s agent", ar: "وكيل \u2066@{login}\u2069" },
+  "chat.agentAnswered": { en: "answered", ar: "أجاب" },
+  "chat.agentRefused": { en: "declined: {reason}", ar: "رُفض: {reason}" },
+  "chat.agentInChat": { en: "answering in chat", ar: "يرد في المحادثة" },
+  "chat.agentNoAnswer": {
+    en: "no answer — they may need to update",
+    ar: "لا رد — قد يحتاج إلى التحديث",
+  },
+  "chat.agentDeclined": { en: "declined", ar: "رُفض" },
+  "chat.agentWaiting": { en: "waiting for approval", ar: "بانتظار الموافقة" },
+  "chat.agentSent": { en: "sent", ar: "أُرسل" },
+  "chat.agentWhy.noAccess": {
+    en: "you don't have access to this project",
+    ar: "ليس لديك وصول إلى هذا المشروع",
+  },
+  "chat.agentWhy.noProject": {
+    en: "that project isn't set up on their side",
+    ar: "هذا المشروع غير مُعدّ لديه",
+  },
+  "chat.agentWhy.empty": { en: "the request was empty", ar: "كان الطلب فارغًا" },
+  "chat.agentWhy.expired": {
+    en: "it expired (your role changed)",
+    ar: "انتهت صلاحيته (تغيّر دورك)",
+  },
+  "chat.agentWhy.other": { en: "it was refused", ar: "رُفض" },
+  "chat.agentPick": {
+    en: "Which of @{login}'s projects?",
+    ar: "أي مشروع لدى \u2066@{login}\u2069؟",
+  },
+  "chat.agentOlder": {
+    en: "@{login}'s Jarvis is older — ask them to update to beta 6 to send requests.",
+    ar: "إصدار Jarvis لدى \u2066@{login}\u2069 أقدم — اطلب منه التحديث إلى الإصدار التجريبي 6 لإرسال الطلبات.",
+  },
+  "chat.agentNoAccess": {
+    en: "@{login} hasn't given you access to any project yet — ask them to set your role in their profile panel (Role per project).",
+    ar: "لم يمنحك \u2066@{login}\u2069 الوصول إلى أي مشروع بعد — اطلب منه ضبط دورك في لوحة ملفك لديه (الدور لكل مشروع).",
+  },
+  "chat.agentOffline": {
+    en: "@{login} is offline: you can ask their agent once they're back.",
+    ar: "\u2066@{login}\u2069 غير متصل: يمكنك سؤال وكيله عند عودته.",
+  },
+  "chat.agentOne": { en: "Mention one agent per message.", ar: "اذكر وكيلًا واحدًا في كل رسالة." },
+  "chat.agentEmpty": {
+    en: "Write what you need after the agent mention.",
+    ar: "اكتب ما تحتاجه بعد الإشارة إلى الوكيل.",
+  },
+  "chat.cancel": { en: "Cancel", ar: "إلغاء" },
   "chat.missedLeft": {
     en: "@{login} is offline — they'll see a missed call when they're back.",
     ar: "\u2066@{login}\u2069 غير متصل — سيرى مكالمة فائتة عند عودته.",

@@ -8,6 +8,9 @@
 // session they would act on.
 import { randomBytes } from "node:crypto";
 import {
+  agentReplyText,
+  isWorkChatRef,
+  type WorkChatRef,
   NO_ANSWER_MS,
   REFUSALS_PER_MINUTE,
   type RefusalReason,
@@ -151,6 +154,8 @@ export type WorkCard = {
   hasDiff?: true;
   /** request, pending: the change can be applied (a diff, and their role allows apply-edit). */
   canApply?: boolean;
+  /** Asked in a chat (@x-agent), checked: the reviewed reply is also posted in that chat. */
+  inChat?: true;
 };
 
 /** Something we sent a contact, and what came back. Light, like a card. */
@@ -175,6 +180,8 @@ export type WorkOutgoing = {
     | "no-answer";
   /** Their Jarvis confirmed it reached a card or the agent. */
   acked?: true;
+  /** Asked in a chat (@x-agent): the message it came from, for the thread's status chip. */
+  chat?: WorkChatRef;
   at: number;
   title?: string;
   hasReply?: boolean;
@@ -294,6 +301,13 @@ export type WorkDeps = {
   };
   newId?(): string;
   log(line: string): void;
+  /** The chat, for requests asked there (@x-agent). Absent: replies stay in the Inbox. */
+  chat?: {
+    /** `from` wrote message `msg` in conversation `conv` (one we are in). */
+    has(conv: string, msg: string, from: string): boolean;
+    /** Posts `text` in conversation `conv` as us. */
+    post(conv: string, text: string): Promise<boolean>;
+  };
   /** Where the contacts' grants to us are kept (collab.db contact_grants). Absent: none kept. */
   grants?: {
     all(): Record<string, Grant[]>;
@@ -362,6 +376,8 @@ type CardEntry = {
   heldAt?: number;
   /** Delivered by live-edit without the owner's approval. */
   auto?: boolean;
+  /** Asked in this chat message (checked): the reviewed reply is posted there too. */
+  chat?: WorkChatRef;
 };
 
 const BODY_KEYS = ["text", "reply", "diff"] as const;
@@ -1067,6 +1083,14 @@ export function createWorkService(deps: WorkDeps): WorkService {
           : {}),
       },
     };
+    // Asked in a chat: only a message they really wrote in a conversation we share.
+    if (
+      frame.chat !== undefined &&
+      deps.chat?.has(frame.chat.conv, frame.chat.msg, contact.login)
+    ) {
+      entry.chat = frame.chat;
+      entry.card.inChat = true;
+    }
     cards.set(id, entry);
     acknowledge(contact, frame.id);
     prune();
@@ -1294,6 +1318,13 @@ export function createWorkService(deps: WorkDeps): WorkService {
     delete card.replyMore;
     card.state = "sent";
     push();
+    // Asked in a chat: the same reviewed reply appears there, as the agent's message.
+    if (entry.chat !== undefined && deps.chat !== undefined) {
+      const posted = await deps.chat
+        .post(entry.chat.conv, agentReplyText(entry.chat.msg, reply))
+        .catch(() => false);
+      if (!posted) deps.log("work: the agent's reply could not be posted in the chat");
+    }
     return { ok: true };
   }
 
@@ -1543,6 +1574,8 @@ export function createWorkService(deps: WorkDeps): WorkService {
         return { ok: false, reason: "invalid" };
       }
       if (diff !== undefined && typeof diff !== "string") return { ok: false, reason: "invalid" };
+      const chat = input["chat"];
+      if (chat !== undefined && !isWorkChatRef(chat)) return { ok: false, reason: "invalid" };
       const clean = cleanAgentText(text).trim();
       if (clean === "") return { ok: false, reason: "invalid" };
       const change = diff === undefined || diff.trim() === "" ? undefined : diff;
@@ -1560,6 +1593,7 @@ export function createWorkService(deps: WorkDeps): WorkService {
         project,
         text: clean,
         ...(change === undefined ? {} : { diff: change }),
+        ...(chat === undefined ? {} : { chat: { conv: chat.conv, msg: chat.msg } }),
       };
       if (serializeWorkFrame(frame) === undefined) return { ok: false, reason: "too-large" };
       const ok = await send(contact.mbox, frame);
@@ -1573,6 +1607,7 @@ export function createWorkService(deps: WorkDeps): WorkService {
         state: "sent",
         at: deps.now(),
         title: title === "" ? "(untitled)" : title,
+        ...(chat === undefined ? {} : { chat: { conv: chat.conv, msg: chat.msg } }),
       });
       outgoingBodies.set(id, {
         id,

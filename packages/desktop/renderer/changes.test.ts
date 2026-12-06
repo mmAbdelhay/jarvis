@@ -350,6 +350,7 @@ function stubJarvis(overrides: Partial<RendererApi>): RendererApi {
     workRefreshReply: vi.fn(async () => ({ ok: true as const })),
     workSendMessage: vi.fn(async () => ({ ok: true as const })),
     workRequest: vi.fn(async () => ({ ok: true as const })),
+    chatSendToAgent: vi.fn(async () => ({ ok: false as const, reason: "x" })),
     workProposeEdit: vi.fn(async () => ({ ok: true as const })),
     workShareStart: vi.fn(async () => ({ ok: true as const })),
     workShareStop: vi.fn(async () => ({ ok: true as const })),

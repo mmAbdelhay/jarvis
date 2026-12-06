@@ -2893,6 +2893,20 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     return agent !== undefined && isClaudeAgent(agent) ? agentConfigDir(agent) : undefined;
   };
   const work = createWorkService({
+    // Requests asked in a chat (@x-agent): checked against the chat, replies posted there.
+    // The chat service is created after this one, so it is looked up at call time.
+    chat: {
+      has: (conv, msg, from) =>
+        peopleChat
+          ?.messages({ conv, limit: 500 })
+          .some((m) => m.id === msg && m.from.toLowerCase() === from.toLowerCase() && !m.deleted) ??
+        false,
+      post: async (conv, text) => {
+        if (peopleChat === undefined) return false;
+        await peopleChat.send({ conv, text });
+        return true;
+      },
+    },
     // What each contact lets us target (their `grants`), kept in collab.db (v15).
     grants: {
       all: () => collabStore.allContactGrants(),

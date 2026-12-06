@@ -76,9 +76,26 @@ export type WorkShare = {
 
 export type WorkViewing = WorkShare & { state: "live" | "stopped"; seq: number };
 
+/** What a contact lets us target: their project, its name, our role (their `grants`). */
+export type WorkGrant = { key: string; name: string; role: string };
+
+/** A request this user sent (light): for the chat's status chip under the asking message. */
+export type WorkSent = {
+  id: string;
+  login: string;
+  state: string;
+  acked: boolean;
+  detail?: string;
+  /** The chat message it was asked in (@x-agent). */
+  chat?: { conv: string; msg: string };
+};
+
 export type WorkState = {
   phase: "idle" | "loading" | "ready";
   cards: WorkCard[];
+  /** By contact login; a contact missing here never told us (an older Jarvis). */
+  grants: Record<string, WorkGrant[]>;
+  sent: WorkSent[];
   /** Shares this owner gives. */
   shares: WorkShare[];
   /** Shares contacts give this owner. */
@@ -283,13 +300,68 @@ export function parseViewingList(v: unknown): WorkViewing[] | undefined {
 
 export function parseSnapshot(
   v: unknown,
-): Pick<WorkState, "cards" | "shares" | "viewing"> | undefined {
+): Pick<WorkState, "cards" | "shares" | "viewing" | "grants" | "sent"> | undefined {
   if (!isRecord(v)) return undefined;
   const cards = list(v.cards, parseCard);
   const shares = list(v.shares, parseShare);
   const viewing = list(v.viewing, parseViewing);
   if (!cards || !shares || !viewing) return undefined;
-  return { cards, shares, viewing };
+  return { cards, shares, viewing, grants: parseGrants(v.grants), sent: parseSent(v.outgoing) };
+}
+
+const KEY_RE = /^[a-z0-9._-]+(?:\/[a-z0-9._-]+)+$/;
+const ROLE_SET = new Set(["viewer", "chat", "agent-chat", "propose-edits", "live-edit"]);
+const CHAT_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
+
+/** The contacts' grants (absent on an older laptop: none known). */
+export function parseGrants(v: unknown): Record<string, WorkGrant[]> {
+  const out: Record<string, WorkGrant[]> = {};
+  if (!isRecord(v)) return out;
+  for (const [login, raw] of Object.entries(v).slice(0, 500)) {
+    if (!Array.isArray(raw)) continue;
+    out[login.toLowerCase()] = raw
+      .filter(
+        (g): g is WorkGrant =>
+          isRecord(g) &&
+          typeof g.key === "string" &&
+          KEY_RE.test(g.key) &&
+          typeof g.name === "string" &&
+          typeof g.role === "string" &&
+          ROLE_SET.has(g.role),
+      )
+      .slice(0, 50)
+      .map((g) => ({ key: g.key, name: clean(g.name, 60), role: g.role }));
+  }
+  return out;
+}
+
+/** What we sent (only the fields the chat chip needs). */
+export function parseSent(v: unknown): WorkSent[] {
+  if (!Array.isArray(v)) return [];
+  const out: WorkSent[] = [];
+  for (const o of v.slice(0, 200)) {
+    if (!isRecord(o) || typeof o.id !== "string" || !ID_PATTERN.test(o.id)) continue;
+    if (typeof o.login !== "string" || typeof o.state !== "string") continue;
+    const item: WorkSent = {
+      id: o.id,
+      login: clean(o.login, 39).toLowerCase(),
+      state: clean(o.state, 20),
+      acked: o.acked === true,
+    };
+    if (typeof o.detail === "string") item.detail = clean(o.detail, 40);
+    const chat = o.chat;
+    if (
+      isRecord(chat) &&
+      typeof chat.conv === "string" &&
+      CHAT_ID_RE.test(chat.conv) &&
+      typeof chat.msg === "string" &&
+      CHAT_ID_RE.test(chat.msg)
+    ) {
+      item.chat = { conv: chat.conv, msg: chat.msg };
+    }
+    out.push(item);
+  }
+  return out;
 }
 
 const REASON_KEY: Record<string, MessageKey> = {
@@ -323,6 +395,8 @@ export function createWorkStore(deps: { client: RpcClient; appState?: AppStateLi
   let state: WorkState = {
     phase: "idle",
     cards: [],
+    grants: {},
+    sent: [],
     shares: [],
     viewing: [],
     bodies: {},
@@ -362,7 +436,13 @@ export function createWorkStore(deps: { client: RpcClient; appState?: AppStateLi
     const bodies: Record<string, WorkBody> = {};
     for (const [id, body] of Object.entries(state.bodies)) if (ids.has(id)) bodies[id] = body;
     for (const id of [...bodyKeys.keys()]) if (!ids.has(id)) bodyKeys.delete(id);
-    applyViewing(parsed.viewing, { cards: parsed.cards, shares: parsed.shares, bodies });
+    applyViewing(parsed.viewing, {
+      cards: parsed.cards,
+      shares: parsed.shares,
+      grants: parsed.grants,
+      sent: parsed.sent,
+      bodies,
+    });
     fetchBodies();
     return true;
   }

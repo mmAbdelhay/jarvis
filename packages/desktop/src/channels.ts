@@ -492,6 +492,7 @@ export const INVOKE_CHANNELS = {
   chatList: "chat:list",
   chatMessages: "chat:messages",
   chatSend: "chat:send",
+  chatSendToAgent: "chat:sendToAgent",
   chatMarkRead: "chat:markRead",
   chatCreateGroup: "chat:createGroup",
   // Beta 2: Slack-style chat. Desktop-only for now (remote-policy); phones keep plain text.

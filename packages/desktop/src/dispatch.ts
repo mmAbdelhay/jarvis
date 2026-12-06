@@ -1877,6 +1877,50 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
         ...(thread === undefined ? {} : { thread }),
       });
     },
+    // Beta 6: a chat message that mentions @x-agent is also a Request to x (their agent), on
+    // one of the projects x granted. The message goes out as typed; the request carries its
+    // text without the mention, and the message id so the reviewed reply lands in this chat.
+    // x must be in the conversation; in a group only x's agent is asked. Text only (no diff).
+    "chat:sendToAgent": async ([input]) => {
+      const conv = optionalString(input, "conv");
+      const to = optionalString(input, "to");
+      if ((conv === undefined) === (to === undefined)) throw new Error("conv or to is required");
+      const o = input as Record<string, unknown>;
+      const text = o["text"];
+      const agent = o["agent"];
+      const project = o["project"];
+      if (typeof text !== "string") throw new Error("text must be a string");
+      if (typeof agent !== "string" || !/^[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){0,38}$/i.test(agent)) {
+        throw new Error("agent must be a login");
+      }
+      if (typeof project !== "string") throw new Error("project must be a string");
+      const login = agent.toLowerCase();
+      const member =
+        to !== undefined
+          ? to.toLowerCase() === login
+          : (deps.peopleChat.list().find((c) => c.id === conv)?.members ?? []).some(
+              (m) => m.toLowerCase() === login,
+            );
+      if (!member) return { ok: false as const, reason: "not-in-chat" };
+      const mention = new RegExp(`@${login}-agent(?![A-Za-z0-9-])`, "gi");
+      const ask = text
+        .replace(mention, " ")
+        .replace(/[ \t]+/g, " ")
+        .trim();
+      if (ask === "") return { ok: false as const, reason: "empty" };
+      const sent = await deps.peopleChat.send({
+        ...(conv === undefined ? {} : { conv }),
+        ...(to === undefined ? {} : { to }),
+        text,
+      });
+      const request = await deps.work.request({
+        login,
+        project,
+        text: ask,
+        chat: { conv: sent.conv, msg: sent.id },
+      });
+      return { ok: true as const, conv: sent.conv, id: sent.id, request };
+    },
     // Beta 2 (Slack-style chat): ops on existing messages; the service checks ids, authorship
     // and content, these only the shapes.
     "chat:react": async ([input]) =>

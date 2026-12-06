@@ -80,6 +80,13 @@ export type ChatStore = {
   send(text: string): Promise<boolean>;
   accept(xfer: string): Promise<void>;
   decline(xfer: string): Promise<void>;
+  /** A message mentioning @agent-login-agent: sent, and also a Request to that member's agent
+   *  on `project` (chat:sendToAgent). The reason when it went nowhere. */
+  sendToAgent(
+    text: string,
+    agent: string,
+    project: string,
+  ): Promise<{ ok: true } | { ok: false; reason: string }>;
   /** The contact is offline: leaves them a missed call (chat:offlineCall), as the laptop does. */
   offlineCall(to: string, kind: "audio" | "video"): Promise<boolean>;
 };
@@ -431,6 +438,40 @@ export function createChatStore(deps: { client: RpcClient; appState?: AppStateLi
     },
     accept: (xfer) => answer("files:accept", xfer),
     decline: (xfer) => answer("files:decline", xfer),
+    async sendToAgent(text, agent, project) {
+      const target = state.open;
+      if (target === undefined || state.sending) return { ok: false, reason: "busy" };
+      if (new TextEncoder().encode(text).length > MAX_TEXT_BYTES) {
+        setState({ error: "chat.err.tooLong" });
+        return { ok: false, reason: "too-long" };
+      }
+      setState({ sending: true, error: undefined });
+      const result = await call("chat:sendToAgent", [{ ...target, text, agent, project }]);
+      const v = result.ok && isRecord(result.value) ? result.value : undefined;
+      const sent = v !== undefined && v.ok === true && isId(v.conv) ? v.conv : undefined;
+      setState({
+        sending: false,
+        ...(sent === undefined ? { error: "chat.err.send" as const } : { open: { conv: sent } }),
+      });
+      if (sent !== undefined && attached) {
+        const gen = generation;
+        void loadList(gen).then(() => loadOpen(gen));
+      }
+      if (sent === undefined) {
+        return {
+          ok: false,
+          reason: v !== undefined && typeof v.reason === "string" ? v.reason : "failed",
+        };
+      }
+      const request = isRecord(v?.request) ? v.request : undefined;
+      if (request?.ok !== true) {
+        return {
+          ok: false,
+          reason: typeof request?.reason === "string" ? request.reason : "failed",
+        };
+      }
+      return { ok: true };
+    },
     async offlineCall(to, kind) {
       if (!GITHUB_LOGIN_PATTERN.test(to)) return false;
       const result = await call("chat:offlineCall", [{ to, kind }]);

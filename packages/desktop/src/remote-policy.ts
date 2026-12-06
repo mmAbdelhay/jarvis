@@ -396,6 +396,9 @@ export const CHANNEL_POLICY = {
   "chat:list": "remote",
   "chat:messages": "remote",
   "chat:send": "remote",
+  // Beta 6: @x-agent from the phone's chat — a text Request to a contact's agent (never a diff;
+  // the owner still approves it under their own role rules).
+  "chat:sendToAgent": "remote",
   "chat:markRead": "remote",
   "chat:createGroup": "desktop-only",
   "files:pick": "desktop-only",
@@ -737,6 +740,7 @@ export const REMOTE_EFFECT = {
   "inbox:dismissCall": "mutate",
   "chat:messages": "read",
   "chat:send": "mutate",
+  "chat:sendToAgent": "mutate",
   "chat:offlineCall": "mutate",
   "chat:markRead": "mutate",
   "files:accept": "mutate",

@@ -49,6 +49,31 @@ export const REFUSALS_PER_MINUTE = 10;
 /** A request with no answer at all (not even `received`) after this is marked no-answer. */
 export const NO_ANSWER_MS = 60_000;
 
+/** A chat message a request came from: its conversation and message ids. */
+export type WorkChatRef = { conv: string; msg: string };
+const CHAT_ID = /^[A-Za-z0-9_-]{8,64}$/;
+export function isWorkChatRef(v: unknown): v is WorkChatRef {
+  if (typeof v !== "object" || v === null || Array.isArray(v)) return false;
+  const o = v as Record<string, unknown>;
+  const keys = Object.keys(o);
+  return (
+    keys.length === 2 &&
+    typeof o["conv"] === "string" &&
+    CHAT_ID.test(o["conv"]) &&
+    typeof o["msg"] === "string" &&
+    CHAT_ID.test(o["msg"])
+  );
+}
+
+/**
+ * The first line of the chat message an owner's Jarvis posts with their agent's reply to a
+ * request asked in that chat: `[Agent reply <message id>]`, then the reply. Older builds show
+ * it as text; new ones draw it as the agent's message quoting the request.
+ */
+export const AGENT_REPLY_LINE_RE = /^\[Agent reply ([A-Za-z0-9_-]{8,64})\]\n/;
+export const agentReplyText = (msg: string, reply: string): string =>
+  `[Agent reply ${msg}]\n${reply}`;
+
 export type WorkFrame =
   | { type: "grants"; projects: Grant[] }
   | { type: "agent-msg"; id: string; project: string; session?: string; text: string }
@@ -70,7 +95,16 @@ export type WorkFrame =
    * attached change, or answer in chat). Replaces sending agent-msg / edit-propose; those
    * two still parse, for older peers.
    */
-  | { type: "request"; id: string; project: string; text: string; diff?: string }
+  | {
+      type: "request";
+      id: string;
+      project: string;
+      text: string;
+      diff?: string;
+      /** Asked in a chat (@x-agent): the conversation and the message. The owner posts the
+       *  agent's reviewed reply there — after checking the sender wrote that message in it. */
+      chat?: WorkChatRef;
+    }
   | { type: "share-offer"; id: string; kind: "transcript" | "terminal"; title: string }
   | { type: "share-data"; id: string; seq: number; chunk: string }
   | { type: "share-stop"; id: string };
@@ -218,14 +252,16 @@ function validFrame(o: Record<string, unknown>): WorkFrame | undefined {
       return { type: "edit-result", id, status, detail };
     }
     case "request": {
-      if (!exactKeys(o, ["type", "id", "project", "text"], ["diff"])) return undefined;
-      const { project, text, diff } = o;
+      if (!exactKeys(o, ["type", "id", "project", "text"], ["diff", "chat"])) return undefined;
+      const { project, text, diff, chat } = o;
       if (!isProjectKey(project) || !isText(text, MAX_AGENT_TEXT)) return undefined;
-      if (diff === undefined) return { type: "request", id, project, text };
+      if (chat !== undefined && !isWorkChatRef(chat)) return undefined;
+      const ref = chat === undefined ? {} : { chat: { conv: chat.conv, msg: chat.msg } };
+      if (diff === undefined) return { type: "request", id, project, text, ...ref };
       if (typeof diff !== "string" || diff === "" || utf8Length(diff) > MAX_DIFF_BYTES) {
         return undefined;
       }
-      return { type: "request", id, project, text, diff };
+      return { type: "request", id, project, text, diff, ...ref };
     }
     case "share-offer": {
       if (!exactKeys(o, ["type", "id", "kind", "title"])) return undefined;
