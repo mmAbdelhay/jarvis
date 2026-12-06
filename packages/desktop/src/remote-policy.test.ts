@@ -326,6 +326,8 @@ describe("remote policy", () => {
         "chat:messages",
         "chat:send",
         "chat:markRead",
+        // Beta 6: the phone's chat header leaves an offline contact a missed call.
+        "chat:offlineCall",
         "files:accept",
         "files:decline",
         "files:list",

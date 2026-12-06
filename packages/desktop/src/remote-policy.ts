@@ -416,7 +416,8 @@ export const CHANNEL_POLICY = {
   "chat:gifMedia": "desktop-only",
   "collab:setGiphyKey": "desktop-only",
   "chat:prefs": "desktop-only",
-  "chat:offlineCall": "desktop-only",
+  // Leaving an offline contact a missed call: the phone's chat header does it too (beta 6).
+  "chat:offlineCall": "remote",
   // The Inbox's dismissed missed calls: the phone's Inbox lists them too.
   "inbox:dismissedCalls": "remote",
   "inbox:dismissCall": "remote",
@@ -736,6 +737,7 @@ export const REMOTE_EFFECT = {
   "inbox:dismissCall": "mutate",
   "chat:messages": "read",
   "chat:send": "mutate",
+  "chat:offlineCall": "mutate",
   "chat:markRead": "mutate",
   "files:accept": "mutate",
   "files:decline": "mutate",

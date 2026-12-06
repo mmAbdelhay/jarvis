@@ -200,6 +200,8 @@ const config: ExpoConfig = {
     ["./plugins/ios-screen-share.cjs", { enabled: IOS_SCREEN_SHARE }],
     // Android screen share: react-native-webrtc's media-projection foreground service.
     "./plugins/android-screen-share.cjs",
+    // Chat GIFs animate on Android (Fresco animated-gif via expo.gif.enabled).
+    "./plugins/android-gif.cjs",
   ],
   extra: {
     router: {

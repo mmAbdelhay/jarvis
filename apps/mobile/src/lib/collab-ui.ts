@@ -62,3 +62,13 @@ export function isOnline(
   for (const [k, v] of Object.entries(presence)) if (k.toLowerCase() === key) return v === "online";
   return false;
 }
+
+const LOGIN_RE = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/;
+/**
+ * The contact's GitHub photo, small, from GitHub's own avatar host — or undefined on the web
+ * build (its CSP allows only same-origin images) or for anything that is not a GitHub login.
+ */
+export function avatarPhotoUrl(login: string, platform: string): string | undefined {
+  if (platform === "web" || !LOGIN_RE.test(login)) return undefined;
+  return `https://avatars.githubusercontent.com/${login}?s=96`;
+}

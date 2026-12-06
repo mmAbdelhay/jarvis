@@ -80,6 +80,8 @@ export type ChatStore = {
   send(text: string): Promise<boolean>;
   accept(xfer: string): Promise<void>;
   decline(xfer: string): Promise<void>;
+  /** The contact is offline: leaves them a missed call (chat:offlineCall), as the laptop does. */
+  offlineCall(to: string, kind: "audio" | "video"): Promise<boolean>;
 };
 
 export const MAX_TEXT_BYTES = 16 * 1024;
@@ -429,5 +431,15 @@ export function createChatStore(deps: { client: RpcClient; appState?: AppStateLi
     },
     accept: (xfer) => answer("files:accept", xfer),
     decline: (xfer) => answer("files:decline", xfer),
+    async offlineCall(to, kind) {
+      if (!GITHUB_LOGIN_PATTERN.test(to)) return false;
+      const result = await call("chat:offlineCall", [{ to, kind }]);
+      if (!result.ok) setState({ error: "chat.err.send" });
+      else if (attached) {
+        const gen = generation;
+        void loadOpen(gen);
+      }
+      return result.ok;
+    },
   };
 }

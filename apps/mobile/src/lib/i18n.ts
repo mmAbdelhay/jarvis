@@ -2103,9 +2103,15 @@ export const STRINGS = {
   "chat.voiceCall": { en: "Voice call", ar: "مكالمة صوتية" },
   "chat.videoCall": { en: "Video call", ar: "مكالمة فيديو" },
   "chat.messageTo": { en: "Message @{login}", ar: "راسل \u2066@{login}\u2069" },
+  "workspace.sectionFiles": { en: "Files", ar: "الملفات" },
+  "chat.missedLeft": {
+    en: "@{login} is offline — they'll see a missed call when they're back.",
+    ar: "\u2066@{login}\u2069 غير متصل — سيرى مكالمة فائتة عند عودته.",
+  },
+  "chat.gif": { en: "GIF — open", ar: "صورة GIF — فتح" },
   "chat.offlineNote": {
-    en: "@{login} is offline. Calls are off until they're back online.",
-    ar: "\u2066@{login}\u2069 غير متصل. المكالمات متوقفة حتى يعود متصلًا.",
+    en: "@{login} is offline. A call leaves them a missed call.",
+    ar: "\u2066@{login}\u2069 غير متصل. الاتصال يترك له مكالمة فائتة.",
   },
   // Call (design/collab/Phone-Call.dc.html).
   "call.ring.video": { en: "Incoming video call", ar: "مكالمة فيديو واردة" },

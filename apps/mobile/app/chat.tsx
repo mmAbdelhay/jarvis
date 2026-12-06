@@ -2,6 +2,11 @@ import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AppState,
+  Image,
+  Keyboard,
+  KeyboardAvoidingView,
+  Linking,
+  Platform,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -12,6 +17,10 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Avatar } from "@/components/Avatar";
+import { Icon } from "@/components/Icon";
+import { gifSize, parseGifLine } from "@/lib/chat-gif";
+import { keyboardAvoidingBehavior, keyboardBottomPadding } from "@/lib/keyboard-offset";
+import { useKeyboardHeight } from "@/lib/use-keyboard-height";
 import { WidePanel } from "@/components/WidePanel";
 import { WideShell } from "@/components/WideShell";
 import {
@@ -110,6 +119,21 @@ function ChatScreen() {
   });
   const [newTo, setNewTo] = useState("");
   const scroll = useRef<ScrollView>(null);
+  const keyboardHeight = useKeyboardHeight();
+  const [offlineNote, setOfflineNote] = useState(false);
+  // The newest message stays in view: on open, on every new message, when the list resizes
+  // (the keyboard opening shrinks it) and when the keyboard shows. Deferred a frame so the
+  // final layout (GIF sizes are fixed up front) is what gets scrolled.
+  const toEnd = useCallback(() => {
+    requestAnimationFrame(() => scroll.current?.scrollToEnd({ animated: false }));
+  }, []);
+  useEffect(() => {
+    const sub = Keyboard.addListener(
+      Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow",
+      () => toEnd(),
+    );
+    return () => sub.remove();
+  }, [toEnd]);
   // The route's ?to= / ?conv= opens that chat once the list is in.
   const applied = useRef<string | undefined>(undefined);
   const toParam = param(params.to);
@@ -156,12 +180,19 @@ function ChatScreen() {
   const memberCount = summary?.members.length ?? 2;
   const peer = directPeer(open, summary, view.self);
   const online = peer === undefined ? undefined : isOnline(collabView.presence, peer);
+  // A 1:1 is titled like the laptop: the contact's name, then @login and their status below.
+  const peerContact =
+    peer === undefined
+      ? undefined
+      : collabView.contacts.find((c) => c.login.toLowerCase() === peer.toLowerCase());
   const title =
-    summary !== undefined
-      ? conversationName(summary, view.self)
-      : open !== undefined && "to" in open
-        ? `@${open.to}`
-        : t(language, "chat.title");
+    peerContact?.name !== undefined && peerContact.name !== ""
+      ? peerContact.name
+      : summary !== undefined
+        ? conversationName(summary, view.self)
+        : open !== undefined && "to" in open
+          ? `@${open.to}`
+          : t(language, "chat.title");
   const rows = chatRows(view.messages, memberCount, Date.now(), language);
 
   const goBack = () => {
@@ -173,11 +204,27 @@ function ChatScreen() {
   };
   const call = (kind: "audio" | "video") => {
     if (peer === undefined) return;
+    // Offline: leave them a missed call they see when they are back, as on the laptop.
+    if (online !== true) {
+      void store.offlineCall(peer, kind).then((ok) => setOfflineNote(ok));
+      return;
+    }
     router.push({ pathname: "/call", params: { to: peer, kind } });
   };
+  // Calls need a contact (not a group, not someone still pending).
+  const canCall = peer !== undefined && peerContact?.state === "active";
 
   return (
-    <View style={[styles.container, wide ? undefined : { paddingTop: insets.top }]}>
+    // iOS: KeyboardAvoidingView's padding. Android (edge-to-edge): the screen pads itself by the
+    // measured keyboard strip (keyboard-offset.ts), so the composer sits right on the keyboard.
+    <KeyboardAvoidingView
+      behavior={keyboardAvoidingBehavior(Platform.OS)}
+      style={[
+        styles.container,
+        wide ? undefined : { paddingTop: insets.top },
+        { paddingBottom: keyboardBottomPadding(Platform.OS, keyboardHeight, insets.bottom) },
+      ]}
+    >
       <View style={styles.header}>
         <TouchableOpacity
           style={styles.iconButton}
@@ -188,7 +235,14 @@ function ChatScreen() {
           <Text style={styles.backIcon}>{language === "ar" ? "›" : "‹"}</Text>
         </TouchableOpacity>
         {open !== undefined && peer !== undefined && (
-          <Avatar login={peer} size={36} online={online} ring={theme.colors.surface} />
+          <Avatar
+            login={peer}
+            {...(peerContact?.name === undefined ? {} : { name: peerContact.name })}
+            size={36}
+            online={online}
+            ring={theme.colors.surface}
+            photo
+          />
         )}
         <View style={styles.headerText}>
           <Text style={styles.headerTitle} numberOfLines={1}>
@@ -197,7 +251,7 @@ function ChatScreen() {
           {open !== undefined && (
             <Text style={styles.headerSub} numberOfLines={1}>
               {peer !== undefined
-                ? t(language, online === true ? "people.online" : "people.offline")
+                ? `@${peer} · ${t(language, online === true ? "people.online" : "people.offline")}`
                 : t(language, "people.members", { count: String(memberCount) })}
             </Text>
           )}
@@ -205,24 +259,24 @@ function ChatScreen() {
         {peer !== undefined && (
           <>
             <TouchableOpacity
-              style={[styles.iconButton, online !== true && styles.disabled]}
-              disabled={online !== true}
+              style={[styles.iconButton, !canCall && styles.disabled]}
+              disabled={!canCall}
               onPress={() => call("audio")}
               accessibilityRole="button"
               accessibilityLabel={t(language, "chat.voiceCall")}
-              accessibilityState={{ disabled: online !== true }}
+              accessibilityState={{ disabled: !canCall }}
             >
-              <Text style={styles.callIcon}>✆</Text>
+              <Icon name="phone" size={19} color={theme.colors.text} />
             </TouchableOpacity>
             <TouchableOpacity
-              style={[styles.iconButton, online !== true && styles.disabled]}
-              disabled={online !== true}
+              style={[styles.iconButton, !canCall && styles.disabled]}
+              disabled={!canCall}
               onPress={() => call("video")}
               accessibilityRole="button"
               accessibilityLabel={t(language, "chat.videoCall")}
-              accessibilityState={{ disabled: online !== true }}
+              accessibilityState={{ disabled: !canCall }}
             >
-              <Text style={styles.callIcon}>▶︎</Text>
+              <Icon name="video" size={20} color={theme.colors.text} />
             </TouchableOpacity>
           </>
         )}
@@ -234,7 +288,10 @@ function ChatScreen() {
         contentContainerStyle={open === undefined ? styles.listContent : styles.thread}
         keyboardShouldPersistTaps="handled"
         onContentSizeChange={() => {
-          if (open !== undefined) scroll.current?.scrollToEnd({ animated: false });
+          if (open !== undefined) toEnd();
+        }}
+        onLayout={() => {
+          if (open !== undefined) toEnd();
         }}
         refreshControl={
           <RefreshControl
@@ -315,6 +372,9 @@ function ChatScreen() {
             {peer !== undefined && online === false && (
               <Text style={styles.offline}>{t(language, "chat.offlineNote", { login: peer })}</Text>
             )}
+            {offlineNote && peer !== undefined && (
+              <Text style={styles.offline}>{t(language, "chat.missedLeft", { login: peer })}</Text>
+            )}
             {(summary?.unreachable ?? []).map((login) => (
               <Text key={login} style={styles.error}>
                 {t(language, "chat.unreachable", { login })}
@@ -339,6 +399,7 @@ function ChatScreen() {
                   </Text>
                 );
               const m = row.message;
+              const gif = m.deleted ? undefined : parseGifLine(m.text);
               return (
                 <View
                   key={row.key}
@@ -351,10 +412,26 @@ function ChatScreen() {
                   {!m.mine && peer === undefined && row.first && (
                     <Text style={styles.sender}>@{m.from}</Text>
                   )}
-                  <Text selectable style={styles.bubbleText}>
-                    {m.deleted ? t(language, "chat.deleted") : m.text}
-                    {m.edited ? ` ${t(language, "chat.edited")}` : ""}
-                  </Text>
+                  {gif !== undefined ? (
+                    // A GIF message: the picture at its own size (fixed up front, so the
+                    // scroll to the newest message lands right); a tap opens it full size.
+                    <TouchableOpacity
+                      accessibilityRole="imagebutton"
+                      accessibilityLabel={t(language, "chat.gif")}
+                      onPress={() => void Linking.openURL(gif.url)}
+                    >
+                      <Image
+                        source={{ uri: gif.url }}
+                        style={[styles.gif, gifSize(gif, 240)]}
+                        resizeMode="cover"
+                      />
+                    </TouchableOpacity>
+                  ) : (
+                    <Text selectable style={styles.bubbleText}>
+                      {m.deleted ? t(language, "chat.deleted") : m.text}
+                      {m.edited ? ` ${t(language, "chat.edited")}` : ""}
+                    </Text>
+                  )}
                 </View>
               );
             })}
@@ -407,7 +484,13 @@ function ChatScreen() {
       </ScrollView>
 
       {open !== undefined && (
-        <View style={[styles.composer, wide ? undefined : { paddingBottom: insets.bottom + 10 }]}>
+        <View
+          style={[
+            styles.composer,
+            // While the keyboard is up the screen's padding already covers the bottom inset.
+            wide || keyboardHeight > 0 ? undefined : { paddingBottom: insets.bottom + 10 },
+          ]}
+        >
           <TextInput
             style={styles.compose}
             value={draft}
@@ -436,11 +519,12 @@ function ChatScreen() {
           </TouchableOpacity>
         </View>
       )}
-    </View>
+    </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
+  gif: { borderRadius: 10, backgroundColor: theme.colors.surfaceAlt },
   container: { flex: 1, backgroundColor: theme.colors.ground },
   header: {
     flexDirection: "row",
@@ -462,7 +546,6 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   backIcon: { color: theme.colors.text, fontSize: 28, lineHeight: 30 },
-  callIcon: { color: theme.colors.text, fontSize: 18 },
   list: { flex: 1 },
   listContent: { padding: 16, gap: 10 },
   thread: { padding: 14, gap: 6, flexGrow: 1, justifyContent: "flex-end" },
