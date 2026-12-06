@@ -158,6 +158,14 @@ function Block(props: { block: ChatBlock; onOpenLink(url: string): void }) {
       </Text>
     );
   }
+  if (block.kind === "rule") return <View style={styles.rule} />;
+  if (block.kind === "heading") {
+    return (
+      <Text style={styles.heading} selectable accessibilityRole="header">
+        {block.inlines.map((inline) => ("text" in inline ? inline.text : "")).join("")}
+      </Text>
+    );
+  }
   if (block.kind === "list") {
     return (
       <View style={styles.list}>
@@ -255,6 +263,12 @@ const styles = StyleSheet.create({
     color: theme.colors.transcriptText,
   },
   bold: { fontFamily: theme.font.bold, color: theme.colors.text },
+  rule: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: theme.colors.hairline,
+    marginVertical: 8,
+  },
+  heading: { fontFamily: theme.font.bold, color: theme.colors.text, fontSize: 15, marginTop: 6 },
   code: {
     fontFamily: theme.font.mono,
     fontSize: 13,
