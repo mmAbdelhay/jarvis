@@ -17,6 +17,7 @@ import {
   VIDEO_HD,
   VIDEO_LOW,
 } from "./call-store";
+import type { ExtChannel } from "./call-extras-store";
 import { createFakeClock } from "./clock";
 import type { FakeSocket } from "./fake-transport";
 import { createFakeTransport } from "./fake-transport";
@@ -154,7 +155,27 @@ type FakePeer = RtcPeer & {
   fireIce(candidate: string): void;
   fireTrack(t: RtcTrack, s?: RtcStream): void;
   fireState(s: string): void;
+  ext?: FakeExt;
+  level: number | undefined;
 };
+
+class FakeExt implements ExtChannel {
+  open = true;
+  sent: string[] = [];
+  closed = false;
+  msg: ((d: unknown) => void) | undefined;
+  send(t: string): void {
+    this.sent.push(t);
+  }
+  onMessage(fn: (d: unknown) => void): void {
+    this.msg = fn;
+  }
+  onOpen(): void {}
+  close(): void {
+    this.closed = true;
+    this.open = false;
+  }
+}
 
 function fakeMedia(opts: { deny?: boolean; screen?: boolean; screenFails?: boolean } = {}) {
   const peers: FakePeer[] = [];
@@ -198,6 +219,12 @@ function fakeMedia(opts: { deny?: boolean; screen?: boolean; screenFails?: boole
         remote: [],
         ice: [],
         closed: false,
+        level: undefined,
+        openExt() {
+          p.ext = new FakeExt();
+          return p.ext;
+        },
+        localAudioLevel: async () => p.level,
         addTransceiver(kind, t) {
           p.list.push(transceiver(kind, t));
         },
@@ -313,7 +340,11 @@ function appStateFake() {
   };
 }
 
-async function openLoaded(opts: Parameters<typeof fakeMedia>[0] = {}, status: unknown = STATUS) {
+async function openLoaded(
+  opts: Parameters<typeof fakeMedia>[0] = {},
+  status: unknown = STATUS,
+  extra: Partial<Parameters<typeof createCallStore>[0]> = {},
+) {
   const env = createEnv();
   const fm = fakeMedia(opts);
   const appState = appStateFake();
@@ -342,6 +373,7 @@ async function openLoaded(opts: Parameters<typeof fakeMedia>[0] = {}, status: un
       beforeLock.add(fn);
       return () => beforeLock.delete(fn);
     },
+    ...extra,
   });
   store.open();
   await flush();
@@ -351,8 +383,11 @@ async function openLoaded(opts: Parameters<typeof fakeMedia>[0] = {}, status: un
 }
 
 /** Rings, accepts, and answers call:accept with the owner token. */
-async function inCall(opts: Parameters<typeof fakeMedia>[0] = {}) {
-  const env = await openLoaded(opts);
+async function inCall(
+  opts: Parameters<typeof fakeMedia>[0] = {},
+  extra: Partial<Parameters<typeof createCallStore>[0]> = {},
+) {
+  const env = await openLoaded(opts, STATUS, extra);
   await push(env.socket, { type: "update", call: view() });
   const accepting = env.store.accept(CALL);
   await flush();
@@ -1047,5 +1082,188 @@ describe("moving a call between my own devices", () => {
     expect(argOf(reqs(env.socket, "call:moveRequest")[0])).toEqual({ call: CALL });
     await answer(env.socket, "call:moveRequest", { ok: true });
     expect(env.store.get().banner).toBe("call.moved.asked");
+  });
+});
+
+const extOf = (env: { peers: FakePeer[] }): FakeExt => env.peers[0]?.ext as FakeExt;
+
+describe("phone call extras", () => {
+  it("opens the data channel on every peer connection and drops it with the peer", async () => {
+    const env = await inCall();
+    await push(env.socket, pair());
+    const ext = env.peers[0]?.ext as FakeExt;
+    expect(ext).toBeDefined();
+    ext.msg?.('{"t":"hand","up":true}');
+    expect(env.store.extras.get().hands).toEqual(["gaber"]);
+    await push(env.socket, { type: "unpair", call: CALL, owner: OWNER, with: "gaber" });
+    expect(ext.closed).toBe(true);
+    expect(env.store.extras.get().hands).toEqual([]);
+  });
+
+  it("answerers open the channel too, and a fake without one still calls", async () => {
+    const env = await inCall();
+    await push(env.socket, pair({ offerer: false, sess: undefined }));
+    expect(env.peers[0]?.ext).toBeDefined();
+  });
+
+  it("sends my reaction and hand to the peer and clears everything when the call ends", async () => {
+    const env = await inCall();
+    await push(env.socket, pair());
+    env.store.extras.react("🎉");
+    env.store.extras.toggleHand();
+    const ext = env.peers[0]?.ext as FakeExt;
+    expect(ext.sent.map((m) => JSON.parse(m))).toEqual([
+      { t: "react", e: "🎉" },
+      { t: "hand", up: true },
+    ]);
+    env.store.hangup();
+    expect(env.store.extras.get().hands).toEqual([]);
+    expect(env.store.extras.get().floats).toEqual([]);
+  });
+
+  it("lowers my raised hand after sustained speech reported by the stats", async () => {
+    const env = await inCall();
+    await push(env.socket, pair());
+    const peer = env.peers[0] as FakePeer;
+    peer.level = 0.5;
+    env.store.extras.toggleHand();
+    expect(env.store.extras.get().hands).toHaveLength(1);
+    // The watch ticks every 250 ms; the tracker needs 1.5 s of speech on the real clock.
+    const t0 = Date.now();
+    const realNow = Date.now;
+    let skew = 0;
+    Date.now = () => t0 + skew;
+    try {
+      for (let i = 0; i < 12; i++) {
+        skew += 250;
+        for (const fire of env.timers.splice(0)) fire();
+        await flush();
+      }
+    } finally {
+      Date.now = realNow;
+    }
+    expect(env.store.extras.get().hands).toEqual([]);
+    expect(JSON.parse((peer.ext as FakeExt).sent.at(-1) as string)).toEqual({
+      t: "hand",
+      up: false,
+    });
+  });
+
+  it("asks the laptop to translate a final caption and shows the original when it refuses", async () => {
+    const env = await inCall();
+    await push(env.socket, pair());
+    env.store.captions.setTranslateTo("en");
+    env.store.captions.setOn(true);
+    extOf(env).msg?.('{"t":"cap","id":1,"final":true,"text":"مرحبا","lang":"ar-EG"}');
+    await flush();
+    expect(argOf(reqs(env.socket, "call:translate")[0])).toEqual({
+      text: "مرحبا",
+      from: "ar",
+      to: "en",
+    });
+    await answer(env.socket, "call:translate", { ok: true, text: "Hello" });
+    expect(env.store.captions.get().translations["gaber:1"]).toBe("Hello");
+    extOf(env).msg?.('{"t":"cap","id":2,"final":true,"text":"شكرا","lang":"ar-EG"}');
+    await flush();
+    await answer(env.socket, "call:translate", { ok: false, reason: "unavailable" }, 1);
+    expect(env.store.captions.get().translations["gaber:2"]).toBeUndefined();
+  });
+
+  it("flips the camera through the track", async () => {
+    const env = await inCall();
+    const cam = env.streams[0]?.getVideoTracks()[0] as RtcTrack;
+    const flip = { n: 0 };
+    cam._switchCamera = () => {
+      flip.n++;
+    };
+    env.store.flipCamera();
+    expect(flip.n).toBe(1);
+  });
+
+  it("muting the mic stops my captions", async () => {
+    const stops = { n: 0, starts: 0 };
+    const env = await inCall(
+      {},
+      {
+        recognizer: {
+          start: async () => {
+            stops.starts++;
+          },
+          stop: () => {
+            stops.n++;
+          },
+        },
+      },
+    );
+    env.store.captions.setOn(true);
+    await flush();
+    expect(stops.starts).toBe(1);
+    env.store.toggleMic();
+    expect(stops.n).toBeGreaterThan(0);
+  });
+});
+
+describe("picture-in-picture", () => {
+  function pipFake(inPip: boolean) {
+    const state = { inPip, armed: [] as boolean[], listeners: new Set<(v: boolean) => void>() };
+    return {
+      state,
+      pip: {
+        available: () => true,
+        arm: (on: boolean) => state.armed.push(on),
+        isInPip: () => state.inPip,
+        onChange: (fn: (v: boolean) => void) => {
+          state.listeners.add(fn);
+          return () => state.listeners.delete(fn);
+        },
+      },
+    };
+  }
+
+  it("arms while a call is live and disarms at its end", async () => {
+    const p = pipFake(false);
+    const env = await inCall({}, { pip: p.pip });
+    expect(p.state.armed).toEqual([true]);
+    env.store.hangup();
+    expect(p.state.armed).toEqual([true, false]);
+  });
+
+  it("keeps the call when leaving the app puts it into the floating window", async () => {
+    const p = pipFake(true);
+    const env = await inCall({}, { pip: p.pip });
+    env.appState.fire("background");
+    for (const fire of env.timers.splice(0)) fire();
+    await flush();
+    expect(env.store.get().active).toBeDefined();
+    expect(reqs(env.socket, "call:hangup")).toHaveLength(0);
+  });
+
+  it("hangs up when the system did not enter picture-in-picture", async () => {
+    const p = pipFake(false);
+    const env = await inCall({}, { pip: p.pip });
+    env.appState.fire("background");
+    for (const fire of env.timers.splice(0)) fire();
+    await flush();
+    expect(env.store.get().active).toBeUndefined();
+  });
+
+  it("hangs up when the floating window is closed instead of expanded", async () => {
+    const p = pipFake(true);
+    const env = await inCall({}, { pip: p.pip });
+    env.appState.fire("background");
+    for (const fire of env.timers.splice(0)) fire();
+    for (const fn of p.state.listeners) fn(false);
+    await flush();
+    expect(env.store.get().active).toBeUndefined();
+  });
+
+  it("coming back to the app cancels the pending check", async () => {
+    const p = pipFake(false);
+    const env = await inCall({}, { pip: p.pip });
+    env.appState.fire("background");
+    env.appState.fire("active");
+    for (const fire of env.timers.splice(0)) fire();
+    await flush();
+    expect(env.store.get().active).toBeDefined();
   });
 });

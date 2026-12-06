@@ -1278,8 +1278,14 @@ export const STRINGS = {
     ar: "انتهت المكالمة — انقطع الاتصال بالكمبيوتر",
   },
   "call.elsewhere": { en: "In a call on another device", ar: "في مكالمة على جهاز آخر" },
-  "call.handoff.laptop": { en: "In a call with {names} on your laptop", ar: "في مكالمة مع {names} على حاسوبك" },
-  "call.handoff.phone": { en: "In a call with {names} on your phone", ar: "في مكالمة مع {names} على هاتفك" },
+  "call.handoff.laptop": {
+    en: "In a call with {names} on your laptop",
+    ar: "في مكالمة مع {names} على حاسوبك",
+  },
+  "call.handoff.phone": {
+    en: "In a call with {names} on your phone",
+    ar: "في مكالمة مع {names} على هاتفك",
+  },
   "call.handoff.join": { en: "Join here", ar: "انضم هنا" },
   "call.handoff.moveToLaptop": { en: "Move to laptop", ar: "نقل المكالمة إلى الحاسوب" },
   "call.err.handoff": {
@@ -1287,7 +1293,10 @@ export const STRINGS = {
     ar: "تعذّر نقل المكالمة؛ بقيت على جهازك الآخر.",
   },
   "call.moved.laptop": { en: "The call moved to your laptop", ar: "نُقلت المكالمة إلى حاسوبك" },
-  "call.moved.asked": { en: "Asked your laptop to take the call", ar: "طُلب من حاسوبك استلام المكالمة" },
+  "call.moved.asked": {
+    en: "Asked your laptop to take the call",
+    ar: "طُلب من حاسوبك استلام المكالمة",
+  },
   "call.err.not-signed-in": {
     en: "Sign in to GitHub in Collaboration settings on your computer to make calls.",
     ar: "سجّل الدخول إلى GitHub من إعدادات التعاون على الكمبيوتر لإجراء المكالمات.",

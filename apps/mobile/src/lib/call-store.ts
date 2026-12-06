@@ -280,7 +280,9 @@ function parseHandoffResult(v: unknown): HandoffResult | undefined {
   if (!isRecord(v) || v.ok !== true || !isCallId(v.call) || !isCallId(v.owner)) return undefined;
   if (v.kind !== "audio" && v.kind !== "video") return undefined;
   const m = parseMedia(v.media);
-  return m ? { call: v.call, owner: v.owner, kind: v.kind, media: { mic: m.mic, cam: m.cam } } : undefined;
+  return m
+    ? { call: v.call, owner: v.owner, kind: v.kind, media: { mic: m.mic, cam: m.cam } }
+    : undefined;
 }
 const MAX_MEMBERS = 4;
 const MAX_ICE_SERVERS = 8;
@@ -763,6 +765,7 @@ export function createCallStore(deps: {
     micOn: () => mic,
   });
   const extras: CallExtrasStore = createCallExtrasStore({
+    now: () => Date.now(),
     onHandRaised: (l) => deps.onHandRaised?.(l),
     onCaption: (l, seg) => captions.onCaption(l, seg),
   });
