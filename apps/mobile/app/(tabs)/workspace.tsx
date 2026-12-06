@@ -30,6 +30,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ActionSheet } from "@/components/ActionSheet";
 import { FileList } from "@/components/FileList";
 import { Icon } from "@/components/Icon";
+import { SegmentTabs } from "@/components/SegmentTabs";
 import { IconButton } from "@/components/IconButton";
 import { RenameField } from "@/components/RenameField";
 import { dialogs } from "@/lib/dialog";
@@ -635,9 +636,10 @@ export default function WorkspaceScreen() {
             onPress={backToList}
             accessibilityRole="button"
           >
-            <Text style={styles.backText}>
-              {language === "ar" ? "›" : "‹"} {t(language, "workspace.back")}
-            </Text>
+            <View style={styles.backRow}>
+              <Icon name="back" size={18} color={theme.colors.primary} />
+              <Text style={styles.backText}>{t(language, "workspace.back")}</Text>
+            </View>
           </TouchableOpacity>
         )}
         {layout.showList && list}
@@ -731,25 +733,22 @@ function SectionSwitch(props: {
   language: Language;
   onPick(section: "files" | "changes"): void;
 }) {
-  const item = (value: "files" | "changes", label: string) => {
-    const on = props.section === value;
-    return (
-      <TouchableOpacity
-        key={value}
-        style={[styles.sectionBtn, on && styles.sectionOn]}
-        accessibilityRole="tab"
-        accessibilityState={{ selected: on }}
-        onPress={() => props.onPick(value)}
-      >
-        <Text style={[styles.sectionText, on && styles.sectionTextOn]}>{label}</Text>
-      </TouchableOpacity>
-    );
-  };
   return (
-    <View style={styles.sectionBar} accessibilityRole="tablist">
-      {item("files", t(props.language, "workspace.sectionFiles"))}
-      {item("changes", t(props.language, "nav.changes"))}
-    </View>
+    <SegmentTabs
+      tall
+      label={t(props.language, "workspace.sections")}
+      tabs={(
+        [
+          ["files", t(props.language, "workspace.sectionFiles")],
+          ["changes", t(props.language, "nav.changes")],
+        ] as const
+      ).map(([value, label]) => ({
+        key: value,
+        label,
+        selected: props.section === value,
+        onPress: () => props.onPick(value),
+      }))}
+    />
   );
 }
 
@@ -969,6 +968,7 @@ const styles = StyleSheet.create({
   paneHost: { flex: 1, minHeight: 0 },
   emptyPane: { flex: 1, alignItems: "center", justifyContent: "center", padding: 24 },
   back: { paddingHorizontal: 14, paddingBottom: 10, backgroundColor: theme.colors.ground },
+  backRow: { flexDirection: "row", alignItems: "center", gap: 4, minHeight: 48 },
   backText: { color: theme.colors.primary, fontFamily: theme.font.semibold, fontSize: 14 },
   status: { color: theme.colors.warning, padding: theme.spacing.sm },
   container: { flex: 1, backgroundColor: theme.colors.background },

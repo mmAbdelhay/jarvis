@@ -232,7 +232,7 @@ const styles = StyleSheet.create({
   },
   dayPicked: { backgroundColor: theme.colors.accent },
   dayText: { color: theme.colors.text, fontFamily: theme.font.semibold, fontSize: 14 },
-  dayOut: { color: theme.colors.textDim },
+  dayOut: { color: theme.colors.textMuted },
   dayPast: { color: theme.colors.textFaint },
   dayToday: { color: theme.colors.accentText },
   dayPickedText: { color: theme.colors.primaryText },

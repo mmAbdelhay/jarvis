@@ -18,7 +18,8 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Avatar } from "@/components/Avatar";
 import { SegmentTabs } from "@/components/SegmentTabs";
-import { StatusSheet, toneColor } from "@/components/StatusSheet";
+import { Icon } from "@/components/Icon";
+import { StatusSheet } from "@/components/StatusSheet";
 import { END_KEY } from "@/lib/call-store";
 import { type ChatState, createChatStore } from "@/lib/chat-store";
 import { dayTime, hhmm } from "@/lib/collab-ui";
@@ -34,12 +35,7 @@ import {
 } from "@/lib/people-model";
 import { type PeopleSegment, callListRows, segmentBadges } from "@/lib/people-segments";
 import { createRoomsStore, type RoomsState } from "@/lib/rooms-store";
-import {
-  type ContactStatus,
-  liveContactStatus,
-  STATUS_LABEL,
-  statusTone,
-} from "@/lib/status-model";
+import { type ContactStatus, liveContactStatus, STATUS_LABEL } from "@/lib/status-model";
 import { useStatus } from "@/lib/use-status";
 import { useRpcClient } from "@/lib/rpc-context";
 import { tabBadge } from "@/lib/tab-model";
@@ -144,7 +140,8 @@ export default function PeopleScreen() {
     rooms.refresh();
     inbox.refresh();
     status.store.refresh();
-    setTimeout(() => setRefreshing(false), 250);
+    // Ends when the lists have answered (or after 4 s at most), not on a fixed 250 ms.
+    setTimeout(() => setRefreshing(false), 1200);
   }, [collab, chat, rooms, inbox, status.store]);
 
   const openDirect = (row: DirectRow) =>
@@ -177,11 +174,7 @@ export default function PeopleScreen() {
             })}
             onPress={() => setStatusOpen(true)}
           >
-            <Avatar login={self} size={40} />
-            <View
-              style={[styles.meDot, { backgroundColor: toneColor(statusTone(myShown)) }]}
-              importantForAccessibility="no"
-            />
+            <Avatar login={self} size={40} status={myShown} />
           </TouchableOpacity>
         )}
         <Text style={styles.title} accessibilityRole="header">
@@ -194,7 +187,11 @@ export default function PeopleScreen() {
           onPress={() => router.push("/inbox")}
         >
           <Text style={styles.iconText}>{t(language, "people.inbox")}</Text>
-          {badge !== undefined && <Text style={styles.headerBadge}>{badge}</Text>}
+          {badge !== undefined && (
+            <Text style={styles.headerBadge} maxFontSizeMultiplier={1.3}>
+              {badge}
+            </Text>
+          )}
         </TouchableOpacity>
         <TouchableOpacity
           style={styles.iconSquare}
@@ -202,7 +199,7 @@ export default function PeopleScreen() {
           accessibilityLabel={t(language, "people.add")}
           onPress={() => router.push("/collab")}
         >
-          <Text style={styles.plus}>+</Text>
+          <Icon name="plus" size={22} color={theme.colors.text} />
         </TouchableOpacity>
       </View>
       <SegmentTabs
@@ -217,7 +214,7 @@ export default function PeopleScreen() {
         }))}
       />
       <View style={styles.search}>
-        <Text style={styles.searchIcon}>⌕</Text>
+        <Icon name="search" size={18} color={theme.colors.textMuted} />
         <TextInput
           style={[styles.searchInput, { writingDirection: textDirection(language) }]}
           value={query}
@@ -256,6 +253,17 @@ export default function PeopleScreen() {
             onPress={() => router.push("/collab")}
           />
         )}
+        {empty === undefined &&
+          segment === "groups" &&
+          nothing &&
+          query.trim() === "" &&
+          signedIn !== undefined && (
+            <EmptyState
+              text={t(language, "people.noGroups")}
+              action={t(language, "people.startGroup")}
+              onPress={() => router.push("/collab")}
+            />
+          )}
         {empty === undefined && segment !== "calls" && nothing && query.trim() !== "" && (
           <Text style={styles.note}>{t(language, "people.noMatch", { query: query.trim() })}</Text>
         )}
@@ -266,29 +274,47 @@ export default function PeopleScreen() {
           query.trim() === "" && <Text style={styles.note}>{t(language, "people.loading")}</Text>}
 
         {shown.direct.length > 0 && <Label text={t(language, "people.direct")} />}
-        {shown.direct.map((row) => (
-          <TouchableOpacity
-            key={row.login}
-            style={styles.row}
-            accessibilityRole="button"
-            onPress={() => openDirect(row)}
-          >
-            <Avatar login={row.login} name={row.name} online={row.online} />
-            <View style={styles.rowBody}>
-              <Text style={styles.rowTitle} numberOfLines={1}>
-                {row.name ?? `@${row.displayLogin}`}
-              </Text>
-              <Text style={styles.rowSub} numberOfLines={1}>
-                {directLine(
-                  row,
-                  language,
-                  liveContactStatus(status.contacts[row.login.toLowerCase()], now),
-                )}
-              </Text>
-            </View>
-            <Trailing unread={row.unread} at={row.last?.at} />
-          </TouchableOpacity>
-        ))}
+        {shown.direct.map((row) => {
+          const custom = liveContactStatus(status.contacts[row.login.toLowerCase()], now);
+          const line = directLine(row, language, custom);
+          const title = row.name ?? `@${row.displayLogin}`;
+          // A contact's own status wins; otherwise online is the plain dot and offline the ring.
+          const dot =
+            custom !== undefined && custom.status !== "available"
+              ? custom.status
+              : row.online
+                ? undefined
+                : "offline";
+          return (
+            <TouchableOpacity
+              key={row.login}
+              style={styles.row}
+              accessibilityRole="button"
+              accessibilityLabel={`${title}, ${line}${
+                row.unread > 0
+                  ? `, ${t(language, "people.unreadA11y", { count: String(row.unread) })}`
+                  : ""
+              }`}
+              onPress={() => openDirect(row)}
+            >
+              <Avatar
+                login={row.login}
+                name={row.name}
+                online={row.online}
+                {...(dot === undefined ? {} : { status: dot })}
+              />
+              <View style={styles.rowBody}>
+                <Text style={styles.rowTitle} numberOfLines={1}>
+                  {title}
+                </Text>
+                <Text style={styles.rowSub} numberOfLines={1}>
+                  {line}
+                </Text>
+              </View>
+              <Trailing unread={row.unread} at={row.last?.at} />
+            </TouchableOpacity>
+          );
+        })}
 
         {shown.groups.length > 0 && <Label text={t(language, "people.groups")} />}
         {shown.groups.map((row) => (
@@ -296,6 +322,11 @@ export default function PeopleScreen() {
             key={row.conv}
             style={styles.row}
             accessibilityRole="button"
+            accessibilityLabel={`${row.title ?? row.members.map((m) => `@${m}`).join(", ")}${
+              row.unread > 0
+                ? `, ${t(language, "people.unreadA11y", { count: String(row.unread) })}`
+                : ""
+            }`}
             onPress={() => openGroup(row)}
           >
             <View style={styles.stack}>
@@ -465,7 +496,7 @@ function CallsList(props: {
               accessibilityLabel={t(language, "people.callBack", { name: who })}
               onPress={() => props.onCall(r.peer, "audio")}
             >
-              <Text style={styles.callBtnText}>☎</Text>
+              <Icon name="phone" size={20} color={theme.colors.textSecondary} />
             </TouchableOpacity>
             <TouchableOpacity
               style={styles.callBtn}
@@ -473,7 +504,7 @@ function CallsList(props: {
               accessibilityLabel={t(language, "people.videoBack", { name: who })}
               onPress={() => props.onCall(r.peer, "video")}
             >
-              <Text style={styles.callBtnText}>▶</Text>
+              <Icon name="video" size={20} color={theme.colors.textSecondary} />
             </TouchableOpacity>
           </View>
         );
@@ -564,7 +595,7 @@ const styles = StyleSheet.create({
   iconText: { color: theme.colors.text, fontFamily: theme.font.semibold, fontSize: 14 },
   headerBadge: {
     minWidth: 18,
-    height: 18,
+    minHeight: 18,
     borderRadius: 9,
     overflow: "hidden",
     backgroundColor: theme.colors.warning,
@@ -572,7 +603,7 @@ const styles = StyleSheet.create({
     fontFamily: theme.font.bold,
     fontSize: 11,
     textAlign: "center",
-    lineHeight: 18,
+    paddingVertical: 1,
     paddingHorizontal: 4,
   },
   me: { width: 48, height: 48, alignItems: "center", justifyContent: "center" },
@@ -602,7 +633,6 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  callBtnText: { color: theme.colors.text, fontSize: 18 },
   iconSquare: {
     width: 48,
     height: 48,
@@ -611,11 +641,10 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  plus: { color: theme.colors.text, fontSize: 22, fontFamily: theme.font.semibold },
   search: {
     marginHorizontal: 16,
     marginBottom: 6,
-    height: 44,
+    minHeight: 48,
     borderRadius: 12,
     backgroundColor: theme.colors.surfaceAlt,
     flexDirection: "row",
@@ -623,7 +652,6 @@ const styles = StyleSheet.create({
     gap: 10,
     paddingHorizontal: 14,
   },
-  searchIcon: { color: theme.colors.textMuted, fontSize: 16 },
   searchInput: {
     flex: 1,
     color: theme.colors.text,
@@ -658,7 +686,7 @@ const styles = StyleSheet.create({
   time: { color: theme.colors.textDim, fontFamily: theme.font.mono, fontSize: 11 },
   unread: {
     minWidth: 22,
-    height: 22,
+    minHeight: 22,
     borderRadius: 11,
     overflow: "hidden",
     backgroundColor: theme.colors.text,
@@ -666,7 +694,7 @@ const styles = StyleSheet.create({
     fontFamily: theme.font.bold,
     fontSize: 12,
     textAlign: "center",
-    lineHeight: 22,
+    paddingVertical: 2,
     paddingHorizontal: 6,
   },
   stack: { flexDirection: "row", width: 44, alignItems: "center" },
@@ -707,7 +735,8 @@ const styles = StyleSheet.create({
     backgroundColor: theme.colors.accent,
     borderRadius: 12,
     paddingHorizontal: 16,
-    paddingVertical: 10,
+    minHeight: 48,
+    justifyContent: "center",
   },
   emptyButtonText: { color: theme.colors.primaryText, fontFamily: theme.font.bold, fontSize: 14 },
 });

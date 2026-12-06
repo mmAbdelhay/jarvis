@@ -3,6 +3,8 @@
 
 import { useState } from "react";
 import { Image, Platform, StyleSheet, Text, View } from "react-native";
+import { StatusIcon } from "@/components/StatusIcon";
+import type { ShownStatus } from "@/lib/status-model";
 import { avatarPhotoUrl, initials, tintFor } from "@/lib/collab-ui";
 import { theme } from "@/lib/theme";
 
@@ -11,6 +13,8 @@ export function Avatar(props: {
   name?: string;
   size?: number;
   online?: boolean;
+  /** Overrides the online dot with the status glyph dot (Busy, Do not disturb, Away, Out of office…). */
+  status?: ShownStatus;
   /** The ring around the dot / stacked avatar: the colour behind it. */
   ring?: string;
   /** Draw the GitHub photo over the initials (native only); the initials stay if it fails. */
@@ -41,7 +45,16 @@ export function Avatar(props: {
           onError={() => setPhotoFailed(true)}
         />
       )}
-      {props.online !== undefined && (
+      {props.status !== undefined && (
+        <View style={styles.statusDot}>
+          <StatusIcon
+            status={props.status}
+            size={Math.max(14, Math.round(size * 0.36))}
+            ring={ring}
+          />
+        </View>
+      )}
+      {props.status === undefined && props.online !== undefined && (
         <View
           style={[
             styles.dot,
@@ -59,6 +72,7 @@ export function Avatar(props: {
 const styles = StyleSheet.create({
   av: { alignItems: "center", justifyContent: "center" },
   initial: { fontFamily: theme.font.bold, fontWeight: theme.font.weight.bold },
+  statusDot: { position: "absolute", end: -3, bottom: -3 },
   dot: {
     position: "absolute",
     end: -1,

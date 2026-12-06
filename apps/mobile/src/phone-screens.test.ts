@@ -22,13 +22,15 @@ describe("Collaboration screen", () => {
       );
     }
     expect(source).not.toMatch(/t\(language, "work\.open"\)\}<\/Text>\s*<\/TouchableOpacity>/);
-    expect(source).toMatch(/<NavRow[\s\S]*icon="send"/);
+    expect(source).toMatch(/<NavRow[\s\S]*icon="chat"/);
+    expect(source).toMatch(/icon="inbox"/);
+    expect(source).not.toMatch(/icon="send"/);
   });
   it("NavRow is one accessible 72 dp row with an icon, title, description and chevron", () => {
     const row = read("src", "components", "NavRow.tsx");
     expect(row).toMatch(/minHeight: 72/);
     expect(row).toMatch(/accessibilityLabel=\{`\$\{props\.title\}\. \$\{props\.description\}`\}/);
-    expect(row).toMatch(/isRtl/);
+    expect(row).toMatch(/chevronEnd/);
   });
 });
 
@@ -82,5 +84,38 @@ describe("Inbox", () => {
     expect(source).toContain("inbox.loading");
     expect(source).toContain("inbox.loadFailed");
     expect(source).toMatch(/minHeight: 48/);
+  });
+});
+
+describe("UX review fixes (phone lane)", () => {
+  const people = read("app", "(tabs)", "people.tsx");
+  it("People uses real icons, 48 dp targets, status avatars and a Groups empty state", () => {
+    expect(people).not.toMatch(/[☎▶⌕]/);
+    expect(people).toMatch(/<Icon name="search"/);
+    expect(people).toMatch(/<Icon name="phone"/);
+    expect(people).toMatch(/people\.noGroups/);
+    expect(people).toMatch(/people\.unreadA11y/);
+    expect(people).toMatch(/minHeight: 48/);
+  });
+  it("Settings: a 48 dp back button that mirrors, one switch look", () => {
+    const settings = read("app", "settings.tsx");
+    expect(settings).toMatch(/<Icon name="back"/);
+    expect(settings).toMatch(/width: 48, height: 48/);
+    const sections = read("src", "screens", "SettingsSections.tsx");
+    expect(sections).not.toMatch(/<Switch\b/);
+    expect(sections).toMatch(/<AppSwitch/);
+  });
+  it("Workspace uses the shared SegmentTabs", () => {
+    expect(read("app", "(tabs)", "workspace.tsx")).toMatch(/<SegmentTabs\s+tall/);
+  });
+  it("the status sheet has the one-tap clear chip and per-status glyph dots", () => {
+    const sheet = read("src", "components", "StatusSheet.tsx");
+    expect(sheet).toMatch(/status\.clearMessage/);
+    expect(sheet).toMatch(/<StatusIcon/);
+  });
+  it("the shared date and time picker keeps out-of-month days at AA contrast", () => {
+    expect(read("src", "components", "DateTimePicker.tsx")).toMatch(
+      /dayOut: \{ color: theme\.colors\.textMuted/,
+    );
   });
 });

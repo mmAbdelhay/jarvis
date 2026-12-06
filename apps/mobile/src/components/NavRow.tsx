@@ -3,8 +3,6 @@
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { Icon } from "@/components/Icon";
 import type { IconName } from "@/lib/icon-paths";
-import { isRtl } from "@/lib/i18n";
-import { useLanguage } from "@/lib/language-context";
 import { theme } from "@/lib/theme";
 
 export function NavRow(props: {
@@ -15,7 +13,6 @@ export function NavRow(props: {
   /** A count shown at the end (the Inbox). */
   badge?: string;
 }) {
-  const rtl = isRtl(useLanguage());
   return (
     <Pressable
       accessibilityRole="button"
@@ -30,10 +27,12 @@ export function NavRow(props: {
         <Text style={styles.title}>{props.title}</Text>
         <Text style={styles.description}>{props.description}</Text>
       </View>
-      {props.badge !== undefined && <Text style={styles.badge}>{props.badge}</Text>}
-      <Text style={styles.chevron} importantForAccessibility="no">
-        {rtl ? "‹" : "›"}
-      </Text>
+      {props.badge !== undefined && (
+        <Text style={styles.badge} maxFontSizeMultiplier={1.3}>
+          {props.badge}
+        </Text>
+      )}
+      <Icon name="chevronEnd" size={20} color={theme.colors.textDim} />
     </Pressable>
   );
 }
@@ -64,16 +63,15 @@ const styles = StyleSheet.create({
   description: { color: theme.colors.textMuted, fontFamily: theme.font.body, fontSize: 13 },
   badge: {
     minWidth: 22,
-    height: 22,
+    minHeight: 22,
     borderRadius: 11,
     overflow: "hidden",
     textAlign: "center",
-    lineHeight: 22,
+    paddingVertical: 2,
     paddingHorizontal: 6,
     backgroundColor: theme.colors.warning,
     color: theme.colors.ground,
     fontFamily: theme.font.bold,
     fontSize: 12,
   },
-  chevron: { color: theme.colors.textDim, fontSize: 26 },
 });

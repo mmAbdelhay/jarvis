@@ -22,6 +22,15 @@ describe("ICONS", () => {
       .filter(([, spec]) => spec.mirror)
       .map(([name]) => name)
       .sort();
-    expect(mirrored).toEqual(["back", "send"]);
+    // Everything that points along the reading direction mirrors in Arabic.
+    expect(mirrored).toEqual([
+      "arrowRight",
+      "back",
+      "chevronEnd",
+      "list",
+      "quote",
+      "reply",
+      "send",
+    ]);
   });
 });
