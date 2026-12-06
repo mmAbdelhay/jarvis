@@ -209,7 +209,6 @@ export const ICONS = {
   },
   quote: { strokeWidth: 1.9, mirror: true, shapes: [path("M5 6v12M10 8h9M10 12h9M10 16h6")] },
   code: { strokeWidth: 2, shapes: [path("M8 7l-5 5 5 5M16 7l5 5-5 5M14 5l-4 14")] },
-  minus: { strokeWidth: 2.6, shapes: [path("M5 12h14")] },
   listOrdered: {
     strokeWidth: 2,
     mirror: true,
