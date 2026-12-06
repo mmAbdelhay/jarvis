@@ -5694,6 +5694,7 @@ textarea.collab-control { resize: vertical; }
 .call-pill--note { background: var(--surface-raised); color: var(--text-secondary); max-width: 280px; }
 .call-pill--bad { background: var(--bad-quiet); color: var(--bad); }
 .call-pill-act { color: var(--bad); font-weight: 700; }
+.call-pill-join { color: var(--good-text); text-decoration: underline; font-weight: 800; }
 .call-pill-cancel { color: var(--text-secondary); text-decoration: underline; }
 .call-pill-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .call-pill-avatars { display: flex; }
