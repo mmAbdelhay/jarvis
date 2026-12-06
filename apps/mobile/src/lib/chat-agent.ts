@@ -101,3 +101,13 @@ function refusalWords(detail: string | undefined, language: Language): string {
       return t(language, "chat.agentWhy.other");
   }
 }
+
+/**
+ * "Ask my agent about this": the typed turn sent to the person's own Jarvis (input:send), with the
+ * message and who wrote it, so the answer comes back in the Talk tab. Capped; the text of a
+ * contact is quoted as data after a fixed line, never as instructions of its own.
+ */
+export function askMyAgentText(from: string, text: string): string {
+  const quoted = [...text.replace(/\s+/g, " ").trim()].slice(0, 1500).join("");
+  return `Explain this chat message from @${from} and suggest a reply. The message, quoted: "${quoted}"`;
+}

@@ -12,6 +12,7 @@ const msg = (
   extra: Partial<ChatMessage> = {},
 ): ChatMessage => ({
   id,
+  reactions: [],
   from: mine ? "me" : "bob",
   at: t,
   text: id,
@@ -35,7 +36,7 @@ describe("receiptLine", () => {
 });
 
 describe("chatRows", () => {
-  it("adds day separators and one receipt per run of my messages", () => {
+  it("adds day separators and one receipt, under my newest message only", () => {
     const rows = chatRows(
       [
         msg("y1", false, at(18, 0, -1)),
@@ -50,9 +51,50 @@ describe("chatRows", () => {
     );
     expect(
       rows.map((r) => (r.kind === "message" ? r.key : r.kind === "day" ? r.label : r.text)),
-    ).toEqual(["Yesterday", "y1", "Today", "m1", "m2", "Read · 11:31", "t1", "m3", "Sent · 11:35"]);
-    const firsts = rows.flatMap((r) => (r.kind === "message" ? [r.first] : []));
-    expect(firsts).toEqual([true, true, false, true, true]);
+    ).toEqual(["Yesterday", "y1", "Today", "m1", "m2", "t1", "m3", "Sent · 11:35"]);
+  });
+
+  it("groups one sender's messages within 5 minutes (tight), and breaks on a gap, a sender or a day", () => {
+    const rows = chatRows(
+      [
+        msg("a", false, at(11, 0)),
+        msg("b", false, at(11, 4)),
+        msg("c", false, at(11, 10)),
+        msg("d", true, at(11, 11)),
+        msg("e", false, at(11, 12)),
+      ],
+      2,
+      NOW,
+      "en",
+    );
+    const flags = rows.flatMap((r) =>
+      r.kind === "message" ? [`${r.key}${r.first ? "F" : ""}${r.last ? "L" : ""}`] : [],
+    );
+    expect(flags).toEqual(["aF", "bL", "cFL", "dFL", "eFL"]);
+  });
+
+  it("keeps thread replies out of the main feed, and shows them in their thread", () => {
+    const all = [
+      msg("root", false, at(11, 0), { replies: 2 }),
+      msg("r1", true, at(11, 1), { thread: "root" }),
+      msg("r2", false, at(11, 2), { thread: "root" }),
+      msg("other", false, at(11, 3)),
+    ];
+    const keys = (rows: ReturnType<typeof chatRows>) =>
+      rows.flatMap((r) => (r.kind === "message" ? [r.key] : []));
+    expect(keys(chatRows(all, 2, NOW, "en"))).toEqual(["root", "other"]);
+    expect(keys(chatRows(all, 2, NOW, "en", { thread: "root" }))).toEqual(["root", "r1", "r2"]);
+  });
+
+  it("a deleted message of mine does not carry the receipt", () => {
+    const rows = chatRows(
+      [msg("a", true, at(11, 0)), msg("b", true, at(11, 1), { deleted: true })],
+      2,
+      NOW,
+      "en",
+    );
+    expect(rows.filter((r) => r.kind === "receipt")).toHaveLength(1);
+    expect(rows.find((r) => r.kind === "receipt")).toMatchObject({ key: "r:a" });
   });
 });
 

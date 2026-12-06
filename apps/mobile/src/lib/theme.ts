@@ -65,6 +65,19 @@ export const theme = {
     scrim: "rgba(3,4,7,0.72)",
     // Collab boards (design/collab/Phone-*.dc.html).
     successQuiet: "#143226",
+    // Phone chat (design/collab/beta2/phone-chat.html): my bubble, the raised sheet, the agent
+    // card, inline code, a reaction I made, the out-of-office banner.
+    chatMine: "#1B2B47",
+    raised: "#1A1E2C",
+    chatAgentGround: "#122023",
+    chatAgentBorder: "#1F4A44",
+    chatAgentText: "#7FE3CF",
+    chatCode: "#FFD58A",
+    reactionMineBorder: "#2B4A7A",
+    oooGround: "#1D1630",
+    oooText: "#D7C4FF",
+    codeGround: "rgba(255,255,255,0.06)",
+    sendOn: "#06121F",
   },
   /** Avatar tints (background, initials), picked per login by collab-ui tintFor. */
   avatarTints: [

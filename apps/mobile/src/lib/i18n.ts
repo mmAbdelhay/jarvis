@@ -3,6 +3,7 @@
 // text (err.text, project names, session titles) is never routed through
 // this table: it is displayed verbatim.
 
+import { CHAT_STRINGS } from "./chat-strings";
 import type { ClientPlatform } from "./client-platform";
 
 export type Language = "ar" | "en";
@@ -2432,6 +2433,7 @@ export const STRINGS = {
     en: "This phone holds 16 machines. Unpair one first",
     ar: "يحمل هذا الهاتف 16 جهازًا. ألغِ اقتران أحدها أولًا",
   },
+  ...CHAT_STRINGS,
 } as const satisfies Record<string, Record<Language, string>>;
 
 export type MessageKey = keyof typeof STRINGS;

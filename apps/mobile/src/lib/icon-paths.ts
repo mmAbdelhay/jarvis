@@ -166,6 +166,49 @@ export const ICONS = {
       path("M16 10l6-4v12l-6-4"),
     ],
   },
+  // Phone chat (message sheet, composer, header menu).
+  pin: { strokeWidth: 1.8, shapes: [path("M9 4h6l-1 6 3 3H7l3-3z"), path("M12 13v7")] },
+  reply: {
+    strokeWidth: 1.9,
+    shapes: [path("M10 8L4 13l6 5v-3.5c5 0 8 1 10 4-.5-5-3.5-8.5-10-8.5z")],
+  },
+  copy: {
+    strokeWidth: 1.8,
+    shapes: [
+      { kind: "rect", attrs: { x: 9, y: 9, width: 11, height: 11, rx: 2 } },
+      path("M5 15V6a2 2 0 0 1 2-2h8"),
+    ],
+  },
+  trash: { strokeWidth: 1.8, shapes: [path("M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3")] },
+  smile: {
+    strokeWidth: 1.8,
+    shapes: [circle(12, 12, 9), path("M8 14c1 1.5 2.3 2.2 4 2.2s3-.7 4-2.2M9 9.5v.5M15 9.5v.5")],
+  },
+  clock: { strokeWidth: 1.9, shapes: [circle(12, 12, 9), path("M12 7v5l3 2")] },
+  play: { fill: true, shapes: [path("M8 5v14l11-7z")] },
+  pause: { fill: true, shapes: [path("M7 5h4v14H7zM13 5h4v14h-4z")] },
+  stop: { fill: true, shapes: [path("M7 7h10v10H7z")] },
+  user: { strokeWidth: 1.8, shapes: [circle(12, 8, 4), path("M4 21c1-4 4-6 8-6s7 2 8 6")] },
+  bellOff: {
+    strokeWidth: 1.8,
+    shapes: [path("M6 9a6 6 0 0 1 9-5M18 10c0 5 2 6 2 7H7M10 20a2 2 0 0 0 4 0M3 3l18 18")],
+  },
+  link: {
+    strokeWidth: 1.9,
+    shapes: [
+      path(
+        "M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1",
+      ),
+    ],
+  },
+  list: {
+    strokeWidth: 2,
+    shapes: [path("M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01")],
+  },
+  quote: { strokeWidth: 1.9, shapes: [path("M5 6v12M10 8h9M10 12h9M10 16h6")] },
+  code: { strokeWidth: 2, shapes: [path("M8 7l-5 5 5 5M16 7l5 5-5 5M14 5l-4 14")] },
+  upload: { strokeWidth: 1.9, shapes: [path("M12 16V4M7 9l5-5 5 5M5 20h14")] },
+  refresh: { strokeWidth: 1.9, shapes: [path("M20 11a8 8 0 1 0-2 6M20 5v6h-6")] },
 } as const satisfies Record<string, IconSpec>;
 
 export type IconName = keyof typeof ICONS;

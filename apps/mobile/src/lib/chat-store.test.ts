@@ -257,17 +257,54 @@ describe("chat parsers", () => {
     expect(gone).toMatchObject({ text: "", deleted: true });
     expect(gone).not.toHaveProperty("edited");
     expect(changed).toMatchObject({ edited: true });
-    expect(changed).not.toHaveProperty("reactions");
+    // A reaction row without a count is not a reaction.
+    expect(changed?.reactions).toEqual([]);
     expect(rich?.text).toBe("**bold**");
+    expect(rich?.thread).toBe("a".repeat(22));
     const [att] =
       parseMessages([
         { ...MESSAGE, text: `📎 voice-message-20261203-140000.webm [att:${"d".repeat(64)}]` },
       ]) ?? [];
     expect(att?.text).toBe("📎 voice-message-20261203-140000.webm");
+    // The file's hash is kept apart, to find its transfer.
+    expect(att?.att).toEqual({
+      name: "voice-message-20261203-140000.webm",
+      sha256: "d".repeat(64),
+    });
+  });
+
+  it("keeps reactions, pins, threads and replies from the laptop, and cleans them", () => {
+    const root = "r".repeat(22);
+    const [m] =
+      parseMessages([
+        {
+          ...MESSAGE,
+          id: root,
+          pinned: true,
+          replies: 3,
+          lastReplyAt: 99,
+          repliers: ["bob", "../x"],
+          reactions: [
+            { emoji: "👍", count: 2, mine: true, by: ["me", "bob", "../x"] },
+            { emoji: "", count: 1 },
+            { emoji: "x", count: -1 },
+          ],
+        },
+      ]) ?? [];
+    expect(m?.pinned).toBe(true);
+    expect(m).toMatchObject({ replies: 3, lastReplyAt: 99, repliers: ["bob"] });
+    expect(m?.reactions).toEqual([{ emoji: "👍", count: 2, mine: true, by: ["me", "bob"] }]);
+    const [deleted] = parseMessages([{ ...MESSAGE, text: "", deleted: true, pinned: true }]) ?? [];
+    expect(deleted).not.toHaveProperty("pinned");
+  });
+
+  it("keeps a transfer's hash and time so an attachment can find it", () => {
+    const [x] = parseTransfers([OFFER]) ?? [];
+    expect(x).toMatchObject({ sha256: "0".repeat(64), createdAt: 1 });
   });
 
   it("receipts count everyone else in the conversation", () => {
-    const mine = { ...MESSAGE, mine: true, from: "me" };
+    const mine = { ...MESSAGE, mine: true, from: "me", reactions: [] };
     expect(receiptOf({ ...mine, delivered: [], read: [] }, 2)).toBe("sent");
     expect(receiptOf({ ...mine, delivered: ["bob"], read: [] }, 2)).toBe("delivered");
     expect(receiptOf({ ...mine, delivered: ["bob"], read: ["bob"] }, 2)).toBe("read");
@@ -282,5 +319,200 @@ describe("chat parsers", () => {
       "a.txt",
     );
     expect(t("ar", "chat.title")).not.toBe(t("en", "chat.title"));
+  });
+});
+
+describe("chat store: beta 2 actions", () => {
+  async function opened() {
+    const env = await openLoaded();
+    env.store.select(CONV);
+    await flush();
+    await answer(env.socket, "chat:messages", [MESSAGE]);
+    await answer(env.socket, "files:list", []);
+    return env;
+  }
+  const ID = "m".repeat(22);
+
+  it("react, edit, delete and pin go to the laptop for the open conversation", async () => {
+    const { store, socket } = await opened();
+    void store.react(ID, "👍", true);
+    await flush();
+    expect(reqs(socket, "chat:react")[0]?.a).toEqual([
+      { conv: CONV, id: ID, emoji: "👍", on: true },
+    ]);
+    await answer(socket, "chat:react", null);
+    void store.edit(ID, "new");
+    await flush();
+    expect(reqs(socket, "chat:edit")[0]?.a).toEqual([{ conv: CONV, id: ID, text: "new" }]);
+    await answer(socket, "chat:edit", null);
+    void store.remove(ID);
+    await flush();
+    expect(reqs(socket, "chat:delete")[0]?.a).toEqual([{ conv: CONV, id: ID }]);
+    await answer(socket, "chat:delete", null);
+    void store.pin(ID, false);
+    await flush();
+    expect(reqs(socket, "chat:pin")[0]?.a).toEqual([{ conv: CONV, id: ID, on: false }]);
+  });
+
+  it("an action the laptop refuses says so and changes nothing", async () => {
+    const { store, socket } = await opened();
+    const done = store.edit(ID, "x");
+    await flush();
+    socket.emit({
+      kind: "message",
+      text: encodeMessage({
+        t: "err",
+        id: reqs(socket, "chat:edit")[0]?.id as number,
+        code: "internal",
+        text: "no",
+        language: "en",
+      } as never),
+    });
+    await flush();
+    expect(await done).toBe(false);
+    expect(store.get().error).toBe("chat.err.action");
+  });
+
+  it("a reply in a thread is sent with the thread's first message", async () => {
+    const { store, socket } = await opened();
+    void store.send("in thread", { thread: ID });
+    await flush();
+    expect(reqs(socket, "chat:send")[0]?.a).toEqual([
+      { conv: CONV, text: "in thread", thread: ID },
+    ]);
+  });
+
+  it("send later sends the time (or when online) and lists what is scheduled", async () => {
+    const { store, socket } = await opened();
+    const p = store.schedule({ text: "later", sendAt: 5000 });
+    await flush();
+    expect(reqs(socket, "chat:schedule")[0]?.a).toEqual([
+      { conv: CONV, text: "later", sendAt: 5000 },
+    ]);
+    await answer(socket, "chat:schedule", { sid: "s1", conv: CONV });
+    await answer(socket, "chat:scheduled", [
+      { sid: "s1", conv: CONV, text: "later", sendAt: 5000, createdAt: 1 },
+    ]);
+    expect(await p).toBe(true);
+    expect(store.get().scheduled.map((x) => x.sid)).toEqual(["s1"]);
+    void store.cancelScheduled("s1");
+    await flush();
+    expect(reqs(socket, "chat:cancelScheduled")[0]?.a).toEqual([{ sid: "s1" }]);
+    void store.schedule({ text: "x", whenOnline: true });
+    await flush();
+    expect(reqs(socket, "chat:schedule")[1]?.a).toEqual([
+      { conv: CONV, text: "x", whenOnline: true },
+    ]);
+  });
+
+  it("GIF search asks the laptop (it holds the key) and keeps only GIPHY results", async () => {
+    const { store, socket } = await opened();
+    const status = store.gifStatus();
+    await flush();
+    await answer(socket, "chat:gifStatus", { configured: true });
+    expect(await status).toBe(true);
+    const search = store.gifSearch("cat", 24);
+    await flush();
+    expect(reqs(socket, "chat:gifSearch")[0]?.a).toEqual([{ query: "cat", offset: 24 }]);
+    await answer(socket, "chat:gifSearch", {
+      ok: true,
+      results: [
+        {
+          id: "1",
+          title: "cat",
+          url: "https://media2.giphy.com/a.gif",
+          width: 100,
+          height: 80,
+          preview: "https://media2.giphy.com/p.gif",
+        },
+        {
+          id: "2",
+          title: "evil",
+          url: "https://evil.example/a.gif",
+          width: 100,
+          height: 80,
+          preview: "https://media2.giphy.com/p.gif",
+        },
+      ],
+    });
+    expect(await search).toMatchObject({ ok: true, results: [{ id: "1" }] });
+    const none = store.gifSearch("x");
+    await flush();
+    await answer(socket, "chat:gifSearch", { ok: false, reason: "no-key" }, 1);
+    expect(await none).toEqual({ ok: false, reason: "no-key" });
+  });
+
+  it("files:offerUpload offers a staged file to the open conversation", async () => {
+    const { store, socket } = await opened();
+    const p = store.offerUpload("a".repeat(32), true);
+    await flush();
+    expect(reqs(socket, "files:offerUpload")[0]?.a).toEqual([
+      { conv: CONV, uploadId: "a".repeat(32), voice: true },
+    ]);
+    await answer(socket, "files:offerUpload", { xfers: ["x"] });
+    expect(await p).toBe(true);
+  });
+
+  it("reads a clip's bytes in ranges and joins them", async () => {
+    const { store, socket } = await opened();
+    const p = store.media(XFER);
+    await flush();
+    const first = reqs(socket, "files:media")[0]?.a as { offset: number; length: number }[];
+    expect(first[0]).toMatchObject({ xfer: XFER, offset: 0 });
+    const b64 = (n: number) => btoa("\u0007".repeat(n));
+    await answer(socket, "files:media", { mime: "audio/mp4", data: b64(300), size: 301 });
+    await flush();
+    const second = reqs(socket, "files:media")[1]?.a as { offset: number }[] | undefined;
+    expect(second?.[0]?.offset).toBe(300);
+    await answer(socket, "files:media", { mime: "audio/mp4", data: b64(1), size: 301 }, 1);
+    const got = await p;
+    expect(got?.mime).toBe("audio/mp4");
+    expect(atob(got?.data ?? "").length).toBe(301);
+  });
+
+  it("shows who is typing in the open conversation, for a few seconds", async () => {
+    const { store, socket } = await opened();
+    seq += 1;
+    socket.emit({
+      kind: "message",
+      text: encodeMessage({
+        t: "psh",
+        ch: "chat:typingUpdate",
+        seq,
+        p: { conv: CONV, from: "bob" },
+      }),
+    });
+    await flush();
+    expect(store.get().typing).toEqual(["bob"]);
+    // Another conversation's typing, and mine, are ignored.
+    seq += 1;
+    socket.emit({
+      kind: "message",
+      text: encodeMessage({
+        t: "psh",
+        ch: "chat:typingUpdate",
+        seq,
+        p: { conv: "o".repeat(22), from: "carol" },
+      }),
+    });
+    await flush();
+    expect(store.get().typing).toEqual(["bob"]);
+    store.close();
+  });
+
+  it("reads contacts' chosen statuses when the laptop lets the phone", async () => {
+    const { store, socket } = await openLoaded();
+    await answer(socket, "status:get", {
+      mine: {},
+      contacts: {
+        bob: { status: "ooo", message: { emoji: "🏝", text: "Out until Sun" }, until: 9 },
+      },
+    });
+    expect(store.get().statuses.bob).toEqual({
+      status: "ooo",
+      emoji: "🏝",
+      text: "Out until Sun",
+      until: 9,
+    });
   });
 });
