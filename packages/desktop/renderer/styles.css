@@ -72,6 +72,8 @@
   --selected: #1e2433;
   /* A menu or popover floating over the content (the call's reaction picker, background menu). */
   --raised: #1a1e2c;
+  /* Set per floating reaction (call-extras.ts). */
+  --float-drift: 0px;
   --call-scrim: rgba(5, 6, 10, 0.82);
   /* People chat, beta 2 (design/collab/beta2/chat-composer.html). */
   --chat-code-text: #e7c38b;
