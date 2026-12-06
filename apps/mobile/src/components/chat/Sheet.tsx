@@ -2,12 +2,20 @@
 // back, lifts above the keyboard, respects the bottom inset, and does not slide when the system
 // asks to reduce motion.
 import type { ReactNode } from "react";
-import { Modal, Pressable, StyleSheet, View } from "react-native";
+import { Modal, Platform, Pressable, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { t } from "@/lib/i18n";
 import { useLanguage } from "@/lib/language-context";
 import { theme } from "@/lib/theme";
+import { useKeyboardHeight } from "@/lib/use-keyboard-height";
 import { useReduceMotion } from "@/lib/use-reduce-motion";
+
+/** Runs `run` once a sheet that was just closed is gone: iOS cannot present a second modal (or an
+ *  Alert) in the same tick as the first one's dismissal. */
+export function afterSheet(run: () => void): void {
+  if (Platform.OS === "ios") setTimeout(run, 350);
+  else run();
+}
 
 export function Sheet(props: {
   visible: boolean;
@@ -19,6 +27,12 @@ export function Sheet(props: {
   const language = useLanguage();
   const insets = useSafeAreaInsets();
   const reduce = useReduceMotion();
+  const keyboard = useKeyboardHeight();
+  // A field in a sheet (search, send later) must stay above the keyboard: lift the sheet by it.
+  const bottom =
+    keyboard > 0
+      ? keyboard + (Platform.OS === "android" ? insets.bottom : 0) + 12
+      : insets.bottom + 12;
   return (
     <Modal
       transparent
@@ -36,7 +50,7 @@ export function Sheet(props: {
           onPress={props.onClose}
         />
         <View
-          style={[styles.sheet, props.tall && styles.tall, { paddingBottom: insets.bottom + 12 }]}
+          style={[styles.sheet, props.tall && styles.tall, { paddingBottom: bottom }]}
           accessibilityViewIsModal
         >
           <View style={styles.grabber} />

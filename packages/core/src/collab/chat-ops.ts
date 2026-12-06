@@ -208,7 +208,7 @@ export function parseAttachmentLine(text: string): AttachmentRef | undefined {
 
 /** What a recorded clip's (or any file's) notification says. */
 export function fileLabel(name: string): string {
-  if (/^voice-message-\d{8}-\d{6}\.webm$/.test(name)) return "🎤 Voice message";
+  if (/^voice-message-\d{8}-\d{6}\.(?:webm|m4a)$/.test(name)) return "🎤 Voice message";
   if (/^video-clip-\d{8}-\d{6}\.webm$/.test(name)) return "🎥 Video clip";
   return `📎 ${name}`;
 }

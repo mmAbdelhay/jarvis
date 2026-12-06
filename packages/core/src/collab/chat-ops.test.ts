@@ -200,6 +200,9 @@ describe("attachments and previews", () => {
     expect(attachmentLine({ name: "a]b\nc", sha256: sha })).toBe(`📎 a b c [att:${sha}]`);
     expect(parseAttachmentLine(`📎 x [att:${"z".repeat(64)}]`)).toBeUndefined();
     expect(fileLabel("voice-message-20261203-140000.webm")).toBe("🎤 Voice message");
+    // A phone's voice note is M4A.
+    expect(fileLabel("voice-message-20261203-140000.m4a")).toBe("🎤 Voice message");
+    expect(fileLabel("video-clip-20261203-140000.m4a")).toBe("📎 video-clip-20261203-140000.m4a");
     expect(fileLabel("video-clip-20261203-140000.webm")).toBe("🎥 Video clip");
     expect(fileLabel("x.pdf")).toBe("📎 x.pdf");
   });

@@ -5,7 +5,7 @@ import { type Language, t } from "@/lib/i18n";
 import { theme } from "@/lib/theme";
 import { Avatar } from "../Avatar";
 import { Icon } from "../Icon";
-import { Sheet } from "./Sheet";
+import { afterSheet, Sheet } from "./Sheet";
 
 export function ProfileSheet(props: {
   visible: boolean;
@@ -22,7 +22,7 @@ export function ProfileSheet(props: {
   const { language } = props;
   const act = (run: () => void) => () => {
     props.onClose();
-    run();
+    afterSheet(run);
   };
   return (
     <Sheet visible={props.visible} onClose={props.onClose}>

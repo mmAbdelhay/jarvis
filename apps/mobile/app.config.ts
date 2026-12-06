@@ -124,7 +124,8 @@ const config: ExpoConfig = {
       foregroundImage: "./assets/adaptive-icon.png",
       backgroundColor: "#0B0D12",
     },
-    permissions: ["CAMERA", "RECORD_AUDIO", "REQUEST_INSTALL_PACKAGES"],
+    // VIBRATE: the chat's long-press and record taps.
+    permissions: ["CAMERA", "RECORD_AUDIO", "REQUEST_INSTALL_PACKAGES", "VIBRATE"],
     // The react-native-webrtc plugin adds "draw over other apps"; calls never use it.
     blockedPermissions: ["android.permission.SYSTEM_ALERT_WINDOW"],
     ...(HAS_GOOGLE_SERVICES ? { googleServicesFile: GOOGLE_SERVICES_FILE } : {}),

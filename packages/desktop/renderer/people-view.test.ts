@@ -1602,6 +1602,30 @@ describe("people chat: bubbles (beta 5)", () => {
     expect(names).toEqual(["Bob Test", "@sara"]);
   });
 
+  it("plays a phone's M4A voice note like a recorded one", async () => {
+    const m4a = {
+      xfer: "w".repeat(22),
+      conv: "d1",
+      peer: "bob",
+      direction: "in",
+      name: "voice-message-20261203-140000.m4a",
+      size: 10,
+      sha256: SHA,
+      state: "done",
+      received: 10,
+      path: "/x",
+      createdAt: NOW,
+      updatedAt: NOW,
+    };
+    const { root } = await open({
+      chatMessages: vi.fn(async () => [
+        msg("v2", { text: `📎 voice-message-20261203-140000.m4a [att:${SHA}]` }),
+      ]),
+      filesList: vi.fn(async () => [m4a]),
+    });
+    expect(row(root, "v2").querySelector(".chat-voice .chat-play")).not.toBeNull();
+  });
+
   it("shows a file or voice note inside its message, with the full action bar", async () => {
     const voice = {
       xfer: "v".repeat(22),

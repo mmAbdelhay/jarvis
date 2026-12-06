@@ -4,7 +4,7 @@ import { Pressable, StyleSheet, Text } from "react-native";
 import { theme } from "@/lib/theme";
 import type { IconName } from "@/lib/icon-paths";
 import { Icon } from "../Icon";
-import { Sheet } from "./Sheet";
+import { afterSheet, Sheet } from "./Sheet";
 
 export type MenuRow = {
   key: string;
@@ -34,7 +34,7 @@ export function MenuSheet(props: {
           accessibilityLabel={r.note === undefined ? r.label : `${r.label}, ${r.note}`}
           onPress={() => {
             props.onClose();
-            r.onPress();
+            afterSheet(r.onPress);
           }}
         >
           <Icon

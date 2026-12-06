@@ -6,7 +6,7 @@ import { type Language, t } from "@/lib/i18n";
 import type { IconName } from "@/lib/icon-paths";
 import { theme } from "@/lib/theme";
 import { Icon } from "../Icon";
-import { Sheet } from "./Sheet";
+import { afterSheet, Sheet } from "./Sheet";
 
 const ROW: Record<
   Exclude<MessageAction, "react">,
@@ -77,7 +77,7 @@ export function MessageSheet(props: {
               accessibilityRole="button"
               onPress={() => {
                 props.onClose();
-                props.onAction(a);
+                afterSheet(() => props.onAction(a));
               }}
             >
               <Icon

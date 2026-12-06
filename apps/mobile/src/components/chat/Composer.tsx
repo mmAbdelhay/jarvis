@@ -107,6 +107,8 @@ export function Composer(props: ComposerProps) {
   const [rec, setRec] = useState<{ ms: number; cancel: boolean } | undefined>();
   const [recNote, setRecNote] = useState<string | undefined>();
   const recRef = useRef<{ active: boolean; cancel: boolean }>({ active: false, cancel: false });
+  // True while the finger is down on the mic: set on grant, cleared on release or terminate.
+  const held = useRef(false);
   const latest = useRef(props);
   latest.current = props;
   const pulse = useRef(new Animated.Value(1)).current;
@@ -137,6 +139,7 @@ export function Composer(props: ComposerProps) {
         onStartShouldSetPanResponder: () => true,
         onPanResponderTerminationRequest: () => false,
         onPanResponderGrant: () => {
+          held.current = true;
           void (async () => {
             const l = latest.current.language;
             setRecNote(undefined);
@@ -146,13 +149,20 @@ export function Composer(props: ComposerProps) {
               setRecNote(t(l, "chat.rec.denied"));
               return;
             }
-            if (recRef.current.active) return;
+            // Let go (or the permission dialog took the touch) while we were asking: no recording.
+            if (!held.current || recRef.current.active) return;
             recRef.current = { active: true, cancel: false };
             try {
               await recorder.start();
             } catch {
               recRef.current = { active: false, cancel: false };
               setRecNote(t(l, "chat.rec.denied"));
+              return;
+            }
+            if (!held.current) {
+              // Released while the recorder was starting: discard it.
+              recRef.current = { active: false, cancel: false };
+              void recorder.stop().catch(() => undefined);
               return;
             }
             tap(20);
@@ -177,6 +187,7 @@ export function Composer(props: ComposerProps) {
   finishRef.current = finish;
 
   function finish(forceCancel = false): void {
+    held.current = false;
     if (!recRef.current.active) return;
     const cancelled = forceCancel || recRef.current.cancel;
     recRef.current = { active: false, cancel: false };

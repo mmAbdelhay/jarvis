@@ -47,6 +47,10 @@ describe("app.config.ts", () => {
     expect(config.android?.permissions).toContain("CAMERA");
   });
 
+  test("android.permissions includes VIBRATE for the chat's haptics", () => {
+    expect(config.android?.permissions).toContain("VIBRATE");
+  });
+
   test("android.permissions lets the phone updater open the installer", () => {
     expect(config.android?.permissions).toContain("REQUEST_INSTALL_PACKAGES");
   });

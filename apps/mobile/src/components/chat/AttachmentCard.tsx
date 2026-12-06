@@ -117,6 +117,40 @@ function ImageView(props: { uri: string; language: Language; onLongPress(): void
   );
 }
 
+/** Accept / Decline for an incoming offer of any kind (a clip, a picture or a file): offers expire. */
+function OfferButtons(props: {
+  transfer: Transfer;
+  language: Language;
+  busy: boolean;
+  onAccept(xfer: string): void;
+  onDecline(xfer: string): void;
+}) {
+  const x = props.transfer;
+  if (x.direction !== "in" || x.state !== "offered") return null;
+  return (
+    <View style={styles.buttons}>
+      <Pressable
+        style={[styles.btn, styles.accept, props.busy && styles.disabled]}
+        disabled={props.busy}
+        accessibilityRole="button"
+        accessibilityState={{ disabled: props.busy }}
+        onPress={() => props.onAccept(x.xfer)}
+      >
+        <Text style={styles.acceptText}>{t(props.language, "chat.file.accept")}</Text>
+      </Pressable>
+      <Pressable
+        style={[styles.btn, props.busy && styles.disabled]}
+        disabled={props.busy}
+        accessibilityRole="button"
+        accessibilityState={{ disabled: props.busy }}
+        onPress={() => props.onDecline(x.xfer)}
+      >
+        <Text style={styles.btnText}>{t(props.language, "chat.file.decline")}</Text>
+      </Pressable>
+    </View>
+  );
+}
+
 function Progress(props: { transfer: Transfer; language: Language }) {
   const { transfer: x } = props;
   if (x.state !== "streaming" && x.state !== "accepted") return null;
@@ -168,32 +202,28 @@ export function AttachmentCard(props: Props) {
         </View>
         <Text style={styles.cardMeta}>{transferLine(x, language)}</Text>
         <Progress transfer={x} language={language} />
-        {x.direction === "in" && x.state === "offered" && (
-          <View style={styles.buttons}>
-            <Pressable
-              style={[styles.btn, styles.accept, props.busy && styles.disabled]}
-              disabled={props.busy}
-              accessibilityRole="button"
-              onPress={() => props.onAccept(x.xfer)}
-            >
-              <Text style={styles.acceptText}>{t(language, "chat.file.accept")}</Text>
-            </Pressable>
-            <Pressable
-              style={[styles.btn, props.busy && styles.disabled]}
-              disabled={props.busy}
-              accessibilityRole="button"
-              onPress={() => props.onDecline(x.xfer)}
-            >
-              <Text style={styles.btnText}>{t(language, "chat.file.decline")}</Text>
-            </Pressable>
-          </View>
-        )}
+        <OfferButtons
+          transfer={x}
+          language={language}
+          busy={props.busy}
+          onAccept={props.onAccept}
+          onDecline={props.onDecline}
+        />
       </View>
     );
   }
 
   const x = view.transfer;
   const note = notReadyNote(x, language);
+  const offer = (
+    <OfferButtons
+      transfer={x}
+      language={language}
+      busy={props.busy}
+      onAccept={props.onAccept}
+      onDecline={props.onDecline}
+    />
+  );
 
   if (view.kind === "voice") {
     const unsupported =
@@ -231,6 +261,7 @@ export function AttachmentCard(props: Props) {
             </Text>
           </Pressable>
         )}
+        {offer}
       </View>
     );
   }
@@ -244,6 +275,7 @@ export function AttachmentCard(props: Props) {
           <Text style={styles.cardMeta}>
             {note ?? `${formatSize(x.size)} · ${t(language, "chat.att.videoNote")}`}
           </Text>
+          {offer}
         </View>
       </View>
     );
@@ -254,25 +286,28 @@ export function AttachmentCard(props: Props) {
     return <ImageView uri={media.state.uri} language={language} onLongPress={props.onLongPress} />;
   }
   return (
-    <Pressable
-      style={styles.frame}
-      disabled={!view.ready || media.state.phase === "loading"}
-      accessibilityRole="button"
-      accessibilityLabel={t(language, "chat.att.image")}
-      onPress={media.retry}
-      onLongPress={props.onLongPress}
-    >
-      {media.state.phase === "loading" ? (
-        <ActivityIndicator color={theme.colors.textMuted} />
-      ) : (
-        <>
-          <Icon name="image" size={26} color={theme.colors.textMuted} />
-          <Text style={styles.frameText} numberOfLines={4}>
-            {note ?? t(language, "chat.att.unavailable")}
-          </Text>
-        </>
-      )}
-    </Pressable>
+    <View style={styles.imageBox}>
+      <Pressable
+        style={styles.frame}
+        disabled={!view.ready || media.state.phase === "loading"}
+        accessibilityRole="button"
+        accessibilityLabel={t(language, "chat.att.image")}
+        onPress={media.retry}
+        onLongPress={props.onLongPress}
+      >
+        {media.state.phase === "loading" ? (
+          <ActivityIndicator color={theme.colors.textMuted} />
+        ) : (
+          <>
+            <Icon name="image" size={26} color={theme.colors.textMuted} />
+            <Text style={styles.frameText} numberOfLines={4}>
+              {note ?? t(language, "chat.att.unavailable")}
+            </Text>
+          </>
+        )}
+      </Pressable>
+      {offer}
+    </View>
   );
 }
 
@@ -335,6 +370,7 @@ const styles = StyleSheet.create({
   },
   fill: { height: 4, backgroundColor: theme.colors.accent },
   image: { width: 220, height: 160, borderRadius: 12, backgroundColor: theme.colors.surface },
+  imageBox: { gap: 6 },
   frame: {
     width: 220,
     height: 140,

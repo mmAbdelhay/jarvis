@@ -32,7 +32,6 @@ import { PinnedBar, PinnedSheet } from "@/components/chat/PinnedBar";
 import { ProfileSheet } from "@/components/chat/ProfileSheet";
 import { SearchPanel } from "@/components/chat/SearchPanel";
 import { Icon } from "@/components/Icon";
-import { WidePanel } from "@/components/WidePanel";
 import { agentAsk, agentMentions, askMyAgentText } from "@/lib/chat-agent";
 import { chatLocal } from "@/lib/chat-local-file";
 import { gifLine } from "@/lib/chat-markup";
@@ -610,7 +609,7 @@ export function Conversation(
               );
             })}
             {/* Transfers that no message announces (an older Jarvis): shown as cards. */}
-            {orphanTransfers(view.messages, view.transfers).map((x) => (
+            {(inThread ? [] : orphanTransfers(view.messages, view.transfers)).map((x) => (
               <View key={x.xfer} style={x.direction === "out" ? styles.orphanMine : styles.orphan}>
                 <AttachmentCard
                   view={attachmentView(
@@ -801,7 +800,7 @@ export function Conversation(
       )}
     </KeyboardAvoidingView>
   );
-  return props.wide ? <WidePanel title={title}>{body}</WidePanel> : body;
+  return body;
 }
 
 const REPLY_RE = /^\[Agent reply ([A-Za-z0-9_-]{8,64})\]\n/;

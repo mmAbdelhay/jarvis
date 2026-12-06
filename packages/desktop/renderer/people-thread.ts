@@ -61,7 +61,8 @@ const NEAR_BOTTOM_PX = 80;
 /** Consecutive messages from one sender within this run together (no repeated name). */
 const RUN_MS = 5 * 60_000;
 const TYPING_SHOW_MS = 6_000;
-const CLIP_NAME_RE = /^(voice-message|video-clip)-\d{8}-\d{6}\.webm$/;
+// A voice note from a phone is M4A; the laptop records WebM (kept equal to collab-files.ts).
+const CLIP_NAME_RE = /^(?:voice-message-\d{8}-\d{6}\.(?:webm|m4a)|video-clip-\d{8}-\d{6}\.webm)$/;
 const WAVE_BARS = 40;
 
 type Item =
