@@ -36,8 +36,10 @@
   "devDependencies": {
     "@fontsource/jetbrains-mono": "5.3.0",
     "@fontsource/manrope": "5.3.0",
+    "@huggingface/transformers": "3.7.6",
     "@jarvis/coedit-extension": "workspace:*",
     "@jarvis/partyline-host": "workspace:*",
+    "@mediapipe/tasks-vision": "0.10.21",
     "@types/markdown-it": "^14.2.0",
     "electron": "github:castlabs/electron-releases#v44.1.0+wvcus",
     "electron-builder": "^26.15.3",
