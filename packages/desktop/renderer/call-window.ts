@@ -354,6 +354,8 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
             dock: () => presenter.dock(),
             appFocus: (f: boolean) => presenter.appFocus(f),
             mode: () => mode,
+            // Twin harness only: a daemon event as if it had been pushed (e.g. "my phone holds a call").
+            inject: (e: CallEvent) => onEvent(e),
           }
         : undefined,
   });
