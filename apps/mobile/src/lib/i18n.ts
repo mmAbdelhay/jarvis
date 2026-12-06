@@ -4,6 +4,7 @@
 // this table: it is displayed verbatim.
 
 import type { ClientPlatform } from "./client-platform";
+import { PHONE2_STRINGS } from "./i18n-phone2";
 
 export type Language = "ar" | "en";
 
@@ -2432,6 +2433,7 @@ export const STRINGS = {
     en: "This phone holds 16 machines. Unpair one first",
     ar: "يحمل هذا الهاتف 16 جهازًا. ألغِ اقتران أحدها أولًا",
   },
+  ...PHONE2_STRINGS,
 } as const satisfies Record<string, Record<Language, string>>;
 
 export type MessageKey = keyof typeof STRINGS;
