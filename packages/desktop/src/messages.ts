@@ -2861,11 +2861,28 @@ export const MESSAGES = {
         ar ? `إلى وكيل ${who}: ${text}` : `To ${who}'s agent: ${text}`,
       editFor: (who: string, title: string): string =>
         ar ? `تعديل لـ ${who}: ${title}` : `Edit for ${who}: ${title}`,
+      /** Their Jarvis dropped it before the owner saw it; `reason` is the code it sent. */
+      refused: (who: string, reason: string): string => {
+        const why: Record<string, [string, string]> = {
+          "no-access": ["you don't have access to this project", "ليس لديك وصول إلى هذا المشروع"],
+          "no-project": ["that project isn't set up on their side", "هذا المشروع غير مُعدّ لديه"],
+          empty: ["the request was empty", "كان الطلب فارغًا"],
+          expired: ["it expired (your role changed)", "انتهت صلاحيته (تغيّر دورك)"],
+        };
+        const w = why[reason] ?? ["it was refused", "رُفض"];
+        return ar ? `رفضه Jarvis لدى ${who}: ${w[1]}` : `${who}'s Jarvis declined: ${w[0]}`;
+      },
+      noAnswer: (who: string): string =>
+        ar
+          ? `لا رد من Jarvis لدى ${who} — قد يحتاج إلى التحديث`
+          : `No answer from ${who}'s Jarvis — they may need to update`,
       requestTo: (who: string, text: string): string =>
         ar ? `طلب إلى ${who}: ${text}` : `Request to ${who}: ${text}`,
       reply: ar ? "ردّ الوكيل" : "Agent reply",
       states: {
         "in-chat": ar ? "يرد في المحادثة" : "answering in chat",
+        refused: ar ? "مرفوض" : "refused",
+        "no-answer": ar ? "لا رد" : "no answer",
         sent: ar ? "أُرسل" : "sent",
         replied: ar ? "ردّ" : "replied",
         declined: ar ? "رُفض" : "declined",
@@ -3087,6 +3104,10 @@ export const MESSAGES = {
         ar
           ? `لا يسمح لك ${who} بهذا في أي مشروع بعد — اطلب منه رفع دورك (الدور لكل مشروع).`
           : `${who} doesn't let you do this on any project yet — ask them to raise your role (Role per project).`,
+      grantsOlder: (who: string): string =>
+        ar
+          ? `إصدار Jarvis لدى ${who} أقدم — اطلب منه التحديث إلى الإصدار التجريبي 6 لإرسال الطلبات.`
+          : `${who}'s Jarvis is older — ask them to update to beta 6 to send requests.`,
       grantApproves: ar ? "يوافق على كل رسالة" : "approves each message",
       grantApprovesEdit: ar ? "يوافق على كل تعديل" : "approves each edit",
       grantStraightIn: ar ? "يصل مباشرة" : "goes straight in",

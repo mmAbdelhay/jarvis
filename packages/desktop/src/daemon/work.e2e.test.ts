@@ -192,6 +192,18 @@ describe.skipIf(WINDOWS)("working together B3, daemons over a real rendezvous an
     ]);
     expect(JSON.stringify(await grantsFromAlice())).not.toContain(homes["alice"] as string);
 
+    // A request to a project Alice did not grant him is refused, never dropped silently.
+    const denied = await invoke<{ ok: boolean; id: string }>("bob", "work:request", {
+      login: "alice",
+      project: "github.com/test/not-granted",
+      text: "Can I touch this one?",
+    });
+    expect(denied).toMatchObject({ ok: true });
+    expect(await until(outgoing(denied.id), (o) => o?.state === "refused")).toMatchObject({
+      state: "refused",
+      detail: "no-access",
+    });
+
     // 2. Bob asks Alice's agent. Nothing reaches the agent before Alice approves.
     const sent = await invoke<{ ok: boolean; id: string }>("bob", "work:sendMessage", {
       login: "alice",

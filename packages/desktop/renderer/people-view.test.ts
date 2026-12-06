@@ -635,7 +635,7 @@ describe("people view", () => {
         outgoing: [],
         shares: [],
         viewing: [],
-        grants: {},
+        grants: { bob: [] },
       })),
     });
     await flush();
@@ -647,6 +647,26 @@ describe("people view", () => {
     expect(pop.querySelectorAll("option").length).toBe(0);
     expect(pop.querySelector<HTMLElement>(".people-grant-note")?.hidden).toBe(false);
     expect(pop.textContent).toContain("hasn't given you access to any project yet");
+  });
+
+  it("says the contact's Jarvis is older when it never sent its grants", async () => {
+    const { root } = build({
+      workCards: vi.fn(async () => ({
+        cards: [],
+        outgoing: [],
+        shares: [],
+        viewing: [],
+        grants: {},
+      })),
+    });
+    await flush();
+    rowFor(root, "Bob Test").click();
+    await flush();
+    byLabel(root, "Request").click();
+    const pop = root.querySelector(".people-pop") as HTMLElement;
+    expect(pop.textContent).toContain("Jarvis is older — ask them to update to beta 6");
+    expect(pop.textContent).not.toContain("hasn't given you access");
+    expect(byLabel(pop, "Send").disabled).toBe(true);
   });
 
   it("disables Send with a hint while the contact is offline", async () => {
@@ -1023,6 +1043,19 @@ describe("outgoing work", () => {
     expect(card().textContent).toContain("replied");
     expect(root.querySelector(".people-out-reply")?.textContent).toBe("<b>done</b>  ok");
     expect(root.querySelector(".people-out-reply b")).toBeNull();
+  });
+
+  it("says why their Jarvis declined, or that it never answered", async () => {
+    const { root, handlers } = await openBob();
+    handlers.work?.(snap([out({ id: "o1", state: "refused", detail: "no-access" })]));
+    await flush();
+    const note = () => root.querySelector(".people-out-note")?.textContent ?? "";
+    expect(note()).toContain("@bob");
+    expect(note()).toContain("Jarvis declined: you don't have access to this project");
+    handlers.work?.(snap([out({ id: "o1", state: "no-answer" })]));
+    await flush();
+    expect(note()).toContain("No answer from");
+    expect(note()).toContain("they may need to update");
   });
 
   it("does not re-ask for a body that failed until its state changes", async () => {

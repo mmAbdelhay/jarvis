@@ -76,12 +76,21 @@ export function createOutgoing(ctx: Ctx): PeopleOutgoing {
           el("span", "people-muted", TO().states[o.state] ?? o.state),
         );
         box.append(line);
+        // Never a silent drop: their Jarvis's refusal, or no answer at all, is said plainly.
+        if (o.state === "refused" || o.state === "no-answer") {
+          const note = el(
+            "div",
+            "people-bad people-out-note",
+            o.state === "refused" ? TO().refused(who, o.detail ?? "") : TO().noAnswer(who),
+          );
+          box.append(note);
+        }
         if (body?.reply !== undefined && body.reply !== "") {
           const reply = el("pre", "people-out-reply", cleanText(body.reply, MAX_REPLY));
           reply.dir = "auto";
           box.append(reply);
         }
-        if (o.detail !== undefined) {
+        if (o.detail !== undefined && o.state !== "refused") {
           box.append(el("div", "people-muted", cleanText(o.detail, MAX_TEXT)));
         }
         return box;

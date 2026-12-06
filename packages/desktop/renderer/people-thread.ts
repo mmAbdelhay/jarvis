@@ -519,8 +519,11 @@ export function createThread(ctx: Ctx): PeopleThread {
       if (usable.some((g) => g.key === keep)) proj.value = keep;
       proj.hidden = usable.length === 0;
       grantNote.hidden = usable.length > 0;
-      grantNote.textContent =
-        all.length === 0
+      // Never told us anything: an older Jarvis (before beta 6) would drop a request.
+      const older = s.grants[c.login] === undefined && online(s, c.login);
+      grantNote.textContent = older
+        ? T().grantsOlder(isolate(at(c.displayLogin)))
+        : all.length === 0
           ? T().grantsNone(isolate(at(c.displayLogin)))
           : T().grantsNoneFor(isolate(at(c.displayLogin)));
       // A change only where the role allows proposing edits.

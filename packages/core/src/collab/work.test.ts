@@ -578,3 +578,18 @@ describe("request frame", () => {
     ).toBeUndefined();
   });
 });
+
+describe("edit-result refused / received", () => {
+  const p = (status: string, detail: string) =>
+    parseWorkFrame(JSON.stringify({ type: "edit-result", id: "req-12345678", status, detail }));
+  it("a refusal carries only a known reason code", () => {
+    for (const r of ["no-access", "no-project", "empty", "expired"])
+      expect(p("refused", r)?.type).toBe("edit-result");
+    expect(p("refused", "")).toBeUndefined();
+    expect(p("refused", "no-access: /Users/alice/proj")).toBeUndefined();
+  });
+  it("an acknowledgement carries nothing", () => {
+    expect(p("received", "")?.type).toBe("edit-result");
+    expect(p("received", "x")).toBeUndefined();
+  });
+});

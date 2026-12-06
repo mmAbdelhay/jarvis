@@ -38,6 +38,17 @@ export type Grant = { key: string; name: string; role: Role };
 export const MAX_GRANTS = 50;
 export const MAX_GRANT_NAME = 60;
 
+/** Why a request was dropped without reaching the owner: the only thing the sender is told. */
+export const REFUSAL_REASONS = ["no-access", "no-project", "empty", "expired"] as const;
+export type RefusalReason = (typeof REFUSAL_REASONS)[number];
+export function isRefusalReason(v: unknown): v is RefusalReason {
+  return typeof v === "string" && (REFUSAL_REASONS as readonly string[]).includes(v);
+}
+/** Refusals one contact may be sent per minute (the rest stay silent). */
+export const REFUSALS_PER_MINUTE = 10;
+/** A request with no answer at all (not even `received`) after this is marked no-answer. */
+export const NO_ANSWER_MS = 60_000;
+
 export type WorkFrame =
   | { type: "grants"; projects: Grant[] }
   | { type: "agent-msg"; id: string; project: string; session?: string; text: string }
@@ -46,8 +57,12 @@ export type WorkFrame =
   | {
       type: "edit-result";
       id: string;
-      /** `chat`: the owner answers a request in the chat instead (requests only). */
-      status: "applied" | "rejected" | "failed" | "chat";
+      /**
+       * `chat`: the owner answers a request in the chat instead (requests only).
+       * `received`: the request reached a card (or the agent); an answer follows. Its detail is "".
+       * `refused`: dropped without reaching the owner; the detail is a RefusalReason, nothing more.
+       */
+      status: "applied" | "rejected" | "failed" | "chat" | "received" | "refused";
       detail: string;
     }
   /**
@@ -191,11 +206,15 @@ function validFrame(o: Record<string, unknown>): WorkFrame | undefined {
         status !== "applied" &&
         status !== "rejected" &&
         status !== "failed" &&
-        status !== "chat"
+        status !== "chat" &&
+        status !== "received" &&
+        status !== "refused"
       ) {
         return undefined;
       }
       if (!isText(detail, MAX_DETAIL)) return undefined;
+      if (status === "received" && detail !== "") return undefined;
+      if (status === "refused" && !isRefusalReason(detail)) return undefined;
       return { type: "edit-result", id, status, detail };
     }
     case "request": {

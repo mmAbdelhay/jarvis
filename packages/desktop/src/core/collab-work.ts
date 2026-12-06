@@ -8,6 +8,9 @@
 // session they would act on.
 import { randomBytes } from "node:crypto";
 import {
+  NO_ANSWER_MS,
+  REFUSALS_PER_MINUTE,
+  type RefusalReason,
   cleanGrantName,
   type Grant,
   MAX_GRANTS,
@@ -156,7 +159,22 @@ export type WorkOutgoing = {
   kind: "agent-msg" | "edit" | "request";
   login: string;
   project: string;
-  state: "sent" | "replied" | "declined" | "applied" | "rejected" | "failed" | "in-chat";
+  /**
+   * `refused`: their Jarvis dropped it before the owner saw it; `detail` is the reason code.
+   * `no-answer`: no answer at all within a minute (their build may be too old for it).
+   */
+  state:
+    | "sent"
+    | "replied"
+    | "declined"
+    | "applied"
+    | "rejected"
+    | "failed"
+    | "in-chat"
+    | "refused"
+    | "no-answer";
+  /** Their Jarvis confirmed it reached a card or the agent. */
+  acked?: true;
   at: number;
   title?: string;
   hasReply?: boolean;
@@ -771,11 +789,11 @@ export function createWorkService(deps: WorkDeps): WorkService {
     if (!agentRate.allow(contact.login)) return;
     if (!admissible(contact, frame.id)) return;
     const decision = decide(roleFor(contact, frame.project), "message-agent");
-    if (decision === "deny") return;
+    if (decision === "deny") return refuse(contact, frame.id, "no-access");
     const project = await projectFor(frame.project);
-    if (project === undefined) return;
+    if (project === undefined) return refuse(contact, frame.id, "no-project");
     const text = cleanAgentText(frame.text).trim();
-    if (text === "") return;
+    if (text === "") return refuse(contact, frame.id, "empty");
     const id = newId();
     const entry: CardEntry = {
       remoteId: frame.id,
@@ -792,6 +810,7 @@ export function createWorkService(deps: WorkDeps): WorkService {
       },
     };
     cards.set(entry.card.id, entry);
+    acknowledge(contact, frame.id);
     prune();
     // "allow" (live-edit) skips the approval only when a live Claude Code session is
     // there to take it (still held until it is idle): starting an agent always needs the owner.
@@ -818,7 +837,7 @@ export function createWorkService(deps: WorkDeps): WorkService {
     const mine = outgoing.get(frame.id);
     // Only a reply to a message we sent that contact.
     if (mine === undefined || mine.kind === "edit" || mine.login !== contact.login) return;
-    if (mine.state !== "sent" && mine.state !== "replied") return;
+    if (mine.state !== "sent" && mine.state !== "replied" && mine.state !== "no-answer") return;
     const text = cleanAgentText(frame.text, MAX_REPLY_TEXT).trim();
     mine.state = text === "" ? "declined" : "replied";
     if (text !== "") {
@@ -942,6 +961,37 @@ export function createWorkService(deps: WorkDeps): WorkService {
     if (mine !== undefined && mine.share.login === contact.login) stopShare(mine, false);
   }
 
+  // ---- telling the sender what happened (never silence) -----------------------------------
+
+  const refusalRate = createRateWindow(REFUSALS_PER_MINUTE, 60_000, deps.now);
+  /** A request dropped before the owner saw it: the sender is told why, as a reason code only. */
+  function refuse(
+    contact: { login: string; mbox: string },
+    remoteId: string,
+    reason: RefusalReason,
+  ): void {
+    if (!refusalRate.allow(contact.login)) return;
+    void send(contact.mbox, {
+      type: "edit-result",
+      id: remoteId,
+      status: "refused",
+      detail: reason,
+    });
+  }
+  /** The request reached a card (or the agent): an answer follows. Stops the sender's no-answer. */
+  function acknowledge(contact: { mbox: string }, remoteId: string): void {
+    void send(contact.mbox, { type: "edit-result", id: remoteId, status: "received", detail: "" });
+  }
+  /** Our request: no answer at all within NO_ANSWER_MS (an older build drops it) is shown so. */
+  function watchAnswer(id: string): void {
+    deps.timers.setTimeout(() => {
+      const mine = outgoing.get(id);
+      if (mine === undefined || mine.state !== "sent" || mine.acked === true || closed) return;
+      mine.state = "no-answer";
+      push();
+    }, NO_ANSWER_MS);
+  }
+
   /** Dedupe and per-contact pending cap, shared by every inbound request. */
   function admissible(contact: Contact, remoteId: string): boolean {
     let pending = 0;
@@ -966,17 +1016,17 @@ export function createWorkService(deps: WorkDeps): WorkService {
     if (frame.diff !== undefined && !editRate.allow(contact.login)) return;
     if (!admissible(contact, frame.id)) return;
     const decision = decide(roleFor(contact, frame.project), "message-agent");
-    if (decision === "deny") return;
+    if (decision === "deny") return refuse(contact, frame.id, "no-access");
     if (
       frame.diff !== undefined &&
       decide(roleFor(contact, frame.project), "propose-edit") === "deny"
     ) {
-      return;
+      return refuse(contact, frame.id, "no-access");
     }
     const project = await projectFor(frame.project);
-    if (project === undefined) return;
+    if (project === undefined) return refuse(contact, frame.id, "no-project");
     const text = cleanAgentText(frame.text).trim();
-    if (text === "") return;
+    if (text === "") return refuse(contact, frame.id, "empty");
     const check = frame.diff === undefined ? undefined : validateDiff(frame.diff);
     if (check !== undefined && !check.ok) {
       await send(contact.mbox, {
@@ -1018,6 +1068,7 @@ export function createWorkService(deps: WorkDeps): WorkService {
       },
     };
     cards.set(id, entry);
+    acknowledge(contact, frame.id);
     prune();
     if (straightIn && target !== undefined) {
       entry.auto = true;
@@ -1035,9 +1086,11 @@ export function createWorkService(deps: WorkDeps): WorkService {
   ): Promise<void> {
     if (!editRate.allow(contact.login)) return;
     if (!admissible(contact, frame.id)) return;
-    if (decide(roleFor(contact, frame.project), "propose-edit") === "deny") return;
+    if (decide(roleFor(contact, frame.project), "propose-edit") === "deny") {
+      return refuse(contact, frame.id, "no-access");
+    }
     const project = await projectFor(frame.project);
-    if (project === undefined) return;
+    if (project === undefined) return refuse(contact, frame.id, "no-project");
     const check = validateDiff(frame.diff);
     if (!check.ok) {
       // Review Focus 2: refused with a clear reason; nothing reaches the owner's tree.
@@ -1069,6 +1122,7 @@ export function createWorkService(deps: WorkDeps): WorkService {
       },
     };
     cards.set(entry.card.id, entry);
+    acknowledge(contact, frame.id);
     prune();
     deps.notify(`@${contact.login} proposed an edit to ${project.name}`);
     push();
@@ -1079,8 +1133,24 @@ export function createWorkService(deps: WorkDeps): WorkService {
     frame: Extract<WorkFrame, { type: "edit-result" }>,
   ): void {
     const mine = outgoing.get(frame.id);
-    if (mine === undefined || mine.kind === "agent-msg" || mine.login !== contact.login) return;
-    if (mine.state !== "sent") return;
+    if (mine === undefined || mine.login !== contact.login) return;
+    if (mine.state !== "sent" && mine.state !== "no-answer") return;
+    if (frame.status === "received") {
+      // It reached their card or agent: an answer follows, however long the owner takes.
+      mine.acked = true;
+      if (mine.state === "no-answer") mine.state = "sent";
+      push();
+      return;
+    }
+    if (frame.status === "refused") {
+      mine.state = "refused";
+      mine.detail = frame.detail;
+      deps.notify(`@${contact.login}'s Jarvis declined your request (${frame.detail})`);
+      push();
+      return;
+    }
+    // An agent message is answered with agent-reply, not edit-result.
+    if (mine.kind === "agent-msg") return;
     // Only a request can be answered in the chat.
     if (frame.status === "chat" && mine.kind !== "request") return;
     mine.state = frame.status === "chat" ? "in-chat" : frame.status;
@@ -1233,6 +1303,7 @@ export function createWorkService(deps: WorkDeps): WorkService {
     entry.latest = undefined;
     delete entry.card.replyMore;
     entry.card.state = "expired";
+    refuse({ login: entry.card.login, mbox: entry.mbox }, entry.remoteId, "expired");
   }
 
   return {
@@ -1422,6 +1493,7 @@ export function createWorkService(deps: WorkDeps): WorkService {
       outgoing.set(id, { id, kind: "agent-msg", login, project, state: "sent", at: deps.now() });
       outgoingBodies.set(id, { id, text: clean });
       prune();
+      watchAnswer(id);
       push();
       return { ok: true, id };
     },
@@ -1457,6 +1529,7 @@ export function createWorkService(deps: WorkDeps): WorkService {
       });
       outgoingBodies.set(id, { id, diff });
       prune();
+      watchAnswer(id);
       push();
       return { ok: true, id };
     },
@@ -1507,6 +1580,7 @@ export function createWorkService(deps: WorkDeps): WorkService {
         ...(change === undefined ? {} : { diff: change }),
       });
       prune();
+      watchAnswer(id);
       push();
       return { ok: true, id };
     },

@@ -36,6 +36,9 @@ function fakeLink(remote: Contact, opts: { stranger?: boolean } = {}) {
   const sent: Array<{ label: string; frame: Record<string, unknown> }> = [];
   /** `grants` frames, kept apart so the other tests see only their own traffic. */
   const grantsSent: Array<Record<string, unknown>> = [];
+  /** `received` acknowledgements and `refused` answers, also kept apart. */
+  const acks: string[] = [];
+  const refusals: Array<{ id: unknown; reason: unknown }> = [];
   const link: PeerLink = {
     remote: {
       login: remote.login,
@@ -50,7 +53,11 @@ function fakeLink(remote: Contact, opts: { stranger?: boolean } = {}) {
         send: (text) => {
           const frame = JSON.parse(text) as Record<string, unknown>;
           if (frame["type"] === "grants") grantsSent.push(frame);
-          else sent.push({ label, frame });
+          else if (frame["type"] === "edit-result" && frame["status"] === "received") {
+            acks.push(String(frame["id"]));
+          } else if (frame["type"] === "edit-result" && frame["status"] === "refused") {
+            refusals.push({ id: frame["id"], reason: frame["detail"] });
+          } else sent.push({ label, frame });
         },
         onMessage: (cb) => handlers.set(label, cb),
       };
@@ -62,6 +69,8 @@ function fakeLink(remote: Contact, opts: { stranger?: boolean } = {}) {
     link,
     sent,
     grantsSent,
+    acks,
+    refusals,
     deliver: (frame: Record<string, unknown>) => handlers.get("work")?.(JSON.stringify(frame)),
     hasWork: () => handlers.has("work"),
   };
@@ -1645,5 +1654,81 @@ describe("work: requests (one button; the owner picks how to handle it)", () => 
     bob.roles[KEY] = "chat";
     h.service.reconcile();
     expect(h.service.cards()[0]?.state).toBe("expired");
+  });
+});
+
+describe("work: never a silent drop (refusals, acknowledgements, no answer)", () => {
+  const req = (over: Record<string, unknown> = {}) => ({
+    type: "request",
+    id: "remote-req-001",
+    project: KEY,
+    text: "please",
+    ...over,
+  });
+
+  it("tells the sender why: no access, no such project, empty, expired — the code only", async () => {
+    const { inbound } = await setup("chat");
+    inbound.deliver(req());
+    inbound.deliver({ type: "agent-msg", id: "remote-msg-0001", project: KEY, text: "hi" });
+    inbound.deliver({ ...propose(), id: "remote-edit-99" });
+    await flush();
+    expect(inbound.refusals).toEqual([
+      { id: "remote-req-001", reason: "no-access" },
+      { id: "remote-msg-0001", reason: "no-access" },
+      { id: "remote-edit-99", reason: "no-access" },
+    ]);
+
+    const b = await setup("live-edit");
+    // A role on a project that is not configured here (removed since).
+    b.bob.roles["github.com/acme/nowhere"] = "live-edit";
+    b.inbound.deliver(req({ project: "github.com/acme/nowhere" }));
+    b.inbound.deliver(req({ id: "remote-req-002", text: "​ ​" }));
+    await flush();
+    expect(b.inbound.refusals).toEqual([
+      { id: "remote-req-001", reason: "no-project" },
+      { id: "remote-req-002", reason: "empty" },
+    ]);
+
+    const c = await setup("agent-chat");
+    c.inbound.deliver(req());
+    await flush();
+    expect(c.inbound.acks).toEqual(["remote-req-001"]);
+    c.bob.roles[KEY] = "chat";
+    c.h.service.reconcile();
+    await flush();
+    expect(c.inbound.refusals).toEqual([{ id: "remote-req-001", reason: "expired" }]);
+  });
+
+  it("rate-limits refusals", async () => {
+    const { inbound } = await setup("chat");
+    for (let i = 0; i < 30; i++) {
+      inbound.deliver(req({ id: `remote-req-${String(i).padStart(3, "0")}` }));
+    }
+    await flush();
+    expect(inbound.refusals.length).toBeLessThanOrEqual(10);
+  });
+
+  it("the sender: a refusal shows its reason; no answer at all in a minute is marked, an ack stops that", async () => {
+    const { h, inbound } = await setup("agent-chat");
+    const a = (await h.service.request({ login: "bob", project: KEY, text: "one" })) as {
+      id: string;
+    };
+    const b = (await h.service.request({ login: "bob", project: KEY, text: "two" })) as {
+      id: string;
+    };
+    const c = (await h.service.request({ login: "bob", project: KEY, text: "three" })) as {
+      id: string;
+    };
+    const state = (id: string) => h.service.outgoing().find((o) => o.id === id);
+    inbound.deliver({ type: "edit-result", id: a.id, status: "refused", detail: "no-access" });
+    expect(state(a.id)).toMatchObject({ state: "refused", detail: "no-access" });
+    expect(h.notes.at(-1)).toBe("@bob's Jarvis declined your request (no-access)");
+    inbound.deliver({ type: "edit-result", id: b.id, status: "received", detail: "" });
+    await h.advance(61_000);
+    expect(state(b.id)?.state).toBe("sent");
+    expect(state(c.id)?.state).toBe("no-answer");
+    // A late answer still lands.
+    inbound.deliver({ type: "agent-reply", id: c.id, text: "late", final: true });
+    expect(state(c.id)?.state).toBe("replied");
   });
 });
