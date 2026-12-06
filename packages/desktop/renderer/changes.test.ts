@@ -402,6 +402,7 @@ function stubJarvis(overrides: Partial<RendererApi>): RendererApi {
     chatGifMedia: vi.fn(async () => undefined),
     collabSetGiphyKey: vi.fn(async () => ({ ok: true, configured: true })),
     filesOfferClip: vi.fn(async () => ({ xfers: [] })),
+    filesOfferUpload: vi.fn(async () => ({ xfers: [] })),
     filesMedia: vi.fn(async () => undefined),
     chatArmClip: vi.fn(async () => false),
     chatPrefs: vi.fn(async () => ({ previews: true, sounds: true })),

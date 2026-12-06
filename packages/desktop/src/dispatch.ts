@@ -441,7 +441,15 @@ export type DispatchDeps = {
   // For remote:readJsonUpload (M9 Task 3) — file-upload.ts's own store,
   // narrowed to the one method this channel needs. `deviceId` is always the
   // authenticated origin's, never a value from `args`.
-  uploads: { readJson(deviceId: string, fileId: string): Promise<GitViewResult<unknown>> };
+  uploads: {
+    readJson(deviceId: string, fileId: string): Promise<GitViewResult<unknown>>;
+    /** files:offerUpload: the staged bytes of one of this device's own uploads. */
+    resolve(
+      deviceId: string,
+      fileId: string,
+    ): Promise<{ bytes: Uint8Array; name: string; contentType: string } | undefined>;
+    release(deviceId: string, fileId: string): Promise<void>;
+  };
   // os.networkInterfaces, injected: reading the host belongs to main.ts, and
   // injected it makes remote:bindChoices a table test over a fake map.
   networkInterfaces: () => InterfaceMap;
@@ -2066,7 +2074,49 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
         data: cappedString(input, "data", 16 * 1024 * 1024),
       });
     },
-    "files:media": async ([input]) => deps.peopleFiles.media({ xfer: collabString(input, "xfer") }),
+    "files:media": async ([input], origin) => {
+      const o = (input ?? {}) as Record<string, unknown>;
+      const num = (k: string): number | undefined =>
+        typeof o[k] === "number" && Number.isSafeInteger(o[k]) && (o[k] as number) >= 0
+          ? (o[k] as number)
+          : undefined;
+      const offset = num("offset");
+      const length = num("length");
+      return deps.peopleFiles.media({
+        xfer: collabString(input, "xfer"),
+        ...(offset === undefined ? {} : { offset }),
+        // A phone's reply is one bridge frame (1 MiB): it always reads a range.
+        ...(length === undefined && origin.kind !== "remote"
+          ? {}
+          : { length: length ?? 512 * 1024 }),
+      });
+    },
+    // A phone's photo, file or voice note, staged on this laptop with remote:uploadFile, sent
+    // into a conversation. The staged id must be this very device's (the owner is the
+    // authenticated origin's deviceId, never a value from args); a desktop origin is refused
+    // because it has files:offer. The staged copy is released once it is sent.
+    "files:offerUpload": async ([input], origin) => {
+      if (origin.kind !== "remote") throw new Error("files:offerUpload is for a paired phone");
+      const o = (input ?? {}) as Record<string, unknown>;
+      const uploadId = o["uploadId"];
+      if (typeof uploadId !== "string" || !isFileId(uploadId))
+        throw new Error("uploadId is invalid");
+      if (o["voice"] !== undefined && typeof o["voice"] !== "boolean") {
+        throw new Error("voice must be true or false");
+      }
+      const staged = await deps.uploads.resolve(origin.deviceId, uploadId);
+      if (staged === undefined) throw new Error("That upload is gone");
+      try {
+        return await deps.peopleFiles.offerBytes({
+          conv: collabString(input, "conv"),
+          name: staged.name,
+          bytes: staged.bytes,
+          ...(o["voice"] === true ? { voice: true } : {}),
+        });
+      } finally {
+        await deps.uploads.release(origin.deviceId, uploadId).catch(() => undefined);
+      }
+    },
     "files:accept": async ([input]) =>
       deps.peopleFiles.accept({ xfer: collabString(input, "xfer") }),
     "files:decline": async ([input]) =>

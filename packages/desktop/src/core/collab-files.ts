@@ -113,12 +113,44 @@ export type ClipKind = "voice" | "video";
 /** Clips are small enough to cross the daemon's control socket in one frame, both ways. */
 export const CLIP_MAX_BYTES = 11 * 1024 * 1024;
 /** `voice-message-20261203-140512.webm` / `video-clip-20261203-140512.webm`. */
-export const CLIP_NAME_RE = /^(voice-message|video-clip)-\d{8}-\d{6}\.webm$/;
+export const CLIP_NAME_RE =
+  /^(?:voice-message-\d{8}-\d{6}\.(?:webm|m4a)|video-clip-\d{8}-\d{6}\.webm)$/;
 /** Recorded clips are kept this long after they were written, then deleted. */
 export const CLIP_KEEP_MS = 7 * 86_400_000;
 /** WebM (Matroska EBML) starts with these four bytes. */
 const WEBM_MAGIC = Buffer.from([0x1a, 0x45, 0xdf, 0xa3]);
 const B64_STRICT = /^[A-Za-z0-9+/]*={0,2}$/;
+/** An MP4/M4A file has "ftyp" at byte 4 (a phone records its voice notes as AAC in M4A). */
+const isM4a = (b: Buffer): boolean =>
+  b.length >= 12 && b.subarray(4, 8).toString("latin1") === "ftyp";
+
+/** Images a chat shows inline (a phone's photo, a GIF file): by extension and magic bytes. SVG
+ *  is never one of them. */
+export const IMAGE_MAX_BYTES = 8 * 1024 * 1024;
+const IMAGE_EXT_MIME: Record<string, string> = {
+  gif: "image/gif",
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  webp: "image/webp",
+};
+function imageMime(name: string, b: Buffer): string | undefined {
+  const mime = IMAGE_EXT_MIME[name.slice(name.lastIndexOf(".") + 1).toLowerCase()];
+  if (mime === undefined || b.length < 12) return undefined;
+  const ok =
+    mime === "image/gif"
+      ? b.subarray(0, 4).toString("latin1") === "GIF8"
+      : mime === "image/png"
+        ? b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
+        : mime === "image/jpeg"
+          ? b[0] === 0xff && b[1] === 0xd8
+          : b.subarray(0, 4).toString("latin1") === "RIFF" &&
+            b.subarray(8, 12).toString("latin1") === "WEBP";
+  return ok ? mime : undefined;
+}
+/** A media reply crosses the phone's bridge (one frame is at most 1 MiB), so a phone reads it in
+ *  ranges of at most this many bytes. */
+export const MEDIA_RANGE_MAX = 512 * 1024;
 
 export function clipName(kind: ClipKind, at: Date): string {
   const p = (n: number): string => String(n).padStart(2, "0");
@@ -136,12 +168,25 @@ export type FilesService = ChatFileHandler & {
   list(input?: { conv?: string }): TransferView[];
   /** Writes a recorded clip (WebM, base64) to the clips folder and offers it like a file. */
   offerClip(input: { conv: string; kind: ClipKind; data: string }): Promise<{ xfers: string[] }>;
+  /** A phone's staged bytes (its photo, file or voice note) offered like a picked file. A voice
+   *  note (`voice`) must be WebM or M4A and is named like a recorded clip so the chat plays it. */
+  offerBytes(input: {
+    conv: string;
+    name: string;
+    bytes: Uint8Array;
+    voice?: boolean;
+  }): Promise<{ xfers: string[] }>;
   /** Deletes recorded clips older than CLIP_KEEP_MS (runs at start and after each recording).
    *  Resolves to how many it removed. */
   pruneClips(): Promise<number>;
-  /** A finished clip transfer's bytes for the inline player; undefined for anything that is not
-   *  a clip (by name and WebM header) or is too large to play inline. */
-  media(input: { xfer: string }): Promise<{ mime: string; data: string } | undefined>;
+  /** A finished clip's or image's bytes for the inline player; undefined for anything that is
+   *  not one (by name and file header) or is too large. `offset`/`length` read one range (a phone
+   *  asks for at most MEDIA_RANGE_MAX at a time); `size` is the whole file's. */
+  media(input: {
+    xfer: string;
+    offset?: number;
+    length?: number;
+  }): Promise<{ mime: string; data: string; size: number } | undefined>;
   /** Ends every transfer in progress (shutdown); their rows are marked failed. */
   close(): Promise<void>;
 };
@@ -600,7 +645,32 @@ export function createFilesService(deps: FilesDeps): FilesService {
     if (t?.direction === "in") onData(link, from, msg);
   }
 
-  return {
+  /** Writes `bytes` into a folder of their own under the clips folder and offers the file. */
+  async function writeAndOffer(
+    conv: string,
+    name: string,
+    bytes: Buffer,
+  ): Promise<{ xfers: string[] }> {
+    const dir = deps.clipsDir?.();
+    if (dir === undefined) throw new Error("Clips are not available");
+    if (!store.conversation(conv)) throw new Error("No such conversation");
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    await chmod(dir, 0o700).catch(() => {});
+    // A folder of its own per file keeps the name readable and never clashes.
+    const sub = join(
+      dir,
+      randomId()
+        .replace(/[^A-Za-z0-9]/g, "")
+        .slice(0, 16) || "clip",
+    );
+    await mkdir(sub, { mode: 0o700 });
+    const path = join(sub, name);
+    await writeFile(path, bytes, { mode: 0o600, flag: "wx" });
+    void pruneClips().catch(() => 0);
+    return service.offer({ conv, path });
+  }
+
+  const service: FilesService = {
     attach(link) {
       if (link.remote.stranger || attached.has(link)) return;
       let channel: ReturnType<PeerLink["channel"]>;
@@ -780,8 +850,6 @@ export function createFilesService(deps: FilesDeps): FilesService {
     },
 
     async offerClip({ conv, kind, data }) {
-      const dir = deps.clipsDir?.();
-      if (dir === undefined) throw new Error("Clips are not available");
       if (kind !== "voice" && kind !== "video") throw new Error("Unknown clip kind");
       if (typeof data !== "string" || data.length > Math.ceil(CLIP_MAX_BYTES / 3) * 4 + 4) {
         throw new Error("The clip is too long");
@@ -790,41 +858,62 @@ export function createFilesService(deps: FilesDeps): FilesService {
       const bytes = Buffer.from(data, "base64");
       if (bytes.byteLength < 4 || bytes.byteLength > CLIP_MAX_BYTES) throw new Error("Not a clip");
       if (!bytes.subarray(0, 4).equals(WEBM_MAGIC)) throw new Error("Not a WebM clip");
-      if (!store.conversation(conv)) throw new Error("No such conversation");
-      await mkdir(dir, { recursive: true, mode: 0o700 });
-      await chmod(dir, 0o700).catch(() => {});
-      // A folder of its own per clip keeps the name readable and never clashes.
-      const sub = join(
-        dir,
-        randomId()
-          .replace(/[^A-Za-z0-9]/g, "")
-          .slice(0, 16) || "clip",
-      );
-      await mkdir(sub, { mode: 0o700 });
-      const path = join(sub, clipName(kind, new Date(deps.now())));
-      await writeFile(path, bytes, { mode: 0o600, flag: "wx" });
-      void pruneClips().catch(() => 0);
-      return this.offer({ conv, path });
+      return writeAndOffer(conv, clipName(kind, new Date(deps.now())), bytes);
+    },
+
+    async offerBytes({ conv, name, bytes, voice }) {
+      const buf = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      if (buf.byteLength < 1 || buf.byteLength > FILE_MAX_BYTES) {
+        throw new Error("Files are limited to 25 MiB");
+      }
+      if (voice === true) {
+        if (buf.byteLength > CLIP_MAX_BYTES) throw new Error("The clip is too long");
+        const webm = buf.subarray(0, 4).equals(WEBM_MAGIC);
+        if (!webm && !isM4a(buf)) throw new Error("Not a voice message");
+        const stamp = clipName("voice", new Date(deps.now())).replace(/\.webm$/, "");
+        return writeAndOffer(conv, `${stamp}.${webm ? "webm" : "m4a"}`, buf);
+      }
+      return writeAndOffer(conv, sanitizeFileName(name), buf);
     },
 
     pruneClips: () => pruneClips(),
 
-    async media({ xfer }) {
+    async media({ xfer, offset, length }) {
       const t = typeof xfer === "string" ? store.transfer(xfer) : undefined;
-      if (!t?.path || !CLIP_NAME_RE.test(t.name) || t.size > CLIP_MAX_BYTES) return undefined;
-      // Ours: the clip we wrote. Theirs: only once every byte arrived and the hash matched.
+      if (!t?.path) return undefined;
+      const isClip = CLIP_NAME_RE.test(t.name);
+      const maybeImage = !isClip && /\.(gif|png|jpe?g|webp)$/i.test(t.name);
+      if (!isClip && !maybeImage) return undefined;
+      const cap = isClip ? CLIP_MAX_BYTES : IMAGE_MAX_BYTES;
+      if (t.size > cap) return undefined;
+      // Ours: the file we wrote. Theirs: only once every byte arrived and the hash matched.
       if (t.direction === "in" && t.state !== "done") return undefined;
       let bytes: Buffer;
       try {
         const info = await lstat(t.path);
-        if (!info.isFile() || info.size > CLIP_MAX_BYTES) return undefined;
+        if (!info.isFile() || info.size > cap) return undefined;
         bytes = await readFile(t.path);
       } catch {
         return undefined;
       }
-      if (!bytes.subarray(0, 4).equals(WEBM_MAGIC)) return undefined;
-      const mime = t.name.startsWith("voice-message-") ? "audio/webm" : "video/webm";
-      return { mime, data: bytes.toString("base64") };
+      let mime: string | undefined;
+      if (isClip) {
+        const voice = t.name.startsWith("voice-message-");
+        if (t.name.endsWith(".m4a")) mime = isM4a(bytes) ? "audio/mp4" : undefined;
+        else if (bytes.subarray(0, 4).equals(WEBM_MAGIC))
+          mime = voice ? "audio/webm" : "video/webm";
+      } else mime = imageMime(t.name, bytes);
+      if (mime === undefined) return undefined;
+      const from = Number.isSafeInteger(offset) && (offset as number) >= 0 ? (offset as number) : 0;
+      const len =
+        Number.isSafeInteger(length) && (length as number) > 0
+          ? Math.min(length as number, MEDIA_RANGE_MAX)
+          : bytes.byteLength;
+      return {
+        mime,
+        data: bytes.subarray(from, from + len).toString("base64"),
+        size: bytes.byteLength,
+      };
     },
 
     list(input) {
@@ -842,4 +931,5 @@ export function createFilesService(deps: FilesDeps): FilesService {
       for (const xfer of [...outbound.keys()]) failOut(xfer, "interrupted");
     },
   };
+  return service;
 }

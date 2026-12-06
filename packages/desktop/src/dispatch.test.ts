@@ -2055,6 +2055,7 @@ describe("dispatch table: collab", () => {
       list: vi.fn(() => []),
       close: vi.fn(async () => undefined),
       offerClip: vi.fn(async () => ({ xfers: ["x"] })),
+      offerBytes: vi.fn(async () => ({ xfers: ["x"] })),
       media: vi.fn(async () => undefined),
       pruneClips: vi.fn(async () => 0),
     });
@@ -2227,6 +2228,61 @@ describe("dispatch table: collab", () => {
       ]) {
         await expect(call(table, "chat:createGroup", bad)).rejects.toThrow();
       }
+    });
+
+    it("files:media: a phone always reads one bounded range; the laptop may read the whole file", async () => {
+      const f = files();
+      const table = createDispatchTable(fakeDeps({ peopleFiles: f }));
+      await callAs(table, REMOTE_ORIGIN, "files:media", { xfer: "x" });
+      expect(f.media).toHaveBeenLastCalledWith({ xfer: "x", length: 512 * 1024 });
+      await callAs(table, REMOTE_ORIGIN, "files:media", { xfer: "x", offset: 4096, length: 100 });
+      expect(f.media).toHaveBeenLastCalledWith({ xfer: "x", offset: 4096, length: 100 });
+      await call(table, "files:media", { xfer: "x" });
+      expect(f.media).toHaveBeenLastCalledWith({ xfer: "x" });
+    });
+
+    it("files:offerUpload sends this device's own staged upload, then releases it", async () => {
+      const f = files();
+      const ID = "a".repeat(32);
+      const resolve = vi.fn(async () => ({
+        bytes: new Uint8Array([1, 2, 3]),
+        name: "cat.jpg",
+        contentType: "image/jpeg",
+      }));
+      const release = vi.fn(async () => undefined);
+      const uploads = { readJson: vi.fn(), resolve, release } as never;
+      const table = createDispatchTable(fakeDeps({ peopleFiles: f, uploads }));
+      await callAs(table, REMOTE_ORIGIN, "files:offerUpload", {
+        conv: "c",
+        uploadId: ID,
+        voice: true,
+      });
+      // The owner is the authenticated device, never a value from the arguments.
+      expect(resolve).toHaveBeenCalledWith("d1", ID);
+      expect(f.offerBytes).toHaveBeenCalledWith({
+        conv: "c",
+        name: "cat.jpg",
+        bytes: new Uint8Array([1, 2, 3]),
+        voice: true,
+      });
+      expect(release).toHaveBeenCalledWith("d1", ID);
+      // A desktop origin has files:offer; a bad id, a gone upload, a bad flag are refused.
+      await expect(call(table, "files:offerUpload", { conv: "c", uploadId: ID })).rejects.toThrow();
+      await expect(
+        callAs(table, REMOTE_ORIGIN, "files:offerUpload", { conv: "c", uploadId: "../x" }),
+      ).rejects.toThrow();
+      await expect(
+        callAs(table, REMOTE_ORIGIN, "files:offerUpload", {
+          conv: "c",
+          uploadId: ID,
+          voice: "yes",
+        }),
+      ).rejects.toThrow();
+      resolve.mockResolvedValueOnce(undefined as never);
+      await expect(
+        callAs(table, REMOTE_ORIGIN, "files:offerUpload", { conv: "c", uploadId: ID }),
+      ).rejects.toThrow();
+      expect(f.offerBytes).toHaveBeenCalledTimes(1);
     });
 
     it("files channels need their string ids", async () => {

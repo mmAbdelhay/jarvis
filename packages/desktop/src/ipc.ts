@@ -1520,8 +1520,20 @@ export type RendererApi = {
   /** Desktop-only, from the record button's click: arms the microphone (and camera for a
    *  video clip) for one getUserMedia, like a call's arm. False when the OS refused. */
   chatArmClip(kinds: { audio: true; video: boolean }): Promise<boolean>;
-  /** A clip transfer's bytes for the inline player; undefined when it is not a playable clip. */
-  filesMedia(input: { xfer: string }): Promise<{ mime: string; data: string } | undefined>;
+  /** A clip's or image's bytes for the inline player; undefined when it is neither. A phone
+   *  reads it in ranges (`offset`/`length`, at most 512 KiB each); `size` is the whole file's. */
+  filesMedia(input: {
+    xfer: string;
+    offset?: number;
+    length?: number;
+  }): Promise<{ mime: string; data: string; size: number } | undefined>;
+  /** Remote-only: offers a file this same phone staged with `remote:uploadFile` (a photo, a
+   *  file, or a recorded voice note with `voice`) to the conversation's members. */
+  filesOfferUpload(input: {
+    conv: string;
+    uploadId: string;
+    voice?: boolean;
+  }): Promise<{ xfers: string[] }>;
   chatMarkRead(input: { conv: string }): Promise<void>;
   chatCreateGroup(input: { members: string[]; title?: string }): Promise<{ conv: string }>;
   /** The host's native picker for a file to send: an opaque, single-use handle (never a path)

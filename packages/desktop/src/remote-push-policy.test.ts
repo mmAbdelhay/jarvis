@@ -21,7 +21,6 @@ const DESKTOP_ONLY = new Set([
   "remote:update",
   "collab:relay",
   "collab:github",
-  "chat:typingUpdate",
   "collab:alert",
   "chat:openTarget",
   "call:notificationAction",

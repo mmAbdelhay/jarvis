@@ -80,6 +80,7 @@ function build(over: Record<string, unknown> = {}) {
     chatGifMedia: vi.fn(async () => undefined),
     chatArmClip: vi.fn(async () => false),
     filesOfferClip: vi.fn(async () => ({ xfers: [] })),
+    filesOfferUpload: vi.fn(async () => ({ xfers: [] })),
     filesMedia: vi.fn(async () => undefined),
     plansOpenLink: vi.fn(async () => undefined),
     chatOfflineCall: vi.fn(async () => ({ id: "x" })),

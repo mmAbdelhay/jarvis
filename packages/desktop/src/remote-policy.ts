@@ -403,19 +403,21 @@ export const CHANNEL_POLICY = {
   "chat:createGroup": "desktop-only",
   "files:pick": "desktop-only",
   "files:offer": "desktop-only",
-  // Beta 2 (Slack-style chat): reactions, edits, deletes, pins, threads' typing, send later,
-  // GIFs and clips are the laptop's for now; a phone shows the same messages as plain text.
-  "chat:react": "desktop-only",
-  "chat:edit": "desktop-only",
-  "chat:delete": "desktop-only",
-  "chat:pin": "desktop-only",
-  "chat:typing": "desktop-only",
+  // Beta 2 (Slack-style chat), phone parity: reactions, edits, deletes, pins, typing, send later
+  // and GIF search are the person's own chat actions, so a paired phone may do them. The service
+  // checks authorship (edit/delete are the author's own only) and every id; the GIPHY key stays
+  // on the laptop (collab:setGiphyKey is desktop-only) and a phone loads GIF images itself.
+  "chat:react": "remote",
+  "chat:edit": "remote",
+  "chat:delete": "remote",
+  "chat:pin": "remote",
+  "chat:typing": "remote",
   "chat:markUnread": "desktop-only",
-  "chat:schedule": "desktop-only",
-  "chat:scheduled": "desktop-only",
-  "chat:cancelScheduled": "desktop-only",
-  "chat:gifStatus": "desktop-only",
-  "chat:gifSearch": "desktop-only",
+  "chat:schedule": "remote",
+  "chat:scheduled": "remote",
+  "chat:cancelScheduled": "remote",
+  "chat:gifStatus": "remote",
+  "chat:gifSearch": "remote",
   "chat:gifMedia": "desktop-only",
   "collab:setGiphyKey": "desktop-only",
   "chat:prefs": "desktop-only",
@@ -430,7 +432,12 @@ export const CHANNEL_POLICY = {
   "chat:setPrefs": "desktop-only",
   "files:offerClip": "desktop-only",
   "chat:armClip": "desktop-only",
-  "files:media": "desktop-only",
+  // The phone plays a finished clip and shows an image attachment (bytes of a transfer the
+  // person's own laptop holds; the service refuses anything that is not a clip or an image).
+  "files:media": "remote",
+  // Sends a file the phone staged on the laptop (remote:uploadFile) into a conversation: the
+  // staged id must belong to that very device (dispatch.ts), and a desktop origin is refused.
+  "files:offerUpload": "remote",
   "files:accept": "remote",
   "files:decline": "remote",
   "files:list": "remote",
@@ -746,6 +753,19 @@ export const REMOTE_EFFECT = {
   "files:accept": "mutate",
   "files:decline": "mutate",
   "files:list": "read",
+  "chat:react": "mutate",
+  "chat:edit": "mutate",
+  "chat:delete": "mutate",
+  "chat:pin": "mutate",
+  // A typing frame per few seconds: the first per connection is audited, not each.
+  "chat:typing": "input",
+  "chat:schedule": "mutate",
+  "chat:scheduled": "read",
+  "chat:cancelScheduled": "mutate",
+  "chat:gifStatus": "read",
+  "chat:gifSearch": "read",
+  "files:media": "read",
+  "files:offerUpload": "mutate",
   "rooms:tasks": "read",
   // A post writes to a room as the person: audited every time.
   "rooms:post": "mutate",

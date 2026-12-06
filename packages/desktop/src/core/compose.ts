@@ -3942,7 +3942,11 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     providers,
     voiceControl: { start: startVoice, stop: stopVoice },
     readFile: (path) => readFile(path, "utf8"),
-    uploads: { readJson: uploadStore.readJson },
+    uploads: {
+      readJson: uploadStore.readJson,
+      resolve: uploadStore.resolve,
+      release: uploadStore.release,
+    },
     networkInterfaces: () => networkInterfaces(),
     remote: remoteAccess,
     sidecars: { publish: remoteAccess.publishSidecar },

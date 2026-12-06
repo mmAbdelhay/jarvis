@@ -118,8 +118,6 @@ export const REMOTE_PUSH_POLICY: {
   "collab:relay": "desktop-only",
   // "Let people find me on GitHub": the gist-scope device-flow code and the owner's GitHub lists.
   "collab:github": "desktop-only",
-  // Beta 2: typing in people chat is shown on the laptop only (phones keep plain chat).
-  "chat:typingUpdate": "desktop-only",
   // Beta 5: this laptop's own alerts, and main's answers to its notifications.
   "collab:alert": "desktop-only",
   "chat:openTarget": "desktop-only",
@@ -158,6 +156,9 @@ export const REMOTE_PUSH_POLICY: {
   "status:update": "desktop-only",
   // People chat (B1): `{conv}` or `{list:true}`, a refetch hint; every one must arrive.
   "chat:update": { kind: "reliable" },
+  // Beta 2: "@x is typing" in a conversation; a repeat every few seconds, so only the newest
+  // matters (the phone's chat shows "typing…" for a few seconds after the last one).
+  "chat:typingUpdate": { kind: "latest" },
   // Task 5: unkeyed, like the reliable channels above it — plans-store.ts (mobile)
   // subscribes to the bare channel, never a per-path key, since it wants
   // every plan's own change notice regardless of which one it currently

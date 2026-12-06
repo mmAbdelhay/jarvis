@@ -359,7 +359,11 @@ describe("remote-workspace.integration: dispatch + policy + blob + api-executor 
       sessionTranscript,
       sessionStore,
       sessionResume: resume,
-      uploads: { readJson: uploadStore.readJson },
+      uploads: {
+        readJson: uploadStore.readJson,
+        resolve: uploadStore.resolve,
+        release: uploadStore.release,
+      },
       language: "en",
     });
     const table = () => createDispatchTable(dispatchDeps);

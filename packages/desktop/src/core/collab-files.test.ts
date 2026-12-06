@@ -27,6 +27,7 @@ import {
   FILE_MAX_BYTES,
   CLIP_KEEP_MS,
   CLIP_MAX_BYTES,
+  MEDIA_RANGE_MAX,
   CLIP_NAME_RE,
   clipName,
   FILE_RATE_MAX,
@@ -758,6 +759,7 @@ describe("collab-files: recorded clips (beta 2)", () => {
     expect(await a.files.media({ xfer: xfers[0] as string })).toEqual({
       mime: "audio/webm",
       data: bytes.toString("base64"),
+      size: bytes.byteLength,
     });
     await settle();
     const incoming = b.files.list()[0];
@@ -793,6 +795,96 @@ describe("collab-files: recorded clips (beta 2)", () => {
     await expect(
       b.files.offerClip({ conv, kind: "voice", data: webm(10).toString("base64") }),
     ).rejects.toThrow();
+  });
+
+  const pair = async () => {
+    const clips = await tmp("clips-");
+    const a = await person("alice", { clipsDir: () => clips });
+    const b = await person("bob");
+    befriend(a, b);
+    connect(a, b);
+    return { a, conv: directConvId("alice", "bob") };
+  };
+
+  it("a phone's voice note (M4A or WebM) is named like a clip and plays", async () => {
+    const { a, conv } = await pair();
+    const m4a = Buffer.concat([
+      Buffer.from([0, 0, 0, 0x20]),
+      Buffer.from("ftypM4A "),
+      randomBytes(3000),
+    ]);
+    const note = await a.files.offerBytes({ conv, name: "whatever.exe", bytes: m4a, voice: true });
+    const row = a.files.list().find((t) => t.xfer === note.xfers[0]);
+    expect(row?.name).toMatch(/^voice-message-\d{8}-\d{6}\.m4a$/);
+    expect(row?.name).toMatch(CLIP_NAME_RE);
+    expect((await a.files.media({ xfer: note.xfers[0] as string }))?.mime).toBe("audio/mp4");
+    const w = await a.files.offerBytes({ conv, name: "x", bytes: webm(50), voice: true });
+    expect(a.files.list().find((t) => t.xfer === w.xfers[0])?.name).toMatch(/\.webm$/);
+    await expect(
+      a.files.offerBytes({
+        conv,
+        name: "x",
+        bytes: Buffer.from("MZ not audio at all"),
+        voice: true,
+      }),
+    ).rejects.toThrow();
+  });
+
+  it("a phone's image is shown (header checked), a mislabelled one or a file is not", async () => {
+    const { a, conv } = await pair();
+    const gif = Buffer.concat([Buffer.from("GIF89a"), randomBytes(500)]);
+    const img = await a.files.offerBytes({ conv, name: "cat.gif", bytes: gif });
+    expect(img.xfers).toHaveLength(1);
+    expect((await a.files.media({ xfer: img.xfers[0] as string }))?.mime).toBe("image/gif");
+    const fake = await a.files.offerBytes({
+      conv,
+      name: "evil.png",
+      bytes: Buffer.from("<svg onload=x>padding padding"),
+    });
+    expect(fake.xfers).toHaveLength(1);
+    expect(await a.files.media({ xfer: fake.xfers[0] as string })).toBeUndefined();
+  });
+
+  it("a phone's file keeps a safe name and stays a file; over 25 MiB is refused", async () => {
+    const { a, conv } = await pair();
+    const doc = await a.files.offerBytes({
+      conv,
+      name: "../../etc/notes.txt",
+      bytes: Buffer.from("hello there"),
+    });
+    expect(doc.xfers).toHaveLength(1);
+    const row = a.files.list().find((t) => t.xfer === doc.xfers[0]);
+    expect(row?.name).not.toMatch(/[\\/]/);
+    expect(row?.name).toMatch(/notes\.txt$/);
+    expect(await a.files.media({ xfer: doc.xfers[0] as string })).toBeUndefined();
+    await expect(
+      a.files.offerBytes({ conv, name: "big.bin", bytes: Buffer.alloc(FILE_MAX_BYTES + 1) }),
+    ).rejects.toThrow();
+    await expect(
+      a.files.offerBytes({ conv: "d" + "x".repeat(21), name: "a", bytes: Buffer.from("x") }),
+    ).rejects.toThrow();
+  });
+
+  it("reads media in ranges, so a phone's reply stays inside one bridge frame", async () => {
+    const clips = await tmp("clips-");
+    const a = await person("alice", { clipsDir: () => clips });
+    const b = await person("bob");
+    befriend(a, b);
+    connect(a, b);
+    const conv = directConvId("alice", "bob");
+    const gif = Buffer.concat([Buffer.from("GIF89a"), randomBytes(1_200_000)]);
+    const { xfers } = await a.files.offerBytes({ conv, name: "big.gif", bytes: gif });
+    const first = await a.files.media({ xfer: xfers[0] as string, offset: 0, length: 10_000_000 });
+    expect(first?.size).toBe(gif.byteLength);
+    expect(Buffer.from(first?.data ?? "", "base64").byteLength).toBe(MEDIA_RANGE_MAX);
+    const rest = await a.files.media({
+      xfer: xfers[0] as string,
+      offset: MEDIA_RANGE_MAX,
+      length: 1000,
+    });
+    expect(rest?.data).toBe(
+      gif.subarray(MEDIA_RANGE_MAX, MEDIA_RANGE_MAX + 1000).toString("base64"),
+    );
   });
 
   it("deletes recorded clips older than 7 days, and nothing else", async () => {

@@ -520,6 +520,7 @@ export const INVOKE_CHANNELS = {
   filesOfferClip: "files:offerClip",
   chatArmClip: "chat:armClip",
   filesMedia: "files:media",
+  filesOfferUpload: "files:offerUpload",
   filesPick: "files:pick",
   filesOffer: "files:offer",
   filesAccept: "files:accept",

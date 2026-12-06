@@ -329,6 +329,20 @@ describe("remote policy", () => {
         "chat:markRead",
         // Beta 6: the phone's chat header leaves an offline contact a missed call.
         "chat:offlineCall",
+        // Beta 2 chat parity: the phone's own chat actions on messages, send later, GIF search,
+        // playing clips/images, and sending a file it staged on the laptop.
+        "chat:react",
+        "chat:edit",
+        "chat:delete",
+        "chat:pin",
+        "chat:typing",
+        "chat:schedule",
+        "chat:scheduled",
+        "chat:cancelScheduled",
+        "chat:gifStatus",
+        "chat:gifSearch",
+        "files:media",
+        "files:offerUpload",
         "files:accept",
         "files:decline",
         "files:list",
@@ -336,6 +350,40 @@ describe("remote policy", () => {
     );
     expect(isRemoteAllowed("chat:createGroup")).toBe(false);
     expect(isRemoteAllowed("files:offer")).toBe(false);
+    // Not the phone's: a path on the laptop, the GIPHY key (and the proxy that holds it),
+    // the laptop's own notification prefs and the mark-unread move.
+    for (const c of [
+      "files:pick",
+      "files:offerClip",
+      "chat:armClip",
+      "chat:gifMedia",
+      "collab:setGiphyKey",
+      "chat:prefs",
+      "chat:setPrefs",
+      "chat:markUnread",
+      "chat:viewing",
+    ]) {
+      expect(isRemoteAllowed(c), c).toBe(false);
+    }
+  });
+
+  it("audits every chat mutation a phone makes, and only the first typing frame", () => {
+    const no = () => false;
+    for (const c of [
+      "chat:react",
+      "chat:edit",
+      "chat:delete",
+      "chat:pin",
+      "chat:schedule",
+      "chat:cancelScheduled",
+      "files:offerUpload",
+    ]) {
+      expect(auditPolicyFor(c, no), c).toBe("always");
+    }
+    expect(auditPolicyFor("chat:typing", no)).toBe("first-per-key");
+    for (const c of ["chat:scheduled", "chat:gifStatus", "chat:gifSearch", "files:media"]) {
+      expect(auditPolicyFor(c, no), c).toBe("never");
+    }
   });
 
   it("keeps brain:confirm on the laptop: a phone never confirms a brain action (I2)", () => {
