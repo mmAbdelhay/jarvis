@@ -26,6 +26,7 @@ export function notificationsStatusKey(view: PushView): MessageKey | undefined {
     case "error":
       return "settings.notifications.error";
     case "on":
+      if (view.connected === true) return "settings.notifications.connected";
       if (view.laptopEnabled === false) return "settings.notifications.laptopOff";
       if (view.registered === false) return "settings.notifications.pending";
       return "settings.notifications.on";

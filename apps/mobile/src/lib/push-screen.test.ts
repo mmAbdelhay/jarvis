@@ -156,3 +156,34 @@ describe("showsNotificationsSetting (D8)", () => {
     expect(showsNotificationsSetting("web")).toBe(false);
   });
 });
+
+describe("connected mode (no Firebase)", () => {
+  it("the switch stays on and explains itself instead of snapping back as unavailable", () => {
+    const connected: PushView = {
+      phase: "on",
+      laptopEnabled: undefined,
+      registered: false,
+      connected: true,
+    };
+    expect(notificationsSwitchValue(connected)).toBe(true);
+    expect(notificationsStatusKey(connected)).toBe("settings.notifications.connected");
+    expect(STRINGS["settings.notifications.noPush"].en).toContain("Firebase");
+  });
+  it("a registered push is still plain on", () => {
+    expect(
+      notificationsStatusKey({
+        phase: "on",
+        laptopEnabled: true,
+        registered: true,
+        connected: false,
+      }),
+    ).toBe("settings.notifications.on");
+  });
+  it("Settings offers the background and preview switches only in connected mode", () => {
+    const source = stripComments(
+      readFileSync(join(MOBILE_ROOT, "src", "screens", "SettingsSections.tsx"), "utf8"),
+    );
+    expect(source).toMatch(/connected === true[\s\S]*setKeepConnected/);
+    expect(source).toMatch(/setNotificationPreviews/);
+  });
+});

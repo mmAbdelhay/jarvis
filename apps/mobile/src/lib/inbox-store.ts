@@ -15,6 +15,8 @@ export type InboxView = InboxSources & {
   /** Missed calls dismissed on any device (`caller:call`). */
   dismissed: string[];
   count: number;
+  /** "loading" until the first read of every source settles; "error" when none could be read. */
+  phase: "loading" | "ready" | "error";
 };
 
 export type InboxStore = {
@@ -44,12 +46,19 @@ export function createInboxStore(deps: { client: RpcClient; now?: () => number }
     history: [],
     dismissed: [],
     count: 0,
+    phase: "loading",
   };
   let teardown: (() => void) | undefined;
   let expiry: ReturnType<typeof setTimeout> | undefined;
 
   function setView(
-    patch: Partial<InboxSources & { history: CallHistoryRow[]; dismissed: string[] }>,
+    patch: Partial<
+      InboxSources & {
+        history: CallHistoryRow[];
+        dismissed: string[];
+        phase: InboxView["phase"];
+      }
+    >,
   ): void {
     const next = { ...view, ...patch };
     const at = now();
@@ -64,9 +73,11 @@ export function createInboxStore(deps: { client: RpcClient; now?: () => number }
     for (const listener of [...listeners]) listener(view);
   }
 
-  async function read(channel: string, apply: (value: unknown) => void): Promise<void> {
+  /** True when the source answered. */
+  async function read(channel: string, apply: (value: unknown) => void): Promise<boolean> {
     const result = await deps.client.call(channel, [], { whenNotOpen: "reject" });
     if (result.ok && teardown !== undefined) apply(result.value);
+    return result.ok;
   }
 
   const readRequests = () =>
@@ -98,11 +109,19 @@ export function createInboxStore(deps: { client: RpcClient; now?: () => number }
 
   function refresh(): void {
     if (teardown === undefined) return;
-    void readRequests();
-    void readCards();
-    void readCoedit();
-    void readCalls();
-    void readDismissed();
+    void Promise.all([
+      readRequests(),
+      readCards(),
+      readCoedit(),
+      readCalls(),
+      readDismissed(),
+    ]).then((answers) => {
+      if (teardown === undefined) return;
+      // "error" only when nothing answered and nothing was ever loaded: a later failed
+      // refresh keeps what the screen already shows.
+      if (answers.some(Boolean)) setView({ phase: "ready" });
+      else if (view.phase === "loading") setView({ phase: "error" });
+    });
   }
 
   function start(): () => void {

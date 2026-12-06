@@ -173,7 +173,16 @@ export function ChangesScreen(props: {
   const statusBlock = (
     <>
       {merged.length === 0 && !sessions.loading && (
-        <Text style={styles.empty}>{t(language, "changes.noSessions")}</Text>
+        <View style={styles.emptyBlock}>
+          <Text style={styles.empty}>{t(language, "changes.noOpenSessions")}</Text>
+          <TouchableOpacity
+            style={styles.emptyButton}
+            accessibilityRole="button"
+            onPress={() => router.push("/sessions")}
+          >
+            <Text style={styles.emptyButtonText}>{t(language, "changes.goToSessions")}</Text>
+          </TouchableOpacity>
+        </View>
       )}
 
       {changes.phase === "loading" && (
@@ -386,6 +395,17 @@ export function ChangesScreen(props: {
 }
 
 const styles = StyleSheet.create({
+  emptyBlock: { gap: 12, paddingBottom: 8 },
+  emptyButton: {
+    minHeight: 48,
+    alignSelf: "flex-start",
+    justifyContent: "center",
+    paddingHorizontal: 18,
+    marginHorizontal: 16,
+    borderRadius: 12,
+    backgroundColor: theme.colors.accent,
+  },
+  emptyButtonText: { color: theme.colors.primaryText, fontFamily: theme.font.bold, fontSize: 14 },
   screen: { flex: 1, backgroundColor: theme.colors.background },
   container: { flex: 1, backgroundColor: theme.colors.background },
   content: { paddingHorizontal: 16, paddingBottom: 12, paddingTop: 4, gap: 12 },

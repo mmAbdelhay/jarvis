@@ -1,4 +1,5 @@
-import { Modal, Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
+import { DirModal } from "@/components/DirModal";
 import { t } from "@/lib/i18n";
 import { useLanguage } from "@/lib/language-context";
 import { theme } from "@/lib/theme";
@@ -17,7 +18,12 @@ export function ActionSheet(props: {
 }) {
   const language = useLanguage();
   return (
-    <Modal transparent animationType="slide" visible={props.visible} onRequestClose={props.onClose}>
+    <DirModal
+      transparent
+      animationType="slide"
+      visible={props.visible}
+      onRequestClose={props.onClose}
+    >
       <Pressable
         style={styles.backdrop}
         accessibilityLabel={t(language, "common.cancel")}
@@ -47,7 +53,7 @@ export function ActionSheet(props: {
           </View>
         </Pressable>
       </Pressable>
-    </Modal>
+    </DirModal>
   );
 }
 

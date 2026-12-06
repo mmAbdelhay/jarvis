@@ -1,0 +1,197 @@
+package expo.modules.jarvisconnected
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Person
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.media.AudioAttributes
+import android.media.RingtoneManager
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import expo.modules.kotlin.modules.Module
+import expo.modules.kotlin.modules.ModuleDefinition
+
+/**
+ * Connected mode's native half: the foreground service that keeps the bridge connection alive,
+ * and the incoming-call notification (full-screen intent, ringtone channel, Accept/Decline).
+ * Everything else (messages, requests, missed calls) goes through expo-notifications from JS.
+ */
+class JarvisConnectedModule : Module() {
+  private val context: Context
+    get() = appContext.reactContext ?: throw IllegalStateException("no context")
+
+  override fun definition() = ModuleDefinition {
+    Name("JarvisConnected")
+
+    Events("onCallAction")
+
+    OnCreate { emitter = { name, body -> sendEvent(name, body) } }
+    OnDestroy { emitter = null }
+
+    OnNewIntent { intent -> acceptFromIntent(intent) }
+
+    /** Starts the foreground service. False when Android refuses (e.g. started from the background). */
+    Function("startService") { title: String, text: String ->
+      try {
+        val intent = Intent(context, ConnectedService::class.java)
+          .putExtra(ConnectedService.EXTRA_TITLE, title)
+          .putExtra(ConnectedService.EXTRA_TEXT, text)
+        context.startForegroundService(intent)
+        true
+      } catch (e: Exception) {
+        false
+      }
+    }
+
+    Function("stopService") {
+      try {
+        context.stopService(Intent(context, ConnectedService::class.java))
+      } catch (e: Exception) {
+        // Already stopped.
+      }
+    }
+
+    Function("showCall") { id: String, title: String, body: String, video: Boolean, accept: String, decline: String ->
+      showCall(context, id, title, body, video, accept, decline)
+    }
+
+    Function("cancelCall") { id: String -> cancelCallNotification(context, id) }
+
+    Function("canUseFullScreenIntent") {
+      val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+      Build.VERSION.SDK_INT < 34 || manager.canUseFullScreenIntent()
+    }
+
+    Function("openFullScreenIntentSettings") {
+      if (Build.VERSION.SDK_INT >= 34) {
+        val intent = Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT)
+          .setData(Uri.parse("package:" + context.packageName))
+          .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(intent)
+      }
+    }
+
+    /** An Accept/Decline that happened while JS was not listening (cold start), once. */
+    Function("takePendingAction") {
+      acceptFromIntent(appContext.currentActivity?.intent)
+      val pending = pendingAction
+      pendingAction = null
+      pending?.let { mapOf("action" to it.first, "call" to it.second) }
+    }
+  }
+
+  companion object {
+    const val CALL_CHANNEL = "jarvis-calls"
+    const val ACTION_ACCEPT = "dev.jarvis.mobile.CALL_ACCEPT"
+    const val ACTION_OPEN = "dev.jarvis.mobile.CALL_OPEN"
+    const val ACTION_DECLINE = "decline"
+    const val EXTRA_CALL = "call"
+    const val EXTRA_ACTION = "action"
+    private const val RING_TIMEOUT_MS = 45_000L
+
+    @Volatile private var emitter: ((String, Map<String, Any?>) -> Unit)? = null
+    @Volatile private var pendingAction: Pair<String, String>? = null
+
+    /** Hands an action to JS, or keeps it for `takePendingAction` when JS is not up. */
+    fun deliver(action: String, call: String) {
+      val send = emitter
+      if (send != null) send("onCallAction", mapOf("action" to action, "call" to call))
+      else pendingAction = Pair(action, call)
+    }
+
+    fun acceptFromIntent(intent: Intent?) {
+      val action = when (intent?.action) {
+        ACTION_ACCEPT -> "accept"
+        ACTION_OPEN -> "open"
+        else -> return
+      }
+      val call = intent?.getStringExtra(EXTRA_CALL) ?: return
+      // Consumed: a rotation or a re-delivery must not act twice.
+      intent.action = null
+      deliver(action, call)
+    }
+
+    private fun notificationId(call: String): Int = 7300 + (call.hashCode() and 0xFFFF)
+
+    fun cancelCallNotification(context: Context, call: String) {
+      val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+      manager.cancel(call, notificationId(call))
+    }
+
+    private fun launchIntent(context: Context): Intent =
+      (context.packageManager.getLaunchIntentForPackage(context.packageName) ?: Intent())
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+
+    fun showCall(
+      context: Context,
+      id: String,
+      title: String,
+      body: String,
+      video: Boolean,
+      acceptLabel: String,
+      declineLabel: String,
+    ) {
+      val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+      val ring = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+      val channel = NotificationChannel(CALL_CHANNEL, "Calls", NotificationManager.IMPORTANCE_HIGH)
+      channel.setSound(
+        ring,
+        AudioAttributes.Builder()
+          .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+          .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+          .build(),
+      )
+      channel.enableVibration(true)
+      channel.vibrationPattern = longArrayOf(0, 700, 500, 700, 500)
+      channel.lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+      manager.createNotificationChannel(channel)
+
+      val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+      val code = notificationId(id)
+      // Opening the notification (or the full-screen intent) shows the call screen's own
+      // incoming view, where Accept starts the media.
+      val open = PendingIntent.getActivity(
+        context, code,
+        launchIntent(context).setAction(ACTION_OPEN).putExtra(EXTRA_CALL, id), flags,
+      )
+      val accept = PendingIntent.getActivity(
+        context, code + 1,
+        launchIntent(context).setAction(ACTION_ACCEPT).putExtra(EXTRA_CALL, id), flags,
+      )
+      val decline = PendingIntent.getBroadcast(
+        context, code + 2,
+        Intent().setComponent(ComponentName(context, CallActionReceiver::class.java))
+          .putExtra(EXTRA_CALL, id).putExtra(EXTRA_ACTION, ACTION_DECLINE),
+        flags,
+      )
+
+      val builder = Notification.Builder(context, CALL_CHANNEL)
+        .setSmallIcon(ConnectedService.smallIcon(context))
+        .setContentTitle(title)
+        .setContentText(body)
+        .setCategory(Notification.CATEGORY_CALL)
+        .setOngoing(true)
+        .setAutoCancel(false)
+        .setTimeoutAfter(RING_TIMEOUT_MS)
+        .setContentIntent(open)
+        .setFullScreenIntent(open, true)
+        .setVisibility(Notification.VISIBILITY_PUBLIC)
+      if (Build.VERSION.SDK_INT >= 31) {
+        val caller = Person.Builder().setName(title).setImportant(true).build()
+        builder.setStyle(Notification.CallStyle.forIncomingCall(caller, decline, accept))
+      } else {
+        builder.addAction(Notification.Action.Builder(null, declineLabel, decline).build())
+        builder.addAction(Notification.Action.Builder(null, acceptLabel, accept).build())
+      }
+      val notification = builder.build()
+      // Rings until answered, declined or timed out.
+      notification.flags = notification.flags or Notification.FLAG_INSISTENT
+      manager.notify(id, notificationId(id), notification)
+    }
+  }
+}

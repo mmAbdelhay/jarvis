@@ -10,6 +10,7 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
+import { NavRow } from "@/components/NavRow";
 import { WidePanel } from "@/components/WidePanel";
 import { WideShell } from "@/components/WideShell";
 import { type CoeditState, createCoeditStore } from "@/lib/coedit-store";
@@ -107,13 +108,32 @@ function CollabScreen() {
           {t(language, view.error)}
         </Text>
       )}
-      <TouchableOpacity
-        style={styles.button}
-        onPress={() => router.push("/work")}
-        accessibilityRole="button"
-      >
-        <Text style={styles.buttonText}>{t(language, "work.open")}</Text>
-      </TouchableOpacity>
+      <View style={styles.navList}>
+        <NavRow
+          icon="send"
+          title={t(language, "collab.nav.chat")}
+          description={t(language, "collab.nav.chatDesc")}
+          onPress={() => router.push("/chat")}
+        />
+        <NavRow
+          icon="phone"
+          title={t(language, "collab.nav.calls")}
+          description={t(language, "collab.nav.callsDesc")}
+          onPress={() => router.push("/call")}
+        />
+        <NavRow
+          icon="bolt"
+          title={t(language, "collab.nav.work")}
+          description={t(language, "collab.nav.workDesc")}
+          onPress={() => router.push("/work")}
+        />
+        <NavRow
+          icon="people"
+          title={t(language, "collab.nav.inbox")}
+          description={t(language, "collab.nav.inboxDesc")}
+          onPress={() => router.push("/inbox")}
+        />
+      </View>
 
       {view.requests.length > 0 && (
         <Text style={styles.sectionTitle}>{t(language, "collab.requests")}</Text>
@@ -208,24 +228,7 @@ function CollabScreen() {
         </Text>
       )}
 
-      <TouchableOpacity
-        style={styles.button}
-        onPress={() => router.push("/chat")}
-        accessibilityRole="button"
-      >
-        <Text style={styles.buttonText}>{t(language, "chat.open")}</Text>
-      </TouchableOpacity>
-
-      <View style={styles.contactRow}>
-        <Text style={[styles.sectionTitle, styles.grow]}>{t(language, "collab.contacts")}</Text>
-        <TouchableOpacity
-          style={styles.button}
-          onPress={() => router.push("/call")}
-          accessibilityRole="button"
-        >
-          <Text style={styles.buttonText}>{t(language, "collab.calls")}</Text>
-        </TouchableOpacity>
-      </View>
+      <Text style={styles.sectionTitle}>{t(language, "collab.contacts")}</Text>
       {view.contacts.map((c) => {
         const online = view.presence[c.login] === "online";
         return (
@@ -305,6 +308,7 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: theme.colors.background },
   content: { padding: theme.spacing.lg, gap: theme.spacing.md },
   status: { color: theme.colors.text, fontSize: theme.font.size.md },
+  navList: { gap: 10 },
   sectionTitle: {
     color: theme.colors.textMuted,
     fontSize: theme.font.size.sm,
@@ -324,12 +328,16 @@ const styles = StyleSheet.create({
   meta: { color: theme.colors.textMuted, fontSize: theme.font.size.sm },
   actions: { flexDirection: "row", gap: theme.spacing.sm },
   button: {
+    minHeight: 48,
+    justifyContent: "center",
     backgroundColor: theme.colors.primary,
     borderRadius: theme.radius.sm,
     paddingVertical: theme.spacing.sm,
     paddingHorizontal: theme.spacing.md,
   },
   buttonDanger: {
+    minHeight: 48,
+    justifyContent: "center",
     backgroundColor: theme.colors.danger,
     borderRadius: theme.radius.sm,
     paddingVertical: theme.spacing.sm,

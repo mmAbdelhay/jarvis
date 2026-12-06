@@ -1,4 +1,5 @@
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { DirModal } from "@/components/DirModal";
 import { IconButton } from "@/components/IconButton";
 import type { ProjectSummary } from "@/lib/dashboard-store";
 import { type Language, t } from "@/lib/i18n";
@@ -23,7 +24,12 @@ export function NewSessionSheet(props: {
   const terminal = props.mode === "terminal";
   const { language } = props;
   return (
-    <Modal transparent animationType="slide" visible={props.visible} onRequestClose={props.onClose}>
+    <DirModal
+      transparent
+      animationType="slide"
+      visible={props.visible}
+      onRequestClose={props.onClose}
+    >
       <View style={styles.backdrop}>
         <View style={styles.sheet}>
           <View style={styles.grabber} />
@@ -82,7 +88,7 @@ export function NewSessionSheet(props: {
           </ScrollView>
         </View>
       </View>
-    </Modal>
+    </DirModal>
   );
 }
 

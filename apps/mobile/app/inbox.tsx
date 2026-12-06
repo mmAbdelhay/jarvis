@@ -149,7 +149,22 @@ function InboxScreen() {
           {t(language, error)}
         </Text>
       )}
-      {items.length === 0 && <Text style={styles.empty}>{t(language, "inbox.empty")}</Text>}
+      {items.length === 0 && inbox.phase === "loading" && (
+        <Text style={styles.empty} accessibilityLiveRegion="polite">
+          {t(language, "inbox.loading")}
+        </Text>
+      )}
+      {items.length === 0 && inbox.phase === "error" && (
+        <View style={styles.emptyBlock}>
+          <Text style={styles.empty}>{t(language, "inbox.loadFailed")}</Text>
+          <TouchableOpacity style={styles.retryButton} accessibilityRole="button" onPress={refresh}>
+            <Text style={styles.retryText}>{t(language, "common.retry")}</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+      {items.length === 0 && inbox.phase === "ready" && (
+        <Text style={styles.empty}>{t(language, "inbox.empty")}</Text>
+      )}
       {items.map((item) => (
         <Item
           key={item.key}
@@ -640,7 +655,7 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: theme.colors.ground },
   content: { paddingHorizontal: 12, paddingBottom: 24, gap: 10 },
   head: { paddingHorizontal: 4, paddingTop: 10, paddingBottom: 8 },
-  back: { width: 44, height: 44, marginStart: -10, alignItems: "center", justifyContent: "center" },
+  back: { width: 48, height: 48, marginStart: -10, alignItems: "center", justifyContent: "center" },
   backIcon: { color: theme.colors.text, fontSize: 28, lineHeight: 30 },
   title: {
     color: theme.colors.text,
@@ -650,6 +665,16 @@ const styles = StyleSheet.create({
   },
   muted: { color: theme.colors.textMuted, fontFamily: theme.font.body, fontSize: 13 },
   empty: { color: theme.colors.textMuted, fontFamily: theme.font.body, fontSize: 14, padding: 4 },
+  emptyBlock: { gap: 10 },
+  retryButton: {
+    minHeight: 48,
+    alignSelf: "flex-start",
+    justifyContent: "center",
+    paddingHorizontal: 16,
+    borderRadius: 12,
+    backgroundColor: theme.colors.surfaceAlt,
+  },
+  retryText: { color: theme.colors.text, fontFamily: theme.font.semibold, fontSize: 14 },
   item: {
     backgroundColor: theme.colors.surface,
     borderRadius: 16,
@@ -721,10 +746,11 @@ const styles = StyleSheet.create({
   diffMeta: { color: theme.colors.textDim, fontFamily: theme.font.mono, fontSize: 12 },
   add: { color: theme.colors.success },
   del: { color: theme.colors.danger },
-  actions: { flexDirection: "row", gap: 8, marginTop: 10 },
+  actions: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 10 },
   btn: {
-    flex: 1,
-    height: 44,
+    flexGrow: 1,
+    minWidth: 88,
+    minHeight: 48,
     borderRadius: 12,
     backgroundColor: theme.colors.selected,
     alignItems: "center",

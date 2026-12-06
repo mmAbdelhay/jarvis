@@ -874,3 +874,36 @@ describe("coldStartMachine", () => {
     ).resolves.toBeUndefined();
   });
 });
+
+describe("handleNotificationTap: a connected-mode notification", () => {
+  it("opens its route on this machine, once, with no session list or machine lookup", async () => {
+    const pushed: string[] = [];
+    const handledIds = new Set<string>();
+    const deps = {
+      sessions: {
+        current: () => {
+          throw new Error("not needed");
+        },
+        switchTo: async () => {
+          throw new Error("not needed");
+        },
+      },
+      findByDeviceId: async () => {
+        throw new Error("not needed");
+      },
+      router: { push: (route: string) => pushed.push(route) },
+      handledIds,
+      waitForOpen: async () => {
+        throw new Error("not needed");
+      },
+      notice: () => undefined,
+    };
+    const response = {
+      id: "n1",
+      data: { local: true, kind: "chat", conv: "a".repeat(22) },
+    };
+    await handleNotificationTap(deps as never, response);
+    await handleNotificationTap(deps as never, response);
+    expect(pushed).toEqual([`/chat?conv=${"a".repeat(22)}`]);
+  });
+});

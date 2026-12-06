@@ -17,8 +17,11 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Avatar } from "@/components/Avatar";
+import { SegmentTabs } from "@/components/SegmentTabs";
+import { StatusSheet, toneColor } from "@/components/StatusSheet";
+import { END_KEY } from "@/lib/call-store";
 import { type ChatState, createChatStore } from "@/lib/chat-store";
-import { hhmm } from "@/lib/collab-ui";
+import { dayTime, hhmm } from "@/lib/collab-ui";
 import { type CollabState, createCollabStore } from "@/lib/collab-store";
 import { type Language, t } from "@/lib/i18n";
 import { useLanguage } from "@/lib/language-context";
@@ -29,7 +32,15 @@ import {
   peopleSections,
   type RoomRow,
 } from "@/lib/people-model";
+import { type PeopleSegment, callListRows, segmentBadges } from "@/lib/people-segments";
 import { createRoomsStore, type RoomsState } from "@/lib/rooms-store";
+import {
+  type ContactStatus,
+  liveContactStatus,
+  STATUS_LABEL,
+  statusTone,
+} from "@/lib/status-model";
+import { useStatus } from "@/lib/use-status";
 import { useRpcClient } from "@/lib/rpc-context";
 import { tabBadge } from "@/lib/tab-model";
 import { theme } from "@/lib/theme";
@@ -70,13 +81,16 @@ export default function PeopleScreen() {
   const inbox = useInbox();
   const [query, setQuery] = useState("");
   const [refreshing, setRefreshing] = useState(false);
+  const [segment, setSegment] = useState<PeopleSegment>("chats");
+  const [statusOpen, setStatusOpen] = useState(false);
+  const status = useStatus();
 
-  const status = collabView.status;
-  const self = status?.state === "signed-in" ? status.login : chatView.self;
+  const collabStatus = collabView.status;
+  const self = collabStatus?.state === "signed-in" ? collabStatus.login : chatView.self;
   const signedIn =
-    status === undefined || status.state === "signing-in"
+    collabStatus === undefined || collabStatus.state === "signing-in"
       ? undefined
-      : status.state === "signed-in";
+      : collabStatus.state === "signed-in";
   const sections = useMemo(
     () =>
       peopleSections({
@@ -96,8 +110,32 @@ export default function PeopleScreen() {
     conversations: chatView.conversations,
     rooms: roomsView.rooms,
   });
-  const nothing = sections.direct.length + sections.groups.length + sections.rooms.length === 0;
+  const shown = {
+    direct: segment === "chats" ? sections.direct : [],
+    groups: segment === "groups" ? sections.groups : [],
+    rooms: segment === "groups" ? sections.rooms : [],
+  };
+  const nothing = shown.direct.length + shown.groups.length + shown.rooms.length === 0;
   const badge = tabBadge(inbox.count);
+  const now = Date.now();
+  const badges = segmentBadges({
+    sections,
+    history: inbox.history,
+    dismissed: inbox.dismissed,
+    now,
+  });
+  const names = useMemo(() => {
+    const out: Record<string, string | undefined> = {};
+    for (const c of collabView.contacts) out[c.login.toLowerCase()] = c.name;
+    return out;
+  }, [collabView.contacts]);
+  const calls = callListRows({
+    history: inbox.history,
+    dismissed: inbox.dismissed,
+    names,
+    now,
+  });
+  const myShown = status.mine?.shown ?? "available";
 
   const refresh = useCallback(() => {
     setRefreshing(true);
@@ -105,8 +143,9 @@ export default function PeopleScreen() {
     chat.refresh();
     rooms.refresh();
     inbox.refresh();
+    status.store.refresh();
     setTimeout(() => setRefreshing(false), 250);
-  }, [collab, chat, rooms, inbox]);
+  }, [collab, chat, rooms, inbox, status.store]);
 
   const openDirect = (row: DirectRow) =>
     router.push(
@@ -129,6 +168,22 @@ export default function PeopleScreen() {
   return (
     <View style={[styles.container, wide ? undefined : { paddingTop: insets.top + 8 }]}>
       <View style={styles.header}>
+        {self !== undefined && (
+          <TouchableOpacity
+            style={styles.me}
+            accessibilityRole="button"
+            accessibilityLabel={t(language, "status.myAvatar", {
+              status: t(language, STATUS_LABEL[myShown]),
+            })}
+            onPress={() => setStatusOpen(true)}
+          >
+            <Avatar login={self} size={40} />
+            <View
+              style={[styles.meDot, { backgroundColor: toneColor(statusTone(myShown)) }]}
+              importantForAccessibility="no"
+            />
+          </TouchableOpacity>
+        )}
         <Text style={styles.title} accessibilityRole="header">
           {t(language, "people.title")}
         </Text>
@@ -150,6 +205,17 @@ export default function PeopleScreen() {
           <Text style={styles.plus}>+</Text>
         </TouchableOpacity>
       </View>
+      <SegmentTabs
+        tall
+        label={t(language, "people.segments")}
+        tabs={(["chats", "calls", "groups"] as const).map((key) => ({
+          key,
+          label: t(language, `people.seg.${key}`),
+          ...(badges[key] > 0 ? { badge: String(badges[key]) } : {}),
+          selected: segment === key,
+          onPress: () => setSegment(key),
+        }))}
+      />
       <View style={styles.search}>
         <Text style={styles.searchIcon}>⌕</Text>
         <TextInput
@@ -190,15 +256,17 @@ export default function PeopleScreen() {
             onPress={() => router.push("/collab")}
           />
         )}
-        {empty === undefined && nothing && query.trim() !== "" && (
+        {empty === undefined && segment !== "calls" && nothing && query.trim() !== "" && (
           <Text style={styles.note}>{t(language, "people.noMatch", { query: query.trim() })}</Text>
         )}
-        {empty === undefined && signedIn === undefined && nothing && query.trim() === "" && (
-          <Text style={styles.note}>{t(language, "people.loading")}</Text>
-        )}
+        {empty === undefined &&
+          segment !== "calls" &&
+          signedIn === undefined &&
+          nothing &&
+          query.trim() === "" && <Text style={styles.note}>{t(language, "people.loading")}</Text>}
 
-        {sections.direct.length > 0 && <Label text={t(language, "people.direct")} />}
-        {sections.direct.map((row) => (
+        {shown.direct.length > 0 && <Label text={t(language, "people.direct")} />}
+        {shown.direct.map((row) => (
           <TouchableOpacity
             key={row.login}
             style={styles.row}
@@ -211,15 +279,19 @@ export default function PeopleScreen() {
                 {row.name ?? `@${row.displayLogin}`}
               </Text>
               <Text style={styles.rowSub} numberOfLines={1}>
-                {directLine(row, language)}
+                {directLine(
+                  row,
+                  language,
+                  liveContactStatus(status.contacts[row.login.toLowerCase()], now),
+                )}
               </Text>
             </View>
             <Trailing unread={row.unread} at={row.last?.at} />
           </TouchableOpacity>
         ))}
 
-        {sections.groups.length > 0 && <Label text={t(language, "people.groups")} />}
-        {sections.groups.map((row) => (
+        {shown.groups.length > 0 && <Label text={t(language, "people.groups")} />}
+        {shown.groups.map((row) => (
           <TouchableOpacity
             key={row.conv}
             style={styles.row}
@@ -250,8 +322,8 @@ export default function PeopleScreen() {
           </TouchableOpacity>
         ))}
 
-        {sections.rooms.length > 0 && <Label text={t(language, "people.rooms")} />}
-        {sections.rooms.map((row) => (
+        {shown.rooms.length > 0 && <Label text={t(language, "people.rooms")} />}
+        {shown.rooms.map((row) => (
           <TouchableOpacity
             key={`${row.projectKey}:${row.host ?? ""}:${row.roomId}`}
             style={styles.row}
@@ -278,6 +350,24 @@ export default function PeopleScreen() {
           </TouchableOpacity>
         ))}
 
+        {segment === "calls" && (
+          <CallsList
+            language={language}
+            now={now}
+            phase={inbox.phase}
+            rows={calls.filter(
+              (r) =>
+                query.trim() === "" ||
+                `${r.peer} ${r.name ?? ""}`.toLowerCase().includes(query.trim().toLowerCase()),
+            )}
+            onCall={(login, kind) =>
+              router.push({ pathname: "/call", params: { to: login, kind } })
+            }
+            onOpenAll={() => router.push("/call")}
+            onRetry={() => inbox.refresh()}
+          />
+        )}
+
         {collabView.requests.length > 0 && (
           <TouchableOpacity
             style={styles.requests}
@@ -295,14 +385,122 @@ export default function PeopleScreen() {
           </TouchableOpacity>
         )}
       </ScrollView>
+      <StatusSheet visible={statusOpen} login={self ?? ""} onClose={() => setStatusOpen(false)} />
     </View>
   );
 }
 
-function directLine(row: DirectRow, language: Language): string {
+function CallsList(props: {
+  language: Language;
+  now: number;
+  phase: "loading" | "ready" | "error";
+  rows: ReturnType<typeof callListRows>;
+  onCall(login: string, kind: "audio" | "video"): void;
+  onOpenAll(): void;
+  onRetry(): void;
+}) {
+  const { language } = props;
+  return (
+    <View>
+      <TouchableOpacity
+        style={styles.callsOpen}
+        accessibilityRole="button"
+        onPress={props.onOpenAll}
+      >
+        <Text style={styles.callsOpenText}>{t(language, "people.callsOpen")}</Text>
+      </TouchableOpacity>
+      {props.phase === "loading" && props.rows.length === 0 && (
+        <Text style={styles.note} accessibilityLiveRegion="polite">
+          {t(language, "people.callsLoading")}
+        </Text>
+      )}
+      {props.phase === "error" && props.rows.length === 0 && (
+        <View style={styles.empty}>
+          <Text style={styles.emptyText}>{t(language, "people.callsFailed")}</Text>
+          <TouchableOpacity
+            style={styles.emptyButton}
+            accessibilityRole="button"
+            onPress={props.onRetry}
+          >
+            <Text style={styles.emptyButtonText}>{t(language, "common.retry")}</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+      {props.phase === "ready" && props.rows.length === 0 && (
+        <Text style={styles.note}>{t(language, "people.callsEmpty")}</Text>
+      )}
+      {props.rows.map((r) => {
+        const who = r.name ?? `@${r.peer}`;
+        const kindText = t(language, r.kind === "video" ? "people.video" : "people.voice");
+        return (
+          <View key={r.key} style={styles.row}>
+            <Avatar login={r.peer} name={r.name} />
+            <View style={styles.rowBody}>
+              <Text
+                style={[styles.rowTitle, r.missed && styles.missed]}
+                numberOfLines={1}
+                accessibilityLabel={`${who}, ${t(language, END_KEY[r.outcome])}`}
+              >
+                {who}
+              </Text>
+              <Text style={styles.rowSub} numberOfLines={1}>
+                {`${t(language, r.direction === "in" ? "people.incoming" : "people.outgoing")} · ${kindText} · ${dayTime(r.at, props.now, language)} · ${t(language, END_KEY[r.outcome])}`}
+              </Text>
+              {r.missed && r.inbox !== "none" && (
+                <Text style={styles.rowHint}>
+                  {t(
+                    language,
+                    r.inbox === "in-inbox"
+                      ? "people.inInbox"
+                      : r.inbox === "dismissed"
+                        ? "people.dismissedInbox"
+                        : "people.olderInbox",
+                  )}
+                </Text>
+              )}
+            </View>
+            <TouchableOpacity
+              style={styles.callBtn}
+              accessibilityRole="button"
+              accessibilityLabel={t(language, "people.callBack", { name: who })}
+              onPress={() => props.onCall(r.peer, "audio")}
+            >
+              <Text style={styles.callBtnText}>☎</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.callBtn}
+              accessibilityRole="button"
+              accessibilityLabel={t(language, "people.videoBack", { name: who })}
+              onPress={() => props.onCall(r.peer, "video")}
+            >
+              <Text style={styles.callBtnText}>▶</Text>
+            </TouchableOpacity>
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
+function directLine(row: DirectRow, language: Language, custom?: ContactStatus): string {
   if (row.pending) return t(language, "people.pending");
   if (row.last !== undefined)
     return row.last.mine ? t(language, "people.you", { text: row.last.text }) : row.last.text;
+  if (custom !== undefined && (custom.message !== undefined || custom.status !== "available")) {
+    // statuses.html: "Busy · In a meeting until 15:00".
+    const label = custom.status === "available" ? "" : t(language, STATUS_LABEL[custom.status]);
+    const message =
+      custom.message === undefined
+        ? ""
+        : `${custom.message.emoji ?? ""} ${custom.message.text}`.trim();
+    const until =
+      custom.until === undefined
+        ? ""
+        : t(language, "status.untilTime", { time: hhmm(custom.until) });
+    return [label, [message, until].filter((x) => x !== "").join(" ")]
+      .filter((x) => x !== "")
+      .join(" · ");
+  }
   const presence = t(language, row.online ? "people.online" : "people.offline");
   return row.projects.length > 0 ? `${presence} · ${row.projects.join(", ")}` : presence;
 }
@@ -355,7 +553,7 @@ const styles = StyleSheet.create({
     fontWeight: theme.font.weight.bold,
   },
   iconButton: {
-    height: 44,
+    minHeight: 48,
     borderRadius: 12,
     backgroundColor: theme.colors.surfaceAlt,
     paddingHorizontal: 14,
@@ -377,9 +575,37 @@ const styles = StyleSheet.create({
     lineHeight: 18,
     paddingHorizontal: 4,
   },
+  me: { width: 48, height: 48, alignItems: "center", justifyContent: "center" },
+  meDot: {
+    position: "absolute",
+    end: 2,
+    bottom: 2,
+    width: 14,
+    height: 14,
+    borderRadius: 7,
+    borderWidth: 2,
+    borderColor: theme.colors.ground,
+  },
+  missed: { color: theme.colors.dangerText },
+  rowHint: { color: theme.colors.textDim, fontFamily: theme.font.body, fontSize: 12 },
+  callsOpen: {
+    minHeight: 48,
+    justifyContent: "center",
+    paddingHorizontal: 16,
+  },
+  callsOpenText: { color: theme.colors.accentText, fontFamily: theme.font.semibold, fontSize: 14 },
+  callBtn: {
+    width: 48,
+    height: 48,
+    borderRadius: 12,
+    backgroundColor: theme.colors.surfaceAlt,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  callBtnText: { color: theme.colors.text, fontSize: 18 },
   iconSquare: {
-    width: 44,
-    height: 44,
+    width: 48,
+    height: 48,
     borderRadius: 12,
     backgroundColor: theme.colors.surfaceAlt,
     alignItems: "center",

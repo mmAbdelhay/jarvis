@@ -38,6 +38,9 @@ export type PushView = {
   phase: PushPhase;
   laptopEnabled: boolean | undefined;
   registered: boolean;
+  /** Firebase (FCM) is not set up in this build: notifications run locally while the app is
+   *  connected (connected-notifier.ts) instead of through a push. Closed-app push needs it. */
+  connected?: boolean;
   // Rule 3: a `registered:false` register result carries the laptop's own
   // explanation, shown verbatim by the screen — never translated through
   // i18n.ts, same discipline as every other server-text field in this app.
@@ -163,6 +166,7 @@ export function createPushRegistration(deps: PushRegistrationDeps): PushRegistra
       if (!deps.prefs.get().notifications || token === undefined) return;
       setView({
         phase: "on",
+        connected: false,
         laptopEnabled: parsed.laptopEnabled,
         registered: true,
         serverText: undefined,
@@ -191,16 +195,20 @@ export function createPushRegistration(deps: PushRegistrationDeps): PushRegistra
   async function resumeAfterRestart(): Promise<void> {
     const permission = await deps.adapter.getPermission();
     const projectId = deps.adapter.projectId();
-    if (permission !== "granted" || !deps.adapter.isDevice() || projectId === undefined) {
+    if (permission !== "granted") {
       await deps.prefs.set({ notifications: false });
       setView({ phase: "unavailable" });
+      return;
+    }
+    if (!deps.adapter.isDevice() || projectId === undefined) {
+      setView({ phase: "on", connected: true, registered: false });
       return;
     }
     try {
       token = await fetchToken(projectId);
     } catch (error) {
       deps.log(`push: token fetch failed kind=${errorKind(error)}`);
-      setView({ phase: "on", registered: false });
+      setView({ phase: "on", connected: true, registered: false });
       return;
     }
     // Disposed while the fetch above was in flight — nothing left to
@@ -297,14 +305,22 @@ export function createPushRegistration(deps: PushRegistrationDeps): PushRegistra
     })();
   });
 
+  /** No FCM in this build (no google-services.json, an emulator, or a token that cannot be
+   *  fetched): notifications are on, and run locally while the app is connected. */
+  async function enterConnectedMode(): Promise<void> {
+    await deps.prefs.set({ notifications: true });
+    setView({
+      phase: "on",
+      connected: true,
+      registered: false,
+      serverText: undefined,
+      language: undefined,
+      laptopEnabled: undefined,
+    });
+  }
+
   async function enable(): Promise<void> {
     setView({ phase: "requesting" });
-
-    if (!deps.adapter.isDevice() || deps.adapter.projectId() === undefined) {
-      await deps.prefs.set({ notifications: false });
-      setView({ phase: "unavailable" });
-      return;
-    }
 
     let permission: Awaited<ReturnType<NotificationsAdapter["requestPermission"]>>;
     try {
@@ -340,20 +356,17 @@ export function createPushRegistration(deps: PushRegistrationDeps): PushRegistra
     }
 
     const projectId = deps.adapter.projectId();
-    if (projectId === undefined) {
-      // Re-checked: `isDevice()`/`projectId()` above already guarded this,
-      // but nothing rules out it changing across the awaits above.
-      await deps.prefs.set({ notifications: false });
-      setView({ phase: "unavailable" });
+    if (!deps.adapter.isDevice() || projectId === undefined) {
+      await enterConnectedMode();
       return;
     }
 
     try {
       token = await fetchToken(projectId);
     } catch (error) {
+      // Typically "Default FirebaseApp is not initialized": no google-services.json in this build.
       deps.log(`push: token fetch failed kind=${errorKind(error)}`);
-      await deps.prefs.set({ notifications: false });
-      setView({ phase: "unavailable" });
+      await enterConnectedMode();
       return;
     }
 
@@ -364,6 +377,7 @@ export function createPushRegistration(deps: PushRegistrationDeps): PushRegistra
     if (disposed) return;
 
     await deps.prefs.set({ notifications: true });
+    setView({ connected: false });
     await register();
   }
 
@@ -381,6 +395,7 @@ export function createPushRegistration(deps: PushRegistrationDeps): PushRegistra
     // showing next to "off".
     setView({
       phase: "off",
+      connected: false,
       serverText: undefined,
       language: undefined,
       laptopEnabled: undefined,

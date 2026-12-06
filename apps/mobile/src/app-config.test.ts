@@ -235,3 +235,57 @@ describe("app.config.ts: release version", () => {
     expect(config.android?.versionCode).toBe(versionCode);
   });
 });
+
+describe("connected mode (notifications without Firebase)", () => {
+  test("android.permissions carries the typed foreground service, notifications and full-screen calls", () => {
+    for (const permission of [
+      "FOREGROUND_SERVICE",
+      "FOREGROUND_SERVICE_REMOTE_MESSAGING",
+      "POST_NOTIFICATIONS",
+      "USE_FULL_SCREEN_INTENT",
+    ]) {
+      expect(config.android?.permissions).toContain(permission);
+    }
+  });
+
+  test("the module's own manifest declares the service with the remoteMessaging type", () => {
+    const manifest = readFileSync(
+      fileURLToPath(
+        new URL(
+          "../modules/jarvis-connected/android/src/main/AndroidManifest.xml",
+          import.meta.url,
+        ),
+      ),
+      "utf8",
+    );
+    expect(manifest).toMatch(
+      /ConnectedService"[^>]*android:foregroundServiceType="remoteMessaging"/s,
+    );
+    expect(manifest).toContain("android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING");
+    expect(manifest).toContain("android.permission.USE_FULL_SCREEN_INTENT");
+    // Never exported: only this app starts it.
+    expect(manifest).toMatch(/ConnectedService"[^>]*android:exported="false"/s);
+    expect(manifest).toMatch(/CallActionReceiver"[^>]*android:exported="false"/s);
+    // A dataSync service would be cut off after six hours on Android 15.
+    expect(manifest).not.toMatch(/foregroundServiceType="[^"]*dataSync/);
+  });
+
+  test("the native service passes the same type on Android 14", () => {
+    const source = readFileSync(
+      fileURLToPath(
+        new URL(
+          "../modules/jarvis-connected/android/src/main/java/expo/modules/jarvisconnected/ConnectedService.kt",
+          import.meta.url,
+        ),
+      ),
+      "utf8",
+    );
+    expect(source).toContain("FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING");
+    expect(source).toContain("START_NOT_STICKY");
+  });
+
+  test("google-services.json is read only when the file exists", () => {
+    const hasFile = existsSync(fileURLToPath(new URL("../google-services.json", import.meta.url)));
+    expect(config.android?.googleServicesFile !== undefined).toBe(hasFile);
+  });
+});

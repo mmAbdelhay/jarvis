@@ -1,4 +1,5 @@
-import { Modal, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { DirModal } from "@/components/DirModal";
 import { FileList } from "@/components/FileList";
 import { t, type Language } from "@/lib/i18n";
 import type { RpcClient } from "@/lib/rpc-client";
@@ -19,7 +20,12 @@ export function FileBrowserSheet(props: {
 }) {
   const { language } = props;
   return (
-    <Modal transparent animationType="slide" visible={props.visible} onRequestClose={props.onClose}>
+    <DirModal
+      transparent
+      animationType="slide"
+      visible={props.visible}
+      onRequestClose={props.onClose}
+    >
       <View style={styles.backdrop}>
         <View style={styles.sheet}>
           <View style={styles.grabber} />
@@ -47,7 +53,7 @@ export function FileBrowserSheet(props: {
           </ScrollView>
         </View>
       </View>
-    </Modal>
+    </DirModal>
   );
 }
 

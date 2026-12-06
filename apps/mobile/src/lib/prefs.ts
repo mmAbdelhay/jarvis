@@ -48,6 +48,13 @@ export type Prefs = {
   // page load needs a passkey or the password (web-device-auth.ts).
   // The native app ignores it.
   keepSignedIn: boolean;
+  // Connected mode (notifications without Firebase): keep the bridge alive in the background
+  // with a quiet "Jarvis is connected" notification (Android foreground service). On by
+  // default; Settings turns it off. Only an explicit `false` is stored: absent reads as on.
+  keepConnected?: false;
+  // "Show message previews in notifications": off shows "@login sent you a message". Same
+  // storage rule: only `false` is stored.
+  notificationPreviews?: false;
   // Wide Changes: the diff's layout. Absent until the viewer picks one
   // (read as "unified"); anything but a known value is dropped.
   changesDiffMode?: DiffMode;
@@ -193,12 +200,17 @@ export async function loadPrefs(store: PrefsStore, localeTag: string): Promise<P
     : DEFAULT_IDLE_LOCK_MINUTES;
   const refreshTokenStored = raw.refreshTokenStored === true;
   const keepSignedIn = raw.keepSignedIn === true;
+  const keepConnected = raw.keepConnected === false ? { keepConnected: false as const } : {};
+  const notificationPreviews =
+    raw.notificationPreviews === false ? { notificationPreviews: false as const } : {};
   const changesDiffMode = isDiffMode(raw.changesDiffMode)
     ? { changesDiffMode: raw.changesDiffMode }
     : {};
 
   return {
     ...changesDiffMode,
+    ...keepConnected,
+    ...notificationPreviews,
     language,
     speakReplies,
     notifications,

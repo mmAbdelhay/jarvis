@@ -215,30 +215,41 @@ describe("createPushRegistration: syncIfOpen", () => {
 });
 
 describe("createPushRegistration: setEnabled(true)", () => {
-  test(
-    "unavailable on a simulator/emulator (!isDevice) — requestPermission never called " +
-      "[bite-proof: request anyway]",
-    async () => {
-      const { deps, fakeAdapter, fakePrefs } = baseDeps({});
-      fakeAdapter.isDevice = vi.fn(() => false);
-      const reg = createPushRegistration(deps);
+  // Connected mode: with no FCM the switch no longer snaps back with "not available".
+  test("on a simulator/emulator (!isDevice) the switch turns on in connected mode", async () => {
+    const { deps, fakeAdapter, fakePrefs } = baseDeps({});
+    fakeAdapter.isDevice = vi.fn(() => false);
+    const reg = createPushRegistration(deps);
 
-      await reg.setEnabled(true);
+    await reg.setEnabled(true);
 
-      expect(reg.get().phase).toBe("unavailable");
-      expect(fakeAdapter.requestPermission).not.toHaveBeenCalled();
-      expect(fakePrefs.current().notifications).toBe(false);
-    },
-  );
+    expect(reg.get()).toMatchObject({ phase: "on", connected: true, registered: false });
+    expect(fakeAdapter.requestPermission).toHaveBeenCalled();
+    expect(fakeAdapter.getExpoPushToken).not.toHaveBeenCalled();
+    expect(fakePrefs.current().notifications).toBe(true);
+  });
 
-  test("unavailable when projectId() is undefined", async () => {
-    const { deps, fakeAdapter } = baseDeps();
+  test("with no EAS project id the switch turns on in connected mode", async () => {
+    const { deps, fakeAdapter, fakePrefs } = baseDeps();
     fakeAdapter.projectId = vi.fn(() => undefined);
     const reg = createPushRegistration(deps);
 
     await reg.setEnabled(true);
 
-    expect(reg.get().phase).toBe("unavailable");
+    expect(reg.get()).toMatchObject({ phase: "on", connected: true });
+    expect(fakePrefs.current().notifications).toBe(true);
+  });
+
+  test("a refused permission still ends denied, never connected mode", async () => {
+    const { deps, fakeAdapter, fakePrefs } = baseDeps();
+    fakeAdapter.projectId = vi.fn(() => undefined);
+    fakeAdapter.requestPermission = vi.fn(async (): Promise<PushPermission> => "denied");
+    const reg = createPushRegistration(deps);
+
+    await reg.setEnabled(true);
+
+    expect(reg.get().phase).toBe("denied");
+    expect(fakePrefs.current().notifications).toBe(false);
   });
 
   test("denied permission -> phase denied, prefs false, no token fetch", async () => {
@@ -452,7 +463,7 @@ describe("createPushRegistration: setEnabled(true)", () => {
     expect(fakeAdapter.ensureAndroidChannel).not.toHaveBeenCalled();
   });
 
-  test("a getExpoPushToken throw -> unavailable, prefs false, logs only the error's kind", async () => {
+  test("a getExpoPushToken throw (no Firebase) -> connected mode, logs only the error's kind", async () => {
     const { deps, fakeAdapter, fakePrefs, logs } = baseDeps();
     fakeAdapter.getExpoPushToken = vi.fn(async () => {
       throw new TypeError("some very specific secret-shaped message");
@@ -461,8 +472,8 @@ describe("createPushRegistration: setEnabled(true)", () => {
 
     await reg.setEnabled(true);
 
-    expect(reg.get().phase).toBe("unavailable");
-    expect(fakePrefs.current().notifications).toBe(false);
+    expect(reg.get()).toMatchObject({ phase: "on", connected: true, registered: false });
+    expect(fakePrefs.current().notifications).toBe(true);
     const joined = logs.join("\n");
     expect(joined).toContain("TypeError");
     expect(joined).not.toContain("secret-shaped message");
@@ -515,7 +526,7 @@ describe("createPushRegistration: restart resume (fix round 1, I3 ruling)", () =
     expect(fakePrefs.current().notifications).toBe(false);
   });
 
-  test("granted but !isDevice() -> unavailable, no token fetch", async () => {
+  test("granted but !isDevice() -> connected mode, no token fetch", async () => {
     const { deps, fakeClient, fakeAdapter, fakePrefs } = baseDeps();
     await fakePrefs.prefs.set({ notifications: true, pushRegistered: true });
     fakeAdapter.getPermission = vi.fn(async (): Promise<PushPermission> => "granted");
@@ -526,8 +537,8 @@ describe("createPushRegistration: restart resume (fix round 1, I3 ruling)", () =
     await flush();
 
     expect(fakeAdapter.getExpoPushToken).not.toHaveBeenCalled();
-    expect(reg.get().phase).toBe("unavailable");
-    expect(fakePrefs.current().notifications).toBe(false);
+    expect(reg.get()).toMatchObject({ phase: "on", connected: true });
+    expect(fakePrefs.current().notifications).toBe(true);
   });
 
   test("a getExpoPushToken throw during restart resume keeps consent and logs only the error's kind", async () => {

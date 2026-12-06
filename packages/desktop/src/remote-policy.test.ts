@@ -390,6 +390,14 @@ describe("remote policy", () => {
     }
   });
 
+  // Statuses (beta 2 phone): the phone reads and sets the owner's status; the idle report stays
+  // the laptop app's own.
+  it("makes status:get and status:set remote, status:activity desktop-only", () => {
+    expect(isRemoteAllowed("status:get")).toBe(true);
+    expect(isRemoteAllowed("status:set")).toBe(true);
+    expect(isRemoteAllowed("status:activity")).toBe(false);
+  });
+
   it("keeps brain:confirm on the laptop: a phone never confirms a brain action (I2)", () => {
     expect(CHANNEL_POLICY["brain:confirm"]).toBe("desktop-only");
     expect(isRemoteAllowed("brain:confirm")).toBe(false);
@@ -431,6 +439,8 @@ describe("remote policy", () => {
     ["call:decline", "always"],
     ["call:hangup", "always"],
     ["call:setDnd", "always"],
+    ["status:get", "never"],
+    ["status:set", "always"],
     ["call:signal", "first-per-key"],
     ["call:state", "first-per-key"],
   ])("audits %s as %s", (channel, expected) => {

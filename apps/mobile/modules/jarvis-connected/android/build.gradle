@@ -1,0 +1,17 @@
+// Same SDK 57 module shape as modules/pinned-socket: expo-module-gradle-plugin supplies
+// compileSdk/minSdk/Kotlin and the Expo core dependencies.
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'expo.modules.jarvisconnected'
+version = '1.0.0'
+
+android {
+  namespace "expo.modules.jarvisconnected"
+  defaultConfig {
+    versionCode 1
+    versionName "1.0.0"
+  }
+}

@@ -58,7 +58,9 @@ const { version, versionCode } = appVersion(
 );
 // Rule: `android.googleServicesFile` only if the file actually exists —
 // a checkout without Firebase credentials must still produce a valid
-// config instead of failing prebuild on a missing path.
+// config instead of failing prebuild on a missing path. With the file (see
+// docs/guide/phone-notifications.md) closed-app push works through Expo; without it the app
+// runs connected mode (notifications while connected, a foreground service in the background).
 const GOOGLE_SERVICES_FILE = "./google-services.json";
 const HAS_GOOGLE_SERVICES = existsSync(join(HERE, "google-services.json"));
 // B2 Task 4: `collab.iosScreenShare` — the iOS ReplayKit screen-share
@@ -124,8 +126,21 @@ const config: ExpoConfig = {
       foregroundImage: "./assets/adaptive-icon.png",
       backgroundColor: "#0B0D12",
     },
-    // VIBRATE: the chat's long-press and record taps.
-    permissions: ["CAMERA", "RECORD_AUDIO", "REQUEST_INSTALL_PACKAGES", "VIBRATE"],
+    permissions: [
+      "CAMERA",
+      "RECORD_AUDIO",
+      "REQUEST_INSTALL_PACKAGES",
+      // The chat's long-press and record taps, and the light tap on selections (src/lib/haptics.ts).
+      "VIBRATE",
+      // Connected mode (notifications without Firebase; modules/jarvis-connected): a typed
+      // foreground service keeps the bridge alive in the background (Android 14 needs the
+      // type's own permission: remoteMessaging has no 6-hour limit, unlike dataSync), the
+      // notifications themselves (Android 13+), and incoming calls ringing over the lock screen.
+      "FOREGROUND_SERVICE",
+      "FOREGROUND_SERVICE_REMOTE_MESSAGING",
+      "POST_NOTIFICATIONS",
+      "USE_FULL_SCREEN_INTENT",
+    ],
     // The react-native-webrtc plugin adds "draw over other apps"; calls never use it.
     blockedPermissions: ["android.permission.SYSTEM_ALERT_WINDOW"],
     ...(HAS_GOOGLE_SERVICES ? { googleServicesFile: GOOGLE_SERVICES_FILE } : {}),

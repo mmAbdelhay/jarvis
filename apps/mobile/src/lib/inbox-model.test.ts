@@ -9,6 +9,7 @@ import {
   inboxItems,
   isGitPath,
   isRefusedEdit,
+  missedCallState,
   missedKey,
 } from "./inbox-model";
 import type { WorkCard } from "./work-store";
@@ -144,6 +145,42 @@ describe("inboxItems", () => {
       "c:declined-in",
     ]);
     expect(items.find((i) => i.key === "w:g")).toMatchObject({ kind: "edit", refused: true });
+  });
+});
+
+describe("missedCallState (Inbox and Calls list agree)", () => {
+  const DAY = 86_400_000;
+  const row = (over: Partial<CallHistoryRow> = {}): CallHistoryRow => ({
+    ...call("missed"),
+    ...over,
+  });
+  it("an undismissed missed call inside seven days is an Inbox card", () => {
+    expect(missedCallState(row({ startedAt: 10 * DAY }), [], 12 * DAY)).toBe("in-inbox");
+  });
+  it("a dismissed one stays in the history but not the Inbox (the 3 Dec device-test case)", () => {
+    expect(missedCallState(row({ startedAt: 10 * DAY }), ["alice:missed-in"], 12 * DAY)).toBe(
+      "dismissed",
+    );
+  });
+  it("older than the laptop's seven-day window is history only", () => {
+    expect(missedCallState(row({ startedAt: 1 * DAY }), [], 12 * DAY)).toBe("old");
+  });
+  it("outgoing and answered calls are not Inbox material", () => {
+    expect(missedCallState(row({ direction: "out" }), [], 5)).toBe("none");
+    expect(missedCallState(row({ outcome: "completed" }), [], 5)).toBe("none");
+  });
+  it("inboxItems lists exactly the in-inbox rows, newest first, at most ten", () => {
+    const rows = Array.from({ length: 12 }, (_, i) =>
+      row({ call: `c${i}`, startedAt: 100 + i, endedAt: 105 + i }),
+    );
+    const items = inboxItems({ requests: [], cards: [], invitations: [], history: rows }, 200);
+    expect(items).toHaveLength(10);
+    expect(items[0]?.key).toBe("c:c11");
+  });
+  it("a missed call past the window is not listed, even though Calls still shows it", () => {
+    const old = row({ call: "old", startedAt: 0 });
+    const items = inboxItems({ requests: [], cards: [], invitations: [], history: [old] }, 8 * DAY);
+    expect(items).toEqual([]);
   });
 });
 

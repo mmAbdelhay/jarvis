@@ -1,7 +1,6 @@
 import { useState } from "react";
 import {
   KeyboardAvoidingView,
-  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -11,6 +10,7 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
+import { DirModal } from "@/components/DirModal";
 import type { ChangesState, ChangesStore } from "@/lib/changes-store";
 import { type Language, t } from "@/lib/i18n";
 import { theme } from "@/lib/theme";
@@ -30,7 +30,12 @@ export function BranchSheet(props: {
   const branches = state.branches;
   const blankName = newBranch.trim() === "";
   return (
-    <Modal transparent animationType="slide" visible={props.visible} onRequestClose={props.onClose}>
+    <DirModal
+      transparent
+      animationType="slide"
+      visible={props.visible}
+      onRequestClose={props.onClose}
+    >
       <KeyboardAvoidingView
         style={styles.fill}
         behavior={Platform.OS === "ios" ? "padding" : undefined}
@@ -106,7 +111,7 @@ export function BranchSheet(props: {
           </Pressable>
         </Pressable>
       </KeyboardAvoidingView>
-    </Modal>
+    </DirModal>
   );
 }
 

@@ -9,6 +9,9 @@ three ways a pairing can be reached. [Your machines on Tailscale](#your-machines
 another computer or phone; see [The browser client](#the-browser-client) at
 the end.
 
+Notifications on the phone, with or without Firebase, are covered in
+[Phone notifications](phone-notifications.md).
+
 ## Three paths to a pairing
 
 Which trust mode a pairing uses — and whether the Editor, Database and

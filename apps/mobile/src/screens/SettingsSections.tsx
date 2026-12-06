@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { connectedService } from "@/lib/connected-service";
 import { LaptopSettingsSection } from "./LaptopSettingsSection";
 import { UpdatesSection } from "./UpdatesSection";
 import { Linking, Platform, StyleSheet, Switch, Text, TouchableOpacity, View } from "react-native";
@@ -103,17 +104,6 @@ export function SettingsSections(props: Props): React.JSX.Element {
               <Text style={styles.langButtonText}>{t(props.language, "settings.language.ar")}</Text>
             </TouchableOpacity>
           </View>
-          {props.view.restartRequired && props.view.language !== undefined && (
-            <Text style={styles.notice}>
-              {t(props.language, "settings.restartToApply", {
-                app: t(props.language, "app.title"),
-                language: t(
-                  props.language,
-                  props.view.language === "ar" ? "settings.language.ar" : "settings.language.en",
-                ),
-              })}
-            </Text>
-          )}
         </View>
       )}
 
@@ -156,6 +146,54 @@ export function SettingsSections(props: Props): React.JSX.Element {
               {notificationsText}
             </Text>
           )}
+          {props.view.notifications.phase === "on" &&
+            props.view.notifications.connected === true && (
+              <>
+                <Text style={styles.cardLine}>
+                  {t(props.language, "settings.notifications.noPush")}
+                </Text>
+                {Platform.OS === "android" && (
+                  <View style={styles.switchRow}>
+                    <Text style={styles.switchHint}>
+                      {t(props.language, "settings.keepConnected")}
+                    </Text>
+                    <Switch
+                      value={props.view.keepConnected}
+                      accessibilityLabel={t(props.language, "settings.keepConnected")}
+                      onValueChange={(on) => void props.store.setKeepConnected(on)}
+                    />
+                  </View>
+                )}
+                {Platform.OS === "android" &&
+                  connectedService.available() &&
+                  !connectedService.canFullScreen() && (
+                    <>
+                      <Text style={styles.cardLine}>
+                        {t(props.language, "settings.fullScreenCalls")}
+                      </Text>
+                      <TouchableOpacity
+                        style={styles.button}
+                        accessibilityRole="button"
+                        onPress={() => connectedService.openFullScreenSettings()}
+                      >
+                        <Text style={styles.buttonText}>
+                          {t(props.language, "settings.fullScreenCallsOpen")}
+                        </Text>
+                      </TouchableOpacity>
+                    </>
+                  )}
+                <View style={styles.switchRow}>
+                  <Text style={styles.switchHint}>
+                    {t(props.language, "settings.notificationPreviews")}
+                  </Text>
+                  <Switch
+                    value={props.view.notificationPreviews}
+                    accessibilityLabel={t(props.language, "settings.notificationPreviews")}
+                    onValueChange={(on) => void props.store.setNotificationPreviews(on)}
+                  />
+                </View>
+              </>
+            )}
           {props.view.hasOtherMachines && (
             <Text style={styles.cardLine}>{t(props.language, "settings.pushOtherMachines")}</Text>
           )}

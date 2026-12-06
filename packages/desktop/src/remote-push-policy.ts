@@ -152,8 +152,8 @@ export const REMOTE_PUSH_POLICY: {
   // Calls (B2): ring, pair, SDP/ICE relay and the end. Every one must arrive in order; a
   // "latest" slot would drop an ICE candidate or an offer.
   "call:event": { kind: "reliable" },
-  // Presence statuses (beta 2): this window's own (a phone has no status UI yet).
-  "status:update": "desktop-only",
+  // Presence statuses (beta 2): the whole snapshot each time (mine + contacts), newest wins.
+  "status:update": { kind: "latest" },
   // People chat (B1): `{conv}` or `{list:true}`, a refetch hint; every one must arrive.
   "chat:update": { kind: "reliable" },
   // Beta 2: "@x is typing" in a conversation; a repeat every few seconds, so only the newest
