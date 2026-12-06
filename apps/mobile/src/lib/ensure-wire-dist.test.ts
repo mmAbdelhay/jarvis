@@ -1,9 +1,5 @@
-import { createRequire } from "node:module";
 import { describe, expect, it } from "vitest";
-
-const { wireDistStale } = createRequire(import.meta.url)("../../scripts/ensure-wire-dist.cjs") as {
-  wireDistStale(dist: number | undefined, src: number[]): boolean;
-};
+import { wireDistStale } from "../../scripts/ensure-wire-dist.cjs";
 
 describe("wireDistStale", () => {
   it("a missing dist is stale", () => expect(wireDistStale(undefined, [1])).toBe(true));

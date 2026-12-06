@@ -45,7 +45,7 @@ function ensureWireDist(repoRoot, run = execFileSync) {
     );
     return true;
   } catch (e) {
-    console.warn(`ensure-wire-dist: could not rebuild packages/wire (${e && e.message})`);
+    console.warn(`ensure-wire-dist: could not rebuild packages/wire (${e?.message})`);
     return false;
   }
 }
