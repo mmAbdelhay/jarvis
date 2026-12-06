@@ -861,7 +861,7 @@ describe("collab-files: recorded clips (beta 2)", () => {
       a.files.offerBytes({ conv, name: "big.bin", bytes: Buffer.alloc(FILE_MAX_BYTES + 1) }),
     ).rejects.toThrow();
     await expect(
-      a.files.offerBytes({ conv: "d" + "x".repeat(21), name: "a", bytes: Buffer.from("x") }),
+      a.files.offerBytes({ conv: `d${"x".repeat(21)}`, name: "a", bytes: Buffer.from("x") }),
     ).rejects.toThrow();
   });
 

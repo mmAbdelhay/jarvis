@@ -89,6 +89,8 @@ export function Composer(props: ComposerProps) {
   const reduce = useReduceMotion();
   const [fmtOn, setFmtOn] = useState(false);
   const [sel, setSel] = useState({ start: 0, end: 0 });
+  // The selection is only forced after a toolbar edit; while typing the input owns it.
+  const [forced, setForced] = useState<{ start: number; end: number } | undefined>();
   const [plus, setPlus] = useState(false);
   const [sendMenu, setSendMenu] = useState(false);
   const [emoji, setEmoji] = useState(false);
@@ -201,6 +203,7 @@ export function Composer(props: ComposerProps) {
 
   // ---- text handling ----
   const change = (v: string) => {
+    setForced(undefined);
     props.setDraft(v);
     const now = Date.now();
     if (v !== "" && now - typedAt.current > 3000) {
@@ -212,11 +215,13 @@ export function Composer(props: ComposerProps) {
     const e = applyFormat(props.draft, sel.start, sel.end, f);
     props.setDraft(e.value);
     setSel({ start: e.start, end: e.end });
+    setForced({ start: e.start, end: e.end });
   };
   const insert = (text: string) => {
     const e = insertText(props.draft, sel.start, sel.end, text);
     props.setDraft(e.value);
     setSel({ start: e.start, end: e.end });
+    setForced({ start: e.start, end: e.end });
   };
 
   const q = agentMentionQuery(props.draft);
@@ -448,8 +453,11 @@ export function Composer(props: ComposerProps) {
             style={styles.input}
             value={props.draft}
             onChangeText={change}
-            selection={sel}
-            onSelectionChange={(e) => setSel(e.nativeEvent.selection)}
+            {...(forced === undefined ? {} : { selection: forced })}
+            onSelectionChange={(e) => {
+              setSel(e.nativeEvent.selection);
+              if (forced !== undefined) setForced(undefined);
+            }}
             placeholder={props.placeholder}
             placeholderTextColor={theme.colors.textMuted}
             accessibilityLabel={t(language, "chat.composer.input")}

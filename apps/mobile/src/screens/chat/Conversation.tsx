@@ -678,7 +678,12 @@ export function Conversation(
           )}
 
           {open !== undefined && (
-            <View style={props.wide || keyboardHeight > 0 ? undefined : { paddingBottom: 0 }}>
+            <View
+              style={[
+                styles.composerWrap,
+                { paddingBottom: props.wide || keyboardHeight > 0 ? 0 : insets.bottom },
+              ]}
+            >
               <Composer
                 language={language}
                 draft={draft}
@@ -815,6 +820,7 @@ function orphanTransfers(
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: theme.colors.ground },
   list: { flex: 1 },
+  composerWrap: { backgroundColor: theme.colors.surfaceDim },
   feed: { paddingHorizontal: 12, paddingVertical: 10, flexGrow: 1, justifyContent: "flex-end" },
   threadHeader: {
     flexDirection: "row",

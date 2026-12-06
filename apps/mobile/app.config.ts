@@ -153,8 +153,10 @@ const config: ExpoConfig = {
     [
       "expo-image-picker",
       {
-        photosPermission: "Jarvis attaches the photos you pick to your message to Claude.",
-        cameraPermission: "Jarvis attaches the photo you take to your message to Claude.",
+        photosPermission:
+          "Jarvis attaches the photos you pick to your message to Claude or to a chat.",
+        cameraPermission:
+          "Jarvis attaches the photo you take to your message to Claude or to a chat.",
       },
     ],
     [
