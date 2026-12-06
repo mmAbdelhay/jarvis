@@ -11,6 +11,7 @@ import {
   browserBackgroundEngine,
   createBackgroundController,
 } from "./call-background.js";
+import { crossfade, inboundBytes, type LegWatch, watchLeg } from "./call-leg-swap.js";
 import { type CallExtras, createCallExtras } from "./call-extras.js";
 import { type Captions, createCaptions } from "./call-captions.js";
 import {
@@ -150,6 +151,9 @@ type Peer = {
    *  frames, and Chromium holds such an element short of playing — the voice with it. */
   audio: HTMLAudioElement;
   failed: boolean;
+  /** A replacement leg (a handoff): runs when it takes over from the old one. */
+  promote?: () => void;
+  watch?: LegWatch;
   /** We closed it ourselves: its "closed" state is not news for the daemon. */
   closing: boolean;
 };
@@ -775,6 +779,7 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
 
   function teardown(): void {
     stopHeartbeat();
+    for (const login of [...staging.keys()]) dropStaged(login);
     for (const p of peers.values()) closePeer(p);
     peers.clear();
     stopStream(local);
@@ -809,18 +814,52 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
     void api.callHangup({ call }).catch(noop);
   }
 
-  function closePeer(p: Peer): void {
+  /**
+   * Make-before-break: a replacement leg for a person (their other device took the call over) is
+   * built beside the old one, here, and only takes its place once media flows (call-leg-swap.ts).
+   */
+  const staging = new Map<string, Peer>();
+
+  function dropStaged(login: string): void {
+    const s = staging.get(login);
+    if (s === undefined) return;
+    staging.delete(login);
+    s.watch?.stop();
+    closePeer(s, true);
+  }
+
+  function closePeer(p: Peer, keepShared = false): void {
     p.closing = true;
+    p.watch?.stop();
     try {
       p.pc.close();
     } catch {
       // Already closed.
     }
-    extras.detach(p.with);
+    if (!keepShared) extras.detach(p.with);
     p.video.srcObject = null;
     p.audio.srcObject = null;
     p.audio.remove();
-    if (watchers.has(p.with)) unwatch(p.with);
+    if (!keepShared && watchers.has(p.with)) unwatch(p.with);
+  }
+
+  /** The staged leg flows: cross-fade the voices, switch the picture, close the old leg. */
+  function promoteStaged(p: Peer): void {
+    if (staging.get(p.with) !== p) return;
+    staging.delete(p.with);
+    const old = peers.get(p.with);
+    peers.set(p.with, p);
+    p.promote?.();
+    const track = (p.audio.srcObject as MediaStream | null)?.getAudioTracks?.()[0];
+    if (track !== undefined) watchLevel(p.with, track);
+    play(p.video);
+    const finish = (): void => {
+      if (old !== undefined) closePeer(old, true);
+      p.audio.volume = 1;
+    };
+    if (old !== undefined) crossfade(old.audio, p.audio, finish);
+    else finish();
+    render();
   }
 
   function videoSenders(pc: RTCPeerConnection): RTCRtpSender[] {
@@ -861,7 +900,10 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
 
   function onPair(e: Extract<CallEvent, { type: "pair" }>): void {
     const old = peers.get(e.with);
-    if (old !== undefined) closePeer(old);
+    dropStaged(e.with);
+    // A handoff leg replaces a working one without a gap; anything else replaces it at once.
+    const replace = e.handoff === true && old !== undefined && !old.failed;
+    if (old !== undefined && !replace) closePeer(old);
     const pc = deps.createPeer({ iceServers: e.iceServers });
     const video = el("video", "call-video");
     video.autoplay = true;
@@ -885,15 +927,22 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
       failed: false,
       closing: false,
     };
-    peers.set(e.with, p);
+    if (replace) {
+      staging.set(e.with, p);
+      audio.volume = 0;
+    } else peers.set(e.with, p);
+    const holds = (): boolean =>
+      replace ? staging.get(e.with) === p || peers.get(e.with) === p : peers.get(e.with) === p;
     // The extras channel: negotiated with a fixed id on both sides, so it is in the first offer.
     // A peer that does not create it (the phone) leaves it closed, which only silences the extras.
     if (typeof pc.createDataChannel === "function") {
       try {
-        extras.attach(
-          e.with,
-          pc.createDataChannel(EXT_CHANNEL_LABEL, { negotiated: true, id: EXT_CHANNEL_ID }),
-        );
+        const channel = pc.createDataChannel(EXT_CHANNEL_LABEL, {
+          negotiated: true,
+          id: EXT_CHANNEL_ID,
+        });
+        if (replace) p.promote = () => extras.attach(e.with, channel);
+        else extras.attach(e.with, channel);
       } catch {
         // No data channels here: calls work without the extras.
       }
@@ -922,10 +971,18 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
         play(audio);
         if (peers.get(p.with) === p) watchLevel(p.with, ev.track);
       }
+      ev.track.addEventListener?.("unmute", () => p.watch?.unmuted());
     };
     pc.onconnectionstatechange = () => {
       const state = pc.connectionState;
-      if ((state === "failed" || state === "closed") && !p.closing && peers.get(p.with) === p) {
+      // While a replacement leg is being built the old one may die (its device let go): that is
+      // not news for the daemon, the new leg is on its way.
+      if (
+        (state === "failed" || state === "closed") &&
+        !p.closing &&
+        holds() &&
+        !(staging.has(p.with) && staging.get(p.with) !== p)
+      ) {
         // Tell the daemon: it drops this peer from the call (a 1:1 ends).
         signal(p, { type: "state", state });
         failPeer(p);
@@ -935,6 +992,15 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
       }
     };
     setQuality(Math.max(e.peers, peers.size));
+    if (replace) {
+      p.watch = watchLeg(
+        async () => (typeof pc.getStats === "function" ? inboundBytes(await pc.getStats()) : undefined),
+        () => promoteStaged(p),
+        () => {
+          if (staging.get(e.with) === p) dropStaged(e.with);
+        },
+      );
+    }
     if (e.offerer) {
       const streams = local !== undefined ? [local] : [];
       const audio = local?.getAudioTracks()[0];
@@ -971,7 +1037,13 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
   }
 
   function onSignal(e: Extract<CallEvent, { type: "signal" }>): void {
-    const p = peers.get(e.from);
+    const cur = peers.get(e.from);
+    const staged = staging.get(e.from);
+    // Signals of the replacement leg's session go to it; everything else to the live leg.
+    const p =
+      staged !== undefined && (staged.sess === e.sess || (staged.sess === undefined && cur?.sess !== e.sess))
+        ? staged
+        : cur;
     if (p === undefined) return;
     const s = e.signal;
     p.chain = p.chain
@@ -995,6 +1067,7 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
   }
 
   function onUnpair(e: Extract<CallEvent, { type: "unpair" }>): void {
+    dropStaged(e.with);
     const p = peers.get(e.with);
     if (p === undefined) return;
     closePeer(p);

@@ -1766,3 +1766,80 @@ describe("moving a call between my own devices", () => {
     expect(t.api.callMoveRequest).toHaveBeenCalledWith({ call: CALL });
   });
 });
+
+describe("a handed-off remote leg swaps make-before-break", () => {
+  type Statsy = FakePeer & { bytes: number; getStats: () => Promise<unknown[]> };
+  const statsy = (p: FakePeer): Statsy => {
+    const s = p as Statsy;
+    s.bytes = 0;
+    s.getStats = async () => [{ type: "inbound-rtp", bytesReceived: s.bytes }];
+    return s;
+  };
+  const handoffPair = (): CallEvent =>
+    ({ ...(pair(1, "alice", true) as object), handoff: true }) as CallEvent;
+  const advance = async (ms: number) => {
+    await vi.advanceTimersByTimeAsync(ms);
+  };
+
+  afterEach(() => vi.useRealTimers());
+
+  it("keeps the old leg until the new one carries bytes, then cross-fades and closes the old one", async () => {
+    vi.useFakeTimers();
+    const t = await accepted("video");
+    t.emit(pair(1, "alice", true));
+    await flush();
+    const oldPeer = t.peers[0] as FakePeer;
+    t.emit(handoffPair());
+    await flush();
+    const next = statsy(t.peers[1] as FakePeer);
+    expect(t.peers).toHaveLength(2);
+    // Not flowing yet: the old leg is not touched.
+    await advance(1000);
+    expect(oldPeer.closed).toBe(false);
+    next.bytes = 5000;
+    await advance(600);
+    expect(oldPeer.closed).toBe(true);
+    expect(next.closed).toBe(false);
+  });
+
+  it("drops a replacement that never flows and keeps the old leg", async () => {
+    vi.useFakeTimers();
+    const t = await accepted("video");
+    t.emit(pair(1, "alice", true));
+    await flush();
+    const oldPeer = t.peers[0] as FakePeer;
+    t.emit(handoffPair());
+    await flush();
+    statsy(t.peers[1] as FakePeer);
+    await advance(21_000);
+    expect(t.peers[1]?.closed).toBe(true);
+    expect(oldPeer.closed).toBe(false);
+  });
+
+  it("the old leg dying while the new one is built is not reported to the daemon", async () => {
+    vi.useFakeTimers();
+    const t = await accepted("video");
+    t.emit(pair(1, "alice", true));
+    await flush();
+    const oldPeer = t.peers[0] as FakePeer;
+    t.emit(handoffPair());
+    await flush();
+    t.api.callSignal.mockClear();
+    oldPeer.connectionState = "failed";
+    oldPeer.onconnectionstatechange?.();
+    await flush();
+    expect(t.api.callSignal).not.toHaveBeenCalledWith(
+      expect.objectContaining({ payload: expect.objectContaining({ type: "state" }) }),
+    );
+  });
+
+  it("a pair without the handoff flag still replaces the leg at once", async () => {
+    const t = await accepted("video");
+    t.emit(pair(1, "alice", true));
+    await flush();
+    const oldPeer = t.peers[0] as FakePeer;
+    t.emit(pair(1, "alice", true));
+    await flush();
+    expect(oldPeer.closed).toBe(true);
+  });
+});
