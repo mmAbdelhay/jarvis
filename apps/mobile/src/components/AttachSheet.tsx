@@ -1,4 +1,5 @@
-import { Modal, Pressable, StyleSheet, Text, View } from "react-native";
+import { DirModal } from "./DirModal";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import { Icon } from "@/components/Icon";
 import { IconButton } from "@/components/IconButton";
 import type { IconName } from "@/lib/icon-paths";
@@ -24,7 +25,12 @@ export function AttachSheet(props: {
   onClose(): void;
 }) {
   return (
-    <Modal transparent animationType="slide" visible={props.visible} onRequestClose={props.onClose}>
+    <DirModal
+      transparent
+      animationType="slide"
+      visible={props.visible}
+      onRequestClose={props.onClose}
+    >
       <Pressable
         style={styles.backdrop}
         accessibilityLabel={t(props.language, "common.cancel")}
@@ -65,7 +71,7 @@ export function AttachSheet(props: {
           </View>
         </Pressable>
       </Pressable>
-    </Modal>
+    </DirModal>
   );
 }
 

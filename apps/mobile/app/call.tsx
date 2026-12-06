@@ -4,6 +4,7 @@
 // deep link: `?to=<login>&kind=` (a chat's call button) only opens a confirm panel whose
 // Start tap places the call. Leaving the screen hangs up (store.close).
 import Constants from "expo-constants";
+import { callToAccept } from "@/lib/call-accept";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -134,7 +135,7 @@ function CallScreen() {
   const [view, setView] = useState<CallScreenState>(store.get());
   const [refreshing, setRefreshing] = useState(false);
   const router = useRouter();
-  const params = useLocalSearchParams<{ to?: string; kind?: string }>();
+  const params = useLocalSearchParams<{ to?: string; kind?: string; accept?: string }>();
   const [dismissed, setDismissed] = useState<string | undefined>(undefined);
   const [historyFilter, setHistoryFilter] = useState<HistoryFilter>("all");
   const now = useNow();
@@ -147,6 +148,16 @@ function CallScreen() {
   useEffect(() => {
     setSeen((prev) => trackSeen(prev, seenIds === "" ? [] : seenIds.split(","), Date.now()));
   }, [seenIds]);
+
+  // "Accept" from a call notification: answer that call once it rings here, once.
+  const accepted = useRef(new Set<string>());
+  const acceptParam = typeof params.accept === "string" ? params.accept : undefined;
+  useEffect(() => {
+    const id = callToAccept(acceptParam, view.incoming, accepted.current);
+    if (id === undefined) return;
+    accepted.current.add(id);
+    void store.accept(id);
+  }, [acceptParam, view.incoming, store]);
 
   useFocusEffect(
     useCallback(() => {

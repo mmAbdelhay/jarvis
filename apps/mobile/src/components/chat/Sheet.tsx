@@ -1,8 +1,9 @@
+import { DirModal } from "../DirModal";
 // A bottom sheet for the chat: dims the screen, grabber, closes on a backdrop tap or the system
 // back, lifts above the keyboard, respects the bottom inset, and does not slide when the system
 // asks to reduce motion.
 import type { ReactNode } from "react";
-import { Modal, Platform, Pressable, StyleSheet, View } from "react-native";
+import { Platform, Pressable, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { t } from "@/lib/i18n";
 import { useLanguage } from "@/lib/language-context";
@@ -34,7 +35,7 @@ export function Sheet(props: {
       ? keyboard + (Platform.OS === "android" ? insets.bottom : 0) + 12
       : insets.bottom + 12;
   return (
-    <Modal
+    <DirModal
       transparent
       statusBarTranslucent
       navigationBarTranslucent
@@ -57,7 +58,7 @@ export function Sheet(props: {
           {props.children}
         </View>
       </View>
-    </Modal>
+    </DirModal>
   );
 }
 

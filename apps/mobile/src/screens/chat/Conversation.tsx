@@ -52,7 +52,12 @@ import {
 } from "@/lib/chat-model";
 import { CHAT_PICKERS } from "@/lib/chat-pickers";
 import { createChatUploader, type UploadKind, type UploadState } from "@/lib/chat-upload";
-import { conversationName, type ChatMessage, type GifPick } from "@/lib/chat-store";
+import {
+  conversationName,
+  type ChatMessage,
+  type ContactStatusInfo,
+  type GifPick,
+} from "@/lib/chat-store";
 import { chatRows, directPeer } from "@/lib/chat-view";
 import { isOnline } from "@/lib/collab-ui";
 import { dialogs } from "@/lib/dialog";
@@ -62,6 +67,8 @@ import { useLanguage } from "@/lib/language-context";
 import { keyboardAvoidingBehavior, keyboardBottomPadding } from "@/lib/keyboard-offset";
 import { nativeRecordingFiles } from "@/lib/native-recording-files";
 import { theme } from "@/lib/theme";
+import { oooBanner } from "@/lib/status-model";
+import { useContactStatus } from "@/lib/use-status";
 import { useKeyboardHeight } from "@/lib/use-keyboard-height";
 import { useReduceMotion } from "@/lib/use-reduce-motion";
 import { plainText } from "@/lib/chat-markup";
@@ -120,7 +127,19 @@ export function Conversation(
     peer === undefined
       ? undefined
       : collabView.contacts.find((c) => c.login.toLowerCase() === peer.toLowerCase());
-  const peerStatus = peer === undefined ? undefined : view.statuses[peer.toLowerCase()];
+  const liveStatus = useContactStatus(peer);
+  const peerStatus: ContactStatusInfo | undefined =
+    liveStatus === undefined
+      ? peer === undefined
+        ? undefined
+        : view.statuses[peer.toLowerCase()]
+      : {
+          status: liveStatus.status,
+          ...(liveStatus.message?.text ? { text: liveStatus.message.text } : {}),
+          ...(liveStatus.message?.emoji ? { emoji: liveStatus.message.emoji } : {}),
+          ...(liveStatus.until === undefined ? {} : { until: liveStatus.until }),
+        };
+  const banner = oooBanner(liveStatus, Date.now());
   const title =
     peerContact?.name !== undefined && peerContact.name !== ""
       ? peerContact.name
@@ -515,13 +534,14 @@ export function Conversation(
                 {t(language, view.error)}
               </Text>
             )}
-            {peerStatus?.status === "ooo" && !inThread && (
+            {banner !== undefined && !inThread && (
               <Text style={styles.ooo}>
-                {peerStatus.until !== undefined
-                  ? t(language, "chat.ooo.until", {
-                      when: scheduleLabel(peerStatus.until, now, language),
-                    })
-                  : t(language, "chat.ooo")}
+                {banner.until === undefined
+                  ? t(language, "status.oooBanner", { who: title })
+                  : t(language, "status.oooBannerUntil", {
+                      who: title,
+                      date: scheduleLabel(banner.until, now, language),
+                    })}
               </Text>
             )}
             {peer !== undefined && online === false && !inThread && (

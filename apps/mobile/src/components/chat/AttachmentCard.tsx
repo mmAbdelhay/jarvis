@@ -4,7 +4,7 @@
 // words, instead of a bare "failed: interrupted".
 import { useAudioPlayer, useAudioPlayerStatus } from "expo-audio";
 import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, Image, Modal, Pressable, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View } from "react-native";
 import { Platform } from "react-native";
 import type { AttachmentView } from "@/lib/chat-model";
 import { canPlayAudio, type MediaCache, type MediaResult } from "@/lib/chat-media";
@@ -14,6 +14,7 @@ import { elapsed } from "@/lib/collab-ui";
 import { type Language, t } from "@/lib/i18n";
 import { theme } from "@/lib/theme";
 import { Icon } from "../Icon";
+import { DirModal } from "../DirModal";
 
 type Props = {
   view: AttachmentView;
@@ -103,7 +104,12 @@ function ImageView(props: { uri: string; language: Language; onLongPress(): void
       >
         <Image source={{ uri: props.uri }} style={styles.image} resizeMode="cover" />
       </Pressable>
-      <Modal visible={full} transparent statusBarTranslucent onRequestClose={() => setFull(false)}>
+      <DirModal
+        visible={full}
+        transparent
+        statusBarTranslucent
+        onRequestClose={() => setFull(false)}
+      >
         <Pressable
           style={styles.full}
           accessibilityRole="button"
@@ -112,7 +118,7 @@ function ImageView(props: { uri: string; language: Language; onLongPress(): void
         >
           <Image source={{ uri: props.uri }} style={styles.fullImage} resizeMode="contain" />
         </Pressable>
-      </Modal>
+      </DirModal>
     </>
   );
 }
