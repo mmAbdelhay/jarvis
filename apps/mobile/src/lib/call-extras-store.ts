@@ -74,7 +74,37 @@ export type ExtrasDeps = {
   onCaption?: (login: string, seg: Extract<ExtMessage, { t: "cap" }>) => void;
 };
 
+/** An extras store that does nothing: reactions, hands and captions are simply unavailable. */
+export function inertExtrasStore(): CallExtrasStore {
+  const empty: ExtrasState = { hands: [], floats: [], captions: [] };
+  return {
+    get: () => empty,
+    subscribe: () => () => {},
+    attach: () => {},
+    detach: () => {},
+    reset: () => {},
+    react: () => false,
+    toggleHand: () => {},
+    speech: () => {},
+    sendCaption: () => {},
+    hasOpenChannel: () => false,
+    receive: () => {},
+    dispose: () => {},
+  };
+}
+
+/** The wire helpers this store needs; a bundle built against a stale @jarvis/wire lacks them. */
+const wireReady = (): boolean =>
+  typeof reactionLimiter === "function" &&
+  typeof createHandTracker === "function" &&
+  typeof createCaptionBoard === "function" &&
+  typeof parseExtMessage === "function" &&
+  typeof encodeExtMessage === "function";
+
 export function createCallExtrasStore(deps: ExtrasDeps = {}): CallExtrasStore {
+  // Never take the call screen down for an optional feature: without the wire helpers
+  // (a stale build) the extras are off and the call itself works.
+  if (!wireReady()) return inertExtrasStore();
   const now = deps.now ?? Date.now;
   const rng = deps.rng ?? Math.random;
   const startTimer = deps.setTimeout ?? ((fn, ms) => setTimeout(fn, ms));

@@ -22,7 +22,7 @@ import { Icon } from "@/components/Icon";
 import { StatusSheet } from "@/components/StatusSheet";
 import { END_KEY } from "@/lib/call-store";
 import { type ChatState, createChatStore } from "@/lib/chat-store";
-import { dayTime, hhmm } from "@/lib/collab-ui";
+import { compactWhen, hhmm } from "@/lib/collab-ui";
 import { type CollabState, createCollabStore } from "@/lib/collab-store";
 import { type Language, t } from "@/lib/i18n";
 import { useLanguage } from "@/lib/language-context";
@@ -467,15 +467,20 @@ function CallsList(props: {
           <View key={r.key} style={styles.row}>
             <Avatar login={r.peer} name={r.name} />
             <View style={styles.rowBody}>
-              <Text
-                style={[styles.rowTitle, r.missed && styles.missed]}
-                numberOfLines={1}
-                accessibilityLabel={`${who}, ${t(language, END_KEY[r.outcome])}`}
-              >
-                {who}
-              </Text>
+              <View style={styles.callTitleRow}>
+                <Text
+                  style={[styles.rowTitle, styles.callTitle, r.missed && styles.missed]}
+                  numberOfLines={1}
+                  accessibilityLabel={`${who}, ${t(language, END_KEY[r.outcome])}`}
+                >
+                  {who}
+                </Text>
+                <Text style={styles.callWhen} numberOfLines={1}>
+                  {compactWhen(r.at, props.now, language)}
+                </Text>
+              </View>
               <Text style={styles.rowSub} numberOfLines={1}>
-                {`${t(language, r.direction === "in" ? "people.incoming" : "people.outgoing")} · ${kindText} · ${dayTime(r.at, props.now, language)} · ${t(language, END_KEY[r.outcome])}`}
+                {`${t(language, r.direction === "in" ? "people.incoming" : "people.outgoing")} · ${kindText} · ${t(language, END_KEY[r.outcome])}`}
               </Text>
               {r.missed && r.inbox !== "none" && (
                 <Text style={styles.rowHint}>
@@ -684,6 +689,14 @@ const styles = StyleSheet.create({
   rowSub: { color: theme.colors.textMuted, fontFamily: theme.font.body, fontSize: 13 },
   mono: { fontFamily: theme.font.mono },
   time: { color: theme.colors.textDim, fontFamily: theme.font.mono, fontSize: 11 },
+  callTitleRow: { flexDirection: "row", alignItems: "baseline", gap: 8 },
+  callTitle: { flex: 1, minWidth: 0 },
+  callWhen: {
+    color: theme.colors.textMuted,
+    fontFamily: theme.font.body,
+    fontSize: 12,
+    flexShrink: 0,
+  },
   unread: {
     minWidth: 22,
     minHeight: 22,

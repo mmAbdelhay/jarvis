@@ -53,6 +53,28 @@ export function dayTime(at: number, nowMs: number, language: Language): string {
   return `${dayLabel(at, nowMs, language)} ${hhmm(at)}`;
 }
 
+/**
+ * A short, one-line "when" for a list row, as on the laptop: "Today 14:32", "Yesterday",
+ * a weekday ("Thu") within the last week, else "23/11" (with the year when it is not this one).
+ */
+export function compactWhen(at: number, nowMs: number, language: Language): string {
+  const label = sessionDateLabel(at, nowMs);
+  if (label.kind === "today") return `${t(language, "collab.today")} ${hhmm(at)}`;
+  if (label.kind === "yesterday") return t(language, "collab.yesterday");
+  const d = new Date(at);
+  const now = new Date(nowMs);
+  const days = Math.floor(
+    (now.setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 86_400_000,
+  );
+  if (days > 1 && days < 7) {
+    return d.toLocaleDateString(language === "ar" ? "ar" : "en-US", { weekday: "short" });
+  }
+  const dm = `${d.getDate()}/${d.getMonth() + 1}`;
+  return d.getFullYear() === new Date(nowMs).getFullYear()
+    ? dm
+    : `${dm}/${String(d.getFullYear()).slice(-2)}`;
+}
+
 /** Presence for `login`, matched case-insensitively (GitHub logins are). */
 export function isOnline(
   presence: Readonly<Record<string, "online" | "offline">>,
