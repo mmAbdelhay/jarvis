@@ -155,7 +155,7 @@ describe("toolbar", () => {
     const { x, ch, render } = setup();
     const [wrap] = x.toolbar();
     document.body.append(wrap as HTMLElement);
-    (wrap?.querySelector("button") as HTMLButtonElement).click();
+    (wrap as HTMLElement).querySelector("button")?.click();
     expect(render).toHaveBeenCalled();
     expect(x.pickerOpen()).toBe(true);
     const [opened] = x.toolbar();
