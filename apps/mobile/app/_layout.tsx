@@ -14,8 +14,7 @@ import {
 import type React from "react";
 import { AppState, I18nManager, Platform, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
-import { CallElsewhereBanner } from "@/components/CallElsewhereBanner";
-import { ConnectionBanner } from "@/components/ConnectionBanner";
+import { TopBanners } from "@/components/TopBanners";
 import { APP_FONTS } from "@/lib/app-fonts";
 import { appActivityFor } from "@/lib/app-lifecycle";
 import { deviceOrientationPolicy } from "@/lib/app-orientation";
@@ -385,229 +384,229 @@ function ScopedTree(props: {
           <SafeAreaProvider>
             {/* Every touch anywhere restarts the idle-lock window. */}
             <View style={{ flex: 1 }} onTouchStart={() => authSession.touch()}>
-              <ConnectionBanner
+              <TopBanners
                 store={connectionStore}
                 onRetry={() => {
                   void reconnect();
                 }}
                 onPairAgain={handlePairAgain}
                 revoked={revoked}
-              />
-              <CallElsewhereBanner />
-              <Stack screenOptions={{ headerShown: false }}>
-                <Stack.Screen name="(tabs)" />
-                {/* Wide layout: Settings draws the same shell as the tabs,
+              >
+                <Stack screenOptions={{ headerShown: false }}>
+                  <Stack.Screen name="(tabs)" />
+                  {/* Wide layout: Settings draws the same shell as the tabs,
                     so it swaps in place rather than sliding over them. */}
-                <Stack.Screen
-                  name="settings"
-                  options={{ animation: layout.kind === "wide" ? "none" : "default" }}
-                />
-                <Stack.Screen
-                  name="session/[id]"
-                  options={{
-                    // The screen draws its own ScreenHeader on a phone; wide
-                    // only redirects to the sessions split.
-                    headerShown: false,
-                    animation: layout.kind === "wide" ? "none" : "default",
-                    // Fix round 1 (Important 1): `title`, not `headerTitle` — the
-                    // screen's own `<Stack.Screen options={{ title: row.summary }} />`
-                    // merges into this component's options via
-                    // `navigation.setOptions`, and native-stack prefers a string
-                    // `headerTitle` over `title` after that merge. Using `title`
-                    // here lets the screen's `row.summary` win once the row is
-                    // known, while this stays the header until then.
-                    title: t(language, "sessions.title"),
-                    headerStyle: { backgroundColor: theme.colors.background },
-                    headerTintColor: theme.colors.text,
-                  }}
-                />
-                <Stack.Screen
-                  name="changes"
-                  options={{
-                    // Phone: ScreenHeader inside the screen. Wide: the shell's
-                    // panel header.
-                    headerShown: false,
-                    animation: wide ? "none" : "default",
-                    headerTitle: t(language, "changes.title"),
-                    headerStyle: { backgroundColor: theme.colors.background },
-                    headerTintColor: theme.colors.text,
-                  }}
-                />
-                <Stack.Screen
-                  name="history"
-                  options={{
-                    // Wide: drawn inside the shell with its own panel header.
-                    headerShown: !wide,
-                    animation: wide ? "none" : "default",
-                    headerTitle: t(language, "history.title"),
-                    headerStyle: { backgroundColor: theme.colors.background },
-                    headerTintColor: theme.colors.text,
-                  }}
-                />
-                <Stack.Screen
-                  name="collab"
-                  options={{
-                    // Wide: drawn inside the shell with its own panel header.
-                    headerShown: !wide,
-                    animation: wide ? "none" : "default",
-                    headerTitle: t(language, "collab.title"),
-                    headerStyle: { backgroundColor: theme.colors.background },
-                    headerTintColor: theme.colors.text,
-                  }}
-                />
-                <Stack.Screen
-                  name="chat"
-                  options={{
-                    // The chat draws its own header (Phone-Chat board); wide: its panel's.
-                    headerShown: false,
-                    animation: wide ? "none" : "default",
-                    headerTitle: t(language, "chat.title"),
-                    headerStyle: { backgroundColor: theme.colors.background },
-                    headerTintColor: theme.colors.text,
-                  }}
-                />
-                <Stack.Screen
-                  name="thread"
-                  options={{
-                    // A thread draws its own header and composer; wide: its panel's.
-                    headerShown: false,
-                    animation: wide ? "none" : "default",
-                    headerTitle: t(language, "chat.thread.title"),
-                    headerStyle: { backgroundColor: theme.colors.background },
-                    headerTintColor: theme.colors.text,
-                  }}
-                />
-                <Stack.Screen
-                  name="inbox"
-                  options={{
-                    // Draws its own header (Phone boards) with a back button; wide: its panel's.
-                    headerShown: false,
-                    animation: wide ? "none" : "default",
-                    headerTitle: t(language, "inbox.title"),
-                    headerStyle: { backgroundColor: theme.colors.background },
-                    headerTintColor: theme.colors.text,
-                  }}
-                />
-                <Stack.Screen
-                  name="rooms"
-                  options={{
-                    // Draws its own header (Phone boards) with a back button; wide: its panel's.
-                    headerShown: false,
-                    animation: wide ? "none" : "default",
-                    headerTitle: t(language, "rooms.title"),
-                    headerStyle: { backgroundColor: theme.colors.background },
-                    headerTintColor: theme.colors.text,
-                  }}
-                />
-                <Stack.Screen
-                  name="call"
-                  options={{
-                    // Wide: drawn inside the shell with its own panel header.
-                    headerShown: !wide,
-                    animation: wide ? "none" : "default",
-                    headerTitle: t(language, "call.title"),
-                    headerStyle: { backgroundColor: theme.colors.background },
-                    headerTintColor: theme.colors.text,
-                  }}
-                />
-                <Stack.Screen
-                  name="work"
-                  options={{
-                    // Wide: drawn inside the shell with its own panel header.
-                    headerShown: !wide,
-                    animation: wide ? "none" : "default",
-                    headerTitle: t(language, "work.title"),
-                    headerStyle: { backgroundColor: theme.colors.background },
-                    headerTintColor: theme.colors.text,
-                  }}
-                />
-                <Stack.Screen
-                  name="transcript/[id]"
-                  options={{
-                    // Wide: drawn inside the shell with its own panel header.
-                    headerShown: !wide,
-                    animation: wide ? "none" : "default",
-                    title: t(language, "history.transcript"),
-                    headerStyle: { backgroundColor: theme.colors.background },
-                    headerTintColor: theme.colors.text,
-                  }}
-                />
-                <Stack.Screen
-                  name="sidecars/[project]"
-                  options={{
-                    // Wide: drawn inside the shell with its own panel header.
-                    headerShown: !wide,
-                    animation: wide ? "none" : "default",
-                    headerTitle: t(language, "sidecars.title"),
-                    headerStyle: { backgroundColor: theme.colors.background },
-                    headerTintColor: theme.colors.text,
-                  }}
-                />
-                <Stack.Screen
-                  name="sidecar-view"
-                  // Slim-header fix: this screen now draws its own single-row
-                  // header (back + title + zoom controls + desktop-site
-                  // toggle, all in one 44px row) instead of the native
-                  // header this used to configure — the native header's
-                  // title/right-button layout is what produced the old
-                  // two-line header (a long title plus a below-it toggle
-                  // pill). `headerShown: false` here hands the whole header
-                  // to the screen; see app/sidecar-view.tsx.
-                  options={{ headerShown: false }}
-                />
-                <Stack.Screen
-                  name="docker/[project]"
-                  options={{
-                    // Wide: drawn inside the shell with its own panel header.
-                    headerShown: !wide,
-                    animation: wide ? "none" : "default",
-                    // The screen's own `<Stack.Screen options={{ title }} />`
-                    // merges the project name in once known (session/[id].tsx's
-                    // same convention) — this is only the default shown first.
-                    title: t(language, "docker.title"),
-                    headerStyle: { backgroundColor: theme.colors.background },
-                    headerTintColor: theme.colors.text,
-                  }}
-                />
-                <Stack.Screen
-                  name="terminal/[paneKey]"
-                  options={{
-                    // The screen draws its own ScreenHeader on a phone; wide
-                    // only redirects to the Workspace tab.
-                    headerShown: false,
-                    animation: layout.kind === "wide" ? "none" : "default",
-                    // The screen's own `<Stack.Screen options={{ title }} />`
-                    // sets the pane key once mounted (docker/[project].tsx's
-                    // same convention) — this is only the default shown first.
-                    title: t(language, "workspace.terminal"),
-                    headerStyle: { backgroundColor: theme.colors.background },
-                    headerTintColor: theme.colors.text,
-                  }}
-                />
-                <Stack.Screen
-                  name="reviews/index"
-                  options={{
-                    // Phone: ScreenHeader inside the screen. Wide: the shell's
-                    // panel header.
-                    headerShown: false,
-                    animation: wide ? "none" : "default",
-                    title: t(language, "reviews.title"),
-                  }}
-                />
-                <Stack.Screen
-                  name="reviews/[pr]"
-                  options={{
-                    headerShown: false,
-                    animation: wide ? "none" : "default",
-                    title: t(language, "reviews.title"),
-                  }}
-                />
-                <Stack.Screen
-                  name="unlock"
-                  // No swipe back past the lock: it closes itself once unlocked.
-                  options={{ headerShown: false, gestureEnabled: false }}
-                />
-              </Stack>
+                  <Stack.Screen
+                    name="settings"
+                    options={{ animation: layout.kind === "wide" ? "none" : "default" }}
+                  />
+                  <Stack.Screen
+                    name="session/[id]"
+                    options={{
+                      // The screen draws its own ScreenHeader on a phone; wide
+                      // only redirects to the sessions split.
+                      headerShown: false,
+                      animation: layout.kind === "wide" ? "none" : "default",
+                      // Fix round 1 (Important 1): `title`, not `headerTitle` — the
+                      // screen's own `<Stack.Screen options={{ title: row.summary }} />`
+                      // merges into this component's options via
+                      // `navigation.setOptions`, and native-stack prefers a string
+                      // `headerTitle` over `title` after that merge. Using `title`
+                      // here lets the screen's `row.summary` win once the row is
+                      // known, while this stays the header until then.
+                      title: t(language, "sessions.title"),
+                      headerStyle: { backgroundColor: theme.colors.background },
+                      headerTintColor: theme.colors.text,
+                    }}
+                  />
+                  <Stack.Screen
+                    name="changes"
+                    options={{
+                      // Phone: ScreenHeader inside the screen. Wide: the shell's
+                      // panel header.
+                      headerShown: false,
+                      animation: wide ? "none" : "default",
+                      headerTitle: t(language, "changes.title"),
+                      headerStyle: { backgroundColor: theme.colors.background },
+                      headerTintColor: theme.colors.text,
+                    }}
+                  />
+                  <Stack.Screen
+                    name="history"
+                    options={{
+                      // Wide: drawn inside the shell with its own panel header.
+                      headerShown: !wide,
+                      animation: wide ? "none" : "default",
+                      headerTitle: t(language, "history.title"),
+                      headerStyle: { backgroundColor: theme.colors.background },
+                      headerTintColor: theme.colors.text,
+                    }}
+                  />
+                  <Stack.Screen
+                    name="collab"
+                    options={{
+                      // Wide: drawn inside the shell with its own panel header.
+                      headerShown: !wide,
+                      animation: wide ? "none" : "default",
+                      headerTitle: t(language, "collab.title"),
+                      headerStyle: { backgroundColor: theme.colors.background },
+                      headerTintColor: theme.colors.text,
+                    }}
+                  />
+                  <Stack.Screen
+                    name="chat"
+                    options={{
+                      // The chat draws its own header (Phone-Chat board); wide: its panel's.
+                      headerShown: false,
+                      animation: wide ? "none" : "default",
+                      headerTitle: t(language, "chat.title"),
+                      headerStyle: { backgroundColor: theme.colors.background },
+                      headerTintColor: theme.colors.text,
+                    }}
+                  />
+                  <Stack.Screen
+                    name="thread"
+                    options={{
+                      // A thread draws its own header and composer; wide: its panel's.
+                      headerShown: false,
+                      animation: wide ? "none" : "default",
+                      headerTitle: t(language, "chat.thread.title"),
+                      headerStyle: { backgroundColor: theme.colors.background },
+                      headerTintColor: theme.colors.text,
+                    }}
+                  />
+                  <Stack.Screen
+                    name="inbox"
+                    options={{
+                      // Draws its own header (Phone boards) with a back button; wide: its panel's.
+                      headerShown: false,
+                      animation: wide ? "none" : "default",
+                      headerTitle: t(language, "inbox.title"),
+                      headerStyle: { backgroundColor: theme.colors.background },
+                      headerTintColor: theme.colors.text,
+                    }}
+                  />
+                  <Stack.Screen
+                    name="rooms"
+                    options={{
+                      // Draws its own header (Phone boards) with a back button; wide: its panel's.
+                      headerShown: false,
+                      animation: wide ? "none" : "default",
+                      headerTitle: t(language, "rooms.title"),
+                      headerStyle: { backgroundColor: theme.colors.background },
+                      headerTintColor: theme.colors.text,
+                    }}
+                  />
+                  <Stack.Screen
+                    name="call"
+                    options={{
+                      // Wide: drawn inside the shell with its own panel header.
+                      headerShown: !wide,
+                      animation: wide ? "none" : "default",
+                      headerTitle: t(language, "call.title"),
+                      headerStyle: { backgroundColor: theme.colors.background },
+                      headerTintColor: theme.colors.text,
+                    }}
+                  />
+                  <Stack.Screen
+                    name="work"
+                    options={{
+                      // Wide: drawn inside the shell with its own panel header.
+                      headerShown: !wide,
+                      animation: wide ? "none" : "default",
+                      headerTitle: t(language, "work.title"),
+                      headerStyle: { backgroundColor: theme.colors.background },
+                      headerTintColor: theme.colors.text,
+                    }}
+                  />
+                  <Stack.Screen
+                    name="transcript/[id]"
+                    options={{
+                      // Wide: drawn inside the shell with its own panel header.
+                      headerShown: !wide,
+                      animation: wide ? "none" : "default",
+                      title: t(language, "history.transcript"),
+                      headerStyle: { backgroundColor: theme.colors.background },
+                      headerTintColor: theme.colors.text,
+                    }}
+                  />
+                  <Stack.Screen
+                    name="sidecars/[project]"
+                    options={{
+                      // Wide: drawn inside the shell with its own panel header.
+                      headerShown: !wide,
+                      animation: wide ? "none" : "default",
+                      headerTitle: t(language, "sidecars.title"),
+                      headerStyle: { backgroundColor: theme.colors.background },
+                      headerTintColor: theme.colors.text,
+                    }}
+                  />
+                  <Stack.Screen
+                    name="sidecar-view"
+                    // Slim-header fix: this screen now draws its own single-row
+                    // header (back + title + zoom controls + desktop-site
+                    // toggle, all in one 44px row) instead of the native
+                    // header this used to configure — the native header's
+                    // title/right-button layout is what produced the old
+                    // two-line header (a long title plus a below-it toggle
+                    // pill). `headerShown: false` here hands the whole header
+                    // to the screen; see app/sidecar-view.tsx.
+                    options={{ headerShown: false }}
+                  />
+                  <Stack.Screen
+                    name="docker/[project]"
+                    options={{
+                      // Wide: drawn inside the shell with its own panel header.
+                      headerShown: !wide,
+                      animation: wide ? "none" : "default",
+                      // The screen's own `<Stack.Screen options={{ title }} />`
+                      // merges the project name in once known (session/[id].tsx's
+                      // same convention) — this is only the default shown first.
+                      title: t(language, "docker.title"),
+                      headerStyle: { backgroundColor: theme.colors.background },
+                      headerTintColor: theme.colors.text,
+                    }}
+                  />
+                  <Stack.Screen
+                    name="terminal/[paneKey]"
+                    options={{
+                      // The screen draws its own ScreenHeader on a phone; wide
+                      // only redirects to the Workspace tab.
+                      headerShown: false,
+                      animation: layout.kind === "wide" ? "none" : "default",
+                      // The screen's own `<Stack.Screen options={{ title }} />`
+                      // sets the pane key once mounted (docker/[project].tsx's
+                      // same convention) — this is only the default shown first.
+                      title: t(language, "workspace.terminal"),
+                      headerStyle: { backgroundColor: theme.colors.background },
+                      headerTintColor: theme.colors.text,
+                    }}
+                  />
+                  <Stack.Screen
+                    name="reviews/index"
+                    options={{
+                      // Phone: ScreenHeader inside the screen. Wide: the shell's
+                      // panel header.
+                      headerShown: false,
+                      animation: wide ? "none" : "default",
+                      title: t(language, "reviews.title"),
+                    }}
+                  />
+                  <Stack.Screen
+                    name="reviews/[pr]"
+                    options={{
+                      headerShown: false,
+                      animation: wide ? "none" : "default",
+                      title: t(language, "reviews.title"),
+                    }}
+                  />
+                  <Stack.Screen
+                    name="unlock"
+                    // No swipe back past the lock: it closes itself once unlocked.
+                    options={{ headerShown: false, gestureEnabled: false }}
+                  />
+                </Stack>
+              </TopBanners>
               {/* After `Stack`, on purpose: see ScopeRouteEffects. */}
               <ScopeRouteEffects
                 connectionStore={connectionStore}

@@ -48,6 +48,31 @@ describe("call pip", () => {
     expect(seen).toEqual([true, false]);
   });
 
+  it("enters the floating window from the button, and says no without the native call", () => {
+    const enterPip = vi.fn();
+    const pip = createCallPip({
+      pipAvailable: () => true,
+      pipArm: vi.fn(),
+      isInPip: () => false,
+      enterPip,
+    });
+    expect(pip.enter()).toBe(true);
+    expect(enterPip).toHaveBeenCalledTimes(1);
+    expect(
+      createCallPip({ pipAvailable: () => true, pipArm: vi.fn(), isInPip: () => false }).enter(),
+    ).toBe(false);
+    expect(createCallPip(undefined).enter()).toBe(false);
+    const broken = createCallPip({
+      pipAvailable: () => true,
+      pipArm: vi.fn(),
+      isInPip: () => false,
+      enterPip: () => {
+        throw new Error("no activity");
+      },
+    });
+    expect(broken.enter()).toBe(false);
+  });
+
   it("stops watching when disarmed", () => {
     let inPip = false;
     const native = { pipAvailable: () => true, pipArm: vi.fn(), isInPip: () => inPip };

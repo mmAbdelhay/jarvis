@@ -658,6 +658,10 @@ export type CallStore = {
   toggleCam(): Promise<void>;
   /** Front/back camera. */
   flipCamera(): void;
+  /** The PiP button: shrink the call into the floating window (Android; false elsewhere). */
+  enterPip(): boolean;
+  /** Whether this phone can show the PiP button. */
+  pipAvailable(): boolean;
   toggleScreen(): Promise<void>;
   /** Reactions, raised hands and caption lines of the live call (call-extras-store.ts). */
   extras: CallExtrasStore;
@@ -708,6 +712,7 @@ export function createCallStore(deps: {
     available(): boolean;
     arm(on: boolean): void;
     isInPip(): boolean;
+    enter?(): boolean;
     onChange(fn: (inPip: boolean) => void): () => void;
   };
 }): CallStore {
@@ -1583,6 +1588,8 @@ export function createCallStore(deps: {
       sendState();
       emit();
     },
+    enterPip: () => deps.pip?.enter?.() === true,
+    pipAvailable: () => deps.pip?.available() === true,
     flipCamera() {
       camTrack?._switchCamera?.();
     },

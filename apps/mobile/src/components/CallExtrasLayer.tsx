@@ -2,14 +2,14 @@
 // the laptop: reactions (a picker and floating emoji), a raised hand (badge, note, vibration),
 // captions (a bar, plus a sheet with "Show captions", "Translate to" and "I speak"), flip camera.
 // Every decision is in src/lib (call-extras-store.ts, call-captions.ts, call-extras-view.ts); this
-// file draws state and forwards taps. Touch targets are 48dp, every control has a label, and floating
-// emoji fade in place when the system asks for reduced motion.
+// file draws state and forwards taps. One family of round glass buttons (46dp drawn, 48dp target),
+// real icons from the app's icon set, every control labelled, and floating emoji fade in place when
+// the system asks for reduced motion.
 import { REACTIONS } from "@jarvis/wire";
 import { useEffect, useRef, useState } from "react";
 import {
   AccessibilityInfo,
   Animated,
-  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -18,6 +18,10 @@ import {
   Vibration,
   View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
+import { DirModal } from "@/components/DirModal";
+import { Icon } from "@/components/Icon";
 import type { CaptionsController, CaptionsState, SpokenLang } from "@/lib/call-captions";
 import { SPOKEN_LANGS } from "@/lib/call-captions";
 import {
@@ -27,9 +31,16 @@ import {
   type FloatItem,
   SELF_KEY,
 } from "@/lib/call-extras-store";
-import { captionRows, engineNotice, TRANSLATE_CHOICES } from "@/lib/call-extras-view";
+import {
+  captionRows,
+  engineNotice,
+  lineDirection,
+  TRANSLATE_CHOICES,
+} from "@/lib/call-extras-view";
 import { type Language, type MessageKey, t } from "@/lib/i18n";
+import type { IconName } from "@/lib/icon-paths";
 import { theme } from "@/lib/theme";
+import { useReduceMotion } from "@/lib/use-reduce-motion";
 
 /** Re-renders with the store's state. */
 export function useExtras(store: { extras: CallExtrasStore; captions: CaptionsController }): {
@@ -69,20 +80,6 @@ export function useHandAlert(extras: ExtrasState, language: Language): void {
   }, [login, language]);
 }
 
-function useReducedMotion(): boolean {
-  const [on, setOn] = useState(false);
-  useEffect(() => {
-    let live = true;
-    void AccessibilityInfo.isReduceMotionEnabled().then((v) => live && setOn(v));
-    const sub = AccessibilityInfo.addEventListener("reduceMotionChanged", setOn);
-    return () => {
-      live = false;
-      sub.remove();
-    };
-  }, []);
-  return on;
-}
-
 function FloatingEmoji({ item, still }: { item: FloatItem; still: boolean }) {
   const v = useRef(new Animated.Value(0)).current;
   useEffect(() => {
@@ -101,9 +98,14 @@ function FloatingEmoji({ item, still }: { item: FloatItem; still: boolean }) {
 
 /** The emoji drifting up over the call; decorative (the hand note is the announced part). */
 export function FloatLayer({ floats }: { floats: readonly FloatItem[] }) {
-  const still = useReducedMotion();
+  const still = useReduceMotion();
   return (
-    <View style={styles.floatLayer} pointerEvents="none" accessibilityElementsHidden>
+    <View
+      style={styles.floatLayer}
+      pointerEvents="none"
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+    >
       {floats.map((f) => (
         <FloatingEmoji key={f.id} item={f} still={still} />
       ))}
@@ -111,21 +113,40 @@ export function FloatLayer({ floats }: { floats: readonly FloatItem[] }) {
   );
 }
 
+/** A transparent-to-black (or reverse) fade behind the overlays, drawn with the SVG the app has. */
+export function CallGradient({ direction }: { direction: "down" | "up" }) {
+  const from = direction === "up" ? theme.colors.callGradientStart : theme.colors.callGradientEnd;
+  const to = direction === "up" ? theme.colors.callGradientEnd : theme.colors.callGradientStart;
+  return (
+    <Svg style={StyleSheet.absoluteFill} width="100%" height="100%" pointerEvents="none">
+      <Defs>
+        <LinearGradient id={`g-${direction}`} x1="0" y1="0" x2="0" y2="1">
+          <Stop offset="0" stopColor={from} />
+          <Stop offset="1" stopColor={to} />
+        </LinearGradient>
+      </Defs>
+      <Rect x="0" y="0" width="100%" height="100%" fill={`url(#g-${direction})`} />
+    </Svg>
+  );
+}
+
 export function HandBadge({ label }: { label: string }) {
   return (
     <View style={styles.badge} accessible accessibilityRole="image" accessibilityLabel={label}>
-      <Text style={styles.badgeGlyph}>✋</Text>
+      <Icon name="hand" size={14} color={theme.colors.onWarning} />
     </View>
   );
 }
 
-/** "@login raised their hand", for a few seconds. */
+/**
+ * "@login raised their hand", for a few seconds. Not a live region: useHandAlert announces it once
+ * (iOS ignores live regions; Android would read both), so this is plain visible text.
+ */
 export function HandNote({ login, language }: { login: string; language: Language }) {
   return (
-    <View style={styles.note} accessibilityRole="alert" accessibilityLiveRegion="polite">
-      <Text style={styles.noteText}>
-        ✋ {t(language, "call.hand.raised", { login: `@${login}` })}
-      </Text>
+    <View style={styles.note} importantForAccessibility="no-hide-descendants">
+      <Icon name="hand" size={14} color={theme.colors.onWarning} />
+      <Text style={styles.noteText}>{t(language, "call.hand.raised", { login: `@${login}` })}</Text>
     </View>
   );
 }
@@ -147,61 +168,100 @@ export function CaptionBar(props: {
             <Text style={styles.captionWho}>
               {r.login === null ? t(language, "call.you") : `@${r.login}`}{" "}
             </Text>
-            {r.primary}
+            <Text style={lineStyle(r.primary)}>{r.primary}</Text>
           </Text>
-          {r.original !== undefined && <Text style={styles.captionOrig}>{r.original}</Text>}
+          {r.original !== undefined && (
+            <Text style={[styles.captionOrig, lineStyle(r.original)]}>{r.original}</Text>
+          )}
         </View>
       ))}
     </View>
   );
 }
 
-function RoundButton(props: {
+/** Each caption line is laid out in the direction of its own script. */
+function lineStyle(text: string) {
+  return { writingDirection: lineDirection(text) } as const;
+}
+
+/** One family of round glass buttons: 46dp drawn, 48dp to touch. */
+export function CallButton(props: {
+  icon: IconName;
   label: string;
-  glyph: string;
   onPress: () => void;
   on?: boolean;
   warn?: boolean;
+  danger?: boolean;
+  /** Muted / camera off: the control shows the off state. */
+  off?: boolean;
   expanded?: boolean;
+  testID?: string;
 }) {
+  const color = props.warn
+    ? theme.colors.onWarning
+    : props.danger
+      ? theme.colors.ground
+      : props.on
+        ? theme.colors.accentText
+        : theme.colors.text;
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={props.label}
       accessibilityState={{
-        selected: props.on === true,
+        ...(props.on === undefined && props.off === undefined
+          ? {}
+          : { selected: props.on === true || props.off === true }),
         ...(props.expanded === undefined ? {} : { expanded: props.expanded }),
       }}
+      hitSlop={1}
+      testID={props.testID}
       onPress={props.onPress}
-      style={[
-        styles.small,
-        props.on === true && styles.smallOn,
-        props.warn === true && styles.smallWarn,
+      style={({ pressed }) => [
+        styles.round,
+        props.on === true && styles.roundOn,
+        props.off === true && styles.roundOff,
+        props.warn === true && styles.roundWarn,
+        props.danger === true && styles.roundDanger,
+        pressed && styles.pressed,
       ]}
     >
-      <Text style={[styles.smallGlyph, props.warn === true && styles.smallGlyphWarn]}>
-        {props.glyph}
-      </Text>
+      <Icon name={props.icon} size={22} color={props.off === true ? theme.colors.ground : color} />
     </Pressable>
   );
 }
 
-/** The row of extras above the main controls: reactions, hand, captions, flip camera. */
-export function ExtraControls(props: {
+/**
+ * The bottom bar over the video: captions, the reaction picker and two rows of round buttons
+ * (design screen 4). Row 1: reactions, hand, captions, share screen, flip. Row 2: mic, camera, end.
+ */
+export function CallControls(props: {
   language: Language;
   extras: ExtrasState;
   captions: CaptionsState;
+  mic: boolean;
+  cam: boolean;
+  screen: boolean;
+  canShare: boolean;
   canFlip: boolean;
   onReact: (emoji: string) => void;
   onHand: () => void;
   onFlip: () => void;
   onCaptions: () => void;
+  onMic: () => void;
+  onCam: () => void;
+  onShare: () => void;
+  onEnd: () => void;
+  children?: React.ReactNode;
 }) {
   const { language, extras } = props;
+  const insets = useSafeAreaInsets();
   const [picker, setPicker] = useState(false);
   const handUp = extras.hands.includes(SELF_KEY);
   return (
-    <View>
+    <View style={[styles.bar, { paddingBottom: insets.bottom + 16 }]}>
+      <CallGradient direction="up" />
+      {props.children}
       {picker && (
         <View
           style={styles.picker}
@@ -221,29 +281,57 @@ export function ExtraControls(props: {
           ))}
         </View>
       )}
-      <View style={styles.extraRow}>
-        <RoundButton
+      <View style={styles.crow}>
+        <CallButton
+          icon="smile"
           label={t(language, "call.react")}
-          glyph="☺"
           on={picker}
           expanded={picker}
           onPress={() => setPicker((p) => !p)}
         />
-        <RoundButton
+        <CallButton
+          icon="hand"
           label={t(language, handUp ? "call.hand.lower" : "call.hand.raise")}
-          glyph="✋"
           warn={handUp}
           onPress={props.onHand}
         />
-        <RoundButton
+        <CallButton
+          icon="cc"
           label={t(language, "call.cc")}
-          glyph="CC"
           on={props.captions.on}
           onPress={props.onCaptions}
         />
-        {props.canFlip && (
-          <RoundButton label={t(language, "call.flip")} glyph="⟳" onPress={props.onFlip} />
+        {props.canShare && (
+          <CallButton
+            icon="screenShare"
+            label={t(language, props.screen ? "call.stopShare" : "call.shareScreen")}
+            on={props.screen}
+            onPress={props.onShare}
+          />
         )}
+        {props.canFlip && (
+          <CallButton icon="flip" label={t(language, "call.flip")} onPress={props.onFlip} />
+        )}
+      </View>
+      <View style={styles.crow}>
+        <CallButton
+          icon={props.mic ? "mic" : "micOff"}
+          label={t(language, props.mic ? "call.mute" : "call.unmute")}
+          off={!props.mic}
+          onPress={props.onMic}
+        />
+        <CallButton
+          icon={props.cam ? "video" : "videoOff"}
+          label={t(language, props.cam ? "call.camOff" : "call.camOn")}
+          off={!props.cam}
+          onPress={props.onCam}
+        />
+        <CallButton
+          icon="phoneDown"
+          label={t(language, "call.hangup")}
+          danger
+          onPress={props.onEnd}
+        />
       </View>
     </View>
   );
@@ -263,7 +351,7 @@ function Choice(props: { label: string; on: boolean; onPress: () => void }) {
   );
 }
 
-/** "Show captions", "Translate to", "I speak". */
+/** "Show captions", "Translate to", "I speak": a bottom sheet like the app's others. */
 export function CaptionsSheet(props: {
   visible: boolean;
   language: Language;
@@ -272,72 +360,91 @@ export function CaptionsSheet(props: {
   onClose: () => void;
 }) {
   const { language, captions, controller } = props;
+  const insets = useSafeAreaInsets();
   const notice = engineNotice(captions.engine);
   const langName = (l: string): string => t(language, `call.lang.${l}` as MessageKey);
   return (
-    <Modal transparent animationType="slide" visible={props.visible} onRequestClose={props.onClose}>
-      <Pressable
-        style={styles.scrim}
-        onPress={props.onClose}
-        accessibilityLabel={t(language, "call.cc.done")}
-      />
-      <View style={styles.sheet}>
-        <ScrollView>
-          <View style={styles.sheetRow}>
-            <Text style={styles.sheetTitle}>{t(language, "call.cc.show")}</Text>
-            <Switch
-              accessibilityLabel={t(language, "call.cc.show")}
-              value={captions.on}
-              onValueChange={(on) => controller.setOn(on)}
-            />
-          </View>
-          <Text style={styles.sheetLabel}>{t(language, "call.cc.speak")}</Text>
-          <View style={styles.choices}>
-            {SPOKEN_LANGS.map((l: SpokenLang) => (
-              <Choice
-                key={l}
-                label={langName(l)}
-                on={captions.settings.spoken === l}
-                onPress={() => controller.setSpoken(l)}
+    <DirModal
+      transparent
+      statusBarTranslucent
+      navigationBarTranslucent
+      animationType="slide"
+      visible={props.visible}
+      onRequestClose={props.onClose}
+    >
+      <View style={styles.sheetRoot}>
+        <Pressable
+          style={styles.scrim}
+          accessibilityRole="button"
+          accessibilityLabel={t(language, "call.cc.done")}
+          onPress={props.onClose}
+        />
+        <View
+          style={[styles.sheet, { paddingBottom: insets.bottom + 12 }]}
+          accessibilityViewIsModal
+        >
+          <View style={styles.grabber} />
+          <ScrollView>
+            <View style={styles.sheetRow}>
+              <Text style={styles.sheetTitle}>{t(language, "call.cc.show")}</Text>
+              <Switch
+                accessibilityLabel={t(language, "call.cc.show")}
+                value={captions.on}
+                trackColor={{ true: theme.colors.accent, false: theme.colors.disabledDot }}
+                thumbColor={theme.colors.text}
+                onValueChange={(on) => controller.setOn(on)}
               />
-            ))}
-          </View>
-          <Text style={styles.sheetLabel}>{t(language, "call.cc.translate")}</Text>
-          <View style={styles.choices}>
-            {TRANSLATE_CHOICES.map((l) => (
-              <Choice
-                key={l}
-                label={l === "off" ? t(language, "call.cc.off") : langName(l)}
-                on={captions.settings.translateTo === l}
-                onPress={() => controller.setTranslateTo(l)}
-              />
-            ))}
-          </View>
-          {notice !== undefined && <Text style={styles.warn}>{t(language, notice)}</Text>}
-          <Text style={styles.sheetNote}>{t(language, "call.cc.note")}</Text>
-        </ScrollView>
-        <Pressable accessibilityRole="button" style={styles.done} onPress={props.onClose}>
-          <Text style={styles.doneText}>{t(language, "call.cc.done")}</Text>
-        </Pressable>
+            </View>
+            <Text style={styles.sheetLabel}>{t(language, "call.cc.speak")}</Text>
+            <View style={styles.choices}>
+              {SPOKEN_LANGS.map((l: SpokenLang) => (
+                <Choice
+                  key={l}
+                  label={langName(l)}
+                  on={captions.settings.spoken === l}
+                  onPress={() => controller.setSpoken(l)}
+                />
+              ))}
+            </View>
+            <Text style={styles.sheetLabel}>{t(language, "call.cc.translate")}</Text>
+            <View style={styles.choices}>
+              {TRANSLATE_CHOICES.map((l) => (
+                <Choice
+                  key={l}
+                  label={l === "off" ? t(language, "call.cc.off") : langName(l)}
+                  on={captions.settings.translateTo === l}
+                  onPress={() => controller.setTranslateTo(l)}
+                />
+              ))}
+            </View>
+            {notice !== undefined && <Text style={styles.warn}>{t(language, notice)}</Text>}
+            <Text style={styles.sheetNote}>{t(language, "call.cc.note")}</Text>
+          </ScrollView>
+          <Pressable accessibilityRole="button" style={styles.done} onPress={props.onClose}>
+            <Text style={styles.doneText}>{t(language, "call.cc.done")}</Text>
+          </Pressable>
+        </View>
       </View>
-    </Modal>
+    </DirModal>
   );
 }
 
 const styles = StyleSheet.create({
   floatLayer: { position: "absolute", top: 0, bottom: 0, start: 0, end: 0, overflow: "hidden" },
-  floating: { position: "absolute", bottom: 90, fontSize: 30 },
+  floating: { position: "absolute", bottom: 230, fontSize: 30 },
   badge: {
     position: "absolute",
     start: 10,
     top: 10,
     backgroundColor: theme.colors.warning,
     borderRadius: 9,
-    paddingVertical: 4,
+    paddingVertical: 5,
     paddingHorizontal: 8,
   },
-  badgeGlyph: { fontSize: 14 },
   note: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
     alignSelf: "center",
     backgroundColor: theme.colors.warning,
     borderRadius: 9,
@@ -345,38 +452,50 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     marginBottom: 8,
   },
-  noteText: { color: theme.colors.onWarning, fontFamily: theme.font.bold, fontSize: 12.5 },
+  noteText: { color: theme.colors.onWarning, fontFamily: theme.font.extrabold, fontSize: 12.5 },
+  bar: { position: "absolute", start: 0, end: 0, bottom: 0, paddingTop: 28, paddingHorizontal: 12 },
   caption: {
-    marginHorizontal: 12,
-    marginBottom: 8,
-    backgroundColor: theme.colors.scrim,
+    marginBottom: 10,
+    backgroundColor: theme.colors.callCaption,
     borderRadius: 10,
     paddingVertical: 8,
     paddingHorizontal: 12,
   },
-  captionText: { color: theme.colors.text, fontSize: 14, lineHeight: 21 },
+  captionText: {
+    color: theme.colors.text,
+    fontFamily: theme.font.body,
+    fontSize: 14,
+    lineHeight: 21,
+  },
   captionWho: { color: theme.colors.accentText, fontFamily: theme.font.bold },
-  captionOrig: { color: theme.colors.textDim, fontSize: 12, lineHeight: 18 },
-  extraRow: { flexDirection: "row", justifyContent: "center", gap: 12, paddingTop: 8 },
-  small: {
-    width: 48,
-    height: 48,
-    borderRadius: 14,
-    backgroundColor: theme.colors.surfaceAlt,
+  captionOrig: {
+    color: theme.colors.textSecondary,
+    fontFamily: theme.font.body,
+    fontSize: 12,
+    lineHeight: 18,
+  },
+  crow: { flexDirection: "row", justifyContent: "space-around", marginBottom: 10 },
+  round: {
+    width: 46,
+    height: 46,
+    borderRadius: 23,
+    backgroundColor: theme.colors.callGlass,
     alignItems: "center",
     justifyContent: "center",
   },
-  smallOn: { backgroundColor: theme.colors.accentSoft },
-  smallWarn: { backgroundColor: theme.colors.warning },
-  smallGlyph: { color: theme.colors.text, fontSize: 18, fontFamily: theme.font.bold },
-  smallGlyphWarn: { color: theme.colors.onWarning },
+  roundOn: { backgroundColor: theme.colors.accentSoft },
+  roundOff: { backgroundColor: theme.colors.text },
+  roundWarn: { backgroundColor: theme.colors.warning },
+  roundDanger: { backgroundColor: theme.colors.danger },
+  pressed: { opacity: 0.8 },
   picker: {
     alignSelf: "center",
     flexDirection: "row",
     gap: 4,
     padding: 6,
+    marginBottom: 10,
     borderRadius: 14,
-    backgroundColor: theme.colors.surfaceAlt,
+    backgroundColor: theme.colors.raised,
     borderWidth: 1,
     borderColor: theme.colors.border,
   },
@@ -388,19 +507,50 @@ const styles = StyleSheet.create({
     borderRadius: 10,
   },
   emoji: { fontSize: 24 },
-  scrim: { flex: 1, backgroundColor: theme.colors.scrim },
+  sheetRoot: { flex: 1, justifyContent: "flex-end" },
+  scrim: { ...StyleSheet.absoluteFill, backgroundColor: theme.colors.scrim },
   sheet: {
-    maxHeight: "75%",
-    backgroundColor: theme.colors.surface,
-    borderTopStartRadius: 18,
-    borderTopEndRadius: 18,
-    padding: 16,
+    maxHeight: "78%",
+    backgroundColor: theme.colors.raised,
+    borderTopStartRadius: theme.radius.sheet,
+    borderTopEndRadius: theme.radius.sheet,
+    paddingHorizontal: 16,
+    paddingTop: 10,
   },
-  sheetRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  grabber: {
+    width: 40,
+    height: 4,
+    borderRadius: 2,
+    alignSelf: "center",
+    backgroundColor: theme.colors.handle,
+    marginBottom: 12,
+  },
+  sheetRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    minHeight: 48,
+  },
   sheetTitle: { color: theme.colors.text, fontFamily: theme.font.bold, fontSize: 16 },
-  sheetLabel: { color: theme.colors.textMuted, fontSize: 12, marginTop: 16, marginBottom: 8 },
-  sheetNote: { color: theme.colors.textDim, fontSize: 12, marginTop: 16 },
-  warn: { color: theme.colors.warningText, fontSize: 13, marginTop: 12 },
+  sheetLabel: {
+    color: theme.colors.textMuted,
+    fontFamily: theme.font.body,
+    fontSize: 12,
+    marginTop: 16,
+    marginBottom: 8,
+  },
+  sheetNote: {
+    color: theme.colors.textMuted,
+    fontFamily: theme.font.body,
+    fontSize: 12,
+    marginTop: 16,
+  },
+  warn: {
+    color: theme.colors.warningText,
+    fontFamily: theme.font.body,
+    fontSize: 13,
+    marginTop: 12,
+  },
   choices: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   choice: {
     minHeight: 48,
@@ -414,7 +564,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: theme.colors.accent,
   },
-  choiceText: { color: theme.colors.textSecondary, fontSize: 14 },
+  choiceText: { color: theme.colors.textSecondary, fontFamily: theme.font.body, fontSize: 14 },
   choiceTextOn: { color: theme.colors.accentText, fontFamily: theme.font.bold },
   done: {
     minHeight: 48,

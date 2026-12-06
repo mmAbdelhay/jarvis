@@ -63,6 +63,12 @@ export const theme = {
     claudeAskGround: "#0E1626",
     claudePath: "#9AB8E0",
     scrim: "rgba(3,4,7,0.72)",
+    // The call screen over video: a glass round button, the bottom gradient's two ends, and the
+    // caption bar (the design's .capt; keeps 4.5:1 for the original line over any frame).
+    callGlass: "rgba(255,255,255,0.12)",
+    callGradientEnd: "rgba(0,0,0,0.75)",
+    callGradientStart: "rgba(0,0,0,0)",
+    callCaption: "rgba(5,6,10,0.82)",
     // Collab boards (design/collab/Phone-*.dc.html).
     successQuiet: "#143226",
     // Phone chat (design/collab/beta2/phone-chat.html): my bubble, the raised sheet, the agent

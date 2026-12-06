@@ -10,9 +10,8 @@ import { useLanguage } from "@/lib/language-context";
 import { useRpcClient } from "@/lib/rpc-context";
 import { theme } from "@/lib/theme";
 
-export function CallElsewhereBanner() {
-  const language = useLanguage();
-  const router = useRouter();
+/** The live "my other device holds a call" banner (also tells TopBanners whether one shows). */
+export function useCallElsewhere(): ElsewhereBanner | undefined {
   const client = useRpcClient();
   const store = useMemo(() => createElsewhereStore({ client }), [client]);
   const [banner, setBanner] = useState<ElsewhereBanner | undefined>(store.get());
@@ -25,8 +24,19 @@ export function CallElsewhereBanner() {
       store.stop();
     };
   }, [store]);
+  return banner;
+}
 
-  if (banner === undefined) return null;
+export function CallElsewhereBanner({
+  banner,
+  topInset = 0,
+}: {
+  banner: ElsewhereBanner;
+  /** The status-bar height, when this is the first banner under it. */
+  topInset?: number;
+}) {
+  const language = useLanguage();
+  const router = useRouter();
   const names = banner.members.map((m) => `@${m}`).join(", ");
   const text = t(language, "call.handoff.laptop", { names });
   const join = t(language, "call.handoff.join");
@@ -34,7 +44,7 @@ export function CallElsewhereBanner() {
     <TouchableOpacity
       accessibilityRole="button"
       accessibilityLabel={`${text}. ${join}`}
-      style={styles.bar}
+      style={[styles.bar, { paddingTop: topInset }]}
       onPress={() => router.push("/call")}
     >
       <Text style={styles.text} numberOfLines={1}>
@@ -55,6 +65,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     backgroundColor: theme.colors.successSurface,
   },
-  text: { flex: 1, color: theme.colors.successText, fontWeight: "700" },
-  join: { color: theme.colors.successText, fontWeight: "800", textDecorationLine: "underline" },
+  text: { flex: 1, color: theme.colors.successText, fontFamily: theme.font.bold },
+  join: {
+    color: theme.colors.successText,
+    fontFamily: theme.font.extrabold,
+    textDecorationLine: "underline",
+  },
 });

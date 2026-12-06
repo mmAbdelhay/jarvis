@@ -1289,6 +1289,7 @@ export const STRINGS = {
     ar: "في مكالمة مع {names} على هاتفك",
   },
   "call.handoff.join": { en: "Join here", ar: "انضم هنا" },
+  "call.pip": { en: "Picture-in-picture", ar: "صورة داخل صورة" },
   "call.handoff.moveToLaptop": { en: "Move to laptop", ar: "نقل المكالمة إلى الحاسوب" },
   "call.err.handoff": {
     en: "Couldn't move the call; it stays on your other device.",

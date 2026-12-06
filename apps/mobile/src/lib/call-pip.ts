@@ -8,6 +8,8 @@ export type PipNative = {
   pipAvailable(): boolean;
   pipArm(on: boolean): void;
   isInPip(): boolean;
+  /** Shrinks into the floating window now (the PiP button); the native module has it from API 26. */
+  enterPip?(): void;
 };
 
 export const PIP_POLL_MS = 1_000;
@@ -16,6 +18,8 @@ export type CallPip = {
   available(): boolean;
   arm(on: boolean): void;
   isInPip(): boolean;
+  /** The PiP button: true when the system accepted the request. */
+  enter(): boolean;
   onChange(fn: (inPip: boolean) => void): () => void;
 };
 
@@ -63,6 +67,12 @@ export function createCallPip(
       sync();
     },
     isInPip: () => native !== undefined && safe(() => native.isInPip(), false),
+    enter: () =>
+      native?.enterPip !== undefined &&
+      safe(() => {
+        native.enterPip?.();
+        return true;
+      }, false),
     onChange(fn) {
       listeners.add(fn);
       sync();

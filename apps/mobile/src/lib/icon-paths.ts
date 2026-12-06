@@ -216,6 +216,59 @@ export const ICONS = {
   },
   upload: { strokeWidth: 1.9, shapes: [path("M12 16V4M7 9l5-5 5 5M5 20h14")] },
   refresh: { strokeWidth: 1.9, shapes: [path("M20 11a8 8 0 1 0-2 6M20 5v6h-6")] },
+  // The call screen (design/collab/beta2/phone-chat.html screen 4).
+  micOff: {
+    strokeWidth: 2.2,
+    shapes: [
+      path(
+        "M2 2l20 20M9 9v2a3 3 0 0 0 5 2.2M15 9.3V5a3 3 0 0 0-5.9-.6M19 10v1a7 7 0 0 1-.6 2.8M5 10a7 7 0 0 0 11.5 5.4M12 18v3",
+      ),
+    ],
+  },
+  videoOff: {
+    strokeWidth: 1.8,
+    shapes: [
+      path(
+        "M2 2l20 20M16 16v1a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h2m4 0h6a1 1 0 0 1 1 1v3l5-3v10",
+      ),
+    ],
+  },
+  phoneDown: {
+    shapes: [
+      path("M3 14.5c5-4.7 13-4.7 18 0l-2.3 2.6-3.4-1.4v-2.3a11 11 0 0 0-6.6 0v2.3l-3.4 1.4z"),
+    ],
+  },
+  hand: {
+    shapes: [
+      path(
+        "M8 13V5.5a1.5 1.5 0 0 1 3 0V11M11 10V4.5a1.5 1.5 0 0 1 3 0V11M14 10.5V6a1.5 1.5 0 0 1 3 0v8a7 7 0 0 1-7 7h-.5A6.5 6.5 0 0 1 4 16l-1.3-3.2a1.5 1.5 0 0 1 2.6-1.4L8 14",
+      ),
+    ],
+  },
+  cc: {
+    shapes: [
+      { kind: "rect", attrs: { x: 3, y: 5, width: 18, height: 14, rx: 2 } },
+      path("M10 10.5a2 2 0 1 0 0 3M16 10.5a2 2 0 1 0 0 3"),
+    ],
+  },
+  flip: {
+    shapes: [
+      path("M4 9a8 8 0 0 1 14-3l2 2M20 15a8 8 0 0 1-14 3l-2-2"),
+      path("M20 4v4h-4M4 20v-4h4"),
+    ],
+  },
+  pip: {
+    shapes: [
+      { kind: "rect", attrs: { x: 3, y: 5, width: 18, height: 14, rx: 2 } },
+      { kind: "rect", attrs: { x: 12, y: 11, width: 7, height: 5, rx: 1 } },
+    ],
+  },
+  screenShare: {
+    shapes: [
+      { kind: "rect", attrs: { x: 3, y: 4, width: 18, height: 13, rx: 2 } },
+      path("M8 21h8M12 17v4"),
+    ],
+  },
 } as const satisfies Record<string, IconSpec>;
 
 export type IconName = keyof typeof ICONS;
