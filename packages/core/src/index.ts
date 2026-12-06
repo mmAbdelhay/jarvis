@@ -37,6 +37,5 @@ export * from "./collab/chat-ops.js";
 export * from "./collab/coedit.js";
 export * from "./collab/work.js";
 export * from "./collab/call.js";
-export * from "./collab/call-ext.js";
 export * from "./plans/index.js";
 export * from "./reviews/index.js";

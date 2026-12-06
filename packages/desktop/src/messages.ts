@@ -3772,6 +3772,50 @@ export const MESSAGES = {
       },
     };
   },
+  /** Beta 2 call extras: reactions, raise hand, pop-out and picture-in-picture (renderer/call-extras.ts, call-popout.ts). */
+  callExtrasUi: (language: "ar" | "en") => {
+    const ar = language === "ar";
+    return {
+      reactions: {
+        button: ar ? "التفاعلات" : "Reactions",
+        group: ar ? "اختر تفاعلًا" : "Pick a reaction",
+        send: (emoji: string): string => (ar ? `أرسل ${emoji}` : `React with ${emoji}`),
+        from: (name: string, emoji: string): string =>
+          ar ? `${name} أرسل ${emoji}` : `${name} reacted ${emoji}`,
+      },
+      hand: {
+        raise: ar ? "رفع اليد" : "Raise hand",
+        lower: ar ? "خفض اليد" : "Lower hand",
+        raised: (name: string): string => (ar ? `${name} رفع يده` : `${name} raised their hand`),
+        you: ar ? "رفعت يدك" : "You raised your hand",
+        badge: ar ? "رفع يده" : "Hand raised",
+      },
+      popout: {
+        open: ar ? "فتح المكالمة في نافذة منفصلة" : "Pop the call out into its own window",
+        dock: ar ? "إعادة المكالمة إلى النافذة الرئيسية" : "Bring the call back to the main window",
+        windowTitle: (names: string): string => (ar ? `مكالمة مع ${names}` : `Call with ${names}`),
+        pill: (names: string, clock: string): string =>
+          ar ? `في مكالمة · ${names} · ${clock}` : `In call · ${names} · ${clock}`,
+        pillLabel: (names: string, clock: string): string =>
+          ar
+            ? `في مكالمة مع ${names}، ${clock}. تفتح نافذة المكالمة.`
+            : `In a call with ${names}, ${clock}. Focuses the call window.`,
+        failed: ar ? "تعذّر فتح نافذة المكالمة." : "The call window couldn't be opened.",
+      },
+      pip: {
+        open: ar ? "صورة داخل صورة" : "Picture-in-picture",
+        close: ar ? "العودة إلى المكالمة الكاملة" : "Back to the full call",
+        setting: ar
+          ? "عوّم المكالمة تلقائيًا عند مغادرة Jarvis"
+          : "Float the call when I leave Jarvis",
+        windowTitle: ar ? "مكالمة — صورة داخل صورة" : "Call — picture-in-picture",
+        hint: ar
+          ? "انقر مرتين للعودة إلى المكالمة الكاملة"
+          : "Double-click to go back to the full call",
+        nobody: ar ? "لا أحد يتحدث" : "Nobody is talking",
+      },
+    };
+  },
   inboxUi: (language: "ar" | "en") => {
     const ar = language === "ar";
     return {

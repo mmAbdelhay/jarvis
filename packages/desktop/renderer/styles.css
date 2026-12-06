@@ -70,6 +70,9 @@
   --ooo-text: #d9c8ff;
   --status-off: #7c8598;
   --selected: #1e2433;
+  /* A menu or popover floating over the content (the call's reaction picker, background menu). */
+  --raised: #1a1e2c;
+  --scrim: rgba(5, 6, 10, 0.82);
   /* People chat, beta 2 (design/collab/beta2/chat-composer.html). */
   --chat-code-text: #e7c38b;
   --chat-pop-shadow: 0 18px 50px rgba(0, 0, 0, 0.55), 0 0 0 1px var(--hairline);
@@ -5670,12 +5673,12 @@ textarea.collab-control { resize: vertical; }
 .call-tile .call-note { position: absolute; inset-inline-end: var(--s2); top: var(--s2); }
 .call-member { color: var(--text-secondary); padding: var(--s2); }
 .call-controls { display: flex; justify-content: center; gap: var(--s3); }
-.call-ctl { width: 44px; height: 44px; border-radius: 50%; border: 0; background: var(--surface-alt); color: var(--text); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+.call-ctl { width: 42px; height: 42px; border-radius: 12px; border: 0; background: var(--surface-alt); color: var(--text); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
 .call-ctl:hover { background: var(--surface-dim); }
 .call-ctl:disabled { opacity: 0.5; cursor: default; }
 .call-ctl--off { background: var(--text); color: var(--ground); }
 .call-ctl--on { background: var(--accent-quiet); color: var(--accent-text); }
-.call-ctl--danger { width: 44px; border-radius: 50%; background: var(--bad-quiet); color: var(--bad); }
+.call-ctl--danger { width: 56px; border-radius: 12px; background: var(--bad-quiet); color: var(--bad); }
 .call-ctl--danger:hover { background: var(--bad-quiet); filter: brightness(1.2); }
 .call-ctl--ghost { width: 32px; height: 32px; border-radius: var(--r-control); background: transparent; color: var(--text-secondary); }
 .call-picker { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: var(--s2); }
@@ -5716,6 +5719,25 @@ textarea.collab-control { resize: vertical; }
 .call-pill-avatars .collab-av.call-speaking { box-shadow: 0 0 0 2px var(--good); }
 .call-pill-off { opacity: 0.55; }
 @media (prefers-reduced-motion: reduce) { .call-ring, .call-tile.call-speaking { animation: none; } .call-meter-bar { transition: none; } }
+/* Extras: a divider between control groups, reactions, the raised hand (design/collab/beta2/call-extras.html). */
+.call-controls { align-items: center; }
+.call-sep { width: 1px; height: 26px; background: var(--border); margin-inline: 4px; flex: none; }
+.call-ctl--warn { background: var(--warn); color: var(--ground); }
+.call-react { position: relative; display: inline-flex; }
+.call-popover { position: absolute; bottom: calc(100% + var(--s2)); inset-inline-start: 50%; transform: translateX(-50%); background: var(--raised); border-radius: 12px; padding: var(--s2); box-shadow: var(--shadow-modal), inset 0 0 0 1px var(--border); z-index: 5; }
+[dir="rtl"] .call-popover { transform: translateX(50%); }
+.call-emoji { display: flex; gap: var(--s1); }
+.call-emoji-btn { width: 38px; height: 38px; border: 0; border-radius: var(--r-control); background: transparent; font-size: 22px; line-height: 1; cursor: pointer; display: grid; place-items: center; font-family: inherit; }
+.call-emoji-btn:hover, .call-emoji-btn:focus-visible { background: var(--selected); outline: none; }
+.call-emoji-btn:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
+.call-floats { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.call-float { position: absolute; bottom: 14%; font-size: 30px; line-height: 1; animation: call-float-up 3s ease-out forwards; }
+.call-float--still { animation: call-float-fade 3s linear forwards; }
+@keyframes call-float-up { 0% { transform: translate(0, 0); opacity: 0; } 10% { opacity: 1; } 100% { transform: translate(var(--float-drift, 0), -220px); opacity: 0; } }
+@keyframes call-float-fade { 0%, 70% { opacity: 1; } 100% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .call-float { animation: call-float-fade 3s linear forwards; } }
+.call-hand-badge { position: absolute; inset-inline-start: var(--s3); top: var(--s3); background: var(--warn); color: var(--ground); border-radius: var(--r-control); padding: 6px 8px; display: inline-flex; align-items: center; font-weight: 800; }
+.call-hand-note { align-self: center; background: var(--warn); color: var(--ground); font-weight: 800; border-radius: var(--r-control); padding: 6px 12px; display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; }
 .call-error { color: var(--bad); max-width: 360px; }
 .call-banner { color: var(--text-secondary); }
 

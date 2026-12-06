@@ -3,7 +3,9 @@ import type { ScreenSource } from "../src/call-media.js";
 import type { CallError, CallEvent, CallView } from "../src/core/collab-calls.js";
 import type { RendererApi } from "../src/ipc.js";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
+import { EXT_CHANNEL_ID, EXT_CHANNEL_LABEL } from "../src/call-ext.js";
 import { type CallAudio, type LevelState, meterBars, nextLevel, SILENT } from "./call-audio.js";
+import { type CallExtras, createCallExtras } from "./call-extras.js";
 import { hasOpenModal } from "./collab-modal.js";
 import { icon, type IconName } from "./collab-icons.js";
 import { avatar } from "./collab-ui.js";
@@ -94,6 +96,7 @@ const BANNER_MS = 5_000;
 const ERROR_MS = 8_000;
 
 const T = MESSAGES.callUi(PRIMARY_LANGUAGE);
+const X = MESSAGES.callExtrasUi(PRIMARY_LANGUAGE);
 
 type Peer = {
   with: string;
@@ -198,6 +201,12 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
   /** Each speaker's level (SELF for me); written by the meters, read when painting. */
   const levels = new Map<string, LevelState>();
   const watchers = new Map<string, () => void>();
+  /** Reactions, raised hands and caption segments over the peers' data channels (call-extras.ts). */
+  const extras: CallExtras = createCallExtras({
+    strings: X,
+    render: () => render(),
+    ...(deps.audio !== undefined ? { audio: deps.audio } : {}),
+  });
   /** Nodes that follow a level, registered by render() the way clocks are. */
   let meters: { key: string; el: HTMLElement; kind: "bars" | "ring" | "label" }[] = [];
   /** The looping tone now playing. */
@@ -299,6 +308,7 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
         const before = levels.get(key) ?? SILENT;
         const next = nextLevel(before, raw, isMuted(key), Date.now());
         levels.set(key, next);
+        extras.speech(key, next.speaking);
         if (next.speaking !== before.speaking || meterBars(next.level) !== meterBars(before.level))
           paintLevels(key);
       }),
@@ -516,6 +526,7 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
     localVideo.srcObject = null;
     for (const key of [...watchers.keys()]) unwatch(key);
     levels.clear();
+    extras.reset();
     mic = false;
     cam = false;
     low = false;
@@ -542,6 +553,7 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
     } catch {
       // Already closed.
     }
+    extras.detach(p.with);
     p.video.srcObject = null;
     p.audio.srcObject = null;
     p.audio.remove();
@@ -611,6 +623,18 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
       closing: false,
     };
     peers.set(e.with, p);
+    // The extras channel: negotiated with a fixed id on both sides, so it is in the first offer.
+    // A peer that does not create it (the phone) leaves it closed, which only silences the extras.
+    if (typeof pc.createDataChannel === "function") {
+      try {
+        extras.attach(
+          e.with,
+          pc.createDataChannel(EXT_CHANNEL_LABEL, { negotiated: true, id: EXT_CHANNEL_ID }),
+        );
+      } catch {
+        // No data channels here: calls work without the extras.
+      }
+    }
     pc.onicecandidate = (ev) => {
       const c = ev.candidate;
       if (c === null || c.candidate === "" || p.sentIce >= MAX_ICE) return;
@@ -1029,6 +1053,7 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
       name.append(m);
     }
     t.append(name);
+    if (opts.level !== undefined) extras.decorate(t, opts.level, label);
     if (opts.notes.length > 0) t.append(el("span", "call-note", opts.notes.join(" · ")));
     return t;
   }
@@ -1173,8 +1198,13 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
         cam ? "" : " call-ctl--off",
       ),
       share,
+      el("span", "call-sep"),
+      ...extras.toolbar(),
+      el("span", "call-sep"),
       control("phone-off", T.hangUp, hangup, " call-ctl--danger"),
     );
+    const handNote = extras.note();
+    if (handNote !== undefined) box.append(handNote);
     box.append(controls);
     if (picker !== undefined) box.append(pickerBox(picker));
     return box;
@@ -1332,7 +1362,12 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
     if (error !== undefined && (pillEl() === null || !(active !== undefined && minimized)))
       children.push(el("div", "call-error", error));
     if (banner !== undefined && pillEl() === null) children.push(el("div", "call-banner", banner));
+    const focused = root.ownerDocument.activeElement;
+    const fid = root.contains(focused)
+      ? (focused as HTMLElement | null)?.dataset?.["fid"]
+      : undefined;
     root.replaceChildren(...children);
+    if (fid !== undefined) root.querySelector<HTMLElement>(`[data-fid="${fid}"]`)?.focus();
     renderPill();
     paintLevels();
     syncTone();
@@ -1412,6 +1447,11 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
     render();
   });
   root.ownerDocument.addEventListener(DND_EVENT, onDnd);
+  const onOutside = (e: Event): void => {
+    if (!extras.pickerOpen()) return;
+    if ((e.target as Element | null)?.closest?.(".call-react") === null) extras.closePicker();
+  };
+  root.addEventListener("click", onOutside);
   root.ownerDocument.addEventListener("keydown", onKey);
   pillEl()?.addEventListener("click", onPillClick);
   deps.host.addEventListener("pagehide", onUnload);
@@ -1455,6 +1495,8 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
         held = false;
         setHold(false);
       }
+      extras.dispose();
+      root.removeEventListener("click", onOutside);
       root.ownerDocument.removeEventListener("keydown", onKey);
       pillEl()?.removeEventListener("click", onPillClick);
       const pill = pillEl();
