@@ -158,6 +158,15 @@ function setupWith(
     callHangup: vi.fn(async () => ({ ok: true as const })),
     callSignal: vi.fn(async () => ({ ok: true as const })),
     callState: vi.fn(async () => ({ ok: true as const })),
+    callHandoff: vi.fn(async (_i: { call: string }) => ({
+      ok: true as const,
+      call: CALL,
+      owner: OWNER,
+      kind: "video" as CallKind,
+      media: { mic: true, cam: true, screen: false },
+    })),
+    callHandoffDone: vi.fn(async (_i: { call: string; ok: boolean }) => ({ ok: true as const })),
+    callMoveRequest: vi.fn(async (_i: { call: string }) => ({ ok: true as const })),
     callArmMedia: vi.fn(async () => true),
     callScreenSources: vi.fn(
       async (): Promise<
@@ -1615,5 +1624,222 @@ describe("camera background", () => {
     const { engine } = fakeEngine();
     const audio = await accepted("audio", { background: engine as never });
     expect(audio.root.querySelector('[data-fid="bg"]')).toBeNull();
+  });
+});
+
+describe("moving a call between my own devices", () => {
+  const live = (over: Partial<CallView> = {}) =>
+    view({
+      direction: "out",
+      caller: "me",
+      phase: "connected",
+      status: { alice: "joined", me: "joined" },
+      owner: "other-token",
+      device: "phone",
+      ...over,
+    });
+
+  it("shows 'In a call ... on your phone · Join here' when my other device holds the call", async () => {
+    const t = setupWith({ dnd: false, calls: [live()], history: [] });
+    await flush();
+    expect(t.pill.hidden).toBe(false);
+    expect(t.pill.textContent?.replace(/[\u2068\u2069]/g, "")).toContain(
+      "In a call with @alice on your phone",
+    );
+    expect(t.pill.textContent).toContain("Join here");
+    expect(t.pill.getAttribute("aria-label")).toContain("on your phone");
+  });
+
+  it("names the laptop when the laptop holds it", async () => {
+    const t = setupWith({ dnd: false, calls: [live({ device: "desktop" })], history: [] });
+    await flush();
+    expect(t.pill.textContent).toContain("on your laptop");
+  });
+
+  it("a click starts the handoff, opens media, joins with the carried state, and reports done once every leg is connected", async () => {
+    const t = setupWith({ dnd: false, calls: [live()], history: [] });
+    await flush();
+    t.api.callHandoff.mockResolvedValueOnce({
+      ok: true,
+      call: CALL,
+      owner: OWNER,
+      kind: "video",
+      media: { mic: false, cam: true, screen: false },
+    });
+    t.pill.click();
+    await flush();
+    expect(t.api.callHandoff).toHaveBeenCalledWith({ call: CALL });
+    expect(t.devices.getUserMedia).toHaveBeenCalledWith(expect.objectContaining({ audio: true }));
+    // Muted on the other device: still muted here.
+    expect(t.api.callState).toHaveBeenLastCalledWith({
+      call: CALL,
+      mic: false,
+      cam: true,
+      screen: false,
+    });
+    t.emit(pair(1, "alice", true));
+    await flush();
+    expect(t.api.callHandoffDone).not.toHaveBeenCalled();
+    t.peers[0]!.connectionState = "connected";
+    t.peers[0]!.onconnectionstatechange?.();
+    expect(t.api.callHandoffDone).toHaveBeenCalledWith({ call: CALL, ok: true });
+    expect(t.api.callHandoffDone).toHaveBeenCalledTimes(1);
+  });
+
+  it("buffers the new device's pair events that arrive before the handoff resolves", async () => {
+    const t = setupWith({ dnd: false, calls: [live()], history: [] });
+    await flush();
+    let release: () => void = () => {};
+    t.api.callHandoff.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = () =>
+            resolve({
+              ok: true,
+              call: CALL,
+              owner: OWNER,
+              kind: "video",
+              media: { mic: true, cam: false, screen: false },
+            });
+        }),
+    );
+    t.pill.click();
+    await flush();
+    t.emit(pair(1, "alice", true));
+    expect(t.peers).toHaveLength(0);
+    release();
+    await flush();
+    expect(t.peers).toHaveLength(1);
+  });
+
+  it("gives up and reports failure when the legs never connect", async () => {
+    vi.useFakeTimers();
+    try {
+      const t = setupWith({ dnd: false, calls: [live()], history: [] });
+      await vi.advanceTimersByTimeAsync(0);
+      t.pill.click();
+      await vi.advanceTimersByTimeAsync(0);
+      t.emit(pair(1, "alice", true));
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(t.api.callHandoffDone).toHaveBeenCalledWith({ call: CALL, ok: false });
+      expect(t.api.callHangup).not.toHaveBeenCalled();
+      expect(t.peers[0]!.closed).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a refused handoff shows a notice and opens no media", async () => {
+    const t = setupWith({ dnd: false, calls: [live()], history: [] });
+    await flush();
+    t.api.callHandoff.mockResolvedValueOnce({ ok: false, error: "busy" } as never);
+    t.pill.click();
+    await flush();
+    expect(t.devices.getUserMedia).not.toHaveBeenCalled();
+    expect(t.root.textContent).toContain("Couldn't move the call");
+  });
+
+  it("when the call moves to my other device this window lets go without hanging up", async () => {
+    const t = await accepted();
+    t.emit({ type: "moved", call: CALL, owner: OWNER, to: "phone" });
+    await flush();
+    expect(t.api.callHangup).not.toHaveBeenCalled();
+    expect(t.peers.every((p) => p.closed)).toBe(true);
+    expect(t.tracks.every((x) => x.stopped)).toBe(true);
+  });
+
+  it("a handoff-failed event for this window's token tears it down quietly", async () => {
+    const t = setupWith({ dnd: false, calls: [live()], history: [] });
+    await flush();
+    t.pill.click();
+    await flush();
+    t.emit({ type: "handoff-failed", call: CALL, owner: OWNER });
+    await flush();
+    expect(t.api.callHangup).not.toHaveBeenCalled();
+    expect(t.root.querySelector(".call-overlay")).toBeNull();
+  });
+
+  it("the Move to phone button asks the daemon and says so", async () => {
+    const t = await accepted();
+    t.click("Move to phone");
+    await flush();
+    expect(t.api.callMoveRequest).toHaveBeenCalledWith({ call: CALL });
+  });
+});
+
+describe("a handed-off remote leg swaps make-before-break", () => {
+  type Statsy = FakePeer & { bytes: number; getStats: () => Promise<unknown[]> };
+  const statsy = (p: FakePeer): Statsy => {
+    const s = p as Statsy;
+    s.bytes = 0;
+    s.getStats = async () => [{ type: "inbound-rtp", bytesReceived: s.bytes }];
+    return s;
+  };
+  const handoffPair = (): CallEvent =>
+    ({ ...(pair(1, "alice", true) as object), handoff: true }) as CallEvent;
+  const advance = async (ms: number) => {
+    await vi.advanceTimersByTimeAsync(ms);
+  };
+
+  afterEach(() => vi.useRealTimers());
+
+  it("keeps the old leg until the new one carries bytes, then cross-fades and closes the old one", async () => {
+    vi.useFakeTimers();
+    const t = await accepted("video");
+    t.emit(pair(1, "alice", true));
+    await flush();
+    const oldPeer = t.peers[0] as FakePeer;
+    t.emit(handoffPair());
+    await flush();
+    const next = statsy(t.peers[1] as FakePeer);
+    expect(t.peers).toHaveLength(2);
+    // Not flowing yet: the old leg is not touched.
+    await advance(1000);
+    expect(oldPeer.closed).toBe(false);
+    next.bytes = 5000;
+    await advance(600);
+    expect(oldPeer.closed).toBe(true);
+    expect(next.closed).toBe(false);
+  });
+
+  it("drops a replacement that never flows and keeps the old leg", async () => {
+    vi.useFakeTimers();
+    const t = await accepted("video");
+    t.emit(pair(1, "alice", true));
+    await flush();
+    const oldPeer = t.peers[0] as FakePeer;
+    t.emit(handoffPair());
+    await flush();
+    statsy(t.peers[1] as FakePeer);
+    await advance(21_000);
+    expect(t.peers[1]?.closed).toBe(true);
+    expect(oldPeer.closed).toBe(false);
+  });
+
+  it("the old leg dying while the new one is built is not reported to the daemon", async () => {
+    vi.useFakeTimers();
+    const t = await accepted("video");
+    t.emit(pair(1, "alice", true));
+    await flush();
+    const oldPeer = t.peers[0] as FakePeer;
+    t.emit(handoffPair());
+    await flush();
+    t.api.callSignal.mockClear();
+    oldPeer.connectionState = "failed";
+    oldPeer.onconnectionstatechange?.();
+    await flush();
+    expect(t.api.callSignal).not.toHaveBeenCalledWith(
+      expect.objectContaining({ payload: expect.objectContaining({ type: "state" }) }),
+    );
+  });
+
+  it("a pair without the handoff flag still replaces the leg at once", async () => {
+    const t = await accepted("video");
+    t.emit(pair(1, "alice", true));
+    await flush();
+    const oldPeer = t.peers[0] as FakePeer;
+    t.emit(pair(1, "alice", true));
+    await flush();
+    expect(oldPeer.closed).toBe(true);
   });
 });

@@ -11,6 +11,7 @@ import {
   browserBackgroundEngine,
   createBackgroundController,
 } from "./call-background.js";
+import { crossfade, inboundBytes, type LegWatch, watchLeg } from "./call-leg-swap.js";
 import { type CallExtras, createCallExtras } from "./call-extras.js";
 import { type Captions, createCaptions } from "./call-captions.js";
 import {
@@ -53,6 +54,9 @@ type Api = Pick<
   | "callHangup"
   | "callSignal"
   | "callState"
+  | "callHandoff"
+  | "callHandoffDone"
+  | "callMoveRequest"
   | "callArmMedia"
   | "callScreenSources"
   | "callPickScreen"
@@ -125,6 +129,8 @@ const HEARTBEAT_MS = 10_000;
 const MAX_ICE = 64;
 const MAX_BUFFERED = 64;
 const BANNER_MS = 5_000;
+/** The new device gives up on a handoff after this long (the daemon's own limit is 15 s). */
+const HANDOFF_WAIT_MS = 14_000;
 const ERROR_MS = 8_000;
 
 const T = MESSAGES.callUi(PRIMARY_LANGUAGE);
@@ -145,6 +151,9 @@ type Peer = {
    *  frames, and Chromium holds such an element short of playing — the voice with it. */
   audio: HTMLAudioElement;
   failed: boolean;
+  /** A replacement leg (a handoff): runs when it takes over from the old one. */
+  promote?: () => void;
+  watch?: LegWatch;
   /** We closed it ourselves: its "closed" state is not news for the daemon. */
   closing: boolean;
 };
@@ -349,6 +358,8 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
             dock: () => presenter.dock(),
             appFocus: (f: boolean) => presenter.appFocus(f),
             mode: () => mode,
+            // Twin harness only: a daemon event as if it had been pushed (e.g. "my phone holds a call").
+            inject: (e: CallEvent) => onEvent(e),
           }
         : undefined,
   });
@@ -629,6 +640,82 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
     if (camTrack !== undefined) void bg?.attach();
   }
 
+  // ---- moving a call between my own devices (core/collab/call-handoff.ts) ----
+
+  /** The handoff this window is completing: it reports done once every leg is connected. */
+  let handoff: { call: string; expect: number; timer: ReturnType<typeof setTimeout> } | undefined;
+
+  function finishHandoff(ok: boolean): void {
+    const h = handoff;
+    if (h === undefined) return;
+    clearTimeout(h.timer);
+    handoff = undefined;
+    void api.callHandoffDone({ call: h.call, ok }).catch(noop);
+  }
+
+  /** Every leg of the moved call is connected: the daemon may move the call here. */
+  function checkHandoff(): void {
+    const h = handoff;
+    if (h === undefined || active?.call !== h.call) return;
+    const all = [...peers.values()];
+    if (all.length >= h.expect && all.every((p) => p.pc.connectionState === "connected")) {
+      finishHandoff(true);
+    }
+  }
+
+  /** "Join here": take a live call that my other device holds. Media opens after the daemon
+   *  starts the handoff (it tells us what to carry over); the daemon falls back after 15 s. */
+  async function moveHere(v: CallView): Promise<void> {
+    if (active !== undefined || pending > 0 || disposed) return;
+    pending++;
+    error = undefined;
+    render();
+    let stream: MediaStream | undefined;
+    try {
+      const r = await api.callHandoff({ call: v.call }).catch(() => undefined);
+      if (r === undefined || !r.ok) {
+        buffered = [];
+        setError(X.handoff.failed);
+        return;
+      }
+      stream = await openMedia(true, r.media.cam);
+      if (stream === undefined || disposed) {
+        stopStream(stream);
+        buffered = [];
+        void api.callHandoffDone({ call: v.call, ok: false }).catch(noop);
+        return;
+      }
+      handoff = {
+        call: v.call,
+        expect: others(v).filter((m) => v.status[m] === "joined").length,
+        timer: setTimeout(() => {
+          // Never connected: let go of what we opened; the other device keeps the call.
+          if (handoff?.call !== v.call) return;
+          finishHandoff(false);
+          if (active?.call === v.call) {
+            teardown();
+            setError(X.handoff.failed);
+          }
+        }, HANDOFF_WAIT_MS),
+      };
+      join(r.call, r.owner, r.kind, stream);
+      // The state the other device had: a muted microphone stays muted.
+      if (!r.media.mic) {
+        const t = local?.getAudioTracks()[0];
+        if (t !== undefined) {
+          t.enabled = false;
+          mic = false;
+          sendState();
+        }
+      }
+      checkHandoff();
+    } finally {
+      pending--;
+      if (pending === 0) buffered = [];
+      render();
+    }
+  }
+
   type Run = () => Promise<
     { ok: true; call: string; owner: string } | { ok: false; error: CallError }
   >;
@@ -692,6 +779,7 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
 
   function teardown(): void {
     stopHeartbeat();
+    for (const login of [...staging.keys()]) dropStaged(login);
     for (const p of peers.values()) closePeer(p);
     peers.clear();
     stopStream(local);
@@ -726,18 +814,52 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
     void api.callHangup({ call }).catch(noop);
   }
 
-  function closePeer(p: Peer): void {
+  /**
+   * Make-before-break: a replacement leg for a person (their other device took the call over) is
+   * built beside the old one, here, and only takes its place once media flows (call-leg-swap.ts).
+   */
+  const staging = new Map<string, Peer>();
+
+  function dropStaged(login: string): void {
+    const s = staging.get(login);
+    if (s === undefined) return;
+    staging.delete(login);
+    s.watch?.stop();
+    closePeer(s, true);
+  }
+
+  function closePeer(p: Peer, keepShared = false): void {
     p.closing = true;
+    p.watch?.stop();
     try {
       p.pc.close();
     } catch {
       // Already closed.
     }
-    extras.detach(p.with);
+    if (!keepShared) extras.detach(p.with);
     p.video.srcObject = null;
     p.audio.srcObject = null;
     p.audio.remove();
-    if (watchers.has(p.with)) unwatch(p.with);
+    if (!keepShared && watchers.has(p.with)) unwatch(p.with);
+  }
+
+  /** The staged leg flows: cross-fade the voices, switch the picture, close the old leg. */
+  function promoteStaged(p: Peer): void {
+    if (staging.get(p.with) !== p) return;
+    staging.delete(p.with);
+    const old = peers.get(p.with);
+    peers.set(p.with, p);
+    p.promote?.();
+    const track = (p.audio.srcObject as MediaStream | null)?.getAudioTracks?.()[0];
+    if (track !== undefined) watchLevel(p.with, track);
+    play(p.video);
+    const finish = (): void => {
+      if (old !== undefined) closePeer(old, true);
+      p.audio.volume = 1;
+    };
+    if (old !== undefined) crossfade(old.audio, p.audio, finish);
+    else finish();
+    render();
   }
 
   function videoSenders(pc: RTCPeerConnection): RTCRtpSender[] {
@@ -778,7 +900,10 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
 
   function onPair(e: Extract<CallEvent, { type: "pair" }>): void {
     const old = peers.get(e.with);
-    if (old !== undefined) closePeer(old);
+    dropStaged(e.with);
+    // A handoff leg replaces a working one without a gap; anything else replaces it at once.
+    const replace = e.handoff === true && old !== undefined && !old.failed;
+    if (old !== undefined && !replace) closePeer(old);
     const pc = deps.createPeer({ iceServers: e.iceServers });
     const video = el("video", "call-video");
     video.autoplay = true;
@@ -802,15 +927,22 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
       failed: false,
       closing: false,
     };
-    peers.set(e.with, p);
+    if (replace) {
+      staging.set(e.with, p);
+      audio.volume = 0;
+    } else peers.set(e.with, p);
+    const holds = (): boolean =>
+      replace ? staging.get(e.with) === p || peers.get(e.with) === p : peers.get(e.with) === p;
     // The extras channel: negotiated with a fixed id on both sides, so it is in the first offer.
     // A peer that does not create it (the phone) leaves it closed, which only silences the extras.
     if (typeof pc.createDataChannel === "function") {
       try {
-        extras.attach(
-          e.with,
-          pc.createDataChannel(EXT_CHANNEL_LABEL, { negotiated: true, id: EXT_CHANNEL_ID }),
-        );
+        const channel = pc.createDataChannel(EXT_CHANNEL_LABEL, {
+          negotiated: true,
+          id: EXT_CHANNEL_ID,
+        });
+        if (replace) p.promote = () => extras.attach(e.with, channel);
+        else extras.attach(e.with, channel);
       } catch {
         // No data channels here: calls work without the extras.
       }
@@ -839,16 +971,37 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
         play(audio);
         if (peers.get(p.with) === p) watchLevel(p.with, ev.track);
       }
+      ev.track.addEventListener?.("unmute", () => p.watch?.unmuted());
     };
     pc.onconnectionstatechange = () => {
       const state = pc.connectionState;
-      if ((state === "failed" || state === "closed") && !p.closing && peers.get(p.with) === p) {
+      // While a replacement leg is being built the old one may die (its device let go): that is
+      // not news for the daemon, the new leg is on its way.
+      if (
+        (state === "failed" || state === "closed") &&
+        !p.closing &&
+        holds() &&
+        !(staging.has(p.with) && staging.get(p.with) !== p)
+      ) {
         // Tell the daemon: it drops this peer from the call (a 1:1 ends).
         signal(p, { type: "state", state });
         failPeer(p);
-      } else render();
+      } else {
+        render();
+        if (state === "connected") checkHandoff();
+      }
     };
     setQuality(Math.max(e.peers, peers.size));
+    if (replace) {
+      p.watch = watchLeg(
+        async () =>
+          typeof pc.getStats === "function" ? inboundBytes(await pc.getStats()) : undefined,
+        () => promoteStaged(p),
+        () => {
+          if (staging.get(e.with) === p) dropStaged(e.with);
+        },
+      );
+    }
     if (e.offerer) {
       const streams = local !== undefined ? [local] : [];
       const audio = local?.getAudioTracks()[0];
@@ -885,7 +1038,14 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
   }
 
   function onSignal(e: Extract<CallEvent, { type: "signal" }>): void {
-    const p = peers.get(e.from);
+    const cur = peers.get(e.from);
+    const staged = staging.get(e.from);
+    // Signals of the replacement leg's session go to it; everything else to the live leg.
+    const p =
+      staged !== undefined &&
+      (staged.sess === e.sess || (staged.sess === undefined && cur?.sess !== e.sess))
+        ? staged
+        : cur;
     if (p === undefined) return;
     const s = e.signal;
     p.chain = p.chain
@@ -909,6 +1069,7 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
   }
 
   function onUnpair(e: Extract<CallEvent, { type: "unpair" }>): void {
+    dropStaged(e.with);
     const p = peers.get(e.with);
     if (p === undefined) return;
     closePeer(p);
@@ -952,6 +1113,28 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
           showBanner(T.ended[e.reason]);
         }
         render();
+        return;
+      case "moved":
+        // My other device now holds the call: let go of the legs without hanging up.
+        if (active !== undefined && e.owner === active.owner) {
+          handoff = undefined;
+          teardown();
+          showBanner(X.handoff.movedTo(e.to));
+          render();
+        }
+        return;
+      case "handoff-failed":
+        // The move to this window did not complete: the other device keeps the call.
+        if (active !== undefined && e.owner === active.owner) {
+          if (handoff !== undefined) clearTimeout(handoff.timer);
+          handoff = undefined;
+          teardown();
+          setError(X.handoff.failed);
+        }
+        return;
+      case "move-request":
+        // My other device asks this one to take the call: the pill already says "Join here".
+        if (e.to === "desktop") readDnd();
         return;
       case "history":
         return;
@@ -1396,6 +1579,14 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
         mode === "popped" ? " call-ctl--on" : "",
       ),
       captions.toolbar(),
+      control("phone", X.handoff.toPhone, () => {
+        if (active !== undefined) {
+          void api.callMoveRequest({ call: active.call }).then((r) => {
+            if (r.ok) showBanner(X.handoff.asked);
+            render();
+          });
+        }
+      }),
       control("pip", X.pip.open, () => presenter.pip(false), mode === "pip" ? " call-ctl--on" : ""),
       control("phone-off", T.hangUp, hangup, " call-ctl--danger"),
     );
@@ -1454,6 +1645,12 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
 
   const onPillClick = (e?: Event): void => {
     if (active === undefined) {
+      // A call held by my phone or another window: one click moves it here.
+      const held = elsewhere().find((v) => v.device !== undefined);
+      if (held !== undefined && pillNote() === undefined) {
+        void moveHere(held);
+        return;
+      }
       // The "On another device" state: never a hang-up on a single click.
       if (pillNote() !== undefined || elsewhere().length === 0) return;
       const cancel = (e?.target as Element | null)?.closest?.(".call-pill-cancel");
@@ -1541,6 +1738,16 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
           el("bdi", "call-pill-text", T.pillConfirm),
           el("span", "call-pill-act", T.hangUp),
           el("span", "call-pill-cancel", T.pillCancel),
+        );
+      } else if (elsewhere()[0]?.device !== undefined) {
+        const held = elsewhere()[0] as CallView;
+        const device = held.device as "desktop" | "phone";
+        pill.className = "call-pill";
+        pill.setAttribute("aria-label", X.handoff.pillLabel(iso(handles(others(held))), device));
+        pill.replaceChildren(
+          icon("phone", 14),
+          el("bdi", "call-pill-text", X.handoff.elsewhere(iso(handles(others(held))), device)),
+          el("span", "call-pill-act call-pill-join", X.handoff.here),
         );
       } else {
         pill.setAttribute("aria-label", T.pillElsewhere);

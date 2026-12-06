@@ -205,6 +205,7 @@ const config: ExpoConfig = {
     "./plugins/android-screen-share.cjs",
     // Chat GIFs animate on Android (Fresco animated-gif via expo.gif.enabled).
     "./plugins/android-gif.cjs",
+    "./plugins/android-call-pip.cjs",
   ],
   extra: {
     router: {

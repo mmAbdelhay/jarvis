@@ -524,6 +524,8 @@ export type DispatchDeps = {
   work: WorkService;
   /** Calls (B2): the daemon's signaling relay. */
   calls: CollabCalls;
+  /** Caption translation for a phone (call-translate.ts); absent: call:translate answers unavailable. */
+  captionTranslate?: (input: unknown) => Promise<unknown>;
   /** Presence statuses (collab-status.ts). Absent: status:* refuses. */
   status?: StatusService;
   // collab-chat.ts / collab-files.ts: people chat and file transfer (B1).
@@ -1837,7 +1839,21 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
       }
       return deps.calls.state(callOrigin(origin), callId(input), media, repair);
     },
+    // Beta 2: moving a live call between my own devices (core/collab/call-handoff.ts).
+    "call:handoff": async ([input], origin) =>
+      deps.calls.handoff(callOrigin(origin), callId(input)),
+    "call:handoffDone": async ([input], origin) => {
+      const ok = (input as Record<string, unknown> | null | undefined)?.["ok"];
+      if (typeof ok !== "boolean") throw new Error("ok must be a boolean");
+      return deps.calls.handoffDone(callOrigin(origin), callId(input), ok);
+    },
+    "call:moveRequest": async ([input], origin) =>
+      deps.calls.moveRequest(callOrigin(origin), callId(input)),
     "call:status": () => deps.calls.status(),
+    "call:translate": async ([input]) =>
+      deps.captionTranslate !== undefined
+        ? deps.captionTranslate(input)
+        : { ok: false, reason: "unavailable" },
     "call:setDnd": async ([input]) => {
       const on = (input as Record<string, unknown> | null | undefined)?.["on"];
       if (typeof on !== "boolean") throw new Error("on must be a boolean");

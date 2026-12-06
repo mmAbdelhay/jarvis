@@ -49,6 +49,7 @@ import { createHostLink, type DesktopHost } from "./host-link.js";
 import { faviconIntake, type FaviconIntake } from "./favicon-intake.js";
 import { createDispatchTable, type DispatchTable, remoteCallOrigin } from "../dispatch.js";
 import { withCollabAudit } from "../collab-audit.js";
+import { createCaptionTranslator } from "../call-translate.js";
 import { type CallEvent, createCollabCalls } from "./collab-calls.js";
 import { createStatusService, type StatusService } from "./collab-status.js";
 import { type ChatService, createChatService } from "./collab-chat.js";
@@ -259,6 +260,7 @@ import {
   waitUntilReady,
   withLocalBin,
   writeAtomically,
+  claudeOneShot,
   createGithubClient,
   createSqliteCollabStore,
   probeRelayChallenge,
@@ -3872,6 +3874,10 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     coedit,
     work,
     calls,
+    captionTranslate: createCaptionTranslator({
+      ask: async (o) => claudeOneShot(o),
+      log: () => undefined,
+    }).translate,
     status,
     peopleChat,
     peopleFiles,

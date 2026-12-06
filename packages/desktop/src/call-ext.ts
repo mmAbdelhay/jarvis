@@ -1,4 +1,6 @@
-// Beta 2: call extras (in desktop/src, not core: the renderer has no bundler and imports only relative modules). Reactions, a raised hand and live captions travel over one
+// Beta 2: call extras. KEEP BYTE-IDENTICAL (after this header) with packages/wire/src/call-ext.ts: the desktop renderer has
+// no bundler and imports only relative modules, so it keeps its own copy; the phone imports the wire one from @jarvis/wire
+// (call-ext-copy.test.ts fails if they drift). Reactions, a raised hand and live captions travel over one
 // RTCDataChannel per peer connection (negotiated, fixed id), never through the daemon:
 // the peer connection is already DTLS-authenticated by the signed fingerprint, so the
 // channel needs no frames of its own. Pure: parse/validate, size caps, rate limits and

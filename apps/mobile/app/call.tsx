@@ -23,6 +23,16 @@ import {
   type ViewProps,
 } from "react-native";
 import { Avatar } from "@/components/Avatar";
+import {
+  CaptionBar,
+  CaptionsSheet,
+  ExtraControls,
+  FloatLayer,
+  HandBadge,
+  HandNote,
+  useExtras,
+  useHandAlert,
+} from "@/components/CallExtrasLayer";
 import { WidePanel } from "@/components/WidePanel";
 import { WideShell } from "@/components/WideShell";
 import {
@@ -38,6 +48,10 @@ import {
   screenShareSupported,
   talkTime,
 } from "@/lib/call-store";
+import { createCallPip, loadPipNative } from "@/lib/call-pip";
+import { SELF_KEY } from "@/lib/call-extras-store";
+import { fileCaptionStore } from "@/lib/call-captions-file";
+import { createSpeechRecognizer, loadSpeechNative } from "@/lib/call-speech";
 import { confirmTarget, trackSeen } from "@/lib/call-view";
 import { dayTime, elapsed } from "@/lib/collab-ui";
 import { type Language, t } from "@/lib/i18n";
@@ -110,6 +124,11 @@ function CallScreen() {
       onCallActive: (on) => authSession.setCallActive(on),
       onCallConfirmed: () => authSession.callConfirmed(),
       onBeforeLock: (fn) => authSession.onBeforeLock(fn),
+      // Captions of my own speech, on this phone (Android's on-device recognizer; never a server).
+      recognizer: createSpeechRecognizer(loadSpeechNative(Platform.OS)),
+      captionStore: fileCaptionStore,
+      // Android picture-in-picture: leaving the app during a call shrinks it instead of hanging up.
+      pip: createCallPip(loadPipNative(Platform.OS)),
     });
   }, [client, authSession, extra, iosPicker]);
   const [view, setView] = useState<CallScreenState>(store.get());
@@ -254,6 +273,13 @@ function CallScreen() {
           <Text style={styles.rowText}>{t(language, "call.elsewhere")}</Text>
           <Text style={styles.meta}>{c.members.map((m) => `@${m}`).join(", ")}</Text>
           <View style={styles.actions}>
+            {c.device === "desktop" && (
+              <Pill
+                label={t(language, "call.handoff.join")}
+                disabled={view.pending}
+                onPress={() => void store.moveHere(c.call)}
+              />
+            )}
             <Pill
               label={t(language, "call.hangup")}
               danger
@@ -428,6 +454,10 @@ function ActiveCallView(props: {
 }) {
   const { active, state, language, store } = props;
   const names = active.members.map((m) => `@${m.login}`).join(", ");
+  const { extras, captions } = useExtras(store);
+  useHandAlert(extras, language);
+  const [sheet, setSheet] = useState(false);
+  const handLabel = t(language, "call.hand.badge");
   return (
     <View style={styles.container}>
       <View style={styles.callHead}>
@@ -471,6 +501,7 @@ function ActiveCallView(props: {
                   ? `@${m.login}`
                   : t(language, "call.tileStatus", { login: m.login, status })}
               </Text>
+              {extras.hands.includes(m.login) && <HandBadge label={`@${m.login}: ${handLabel}`} />}
             </View>
           );
         })}
@@ -480,6 +511,9 @@ function ActiveCallView(props: {
           ) : (
             <Text style={styles.youGlyph}>{t(language, "call.you")}</Text>
           )}
+          {extras.hands.includes(SELF_KEY) && (
+            <HandBadge label={`${t(language, "call.you")}: ${handLabel}`} />
+          )}
           <Text style={styles.chip} numberOfLines={1}>
             {[
               t(language, "call.you"),
@@ -488,7 +522,27 @@ function ActiveCallView(props: {
             ].join(" · ")}
           </Text>
         </View>
+        <FloatLayer floats={extras.floats} />
       </View>
+      {extras.note !== undefined && <HandNote login={extras.note.login} language={language} />}
+      <CaptionBar extras={extras} captions={captions} language={language} />
+      <ExtraControls
+        language={language}
+        extras={extras}
+        captions={captions}
+        canFlip={active.cam}
+        onReact={(e) => store.extras.react(e)}
+        onHand={() => store.extras.toggleHand()}
+        onFlip={() => store.flipCamera()}
+        onCaptions={() => setSheet(true)}
+      />
+      <CaptionsSheet
+        visible={sheet}
+        language={language}
+        captions={captions}
+        controller={store.captions}
+        onClose={() => setSheet(false)}
+      />
       <View style={styles.controls}>
         <Control
           label={t(language, active.mic ? "call.mute" : "call.unmute")}
@@ -510,6 +564,11 @@ function ActiveCallView(props: {
             onPress={() => void store.toggleScreen()}
           />
         )}
+        <Control
+          label={t(language, "call.handoff.moveToLaptop")}
+          glyph="⇄"
+          onPress={() => store.moveToLaptop()}
+        />
         <Control
           label={t(language, "call.hangup")}
           glyph="✕"

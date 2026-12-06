@@ -54,7 +54,13 @@ import type {
 } from "@jarvis/core";
 import type { InvitePreview } from "@jarvis/platform";
 import type { IncomingRequest, Presence } from "./core/collab-peer.js";
-import type { CallEvent, CallOk, CallResult, CallStatus } from "./core/collab-calls.js";
+import type {
+  CallEvent,
+  CallOk,
+  CallResult,
+  CallStatus,
+  HandoffResult,
+} from "./core/collab-calls.js";
 import type { SetStatusInput, StatusPush } from "./core/collab-status.js";
 import type { MediaKinds, ScreenSources } from "./call-media.js";
 import type { TranslateResult } from "./call-translate.js";
@@ -1416,8 +1422,15 @@ export type RendererApi = {
   callHangup(input: { call: string }): Promise<CallOk>;
   callSignal(input: { call: string; sess: string; payload: DeviceSignal }): Promise<CallOk>;
   callState(input: { call: string; mic: boolean; cam: boolean; screen: boolean }): Promise<CallOk>;
+  /** Beta 2: this device takes a live call over from my other device. */
+  callHandoff(input: { call: string }): Promise<HandoffResult>;
+  callHandoffDone(input: { call: string; ok: boolean }): Promise<CallOk>;
+  /** Asks my other device to take the live call ("Move to phone"). */
+  callMoveRequest(input: { call: string }): Promise<CallOk>;
   callStatus(): Promise<CallStatus>;
   callSetDnd(input: { on: boolean }): Promise<CallStatus>;
+  /** A phone asks this laptop to translate one final caption (call-translate.ts). */
+  callTranslate(input: { text: string; from: string; to: string }): Promise<TranslateResult>;
   /** Desktop-only: arms the camera/microphone for getUserMedia; called from a
    *  click. False when the OS refused access. */
   callArmMedia(kinds: MediaKinds): Promise<boolean>;

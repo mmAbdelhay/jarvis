@@ -364,6 +364,9 @@ function stubJarvis(overrides: Partial<RendererApi>): RendererApi {
     callHangup: vi.fn(async () => ({ ok: true as const })),
     callSignal: vi.fn(async () => ({ ok: true as const })),
     callState: vi.fn(async () => ({ ok: true as const })),
+    callHandoff: vi.fn(),
+    callHandoffDone: vi.fn(),
+    callMoveRequest: vi.fn(),
     callStatus: vi.fn(async () => ({ dnd: false, calls: [], history: [] })),
     callSetDnd: vi.fn(async () => ({ dnd: false, calls: [], history: [] })),
     callArmMedia: vi.fn(async () => false),
@@ -374,6 +377,7 @@ function stubJarvis(overrides: Partial<RendererApi>): RendererApi {
     callCaptionModelCancel: vi.fn(),
     callCaptionModelDelete: vi.fn(),
     callTranslateCaption: vi.fn(),
+    callTranslate: vi.fn(),
     onCallCaptionModel: vi.fn(),
     onCall: vi.fn(),
     statusGet: vi.fn(async () => ({

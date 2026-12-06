@@ -469,8 +469,12 @@ export const INVOKE_CHANNELS = {
   callHangup: "call:hangup",
   callSignal: "call:signal",
   callState: "call:state",
+  callHandoff: "call:handoff",
+  callHandoffDone: "call:handoffDone",
+  callMoveRequest: "call:moveRequest",
   callStatus: "call:status",
   callSetDnd: "call:setDnd",
+  callTranslate: "call:translate",
   // Beta 2: presence statuses (collab-status.ts). Desktop-only: my status, its message and the
   // automatic reply are set on the laptop; status:activity is the app's idle report (main.ts).
   statusGet: "status:get",

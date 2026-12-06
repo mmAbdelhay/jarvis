@@ -9,6 +9,7 @@
 
 import { randomBytes } from "node:crypto";
 import {
+  authorizeHandoff,
   type Call,
   type CallEffect,
   type CallEndReason,
@@ -18,12 +19,16 @@ import {
   type Contact,
   createIncomingCall,
   createOutgoingCall,
+  type DeviceKind,
   type DeviceSignal,
   fingerprintSigningInput,
   glareKeepsIncoming,
+  HANDOFF_TIMEOUT_MS,
   isCallId,
   isOfferer,
+  HANDOFF_PER_MEMBER_MAX,
   MAX_ICE_PER_SESSION,
+  deviceKind,
   type MediaState,
   type MemberStatus,
   parseCallFrame,
@@ -85,6 +90,10 @@ export type CallView = {
   phase: Call["phase"];
   /** The token of the device that holds the media, once one has. */
   owner?: string;
+  /** Which kind of device holds it ("In a call ... on your laptop · Join here"). */
+  device?: DeviceKind;
+  /** A handoff to another of my devices is pending (see core call-handoff.ts). */
+  handoff?: true;
   startedAt: number;
   /** Last media state each other member reported. */
   media: Record<string, MediaState>;
@@ -106,6 +115,8 @@ export type CallEvent =
       peers: number;
       /** A re-push the device asked for (call:state `repair`): ignored if it has this peer. */
       repair?: true;
+      /** A replacement leg (a handoff): the device builds a fresh connection for this peer. */
+      handoff?: true;
     }
   | { type: "unpair"; call: string; owner: string; with: string }
   | {
@@ -117,7 +128,18 @@ export type CallEvent =
       signal: DeviceSignal;
     }
   | { type: "ended"; call: string; reason: CallEndReason }
+  /** The call moved to another of my devices: the device holding `owner` lets go (no hang-up). */
+  | { type: "moved"; call: string; owner: string; to: DeviceKind }
+  /** The handoff to the device holding `owner` did not complete; the old device keeps the call. */
+  | { type: "handoff-failed"; call: string; owner: string }
+  /** The device holding the call asks my other device to take it ("Move to phone"). */
+  | { type: "move-request"; call: string; to: DeviceKind }
   | { type: "history" };
+
+/** What call:handoff answers: the candidate owner token and the state to carry over. */
+export type HandoffResult =
+  | { ok: true; call: string; owner: string; kind: CallKind; media: MediaState }
+  | { ok: false; error: CallError };
 
 export type CallStatus = { dnd: boolean; calls: CallView[]; history: CallHistoryRow[] };
 
@@ -182,6 +204,12 @@ export type CollabCalls = {
   setDnd(on: boolean): CallStatus;
   /** Ends the part of every call with members who are no longer active contacts (block/remove). */
   reconcile(): void;
+  /** Beta 2: another of my devices takes the call over (core/collab/call-handoff.ts). */
+  handoff(origin: string, call: string): Promise<HandoffResult>;
+  /** The device taking the call over connected all its legs (ok) or gave up (not ok). */
+  handoffDone(origin: string, call: string, ok: boolean): Promise<CallOk>;
+  /** "Move to phone/laptop": asks my other device to take the live call (a push + an event). */
+  moveRequest(origin: string, call: string): Promise<CallOk>;
   /** The bridge socket of the device behind `origin` closed: re-check its calls' liveness now. */
   ownerDisconnected(origin: string): void;
   /** A bridge connection of that device locked: its screen-share keep-alive ends, liveness
@@ -208,6 +236,13 @@ type Live = {
   call: Call;
   startedAt: number;
   owner?: { origin: string; token: string };
+  /** A handoff in flight: the candidate device, and its timer. */
+  handoff?: { origin: string; token: string; timer: unknown };
+  /** Handoffs started (capped), and handoff frames each member sent us (capped). */
+  handoffs: number;
+  handoffIn: Map<string, number>;
+  /** The owning device's last granted media state (carried to the next device). */
+  lastMedia: MediaState;
   timer?: unknown;
   /** Liveness: the owning device's last call:state, and the timer that checks it. */
   lastBeat: number;
@@ -304,7 +339,8 @@ export function createCollabCalls(deps: CallsDeps): CollabCalls {
       members: [...c.members],
       status: { ...c.status },
       phase: c.phase,
-      ...(live.owner ? { owner: live.owner.token } : {}),
+      ...(live.owner ? { owner: live.owner.token, device: deviceKind(live.owner.origin) } : {}),
+      ...(live.handoff ? { handoff: true as const } : {}),
       startedAt: live.startedAt,
       media: { ...live.media },
     };
@@ -372,25 +408,34 @@ export function createCollabCalls(deps: CallsDeps): CollabCalls {
     const live = calls.get(id);
     if (live?.timer !== undefined) timers.clearTimeout(live.timer);
     if (live?.beatTimer !== undefined) timers.clearTimeout(live.beatTimer);
+    if (live?.handoff !== undefined) timers.clearTimeout(live.handoff.timer);
     live?.shareWait?.done("unreachable");
     calls.delete(id);
     ended.push(id);
     if (ended.length > ENDED_MAX) ended.shift();
   }
 
-  function pushPair(live: Live, peer: string, session: Session, repair: boolean): void {
-    if (!live.owner) return;
+  function pushPair(
+    live: Live,
+    peer: string,
+    session: Session,
+    repair: boolean,
+    token: string | undefined = live.owner?.token,
+    handoff = false,
+  ): void {
+    if (token === undefined) return;
     const c = live.call;
     deps.push({
       type: "pair",
       call: c.id,
-      owner: live.owner.token,
+      owner: token,
       with: peer,
       offerer: session.offerer,
       ...(session.sess && session.offerer ? { sess: session.sess } : {}),
       iceServers: deps.iceServers(),
       peers: c.members.filter((m) => m !== c.self && c.status[m] === "joined").length,
       ...(repair ? { repair: true as const } : {}),
+      ...(handoff ? { handoff: true as const } : {}),
     });
   }
 
@@ -562,7 +607,42 @@ export function createCollabCalls(deps: CallsDeps): CollabCalls {
     else if (arb !== undefined) void sendTo(arb, { t: "share", call: c.id, on: false });
   }
 
+  /**
+   * Fresh sessions with every joined member for the device holding `token` (a handoff, or its
+   * rollback): each member is told with a `handoff` frame, resets its session with us and pushes
+   * a new pair to its own device; ours goes to the device named by the token.
+   */
+  function repairLegs(live: Live, token: string): void {
+    const c = live.call;
+    for (const m of c.members) {
+      if (m === c.self || c.status[m] !== "joined") continue;
+      const offerer = isOfferer(c.self, m);
+      const session = newSession(offerer);
+      if (offerer) session.sess = newId();
+      live.sessions.set(m, session);
+      void sendTo(m, { t: "handoff", call: c.id });
+      pushPair(live, m, session, false, token, true);
+    }
+  }
+
+  /** The handoff did not complete: the new device is told, and the old one gets its legs back. */
+  function failHandoff(live: Live): void {
+    const h = live.handoff;
+    if (h === undefined || calls.get(live.call.id) !== live) return;
+    timers.clearTimeout(h.timer);
+    live.handoff = undefined;
+    deps.push({ type: "handoff-failed", call: live.call.id, owner: h.token });
+    if (live.owner && live.call.phase === "connected") {
+      repairLegs(live, live.owner.token);
+      live.lastBeat = deps.now();
+    }
+    deps.push({ type: "update", call: view(live) });
+  }
+
   function ownerDisconnected(origin: string): void {
+    for (const live of [...calls.values()]) {
+      if (live.handoff?.origin === origin) failHandoff(live);
+    }
     for (const live of [...calls.values()]) {
       if (live.owner?.origin !== origin || live.call.phase !== "connected") continue;
       if (deps.now() - live.lastBeat < CALL_LIVENESS_MS) continue;
@@ -593,6 +673,9 @@ export function createCollabCalls(deps: CallsDeps): CollabCalls {
       startedAt: deps.now(),
       lastBeat: deps.now(),
       ownerScreen: false,
+      handoffs: 0,
+      handoffIn: new Map(),
+      lastMedia: { mic: true, cam: false, screen: false },
       sessions: new Map(),
       media: {},
       stateOut: [],
@@ -773,6 +856,24 @@ export function createCollabCalls(deps: CallsDeps): CollabCalls {
         live.shareWait?.done(frame.login === c.self ? "granted" : "busy");
         return;
       }
+      case "handoff": {
+        // One of that member's own devices is taking the call over: a fresh session, no ring.
+        // The frame came over that member's authenticated link, so it is the same identity;
+        // the new leg's offer/answer is still checked against their signed fingerprint.
+        const c = live.call;
+        if (c.status[from] !== "joined" || c.status[c.self] !== "joined" || !live.owner) {
+          return logLimited("handoff-state", from);
+        }
+        const n = (live.handoffIn.get(from) ?? 0) + 1;
+        if (n > HANDOFF_PER_MEMBER_MAX) return logLimited("handoff-limit", from);
+        live.handoffIn.set(from, n);
+        const offerer = isOfferer(c.self, from);
+        const session = newSession(offerer);
+        if (offerer) session.sess = newId();
+        live.sessions.set(from, session);
+        pushPair(live, from, session, false, undefined, true);
+        return;
+      }
       case "left": {
         const c = live.call;
         // Advisory only: it changes no one's status or media, just the arbiter choice.
@@ -811,11 +912,13 @@ export function createCollabCalls(deps: CallsDeps): CollabCalls {
     });
   }
 
-  function owned(origin: string, id: string): Live | CallError {
+  function owned(origin: string, id: string, allowPending = false): Live | CallError {
     if (!isCallId(id)) return "unknown-call";
     const live = calls.get(id);
     if (!live) return "unknown-call";
-    if (live.owner?.origin !== origin) return "not-owner";
+    if (live.owner?.origin !== origin && !(allowPending && live.handoff?.origin === origin)) {
+      return "not-owner";
+    }
     return live;
   }
 
@@ -877,10 +980,15 @@ export function createCollabCalls(deps: CallsDeps): CollabCalls {
     },
 
     async signal(origin, id, sess, signal) {
-      const live = owned(origin, id);
+      const live = owned(origin, id, true);
       if (typeof live === "string") return { ok: false, error: live };
       const me = await deps.identity();
       if (!me) return { ok: false, error: "not-signed-in" };
+      // During a handoff the peers closed the old device's legs on purpose: its "failed" reports
+      // are not news (a failed rollback is the new device's to report).
+      if (signal.type === "state" && live.handoff !== undefined && origin === live.owner?.origin) {
+        return { ok: true };
+      }
       const peer = [...live.sessions].find(([, s]) => s.sess === sess && isCallId(sess))?.[0];
       if (peer === undefined) return { ok: false, error: "unknown-session" };
       const session = live.sessions.get(peer) as Session;
@@ -912,10 +1020,10 @@ export function createCollabCalls(deps: CallsDeps): CollabCalls {
     },
 
     async state(origin, id, media, repair) {
-      const live = owned(origin, id);
+      const live = owned(origin, id, true);
       if (typeof live === "string") return { ok: false, error: live };
       // Every call:state is the owning device's heartbeat, even one over the rate.
-      live.lastBeat = deps.now();
+      if (origin === live.owner?.origin) live.lastBeat = deps.now();
       if (!allow(live.stateOut, deps.now(), STATE_RATE_MAX, STATE_RATE_WINDOW_MS)) {
         logOnce("state-out", "call: dropped a media-state update from this device (rate)");
         return { ok: false, error: "rate-limited" };
@@ -932,11 +1040,77 @@ export function createCollabCalls(deps: CallsDeps): CollabCalls {
         live.ownerScreen = false;
         releaseShare(live);
       }
+      live.lastMedia = { mic: media.mic, cam: media.cam, screen: media.screen };
       const c = live.call;
       for (const m of c.members) {
         if (m === c.self || c.status[m] !== "joined") continue;
         void sendTo(m, { t: "state", call: id, ...media });
       }
+      return { ok: true };
+    },
+
+    async handoff(origin, id) {
+      const live = isCallId(id) ? calls.get(id) : undefined;
+      if (!live) return { ok: false, error: "unknown-call" };
+      const refused = authorizeHandoff({
+        connected: live.call.phase === "connected",
+        ...(live.owner ? { owner: { origin: live.owner.origin } } : {}),
+        pending: live.handoff !== undefined,
+        started: live.handoffs,
+        origin,
+        deviceConnected: deps.ownerConnected?.(origin) === true,
+      });
+      if (refused !== undefined) return { ok: false, error: refused };
+      live.handoffs++;
+      const token = newId();
+      live.handoff = {
+        origin,
+        token,
+        timer: timers.setTimeout(() => failHandoff(live), HANDOFF_TIMEOUT_MS),
+      };
+      repairLegs(live, token);
+      deps.push({ type: "update", call: view(live) });
+      // The screen share does not move; mic and camera are carried by the new device opening them.
+      return {
+        ok: true,
+        call: id,
+        owner: token,
+        kind: live.call.kind,
+        media: { ...live.lastMedia, screen: false },
+      };
+    },
+
+    async handoffDone(origin, id, ok) {
+      const live = isCallId(id) ? calls.get(id) : undefined;
+      if (!live) return { ok: false, error: "unknown-call" };
+      const h = live.handoff;
+      if (h === undefined || h.origin !== origin) return { ok: false, error: "bad-state" };
+      if (!ok) {
+        failHandoff(live);
+        return { ok: true };
+      }
+      timers.clearTimeout(h.timer);
+      live.handoff = undefined;
+      const old = live.owner as { origin: string; token: string };
+      live.owner = { origin: h.origin, token: h.token };
+      live.ownerScreen = false;
+      live.lastMedia = { ...live.lastMedia, screen: false };
+      releaseShare(live);
+      live.lastBeat = deps.now();
+      armLiveness(live);
+      deps.push({ type: "moved", call: id, owner: old.token, to: deviceKind(h.origin) });
+      deps.push({ type: "update", call: view(live) });
+      return { ok: true };
+    },
+
+    async moveRequest(origin, id) {
+      const live = owned(origin, id);
+      if (typeof live === "string") return { ok: false, error: live };
+      if (live.call.phase !== "connected") return { ok: false, error: "bad-state" };
+      const to: DeviceKind = deviceKind(origin) === "desktop" ? "phone" : "desktop";
+      deps.push({ type: "move-request", call: id, to });
+      // The phone is told by a push (text only: no names), the laptop by the event above.
+      if (to === "phone") deps.notify("Your call is on your laptop. Tap to join here.");
       return { ok: true };
     },
 

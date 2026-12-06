@@ -17,6 +17,7 @@ import {
   VIDEO_HD,
   VIDEO_LOW,
 } from "./call-store";
+import type { ExtChannel } from "./call-extras-store";
 import { createFakeClock } from "./clock";
 import type { FakeSocket } from "./fake-transport";
 import { createFakeTransport } from "./fake-transport";
@@ -154,7 +155,27 @@ type FakePeer = RtcPeer & {
   fireIce(candidate: string): void;
   fireTrack(t: RtcTrack, s?: RtcStream): void;
   fireState(s: string): void;
+  ext?: FakeExt;
+  level: number | undefined;
 };
+
+class FakeExt implements ExtChannel {
+  open = true;
+  sent: string[] = [];
+  closed = false;
+  msg: ((d: unknown) => void) | undefined;
+  send(t: string): void {
+    this.sent.push(t);
+  }
+  onMessage(fn: (d: unknown) => void): void {
+    this.msg = fn;
+  }
+  onOpen(): void {}
+  close(): void {
+    this.closed = true;
+    this.open = false;
+  }
+}
 
 function fakeMedia(opts: { deny?: boolean; screen?: boolean; screenFails?: boolean } = {}) {
   const peers: FakePeer[] = [];
@@ -198,6 +219,12 @@ function fakeMedia(opts: { deny?: boolean; screen?: boolean; screenFails?: boole
         remote: [],
         ice: [],
         closed: false,
+        level: undefined,
+        openExt() {
+          p.ext = new FakeExt();
+          return p.ext;
+        },
+        localAudioLevel: async () => p.level,
         addTransceiver(kind, t) {
           p.list.push(transceiver(kind, t));
         },
@@ -313,7 +340,11 @@ function appStateFake() {
   };
 }
 
-async function openLoaded(opts: Parameters<typeof fakeMedia>[0] = {}, status: unknown = STATUS) {
+async function openLoaded(
+  opts: Parameters<typeof fakeMedia>[0] = {},
+  status: unknown = STATUS,
+  extra: Partial<Parameters<typeof createCallStore>[0]> = {},
+) {
   const env = createEnv();
   const fm = fakeMedia(opts);
   const appState = appStateFake();
@@ -342,6 +373,7 @@ async function openLoaded(opts: Parameters<typeof fakeMedia>[0] = {}, status: un
       beforeLock.add(fn);
       return () => beforeLock.delete(fn);
     },
+    ...extra,
   });
   store.open();
   await flush();
@@ -351,8 +383,11 @@ async function openLoaded(opts: Parameters<typeof fakeMedia>[0] = {}, status: un
 }
 
 /** Rings, accepts, and answers call:accept with the owner token. */
-async function inCall(opts: Parameters<typeof fakeMedia>[0] = {}) {
-  const env = await openLoaded(opts);
+async function inCall(
+  opts: Parameters<typeof fakeMedia>[0] = {},
+  extra: Partial<Parameters<typeof createCallStore>[0]> = {},
+) {
+  const env = await openLoaded(opts, STATUS, extra);
   await push(env.socket, { type: "update", call: view() });
   const accepting = env.store.accept(CALL);
   await flush();
@@ -908,3 +943,327 @@ describe("createCallStore", () => {
 function socketHas(socket: FakeSocket, needle: string): boolean {
   return socket.sent.some((s) => s.includes(needle) && s.includes("call:event"));
 }
+
+describe("moving a call between my own devices", () => {
+  const held = (over: Record<string, unknown> = {}) =>
+    view({
+      owner: OTHER_OWNER,
+      device: "desktop",
+      direction: "out",
+      caller: "me",
+      phase: "connected",
+      status: { gaber: "joined", me: "joined" },
+      ...over,
+    });
+  const HANDOFF_OK = {
+    ok: true,
+    call: CALL,
+    owner: OWNER,
+    kind: "video",
+    media: { mic: false, cam: true, screen: false },
+  };
+
+  it("parses the device and the new events", () => {
+    expect(parseCallEvent({ type: "moved", call: CALL, owner: OWNER, to: "phone" })).toEqual({
+      type: "moved",
+      call: CALL,
+      owner: OWNER,
+      to: "phone",
+    });
+    expect(
+      parseCallEvent({ type: "moved", call: CALL, owner: OWNER, to: "tablet" }),
+    ).toBeUndefined();
+    expect(parseCallEvent({ type: "handoff-failed", call: CALL, owner: OWNER })).toBeDefined();
+    expect(parseCallEvent({ type: "move-request", call: CALL, to: "phone" })).toBeDefined();
+    expect(parseCallEvent({ type: "move-request", call: CALL, to: "x" })).toBeUndefined();
+    expect(parseCallEvent({ type: "update", call: held() })).toMatchObject({
+      call: { device: "desktop" },
+    });
+    expect(parseCallEvent({ type: "update", call: held({ device: "watch" }) })).toBeUndefined();
+  });
+
+  it("lists the device that holds the call, and Join here asks the laptop, opens media and joins with the carried state", async () => {
+    const env = await openLoaded({}, { ...STATUS, calls: [held()] });
+    expect(env.store.get().elsewhere).toEqual([
+      { call: CALL, members: ["gaber"], device: "desktop" },
+    ]);
+    const moving = env.store.moveHere(CALL);
+    await flush();
+    expect(argOf(reqs(env.socket, "call:handoff")[0])).toEqual({ call: CALL });
+    await answer(env.socket, "call:handoff", HANDOFF_OK);
+    await moving;
+    // Camera on, microphone muted: carried over from the laptop.
+    expect(env.opened[0]).toMatchObject({ audio: true });
+    expect(env.store.get().active).toMatchObject({ call: CALL, mic: false });
+    expect(argOf(reqs(env.socket, "call:state").at(-1))).toMatchObject({ mic: false });
+    // The pair for the candidate token builds a peer; done goes out once it connects.
+    await push(env.socket, pair());
+    expect(reqs(env.socket, "call:handoffDone")).toHaveLength(0);
+    (env.peers[0] as FakePeer).fireState("connected");
+    await flush();
+    expect(argOf(reqs(env.socket, "call:handoffDone")[0])).toEqual({ call: CALL, ok: true });
+    // ...and only once.
+    (env.peers[0] as FakePeer).fireState("connected");
+    await flush();
+    expect(reqs(env.socket, "call:handoffDone")).toHaveLength(1);
+  });
+
+  it("buffers the new device's pair events that arrive while the handoff is in flight", async () => {
+    const env = await openLoaded({}, { ...STATUS, calls: [held()] });
+    const moving = env.store.moveHere(CALL);
+    await flush();
+    await push(env.socket, pair());
+    expect(env.peers).toHaveLength(0);
+    await answer(env.socket, "call:handoff", HANDOFF_OK);
+    await moving;
+    expect(env.peers).toHaveLength(1);
+  });
+
+  it("a refused handoff shows an error and opens no media", async () => {
+    const env = await openLoaded({}, { ...STATUS, calls: [held()] });
+    const moving = env.store.moveHere(CALL);
+    await flush();
+    await answer(env.socket, "call:handoff", { ok: false, error: "busy" });
+    await moving;
+    expect(env.store.get().error).toBe("call.err.handoff");
+    expect(env.opened).toHaveLength(0);
+    expect(env.store.get().active).toBeUndefined();
+  });
+
+  it("refused camera permission tells the laptop to keep the call", async () => {
+    const env = await openLoaded({ deny: true }, { ...STATUS, calls: [held()] });
+    const moving = env.store.moveHere(CALL);
+    await flush();
+    await answer(env.socket, "call:handoff", HANDOFF_OK);
+    await moving;
+    expect(argOf(reqs(env.socket, "call:handoffDone")[0])).toEqual({ call: CALL, ok: false });
+  });
+
+  it("gives up after the wait: tells the laptop it failed, lets go, never hangs up", async () => {
+    const env = await openLoaded({}, { ...STATUS, calls: [held()] });
+    const moving = env.store.moveHere(CALL);
+    await flush();
+    await answer(env.socket, "call:handoff", HANDOFF_OK);
+    await moving;
+    await push(env.socket, pair());
+    // The handoff timer is the last one armed (after the heartbeat's).
+    for (const t of env.timers.splice(0)) t();
+    await flush();
+    expect(argOf(reqs(env.socket, "call:handoffDone")[0])).toEqual({ call: CALL, ok: false });
+    expect(reqs(env.socket, "call:hangup")).toHaveLength(0);
+    expect(env.store.get().active).toBeUndefined();
+  });
+
+  it("when the call moves to the laptop the phone lets go without hanging up", async () => {
+    const env = await inCall();
+    await push(env.socket, { type: "moved", call: CALL, owner: OWNER, to: "desktop" });
+    expect(reqs(env.socket, "call:hangup")).toHaveLength(0);
+    expect(env.store.get().active).toBeUndefined();
+    expect(env.store.get().banner).toBe("call.moved.laptop");
+    expect(env.streams[0]?.tracks.every((t) => (t as FakeTrack).stopped)).toBe(true);
+  });
+
+  it("a handoff-failed event for this phone's token drops it quietly", async () => {
+    const env = await openLoaded({}, { ...STATUS, calls: [held()] });
+    const moving = env.store.moveHere(CALL);
+    await flush();
+    await answer(env.socket, "call:handoff", HANDOFF_OK);
+    await moving;
+    await push(env.socket, { type: "handoff-failed", call: CALL, owner: OWNER });
+    expect(env.store.get().active).toBeUndefined();
+    expect(env.store.get().error).toBe("call.err.handoff");
+    expect(reqs(env.socket, "call:hangup")).toHaveLength(0);
+  });
+
+  it("Move to laptop asks the laptop and says so", async () => {
+    const env = await inCall();
+    env.store.moveToLaptop();
+    await flush();
+    expect(argOf(reqs(env.socket, "call:moveRequest")[0])).toEqual({ call: CALL });
+    await answer(env.socket, "call:moveRequest", { ok: true });
+    expect(env.store.get().banner).toBe("call.moved.asked");
+  });
+});
+
+const extOf = (env: { peers: FakePeer[] }): FakeExt => env.peers[0]?.ext as FakeExt;
+
+describe("phone call extras", () => {
+  it("opens the data channel on every peer connection and drops it with the peer", async () => {
+    const env = await inCall();
+    await push(env.socket, pair());
+    const ext = env.peers[0]?.ext as FakeExt;
+    expect(ext).toBeDefined();
+    ext.msg?.('{"t":"hand","up":true}');
+    expect(env.store.extras.get().hands).toEqual(["gaber"]);
+    await push(env.socket, { type: "unpair", call: CALL, owner: OWNER, with: "gaber" });
+    expect(ext.closed).toBe(true);
+    expect(env.store.extras.get().hands).toEqual([]);
+  });
+
+  it("answerers open the channel too, and a fake without one still calls", async () => {
+    const env = await inCall();
+    await push(env.socket, pair({ offerer: false, sess: undefined }));
+    expect(env.peers[0]?.ext).toBeDefined();
+  });
+
+  it("sends my reaction and hand to the peer and clears everything when the call ends", async () => {
+    const env = await inCall();
+    await push(env.socket, pair());
+    env.store.extras.react("🎉");
+    env.store.extras.toggleHand();
+    const ext = env.peers[0]?.ext as FakeExt;
+    expect(ext.sent.map((m) => JSON.parse(m))).toEqual([
+      { t: "react", e: "🎉" },
+      { t: "hand", up: true },
+    ]);
+    env.store.hangup();
+    expect(env.store.extras.get().hands).toEqual([]);
+    expect(env.store.extras.get().floats).toEqual([]);
+  });
+
+  it("lowers my raised hand after sustained speech reported by the stats", async () => {
+    const env = await inCall();
+    await push(env.socket, pair());
+    const peer = env.peers[0] as FakePeer;
+    peer.level = 0.5;
+    env.store.extras.toggleHand();
+    expect(env.store.extras.get().hands).toHaveLength(1);
+    // The watch ticks every 250 ms; the tracker needs 1.5 s of speech on the real clock.
+    const t0 = Date.now();
+    const realNow = Date.now;
+    let skew = 0;
+    Date.now = () => t0 + skew;
+    try {
+      for (let i = 0; i < 12; i++) {
+        skew += 250;
+        for (const fire of env.timers.splice(0)) fire();
+        await flush();
+      }
+    } finally {
+      Date.now = realNow;
+    }
+    expect(env.store.extras.get().hands).toEqual([]);
+    expect(JSON.parse((peer.ext as FakeExt).sent.at(-1) as string)).toEqual({
+      t: "hand",
+      up: false,
+    });
+  });
+
+  it("asks the laptop to translate a final caption and shows the original when it refuses", async () => {
+    const env = await inCall();
+    await push(env.socket, pair());
+    env.store.captions.setTranslateTo("en");
+    env.store.captions.setOn(true);
+    extOf(env).msg?.('{"t":"cap","id":1,"final":true,"text":"مرحبا","lang":"ar-EG"}');
+    await flush();
+    expect(argOf(reqs(env.socket, "call:translate")[0])).toEqual({
+      text: "مرحبا",
+      from: "ar",
+      to: "en",
+    });
+    await answer(env.socket, "call:translate", { ok: true, text: "Hello" });
+    expect(env.store.captions.get().translations["gaber:1"]).toBe("Hello");
+    extOf(env).msg?.('{"t":"cap","id":2,"final":true,"text":"شكرا","lang":"ar-EG"}');
+    await flush();
+    await answer(env.socket, "call:translate", { ok: false, reason: "unavailable" }, 1);
+    expect(env.store.captions.get().translations["gaber:2"]).toBeUndefined();
+  });
+
+  it("flips the camera through the track", async () => {
+    const env = await inCall();
+    const cam = env.streams[0]?.getVideoTracks()[0] as RtcTrack;
+    const flip = { n: 0 };
+    cam._switchCamera = () => {
+      flip.n++;
+    };
+    env.store.flipCamera();
+    expect(flip.n).toBe(1);
+  });
+
+  it("muting the mic stops my captions", async () => {
+    const stops = { n: 0, starts: 0 };
+    const env = await inCall(
+      {},
+      {
+        recognizer: {
+          start: async () => {
+            stops.starts++;
+          },
+          stop: () => {
+            stops.n++;
+          },
+        },
+      },
+    );
+    env.store.captions.setOn(true);
+    await flush();
+    expect(stops.starts).toBe(1);
+    env.store.toggleMic();
+    expect(stops.n).toBeGreaterThan(0);
+  });
+});
+
+describe("picture-in-picture", () => {
+  function pipFake(inPip: boolean) {
+    const state = { inPip, armed: [] as boolean[], listeners: new Set<(v: boolean) => void>() };
+    return {
+      state,
+      pip: {
+        available: () => true,
+        arm: (on: boolean) => state.armed.push(on),
+        isInPip: () => state.inPip,
+        onChange: (fn: (v: boolean) => void) => {
+          state.listeners.add(fn);
+          return () => state.listeners.delete(fn);
+        },
+      },
+    };
+  }
+
+  it("arms while a call is live and disarms at its end", async () => {
+    const p = pipFake(false);
+    const env = await inCall({}, { pip: p.pip });
+    expect(p.state.armed).toEqual([true]);
+    env.store.hangup();
+    expect(p.state.armed).toEqual([true, false]);
+  });
+
+  it("keeps the call when leaving the app puts it into the floating window", async () => {
+    const p = pipFake(true);
+    const env = await inCall({}, { pip: p.pip });
+    env.appState.fire("background");
+    for (const fire of env.timers.splice(0)) fire();
+    await flush();
+    expect(env.store.get().active).toBeDefined();
+    expect(reqs(env.socket, "call:hangup")).toHaveLength(0);
+  });
+
+  it("hangs up when the system did not enter picture-in-picture", async () => {
+    const p = pipFake(false);
+    const env = await inCall({}, { pip: p.pip });
+    env.appState.fire("background");
+    for (const fire of env.timers.splice(0)) fire();
+    await flush();
+    expect(env.store.get().active).toBeUndefined();
+  });
+
+  it("hangs up when the floating window is closed instead of expanded", async () => {
+    const p = pipFake(true);
+    const env = await inCall({}, { pip: p.pip });
+    env.appState.fire("background");
+    for (const fire of env.timers.splice(0)) fire();
+    for (const fn of p.state.listeners) fn(false);
+    await flush();
+    expect(env.store.get().active).toBeUndefined();
+  });
+
+  it("coming back to the app cancels the pending check", async () => {
+    const p = pipFake(false);
+    const env = await inCall({}, { pip: p.pip });
+    env.appState.fire("background");
+    env.appState.fire("active");
+    for (const fire of env.timers.splice(0)) fire();
+    await flush();
+    expect(env.store.get().active).toBeDefined();
+  });
+});

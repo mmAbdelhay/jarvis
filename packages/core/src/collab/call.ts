@@ -56,7 +56,11 @@ export type SharerFrame = { t: "sharer"; call: string; login: string };
 /** A member dropped `login` from its side of a group call (a failed fingerprint): advisory,
  *  so the others leave it out of the share-arbiter choice too. */
 export type LeftFrame = { t: "left"; call: string; login: string };
+/** Beta 2: one of the sender's own devices is taking the call over (see call-handoff.ts): the
+ *  receiver starts a fresh session with that member (a replacement leg, no ring). */
+export type HandoffFrame = { t: "handoff"; call: string };
 export type CallFrame =
+  | HandoffFrame
   | RingFrame
   | AcceptFrame
   | DeclineFrame
@@ -159,6 +163,7 @@ export function parseCallFrame(text: string): CallFrame | undefined {
     }
     case "accept":
     case "hangup":
+    case "handoff":
       if (!exactKeys(o, ["t", "call"])) return undefined;
       return { t: o.t, call };
     case "decline":

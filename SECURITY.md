@@ -712,6 +712,23 @@ rendezvous. What is checked and what is exposed:
   per 10 s, 5 rings per minute, 2 offers/answers and a capped number of ICE
   candidates per session); an ended call id is remembered so a replayed ring
   never rings again. Screen sharing in a group waits for the creator's grant.
+- **Moving a call between my own devices**: a call can move between the laptop
+  and a paired phone ("Move to phone", "Join here"). Only this identity's own
+  devices can take a call over: the request (`call:handoff`) is accepted from the
+  laptop window, or from a bridge device whose authenticated, owner-unlocked
+  connection to the laptop is up right now (what its delegation cert grants);
+  nothing a contact sends can start it. The remote side is told with a `handoff`
+  frame that arrives on that contact's own authenticated PeerLink, so it can only
+  come from that member's login, and the replacement leg's offer/answer is still
+  accepted only when its DTLS fingerprint is signed by that member's device key
+  (the same check as any leg); a leg that fails it ends the call (1:1) or drops
+  that member (group) exactly as before. There is no new ring, no new member and no
+  second history row. A handoff may not run while another is pending, is capped
+  per call (4) and per member (6 handoff frames), and the new device must connect
+  within 15 s or the old device gets its legs back. The owner token moves only
+  when the new device reports its legs connected; the old device then lets go
+  without hanging up. A screen share does not move. "Move to phone" sends the phone
+  a push with fixed text (no names).
 - **Call extras (reactions, raised hand, captions)**: they travel as small JSON
   messages on a negotiated `RTCDataChannel` of each peer connection, so they are
   protected by the same signed DTLS fingerprint as the media and never touch the
@@ -723,6 +740,17 @@ rendezvous. What is checked and what is exposed:
   opens the channel (the phone) only loses the extras. Background effects run
   entirely on the device (MediaPipe, bundled with the app) and a chosen picture
   never leaves the computer.
+- **Phone call extras**: the phone opens the same negotiated data channel with the same wire
+  format (`@jarvis/wire` `call-ext.ts`, kept byte-identical with the laptop's copy by a test),
+  so reactions, hands and captions are DTLS-protected and capped the same way. The phone turns
+  only its own microphone to text, with Android's on-device recognizer
+  (`createOnDeviceSpeechRecognizer`, API 31+; it never sends audio to a server and reports
+  "unavailable" rather than using the cloud one); nothing is stored. To translate a received
+  final caption it asks the paired laptop over the bridge (`call:translate`, an `input`-class
+  remote channel): one validated `{text, from, to}`, answered by the laptop's own Claude access
+  with the same fixed single-turn prompt, caps, cache and 20-per-10-s limit as the laptop's
+  captions. Android picture-in-picture only keeps a live call up while the floating window is
+  open; closing it hangs the call up.
 - **Pop-out and picture-in-picture windows**: the call stays in the main
   window's renderer, which opens an empty `about:blank` window under one of two
   fixed names and draws the call into it, so its media permissions, owner token

@@ -3909,6 +3909,28 @@ export const MESSAGES = {
             : `In a call with ${names}, ${clock}. Focuses the call window.`,
         failed: ar ? "تعذّر فتح نافذة المكالمة." : "The call window couldn't be opened.",
       },
+      handoff: {
+        toPhone: ar ? "نقل المكالمة إلى الهاتف" : "Move to phone",
+        toLaptop: ar ? "نقل المكالمة إلى الحاسوب" : "Move to laptop",
+        here: ar ? "انضم هنا" : "Join here",
+        elsewhere: (names: string, device: "desktop" | "phone"): string =>
+          ar
+            ? `في مكالمة مع ${names} على ${device === "phone" ? "هاتفك" : "حاسوبك"}`
+            : `In a call with ${names} on your ${device === "phone" ? "phone" : "laptop"}`,
+        pillLabel: (names: string, device: "desktop" | "phone"): string =>
+          ar
+            ? `في مكالمة مع ${names} على ${device === "phone" ? "هاتفك" : "حاسوبك"}. انقر لنقل المكالمة إلى هنا.`
+            : `In a call with ${names} on your ${device === "phone" ? "phone" : "laptop"}. Click to move the call here.`,
+        moving: ar ? "جارٍ نقل المكالمة…" : "Moving the call…",
+        failed: ar
+          ? "تعذّر نقل المكالمة؛ بقيت على الجهاز الآخر."
+          : "Couldn't move the call; it stays on the other device.",
+        movedTo: (device: "desktop" | "phone"): string =>
+          ar
+            ? `نُقلت المكالمة إلى ${device === "phone" ? "هاتفك" : "حاسوبك"}`
+            : `The call moved to your ${device === "phone" ? "phone" : "laptop"}`,
+        asked: ar ? "طُلب من هاتفك الانضمام." : "Asked your phone to join.",
+      },
       pip: {
         open: ar ? "صورة داخل صورة" : "Picture-in-picture",
         close: ar ? "العودة إلى المكالمة الكاملة" : "Back to the full call",
