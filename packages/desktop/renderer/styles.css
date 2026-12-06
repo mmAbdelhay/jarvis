@@ -70,6 +70,11 @@
   --ooo-text: #d9c8ff;
   --status-off: #7c8598;
   --selected: #1e2433;
+  /* A menu or popover floating over the content (the call's reaction picker, background menu). */
+  --raised: #1a1e2c;
+  /* Set per floating reaction (call-extras.ts). */
+  --float-drift: 0px;
+  --call-scrim: rgba(5, 6, 10, 0.82);
   /* People chat, beta 2 (design/collab/beta2/chat-composer.html). */
   --chat-code-text: #e7c38b;
   --chat-pop-shadow: 0 18px 50px rgba(0, 0, 0, 0.55), 0 0 0 1px var(--hairline);
@@ -5670,12 +5675,12 @@ textarea.collab-control { resize: vertical; }
 .call-tile .call-note { position: absolute; inset-inline-end: var(--s2); top: var(--s2); }
 .call-member { color: var(--text-secondary); padding: var(--s2); }
 .call-controls { display: flex; justify-content: center; gap: var(--s3); }
-.call-ctl { width: 44px; height: 44px; border-radius: 50%; border: 0; background: var(--surface-alt); color: var(--text); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+.call-ctl { width: 42px; height: 42px; border-radius: 12px; border: 0; background: var(--surface-alt); color: var(--text); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
 .call-ctl:hover { background: var(--surface-dim); }
 .call-ctl:disabled { opacity: 0.5; cursor: default; }
 .call-ctl--off { background: var(--text); color: var(--ground); }
 .call-ctl--on { background: var(--accent-quiet); color: var(--accent-text); }
-.call-ctl--danger { width: 44px; border-radius: 50%; background: var(--bad-quiet); color: var(--bad); }
+.call-ctl--danger { width: 56px; border-radius: 12px; background: var(--bad-quiet); color: var(--bad); }
 .call-ctl--danger:hover { background: var(--bad-quiet); filter: brightness(1.2); }
 .call-ctl--ghost { width: 32px; height: 32px; border-radius: var(--r-control); background: transparent; color: var(--text-secondary); }
 .call-picker { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: var(--s2); }
@@ -5716,6 +5721,84 @@ textarea.collab-control { resize: vertical; }
 .call-pill-avatars .collab-av.call-speaking { box-shadow: 0 0 0 2px var(--good); }
 .call-pill-off { opacity: 0.55; }
 @media (prefers-reduced-motion: reduce) { .call-ring, .call-tile.call-speaking { animation: none; } .call-meter-bar { transition: none; } }
+/* Extras: a divider between control groups, reactions, the raised hand (design/collab/beta2/call-extras.html). */
+.call-controls { align-items: center; }
+.call-sep { width: 1px; height: 26px; background: var(--border); margin-inline: 4px; flex: none; }
+.call-ctl--warn { background: var(--warn); color: var(--ground); }
+.call-react { position: relative; display: inline-flex; }
+.call-popover { position: absolute; bottom: calc(100% + var(--s2)); inset-inline-start: 50%; transform: translateX(-50%); background: var(--raised); border-radius: 12px; padding: var(--s2); box-shadow: var(--shadow-modal), inset 0 0 0 1px var(--border); z-index: 5; }
+[dir="rtl"] .call-popover { transform: translateX(50%); }
+.call-emoji { display: flex; gap: var(--s1); }
+.call-emoji-btn { width: 38px; height: 38px; border: 0; border-radius: var(--r-control); background: transparent; font-size: 22px; line-height: 1; cursor: pointer; display: grid; place-items: center; font-family: inherit; }
+.call-emoji-btn:hover, .call-emoji-btn:focus-visible { background: var(--selected); outline: none; }
+.call-emoji-btn:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
+.call-floats { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.call-float { position: absolute; bottom: 14%; font-size: 30px; line-height: 1; animation: call-float-up 3s ease-out forwards; }
+.call-float--still { animation: call-float-fade 3s linear forwards; }
+@keyframes call-float-up { 0% { transform: translate(0, 0); opacity: 0; } 10% { opacity: 1; } 100% { transform: translate(var(--float-drift, 0), -220px); opacity: 0; } }
+@keyframes call-float-fade { 0%, 70% { opacity: 1; } 100% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .call-float { animation: call-float-fade 3s linear forwards; } }
+.call-hand-badge { position: absolute; inset-inline-start: var(--s3); top: var(--s3); background: var(--warn); color: var(--ground); border-radius: var(--r-control); padding: 6px 8px; display: inline-flex; align-items: center; font-weight: 800; }
+.call-hand-note { align-self: center; background: var(--warn); color: var(--ground); font-weight: 800; border-radius: var(--r-control); padding: 6px 12px; display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; }
+/* Camera background menu (design "02 · Background"). */
+.call-bgwrap { position: relative; display: inline-flex; }
+.call-bg-menu { width: 300px; display: flex; flex-direction: column; gap: var(--s2); }
+.call-bg-preview { position: relative; aspect-ratio: 16 / 9; border-radius: var(--r-control); overflow: hidden; background: var(--terminal-ground); transform: scaleX(-1); }
+.call-bg-canvas { width: 100%; height: 100%; display: block; }
+.call-bg-previewnote { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; padding: var(--s3); color: var(--text-secondary); transform: scaleX(-1); }
+.call-bgs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--s2); }
+.call-bg-tile { position: relative; height: 44px; border: 0; border-radius: var(--r-control); background: var(--raised); background-size: cover; background-position: center; color: var(--text-secondary); font: inherit; font-size: 11px; cursor: pointer; display: grid; place-items: center; overflow: hidden; box-shadow: inset 0 0 0 1px var(--border); }
+.call-bg-tile--blur { background: linear-gradient(135deg, var(--text-faint), var(--surface-dim)); }
+.call-bg-tile--on { box-shadow: inset 0 0 0 2px var(--accent); color: var(--text); }
+.call-bg-tile:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.call-bg-thumb { position: absolute; inset: 0; width: 100%; height: 100%; }
+.call-bg-name { position: relative; font-weight: 700; text-shadow: 0 1px 2px var(--terminal-ground); }
+.call-bg-note { margin: 0; color: var(--text-muted); font-size: 12px; line-height: 1.5; }
+.call-bg-actions { display: flex; gap: var(--s2); justify-content: flex-end; }
+.call-bg-actions .call-btn { height: 32px; }
+/* The call popped out into its own window: the whole call UI fills it. */
+html.call-popped body { margin: 0; background: var(--ground); color: var(--text); overflow: hidden; }
+html.call-popped #call-root { position: fixed; inset: 0; align-items: stretch; z-index: 1; }
+html.call-popped .call-overlay { inset: 0; box-shadow: none; padding: var(--s3); }
+/* Picture-in-picture: the small floating window. */
+html.call-pip-doc body { margin: 0; background: var(--terminal-ground); color: var(--text); overflow: hidden; }
+.call-pip { position: fixed; inset: 0; background: var(--terminal-ground); overflow: hidden; cursor: grab; user-select: none; -webkit-user-select: none; border-radius: 12px; }
+.call-pip:active { cursor: grabbing; }
+.call-pip:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.call-pip-main { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.call-pip-main[hidden], .call-pip-self[hidden] { display: none; }
+.call-pip-name { position: absolute; inset-inline-start: var(--s2); top: var(--s2); background: color-mix(in srgb, var(--terminal-ground) 70%, transparent); border-radius: var(--r-control); padding: 2px 8px; font-size: 11.5px; font-weight: 700; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.call-pip-self { position: absolute; inset-inline-end: var(--s2); bottom: 46px; width: 28%; aspect-ratio: 16 / 10; object-fit: cover; border-radius: var(--r-control); border: 1.5px solid var(--good); transform: scaleX(-1); background: var(--surface-alt); }
+.call-pip-caption { position: absolute; inset-inline: var(--s2); bottom: 44px; background: var(--call-scrim); border-radius: var(--r-control); padding: 4px 8px; font-size: 10.5px; line-height: 1.4; max-height: 3.2em; overflow: hidden; }
+.call-pip-caption[hidden] { display: none; }
+.call-pip-who { color: var(--accent-text); font-weight: 700; margin-inline-end: 6px; }
+.call-pip-bar { position: absolute; inset-inline: 0; bottom: 0; height: 38px; display: flex; align-items: center; justify-content: center; gap: 6px; background: linear-gradient(transparent, color-mix(in srgb, var(--terminal-ground) 70%, transparent)); }
+.call-pip-btn { width: 28px; height: 28px; border: 0; border-radius: var(--r-control); background: var(--surface-alt); color: var(--text); display: inline-grid; place-items: center; cursor: pointer; }
+.call-pip-btn[aria-pressed="true"] { background: var(--text); color: var(--ground); }
+.call-pip-btn--end { width: 36px; background: var(--bad); color: var(--ground); }
+.call-pip-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* Captions (design/collab/beta2/call-extras.html): the bar over the controls, and its popover. */
+.call-captions { align-self: center; max-width: min(640px, 100%); background: var(--call-scrim); border-radius: var(--r-control); padding: var(--s2) var(--s3); line-height: 1.55; }
+.call-caption-name { color: var(--accent-text); font-weight: 700; margin-inline-end: var(--s2); }
+.call-caption-text--interim { color: var(--text-secondary); }
+.call-caption-orig { color: var(--text-dim); font-size: 12px; }
+.call-caption-status { color: var(--text-muted); font-size: 12px; }
+.call-captions-live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.call-cap-pop { width: 300px; inset-inline-start: auto; inset-inline-end: 0; transform: none; display: flex; flex-direction: column; gap: var(--s2); }
+[dir="rtl"] .call-cap-pop { transform: none; }
+.call-cap-toggle { display: flex; align-items: center; justify-content: space-between; border: 0; background: transparent; color: var(--text); font: inherit; font-weight: 700; padding: var(--s1) 0; cursor: pointer; }
+.call-cap-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.call-switch { width: 32px; height: 18px; border-radius: 9px; background: var(--border); position: relative; display: inline-block; }
+.call-switch::after { content: ""; position: absolute; top: 2px; inset-inline-start: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--text); }
+.call-switch--on { background: var(--accent); }
+.call-switch--on::after { inset-inline-start: 16px; }
+.call-cap-row { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); color: var(--text-muted); }
+.call-cap-select { height: 30px; border-radius: var(--r-control); border: 0; background: var(--surface-alt); color: var(--text); font: inherit; font-weight: 600; padding: 0 var(--s2); box-shadow: inset 0 0 0 1px var(--border); max-width: 170px; }
+.call-cap-select:focus-visible { outline: 2px solid var(--accent); }
+.call-cap-model { display: flex; flex-direction: column; gap: var(--s1); border-top: 1px solid var(--hairline); padding-top: var(--s2); }
+.call-cap-model-title { font-weight: 700; }
+.call-cap-model-status, .call-cap-note { color: var(--text-muted); font-size: 12px; }
+.call-cap-model-actions { display: flex; gap: var(--s2); }
 .call-error { color: var(--bad); max-width: 360px; }
 .call-banner { color: var(--text-secondary); }
 

@@ -36,6 +36,7 @@ export * from "./capacity-codex.js";
 export * from "./capacity-copilot.js";
 export * from "./capacity-reader.js";
 export * from "./sdk-executable.js";
+export * from "./one-shot.js";
 export * from "./bookmarks.js";
 export * from "./favicons.js";
 export * from "./bruno.js";

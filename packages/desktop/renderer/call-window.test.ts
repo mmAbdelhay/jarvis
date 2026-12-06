@@ -1565,3 +1565,55 @@ describe("screen-share errors", () => {
     expect(t.root.textContent).toContain("Privacy & Security → Screen Recording");
   });
 });
+
+describe("camera background", () => {
+  beforeEach(() => {
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  });
+
+  function fakeEngine() {
+    const out = new FakeTrack("video");
+    return {
+      out,
+      engine: {
+        apply: vi.fn(async (t: unknown, c: { kind: string }) => (c.kind === "none" ? t : out)),
+        preview: vi.fn(async () => ({ set: vi.fn(), stop: vi.fn() })),
+        stop: vi.fn(),
+      },
+    };
+  }
+
+  it("sends the processed track to every peer once Apply is pressed, and the camera again when it stops", async () => {
+    const { out, engine } = fakeEngine();
+    const t = await accepted("video", { background: engine as never });
+    t.emit(pair(2));
+    t.emit(pair(2, "bob"));
+    await flush();
+    const senders = () =>
+      t.peers.flatMap((p) => p.transceivers.filter((x) => x.receiver.track.kind === "video"));
+    expect(senders().every((x) => x.sender.track !== out)).toBe(true);
+    t.click("Background");
+    t.click("Blur");
+    t.click("Apply");
+    await flush();
+    expect(engine.apply).toHaveBeenCalled();
+    expect(senders().every((x) => x.sender.track === out)).toBe(true);
+    expect(t.root.textContent).toContain("Blur background");
+    // The camera going off drops the effect and stops the engine.
+    t.click("Camera off");
+    await flush();
+    expect(engine.stop).toHaveBeenCalled();
+    expect(senders().every((x) => x.sender.track === null)).toBe(true);
+  });
+
+  it("has no Background button without an engine", async () => {
+    const t = await accepted("video", { background: null });
+    expect(t.root.querySelector('[data-fid="bg"]')).toBeNull();
+  });
+
+  it("offers the effect only while the camera is on", async () => {
+    const { engine } = fakeEngine();
+    const audio = await accepted("audio", { background: engine as never });
+    expect(audio.root.querySelector('[data-fid="bg"]')).toBeNull();
+  });
+});

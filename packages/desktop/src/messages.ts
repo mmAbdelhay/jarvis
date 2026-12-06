@@ -3825,6 +3825,124 @@ export const MESSAGES = {
       },
     };
   },
+  /** Beta 2 call extras: reactions, raise hand, pop-out and picture-in-picture (renderer/call-extras.ts, call-popout.ts). */
+  callExtrasUi: (language: "ar" | "en") => {
+    const ar = language === "ar";
+    return {
+      reactions: {
+        button: ar ? "التفاعلات" : "Reactions",
+        group: ar ? "اختر تفاعلًا" : "Pick a reaction",
+        send: (emoji: string): string => (ar ? `أرسل ${emoji}` : `React with ${emoji}`),
+        from: (name: string, emoji: string): string =>
+          ar ? `${name} أرسل ${emoji}` : `${name} reacted ${emoji}`,
+      },
+      hand: {
+        raise: ar ? "رفع اليد" : "Raise hand",
+        lower: ar ? "خفض اليد" : "Lower hand",
+        raised: (name: string): string => (ar ? `${name} رفع يده` : `${name} raised their hand`),
+        you: ar ? "رفعت يدك" : "You raised your hand",
+        badge: ar ? "رفع يده" : "Hand raised",
+      },
+      popout: {
+        open: ar ? "فتح المكالمة في نافذة منفصلة" : "Pop the call out into its own window",
+        dock: ar ? "إعادة المكالمة إلى النافذة الرئيسية" : "Bring the call back to the main window",
+        windowTitle: (names: string): string => (ar ? `مكالمة مع ${names}` : `Call with ${names}`),
+        pillName: (names: string): string => (ar ? `في مكالمة · ${names}` : `In call · ${names}`),
+        pillLabel: (names: string, clock: string): string =>
+          ar
+            ? `في مكالمة مع ${names}، ${clock}. تفتح نافذة المكالمة.`
+            : `In a call with ${names}, ${clock}. Focuses the call window.`,
+        failed: ar ? "تعذّر فتح نافذة المكالمة." : "The call window couldn't be opened.",
+      },
+      pip: {
+        open: ar ? "صورة داخل صورة" : "Picture-in-picture",
+        close: ar ? "العودة إلى المكالمة الكاملة" : "Back to the full call",
+        setting: ar
+          ? "عوّم المكالمة تلقائيًا عند مغادرة Jarvis"
+          : "Float the call when I leave Jarvis",
+        windowTitle: ar ? "مكالمة — صورة داخل صورة" : "Call — picture-in-picture",
+        hint: ar
+          ? "انقر مرتين للعودة إلى المكالمة الكاملة"
+          : "Double-click to go back to the full call",
+        nobody: ar ? "لا أحد يتحدث" : "Nobody is talking",
+      },
+      captions: {
+        button: ar ? "الترجمة النصية" : "Captions",
+        panel: ar ? "إعدادات الترجمة النصية" : "Caption settings",
+        show: ar ? "إظهار الترجمة النصية" : "Show captions",
+        translateTo: ar ? "ترجمة إلى" : "Translate to",
+        iSpeak: ar ? "أتحدث" : "I speak",
+        off: ar ? "بدون ترجمة (الأصل فقط)" : "Off (original only)",
+        auto: ar ? "كشف تلقائي" : "Auto-detect",
+        you: ar ? "أنت" : "You",
+        live: ar ? "ترجمة نصية مباشرة" : "Live captions",
+        note: ar
+          ? "يُحوَّل كلامك إلى نص على جهازك ويُرسل النص فقط إلى الآخرين. لا يغادر أي صوت جهازك، ولا يُحفظ شيء بعد المكالمة."
+          : "Your speech is turned into text on this computer and only the text is sent to the others. No audio leaves it, and nothing is kept after the call.",
+        language: (code: string): string => {
+          const names: Record<string, [string, string]> = {
+            en: ["English", "الإنجليزية"],
+            ar: ["Arabic", "العربية"],
+            "ar-EG": ["Arabic (Egypt)", "العربية (مصر)"],
+            fr: ["French", "الفرنسية"],
+            es: ["Spanish", "الإسبانية"],
+            de: ["German", "الألمانية"],
+            tr: ["Turkish", "التركية"],
+            ur: ["Urdu", "الأردية"],
+            hi: ["Hindi", "الهندية"],
+            pt: ["Portuguese", "البرتغالية"],
+            ru: ["Russian", "الروسية"],
+          };
+          const n = names[code];
+          return n === undefined ? code : n[ar ? 1 : 0];
+        },
+        model: {
+          title: (mb: number): string =>
+            ar ? `نموذج الكلام · ${mb} ميغابايت` : `Speech model · ${mb} MB`,
+          missing: ar
+            ? "نزّل النموذج لتحويل صوتك إلى نص. يمكنك قراءة ترجمة الآخرين دونه."
+            : "Download it to caption your own voice. You can still read everyone else's captions without it.",
+          ready: ar ? "جاهز · مخزّن على هذا الجهاز" : "Ready · stored on this computer",
+          download: ar ? "تنزيل" : "Download",
+          cancel: ar ? "إلغاء" : "Cancel",
+          remove: ar ? "حذف" : "Delete",
+          progress: (pct: number): string => (ar ? `جارٍ التنزيل… ${pct}٪` : `Downloading… ${pct}%`),
+          failed: ar ? "تعذّر التنزيل. حاول مجددًا." : "The download failed. Try again.",
+          loading: ar ? "جارٍ تحميل نموذج الكلام…" : "Loading the speech model…",
+          engineFailed: ar
+            ? "تعذّر تحويل ميكروفونك إلى نص الآن."
+            : "Your microphone can't be captioned right now.",
+        },
+      },
+      bg: {
+        button: ar ? "الخلفية" : "Background",
+        menu: ar ? "خلفية الكاميرا" : "Camera background",
+        none: ar ? "بدون" : "None",
+        blur: ar ? "تمويه" : "Blur",
+        scenes: {
+          office: ar ? "مكتب" : "Office",
+          plants: ar ? "نباتات" : "Plants",
+          night: ar ? "ليل" : "Night",
+          wood: ar ? "خشب" : "Wood",
+          dusk: ar ? "غروب" : "Dusk",
+        },
+        addImage: ar ? "＋ صورة" : "＋ Image",
+        yourImage: ar ? "صورتك" : "Your image",
+        tag: (name: string): string => (ar ? `خلفية ${name}` : `${name} background`),
+        note: ar
+          ? "تعمل على جهازك؛ الطرف الآخر يستلم الفيديو النهائي فقط. معاينة قبل التطبيق."
+          : "Runs on your computer; the other side only gets the finished video. A preview before you join.",
+        preview: ar ? "معاينة الكاميرا مع الخلفية" : "Camera preview with the background",
+        apply: ar ? "تطبيق" : "Apply",
+        cancel: ar ? "إلغاء" : "Cancel",
+        failed: ar
+          ? "تعذّر تشغيل مؤثرات الخلفية على هذا الجهاز؛ تظهر الكاميرا كما هي."
+          : "Background effects can't run on this computer; your camera is shown as it is.",
+        imageFailed: ar ? "تعذّر استخدام تلك الصورة." : "That image couldn't be used.",
+        needCamera: ar ? "شغّل الكاميرا لاختيار خلفية" : "Turn the camera on to choose a background",
+      },
+    };
+  },
   inboxUi: (language: "ar" | "en") => {
     const ar = language === "ar";
     return {

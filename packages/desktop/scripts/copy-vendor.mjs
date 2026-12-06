@@ -55,3 +55,20 @@ const assetsFrom = join(here, "..", "assets");
 const assetsTo = join(here, "..", "dist", "assets");
 await mkdir(assetsTo, { recursive: true });
 await cp(assetsFrom, assetsTo, { recursive: true });
+
+// Beta 2 captions: transformers.js (its webpack build bundles onnxruntime-web) and the ONNX
+// runtime's WASM, for the on-device Whisper worker. Copied from node_modules into the compiled
+// tree only (the worker lives in dist/renderer and imports ./vendor/captions/...), not checked in:
+// the wasm alone is 21 MB. The speech model itself is not shipped; it is downloaded on first use.
+{
+  const hf = join(here, "..", "node_modules", "@huggingface", "transformers", "dist");
+  const captions = join(to, "captions");
+  await mkdir(captions, { recursive: true });
+  for (const name of [
+    "transformers.js",
+    "ort-wasm-simd-threaded.jsep.mjs",
+    "ort-wasm-simd-threaded.jsep.wasm",
+  ]) {
+    await cp(join(hf, name), join(captions, name));
+  }
+}

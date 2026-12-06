@@ -274,6 +274,11 @@ export type ElectronBoundChannel =
   | "collab:testNotification"
   | "call:screenSources"
   | "call:pickScreen"
+  | "call:captionModelStatus"
+  | "call:captionModelDownload"
+  | "call:captionModelCancel"
+  | "call:captionModelDelete"
+  | "call:translateCaption"
   // Tailnet machines: the machine views are this window's own
   // (machine-views.ts).
   | "machine:show"

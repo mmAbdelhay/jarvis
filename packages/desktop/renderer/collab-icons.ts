@@ -112,6 +112,40 @@ const ICONS = {
   info: { shapes: [["circle", { cx: "12", cy: "12", r: "9" }], p("M12 8h.01M11 12h1v4h1")] },
   minimize: { shapes: [p("M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7")] },
   maximize: { shapes: [p("M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7")] },
+  smile: {
+    shapes: [
+      ["circle", { cx: "12", cy: "12", r: "9" }],
+      p("M8.5 14.5a4.5 4.5 0 0 0 7 0M9 9.5h.01M15 9.5h.01"),
+    ],
+  },
+  hand: {
+    shapes: [
+      p(
+        "M8 13V5.5a1.5 1.5 0 0 1 3 0V11M11 10V4.5a1.5 1.5 0 0 1 3 0V11M14 10.5V6a1.5 1.5 0 0 1 3 0v8a7 7 0 0 1-7 7h-.5A6.5 6.5 0 0 1 4 16l-1.3-3.2a1.5 1.5 0 0 1 2.6-1.4L8 14",
+      ),
+    ],
+  },
+  cc: {
+    shapes: [
+      ["rect", { x: "3", y: "5", width: "18", height: "14", rx: "2" }],
+      p("M10 10.5a2 2 0 1 0 0 3M16 10.5a2 2 0 1 0 0 3"),
+    ],
+  },
+  popout: {
+    shapes: [p("M14 4h6v6M20 4l-8 8M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5")],
+  },
+  background: {
+    shapes: [
+      ["circle", { cx: "12", cy: "9", r: "3.5" }],
+      p("M5 20a7 7 0 0 1 14 0M3 3h4M17 3h4M3 3v4M21 3v4"),
+    ],
+  },
+  pip: {
+    shapes: [
+      ["rect", { x: "3", y: "5", width: "18", height: "14", rx: "2" }],
+      ["rect", { x: "12", y: "11", width: "7", height: "5", rx: "1" }],
+    ],
+  },
 } as const satisfies Record<string, Def>;
 
 export type IconName = keyof typeof ICONS;

@@ -14,6 +14,8 @@ import { isMachineTarget, type MachineViews } from "./machine-views.js";
 import { errorMessage, MESSAGES } from "./messages.js";
 import type { DesktopOnlyChannel } from "./remote-policy.js";
 import type { MediaKinds, ScreenSources } from "./call-media.js";
+import type { TranslateResult } from "./call-translate.js";
+import type { ModelStatus } from "./whisper-model.js";
 import { tabMenuTemplate } from "./tab-menu.js";
 import type { Popouts } from "./popout.js";
 import { screenshotMenuTemplate, type ScreenshotOutcome, type Screenshots } from "./screenshot.js";
@@ -58,6 +60,11 @@ export const ELECTRON_BOUND_CHANNELS: readonly (ElectronBoundChannel & DesktopOn
   "collab:testNotification",
   "call:screenSources",
   "call:pickScreen",
+  "call:captionModelStatus",
+  "call:captionModelDownload",
+  "call:captionModelCancel",
+  "call:captionModelDelete",
+  "call:translateCaption",
   "machine:show",
   "machine:showLocal",
   "machine:bounds",
@@ -166,6 +173,14 @@ export type DesktopOnlyDeps = {
     arm(kinds: MediaKinds): Promise<boolean>;
     sources(): Promise<ScreenSources>;
     pick(id: string): boolean;
+  };
+  /** Beta 2 captions: the speech model's download (whisper-model.ts) and caption translation. */
+  captions?: {
+    status(): Promise<ModelStatus>;
+    download(): boolean;
+    cancel(): void;
+    delete(): Promise<void>;
+    translate(input: unknown): Promise<TranslateResult>;
   };
   /** Beta 5: native collaboration alerts (desktop-alerts.ts). */
   alerts?: { setViewing(conv: string | undefined): void; test(): boolean };
@@ -423,6 +438,17 @@ export function registerDesktopOnly(deps: DesktopOnlyDeps): void {
   });
   deps.handle("collab:testNotification", () => ({ supported: deps.alerts?.test() ?? false }));
   deps.handle("call:screenSources", () => deps.callMedia.sources());
+  // Beta 2 captions. Arguments are checked in call-translate.ts; the model's files and URLs are
+  // fixed in whisper-model.ts, so no renderer value ever names a path or a host.
+  deps.handle("call:captionModelStatus", () => deps.captions?.status());
+  deps.handle("call:captionModelDownload", () => deps.captions?.download() ?? false);
+  deps.handle("call:captionModelCancel", () => deps.captions?.cancel());
+  deps.handle("call:captionModelDelete", () => deps.captions?.delete());
+  deps.handle("call:translateCaption", (_event, input) =>
+    deps.captions !== undefined
+      ? deps.captions.translate(input)
+      : { ok: false, reason: "unavailable" },
+  );
   deps.handle("call:pickScreen", (_event, input) => {
     const id = (input as { id?: unknown } | null | undefined)?.id;
     return typeof id === "string" && id.length <= 256 ? deps.callMedia.pick(id) : false;

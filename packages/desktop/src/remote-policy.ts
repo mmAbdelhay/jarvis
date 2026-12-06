@@ -386,6 +386,11 @@ export const CHANNEL_POLICY = {
   "call:armMedia": "desktop-only",
   "call:screenSources": "desktop-only",
   "call:pickScreen": "desktop-only",
+  "call:captionModelStatus": "desktop-only",
+  "call:captionModelDownload": "desktop-only",
+  "call:captionModelCancel": "desktop-only",
+  "call:captionModelDelete": "desktop-only",
+  "call:translateCaption": "desktop-only",
   // People chat (B1): a phone may read, send, mark read and answer file offers. Creating a group
   // and offering a file (a laptop path) stay on the laptop in v1.
   "chat:list": "remote",

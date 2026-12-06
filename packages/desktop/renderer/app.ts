@@ -800,6 +800,7 @@ function wireNav(): void {
       people?.open(target);
     });
     window.jarvis.onCallNotificationAction?.((a) => calls?.answer(a.call, a.action));
+    window.jarvis.onAppFocus?.((a) => calls?.appFocus(a.focused));
   } catch {
     // A minimal test harness without these pushes.
   }

@@ -77,7 +77,10 @@ import { ViewReconciler } from "./view-reconciler.js";
 import { cacheFavicon as fetchFavicon } from "./favicon-fetch.js";
 import { isAllowedNavigation } from "./navigation.js";
 import { decidePermission, decidePermissionCheck } from "./permissions.js";
+import { createAppFocusWatch } from "./app-focus.js";
 import { createCallMedia } from "./call-media.js";
+import { createCaptionsHost } from "./call-captions-host.js";
+import { createCallWindowSet, decideWindowOpen, prepareCallWindow } from "./call-windows.js";
 import { PRIMARY_HOTKEYS, registerVoiceHotkeys } from "./hotkeys.js";
 import { errorMessage, isWayland, MESSAGES, PRIMARY_LANGUAGE } from "./messages.js";
 import { daemonScriptPath } from "./daemon/script-path.js";
@@ -264,7 +267,29 @@ function createDesktopHost(client: CoreClient) {
     },
   });
 
-  window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  // The only window the main renderer may open: a call's pop-out or picture-in-picture, an empty
+  // about:blank under a fixed name that the renderer then draws the live call into (call-windows.ts).
+  const callWindows = createCallWindowSet();
+  window.webContents.setWindowOpenHandler(({ url, frameName }) => {
+    const decision = decideWindowOpen({ url, frameName });
+    if (decision.action === "deny") return { action: "deny" };
+    return {
+      action: "allow",
+      overrideBrowserWindowOptions:
+        decision.overrideBrowserWindowOptions as Electron.BrowserWindowConstructorOptions,
+    };
+  });
+  window.webContents.on("did-create-window", (child, details) => {
+    const decision = decideWindowOpen({ url: details.url, frameName: details.frameName });
+    if (decision.action === "deny") {
+      child.destroy();
+      return;
+    }
+    callWindows.add(child, (cb) => child.on("closed", cb));
+    prepareCallWindow(child, decision.kind);
+    child.on("focus", () => appFocus.poke());
+    child.on("blur", () => appFocus.poke());
+  });
   // Hosted views use persist:project-* partitions and never reach this
   // handler. In the Jarvis session, only geolocation needs caller gating.
   // B2: a call's camera and microphone only after a click armed exactly
@@ -272,7 +297,12 @@ function createDesktopHost(client: CoreClient) {
   // picker (call:pickScreen). See call-media.ts.
   const callMedia = createCallMedia({
     platform: process.platform,
-    askForMediaAccess: (kind) => systemPreferences.askForMediaAccess(kind),
+    // The twin test harness (scripts/twin-test.mjs) runs with Chromium's fake camera and
+    // microphone; it must not raise the OS permission prompt on the developer's screen.
+    askForMediaAccess: (kind) =>
+      process.env["JARVIS_TWIN_FAKE_MEDIA"] === "1"
+        ? Promise.resolve(true)
+        : systemPreferences.askForMediaAccess(kind),
     getSources: () =>
       desktopCapturer.getSources({
         types: ["screen", "window"],
@@ -479,6 +509,27 @@ function createDesktopHost(client: CoreClient) {
   }
   window.on("focus", refocus);
   window.on("blur", refocus);
+  // Picture-in-picture follows the app losing the keyboard (not a hosted page taking it).
+  const appFocus = createAppFocusWatch({
+    anyFocused: () => window.isFocused() || popouts.anyFocused() || callWindows.anyFocused(),
+    mainAway: () => window.isDestroyed() || window.isMinimized() || !window.isVisible(),
+    send: (focused) => {
+      if (!window.isDestroyed()) toWindow("window:appFocus", { focused });
+    },
+    schedule: (fn, ms) => {
+      const timer = setTimeout(fn, ms);
+      return () => clearTimeout(timer);
+    },
+  });
+  window.on("focus", () => appFocus.poke());
+  window.on("blur", () => appFocus.poke());
+  window.on("minimize", () => appFocus.poke());
+  window.on("restore", () => appFocus.poke());
+  window.on("show", () => appFocus.poke());
+  window.on("hide", () => appFocus.poke());
+  window.on("closed", () => {
+    for (const w of callWindows.all()) (w as unknown as { destroy(): void }).destroy();
+  });
 
   const detach = client.attachHost({
     isFocused: () => window.isFocused() || popouts.anyFocused(),
@@ -1018,6 +1069,11 @@ app.whenReady().then(async () => {
       },
       callMedia,
       clipMedia,
+      captions: createCaptionsHost({
+        userData: app.getPath("userData"),
+        push: (p) => local("call:captionModel", p),
+        log: (token) => console.error(token),
+      }),
       alerts,
       myAvatar: async () => {
         const status = (await client.invoke("collab:status", [])) as {

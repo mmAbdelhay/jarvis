@@ -58,7 +58,7 @@ type Note = { freq: readonly number[]; at: number; dur: number };
 type Tone = { notes: readonly Note[]; period?: number };
 
 /** The three tones. Seconds; `period` makes it loop. */
-export const TONES: Record<"ringtone" | "ringback" | "end", Tone> = {
+export const TONES: Record<"ringtone" | "ringback" | "end" | "chime", Tone> = {
   // Two soft rising pairs, then a pause.
   ringtone: {
     period: 2.6,
@@ -78,6 +78,13 @@ export const TONES: Record<"ringtone" | "ringback" | "end", Tone> = {
       { freq: [392], at: 0.15, dur: 0.22 },
     ],
   },
+  // A soft rising pair: someone raised a hand.
+  chime: {
+    notes: [
+      { freq: [783.99], at: 0, dur: 0.1 },
+      { freq: [1046.5], at: 0.12, dur: 0.18 },
+    ],
+  },
 };
 
 export type CallAudio = {
@@ -86,7 +93,7 @@ export type CallAudio = {
   /** Starts a looping tone; returns the stop. */
   loop(tone: "ringtone" | "ringback"): () => void;
   /** Plays one short cue. */
-  cue(tone: "end"): void;
+  cue(tone: "end" | "chime"): void;
 };
 
 /** The slice of AudioContext this uses (a fake one in tests). */

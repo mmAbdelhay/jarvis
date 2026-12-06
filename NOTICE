@@ -20,3 +20,16 @@ app, under its own licence:
   name tables in packages/desktop/renderer/vendor/material-icons, with the
   licence text beside them in LICENSE. Regenerate with
   packages/desktop/scripts/vendor-material-icons.mjs.
+
+- MediaPipe Tasks Vision 0.10.21 (https://github.com/google-ai-edge/mediapipe), Apache-2.0,
+  Copyright Google LLC: vision_bundle.mjs and wasm/vision_wasm_internal.* in
+  packages/desktop/renderer/vendor/call-bg, which cut the person out of a camera frame for
+  call background effects, on the device.
+- MediaPipe Selfie Segmenter model (selfie_segmenter.tflite, float16,
+  https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite),
+  Apache-2.0, Copyright Google LLC, beside the library in the same directory.
+
+- @huggingface/transformers 3.7.6 (Apache-2.0) and onnxruntime-web (MIT), copied
+  from node_modules into dist/renderer/vendor/captions at build time for the
+  on-device caption worker. The Whisper model (OpenAI, MIT; ONNX conversion by
+  Xenova, Xenova/whisper-base) is not shipped: it is downloaded on first use.
