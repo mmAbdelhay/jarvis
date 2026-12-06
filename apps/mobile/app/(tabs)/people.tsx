@@ -202,17 +202,19 @@ export default function PeopleScreen() {
           <Icon name="plus" size={22} color={theme.colors.text} />
         </TouchableOpacity>
       </View>
-      <SegmentTabs
-        tall
-        label={t(language, "people.segments")}
-        tabs={(["chats", "calls", "groups"] as const).map((key) => ({
-          key,
-          label: t(language, `people.seg.${key}`),
-          ...(badges[key] > 0 ? { badge: String(badges[key]) } : {}),
-          selected: segment === key,
-          onPress: () => setSegment(key),
-        }))}
-      />
+      <View style={styles.segments}>
+        <SegmentTabs
+          tall
+          label={t(language, "people.segments")}
+          tabs={(["chats", "calls", "groups"] as const).map((key) => ({
+            key,
+            label: t(language, `people.seg.${key}`),
+            ...(badges[key] > 0 ? { badge: String(badges[key]) } : {}),
+            selected: segment === key,
+            onPress: () => setSegment(key),
+          }))}
+        />
+      </View>
       <View style={styles.search}>
         <Icon name="search" size={18} color={theme.colors.textMuted} />
         <TextInput
@@ -611,6 +613,7 @@ const styles = StyleSheet.create({
     paddingVertical: 1,
     paddingHorizontal: 4,
   },
+  segments: { marginHorizontal: 16, marginBottom: 8 },
   me: { width: 48, height: 48, alignItems: "center", justifyContent: "center" },
   meDot: {
     position: "absolute",
@@ -686,9 +689,6 @@ const styles = StyleSheet.create({
   },
   rowBody: { flex: 1, minWidth: 0 },
   rowTitle: { color: theme.colors.text, fontFamily: theme.font.bold, fontSize: 14 },
-  rowSub: { color: theme.colors.textMuted, fontFamily: theme.font.body, fontSize: 13 },
-  mono: { fontFamily: theme.font.mono },
-  time: { color: theme.colors.textDim, fontFamily: theme.font.mono, fontSize: 11 },
   callTitleRow: { flexDirection: "row", alignItems: "baseline", gap: 8 },
   callTitle: { flex: 1, minWidth: 0 },
   callWhen: {
@@ -697,6 +697,9 @@ const styles = StyleSheet.create({
     fontSize: 12,
     flexShrink: 0,
   },
+  rowSub: { color: theme.colors.textMuted, fontFamily: theme.font.body, fontSize: 13 },
+  mono: { fontFamily: theme.font.mono },
+  time: { color: theme.colors.textDim, fontFamily: theme.font.mono, fontSize: 11 },
   unread: {
     minWidth: 22,
     minHeight: 22,

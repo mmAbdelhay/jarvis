@@ -2,10 +2,11 @@
 // presence dot (Phone-People.dc.html). The dot sits at the end edge, so it mirrors in RTL.
 
 import { useState } from "react";
-import { Image, Platform, StyleSheet, Text, View } from "react-native";
+import { Image, StyleSheet, Text, View } from "react-native";
 import { StatusIcon } from "@/components/StatusIcon";
 import type { ShownStatus } from "@/lib/status-model";
-import { avatarPhotoUrl, initials, tintFor } from "@/lib/collab-ui";
+import { initials, tintFor } from "@/lib/collab-ui";
+import { usePhoto } from "@/lib/use-photo";
 import { theme } from "@/lib/theme";
 
 export function Avatar(props: {
@@ -15,14 +16,17 @@ export function Avatar(props: {
   online?: boolean;
   /** Overrides the online dot with the status glyph dot (Busy, Do not disturb, Away, Out of office…). */
   status?: ShownStatus;
+  /** Ignored: every avatar shows the laptop-cached photo when there is one. */
+  photo?: boolean;
   /** The ring around the dot / stacked avatar: the colour behind it. */
   ring?: string;
-  /** Draw the GitHub photo over the initials (native only); the initials stay if it fails. */
-  photo?: boolean;
 }) {
-  const [photoFailed, setPhotoFailed] = useState(false);
-  const photo =
-    props.photo === true && !photoFailed ? avatarPhotoUrl(props.login, Platform.OS) : undefined;
+  // The photo comes from the laptop's cache (photo-store.ts); initials show while it loads,
+  // when there is none, or when the image fails to draw.
+  const [failedPhoto, setFailedPhoto] = useState<string | undefined>(undefined);
+  const cached = usePhoto(props.login);
+  // A photo that failed to draw is skipped; a changed one (new data URL) gets a fresh try.
+  const photo = cached === failedPhoto ? undefined : cached;
   const size = props.size ?? 44;
   const tint = tintFor(props.login);
   const ring = props.ring ?? theme.colors.ground;
@@ -42,7 +46,7 @@ export function Avatar(props: {
         <Image
           source={{ uri: photo }}
           style={[StyleSheet.absoluteFill, { borderRadius: size / 2 }]}
-          onError={() => setPhotoFailed(true)}
+          onError={() => setFailedPhoto(cached)}
         />
       )}
       {props.status !== undefined && (

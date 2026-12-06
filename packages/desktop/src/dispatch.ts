@@ -546,6 +546,10 @@ export type DispatchDeps = {
     set(input: { previews?: boolean; sounds?: boolean }): Promise<boolean>;
   };
   /** The Inbox's dismissed missed calls (a call preference; history keeps the calls). */
+  /** The phone-photo service (phone-photo.ts); absent in a host with no network layer. */
+  photos?: {
+    get(login: string, have: string | undefined): Promise<{ rev: string; data?: string } | null>;
+  };
   inboxDismissed?: { list(): string[]; add(key: string): string[] };
   /** "Notify me when @login is online" (compose's online watch). */
   notifyOnline?(login: string, on: boolean): boolean;
@@ -2019,6 +2023,14 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
         previews: deps.chatPrefs?.previews() ?? true,
         sounds: deps.chatPrefs?.sounds() ?? true,
       };
+    },
+    "collab:photo": async ([input]) => {
+      const login = cappedString(input, "login", 39);
+      const have = (input as Record<string, unknown> | null)?.["have"];
+      if (have !== undefined && (typeof have !== "string" || have.length > 32)) {
+        throw new Error("have must be a short string");
+      }
+      return (await deps.photos?.get(login, have)) ?? null;
     },
     "inbox:dismissedCalls": async () => deps.inboxDismissed?.list() ?? [],
     "inbox:dismissCall": async ([input]) => {

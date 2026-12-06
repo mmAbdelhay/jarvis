@@ -48,6 +48,8 @@ import { createBroadcaster, type Broadcaster, type PushSink } from "../broadcast
 import { createHostLink, type DesktopHost } from "./host-link.js";
 import { faviconIntake, type FaviconIntake } from "./favicon-intake.js";
 import { createDispatchTable, type DispatchTable, remoteCallOrigin } from "../dispatch.js";
+import { type AvatarFetch, createAvatarCache } from "../collab-avatar.js";
+import { createPhonePhotos } from "../phone-photo.js";
 import { withCollabAudit } from "../collab-audit.js";
 import { createCaptionTranslator } from "../call-translate.js";
 import { type CallEvent, createCollabCalls } from "./collab-calls.js";
@@ -3839,7 +3841,26 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     },
   };
 
+  // Photos for a paired phone (phone-photo.ts): fetched once here, cached on disk beside the
+  // other collab state; the phone never contacts GitHub.
+  const phonePhotos = createPhonePhotos({
+    cache: createAvatarCache({
+      fetch: (url, init) => fetch(url, init) as ReturnType<AvatarFetch>,
+      files: {
+        read: (path) => readFile(path, "utf8"),
+        write: (path, data) => writeFile(path, data, { mode: 0o600 }),
+        mkdir: async (path) => {
+          await mkdir(path, { recursive: true });
+        },
+      },
+      dir: join(homedir(), ".config/jarvis/phone-avatars"),
+    }),
+    self: () => collab.selfLogin(),
+    contacts: () => collabStore.contacts(),
+  });
+
   const dispatchTable = createDispatchTable({
+    photos: phonePhotos,
     chatGifs,
     chatPrefs,
     // The Inbox's dismissed missed calls: a capped list in call preferences; the history keeps

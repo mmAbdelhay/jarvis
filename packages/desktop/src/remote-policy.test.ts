@@ -213,6 +213,7 @@ describe("remote policy", () => {
     "collab:presence",
     "collab:previewInvite",
     "collab:acceptInvite",
+    "collab:photo",
   ];
   it("makes exactly the listed collab channels remote", () => {
     const remote = Object.entries(CHANNEL_POLICY)
@@ -433,6 +434,7 @@ describe("remote policy", () => {
     ["collab:approve", "always"],
     ["collab:decline", "always"],
     ["collab:acceptInvite", "always"],
+    ["collab:photo", "never"],
     ["call:status", "never"],
     ["call:start", "always"],
     ["call:accept", "always"],

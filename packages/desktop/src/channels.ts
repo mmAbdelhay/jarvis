@@ -518,6 +518,8 @@ export const INVOKE_CHANNELS = {
   chatOfflineCall: "chat:offlineCall",
   inboxDismissedCalls: "inbox:dismissedCalls",
   inboxDismissCall: "inbox:dismissCall",
+  // A contact's GitHub photo for a paired phone, served from this laptop's cache (phone-photo.ts).
+  collabPhoto: "collab:photo",
   collabNotifyOnline: "collab:notifyOnline",
   chatViewing: "chat:viewing",
   collabTestNotification: "collab:testNotification",

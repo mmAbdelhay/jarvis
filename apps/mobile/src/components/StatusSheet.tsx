@@ -172,7 +172,7 @@ export function StatusSheet(props: { visible: boolean; login: string; onClose():
                 >
                   <StatusIcon status={s} size={18} ring={theme.colors.ground} />
                   <View style={styles.rowText}>
-                    <Text style={styles.rowTitle}>{t(language, labelKey)}</Text>
+                    <Text style={styles.rowName}>{t(language, labelKey)}</Text>
                     {hint !== undefined && <Text style={styles.rowHint}>{t(language, hint)}</Text>}
                     {s === "ooo" && selected && mine.until !== undefined && (
                       <Text style={styles.rowHint}>
@@ -381,7 +381,8 @@ const styles = StyleSheet.create({
   },
   retryText: { color: theme.colors.text, fontFamily: theme.font.semibold, fontSize: 14 },
   row: {
-    minHeight: 52,
+    minHeight: 56,
+    paddingVertical: 8,
     flexDirection: "row",
     alignItems: "center",
     gap: 12,
@@ -406,9 +407,16 @@ const styles = StyleSheet.create({
     fontSize: 13,
   },
   msgChipX: { width: 48, height: 48, alignItems: "center", justifyContent: "center" },
-  rowText: { flex: 1, minWidth: 0 },
+  // Title over hint as one block, centred in the row with the glyph.
+  rowText: { flex: 1, minWidth: 0, justifyContent: "center" },
+  rowName: { color: theme.colors.text, fontFamily: theme.font.semibold, fontSize: 15 },
   rowTitle: { color: theme.colors.text, fontFamily: theme.font.semibold, fontSize: 15, flex: 1 },
-  rowHint: { color: theme.colors.textMuted, fontFamily: theme.font.body, fontSize: 12 },
+  rowHint: {
+    color: theme.colors.textMuted,
+    fontFamily: theme.font.body,
+    fontSize: 13,
+    marginTop: 1,
+  },
   rowAction: { color: theme.colors.accentText, fontFamily: theme.font.semibold, fontSize: 15 },
   check: { color: theme.colors.accentText, fontSize: 18, fontFamily: theme.font.bold },
   editor: { gap: 8 },

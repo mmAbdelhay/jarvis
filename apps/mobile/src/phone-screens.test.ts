@@ -119,3 +119,17 @@ describe("UX review fixes (phone lane)", () => {
     );
   });
 });
+
+describe("device-test layout fixes", () => {
+  it("status rows centre glyph and title-over-hint as one 56 dp block", () => {
+    const sheet = read("src", "components", "StatusSheet.tsx");
+    expect(sheet).toMatch(/minHeight: 56/);
+    expect(sheet).toMatch(/rowText: \{ flex: 1, minWidth: 0, justifyContent: "center" \}/);
+    // The title must not flex: it pushed the hint to the bottom of the row.
+    expect(sheet).toMatch(/rowName: \{[^}]*\}/);
+    expect(sheet).not.toMatch(/rowName: \{[^}]*flex/);
+  });
+  it("People's segmented bar sits inside the 16 dp screen padding", () => {
+    expect(read("app", "(tabs)", "people.tsx")).toMatch(/segments: \{ marginHorizontal: 16/);
+  });
+});
