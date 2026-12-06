@@ -994,7 +994,8 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
     setQuality(Math.max(e.peers, peers.size));
     if (replace) {
       p.watch = watchLeg(
-        async () => (typeof pc.getStats === "function" ? inboundBytes(await pc.getStats()) : undefined),
+        async () =>
+          typeof pc.getStats === "function" ? inboundBytes(await pc.getStats()) : undefined,
         () => promoteStaged(p),
         () => {
           if (staging.get(e.with) === p) dropStaged(e.with);
@@ -1041,7 +1042,8 @@ export function createCallWindow(root: HTMLElement, deps: CallWindowDeps): CallW
     const staged = staging.get(e.from);
     // Signals of the replacement leg's session go to it; everything else to the live leg.
     const p =
-      staged !== undefined && (staged.sess === e.sess || (staged.sess === undefined && cur?.sess !== e.sess))
+      staged !== undefined &&
+      (staged.sess === e.sess || (staged.sess === undefined && cur?.sess !== e.sess))
         ? staged
         : cur;
     if (p === undefined) return;
