@@ -6,7 +6,7 @@ import { type Language, t } from "@/lib/i18n";
 import type { IconName } from "@/lib/icon-paths";
 import { theme } from "@/lib/theme";
 import { Icon } from "../Icon";
-import { afterSheet, Sheet } from "./Sheet";
+import { afterSheet, Sheet } from "../Sheet";
 
 const ROW: Record<
   Exclude<MessageAction, "react">,
@@ -25,6 +25,8 @@ export function MessageSheet(props: {
   visible: boolean;
   language: Language;
   actions: readonly MessageAction[];
+  /** The pressed message, lifted above the actions (design screen 3): its one-line text. */
+  preview?: { text: string; mine: boolean };
   /** The emoji I already reacted with on this message. */
   mine: readonly string[];
   onReact(emoji: string): void;
@@ -35,6 +37,15 @@ export function MessageSheet(props: {
   const { language } = props;
   return (
     <Sheet visible={props.visible} onClose={props.onClose}>
+      {props.preview !== undefined && props.preview.text !== "" && (
+        <View
+          style={[styles.preview, props.preview.mine ? styles.previewMine : styles.previewTheirs]}
+        >
+          <Text style={styles.previewText} numberOfLines={3}>
+            {props.preview.text}
+          </Text>
+        </View>
+      )}
       {props.actions.includes("react") && (
         <View style={styles.emojiRow}>
           {QUICK_REACTIONS.map((e) => (
@@ -94,6 +105,21 @@ export function MessageSheet(props: {
 }
 
 const styles = StyleSheet.create({
+  preview: {
+    borderRadius: 16,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    marginBottom: 10,
+    maxWidth: "86%",
+  },
+  previewMine: { alignSelf: "flex-end", backgroundColor: theme.colors.chatMine },
+  previewTheirs: { alignSelf: "flex-start", backgroundColor: theme.colors.surfaceAlt },
+  previewText: {
+    color: theme.colors.text,
+    fontFamily: theme.font.body,
+    fontSize: 14,
+    lineHeight: 20,
+  },
   emojiRow: {
     flexDirection: "row",
     justifyContent: "space-between",
@@ -111,7 +137,7 @@ const styles = StyleSheet.create({
   },
   emojiOn: { backgroundColor: theme.colors.accentSoft },
   emojiText: { fontSize: 25 },
-  more: { backgroundColor: theme.colors.surfaceAlt, width: 44, height: 44, alignSelf: "center" },
+  more: { backgroundColor: theme.colors.surfaceAlt, width: 48, height: 48 },
   row: {
     minHeight: 48,
     flexDirection: "row",

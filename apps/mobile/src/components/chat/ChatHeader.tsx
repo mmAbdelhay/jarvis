@@ -45,17 +45,19 @@ export function ChatHeader(props: {
           <Avatar
             login={props.peer}
             {...(props.peerName === undefined ? {} : { name: props.peerName })}
-            size={36}
+            size={34}
             {...(props.online === undefined ? {} : { online: props.online })}
             ring={theme.colors.ground}
             photo
           />
         )}
         <View style={styles.text}>
-          <Text style={styles.name} numberOfLines={1} maxFontSizeMultiplier={1.3}>
-            {props.title}
-            {props.muted ? "  🔕" : ""}
-          </Text>
+          <View style={styles.nameRow}>
+            <Text style={styles.name} numberOfLines={1} maxFontSizeMultiplier={1.3}>
+              {props.title}
+            </Text>
+            {props.muted && <Icon name="bellOff" size={14} color={theme.colors.textMuted} />}
+          </View>
           <Text
             style={[styles.sub, props.status.kind === "typing" && styles.typing]}
             numberOfLines={1}
@@ -71,13 +73,17 @@ export function ChatHeader(props: {
           <HeaderButton
             icon="phone"
             label={t(language, "chat.voiceCall")}
-            disabled={!props.canCall}
+            hint={
+              props.canCall ? undefined : t(language, "chat.callNeedsAccept", { name: props.title })
+            }
             onPress={() => props.onCall("audio")}
           />
           <HeaderButton
             icon="video"
             label={t(language, "chat.videoCall")}
-            disabled={!props.canCall}
+            hint={
+              props.canCall ? undefined : t(language, "chat.callNeedsAccept", { name: props.title })
+            }
             onPress={() => props.onCall("video")}
           />
         </>
@@ -90,19 +96,18 @@ export function ChatHeader(props: {
 function HeaderButton(props: {
   icon: "phone" | "video" | "more";
   label: string;
-  disabled?: boolean;
+  hint?: string;
   onPress(): void;
 }) {
   return (
     <Pressable
       style={({ pressed }) => [styles.btnHit, pressed && styles.pressed]}
-      disabled={props.disabled === true}
       onPress={props.onPress}
       accessibilityRole="button"
       accessibilityLabel={props.label}
-      accessibilityState={{ disabled: props.disabled === true }}
+      {...(props.hint === undefined ? {} : { accessibilityHint: props.hint })}
     >
-      <View style={[styles.btn, props.disabled === true && styles.disabled]}>
+      <View style={[styles.btn, props.hint !== undefined && styles.disabled]}>
         <Icon
           name={props.icon}
           size={props.icon === "phone" ? 19 : 21}
@@ -128,7 +133,14 @@ const styles = StyleSheet.create({
   back: { width: 48, height: 48, alignItems: "center", justifyContent: "center" },
   who: { flex: 1, minWidth: 0, minHeight: 48, flexDirection: "row", alignItems: "center", gap: 10 },
   text: { flex: 1, minWidth: 0 },
-  name: { color: theme.colors.text, fontFamily: theme.font.bold, fontSize: 15, lineHeight: 20 },
+  nameRow: { flexDirection: "row", alignItems: "center", gap: 6 },
+  name: {
+    flexShrink: 1,
+    color: theme.colors.text,
+    fontFamily: theme.font.bold,
+    fontSize: 15,
+    lineHeight: 20,
+  },
   sub: { color: theme.colors.textMuted, fontFamily: theme.font.body, fontSize: 12, lineHeight: 16 },
   typing: { color: theme.colors.accentText },
   btnHit: { width: 48, height: 48, alignItems: "center", justifyContent: "center" },

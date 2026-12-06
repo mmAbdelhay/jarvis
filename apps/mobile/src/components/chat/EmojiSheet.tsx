@@ -13,7 +13,7 @@ import {
 } from "@/lib/emoji-data";
 import { type Language, t } from "@/lib/i18n";
 import { theme } from "@/lib/theme";
-import { Sheet } from "./Sheet";
+import { Sheet } from "../Sheet";
 
 const COLS = 7;
 
@@ -123,7 +123,7 @@ const styles = StyleSheet.create({
   tabs: { flexDirection: "row", marginBottom: 6 },
   tab: {
     flex: 1,
-    minHeight: 40,
+    minHeight: 48,
     alignItems: "center",
     justifyContent: "center",
     borderBottomWidth: 2,

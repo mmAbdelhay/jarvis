@@ -4,7 +4,7 @@ import { Pressable, StyleSheet, Text } from "react-native";
 import { theme } from "@/lib/theme";
 import type { IconName } from "@/lib/icon-paths";
 import { Icon } from "../Icon";
-import { afterSheet, Sheet } from "./Sheet";
+import { afterSheet, Sheet } from "../Sheet";
 
 export type MenuRow = {
   key: string;
@@ -22,10 +22,7 @@ export function MenuSheet(props: {
   onClose(): void;
 }) {
   return (
-    <Sheet visible={props.visible} onClose={props.onClose}>
-      <Text style={styles.title} accessibilityRole="header" numberOfLines={1}>
-        {props.title}
-      </Text>
+    <Sheet visible={props.visible} onClose={props.onClose} title={props.title}>
       {props.rows.map((r) => (
         <Pressable
           key={r.key}
@@ -53,14 +50,6 @@ export function MenuSheet(props: {
 }
 
 const styles = StyleSheet.create({
-  title: {
-    color: theme.colors.textMuted,
-    fontFamily: theme.font.bold,
-    fontSize: 12,
-    letterSpacing: 0.6,
-    paddingHorizontal: 6,
-    paddingBottom: 6,
-  },
   row: {
     minHeight: 48,
     flexDirection: "row",
@@ -72,5 +61,5 @@ const styles = StyleSheet.create({
   pressed: { backgroundColor: theme.colors.selected },
   label: { flex: 1, color: theme.colors.text, fontFamily: theme.font.body, fontSize: 15 },
   danger: { color: theme.colors.danger },
-  note: { color: theme.colors.textDim, fontFamily: theme.font.body, fontSize: 12 },
+  note: { color: theme.colors.textMuted, fontFamily: theme.font.body, fontSize: 12 },
 });

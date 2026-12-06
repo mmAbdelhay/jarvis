@@ -3,18 +3,19 @@
 // All the actions (react, reply, pin, edit, delete, copy, ask my agent, search, send later, GIFs,
 // attachments, voice notes) are wired here; the logic they need lives in src/lib (chat-model,
 // chat-store, chat-upload) and is unit tested.
+import * as Clipboard from "expo-clipboard";
 import { useRouter } from "expo-router";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  AccessibilityInfo,
   ActivityIndicator,
+  FlatList,
   Keyboard,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
   Platform,
   Pressable,
   RefreshControl,
-  ScrollView,
-  Share,
   StyleSheet,
   Text,
   type TextInput,
@@ -58,8 +59,9 @@ import {
   type ContactStatusInfo,
   type GifPick,
 } from "@/lib/chat-store";
-import { chatRows, directPeer } from "@/lib/chat-view";
+import { type ChatRow, chatRows, directPeer } from "@/lib/chat-view";
 import { isOnline } from "@/lib/collab-ui";
+import { selection } from "@/lib/haptics";
 import { dialogs } from "@/lib/dialog";
 import type { PickedFile } from "@/lib/document-picker";
 import { t } from "@/lib/i18n";
@@ -106,9 +108,10 @@ export function Conversation(
   const [local, setLocal] = useState(chatLocal.get());
   const [upload, setUpload] = useState<UploadState>({ phase: "idle" });
   const input = useRef<TextInput>(null);
-  const scroll = useRef<ScrollView>(null);
-  const rowY = useRef(new Map<string, number>());
-  const nearEnd = useRef(true);
+  const scroll = useRef<FlatList<ChatRow>>(null);
+  const [away, setAway] = useState(false);
+  const seenAtLeave = useRef(0);
+  const [toast, setToast] = useState<string | undefined>();
 
   useEffect(() => {
     const off = chatLocal.subscribe(setLocal);
@@ -195,32 +198,57 @@ export function Conversation(
   const pinned = useMemo(() => pinnedMessages(view.messages), [view.messages]);
   const thread = props.thread === undefined ? undefined : threadOf(view.messages, props.thread);
 
-  const toEnd = useCallback((force = false) => {
-    if (!force && !nearEnd.current) return;
-    requestAnimationFrame(() => scroll.current?.scrollToEnd({ animated: false }));
-  }, []);
+  // The list is inverted: offset 0 is the newest message, so it opens there, and a new message
+  // stays in view while I am near it (maintainVisibleContentPosition keeps my place when I am not).
+  const listRows = useMemo(() => [...rows].reverse(), [rows]);
+  const nearEnd = useRef(true);
   useEffect(() => {
     const sub = Keyboard.addListener(
       Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow",
-      () => toEnd(true),
+      () => {
+        if (nearEnd.current) scroll.current?.scrollToOffset({ offset: 0, animated: false });
+      },
     );
     return () => sub.remove();
-  }, [toEnd]);
+  }, []);
   const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
-    const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
-    nearEnd.current = contentOffset.y + layoutMeasurement.height >= contentSize.height - 120;
+    const near = e.nativeEvent.contentOffset.y < 120;
+    if (near !== nearEnd.current) {
+      nearEnd.current = near;
+      if (!near) seenAtLeave.current = view.messages.length;
+      setAway(!near);
+    }
+  };
+  const unseen = Math.max(0, view.messages.length - seenAtLeave.current);
+  const onScrollFail = (info: { index: number; averageItemLength: number }) => {
+    scroll.current?.scrollToOffset({
+      offset: info.averageItemLength * info.index,
+      animated: false,
+    });
+    setTimeout(
+      () =>
+        scroll.current?.scrollToIndex({ index: info.index, viewPosition: 0.5, animated: false }),
+      120,
+    );
   };
 
   const jumpTo = (id: string) => {
     setSearching(false);
     setHighlight(id);
     setTimeout(() => setHighlight((h) => (h === id ? undefined : h)), 2600);
-    // The feed is laid out when the search panel closes.
-    setTimeout(() => {
-      const y = rowY.current.get(id);
-      if (y !== undefined) scroll.current?.scrollTo({ y: Math.max(0, y - 90), animated: !reduce });
-    }, 60);
-    nearEnd.current = false;
+    const index = listRows.findIndex((r) => r.kind === "message" && r.key === id);
+    if (index < 0) return;
+    // The feed is laid out again when the search panel closes.
+    setTimeout(
+      () => scroll.current?.scrollToIndex({ index, viewPosition: 0.5, animated: !reduce }),
+      80,
+    );
+  };
+
+  const say = (text: string) => {
+    setToast(text);
+    AccessibilityInfo.announceForAccessibility(text);
+    setTimeout(() => setToast((x) => (x === text ? undefined : x)), 2000);
   };
 
   // ---- sending ----
@@ -329,6 +357,7 @@ export function Conversation(
 
   // ---- message actions ----
   const toggleReaction = (id: string, emoji: string) => {
+    selection();
     const m = view.messages.find((x) => x.id === id);
     const mine = m?.reactions.find((r) => r.emoji === emoji)?.mine === true;
     void store.react(id, emoji, !mine);
@@ -353,7 +382,9 @@ export function Conversation(
         void store.pin(m.id, a === "pin");
         return;
       case "copy":
-        void Share.share({ message: plainText(m.text) }).catch(() => undefined);
+        void Clipboard.setStringAsync(plainText(m.text))
+          .then(() => say(t(language, "chat.copied")))
+          .catch(() => setNote(t(language, "chat.err.action")));
         return;
       case "edit":
         setEditing(m.id);
@@ -378,6 +409,10 @@ export function Conversation(
 
   const call = (kind: "audio" | "video") => {
     if (peer === undefined) return;
+    if (!canCall) {
+      setNote(t(language, "chat.callNeedsAccept", { name: title }));
+      return;
+    }
     if (online !== true) {
       void store.offlineCall(peer, kind).then((ok) => setOfflineNote(ok));
       return;
@@ -447,12 +482,72 @@ export function Conversation(
   const askedBy = (id: string) => view.messages.find((x) => x.id === id);
   const reactEmoji = (m: ChatMessage) => m.reactions.filter((r) => r.mine).map((r) => r.emoji);
   const typing = typingLine(view.typing, language);
+  // The header's line is the one live region; iOS ignores live regions, so say it once at the start.
+  const typingNow = view.typing.length > 0;
+  useEffect(() => {
+    if (typingNow && Platform.OS === "ios")
+      AccessibilityInfo.announceForAccessibility(typing ?? "");
+  }, [typingNow, typing]);
 
   const refresh = () => {
     setRefreshing(true);
     store.refresh();
     collab.refresh();
-    setTimeout(() => setRefreshing(false), 250);
+    // Until the store answers (its state changes), or at most 4 s.
+    setTimeout(() => setRefreshing(false), 4000);
+  };
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new view means the store answered.
+  useEffect(() => setRefreshing(false), [view]);
+
+  const renderRow = (row: ChatRow) => {
+    if (row.kind === "day") {
+      return (
+        <Text key={row.key} style={styles.day}>
+          {row.label}
+        </Text>
+      );
+    }
+    if (row.kind === "receipt") {
+      return (
+        <Text key={row.key} style={styles.receipt}>
+          {row.text}
+        </Text>
+      );
+    }
+    const m = row.message;
+    const sentReq = m.mine ? workView.sent.find((x) => x.chat?.msg === m.id) : undefined;
+    const answered =
+      sentReq !== undefined && view.messages.some((x) => parseReplyOf(x.text) === m.id);
+    const link = attachments.get(m.id);
+    return (
+      <View key={row.key}>
+        <MessageBubble
+          message={m}
+          language={language}
+          {...(view.self === undefined ? {} : { self: view.self })}
+          showSender={peer === undefined}
+          first={row.first}
+          last={row.last}
+          highlighted={highlight === m.id}
+          {...(m.att === undefined || m.deleted ? {} : { attachment: attachmentView(m, link) })}
+          cache={cache}
+          busy={link !== undefined && view.busy.includes(link.xfer)}
+          {...(parseReplyOf(m.text) === undefined
+            ? {}
+            : { asked: askedBy(parseReplyOf(m.text) as string) })}
+          {...(sentReq === undefined ? {} : { request: { sent: sentReq, answered } })}
+          inThread={inThread}
+          onOpenThread={(id) =>
+            conv !== undefined && router.push({ pathname: "/thread", params: { conv, root: id } })
+          }
+          onToggleReaction={toggleReaction}
+          onLongPress={setActionFor}
+          onReply={quoteReply}
+          onAccept={(x) => void store.accept(x)}
+          onDecline={(x) => void store.decline(x)}
+        />
+      </View>
+    );
   };
 
   const body = (
@@ -512,164 +607,151 @@ export function Conversation(
           {!inThread && pinned.length > 0 && (
             <PinnedBar language={language} pinned={pinned} onOpen={() => setPinnedOpen(true)} />
           )}
-          <ScrollView
-            ref={scroll}
-            style={styles.list}
-            contentContainerStyle={styles.feed}
-            keyboardShouldPersistTaps="handled"
-            scrollEventThrottle={100}
-            onScroll={onScroll}
-            onContentSizeChange={() => toEnd()}
-            onLayout={() => toEnd(true)}
-            refreshControl={
-              <RefreshControl
-                refreshing={refreshing}
-                onRefresh={refresh}
-                tintColor={theme.colors.primary}
-              />
-            }
-          >
-            {view.error !== undefined && (
-              <Text selectable style={styles.error} accessibilityLiveRegion="polite">
-                {t(language, view.error)}
-              </Text>
-            )}
-            {banner !== undefined && !inThread && (
-              <Text style={styles.ooo}>
-                {banner.until === undefined
-                  ? t(language, "status.oooBanner", { who: title })
-                  : t(language, "status.oooBannerUntil", {
-                      who: title,
-                      date: scheduleLabel(banner.until, now, language),
-                    })}
-              </Text>
-            )}
-            {peer !== undefined && online === false && !inThread && (
-              <Text style={styles.offline}>{t(language, "chat.offlineNote", { login: peer })}</Text>
-            )}
-            {offlineNote && peer !== undefined && (
-              <Text style={styles.offline}>{t(language, "chat.missedLeft", { login: peer })}</Text>
-            )}
-            {(summary?.unreachable ?? []).map((login) => (
-              <Text key={login} style={styles.error}>
-                {t(language, "chat.unreachable", { login })}
-              </Text>
-            ))}
-            {(summary?.cantReach ?? []).map((r) => (
-              <Text key={`${r.from}>${r.to}`} style={styles.error}>
-                {t(language, "chat.cantReach", r)}
-              </Text>
-            ))}
-            {view.phase === "loading" && view.messages.length === 0 && (
-              <ActivityIndicator style={styles.loading} color={theme.colors.primary} />
-            )}
-            {view.phase === "ready" &&
-              conv !== undefined &&
-              view.messages.length === 0 &&
-              view.error === undefined && (
-                <Text style={styles.empty}>{t(language, "chat.emptyChat")}</Text>
-              )}
-            {inThread && thread?.root === undefined && view.messages.length > 0 && (
-              <Text style={styles.empty}>{t(language, "chat.thread.gone")}</Text>
-            )}
-            {rows.map((row) => {
-              if (row.kind === "day") {
-                return (
-                  <Text key={row.key} style={styles.day}>
-                    {row.label}
-                  </Text>
-                );
+          <View style={styles.list}>
+            <FlatList
+              ref={scroll}
+              inverted
+              style={styles.list}
+              contentContainerStyle={styles.feed}
+              data={listRows}
+              keyExtractor={(r) => r.key}
+              renderItem={({ item: row }) => renderRow(row)}
+              initialNumToRender={20}
+              windowSize={11}
+              maxToRenderPerBatch={12}
+              removeClippedSubviews={Platform.OS === "android"}
+              keyboardShouldPersistTaps="handled"
+              scrollEventThrottle={100}
+              onScroll={onScroll}
+              onScrollToIndexFailed={onScrollFail}
+              maintainVisibleContentPosition={{
+                minIndexForVisible: 0,
+                autoscrollToTopThreshold: 80,
+              }}
+              ListHeaderComponent={
+                <>
+                  {/* Transfers that no message announces (an older Jarvis): shown as cards. */}
+                  {(inThread ? [] : orphanTransfers(view.messages, view.transfers)).map((x) => (
+                    <View
+                      key={x.xfer}
+                      style={x.direction === "out" ? styles.orphanMine : styles.orphan}
+                    >
+                      <AttachmentCard
+                        view={attachmentView(
+                          {
+                            id: x.xfer,
+                            from: x.peer,
+                            at: 0,
+                            text: "",
+                            mine: x.direction === "out",
+                            delivered: [],
+                            read: [],
+                            reactions: [],
+                          },
+                          x,
+                        )}
+                        message={{
+                          id: x.xfer,
+                          from: x.peer,
+                          at: 0,
+                          text: "",
+                          mine: x.direction === "out",
+                          delivered: [],
+                          read: [],
+                          reactions: [],
+                        }}
+                        language={language}
+                        cache={cache}
+                        busy={view.busy.includes(x.xfer)}
+                        onAccept={(id) => void store.accept(id)}
+                        onDecline={(id) => void store.decline(id)}
+                        onLongPress={() => undefined}
+                      />
+                    </View>
+                  ))}
+                  {typing !== undefined && <Text style={styles.typing}>{typing}</Text>}
+                </>
               }
-              if (row.kind === "receipt") {
-                return (
-                  <Text key={row.key} style={styles.receipt}>
-                    {row.text}
-                  </Text>
-                );
-              }
-              const m = row.message;
-              const sentReq = m.mine ? workView.sent.find((x) => x.chat?.msg === m.id) : undefined;
-              const answered =
-                sentReq !== undefined && view.messages.some((x) => parseReplyOf(x.text) === m.id);
-              const link = attachments.get(m.id);
-              return (
-                <View
-                  key={row.key}
-                  onLayout={(e) => rowY.current.set(m.id, e.nativeEvent.layout.y)}
-                >
-                  <MessageBubble
-                    message={m}
-                    language={language}
-                    {...(view.self === undefined ? {} : { self: view.self })}
-                    showSender={peer === undefined}
-                    first={row.first}
-                    last={row.last}
-                    highlighted={highlight === m.id}
-                    {...(m.att === undefined || m.deleted
-                      ? {}
-                      : { attachment: attachmentView(m, link) })}
-                    cache={cache}
-                    busy={link !== undefined && view.busy.includes(link.xfer)}
-                    {...(parseReplyOf(m.text) === undefined
-                      ? {}
-                      : { asked: askedBy(parseReplyOf(m.text) as string) })}
-                    {...(sentReq === undefined ? {} : { request: { sent: sentReq, answered } })}
-                    inThread={inThread}
-                    onOpenThread={(id) =>
-                      conv !== undefined &&
-                      router.push({ pathname: "/thread", params: { conv, root: id } })
-                    }
-                    onToggleReaction={toggleReaction}
-                    onLongPress={setActionFor}
-                    onReply={quoteReply}
-                    onAccept={(x) => void store.accept(x)}
-                    onDecline={(x) => void store.decline(x)}
-                  />
-                </View>
-              );
-            })}
-            {/* Transfers that no message announces (an older Jarvis): shown as cards. */}
-            {(inThread ? [] : orphanTransfers(view.messages, view.transfers)).map((x) => (
-              <View key={x.xfer} style={x.direction === "out" ? styles.orphanMine : styles.orphan}>
-                <AttachmentCard
-                  view={attachmentView(
-                    {
-                      id: x.xfer,
-                      from: x.peer,
-                      at: 0,
-                      text: "",
-                      mine: x.direction === "out",
-                      delivered: [],
-                      read: [],
-                      reactions: [],
-                    },
-                    x,
+              ListFooterComponent={
+                <>
+                  {view.error !== undefined && (
+                    <Text selectable style={styles.error} accessibilityLiveRegion="polite">
+                      {t(language, view.error)}
+                    </Text>
                   )}
-                  message={{
-                    id: x.xfer,
-                    from: x.peer,
-                    at: 0,
-                    text: "",
-                    mine: x.direction === "out",
-                    delivered: [],
-                    read: [],
-                    reactions: [],
-                  }}
-                  language={language}
-                  cache={cache}
-                  busy={view.busy.includes(x.xfer)}
-                  onAccept={(id) => void store.accept(id)}
-                  onDecline={(id) => void store.decline(id)}
-                  onLongPress={() => undefined}
+                  {banner !== undefined && !inThread && (
+                    <Text style={styles.ooo}>
+                      {banner.until === undefined
+                        ? t(language, "status.oooBanner", { who: title })
+                        : t(language, "status.oooBannerUntil", {
+                            who: title,
+                            date: scheduleLabel(banner.until, now, language),
+                          })}
+                    </Text>
+                  )}
+                  {peer !== undefined && online === false && !inThread && (
+                    <Text style={styles.offline}>
+                      {t(language, "chat.offlineNote", { login: peer })}
+                    </Text>
+                  )}
+                  {offlineNote && peer !== undefined && (
+                    <Text style={styles.offline}>
+                      {t(language, "chat.missedLeft", { login: peer })}
+                    </Text>
+                  )}
+                  {(summary?.unreachable ?? []).map((login) => (
+                    <Text key={login} style={styles.error}>
+                      {t(language, "chat.unreachable", { login })}
+                    </Text>
+                  ))}
+                  {(summary?.cantReach ?? []).map((r) => (
+                    <Text key={`${r.from}>${r.to}`} style={styles.error}>
+                      {t(language, "chat.cantReach", r)}
+                    </Text>
+                  ))}
+                  {view.phase === "loading" && view.messages.length === 0 && (
+                    <ActivityIndicator style={styles.loading} color={theme.colors.primary} />
+                  )}
+                  {view.phase === "ready" &&
+                    conv !== undefined &&
+                    view.messages.length === 0 &&
+                    view.error === undefined && (
+                      <Text style={styles.empty}>{t(language, "chat.emptyChat")}</Text>
+                    )}
+                  {inThread && thread?.root === undefined && view.messages.length > 0 && (
+                    <Text style={styles.empty}>{t(language, "chat.thread.gone")}</Text>
+                  )}
+                </>
+              }
+              refreshControl={
+                <RefreshControl
+                  refreshing={refreshing}
+                  onRefresh={refresh}
+                  tintColor={theme.colors.primary}
                 />
-              </View>
-            ))}
-            {typing !== undefined && (
-              <Text style={styles.typing} accessibilityLiveRegion="polite">
-                {typing}
-              </Text>
+              }
+            />
+            {away && unseen > 0 && (
+              <Pressable
+                style={styles.pill}
+                accessibilityRole="button"
+                accessibilityLabel={t(language, "chat.jumpNewest")}
+                onPress={() => {
+                  scroll.current?.scrollToOffset({ offset: 0, animated: !reduce });
+                }}
+              >
+                <Icon name="chevronDown" size={16} color={theme.colors.text} />
+                <Text style={styles.pillText}>
+                  {t(language, "chat.newMessages", { count: String(unseen) })}
+                </Text>
+              </Pressable>
             )}
-          </ScrollView>
+            {toast !== undefined && (
+              <View style={styles.toast} accessibilityLiveRegion="polite" pointerEvents="none">
+                <Text style={styles.toastText}>{toast}</Text>
+              </View>
+            )}
+          </View>
 
           {picking !== undefined && (
             <View style={styles.pickRow}>
@@ -768,6 +850,9 @@ export function Conversation(
                 canAskAgent: actionFor.att === undefined,
               })
         }
+        {...(actionFor === undefined || actionFor.deleted
+          ? {}
+          : { preview: { text: oneLine(actionFor.text, 240), mine: actionFor.mine } })}
         mine={actionFor === undefined ? [] : reactEmoji(actionFor)}
         onReact={(e) => actionFor !== undefined && toggleReaction(actionFor.id, e)}
         onMoreEmoji={() => setReactFor(actionFor)}
@@ -839,8 +924,35 @@ function orphanTransfers(
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: theme.colors.ground },
   list: { flex: 1 },
+  pill: {
+    position: "absolute",
+    bottom: 12,
+    end: 12,
+    minHeight: 40,
+    paddingHorizontal: 14,
+    borderRadius: 20,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: theme.colors.raised,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+  },
+  pillText: { color: theme.colors.text, fontFamily: theme.font.semibold, fontSize: 13 },
+  toast: {
+    position: "absolute",
+    bottom: 16,
+    alignSelf: "center",
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 18,
+    backgroundColor: theme.colors.raised,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+  },
+  toastText: { color: theme.colors.text, fontFamily: theme.font.semibold, fontSize: 13 },
   composerWrap: { backgroundColor: theme.colors.surfaceDim },
-  feed: { paddingHorizontal: 12, paddingVertical: 10, flexGrow: 1, justifyContent: "flex-end" },
+  feed: { paddingHorizontal: 12, paddingVertical: 10 },
   threadHeader: {
     flexDirection: "row",
     alignItems: "center",

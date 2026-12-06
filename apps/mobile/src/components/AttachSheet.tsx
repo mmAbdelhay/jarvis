@@ -1,4 +1,4 @@
-import { DirModal } from "./DirModal";
+import { Sheet } from "./Sheet";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { Icon } from "@/components/Icon";
 import { IconButton } from "@/components/IconButton";
@@ -25,75 +25,42 @@ export function AttachSheet(props: {
   onClose(): void;
 }) {
   return (
-    <DirModal
-      transparent
-      animationType="slide"
-      visible={props.visible}
-      onRequestClose={props.onClose}
-    >
-      <Pressable
-        style={styles.backdrop}
-        accessibilityLabel={t(props.language, "common.cancel")}
-        onPress={props.onClose}
-      >
-        <Pressable
-          style={styles.sheet}
-          accessible={false}
-          accessibilityViewIsModal
-          accessibilityLabel={t(props.language, "claude.attachTitle")}
-        >
-          <View style={styles.grabber} />
-          <View style={styles.head}>
-            <Text style={styles.title}>{t(props.language, "claude.attachTitle")}</Text>
-            <IconButton
-              icon="close"
-              size={40}
-              label={t(props.language, "claude.attachClose")}
-              onPress={props.onClose}
-            />
-          </View>
-          <View style={styles.sources}>
-            {SOURCES.map((item) => (
-              <Pressable
-                key={item.source}
-                accessibilityRole="button"
-                onPress={() => props.onPick(item.source)}
-                style={styles.source}
-              >
-                <Icon name={item.icon} size={22} color={theme.colors.accent} />
-                <Text style={styles.sourceText}>{t(props.language, item.label)}</Text>
-              </Pressable>
-            ))}
-          </View>
-          <View style={styles.where}>
-            <Icon name="laptop" size={16} color={theme.colors.textMuted} />
-            <Text style={styles.whereText}>{t(props.language, "claude.attachWhere")}</Text>
-          </View>
-        </Pressable>
-      </Pressable>
-    </DirModal>
+    <Sheet visible={props.visible} onClose={props.onClose}>
+      <View style={styles.sheet}>
+        <View style={styles.head}>
+          <Text style={styles.title}>{t(props.language, "claude.attachTitle")}</Text>
+          <IconButton
+            icon="close"
+            size={40}
+            label={t(props.language, "claude.attachClose")}
+            onPress={props.onClose}
+          />
+        </View>
+        <View style={styles.sources}>
+          {SOURCES.map((item) => (
+            <Pressable
+              key={item.source}
+              accessibilityRole="button"
+              onPress={() => props.onPick(item.source)}
+              style={styles.source}
+            >
+              <Icon name={item.icon} size={22} color={theme.colors.accent} />
+              <Text style={styles.sourceText}>{t(props.language, item.label)}</Text>
+            </Pressable>
+          ))}
+        </View>
+        <View style={styles.where}>
+          <Icon name="laptop" size={16} color={theme.colors.textMuted} />
+          <Text style={styles.whereText}>{t(props.language, "claude.attachWhere")}</Text>
+        </View>
+      </View>
+    </Sheet>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: { flex: 1, backgroundColor: theme.colors.scrim, justifyContent: "flex-end" },
   sheet: {
     gap: 14,
-    paddingTop: 10,
-    paddingHorizontal: 16,
-    paddingBottom: 24,
-    backgroundColor: theme.colors.surface,
-    borderTopWidth: 1,
-    borderColor: theme.colors.hairline,
-    borderTopStartRadius: 24,
-    borderTopEndRadius: 24,
-  },
-  grabber: {
-    width: 40,
-    height: 4,
-    alignSelf: "center",
-    borderRadius: 2,
-    backgroundColor: theme.colors.handle,
   },
   head: { flexDirection: "row", alignItems: "center" },
   title: { flex: 1, fontFamily: theme.font.bold, fontSize: 17, color: theme.colors.text },

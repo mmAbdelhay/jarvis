@@ -14,7 +14,7 @@ import {
 import type { ChatStore, GifPick } from "@/lib/chat-store";
 import { type Language, t } from "@/lib/i18n";
 import { theme } from "@/lib/theme";
-import { Sheet } from "./Sheet";
+import { Sheet } from "../Sheet";
 
 type Phase =
   | { kind: "loading" }
@@ -159,7 +159,7 @@ const styles = StyleSheet.create({
   cell: { flex: 1, marginBottom: 6 },
   gif: { width: "100%", borderRadius: 10, backgroundColor: theme.colors.surface },
   credit: {
-    color: theme.colors.textDim,
+    color: theme.colors.textMuted,
     fontFamily: theme.font.body,
     fontSize: 11,
     textAlign: "center",

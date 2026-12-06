@@ -4,7 +4,15 @@
 // words, instead of a bare "failed: interrupted".
 import { useAudioPlayer, useAudioPlayerStatus } from "expo-audio";
 import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View } from "react-native";
+import {
+  ActivityIndicator,
+  Image,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
 import { Platform } from "react-native";
 import type { AttachmentView } from "@/lib/chat-model";
 import { canPlayAudio, type MediaCache, type MediaResult } from "@/lib/chat-media";
@@ -13,6 +21,7 @@ import { transferLine } from "@/lib/chat-view";
 import { elapsed } from "@/lib/collab-ui";
 import { type Language, t } from "@/lib/i18n";
 import { theme } from "@/lib/theme";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Icon } from "../Icon";
 import { DirModal } from "../DirModal";
 
@@ -94,6 +103,10 @@ function VoicePlayer(props: { uri: string; seed: string; language: Language }) {
 
 function ImageView(props: { uri: string; language: Language; onLongPress(): void }) {
   const [full, setFull] = useState(false);
+  const [ratio, setRatio] = useState<number | undefined>();
+  const insets = useSafeAreaInsets();
+  const width = 240;
+  const height = ratio === undefined ? 170 : Math.max(60, Math.min(320, width / ratio));
   return (
     <>
       <Pressable
@@ -102,7 +115,15 @@ function ImageView(props: { uri: string; language: Language; onLongPress(): void
         onPress={() => setFull(true)}
         onLongPress={props.onLongPress}
       >
-        <Image source={{ uri: props.uri }} style={styles.image} resizeMode="cover" />
+        <Image
+          source={{ uri: props.uri }}
+          style={[styles.image, { width, height }]}
+          resizeMode="cover"
+          onLoad={(e) => {
+            const { width: w, height: h } = e.nativeEvent.source;
+            if (w > 0 && h > 0) setRatio(w / h);
+          }}
+        />
       </Pressable>
       <DirModal
         visible={full}
@@ -110,14 +131,24 @@ function ImageView(props: { uri: string; language: Language; onLongPress(): void
         statusBarTranslucent
         onRequestClose={() => setFull(false)}
       >
-        <Pressable
-          style={styles.full}
-          accessibilityRole="button"
-          accessibilityLabel={t(props.language, "chat.sheet.close")}
-          onPress={() => setFull(false)}
-        >
-          <Image source={{ uri: props.uri }} style={styles.fullImage} resizeMode="contain" />
-        </Pressable>
+        <View style={styles.full}>
+          <ScrollView
+            maximumZoomScale={4}
+            minimumZoomScale={1}
+            centerContent
+            contentContainerStyle={styles.fullContent}
+          >
+            <Image source={{ uri: props.uri }} style={styles.fullImage} resizeMode="contain" />
+          </ScrollView>
+          <Pressable
+            style={[styles.fullClose, { top: insets.top + 8 }]}
+            accessibilityRole="button"
+            accessibilityLabel={t(props.language, "chat.sheet.close")}
+            onPress={() => setFull(false)}
+          >
+            <Icon name="close" size={22} color={theme.colors.text} />
+          </Pressable>
+        </View>
       </DirModal>
     </>
   );
@@ -375,7 +406,7 @@ const styles = StyleSheet.create({
     overflow: "hidden",
   },
   fill: { height: 4, backgroundColor: theme.colors.accent },
-  image: { width: 220, height: 160, borderRadius: 12, backgroundColor: theme.colors.surface },
+  image: { borderRadius: 12, backgroundColor: theme.colors.surface },
   imageBox: { gap: 6 },
   frame: {
     width: 220,
@@ -397,6 +428,17 @@ const styles = StyleSheet.create({
   },
   full: { flex: 1, backgroundColor: theme.colors.dimGround, justifyContent: "center" },
   fullImage: { width: "100%", height: "100%" },
+  fullContent: { flexGrow: 1, justifyContent: "center" },
+  fullClose: {
+    position: "absolute",
+    end: 8,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: theme.colors.scrim,
+  },
   voiceCard: { gap: 4, minWidth: 220 },
   voiceLabel: { color: theme.colors.textMuted, fontFamily: theme.font.semibold, fontSize: 11 },
   voiceRow: { flexDirection: "row", alignItems: "center", gap: 10, minHeight: 44 },

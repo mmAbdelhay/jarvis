@@ -22,6 +22,6 @@ describe("ICONS", () => {
       .filter(([, spec]) => spec.mirror)
       .map(([name]) => name)
       .sort();
-    expect(mirrored).toEqual(["back", "send"]);
+    expect(mirrored).toEqual(["back", "list", "listOrdered", "quote", "reply", "send"]);
   });
 });

@@ -6,7 +6,7 @@ import { hhmm } from "@/lib/collab-ui";
 import { type Language, t } from "@/lib/i18n";
 import { theme } from "@/lib/theme";
 import { Icon } from "../Icon";
-import { Sheet } from "./Sheet";
+import { Sheet } from "../Sheet";
 
 export function PinnedBar(props: {
   language: Language;
@@ -42,10 +42,12 @@ export function PinnedSheet(props: {
 }) {
   const { language } = props;
   return (
-    <Sheet visible={props.visible} onClose={props.onClose} tall>
-      <Text style={styles.title} accessibilityRole="header">
-        {t(language, "chat.pinned.title")}
-      </Text>
+    <Sheet
+      visible={props.visible}
+      onClose={props.onClose}
+      tall
+      title={t(language, "chat.pinned.title")}
+    >
       {props.pinned.length === 0 ? (
         <Text style={styles.empty}>{t(language, "chat.pinned.empty")}</Text>
       ) : (
@@ -78,7 +80,7 @@ export function PinnedSheet(props: {
 
 const styles = StyleSheet.create({
   bar: {
-    minHeight: 44,
+    minHeight: 48,
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
@@ -93,12 +95,6 @@ const styles = StyleSheet.create({
     color: theme.colors.textSecondary,
     fontFamily: theme.font.body,
     fontSize: 12.5,
-  },
-  title: {
-    color: theme.colors.text,
-    fontFamily: theme.font.extrabold,
-    fontSize: 17,
-    paddingBottom: 8,
   },
   empty: {
     color: theme.colors.textMuted,
@@ -116,6 +112,6 @@ const styles = StyleSheet.create({
   },
   itemHead: { flexDirection: "row", justifyContent: "space-between" },
   from: { color: theme.colors.accentText, fontFamily: theme.font.bold, fontSize: 12 },
-  time: { color: theme.colors.textDim, fontFamily: theme.font.mono, fontSize: 11 },
+  time: { color: theme.colors.textMuted, fontFamily: theme.font.mono, fontSize: 11 },
   itemText: { color: theme.colors.text, fontFamily: theme.font.body, fontSize: 14, lineHeight: 20 },
 });

@@ -5,7 +5,7 @@ import { type Language, t } from "@/lib/i18n";
 import { theme } from "@/lib/theme";
 import { Avatar } from "../Avatar";
 import { Icon } from "../Icon";
-import { afterSheet, Sheet } from "./Sheet";
+import { afterSheet, Sheet } from "../Sheet";
 
 export function ProfileSheet(props: {
   visible: boolean;
@@ -101,7 +101,7 @@ const styles = StyleSheet.create({
     marginTop: 4,
     textAlign: "center",
   },
-  presence: { color: theme.colors.textDim, fontFamily: theme.font.body, fontSize: 12.5 },
+  presence: { color: theme.colors.textMuted, fontFamily: theme.font.body, fontSize: 12.5 },
   actions: { flexDirection: "row", gap: 10, marginTop: 12 },
   action: {
     flex: 1,

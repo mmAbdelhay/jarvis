@@ -18,6 +18,15 @@ export const CHAT_STRINGS = {
     ar: "لم يتم ذلك. حاول مرة أخرى.",
   },
   // Header and its menu
+  "chat.callNeedsAccept": {
+    en: "Calls work once {name} accepts your request.",
+    ar: "تعمل المكالمات بعد أن يقبل {name} طلبك.",
+  },
+  "chat.copied": { en: "Copied", ar: "تم النسخ" },
+  "chat.newMessages": { en: "{count} new", ar: "{count} جديدة" },
+  "chat.rec.start": { en: "Start voice note", ar: "بدء رسالة صوتية" },
+  "chat.rec.stop": { en: "Send voice note", ar: "إرسال الرسالة الصوتية" },
+  "chat.rec.discard": { en: "Discard voice note", ar: "تجاهل الرسالة الصوتية" },
   "chat.more": { en: "More", ar: "المزيد" },
   "chat.menu.title": { en: "Conversation", ar: "المحادثة" },
   "chat.menu.request": { en: "Request to {name}'s agent", ar: "طلب إلى وكيل {name}" },

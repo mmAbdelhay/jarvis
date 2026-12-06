@@ -11,10 +11,11 @@ import { threadSummary } from "@/lib/chat-model";
 import type { MediaCache } from "@/lib/chat-media";
 import type { ChatMessage } from "@/lib/chat-store";
 import { hhmm } from "@/lib/collab-ui";
-import { tap as haptic } from "@/lib/haptics";
+import { medium, tap as haptic } from "@/lib/haptics";
 import { isRtl, type Language, t } from "@/lib/i18n";
 import { theme } from "@/lib/theme";
 import type { WorkSent } from "@/lib/work-store";
+import { Avatar } from "../Avatar";
 import { Icon } from "../Icon";
 import { AttachmentCard } from "./AttachmentCard";
 import { MarkupText } from "./MarkupText";
@@ -58,8 +59,9 @@ function BubbleImpl(props: BubbleProps) {
   const pan = useMemo(
     () =>
       PanResponder.create({
+        // Not from the screen's own edge: the system back swipe starts there.
         onMoveShouldSetPanResponder: (_e, g) =>
-          Math.abs(g.dx) > 14 && Math.abs(g.dx) > Math.abs(g.dy) * 2,
+          Math.abs(g.dx) > 14 && Math.abs(g.dx) > Math.abs(g.dy) * 2 && g.x0 > 28,
         onPanResponderMove: (_e, g) => {
           // Only toward the reading end (right in LTR, left in RTL), a little way.
           const toward = rtl ? -g.dx : g.dx;
@@ -68,7 +70,7 @@ function BubbleImpl(props: BubbleProps) {
         onPanResponderRelease: (_e, g) => {
           const toward = rtl ? -g.dx : g.dx;
           if (toward >= SWIPE_TRIGGER) {
-            haptic();
+            medium();
             latest.current.onReply(latest.current.message);
           }
           Animated.spring(x, { toValue: 0, useNativeDriver: true, bounciness: 0 }).start();
@@ -156,15 +158,22 @@ function BubbleImpl(props: BubbleProps) {
           accessible
           accessibilityLabel={label}
           accessibilityHint={t(language, "chat.sheet.title")}
-          accessibilityActions={[{ name: "longpress", label: t(language, "chat.sheet.title") }]}
-          onAccessibilityAction={() => props.onLongPress(m)}
+          accessibilityActions={[
+            { name: "longpress", label: t(language, "chat.sheet.title") },
+            { name: "reply", label: t(language, "chat.reply.quote") },
+          ]}
+          onAccessibilityAction={(e) =>
+            e.nativeEvent.actionName === "reply" ? props.onReply(m) : props.onLongPress(m)
+          }
+          android_ripple={{ color: theme.colors.selected }}
           delayLongPress={320}
           onLongPress={() => {
             haptic();
             props.onLongPress(m);
           }}
-          style={[
+          style={({ pressed }) => [
             styles.bubble,
+            pressed && styles.pressed,
             m.mine ? styles.mine : styles.theirs,
             isAgent && styles.agent,
             m.mine && props.last && styles.tailMine,
@@ -198,7 +207,7 @@ function BubbleImpl(props: BubbleProps) {
                 emoji: r.emoji,
                 count: String(r.count),
               })}
-              hitSlop={{ top: 8, bottom: 8 }}
+              hitSlop={10}
               onPress={() => props.onToggleReaction(m.id, r.emoji)}
             >
               <Text style={styles.reactionText}>
@@ -216,6 +225,13 @@ function BubbleImpl(props: BubbleProps) {
           accessibilityLabel={`${summary}. ${t(language, "chat.reply.open")}`}
           onPress={() => props.onOpenThread(m.id)}
         >
+          {m.repliers?.length ? (
+            <Avatar
+              login={m.repliers[m.repliers.length - 1] as string}
+              size={24}
+              ring={theme.colors.ground}
+            />
+          ) : null}
           <Text style={styles.threadText}>{summary}</Text>
         </Pressable>
       )}
@@ -269,6 +285,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: theme.colors.chatAgentBorder,
   },
+  pressed: { opacity: 0.88 },
   highlight: { borderWidth: 2, borderColor: theme.colors.warning },
   deleted: {
     color: theme.colors.textMuted,
@@ -276,7 +293,12 @@ const styles = StyleSheet.create({
     fontStyle: "italic",
     fontSize: 13.5,
   },
-  edited: { color: theme.colors.textDim, fontFamily: theme.font.body, fontSize: 11, marginTop: 2 },
+  edited: {
+    color: theme.colors.textMuted,
+    fontFamily: theme.font.body,
+    fontSize: 11,
+    marginTop: 2,
+  },
   gif: { borderRadius: 12, backgroundColor: theme.colors.surface },
   agentHead: { flexDirection: "row", alignItems: "center", gap: 6, marginBottom: 3 },
   agentWho: { color: theme.colors.chatAgentText, fontFamily: theme.font.extrabold, fontSize: 11.5 },
@@ -295,6 +317,8 @@ const styles = StyleSheet.create({
   reactionsMine: { justifyContent: "flex-end" },
   reaction: {
     minHeight: 28,
+    minWidth: 44,
+    alignItems: "center",
     paddingHorizontal: 8,
     borderRadius: 11,
     backgroundColor: theme.colors.surfaceAlt,
@@ -307,7 +331,13 @@ const styles = StyleSheet.create({
     borderColor: theme.colors.reactionMineBorder,
   },
   reactionText: { color: theme.colors.text, fontFamily: theme.font.semibold, fontSize: 12 },
-  thread: { minHeight: 36, justifyContent: "center", paddingHorizontal: 4 },
+  thread: {
+    minHeight: 48,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 4,
+  },
   threadText: { color: theme.colors.accentText, fontFamily: theme.font.bold, fontSize: 12 },
   chip: {
     color: theme.colors.warning,

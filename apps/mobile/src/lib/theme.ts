@@ -78,6 +78,8 @@ export const theme = {
     oooText: "#D7C4FF",
     codeGround: "rgba(255,255,255,0.06)",
     sendOn: "#06121F",
+    // The sheet grabber (design .grab).
+    grabber: "#3A3F4F",
     // Out of office (design/collab/beta2/statuses.html --ooo).
     ooo: "#B38CFF",
   },
@@ -98,7 +100,7 @@ export const theme = {
     control: 12,
     small: 10,
     tiny: 6,
-    sheet: 22,
+    sheet: 18,
     chip: 9,
     card16: 16,
   },

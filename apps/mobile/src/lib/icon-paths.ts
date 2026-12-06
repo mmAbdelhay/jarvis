@@ -170,6 +170,7 @@ export const ICONS = {
   pin: { strokeWidth: 1.8, shapes: [path("M9 4h6l-1 6 3 3H7l3-3z"), path("M12 13v7")] },
   reply: {
     strokeWidth: 1.9,
+    mirror: true,
     shapes: [path("M10 8L4 13l6 5v-3.5c5 0 8 1 10 4-.5-5-3.5-8.5-10-8.5z")],
   },
   copy: {
@@ -203,10 +204,17 @@ export const ICONS = {
   },
   list: {
     strokeWidth: 2,
+    mirror: true,
     shapes: [path("M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01")],
   },
-  quote: { strokeWidth: 1.9, shapes: [path("M5 6v12M10 8h9M10 12h9M10 16h6")] },
+  quote: { strokeWidth: 1.9, mirror: true, shapes: [path("M5 6v12M10 8h9M10 12h9M10 16h6")] },
   code: { strokeWidth: 2, shapes: [path("M8 7l-5 5 5 5M16 7l5 5-5 5M14 5l-4 14")] },
+  minus: { strokeWidth: 2.6, shapes: [path("M5 12h14")] },
+  listOrdered: {
+    strokeWidth: 2,
+    mirror: true,
+    shapes: [path("M10 6h11M10 12h11M10 18h11M4 5l1.5-1v4M3.5 13h3l-3 3.5h3.2")],
+  },
   upload: { strokeWidth: 1.9, shapes: [path("M12 16V4M7 9l5-5 5 5M5 20h14")] },
   refresh: { strokeWidth: 1.9, shapes: [path("M20 11a8 8 0 1 0-2 6M20 5v6h-6")] },
 } as const satisfies Record<string, IconSpec>;

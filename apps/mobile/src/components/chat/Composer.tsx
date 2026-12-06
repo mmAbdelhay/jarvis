@@ -4,6 +4,7 @@
 // on top, and an edit banner replaces the toolbar's context while editing.
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  AccessibilityInfo,
   Animated,
   PanResponder,
   Pressable,
@@ -20,7 +21,7 @@ import { MAX_TEXT_BYTES, type ChatStore, type GifPick } from "@/lib/chat-store";
 import type { UploadKind, UploadState } from "@/lib/chat-upload";
 import type { PickedFile } from "@/lib/document-picker";
 import { elapsed } from "@/lib/collab-ui";
-import { tap } from "@/lib/haptics";
+import { selection, tap, warn } from "@/lib/haptics";
 import { isRtl, type Language, t } from "@/lib/i18n";
 import { useNativeVoiceRecorder } from "@/lib/native-voice-recorder";
 import { formatBytes } from "@/lib/format";
@@ -76,7 +77,7 @@ const FORMATS: {
   { f: "s", label: "S", key: "chat.fmt.strike" },
   { f: "link", label: "", key: "chat.fmt.link", icon: "link" },
   { f: "ul", label: "", key: "chat.fmt.bullets", icon: "list" },
-  { f: "ol", label: "1.", key: "chat.fmt.numbers" },
+  { f: "ol", label: "", key: "chat.fmt.numbers", icon: "listOrdered" },
   { f: "quote", label: "", key: "chat.fmt.quote", icon: "quote" },
   { f: "code", label: "", key: "chat.fmt.code", icon: "code" },
 ];
@@ -105,6 +106,19 @@ export function Composer(props: ComposerProps) {
   // ---- voice note: hold to record, slide toward the start to cancel, release to send ----
   const recorder = useNativeVoiceRecorder();
   const [rec, setRec] = useState<{ ms: number; cancel: boolean } | undefined>();
+  // With a screen reader the hold gesture is unusable: the mic toggles start / send, plus discard.
+  const [tapMode, setTapMode] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    AccessibilityInfo.isScreenReaderEnabled()
+      .then((v) => alive && setTapMode(v))
+      .catch(() => undefined);
+    const sub = AccessibilityInfo.addEventListener("screenReaderChanged", setTapMode);
+    return () => {
+      alive = false;
+      sub.remove();
+    };
+  }, []);
   const [recNote, setRecNote] = useState<string | undefined>();
   const recRef = useRef<{ active: boolean; cancel: boolean }>({ active: false, cancel: false });
   // True while the finger is down on the mic: set on grant, cleared on release or terminate.
@@ -140,56 +154,61 @@ export function Composer(props: ComposerProps) {
         onPanResponderTerminationRequest: () => false,
         onPanResponderGrant: () => {
           held.current = true;
-          void (async () => {
-            const l = latest.current.language;
-            setRecNote(undefined);
-            let permission = await recorder.permission();
-            if (permission !== "granted") permission = await recorder.requestPermission();
-            if (permission !== "granted") {
-              setRecNote(t(l, "chat.rec.denied"));
-              return;
-            }
-            // Let go (or the permission dialog took the touch) while we were asking: no recording.
-            if (!held.current || recRef.current.active) return;
-            recRef.current = { active: true, cancel: false };
-            try {
-              await recorder.start();
-            } catch {
-              recRef.current = { active: false, cancel: false };
-              setRecNote(t(l, "chat.rec.denied"));
-              return;
-            }
-            if (!held.current) {
-              // Released while the recorder was starting: discard it.
-              recRef.current = { active: false, cancel: false };
-              void recorder.stop().catch(() => undefined);
-              return;
-            }
-            tap(20);
-            setRec({ ms: 0, cancel: false });
-          })();
+          void beginRef.current();
         },
         onPanResponderMove: (_e, g) => {
           if (!recRef.current.active) return;
           const cancel = (rtl ? g.dx : -g.dx) > CANCEL_DX;
           if (cancel !== recRef.current.cancel) {
             recRef.current.cancel = cancel;
-            if (cancel) tap(10);
+            if (cancel) selection();
             setRec((r) => (r === undefined ? r : { ...r, cancel }));
           }
         },
         onPanResponderRelease: () => finishRef.current(),
         onPanResponderTerminate: () => finishRef.current(true),
       }),
-    [recorder, rtl],
+    [rtl],
   );
   const finishRef = useRef<(forceCancel?: boolean) => void>(() => undefined);
   finishRef.current = finish;
+
+  async function begin(): Promise<void> {
+    const l = latest.current.language;
+    setRecNote(undefined);
+    let permission = await recorder.permission();
+    if (permission !== "granted") permission = await recorder.requestPermission();
+    if (permission !== "granted") {
+      setRecNote(t(l, "chat.rec.denied"));
+      return;
+    }
+    // Let go (or the permission dialog took the touch) while we were asking: no recording.
+    if (!held.current || recRef.current.active) return;
+    recRef.current = { active: true, cancel: false };
+    try {
+      await recorder.start();
+    } catch {
+      recRef.current = { active: false, cancel: false };
+      setRecNote(t(l, "chat.rec.denied"));
+      return;
+    }
+    if (!held.current) {
+      // Released while the recorder was starting: discard it.
+      recRef.current = { active: false, cancel: false };
+      void recorder.stop().catch(() => undefined);
+      return;
+    }
+    tap();
+    setRec({ ms: 0, cancel: false });
+  }
+  const beginRef = useRef<() => Promise<void>>(async () => undefined);
+  beginRef.current = begin;
 
   function finish(forceCancel = false): void {
     held.current = false;
     if (!recRef.current.active) return;
     const cancelled = forceCancel || recRef.current.cancel;
+    if (cancelled) warn();
     recRef.current = { active: false, cancel: false };
     setRec(undefined);
     const l = latest.current.language;
@@ -416,7 +435,13 @@ export function Composer(props: ComposerProps) {
         )}
 
         {fmtOn && !recording && (
-          <View style={styles.fmt}>
+          <ScrollView
+            horizontal
+            keyboardShouldPersistTaps="always"
+            showsHorizontalScrollIndicator={false}
+            style={styles.fmtScroll}
+            contentContainerStyle={styles.fmt}
+          >
             {FORMATS.map((x) => (
               <Pressable
                 key={x.f}
@@ -442,7 +467,7 @@ export function Composer(props: ComposerProps) {
                 )}
               </Pressable>
             ))}
-          </View>
+          </ScrollView>
         )}
 
         {recording ? (
@@ -457,6 +482,26 @@ export function Composer(props: ComposerProps) {
             <Text style={[styles.recHint, rec.cancel && styles.recCancel]}>
               {rec.cancel ? t(language, "chat.rec.cancelNow") : t(language, "chat.rec.slide")}
             </Text>
+            {tapMode && (
+              <>
+                <Pressable
+                  style={styles.recBtn}
+                  accessibilityRole="button"
+                  accessibilityLabel={t(language, "chat.rec.discard")}
+                  onPress={() => finishRef.current(true)}
+                >
+                  <Icon name="trash" size={20} color={theme.colors.danger} />
+                </Pressable>
+                <Pressable
+                  style={styles.recBtn}
+                  accessibilityRole="button"
+                  accessibilityLabel={t(language, "chat.rec.stop")}
+                  onPress={() => finishRef.current()}
+                >
+                  <Icon name="send" size={20} color={theme.colors.accent} />
+                </Pressable>
+              </>
+            )}
           </View>
         ) : (
           <TextInput
@@ -522,6 +567,7 @@ export function Composer(props: ComposerProps) {
           {props.scheduledCount > 0 && (
             <Pressable
               style={styles.chip}
+              hitSlop={{ top: 6, bottom: 6 }}
               accessibilityRole="button"
               onPress={props.onShowScheduled}
             >
@@ -533,20 +579,34 @@ export function Composer(props: ComposerProps) {
           )}
           <View style={styles.spacer} />
           {empty && props.editing !== true ? (
-            <View
-              {...micPan.panHandlers}
+            <Pressable
+              {...(tapMode ? {} : micPan.panHandlers)}
               style={[styles.mic, recording && styles.micOn]}
-              accessible
               accessibilityRole="button"
-              accessibilityLabel={t(language, "chat.composer.mic")}
-              accessibilityHint={t(language, "chat.rec.hold")}
+              accessibilityLabel={
+                tapMode
+                  ? t(language, recording ? "chat.rec.stop" : "chat.rec.start")
+                  : t(language, "chat.composer.mic")
+              }
+              accessibilityHint={tapMode ? undefined : t(language, "chat.rec.hold")}
+              onPress={
+                tapMode
+                  ? () => {
+                      if (recRef.current.active) finishRef.current();
+                      else {
+                        held.current = true;
+                        void beginRef.current();
+                      }
+                    }
+                  : undefined
+              }
             >
               <Icon
                 name="mic"
                 size={22}
                 color={recording ? theme.colors.sendOn : theme.colors.textSecondary}
               />
-            </View>
+            </Pressable>
           ) : (
             <View style={[styles.send, !canSend && styles.sendOff]}>
               <Pressable
@@ -671,7 +731,8 @@ const styles = StyleSheet.create({
     fontFamily: theme.font.semibold,
     fontSize: 12.5,
   },
-  editingX: { width: 48, height: 40, alignItems: "center", justifyContent: "center" },
+  editingX: { width: 48, height: 48, alignItems: "center", justifyContent: "center" },
+  fmtScroll: { flexGrow: 0 },
   fmt: { flexDirection: "row", gap: 2, paddingBottom: 6 },
   fmtBtn: {
     width: 40,
@@ -710,6 +771,7 @@ const styles = StyleSheet.create({
   },
   recDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: theme.colors.danger },
   recTime: { color: theme.colors.text, fontFamily: theme.font.mono, fontSize: 14 },
+  recBtn: { width: 48, height: 48, alignItems: "center", justifyContent: "center" },
   recHint: {
     flex: 1,
     color: theme.colors.textMuted,
@@ -719,7 +781,7 @@ const styles = StyleSheet.create({
   },
   recCancel: { color: theme.colors.danger, fontFamily: theme.font.bold },
   tools: { flexDirection: "row", alignItems: "center", gap: 2, marginTop: 6 },
-  tool: { width: 44, height: 44, borderRadius: 11, alignItems: "center", justifyContent: "center" },
+  tool: { width: 44, height: 48, borderRadius: 11, alignItems: "center", justifyContent: "center" },
   toolOn: { backgroundColor: theme.colors.selected },
   aa: { color: theme.colors.textSecondary, fontFamily: theme.font.bold, fontSize: 15 },
   aaOn: { color: theme.colors.text },
