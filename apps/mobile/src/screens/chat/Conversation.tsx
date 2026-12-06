@@ -247,8 +247,9 @@ export function Conversation(
     );
   };
 
-  const say = (text: string) => {
-    setToast(text);
+  const say = (text: string, clipboard = false) => {
+    // Android 13+ shows its own "Copied" toast: no second pill for the clipboard.
+    if (!(clipboard && Platform.OS === "android" && Number(Platform.Version) >= 33)) setToast(text);
     AccessibilityInfo.announceForAccessibility(text);
     setTimeout(() => setToast((x) => (x === text ? undefined : x)), 2000);
   };
@@ -385,7 +386,7 @@ export function Conversation(
         return;
       case "copy":
         void Clipboard.setStringAsync(plainText(m.text))
-          .then(() => say(t(language, "chat.copied")))
+          .then(() => say(t(language, "chat.copied"), true))
           .catch(() => setNote(t(language, "chat.err.action")));
         return;
       case "edit":
@@ -529,7 +530,8 @@ export function Conversation(
           {...(view.self === undefined ? {} : { self: view.self })}
           showSender={peer === undefined}
           first={row.first}
-          last={row.last}
+          // The receipt line under my newest message already carries the time.
+          last={row.last && !rows.some((r) => r.kind === "receipt" && r.key === `r:${m.id}`)}
           highlighted={highlight === m.id}
           {...(m.att === undefined || m.deleted ? {} : { attachment: attachmentView(m, link) })}
           cache={cache}
@@ -941,7 +943,8 @@ const styles = StyleSheet.create({
   pillText: { color: theme.colors.text, fontFamily: theme.font.semibold, fontSize: 13 },
   toast: {
     position: "absolute",
-    bottom: 16,
+    // Above the newest message's controls and the "new messages" pill, never over them.
+    bottom: 64,
     alignSelf: "center",
     paddingHorizontal: 16,
     paddingVertical: 10,

@@ -10,6 +10,7 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
+import { Avatar } from "@/components/Avatar";
 import { NavRow } from "@/components/NavRow";
 import { WidePanel } from "@/components/WidePanel";
 import { WideShell } from "@/components/WideShell";
@@ -18,7 +19,9 @@ import { createCollabStore, type CollabState, RENDEZVOUS_KEY } from "@/lib/colla
 import { type Language, t } from "@/lib/i18n";
 import { useLanguage } from "@/lib/language-context";
 import { useRpcClient } from "@/lib/rpc-context";
+import { contactStatusOf } from "@/lib/status-store";
 import { theme } from "@/lib/theme";
+import { useStatus } from "@/lib/use-status";
 
 // Wide layout: a root stack screen, so it draws the WideShell itself.
 export default function CollabRoute() {
@@ -52,6 +55,7 @@ function CollabScreen() {
   const language = useLanguage();
   const client = useRpcClient();
   const router = useRouter();
+  const statusView = useStatus();
   const store = useMemo(() => createCollabStore({ client, appState: AppState }), [client]);
   const [view, setView] = useState<CollabState>(store.get());
   const [refreshing, setRefreshing] = useState(false);
@@ -231,14 +235,23 @@ function CollabScreen() {
       <Text style={styles.sectionTitle}>{t(language, "collab.contacts")}</Text>
       {view.contacts.map((c) => {
         const online = view.presence[c.login] === "online";
+        const custom = contactStatusOf(statusView, c.login, Date.now());
+        // Their own status wins; otherwise online is the plain dot and offline the ring.
+        const dot =
+          custom !== undefined && custom.status !== "available"
+            ? custom.status
+            : online
+              ? undefined
+              : "offline";
         return (
           <View key={c.login} style={styles.contactRow}>
-            <Text
-              accessibilityLabel={t(language, online ? "collab.online" : "collab.offline")}
-              style={{ color: online ? theme.colors.success : theme.colors.textDim }}
-            >
-              {online ? "●" : "○"}
-            </Text>
+            <Avatar
+              login={c.login}
+              name={c.name}
+              size={40}
+              online={online}
+              {...(dot === undefined ? {} : { status: dot })}
+            />
             <Text style={styles.rowText}>
               {`@${c.displayLogin}`}
               {c.name !== undefined ? `  ${c.name}` : ""}

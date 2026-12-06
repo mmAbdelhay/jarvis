@@ -451,13 +451,29 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   playOff: { backgroundColor: theme.colors.surface },
-  wave: { flex: 1, flexDirection: "row", alignItems: "center", gap: 2, height: 24 },
-  bar: { width: 3, borderRadius: 2, backgroundColor: theme.colors.textDim },
+  // The waveform takes what the duration leaves: bars shrink, never overflow into it.
+  wave: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 2,
+    height: 24,
+    overflow: "hidden",
+  },
+  bar: {
+    flex: 1,
+    minWidth: 1,
+    maxWidth: 3,
+    borderRadius: 2,
+    backgroundColor: theme.colors.textDim,
+  },
   barPlayed: { backgroundColor: theme.colors.accent },
   time: {
     color: theme.colors.textSecondary,
     fontFamily: theme.font.mono,
     fontSize: 11.5,
-    minWidth: 38,
+    minWidth: 44,
+    flexShrink: 0,
   },
 });

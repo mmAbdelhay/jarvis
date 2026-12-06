@@ -98,6 +98,11 @@ export const PHONE2_STRINGS = {
   "people.noGroups": { en: "No group chats yet.", ar: "لا توجد مجموعات بعد." },
   "people.startGroup": { en: "Start a group", ar: "ابدأ مجموعة" },
   "workspace.sections": { en: "Workspace sections", ar: "أقسام مساحة العمل" },
+  "home.terminalConfirm": {
+    en: "Open a terminal for {project} on your laptop?",
+    ar: "فتح طرفية لمشروع {project} على الكمبيوتر؟",
+  },
+  "home.terminalOpen": { en: "Open", ar: "فتح" },
   "people.voice": { en: "Voice", ar: "صوتية" },
   "people.video": { en: "Video", ar: "فيديو" },
   "people.incoming": { en: "Incoming", ar: "واردة" },

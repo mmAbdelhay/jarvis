@@ -133,3 +133,37 @@ describe("device-test layout fixes", () => {
     expect(read("app", "(tabs)", "people.tsx")).toMatch(/segments: \{ marginHorizontal: 16/);
   });
 });
+
+describe("device-test polish (part 2)", () => {
+  it("the shared Sheet scrolls a tall body and keeps a bottom floor above the nav bar", () => {
+    const sheet = read("src", "components", "Sheet.tsx");
+    expect(sheet).toMatch(/<ScrollView/);
+    expect(sheet).toMatch(/Math\.max\(insets\.bottom, Platform\.OS === "android" \? 16 : 0\)/);
+  });
+  it("the copy pill is skipped on Android 13+ (the system shows its own) and floats above controls", () => {
+    const c = read("src", "screens", "chat", "Conversation.tsx");
+    expect(c).toMatch(/Number\(Platform\.Version\) >= 33/);
+    expect(c).toMatch(/bottom: 64/);
+    expect(c).toMatch(/r\.key === `r:\$\{m\.id\}`/);
+  });
+  it("the voice waveform flexes and the duration keeps its width", () => {
+    const a = read("src", "components", "chat", "AttachmentCard.tsx");
+    expect(a).toMatch(/wave: \{[^}]*flex: 1,[^}]*minWidth: 0/);
+    expect(a).toMatch(/flexShrink: 0/);
+  });
+  it("Workspace shows the title before the segmented bar", () => {
+    const w = read("app", "(tabs)", "workspace.tsx");
+    expect(w.indexOf("styles.titleRow")).toBeLessThan(
+      w.indexOf("<SectionSwitch section={section} language={language} onPick={setSection} />"),
+    );
+  });
+  it("the Calls page uses the compact date and Collaboration uses the shared Avatar", () => {
+    expect(read("app", "call.tsx")).toMatch(/compactWhen\(r\.endedAt/);
+    expect(read("app", "collab.tsx")).toMatch(/<Avatar/);
+    expect(read("app", "collab.tsx")).not.toMatch(/"●"/);
+  });
+  it("Home's tool chips are 48 dp and a terminal asks first", () => {
+    expect(read("src", "components", "ProjectToolRow.tsx")).toMatch(/minHeight: 48/);
+    expect(read("app", "(tabs)", "dashboard.tsx")).toMatch(/home\.terminalConfirm/);
+  });
+});

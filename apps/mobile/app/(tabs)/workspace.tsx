@@ -485,7 +485,6 @@ export default function WorkspaceScreen() {
         />
       }
     >
-      {!wide && <SectionSwitch section={section} language={language} onPick={setSection} />}
       <View style={styles.titleRow}>
         <Text style={styles.title}>{t(language, "workspace.title")}</Text>
         <TouchableOpacity
@@ -503,6 +502,7 @@ export default function WorkspaceScreen() {
           </Text>
         </TouchableOpacity>
       </View>
+      {!wide && <SectionSwitch section={section} language={language} onPick={setSection} />}
       {view.loading && view.projects.length === 0 && (
         <View style={styles.center}>
           <ActivityIndicator
@@ -550,7 +550,8 @@ export default function WorkspaceScreen() {
   if (!wide && section === "changes") {
     return (
       <View style={styles.root}>
-        <View style={[styles.sectionTop, { paddingTop: insets.top + 12 }]}>
+        <View style={[styles.sectionTop, { paddingTop: insets.top + 18 }]}>
+          <Text style={[styles.title, styles.titleGap]}>{t(language, "workspace.title")}</Text>
           <SectionSwitch section={section} language={language} onPick={setSection} />
         </View>
         <ChangesScreen sessionId={changesSession} embedded />
@@ -940,6 +941,7 @@ function ProjectSection(props: {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: theme.colors.background },
+  titleGap: { marginBottom: 12 },
   sectionTop: { paddingHorizontal: 16, paddingBottom: 8 },
   sectionBar: {
     flexDirection: "row",

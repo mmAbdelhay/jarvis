@@ -3,7 +3,16 @@
 // above the keyboard, respects the bottom inset, follows the live language (DirModal), and does
 // not slide when the system asks to reduce motion. Every sheet in the app is built on it.
 import { type ReactNode, useMemo, useRef } from "react";
-import { Animated, PanResponder, Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import {
+  Animated,
+  PanResponder,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { t } from "@/lib/i18n";
 import { useLanguage } from "@/lib/language-context";
@@ -33,7 +42,8 @@ export function Sheet(props: {
   const bottom =
     keyboard > 0
       ? keyboard + (Platform.OS === "android" ? insets.bottom : 0) + 12
-      : insets.bottom + 12;
+      : // A Modal's safe-area insets can read 0 on Android: keep a floor above the nav bar.
+        Math.max(insets.bottom, Platform.OS === "android" ? 16 : 0) + 12;
   const drag = useRef(new Animated.Value(0)).current;
   const close = useRef(props.onClose);
   close.current = props.onClose;
@@ -86,7 +96,19 @@ export function Sheet(props: {
               {props.title}
             </Text>
           )}
-          {props.children}
+          {props.tall ? (
+            props.children
+          ) : (
+            // A sheet taller than the screen scrolls instead of clipping its last button.
+            <ScrollView
+              style={styles.body}
+              bounces={false}
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
+            >
+              {props.children}
+            </ScrollView>
+          )}
         </Animated.View>
       </View>
     </DirModal>
@@ -103,6 +125,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     maxHeight: "88%",
   },
+  body: { flexGrow: 0, flexShrink: 1 },
   tall: { height: "78%" },
   grabHit: { height: 28, alignItems: "center", justifyContent: "center" },
   grabber: { width: 40, height: 4, borderRadius: 2, backgroundColor: theme.colors.grabber },

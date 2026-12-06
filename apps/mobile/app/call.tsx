@@ -57,7 +57,7 @@ import { SELF_KEY } from "@/lib/call-extras-store";
 import { fileCaptionStore } from "@/lib/call-captions-file";
 import { createSpeechRecognizer, loadSpeechNative } from "@/lib/call-speech";
 import { confirmTarget, trackSeen } from "@/lib/call-view";
-import { dayTime, elapsed } from "@/lib/collab-ui";
+import { compactWhen, elapsed } from "@/lib/collab-ui";
 import { type Language, t } from "@/lib/i18n";
 import { useLanguage } from "@/lib/language-context";
 import { createNativeCallMedia } from "@/lib/native-webrtc";
@@ -384,12 +384,13 @@ function CallScreen() {
               })} · ${t(language, `call.kind.${r.kind}`)}`}
             </Text>
             <Text
+              numberOfLines={1}
               style={[
                 styles.time,
                 (r.outcome === "missed" || r.outcome === "declined") && styles.dangerText,
               ]}
             >
-              {`${dayTime(r.endedAt, now, language)} · ${t(language, END_KEY[r.outcome])}${
+              {`${compactWhen(r.endedAt, now, language)} · ${t(language, END_KEY[r.outcome])}${
                 talkTime(r) === "" ? "" : ` · ${talkTime(r)}`
               }${r.screen === true ? ` · ${t(language, "call.screenShared")}` : ""}`}
             </Text>
@@ -818,7 +819,7 @@ const styles = StyleSheet.create({
     flexGrow: 1,
   },
   meta: { color: theme.colors.textMuted, fontFamily: theme.font.body, fontSize: 13 },
-  time: { color: theme.colors.textDim, fontFamily: theme.font.mono, fontSize: 12 },
+  time: { color: theme.colors.textMuted, fontFamily: theme.font.body, fontSize: 13 },
   successText: { color: theme.colors.success },
   dangerText: { color: theme.colors.danger },
   banner: { color: theme.colors.textMuted, fontFamily: theme.font.body, fontSize: 14 },

@@ -29,6 +29,7 @@ import { createDashboardStore } from "@/lib/dashboard-store";
 import { workingCount } from "@/lib/home-active";
 import { createHomeStore, type HomeView } from "@/lib/home-store";
 import { PROJECT_TOOLS, type ProjectTool } from "@/lib/home-wide";
+import { dialogs } from "@/lib/dialog";
 import { STRINGS, t } from "@/lib/i18n";
 import type { MessageKey } from "@/lib/i18n";
 import { useLanguage } from "@/lib/language-context";
@@ -197,7 +198,14 @@ export default function DashboardScreen() {
   };
   const runTool = (project: string, tool: ProjectTool) => {
     const name = encodeURIComponent(project);
-    if (tool === "terminal") void openProjectTerminal(project);
+    // A terminal attaches on the laptop at once: ask first, so a mis-tap does nothing.
+    if (tool === "terminal")
+      dialogs.confirm({
+        title: t(language, "home.terminalConfirm", { project }),
+        cancelText: t(language, "common.cancel"),
+        confirmText: t(language, "home.terminalOpen"),
+        onConfirm: () => void openProjectTerminal(project),
+      });
     else if (tool === "docker") router.push(`/docker/${name}`);
     else if (tool === "api") router.push(`/api/${name}`);
     else router.push(`/sidecars/${name}`);
