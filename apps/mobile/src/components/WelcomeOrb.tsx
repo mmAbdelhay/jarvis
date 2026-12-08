@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { Animated, Easing, StyleSheet, View } from "react-native";
 import Svg, { Circle, Defs, RadialGradient, Stop } from "react-native-svg";
 import { theme } from "@/lib/theme";
@@ -65,7 +65,8 @@ const Glow = memo(function Glow(props: { size: number }) {
   );
 });
 
-const SHAPE_FOR_STEP: Record<WelcomeStep, "sphere" | "bell" | "phone"> = {
+type Shape = "sphere" | "bell" | "phone";
+const SHAPE_FOR_STEP: Record<WelcomeStep, Shape> = {
   welcome: "sphere",
   notifications: "bell",
   pair: "phone",
@@ -95,6 +96,9 @@ export function WelcomeOrb(props: {
   const spin = useRef(new Animated.Value(0)).current;
   const breath = useRef(new Animated.Value(0)).current;
 
+  // Only the current shape and, while a fade runs, the outgoing one are mounted.
+  const [mounted, setMounted] = useState<Shape[]>([shape]);
+
   // Morph: cross-fade (and grow/shrink slightly) to the step's layer. Reduce motion: a plain,
   // short crossfade with no scale change (the scale interpolation below is skipped as well).
   useEffect(() => {
@@ -107,8 +111,11 @@ export function WelcomeOrb(props: {
         useNativeDriver: true,
       }),
     );
+    setMounted((prev) => (prev.includes(shape) ? prev : [...prev, shape]));
     const group = Animated.parallel(anims);
-    group.start();
+    group.start(({ finished }) => {
+      if (finished) setMounted([shape]);
+    });
     return () => group.stop();
   }, [shape, reduceMotion, fades]);
 
@@ -185,23 +192,29 @@ export function WelcomeOrb(props: {
           { transform: reduceMotion ? [] : [{ scale: breathScale }] },
         ]}
       >
-        <Animated.View style={[StyleSheet.absoluteFill, layerStyle(fades.sphere)]}>
-          {meridianScales.map((scaleX, i) => (
-            <Animated.View
-              // biome-ignore lint/suspicious/noArrayIndexKey: fixed set of meridians
-              key={i}
-              style={[StyleSheet.absoluteFill, { transform: [{ scaleX }] }]}
-            >
-              <DotLayer dots={meridian} size={size} dotRadius={dotRadius} />
-            </Animated.View>
-          ))}
-        </Animated.View>
-        <Animated.View style={[StyleSheet.absoluteFill, layerStyle(fades.bell)]}>
-          <DotLayer dots={bell} size={size} dotRadius={dotRadius} />
-        </Animated.View>
-        <Animated.View style={[StyleSheet.absoluteFill, layerStyle(fades.phone)]}>
-          <DotLayer dots={phone} size={size} dotRadius={dotRadius} />
-        </Animated.View>
+        {mounted.includes("sphere") && (
+          <Animated.View style={[StyleSheet.absoluteFill, layerStyle(fades.sphere)]}>
+            {meridianScales.map((scaleX, i) => (
+              <Animated.View
+                // biome-ignore lint/suspicious/noArrayIndexKey: fixed set of meridians
+                key={i}
+                style={[StyleSheet.absoluteFill, { transform: [{ scaleX }] }]}
+              >
+                <DotLayer dots={meridian} size={size} dotRadius={dotRadius} />
+              </Animated.View>
+            ))}
+          </Animated.View>
+        )}
+        {mounted.includes("bell") && (
+          <Animated.View style={[StyleSheet.absoluteFill, layerStyle(fades.bell)]}>
+            <DotLayer dots={bell} size={size} dotRadius={dotRadius} />
+          </Animated.View>
+        )}
+        {mounted.includes("phone") && (
+          <Animated.View style={[StyleSheet.absoluteFill, layerStyle(fades.phone)]}>
+            <DotLayer dots={phone} size={size} dotRadius={dotRadius} />
+          </Animated.View>
+        )}
       </Animated.View>
     </View>
   );
