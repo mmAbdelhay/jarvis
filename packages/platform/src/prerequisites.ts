@@ -17,6 +17,7 @@ import { defaultHeadlampBinary } from "./headlamp.js";
 /** A tool, a model, or a system package. */
 export type PrerequisiteId =
   | "agent"
+  | "codex"
   | "ffmpeg"
   | "player"
   | "whisper"
@@ -150,6 +151,19 @@ export const PREREQUISITES: readonly Prerequisite[] = [
       darwin: npm("@anthropic-ai/claude-code", "claude"),
       linux: npm("@anthropic-ai/claude-code", "claude"),
       win32: npm("@anthropic-ai/claude-code", "claude"),
+    },
+  },
+  {
+    // The OpenAI agent CLI. Jarvis reads Codex sessions (vendor "openai") but
+    // a binary on the PATH is not an agent until `agents:` names it, so this
+    // is optional and the welcome screen says so rather than calling it ready.
+    id: "codex",
+    required: false,
+    detect: { kind: "binary", command: "codex" },
+    install: {
+      darwin: npm("@openai/codex", "codex"),
+      linux: npm("@openai/codex", "codex"),
+      win32: npm("@openai/codex", "codex"),
     },
   },
   {

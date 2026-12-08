@@ -183,6 +183,7 @@ import type { UsageHistory } from "./usage-history.js";
 import type { TailnetSwitchResult } from "./tailnet-switch.js";
 import type { TailscaleCertResult } from "./tailscale-cert.js";
 import type { IpLocateResult } from "./ip-locate.js";
+import type { ProjectScan } from "./projects-scan.js";
 import type { OpenResult } from "./popout.js";
 import type { PopoutTerminalState } from "./popout-state.js";
 import type {
@@ -633,6 +634,8 @@ export type RendererApi = {
   firstRun: boolean;
   checkPrerequisites(): Promise<PrerequisiteStatus[]>;
   installPrerequisite(id: string): Promise<{ ok: boolean; detail?: string }>;
+  /** Git repositories one level inside ~/projects, ~/code and the like, for the welcome screen. Desktop only. */
+  scanProjects(): Promise<ProjectScan>;
   onInstallOutput(cb: (chunk: string) => void): void;
   send(text: string, language: "ar" | "en"): Promise<void>;
   /** Confirms the brain's pending action `id` (a turn's `confirm`). Desktop-only. */

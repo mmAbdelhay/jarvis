@@ -21,6 +21,8 @@ export type ChannelAccess = "remote" | "desktop-only";
 export const CHANNEL_POLICY = {
   "setup:check": "remote",
   "setup:install": "desktop-only",
+  // Lists folders in the laptop's home directory: never for a phone.
+  "projects:scan": "desktop-only",
   "input:send": "remote",
   // Read-only recovery for a reply the phone missed while disconnected
   // (M8 ruling 10) — the same conversation turn:new already shares live.

@@ -5322,6 +5322,10 @@ const PREREQUISITE_TEXT: Record<
     en: { name: "Claude Code", unlocks: "Sessions — the point of the app" },
     ar: { name: "Claude Code", unlocks: "الجلسات — وهي جوهر التطبيق" },
   },
+  codex: {
+    en: { name: "Codex", unlocks: "Codex sessions, beside Claude Code" },
+    ar: { name: "Codex", unlocks: "جلسات Codex بجانب Claude Code" },
+  },
   ffmpeg: {
     en: { name: "ffmpeg", unlocks: "Recording your voice" },
     ar: { name: "ffmpeg", unlocks: "تسجيل صوتك" },

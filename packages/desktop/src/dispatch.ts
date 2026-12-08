@@ -252,6 +252,8 @@ export type ElectronBoundChannel =
   | "workspace:hideAll"
   | "workspace:pip"
   | "dialog:pickFiles"
+  // The welcome screen's project finder: main reads the home folder (projects-scan.ts).
+  | "projects:scan"
   // B1: the native picker for a file to send; it hands the renderer a handle, not a path.
   | "files:pick"
   | "plans:openLink"

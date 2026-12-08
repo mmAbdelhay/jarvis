@@ -24,9 +24,10 @@ const $ = (id: string): HTMLElement => {
 
 /** Ticked on open. Required rows are ticked and cannot be unticked; anything
  *  Jarvis can install without root starts ticked; everything else is a line
- *  to read. */
+ *  to read. Codex is the exception: a second agent CLI is a choice, made on
+ *  the welcome screen, not a default. */
 function initialSelection(statuses: readonly PrerequisiteStatus[]): Set<PrerequisiteId> {
-  return new Set(statuses.filter((s) => s.installable).map((s) => s.id));
+  return new Set(statuses.filter((s) => s.installable && s.id !== "codex").map((s) => s.id));
 }
 
 type SetupBridge = {

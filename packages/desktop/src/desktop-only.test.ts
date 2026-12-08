@@ -577,6 +577,7 @@ function fakeDesktopDeps(): DesktopOnlyDeps {
   return {
     myAvatar: vi.fn(async () => undefined),
     avatarFor: vi.fn(async () => undefined),
+    scanProjects: vi.fn(async () => ({ roots: [], projects: [] })),
     handle: vi.fn(),
     window: { getBounds: () => ({ x: 0, y: 0, width: 800, height: 600 }) } as never,
     screen: { getDisplayMatching: () => ({ scaleFactor: 2 }) },
@@ -954,5 +955,24 @@ describe("the screenshot channels", () => {
       expect(await listener(event, "abc")).toMatchObject({ ok: false, reason: "invalid" });
     }
     expect(deps.screenshots.save).not.toHaveBeenCalled();
+  });
+});
+
+describe("projects:scan", () => {
+  it("answers whatever the scanner finds, takes no argument, and is desktop-only", async () => {
+    const scan = {
+      roots: ["~/projects"],
+      projects: [{ name: "a", path: "/h/projects/a", modifiedMs: 1 }],
+    };
+    const scanProjects = vi.fn(async () => scan);
+    const handle = vi.fn();
+    registerDesktopOnly({ ...fakeDesktopDeps(), scanProjects, handle });
+    const listener = handle.mock.calls.find(([c]) => c === "projects:scan")![1] as (
+      event: unknown,
+      ...args: unknown[]
+    ) => Promise<unknown>;
+    expect(await listener({}, "~/.ssh")).toBe(scan);
+    expect(scanProjects).toHaveBeenCalledWith();
+    expect(CHANNEL_POLICY["projects:scan"]).toBe("desktop-only");
   });
 });

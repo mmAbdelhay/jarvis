@@ -34,6 +34,7 @@ describe("remote policy", () => {
     "workspace:hideAll",
     "workspace:pip",
     "setup:install",
+    "projects:scan",
     "dialog:pickFiles",
     "files:pick",
     "dialog:readJson",
