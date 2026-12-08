@@ -834,7 +834,9 @@ app.whenReady().then(async () => {
       async stopInProcess() {
         const core = inProcessCore;
         inProcessCore = undefined;
-        await core?.shutdown();
+        // The process lives on: its tabs pass to the daemon, which restores
+        // once this core's shells have exited.
+        await core?.shutdown({ processExiting: false });
       },
       async useDaemon(link) {
         // Ask each pop-out's renderer for its layout and drafts and bring the

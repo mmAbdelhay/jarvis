@@ -389,7 +389,11 @@ async function restoreTab(
       const scrollback = file === undefined ? undefined : deps.fs.readFile(join(deps.dir, file));
       const id = deps.openTerminal(tab.project, plan.cwd);
       if (id === undefined) return undefined;
-      if (scrollback !== undefined && scrollback.trim() !== "") {
+      // A resumed Claude session reprints its own conversation, so its saved
+      // output is not replayed: only the separator marks the restart.
+      if (plan.resume !== undefined) {
+        deps.seedScrollback(id, restoredScreen(""));
+      } else if (scrollback !== undefined && scrollback.trim() !== "") {
         deps.seedScrollback(id, restoredScreen(scrollback));
       }
       if (tab.customTitle !== undefined) tabs.rename(id, tab.customTitle);
@@ -400,93 +404,4 @@ async function restoreTab(
       return id;
     }
   }
-}
-
-export const WORKSPACE_LOCK_FILE = "workspace.lock";
-
-export type WorkspaceLockDeps = {
-  fs: Pick<WorkspaceFs, "readFile" | "createExclusive" | "rm">;
-  dir: string;
-  pid: number;
-  isAlive(pid: number): boolean;
-};
-
-/**
- * One core at a time owns the saved workspace: it restores from it and
- * writes to it. Two would resume the same Claude sessions and overwrite
- * each other's file. The lock is a file holding the owner's pid; one whose
- * owner is gone (a crash, a hard exit) is stale and taken over.
- */
-export function createWorkspaceLock(deps: WorkspaceLockDeps) {
-  const path = join(deps.dir, WORKSPACE_LOCK_FILE);
-  let held = false;
-  return {
-    tryAcquire(): boolean {
-      if (held) return true;
-      for (let attempt = 0; attempt < 2; attempt++) {
-        if (deps.fs.createExclusive(path, `${deps.pid}\n`)) {
-          held = true;
-          return true;
-        }
-        const owner = Number.parseInt(deps.fs.readFile(path) ?? "", 10);
-        // Ours from an earlier life of this pid, or unreadable, or dead.
-        if (Number.isFinite(owner) && owner !== deps.pid && deps.isAlive(owner)) return false;
-        deps.fs.rm(path);
-      }
-      return false;
-    },
-    release(): void {
-      if (!held) return;
-      held = false;
-      const owner = Number.parseInt(deps.fs.readFile(path) ?? "", 10);
-      if (owner === deps.pid) deps.fs.rm(path);
-    },
-    get held(): boolean {
-      return held;
-    },
-  };
-}
-
-export type WorkspaceLock = ReturnType<typeof createWorkspaceLock>;
-
-/**
- * Runs `activate` once the lock is ours: at once when it is free, otherwise
- * as soon as its owner lets go (or dies: a stale lock is taken over). Polled
- * every `intervalMs`; after `slowAfterMs` it keeps going, every
- * `slowIntervalMs`, and never gives up — `onSlow` fires once at that point.
- * This is what carries the tabs from the app's own core to the daemon (and
- * back): the leaving core flushes and releases, the arriving one restores.
- * Returns a cancel.
- */
-export function activateWhenLocked(options: {
-  lock: Pick<WorkspaceLock, "tryAcquire">;
-  clock: Pick<Clock, "now" | "setTimeout" | "clearTimeout">;
-  intervalMs: number;
-  slowAfterMs: number;
-  slowIntervalMs: number;
-  activate(): void;
-  onSlow(): void;
-}): () => void {
-  const started = options.clock.now();
-  let timer: unknown;
-  let cancelled = false;
-  let slow = false;
-  const attempt = (): void => {
-    timer = undefined;
-    if (cancelled) return;
-    if (options.lock.tryAcquire()) {
-      options.activate();
-      return;
-    }
-    if (!slow && options.clock.now() - started >= options.slowAfterMs) {
-      slow = true;
-      options.onSlow();
-    }
-    timer = options.clock.setTimeout(attempt, slow ? options.slowIntervalMs : options.intervalMs);
-  };
-  attempt();
-  return () => {
-    cancelled = true;
-    if (timer !== undefined) options.clock.clearTimeout(timer);
-  };
 }

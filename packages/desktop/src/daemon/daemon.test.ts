@@ -556,7 +556,7 @@ describe("graceful stop", () => {
       expect(at(sidecar)).toBeGreaterThan(bridge);
       expect(at(sidecar)).toBeLessThan(at(`safely("shells"`));
     }
-    const shutdown = source.slice(source.indexOf("async shutdown() {"));
+    const shutdown = source.slice(source.indexOf("async shutdown(options) {"));
     expect(shutdown.indexOf("await stopRemote();")).toBeGreaterThan(-1);
     expect(shutdown.indexOf("await stopRemote();")).toBeLessThan(
       shutdown.indexOf("releaseChildren();"),

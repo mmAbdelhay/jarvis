@@ -97,97 +97,192 @@ export function scrollbackFileName(order: number, text: string): string {
   return `scrollback-${order}-${fnv1a(text)}.txt`;
 }
 
-const SGR_ONLY = /^[0-9;:]*$/;
-const SGR_SEQUENCE = new RegExp(`${String.fromCharCode(27)}\\[[0-9;:]*m`, "g");
+const ESC = "\x1b";
+const MAX_STRING_SEQUENCE = 4096;
+const MAX_SGR_STATE = 256;
+
+type Cell = { c: string; s: string };
+
+/** Longest run of identical lines kept; longer runs collapse to one. */
+const REPEAT_COLLAPSE_FROM = 3;
 
 /**
- * Reduces a terminal's raw output to what is safe to replay into a new
- * terminal: printable text, newlines, tabs and colour (SGR, `CSI … m`).
- * Everything else is dropped — OSC (clipboard writes, titles), DCS/APC/PM,
- * mode changes (alt screen, mouse, paste, focus), queries (which the new
- * terminal would answer into the new shell), cursor movement and C0/C1
- * controls. A bare carriage return becomes "the line's final text", and a
- * sequence cut off at the end is dropped rather than half kept.
+ * Reduces a terminal's raw output to the text its screen history showed,
+ * safe to replay into a new terminal. It models one line at a time the way
+ * a terminal does: a carriage return goes back to column 0 and later text
+ * overwrites in place (`abcdef\rxy` is `xycdef`), cursor-forward leaves
+ * spaces, erase-in-line clears, and cursor-up/erase-line lets a redrawing
+ * program (a spinner, an input box) replace its earlier frame instead of
+ * adding another. Colour (SGR) is kept; everything else — OSC (clipboard,
+ * titles), DCS/APC/PM, mode changes, queries and C0/C1 controls — is
+ * dropped, and so is everything drawn on the alternate screen. A string
+ * sequence with no terminator ends at the next BEL, ST or newline, or
+ * after 4 KB, so it never swallows the rest of the output; one cut off at
+ * the end of the buffer is dropped. Runs of three or more identical lines
+ * collapse to one.
  *
  * `dropFirstLine` is for output whose front retention cut: its first line
  * may begin inside an escape sequence, so it is not trusted.
  */
 export function sanitizeScrollback(raw: string, options?: { dropFirstLine?: boolean }): string {
-  let out = "";
-  const n = raw.length;
+  const text = raw.replaceAll("\u009b", `${ESC}[`).replaceAll("\u009d", `${ESC}]`);
+  const n = text.length;
+  const lines: Cell[][] = [[]];
+  let row = 0;
+  let x = 0;
+  let sgr = "";
+  let alt = false;
+
+  const write = (ch: string): void => {
+    if (alt) return;
+    const line = lines[row] as Cell[];
+    while (line.length < x) line.push({ c: " ", s: "" });
+    line[x] = { c: ch, s: sgr };
+    x++;
+  };
+  const newline = (): void => {
+    if (alt) return;
+    row++;
+    if (row === lines.length) lines.push([]);
+    x = 0;
+  };
+  const num = (value: string | undefined, fallback: number): number => {
+    const parsed = Number.parseInt(value ?? "", 10);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+  };
+
   let i = 0;
   while (i < n) {
-    const ch = raw[i] as string;
-    const code = raw.charCodeAt(i);
-    if (ch === "\x1b") {
-      const next = raw[i + 1];
+    const ch = text[i] as string;
+    const code = text.charCodeAt(i);
+    if (ch === ESC) {
+      const next = text[i + 1];
       if (next === undefined) break;
       if (next === "[") {
         let j = i + 2;
-        while (j < n && raw.charCodeAt(j) >= 0x30 && raw.charCodeAt(j) <= 0x3f) j++;
+        while (j < n && text.charCodeAt(j) >= 0x30 && text.charCodeAt(j) <= 0x3f) j++;
         const paramEnd = j;
-        while (j < n && raw.charCodeAt(j) >= 0x20 && raw.charCodeAt(j) <= 0x2f) j++;
+        while (j < n && text.charCodeAt(j) >= 0x20 && text.charCodeAt(j) <= 0x2f) j++;
         if (j >= n) break;
-        const final = raw.charCodeAt(j);
-        if (final < 0x40 || final > 0x7e) {
-          // Not a CSI after all: drop what was read and carry on after it.
-          i = j;
+        const final = text[j] as string;
+        const finalCode = text.charCodeAt(j);
+        if (finalCode < 0x40 || finalCode > 0x7e) {
+          i = j; // Not a CSI after all; carry on at the stray byte.
           continue;
         }
-        if (raw[j] === "m" && j === paramEnd) {
-          const params = raw.slice(i + 2, paramEnd);
-          if (SGR_ONLY.test(params)) out += `\x1b[${params}m`;
+        const params = text.slice(i + 2, paramEnd);
+        const plain = j === paramEnd; // no intermediates
+        const first = params.split(";")[0];
+        if (params.startsWith("?")) {
+          if (plain && (final === "h" || final === "l")) {
+            const modes = params.slice(1).split(";");
+            if (modes.some((m) => m === "47" || m === "1047" || m === "1049")) alt = final === "h";
+          }
+        } else if (plain && /^[0-9;:]*$/.test(params)) {
+          const line = lines[row] as Cell[];
+          if (final === "m") {
+            const reset = params === "" || /^0*(;0*)*$/.test(params);
+            if (reset) sgr = "";
+            else if (sgr.length < MAX_SGR_STATE) sgr += `${ESC}[${params}m`;
+          } else if (!alt) {
+            if (final === "C") x += num(first, 1);
+            else if (final === "D") x = Math.max(0, x - num(first, 1));
+            else if (final === "G") x = num(first, 1) - 1;
+            else if (final === "A") row = Math.max(0, row - num(first, 1));
+            else if (final === "B") row = Math.min(lines.length - 1, row + num(first, 1));
+            else if (final === "K") {
+              const mode = first === undefined || first === "" ? 0 : Number(first);
+              if (mode === 0) line.length = Math.min(line.length, x);
+              else if (mode === 1) {
+                for (let k = 0; k <= Math.min(x, line.length - 1); k++) line[k] = { c: " ", s: "" };
+              } else if (mode === 2) line.length = 0;
+            } else if (final === "J" && (first === undefined || first === "" || first === "0")) {
+              line.length = Math.min(line.length, x);
+              lines.length = row + 1;
+            }
+          }
         }
         i = j + 1;
         continue;
       }
       if (next === "]" || next === "P" || next === "^" || next === "_" || next === "X") {
-        // String sequences end at BEL (OSC only) or ST (ESC \).
+        // Ends at BEL, ST or a newline, or after 4 KB; at the end of the
+        // buffer it is dropped as it stands.
+        const limit = Math.min(n, i + 2 + MAX_STRING_SEQUENCE);
         let j = i + 2;
-        let ended = false;
-        while (j < n) {
-          if (next === "]" && raw[j] === "\x07") {
-            j++;
-            ended = true;
+        let end = -1;
+        while (j < limit) {
+          if (text[j] === "\x07") {
+            end = j + 1;
             break;
           }
-          if (raw[j] === "\x1b" && raw[j + 1] === "\\") {
-            j += 2;
-            ended = true;
+          if (text[j] === ESC && text[j + 1] === "\\") {
+            end = j + 2;
+            break;
+          }
+          if (text[j] === "\n") {
+            end = j;
             break;
           }
           j++;
         }
-        if (!ended) break;
-        i = j;
+        if (end === -1) {
+          if (limit === n) break;
+          end = limit;
+        }
+        i = end;
         continue;
       }
-      // ESC, intermediates (charset designation, DECSC...), one final byte.
+      // ESC, intermediates (charset designation...), one final byte.
       let j = i + 1;
-      while (j < n && raw.charCodeAt(j) >= 0x20 && raw.charCodeAt(j) <= 0x2f) j++;
+      while (j < n && text.charCodeAt(j) >= 0x20 && text.charCodeAt(j) <= 0x2f) j++;
       if (j >= n) break;
       i = j + 1;
       continue;
     }
-    if (code === 0x0a || code === 0x0d || code === 0x09) {
-      out += ch;
-    } else if (code >= 0x20 && code !== 0x7f && !(code >= 0x80 && code <= 0x9f)) {
-      out += ch;
-    }
+    if (ch === "\n") newline();
+    else if (ch === "\r") {
+      if (!alt) x = 0;
+    } else if (ch === "\t") {
+      if (!alt) {
+        const stop = x + (8 - (x % 8));
+        const line = lines[row] as Cell[];
+        if (line.length > x) x = stop;
+        else while (x < stop) write(" ");
+      }
+    } else if (ch === "\b") {
+      if (!alt) x = Math.max(0, x - 1);
+    } else if (code >= 0x20 && code !== 0x7f && !(code >= 0x80 && code <= 0x9f)) write(ch);
     i++;
   }
 
-  const lines = out.replace(/\r\n/g, "\n").split("\n");
   if (options?.dropFirstLine === true) lines.shift();
-  const visible = (segment: string): boolean => segment.replace(SGR_SEQUENCE, "") !== "";
-  const cleaned = lines.map((line) => {
-    const segments = line.split("\r");
-    let kept = "";
-    for (const segment of segments) if (visible(segment)) kept = segment;
-    // A line that set colours ends by resetting them, so none bleeds on.
-    return kept.includes("\x1b[") ? `${kept}\x1b[0m` : kept;
+  const rendered = lines.map((line) => {
+    let end = line.length;
+    while (end > 0 && (line[end - 1] as Cell).c === " " && (line[end - 1] as Cell).s === "") end--;
+    let out = "";
+    let current = "";
+    for (let k = 0; k < end; k++) {
+      const cell = line[k] as Cell;
+      if (cell.s !== current) {
+        out += (current === "" ? "" : `${ESC}[0m`) + cell.s;
+        current = cell.s;
+      }
+      out += cell.c;
+    }
+    return current === "" ? out : `${out}${ESC}[0m`;
   });
-  return cleaned.join("\n");
+  const collapsed: string[] = [];
+  for (let k = 0; k < rendered.length; ) {
+    let run = k;
+    while (run + 1 < rendered.length && rendered[run + 1] === rendered[k]) run++;
+    const count = run - k + 1;
+    collapsed.push(
+      ...(rendered.slice(k, k + (count >= REPEAT_COLLAPSE_FROM ? 1 : count)) as string[]),
+    );
+    k = run + 1;
+  }
+  return collapsed.join("\n");
 }
 
 const utf8Length = (text: string): number => new TextEncoder().encode(text).length;

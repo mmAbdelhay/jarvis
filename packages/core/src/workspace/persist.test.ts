@@ -155,9 +155,12 @@ describe("trimScrollback", () => {
 describe("sanitizeScrollback", () => {
   const ESC = "\x1b";
 
-  it("keeps text and SGR colour, resetting colour at the end of the line", () => {
+  it("keeps text and SGR colour, and closes colour at the end of a line", () => {
     expect(sanitizeScrollback(`${ESC}[31mred${ESC}[0m plain\nnext`)).toBe(
-      `${ESC}[31mred${ESC}[0m plain${ESC}[0m\nnext`,
+      `${ESC}[31mred${ESC}[0m plain\nnext`,
+    );
+    expect(sanitizeScrollback(`${ESC}[1;32mbold green\nnext`)).toBe(
+      `${ESC}[1;32mbold green${ESC}[0m\n${ESC}[1;32mnext${ESC}[0m`,
     );
   });
 
@@ -197,17 +200,63 @@ describe("sanitizeScrollback", () => {
     expect(sanitizeScrollback("38;5;12mjunk\nreal", { dropFirstLine: true })).toBe("real");
   });
 
+  it("models a line: CR returns to column 0 and later text overwrites in place", () => {
+    expect(sanitizeScrollback("abcdef\rxy")).toBe("xycdef");
+    expect(sanitizeScrollback("abc\r\x1b[2Kxy")).toBe("xy");
+  });
+
+  it("cursor-forward leaves spaces", () => {
+    expect(sanitizeScrollback(`a${ESC}[5Cb`)).toBe("a     b");
+    expect(sanitizeScrollback(`a${ESC}[Cb`)).toBe("a b");
+  });
+
+  it("erase-in-line after a CR clears the rest of the line", () => {
+    expect(sanitizeScrollback(`long line here\r${ESC}[Kshort`)).toBe("short");
+    expect(sanitizeScrollback(`abcdef\r${ESC}[Kxy\n`)).toBe("xy\n");
+    expect(sanitizeScrollback(`abcdef${ESC}[3D${ESC}[0K`)).toBe("abc");
+    expect(sanitizeScrollback(`abcdef${ESC}[3D${ESC}[1K`)).toBe("    ef");
+  });
+
+  it("lets a redraw (erase line, cursor up) replace its earlier frame", () => {
+    const frame = (spin: string) => `${spin} Thinking\r\n> input\r\n`;
+    const redraw = `${ESC}[2K${ESC}[1A${ESC}[2K${ESC}[1A${ESC}[2K${ESC}[G`;
+    const text = `answer\r\n${frame("a")}${redraw}${frame("b")}${redraw}${frame("c")}`;
+    expect(sanitizeScrollback(text)).toBe("answer\nc Thinking\n> input\n");
+  });
+
+  it("collapses runs of three or more identical lines into one, not two", () => {
+    expect(sanitizeScrollback("x\nx\nx\nx\ny")).toBe("x\ny");
+    expect(sanitizeScrollback("x\nx\ny")).toBe("x\nx\ny");
+    expect(sanitizeScrollback("a\nb\nb\nb\nb\nb\nc")).toBe("a\nb\nc");
+  });
+
+  it("ends an unterminated string sequence at a newline, and never swallows the buffer", () => {
+    expect(sanitizeScrollback(`a${ESC}]0;title\nkeep this\nand this`)).toBe(
+      "a\nkeep this\nand this",
+    );
+    expect(sanitizeScrollback(`a${ESC}Pdata\nkeep`)).toBe("a\nkeep");
+    const long = `a${ESC}]0;${"x".repeat(10_000)}tail\nrest`;
+    const out = sanitizeScrollback(long);
+    expect(out.endsWith("rest")).toBe(true);
+    // Capped at 4 KB: what follows the cap is ordinary text again.
+    expect(out.length).toBeGreaterThan(5000);
+    expect(out.length).toBeLessThan(6500);
+  });
+
+  it("treats a bare 8-bit CSI like ESC [", () => {
+    expect(sanitizeScrollback("a\u009b?1049hb\u009b?1049lc")).toBe("ac");
+  });
+
   it("turns carriage-return overwrites into the final visible line", () => {
     expect(sanitizeScrollback("10%\r50%\r100%\nnext")).toBe("100%\nnext");
     expect(sanitizeScrollback("line one\r\nline two\r\n")).toBe("line one\nline two\n");
     expect(sanitizeScrollback("spin\rdone\r")).toBe("done");
   });
 
-  it("drops alternate-screen content's control noise, leaving only its text", () => {
-    const text = `before\n${ESC}[?1049h${ESC}[2J${ESC}[1;1Hfull screen${ESC}[?1049lafter`;
+  it("drops everything drawn on the alternate screen", () => {
+    const text = `before\n${ESC}[?1049h${ESC}[2J${ESC}[1;1Hfull screen\r\nmore${ESC}[?1049lafter`;
     const out = sanitizeScrollback(text);
-    expect(out).not.toContain(ESC);
-    expect(out).toBe("before\nfull screenafter");
+    expect(out).toBe("before\nafter");
   });
 
   it("leaves no escape other than SGR, whatever it is fed", () => {

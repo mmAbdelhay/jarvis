@@ -13,7 +13,7 @@
 // in the same order: what started there at a given point still starts at
 // that point, and stop() releases children in the order the old
 // releaseChildren did.
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
   existsSync,
@@ -294,8 +294,12 @@ import { createSidecarReaper } from "../sidecar-reaper.js";
 import { createTerminalFacts } from "./terminal-facts.js";
 import {
   activateWhenLocked,
-  createNodeWorkspaceFs,
+  createStartTimeReader,
   createWorkspaceLock,
+  releaseWorkspaceLock,
+} from "./workspace-lock.js";
+import {
+  createNodeWorkspaceFs,
   createWorkspaceSaver,
   restoreWorkspace,
 } from "./workspace-persist.js";
@@ -513,7 +517,7 @@ export type Core = {
    *  uploads' own stops are awaited, and the Terminal shells' exits (for at
    *  most SHELL_EXIT_WAIT_MS); last, the session store is closed.
    *  Idempotent, like stop(). */
-  shutdown(): Promise<void>;
+  shutdown(options?: { processExiting?: boolean }): Promise<void>;
 };
 
 /** writeConfig's third input: the background toggle's one key. */
@@ -2253,6 +2257,9 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   // (bounded) by shutdown() like the shells.
   let tabNamesStopped: Promise<void> = Promise.resolve();
   let ghStopped: Promise<void> = Promise.resolve();
+  // Set by shutdown({ processExiting: false }): the app's own core stopping
+  // while the process lives on, its tabs handed to the daemon.
+  let handingOver = false;
   const releaseChildren = (): void => {
     if (released) return;
     released = true;
@@ -2350,7 +2357,12 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       const bound = new Promise<void>((resolve) => {
         setTimeout(resolve, SHELL_EXIT_WAIT_MS).unref();
       });
-      void Promise.race([shellsStopped, bound]).then(() => workspaceLock.release());
+      void releaseWorkspaceLock({
+        lock: workspaceLock,
+        processExiting: !handingOver,
+        shellsGone: shellsStopped,
+        bound,
+      });
     });
     // The chat view's transcript watches and its pending pushes.
     safely("claude view", () => claudeViewNotifier.stop());
@@ -4298,18 +4310,37 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   // no session is resumed twice.
   const workspaceDir = join(homedir(), ".config/jarvis/workspace");
   const workspaceFs = createNodeWorkspaceFs();
+  // A process that exists but is not ours to signal (EPERM) is alive.
+  const probePid = (pid: number): "alive" | "dead" => {
+    try {
+      process.kill(pid, 0);
+      return "alive";
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === "EPERM" ? "alive" : "dead";
+    }
+  };
+  const readStartTime = createStartTimeReader({
+    platform,
+    ps: (pid) =>
+      execFileSync("ps", ["-o", "lstart=", "-p", String(pid)], {
+        encoding: "utf8",
+        timeout: 2000,
+        env: { ...process.env, LC_ALL: "C" },
+      }),
+    readFile: (path) => {
+      try {
+        return readFileSync(path, "utf8");
+      } catch {
+        return undefined;
+      }
+    },
+  });
   const workspaceLock = createWorkspaceLock({
     fs: workspaceFs,
     dir: workspaceDir,
     pid: process.pid,
-    isAlive: (pid) => {
-      try {
-        process.kill(pid, 0);
-        return true;
-      } catch (error) {
-        return (error as NodeJS.ErrnoException).code === "EPERM";
-      }
-    },
+    probe: (pid) => probePid(pid),
+    startTimeOf: readStartTime,
   });
   const savePaneClaude = createPaneClaudeLookup({
     agents: () => registry.list(),
@@ -4319,14 +4350,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   });
   const terminalFacts = createTerminalFacts({
     now: () => Date.now(),
-    isAlive: (pid) => {
-      try {
-        process.kill(pid, 0);
-        return true;
-      } catch (error) {
-        return (error as NodeJS.ErrnoException).code === "EPERM";
-      }
-    },
+    isAlive: (pid) => probePid(pid) === "alive",
     readPidFile: (configDir, pid) => {
       try {
         return readFileSync(join(configDir, "sessions", `${pid}.json`), "utf8");
@@ -4502,7 +4526,8 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     },
     announceStartup,
     stop: releaseChildren,
-    async shutdown() {
+    async shutdown(options) {
+      handingOver = options?.processExiting === false;
       tailnetGuard.stop();
       await stopRemote();
       releaseChildren();

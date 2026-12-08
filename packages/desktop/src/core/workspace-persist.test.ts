@@ -5,9 +5,7 @@ import { describe, expect, it } from "vitest";
 import type { WorkspaceState, WorkspaceTab } from "@jarvis/core";
 import {
   RESTORED_SEPARATOR,
-  activateWhenLocked,
   createNodeWorkspaceFs,
-  createWorkspaceLock,
   createWorkspaceSaver,
   restoredScreen,
   restoreWorkspace,
@@ -317,9 +315,18 @@ describe("restoreWorkspace", () => {
     );
     t.mem.files.set(`${DIR}/scrollback-0-aaaaaaaa.txt`, "old output\n");
     await restoreWorkspace(t.deps);
-    expect(t.seeded[0]?.text).toBe(`old output\r\n${RESTORED_SEPARATOR}`);
+    // The resumed session reprints its conversation: only the separator.
+    expect(t.seeded[0]?.text).toBe(RESTORED_SEPARATOR);
     expect(t.typed).toEqual(["claude --resume abc\r"]);
     expect(t.host.state().tabs[0]?.customTitle).toBe("Build");
+  });
+
+  it("replays the saved scrollback for a plain shell, with the separator", async () => {
+    const t = setup(file([term({ cwd: "/work", scrollback: "scrollback-0-aaaaaaaa.txt" })]));
+    t.mem.files.set(`${DIR}/scrollback-0-aaaaaaaa.txt`, "old output\n");
+    await restoreWorkspace(t.deps);
+    expect(t.seeded[0]?.text).toBe(`old output\r\n${RESTORED_SEPARATOR}`);
+    expect(t.typed).toEqual([]);
   });
 
   it("restores a plain shell when the session's agent no longer exists", async () => {
@@ -506,132 +513,5 @@ describe("createNodeWorkspaceFs", () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
-  });
-});
-
-describe("workspace lock", () => {
-  const alive = new Set<number>([100, 200]);
-  const lockFor = (mem: ReturnType<typeof memoryFs>, pid: number) =>
-    createWorkspaceLock({ fs: mem.fs, dir: DIR, pid, isAlive: (p) => alive.has(p) });
-
-  it("is held by one core at a time", () => {
-    const mem = memoryFs();
-    const app = lockFor(mem, 100);
-    const daemon = lockFor(mem, 200);
-    expect(app.tryAcquire()).toBe(true);
-    expect(daemon.tryAcquire()).toBe(false);
-    app.release();
-    expect(daemon.tryAcquire()).toBe(true);
-  });
-
-  it("takes over a lock whose owner is gone", () => {
-    const mem = memoryFs({ [`${DIR}/workspace.lock`]: "999\n" });
-    expect(lockFor(mem, 200).tryAcquire()).toBe(true);
-    expect(mem.files.get(`${DIR}/workspace.lock`)).toBe("200\n");
-  });
-
-  it("takes over an unreadable lock", () => {
-    const mem = memoryFs({ [`${DIR}/workspace.lock`]: "garbage" });
-    expect(lockFor(mem, 200).tryAcquire()).toBe(true);
-  });
-
-  it("only releases its own lock", () => {
-    const mem = memoryFs();
-    const app = lockFor(mem, 100);
-    app.tryAcquire();
-    mem.files.set(`${DIR}/workspace.lock`, "200\n");
-    app.release();
-    expect(mem.files.get(`${DIR}/workspace.lock`)).toBe("200\n");
-  });
-
-  it("hands the tabs over once: the second core activates only after the first lets go", () => {
-    const mem = memoryFs();
-    const clock = fakeClock();
-    const app = lockFor(mem, 100);
-    const daemon = lockFor(mem, 200);
-    expect(app.tryAcquire()).toBe(true);
-    const activations: string[] = [];
-    let gaveUp = false;
-    activateWhenLocked({
-      lock: daemon,
-      clock: clock.clock,
-      intervalMs: 500,
-      slowAfterMs: 60_000,
-      slowIntervalMs: 2000,
-      activate: () => activations.push("daemon"),
-      onSlow: () => {
-        gaveUp = true;
-      },
-    });
-    clock.advance(500);
-    clock.fire();
-    expect(activations).toEqual([]);
-    app.release();
-    clock.advance(500);
-    clock.fire();
-    expect(activations).toEqual(["daemon"]);
-    clock.fire();
-    expect(activations).toEqual(["daemon"]);
-    expect(gaveUp).toBe(false);
-  });
-
-  it("keeps waiting past a minute, logs once, and takes over when the holder dies", () => {
-    const mem = memoryFs();
-    const clock = fakeClock();
-    const holder = new Set([100]);
-    const owner = createWorkspaceLock({
-      fs: mem.fs,
-      dir: DIR,
-      pid: 100,
-      isAlive: (p) => holder.has(p),
-    });
-    owner.tryAcquire();
-    const daemon = createWorkspaceLock({
-      fs: mem.fs,
-      dir: DIR,
-      pid: 200,
-      isAlive: (p) => holder.has(p),
-    });
-    let slow = 0;
-    const activations: string[] = [];
-    activateWhenLocked({
-      lock: daemon,
-      clock: clock.clock,
-      intervalMs: 500,
-      slowAfterMs: 60_000,
-      slowIntervalMs: 2000,
-      activate: () => activations.push("daemon"),
-      onSlow: () => slow++,
-    });
-    for (let elapsed = 0; elapsed < 130_000; elapsed += 500) {
-      clock.advance(500);
-      clock.fire();
-    }
-    expect(slow).toBe(1);
-    expect(activations).toEqual([]);
-    // The holder dies without releasing: the stale pid is taken over.
-    holder.delete(100);
-    clock.advance(2000);
-    clock.fire();
-    expect(activations).toEqual(["daemon"]);
-    clock.fire();
-    expect(activations).toHaveLength(1);
-  });
-
-  it("can be cancelled", () => {
-    const mem = memoryFs();
-    const clock = fakeClock();
-    lockFor(mem, 100).tryAcquire();
-    const cancel = activateWhenLocked({
-      lock: lockFor(mem, 200),
-      clock: clock.clock,
-      intervalMs: 500,
-      slowAfterMs: 1000,
-      slowIntervalMs: 2000,
-      activate: () => {},
-      onSlow: () => {},
-    });
-    cancel();
-    expect(clock.pendingCount()).toBe(0);
   });
 });
