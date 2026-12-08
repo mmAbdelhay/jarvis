@@ -55,6 +55,9 @@ export type Prefs = {
   // "Show message previews in notifications": off shows "@login sent you a message". Same
   // storage rule: only `false` is stored.
   notificationPreviews?: false;
+  // First-run welcome: set once the person has been through (or past) the Pair step. Only
+  // `true` is stored; absent reads as "not seen yet".
+  welcomeSeen?: true;
   // Wide Changes: the diff's layout. Absent until the viewer picks one
   // (read as "unified"); anything but a known value is dropped.
   changesDiffMode?: DiffMode;
@@ -203,12 +206,14 @@ export async function loadPrefs(store: PrefsStore, localeTag: string): Promise<P
   const keepConnected = raw.keepConnected === false ? { keepConnected: false as const } : {};
   const notificationPreviews =
     raw.notificationPreviews === false ? { notificationPreviews: false as const } : {};
+  const welcomeSeen = raw.welcomeSeen === true ? { welcomeSeen: true as const } : {};
   const changesDiffMode = isDiffMode(raw.changesDiffMode)
     ? { changesDiffMode: raw.changesDiffMode }
     : {};
 
   return {
     ...changesDiffMode,
+    ...welcomeSeen,
     ...keepConnected,
     ...notificationPreviews,
     language,
@@ -248,6 +253,17 @@ export async function setMachineLinks(
 ): Promise<void> {
   const current = await loadPrefs(store, localeTag);
   await savePrefs(store, { ...current, machineLinks });
+}
+
+/** Whether the first-run welcome has been seen (false when nothing is saved). */
+export async function loadWelcomeSeen(store: PrefsStore, localeTag: string): Promise<boolean> {
+  return (await loadPrefs(store, localeTag)).welcomeSeen === true;
+}
+
+/** Marks the first-run welcome as seen (load, change one key, save). */
+export async function setWelcomeSeen(store: PrefsStore, localeTag: string): Promise<void> {
+  const current = await loadPrefs(store, localeTag);
+  await savePrefs(store, { ...current, welcomeSeen: true });
 }
 
 /** The saved diff layout for wide Changes ("unified" when none is saved). */

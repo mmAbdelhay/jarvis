@@ -35,3 +35,10 @@ describe("shouldConnectOnRoute (D3)", () => {
     expect(shouldConnectOnRoute("/pair", true)).toBe(false);
   });
 });
+
+describe("shouldConnectOnRoute and the welcome", () => {
+  it("never connects from /welcome, which would route past it to /pair", () => {
+    expect(shouldConnectOnRoute("/welcome", false)).toBe(false);
+    expect(shouldConnectOnRoute("/welcome", true)).toBe(false);
+  });
+});

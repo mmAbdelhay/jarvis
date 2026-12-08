@@ -26,9 +26,10 @@ export function dashboardEntryAction(check: LoadPairingCheck): "connect" | "rout
  * fresh pairing). Never from /pair itself: that screen runs its own flow,
  * and a missing pairing would only route it back to itself. Calling
  * `connect()` twice is harmless (rpc-client.ts rule 8), so the rule only
- * has to never miss a launch.
+ * has to never miss a launch. Nor from /welcome: nothing is paired there yet, and a
+ * connect would find no pairing and route past the welcome to /pair.
  */
 export function shouldConnectOnRoute(pathname: string, launchHandled: boolean): boolean {
-  if (pathname === "/pair") return false;
+  if (pathname === "/pair" || pathname === "/welcome") return false;
   return pathname === "/dashboard" || !launchHandled;
 }
