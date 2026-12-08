@@ -223,6 +223,34 @@ export class TabHost {
     });
   }
 
+  /**
+   * Recreates a hosted-page tab from a previous run, suspended: no page is
+   * built until the tab is activated, which goes through #resume and so
+   * gives a hosted app its fresh sidecar URL. Suspended tabs do not count
+   * toward the cap, so nothing is evicted here. Returns the new tab's id.
+   */
+  restoreHosted(tab: {
+    project: string;
+    url: string;
+    kind: Exclude<TabKind, "terminal" | "api" | "docker" | "room">;
+    title: string;
+    customTitle?: string | undefined;
+    detail?: string | undefined;
+  }): TabId {
+    return this.#store.open(tab.project, tab.url, tab.kind, {
+      title: tab.title,
+      suspended: true,
+      loading: false,
+      ...(tab.customTitle === undefined ? {} : { customTitle: tab.customTitle }),
+      ...(tab.detail === undefined ? {} : { detail: tab.detail }),
+    }).id;
+  }
+
+  /** Whether `id` is an openForResult tab still waiting for its redirect. */
+  isPending(id: TabId): boolean {
+    return this.#pending.has(id);
+  }
+
   /** Points a tab's existing page somewhere else. A tab with no live page —
    *  a terminal, a suspended tab, one just closed — has nothing to point. */
   navigate(id: TabId, input: string): void {

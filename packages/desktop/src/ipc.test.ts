@@ -2366,6 +2366,7 @@ describe("terminal handlers", () => {
         onOutput: () => () => {},
         onShellExit: () => () => {},
         log: () => "",
+        seed: () => {},
         snapshot: () => ({ text: "", end: 0 }),
         has: () => false,
         panes: () => [],

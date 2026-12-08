@@ -349,3 +349,21 @@ describe("TabHost", () => {
     ]);
   });
 });
+
+describe("TabHost.restoreHosted", () => {
+  it("opens a suspended tab without ever showing it live, and does not count toward the cap", () => {
+    const host = new TabHost({ maxTabs: 1 });
+    const { states } = recording(host);
+    host.restoreHosted({
+      project: "acme",
+      url: "https://a",
+      kind: "web",
+      title: "A",
+      customTitle: "Mine",
+    });
+    host.restoreHosted({ project: "acme", url: "https://b", kind: "web", title: "B" });
+    expect(states.every((s) => s.tabs.every((t) => t.suspended))).toBe(true);
+    expect(host.state().tabs).toHaveLength(2);
+    expect(host.state().tabs[0]).toMatchObject({ title: "A", customTitle: "Mine", loading: false });
+  });
+});

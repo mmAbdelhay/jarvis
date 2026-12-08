@@ -62,6 +62,13 @@ export type ShellManager = {
    *  started (ruling 10), even once retention has trimmed `text` below
    *  that. An unknown pane returns `{ text: "", end: 0 }`, same as `log`. */
   snapshot(tabId: string): StreamSnapshot;
+  /** Puts `text` at the front of a pane's retained log, as if the pane had
+   *  printed it before anything else — the restored scrollback of a
+   *  Terminal tab, which a client attaching later replays ahead of the new
+   *  shell's own output. Only honoured while the pane has emitted nothing
+   *  yet (offsets must stay true); afterwards it is appended as ordinary
+   *  output. An unknown pane is ignored. */
+  seed(tabId: string, text: string): void;
   /** Whether `tabId` names a pane this manager still knows about — a live
    *  shell, or one that exited but kept its retained log (ruling 12). False
    *  once `kill` or `stopAll` has forgotten it. */
@@ -261,6 +268,22 @@ export function createShellManager(deps: ShellManagerDeps): ShellManager {
         end: session?.emitted ?? 0,
         ...(session?.termSize === undefined ? {} : session.termSize),
       };
+    },
+
+    seed(tabId, text) {
+      const session = sessions.get(tabId);
+      if (session === undefined || text === "") return;
+      if (session.emitted === 0) {
+        session.chunks = [text.slice(-maxLogChars)];
+        session.size = session.chunks[0]?.length ?? 0;
+        session.emitted = text.length;
+        return;
+      }
+      const offset = session.emitted;
+      appendChunk(session, text, maxLogChars);
+      session.emitted += text.length;
+      for (const listener of [...outputListeners])
+        listener({ paneKey: tabId, chunk: text, offset });
     },
 
     has(tabId) {

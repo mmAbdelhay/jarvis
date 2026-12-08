@@ -40,3 +40,4 @@ export * from "./collab/call.js";
 export * from "./collab/call-handoff.js";
 export * from "./plans/index.js";
 export * from "./reviews/index.js";
+export * from "./workspace/persist.js";

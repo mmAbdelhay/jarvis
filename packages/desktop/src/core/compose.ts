@@ -23,6 +23,7 @@ import {
   readFileSync,
   realpathSync,
   renameSync,
+  rmSync,
   watch as watchFs,
   writeFileSync,
 } from "node:fs";
@@ -211,6 +212,7 @@ import {
   shellCommand,
   createSessionImporter,
   listAgentProcesses,
+  parseLsofCwd,
   createGhReviews,
   createReviewStore,
   resolveProject,
@@ -280,6 +282,7 @@ import {
   createTerminalHandlers,
   createTranscriptHandler,
   createResumeInTerminalHandler,
+  resumeCommandFor,
   createGitHandlers,
   createSettingsHandlers,
   PROVIDER_HEALTH_INTERVAL_MS,
@@ -288,6 +291,7 @@ import {
   withOpenFilePayload,
 } from "../ipc.js";
 import { createSidecarReaper } from "../sidecar-reaper.js";
+import { createWorkspaceSaver, restoreWorkspace } from "./workspace-persist.js";
 import { locateByIp } from "../ip-locate.js";
 import {
   createCompletionSource,
@@ -318,6 +322,7 @@ import { writeDaemonEnabled } from "../daemon/config-file.js";
 import { errorMessage, MESSAGES, PRIMARY_LANGUAGE } from "../messages.js";
 import { createPaneScreens } from "../pane-screen.js";
 import { createPaneClaudeLookup } from "../pane-claude-session.js";
+import type { PersistedSession } from "@jarvis/core";
 import {
   createPaneAgentLookup,
   listCodexRollouts,
@@ -2256,6 +2261,13 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
         console.error(`[shutdown] ${what} failed: ${errorMessage(error)}`);
       }
     };
+    // First, before anything below changes what the tabs look like: the
+    // state a restart restores is the one the user left.
+    safely("workspace state", () => {
+      workspaceSaver.flushSync();
+      workspaceSaver.dispose();
+      clearInterval(workspaceSaveTimer);
+    });
     safely("wiring", () => wiring.stop());
     // Before the bridge it reports to.
     safely("tailnet guard", () => tailnetGuard.stop());
@@ -4259,6 +4271,154 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       });
     });
   }
+
+  // Workspace tabs across restarts. State lives beside the other per-install
+  // stores in ~/.config/jarvis (the beta app's separate HOME gives it its
+  // own); see workspace-persist.ts.
+  const workspaceDir = join(homedir(), ".config/jarvis/workspace");
+  const workspaceFs = {
+    mkdir: (dir: string) => void mkdirSync(dir, { recursive: true }),
+    readFile: (path: string) => {
+      try {
+        return readFileSync(path, "utf8");
+      } catch {
+        return undefined;
+      }
+    },
+    writeFile: (path: string, data: string) => writeFileSync(path, data, "utf8"),
+    rename: (from: string, to: string) => renameSync(from, to),
+    readdir: (dir: string) => readdirSync(dir),
+    rm: (path: string) => rmSync(path, { force: true }),
+  };
+  // What a terminal tab's cwd and Claude session were at the last scan.
+  // Refreshed in the background, because the shutdown flush is synchronous
+  // and cannot ask the OS; an unknown stays unknown, never a guess.
+  const terminalFacts = new Map<string, { cwd?: string; session?: PersistedSession }>();
+  let terminalFactsAt = 0;
+  const savePaneClaude = createPaneClaudeLookup({
+    agents: () => registry.list(),
+    home: homedir(),
+    readFile: (path) => importFs.readHead(path),
+    listTranscripts: (dir) => importFs.listFiles(dir, "claude"),
+  });
+  async function refreshTerminalFacts(): Promise<void> {
+    const terminals = workspace.state().tabs.filter((tab) => tab.kind === "terminal");
+    if (terminals.length === 0 || Date.now() - terminalFactsAt < 10_000) return;
+    terminalFactsAt = Date.now();
+    const pids = shells.shellPids();
+    const next = new Map<string, { cwd?: string; session?: PersistedSession }>();
+    if (pids.size > 0 && platform !== "win32") {
+      const out = await runCommand("lsof", [
+        "-a",
+        "-p",
+        [...pids.keys()].join(","),
+        "-d",
+        "cwd",
+        "-Fn",
+      ]).catch(() => undefined);
+      if (out !== undefined && out.code === 0) {
+        const cwds = parseLsofCwd(out.stdout);
+        for (const [pid, paneKey] of pids) {
+          const cwd = cwds.get(pid);
+          if (cwd !== undefined) next.set(paneKey, { cwd });
+        }
+      }
+    }
+    const processes = await scanPaneAgents().catch(() => []);
+    for (const tab of terminals) {
+      // Exactly one foreground Claude Code process in the pane, with a pid
+      // file and a transcript; anything less certain stores no session.
+      const candidates = processes.filter(
+        (found) => found.terminalPaneKey === tab.id && found.foreground !== false,
+      );
+      const only = candidates.length === 1 ? candidates[0] : undefined;
+      if (only === undefined) continue;
+      const found = await savePaneClaude.forProcess(only).catch(() => undefined);
+      if (found === undefined || found.transcriptPath === undefined) continue;
+      next.set(tab.id, {
+        ...next.get(tab.id),
+        session: {
+          sessionId: found.sessionId,
+          agentId: only.agentId,
+          transcriptPath: found.transcriptPath,
+        },
+      });
+    }
+    terminalFacts.clear();
+    for (const [key, value] of next) terminalFacts.set(key, value);
+  }
+  const workspaceSaver = createWorkspaceSaver({
+    fs: workspaceFs,
+    dir: workspaceDir,
+    clock: {
+      now: () => Date.now(),
+      setTimeout: (fn, ms) => {
+        const handle = setTimeout(fn, ms);
+        handle.unref();
+        return handle;
+      },
+      clearTimeout: (handle) => clearTimeout(handle as NodeJS.Timeout),
+    },
+    state: () => workspace.state(),
+    // A sign-in tab waiting for its redirect is nobody's to bring back, nor
+    // is the AWS login terminal, which exists to type one command.
+    restorable: (tab) =>
+      !workspace.isPending(tab.id) &&
+      !(tab.kind === "terminal" && tab.detail === LOGIN_TERMINAL_DETAIL),
+    terminalInfo: (tab) => ({
+      ...terminalFacts.get(tab.id),
+      // Where the shell started, when the scan has not (yet) said better.
+      ...(terminalFacts.get(tab.id)?.cwd === undefined
+        ? { cwd: terminal.paneStartDir(tab.id) }
+        : {}),
+      scrollback: shells.log(tab.id),
+    }),
+    refreshTerminals: refreshTerminalFacts,
+    log: (message) => console.error(message),
+  });
+  workspace.onChange(() => workspaceSaver.schedule());
+  // Terminal output and a `cd` change nothing in tab state, so a slow tick
+  // keeps a long-running pane's scrollback and directory from going stale
+  // between tab changes (a crash would otherwise restore an old screen).
+  const workspaceSaveTimer = setInterval(() => workspaceSaver.schedule(), 30_000);
+  workspaceSaveTimer.unref();
+  await restoreWorkspace({
+    fs: workspaceFs,
+    dir: workspaceDir,
+    projects: config.projects,
+    home: homedir(),
+    tabs: workspace,
+    openTerminal: (project, cwd) => {
+      // Through the terminal handlers, so path completion and history
+      // affinity register exactly as for a tab the user opened.
+      const opened = terminal.open(project, cwd);
+      return opened.ok ? opened.value : undefined;
+    },
+    seedScrollback: (tabId, text) => shells.seed(tabId, text),
+    sendInput: (tabId, data) => terminal.input(tabId, data),
+    directoryExists: async (path) => {
+      try {
+        return (await stat(path)).isDirectory();
+      } catch {
+        return false;
+      }
+    },
+    fileExists: (path) => existsSync(path),
+    resumeCommand: (session) => {
+      const agent = registry.list().find((candidate) => candidate.id === session.agentId);
+      if (agent === undefined || !isClaudeAgent(agent)) return undefined;
+      return resumeCommandFor(
+        agent.command,
+        session.sessionId,
+        platform === "win32" ? "powershell" : "posix",
+      );
+    },
+    log: (message) => console.error(message),
+  }).catch((error: unknown) => {
+    console.error(`workspace: restore failed: ${errorMessage(error)}`);
+    return 0;
+  });
+  workspaceSaver.start();
 
   return {
     tailscaleRelay,

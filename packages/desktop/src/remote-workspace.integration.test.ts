@@ -275,6 +275,7 @@ describe("remote-workspace.integration: dispatch + policy + blob + api-executor 
         onOutput: () => () => {},
         onShellExit: () => () => {},
         log: () => "",
+        seed: () => {},
         snapshot: () => ({ text: "", end: 0 }),
         has: () => false,
         panes: () => [],

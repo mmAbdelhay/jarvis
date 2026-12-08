@@ -354,6 +354,19 @@ describe("createShellManager", () => {
       expect(instance.snapshot("tab-1")).toEqual({ text: "abcde", end: 5 });
     });
 
+    it("seed puts restored text ahead of the shell's own output with true offsets", () => {
+      const { instance, shells } = manager();
+      instance.start("tab-1", "/p");
+      instance.seed("tab-1", "old\n");
+      const seen: number[] = [];
+      instance.onOutput(({ offset }) => seen.push(offset));
+      shells[0]?.emit("$ ");
+      expect(seen).toEqual([4]);
+      expect(instance.snapshot("tab-1")).toEqual({ text: "old\n$ ", end: 6 });
+      instance.seed("nope", "x");
+      expect(instance.has("nope")).toBe(false);
+    });
+
     it("returns an empty snapshot and false has() for an unknown pane", () => {
       const { instance } = manager();
       expect(instance.snapshot("nope")).toEqual({ text: "", end: 0 });
