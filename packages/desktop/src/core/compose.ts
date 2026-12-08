@@ -964,7 +964,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     env,
     home: homedir(),
     fileExists: (path) => existsSync(path),
-    onOutput: (chunk) => broadcast.local("setup:output", chunk),
+    onOutput: (output) => broadcast.local("setup:output", output),
     installDeps: (onOutput) => ({
       onOutput,
       home: homedir(),

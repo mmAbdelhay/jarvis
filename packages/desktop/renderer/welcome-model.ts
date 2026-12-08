@@ -209,13 +209,17 @@ export function fieldLayout(step: StepId, width: number, height: number): FieldL
       contentTop: STAGE_TOP,
     };
   }
+  // The prototype puts the shape's centre at 220 (welcome) or 135 (the other
+  // centred steps) inside a 608px stage that starts 40px down the window, and
+  // its text 180 / 145 below that centre: 440 and 320 from the window's top at
+  // 1120x740, which leaves the core's ~125px radius clear of the heading.
   const welcome = step === "welcome";
-  const cy = STAGE_TOP + stageHeight * (welcome ? 0.33 : 0.2);
+  const cy = STAGE_TOP + stageHeight * ((welcome ? 220 : 135) / REFERENCE.stageHeight);
   return {
     cxFraction: 0.5,
     cy,
     scale: base,
-    contentTop: cy + (welcome ? 140 : 105) * base,
+    contentTop: cy + (welcome ? 180 : 145) * base,
   };
 }
 
@@ -374,13 +378,14 @@ export function agentRowState(
 
 export type VoiceChoice = { en: boolean; ar: boolean };
 
-/** What entering the Voice step queues: whisper, piper and the chosen voices
- *  — only what is missing, and only what Jarvis can install itself. */
+/** What leaving the Voice step queues: whisper and ffmpeg (what dictation
+ *  needs), piper and the chosen voices — only what is missing, and only what
+ *  Jarvis can install itself. */
 export function voiceInstallIds(
   choice: VoiceChoice,
   statuses: readonly PrerequisiteStatus[],
 ): PrerequisiteId[] {
-  const wanted: PrerequisiteId[] = ["whisper", "piper"];
+  const wanted: PrerequisiteId[] = ["whisper", "ffmpeg", "piper"];
   if (choice.en) wanted.push("voice-en");
   if (choice.ar) wanted.push("voice-ar");
   return wanted.filter((id) => needsInstall(id, statuses));
@@ -389,6 +394,66 @@ export function voiceInstallIds(
 export function needsInstall(id: PrerequisiteId, statuses: readonly PrerequisiteStatus[]): boolean {
   const status = statuses.find((candidate) => candidate.id === id);
   return status !== undefined && !status.installed && status.installable;
+}
+
+export type SpeechState =
+  /** Whisper and ffmpeg are both there: dictation works. */
+  | { state: "ready" }
+  /** Something it needs failed to install; Retry puts it back. */
+  | { state: "failed"; id: PrerequisiteId }
+  /** Something it needs is not Jarvis's to install (no package manager, or a
+   *  platform with no step): Settings → Tools shows the line to run. */
+  | { state: "manual"; id: PrerequisiteId; manual?: string }
+  | { state: "pending" }
+  /** Installable, and nothing has asked for it yet. */
+  | { state: "later"; id: PrerequisiteId };
+
+/** What dictation needs, which is what the app itself checks before it
+ *  records: the whisper binary and ffmpeg. Piper only speaks answers back and
+ *  is judged separately (see voiceEngineState). */
+export const SPEECH_IDS: readonly PrerequisiteId[] = ["whisper", "ffmpeg"];
+
+export function speechState(
+  statuses: readonly PrerequisiteStatus[],
+  queue: ReadonlyMap<PrerequisiteId, InstallState>,
+): SpeechState {
+  const parts = SPEECH_IDS.map((id) => {
+    const status = statuses.find((candidate) => candidate.id === id);
+    const queued = queue.get(id);
+    if (queued === "failed") return { id, rank: 4, state: "failed" as const };
+    if (queued === "done" || status?.installed === true)
+      return { id, rank: 0, state: "ok" as const };
+    if (queued === "queued" || queued === "running")
+      return { id, rank: 2, state: "pending" as const };
+    if (status !== undefined && !status.installable) {
+      return { id, rank: 3, state: "manual" as const, manual: status.manual };
+    }
+    return { id, rank: 1, state: "later" as const };
+  });
+  // Failed beats manual beats pending beats later beats ready.
+  const worst = parts.reduce((a, b) => (b.rank > a.rank ? b : a));
+  if (worst.state === "ok") return { state: "ready" };
+  if (worst.state === "failed") return { state: "failed", id: worst.id };
+  if (worst.state === "manual") {
+    return {
+      state: "manual",
+      id: worst.id,
+      ...(worst.manual === undefined ? {} : { manual: worst.manual }),
+    };
+  }
+  if (worst.state === "pending") return { state: "pending" };
+  return { state: "later", id: worst.id };
+}
+
+/** The voice engine's own failure, if there is one: piper not installing is
+ *  not "speech recognition" failing but it must not pass in silence. */
+export function voiceEngineFailed(
+  queue: ReadonlyMap<PrerequisiteId, InstallState>,
+): PrerequisiteId | undefined {
+  for (const id of ["piper", "voice-en", "voice-ar"] as const) {
+    if (queue.get(id) === "failed") return id;
+  }
+  return undefined;
 }
 
 /** The hotkey as it is written on a key cap: `⌥ Space` on a Mac, the
@@ -410,6 +475,17 @@ export function formatHotkey(accelerator: string, platform: NodeJS.Platform): st
   const key = parts.pop() ?? "";
   const mods = parts.map((part) => glyphs[part.toLowerCase()] ?? part).join("");
   return mods === "" ? key : `${mods} ${key}`;
+}
+
+/** The start and stop key caps for the hotkeys main actually registered, or
+ *  undefined when none are: the Voice step names only keys that work. */
+export function hotkeyCaps(
+  hotkeys: { start: string; stop: string } | undefined,
+  platform: NodeJS.Platform,
+): { start: string; stop: string } | undefined {
+  return hotkeys === undefined
+    ? undefined
+    : { start: formatHotkey(hotkeys.start, platform), stop: formatHotkey(hotkeys.stop, platform) };
 }
 
 /** The mic meter's 0..1 level from time-domain samples (128 = silence). */
@@ -523,10 +599,9 @@ export function parsePercent(chunk: string): number | undefined {
  *
  * Installs run one at a time, in the order they were asked for. Asking for
  * something already queued, running or installed is a no-op; asking for
- * something that failed runs it again — which is what Retry is. Output
- * carries no id (the bridge has one stream), so it is attributed to whatever
- * is running. It outlives the wizard: the status bar reads it after the
- * overlay is gone.
+ * something that failed runs it again — which is what Retry is. Output is
+ * tagged with the id main is installing, and only the running item's counts.
+ * It outlives the wizard: the status bar reads it after the overlay is gone.
  */
 export class InstallQueue {
   private readonly entries = new Map<
@@ -572,9 +647,11 @@ export class InstallQueue {
     return this.entries.get(id)?.state === "failed" ? this.enqueue([id]) : false;
   }
 
-  /** Output from the installer, attributed to the item running now. */
-  noteOutput(chunk: string): void {
+  /** Output from the installer. `id` is what main says it is installing: a
+   *  line from some other screen's install is not this item's progress. */
+  noteOutput(chunk: string, id?: PrerequisiteId | string): void {
     if (this.running === undefined) return;
+    if (id !== undefined && id !== this.running) return;
     const percent = parsePercent(chunk);
     if (percent === undefined || percent === this.percent) return;
     this.percent = percent;
@@ -678,6 +755,10 @@ export type Chip = {
   retry?: PrerequisiteId;
   /** The GitHub login, for People. */
   detail?: string;
+  /** Installed, but not usable until the user does something in Settings. */
+  addInSettings?: true;
+  /** Not installed and not Jarvis's to install: nothing to retry. */
+  missing?: true;
 };
 
 export type Outcomes = {
@@ -689,6 +770,8 @@ export type Outcomes = {
   tools: ReadonlySet<ToolId>;
   signedInAs: string | undefined;
   phoneReady: boolean;
+  /** The `agents:` entries, to tell an installed Codex from a usable one. */
+  registered?: readonly RegisteredAgent[];
 };
 
 function installChip(
@@ -713,12 +796,49 @@ export function doneChips(outcomes: Outcomes): Chip[] {
   const push = (chip: Chip | undefined): void => {
     if (chip !== undefined) chips.push(chip);
   };
-  push(installChip("claude", "agent", outcomes, true));
-  push(installChip("codex", "codex", outcomes, false));
+  // The one required tool: missing is red with Install, never a calm "later".
+  const claude = installChip("claude", "agent", outcomes, true);
+  if (claude?.state === "later") {
+    const status = outcomes.statuses.find((candidate) => candidate.id === "agent");
+    push(
+      status?.installable === true
+        ? { key: "claude", state: "failed", retry: "agent" }
+        : { key: "claude", state: "failed", missing: true },
+    );
+  } else {
+    push(claude);
+  }
+  const codex = installChip("codex", "codex", outcomes, false);
+  if (codex?.state === "done" && outcomes.registered !== undefined) {
+    const known = outcomes.registered.some((entry) => commandName(entry.command) === "codex");
+    push(known ? codex : { key: "codex", state: "later", addInSettings: true });
+  } else {
+    push(codex);
+  }
   if (outcomes.voiceVisited) {
-    push(installChip("speech", "whisper", outcomes, true));
-    push(installChip("voiceEn", "voice-en", outcomes, outcomes.voice.en));
-    push(installChip("voiceAr", "voice-ar", outcomes, outcomes.voice.ar));
+    const speech = speechState(outcomes.statuses, outcomes.queue);
+    push(
+      speech.state === "ready"
+        ? { key: "speech", state: "done" }
+        : speech.state === "failed"
+          ? { key: "speech", state: "failed", retry: speech.id }
+          : speech.state === "pending"
+            ? { key: "speech", state: "pending" }
+            : { key: "speech", state: "later" },
+    );
+    const engineFailed = voiceEngineFailed(outcomes.queue);
+    for (const [key, id, wanted] of [
+      ["voiceEn", "voice-en", outcomes.voice.en],
+      ["voiceAr", "voice-ar", outcomes.voice.ar],
+    ] as const) {
+      const chip = installChip(key, id, outcomes, wanted);
+      // A voice that downloaded but whose engine did not install cannot speak.
+      push(
+        chip?.state === "done" && engineFailed === "piper"
+          ? { key, state: "failed", retry: "piper" }
+          : chip,
+      );
+    }
   }
   chips.push(
     outcomes.projectsAdded > 0

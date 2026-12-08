@@ -390,4 +390,201 @@ describe("the welcome wizard", () => {
       welcome.closeWelcome();
     });
   });
+
+  describe("after the review", () => {
+    async function openAt(
+      statuses: PrerequisiteStatus[],
+      steps: number,
+      tweak: (api: ReturnType<typeof bridge>["api"]) => void = () => undefined,
+    ) {
+      const { api, config } = bridge(statuses);
+      tweak(api);
+      (window as unknown as { jarvis: unknown }).jarvis = api;
+      const welcome = await load();
+      welcome.initWelcome(api as never);
+      await welcome.openWelcome(api as never);
+      await settle();
+      for (let i = 0; i < steps; i += 1) {
+        click("wz-next");
+        await settle();
+        await settle();
+      }
+      return { api, config, welcome };
+    }
+
+    const pending = () => new Promise<{ ok: boolean }>(() => undefined);
+
+    it("keeps the spaces in the typed greeting", async () => {
+      const { welcome } = await openAt([status("agent", true)], 0);
+      const hello = document.getElementById("wz-hello") as HTMLElement;
+      expect(hello.textContent).toBe("Hello,\u00A0I'm\u00A0Jarvis.");
+      expect(hello.textContent).not.toContain(" ");
+      welcome.closeWelcome();
+    });
+
+    it("moves the footer on an install tick without rebuilding the step's rows", async () => {
+      const { api, welcome } = await openAt(
+        [status("agent", true), status("whisper", false), status("piper", false)],
+        3,
+        (a) => {
+          a.installPrerequisite = vi.fn(pending) as never;
+        },
+      );
+      expect(onStep()).toBe("projects");
+      const row = document.querySelector("#wz-projects [data-fk]") as HTMLElement;
+      expect(row).not.toBeNull();
+      const output = api.onInstallOutput.mock.calls[0]?.[0] as (o: {
+        id: string;
+        chunk: string;
+      }) => void;
+      output({ id: "whisper", chunk: "41%" });
+      expect(document.getElementById("wz-bgpct")?.textContent).toBe("41%");
+      // Output from someone else's install is not this item's progress.
+      output({ id: "ffmpeg", chunk: "90%" });
+      expect(document.getElementById("wz-bgpct")?.textContent).toBe("41%");
+      expect(row.isConnected).toBe(true);
+      expect(document.querySelector("#wz-projects [data-fk]")).toBe(row);
+      welcome.closeWelcome();
+    });
+
+    it("queues ffmpeg with the other speech pieces", async () => {
+      const { api, welcome } = await openAt(
+        [
+          status("agent", true),
+          status("whisper", false),
+          status("ffmpeg", false),
+          status("piper", false),
+        ],
+        2,
+      );
+      await settle();
+      expect(api.installPrerequisite.mock.calls.map(([id]) => id)).toEqual(
+        expect.arrayContaining(["whisper", "ffmpeg", "piper"]),
+      );
+      welcome.closeWelcome();
+    });
+
+    it("says so, with the line Settings shows, when whisper is a manual install", async () => {
+      const { welcome } = await openAt(
+        [
+          status("agent", true),
+          {
+            id: "whisper",
+            installed: false,
+            installable: false,
+            manual: "sudo apt install whisper",
+          },
+          status("ffmpeg", true),
+        ],
+        2,
+      );
+      const heard = document.getElementById("wz-heard")?.textContent ?? "";
+      expect(heard).toContain("Speech needs whisper");
+      expect(heard).toContain("sudo apt install whisper");
+      expect(heard).not.toContain("once it finishes");
+      welcome.closeWelcome();
+    });
+
+    it("makes a finished voice playable without leaving the step", async () => {
+      const listVoices = vi
+        .fn()
+        .mockResolvedValueOnce([])
+        .mockResolvedValue([{ name: "alan", engine: "piper", language: "en_GB" }]);
+      const { welcome } = await openAt(
+        [status("agent", true), status("voice-en", false)],
+        2,
+        (a) => {
+          a.listVoices = listVoices as never;
+        },
+      );
+      for (let i = 0; i < 4; i += 1) await settle();
+      const play = document.querySelector("#wz-voices .wz-play") as HTMLButtonElement;
+      expect(play.disabled).toBe(false);
+      expect(listVoices.mock.calls.length).toBeGreaterThan(1);
+      welcome.closeWelcome();
+    });
+
+    it("installs Claude Code on the Agents step when it is missing and installable", async () => {
+      const { api, welcome } = await openAt([status("agent", false)], 1, (a) => {
+        a.installPrerequisite = vi.fn(pending) as never;
+      });
+      await settle();
+      expect(api.installPrerequisite).toHaveBeenCalledWith("agent");
+      // Being installed, so leaving does not pull the old setup screen over the app.
+      welcome.closeWelcome();
+      await settle();
+      await settle();
+      expect(visible("setup-overlay")).toBe(false);
+    });
+
+    it("hands over to the setup screen when it closes with the required tool missing", async () => {
+      const { welcome } = await openAt([status("agent", false)], 0);
+      welcome.closeWelcome();
+      await settle();
+      await settle();
+      expect(visible("setup-overlay")).toBe(true);
+    });
+
+    it("shows an installed but unregistered Codex as neutral, not ready", async () => {
+      const { welcome } = await openAt([status("agent", true), status("codex", true)], 1);
+      const rows = [...document.querySelectorAll("#wz-agents .wz-row")];
+      expect(rows).toHaveLength(2);
+      expect(rows[1]?.textContent).toContain("Installed · add in Settings → Agents");
+      expect(rows[1]?.querySelector(".wz-tick")).toBeNull();
+      expect(rows[1]?.querySelector(".wz-state--ok")).toBeNull();
+      expect(rows[0]?.querySelector(".wz-state--ok")).not.toBeNull();
+      welcome.closeWelcome();
+    });
+
+    it("tells the Done step's Codex chip to be added in Settings", async () => {
+      const { welcome } = await openAt([status("agent", true), status("codex", true)], 7);
+      expect(onStep()).toBe("done");
+      const chips = document.getElementById("wz-chips")?.textContent ?? "";
+      expect(chips).toContain("Codex · add in Settings");
+      expect(chips).not.toContain("✓ Codex");
+      welcome.closeWelcome();
+    });
+
+    it("names the start and stop keys that are registered, and follows a change", async () => {
+      const { welcome } = await openAt([status("agent", true)], 2);
+      const keys = await import("./keys.js");
+      const lead = () => document.getElementById("wz-voice-lead")?.textContent ?? "";
+      expect(lead()).toContain("⌥ Space");
+      expect(lead()).toContain("⌥⇧ Space");
+      expect(lead()).not.toMatch(/hold/i);
+      keys.setVoiceHotkeys({ start: "Ctrl+Alt+Space", stop: "Ctrl+Alt+Shift+Space" });
+      window.dispatchEvent(new Event("jarvis:voice-hotkeys"));
+      expect(lead()).toContain("⌃⌥ Space");
+      keys.setVoiceHotkeys(null);
+      window.dispatchEvent(new Event("jarvis:voice-hotkeys"));
+      expect(lead()).toContain("Set a voice shortcut in Settings");
+      welcome.closeWelcome();
+    });
+
+    it("lets a project row be toggled from the keyboard and keeps focus on it", async () => {
+      const { welcome } = await openAt([status("agent", true)], 3);
+      await settle();
+      const row = document.querySelector("#wz-projects [data-pick]") as HTMLElement;
+      expect(row.getAttribute("role")).toBe("checkbox");
+      expect(row.tabIndex).toBe(0);
+      const before = row.getAttribute("aria-checked");
+      const key = row.dataset["fk"];
+      row.focus();
+      row.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true }));
+      const after = document.activeElement as HTMLElement;
+      expect(after.dataset["fk"]).toBe(key);
+      expect(after.getAttribute("aria-checked")).not.toBe(before);
+      welcome.closeWelcome();
+    });
+
+    it("takes the rest of the app out of reach while it is open, and gives it back", async () => {
+      const app = document.createElement("div");
+      document.body.append(app);
+      const { welcome } = await openAt([status("agent", true)], 0);
+      expect(app.hasAttribute("inert")).toBe(true);
+      expect(document.getElementById("welcome-overlay")?.hasAttribute("inert")).toBe(false);
+      welcome.closeWelcome();
+      expect(app.hasAttribute("inert")).toBe(false);
+    });
+  });
 });

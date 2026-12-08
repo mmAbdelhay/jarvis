@@ -34,12 +34,14 @@ type SetupBridge = {
   platform: NodeJS.Platform;
   checkPrerequisites(): Promise<PrerequisiteStatus[]>;
   installPrerequisite(id: string): Promise<{ ok: boolean; detail?: string }>;
-  onInstallOutput(cb: (chunk: string) => void): void;
+  onInstallOutput(cb: (output: { id: string; chunk: string }) => void): void;
 };
 
 let selected = new Set<PrerequisiteId>();
 let statuses: PrerequisiteStatus[] = [];
 let installing = false;
+/** The prerequisite this screen is installing now, for filtering the output stream. */
+let installingId: string | undefined;
 /** Why a row failed, kept across the re-render that follows an install run.
  *  Without it the reason vanished the moment the run finished — and the
  *  reason is the whole of what this screen has to offer over the error
@@ -60,7 +62,11 @@ function present(): boolean {
 /** Wires the overlay's own controls once. Called from app.ts at boot. */
 export function initSetup(bridge: SetupBridge): void {
   if (!present()) return;
-  bridge.onInstallOutput((chunk) => appendOutput(chunk));
+  // Only this screen's own install: the welcome wizard may be installing
+  // something else, on the same stream.
+  bridge.onInstallOutput((output) => {
+    if (output.id === installingId) appendOutput(output.chunk);
+  });
   $("setup-skip").addEventListener("click", () => closeSetup());
   $("setup-install").addEventListener("click", () => void install(bridge));
 }
@@ -234,7 +240,9 @@ async function install(bridge: SetupBridge): Promise<void> {
     if (state !== null) state.textContent = MESSAGES.setupInstalling(language);
 
     appendOutput(`\n$ ${MESSAGES.prerequisiteName(id, language)}\n`);
+    installingId = id;
     const result = await bridge.installPrerequisite(id);
+    installingId = undefined;
 
     // One row failing does not abandon the rest the user ticked, and a failed
     // row keeps its output on screen — "npm ERR! EACCES" is the whole of the

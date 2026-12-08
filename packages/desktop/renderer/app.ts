@@ -411,6 +411,7 @@ window.jarvis.onVoiceHotkeys?.((hotkeys) => {
   setVoiceHotkeys(hotkeys);
   labelShortcuts();
   renderPresence();
+  window.dispatchEvent(new Event("jarvis:voice-hotkeys"));
 });
 
 // What a launch opens. A first run opens the welcome wizard; a later launch

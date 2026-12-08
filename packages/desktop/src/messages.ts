@@ -1267,13 +1267,22 @@ export const MESSAGES = {
   welcomeText: (
     key: WelcomeKey,
     language: "ar" | "en",
-    values: { n?: number; m?: number; name?: string; key?: string } = {},
-  ): string =>
-    WELCOME_TEXT[key][language]
-      .replace("{n}", String(values.n ?? ""))
-      .replace("{m}", String(values.m ?? ""))
-      .replace("{name}", values.name ?? "")
-      .replace("{key}", values.key ?? "{key}"),
+    values: { n?: number; m?: number; name?: string; key?: string; stop?: string } = {},
+  ): string => {
+    // A counted line in Arabic has its own singular, dual and plural forms.
+    const counted = language === "ar" ? ARABIC_COUNTED[key] : undefined;
+    if (counted !== undefined && values.n !== undefined) return counted(values.n);
+    const digits = (n: number | undefined): string =>
+      n === undefined ? "" : language === "ar" ? arabicDigits(n) : String(n);
+    // Function replacers: a GitHub display name may contain `$&` or `$'`,
+    // which a string replacement would interpret.
+    return WELCOME_TEXT[key][language]
+      .replace("{n}", () => digits(values.n))
+      .replace("{m}", () => digits(values.m))
+      .replace("{name}", () => values.name ?? "")
+      .replace("{stop}", () => values.stop ?? "{stop}")
+      .replace("{key}", () => values.key ?? "{key}");
+  },
   setupVoiceSize: (language: "ar" | "en"): string =>
     language === "ar" ? "نحو ٦١ ميجابايت للتنزيل" : "about 61 MB to download",
   /** Windows only: the primary pair was taken and a second one is live. */
@@ -5322,9 +5331,6 @@ function arabicToolsCount(count: number): string {
   return `${count} أداة`;
 }
 
-/** What each prerequisite is called, and the one line saying why anyone would
- *  want it. Kept beside the other bilingual strings rather than in the
- *  catalogue, so a tool cannot gain an entry without gaining both languages. */
 // The first-run welcome wizard (renderer/welcome.ts). A table rather than a
 // function per line: there are a hundred of them, and a missing Arabic string
 // is a type error here instead of a blank on screen. `*word*` marks the
@@ -5361,8 +5367,8 @@ const WELCOME_TEXT = {
   agentReady: { en: "Ready", ar: "جاهز" },
   agentNotInstalled: { en: "Not installed", ar: "غير مثبَّت" },
   agentUnregistered: {
-    en: "Installed — add it under Settings → Agents to use it",
-    ar: "مثبَّت — أضفه من الإعدادات ← الوكلاء لاستخدامه",
+    en: "Installed · add in Settings → Agents",
+    ar: "مثبَّت · أضفه من الإعدادات ← الوكلاء",
   },
   agentUnavailable: { en: "Not available on this computer", ar: "غير متاح على هذا الحاسوب" },
   agentInstall: { en: "Install", ar: "ثبِّت" },
@@ -5373,8 +5379,12 @@ const WELCOME_TEXT = {
   voiceKicker: { en: "Step 2 · Voice", ar: "الخطوة ٢ · الصوت" },
   voiceTitle: { en: "Talk to me.", ar: "تحدّث إليّ." },
   voiceLead: {
-    en: "Hold {key} anywhere and speak. Speech stays on this computer — recognition and voices run locally.",
-    ar: "اضغط مطولًا على {key} في أي مكان وتحدّث. يبقى الكلام على هذا الحاسوب — التعرف والأصوات يعملان محليًا.",
+    en: "Press {key} anywhere to talk, and {stop} to stop. Speech stays on this computer — recognition and voices run locally.",
+    ar: "اضغط {key} في أي مكان لتتحدث، و{stop} للإيقاف. يبقى الكلام على هذا الحاسوب — التعرف والأصوات يعملان محليًا.",
+  },
+  voiceLeadNoKey: {
+    en: "Set a voice shortcut in Settings. Speech stays on this computer — recognition and voices run locally.",
+    ar: "عيّن اختصار الصوت من الإعدادات. يبقى الكلام على هذا الحاسوب — التعرف والأصوات يعملان محليًا.",
   },
   micIdle: { en: "Click the mic to check it hears you", ar: "اضغط الميكروفون للتأكد أنه يسمعك" },
   micListening: { en: "Listening… say something", ar: "أستمع… قل شيئًا" },
@@ -5388,8 +5398,20 @@ const WELCOME_TEXT = {
     ar: "يعمل الكلام بعد اكتمال التثبيت",
   },
   speechReady: {
-    en: "Speech is ready — hold {key} and talk.",
-    ar: "الكلام جاهز — اضغط {key} وتحدّث.",
+    en: "Speech is ready — press {key} to talk, {stop} to stop.",
+    ar: "الكلام جاهز — اضغط {key} لتتحدث و{stop} للإيقاف.",
+  },
+  speechReadyNoKey: {
+    en: "Speech is ready — set a voice shortcut in Settings.",
+    ar: "الكلام جاهز — عيّن اختصار الصوت من الإعدادات.",
+  },
+  speechManual: {
+    en: "Speech needs {name} — install it yourself, see Settings → Tools",
+    ar: "يحتاج الكلام إلى {name} — ثبّته بنفسك، انظر الإعدادات ← الأدوات",
+  },
+  speechFailed: {
+    en: "Speech setup failed: {name}",
+    ar: "فشل إعداد الكلام: {name}",
   },
   voiceEnName: { en: "English", ar: "الإنجليزية" },
   voiceEnSub: { en: "Alan · British, calm", ar: "آلان · بريطاني، هادئ" },
@@ -5529,6 +5551,8 @@ const WELCOME_TEXT = {
   chipPeople: { en: "People", ar: "الأشخاص" },
   chipPhone: { en: "Phone", ar: "الهاتف" },
   chipLater: { en: "later", ar: "لاحقًا" },
+  chipAddInSettings: { en: "add in Settings", ar: "أضفه من الإعدادات" },
+  chipFailed: { en: "failed", ar: "فشل" },
   chipInstalling: { en: "installing", ar: "قيد التثبيت" },
 
   installingItem: {
@@ -5547,6 +5571,31 @@ const WELCOME_TEXT = {
 
 export type WelcomeKey = keyof typeof WELCOME_TEXT;
 
+function arabicDigits(n: number): string {
+  return String(n).replace(/\d/g, (d) => "٠١٢٣٤٥٦٧٨٩"[Number(d)] ?? d);
+}
+
+/** One Arabic counted phrase: the noun's singular and dual stand alone, 3-10
+ *  take the plural, 11 and up take the singular accusative. */
+function arabicCounted(n: number, one: string, two: string, few: string, many: string): string {
+  if (n === 1) return one;
+  if (n === 2) return two;
+  if (n >= 3 && n <= 10) return `${arabicDigits(n)} ${few}`;
+  return `${arabicDigits(n)} ${many}`;
+}
+
+const ARABIC_COUNTED: Partial<Record<WelcomeKey, (n: number) => string>> = {
+  addProjects: (n) => `أضف ${arabicCounted(n, "مشروعًا واحدًا", "مشروعين", "مشاريع", "مشروعًا")}`,
+  installTools: (n) => `ثبِّت ${arabicCounted(n, "أداة واحدة", "أداتين", "أدوات", "أداة")}`,
+  chipProjects: (n) => arabicCounted(n, "مشروع واحد", "مشروعان", "مشاريع", "مشروعًا"),
+  ageDays: (n) => `قبل ${arabicCounted(n, "يوم", "يومين", "أيام", "يومًا")}`,
+  ageWeeks: (n) => `قبل ${arabicCounted(n, "أسبوع", "أسبوعين", "أسابيع", "أسبوعًا")}`,
+  ageMonths: (n) => `قبل ${arabicCounted(n, "شهر", "شهرين", "أشهر", "شهرًا")}`,
+};
+
+/** What each prerequisite is called, and the one line saying why anyone would
+ *  want it. Kept beside the other bilingual strings rather than in the
+ *  catalogue, so a tool cannot gain an entry without gaining both languages. */
 const PREREQUISITE_TEXT: Record<
   PrerequisiteId,
   { en: { name: string; unlocks: string }; ar: { name: string; unlocks: string } }

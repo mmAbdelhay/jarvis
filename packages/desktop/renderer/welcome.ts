@@ -3,7 +3,7 @@ import type { CollabStatus } from "../src/core/collab-service.js";
 import type { RendererApi } from "../src/ipc.js";
 import { MESSAGES, PRIMARY_LANGUAGE, type WelcomeKey } from "../src/messages.js";
 import type { ProjectScan } from "../src/projects-scan.js";
-import { hostPlatform, voiceHotkeyAccelerator } from "./keys.js";
+import { hostPlatform, registeredVoiceHotkeys } from "./keys.js";
 import { latestRemoteStatus, onRemoteStatusChange } from "./remote-status.js";
 import { addProjectsFromWelcome, enableRemoteFromWelcome } from "./settings.js";
 import { isRequired, openSetupIfNeeded } from "./setup.js";
@@ -18,7 +18,7 @@ import {
   emphasisRuns,
   fieldLayout,
   foundHeader,
-  formatHotkey,
+  hotkeyCaps,
   initialToolSelection,
   isSkippable,
   isSplit,
@@ -37,9 +37,11 @@ import {
   STEP_SHAPES,
   samePath,
   folderName,
+  speechState,
   TOOLS,
   toolInstallIds,
   toolState,
+  voiceEngineFailed,
   voiceInstallIds,
   WELCOME_DONE_KEY,
   type InstallQueue,
@@ -63,8 +65,10 @@ import {
 // Like setup.ts, it is a no-op in a document that does not carry its markup, so
 // the dozens of unrelated tests that boot app.ts need no wizard in theirs.
 
-const T = (key: WelcomeKey, values?: { n?: number; m?: number; name?: string }): string =>
-  MESSAGES.welcomeText(key, PRIMARY_LANGUAGE, values);
+const T = (
+  key: WelcomeKey,
+  values?: { n?: number; m?: number; name?: string; key?: string; stop?: string },
+): string => MESSAGES.welcomeText(key, PRIMARY_LANGUAGE, values);
 
 export type WelcomeBridge = Pick<
   RendererApi,
@@ -154,6 +158,39 @@ const tick = (): HTMLElement => {
   return span;
 };
 
+/** A row that is a checkbox: reachable by Tab, announced as one, and toggled
+ *  by Space as well as by a click. Enter is left alone, it means Next. */
+function makeCheckbox(
+  element: HTMLElement,
+  key: string,
+  checked: boolean,
+  toggle: () => void,
+): void {
+  element.tabIndex = 0;
+  element.setAttribute("role", "checkbox");
+  element.setAttribute("aria-checked", checked ? "true" : "false");
+  element.dataset["fk"] = key;
+  element.addEventListener("click", toggle);
+  element.addEventListener("keydown", (event) => {
+    if (event.target !== element || event.key !== " ") return;
+    event.preventDefault();
+    toggle();
+  });
+}
+
+/** Replaces a panel's rows and puts keyboard focus back on the row that had it,
+ *  so toggling with Space does not drop the user out of the list. */
+function rebuild(panel: HTMLElement, children: readonly Node[]): void {
+  const active = document.activeElement;
+  const key =
+    active instanceof HTMLElement && panel.contains(active) ? active.dataset["fk"] : undefined;
+  panel.replaceChildren(...children);
+  if (key === undefined) return;
+  for (const candidate of panel.querySelectorAll<HTMLElement>("[data-fk]")) {
+    if (candidate.dataset["fk"] === key) candidate.focus();
+  }
+}
+
 // ------------------------------------------------------------- the state
 
 type Wizard = {
@@ -189,6 +226,9 @@ type Wizard = {
   mic: { stop: () => void } | undefined;
   micMessage: "idle" | "listening" | "works" | "denied";
   finished: number;
+  queueSig: string;
+  micPending: boolean;
+  visibilityHandler: (() => void) | undefined;
   timers: ReturnType<typeof setTimeout>[];
   stopRemote: (() => void) | undefined;
   keyHandler: ((event: KeyboardEvent) => void) | undefined;
@@ -252,6 +292,12 @@ export function initWelcome(bridge: WelcomeBridge): void {
   window.addEventListener(SHOW_WELCOME_EVENT, () => {
     if (activeBridge !== undefined) void openWelcome(activeBridge);
   });
+  // Main registered a different voice hotkey pair (or none): say so here too.
+  window.addEventListener("jarvis:voice-hotkeys", () => {
+    if (wiz === undefined) return;
+    setVoiceLead();
+    renderMicMessage();
+  });
   // The collab status can change at any time; remember it, repaint if it is on screen.
   bridge.onCollab?.((update) => {
     if (!("state" in update)) return;
@@ -273,6 +319,12 @@ export async function openWelcomeOrSetup(
 ): Promise<"welcome" | "setup" | "none"> {
   if (!present()) {
     return (await openSetupIfNeeded(bridge, firstRun)) ? "setup" : "none";
+  }
+  // A first run opens straight to the wizard: waiting for the prerequisites
+  // check first would show the bare app for as long as detection takes.
+  if (firstRun && !welcomeCompleted()) {
+    await openWelcome(bridge);
+    return "welcome";
   }
   let statuses: PrerequisiteStatus[] = [];
   try {
@@ -346,6 +398,9 @@ export async function openWelcome(bridge: WelcomeBridge): Promise<void> {
     mic: undefined,
     micMessage: "idle",
     finished: 0,
+    queueSig: "",
+    micPending: false,
+    visibilityHandler: undefined,
     timers: [],
     stopRemote: undefined,
     keyHandler: undefined,
@@ -375,6 +430,15 @@ export async function openWelcome(bridge: WelcomeBridge): Promise<void> {
   };
   window.addEventListener("resize", state.resizeHandler);
   state.unsubscribeQueue = queue.subscribe((snapshot) => onQueue(snapshot));
+  // A hidden window (minimised, or behind the browser during GitHub approval)
+  // keeps animating because the main window does not throttle: stop the loop.
+  state.visibilityHandler = () => {
+    if (wiz !== state || state.closing) return;
+    if (document.hidden) state.field?.stop();
+    else state.field?.start();
+  };
+  document.addEventListener("visibilitychange", state.visibilityHandler);
+  setBackgroundInert(true);
 
   // Real data for the steps that need it before they are shown.
   void refreshStatuses().then(() => renderCurrent());
@@ -414,6 +478,8 @@ export function closeWelcome(): void {
     state.unsubscribeQueue?.();
     state.stopRemote?.();
     if (state.keyHandler !== undefined) document.removeEventListener("keydown", state.keyHandler);
+    if (state.visibilityHandler !== undefined)
+      document.removeEventListener("visibilitychange", state.visibilityHandler);
     if (state.resizeHandler !== undefined)
       window.removeEventListener("resize", state.resizeHandler);
     cancelOwnPairing(state);
@@ -421,6 +487,54 @@ export function closeWelcome(): void {
   wiz = undefined;
   overlay.hidden = true;
   overlay.classList.remove("wz-finale", "wz-reveal", "wz-leaving");
+  setBackgroundInert(false);
+  if (state !== undefined) handOffIfRequiredMissing(state.bridge, state.queue);
+}
+
+/** A first run that ends with no agent must not end in an app that cannot
+ *  start a session: if the one required tool is still missing, and not being
+ *  installed, the older prerequisites screen takes over. */
+function handOffIfRequiredMissing(bridge: WelcomeBridge, queue: InstallQueue): void {
+  void (async () => {
+    try {
+      const statuses = await bridge.checkPrerequisites();
+      const stranded = statuses.some((status) => {
+        if (!isRequired(status.id) || status.installed) return false;
+        const queued = queue.stateOf(status.id);
+        return queued !== "queued" && queued !== "running";
+      });
+      if (stranded) await openSetupIfNeeded(bridge, false);
+    } catch {
+      // A check that cannot run leaves the launch as it is.
+    }
+  })();
+}
+
+let inerted: Element[] = [];
+
+/** While the wizard is open the app underneath is out of the tab order and
+ *  out of reach of Enter: `aria-modal` alone does not do that. */
+function setBackgroundInert(on: boolean): void {
+  for (const element of inerted) element.removeAttribute("inert");
+  inerted = [];
+  if (!on) return;
+  const overlay = byId("welcome-overlay");
+  if (overlay === null) return;
+  const keep = new Set<Element>([overlay]);
+  const confirm = byId("remote-confirm");
+  if (confirm !== null) keep.add(confirm);
+  // Every sibling along the way up to <body>, so the overlay itself stays live.
+  for (let node: Element | null = overlay; node !== null && node !== document.body; ) {
+    const parent: Element | null = node.parentElement;
+    if (parent === null) break;
+    for (const sibling of [...parent.children]) {
+      if (sibling === node || keep.has(sibling) || /^(SCRIPT|STYLE)$/.test(sibling.tagName))
+        continue;
+      sibling.setAttribute("inert", "");
+      inerted.push(sibling);
+    }
+    node = parent;
+  }
 }
 
 // ------------------------------------------------------------- text & shell
@@ -445,7 +559,12 @@ function setHeading(element: HTMLElement, text: string, split = false): void {
   for (const run of emphasisRuns(text)) {
     const parent = run.em ? h("span", "wz-grad") : element;
     if (split) {
-      for (const char of [...run.text]) parent.append(h("span", "wz-ch", char));
+      // A space is a no-break space: an inline-block holding only a
+      // collapsible space has no width, and "Hello, I'm Jarvis." would
+      // read "Hello,I'mJarvis.".
+      for (const char of [...run.text]) {
+        parent.append(h("span", "wz-ch", char === " " ? "\u00A0" : char));
+      }
     } else {
       parent.append(document.createTextNode(run.text));
     }
@@ -453,12 +572,25 @@ function setHeading(element: HTMLElement, text: string, split = false): void {
   }
 }
 
+/** The key caps for the hotkeys main really registered; undefined when none are. */
+function voiceCaps(): { start: string; stop: string } | undefined {
+  return hotkeyCaps(registeredVoiceHotkeys(), hostPlatform());
+}
+
 function setVoiceLead(): void {
   const lead = need("wz-voice-lead");
-  const text = T("voiceLead");
-  const [before = "", after = ""] = text.split("{key}");
-  const cap = h("span", "wz-kbd", formatHotkey(voiceHotkeyAccelerator(), hostPlatform()));
-  lead.replaceChildren(document.createTextNode(before), cap, document.createTextNode(after));
+  const caps = voiceCaps();
+  if (caps === undefined) {
+    lead.textContent = T("voiceLeadNoKey");
+    return;
+  }
+  const nodes: Node[] = [];
+  for (const part of T("voiceLead").split(/(\{key\}|\{stop\})/)) {
+    if (part === "{key}") nodes.push(h("span", "wz-kbd", caps.start));
+    else if (part === "{stop}") nodes.push(h("span", "wz-kbd", caps.stop));
+    else if (part !== "") nodes.push(document.createTextNode(part));
+  }
+  lead.replaceChildren(...nodes);
 }
 
 function buildSegments(): void {
@@ -528,6 +660,8 @@ function show(step: StepId, first = false): void {
   need("wz-skip").classList.toggle("wz-invisible", !isSkippable(step));
   renderPrimary();
   enterStep(step);
+  // Enter always means Next, whichever button brought us here.
+  if (!first) (need("wz-next") as HTMLButtonElement).focus();
 }
 
 function renderPrimary(): void {
@@ -678,11 +812,28 @@ function enterStep(step: StepId): void {
   if (state === undefined) return;
   if (step === "welcome") typeHello();
   if (step === "agents") {
-    void refreshStatuses().then(() => renderCurrent());
+    void refreshStatuses().then(() => {
+      if (wiz !== state) return;
+      // Nothing can start a session without Claude Code: begin installing it
+      // now rather than waiting to be asked, once.
+      const agent = state.statuses.find((status) => status.id === "agent");
+      if (
+        agent !== undefined &&
+        !agent.installed &&
+        agent.installable &&
+        state.queue.stateOf("agent") === undefined
+      ) {
+        state.queue.enqueue(["agent"]);
+      }
+      renderCurrent();
+    });
     renderAgents();
   }
   if (step === "voice") {
     state.voiceVisited = true;
+    // Downloads start on entry, so the samples can become playable while the
+    // user is still here. Only what is missing is queued, so reopening the
+    // wizard from Settings starts nothing that is already installed.
     void refreshStatuses().then(() => {
       if (wiz !== state) return;
       state.queue.enqueue(voiceInstallIds(state.voice, state.statuses));
@@ -690,6 +841,8 @@ function enterStep(step: StepId): void {
     });
     renderVoices();
     renderMicMessage();
+    // Look again on every entry: a voice may have finished since the last visit.
+    state.voices = undefined;
     void loadVoices();
   }
   if (step === "projects") void loadProjects();
@@ -745,6 +898,7 @@ function onQueue(snapshot: QueueSnapshot): void {
   bg.classList.toggle("wz-bg--on", snapshot.items.length > 0);
   bg.classList.toggle("wz-bg--bad", summary.state === "failed");
   need("wz-bgtext").textContent = summary.text;
+  bg.title = summary.detail === undefined ? "" : `${summary.text}: ${summary.detail}`;
   const indeterminate = summary.state === "running" && summary.percent === undefined;
   bar.classList.toggle("wz-bar--indeterminate", indeterminate);
   fill.style.width = indeterminate
@@ -763,10 +917,19 @@ function onQueue(snapshot: QueueSnapshot): void {
   const finished = snapshot.items.filter(
     (item) => item.state === "done" || item.state === "failed",
   ).length;
+  // Progress ticks only move the footer and the status bar, above. The steps
+  // are redrawn when an item's *state* changes: rebuilding their rows on every
+  // percentage would drop a click that straddles the rebuild.
+  const signature = snapshot.items.map((item) => `${item.id}:${item.state}`).join("|");
   if (finished !== state.finished) {
     state.finished = finished;
+    state.queueSig = signature;
+    // A voice that has just finished is playable now.
+    state.voices = undefined;
+    if (state.step === "voice") void loadVoices();
     void refreshStatuses().then(() => renderCurrent());
-  } else {
+  } else if (signature !== state.queueSig) {
+    state.queueSig = signature;
     renderCurrent();
   }
 }
@@ -818,9 +981,12 @@ function renderAgents(): void {
     if (rowState === undefined || rowState === "installing") {
       control.classList.add("wz-state--scan");
       control.append(h("i", "wz-spin"));
-    } else if (rowState === "ready" || rowState === "unregistered") {
+    } else if (rowState === "ready") {
       control.classList.add("wz-state--ok");
-      control.append(tick(), document.createTextNode(rowState === "ready" ? T("agentReady") : ""));
+      control.append(tick(), document.createTextNode(T("agentReady")));
+    } else if (rowState === "unregistered") {
+      // Installed, not usable yet: neutral, no tick.
+      control.append(document.createTextNode(T("toolInstalled")));
     } else if (rowState === "installable") {
       const button = h("button", "wz-pill", T("agentInstall"));
       button.type = "button";
@@ -844,15 +1010,6 @@ function renderAgents(): void {
 
 // ------------------------------------------------------------------ voice
 
-function speechReady(): boolean {
-  const state = wiz;
-  if (state === undefined) return false;
-  const have = (id: PrerequisiteId): boolean =>
-    state.statuses.find((status) => status.id === id)?.installed === true ||
-    state.queue.stateOf(id) === "done";
-  return have("whisper") && have("piper") && have("ffmpeg");
-}
-
 function renderMicMessage(): void {
   const state = wiz;
   if (state === undefined) return;
@@ -868,13 +1025,45 @@ function renderMicMessage(): void {
           ? T("micDenied")
           : T("micIdle"),
   );
-  const key = formatHotkey(voiceHotkeyAccelerator(), hostPlatform());
-  const second = h(
-    "div",
-    "wz-q",
-    speechReady() ? T("speechReady").replace("{key}", key) : T("speechWaiting"),
-  );
-  heard.replaceChildren(first, second);
+  const lines: HTMLElement[] = [first];
+  const caps = voiceCaps();
+  const speech = speechState(state.statuses, queueStates());
+  const name = (id: PrerequisiteId): string => MESSAGES.prerequisiteName(id, PRIMARY_LANGUAGE);
+  const retryButton = (id: PrerequisiteId): HTMLButtonElement => {
+    const button = h("button", "wz-pill", T("retry"));
+    button.type = "button";
+    button.addEventListener("click", () => state.queue.enqueue([id]));
+    return button;
+  };
+  if (!state.statusesLoaded || speech.state === "pending" || speech.state === "later") {
+    lines.push(h("div", "wz-q", T("speechWaiting")));
+  } else if (speech.state === "ready") {
+    lines.push(
+      h(
+        "div",
+        "wz-q",
+        caps === undefined
+          ? T("speechReadyNoKey")
+          : T("speechReady", { key: caps.start, stop: caps.stop }),
+      ),
+    );
+  } else if (speech.state === "failed") {
+    const line = h("div", "wz-q", T("speechFailed", { name: name(speech.id) }));
+    line.append(retryButton(speech.id));
+    lines.push(line);
+  } else {
+    // Not Jarvis's to install: say so, and show what Settings → Tools shows.
+    lines.push(h("div", "wz-q", T("speechManual", { name: name(speech.id) })));
+    if (speech.manual !== undefined) lines.push(h("div", "wz-fine", speech.manual));
+  }
+  // The voice engine and voices fail on their own, apart from recognition.
+  const engine = voiceEngineFailed(queueStates());
+  if (engine !== undefined) {
+    const line = h("div", "wz-q wz-q--bad", T("speechFailed", { name: name(engine) }));
+    line.append(retryButton(engine));
+    lines.push(line);
+  }
+  heard.replaceChildren(...lines);
 }
 
 /** The mic button: a real microphone check. Nothing here claims speech works —
@@ -883,13 +1072,25 @@ function renderMicMessage(): void {
  *  about whether speech itself has finished installing. */
 async function tryMic(): Promise<void> {
   const state = wiz;
-  if (state === undefined || state.mic !== undefined) return;
+  if (state === undefined || state.mic !== undefined || state.micPending) return;
+  state.micPending = true;
   state.micMessage = "listening";
   renderMicMessage();
+  // The user may leave the step, or close the wizard, while either await is open.
+  const stillHere = (): boolean => wiz === state && state.step === "voice" && !state.closing;
   try {
     const armed = await state.bridge.chatArmClip({ audio: true, video: false });
+    if (!stillHere()) {
+      state.micPending = false;
+      return;
+    }
     if (!armed) throw new Error("not armed");
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    if (!stillHere()) {
+      for (const track of stream.getTracks()) track.stop();
+      state.micPending = false;
+      return;
+    }
     const AudioCtx =
       globalThis.AudioContext ??
       (globalThis as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
@@ -925,8 +1126,10 @@ async function tryMic(): Promise<void> {
       if (wiz === state) renderMicMessage();
     };
     state.mic = { stop };
+    state.micPending = false;
     state.timers.push(setTimeout(stop, 6000));
   } catch {
+    state.micPending = false;
     state.mic = undefined;
     state.micMessage = "denied";
     renderMicMessage();
@@ -972,7 +1175,7 @@ function renderVoices(): void {
       h("span", undefined, T(language === "en" ? "voiceEnSub" : "voiceArSub")),
     );
     card.append(play, meta);
-    card.addEventListener("click", () => {
+    makeCheckbox(card, `voice-${language}`, state.voice[language], () => {
       state.voice[language] = !state.voice[language];
       if (state.voice[language]) {
         state.queue.enqueue(voiceInstallIds(state.voice, state.statuses));
@@ -981,7 +1184,7 @@ function renderVoices(): void {
     });
     cards.push(card);
   }
-  need("wz-voices").replaceChildren(...cards);
+  rebuild(need("wz-voices"), cards);
   renderMicMessage();
 }
 
@@ -1044,7 +1247,7 @@ function renderProjects(scanning = false): void {
     for (const row of state.rows) children.push(projectRowElement(row));
   }
   if (state.projectError !== undefined) children.push(h("div", "wz-error", state.projectError));
-  panel.replaceChildren(...children);
+  rebuild(panel, children);
   renderPrimary();
 }
 
@@ -1072,7 +1275,7 @@ function projectRowElement(row: ProjectRow): HTMLElement {
     element.append(added);
   } else {
     element.dataset["pick"] = "1";
-    element.addEventListener("click", () => {
+    makeCheckbox(element, `project-${row.path}`, on, () => {
       if (state.picked.has(row.path)) state.picked.delete(row.path);
       else state.picked.add(row.path);
       state.projectError = undefined;
@@ -1182,7 +1385,7 @@ function renderTools(): void {
     } else if (toolStatus === "installable") {
       row.dataset["tg"] = "1";
       row.append(toggle(false, state.tools.has(tool.id)));
-      row.addEventListener("click", () => {
+      makeCheckbox(row, `tool-${tool.id}`, state.tools.has(tool.id), () => {
         state.toolsTouched = true;
         if (state.tools.has(tool.id)) state.tools.delete(tool.id);
         else state.tools.add(tool.id);
@@ -1199,7 +1402,7 @@ function renderTools(): void {
     }
     rows.push(row);
   }
-  need("wz-tools").replaceChildren(...rows);
+  rebuild(need("wz-tools"), rows);
 }
 
 // ----------------------------------------------------------------- people
@@ -1240,9 +1443,16 @@ function renderPeople(): void {
     const copy = h("button", "wz-pill", state.codeCopied ? T("peopleCopied") : T("peopleCopy"));
     copy.type = "button";
     copy.addEventListener("click", () => {
-      void navigator.clipboard?.writeText(status.userCode);
-      state.codeCopied = true;
-      renderPeople();
+      // "Copied" only once the clipboard said so; a refused write says nothing.
+      const write = navigator.clipboard?.writeText(status.userCode);
+      if (write === undefined) return;
+      void write.then(
+        () => {
+          state.codeCopied = true;
+          if (wiz === state) renderPeople();
+        },
+        () => undefined,
+      );
     });
     const open = h("button", "wz-gh", T("peopleOpenGithub"));
     open.type = "button";
@@ -1495,7 +1705,9 @@ function renderChips(): void {
         ? (state.collab.name ?? `@${state.collab.login}`)
         : undefined,
     phoneReady: (latestRemoteStatus()?.devices.length ?? 0) > 0,
+    registered: state.registered,
   });
+  const details = new Map(state.queue.snapshot().items.map((item) => [item.id, item.detail]));
   const labels: Record<string, WelcomeKey> = {
     claude: "chipClaude",
     codex: "chipCodex",
@@ -1519,18 +1731,33 @@ function renderChips(): void {
     if (chip.key === "people" && chip.detail !== undefined) label = `${label} · ${chip.detail}`;
     if (chip.state === "done") element.append(document.createTextNode(`✓ ${label}`));
     else if (chip.state === "later")
-      element.append(document.createTextNode(`${label} · ${T("chipLater")}`));
+      element.append(
+        document.createTextNode(
+          `${label} · ${T(chip.addInSettings === true ? "chipAddInSettings" : "chipLater")}`,
+        ),
+      );
     else if (chip.state === "pending")
       element.append(document.createTextNode(`${label} · ${T("chipInstalling")}`));
     else {
-      element.append(document.createTextNode(label));
-      const retry = h("button", undefined, T("retry"));
-      retry.type = "button";
+      element.append(
+        document.createTextNode(
+          chip.missing === true ? `${label} · ${T("agentNotInstalled")}` : label,
+        ),
+      );
       const id = chip.retry;
-      retry.addEventListener("click", () => {
-        if (id !== undefined) state.queue.retry(id);
-      });
-      element.append(retry);
+      if (id !== undefined) {
+        const why = details.get(id);
+        if (why !== undefined) element.title = why.slice(0, 300);
+        const retry = h(
+          "button",
+          undefined,
+          T(state.queue.stateOf(id) === "failed" ? "retry" : "agentInstall"),
+        );
+        retry.type = "button";
+        // enqueue covers both: a failed item runs again, a never-asked one starts.
+        retry.addEventListener("click", () => state.queue.enqueue([id]));
+        element.append(retry);
+      }
     }
     return element;
   });

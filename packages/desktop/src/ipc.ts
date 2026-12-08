@@ -255,7 +255,7 @@ export type IpcChannels = {
   "voice:notice": VoiceNotice;
   /** Which voice hotkeys are actually live, sent once at startup and only
    *  when they are not the default pair — see src/hotkeys.ts. */
-  "voice:hotkeys": { start: string; stop: string };
+  "voice:hotkeys": { start: string; stop: string } | null;
   "git:counts": SessionChanges[];
   "providers:update": ProviderStatus[];
   "session:output": SessionOutput;
@@ -636,7 +636,7 @@ export type RendererApi = {
   installPrerequisite(id: string): Promise<{ ok: boolean; detail?: string }>;
   /** Git repositories one level inside ~/projects, ~/code and the like, for the welcome screen. Desktop only. */
   scanProjects(): Promise<ProjectScan>;
-  onInstallOutput(cb: (chunk: string) => void): void;
+  onInstallOutput(cb: (output: { id: string; chunk: string }) => void): void;
   send(text: string, language: "ar" | "en"): Promise<void>;
   /** Confirms the brain's pending action `id` (a turn's `confirm`). Desktop-only. */
   brainConfirm(id: string, language: "ar" | "en"): Promise<void>;
@@ -661,8 +661,9 @@ export type RendererApi = {
   // nothing" — shown briefly in the voice-state element, never added to
   // the conversation as a hollow turn.
   onNotice(cb: (notice: VoiceNotice) => void): void;
-  /** Which voice hotkeys main registered, when they are not the default pair. */
-  onVoiceHotkeys(cb: (hotkeys: { start: string; stop: string }) => void): void;
+  /** Which voice hotkeys main registered, when they are not the default pair;
+   *  null when none could be registered. */
+  onVoiceHotkeys(cb: (hotkeys: { start: string; stop: string } | null) => void): void;
   // Session history is pulled on demand (when the history panel opens),
   // not pushed like sessions:update — there is no live subscriber to keep
   // in sync, only a snapshot to render once.
@@ -1899,8 +1900,12 @@ export type SetupHandlerDeps = {
   home: string;
   fileExists: (path: string) => boolean;
   installDeps: (onOutput: (chunk: string) => void) => InstallDeps;
-  onOutput: (chunk: string) => void;
+  /** Install output, tagged with the prerequisite that is being installed. */
+  onOutput: (output: SetupOutput) => void;
 };
+
+/** A chunk of install output and which prerequisite produced it. */
+export type SetupOutput = { id: string; chunk: string };
 
 export function createSetupHandlers(deps: SetupHandlerDeps): SetupHandlers {
   const check = async (): Promise<PrerequisiteStatus[]> =>
@@ -1912,23 +1917,42 @@ export function createSetupHandlers(deps: SetupHandlerDeps): SetupHandlers {
       fileExists: deps.fileExists,
     });
 
+  // One install at a time, app-wide. The first-run wizard's queue and the
+  // Settings → Tools screen both land here, and two package managers running
+  // at once (a second `brew install` refuses on the first one's lock) would
+  // fail one of them for no fault of the user's. Callers wait their turn in
+  // the order they asked.
+  let tail: Promise<unknown> = Promise.resolve();
+
+  async function installOne(id: unknown): Promise<{ ok: boolean; detail?: string }> {
+    const statuses = await check();
+    const status = statuses.find((candidate) => candidate.id === id);
+    // Asked for again while waiting behind the same install: it is there now.
+    if (status?.installed === true) return { ok: true };
+    // Refused rather than attempted for anything the check did not mark
+    // installable — a manual step, an already-installed tool, or an id the
+    // renderer made up. The renderer is not trusted to have read its own
+    // checkboxes correctly.
+    if (status === undefined || !status.installable) {
+      return { ok: false, detail: "not installable" };
+    }
+
+    const step = installFor(status.id, deps.platform, deps.arch);
+    if (step === undefined) return { ok: false, detail: "no install for this platform" };
+
+    const tag = status.id;
+    return runInstall(
+      step,
+      deps.installDeps((chunk) => deps.onOutput({ id: tag, chunk })),
+    );
+  }
+
   return {
     check,
-    async install(id) {
-      const statuses = await check();
-      const status = statuses.find((candidate) => candidate.id === id);
-      // Refused rather than attempted for anything the check did not mark
-      // installable — a manual step, an already-installed tool, or an id the
-      // renderer made up. The renderer is not trusted to have read its own
-      // checkboxes correctly.
-      if (status === undefined || !status.installable) {
-        return { ok: false, detail: "not installable" };
-      }
-
-      const step = installFor(status.id, deps.platform, deps.arch);
-      if (step === undefined) return { ok: false, detail: "no install for this platform" };
-
-      return runInstall(step, deps.installDeps(deps.onOutput));
+    install(id) {
+      const run = tail.then(() => installOne(id));
+      tail = run.catch(() => undefined);
+      return run;
     },
   };
 }

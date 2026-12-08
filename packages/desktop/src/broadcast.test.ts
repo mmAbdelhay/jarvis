@@ -50,9 +50,9 @@ describe("createBroadcaster", () => {
     const seen: string[] = [];
     broadcast.addSink((channel) => seen.push(channel));
 
-    broadcast.local("setup:output", "installing…");
+    broadcast.local("setup:output", { id: "ffmpeg", chunk: "installing…" });
 
-    expect(toRenderer).toHaveBeenCalledWith("setup:output", "installing…");
+    expect(toRenderer).toHaveBeenCalledWith("setup:output", { id: "ffmpeg", chunk: "installing…" });
     expect(seen).toEqual([]);
   });
 

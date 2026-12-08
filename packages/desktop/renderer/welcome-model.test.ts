@@ -7,6 +7,7 @@ import {
   emphasisRuns,
   fieldLayout,
   foundHeader,
+  hotkeyCaps,
   formatHotkey,
   initialToolSelection,
   InstallQueue,
@@ -23,6 +24,8 @@ import {
   projectRows,
   relativeAge,
   shouldShowWelcome,
+  speechState,
+  voiceEngineFailed,
   STEP_IDS,
   toolInstallIds,
   toolState,
@@ -149,10 +152,15 @@ describe("fieldLayout", () => {
     const welcome = fieldLayout("welcome", 1120, 740);
     expect(welcome.scale).toBeCloseTo(1, 5);
     expect(welcome.cxFraction).toBe(0.5);
-    // The prototype put the sphere at 260 and the text at 400.
-    expect(welcome.cy).toBeGreaterThan(230);
-    expect(welcome.cy).toBeLessThan(290);
-    expect(welcome.contentTop - welcome.cy).toBeCloseTo(140, 0);
+    // The prototype's coordinates are relative to its stage, which starts 40px
+    // down the window: sphere at 220 and text at 400 in the stage are 260 and
+    // 440 from the window's top.
+    expect(welcome.cy).toBeCloseTo(260, 5);
+    expect(welcome.contentTop).toBeCloseTo(440, 5);
+    // The other centred steps: shape at 135 / text at 280 in the stage.
+    const voice = fieldLayout("people", 1120, 740);
+    expect(voice.cy).toBeCloseTo(175, 5);
+    expect(voice.contentTop).toBeCloseTo(320, 5);
     const split = fieldLayout("agents", 1120, 740);
     expect(split.cxFraction).toBe(0.3);
     expect(split.scale).toBeCloseTo(0.9, 5);
@@ -310,6 +318,19 @@ describe("voice", () => {
   ];
   it("queues only what is missing and installable, for the chosen voices", () => {
     expect(voiceInstallIds({ en: true, ar: true }, statuses)).toEqual(["whisper", "voice-en"]);
+    // ffmpeg rides along wherever Jarvis can install it, since dictation needs it.
+    expect(
+      voiceInstallIds({ en: false, ar: false }, [
+        status("whisper", false),
+        status("ffmpeg", false),
+      ]),
+    ).toEqual(["whisper", "ffmpeg"]);
+    expect(
+      voiceInstallIds({ en: false, ar: false }, [
+        status("whisper", false),
+        status("ffmpeg", false, false),
+      ]),
+    ).toEqual(["whisper"]);
     expect(voiceInstallIds({ en: false, ar: false }, statuses)).toEqual(["whisper"]);
   });
 
@@ -318,6 +339,72 @@ describe("voice", () => {
     expect(formatHotkey("Alt+Shift+Space", "darwin")).toBe("⌥⇧ Space");
     expect(formatHotkey("Alt+Space", "linux")).toBe("Alt+Space");
     expect(formatHotkey("Ctrl+Shift+Space", "win32")).toBe("Ctrl+Shift+Space");
+  });
+
+  it("names the hotkeys that are really registered, start and stop, or none", () => {
+    expect(hotkeyCaps({ start: "Alt+Space", stop: "Alt+Shift+Space" }, "darwin")).toEqual({
+      start: "⌥ Space",
+      stop: "⌥⇧ Space",
+    });
+    expect(hotkeyCaps({ start: "Ctrl+Alt+Space", stop: "Ctrl+Alt+Shift+Space" }, "win32")).toEqual({
+      start: "Ctrl+Alt+Space",
+      stop: "Ctrl+Alt+Shift+Space",
+    });
+    expect(hotkeyCaps(undefined, "linux")).toBeUndefined();
+  });
+
+  describe("speechState", () => {
+    const none = new Map<PrerequisiteId, InstallState>();
+    it("is ready only when whisper and ffmpeg are both there", () => {
+      expect(speechState([status("whisper", true), status("ffmpeg", true)], none)).toEqual({
+        state: "ready",
+      });
+      expect(
+        speechState(
+          [status("whisper", false), status("ffmpeg", false)],
+          new Map([
+            ["whisper", "done"],
+            ["ffmpeg", "done"],
+          ]),
+        ),
+      ).toEqual({ state: "ready" });
+    });
+    it("lets a failure beat a manual step beat pending beat later", () => {
+      const statuses = [status("whisper", false), status("ffmpeg", false)];
+      expect(speechState(statuses, new Map([["whisper", "running"]]))).toEqual({
+        state: "pending",
+      });
+      expect(
+        speechState(
+          statuses,
+          new Map([
+            ["whisper", "running"],
+            ["ffmpeg", "failed"],
+          ]),
+        ),
+      ).toEqual({
+        state: "failed",
+        id: "ffmpeg",
+      });
+      expect(speechState(statuses, none)).toMatchObject({ state: "later" });
+    });
+    it("says so when a piece is not Jarvis's to install, with the line Settings shows", () => {
+      const statuses: PrerequisiteStatus[] = [
+        { id: "whisper", installed: false, installable: false, manual: "sudo apt install whisper" },
+        status("ffmpeg", false),
+      ];
+      expect(speechState(statuses, new Map([["ffmpeg", "running"]]))).toEqual({
+        state: "manual",
+        id: "whisper",
+        manual: "sudo apt install whisper",
+      });
+    });
+    it("does not let a piper failure pass for speech recognition working or failing", () => {
+      const ok = [status("whisper", true), status("ffmpeg", true)];
+      expect(speechState(ok, new Map([["piper", "failed"]]))).toEqual({ state: "ready" });
+      expect(voiceEngineFailed(new Map([["piper", "failed"]]))).toBe("piper");
+      expect(voiceEngineFailed(none)).toBeUndefined();
+    });
   });
 
   it("measures a mic level between 0 and 1", () => {
@@ -486,6 +573,11 @@ describe("InstallQueue", () => {
     expect(queue.snapshot().percent).toBeUndefined();
     queue.noteOutput("downloading… 42%");
     expect(queue.snapshot().percent).toBe(42);
+    // Output main tags as another prerequisite's install is not this item's progress.
+    queue.noteOutput("brew: 77%", "ffmpeg");
+    expect(queue.snapshot().percent).toBe(42);
+    queue.noteOutput("whisper: 60%", "whisper");
+    expect(queue.snapshot().percent).toBe(60);
     gate.resolve({ ok: true });
     await tick();
     expect(queue.snapshot().percent).toBeUndefined();
@@ -531,6 +623,38 @@ describe("doneChips", () => {
     expect(find(chips, "speech")).toEqual({ key: "speech", state: "failed", retry: "whisper" });
     expect(find(chips, "voiceEn")?.state).toBe("pending");
     expect(find(chips, "database")?.state).toBe("done");
+  });
+
+  it("shows a missing Claude Code in red with Install, not as a calm later", () => {
+    const missing = doneChips({ ...base, statuses: [status("agent", false)] });
+    expect(find(missing, "claude")).toEqual({ key: "claude", state: "failed", retry: "agent" });
+    const manual = doneChips({
+      ...base,
+      statuses: [{ id: "agent", installed: false, installable: false, manual: "x" }],
+    });
+    expect(find(manual, "claude")).toEqual({ key: "claude", state: "failed", missing: true });
+  });
+
+  it("does not call an installed Codex done until it is registered", () => {
+    const statuses = [...base.statuses, status("codex", true)];
+    const unregistered = doneChips({ ...base, statuses, registered: [{ command: "claude" }] });
+    expect(find(unregistered, "codex")).toEqual({
+      key: "codex",
+      state: "later",
+      addInSettings: true,
+    });
+    const registered = doneChips({
+      ...base,
+      statuses,
+      registered: [{ command: "/usr/local/bin/codex" }],
+    });
+    expect(find(registered, "codex")).toEqual({ key: "codex", state: "done" });
+  });
+
+  it("makes a voice whose engine failed to install a failure, not a tick", () => {
+    const statuses = [...base.statuses, status("voice-en", true), status("piper", false)];
+    const chips = doneChips({ ...base, statuses, queue: new Map([["piper", "failed"]]) });
+    expect(find(chips, "voiceEn")).toEqual({ key: "voiceEn", state: "failed", retry: "piper" });
   });
 
   it("lists nothing the user never asked for and never had", () => {

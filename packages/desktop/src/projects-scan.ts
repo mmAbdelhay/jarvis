@@ -10,19 +10,19 @@
 import { basename, join, resolve } from "node:path";
 
 /** Relative to the home directory, in the order they are listed. */
-export const PROJECT_ROOTS: readonly string[] = [
-  "projects",
-  "code",
-  "dev",
-  "src",
-  "Developer",
-  "Documents/GitHub",
-];
+export const PROJECT_ROOTS: readonly string[] = ["projects", "code", "dev", "src", "Developer"];
+// Not ~/Documents/GitHub: reading anything under Documents raises macOS's
+// "access your Documents folder" prompt in the middle of the wizard. Someone
+// who keeps their checkouts there picks the folder in the dialog instead.
 
 /** Entries read per folder, so a folder of ten thousand checkouts costs a bounded scan. */
 export const MAX_ENTRIES_PER_ROOT = 300;
 /** Repositories returned in all. */
 export const MAX_PROJECTS = 200;
+/** How long the whole scan may take before it returns what it has. A symlinked
+ *  checkout on a network mount that has gone away would otherwise hold the
+ *  step on "Looking for projects…" for ever. */
+export const SCAN_TIMEOUT_MS = 4000;
 
 export type ScannedProject = {
   /** The folder's own name. */
@@ -39,12 +39,21 @@ export type ProjectScan = {
   roots: string[];
   /** Newest first. */
   projects: ScannedProject[];
+  /** The scan ran out of time and these are the ones found by then. */
+  partial?: true;
 };
 
 export type ScanDeps = {
   home: string;
   /** Undefined when the folder does not exist or cannot be read. */
-  readDir(path: string): Promise<{ name: string; isDirectory: boolean }[] | undefined>;
+  readDir(
+    path: string,
+  ): Promise<{ name: string; isDirectory: boolean; isSymlink?: boolean }[] | undefined>;
+  /** Whether a symlink resolves to a folder. Asked only after the per-folder
+   *  cap, so a folder of links costs a bounded number of stats. */
+  linkIsDirectory?(path: string): Promise<boolean>;
+  /** Overrides SCAN_TIMEOUT_MS. */
+  timeoutMs?: number;
   /** Undefined when missing, unreadable or not a file. Callers only read small files. */
   readText(path: string): Promise<string | undefined>;
   mtimeMs(path: string): Promise<number | undefined>;
@@ -97,23 +106,50 @@ async function inspect(repo: string, deps: ScanDeps): Promise<ScannedProject | u
 export async function scanProjects(deps: ScanDeps): Promise<ProjectScan> {
   const roots: string[] = [];
   const found = new Map<string, ScannedProject>();
-  for (const relative of PROJECT_ROOTS) {
-    const root = join(deps.home, relative);
-    const entries = await deps.readDir(root);
-    if (entries === undefined) continue;
-    roots.push(`~/${relative}`);
-    const folders = entries
-      .filter((entry) => entry.isDirectory && !entry.name.startsWith("."))
-      .slice(0, MAX_ENTRIES_PER_ROOT);
-    const inspected = await Promise.all(
-      folders.map((entry) => inspect(join(root, entry.name), deps)),
-    );
-    for (const project of inspected) {
-      if (project !== undefined && !found.has(project.path)) found.set(project.path, project);
+
+  const work = async (): Promise<void> => {
+    for (const relative of PROJECT_ROOTS) {
+      const root = join(deps.home, relative);
+      const entries = await deps.readDir(root);
+      if (entries === undefined) continue;
+      roots.push(`~/${relative}`);
+      // Cap first, then resolve symlinks: the stats are what a dead mount hangs on.
+      const candidates = entries
+        .filter(
+          (entry) => (entry.isDirectory || entry.isSymlink === true) && !entry.name.startsWith("."),
+        )
+        .slice(0, MAX_ENTRIES_PER_ROOT);
+      const folders: string[] = [];
+      for (const entry of candidates) {
+        if (entry.isDirectory) folders.push(entry.name);
+      }
+      const links = candidates.filter((entry) => !entry.isDirectory);
+      const resolved = await Promise.all(
+        links.map(async (entry) =>
+          deps.linkIsDirectory !== undefined && (await deps.linkIsDirectory(join(root, entry.name)))
+            ? entry.name
+            : undefined,
+        ),
+      );
+      for (const name of resolved) if (name !== undefined) folders.push(name);
+      const inspected = await Promise.all(folders.map((name) => inspect(join(root, name), deps)));
+      for (const project of inspected) {
+        if (project !== undefined && !found.has(project.path)) found.set(project.path, project);
+      }
     }
-  }
+  };
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const outcome = await Promise.race([
+    work().then(() => "done" as const),
+    new Promise<"late">((resolveLate) => {
+      timer = setTimeout(() => resolveLate("late"), deps.timeoutMs ?? SCAN_TIMEOUT_MS);
+    }),
+  ]);
+  if (timer !== undefined) clearTimeout(timer);
+
   const projects = [...found.values()]
     .sort((a, b) => b.modifiedMs - a.modifiedMs || a.name.localeCompare(b.name))
     .slice(0, MAX_PROJECTS);
-  return { roots, projects };
+  return { roots: [...roots], projects, ...(outcome === "late" ? { partial: true as const } : {}) };
 }

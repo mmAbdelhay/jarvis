@@ -13,7 +13,7 @@ import { InstallQueue, type QueueSnapshot } from "./welcome-model.js";
 
 export type InstallerBridge = {
   installPrerequisite(id: string): Promise<{ ok: boolean; detail?: string }>;
-  onInstallOutput(cb: (chunk: string) => void): void;
+  onInstallOutput(cb: (output: { id: string; chunk: string }) => void): void;
 };
 
 let queue: InstallQueue | undefined;
@@ -24,8 +24,9 @@ export function startInstaller(bridge: InstallerBridge): InstallQueue {
   if (queue !== undefined) return queue;
   const created = new InstallQueue((id) => bridge.installPrerequisite(id));
   queue = created;
-  // The stream carries no id; the queue attributes it to what is running.
-  bridge.onInstallOutput((chunk) => created.noteOutput(chunk));
+  // Output is tagged with what main is installing, which may be another
+  // screen's install: the queue only reads its own item's.
+  bridge.onInstallOutput((output) => created.noteOutput(output.chunk, output.id));
   created.subscribe(renderInstallStatus);
   document.getElementById("install-status")?.addEventListener("click", () => {
     for (const item of created.snapshot().items) {
@@ -44,6 +45,8 @@ export function installSummary(snapshot: QueueSnapshot): {
   text: string;
   state: "idle" | "running" | "failed";
   percent: number | undefined;
+  /** Why the last failure failed, when the installer said. */
+  detail?: string;
 } {
   const language = PRIMARY_LANGUAGE;
   if (snapshot.active && snapshot.current !== undefined) {
@@ -63,6 +66,7 @@ export function installSummary(snapshot: QueueSnapshot): {
     return {
       state: "failed",
       percent: undefined,
+      ...(last?.detail === undefined ? {} : { detail: last.detail.slice(0, 300) }),
       text: MESSAGES.welcomeText("installFailedItem", language, {
         name: MESSAGES.prerequisiteName((last?.id ?? "agent") as PrerequisiteId, language),
       }),
@@ -87,7 +91,7 @@ export function renderInstallStatus(snapshot: QueueSnapshot): void {
   const visible = summary.state !== "idle";
   item.classList.toggle("install-status--on", visible);
   item.classList.toggle("install-status--bad", summary.state === "failed");
-  item.title = summary.text;
+  item.title = summary.detail === undefined ? summary.text : `${summary.text}: ${summary.detail}`;
   if (text !== null) text.textContent = summary.text;
   if (percent !== null)
     percent.textContent = summary.percent === undefined ? "" : `${summary.percent}%`;

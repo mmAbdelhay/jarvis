@@ -1093,23 +1093,21 @@ app.whenReady().then(async () => {
           readDir: async (path) => {
             try {
               const entries = await readdir(path, { withFileTypes: true });
-              // A symlinked checkout counts as a folder; stat resolves it.
-              return await Promise.all(
-                entries.map(async (entry) => ({
-                  name: entry.name,
-                  isDirectory:
-                    entry.isDirectory() ||
-                    (entry.isSymbolicLink() &&
-                      (await stat(join(path, entry.name)).then(
-                        (s) => s.isDirectory(),
-                        () => false,
-                      ))),
-                })),
-              );
+              return entries.map((entry) => ({
+                name: entry.name,
+                isDirectory: entry.isDirectory(),
+                isSymlink: entry.isSymbolicLink(),
+              }));
             } catch {
               return undefined;
             }
           },
+          // A symlinked checkout counts as a folder; stat resolves it.
+          linkIsDirectory: async (path) =>
+            stat(path).then(
+              (s) => s.isDirectory(),
+              () => false,
+            ),
           readText: async (path) => {
             try {
               const text = await readFile(path, "utf8");
@@ -1235,8 +1233,10 @@ app.whenReady().then(async () => {
         });
       }
     }
-    if (hotkeys.active !== undefined && hotkeys.active !== PRIMARY_HOTKEYS) {
-      client.broadcast("voice:hotkeys", hotkeys.active);
+    // The default pair is what every renderer assumes; anything else — the
+    // Windows fallback, or nothing registered at all (null) — is said out loud.
+    if (hotkeys.active !== PRIMARY_HOTKEYS) {
+      client.broadcast("voice:hotkeys", hotkeys.active ?? null);
     }
 
     await client.announceStartup();

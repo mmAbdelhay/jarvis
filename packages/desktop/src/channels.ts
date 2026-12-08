@@ -28,7 +28,7 @@ import type { UpdateState } from "./updater.js";
  * the interval wiring deserve real adapter types too.
  */
 export type PushChannels = IpcChannels & {
-  "setup:output": string;
+  "setup:output": { id: string; chunk: string };
   "docker:log": { tabId: string; chunk: string };
   "workspace:devtoolsDockChosen": DevToolsDock;
   "workspace:devtoolsClosed": string;

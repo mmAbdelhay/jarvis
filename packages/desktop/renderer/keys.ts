@@ -284,17 +284,19 @@ export function matchChord(
  * exists to prevent, so main's answer wins over the table.
  */
 let liveVoiceHotkeys: { start: string; stop: string } | undefined;
+/** Main tried and registered nothing (a Wayland session, or every pair taken). */
+let noVoiceHotkeys = false;
 
-export function setVoiceHotkeys(hotkeys: { start: string; stop: string }): void {
-  liveVoiceHotkeys = hotkeys;
+export function setVoiceHotkeys(hotkeys: { start: string; stop: string } | null): void {
+  noVoiceHotkeys = hotkeys === null;
+  liveVoiceHotkeys = hotkeys ?? undefined;
 }
 
-/** The accelerator the voice hotkey really is: the pair main registered when
- *  it is not the default one, else the default. For a label that must name a
- *  key that works (the welcome screen), formatted for the platform by the
- *  caller. */
-export function voiceHotkeyAccelerator(): string {
-  return liveVoiceHotkeys?.start ?? "Alt+Space";
+/** The pair that actually works, or undefined when nothing is registered. The
+ *  default pair until main says otherwise. */
+export function registeredVoiceHotkeys(): { start: string; stop: string } | undefined {
+  if (noVoiceHotkeys) return undefined;
+  return liveVoiceHotkeys ?? { start: "Alt+Space", stop: "Alt+Shift+Space" };
 }
 
 /** How a chord is written where a user can read it. */
