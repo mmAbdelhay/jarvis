@@ -145,16 +145,28 @@ export function WelcomeOrb(props: {
 
   useEffect(() => {
     if (!active || reduceMotion || shape !== "sphere") return;
-    const loop = Animated.loop(
+    // Resume from wherever the spin was paused, finish that lap, then
+    // restart each lap from 0. A native Animated.loop restarts every lap
+    // from the value it began at, so after a pause it would snap back
+    // once per lap; 1 and 0 are the same angle, so this reset is invisible.
+    let cancelled = false;
+    const lap = (from: number): void => {
       Animated.timing(spin, {
         toValue: 1,
-        duration: SPIN_MS,
+        duration: Math.max(1, SPIN_MS * (1 - from)),
         easing: Easing.linear,
         useNativeDriver: true,
-      }),
-    );
-    loop.start();
-    return () => loop.stop();
+      }).start(({ finished }) => {
+        if (!finished || cancelled) return;
+        spin.setValue(0);
+        lap(0);
+      });
+    };
+    spin.stopAnimation((value) => lap(value >= 1 ? 0 : value));
+    return () => {
+      cancelled = true;
+      spin.stopAnimation();
+    };
   }, [active, reduceMotion, shape, spin]);
 
   const meridianScales = useMemo(
