@@ -9653,7 +9653,7 @@ body:not(.platform-darwin) ::-webkit-scrollbar-thumb:hover { background-color: v
 /* Welcome wizard: one focus ring for every control, in the wizard's accent
    rather than the platform default (which drew yellow on macOS). */
 .welcome-overlay :focus-visible {
-  outline: 2px solid #8cbeff;
+  outline: 2px solid var(--accent-text);
   outline-offset: 2px;
 }
 .welcome-overlay .wz-btn--primary:focus-visible {
