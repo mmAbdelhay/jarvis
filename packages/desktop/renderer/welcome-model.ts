@@ -189,6 +189,25 @@ export type FieldLayout = {
   contentTop: number;
 };
 
+/** The panel's size in a window: the prototype's 1120x740, never larger than
+ *  the window minus 24px a side; below 900x600 the window minus 16px. Mirrors
+ *  `.wz-window` in styles.css, so geometry can be tested without a layout engine. */
+export function panelSize(
+  viewportWidth: number,
+  viewportHeight: number,
+): {
+  width: number;
+  height: number;
+} {
+  if (viewportWidth < 900 || viewportHeight < 600) {
+    return { width: viewportWidth - 16, height: viewportHeight - 16 };
+  }
+  return {
+    width: Math.min(1120, viewportWidth - 48),
+    height: Math.min(740, viewportHeight - 48),
+  };
+}
+
 const REFERENCE = { width: 1120, stageHeight: 740 - STAGE_TOP - FOOTER_HEIGHT };
 
 /** Where the particle shape and the content go for a step in a window of this

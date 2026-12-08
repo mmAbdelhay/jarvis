@@ -56,6 +56,38 @@ describe("welcome overlay [hidden] cascade", () => {
     expect(ruleBodyFor(".wz-stage")).toMatch(/bottom\s*:\s*92px/);
   });
 
+  it("the button reset does not outrank the component classes", () => {
+    // `.welcome-overlay button` (0,1,1) beat `.wz-btn--primary` (0,1,0) and left
+    // every control unstyled; `:where()` keeps the reset at zero specificity.
+    expect(css).toMatch(/:where\(\.welcome-overlay\)\s+button\s*\{/);
+    expect(css).not.toMatch(/^\.welcome-overlay button\s*\{/m);
+  });
+
+  it("is a centred panel the prototype's size over a dimmed, blurred app", () => {
+    const overlay = ruleBodyFor(".welcome-overlay");
+    expect(overlay).toMatch(/background\s*:\s*rgba\(5,\s*6,\s*10,\s*0\.72\)/);
+    expect(overlay).toMatch(/backdrop-filter\s*:\s*blur\(8px\)/);
+    const panel = ruleBodyFor(".wz-window");
+    expect(panel).toMatch(/width\s*:\s*min\(1120px,\s*calc\(100vw - 48px\)\)/);
+    expect(panel).toMatch(/height\s*:\s*min\(740px,\s*calc\(100vh - 48px\)\)/);
+    expect(panel).toMatch(/border-radius\s*:\s*14px/);
+    expect(panel).toMatch(/margin\s*:\s*auto/);
+    expect(css).toMatch(
+      /@media \(max-width: 899px\), \(max-height: 599px\) \{\s*\.wz-window \{[^}]*calc\(100vw - 16px\)/,
+    );
+  });
+
+  it("keeps Skip setup inside the panel, and the whole wizard inside it too", () => {
+    const start = html.indexOf('id="wz-window"');
+    const close = html.indexOf('id="wz-close"');
+    const foot = html.indexOf('id="wz-foot"');
+    expect(start).toBeGreaterThan(0);
+    expect(close).toBeGreaterThan(start);
+    expect(foot).toBeGreaterThan(close);
+    expect(ruleBodyFor(".wz-close")).toMatch(/top\s*:\s*16px/);
+    expect(ruleBodyFor(".wz-close")).toMatch(/right\s*:\s*16px/);
+  });
+
   it("turns off its motion for reduced-motion users", () => {
     const block = css.slice(
       css.indexOf("@media (prefers-reduced-motion: reduce) {\n  .welcome-overlay"),

@@ -624,10 +624,12 @@ function buildSegments(): void {
 }
 
 function stageSize(): { width: number; height: number } {
-  const overlay = need("welcome-overlay");
+  // Measured inside the panel, not the window: the panel is the prototype's
+  // 1120x740 on any screen big enough, so every position matches it.
+  const panel = need("wz-window");
   return {
-    width: overlay.clientWidth || window.innerWidth || 1120,
-    height: overlay.clientHeight || window.innerHeight || 740,
+    width: panel.clientWidth || 1120,
+    height: panel.clientHeight || 740,
   };
 }
 
@@ -1050,7 +1052,9 @@ function renderMicMessage(): void {
           ? T("micDenied")
           : T("micIdle"),
   );
-  const lines: HTMLElement[] = [first];
+  // One line beside the mic; the speech status is fine print under the cards.
+  heard.replaceChildren(first);
+  const lines: HTMLElement[] = [];
   const caps = voiceCaps();
   const speech = speechState(state.statuses, queueStates());
   const name = (id: PrerequisiteId): string => MESSAGES.prerequisiteName(id, PRIMARY_LANGUAGE);
@@ -1061,24 +1065,24 @@ function renderMicMessage(): void {
     return button;
   };
   if (!state.statusesLoaded || speech.state === "pending" || speech.state === "later") {
-    lines.push(h("div", "wz-q", T("speechWaiting")));
+    lines.push(h("div", undefined, T("speechWaiting")));
   } else if (speech.state === "ready") {
     lines.push(
       h(
         "div",
-        "wz-q",
+        undefined,
         caps === undefined
           ? T("speechReadyNoKey")
           : T("speechReady", { key: caps.start, stop: caps.stop }),
       ),
     );
   } else if (speech.state === "failed") {
-    const line = h("div", "wz-q", T("speechFailed", { name: name(speech.id) }));
+    const line = h("div", undefined, T("speechFailed", { name: name(speech.id) }));
     line.append(retryButton(speech.id));
     lines.push(line);
   } else {
     // Not Jarvis's to install: say so, and show what Settings → Tools shows.
-    lines.push(h("div", "wz-q", T("speechManual", { name: name(speech.id) })));
+    lines.push(h("div", undefined, T("speechManual", { name: name(speech.id) })));
     if (speech.manual !== undefined) lines.push(h("div", "wz-fine", speech.manual));
   }
   // The voice engine and voices fail on their own, apart from recognition.
@@ -1088,7 +1092,7 @@ function renderMicMessage(): void {
     line.append(retryButton(engine));
     lines.push(line);
   }
-  heard.replaceChildren(...lines);
+  need("wz-speech").replaceChildren(...lines);
 }
 
 /** The mic button: a real microphone check. Nothing here claims speech works —
@@ -1129,6 +1133,9 @@ async function tryMic(): Promise<void> {
     context.createMediaStreamSource(stream).connect(analyser);
     const samples = new Uint8Array(analyser.fftSize);
     const fill = need("wz-meter-fill");
+    const mic = need("wz-micbtn").closest(".wz-mic");
+    // The level meter exists only while the mic is listening.
+    mic?.classList.add("wz-mic--listening");
     let peak = 0;
     const timer = setInterval(() => {
       analyser.getByteTimeDomainData(samples);
@@ -1146,6 +1153,7 @@ async function tryMic(): Promise<void> {
       for (const track of stream.getTracks()) track.stop();
       void context.close().catch(() => undefined);
       fill.style.width = "0%";
+      mic?.classList.remove("wz-mic--listening");
       if (state.mic !== undefined) state.mic = undefined;
       if (state.micMessage === "listening") state.micMessage = "idle";
       if (wiz === state) renderMicMessage();
@@ -1393,8 +1401,13 @@ function renderTools(): void {
 
     if (toolStatus === "installed") {
       row.dataset["locked"] = "1";
+      // Icon only, so nothing crowds the card's text: the label is for
+      // assistive tech and the tooltip.
       const label = h("div", "wz-state wz-state--ok");
-      label.append(tick(), document.createTextNode(T("toolInstalled")));
+      label.title = T("toolInstalled");
+      label.setAttribute("role", "img");
+      label.setAttribute("aria-label", T("toolInstalled"));
+      label.append(tick());
       row.append(label);
     } else if (queued === "queued" || queued === "running") {
       row.dataset["locked"] = "1";

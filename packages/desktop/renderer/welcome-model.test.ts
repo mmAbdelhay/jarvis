@@ -14,6 +14,7 @@ import {
   isSkippable,
   isSplit,
   micLevel,
+  panelSize,
   motionPlan,
   nextStep,
   pairingHostIsLoopback,
@@ -164,6 +165,21 @@ describe("fieldLayout", () => {
     const split = fieldLayout("agents", 1120, 740);
     expect(split.cxFraction).toBe(0.3);
     expect(split.scale).toBeCloseTo(0.9, 5);
+  });
+
+  it("lays out identically inside the panel on a small and a large screen", () => {
+    expect(panelSize(1120, 740)).toEqual({ width: 1072, height: 692 });
+    expect(panelSize(1728, 994)).toEqual({ width: 1120, height: 740 });
+    expect(panelSize(2560, 1440)).toEqual({ width: 1120, height: 740 });
+    expect(panelSize(800, 560)).toEqual({ width: 784, height: 544 });
+    const a = panelSize(1728, 994);
+    const b = panelSize(1920, 1200);
+    for (const step of steps) {
+      expect(fieldLayout(step, a.width, a.height)).toEqual(fieldLayout(step, b.width, b.height));
+    }
+    // At the prototype's own size the centred tops are 440 and 320.
+    expect(fieldLayout("welcome", a.width, a.height).contentTop).toBeCloseTo(440, 0);
+    expect(fieldLayout("voice", a.width, a.height).contentTop).toBeCloseTo(320, 0);
   });
 
   it("keeps every shape inside its area from the smallest window to a huge one", () => {

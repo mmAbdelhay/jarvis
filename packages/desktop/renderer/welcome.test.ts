@@ -478,7 +478,9 @@ describe("the welcome wizard", () => {
         ],
         2,
       );
-      const heard = document.getElementById("wz-heard")?.textContent ?? "";
+      const heard = document.getElementById("wz-speech")?.textContent ?? "";
+      // Once, as fine print under the cards; the mic row keeps its one line.
+      expect(document.getElementById("wz-heard")?.textContent).not.toContain("Speech");
       expect(heard).toContain("Speech needs whisper");
       expect(heard).toContain("sudo apt install whisper");
       expect(heard).not.toContain("once it finishes");
@@ -642,6 +644,16 @@ describe("the welcome wizard", () => {
       const ids = api.installPrerequisite.mock.calls.map(([id]) => id);
       expect(ids).not.toContain("voice-en");
       expect(ids).not.toContain("voice-ar");
+      welcome.closeWelcome();
+    });
+
+    it("shows an installed tool as an icon only, labelled for assistive tech", async () => {
+      const { welcome } = await openAt([status("agent", true), status("code-server", true)], 4);
+      expect(onStep()).toBe("tools");
+      const state = document.querySelector("#wz-tools .wz-state--ok") as HTMLElement;
+      expect(state.textContent).toBe("");
+      expect(state.getAttribute("aria-label")).toBe("Installed");
+      expect(state.title).toBe("Installed");
       welcome.closeWelcome();
     });
   });

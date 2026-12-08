@@ -47,6 +47,9 @@ function onRect(u: number, w: number, h: number): [number, number] {
   return [-w / 2, h / 2 - d];
 }
 
+/** Shapes drawn without the global turn. */
+const FLAT: ReadonlySet<ShapeName> = new Set(["wave", "window", "pair"]);
+
 type Size = { w: number; h: number };
 type ShapeFn = (i: number, t: number, size: Size) => Vec;
 
@@ -125,14 +128,17 @@ const SHAPES: Record<ShapeName, ShapeFn> = {
     return v;
   },
   pair(i, t) {
+    // Two spheres at +-170 joined by a flowing arc. Each turns about its own
+    // centre here, and the shape is drawn unrotated (see FLAT): turning the
+    // whole pair about the middle swung the two spheres in front of one
+    // another, which read as a single sphere half of the time.
     const k = i % 10;
-    if (k < 4) {
-      const [x, y, z] = sphere(i, N, 62);
-      return [x - 170, y, z];
-    }
     if (k < 8) {
       const [x, y, z] = sphere(i, N, 62);
-      return [x + 170, y, z];
+      const a = t * 0.35;
+      const lx = x * Math.cos(a) - z * Math.sin(a);
+      const lz = x * Math.sin(a) + z * Math.cos(a);
+      return [lx + (k < 4 ? -170 : 170), y, lz];
     }
     const u = ((i / N) * 7 + t * 0.35) % 1;
     const x = -170 + u * 340;
@@ -159,6 +165,17 @@ const SHAPES: Record<ShapeName, ShapeFn> = {
     return [x, y, 0];
   },
 };
+
+/** Where particle `i` of a shape wants to be at time `t` (seconds), before the
+ *  spring and the perspective. Exposed so the shapes can be tested. */
+export function shapeTarget(
+  shape: ShapeName,
+  i: number,
+  t: number,
+  size: { w: number; h: number } = { w: 1120, h: 740 },
+): [number, number, number] {
+  return SHAPES[shape](i, t, size);
+}
 
 export type FieldPlacement = { cxFraction: number; cy: number; scale: number };
 
@@ -218,7 +235,7 @@ export function createField(canvas: HTMLCanvasElement, options: FieldOptions): F
     if (ctx === null) return;
     const fn = SHAPES[shape];
     const size: Size = { w: width, h: height };
-    const flat = shape === "wave" || shape === "window";
+    const flat = FLAT.has(shape);
     const cs = Math.cos(spin);
     const sn = Math.sin(spin);
     const finale = shape === "window";
