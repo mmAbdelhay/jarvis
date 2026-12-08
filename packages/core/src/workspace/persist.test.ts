@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  SCROLLBACK_FILE_PATTERN,
   SCROLLBACK_MAX_BYTES,
   SCROLLBACK_MAX_LINES,
   parseWorkspace,
+  sanitizeScrollback,
   serializeWorkspace,
   trimScrollback,
 } from "./persist.js";
@@ -131,13 +133,109 @@ describe("trimScrollback", () => {
   });
 
   it("caps bytes and starts on a line boundary", () => {
-    const text = `${"x".repeat(100)}\n`.repeat(5000);
+    // Three lines of 200 K: far under the line cap, far over the byte cap.
+    const text = `${"a".repeat(200_000)}\n${"b".repeat(200_000)}\n${"c".repeat(200_000)}`;
     const out = trimScrollback(text);
-    expect(out.length).toBeLessThanOrEqual(SCROLLBACK_MAX_BYTES);
-    expect(out.startsWith("x".repeat(100))).toBe(true);
+    expect(new TextEncoder().encode(out).length).toBeLessThanOrEqual(SCROLLBACK_MAX_BYTES);
+    expect(out.startsWith("c")).toBe(true);
+    expect(out).toBe("c".repeat(200_000));
+  });
+
+  it("counts UTF-8 bytes, not characters", () => {
+    const text = `${"ب".repeat(100_000)}\n${"ب".repeat(100_000)}`;
+    const out = trimScrollback(text);
+    expect(new TextEncoder().encode(out).length).toBeLessThanOrEqual(SCROLLBACK_MAX_BYTES);
   });
 
   it("leaves short text alone", () => {
     expect(trimScrollback("a\nb")).toBe("a\nb");
+  });
+});
+
+describe("sanitizeScrollback", () => {
+  const ESC = "\x1b";
+
+  it("keeps text and SGR colour, resetting colour at the end of the line", () => {
+    expect(sanitizeScrollback(`${ESC}[31mred${ESC}[0m plain\nnext`)).toBe(
+      `${ESC}[31mred${ESC}[0m plain${ESC}[0m\nnext`,
+    );
+  });
+
+  it("drops OSC 52 clipboard writes (BEL and ST terminated) and title changes", () => {
+    const text = `a${ESC}]52;c;c2VjcmV0${"\x07"}b${ESC}]0;title${ESC}\\c`;
+    expect(sanitizeScrollback(text)).toBe("abc");
+  });
+
+  it("drops queries: device attributes, cursor position, colour query", () => {
+    const text = `x${ESC}[c${ESC}[>0c${ESC}[6n${ESC}]11;?${"\x07"}${ESC}[?u${ESC}[=c y`;
+    expect(sanitizeScrollback(text)).toBe("x y");
+  });
+
+  it("drops mode set/reset: mouse tracking, bracketed paste, focus, alt screen", () => {
+    const modes = ["1000", "1002", "1003", "1006", "1004", "2004", "1049", "47", "1047", "2026"];
+    const text = modes.map((m) => `${ESC}[?${m}h${ESC}[?${m}l`).join("");
+    expect(sanitizeScrollback(`a${text}b`)).toBe("ab");
+  });
+
+  it("drops cursor movement, erase, scroll region, charset and reset sequences", () => {
+    const text = `a${ESC}[2J${ESC}[H${ESC}[5;10H${ESC}[1;24r${ESC}(0${ESC}(B${ESC}[!p${ESC}c${ESC}7${ESC}8${ESC}[?25lb`;
+    expect(sanitizeScrollback(text)).toBe("ab");
+  });
+
+  it("drops DCS, APC and PM strings", () => {
+    const text = `a${ESC}Pqpayload${ESC}\\${ESC}_apc${ESC}\\${ESC}^pm${ESC}\\b`;
+    expect(sanitizeScrollback(text)).toBe("ab");
+  });
+
+  it("drops an escape sequence split at the end instead of keeping half of it", () => {
+    expect(sanitizeScrollback(`keep${ESC}[3`)).toBe("keep");
+    expect(sanitizeScrollback(`keep${ESC}]52;c;AAAA`)).toBe("keep");
+    expect(sanitizeScrollback(`keep${ESC}`)).toBe("keep");
+  });
+
+  it("does not trust the first line of output retention cut", () => {
+    expect(sanitizeScrollback("38;5;12mjunk\nreal", { dropFirstLine: true })).toBe("real");
+  });
+
+  it("turns carriage-return overwrites into the final visible line", () => {
+    expect(sanitizeScrollback("10%\r50%\r100%\nnext")).toBe("100%\nnext");
+    expect(sanitizeScrollback("line one\r\nline two\r\n")).toBe("line one\nline two\n");
+    expect(sanitizeScrollback("spin\rdone\r")).toBe("done");
+  });
+
+  it("drops alternate-screen content's control noise, leaving only its text", () => {
+    const text = `before\n${ESC}[?1049h${ESC}[2J${ESC}[1;1Hfull screen${ESC}[?1049lafter`;
+    const out = sanitizeScrollback(text);
+    expect(out).not.toContain(ESC);
+    expect(out).toBe("before\nfull screenafter");
+  });
+
+  it("leaves no escape other than SGR, whatever it is fed", () => {
+    const hostile = Array.from({ length: 400 }, (_, i) => String.fromCharCode(i % 128)).join("");
+    const out = sanitizeScrollback(`${hostile}${ESC}[1m${hostile}`);
+    const bare = out.split(`${ESC}[`).join("").split("");
+    for (const ch of bare) {
+      const code = ch.charCodeAt(0);
+      const allowed = code === 0x0a || code === 0x09 || (code >= 0x20 && code !== 0x7f);
+      expect(allowed, `char ${code}`).toBe(true);
+    }
+    expect(out).not.toContain(`${ESC}]`);
+  });
+});
+
+describe("scrollback file names", () => {
+  it("are tied to content, so changed text never reuses a name", () => {
+    const a = serializeWorkspace(
+      { tabs: [tab({ id: "t", kind: "terminal", url: "" })], activeTabId: "t" },
+      { ...options, terminalInfo: () => ({ scrollback: "one\n" }) },
+    );
+    const b = serializeWorkspace(
+      { tabs: [tab({ id: "t", kind: "terminal", url: "" })], activeTabId: "t" },
+      { ...options, terminalInfo: () => ({ scrollback: "two\n" }) },
+    );
+    const [fileA] = [...a.scrollbacks.keys()];
+    const [fileB] = [...b.scrollbacks.keys()];
+    expect(fileA).toMatch(SCROLLBACK_FILE_PATTERN);
+    expect(fileA).not.toBe(fileB);
   });
 });

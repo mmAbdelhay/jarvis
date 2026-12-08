@@ -1,8 +1,15 @@
+import { mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { WorkspaceState, WorkspaceTab } from "@jarvis/core";
 import {
   RESTORED_SEPARATOR,
+  activateWhenLocked,
+  createNodeWorkspaceFs,
+  createWorkspaceLock,
   createWorkspaceSaver,
+  restoredScreen,
   restoreWorkspace,
   type Clock,
   type WorkspaceFs,
@@ -20,6 +27,11 @@ function memoryFs(initial: Record<string, string> = {}) {
       ops.push(`write ${path}`);
       files.set(path, data);
     },
+    createExclusive: (path, data) => {
+      if (files.has(path)) return false;
+      files.set(path, data);
+      return true;
+    },
     rename: (from, to) => {
       ops.push(`rename ${from} ${to}`);
       files.set(to, files.get(from) ?? "");
@@ -35,23 +47,28 @@ function memoryFs(initial: Record<string, string> = {}) {
 }
 
 function fakeClock() {
-  let pending: (() => void) | undefined;
+  let pending: (() => void)[] = [];
+  let time = 1000;
   const clock: Clock = {
-    now: () => 1000,
+    now: () => time,
     setTimeout: (fn) => {
-      pending = fn;
+      pending.push(fn);
       return fn;
     },
-    clearTimeout: () => {
-      pending = undefined;
+    clearTimeout: (handle) => {
+      pending = pending.filter((fn) => fn !== handle);
     },
   };
   return {
     clock,
+    pendingCount: () => pending.length,
+    advance: (ms: number) => {
+      time += ms;
+    },
     fire: () => {
-      const fn = pending;
-      pending = undefined;
-      fn?.();
+      const fns = pending;
+      pending = [];
+      for (const fn of fns) fn();
     },
   };
 }
@@ -74,6 +91,7 @@ function tab(overrides: Partial<WorkspaceTab>): WorkspaceTab {
   };
 }
 
+const SGR = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, "g");
 const DIR = "/state";
 const STATE = `${DIR}/workspace.json`;
 
@@ -101,6 +119,7 @@ describe("createWorkspaceSaver", () => {
       activeTabId: "a",
     }));
     for (n = 0; n < 5; n++) saver.schedule();
+    expect(clock.pendingCount()).toBe(1);
     clock.fire();
     expect(mem.ops.filter((op) => op.startsWith(`rename`) && op.endsWith(STATE))).toHaveLength(1);
     expect(JSON.parse(mem.files.get(STATE) ?? "").tabs[0].title).toBe("t5");
@@ -130,10 +149,14 @@ describe("createWorkspaceSaver", () => {
     ];
     const { mem, saver } = setup(() => ({ tabs, activeTabId: "a" }));
     saver.flushSync();
-    expect(mem.files.get(`${DIR}/scrollback-1.txt`)).toBe("out\n");
+    const scrollbacks = () => [...mem.files.keys()].filter((f) => f.includes("scrollback-"));
+    expect(scrollbacks()).toHaveLength(2);
+    expect(mem.files.get(scrollbacks()[0] ?? "")).toBe("out\n");
+    mem.files.set(`${DIR}/scrollback-9-00000000.txt.tmp`, "crash leftover");
     tabs = tabs.slice(0, 1);
     saver.flushSync();
-    expect(mem.files.has(`${DIR}/scrollback-1.txt`)).toBe(false);
+    expect(scrollbacks()).toHaveLength(1);
+    expect(mem.files.has(`${DIR}/scrollback-9-00000000.txt.tmp`)).toBe(false);
   });
 
   it("ignores everything before start and after dispose", () => {
@@ -163,9 +186,7 @@ describe("restoreWorkspace", () => {
   }
 
   function setup(contents: string | undefined, over: Partial<WorkspaceRestoreDeps> = {}) {
-    const mem = memoryFs(
-      contents === undefined ? {} : { [STATE]: contents, ...(over.fs ? {} : {}) },
-    );
+    const mem = memoryFs(contents === undefined ? {} : { [STATE]: contents });
     const host = new TabHost();
     const opened: { project: string; cwd: string }[] = [];
     const seeded: { id: string; text: string }[] = [];
@@ -174,6 +195,7 @@ describe("restoreWorkspace", () => {
     const deps: WorkspaceRestoreDeps = {
       fs: mem.fs,
       dir: DIR,
+      now: () => 5000,
       projects: { acme: "/p/acme" },
       home: "/home/u",
       tabs: host,
@@ -286,35 +308,56 @@ describe("restoreWorkspace", () => {
         term(
           {
             cwd: "/work",
-            scrollback: "scrollback-0.txt",
-            session: { sessionId: "abc", agentId: "claude" },
+            scrollback: "scrollback-0-aaaaaaaa.txt",
+            session: { sessionId: "abc", agentId: "claude", cwd: "/work" },
           },
           { customTitle: "Build" },
         ),
       ]),
     );
-    t.mem.files.set(`${DIR}/scrollback-0.txt`, "old output\n");
+    t.mem.files.set(`${DIR}/scrollback-0-aaaaaaaa.txt`, "old output\n");
     await restoreWorkspace(t.deps);
-    expect(t.seeded[0]?.text).toBe(`old output\n${RESTORED_SEPARATOR}`);
+    expect(t.seeded[0]?.text).toBe(`old output\r\n${RESTORED_SEPARATOR}`);
     expect(t.typed).toEqual(["claude --resume abc\r"]);
     expect(t.host.state().tabs[0]?.customTitle).toBe("Build");
   });
 
   it("restores a plain shell when the session's agent no longer exists", async () => {
     const t = setup(
-      file([term({ cwd: "/work", session: { sessionId: "abc", agentId: "removed" } })]),
+      file([
+        term({ cwd: "/work", session: { sessionId: "abc", agentId: "removed", cwd: "/work" } }),
+      ]),
     );
     await restoreWorkspace(t.deps);
     expect(t.opened).toHaveLength(1);
     expect(t.typed).toEqual([]);
   });
 
-  it("does not resume when the shell could not start in the saved directory", async () => {
+  it("does not resume when Claude's own directory is unknown or gone", async () => {
+    for (const session of [
+      { sessionId: "abc", agentId: "claude" },
+      { sessionId: "abc", agentId: "claude", cwd: "/missing" },
+    ]) {
+      const t = setup(file([term({ cwd: "/work", session })]));
+      await restoreWorkspace(t.deps);
+      expect(t.typed).toEqual([]);
+      expect(t.opened[0]?.cwd).toBe("/work");
+    }
+  });
+
+  it("starts the shell in Claude's directory, not the shell's, when resuming", async () => {
     const t = setup(
-      file([term({ cwd: "/missing", session: { sessionId: "abc", agentId: "claude" } })]),
+      file([
+        term({ cwd: "/p/acme", session: { sessionId: "abc", agentId: "claude", cwd: "/work" } }),
+      ]),
     );
-    await restoreWorkspace(t.deps);
-    expect(t.typed).toEqual([]);
+    const resumed: string[] = [];
+    await restoreWorkspace({
+      ...t.deps,
+      onResumed: (_id, session) => resumed.push(session.sessionId),
+    });
+    expect(t.opened).toEqual([{ project: "acme", cwd: "/work" }]);
+    expect(resumed).toEqual(["abc"]);
   });
 
   it("does not resume a session whose transcript is gone", async () => {
@@ -322,7 +365,7 @@ describe("restoreWorkspace", () => {
       file([
         term({
           cwd: "/work",
-          session: { sessionId: "abc", agentId: "claude", transcriptPath: "/x" },
+          session: { sessionId: "abc", agentId: "claude", transcriptPath: "/x", cwd: "/work" },
         }),
       ]),
       { fileExists: () => false },
@@ -340,5 +383,213 @@ describe("restoreWorkspace", () => {
     );
     await restoreWorkspace(t.deps);
     expect(t.host.state().tabs.map((x) => x.kind)).toEqual(["api", "docker"]);
+  });
+
+  it("activates the first restored tab when the saved active one is gone, and it loads", async () => {
+    const t = setup(
+      file(
+        [
+          { ...web("https://gone.example", { order: 0 }), project: "gone" },
+          web("https://a.example", { order: 1 }),
+          web("https://b.example", { order: 2 }),
+        ],
+        0,
+      ),
+    );
+    await restoreWorkspace(t.deps);
+    const state = t.host.state();
+    expect(state.activeTabId).toBe(state.tabs[0]?.id);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(t.host.state().tabs.map((x) => x.suspended)).toEqual([false, true]);
+  });
+
+  it("activates the first restored tab when none was active", async () => {
+    const t = setup(
+      file([web("https://a.example", { order: 0 }), web("https://b.example", { order: 1 })], null),
+    );
+    await restoreWorkspace(t.deps);
+    expect(t.host.state().activeTabId).toBe(t.host.state().tabs[0]?.id);
+  });
+
+  it("refuses a restored address the address bar would refuse", async () => {
+    const t = setup(
+      file([web("javascript:alert(1)", { order: 0 }), web("https://ok.example", { order: 1 })]),
+    );
+    expect(await restoreWorkspace(t.deps)).toBe(1);
+    expect(t.host.state().tabs.map((x) => x.url)).toEqual(["https://ok.example"]);
+  });
+
+  it("sets an unreadable file aside and keeps only the newest three", async () => {
+    const t = setup("{oops");
+    for (const at of [1, 2, 3]) t.mem.files.set(`${STATE}.bad-${at}`, "old");
+    await restoreWorkspace(t.deps);
+    expect(t.mem.files.has(STATE)).toBe(false);
+    expect(t.mem.files.get(`${STATE}.bad-5000`)).toBe("{oops");
+    expect([...t.mem.files.keys()].filter((f) => f.includes(".bad-")).sort()).toEqual([
+      `${STATE}.bad-2`,
+      `${STATE}.bad-3`,
+      `${STATE}.bad-5000`,
+    ]);
+  });
+
+  it("sets an unknown-version file aside too", async () => {
+    const t = setup(file([web("https://a", { order: 0 })], 0, 99));
+    await restoreWorkspace(t.deps);
+    expect(t.mem.files.has(`${STATE}.bad-5000`)).toBe(true);
+  });
+
+  it("restores a screen with no cursor movement or mode change in it", async () => {
+    const t = setup(file([term({ scrollback: "scrollback-0-aaaaaaaa.txt" })]));
+    t.mem.files.set(
+      `${DIR}/scrollback-0-aaaaaaaa.txt`,
+      "$ ls\n\x1b]52;c;AAAA\x07\x1b[?1049h\x1b[2J\x1b[6n\x1b[31mfile\x1b[0m\n",
+    );
+    await restoreWorkspace(t.deps);
+    const text = t.seeded[0]?.text ?? "";
+    expect(text.replace(SGR, "")).not.toContain("\x1b");
+    expect(text.endsWith(RESTORED_SEPARATOR)).toBe(true);
+  });
+});
+
+describe("restoredScreen", () => {
+  it("is plain text and colour only, ending on a fresh line", () => {
+    const text = restoredScreen("a\nb");
+    expect(text.replace(SGR, "")).toBe("a\r\nb\r\n── restored · previous session ended ──\r\n");
+    expect(RESTORED_SEPARATOR).not.toContain("?1049");
+    expect(RESTORED_SEPARATOR).not.toContain("?1047");
+  });
+});
+
+describe("saver refresh path", () => {
+  it("awaits the terminal refresh before the debounced write", async () => {
+    const mem = memoryFs();
+    const clock = fakeClock();
+    const order: string[] = [];
+    const saver = createWorkspaceSaver({
+      fs: mem.fs,
+      dir: DIR,
+      clock: clock.clock,
+      state: () => {
+        order.push("state");
+        return { tabs: [tab({ id: "a" })], activeTabId: "a" };
+      },
+      restorable: () => true,
+      terminalInfo: () => undefined,
+      refreshTerminals: async () => {
+        order.push("refresh");
+      },
+      log: () => {},
+    });
+    saver.start();
+    saver.schedule();
+    clock.fire();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(order).toEqual(["refresh", "state"]);
+    expect(mem.files.has(STATE)).toBe(true);
+  });
+});
+
+describe("createNodeWorkspaceFs", () => {
+  it("creates a private directory and private files", () => {
+    const root = mkdtempSync(join(tmpdir(), "ws-fs-"));
+    try {
+      const fs = createNodeWorkspaceFs();
+      const dir = join(root, "workspace");
+      fs.mkdir(dir);
+      fs.writeFile(join(dir, "a.txt"), "x");
+      expect(statSync(dir).mode & 0o777).toBe(0o700);
+      expect(statSync(join(dir, "a.txt")).mode & 0o777).toBe(0o600);
+      expect(fs.createExclusive(join(dir, "b"), "1")).toBe(true);
+      expect(fs.createExclusive(join(dir, "b"), "2")).toBe(false);
+      expect(readdirSync(dir).sort()).toEqual(["a.txt", "b"]);
+      writeFileSync(join(dir, "c"), "x");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("workspace lock", () => {
+  const alive = new Set<number>([100, 200]);
+  const lockFor = (mem: ReturnType<typeof memoryFs>, pid: number) =>
+    createWorkspaceLock({ fs: mem.fs, dir: DIR, pid, isAlive: (p) => alive.has(p) });
+
+  it("is held by one core at a time", () => {
+    const mem = memoryFs();
+    const app = lockFor(mem, 100);
+    const daemon = lockFor(mem, 200);
+    expect(app.tryAcquire()).toBe(true);
+    expect(daemon.tryAcquire()).toBe(false);
+    app.release();
+    expect(daemon.tryAcquire()).toBe(true);
+  });
+
+  it("takes over a lock whose owner is gone", () => {
+    const mem = memoryFs({ [`${DIR}/workspace.lock`]: "999\n" });
+    expect(lockFor(mem, 200).tryAcquire()).toBe(true);
+    expect(mem.files.get(`${DIR}/workspace.lock`)).toBe("200\n");
+  });
+
+  it("takes over an unreadable lock", () => {
+    const mem = memoryFs({ [`${DIR}/workspace.lock`]: "garbage" });
+    expect(lockFor(mem, 200).tryAcquire()).toBe(true);
+  });
+
+  it("only releases its own lock", () => {
+    const mem = memoryFs();
+    const app = lockFor(mem, 100);
+    app.tryAcquire();
+    mem.files.set(`${DIR}/workspace.lock`, "200\n");
+    app.release();
+    expect(mem.files.get(`${DIR}/workspace.lock`)).toBe("200\n");
+  });
+
+  it("hands the tabs over once: the second core activates only after the first lets go", () => {
+    const mem = memoryFs();
+    const clock = fakeClock();
+    const app = lockFor(mem, 100);
+    const daemon = lockFor(mem, 200);
+    expect(app.tryAcquire()).toBe(true);
+    const activations: string[] = [];
+    let gaveUp = false;
+    activateWhenLocked({
+      lock: daemon,
+      clock: clock.clock,
+      intervalMs: 500,
+      maxWaitMs: 60_000,
+      activate: () => activations.push("daemon"),
+      gaveUp: () => {
+        gaveUp = true;
+      },
+    });
+    clock.advance(500);
+    clock.fire();
+    expect(activations).toEqual([]);
+    app.release();
+    clock.advance(500);
+    clock.fire();
+    expect(activations).toEqual(["daemon"]);
+    clock.fire();
+    expect(activations).toEqual(["daemon"]);
+    expect(gaveUp).toBe(false);
+  });
+
+  it("gives up after the maximum wait and can be cancelled", () => {
+    const mem = memoryFs();
+    const clock = fakeClock();
+    lockFor(mem, 100).tryAcquire();
+    let gaveUp = 0;
+    const cancel = activateWhenLocked({
+      lock: lockFor(mem, 200),
+      clock: clock.clock,
+      intervalMs: 500,
+      maxWaitMs: 1000,
+      activate: () => {},
+      gaveUp: () => gaveUp++,
+    });
+    clock.advance(1500);
+    clock.fire();
+    expect(gaveUp).toBe(1);
+    cancel();
   });
 });

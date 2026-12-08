@@ -36,12 +36,15 @@ export type PersistedSession = {
   agentId: string;
   /** Where its transcript was, so a restore can tell it still exists. */
   transcriptPath?: string;
+  /** Claude's own working directory (not the shell's): a session is found
+   *  by the directory it ran in, so it is only resumed from there. */
+  cwd?: string;
 };
 
 export type PersistedTerminal = {
   cwd?: string;
   session?: PersistedSession;
-  /** File name, beside the state file, holding the saved scrollback. */
+  /** File name, beside the state file, holding the saved (sanitised) scrollback. */
   scrollback?: string;
 };
 
@@ -68,12 +71,126 @@ export type PersistedWorkspace = {
 export type TerminalInfo = {
   cwd?: string | undefined;
   session?: PersistedSession | undefined;
+  /** The pane's retained output, raw. Sanitised on the way to disk. */
   scrollback?: string | undefined;
+  /** Whether the front of `scrollback` was cut by retention, so it may
+   *  start inside an escape sequence. */
+  scrollbackTruncated?: boolean | undefined;
 };
 
-export function scrollbackFileName(order: number): string {
-  return `scrollback-${order}.txt`;
+/** Matches the files scrollbackFileName produces. */
+export const SCROLLBACK_FILE_PATTERN = /^scrollback-\d+-[0-9a-f]{8}\.txt$/;
+
+function fnv1a(text: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash.toString(16).padStart(8, "0");
 }
+
+/** Named by tab position and content, so a file the state file points at is
+ *  never rewritten with other text: a crash between the two writes still
+ *  leaves a consistent pair, and unchanged text is not written again. */
+export function scrollbackFileName(order: number, text: string): string {
+  return `scrollback-${order}-${fnv1a(text)}.txt`;
+}
+
+const SGR_ONLY = /^[0-9;:]*$/;
+const SGR_SEQUENCE = new RegExp(`${String.fromCharCode(27)}\\[[0-9;:]*m`, "g");
+
+/**
+ * Reduces a terminal's raw output to what is safe to replay into a new
+ * terminal: printable text, newlines, tabs and colour (SGR, `CSI … m`).
+ * Everything else is dropped — OSC (clipboard writes, titles), DCS/APC/PM,
+ * mode changes (alt screen, mouse, paste, focus), queries (which the new
+ * terminal would answer into the new shell), cursor movement and C0/C1
+ * controls. A bare carriage return becomes "the line's final text", and a
+ * sequence cut off at the end is dropped rather than half kept.
+ *
+ * `dropFirstLine` is for output whose front retention cut: its first line
+ * may begin inside an escape sequence, so it is not trusted.
+ */
+export function sanitizeScrollback(raw: string, options?: { dropFirstLine?: boolean }): string {
+  let out = "";
+  const n = raw.length;
+  let i = 0;
+  while (i < n) {
+    const ch = raw[i] as string;
+    const code = raw.charCodeAt(i);
+    if (ch === "\x1b") {
+      const next = raw[i + 1];
+      if (next === undefined) break;
+      if (next === "[") {
+        let j = i + 2;
+        while (j < n && raw.charCodeAt(j) >= 0x30 && raw.charCodeAt(j) <= 0x3f) j++;
+        const paramEnd = j;
+        while (j < n && raw.charCodeAt(j) >= 0x20 && raw.charCodeAt(j) <= 0x2f) j++;
+        if (j >= n) break;
+        const final = raw.charCodeAt(j);
+        if (final < 0x40 || final > 0x7e) {
+          // Not a CSI after all: drop what was read and carry on after it.
+          i = j;
+          continue;
+        }
+        if (raw[j] === "m" && j === paramEnd) {
+          const params = raw.slice(i + 2, paramEnd);
+          if (SGR_ONLY.test(params)) out += `\x1b[${params}m`;
+        }
+        i = j + 1;
+        continue;
+      }
+      if (next === "]" || next === "P" || next === "^" || next === "_" || next === "X") {
+        // String sequences end at BEL (OSC only) or ST (ESC \).
+        let j = i + 2;
+        let ended = false;
+        while (j < n) {
+          if (next === "]" && raw[j] === "\x07") {
+            j++;
+            ended = true;
+            break;
+          }
+          if (raw[j] === "\x1b" && raw[j + 1] === "\\") {
+            j += 2;
+            ended = true;
+            break;
+          }
+          j++;
+        }
+        if (!ended) break;
+        i = j;
+        continue;
+      }
+      // ESC, intermediates (charset designation, DECSC...), one final byte.
+      let j = i + 1;
+      while (j < n && raw.charCodeAt(j) >= 0x20 && raw.charCodeAt(j) <= 0x2f) j++;
+      if (j >= n) break;
+      i = j + 1;
+      continue;
+    }
+    if (code === 0x0a || code === 0x0d || code === 0x09) {
+      out += ch;
+    } else if (code >= 0x20 && code !== 0x7f && !(code >= 0x80 && code <= 0x9f)) {
+      out += ch;
+    }
+    i++;
+  }
+
+  const lines = out.replace(/\r\n/g, "\n").split("\n");
+  if (options?.dropFirstLine === true) lines.shift();
+  const visible = (segment: string): boolean => segment.replace(SGR_SEQUENCE, "") !== "";
+  const cleaned = lines.map((line) => {
+    const segments = line.split("\r");
+    let kept = "";
+    for (const segment of segments) if (visible(segment)) kept = segment;
+    // A line that set colours ends by resetting them, so none bleeds on.
+    return kept.includes("\x1b[") ? `${kept}\x1b[0m` : kept;
+  });
+  return cleaned.join("\n");
+}
+
+const utf8Length = (text: string): number => new TextEncoder().encode(text).length;
 
 /** The last SCROLLBACK_MAX_LINES lines, within SCROLLBACK_MAX_BYTES, always
  *  starting on a line boundary so a cut never begins mid escape sequence. */
@@ -83,10 +200,17 @@ export function trimScrollback(text: string): string {
   if (lines.length > SCROLLBACK_MAX_LINES) {
     out = lines.slice(lines.length - SCROLLBACK_MAX_LINES).join("\n");
   }
-  if (out.length > SCROLLBACK_MAX_BYTES) {
-    out = out.slice(out.length - SCROLLBACK_MAX_BYTES);
-    const newline = out.indexOf("\n");
-    out = newline === -1 ? "" : out.slice(newline + 1);
+  let bytes = utf8Length(out);
+  while (bytes > SCROLLBACK_MAX_BYTES) {
+    // Proportional first, so a few very long lines converge in a step or two.
+    const drop = Math.max(1, Math.ceil(out.length * (1 - SCROLLBACK_MAX_BYTES / bytes)));
+    out = out.slice(drop);
+    bytes = utf8Length(out);
+    if (bytes <= SCROLLBACK_MAX_BYTES) {
+      const newline = out.indexOf("\n");
+      out = newline === -1 ? "" : out.slice(newline + 1);
+      break;
+    }
   }
   return out;
 }
@@ -122,9 +246,13 @@ export function serializeWorkspace(
       const terminal: PersistedTerminal = {};
       if (info?.cwd !== undefined) terminal.cwd = info.cwd;
       if (info?.session !== undefined) terminal.session = info.session;
-      const scrollback = trimScrollback(info?.scrollback ?? "");
-      if (scrollback !== "") {
-        const file = scrollbackFileName(order);
+      const scrollback = trimScrollback(
+        sanitizeScrollback(info?.scrollback ?? "", {
+          dropFirstLine: info?.scrollbackTruncated === true,
+        }),
+      );
+      if (scrollback.trim() !== "") {
+        const file = scrollbackFileName(order, scrollback);
         scrollbacks.set(file, scrollback);
         terminal.scrollback = file;
       }
@@ -147,7 +275,7 @@ function parseTerminal(raw: unknown): PersistedTerminal | undefined {
   if (!isRecord(raw)) return undefined;
   const terminal: PersistedTerminal = {};
   if (isString(raw["cwd"]) && raw["cwd"] !== "") terminal.cwd = raw["cwd"];
-  if (isString(raw["scrollback"]) && /^scrollback-\d+\.txt$/.test(raw["scrollback"])) {
+  if (isString(raw["scrollback"]) && SCROLLBACK_FILE_PATTERN.test(raw["scrollback"])) {
     terminal.scrollback = raw["scrollback"];
   }
   const session = raw["session"];
@@ -162,6 +290,7 @@ function parseTerminal(raw: unknown): PersistedTerminal | undefined {
       sessionId: session["sessionId"],
       agentId: session["agentId"],
       ...(isString(session["transcriptPath"]) ? { transcriptPath: session["transcriptPath"] } : {}),
+      ...(isString(session["cwd"]) && session["cwd"] !== "" ? { cwd: session["cwd"] } : {}),
     };
   }
   return terminal;

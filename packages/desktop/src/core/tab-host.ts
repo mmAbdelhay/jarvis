@@ -227,7 +227,7 @@ export class TabHost {
    * Recreates a hosted-page tab from a previous run, suspended: no page is
    * built until the tab is activated, which goes through #resume and so
    * gives a hosted app its fresh sidecar URL. Suspended tabs do not count
-   * toward the cap, so nothing is evicted here. Returns the new tab's id.
+   * toward the cap, so nothing is evicted here. Returns the new tab's id, or undefined for an address that is refused.
    */
   restoreHosted(tab: {
     project: string;
@@ -236,8 +236,12 @@ export class TabHost {
     title: string;
     customTitle?: string | undefined;
     detail?: string | undefined;
-  }): TabId {
-    return this.#store.open(tab.project, tab.url, tab.kind, {
+  }): TabId | undefined {
+    // The file is not trusted: the address goes through the same gate as one
+    // typed into the address bar, and a scheme it refuses drops the tab.
+    const target = normalizeInput(tab.url);
+    if (target.kind !== "url") return undefined;
+    return this.#store.open(tab.project, target.url, tab.kind, {
       title: tab.title,
       suspended: true,
       loading: false,

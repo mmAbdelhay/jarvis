@@ -1,6 +1,17 @@
+import {
+  chmodSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import {
+  SCROLLBACK_FILE_PATTERN,
   parseWorkspace,
+  sanitizeScrollback,
   serializeWorkspace,
   type PersistedSession,
   type PersistedTab,
@@ -16,20 +27,61 @@ import {
  */
 
 export const WORKSPACE_STATE_FILE = "workspace.json";
-const SCROLLBACK_FILE = /^scrollback-\d+\.txt$/;
 export const SAVE_DEBOUNCE_MS = 500;
 
 /** The filesystem the saver and the restore need — synchronous on purpose:
  *  the shutdown path cannot await. */
 export type WorkspaceFs = {
+  /** Creates the directory, private to the user (0o700). */
   mkdir(dir: string): void;
   /** Undefined when the file does not exist or cannot be read. */
   readFile(path: string): string | undefined;
+  /** Private to the user (0o600). */
   writeFile(path: string, data: string): void;
+  /** Creates the file only if it does not exist; false when it does. */
+  createExclusive(path: string, data: string): boolean;
   rename(from: string, to: string): void;
   readdir(dir: string): string[];
   rm(path: string): void;
 };
+
+/** The real filesystem. The state holds everything a terminal printed, so
+ *  the directory and its files are readable by the user alone, like the
+ *  other stores. */
+export function createNodeWorkspaceFs(): WorkspaceFs {
+  return {
+    mkdir: (dir) => {
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      chmodSync(dir, 0o700);
+    },
+    readFile: (path) => {
+      try {
+        return readFileSync(path, "utf8");
+      } catch {
+        return undefined;
+      }
+    },
+    writeFile: (path, data) => writeFileSync(path, data, { encoding: "utf8", mode: 0o600 }),
+    createExclusive: (path, data) => {
+      try {
+        writeFileSync(path, data, { encoding: "utf8", mode: 0o600, flag: "wx" });
+        return true;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+        throw error;
+      }
+    },
+    rename: (from, to) => renameSync(from, to),
+    readdir: (dir) => {
+      try {
+        return readdirSync(dir);
+      } catch {
+        return [];
+      }
+    },
+    rm: (path) => rmSync(path, { force: true }),
+  };
+}
 
 export type Clock = {
   now(): number;
@@ -72,7 +124,7 @@ export function createWorkspaceSaver(deps: WorkspaceSaverDeps): WorkspaceSaver {
   let disposed = false;
   let timer: unknown;
   let lastState = "";
-  const lastScrollbacks = new Map<string, string>();
+  const lastScrollbacks = new Set<string>();
   let warned = false;
 
   function writeNow(): void {
@@ -84,7 +136,9 @@ export function createWorkspaceSaver(deps: WorkspaceSaverDeps): WorkspaceSaver {
         terminalInfo: deps.terminalInfo,
       });
       const comparable = JSON.stringify({ ...workspace, savedAt: 0 });
-      const stale = [...scrollbacks].filter(([file, text]) => lastScrollbacks.get(file) !== text);
+      // A file's name carries its content hash, so one already written is
+      // never written again.
+      const stale = [...scrollbacks].filter(([file]) => !lastScrollbacks.has(file));
       if (comparable === lastState && stale.length === 0) return;
 
       deps.fs.mkdir(deps.dir);
@@ -92,18 +146,20 @@ export function createWorkspaceSaver(deps: WorkspaceSaverDeps): WorkspaceSaver {
       // file that is not there yet.
       for (const [file, text] of stale) {
         atomicWrite(join(deps.dir, file), text);
-        lastScrollbacks.set(file, text);
+        lastScrollbacks.add(file);
       }
       atomicWrite(join(deps.dir, WORKSPACE_STATE_FILE), `${JSON.stringify(workspace)}\n`);
       lastState = comparable;
-      for (const file of [...lastScrollbacks.keys()]) {
+      // Only now that the state file names the new set: the old files go,
+      // and so does any temp file a crash left behind.
+      for (const file of [...lastScrollbacks]) {
         if (!scrollbacks.has(file)) lastScrollbacks.delete(file);
       }
       for (const file of deps.fs.readdir(deps.dir)) {
-        if (SCROLLBACK_FILE.test(file) && !scrollbacks.has(file)) {
-          deps.fs.rm(join(deps.dir, file));
-        }
+        const orphan = SCROLLBACK_FILE_PATTERN.test(file) && !scrollbacks.has(file);
+        if (orphan || file.endsWith(".tmp")) deps.fs.rm(join(deps.dir, file));
       }
+      warned = false;
     } catch (error) {
       if (!warned) {
         warned = true;
@@ -155,12 +211,25 @@ export function createWorkspaceSaver(deps: WorkspaceSaverDeps): WorkspaceSaver {
   };
 }
 
-export const RESTORED_SEPARATOR =
-  "\r\n\x1b[?1049l\x1b[?25h\x1b[0m\x1b[2m── restored · previous session ended ──\x1b[0m\r\n";
+/** Plain text and colour only: nothing here moves the cursor or changes a
+ *  terminal mode, so the new shell's prompt lands on the line below. */
+export const RESTORED_SEPARATOR = "\x1b[2m── restored · previous session ended ──\x1b[0m\r\n";
+
+const BAD_FILE = /^workspace\.json\.bad-(\d+)$/;
+export const KEEP_BAD_FILES = 3;
+
+/** The text a restored terminal starts with: saved output (sanitised again,
+ *  because the file is not trusted), on its own lines, then the separator. */
+export function restoredScreen(saved: string): string {
+  const body = sanitizeScrollback(saved).replace(/\r?\n/g, "\r\n");
+  const lead = body === "" || body.endsWith("\r\n") ? body : `${body}\r\n`;
+  return `${lead}${RESTORED_SEPARATOR}`;
+}
 
 export type WorkspaceRestoreDeps = {
-  fs: Pick<WorkspaceFs, "readFile">;
+  fs: Pick<WorkspaceFs, "readFile" | "rename" | "readdir" | "rm">;
   dir: string;
+  now(): number;
   /** Project name → directory, from config. */
   projects: Readonly<Record<string, string>>;
   home: string;
@@ -173,7 +242,7 @@ export type WorkspaceRestoreDeps = {
       title: string;
       customTitle?: string | undefined;
       detail?: string | undefined;
-    }) => string;
+    }) => string | undefined;
     openApi(project: string): string;
     openDocker(project: string): string;
     openRoom(project: string): string;
@@ -189,37 +258,74 @@ export type WorkspaceRestoreDeps = {
   /** The command that resumes `session`, or undefined when its agent no
    *  longer exists. */
   resumeCommand(session: PersistedSession): string | undefined;
+  /** A resume was typed into `tabId`: the session stays known to the saver
+   *  until a scan has seen its process. */
+  onResumed?(tabId: string, session: PersistedSession): void;
   log(message: string): void;
 };
 
-/** Where a restored terminal starts: its saved directory, else the
- *  project's, else home. */
-async function terminalCwd(
+/** An unreadable file is set aside before anything can overwrite it, so a
+ *  newer build's file survives a downgrade; only the newest few are kept. */
+function setAside(deps: WorkspaceRestoreDeps, file: string): void {
+  try {
+    deps.fs.rename(file, `${file}.bad-${deps.now()}`);
+    const bad = deps.fs
+      .readdir(deps.dir)
+      .map((name) => ({ name, at: Number(BAD_FILE.exec(name)?.[1]) }))
+      .filter((entry) => Number.isFinite(entry.at))
+      .sort((a, b) => b.at - a.at);
+    for (const old of bad.slice(KEEP_BAD_FILES)) deps.fs.rm(join(deps.dir, old.name));
+  } catch (error) {
+    deps.log(`workspace: could not set the saved tabs aside: ${errorText(error)}`);
+  }
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/** Where a restored terminal starts, and whether its Claude session comes
+ *  back: only when its agent exists, its transcript is there and the
+ *  directory Claude itself ran in is — a session is found by that
+ *  directory, so it is resumed from there or not at all. */
+async function terminalPlan(
   deps: WorkspaceRestoreDeps,
   tab: PersistedTab,
   projectDir: string,
-): Promise<string> {
+): Promise<{ cwd: string; resume?: { session: PersistedSession; command: string } }> {
+  const session = tab.terminal?.session;
+  if (
+    session?.cwd !== undefined &&
+    (session.transcriptPath === undefined || deps.fileExists(session.transcriptPath)) &&
+    (await deps.directoryExists(session.cwd))
+  ) {
+    const command = deps.resumeCommand(session);
+    if (command !== undefined) return { cwd: session.cwd, resume: { session, command } };
+  }
   for (const candidate of [tab.terminal?.cwd, projectDir]) {
     if (candidate !== undefined && candidate !== "" && (await deps.directoryExists(candidate))) {
-      return candidate;
+      return { cwd: candidate };
     }
   }
-  return deps.home;
+  return { cwd: deps.home };
 }
 
-/** Rebuilds the saved tabs. Never throws: a bad file is logged once and the
+/** Rebuilds the saved tabs. Never throws: a bad file is set aside and the
  *  workspace starts empty. Returns how many tabs came back. */
 export async function restoreWorkspace(deps: WorkspaceRestoreDeps): Promise<number> {
-  const text = deps.fs.readFile(join(deps.dir, WORKSPACE_STATE_FILE));
+  const file = join(deps.dir, WORKSPACE_STATE_FILE);
+  const text = deps.fs.readFile(file);
   if (text === undefined) return 0;
   const parsed = parseWorkspace(text);
   if (!parsed.ok) {
     deps.log(`workspace: ignoring saved tabs (${parsed.reason})`);
+    setAside(deps, file);
     return 0;
   }
 
   let restored = 0;
   let activeId: string | undefined;
+  let firstId: string | undefined;
   for (const tab of parsed.workspace.tabs) {
     try {
       const projectDir = deps.projects[tab.project];
@@ -228,14 +334,17 @@ export async function restoreWorkspace(deps: WorkspaceRestoreDeps): Promise<numb
       const id = await restoreTab(deps, tab, projectDir);
       if (id === undefined) continue;
       restored++;
+      firstId ??= id;
       if (tab.order === parsed.workspace.active) activeId = id;
     } catch (error) {
-      deps.log(
-        `workspace: could not restore a tab: ${error instanceof Error ? error.message : error}`,
-      );
+      deps.log(`workspace: could not restore a tab: ${errorText(error)}`);
     }
   }
-  if (activeId !== undefined) deps.tabs.activate(activeId);
+  // The saved active tab may be gone (a dropped project, a sign-in tab);
+  // the first tab that came back stands in, so something is on screen and
+  // a suspended one is rebuilt rather than left blank.
+  const toActivate = activeId ?? firstId;
+  if (toActivate !== undefined) deps.tabs.activate(toActivate);
   return restored;
 }
 
@@ -274,27 +383,106 @@ async function restoreTab(
       return id;
     }
     case "terminal": {
-      const cwd = await terminalCwd(deps, tab, projectDir);
+      const plan = await terminalPlan(deps, tab, projectDir);
       // Read before the tab exists, so a missing file costs nothing.
       const file = tab.terminal?.scrollback;
       const scrollback = file === undefined ? undefined : deps.fs.readFile(join(deps.dir, file));
-      const id = deps.openTerminal(tab.project, cwd);
+      const id = deps.openTerminal(tab.project, plan.cwd);
       if (id === undefined) return undefined;
-      if (scrollback !== undefined && scrollback !== "") {
-        deps.seedScrollback(id, scrollback + RESTORED_SEPARATOR);
+      if (scrollback !== undefined && scrollback.trim() !== "") {
+        deps.seedScrollback(id, restoredScreen(scrollback));
       }
       if (tab.customTitle !== undefined) tabs.rename(id, tab.customTitle);
-      const session = tab.terminal?.session;
-      if (
-        session !== undefined &&
-        // Resumed only where it ran: a session is found by its directory.
-        cwd === tab.terminal?.cwd &&
-        (session.transcriptPath === undefined || deps.fileExists(session.transcriptPath))
-      ) {
-        const command = deps.resumeCommand(session);
-        if (command !== undefined) deps.sendInput(id, `${command}\r`);
+      if (plan.resume !== undefined) {
+        deps.sendInput(id, `${plan.resume.command}\r`);
+        deps.onResumed?.(id, plan.resume.session);
       }
       return id;
     }
   }
+}
+
+export const WORKSPACE_LOCK_FILE = "workspace.lock";
+
+export type WorkspaceLockDeps = {
+  fs: Pick<WorkspaceFs, "readFile" | "createExclusive" | "rm">;
+  dir: string;
+  pid: number;
+  isAlive(pid: number): boolean;
+};
+
+/**
+ * One core at a time owns the saved workspace: it restores from it and
+ * writes to it. Two would resume the same Claude sessions and overwrite
+ * each other's file. The lock is a file holding the owner's pid; one whose
+ * owner is gone (a crash, a hard exit) is stale and taken over.
+ */
+export function createWorkspaceLock(deps: WorkspaceLockDeps) {
+  const path = join(deps.dir, WORKSPACE_LOCK_FILE);
+  let held = false;
+  return {
+    tryAcquire(): boolean {
+      if (held) return true;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        if (deps.fs.createExclusive(path, `${deps.pid}\n`)) {
+          held = true;
+          return true;
+        }
+        const owner = Number.parseInt(deps.fs.readFile(path) ?? "", 10);
+        // Ours from an earlier life of this pid, or unreadable, or dead.
+        if (Number.isFinite(owner) && owner !== deps.pid && deps.isAlive(owner)) return false;
+        deps.fs.rm(path);
+      }
+      return false;
+    },
+    release(): void {
+      if (!held) return;
+      held = false;
+      const owner = Number.parseInt(deps.fs.readFile(path) ?? "", 10);
+      if (owner === deps.pid) deps.fs.rm(path);
+    },
+    get held(): boolean {
+      return held;
+    },
+  };
+}
+
+export type WorkspaceLock = ReturnType<typeof createWorkspaceLock>;
+
+/**
+ * Runs `activate` once the lock is ours: at once when it is free, otherwise
+ * as soon as its owner lets go, checked every `intervalMs` for at most
+ * `maxWaitMs`. This is what carries the tabs from the app's own core to the
+ * daemon (and back): the leaving core flushes and releases, the arriving
+ * one restores. Returns a cancel.
+ */
+export function activateWhenLocked(options: {
+  lock: Pick<WorkspaceLock, "tryAcquire">;
+  clock: Pick<Clock, "now" | "setTimeout" | "clearTimeout">;
+  intervalMs: number;
+  maxWaitMs: number;
+  activate(): void;
+  gaveUp(): void;
+}): () => void {
+  const started = options.clock.now();
+  let timer: unknown;
+  let cancelled = false;
+  const attempt = (): void => {
+    timer = undefined;
+    if (cancelled) return;
+    if (options.lock.tryAcquire()) {
+      options.activate();
+      return;
+    }
+    if (options.clock.now() - started >= options.maxWaitMs) {
+      options.gaveUp();
+      return;
+    }
+    timer = options.clock.setTimeout(attempt, options.intervalMs);
+  };
+  attempt();
+  return () => {
+    cancelled = true;
+    if (timer !== undefined) options.clock.clearTimeout(timer);
+  };
 }
