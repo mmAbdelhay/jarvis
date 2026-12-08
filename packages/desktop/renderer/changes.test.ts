@@ -38,6 +38,7 @@ function stubJarvis(overrides: Partial<RendererApi>): RendererApi {
     firstRun: false,
     checkPrerequisites: vi.fn(async () => []),
     installPrerequisite: vi.fn(async () => ({ ok: true })),
+    scanProjects: vi.fn(async () => ({ roots: [], projects: [] })),
     onInstallOutput: vi.fn(),
     send: vi.fn(async () => {}),
     brainConfirm: vi.fn(async () => {}),

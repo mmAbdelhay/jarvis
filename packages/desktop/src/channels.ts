@@ -28,7 +28,7 @@ import type { UpdateState } from "./updater.js";
  * the interval wiring deserve real adapter types too.
  */
 export type PushChannels = IpcChannels & {
-  "setup:output": string;
+  "setup:output": { id: string; chunk: string };
   "docker:log": { tabId: string; chunk: string };
   "workspace:devtoolsDockChosen": DevToolsDock;
   "workspace:devtoolsClosed": string;
@@ -113,6 +113,8 @@ export type InvokeChannel = (typeof INVOKE_CHANNELS)[InvokeKey];
 export const INVOKE_CHANNELS = {
   checkPrerequisites: "setup:check",
   installPrerequisite: "setup:install",
+  // The welcome screen's project finder: reads this machine's home folder (projects-scan.ts).
+  scanProjects: "projects:scan",
   send: "input:send",
   // Read-only recovery for a phone that missed a turn:new push while
   // disconnected (M8 ruling 10). Not called by the renderer — it already

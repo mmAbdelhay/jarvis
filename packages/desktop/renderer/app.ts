@@ -1,4 +1,5 @@
-import { initSetup, openSetupIfNeeded } from "./setup.js";
+import { initSetup } from "./setup.js";
+import { initWelcome, openWelcomeOrSetup } from "./welcome.js";
 import { hostPlatform, keyLabel, setVoiceHotkeys } from "./keys.js";
 import type {
   ProviderStatus,
@@ -410,14 +411,17 @@ window.jarvis.onVoiceHotkeys?.((hotkeys) => {
   setVoiceHotkeys(hotkeys);
   labelShortcuts();
   renderPresence();
+  window.dispatchEvent(new Event("jarvis:voice-hotkeys"));
 });
 
-// The first-run prerequisites screen. Opens on a first run, and on any launch
-// where the required agent CLI is missing — an app with no agent has nothing
-// to offer, and finding that out one failed session at a time is the
-// experience this replaces. See renderer/setup.ts.
+// What a launch opens. A first run opens the welcome wizard; a later launch
+// where the required agent CLI is missing opens the prerequisites screen — an
+// app with no agent has nothing to offer, and finding that out one failed
+// session at a time is the experience that screen replaces. See
+// renderer/welcome.ts (openWelcomeOrSetup) and renderer/setup.ts.
 initSetup(window.jarvis);
-void openSetupIfNeeded(window.jarvis, window.jarvis.firstRun).catch(() => undefined);
+initWelcome(window.jarvis);
+void openWelcomeOrSetup(window.jarvis, window.jarvis.firstRun).catch(() => undefined);
 applyStaticChrome();
 wireComposer();
 wireMicButton();

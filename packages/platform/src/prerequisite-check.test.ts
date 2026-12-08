@@ -192,7 +192,7 @@ describe("checkPrerequisites", () => {
   });
 
   it("covers every catalogue entry, every time", () => {
-    expect(checkPrerequisites(base)).toHaveLength(12);
+    expect(checkPrerequisites(base)).toHaveLength(13);
   });
 });
 

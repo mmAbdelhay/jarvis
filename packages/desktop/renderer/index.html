@@ -767,6 +767,7 @@
       </nav>
       <div class="spacer"></div>
       <div class="settings-head-actions">
+        <button id="settings-welcome" class="workspace-nav" type="button" title="Show welcome again">Show welcome again</button>
         <button id="settings-tools" class="workspace-nav" type="button">Tools…</button>
       </div>
     </div>
@@ -1258,6 +1259,10 @@
     <span class="sb-divider" aria-hidden="true"></span>
     <!-- Voice's own state. -->
     <div class="pill sb-voice"><svg class="sb-voice-glyph" aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="3" width="6" height="11" rx="3"></rect><path d="M5 11a7 7 0 0 0 14 0M12 18v3"></path></svg><span id="voice-state">Online</span></div>
+    <!-- Background installs the welcome wizard (or the setup screen) queued
+         (welcome-installer.ts): shown while they run and, if one failed, until
+         it is clicked to retry. -->
+    <button id="install-status" class="install-status" type="button"><i class="install-status-spin" aria-hidden="true"></i><span id="install-status-text"></span><span id="install-status-pct" class="mono" dir="ltr"></span></button>
     <span class="sb-spacer"></span>
     <!-- The bridge's persistent listening indicator (Global Constraints:
          "Dashboard indicator" — visible from every route, ruling 37). Hidden
@@ -1390,6 +1395,96 @@
         <pre id="setup-output" class="setup-output" hidden></pre>
         <div class="setup-panel__foot">
           <button id="setup-install" class="setup-panel__install" type="button">Install</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- The first-run welcome wizard (renderer/welcome.ts), from
+         design/collab/beta2/welcome-wizard.html. A full-window overlay above
+         the app, never a route; the finale reveals the real app behind it.
+         Text is filled in from MESSAGES, so this is skeleton only. -->
+    <div id="welcome-overlay" class="welcome-overlay" role="dialog" aria-modal="true" hidden>
+      <div class="wz-backdrop" id="wz-backdrop"></div>
+      <div class="wz-glow" id="wz-glow"></div>
+      <canvas id="wz-field" class="wz-field" aria-hidden="true"></canvas>
+      <div class="wz-drag"><button id="wz-close" class="wz-close" type="button"></button></div>
+
+      <div class="wz-stage" id="wz-stage">
+        <section class="wz-step" data-step="welcome">
+          <div class="wz-kicker" data-t="welcomeKicker"></div>
+          <h1 class="wz-h1" id="wz-hello" data-h="welcomeHello">Hello, I'm Jarvis.</h1>
+          <p class="wz-lead" data-t="welcomeLead"></p>
+        </section>
+
+        <section class="wz-step wz-split" data-step="agents">
+          <div class="wz-kicker" data-t="agentsKicker"></div>
+          <h1 class="wz-h1" data-h="agentsTitle">First, your agents.</h1>
+          <p class="wz-lead" data-t="agentsLead"></p>
+          <div class="wz-panel" id="wz-agents"></div>
+        </section>
+
+        <section class="wz-step" data-step="voice">
+          <div class="wz-kicker" data-t="voiceKicker"></div>
+          <h1 class="wz-h1" data-h="voiceTitle">Talk to me.</h1>
+          <p class="wz-lead" id="wz-voice-lead"></p>
+          <div class="wz-mic">
+            <button class="wz-micbtn" id="wz-micbtn" type="button" aria-label="Microphone"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+            <div class="wz-heard">
+              <div class="wz-meter" aria-hidden="true"><i id="wz-meter-fill"></i></div>
+              <div id="wz-heard"></div>
+            </div>
+          </div>
+          <div class="wz-voices" id="wz-voices"></div>
+        </section>
+
+        <section class="wz-step wz-split" data-step="projects">
+          <div class="wz-kicker" data-t="projectsKicker"></div>
+          <h1 class="wz-h1" data-h="projectsTitle">Where do you work?</h1>
+          <p class="wz-lead" data-t="projectsLead"></p>
+          <div class="wz-panel" id="wz-projects"></div>
+          <button class="wz-drop" id="wz-drop" type="button"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 11v5M9.5 13.5h5"/></svg><span id="wz-drop-text"></span></button>
+        </section>
+
+        <section class="wz-step wz-split" data-step="tools">
+          <div class="wz-kicker" data-t="toolsKicker"></div>
+          <h1 class="wz-h1" data-h="toolsTitle">Your tools, inside Jarvis.</h1>
+          <p class="wz-lead" data-t="toolsLead"></p>
+          <div class="wz-grid" id="wz-tools"></div>
+        </section>
+
+        <section class="wz-step" data-step="people">
+          <div class="wz-kicker" data-t="peopleKicker"></div>
+          <h1 class="wz-h1" data-h="peopleTitle">Work together.</h1>
+          <p class="wz-lead" data-t="peopleLead"></p>
+          <div class="wz-people" id="wz-people"></div>
+        </section>
+
+        <section class="wz-step wz-split" data-step="phone">
+          <div class="wz-kicker" data-t="phoneKicker"></div>
+          <h1 class="wz-h1" data-h="phoneTitle">Take me with you.</h1>
+          <p class="wz-lead" data-t="phoneLead"></p>
+          <div class="wz-phone" id="wz-phone"></div>
+        </section>
+
+        <section class="wz-step" data-step="done">
+          <div class="wz-kicker" data-t="doneKicker"></div>
+          <h1 class="wz-h1" data-h="doneTitle">Ready when you are.</h1>
+          <p class="wz-lead" data-t="doneLead"></p>
+          <div class="wz-sum" id="wz-chips"></div>
+        </section>
+      </div>
+
+      <div class="wz-foot" id="wz-foot">
+        <div class="wz-seg" id="wz-seg"></div>
+        <div class="wz-bg" id="wz-bg">
+          <div class="wz-bar"><b id="wz-barfill"></b></div>
+          <span id="wz-bgtext"></span>
+          <span class="wz-pct" id="wz-bgpct"></span>
+        </div>
+        <div class="wz-acts">
+          <button class="wz-btn wz-btn--ghost" id="wz-back" type="button"></button>
+          <button class="wz-btn wz-btn--ghost" id="wz-skip" type="button"></button>
+          <button class="wz-btn wz-btn--primary" id="wz-next" type="button"><span id="wz-next-text"></span><span class="wz-kbd">↵</span></button>
         </div>
       </div>
     </div>

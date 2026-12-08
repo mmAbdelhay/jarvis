@@ -979,8 +979,8 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     env,
     home: homedir(),
     fileExists: (path) => existsSync(path),
-    onOutput: (chunk) => broadcast.local("setup:output", chunk),
-    installDeps: (onOutput) => ({
+    onOutput: (output) => broadcast.local("setup:output", output),
+    installDeps: (onOutput, signal) => ({
       onOutput,
       home: homedir(),
       run: (command, args, emit) =>
@@ -999,17 +999,19 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
             resolve(1);
           });
           child.on("close", (code) => resolve(code ?? 1));
+          // The watchdog gave up on it: stop the process, not just the wait.
+          signal.addEventListener("abort", () => child.kill(), { once: true });
         }),
       download: async (url, dest) => {
         await mkdir(dirname(dest), { recursive: true });
-        const response = await fetch(url);
+        const response = await fetch(url, { signal });
         if (!response.ok) throw new Error(`${url} returned ${response.status}`);
         await writeFile(dest, Buffer.from(await response.arrayBuffer()));
       },
       extract: async (url, dest) => {
         await mkdir(dest, { recursive: true });
         const archive = join(dest, basename(new URL(url).pathname));
-        const response = await fetch(url);
+        const response = await fetch(url, { signal });
         if (!response.ok) throw new Error(`${url} returned ${response.status}`);
         await writeFile(archive, Buffer.from(await response.arrayBuffer()));
         // tar is on every macOS and Linux, and on Windows since 1803.

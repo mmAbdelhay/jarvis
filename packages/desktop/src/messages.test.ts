@@ -1061,3 +1061,30 @@ describe("the unreadable-menu card text", () => {
     expect(MESSAGES.agentChatNeedsTerm("en")).toBe("The agent is asking something.");
   });
 });
+
+describe("welcomeText", () => {
+  it("does not interpret `$` patterns in a name", () => {
+    expect(MESSAGES.welcomeText("peopleSignedIn", "en", { name: "A $& B $' C" })).toBe(
+      "Signed in as A $& B $' C",
+    );
+  });
+
+  it("counts in Arabic with the singular, dual and plural forms", () => {
+    const add = (n: number) => MESSAGES.welcomeText("addProjects", "ar", { n });
+    expect(add(1)).toBe("أضف مشروعًا واحدًا");
+    expect(add(2)).toBe("أضف مشروعين");
+    expect(add(3)).toBe("أضف ٣ مشاريع");
+    expect(add(11)).toBe("أضف ١١ مشروعًا");
+    expect(MESSAGES.welcomeText("installTools", "ar", { n: 2 })).toBe("ثبِّت أداتين");
+    expect(MESSAGES.welcomeText("ageDays", "ar", { n: 2 })).toBe("قبل يومين");
+    expect(MESSAGES.welcomeText("ageDays", "ar", { n: 5 })).toBe("قبل ٥ أيام");
+    expect(MESSAGES.welcomeText("ageWeeks", "ar", { n: 2 })).toBe("قبل أسبوعين");
+    expect(MESSAGES.welcomeText("ageMonths", "ar", { n: 12 })).toBe("قبل ١٢ شهرًا");
+    expect(MESSAGES.welcomeText("chipProjects", "ar", { n: 2 })).toBe("مشروعان");
+  });
+
+  it("writes Arabic step counts in Arabic-Indic digits and keeps English as is", () => {
+    expect(MESSAGES.welcomeText("stepOf", "ar", { n: 2, m: 6 })).toBe("الخطوة ٢ من ٦");
+    expect(MESSAGES.welcomeText("stepOf", "en", { n: 2, m: 6 })).toBe("Step 2 of 6");
+  });
+});

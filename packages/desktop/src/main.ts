@@ -1,8 +1,9 @@
 import { attachFromRenderer } from "./agent-attach-ipc.js";
 import { spawn } from "node:child_process";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { homedir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
+import { scanProjects } from "./projects-scan.js";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   BrowserWindow,
@@ -1088,6 +1089,43 @@ app.whenReady().then(async () => {
       },
       // Only the signed-in login and active contacts (collab-avatar.ts photoAllowed), checked
       // here against the core's own lists, never against what the window passed.
+      scanProjects: () =>
+        scanProjects({
+          home: homedir(),
+          readDir: async (path) => {
+            try {
+              const entries = await readdir(path, { withFileTypes: true });
+              return entries.map((entry) => ({
+                name: entry.name,
+                isDirectory: entry.isDirectory(),
+                isSymlink: entry.isSymbolicLink(),
+              }));
+            } catch {
+              return undefined;
+            }
+          },
+          // A symlinked checkout counts as a folder; stat resolves it.
+          linkIsDirectory: async (path) =>
+            stat(path).then(
+              (s) => s.isDirectory(),
+              () => false,
+            ),
+          readText: async (path) => {
+            try {
+              const text = await readFile(path, "utf8");
+              return text.length > 4096 ? undefined : text;
+            } catch {
+              return undefined;
+            }
+          },
+          mtimeMs: async (path) => {
+            try {
+              return (await stat(path)).mtimeMs;
+            } catch {
+              return undefined;
+            }
+          },
+        }),
       avatarFor: async (login) => {
         const status = (await client.invoke("collab:status", [])) as {
           state?: unknown;
@@ -1197,8 +1235,10 @@ app.whenReady().then(async () => {
         });
       }
     }
-    if (hotkeys.active !== undefined && hotkeys.active !== PRIMARY_HOTKEYS) {
-      client.broadcast("voice:hotkeys", hotkeys.active);
+    // The default pair is what every renderer assumes; anything else — the
+    // Windows fallback, or nothing registered at all (null) — is said out loud.
+    if (hotkeys.active !== PRIMARY_HOTKEYS) {
+      client.broadcast("voice:hotkeys", hotkeys.active ?? null);
     }
 
     await client.announceStartup();

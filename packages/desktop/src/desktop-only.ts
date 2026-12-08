@@ -10,6 +10,7 @@ import type { ElectronBoundChannel } from "./dispatch.js";
 import type { ChangeResult, DaemonStatus } from "./daemon/mode.js";
 import type { FileHandles } from "./file-handles.js";
 import type { ReportedRect } from "./ipc.js";
+import type { ProjectScan } from "./projects-scan.js";
 import { isMachineTarget, type MachineViews } from "./machine-views.js";
 import { errorMessage, MESSAGES } from "./messages.js";
 import type { DesktopOnlyChannel } from "./remote-policy.js";
@@ -43,6 +44,7 @@ export const ELECTRON_BOUND_CHANNELS: readonly (ElectronBoundChannel & DesktopOn
   "workspace:hideAll",
   "workspace:pip",
   "dialog:pickFiles",
+  "projects:scan",
   "files:pick",
   "plans:openLink",
   "update:check",
@@ -218,6 +220,8 @@ export type DesktopOnlyDeps = {
   myAvatar: () => Promise<string | undefined>;
   /** A contact's photo by GitHub login (collab-avatar.ts avatarUrlForLogin); undefined if not a login. */
   avatarFor: (login: string) => Promise<string | undefined>;
+  /** The welcome screen's repository finder (projects-scan.ts, bound to the real filesystem in main). */
+  scanProjects: () => Promise<ProjectScan>;
 };
 
 /** The webContents id of whoever made an IPC call, or undefined. */
@@ -389,6 +393,8 @@ export function registerDesktopOnly(deps: DesktopOnlyDeps): void {
     });
     return result.canceled ? [] : result.filePaths;
   });
+  // Takes no arguments: which folders are read is this process's decision, not the caller's.
+  deps.handle("projects:scan", () => deps.scanProjects());
   // B1: a file to send in a chat. The path stays in this process; the renderer gets a handle.
   // The handle is bound to the asking window (its webContents id): only it can spend it.
   deps.handle("files:pick", async (event) => {

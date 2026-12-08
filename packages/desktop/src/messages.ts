@@ -1263,6 +1263,26 @@ export const MESSAGES = {
     language === "ar"
       ? `تعذّر تثبيت ${PREREQUISITE_TEXT[id].ar.name}: ${detail}`
       : `Could not install ${PREREQUISITE_TEXT[id].en.name}: ${detail}`,
+  /** One line of the welcome wizard, with `{n}`, `{m}`, `{name}` and `{key}` filled in. */
+  welcomeText: (
+    key: WelcomeKey,
+    language: "ar" | "en",
+    values: { n?: number; m?: number; name?: string; key?: string; stop?: string } = {},
+  ): string => {
+    // A counted line in Arabic has its own singular, dual and plural forms.
+    const counted = language === "ar" ? ARABIC_COUNTED[key] : undefined;
+    if (counted !== undefined && values.n !== undefined) return counted(values.n);
+    const digits = (n: number | undefined): string =>
+      n === undefined ? "" : language === "ar" ? arabicDigits(n) : String(n);
+    // Function replacers: a GitHub display name may contain `$&` or `$'`,
+    // which a string replacement would interpret.
+    return WELCOME_TEXT[key][language]
+      .replace("{n}", () => digits(values.n))
+      .replace("{m}", () => digits(values.m))
+      .replace("{name}", () => values.name ?? "")
+      .replace("{stop}", () => values.stop ?? "{stop}")
+      .replace("{key}", () => values.key ?? "{key}");
+  },
   setupVoiceSize: (language: "ar" | "en"): string =>
     language === "ar" ? "نحو ٦١ ميجابايت للتنزيل" : "about 61 MB to download",
   /** Windows only: the primary pair was taken and a second one is live. */
@@ -5311,6 +5331,269 @@ function arabicToolsCount(count: number): string {
   return `${count} أداة`;
 }
 
+// The first-run welcome wizard (renderer/welcome.ts). A table rather than a
+// function per line: there are a hundred of them, and a missing Arabic string
+// is a type error here instead of a blank on screen. `*word*` marks the
+// gradient word in a heading, `{key}` the hotkey cap, `{n}` a count and
+// `{name}` a name — filled in by `welcomeText`.
+const WELCOME_TEXT = {
+  dialogLabel: { en: "Welcome to Jarvis", ar: "مرحبًا بك في جارفيس" },
+  close: { en: "Skip setup", ar: "تخطَّ الإعداد" },
+  back: { en: "Back", ar: "رجوع" },
+  skip: { en: "Skip", ar: "تخطَّ" },
+  getStarted: { en: "Get started", ar: "هيا نبدأ" },
+  continue: { en: "Continue", ar: "متابعة" },
+  openJarvis: { en: "Open Jarvis", ar: "افتح جارفيس" },
+  addProjects: { en: "Add {n} projects", ar: "أضف {n} مشاريع" },
+  addOneProject: { en: "Add 1 project", ar: "أضف مشروعًا واحدًا" },
+  installTools: { en: "Install {n} tools", ar: "ثبِّت {n} أدوات" },
+  installOneTool: { en: "Install 1 tool", ar: "ثبِّت أداة واحدة" },
+  stepOf: { en: "Step {n} of {m}", ar: "الخطوة {n} من {m}" },
+
+  welcomeKicker: { en: "Welcome", ar: "أهلًا" },
+  welcomeHello: { en: "Hello, I'm *Jarvis*.", ar: "مرحبًا، أنا *جارفيس*." },
+  welcomeLead: {
+    en: "Your agents, your projects and your voice, in one place. Let's set things up — it takes about two minutes, and you can skip anything.",
+    ar: "وكلاؤك ومشاريعك وصوتك في مكان واحد. لنجهّز كل شيء — يستغرق الأمر دقيقتين تقريبًا، ويمكنك تخطي أي خطوة.",
+  },
+
+  agentsKicker: { en: "Step 1 · Agents", ar: "الخطوة ١ · الوكلاء" },
+  agentsTitle: { en: "First, your *agents*.", ar: "أولًا، *وكلاؤك*." },
+  agentsLead: {
+    en: "Jarvis runs the coding agents you already use. Here's what I found on this computer.",
+    ar: "يشغّل جارفيس وكلاء البرمجة الذين تستخدمهم أصلًا. هذا ما وجدته على هذا الحاسوب.",
+  },
+  agentLooking: { en: "Looking…", ar: "جارٍ البحث…" },
+  agentReady: { en: "Ready", ar: "جاهز" },
+  agentNotInstalled: { en: "Not installed", ar: "غير مثبَّت" },
+  agentUnregistered: {
+    en: "Installed · add in Settings → Agents",
+    ar: "مثبَّت · أضفه من الإعدادات ← الوكلاء",
+  },
+  agentUnavailable: { en: "Not available on this computer", ar: "غير متاح على هذا الحاسوب" },
+  agentInstall: { en: "Install", ar: "ثبِّت" },
+  agentInstalling: { en: "Installing…", ar: "جارٍ التثبيت…" },
+  agentFailed: { en: "Install failed", ar: "فشل التثبيت" },
+  retry: { en: "Retry", ar: "أعد المحاولة" },
+
+  voiceKicker: { en: "Step 2 · Voice", ar: "الخطوة ٢ · الصوت" },
+  voiceTitle: { en: "Talk to me.", ar: "تحدّث إليّ." },
+  voiceLead: {
+    en: "Press {key} anywhere to talk, and {stop} to stop. Speech stays on this computer — recognition and voices run locally.",
+    ar: "اضغط {key} في أي مكان لتتحدث، و{stop} للإيقاف. يبقى الكلام على هذا الحاسوب — التعرف والأصوات يعملان محليًا.",
+  },
+  voiceLeadNoKey: {
+    en: "Set a voice shortcut in Settings. Speech stays on this computer — recognition and voices run locally.",
+    ar: "عيّن اختصار الصوت من الإعدادات. يبقى الكلام على هذا الحاسوب — التعرف والأصوات يعملان محليًا.",
+  },
+  micIdle: { en: "Click the mic to check it hears you", ar: "اضغط الميكروفون للتأكد أنه يسمعك" },
+  micListening: { en: "Listening… say something", ar: "أستمع… قل شيئًا" },
+  micWorks: { en: "Your microphone works.", ar: "الميكروفون يعمل." },
+  micDenied: {
+    en: "The microphone is blocked — allow it in your system settings.",
+    ar: "الميكروفون محجوب — اسمح به من إعدادات النظام.",
+  },
+  speechWaiting: {
+    en: "Speech works once it finishes installing",
+    ar: "يعمل الكلام بعد اكتمال التثبيت",
+  },
+  speechReady: {
+    en: "Speech is ready — press {key} to talk, {stop} to stop.",
+    ar: "الكلام جاهز — اضغط {key} لتتحدث و{stop} للإيقاف.",
+  },
+  speechReadyNoKey: {
+    en: "Speech is ready — set a voice shortcut in Settings.",
+    ar: "الكلام جاهز — عيّن اختصار الصوت من الإعدادات.",
+  },
+  speechManual: {
+    en: "Speech needs {name} — install it yourself, see Settings → Tools",
+    ar: "يحتاج الكلام إلى {name} — ثبّته بنفسك، انظر الإعدادات ← الأدوات",
+  },
+  speechFailed: {
+    en: "Speech setup failed: {name}",
+    ar: "فشل إعداد الكلام: {name}",
+  },
+  voiceEnName: { en: "English", ar: "الإنجليزية" },
+  voiceEnSub: { en: "Alan · British, calm", ar: "آلان · بريطاني، هادئ" },
+  voiceArName: { en: "العربية", ar: "العربية" },
+  voiceArSub: { en: "Kareem · clear", ar: "كريم · واضح" },
+  voicePlay: { en: "Play a sample", ar: "شغّل عيّنة" },
+  voicePlayLater: {
+    en: "A sample plays once the voice is installed",
+    ar: "تُشغَّل العيّنة بعد تثبيت الصوت",
+  },
+
+  projectsKicker: { en: "Step 3 · Projects", ar: "الخطوة ٣ · المشاريع" },
+  projectsTitle: { en: "Where do you *work*?", ar: "أين *تعمل*؟" },
+  projectsLead: {
+    en: "Pick the folders Jarvis should know. Each one gets its own agents, terminals and tabs.",
+    ar: "اختر المجلدات التي ينبغي أن يعرفها جارفيس. لكل منها وكلاؤه وطرفياته وتبويباته.",
+  },
+  projectsScanning: { en: "Looking for projects…", ar: "جارٍ البحث عن المشاريع…" },
+  projectsFound: { en: "Found in {name}", ar: "وُجدت في {name}" },
+  projectsNone: {
+    en: "No git projects in the usual folders. Choose one below.",
+    ar: "لا مشاريع git في المجلدات المعتادة. اختر مجلدًا أدناه.",
+  },
+  projectsChosen: { en: "Chosen by you", ar: "اخترتها بنفسك" },
+  projectAdded: { en: "Added", ar: "مضاف" },
+  projectsDrop: { en: "Drop a folder here, or choose…", ar: "أسقط مجلدًا هنا، أو اختر…" },
+  projectsAddFailed: {
+    en: "Could not add the projects: {name}",
+    ar: "تعذّرت إضافة المشاريع: {name}",
+  },
+  ageToday: { en: "edited today", ar: "عُدّل اليوم" },
+  ageYesterday: { en: "edited yesterday", ar: "عُدّل أمس" },
+  ageDays: { en: "{n} days ago", ar: "قبل {n} أيام" },
+  ageWeeks: { en: "{n} weeks ago", ar: "قبل {n} أسابيع" },
+  ageMonths: { en: "{n} months ago", ar: "قبل {n} أشهر" },
+
+  toolsKicker: { en: "Step 4 · Workspace", ar: "الخطوة ٤ · مساحة العمل" },
+  toolsTitle: { en: "Your tools, *inside* Jarvis.", ar: "أدواتك، *داخل* جارفيس." },
+  toolsLead: {
+    en: "Open these as tabs next to your agents. They install in the background while you carry on.",
+    ar: "افتحها كتبويبات بجانب وكلائك. تُثبَّت في الخلفية بينما تواصل.",
+  },
+  toolEditor: { en: "Editor", ar: "المحرر" },
+  toolEditorSub: { en: "VS Code in a tab", ar: "VS Code في تبويب" },
+  toolDatabase: { en: "Database", ar: "قواعد البيانات" },
+  toolDatabaseSub: { en: "Browse and query", ar: "تصفّح واستعلم" },
+  toolDocker: { en: "Docker", ar: "Docker" },
+  toolDockerSub: { en: "Containers and logs", ar: "الحاويات والسجلات" },
+  toolKubernetes: { en: "Kubernetes", ar: "Kubernetes" },
+  toolKubernetesSub: { en: "Clusters and pods", ar: "العناقيد والحاويات" },
+  toolInstalled: { en: "Installed", ar: "مثبَّت" },
+  toolGet: { en: "Get {name}", ar: "احصل على {name}" },
+  toolInstalling: { en: "Installing…", ar: "جارٍ التثبيت…" },
+  toolFailed: { en: "Install failed", ar: "فشل التثبيت" },
+
+  peopleKicker: { en: "Step 5 · People", ar: "الخطوة ٥ · الأشخاص" },
+  peopleTitle: { en: "Work *together*.", ar: "اعملوا *معًا*." },
+  peopleLead: {
+    en: "Chat, call and share your agents with people you invite. No account with us — just your GitHub.",
+    ar: "تحدّث واتصل وشارك وكلاءك مع من تدعوهم. بلا حساب لدينا — حساب GitHub فقط.",
+  },
+  peopleSignIn: { en: "Continue with GitHub", ar: "المتابعة عبر GitHub" },
+  peopleFine: {
+    en: "Only your public profile and one signing key. You can do this later in People.",
+    ar: "ملفك العام ومفتاح توقيع واحد فقط. يمكنك فعل ذلك لاحقًا من الأشخاص.",
+  },
+  peopleEnterCode: { en: "Enter this code on GitHub", ar: "أدخل هذا الرمز في GitHub" },
+  peopleOpenGithub: { en: "Open GitHub", ar: "افتح GitHub" },
+  peopleCopy: { en: "Copy", ar: "انسخ" },
+  peopleCopied: { en: "Copied", ar: "نُسخ" },
+  peopleWaiting: { en: "Waiting for you to approve on GitHub…", ar: "بانتظار موافقتك في GitHub…" },
+  peopleCancel: { en: "Cancel", ar: "إلغاء" },
+  peopleSignedIn: { en: "Signed in as {name}", ar: "سجّلت الدخول باسم {name}" },
+  peopleUnconfigured: {
+    en: "GitHub sign-in is not set up in this build. You can finish it later in People.",
+    ar: "تسجيل الدخول عبر GitHub غير مُعدّ في هذه النسخة. يمكنك إكماله لاحقًا من الأشخاص.",
+  },
+  peopleFailed: {
+    en: "Sign-in did not start. Try again.",
+    ar: "لم يبدأ تسجيل الدخول. حاول مجددًا.",
+  },
+
+  phoneKicker: { en: "Step 6 · Phone", ar: "الخطوة ٦ · الهاتف" },
+  phoneTitle: { en: "Take me *with you*.", ar: "خذني *معك*." },
+  phoneLead: {
+    en: "Your sessions, calls and approvals on your phone — straight to this computer, nothing in between.",
+    ar: "جلساتك ومكالماتك وموافقاتك على هاتفك — مباشرة إلى هذا الحاسوب، بلا وسيط.",
+  },
+  phoneStep1: { en: "Install Jarvis on your phone", ar: "ثبّت جارفيس على هاتفك" },
+  phoneStep2: { en: "Tap *Pair a computer*", ar: "اضغط *اقتران بحاسوب*" },
+  phoneStep3: { en: "Scan this code", ar: "امسح هذا الرمز" },
+  phoneOff: {
+    en: "Phone access is off. Turning it on lets a paired phone reach this computer; you approve every phone here.",
+    ar: "الوصول من الهاتف متوقف. تشغيله يتيح لهاتف مقترن الوصول إلى هذا الحاسوب؛ وأنت توافق على كل هاتف هنا.",
+  },
+  phonePassword: {
+    en: "Choose an owner password (12 or more characters)",
+    ar: "اختر كلمة مرور المالك (١٢ حرفًا أو أكثر)",
+  },
+  phonePasswordConfirm: { en: "Type it again", ar: "اكتبها مرة أخرى" },
+  phoneEnable: { en: "Turn on phone access", ar: "شغّل الوصول من الهاتف" },
+  phoneEnabling: { en: "Turning on…", ar: "جارٍ التشغيل…" },
+  phonePreparing: { en: "Preparing your code…", ar: "جارٍ تجهيز الرمز…" },
+  phoneNewCode: { en: "Show a new code", ar: "اعرض رمزًا جديدًا" },
+  phoneLoopback: {
+    en: "Phone access only listens on this computer right now. Pick a network address in Settings → Devices so your phone can reach it.",
+    ar: "الوصول من الهاتف يستمع على هذا الحاسوب فقط حاليًا. اختر عنوان شبكة من الإعدادات ← الأجهزة ليصل إليه هاتفك.",
+  },
+  phoneOpenSettings: { en: "Open Settings", ar: "افتح الإعدادات" },
+  phoneProblem: {
+    en: "Phone access could not start: {name}",
+    ar: "تعذّر تشغيل الوصول من الهاتف: {name}",
+  },
+  passwordTooShort: {
+    en: "The password must be at least 12 characters.",
+    ar: "يجب أن تتكون كلمة المرور من ١٢ حرفًا على الأقل.",
+  },
+
+  doneKicker: { en: "All set", ar: "اكتمل كل شيء" },
+  doneTitle: { en: "Ready when *you are*.", ar: "جاهز *متى شئت*." },
+  doneLead: {
+    en: "Everything still installing will finish in the background. You'll find all of this again in Settings.",
+    ar: "كل ما لا يزال يُثبَّت سيكتمل في الخلفية. ستجد هذا كله في الإعدادات مرة أخرى.",
+  },
+  chipClaude: { en: "Claude Code", ar: "Claude Code" },
+  chipCodex: { en: "Codex", ar: "Codex" },
+  chipSpeech: { en: "Speech recognition", ar: "التعرف على الكلام" },
+  chipVoiceEn: { en: "English voice", ar: "صوت إنجليزي" },
+  chipVoiceAr: { en: "Arabic voice", ar: "صوت عربي" },
+  chipProject: { en: "1 project", ar: "مشروع واحد" },
+  chipProjects: { en: "{n} projects", ar: "{n} مشاريع" },
+  chipProjectsLabel: { en: "Projects", ar: "المشاريع" },
+  chipEditor: { en: "Editor", ar: "المحرر" },
+  chipDatabase: { en: "Database", ar: "قواعد البيانات" },
+  chipDocker: { en: "Docker", ar: "Docker" },
+  chipKubernetes: { en: "Kubernetes", ar: "Kubernetes" },
+  chipPeople: { en: "People", ar: "الأشخاص" },
+  chipPhone: { en: "Phone", ar: "الهاتف" },
+  chipLater: { en: "later", ar: "لاحقًا" },
+  chipAddInSettings: { en: "add in Settings", ar: "أضفه من الإعدادات" },
+  chipFailed: { en: "failed", ar: "فشل" },
+  chipCouldNotCheck: { en: "couldn't check", ar: "تعذّر الفحص" },
+  chipInstalling: { en: "installing", ar: "قيد التثبيت" },
+
+  installingItem: {
+    en: "Installing {name} · {n} of {m}",
+    ar: "جارٍ تثبيت {name} · {n} من {m}",
+  },
+  installsDone: { en: "Everything installed", ar: "اكتمل التثبيت كله" },
+  installFailedItem: { en: "Could not install {name}", ar: "تعذّر تثبيت {name}" },
+
+  settingsWelcome: { en: "Show welcome again", ar: "اعرض الترحيب مرة أخرى" },
+  settingsWelcomeHint: {
+    en: "Walk through the first-run setup again: agents, voice, projects, tools, people and phone.",
+    ar: "مرّ على إعداد التشغيل الأول مجددًا: الوكلاء والصوت والمشاريع والأدوات والأشخاص والهاتف.",
+  },
+} as const;
+
+export type WelcomeKey = keyof typeof WELCOME_TEXT;
+
+function arabicDigits(n: number): string {
+  return String(n).replace(/\d/g, (d) => "٠١٢٣٤٥٦٧٨٩"[Number(d)] ?? d);
+}
+
+/** One Arabic counted phrase: the noun's singular and dual stand alone, 3-10
+ *  take the plural, 11 and up take the singular accusative. */
+function arabicCounted(n: number, one: string, two: string, few: string, many: string): string {
+  if (n === 1) return one;
+  if (n === 2) return two;
+  if (n >= 3 && n <= 10) return `${arabicDigits(n)} ${few}`;
+  return `${arabicDigits(n)} ${many}`;
+}
+
+const ARABIC_COUNTED: Partial<Record<WelcomeKey, (n: number) => string>> = {
+  addProjects: (n) => `أضف ${arabicCounted(n, "مشروعًا واحدًا", "مشروعين", "مشاريع", "مشروعًا")}`,
+  installTools: (n) => `ثبِّت ${arabicCounted(n, "أداة واحدة", "أداتين", "أدوات", "أداة")}`,
+  chipProjects: (n) => arabicCounted(n, "مشروع واحد", "مشروعان", "مشاريع", "مشروعًا"),
+  ageDays: (n) => `قبل ${arabicCounted(n, "يوم", "يومين", "أيام", "يومًا")}`,
+  ageWeeks: (n) => `قبل ${arabicCounted(n, "أسبوع", "أسبوعين", "أسابيع", "أسبوعًا")}`,
+  ageMonths: (n) => `قبل ${arabicCounted(n, "شهر", "شهرين", "أشهر", "شهرًا")}`,
+};
+
 /** What each prerequisite is called, and the one line saying why anyone would
  *  want it. Kept beside the other bilingual strings rather than in the
  *  catalogue, so a tool cannot gain an entry without gaining both languages. */
@@ -5321,6 +5604,10 @@ const PREREQUISITE_TEXT: Record<
   agent: {
     en: { name: "Claude Code", unlocks: "Sessions — the point of the app" },
     ar: { name: "Claude Code", unlocks: "الجلسات — وهي جوهر التطبيق" },
+  },
+  codex: {
+    en: { name: "Codex", unlocks: "Codex sessions, beside Claude Code" },
+    ar: { name: "Codex", unlocks: "جلسات Codex بجانب Claude Code" },
   },
   ffmpeg: {
     en: { name: "ffmpeg", unlocks: "Recording your voice" },

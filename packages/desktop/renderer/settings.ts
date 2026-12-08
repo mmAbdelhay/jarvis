@@ -1,4 +1,5 @@
 import { openSetup } from "./setup.js";
+import { SHOW_WELCOME_EVENT, withProjects } from "./welcome-model.js";
 import type { AgentConfig, ProviderVendor, ReviewsConfig, RoutingRule } from "@jarvis/core";
 import type {
   ChatDriver,
@@ -206,6 +207,17 @@ export function initSettings(): void {
   $("settings-tools").addEventListener("click", () => {
     void openSetup(window.jarvis);
   });
+  // The welcome wizard, any time. Asked for by event rather than by import:
+  // welcome.ts imports this module (it writes projects through it), and a
+  // second import the other way would be a cycle.
+  const welcomeButton = document.getElementById("settings-welcome");
+  if (welcomeButton !== null) {
+    welcomeButton.textContent = MESSAGES.welcomeText("settingsWelcome", PRIMARY_LANGUAGE);
+    welcomeButton.title = MESSAGES.welcomeText("settingsWelcomeHint", PRIMARY_LANGUAGE);
+    welcomeButton.addEventListener("click", () => {
+      window.dispatchEvent(new Event(SHOW_WELCOME_EVENT));
+    });
+  }
   // Attached once, for the app's lifetime — not per openSettings — so it
   // never stacks. It re-renders only the pair area and the device list:
   // a push can arrive while some other Settings field is mid-edit, and a
@@ -3593,6 +3605,60 @@ export function undoSettings(): void {
   renderSettings();
   renderSaveState();
   scheduleAutosave();
+}
+
+export type WelcomeWriteResult = { ok: true; added: string[] } | { ok: false; detail: string };
+
+/** Adds projects for the welcome wizard, through the same settings write
+ *  Settings itself uses — the file is read fresh, the new rows go into it, and
+ *  it is saved with saveSettings' own validation. The live draft (Settings may
+ *  have been open under the wizard) and its baseline get the same rows, so the
+ *  next autosave from that draft does not delete what was just added. */
+export async function addProjectsFromWelcome(
+  picks: readonly { name: string; path: string }[],
+): Promise<WelcomeWriteResult> {
+  try {
+    const fresh = await window.jarvis.getSettings();
+    const { projects, added } = withProjects(fresh.projects, picks);
+    if (added.length === 0) return { ok: true, added };
+    const next = { ...fresh, projects };
+    const result = await window.jarvis.saveSettings(next);
+    if (!result.ok) return { ok: false, detail: result.detail };
+    for (const config of [draft, savedBaseline, restartBaseline]) {
+      if (config === undefined) continue;
+      for (const name of added) config.projects[name] = projects[name] as string;
+    }
+    if (draft !== undefined && document.getElementById("settings-projects") !== null)
+      renderSettings();
+    window.dispatchEvent(new Event("jarvis:settings-saved"));
+    return { ok: true, added };
+  } catch (error: unknown) {
+    return { ok: false, detail: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+/** Turns the remote bridge on, for the welcome wizard's Phone step: the same
+ *  `remote.enabled` write Settings' Enable switch makes. Never picks an address
+ *  — that stays a choice in Settings. */
+export async function enableRemoteFromWelcome(): Promise<
+  { ok: true } | { ok: false; detail: string }
+> {
+  try {
+    const fresh = await window.jarvis.getSettings();
+    if (!fresh.remote.enabled) {
+      fresh.remote.enabled = true;
+      const result = await window.jarvis.saveSettings(fresh);
+      if (!result.ok) return { ok: false, detail: result.detail };
+    }
+    for (const config of [draft, savedBaseline]) {
+      if (config !== undefined) config.remote.enabled = true;
+    }
+    const toggle = document.getElementById("settings-remote-enabled");
+    if (draft !== undefined && toggle instanceof HTMLInputElement) toggle.checked = true;
+    return { ok: true };
+  } catch (error: unknown) {
+    return { ok: false, detail: error instanceof Error ? error.message : String(error) };
+  }
 }
 
 export async function savePrayerSettings(prayer: JarvisConfig["prayer"]): Promise<void> {
