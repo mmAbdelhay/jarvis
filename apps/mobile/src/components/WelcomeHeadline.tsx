@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef } from "react";
 import { Animated, Easing, StyleSheet, View } from "react-native";
-import type { HeadlineUnit } from "@/lib/welcome-model";
+import { HEADLINE_MAX_FONT_SCALE, type HeadlineUnit } from "@/lib/welcome-model";
 import { theme } from "@/lib/theme";
 
 const LETTER_MS = 320;
@@ -53,6 +53,7 @@ export function WelcomeHeadline(props: {
             const i = index++;
             return (
               <Animated.Text
+                maxFontSizeMultiplier={HEADLINE_MAX_FONT_SCALE}
                 key={i}
                 style={[
                   styles.text,

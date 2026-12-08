@@ -145,7 +145,6 @@ export function WelcomeOrb(props: {
 
   useEffect(() => {
     if (!active || reduceMotion || shape !== "sphere") return;
-    spin.setValue(0);
     const loop = Animated.loop(
       Animated.timing(spin, {
         toValue: 1,

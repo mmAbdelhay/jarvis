@@ -17,7 +17,8 @@ import { useLanguage } from "./language-context";
 import { acceptRoute } from "./local-tap";
 import { createNativeLocalSink } from "./local-notifications";
 import type { PushRegistration, PushView } from "./push-registration";
-import { useRpcClient } from "./rpc-context";
+import { connectedModeGate } from "./connected-mode-gate";
+import { useMachineId, useRpcClient } from "./rpc-context";
 import { useStatus } from "./use-status";
 
 /** Busy keeps messages silent, Do not disturb shows none (the laptop's own rule). */
@@ -28,6 +29,7 @@ export function volumeFor(chosen: string | undefined): NoteVolume {
 export function ConnectedModeHost(props: { registration: PushRegistration }): null {
   const { registration } = props;
   const client = useRpcClient();
+  const machineId = useMachineId();
   const language = useLanguage();
   const router = useRouter();
   const pathname = usePathname();
@@ -57,10 +59,17 @@ export function ConnectedModeHost(props: { registration: PushRegistration }): nu
   const names = useRef(new Map<string, string>());
   const notifierRef = useRef<Notifier | undefined>(undefined);
 
-  const on = view.phase === "on" && view.connected === true;
-  // The foreground service: only where the native module exists, only in connected mode, only
-  // while the person has "Stay connected in the background" on.
-  const service = on && prefs.keepConnected && Platform.OS === "android";
+  // Only with a paired machine: the welcome can turn notifications on before pairing, and an
+  // unpaired phone must not show "Jarvis is connected". The foreground service: only where the
+  // native module exists, only in connected mode, only while "Stay connected in the background"
+  // is on.
+  const { on, service } = connectedModeGate({
+    phase: view.phase,
+    connected: view.connected,
+    machineId,
+    keepConnected: prefs.keepConnected,
+    platform: Platform.OS,
+  });
   const serviceRef = useRef(service);
   serviceRef.current = service;
 

@@ -6,7 +6,10 @@ import {
   backAction,
   gradientColor,
   headlineWords,
+  HEADLINE_MAX_FONT_SCALE,
   launchRoute,
+  orbSizeFor,
+  pairRouteFor,
   nextStep,
   parseMode,
   prevStep,
@@ -102,6 +105,8 @@ describe("headline", () => {
   it("interpolates the gradient", () => {
     expect(gradientColor("#000000", "#ff0000", 1, 3)).toBe("#800000");
     expect(gradientColor("#102030", "#102030", 0, 1)).toBe("#102030");
+    // One unit (an Arabic word) leans to the violet end instead of staying at the pale start.
+    expect(gradientColor("#000000", "#ffffff", 0, 1)).toBe("#999999");
   });
 });
 
@@ -156,5 +161,38 @@ describe("welcomeSeen pref", () => {
     expect(await loadWelcomeSeen(memoryStore(JSON.stringify({ welcomeSeen: "yes" })), "en")).toBe(
       false,
     );
+  });
+});
+
+describe("pairRouteFor (the layout's unpaired redirect)", () => {
+  it("never replaces the welcome that is already showing", () => {
+    expect(pairRouteFor({ pathname: "/welcome", welcomeSeen: false, welcomeApplies: true })).toBe(
+      undefined,
+    );
+  });
+  it("goes to the welcome while unseen, else /pair, and /pair in the browser", () => {
+    expect(pairRouteFor({ pathname: "/", welcomeSeen: false, welcomeApplies: true })).toBe(
+      "/welcome",
+    );
+    expect(pairRouteFor({ pathname: "/", welcomeSeen: true, welcomeApplies: true })).toBe("/pair");
+    expect(pairRouteFor({ pathname: "/", welcomeSeen: false, welcomeApplies: false })).toBe(
+      "/pair",
+    );
+  });
+});
+
+describe("orbSizeFor", () => {
+  it("shrinks with the font scale but keeps a readable minimum, at 1x, 1.3x and 2x", () => {
+    const at = (fontScale: number, height = 800) => orbSizeFor({ width: 360, height, fontScale });
+    expect(at(1)).toBeGreaterThan(at(1.3));
+    expect(at(1.3)).toBeGreaterThan(at(2));
+    for (const f of [1, 1.3, 2]) {
+      expect(at(f)).toBeGreaterThanOrEqual(96);
+      expect(at(f)).toBeLessThanOrEqual(300);
+    }
+    expect(at(2, 400)).toBe(96);
+  });
+  it("caps the headline's font scale below the body's", () => {
+    expect(HEADLINE_MAX_FONT_SCALE).toBeLessThan(2);
   });
 });

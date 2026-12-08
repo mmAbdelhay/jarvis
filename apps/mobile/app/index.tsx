@@ -2,7 +2,7 @@ import { Redirect } from "expo-router";
 import { useEffect, useState } from "react";
 import { Platform } from "react-native";
 import { loadActiveMachine } from "@/lib/machine-store-instance";
-import { loadWelcomeSeen } from "@/lib/prefs";
+import { loadWelcomeSeen, setWelcomeSeen } from "@/lib/prefs";
 import { filePrefsStore } from "@/lib/prefs-file";
 import { type LaunchRoute, launchRoute } from "@/lib/welcome-model";
 
@@ -19,6 +19,7 @@ export default function Index() {
     let cancelled = false;
     void (async () => {
       let loaded: Awaited<ReturnType<typeof loadActiveMachine>>;
+      let readFailed = false;
       try {
         loaded = await loadActiveMachine();
       } catch {
@@ -28,6 +29,7 @@ export default function Index() {
         // read failed.
         console.warn("index: reading the active machine failed, routing to /pair");
         loaded = undefined;
+        readFailed = true;
       }
       // First launch with nothing paired: the welcome, once (then /pair). A read that throws
       // counts as seen, so it can never trap anyone in the welcome.
@@ -40,13 +42,22 @@ export default function Index() {
       } catch {
         welcomeSeen = true;
       }
+      // Someone who already has a machine never needs the welcome later: mark it seen.
+      if (loaded !== undefined && !welcomeSeen) {
+        void setWelcomeSeen(filePrefsStore, Intl.DateTimeFormat().resolvedOptions().locale).catch(
+          () => undefined,
+        );
+      }
       if (!cancelled) {
+        // A failed machine read goes to /pair (which shows its own check-failed), not the welcome.
         setTarget(
-          launchRoute({
-            machineStored: loaded !== undefined,
-            welcomeSeen,
-            welcomeApplies: Platform.OS !== "web",
-          }),
+          readFailed
+            ? "/pair"
+            : launchRoute({
+                machineStored: loaded !== undefined,
+                welcomeSeen,
+                welcomeApplies: Platform.OS !== "web",
+              }),
         );
       }
     })();

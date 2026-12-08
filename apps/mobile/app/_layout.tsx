@@ -68,7 +68,7 @@ import { idleLockMs } from "@/lib/machine-view";
 import { IN_MACHINE_VIEW } from "@/lib/machine-view-env";
 import { useLayoutClass } from "@/lib/use-layout-class";
 import { VoiceProvider } from "@/lib/voice-context";
-import { launchRoute } from "@/lib/welcome-model";
+import { pairRouteFor } from "@/lib/welcome-model";
 
 const CLIENT_STRING = clientStringFor(Platform.OS, Constants.expoConfig?.version ?? "0.0.0");
 const PLATFORM = clientPlatformFor(Platform.OS);
@@ -381,14 +381,12 @@ function ScopedTree(props: {
             } catch {
               welcomeSeen = true;
             }
-            if (pathnameRef.current === "/welcome") return;
-            router.replace(
-              launchRoute({
-                machineStored: false,
-                welcomeSeen,
-                welcomeApplies: Platform.OS !== "web",
-              }) as "/pair" | "/welcome",
-            );
+            const route = pairRouteFor({
+              pathname: pathnameRef.current,
+              welcomeSeen,
+              welcomeApplies: Platform.OS !== "web",
+            });
+            if (route !== undefined) router.replace(route);
           })();
         },
       }),

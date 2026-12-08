@@ -97,7 +97,8 @@ function hexToRgb(hex: string): [number, number, number] {
 /** The accent word's colour at position i of n: pale blue to violet (the design's gradient,
  *  without a native masked view). */
 export function gradientColor(from: string, to: string, i: number, n: number): string {
-  const f = n <= 1 ? 0 : i / (n - 1);
+  // A single unit (an Arabic word) takes a violet-leaning mid colour, not the pale start.
+  const f = n <= 1 ? 0.6 : i / (n - 1);
   const a = hexToRgb(from);
   const b = hexToRgb(to);
   const c = a.map((v, k) => Math.round(v + ((b[k] ?? v) - v) * f));
@@ -136,3 +137,31 @@ export function headlineWords(
   if (current.length > 0) words.push(current);
   return words;
 }
+
+/** Where "no pairing found" sends the app (the layout's redirect): never on top of the welcome
+ *  itself, otherwise the welcome while unseen, else the pairing screen. */
+export function pairRouteFor(input: {
+  pathname: string;
+  welcomeSeen: boolean;
+  welcomeApplies: boolean;
+}): "/welcome" | "/pair" | undefined {
+  if (input.pathname === "/welcome") return undefined;
+  const route = launchRoute({
+    machineStored: false,
+    welcomeSeen: input.welcomeSeen,
+    welcomeApplies: input.welcomeApplies,
+  });
+  return route === "/welcome" ? "/welcome" : "/pair";
+}
+
+/** The orb's size: capped by the width and the height, and smaller as the font scale grows (the
+ *  text takes more room), never below a readable minimum. */
+export function orbSizeFor(input: { width: number; height: number; fontScale: number }): number {
+  const scale = Math.max(1, input.fontScale);
+  const size = Math.min(input.width * 0.72, (input.height * 0.34) / scale, 300);
+  return Math.round(Math.max(96, size));
+}
+
+/** The largest font scale the headline follows (it is already 34sp). */
+export const HEADLINE_MAX_FONT_SCALE = 1.3;
+export const BODY_MAX_FONT_SCALE = 2;

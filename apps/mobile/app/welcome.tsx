@@ -3,8 +3,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Animated,
   BackHandler,
+  PixelRatio,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -15,7 +17,7 @@ import { IconButton } from "@/components/IconButton";
 import { WelcomeHeadline } from "@/components/WelcomeHeadline";
 import { WelcomeOrb } from "@/components/WelcomeOrb";
 import { tap } from "@/lib/haptics";
-import { t } from "@/lib/i18n";
+import { isRtl, t } from "@/lib/i18n";
 import { useLanguage } from "@/lib/language-context";
 import { filePrefsStore } from "@/lib/prefs-file";
 import { setWelcomeSeen } from "@/lib/prefs";
@@ -26,7 +28,9 @@ import {
   WELCOME_STEPS,
   type WelcomeStep,
   backAction,
+  BODY_MAX_FONT_SCALE,
   headlineWords,
+  orbSizeFor,
   parseMode,
   primaryAction,
   primaryKey,
@@ -38,10 +42,14 @@ const LOCALE = Intl.DateTimeFormat().resolvedOptions().locale;
 const MAX_WIDTH = 480;
 
 // Segmented step indicator: the current segment is wide and filled with the accent.
-function Segments(props: { step: WelcomeStep; label: string }) {
+function Segments(props: { step: WelcomeStep }) {
   const current = stepIndex(props.step);
   return (
-    <View style={styles.segments} accessible accessibilityLabel={props.label}>
+    <View
+      style={styles.segments}
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+    >
       {WELCOME_STEPS.map((s, i) => (
         <View
           key={s}
@@ -85,8 +93,14 @@ export default function WelcomeRoute() {
   const [step, setStep] = useState<WelcomeStep>("welcome");
   const [busy, setBusy] = useState(false);
   const [focused, setFocused] = useState(true);
+  // A fast second tap lands on the new step's primary button: ignore presses just after a change.
+  const stepChangedAt = useRef(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `step` is the trigger, not a read
+  useEffect(() => {
+    stepChangedAt.current = Date.now();
+  }, [step]);
 
-  // Every loop stops while the screen is not focused (the pairing screen is on top of it).
+  // Every loop stops while the screen is not focused (the pairing screen replaces it).
   useFocusEffect(
     useCallback(() => {
       setFocused(true);
@@ -100,6 +114,8 @@ export default function WelcomeRoute() {
   }, [router]);
 
   const goBack = useCallback((): boolean => {
+    // While the permission request is open, back does nothing (it would be undone by the result).
+    if (busy) return true;
     const action = backAction(step, mode);
     if (action.kind === "step") {
       setStep(action.step);
@@ -110,7 +126,7 @@ export default function WelcomeRoute() {
       return true;
     }
     return false; // the system handles it: leaves the app on a first run
-  }, [step, mode, close]);
+  }, [busy, step, mode, close]);
 
   useFocusEffect(
     useCallback(() => {
@@ -134,7 +150,7 @@ export default function WelcomeRoute() {
   );
 
   const onPrimary = useCallback(async () => {
-    if (busy) return;
+    if (busy || Date.now() - stepChangedAt.current < 350) return;
     tap();
     const action = primaryAction(step, mode);
     if (action.kind === "next") {
@@ -149,7 +165,7 @@ export default function WelcomeRoute() {
         // The controller keeps the reason in its view; the welcome just moves on.
       }
       setBusy(false);
-      setStep(action.after);
+      setStep((current) => (current === "notifications" ? action.after : current));
     } else {
       setBusy(true);
       await finish(action.destination);
@@ -177,12 +193,19 @@ export default function WelcomeRoute() {
     [language, step],
   );
 
-  const orbSize = Math.round(Math.min(width * 0.72, height * 0.34, 300));
+  const orbSize = orbSizeFor({ width, height, fontScale: PixelRatio.getFontScale() });
   const showBack = step !== "welcome" || mode === "revisit";
 
   return (
     <View style={[styles.root, { paddingTop: insets.top, paddingBottom: insets.bottom + 16 }]}>
-      <View style={styles.column}>
+      {/* Scrolls when large text or a small screen makes the content taller than the screen, so
+          the buttons are always reachable; flexGrow lets the orb take the free space otherwise. */}
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={styles.column}
+        showsVerticalScrollIndicator={false}
+        bounces={false}
+      >
         <View style={styles.top}>
           {showBack && (
             <IconButton
@@ -203,7 +226,12 @@ export default function WelcomeRoute() {
 
         <FadeIn key={step} reduceMotion={reduceMotion} active={focused}>
           <View style={styles.copy}>
-            <Text style={styles.kicker}>{t(language, `welcome.kicker.${step}`)}</Text>
+            <Text
+              style={[styles.kicker, isRtl(language) && styles.kickerRtl]}
+              maxFontSizeMultiplier={BODY_MAX_FONT_SCALE}
+            >
+              {t(language, `welcome.kicker.${step}`)}
+            </Text>
             <WelcomeHeadline
               key={`${step}-${language}`}
               words={words}
@@ -211,18 +239,14 @@ export default function WelcomeRoute() {
               reduceMotion={reduceMotion}
               active={focused}
             />
-            <Text style={styles.lead}>{t(language, `welcome.lead.${step}`)}</Text>
+            <Text style={styles.lead} maxFontSizeMultiplier={BODY_MAX_FONT_SCALE}>
+              {t(language, `welcome.lead.${step}`)}
+            </Text>
           </View>
         </FadeIn>
 
         <View style={styles.bottom}>
-          <Segments
-            step={step}
-            label={t(language, "welcome.stepOf", {
-              n: stepIndex(step) + 1,
-              total: WELCOME_STEPS.length,
-            })}
-          />
+          <Segments step={step} />
           <View style={styles.actions}>
             {skipAction(step) !== undefined && (
               <Pressable
@@ -241,25 +265,35 @@ export default function WelcomeRoute() {
               disabled={busy}
               style={[styles.primary, busy && styles.primaryBusy]}
             >
-              <Text style={styles.primaryText}>{t(language, primaryKey(step, mode))}</Text>
+              <Text style={styles.primaryText} maxFontSizeMultiplier={BODY_MAX_FONT_SCALE}>
+                {t(language, primaryKey(step, mode))}
+              </Text>
             </Pressable>
           </View>
         </View>
-      </View>
+      </ScrollView>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: theme.colors.ground, alignItems: "center" },
+  scroll: { flex: 1, width: "100%" },
   column: {
-    flex: 1,
+    flexGrow: 1,
     width: "100%",
     maxWidth: MAX_WIDTH,
+    alignSelf: "center",
     paddingHorizontal: theme.spacing.gutter,
   },
   top: { height: 56, justifyContent: "center", alignItems: "flex-start" },
-  orb: { flex: 1, alignItems: "center", justifyContent: "center", minHeight: 160 },
+  orb: {
+    flexGrow: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    minHeight: 96,
+    paddingVertical: 8,
+  },
   copy: { alignItems: "center", paddingBottom: theme.spacing.lg },
   kicker: {
     color: theme.colors.accentText,
@@ -268,6 +302,7 @@ const styles = StyleSheet.create({
     letterSpacing: 2.4,
     marginBottom: 10,
   },
+  kickerRtl: { letterSpacing: 0 },
   lead: {
     color: theme.colors.textMuted,
     fontFamily: "Manrope_400Regular",
@@ -281,10 +316,17 @@ const styles = StyleSheet.create({
   segment: { width: 14, height: 4, borderRadius: 2, backgroundColor: theme.colors.border },
   segmentCurrent: { width: 38, backgroundColor: theme.colors.accent },
   segmentDone: { backgroundColor: theme.colors.accentBorder },
-  actions: { flexDirection: "row", justifyContent: "flex-end", alignItems: "center", gap: 8 },
+  actions: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "flex-end",
+    alignItems: "center",
+    gap: 8,
+  },
   skip: { minHeight: 48, paddingHorizontal: 16, justifyContent: "center" },
   skipText: { color: theme.colors.textMuted, fontFamily: "Manrope_700Bold", fontSize: 14 },
   primary: {
+    flexShrink: 1,
     minHeight: 48,
     paddingHorizontal: 22,
     borderRadius: theme.radius.control,
@@ -293,5 +335,10 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   primaryBusy: { opacity: 0.6 },
-  primaryText: { color: theme.colors.primaryText, fontFamily: "Manrope_700Bold", fontSize: 15 },
+  primaryText: {
+    textAlign: "center",
+    color: theme.colors.primaryText,
+    fontFamily: "Manrope_700Bold",
+    fontSize: 15,
+  },
 });
