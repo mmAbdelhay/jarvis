@@ -8,10 +8,11 @@ import { createSetupHandlers, type SetupOutput } from "./ipc.js";
 
 type Pending = { command: string; args: readonly string[]; finish: (code: number) => void };
 
-function harness() {
+function harness(watchdog?: { idleMs: number; maxMs: number }) {
   const present = new Set<string>(["/bin/brew"]);
   const started: Pending[] = [];
   const outputs: SetupOutput[] = [];
+  const signals: AbortSignal[] = [];
   let running = 0;
   let peak = 0;
   const handlers = createSetupHandlers({
@@ -21,7 +22,8 @@ function harness() {
     home: "/home/me",
     fileExists: (path) => present.has(path),
     onOutput: (output) => outputs.push(output),
-    installDeps: (onOutput) => ({
+    ...(watchdog === undefined ? {} : { watchdog }),
+    installDeps: (onOutput, signal) => ({
       home: "/home/me",
       onOutput,
       download: async () => undefined,
@@ -30,6 +32,7 @@ function harness() {
       locate: async () => undefined,
       run: (command, args, emit) =>
         new Promise<number>((resolve) => {
+          signals.push(signal);
           running += 1;
           peak = Math.max(peak, running);
           started.push({
@@ -45,7 +48,7 @@ function harness() {
         }),
     }),
   });
-  return { handlers, started, outputs, present, peak: () => peak };
+  return { handlers, started, outputs, present, signals, peak: () => peak };
 }
 
 const tick = async (): Promise<void> => {
@@ -113,5 +116,29 @@ describe("setup install handler", () => {
       ok: false,
       detail: "not installable",
     });
+  });
+
+  it("gives up on an install that goes silent, stops it, and carries on with the next", async () => {
+    const h = harness({ idleMs: 30, maxMs: 10_000 });
+    const stuck = h.handlers.install("ffmpeg");
+    const next = h.handlers.install("code-server");
+    const result = await stuck;
+    expect(result.ok).toBe(false);
+    expect(result.detail).toContain("no output");
+    expect(h.signals[0]?.aborted).toBe(true);
+    await tick();
+    expect(h.started.map((x) => x.args[1])).toEqual(["ffmpeg", "code-server"]);
+    h.started[1]?.finish(0);
+    expect(await next).toEqual({ ok: true });
+  });
+
+  it("gives up on an install that keeps talking for too long", async () => {
+    const h = harness({ idleMs: 10_000, maxMs: 40 });
+    const stuck = h.handlers.install("ffmpeg");
+    const result = await stuck;
+    expect(result.ok).toBe(false);
+    expect(result.detail).toContain("longer than");
+    expect(h.signals[0]?.aborted).toBe(true);
+    expect(h.outputs.some((o) => o.id === "ffmpeg" && o.chunk.includes("longer than"))).toBe(true);
   });
 });

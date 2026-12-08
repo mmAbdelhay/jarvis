@@ -375,7 +375,9 @@ export async function openWelcome(bridge: WelcomeBridge): Promise<void> {
     statusesLoaded: false,
     registered: [],
     configuredPaths: [],
-    voice: { en: true, ar: true },
+    // A replay from Settings starts with no voice picked: only a first run
+    // assumes the user wants both.
+    voice: welcomeCompleted() ? { en: false, ar: false } : { en: true, ar: true },
     voiceVisited: false,
     scan: undefined,
     rows: [],
@@ -498,12 +500,32 @@ function handOffIfRequiredMissing(bridge: WelcomeBridge, queue: InstallQueue): v
   void (async () => {
     try {
       const statuses = await bridge.checkPrerequisites();
-      const stranded = statuses.some((status) => {
-        if (!isRequired(status.id) || status.installed) return false;
+      const missing = statuses.filter((status) => isRequired(status.id) && !status.installed);
+      const stranded = missing.some((status) => {
         const queued = queue.stateOf(status.id);
         return queued !== "queued" && queued !== "running";
       });
-      if (stranded) await openSetupIfNeeded(bridge, false);
+      if (stranded) {
+        await openSetupIfNeeded(bridge, false);
+        return;
+      }
+      // Still installing: if it fails after the wizard is gone, hand over then.
+      const waiting = missing.filter((status) => {
+        const queued = queue.stateOf(status.id);
+        return queued === "queued" || queued === "running";
+      });
+      if (waiting.length === 0) return;
+      const unsubscribe = queue.subscribe((snapshot) => {
+        const states = waiting.map(
+          (status) => snapshot.items.find((item) => item.id === status.id)?.state,
+        );
+        if (states.some((state) => state === "failed")) {
+          unsubscribe();
+          void openSetupIfNeeded(bridge, false).catch(() => undefined);
+        } else if (states.every((state) => state === "done")) {
+          unsubscribe();
+        }
+      });
     } catch {
       // A check that cannot run leaves the launch as it is.
     }
@@ -521,8 +543,11 @@ function setBackgroundInert(on: boolean): void {
   const overlay = byId("welcome-overlay");
   if (overlay === null) return;
   const keep = new Set<Element>([overlay]);
-  const confirm = byId("remote-confirm");
-  if (confirm !== null) keep.add(confirm);
+  // A call must stay answerable: the incoming-call toast lives in #call-root.
+  for (const id of ["remote-confirm", "call-root"]) {
+    const live = byId(id);
+    if (live !== null) keep.add(live);
+  }
   // Every sibling along the way up to <body>, so the overlay itself stays live.
   for (let node: Element | null = overlay; node !== null && node !== document.body; ) {
     const parent: Element | null = node.parentElement;
@@ -1741,9 +1766,19 @@ function renderChips(): void {
     else {
       element.append(
         document.createTextNode(
-          chip.missing === true ? `${label} · ${T("agentNotInstalled")}` : label,
+          chip.unknown === true
+            ? `${label} · ${T("chipCouldNotCheck")}`
+            : chip.missing === true
+              ? `${label} · ${T("agentNotInstalled")}`
+              : label,
         ),
       );
+      if (chip.unknown === true) {
+        const again = h("button", undefined, T("retry"));
+        again.type = "button";
+        again.addEventListener("click", () => void refreshStatuses().then(() => renderChips()));
+        element.append(again);
+      }
       const id = chip.retry;
       if (id !== undefined) {
         const why = details.get(id);

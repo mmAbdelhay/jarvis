@@ -1899,13 +1899,21 @@ export type SetupHandlerDeps = {
   env: () => NodeJS.ProcessEnv;
   home: string;
   fileExists: (path: string) => boolean;
-  installDeps: (onOutput: (chunk: string) => void) => InstallDeps;
+  /** `signal` aborts when the watchdog gives up on the install: whatever the
+   *  deps started (a child process, a download) should stop. */
+  installDeps: (onOutput: (chunk: string) => void, signal: AbortSignal) => InstallDeps;
+  /** How long an install may be silent, and how long it may run in all. */
+  watchdog?: { idleMs: number; maxMs: number };
   /** Install output, tagged with the prerequisite that is being installed. */
   onOutput: (output: SetupOutput) => void;
 };
 
 /** A chunk of install output and which prerequisite produced it. */
 export type SetupOutput = { id: string; chunk: string };
+
+/** A silent install this long, or any install this long, is given up on so one
+ *  stalled download does not hold every later install behind it. */
+const INSTALL_WATCHDOG = { idleMs: 5 * 60_000, maxMs: 30 * 60_000 };
 
 export function createSetupHandlers(deps: SetupHandlerDeps): SetupHandlers {
   const check = async (): Promise<PrerequisiteStatus[]> =>
@@ -1941,10 +1949,43 @@ export function createSetupHandlers(deps: SetupHandlerDeps): SetupHandlers {
     if (step === undefined) return { ok: false, detail: "no install for this platform" };
 
     const tag = status.id;
-    return runInstall(
-      step,
-      deps.installDeps((chunk) => deps.onOutput({ id: tag, chunk })),
+    const { idleMs, maxMs } = deps.watchdog ?? INSTALL_WATCHDOG;
+    const controller = new AbortController();
+    let giveUp: (detail: string) => void = () => undefined;
+    const gaveUp = new Promise<{ ok: false; detail: string }>((resolve) => {
+      giveUp = (detail) => resolve({ ok: false, detail });
+    });
+    const fail = (detail: string): void => {
+      deps.onOutput({ id: tag, chunk: `\n${detail}\n` });
+      controller.abort();
+      giveUp(detail);
+    };
+    let idle: ReturnType<typeof setTimeout> | undefined;
+    const arm = (): void => {
+      if (idle !== undefined) clearTimeout(idle);
+      idle = setTimeout(() => fail(`no output for ${Math.round(idleMs / 60_000)} minutes`), idleMs);
+    };
+    const hardStop = setTimeout(
+      () => fail(`ran longer than ${Math.round(maxMs / 60_000)} minutes`),
+      maxMs,
     );
+    arm();
+    try {
+      // The chain moves on when the watchdog fires even if the install ignores the abort.
+      return await Promise.race([
+        runInstall(
+          step,
+          deps.installDeps((chunk) => {
+            arm();
+            deps.onOutput({ id: tag, chunk });
+          }, controller.signal),
+        ),
+        gaveUp,
+      ]);
+    } finally {
+      if (idle !== undefined) clearTimeout(idle);
+      clearTimeout(hardStop);
+    }
   }
 
   return {

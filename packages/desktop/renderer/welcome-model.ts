@@ -759,6 +759,8 @@ export type Chip = {
   addInSettings?: true;
   /** Not installed and not Jarvis's to install: nothing to retry. */
   missing?: true;
+  /** The prerequisites check did not answer: Retry looks again. */
+  unknown?: true;
 };
 
 export type Outcomes = {
@@ -798,8 +800,12 @@ export function doneChips(outcomes: Outcomes): Chip[] {
   };
   // The one required tool: missing is red with Install, never a calm "later".
   const claude = installChip("claude", "agent", outcomes, true);
-  if (claude?.state === "later") {
-    const status = outcomes.statuses.find((candidate) => candidate.id === "agent");
+  const agentStatus = outcomes.statuses.find((candidate) => candidate.id === "agent");
+  if (agentStatus === undefined && claude?.state === "later") {
+    // The check failed or has not answered: that is not "not installed".
+    push({ key: "claude", state: "failed", unknown: true });
+  } else if (claude?.state === "later") {
+    const status = agentStatus;
     push(
       status?.installable === true
         ? { key: "claude", state: "failed", retry: "agent" }

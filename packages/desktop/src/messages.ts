@@ -5553,6 +5553,7 @@ const WELCOME_TEXT = {
   chipLater: { en: "later", ar: "لاحقًا" },
   chipAddInSettings: { en: "add in Settings", ar: "أضفه من الإعدادات" },
   chipFailed: { en: "failed", ar: "فشل" },
+  chipCouldNotCheck: { en: "couldn't check", ar: "تعذّر الفحص" },
   chipInstalling: { en: "installing", ar: "قيد التثبيت" },
 
   installingItem: {

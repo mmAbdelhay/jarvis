@@ -586,5 +586,63 @@ describe("the welcome wizard", () => {
       welcome.closeWelcome();
       expect(app.hasAttribute("inert")).toBe(false);
     });
+
+    it("leaves the call UI answerable while the wizard is open", async () => {
+      const call = document.createElement("div");
+      call.id = "call-root";
+      document.body.append(call);
+      const { welcome } = await openAt([status("agent", true)], 0);
+      expect(call.hasAttribute("inert")).toBe(false);
+      welcome.closeWelcome();
+    });
+
+    it("hands over to setup when a required install fails after the wizard closed", async () => {
+      let fail: (value: { ok: boolean; detail?: string }) => void = () => undefined;
+      const { welcome } = await openAt([status("agent", false)], 1, (a) => {
+        a.installPrerequisite = vi.fn(
+          () => new Promise<{ ok: boolean; detail?: string }>((resolve) => (fail = resolve)),
+        ) as never;
+      });
+      await settle();
+      welcome.closeWelcome();
+      await settle();
+      await settle();
+      expect(visible("setup-overlay")).toBe(false);
+      fail({ ok: false, detail: "EACCES" });
+      await settle();
+      await settle();
+      expect(visible("setup-overlay")).toBe(true);
+    });
+
+    it("says it could not check, with Retry, when the prerequisites check failed", async () => {
+      const { welcome } = await openAt([status("agent", true)], 0, (a) => {
+        a.checkPrerequisites = vi.fn(async () => {
+          throw new Error("boom");
+        }) as never;
+      });
+      for (let i = 0; i < 7; i += 1) {
+        click("wz-next");
+        await settle();
+        await settle();
+      }
+      expect(onStep()).toBe("done");
+      const chips = document.getElementById("wz-chips")?.textContent ?? "";
+      expect(chips).toContain("couldn't check");
+      expect(chips).not.toContain("not installed");
+      welcome.closeWelcome();
+    });
+
+    it("does not queue voices on a replay that the user never picked", async () => {
+      localStorage.setItem(WELCOME_DONE_KEY, "1");
+      const { api, welcome } = await openAt(
+        [status("agent", true), status("voice-en", false), status("voice-ar", false)],
+        2,
+      );
+      await settle();
+      const ids = api.installPrerequisite.mock.calls.map(([id]) => id);
+      expect(ids).not.toContain("voice-en");
+      expect(ids).not.toContain("voice-ar");
+      welcome.closeWelcome();
+    });
   });
 });
