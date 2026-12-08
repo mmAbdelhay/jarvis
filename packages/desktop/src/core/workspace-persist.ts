@@ -451,22 +451,26 @@ export type WorkspaceLock = ReturnType<typeof createWorkspaceLock>;
 
 /**
  * Runs `activate` once the lock is ours: at once when it is free, otherwise
- * as soon as its owner lets go, checked every `intervalMs` for at most
- * `maxWaitMs`. This is what carries the tabs from the app's own core to the
- * daemon (and back): the leaving core flushes and releases, the arriving
- * one restores. Returns a cancel.
+ * as soon as its owner lets go (or dies: a stale lock is taken over). Polled
+ * every `intervalMs`; after `slowAfterMs` it keeps going, every
+ * `slowIntervalMs`, and never gives up — `onSlow` fires once at that point.
+ * This is what carries the tabs from the app's own core to the daemon (and
+ * back): the leaving core flushes and releases, the arriving one restores.
+ * Returns a cancel.
  */
 export function activateWhenLocked(options: {
   lock: Pick<WorkspaceLock, "tryAcquire">;
   clock: Pick<Clock, "now" | "setTimeout" | "clearTimeout">;
   intervalMs: number;
-  maxWaitMs: number;
+  slowAfterMs: number;
+  slowIntervalMs: number;
   activate(): void;
-  gaveUp(): void;
+  onSlow(): void;
 }): () => void {
   const started = options.clock.now();
   let timer: unknown;
   let cancelled = false;
+  let slow = false;
   const attempt = (): void => {
     timer = undefined;
     if (cancelled) return;
@@ -474,11 +478,11 @@ export function activateWhenLocked(options: {
       options.activate();
       return;
     }
-    if (options.clock.now() - started >= options.maxWaitMs) {
-      options.gaveUp();
-      return;
+    if (!slow && options.clock.now() - started >= options.slowAfterMs) {
+      slow = true;
+      options.onSlow();
     }
-    timer = options.clock.setTimeout(attempt, options.intervalMs);
+    timer = options.clock.setTimeout(attempt, slow ? options.slowIntervalMs : options.intervalMs);
   };
   attempt();
   return () => {

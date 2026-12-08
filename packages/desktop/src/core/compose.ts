@@ -4457,12 +4457,13 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       lock: workspaceLock,
       clock: workspaceClock,
       intervalMs: 500,
-      maxWaitMs: 60_000,
+      slowAfterMs: 60_000,
+      slowIntervalMs: 2_000,
       activate: () => {
         void restoreAndStart();
       },
-      gaveUp: () =>
-        console.error("workspace: another core still holds the saved tabs; not restoring"),
+      onSlow: () =>
+        console.error("workspace: another core still holds the saved tabs; still waiting"),
     });
   }
   await workspaceReady;

@@ -556,9 +556,10 @@ describe("workspace lock", () => {
       lock: daemon,
       clock: clock.clock,
       intervalMs: 500,
-      maxWaitMs: 60_000,
+      slowAfterMs: 60_000,
+      slowIntervalMs: 2000,
       activate: () => activations.push("daemon"),
-      gaveUp: () => {
+      onSlow: () => {
         gaveUp = true;
       },
     });
@@ -574,22 +575,63 @@ describe("workspace lock", () => {
     expect(gaveUp).toBe(false);
   });
 
-  it("gives up after the maximum wait and can be cancelled", () => {
+  it("keeps waiting past a minute, logs once, and takes over when the holder dies", () => {
+    const mem = memoryFs();
+    const clock = fakeClock();
+    const holder = new Set([100]);
+    const owner = createWorkspaceLock({
+      fs: mem.fs,
+      dir: DIR,
+      pid: 100,
+      isAlive: (p) => holder.has(p),
+    });
+    owner.tryAcquire();
+    const daemon = createWorkspaceLock({
+      fs: mem.fs,
+      dir: DIR,
+      pid: 200,
+      isAlive: (p) => holder.has(p),
+    });
+    let slow = 0;
+    const activations: string[] = [];
+    activateWhenLocked({
+      lock: daemon,
+      clock: clock.clock,
+      intervalMs: 500,
+      slowAfterMs: 60_000,
+      slowIntervalMs: 2000,
+      activate: () => activations.push("daemon"),
+      onSlow: () => slow++,
+    });
+    for (let elapsed = 0; elapsed < 130_000; elapsed += 500) {
+      clock.advance(500);
+      clock.fire();
+    }
+    expect(slow).toBe(1);
+    expect(activations).toEqual([]);
+    // The holder dies without releasing: the stale pid is taken over.
+    holder.delete(100);
+    clock.advance(2000);
+    clock.fire();
+    expect(activations).toEqual(["daemon"]);
+    clock.fire();
+    expect(activations).toHaveLength(1);
+  });
+
+  it("can be cancelled", () => {
     const mem = memoryFs();
     const clock = fakeClock();
     lockFor(mem, 100).tryAcquire();
-    let gaveUp = 0;
     const cancel = activateWhenLocked({
       lock: lockFor(mem, 200),
       clock: clock.clock,
       intervalMs: 500,
-      maxWaitMs: 1000,
+      slowAfterMs: 1000,
+      slowIntervalMs: 2000,
       activate: () => {},
-      gaveUp: () => gaveUp++,
+      onSlow: () => {},
     });
-    clock.advance(1500);
-    clock.fire();
-    expect(gaveUp).toBe(1);
     cancel();
+    expect(clock.pendingCount()).toBe(0);
   });
 });
