@@ -102,6 +102,34 @@ describe("serializeWorkspace / parseWorkspace", () => {
     expect(scrollbacks.get(terminal?.scrollback ?? "")).toBe("hello\n");
   });
 
+  it("round-trips whether a terminal's sidebar and plan panel were open", () => {
+    const { workspace } = serializeWorkspace(
+      {
+        tabs: [
+          tab({
+            id: "a",
+            kind: "terminal",
+            url: "",
+            explorerOpen: false,
+            planOpen: true,
+            cwd: "/start",
+          }),
+          tab({ id: "b", kind: "terminal", url: "" }),
+        ],
+        activeTabId: "a",
+      },
+      options,
+    );
+    const parsed = parseWorkspace(JSON.stringify(workspace));
+    expect(parsed.ok && parsed.workspace.tabs[0]?.terminal).toMatchObject({
+      explorerOpen: false,
+      planOpen: true,
+    });
+    expect(parsed.ok && parsed.workspace.tabs[1]?.terminal?.explorerOpen).toBeUndefined();
+    // The tab's starting directory is not the saved cwd: that comes from the shell.
+    expect(JSON.stringify(workspace)).not.toContain("/start");
+  });
+
   it("refuses corrupt JSON and unknown versions without throwing", () => {
     expect(parseWorkspace("{nope").ok).toBe(false);
     expect(parseWorkspace('{"version":99,"tabs":[]}').ok).toBe(false);

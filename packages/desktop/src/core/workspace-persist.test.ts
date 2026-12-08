@@ -329,6 +329,12 @@ describe("restoreWorkspace", () => {
     expect(t.typed).toEqual([]);
   });
 
+  it("puts the sidebar and plan panel back as they were", async () => {
+    const t = setup(file([term({ cwd: "/work", explorerOpen: false, planOpen: true })]), {});
+    await restoreWorkspace(t.deps);
+    expect(t.host.state().tabs[0]).toMatchObject({ explorerOpen: false, planOpen: true });
+  });
+
   it("restores a plain shell when the session's agent no longer exists", async () => {
     const t = setup(
       file([

@@ -96,6 +96,7 @@ export const CHANNEL_POLICY = {
   // chars, no control or bidi override characters).
   "workspace:rename": "remote",
   "workspace:move": "desktop-only",
+  "workspace:ui": "desktop-only",
   "workspace:activate": "desktop-only",
   "workspace:navigate": "desktop-only",
   "workspace:back": "desktop-only",

@@ -96,6 +96,7 @@ function stubJarvis(overrides: Partial<RendererApi>): RendererApi {
     closeTab: vi.fn(async () => {}),
     activateTab: vi.fn(async () => {}),
     renameTab: vi.fn(async () => {}),
+    setTabUi: vi.fn(async () => {}),
     moveTab: vi.fn(async () => {}),
     navigateTab: vi.fn(async () => {}),
     tabBack: vi.fn(async () => {}),

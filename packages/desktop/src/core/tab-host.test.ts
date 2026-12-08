@@ -367,3 +367,19 @@ describe("TabHost.restoreHosted", () => {
     expect(host.state().tabs[0]).toMatchObject({ title: "A", customTitle: "Mine", loading: false });
   });
 });
+
+describe("TabHost.patchTerminal", () => {
+  it("records a terminal's starting directory and layout, and only for terminals", () => {
+    const host = new TabHost();
+    const term = host.openTerminal("acme");
+    host.open("acme", "https://a.example");
+    const web = host.state().tabs[1]?.id ?? "";
+    const { states } = recording(host);
+    host.patchTerminal(term, { cwd: "/p", explorerOpen: true });
+    host.patchTerminal(web, { cwd: "/nope" });
+    host.patchTerminal(term, { cwd: "/p" }); // unchanged: no update pushed
+    expect(host.state().tabs[0]).toMatchObject({ cwd: "/p", explorerOpen: true });
+    expect(host.state().tabs[1]?.cwd).toBeUndefined();
+    expect(states).toHaveLength(1);
+  });
+});

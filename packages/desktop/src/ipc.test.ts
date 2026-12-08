@@ -2478,6 +2478,26 @@ describe("terminal handlers", () => {
     expect(started).toEqual([]);
   });
 
+  it("records the directory a new tab's shell starts in on the tab itself", () => {
+    const { manager } = shells();
+    const recorded: [string, string][] = [];
+    const handlers = createTerminalHandlers({
+      shells: manager,
+      openTerminalTab: () => "tab-7",
+      setTabCwd: (tabId, cwd) => recorded.push([tabId, cwd]),
+      projects: { acme: "/p/acme" },
+      language: "en",
+      terminal: terminalConfig,
+      terminalScrollback: 5000,
+    });
+    handlers.open("acme");
+    handlers.open("acme", "/elsewhere");
+    expect(recorded).toEqual([
+      ["tab-7", "/p/acme"],
+      ["tab-7", "/elsewhere"],
+    ]);
+  });
+
   it("refuses a non-string project", () => {
     const { manager } = shells();
     const handlers = createTerminalHandlers({

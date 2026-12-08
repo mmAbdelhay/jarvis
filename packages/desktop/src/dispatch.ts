@@ -385,6 +385,7 @@ export type DispatchDeps = {
     | "navigate"
     | "openDocker"
     | "openRoom"
+    | "patchTerminal"
     | "openApi"
     | "state"
   >;
@@ -1134,6 +1135,14 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
         return;
       }
       if (typeof id === "string" && typeof title === "string") workspace.rename(id, title);
+    },
+    "workspace:ui": ([id, ui]) => {
+      if (typeof id !== "string" || typeof ui !== "object" || ui === null) return;
+      const { explorerOpen, planOpen } = ui as { explorerOpen?: unknown; planOpen?: unknown };
+      workspace.patchTerminal(id, {
+        ...(typeof explorerOpen === "boolean" ? { explorerOpen } : {}),
+        ...(typeof planOpen === "boolean" ? { planOpen } : {}),
+      });
     },
     "workspace:move": ([id, targetId, after]) => {
       if (typeof id === "string" && typeof targetId === "string" && typeof after === "boolean") {

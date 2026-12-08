@@ -1341,6 +1341,65 @@ describe("the terminal tab's file sidebar", () => {
     expect(sidebar()?.textContent).toContain("src");
   });
 
+  describe("a terminal that starts with a known directory (restored, or running a program first)", () => {
+    const toggle = () => document.querySelector<HTMLButtonElement>(".explorer-toggle");
+
+    it("has a root and an enabled toggle before any cwd report arrives", async () => {
+      const { renderWorkspaceTerminals, listed } = await tabWithSidebar();
+      renderWorkspaceTerminals([tab({ cwd: "/restored" })], "tab-1", "acme");
+      await settle();
+
+      // No OSC 7 has been fed: the root is the tab's own starting directory.
+      expect(listed).toEqual([["tab-1", "/restored"]]);
+      expect(sidebar()?.hidden).toBe(false);
+      expect(toggle()?.disabled).toBe(false);
+      expect(toggle()?.getAttribute("aria-pressed")).toBe("true");
+    });
+
+    it("lets a later cwd report replace the starting directory", async () => {
+      const { renderWorkspaceTerminals, listed } = await tabWithSidebar();
+      renderWorkspaceTerminals([tab({ cwd: "/restored" })], "tab-1", "acme");
+      await settle();
+      dataListener?.("tab-1", CWD("/moved"));
+      await settle();
+      expect(listed.at(-1)).toEqual(["tab-1", "/moved"]);
+    });
+
+    it("stays disabled without a starting directory, as before", async () => {
+      const { renderWorkspaceTerminals } = await tabWithSidebar();
+      renderWorkspaceTerminals([tab()], "tab-1", "acme");
+      await settle();
+      expect(toggle()?.disabled).toBe(true);
+    });
+
+    it("restores a sidebar that was closed: closed, but openable", async () => {
+      const { renderWorkspaceTerminals } = await tabWithSidebar();
+      renderWorkspaceTerminals([tab({ cwd: "/restored", explorerOpen: false })], "tab-1", "acme");
+      await settle();
+      expect(sidebar()?.hidden).toBe(true);
+      expect(toggle()?.disabled).toBe(false);
+      toggle()?.click();
+      expect(sidebar()?.hidden).toBe(false);
+    });
+
+    it("does not report the restored layout back, but reports the user's own toggles", async () => {
+      const reported: unknown[][] = [];
+      const jarvis = (window as unknown as { jarvis: Record<string, unknown> }).jarvis;
+      jarvis["setTabUi"] = (id: string, ui: unknown) => {
+        reported.push([id, ui]);
+        return Promise.resolve();
+      };
+      const { renderWorkspaceTerminals } = await tabWithSidebar();
+      renderWorkspaceTerminals([tab({ cwd: "/restored", explorerOpen: false })], "tab-1", "acme");
+      await settle();
+      expect(reported).toEqual([]);
+      toggle()?.click();
+      expect(reported).toEqual([["tab-1", { explorerOpen: true }]]);
+      toggle()?.click();
+      expect(reported.at(-1)).toEqual(["tab-1", { explorerOpen: false }]);
+    });
+  });
+
   describe("the file sidebar toggle button", () => {
     const toggle = () => document.querySelector<HTMLButtonElement>(".explorer-toggle");
 

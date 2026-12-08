@@ -250,6 +250,7 @@ describe("remote-workspace.integration: dispatch + policy + blob + api-executor 
       navigate: vi.fn(),
       openDocker: vi.fn(),
       openRoom: vi.fn(),
+      patchTerminal: vi.fn(),
       openApi: vi.fn(),
     };
 

@@ -248,6 +248,7 @@ export type WorkspaceRestoreDeps = {
     openRoom(project: string): string;
     rename(id: string, title: string): void;
     activate(id: string): void;
+    patchTerminal(id: string, patch: { explorerOpen?: boolean; planOpen?: boolean }): void;
   };
   /** Opens a terminal through the terminal handlers; undefined on refusal. */
   openTerminal(project: string, cwd: string): string | undefined;
@@ -397,6 +398,13 @@ async function restoreTab(
         deps.seedScrollback(id, restoredScreen(scrollback));
       }
       if (tab.customTitle !== undefined) tabs.rename(id, tab.customTitle);
+      // The sidebar and plan panel, as the user left them.
+      tabs.patchTerminal(id, {
+        ...(tab.terminal?.explorerOpen === undefined
+          ? {}
+          : { explorerOpen: tab.terminal.explorerOpen }),
+        ...(tab.terminal?.planOpen === undefined ? {} : { planOpen: tab.terminal.planOpen }),
+      });
       if (plan.resume !== undefined) {
         deps.sendInput(id, `${plan.resume.command}\r`);
         deps.onResumed?.(id, plan.resume.session);

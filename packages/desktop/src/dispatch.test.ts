@@ -80,6 +80,7 @@ export function fakeDeps(overrides: Partial<DispatchDeps> = {}): DispatchDeps {
       navigate: vi.fn(),
       openDocker: vi.fn(),
       openRoom: vi.fn(),
+      patchTerminal: vi.fn(),
       openApi: vi.fn(),
     },
     terminal: {

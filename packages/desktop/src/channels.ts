@@ -170,6 +170,7 @@ export const INVOKE_CHANNELS = {
   closeTab: "workspace:close",
   activateTab: "workspace:activate",
   renameTab: "workspace:rename",
+  setTabUi: "workspace:ui",
   moveTab: "workspace:move",
   navigateTab: "workspace:navigate",
   tabBack: "workspace:back",

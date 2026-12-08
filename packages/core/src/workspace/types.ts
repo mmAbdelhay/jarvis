@@ -74,6 +74,15 @@ export type WorkspaceTab = {
    *  gone, and activating the tab builds a new one at the same URL. False
    *  for every tab that never had a view to lose (terminal, api, docker). */
   suspended: boolean;
+  /** Terminal tabs: the directory the shell was started in, known the moment
+   *  the tab exists. The renderer roots its file sidebar here until the
+   *  shell reports a directory of its own, which a shell that starts a
+   *  foreground program before its first prompt never does. */
+  cwd?: string;
+  /** Terminal tabs: whether the file sidebar / the plan panel is open, as the
+   *  renderer last reported — kept so a restart can put them back. */
+  explorerOpen?: boolean;
+  planOpen?: boolean;
 };
 
 export type WorkspaceState = {

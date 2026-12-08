@@ -250,6 +250,20 @@ export class TabHost {
     }).id;
   }
 
+  /** What the renderer needs to redraw a terminal tab as it was: where its
+   *  shell started and whether its sidebar and plan panel are open. */
+  patchTerminal(
+    id: TabId,
+    patch: { cwd?: string; explorerOpen?: boolean; planOpen?: boolean },
+  ): void {
+    const tab = this.#store.get(id);
+    if (tab?.kind !== "terminal") return;
+    const changed = (Object.keys(patch) as (keyof typeof patch)[]).some(
+      (key) => patch[key] !== undefined && tab[key] !== patch[key],
+    );
+    if (changed) this.#store.update(id, patch);
+  }
+
   /** Whether `id` is an openForResult tab still waiting for its redirect. */
   isPending(id: TabId): boolean {
     return this.#pending.has(id);

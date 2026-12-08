@@ -833,6 +833,8 @@ export type RendererApi = {
   closeTab(id: string): Promise<void>;
   activateTab(id: string): Promise<void>;
   renameTab(id: string, title: string): Promise<void>;
+  /** A terminal tab's file sidebar / plan panel opened or closed. */
+  setTabUi(id: string, ui: { explorerOpen?: boolean; planOpen?: boolean }): Promise<void>;
   moveTab(id: string, targetId: string, after: boolean): Promise<void>;
   navigateTab(id: string, input: string): Promise<void>;
   tabBack(id: string): Promise<void>;
@@ -3031,6 +3033,9 @@ export type TerminalHandlerDeps = {
    *  replaces the project's name in the tab's title, for a terminal whose
    *  shell is rooted somewhere other than its project. */
   openTerminalTab: (project: string, label?: string) => string;
+  /** Records where a new tab's shell starts, on the tab itself, so a
+   *  renderer can root its file sidebar before the shell's first report. */
+  setTabCwd?: (tabId: string, cwd: string) => void;
   /** Name to absolute path, from config. The renderer never sees a path. */
   projects: Readonly<Record<string, string>>;
   language: "ar" | "en";
@@ -3447,6 +3452,7 @@ export function createTerminalHandlers(deps: TerminalHandlerDeps): TerminalHandl
       // The tab first, then the shell: the pty is keyed by the tab id, and
       // a shell with no tab to draw it would be an orphan process.
       const tabId = deps.openTerminalTab(project, label);
+      deps.setTabCwd?.(tabId, cwd);
       directories.set(tabId, cwd);
       deps.shells.start(tabId, cwd);
       return { ok: true, value: tabId };
