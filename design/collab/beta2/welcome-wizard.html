@@ -1,0 +1,434 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Jarvis — first-run welcome</title>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{
+  --ground:#0b0d12;--surface:#10131b;--surface-alt:#151826;--surface-dim:#0e1119;
+  --hairline:#1f2433;--border:#23283a;--text:#f4f5f7;--text-secondary:#c9d0e0;--text-muted:#9aa1b2;--text-dim:#7c8598;--text-faint:#5c6478;
+  --accent:#5ca3ff;--accent-quiet:#14203a;--accent-text:#8cbeff;--good:#3ecf8e;--warn:#f5b93f;--violet:#b38cff;
+  --selected:#1e2433;--r-ctl:10px;--sans:"Manrope",system-ui,sans-serif;--mono:"JetBrains Mono",ui-monospace,monospace;
+  --ease:cubic-bezier(.22,1,.36,1);
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:#05060a;color:var(--text);font-family:var(--sans);font-size:14px;-webkit-font-smoothing:antialiased;display:grid;place-items:center;padding:24px}
+button{font:inherit;color:inherit;cursor:pointer;border:0;background:transparent}
+svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+
+.note{position:fixed;top:12px;left:50%;transform:translateX(-50%);font-size:12px;color:var(--text-dim);font-family:var(--mono)}
+.note b{color:var(--text-secondary)}
+
+/* window */
+.win{position:relative;width:1120px;height:740px;border-radius:14px;overflow:hidden;border:1px solid #1c1f2a;
+  background:radial-gradient(1200px 700px at 50% 30%,#0f1424 0%,var(--ground) 60%);box-shadow:0 40px 120px rgba(0,0,0,.6)}
+.chrome{position:absolute;top:0;left:0;right:0;height:40px;display:flex;align-items:center;gap:8px;padding:0 16px;z-index:5;-webkit-app-region:drag}
+.dot{width:12px;height:12px;border-radius:50%;background:#2a2f3d}
+.chrome .dot:nth-child(1){background:#ff5f57}.chrome .dot:nth-child(2){background:#febc2e}.chrome .dot:nth-child(3){background:#28c840}
+.chrome .lang{margin-left:auto;font-size:12px;color:var(--text-dim)}
+
+canvas#field{position:absolute;inset:0;width:100%;height:100%;z-index:1}
+.glow{position:absolute;left:var(--cx,50%);top:var(--cy,250px);width:560px;height:560px;transform:translate(-50%,-50%);border-radius:50%;
+  background:radial-gradient(closest-side,rgba(92,163,255,.16),rgba(179,140,255,.06) 55%,transparent 75%);z-index:0;transition:top .9s var(--ease),left .9s var(--ease),opacity .9s}
+
+/* stage */
+.stage{position:absolute;left:0;right:0;top:40px;bottom:92px;z-index:3}
+.step{position:absolute;left:calc(50% - 320px);top:280px;width:640px;text-align:center;opacity:0;transform:translateY(14px);pointer-events:none;transition:opacity .45s var(--ease),transform .6s var(--ease)}
+.step[data-shape="core"]{top:400px}
+/* split: illustration left, content right, always above the footer */
+.step.split{left:auto;right:72px;top:0;bottom:0;width:480px;text-align:left;display:flex;flex-direction:column;justify-content:center;overflow:auto;padding:12px 0}
+.step.split p.lead{margin:0;max-width:none}
+.step.split .panel,.step.split .grid,.step.split .drop{margin-left:0;margin-right:0;width:100%}
+.step.split .pair{justify-content:flex-start;margin-left:0}
+.step.split .row{padding:9px 12px}
+.step.split .drop{height:50px;margin-top:10px}
+.step.split .found{margin-top:4px}
+.step.on{opacity:1;transform:none;pointer-events:auto;transition-delay:.18s}
+.step.out{opacity:0;transform:translateY(-10px);transition-delay:0s}
+.kicker{font-size:11px;letter-spacing:.22em;text-transform:uppercase;color:var(--accent-text);font-weight:700;margin-bottom:10px}
+h1{font-size:34px;line-height:1.15;margin:0 0 10px;font-weight:800;letter-spacing:-.02em}
+h1 .grad{background:linear-gradient(90deg,#cfe3ff,#8cbeff 40%,#c9b0ff);-webkit-background-clip:text;background-clip:text;color:transparent}
+p.lead{margin:0 auto;max-width:520px;color:var(--text-muted);font-size:15px;line-height:1.55}
+.typed .ch{opacity:0;display:inline-block;transform:translateY(6px);filter:blur(4px);transition:opacity .4s,transform .5s var(--ease),filter .5s}
+.typed .ch.in{opacity:1;transform:none;filter:none}
+
+/* content blocks */
+.panel{margin:22px auto 0;width:520px;text-align:left;display:flex;flex-direction:column;gap:8px}
+.row{display:flex;align-items:center;gap:12px;padding:11px 14px;border-radius:12px;background:rgba(21,24,38,.72);box-shadow:inset 0 0 0 1px var(--border);backdrop-filter:blur(8px);
+  opacity:0;transform:translateY(8px);transition:opacity .4s,transform .5s var(--ease),box-shadow .2s}
+.step.on .row{opacity:1;transform:none}
+.step.on .row:nth-child(2){transition-delay:.08s}.step.on .row:nth-child(3){transition-delay:.16s}.step.on .row:nth-child(4){transition-delay:.24s}.step.on .row:nth-child(5){transition-delay:.32s}
+.row:hover{box-shadow:inset 0 0 0 1px #2e3550}
+.ico{width:34px;height:34px;border-radius:9px;display:grid;place-items:center;background:var(--surface);color:var(--text-secondary);flex:none}
+.ico.claude{background:linear-gradient(140deg,#d97757,#9c4a2f);color:#fff}
+.ico.codex{background:linear-gradient(140deg,#3a3f52,#22263a);color:#fff}
+.meta{flex:1;min-width:0}
+.meta b{display:block;font-weight:700}
+.meta span{color:var(--text-dim);font-size:12.5px}
+.state{font-size:12px;font-weight:700;display:flex;align-items:center;gap:6px}
+.state.ok{color:var(--good)}
+.state.scan{color:var(--text-dim)}
+.spin{width:14px;height:14px;border-radius:50%;border:2px solid #2a3350;border-top-color:var(--accent);animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.tick{width:18px;height:18px;border-radius:50%;background:var(--good);display:grid;place-items:center;color:#06121f}
+.tick svg{width:11px;height:11px;stroke-width:3}
+.pill{height:30px;padding:0 12px;border-radius:9px;background:var(--surface-alt);box-shadow:inset 0 0 0 1px var(--border);font-weight:700;font-size:12.5px;color:var(--text-secondary)}
+.pill:hover{background:var(--selected);color:var(--text)}
+.pill.on{background:var(--accent-quiet);color:var(--accent-text);box-shadow:inset 0 0 0 1px #2b4a7a}
+
+/* toggle */
+.tg{width:36px;height:21px;border-radius:11px;background:#272c3d;position:relative;flex:none;transition:background .2s}
+.tg::after{content:"";position:absolute;left:3px;top:3px;width:15px;height:15px;border-radius:50%;background:#cfd4e0;transition:transform .25s var(--ease)}
+.tg.on{background:var(--accent)}.tg.on::after{transform:translateX(15px);background:#fff}
+
+/* voice */
+.mic{margin:24px auto 0;display:flex;align-items:center;gap:14px;width:max-content;padding:10px 18px 10px 10px;border-radius:30px;background:rgba(21,24,38,.72);box-shadow:inset 0 0 0 1px var(--border)}
+.micbtn{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;background:var(--accent);color:#06121f;position:relative}
+.micbtn::before{content:"";position:absolute;inset:-6px;border-radius:50%;border:2px solid var(--accent);opacity:.0;animation:ping 1.8s var(--ease) infinite}
+@keyframes ping{0%{transform:scale(.8);opacity:.6}100%{transform:scale(1.5);opacity:0}}
+.heard{font-size:14px;color:var(--text-secondary);min-width:230px;text-align:left}
+.heard .q{color:var(--text-dim)}
+.voices{display:flex;gap:10px;justify-content:center;margin-top:14px}
+.vcard{width:220px;padding:12px;border-radius:12px;background:rgba(21,24,38,.72);box-shadow:inset 0 0 0 1px var(--border);display:flex;align-items:center;gap:10px;text-align:left}
+.vcard.on{box-shadow:inset 0 0 0 1.5px var(--accent)}
+.play{width:32px;height:32px;border-radius:50%;display:grid;place-items:center;background:var(--surface-alt);color:var(--text)}
+
+/* projects */
+.drop{margin:20px auto 0;width:520px;height:64px;border-radius:12px;border:1.5px dashed #2e3550;display:flex;align-items:center;justify-content:center;gap:10px;color:var(--text-muted);font-weight:600}
+.drop:hover{border-color:var(--accent);color:var(--accent-text);background:rgba(92,163,255,.05)}
+.check{width:18px;height:18px;border-radius:5px;box-shadow:inset 0 0 0 1.5px #3a4260;display:grid;place-items:center;flex:none;transition:background .15s}
+.check.on{background:var(--accent);box-shadow:none;color:#06121f}
+.check svg{width:11px;height:11px;stroke-width:3;opacity:0}.check.on svg{opacity:1}
+.branch{font-family:var(--mono);font-size:11.5px;color:var(--text-dim)}
+.found{font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--text-dim);font-weight:700;margin:14px 0 2px 4px}
+
+/* tools grid */
+.grid{margin:22px auto 0;width:560px;display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.grid .row{padding:14px}
+
+/* github / phone */
+.gh{margin:24px auto 0;height:46px;padding:0 22px;border-radius:12px;background:var(--text);color:#0b0d12;font-weight:800;display:inline-flex;align-items:center;gap:10px}
+.gh:hover{filter:brightness(.92)}
+.fine{margin-top:12px;color:var(--text-dim);font-size:12.5px}
+.pair{margin:20px auto 0;display:flex;gap:22px;align-items:center;justify-content:center;text-align:left}
+.qr{width:148px;height:148px;border-radius:14px;background:#f4f5f7;padding:10px;display:grid;grid-template-columns:repeat(21,1fr);gap:0}
+.qr i{background:#0b0d12;border-radius:1px}.qr i.o{background:transparent}
+.steps-list{display:flex;flex-direction:column;gap:10px;color:var(--text-secondary);font-size:13.5px}
+.steps-list div{display:flex;gap:10px;align-items:center}
+.num{width:22px;height:22px;border-radius:50%;background:var(--surface-alt);box-shadow:inset 0 0 0 1px var(--border);display:grid;place-items:center;font-size:11px;font-weight:800;color:var(--accent-text)}
+
+/* done summary */
+.sum{margin:20px auto 0;display:flex;flex-wrap:wrap;gap:8px;justify-content:center;max-width:560px}
+.sum span{height:30px;padding:0 12px;border-radius:15px;background:rgba(62,207,142,.1);color:var(--good);font-weight:700;font-size:12.5px;display:inline-flex;align-items:center;gap:6px}
+.sum span.skip{background:var(--surface-alt);color:var(--text-dim)}
+
+/* footer */
+.foot{position:absolute;left:0;right:0;bottom:0;height:92px;z-index:4;display:flex;align-items:center;padding:0 28px;gap:16px}
+.seg{display:flex;gap:6px;position:absolute;left:50%;transform:translateX(-50%);top:18px}
+.seg i{width:22px;height:4px;border-radius:2px;background:#232838;overflow:hidden;position:relative}
+.seg i::after{content:"";position:absolute;inset:0;background:var(--accent);transform:scaleX(0);transform-origin:left;transition:transform .6s var(--ease)}
+.seg i.done::after{transform:scaleX(1)}
+.seg i.cur{width:38px}.seg i.cur::after{transform:scaleX(1);background:linear-gradient(90deg,var(--accent),var(--violet))}
+.bg{display:flex;align-items:center;gap:10px;font-size:12px;color:var(--text-dim);min-width:300px;opacity:0;transition:opacity .4s}
+.bg.on{opacity:1}
+.bar{width:150px;height:6px;border-radius:3px;background:#1d2232;overflow:hidden}
+.bar b{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--accent),var(--violet));border-radius:3px;transition:width .5s linear}
+.bg .pct{font-family:var(--mono);color:var(--text-secondary)}
+.acts{margin-left:auto;display:flex;gap:8px;align-items:center}
+.btn{height:40px;padding:0 18px;border-radius:var(--r-ctl);font-weight:700;display:inline-flex;align-items:center;gap:8px}
+.btn.ghost{color:var(--text-muted)}.btn.ghost:hover{color:var(--text);background:var(--surface-alt)}
+.btn.primary{background:var(--accent);color:#06121f;box-shadow:0 6px 24px rgba(92,163,255,.28)}
+.btn.primary:hover{filter:brightness(1.08)}
+.kbd{font-family:var(--mono);font-size:11px;padding:2px 6px;border-radius:5px;background:rgba(255,255,255,.08);color:var(--text-secondary)}
+.hidden{visibility:hidden}
+
+/* finale: the app appears */
+.app{position:absolute;inset:0;z-index:6;background:var(--ground);opacity:0;pointer-events:none;transform:scale(1.04);transition:opacity .8s var(--ease),transform 1.1s var(--ease);display:flex;flex-direction:column}
+.app.on{opacity:1;transform:none;pointer-events:auto}
+.app .top{height:58px;display:flex;align-items:center;gap:6px;padding:0 16px 0 90px;background:var(--surface-dim);border-bottom:1px solid var(--hairline)}
+.app .brand{font-weight:700;letter-spacing:.32em;margin-right:18px}
+.app .tab{height:30px;padding:0 12px;border-radius:8px;display:flex;align-items:center;gap:8px;color:var(--text-muted);font-weight:600;font-size:12.5px;background:var(--surface-alt);
+  opacity:0;transform:translateY(-6px);transition:opacity .4s,transform .5s var(--ease)}
+.app.on .tab{opacity:1;transform:none}
+.app.on .tab:nth-of-type(2){transition-delay:.5s}.app.on .tab:nth-of-type(3){transition-delay:.6s}.app.on .tab:nth-of-type(4){transition-delay:.7s}
+.app .body{flex:1;display:grid;place-items:center;color:var(--text-dim)}
+.replay{position:absolute;right:20px;bottom:18px;z-index:7}
+
+@media (prefers-reduced-motion:reduce){*{transition-duration:.01ms!important;animation:none!important}}
+</style>
+</head>
+<body>
+<div class="note">Prototype · click through, or use <b>Enter</b> / <b>Esc</b> / <b>←</b>. Particle shapes are live (canvas).</div>
+
+<div class="win" id="win">
+  <div class="chrome"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="lang">Jarvis 0.2.0</span></div>
+  <div class="glow" id="glow"></div>
+  <canvas id="field"></canvas>
+
+  <div class="stage">
+    <!-- 0 welcome -->
+    <section class="step" data-shape="core">
+      <div class="kicker">Welcome</div>
+      <h1 class="typed" id="hello">Hello, I'm <span class="grad">Jarvis</span>.</h1>
+      <p class="lead">Your agents, your projects and your voice, in one place. Let's set things up — it takes about two minutes, and you can skip anything.</p>
+    </section>
+
+    <!-- 1 agents -->
+    <section class="step split" data-shape="orbit">
+      <div class="kicker">Step 1 · Agents</div>
+      <h1>First, your <span class="grad">agents</span>.</h1>
+      <p class="lead">Jarvis runs the coding agents you already use. Here's what I found on this Mac.</p>
+      <div class="panel" id="agents">
+        <div class="row"><div class="ico claude"><svg class="i" viewBox="0 0 24 24"><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4"/></svg></div>
+          <div class="meta"><b>Claude Code</b><span data-found="v2.1.40 · signed in as you">Looking…</span></div>
+          <div class="state scan"><i class="spin"></i></div></div>
+        <div class="row"><div class="ico codex"><svg class="i" viewBox="0 0 24 24"><path d="m8 9-3 3 3 3M16 9l3 3-3 3M13 6l-2 12"/></svg></div>
+          <div class="meta"><b>Codex</b><span data-found="Not installed">Looking…</span></div>
+          <div class="state scan" data-miss="1"><i class="spin"></i></div></div>
+      </div>
+    </section>
+
+    <!-- 2 voice -->
+    <section class="step" data-shape="wave">
+      <div class="kicker">Step 2 · Voice</div>
+      <h1>Talk to me.</h1>
+      <p class="lead">Hold <span class="kbd">⌥ Space</span> anywhere and speak. Speech stays on this Mac — recognition and voices run locally.</p>
+      <div class="mic"><button class="micbtn" id="micbtn"><svg class="i" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+        <div class="heard" id="heard"><span class="q">Try: "open my jarvis project"</span></div></div>
+      <div class="voices">
+        <div class="vcard on"><button class="play"><svg class="i" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></button><div class="meta"><b>English</b><span>Amy · calm</span></div></div>
+        <div class="vcard on"><button class="play"><svg class="i" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></button><div class="meta"><b>العربية</b><span>Kareem · clear</span></div></div>
+      </div>
+    </section>
+
+    <!-- 3 projects -->
+    <section class="step split" data-shape="folders">
+      <div class="kicker">Step 3 · Projects</div>
+      <h1>Where do you <span class="grad">work</span>?</h1>
+      <p class="lead">Pick the folders Jarvis should know. Each one gets its own agents, terminals and tabs.</p>
+      <div class="panel">
+        <div class="found">Found in ~/projects</div>
+        <div class="row" data-pick><span class="check on"><svg class="i" viewBox="0 0 24 24"><path d="m5 12 5 5 9-10"/></svg></span><div class="meta"><b>jarvis</b><span class="branch">beta/0.2.0 · edited today</span></div></div>
+        <div class="row" data-pick><span class="check on"><svg class="i" viewBox="0 0 24 24"><path d="m5 12 5 5 9-10"/></svg></span><div class="meta"><b>saudisale</b><span class="branch">develop · edited yesterday</span></div></div>
+        <div class="row" data-pick><span class="check"><svg class="i" viewBox="0 0 24 24"><path d="m5 12 5 5 9-10"/></svg></span><div class="meta"><b>video-streaming</b><span class="branch">main · 3 weeks ago</span></div></div>
+      </div>
+      <button class="drop"><svg class="i" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 11v5M9.5 13.5h5"/></svg>Drop a folder here, or choose…</button>
+    </section>
+
+    <!-- 4 tools -->
+    <section class="step split" data-shape="cube">
+      <div class="kicker">Step 4 · Workspace</div>
+      <h1>Your tools, <span class="grad">inside</span> Jarvis.</h1>
+      <p class="lead">Open these as tabs next to your agents. They install in the background while you carry on.</p>
+      <div class="grid">
+        <div class="row" data-tg><div class="ico"><svg class="i" viewBox="0 0 24 24"><path d="m8 9-3 3 3 3M16 9l3 3-3 3"/></svg></div><div class="meta"><b>Editor</b><span>VS Code in a tab</span></div><span class="tg on"></span></div>
+        <div class="row" data-tg><div class="ico"><svg class="i" viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/></svg></div><div class="meta"><b>Database</b><span>Browse and query</span></div><span class="tg on"></span></div>
+        <div class="row" data-tg><div class="ico"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="10" width="18" height="9" rx="2"/><path d="M7 10V7h4v3M11 10V5h4v5"/></svg></div><div class="meta"><b>Docker</b><span>Containers and logs</span></div><span class="tg"></span></div>
+        <div class="row" data-tg><div class="ico"><svg class="i" viewBox="0 0 24 24"><path d="M12 2 4 6.5v11L12 22l8-4.5v-11z"/><circle cx="12" cy="12" r="3"/></svg></div><div class="meta"><b>Kubernetes</b><span>Clusters and pods</span></div><span class="tg"></span></div>
+      </div>
+    </section>
+
+    <!-- 5 people -->
+    <section class="step" data-shape="pair">
+      <div class="kicker">Step 5 · People</div>
+      <h1>Work <span class="grad">together</span>.</h1>
+      <p class="lead">Chat, call and share your agents with people you invite. No account with us — just your GitHub.</p>
+      <button class="gh"><svg class="i" viewBox="0 0 24 24" style="fill:currentColor;stroke:none"><path d="M12 2a10 10 0 0 0-3.2 19.5c.5.1.7-.2.7-.5v-1.7c-2.8.6-3.4-1.3-3.4-1.3-.4-1.2-1.1-1.5-1.1-1.5-.9-.6.1-.6.1-.6 1 .1 1.5 1 1.5 1 .9 1.5 2.3 1.1 2.9.8.1-.6.3-1.1.6-1.3-2.2-.3-4.6-1.1-4.6-5 0-1.1.4-2 1-2.7-.1-.3-.4-1.3.1-2.7 0 0 .8-.3 2.8 1a9.6 9.6 0 0 1 5 0c1.9-1.3 2.8-1 2.8-1 .5 1.4.2 2.4.1 2.7.6.7 1 1.6 1 2.7 0 3.9-2.4 4.7-4.6 5 .4.3.7.9.7 1.9V21c0 .3.2.6.7.5A10 10 0 0 0 12 2z"/></svg>Sign in with GitHub</button>
+      <div class="fine">Only your public profile and one signing key. You can do this later in People.</div>
+    </section>
+
+    <!-- 6 phone -->
+    <section class="step split" data-shape="phone">
+      <div class="kicker">Step 6 · Phone</div>
+      <h1>Take me <span class="grad">with you</span>.</h1>
+      <p class="lead">Your sessions, calls and approvals on your phone — straight to this Mac, nothing in between.</p>
+      <div class="pair"><div class="qr" id="qr"></div>
+        <div class="steps-list"><div><span class="num">1</span>Install Jarvis on your phone</div><div><span class="num">2</span>Tap <b>&nbsp;Pair a computer</b></div><div><span class="num">3</span>Scan this code</div></div></div>
+    </section>
+
+    <!-- 7 done -->
+    <section class="step" data-shape="burst">
+      <div class="kicker">All set</div>
+      <h1>Ready when <span class="grad">you are</span>.</h1>
+      <p class="lead">Everything still installing will finish in the background. You'll find all of this again in Settings.</p>
+      <div class="sum"><span>✓ Claude Code</span><span>✓ English + Arabic voice</span><span>✓ 2 projects</span><span>✓ Editor, Database</span><span class="skip">People · later</span><span class="skip">Phone · later</span></div>
+    </section>
+  </div>
+
+  <div class="foot">
+    <div class="seg" id="seg"></div>
+    <div class="bg" id="bg"><div class="bar"><b id="barfill"></b></div><span id="bgtext">Installing speech recognition</span><span class="pct" id="bgpct">0%</span></div>
+    <div class="acts">
+      <button class="btn ghost" id="back">Back</button>
+      <button class="btn ghost" id="skip">Skip</button>
+      <button class="btn primary" id="next">Get started <span class="kbd">↵</span></button>
+    </div>
+  </div>
+
+  <div class="app" id="app">
+    <div class="top"><span class="brand">JARVIS</span>
+      <span class="tab">● jarvis</span><span class="tab">Terminal</span><span class="tab">Editor</span><span class="tab">claude · beta/0.2.0</span></div>
+    <div class="body">Your workspace</div>
+    <button class="btn ghost replay" id="replay">↺ Replay welcome</button>
+  </div>
+</div>
+
+<script>
+/* ---------- particle field ---------- */
+const cv = document.getElementById('field'), cx = cv.getContext('2d');
+const win = document.getElementById('win');
+let W, H, DPR = Math.min(2, devicePixelRatio || 1);
+function size(){ W = win.clientWidth; H = win.clientHeight; cv.width = W*DPR; cv.height = H*DPR; cx.setTransform(DPR,0,0,DPR,0,0); }
+size(); addEventListener('resize', size);
+
+const N = 1500, R = 120;
+const P = Array.from({length:N}, (_, i) => ({x:(Math.random()-.5)*900, y:(Math.random()-.5)*600, z:(Math.random()-.5)*400, vx:0, vy:0, vz:0, s:Math.random(), h:Math.random()}));
+const golden = Math.PI*(3-Math.sqrt(5));
+function sphere(i, n, r){ const y = 1 - (i/(n-1))*2, rad = Math.sqrt(1-y*y), th = golden*i; return [Math.cos(th)*rad*r, y*r, Math.sin(th)*rad*r]; }
+function onRect(u, w, h, rr){ // perimeter param u∈[0,1) on a rounded rect centred at 0
+  const per = 2*(w+h); let d = u*per;
+  if (d < w) return [-w/2+d, -h/2]; d -= w;
+  if (d < h) return [w/2, -h/2+d]; d -= h;
+  if (d < w) return [w/2-d, h/2]; d -= w;
+  return [-w/2, h/2-d];
+}
+const shapes = {
+  core(i, t){ const [x,y,z] = sphere(i, N, R*(1+.04*Math.sin(t*1.6+i*.01))); return [x,y,z]; },
+  orbit(i, t){ // two rings crossing: agents
+    const k = i % 3, a = (i/N)*Math.PI*2*3 + t*(k?0.5:-0.4);
+    if (k === 0) { const [x,y,z] = sphere(i, N, 46); return [x,y,z]; }
+    const r = k===1 ? 150 : 115, tilt = k===1 ? .9 : -.7;
+    const x = Math.cos(a)*r, z = Math.sin(a)*r; return [x, z*Math.sin(tilt), z*Math.cos(tilt)];
+  },
+  wave(i, t){ const u = i/N, x = (u-.5)*560, env = Math.sin(u*Math.PI);
+    const band = (i%5)-2, amp = 70*env*(.55+.45*Math.sin(t*2.3+u*7));
+    return [x, Math.sin(u*28 - t*5)*amp*(1-Math.abs(band)*.18) + band*3, Math.cos(u*20+t)*20]; },
+  folders(i, t){ const layer = i%3, u = (Math.floor(i/3)/(N/3));
+    let x, y; if (u < .14) { const v = u/.14, pts = [[-120,-80],[-106,-100],[-44,-100],[-30,-80]], sgl = Math.min(2, Math.floor(v*3)), f = v*3 - sgl, a = pts[sgl], b = pts[sgl+1]; x = a[0]+(b[0]-a[0])*f; y = a[1]+(b[1]-a[1])*f; } else { [x,y] = onRect((u-.14)/.86, 240, 160); }
+    const o = (layer-1); return [x + o*26, y + o*-22, o*60]; },
+  cube(i, t){ const e = i%12, u = (Math.floor(i/12)/(N/12))*2-1, s = 105;
+    const edges = [[0,1,2],[0,2,1],[1,0,2],[1,2,0],[2,0,1],[2,1,0]];
+    const [ax, a, b] = edges[e%6], sa = e<6?-1:1, sb = (e%2?1:-1)*(e<6?1:-1);
+    const v = [0,0,0]; v[ax] = u*s; v[a] = sa*s; v[b] = sb*s; return v; },
+  pair(i, t){ const k = i%10;
+    if (k < 4) { const [x,y,z] = sphere(i, N, 62); return [x-170, y, z]; }
+    if (k < 8) { const [x,y,z] = sphere(i, N, 62); return [x+170, y, z]; }
+    const u = ((i/N)*7 + t*.35) % 1, x = -170 + u*340; return [x, -Math.sin(u*Math.PI)*70 + Math.sin(i)*4, Math.cos(i)*6]; },
+  phone(i, t){ const u = i/N; if (i%4) { const [x,y] = onRect(u, 150, 290); return [x, y, 0]; }
+    const g = Math.floor(i/4)%64, gx = g%8, gy = Math.floor(g/8); return [(gx-3.5)*14, (gy-3.5)*14 - 10, Math.sin(t*2+g)*10]; },
+  burst(i, t){ const [x,y,z] = sphere(i, N, 95 + 14*Math.sin(t*.8 + i)); return [x*1.25, y, z]; },
+  window(i, t){ const [x,y] = onRect(i/N, W*1.02, H*1.02); return [x, y + (H/2 - 250)*0, 0]; },
+};
+let shape = 'core', spin = 0, cyTarget = 250, cy = 250, cxTarget = .5, cxF = .5, scT = 1, sc = 1, energy = 0;
+function frame(ms){
+  const t = ms/1000; spin += 0.0032;
+  cy += (cyTarget-cy)*.06; cxF += (cxTarget-cxF)*.06; sc += (scT-sc)*.06;
+  cx.clearRect(0,0,W,H); cx.globalCompositeOperation = 'lighter';
+  const f = shapes[shape], cs = Math.cos(spin), sn = Math.sin(spin), flat = shape==='wave'||shape==='window';
+  for (let i=0;i<N;i++){
+    const p = P[i]; const [tx,ty,tz] = f(i,t);
+    const k = .018 + p.s*.02; p.vx = (p.vx + (tx-p.x)*k)*.86; p.vy = (p.vy + (ty-p.y)*k)*.86; p.vz = (p.vz + (tz-p.z)*k)*.86;
+    p.x += p.vx + Math.sin(t*1.3+p.h*9)*.15*(1+energy*6); p.y += p.vy + Math.cos(t*1.1+p.h*7)*.15*(1+energy*6); p.z += p.vz;
+    const rx = flat ? p.x : p.x*cs - p.z*sn, rz = flat ? p.z : p.x*sn + p.z*cs;
+    const win2 = shape==='window', persp = 520/(520+rz)*(win2?1:sc), sx = (win2?W/2:W*cxF) + rx*persp, sy = (win2?H/2:cy) + p.y*persp;
+    const depth = Math.max(0, Math.min(1, (rz+200)/400));
+    const a = (.25 + .6*(1-depth)) * (shape==='window'?.5:1), r = (0.7 + (1-depth)*1.1) * (p.s>.97?2:1);
+    const hue = 212 + depth*55 + p.h*10;
+    cx.fillStyle = `hsla(${hue},95%,${62+ (1-depth)*14}%,${a})`;
+    cx.beginPath(); cx.arc(sx, sy, r, 0, 6.283); cx.fill();
+  }
+  energy *= .94;
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+/* ---------- steps ---------- */
+const steps = [...document.querySelectorAll('.step')];
+const seg = document.getElementById('seg');
+steps.forEach(() => seg.appendChild(document.createElement('i')));
+const nextBtn = document.getElementById('next'), backBtn = document.getElementById('back'), skipBtn = document.getElementById('skip');
+const labels = ['Get started','Continue','Continue','Add 2 projects','Install 2 tools','Continue','Continue','Open Jarvis'];
+const optional = new Set([5,6]);
+let cur = -1;
+function go(n){
+  if (n < 0 || n >= steps.length) return;
+  if (cur >= 0) { steps[cur].classList.remove('on'); steps[cur].classList.add('out'); const old = steps[cur]; setTimeout(()=>old.classList.remove('out'), 500); }
+  cur = n; const s = steps[n]; s.classList.add('on');
+  shape = s.dataset.shape; energy = 1;
+  const split = s.classList.contains('split');
+  cyTarget = split ? (H - 92 + 40)/2 : n === 0 ? 260 : 175; cxTarget = split ? .3 : .5; scT = split ? .9 : 1;
+  const g = document.getElementById('glow'); g.style.setProperty('--cy', cyTarget+'px'); g.style.setProperty('--cx', (cxTarget*100)+'%');
+  [...seg.children].forEach((el, i) => { el.className = i < n ? 'done' : i === n ? 'cur' : ''; });
+  nextBtn.firstChild.textContent = labels[n] + ' ';
+  backBtn.classList.toggle('hidden', n === 0);
+  skipBtn.classList.toggle('hidden', !optional.has(n));
+  if (n === 0) typeHello();
+  if (n === 1) scanAgents();
+  if (n === 2) startInstall();
+}
+function typeHello(){
+  const h = document.getElementById('hello');
+  if (!h.dataset.split){ h.dataset.split = 1;
+    const walk = el => [...el.childNodes].forEach(c => { if (c.nodeType===3){ const f = document.createDocumentFragment(); [...c.textContent].forEach(ch => { const s = document.createElement('span'); s.className='ch'; s.textContent = ch===' '?' ':ch; f.appendChild(s); }); c.replaceWith(f);} else walk(c); });
+    walk(h); }
+  const chs = h.querySelectorAll('.ch'); chs.forEach(c => c.classList.remove('in'));
+  chs.forEach((c, i) => setTimeout(() => c.classList.add('in'), 500 + i*45));
+}
+function scanAgents(){
+  document.querySelectorAll('#agents .row').forEach((row, i) => {
+    const st = row.querySelector('.state'), sp = row.querySelector('[data-found]');
+    st.className = 'state scan'; st.innerHTML = '<i class="spin"></i>'; sp.textContent = 'Looking…';
+    setTimeout(() => {
+      sp.textContent = sp.dataset.found;
+      if (st.dataset.miss) { st.className = 'state'; st.innerHTML = '<button class="pill">Install</button>'; }
+      else { st.className = 'state ok'; st.innerHTML = '<span class="tick"><svg class="i" viewBox="0 0 24 24"><path d="m5 12 5 5 9-10"/></svg></span>Ready'; }
+    }, 900 + i*700);
+  });
+}
+/* background installs */
+const queue = [['Installing speech recognition', 38], ['Installing English + Arabic voices', 22], ['Installing Editor', 30], ['Installing Database', 25]];
+let installing = false;
+function startInstall(){
+  if (installing) return; installing = true;
+  const bg = document.getElementById('bg'), fill = document.getElementById('barfill'), txt = document.getElementById('bgtext'), pct = document.getElementById('bgpct');
+  bg.classList.add('on'); let q = 0, p = 0;
+  const tick = setInterval(() => {
+    const [label, speed] = queue[q]; p = Math.min(100, p + speed*.12 + Math.random());
+    txt.textContent = `${label} · ${q+1} of ${queue.length}`; pct.textContent = Math.floor(p)+'%'; fill.style.width = p+'%';
+    if (p >= 100){ q++; p = 0; if (q >= queue.length){ clearInterval(tick); txt.textContent = 'Everything installed'; pct.textContent = '✓'; fill.style.width='100%'; } }
+  }, 120);
+}
+/* voice demo */
+document.getElementById('micbtn').addEventListener('click', () => {
+  const h = document.getElementById('heard'), words = 'open my jarvis project'.split(' ');
+  h.textContent = ''; energy = 1;
+  words.forEach((w, i) => setTimeout(() => { h.textContent += (i?' ':'') + w; energy = 1; }, 280*i + 200));
+  setTimeout(() => { h.innerHTML = '<span style="color:var(--good)">✓ Got it.</span> <span class="q">That\'s all there is to it.</span>'; }, 280*words.length + 700);
+});
+/* qr */
+const qr = document.getElementById('qr');
+for (let y=0;y<21;y++) for (let x=0;x<21;x++){ const i = document.createElement('i');
+  const finder = (a,b)=> a<7&&b<7 && (a===0||a===6||b===0||b===6|| (a>1&&a<5&&b>1&&b<5));
+  const f = finder(x,y)||finder(20-x,y)||finder(x,20-y); const inF = (x<8&&y<8)||(x>12&&y<8)||(x<8&&y>12);
+  if (!(inF ? f : ((x*7+y*13+x*y)%5<2))) i.className = 'o'; qr.appendChild(i); }
+/* toggles */
+document.querySelectorAll('[data-pick]').forEach(r => r.addEventListener('click', () => r.querySelector('.check').classList.toggle('on')));
+document.querySelectorAll('[data-tg]').forEach(r => r.addEventListener('click', () => r.querySelector('.tg').classList.toggle('on')));
+/* finale */
+function finish(){
+  shape = 'window'; energy = 1;
+  steps[cur].classList.remove('on'); document.querySelector('.foot').style.opacity = 0;
+  setTimeout(() => document.getElementById('app').classList.add('on'), 700);
+}
+nextBtn.onclick = () => cur === steps.length-1 ? finish() : go(cur+1);
+backBtn.onclick = () => go(cur-1);
+skipBtn.onclick = () => go(cur+1);
+document.getElementById('replay').onclick = () => { document.getElementById('app').classList.remove('on'); document.querySelector('.foot').style.opacity = 1; go(0); };
+addEventListener('keydown', e => { if (e.key==='Enter') nextBtn.click(); if (e.key==='ArrowLeft'||e.key==='Escape') { if (cur>0) go(cur-1); } });
+document.querySelector('.foot').style.transition = 'opacity .5s';
+setTimeout(() => go(+(location.hash.slice(1)) || 0), 300);
+</script>
+</body>
+</html>
