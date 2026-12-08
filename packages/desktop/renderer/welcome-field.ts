@@ -49,6 +49,11 @@ function onRect(u: number, w: number, h: number): [number, number] {
 
 /** Shapes drawn without the global turn. */
 const FLAT: ReadonlySet<ShapeName> = new Set(["wave", "window", "pair"]);
+/** Flat outlines that would turn edge-on (a thin line) if they spun all the
+ *  way round: they sway a little either side of facing the viewer instead. */
+const SWAY: ReadonlySet<ShapeName> = new Set(["phone", "folders"]);
+/** How far a SWAY shape turns either way, in radians (about 26°). */
+export const SWAY_RADIANS = 0.45;
 
 type Size = { w: number; h: number };
 type ShapeFn = (i: number, t: number, size: Size) => Vec;
@@ -236,8 +241,9 @@ export function createField(canvas: HTMLCanvasElement, options: FieldOptions): F
     const fn = SHAPES[shape];
     const size: Size = { w: width, h: height };
     const flat = FLAT.has(shape);
-    const cs = Math.cos(spin);
-    const sn = Math.sin(spin);
+    const angle = SWAY.has(shape) ? Math.sin(spin * 1.6) * SWAY_RADIANS : spin;
+    const cs = Math.cos(angle);
+    const sn = Math.sin(angle);
     const finale = shape === "window";
     ctx.clearRect(0, 0, width, height);
     ctx.globalCompositeOperation = "lighter";
