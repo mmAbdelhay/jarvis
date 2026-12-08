@@ -95,7 +95,7 @@ export function closeSetup(): void {
  *  — see the conventions doc. The id is asserted against the catalogue in
  *  setup.test.ts so the two cannot drift. */
 const REQUIRED: readonly PrerequisiteId[] = ["agent"];
-function isRequired(id: PrerequisiteId): boolean {
+export function isRequired(id: PrerequisiteId): boolean {
   return REQUIRED.includes(id);
 }
 

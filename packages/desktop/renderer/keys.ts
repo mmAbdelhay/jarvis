@@ -289,6 +289,14 @@ export function setVoiceHotkeys(hotkeys: { start: string; stop: string }): void 
   liveVoiceHotkeys = hotkeys;
 }
 
+/** The accelerator the voice hotkey really is: the pair main registered when
+ *  it is not the default one, else the default. For a label that must name a
+ *  key that works (the welcome screen), formatted for the platform by the
+ *  caller. */
+export function voiceHotkeyAccelerator(): string {
+  return liveVoiceHotkeys?.start ?? "Alt+Space";
+}
+
 /** How a chord is written where a user can read it. */
 export function keyLabel(action: LabelledChord, platform: NodeJS.Platform): string {
   if (liveVoiceHotkeys !== undefined) {

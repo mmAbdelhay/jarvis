@@ -8,6 +8,10 @@ version and the downloads. This file is the index.
 
 ## Unreleased
 
+- First run opens a welcome wizard in place of the prerequisites screen: agents, voice, projects found in your
+  usual folders, workspace tools, People sign-in and phone pairing, with installs running in the background
+  (progress in the status bar). Settings has "Show welcome again".
+
 ## [0.1.19] — 2026-11-25
 
 - Dictation and the voice hotkey find ffmpeg when Jarvis runs as a background service, and a
