@@ -192,6 +192,7 @@ function SettingsScreen() {
         onValueChange={(on) => void store.setNotifications(on)}
         onLogout={handleLogout}
         onUnpair={handleUnpair}
+        onShowWelcome={() => router.push({ pathname: "/welcome", params: { mode: "revisit" } })}
         onUpdatesLayout={(y) => {
           updatesY.current = y;
           scrollToUpdates();

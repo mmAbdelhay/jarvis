@@ -19,6 +19,10 @@ export const theme = {
     primary: "#5CA3FF",
     accentSoft: "#14203A",
     accentText: "#8CBEFF",
+    // First-run welcome (design/collab/beta2/welcome-wizard.html): the violet end of the accent
+    // gradient and its pale start.
+    violet: "#B38CFF",
+    accentPale: "#CFE3FF",
     primaryText: "#0B0D12",
     userBubble: "#1B2740",
     transcriptText: "#E3E7EF",

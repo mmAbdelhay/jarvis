@@ -6,6 +6,7 @@
 import { CHAT_STRINGS } from "./chat-strings";
 import type { ClientPlatform } from "./client-platform";
 import { PHONE2_STRINGS } from "./i18n-phone2";
+import { WELCOME_STRINGS } from "./i18n-welcome";
 
 export type Language = "ar" | "en";
 
@@ -2504,6 +2505,7 @@ export const STRINGS = {
   },
   ...CHAT_STRINGS,
   ...PHONE2_STRINGS,
+  ...WELCOME_STRINGS,
 } as const satisfies Record<string, Record<Language, string>>;
 
 export type MessageKey = keyof typeof STRINGS;

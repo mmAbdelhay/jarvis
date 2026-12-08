@@ -42,6 +42,8 @@ type Props = {
   onUnpair(): void;
   /** The Updates section's y inside these sections, once laid out. */
   onUpdatesLayout?(y: number): void;
+  /** "Show welcome": replays the first-launch welcome without touching the pairing. */
+  onShowWelcome?(): void;
 };
 
 export function SettingsSections(props: Props): React.JSX.Element {
@@ -105,6 +107,19 @@ export function SettingsSections(props: Props): React.JSX.Element {
               <Text style={styles.langButtonText}>{t(props.language, "settings.language.ar")}</Text>
             </TouchableOpacity>
           </View>
+        </View>
+      )}
+
+      {shown("general") && props.platform !== "web" && props.onShowWelcome !== undefined && (
+        <View style={wide ? [styles.section, SETTINGS_CARD] : styles.section}>
+          <Text style={styles.switchHint}>{t(props.language, "welcome.showHint")}</Text>
+          <TouchableOpacity
+            style={styles.button}
+            accessibilityRole="button"
+            onPress={props.onShowWelcome}
+          >
+            <Text style={styles.buttonText}>{t(props.language, "welcome.show")}</Text>
+          </TouchableOpacity>
         </View>
       )}
 

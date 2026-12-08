@@ -45,7 +45,7 @@ import { NotificationTapHost } from "@/lib/notification-tap-host";
 import { filePrefsStore } from "@/lib/prefs-file";
 import { createAppPhoneUpdateStore } from "@/lib/phone-update-app";
 import { PhoneUpdateProvider } from "@/lib/phone-update-context";
-import { DEFAULT_IDLE_LOCK_MINUTES, loadPrefs } from "@/lib/prefs";
+import { DEFAULT_IDLE_LOCK_MINUTES, loadPrefs, loadWelcomeSeen } from "@/lib/prefs";
 import { PushProvider } from "@/lib/push-context";
 import { coldStartMachine } from "@/lib/push-context-support";
 import { createDeviceAuth } from "@/lib/device-auth";
@@ -68,6 +68,7 @@ import { idleLockMs } from "@/lib/machine-view";
 import { IN_MACHINE_VIEW } from "@/lib/machine-view-env";
 import { useLayoutClass } from "@/lib/use-layout-class";
 import { VoiceProvider } from "@/lib/voice-context";
+import { launchRoute } from "@/lib/welcome-model";
 
 const CLIENT_STRING = clientStringFor(Platform.OS, Constants.expoConfig?.version ?? "0.0.0");
 const PLATFORM = clientPlatformFor(Platform.OS);
@@ -327,6 +328,9 @@ function ScopedTree(props: {
   const { scope, sessions, language, switchingRef, gate, revoked } = props;
   const { client, connectionStore, authSession } = scope;
   const router = useRouter();
+  const pathname = usePathname();
+  const pathnameRef = useRef(pathname);
+  pathnameRef.current = pathname;
   const layout = useLayoutClass();
   const wide = layout.kind === "wide";
 
@@ -363,7 +367,30 @@ function ScopedTree(props: {
         sessions,
         client,
         gate,
-        navigateToPair: () => router.replace("/pair"),
+        // Nothing paired: the first-launch welcome while it has not been seen (and never on top of
+        // itself), else the pairing screen.
+        navigateToPair: () => {
+          if (pathnameRef.current === "/welcome") return;
+          void (async () => {
+            let welcomeSeen = true;
+            try {
+              welcomeSeen = await loadWelcomeSeen(
+                filePrefsStore,
+                Intl.DateTimeFormat().resolvedOptions().locale,
+              );
+            } catch {
+              welcomeSeen = true;
+            }
+            if (pathnameRef.current === "/welcome") return;
+            router.replace(
+              launchRoute({
+                machineStored: false,
+                welcomeSeen,
+                welcomeApplies: Platform.OS !== "web",
+              }) as "/pair" | "/welcome",
+            );
+          })();
+        },
       }),
     [sessions, client, gate, router],
   );
@@ -394,6 +421,8 @@ function ScopedTree(props: {
               >
                 <Stack screenOptions={{ headerShown: false }}>
                   <Stack.Screen name="(tabs)" />
+                  {/* First-launch welcome: no swipe back (its own back button steps back). */}
+                  <Stack.Screen name="welcome" options={{ gestureEnabled: false }} />
                   {/* Wide layout: Settings draws the same shell as the tabs,
                     so it swaps in place rather than sliding over them. */}
                   <Stack.Screen

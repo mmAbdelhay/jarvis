@@ -1,8 +1,12 @@
 import { Redirect } from "expo-router";
 import { useEffect, useState } from "react";
+import { Platform } from "react-native";
 import { loadActiveMachine } from "@/lib/machine-store-instance";
+import { loadWelcomeSeen } from "@/lib/prefs";
+import { filePrefsStore } from "@/lib/prefs-file";
+import { type LaunchRoute, launchRoute } from "@/lib/welcome-model";
 
-type Target = "/pair" | "/dashboard";
+type Target = LaunchRoute;
 
 // The real check Task 5 replaces the always-"/pair" placeholder with: a
 // stored pairing record (with its matching token) routes straight to the
@@ -25,8 +29,25 @@ export default function Index() {
         console.warn("index: reading the active machine failed, routing to /pair");
         loaded = undefined;
       }
+      // First launch with nothing paired: the welcome, once (then /pair). A read that throws
+      // counts as seen, so it can never trap anyone in the welcome.
+      let welcomeSeen = true;
+      try {
+        welcomeSeen = await loadWelcomeSeen(
+          filePrefsStore,
+          Intl.DateTimeFormat().resolvedOptions().locale,
+        );
+      } catch {
+        welcomeSeen = true;
+      }
       if (!cancelled) {
-        setTarget(loaded === undefined ? "/pair" : "/dashboard");
+        setTarget(
+          launchRoute({
+            machineStored: loaded !== undefined,
+            welcomeSeen,
+            welcomeApplies: Platform.OS !== "web",
+          }),
+        );
       }
     })();
     return () => {
