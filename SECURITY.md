@@ -559,7 +559,7 @@ in the sender's `collab.db` outbox until both are online. What is checked:
   (Settings → Collaboration → Chat, `collab.messagePreviews`, on by default) a
   desktop notification shows the sender's name and the first 80 characters of
   the message as plain text ("Mohamed Gaber: iknow"; a GIF as "GIF", a voice
-  note as "🎤 Voice message", a file as "📎 <name>"). A phone push carries that
+  note as "🎤 Voice message", a file as `📎 <name>`). A phone push carries that
   preview only when the push settings allow details (`remote.push.
   includeProjectNames`); otherwise, and with previews off, both say only
   "@login sent you a message" or "@login wants to send you a file". Busy and Do
@@ -624,7 +624,7 @@ in the sender's `collab.db` outbox until both are online. What is checked:
   still are (a contact can tell you read their message).
 - **Mentions (beta 2)**: a new message whose text mentions your login (outside
   code) notifies "@login mentioned you" (with previews on: "Name mentioned you:
-  <preview>"), at most 3 times a
+  `<preview>`"), at most 3 times a
   minute per contact (past that it notifies like any message, every 10 s).
 - **Send later (beta 2)**: scheduled messages are kept in this laptop's
   `collab.db` (`scheduled`), unsigned until they are sent: at their time, or
