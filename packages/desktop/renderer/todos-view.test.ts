@@ -814,6 +814,55 @@ describe("the Todos page, polish", () => {
       api.todosSnapshot.mockResolvedValue(snapshot([]));
       await view.refresh();
       expect($("todos-unavailable").hidden).toBe(true);
+      expect(($("todos-quick") as HTMLInputElement).disabled).toBe(false);
+    });
+
+    it("disables every writer and shows only the unavailable line", async () => {
+      const down = { ...snapshot([]), unavailable: true, reason: "x" };
+      const { api } = await start(down);
+      expect(($("todos-quick") as HTMLInputElement).disabled).toBe(true);
+      expect(($("todos-new-list") as HTMLButtonElement).disabled).toBe(true);
+      expect(($("todos-group-urgency") as HTMLButtonElement).disabled).toBe(true);
+      expect(($("todos-group-project") as HTMLButtonElement).disabled).toBe(true);
+      expect($("todos-unavailable").hidden).toBe(false);
+      expect($("todos-error").hidden).toBe(true);
+      expect(document.querySelector("#todos-list .todos-empty")).toBeNull();
+      const quick = $("todos-quick") as HTMLInputElement;
+      quick.value = "x";
+      quick.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      expect(api.todosQuickAdd).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("header and linked rows", () => {
+    it("says how many are due today, not how many are open", async () => {
+      const a = point({ id: "a", due: "2026-12-09" });
+      const o = point({ id: "o", due: "2026-12-01" });
+      await start(snapshot([a, o], { today: [a], overdue: [o] }));
+      expect($("todos-sub").textContent).toBe("1 due today · 1 overdue");
+    });
+
+    it("shows a linked session's summary as one element, and none for a missing one", async () => {
+      const a = point({ id: "a", due: "2026-12-09" });
+      const base = { pointId: "a", agentId: "claude-acme", linkedAt: 1 };
+      const detail: PointDetail = {
+        point: a,
+        children: [],
+        comments: [],
+        sessions: [
+          { ...base, sessionId: "live-1", state: "running", summary: "Fix the login bug" },
+          { ...base, sessionId: "gone-1", state: "missing" },
+        ],
+      };
+      const { view } = await start(snapshot([a]), detail);
+      await view.open("a");
+      const rows = document.querySelectorAll("#todos-sessions .todos-session");
+      const shown = rows[0]?.querySelector(".todos-session-summary");
+      expect(shown?.textContent).toBe("Fix the login bug");
+      expect(rows[0]?.querySelector("button.todos-session-main")?.getAttribute("title")).toBe(
+        "Fix the login bug",
+      );
+      expect(rows[1]?.querySelector(".todos-session-summary")).toBeNull();
     });
   });
 

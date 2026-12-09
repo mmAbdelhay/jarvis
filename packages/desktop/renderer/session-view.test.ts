@@ -72,6 +72,7 @@ type Jarvis = Pick<
   | "todosPointsForSession"
   | "todosSnapshot"
   | "todosAddPoint"
+  | "todosUpdatePoint"
   | "todosLink"
 >;
 
@@ -95,6 +96,7 @@ function stubJarvis(overrides: Partial<Jarvis> = {}): Jarvis {
     todosPointsForSession: vi.fn(async () => []),
     todosSnapshot: vi.fn(async () => ({ lists: [], points: [] }) as never),
     todosAddPoint: vi.fn(async () => ({ id: "p-new", title: "x" }) as never),
+    todosUpdatePoint: vi.fn(async () => ({}) as never),
     todosLink: vi.fn(async () => ({}) as never),
     ...overrides,
   };
@@ -1598,6 +1600,9 @@ describe("the header's Add to todo menu", () => {
       listId: "L-acme",
       title: "Fix the login bug",
     });
+    expect(jarvis.todosUpdatePoint).toHaveBeenCalledWith("p-new", {
+      agentAccount: { agentId: "claude-acme" },
+    });
     expect(jarvis.todosLink).toHaveBeenCalledWith({
       pointId: "p-new",
       sessionId: "s1",
@@ -1610,13 +1615,16 @@ describe("the header's Add to todo menu", () => {
       todosSnapshot: vi.fn(
         async () =>
           ({
-            lists: [{ id: "L-acme", kind: "project", project: "acme", name: "Acme" }],
+            lists: [
+              { id: "L-jarvis", kind: "project", project: "jarvis", name: "Jarvis" },
+              { id: "L-acme", kind: "project", project: "acme", name: "Acme" },
+            ],
             points: [],
           }) as never,
       ),
     });
     const { openSession } = await import("./session-view.js");
-    await openSession(makeSession({ summary: "  Fix #foo !p1 due fri  \nrest" }));
+    await openSession(makeSession({ summary: "  fix #Jarvis due fri !p1  \nrest" }));
     document.getElementById("session-add-todo")?.click();
     await flush();
     menuButtons()
@@ -1626,7 +1634,10 @@ describe("the header's Add to todo menu", () => {
     // No priority or due is passed, so the store's defaults (P2, none) apply.
     expect(jarvis.todosAddPoint).toHaveBeenCalledWith({
       listId: "L-acme",
-      title: "Fix #foo !p1 due fri",
+      title: "fix #Jarvis due fri !p1",
+    });
+    expect(jarvis.todosUpdatePoint).toHaveBeenCalledWith("p-new", {
+      agentAccount: { agentId: "claude-acme" },
     });
   });
 

@@ -1330,6 +1330,10 @@ async function drawTodoMenu(menu: HTMLElement, session: Session): Promise<void> 
               ? MESSAGES.todosSessionPointFallback(session.agentId, L)
               : firstLine.slice(0, 500);
           const added = await window.jarvis.todosAddPoint({ listId: list.id, title });
+          // The point is worked by the agent that ran this session.
+          await window.jarvis.todosUpdatePoint(added.id, {
+            agentAccount: { agentId: session.agentId },
+          });
           await link(added.id);
         } catch {
           fail();

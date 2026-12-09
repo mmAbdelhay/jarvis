@@ -596,7 +596,9 @@ export function initTodos(deps: {
     if (scope.kind === "today" && snap.today.stale.length > 0) {
       list.append(el("div", "todos-stale", MESSAGES.todosStale(snap.today.stale.length, L)));
     }
-    if (shown === 0) list.append(el("div", "todos-empty", MESSAGES.todosEmpty(L)));
+    if (shown === 0 && snap.unavailable !== true) {
+      list.append(el("div", "todos-empty", MESSAGES.todosEmpty(L)));
+    }
   }
 
   function renderBadge(): void {
@@ -679,8 +681,12 @@ export function initTodos(deps: {
     const body = [
       el("span", "todos-session-agent", link.agentId),
       el("span", "todos-session-id", shortId(link.sessionId)),
-      el("span", "todos-session-age", formatAgo(link.linkedAt, now().getTime(), L)),
     ];
+    // The summary reads as one ellipsised line; nothing when there is none.
+    if (kind !== "missing" && link.summary !== undefined && link.summary.trim() !== "") {
+      body.push(el("span", "todos-session-summary", link.summary));
+    }
+    body.push(el("span", "todos-session-age", formatAgo(link.linkedAt, now().getTime(), L)));
     if (kind === "missing") {
       const text = el("span", "todos-session-main");
       text.append(...body);
@@ -1005,9 +1011,23 @@ export function initTodos(deps: {
     }
     if (seq !== readSeq) return;
     showError(null);
+    const down = next.unavailable === true;
     const gone = $("todos-unavailable");
-    gone.hidden = next.unavailable !== true;
-    gone.textContent = next.unavailable === true ? MESSAGES.todosUnavailable(L) : "";
+    gone.hidden = !down;
+    gone.textContent = down ? MESSAGES.todosUnavailable(L) : "";
+    // Nothing can be written while the database is down: only the one line shows.
+    for (const control of [
+      quick,
+      newListButton,
+      $("todos-group-urgency"),
+      $("todos-group-project"),
+    ] as Array<HTMLInputElement | HTMLButtonElement>) {
+      control.disabled = down;
+    }
+    if (down) {
+      newListInput.hidden = true;
+      showError(null);
+    }
     snap = next;
     detail = nextDetail;
     if (selectedId !== null && detail === undefined) selectedId = null;
@@ -1045,7 +1065,7 @@ export function initTodos(deps: {
   });
 
   quick.addEventListener("keydown", (event) => {
-    if (event.key !== "Enter" || event.isComposing) return;
+    if (event.key !== "Enter" || event.isComposing || quick.disabled) return;
     const text = quick.value.trim();
     if (text === "") return;
     const listId = scope.kind === "list" ? scope.id : undefined;

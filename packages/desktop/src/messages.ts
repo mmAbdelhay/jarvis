@@ -2188,7 +2188,9 @@ export const MESSAGES = {
   todosStale: (count: number, language: "ar" | "en"): string =>
     language === "ar" ? `${count} بلا تحديث منذ 7 أيام أو أكثر` : `${count} untouched for 7+ days`,
   todosSubtitle: (open: number, overdue: number, language: "ar" | "en"): string =>
-    language === "ar" ? `${open} مفتوحة · ${overdue} متأخرة` : `${open} open · ${overdue} overdue`,
+    language === "ar"
+      ? `${open} مستحقة اليوم · ${overdue} متأخرة`
+      : `${open} due today · ${overdue} overdue`,
   todosMarkDone: (title: string, done: boolean, language: "ar" | "en"): string =>
     language === "ar"
       ? `${done ? "إعادة فتح" : "إنجاز"}: ${title}`
