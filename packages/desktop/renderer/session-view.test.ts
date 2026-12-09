@@ -1730,4 +1730,47 @@ describe("the header's Add to todo menu", () => {
       agentId: "claude-acme",
     });
   });
+
+  it("closes on a click outside, but not on a click inside the menu or on its button", async () => {
+    stubJarvis();
+    const { openSession } = await import("./session-view.js");
+    await openSession(makeSession());
+    const menu = document.getElementById("session-todo-menu") as HTMLElement;
+    document.getElementById("session-add-todo")?.click();
+    await flush();
+    expect(menu.hidden).toBe(false);
+    menu.click();
+    expect(menu.hidden).toBe(false);
+    document.body.click();
+    expect(menu.hidden).toBe(true);
+    // Open again: the button's own click toggles it and is not an "outside" click.
+    document.getElementById("session-add-todo")?.click();
+    await flush();
+    expect(menu.hidden).toBe(false);
+  });
+
+  it("closes on Escape inside the menu and gives focus back to the button", async () => {
+    stubJarvis();
+    const { openSession } = await import("./session-view.js");
+    await openSession(makeSession());
+    const menu = document.getElementById("session-todo-menu") as HTMLElement;
+    const button = document.getElementById("session-add-todo") as HTMLElement;
+    button.click();
+    await flush();
+    menuButtons()[0]?.focus();
+    menuButtons()[0]?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(menu.hidden).toBe(true);
+    expect(document.activeElement).toBe(button);
+  });
+
+  it("does not listen for Escape on the document", async () => {
+    stubJarvis();
+    const { openSession } = await import("./session-view.js");
+    await openSession(makeSession());
+    const menu = document.getElementById("session-todo-menu") as HTMLElement;
+    document.getElementById("session-add-todo")?.click();
+    await flush();
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(menu.hidden).toBe(false);
+  });
 });

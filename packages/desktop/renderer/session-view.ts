@@ -1237,6 +1237,32 @@ function renderAddToTodo(session: Session): void {
     menu.hidden = false;
     void drawTodoMenu(menu, session);
   };
+  // Escape is heard on the menu and its button only, never on the document.
+  const onKey = (event: KeyboardEvent): void => {
+    if (event.key !== "Escape" || menu.hidden) return;
+    event.stopPropagation();
+    menu.hidden = true;
+    button.focus();
+  };
+  menu.onkeydown = onKey;
+  button.onkeydown = onKey;
+  wireTodoMenuOutsideClick();
+}
+
+let todoOutsideClickWired = false;
+
+/** A click anywhere but the button and the menu closes the menu. */
+function wireTodoMenuOutsideClick(): void {
+  if (todoOutsideClickWired) return;
+  todoOutsideClickWired = true;
+  document.addEventListener("click", (event) => {
+    const menu = $("session-todo-menu");
+    const button = $("session-add-todo");
+    if (menu === null || menu.hidden) return;
+    const target = event.target;
+    if (target instanceof Node && (menu.contains(target) || button?.contains(target))) return;
+    menu.hidden = true;
+  });
 }
 
 async function drawTodoMenu(menu: HTMLElement, session: Session): Promise<void> {
