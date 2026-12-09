@@ -173,6 +173,8 @@ export function initTodos(deps: {
   let filledFor: string | null = null;
   let titleBase = "";
   let notesBase = "";
+  // Typed title/notes whose save failed, by point id: put back when it reopens.
+  const unsaved = new Map<string, { title?: string; notes?: string }>();
   let deleteArmed = false;
   let agents: string[] = [];
   let pickerOpen = false;
@@ -948,14 +950,25 @@ export function initTodos(deps: {
     fill(priority, String(point.priority), force);
     fill(status, point.status, force);
     fill(due, point.due === undefined ? "" : dueDay(point.due).key, force);
-    if (force || document.activeElement !== titleInput) {
+    const pendingHere = unsaved.get(point.id);
+    if (
+      (force || document.activeElement !== titleInput) &&
+      (force || pendingHere?.title === undefined)
+    ) {
       fill(titleInput, point.title, force);
       titleBase = point.title;
     }
-    if (force || document.activeElement !== notes) {
+    if (
+      (force || document.activeElement !== notes) &&
+      (force || pendingHere?.notes === undefined)
+    ) {
       fill(notes, point.notes ?? "", force);
       notesBase = point.notes ?? "";
     }
+    // A save that failed earlier: the typed text comes back, still unsaved.
+    const held = force ? unsaved.get(point.id) : undefined;
+    if (held?.title !== undefined) titleInput.value = held.title;
+    if (held?.notes !== undefined) notes.value = held.notes;
     titleInput.dir = detectLanguage(titleInput.value) === "ar" ? "rtl" : "ltr";
     const parentButton = $("todos-detail-parent");
     const parentId = point.parentId;
@@ -1146,55 +1159,84 @@ export function initTodos(deps: {
     update(detail.point.id, { due: next });
   });
 
-  /** The typed title when it is a change and valid; an invalid one is discarded. */
-  function pendingTitle(): string | undefined {
-    const next = titleInput.value.trim();
-    if (next === titleBase) return undefined;
-    if (next === "" || next.length > 500) {
-      titleInput.value = titleBase;
-      return undefined;
+  type Edits = {
+    patch: { title?: string; notes?: string | null };
+    typed: { title?: string; notes?: string };
+    prev: { title: string; notes: string };
+  };
+
+  /**
+   * The typed title and notes of the open point that are a change and valid
+   * (an invalid title or over-long notes are discarded). The saved values
+   * move on at once, so a blur followed by a click saves once; `persist`
+   * moves them back if the save fails.
+   */
+  function takeEdits(): Edits | undefined {
+    const edits: Edits = {
+      patch: {},
+      typed: {},
+      prev: { title: titleBase, notes: notesBase },
+    };
+    const title = titleInput.value.trim();
+    if (title !== titleBase) {
+      if (title === "" || title.length > 500) titleInput.value = titleBase;
+      else {
+        edits.patch.title = title;
+        edits.typed.title = title;
+        titleBase = title;
+      }
     }
-    titleBase = next;
-    return next;
+    if (notes.value !== notesBase) {
+      if (notes.value.length > 20_000) notes.value = notesBase;
+      else {
+        edits.patch.notes = notes.value.trim() === "" ? null : notes.value;
+        edits.typed.notes = notes.value;
+        notesBase = notes.value;
+      }
+    }
+    return Object.keys(edits.patch).length === 0 ? undefined : edits;
   }
 
-  /** The typed notes when they are a change and valid (blank clears them). */
-  function pendingNotes(): string | null | undefined {
-    if (notes.value === notesBase) return undefined;
-    if (notes.value.length > 20_000) {
-      notes.value = notesBase;
-      return undefined;
+  /** Saves the edits; on failure the text stays dirty, here and for a later reopen. */
+  async function persist(id: string, edits: Edits): Promise<void> {
+    const ok = await run(async () => {
+      await api.todosUpdatePoint(id, edits.patch);
+      return true;
+    });
+    if (ok) {
+      const held = unsaved.get(id);
+      if (held !== undefined) {
+        if (edits.typed.title !== undefined) held.title = undefined;
+        if (edits.typed.notes !== undefined) held.notes = undefined;
+        if (held.title === undefined && held.notes === undefined) unsaved.delete(id);
+      }
+      return;
     }
-    notesBase = notes.value;
-    return notes.value.trim() === "" ? null : notes.value;
+    unsaved.set(id, { ...unsaved.get(id), ...edits.typed });
+    if (detail?.point.id === id && filledFor === id) {
+      if (edits.typed.title !== undefined) titleBase = edits.prev.title;
+      if (edits.typed.notes !== undefined) notesBase = edits.prev.notes;
+    }
   }
 
   /** Saves a pending title or notes edit of the open point, before the view moves off it. */
   async function flushEdits(): Promise<void> {
     if (detail === undefined) return;
     const id = detail.point.id;
-    const patch: { title?: string; notes?: string | null } = {};
-    const title = pendingTitle();
-    if (title !== undefined) patch.title = title;
-    const note = pendingNotes();
-    if (note !== undefined) patch.notes = note;
-    if (Object.keys(patch).length === 0) return;
-    await run(() => api.todosUpdatePoint(id, patch));
+    const edits = takeEdits();
+    if (edits !== undefined) await persist(id, edits);
   }
 
-  function saveTitle(): void {
-    const title = pendingTitle();
-    if (title !== undefined && detail !== undefined) update(detail.point.id, { title });
+  function saveEdits(): void {
+    if (detail === undefined) return;
+    const edits = takeEdits();
+    if (edits !== undefined) void persist(detail.point.id, edits);
   }
   titleInput.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" && !event.isComposing) saveTitle();
+    if (event.key === "Enter" && !event.isComposing) saveEdits();
   });
-  titleInput.addEventListener("blur", saveTitle);
-
-  notes.addEventListener("blur", () => {
-    const text = pendingNotes();
-    if (text !== undefined && detail !== undefined) update(detail.point.id, { notes: text });
-  });
+  titleInput.addEventListener("blur", saveEdits);
+  notes.addEventListener("blur", saveEdits);
 
   subtaskAdd.addEventListener("keydown", (event) => {
     if (event.key !== "Enter" || event.isComposing || detail === undefined) return;

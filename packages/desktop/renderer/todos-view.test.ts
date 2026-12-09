@@ -840,6 +840,60 @@ describe("the Todos page, polish", () => {
     });
   });
 
+  describe("a failed save", () => {
+    const a = point({ id: "a", title: "Alpha", due: "2026-12-09" });
+    const b = point({ id: "b", title: "Beta", due: "2026-12-09" });
+    async function startTwo() {
+      const fake = await start(snapshot([a, b], { today: [a, b] }), detailOf(a));
+      fake.api.todosDetail.mockImplementation(async (id: string) => detailOf(id === "a" ? a : b));
+      await fake.view.open("a");
+      fake.api.todosUpdatePoint.mockRejectedValue(new Error("down"));
+      return fake;
+    }
+
+    it("keeps the typed text and the error line, and retries on the next flush", async () => {
+      const { api } = await startTwo();
+      const title = $("todos-detail-title") as HTMLInputElement;
+      title.value = "Alpha 2";
+      title.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      await flush();
+      expect(title.value).toBe("Alpha 2");
+      expect($("todos-error").hidden).toBe(false);
+      api.todosUpdatePoint.mockResolvedValue(point({ id: "a" }));
+      title.dispatchEvent(new Event("blur"));
+      await flush();
+      expect(api.todosUpdatePoint).toHaveBeenCalledTimes(2);
+      expect(api.todosUpdatePoint).toHaveBeenLastCalledWith("a", { title: "Alpha 2" });
+      expect($("todos-error").hidden).toBe(true);
+    });
+
+    it("keeps the typed text across a push while it is unsaved", async () => {
+      const { fire } = await startTwo();
+      const notes = $("todos-notes") as HTMLTextAreaElement;
+      notes.value = "keep me";
+      notes.dispatchEvent(new Event("blur"));
+      await flush();
+      fire();
+      await flush();
+      expect(notes.value).toBe("keep me");
+    });
+
+    it("puts the typed text back when the point is reopened after a failed flush", async () => {
+      const { api, view } = await startTwo();
+      ($("todos-notes") as HTMLTextAreaElement).value = "unsaved thought";
+      await view.open("b");
+      expect(($("todos-detail-title") as HTMLInputElement).value).toBe("Beta");
+      expect(($("todos-notes") as HTMLTextAreaElement).value).toBe("");
+      api.todosUpdatePoint.mockResolvedValue(point({ id: "a" }));
+      await view.open("a");
+      expect(($("todos-notes") as HTMLTextAreaElement).value).toBe("unsaved thought");
+      await view.open("b");
+      expect(api.todosUpdatePoint).toHaveBeenLastCalledWith("a", { notes: "unsaved thought" });
+      await view.open("a");
+      expect(($("todos-notes") as HTMLTextAreaElement).value).toBe("");
+    });
+  });
+
   describe("minor fixes", () => {
     it("keeps typed title and notes, and their focus, when a push changes the point", async () => {
       const a = point({ id: "a", title: "Alpha", due: "2026-12-09" });
