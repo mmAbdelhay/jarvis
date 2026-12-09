@@ -1331,10 +1331,21 @@ async function drawTodoMenu(menu: HTMLElement, session: Session): Promise<void> 
               : firstLine.slice(0, 500);
           const added = await window.jarvis.todosAddPoint({ listId: list.id, title });
           // The point is worked by the agent that ran this session.
-          await window.jarvis.todosUpdatePoint(added.id, {
-            agentAccount: { agentId: session.agentId },
-          });
+          // If that fails the point still gets linked (a retry would make a
+          // duplicate); the error line then says the account was not set.
+          let accountFailed = false;
+          try {
+            await window.jarvis.todosUpdatePoint(added.id, {
+              agentAccount: { agentId: session.agentId },
+            });
+          } catch {
+            accountFailed = true;
+          }
           await link(added.id);
+          if (accountFailed) {
+            menu.hidden = false;
+            fail();
+          }
         } catch {
           fail();
         }

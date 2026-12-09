@@ -1641,6 +1641,64 @@ describe("the header's Add to todo menu", () => {
     });
   });
 
+  it("still links when setting the account fails, and shows the error once", async () => {
+    const jarvis = stubJarvis({
+      todosSnapshot: vi.fn(
+        async () =>
+          ({
+            lists: [{ id: "L-acme", kind: "project", project: "acme", name: "Acme" }],
+            points: [],
+          }) as never,
+      ),
+      todosUpdatePoint: vi.fn(async () => {
+        throw new Error("nope");
+      }),
+    });
+    const { openSession } = await import("./session-view.js");
+    await openSession(makeSession());
+    document.getElementById("session-add-todo")?.click();
+    await flush();
+    menuButtons()
+      .find((b) => b.textContent === "New point from this session")
+      ?.click();
+    await flush();
+    expect(jarvis.todosAddPoint).toHaveBeenCalledTimes(1);
+    expect(jarvis.todosLink).toHaveBeenCalledWith({
+      pointId: "p-new",
+      sessionId: "s1",
+      agentId: "claude-acme",
+    });
+    const menu = document.getElementById("session-todo-menu");
+    expect(menu?.querySelectorAll(".session-todo-error")).toHaveLength(1);
+    expect(menu?.hidden).toBe(false);
+  });
+
+  it("shows the error when the link fails after a new point is made", async () => {
+    const jarvis = stubJarvis({
+      todosSnapshot: vi.fn(
+        async () =>
+          ({
+            lists: [{ id: "L-acme", kind: "project", project: "acme", name: "Acme" }],
+            points: [],
+          }) as never,
+      ),
+      todosLink: vi.fn(async () => {
+        throw new Error("nope");
+      }),
+    });
+    const { openSession } = await import("./session-view.js");
+    await openSession(makeSession());
+    document.getElementById("session-add-todo")?.click();
+    await flush();
+    menuButtons()
+      .find((b) => b.textContent === "New point from this session")
+      ?.click();
+    await flush();
+    expect(jarvis.todosAddPoint).toHaveBeenCalledTimes(1);
+    const menu = document.getElementById("session-todo-menu");
+    expect(menu?.querySelector(".session-todo-error")?.textContent).toMatch(/did not work/i);
+  });
+
   it("shows an error line, with nothing unhandled, when the snapshot or the link fails", async () => {
     const unhandled = vi.fn();
     process.on("unhandledRejection", unhandled);
