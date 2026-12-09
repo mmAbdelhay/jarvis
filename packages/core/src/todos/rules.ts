@@ -10,7 +10,7 @@ export class TodoInputError extends Error {
 const MAX_TITLE = 500;
 const MAX_NOTES = 20_000;
 const MAX_COMMENT = 5_000;
-const MAX_LIST_NAME = 100;
+const MAX_LIST_NAME = 80;
 
 function trimmed(s: unknown, what: string): string {
   if (typeof s !== "string") throw new TodoInputError(`${what} must be text`);

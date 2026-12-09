@@ -59,8 +59,9 @@ describe("validators", () => {
   it("rejects blank comments and bad list names", () => {
     expect(() => validateComment(" ")).toThrow(TodoInputError);
     expect(() => validateListName("")).toThrow(TodoInputError);
-    expect(() => validateListName("x".repeat(101))).toThrow(TodoInputError);
+    expect(() => validateListName("x".repeat(81))).toThrow(TodoInputError);
     expect(validateListName(" Payments ")).toBe("Payments");
+    expect(validateListName("x".repeat(80))).toHaveLength(80);
   });
   it("guards priority, status and due", () => {
     expect(isPriority(1)).toBe(true);
