@@ -31,6 +31,12 @@ function emitter<T>() {
   };
 }
 
+/** The fixtures spell paths POSIX-style ("/q/a.ts"); the controller builds them with the host's
+ *  separator, so on Windows "\\q\\a.ts" is read back as "/q/a.ts". A drive-lettered path (a real
+ *  temp directory) is left alone. */
+export const fixturePath = (p: string): string =>
+  /^[A-Za-z]:/.test(p) ? p : p.replaceAll("\\", "/");
+
 export class FakeDoc implements TextDocument {
   version = 1;
   isClosed = false;
@@ -40,7 +46,7 @@ export class FakeDoc implements TextDocument {
     public text: string,
     scheme = "file",
   ) {
-    this.uri = { scheme, fsPath: path };
+    this.uri = { scheme, fsPath: fixturePath(path) };
   }
   getText(): string {
     return this.text;
@@ -91,7 +97,7 @@ export class FakeEditor implements TextEditor {
 export function fakeVscode(
   opts: { files?: Record<string, string>; folders?: string[]; autoSave?: string } = {},
 ) {
-  const files = new Map(Object.entries(opts.files ?? {}));
+  const files = new Map(Object.entries(opts.files ?? {}).map(([k, v]) => [fixturePath(k), v]));
   /** Settings by full key; `files.autoSave` is "off" unless a test says otherwise. */
   const config = new Map<string, unknown>([["files.autoSave", opts.autoSave ?? "off"]]);
   /** Every setting the extension wrote, in order. */
@@ -138,15 +144,20 @@ export function fakeVscode(
     Range: FakeRange,
     WorkspaceEdit: FakeWorkspaceEdit,
     Uri: {
-      file: (path: string) => ({ scheme: "file", fsPath: path }),
-      from: ({ scheme, path }: { scheme: string; path: string }) => ({ scheme, fsPath: path }),
+      file: (path: string) => ({ scheme: "file", fsPath: fixturePath(path) }),
+      from: ({ scheme, path }: { scheme: string; path: string }) => ({
+        scheme,
+        fsPath: fixturePath(path),
+      }),
     },
     workspace: {
       get textDocuments() {
         return docs.filter((d) => !d.isClosed);
       },
       get workspaceFolders() {
-        return (opts.folders ?? []).map((f) => ({ uri: { scheme: "file", fsPath: f } }));
+        return (opts.folders ?? []).map((f) => ({
+          uri: { scheme: "file", fsPath: fixturePath(f) },
+        }));
       },
       async applyEdit(edit) {
         const e = edit as FakeWorkspaceEdit;

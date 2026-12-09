@@ -1,6 +1,6 @@
 import { mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { WorkspaceState, WorkspaceTab } from "@jarvis/core";
 import {
@@ -35,8 +35,7 @@ function memoryFs(initial: Record<string, string> = {}) {
       files.set(to, files.get(from) ?? "");
       files.delete(from);
     },
-    readdir: (dir) =>
-      [...files.keys()].filter((p) => p.startsWith(`${dir}/`)).map((p) => p.slice(dir.length + 1)),
+    readdir: (dir) => [...files.keys()].filter((p) => dirname(p) === dir).map((p) => basename(p)),
     rm: (path) => {
       files.delete(path);
     },
@@ -91,7 +90,7 @@ function tab(overrides: Partial<WorkspaceTab>): WorkspaceTab {
 
 const SGR = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, "g");
 const DIR = "/state";
-const STATE = `${DIR}/workspace.json`;
+const STATE = join(DIR, "workspace.json");
 
 describe("createWorkspaceSaver", () => {
   function setup(state: () => WorkspaceState) {
@@ -150,11 +149,11 @@ describe("createWorkspaceSaver", () => {
     const scrollbacks = () => [...mem.files.keys()].filter((f) => f.includes("scrollback-"));
     expect(scrollbacks()).toHaveLength(2);
     expect(mem.files.get(scrollbacks()[0] ?? "")).toBe("out\n");
-    mem.files.set(`${DIR}/scrollback-9-00000000.txt.tmp`, "crash leftover");
+    mem.files.set(join(DIR, "scrollback-9-00000000.txt.tmp"), "crash leftover");
     tabs = tabs.slice(0, 1);
     saver.flushSync();
     expect(scrollbacks()).toHaveLength(1);
-    expect(mem.files.has(`${DIR}/scrollback-9-00000000.txt.tmp`)).toBe(false);
+    expect(mem.files.has(join(DIR, "scrollback-9-00000000.txt.tmp"))).toBe(false);
   });
 
   it("ignores everything before start and after dispose", () => {
@@ -313,7 +312,7 @@ describe("restoreWorkspace", () => {
         ),
       ]),
     );
-    t.mem.files.set(`${DIR}/scrollback-0-aaaaaaaa.txt`, "old output\n");
+    t.mem.files.set(join(DIR, "scrollback-0-aaaaaaaa.txt"), "old output\n");
     await restoreWorkspace(t.deps);
     // The resumed session reprints its conversation: only the separator.
     expect(t.seeded[0]?.text).toBe(RESTORED_SEPARATOR);
@@ -323,7 +322,7 @@ describe("restoreWorkspace", () => {
 
   it("replays the saved scrollback for a plain shell, with the separator", async () => {
     const t = setup(file([term({ cwd: "/work", scrollback: "scrollback-0-aaaaaaaa.txt" })]));
-    t.mem.files.set(`${DIR}/scrollback-0-aaaaaaaa.txt`, "old output\n");
+    t.mem.files.set(join(DIR, "scrollback-0-aaaaaaaa.txt"), "old output\n");
     await restoreWorkspace(t.deps);
     expect(t.seeded[0]?.text).toBe(`old output\r\n${RESTORED_SEPARATOR}`);
     expect(t.typed).toEqual([]);
@@ -454,7 +453,7 @@ describe("restoreWorkspace", () => {
   it("restores a screen with no cursor movement or mode change in it", async () => {
     const t = setup(file([term({ scrollback: "scrollback-0-aaaaaaaa.txt" })]));
     t.mem.files.set(
-      `${DIR}/scrollback-0-aaaaaaaa.txt`,
+      join(DIR, "scrollback-0-aaaaaaaa.txt"),
       "$ ls\n\x1b]52;c;AAAA\x07\x1b[?1049h\x1b[2J\x1b[6n\x1b[31mfile\x1b[0m\n",
     );
     await restoreWorkspace(t.deps);
@@ -510,8 +509,11 @@ describe("createNodeWorkspaceFs", () => {
       const dir = join(root, "workspace");
       fs.mkdir(dir);
       fs.writeFile(join(dir, "a.txt"), "x");
-      expect(statSync(dir).mode & 0o777).toBe(0o700);
-      expect(statSync(join(dir, "a.txt")).mode & 0o777).toBe(0o600);
+      // Windows has no POSIX permission bits: the mode it reports is fixed.
+      if (process.platform !== "win32") {
+        expect(statSync(dir).mode & 0o777).toBe(0o700);
+        expect(statSync(join(dir, "a.txt")).mode & 0o777).toBe(0o600);
+      }
       expect(fs.createExclusive(join(dir, "b"), "1")).toBe(true);
       expect(fs.createExclusive(join(dir, "b"), "2")).toBe(false);
       expect(readdirSync(dir).sort()).toEqual(["a.txt", "b"]);

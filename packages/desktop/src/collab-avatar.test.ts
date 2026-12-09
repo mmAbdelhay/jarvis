@@ -1,3 +1,4 @@
+import { join, sep } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
   photoAllowed,
@@ -151,7 +152,7 @@ describe("createAvatarCache", () => {
       expect.objectContaining({ redirect: "manual", signal: expect.any(AbortSignal) }),
     );
     expect([...f.store.values()]).toEqual([PNG_DATA]);
-    expect([...f.store.keys()][0]?.startsWith("/ud/collab-avatars/")).toBe(true);
+    expect([...f.store.keys()][0]?.startsWith(join("/ud/collab-avatars") + sep)).toBe(true);
     // Memory: no second fetch this run.
     await expect(cache.get(URL_OK)).resolves.toBe(PNG_DATA);
     expect(fetch).toHaveBeenCalledTimes(1);

@@ -6794,13 +6794,13 @@ describe("withOpenFilePayload", () => {
   // The workbench's workspace folder lives under the host:port it is served from; a payload file
   // under any other authority opens as a second document that live co-editing never binds.
   it("names the file under the editor's own host:port", () => {
-    expect(fileOf(withOpenFilePayload("http://127.0.0.1:5123/?folder=%2Fp", "/p/a.ts"))).toBe(
-      "vscode-remote://127.0.0.1:5123/p/a.ts",
-    );
+    expect(
+      fileOf(withOpenFilePayload("http://127.0.0.1:5123/?folder=%2Fp", join("/p", "a.ts"))),
+    ).toBe("vscode-remote://127.0.0.1:5123/p/a.ts");
   });
 
   it("falls back to the `remote` authority when the base URL has no host", () => {
-    const url = withOpenFilePayload("not a url", "/p/a.ts");
+    const url = withOpenFilePayload("not a url", join("/p", "a.ts"));
     const payload = decodeURIComponent(url.slice(url.indexOf("payload=") + 8));
     expect(JSON.parse(payload)).toEqual([["openFile", "vscode-remote://remote/p/a.ts"]]);
   });

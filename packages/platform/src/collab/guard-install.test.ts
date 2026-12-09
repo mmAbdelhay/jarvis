@@ -36,7 +36,7 @@ describe("installGuard", () => {
     expect(hook.type).toBe("command");
     expect(hook.timeout).toBe(10);
     expect(hook.command).toContain("'/opt/my node/bin/node'");
-    expect(hook.command).toContain("/partyline/room-guard.mjs");
+    expect(hook.command).toContain(join("partyline", "room-guard.mjs"));
     expect(await readFile(join(configDir, "partyline", "room-guard.mjs"), "utf8")).toBe("// guard");
     expect(await readFile(join(configDir, "partyline", "weights.default.json"), "utf8")).toBe(
       '{"a":1}',
@@ -205,7 +205,7 @@ describe("installGuard hardening", () => {
     });
     const cmd = (await settings()).hooks.PreToolUse[0].hooks[0].command;
     expect(cmd).toMatch(
-      /^\/usr\/bin\/env ELECTRON_RUN_AS_NODE=1 \/Applications\/J\.app\/electron .*room-guard\.mjs$/,
+      /^\/usr\/bin\/env ELECTRON_RUN_AS_NODE=1 \/Applications\/J\.app\/electron .*room-guard\.mjs'?$/,
     );
   });
 

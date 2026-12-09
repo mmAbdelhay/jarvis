@@ -218,7 +218,7 @@ describe("coedit host: start", () => {
       expect((await c.start({ project: "repo", files: ["src/a.ts"] })).ok).toBe(true);
       const e = editor(c);
       const s = (e.got.find((f) => f.t === "sessions")?.sessions as Frame[] | undefined)?.[0];
-      expect(s?.root).toBe(realpathSync(root));
+      expect(s?.root).toBe(realpathSync.native(root));
     } finally {
       rmSync(link);
     }
@@ -454,7 +454,10 @@ describe("coedit host: edits", () => {
     e.pump();
     ed.getText("t").insert(0, "// ");
     await waitFor(() => expect(disk("src/a.ts")).toBe("// hello\n"));
-    expect(statSync(join(root, "src/a.ts")).mode & 0o777).toBe(0o640);
+    // Windows has no POSIX permission bits.
+    if (process.platform !== "win32") {
+      expect(statSync(join(root, "src/a.ts")).mode & 0o777).toBe(0o640);
+    }
   });
 
   it("converges concurrent edits from the owner's editor and a participant, on disk too", async () => {
@@ -781,7 +784,7 @@ describe("coedit participant", () => {
     const session = (be.got.find((f) => f.t === "sessions")?.sessions as Frame[] | undefined)?.[0];
     expect(session).toMatchObject({
       sid,
-      root: realpathSync(bobRoot),
+      root: realpathSync.native(bobRoot),
       files: ["src/a.ts"],
       role: "participant",
       me: { login: "bob", color: 1 },
@@ -817,7 +820,7 @@ describe("coedit participant", () => {
       await waitFor(() => expect(bob.status().joined[0]?.ready).toBe(true));
       const be = editor(bob);
       const s = (be.got.find((f) => f.t === "sessions")?.sessions as Frame[] | undefined)?.[0];
-      expect(s?.root).toBe(realpathSync(bobRoot));
+      expect(s?.root).toBe(realpathSync.native(bobRoot));
       expect(s?.root).not.toBe(link);
     } finally {
       rmSync(link);
@@ -1202,7 +1205,10 @@ describe("coedit host: fix round (minors)", () => {
     chmodSync(join(root, "src/a.ts"), 0o600);
     ed.getText("t").insert(0, "m ");
     await waitFor(() => expect(disk("src/a.ts")).toBe("m hello\n"));
-    expect(statSync(join(root, "src/a.ts")).mode & 0o777).toBe(0o600);
+    // Windows has no POSIX permission bits.
+    if (process.platform !== "win32") {
+      expect(statSync(join(root, "src/a.ts")).mode & 0o777).toBe(0o600);
+    }
   });
 
   it("shares one file once even when named twice through a linked directory", async () => {
@@ -1553,7 +1559,7 @@ describe("coedit host: fix round 2", () => {
   });
 
   it("node fs: opens without following a final link and checks dev/ino", async () => {
-    const f = realpathSync(join(root, "src/a.ts"));
+    const f = realpathSync.native(join(root, "src/a.ts"));
     const st = statSync(f);
     const id = { dev: st.dev, ino: st.ino };
     expect(new TextDecoder().decode(await nodeCoeditFs.readFile(f, id))).toBe("hello\n");
@@ -1571,43 +1577,48 @@ describe("coedit host: fix round 2", () => {
     expect(disk("src/a.ts")).toBe("yes\n");
   });
 
-  it("P1a: a parent directory swapped for a link right after the open is caught", async () => {
-    // The fd is the checked file, but the path now resolves outside: nothing is read or written.
-    const real = realpathSync(root);
-    const f = join(real, "src/a.ts");
-    const st = statSync(f);
-    const id = { dev: st.dev, ino: st.ino };
-    const outside = realpathSync(mkdtempSync(join(tmpdir(), "coedit-out-")));
-    mkdirSync(join(outside, "src"));
-    writeFileSync(join(outside, "src/a.ts"), "SECRET\n");
-    let swap = true;
-    const racy = createNodeCoeditFs(async () => {
-      if (!swap) return;
-      swap = false;
-      renameSync(join(real, "src"), join(real, "src-moved"));
-      symlinkSync(join(outside, "src"), join(real, "src"));
-    });
-    await expect(racy.readFile(f, id)).rejects.toMatchObject({ code: "ECHANGED" });
-    // Same race on the write path: the outside file is untouched.
-    rmSync(join(real, "src"));
-    renameSync(join(real, "src-moved"), join(real, "src"));
-    swap = true;
-    await expect(racy.writeAtomic(f, "pwned\n", 0o644, id)).rejects.toMatchObject({
-      code: "ECHANGED",
-    });
-    expect(readFileSync(join(outside, "src/a.ts"), "utf8")).toBe("SECRET\n");
-    // A file swapped in place (new inode at the same path) after the open is caught too.
-    rmSync(join(real, "src"));
-    renameSync(join(real, "src-moved"), join(real, "src"));
-    const st2 = statSync(f);
-    const racy2 = createNodeCoeditFs(async (p) => {
-      renameSync(p, `${p}.old`);
-      writeFileSync(p, "other\n");
-    });
-    await expect(racy2.readFile(f, { dev: st2.dev, ino: st2.ino })).rejects.toMatchObject({
-      code: "ECHANGED",
-    });
-  });
+  // Windows refuses to rename a directory that holds an open file (EPERM), so the swap this
+  // guards against cannot happen there.
+  it.skipIf(process.platform === "win32")(
+    "P1a: a parent directory swapped for a link right after the open is caught",
+    async () => {
+      // The fd is the checked file, but the path now resolves outside: nothing is read or written.
+      const real = realpathSync.native(root);
+      const f = join(real, "src/a.ts");
+      const st = statSync(f);
+      const id = { dev: st.dev, ino: st.ino };
+      const outside = realpathSync.native(mkdtempSync(join(tmpdir(), "coedit-out-")));
+      mkdirSync(join(outside, "src"));
+      writeFileSync(join(outside, "src/a.ts"), "SECRET\n");
+      let swap = true;
+      const racy = createNodeCoeditFs(async () => {
+        if (!swap) return;
+        swap = false;
+        renameSync(join(real, "src"), join(real, "src-moved"));
+        symlinkSync(join(outside, "src"), join(real, "src"));
+      });
+      await expect(racy.readFile(f, id)).rejects.toMatchObject({ code: "ECHANGED" });
+      // Same race on the write path: the outside file is untouched.
+      rmSync(join(real, "src"));
+      renameSync(join(real, "src-moved"), join(real, "src"));
+      swap = true;
+      await expect(racy.writeAtomic(f, "pwned\n", 0o644, id)).rejects.toMatchObject({
+        code: "ECHANGED",
+      });
+      expect(readFileSync(join(outside, "src/a.ts"), "utf8")).toBe("SECRET\n");
+      // A file swapped in place (new inode at the same path) after the open is caught too.
+      rmSync(join(real, "src"));
+      renameSync(join(real, "src-moved"), join(real, "src"));
+      const st2 = statSync(f);
+      const racy2 = createNodeCoeditFs(async (p) => {
+        renameSync(p, `${p}.old`);
+        writeFileSync(p, "other\n");
+      });
+      await expect(racy2.readFile(f, { dev: st2.dev, ino: st2.ino })).rejects.toMatchObject({
+        code: "ECHANGED",
+      });
+    },
+  );
 });
 
 describe("coedit participant: fix round 2", () => {
@@ -2077,8 +2088,8 @@ describe("coedit: fix round 5 (two daemons, latency, real editor)", () => {
       rs = (rs * 1103515245 + 12345) % 2147483648;
       return Math.floor((rs / 2147483648) * n);
     };
-    const aRoot = realpathSync(mkdtempSync(join(tmpdir(), "coedit-a5-")));
-    const bRoot = realpathSync(mkdtempSync(join(tmpdir(), "coedit-b5-")));
+    const aRoot = realpathSync.native(mkdtempSync(join(tmpdir(), "coedit-a5-")));
+    const bRoot = realpathSync.native(mkdtempSync(join(tmpdir(), "coedit-b5-")));
     for (const r of [aRoot, bRoot]) {
       mkdirSync(join(r, "src"));
       writeFileSync(join(r, "src/a.ts"), "hello world\n");
@@ -2704,8 +2715,8 @@ describe("coedit: a participant's first edit (live run, symlinked checkout)", ()
       };
     };
     const TEXT = "# Repo\n\nSome text.\n";
-    const aRoot = realpathSync(mkdtempSync(join(tmpdir(), "coedit-a1-")));
-    const base = realpathSync(mkdtempSync(join(tmpdir(), "coedit-b1-")));
+    const aRoot = realpathSync.native(mkdtempSync(join(tmpdir(), "coedit-a1-")));
+    const base = realpathSync.native(mkdtempSync(join(tmpdir(), "coedit-b1-")));
     const bReal = join(base, "real", "repo");
     mkdirSync(bReal, { recursive: true });
     symlinkSync(join(base, "real"), join(base, "link"));

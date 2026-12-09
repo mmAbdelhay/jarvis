@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   activateWhenLocked,
@@ -9,7 +10,7 @@ import {
 } from "./workspace-lock.js";
 
 const DIR = "/state";
-const LOCK = `${DIR}/workspace.lock`;
+const LOCK = join(DIR, "workspace.lock");
 
 function memoryFs(initial: Record<string, string> = {}) {
   const files = new Map(Object.entries(initial));

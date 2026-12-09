@@ -257,7 +257,10 @@ describe("collab service", () => {
       avatarUrl: "https://a/x.png",
       keyPublished: true,
     });
-    expect((await stat(tokenPath())).mode & 0o777).toBe(0o600);
+    // Windows has no POSIX permission bits.
+    if (process.platform !== "win32") {
+      expect((await stat(tokenPath())).mode & 0o777).toBe(0o600);
+    }
     expect(github.published).toHaveLength(1);
     expect(github.published[0]?.title).toMatch(/^Jarvis box [0-9a-f]{8}$/);
     // Survives a restart.

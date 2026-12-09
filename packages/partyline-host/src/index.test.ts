@@ -2,7 +2,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { WebSocket } from "ws";
 import { createPartyline, type Partyline } from "./index.js";
@@ -252,7 +252,7 @@ describe("bundle", () => {
   it("runs under plain node", async () => {
     execFileSync(process.execPath, [join(pkgRoot, "scripts", "bundle.mjs")], { cwd: pkgRoot });
     const script = `
-			import { createPartyline } from ${JSON.stringify(join(pkgRoot, "dist", "index.mjs"))};
+			import { createPartyline } from ${JSON.stringify(pathToFileURL(join(pkgRoot, "dist", "index.mjs")).href)};
 			const pl = await createPartyline({ dbPath: ${JSON.stringify(join(dir, "b.db"))}, host: "127.0.0.1", port: 0 });
 			pl.addTeam("t1"); const tok = pl.addMember("t1", "a-b");
 			const r = await fetch("http://127.0.0.1:" + pl.port + "/mcp", { method: "POST",

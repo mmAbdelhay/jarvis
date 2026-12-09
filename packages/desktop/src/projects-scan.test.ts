@@ -1,3 +1,4 @@
+import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   MAX_ENTRIES_PER_ROOT,
@@ -15,8 +16,27 @@ type Tree = {
   mtimes: Record<string, number>;
 };
 
-function fakeFs(tree: Tree): ScanDeps {
+/** The fixtures are keyed by POSIX paths; scanProjects joins with the host's
+ *  separator, so on Windows its paths are turned back into "/" before lookup. */
+const posix = (path: string): string => path.replaceAll("\\", "/");
+
+function onPosixKeys(deps: ScanDeps): ScanDeps {
   return {
+    ...deps,
+    readDir: (path) => deps.readDir(posix(path)),
+    readText: (path) => deps.readText(posix(path)),
+    mtimeMs: (path) => deps.mtimeMs(posix(path)),
+    ...(deps.linkIsDirectory === undefined
+      ? {}
+      : {
+          linkIsDirectory: (path: string) =>
+            deps.linkIsDirectory?.(posix(path)) ?? Promise.resolve(false),
+        }),
+  };
+}
+
+function fakeFs(tree: Tree): ScanDeps {
+  return onPosixKeys({
     home: "/home/u",
     async readDir(path) {
       const names = tree.dirs[path];
@@ -30,7 +50,7 @@ function fakeFs(tree: Tree): ScanDeps {
     async mtimeMs(path) {
       return tree.mtimes[path];
     },
-  };
+  });
 }
 
 describe("parseHead", () => {
@@ -46,9 +66,11 @@ describe("parseHead", () => {
 describe("parseGitdirFile", () => {
   it("resolves a relative gitdir against the repository", () => {
     expect(parseGitdirFile("gitdir: ../main/.git/worktrees/x\n", "/home/u/projects/x")).toBe(
-      "/home/u/projects/main/.git/worktrees/x",
+      resolve("/home/u/projects/main/.git/worktrees/x"),
     );
-    expect(parseGitdirFile("gitdir: /abs/.git/worktrees/x", "/r")).toBe("/abs/.git/worktrees/x");
+    expect(parseGitdirFile("gitdir: /abs/.git/worktrees/x", "/r")).toBe(
+      resolve("/abs/.git/worktrees/x"),
+    );
     expect(parseGitdirFile("garbage", "/r")).toBeUndefined();
   });
 });
@@ -85,7 +107,7 @@ describe("scanProjects", () => {
     expect(scan.projects.map((p) => p.name)).toEqual(["jarvis", "wt", "old"]);
     expect(scan.projects[0]).toEqual({
       name: "jarvis",
-      path: "/home/u/projects/jarvis",
+      path: join("/home/u/projects", "jarvis"),
       branch: "beta/0.2.0",
       modifiedMs: 3000,
     });
@@ -113,7 +135,9 @@ describe("scanProjects", () => {
         mtimes: { "/home/u/code/odd": 42 },
       }),
     );
-    expect(scan.projects).toEqual([{ name: "odd", path: "/home/u/code/odd", modifiedMs: 42 }]);
+    expect(scan.projects).toEqual([
+      { name: "odd", path: join("/home/u/code", "odd"), modifiedMs: 42 },
+    ]);
   });
 
   it("bounds how many entries one folder, and the whole scan, can return", async () => {
@@ -145,63 +169,69 @@ describe("scanProjects", () => {
       isDirectory: false,
       isSymlink: true,
     }));
-    await scanProjects({
-      home: "/home/u",
-      async readDir(path) {
-        return path === "/home/u/dev" ? entries : undefined;
-      },
-      async linkIsDirectory(path) {
-        stats.push(path);
-        return false;
-      },
-      async readText() {
-        return undefined;
-      },
-      async mtimeMs() {
-        return undefined;
-      },
-    });
+    await scanProjects(
+      onPosixKeys({
+        home: "/home/u",
+        async readDir(path) {
+          return path === "/home/u/dev" ? entries : undefined;
+        },
+        async linkIsDirectory(path) {
+          stats.push(path);
+          return false;
+        },
+        async readText() {
+          return undefined;
+        },
+        async mtimeMs() {
+          return undefined;
+        },
+      }),
+    );
     expect(stats).toHaveLength(MAX_ENTRIES_PER_ROOT);
 
-    const scan = await scanProjects({
-      home: "/home/u",
-      async readDir(path) {
-        return path === "/home/u/dev"
-          ? [
-              { name: "linked", isDirectory: false, isSymlink: true },
-              { name: "file-link", isDirectory: false, isSymlink: true },
-            ]
-          : undefined;
-      },
-      async linkIsDirectory(path) {
-        return path.endsWith("/linked");
-      },
-      async readText(path) {
-        return path === "/home/u/dev/linked/.git/HEAD" ? "ref: refs/heads/main" : undefined;
-      },
-      async mtimeMs() {
-        return 5;
-      },
-    });
+    const scan = await scanProjects(
+      onPosixKeys({
+        home: "/home/u",
+        async readDir(path) {
+          return path === "/home/u/dev"
+            ? [
+                { name: "linked", isDirectory: false, isSymlink: true },
+                { name: "file-link", isDirectory: false, isSymlink: true },
+              ]
+            : undefined;
+        },
+        async linkIsDirectory(path) {
+          return path.endsWith("/linked");
+        },
+        async readText(path) {
+          return path === "/home/u/dev/linked/.git/HEAD" ? "ref: refs/heads/main" : undefined;
+        },
+        async mtimeMs() {
+          return 5;
+        },
+      }),
+    );
     expect(scan.projects.map((p) => p.name)).toEqual(["linked"]);
   });
 
   it("gives up after the timeout and returns what it has, marked partial", async () => {
-    const scan = await scanProjects({
-      home: "/home/u",
-      timeoutMs: 30,
-      async readDir(path) {
-        if (path === "/home/u/projects") return [{ name: "ok", isDirectory: true }];
-        // A dead network mount: never answers.
-        return new Promise(() => undefined);
-      },
-      async readText(path) {
-        return path.endsWith("/ok/.git/HEAD") ? "ref: refs/heads/main" : undefined;
-      },
-      async mtimeMs() {
-        return 1;
-      },
-    });
+    const scan = await scanProjects(
+      onPosixKeys({
+        home: "/home/u",
+        timeoutMs: 30,
+        async readDir(path) {
+          if (path === "/home/u/projects") return [{ name: "ok", isDirectory: true }];
+          // A dead network mount: never answers.
+          return new Promise(() => undefined);
+        },
+        async readText(path) {
+          return path.endsWith("/ok/.git/HEAD") ? "ref: refs/heads/main" : undefined;
+        },
+        async mtimeMs() {
+          return 1;
+        },
+      }),
+    );
     expect(scan.partial).toBe(true);
     expect(scan.projects.map((p) => p.name)).toEqual(["ok"]);
   });

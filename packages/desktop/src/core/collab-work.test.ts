@@ -603,7 +603,8 @@ describe("work: agent messages", () => {
     await h.advance(HOLD_MAX_MS + 1_000);
     expect(h.service.cards()[0]?.state).toBe("expired");
     expect(h.writes).toEqual([]);
-  });
+    // Ten minutes of fake-clock ticks, each awaited: slow on a Windows runner (5 s was not enough).
+  }, 30_000);
 
   it("I4: never injects into a session whose agent is not Claude Code", async () => {
     const shell: WorkSession = { ...SESSION, claude: false };

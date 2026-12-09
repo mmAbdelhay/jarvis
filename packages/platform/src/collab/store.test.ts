@@ -378,7 +378,7 @@ describe("collab sqlite store", () => {
   });
 
   it("migrates a v1 database to v2 without losing rows", () => {
-    const raw = new DatabaseSync(path.replace("nested/", ""));
+    const raw = new DatabaseSync(join(dir, "collab.db"));
     raw.exec(`
       CREATE TABLE contacts (login TEXT PRIMARY KEY, displayLogin TEXT NOT NULL, name TEXT,
         fp TEXT NOT NULL, mbox TEXT NOT NULL, state TEXT NOT NULL, addedAt INTEGER NOT NULL);
@@ -391,7 +391,7 @@ describe("collab sqlite store", () => {
       PRAGMA user_version = 1;
     `);
     raw.close();
-    const s = createSqliteCollabStore(path.replace("nested/", ""));
+    const s = createSqliteCollabStore(join(dir, "collab.db"));
     expect(s.contact("gaber")?.state).toBe("active");
     expect(s.issuedInvite("n1")?.exp).toBe(9);
     expect(s.outbox()).toEqual([]);
@@ -401,7 +401,7 @@ describe("collab sqlite store", () => {
   });
 
   it("migrates a v9 database to v10: blockedFrom is added, old blocked rows are unknown", () => {
-    const file = path.replace("nested/", "");
+    const file = join(dir, "collab.db");
     const first = createSqliteCollabStore(file);
     first.upsertContact({ ...contact(), state: "blocked" });
     first.close();

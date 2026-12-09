@@ -1,9 +1,13 @@
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { applyContactDiff } from "./collab-apply.js";
+
+// Git for Windows accepts the `n` + `n/z` patch these two cases use to make
+// `git apply` half-write, so the rollback they exercise cannot be provoked there.
+const itPosixFs = it.skipIf(process.platform === "win32");
 
 const dirs: string[] = [];
 afterEach(async () => {
@@ -19,6 +23,8 @@ async function repo(): Promise<string> {
   await mkdir(join(dir, "src"));
   await writeFile(join(dir, "src/a.ts"), "keep\nold\n");
   git(dir, "init", "-q", "--initial-branch=main");
+  // Git for Windows defaults to autocrlf=true, which would write CRLF into the tree.
+  git(dir, "config", "core.autocrlf", "false");
   git(dir, "add", ".");
   git(dir, "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-qm", "initial");
   return dir;
@@ -53,7 +59,13 @@ async function tree(dir: string, base = dir): Promise<Record<string, string>> {
     if (dir === base && e.name === ".git") continue;
     const p = join(dir, e.name);
     if (e.isDirectory()) Object.assign(out, await tree(p, base));
-    else out[p.slice(base.length + 1)] = e.isSymbolicLink() ? "<link>" : await readFile(p, "utf8");
+    else
+      out[
+        p
+          .slice(base.length + 1)
+          .split(sep)
+          .join("/")
+      ] = e.isSymbolicLink() ? "<link>" : await readFile(p, "utf8");
   }
   return out;
 }
@@ -90,7 +102,7 @@ describe("applyContactDiff", () => {
     expect(await tree(dir)).toEqual(before);
   });
 
-  it("rolls back a patch git half-writes after a clean --check (n + n/z)", async () => {
+  itPosixFs("rolls back a patch git half-writes after a clean --check (n + n/z)", async () => {
     const dir = await repo();
     // The owner's own uncommitted edit must survive the rollback.
     await writeFile(join(dir, "src/a.ts"), "keep\nold\nmine\n");
@@ -116,30 +128,33 @@ describe("applyContactDiff", () => {
     await expect(stat(join(dir, "d"))).rejects.toThrow();
   });
 
-  it("restores a file the patch turned into a directory (delete d + create d/x + n + n/z, M1)", async () => {
-    const dir = await repo();
-    await writeFile(join(dir, "d"), "tracked\n");
-    git(dir, "add", "d");
-    git(dir, "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-qm", "d");
-    const before = await tree(dir);
-    const deleteD = [
-      "diff --git a/d b/d",
-      "deleted file mode 100644",
-      "--- a/d",
-      "+++ /dev/null",
-      "@@ -1 +0,0 @@",
-      "-tracked",
-      "",
-    ].join("\n");
-    const diff =
-      deleteD + newFile("d/x", "inner") + newFile("n", "file") + newFile("n/z", "nested");
-    const r = await applyContactDiff(dir, diff);
-    expect(r).toMatchObject({ ok: false, reason: "does-not-apply" });
-    if (!r.ok) expect(r.detail ?? "").not.toContain("could not be restored");
-    expect(await tree(dir)).toEqual(before);
-    expect((await stat(join(dir, "d"))).isFile()).toBe(true);
-    expect(git(dir, "status", "--porcelain")).toBe("");
-  });
+  itPosixFs(
+    "restores a file the patch turned into a directory (delete d + create d/x + n + n/z, M1)",
+    async () => {
+      const dir = await repo();
+      await writeFile(join(dir, "d"), "tracked\n");
+      git(dir, "add", "d");
+      git(dir, "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-qm", "d");
+      const before = await tree(dir);
+      const deleteD = [
+        "diff --git a/d b/d",
+        "deleted file mode 100644",
+        "--- a/d",
+        "+++ /dev/null",
+        "@@ -1 +0,0 @@",
+        "-tracked",
+        "",
+      ].join("\n");
+      const diff =
+        deleteD + newFile("d/x", "inner") + newFile("n", "file") + newFile("n/z", "nested");
+      const r = await applyContactDiff(dir, diff);
+      expect(r).toMatchObject({ ok: false, reason: "does-not-apply" });
+      if (!r.ok) expect(r.detail ?? "").not.toContain("could not be restored");
+      expect(await tree(dir)).toEqual(before);
+      expect((await stat(join(dir, "d"))).isFile()).toBe(true);
+      expect(git(dir, "status", "--porcelain")).toBe("");
+    },
+  );
 
   it("applies a plain rename", async () => {
     const dir = await repo();

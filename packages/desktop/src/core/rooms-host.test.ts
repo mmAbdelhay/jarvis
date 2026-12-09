@@ -101,7 +101,10 @@ describe("rooms host", () => {
     expect(host.port()).toBeUndefined();
     await host.ensureTeam(KEY);
     expect(host.port()).toBeGreaterThan(0);
-    expect(statSync(join(dir, "partyline")).mode & 0o777).toBe(0o700);
+    // Windows has no POSIX permission bits.
+    if (process.platform !== "win32") {
+      expect(statSync(join(dir, "partyline")).mode & 0o777).toBe(0o700);
+    }
   });
 
   it("is off when collab.db failed to open", async () => {
@@ -398,6 +401,8 @@ describe("rooms host", () => {
     execFileSync("pnpm", ["--filter", "@jarvis/partyline-host", "bundle"], {
       cwd: repoRoot,
       stdio: "ignore",
+      // pnpm is a .cmd shim on Windows, which only a shell can run.
+      shell: process.platform === "win32",
     });
     const path = partylineBundlePath({ packaged: false, resourcesPath: "", devRoot: repoRoot });
     const module = await loadPartylineBundle(path);
