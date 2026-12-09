@@ -9859,7 +9859,7 @@ button.todos-tw:hover { color: var(--text); }
   .todos-resize { flex: 0 0 9px; display: flex; align-items: center; justify-content: center; border-inline-start: 1px solid var(--hairline); background: var(--surface-dim); cursor: col-resize; touch-action: none; }
   .todos-resize:hover, .todos-resize:focus-visible, .todos-resizing .todos-resize { background: var(--accent-quiet); outline: none; }
   .todos-resize-grip { width: 3px; height: 40px; border-radius: 2px; background: var(--border); }
-  .todos-detail { flex: 0 0 var(--todos-detail-w, 420px); max-width: none; min-width: 0; }
+  .todos-detail { flex: 0 1 var(--todos-detail-w, 420px); max-width: none; min-width: 320px; }
 }
 @media (max-width: 899px) {
   #todos-widen { display: none; }

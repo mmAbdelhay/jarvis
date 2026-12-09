@@ -431,7 +431,7 @@ describe("the Todos page", () => {
       const row = document.querySelector("#todos-sessions .todos-session") as HTMLElement;
       expect(row.querySelector(".todos-session-id")?.textContent).toBe("abcd…hij");
       expect(row.querySelector(".todos-session-agent")?.textContent).toBe("claude-acme");
-      expect(row.querySelector(".todos-session-age")?.textContent).toBe("3h ago");
+      expect(row.querySelector(".todos-session-age")?.textContent).toBe("running 3h ago");
       expect(row.querySelector(".todos-dot--running")).not.toBeNull();
       (row.querySelector("button.todos-session-main") as HTMLElement).click();
       await flush();
@@ -1544,5 +1544,124 @@ describe("the Todos page, v2", () => {
       expect(($("todos-search") as HTMLInputElement).value).toBe("login");
       expect(names()).toEqual(["Fix login"]);
     });
+  });
+});
+
+describe("Todos v2, fix round 1", () => {
+  const detailFor = (
+    p: Point,
+    comments: PointDetail["comments"] = [],
+    sessions: LinkedSession[] = [],
+  ): PointDetail => ({
+    point: p,
+    children: [],
+    comments,
+    sessions,
+  });
+  const click = (target: Element | null): void => (target as HTMLElement).click();
+  const key = (target: HTMLElement, k: string): void => {
+    target.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true }));
+  };
+  const rects = (pageW: number, railW: number): void => {
+    $("view-todos").getBoundingClientRect = () => ({ width: pageW }) as DOMRect;
+    $("todos-rail").getBoundingClientRect = () => ({ width: railW }) as DOMRect;
+  };
+  const width = (): string => $("view-todos").style.getPropertyValue("--todos-detail-w");
+
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it("clamps the default 420 down on a narrow page, and never below 320", async () => {
+    rects(800, 240);
+    await start(snapshot([]));
+    expect(width()).toBe("320px");
+    click($("todos-widen"));
+    expect(width()).toBe("320px");
+  });
+
+  it("leaves room for the rail, the handle and 240px of centre when widening", async () => {
+    rects(800, 100);
+    await start(snapshot([]));
+    expect(width()).toBe("420px");
+    click($("todos-widen"));
+    expect(width()).toBe(`${800 - 100 - 9 - 240}px`);
+    expect(Number.parseInt(width(), 10)).toBeLessThanOrEqual(800 - 349);
+  });
+
+  it("keeps both tags when two are added before the push", async () => {
+    const p = point({ id: "a", due: "2026-12-09" });
+    const { api, view } = await start(snapshot([p], { today: [p] }), detailFor(p));
+    await view.open("a");
+    const input = $("todos-tag-input") as HTMLInputElement;
+    for (const tag of ["alpha", "beta"]) {
+      click($("todos-tag-add"));
+      input.value = tag;
+      key(input, "Enter");
+    }
+    expect(api.todosUpdatePoint).toHaveBeenLastCalledWith("a", { tags: ["alpha", "beta"] });
+  });
+
+  it("builds a removal on a pending add", async () => {
+    const p = point({ id: "a", tags: ["x1"], due: "2026-12-09" });
+    const { api, view } = await start(snapshot([p], { today: [p] }), detailFor(p));
+    await view.open("a");
+    click($("todos-tag-add"));
+    const input = $("todos-tag-input") as HTMLInputElement;
+    input.value = "beta";
+    key(input, "Enter");
+    click(document.querySelector("#todos-point-tags .todos-tag-x"));
+    expect(api.todosUpdatePoint).toHaveBeenLastCalledWith("a", { tags: ["beta"] });
+  });
+
+  it("disables search, scope and tag add while unavailable, and hides the count", async () => {
+    const down = { ...snapshot([]), unavailable: true, reason: "x" };
+    await start(down);
+    for (const id of ["todos-search", "todos-scope-list", "todos-scope-all", "todos-tag-add"]) {
+      expect((document.getElementById(id) as HTMLInputElement).disabled, id).toBe(true);
+    }
+    const input = $("todos-search") as HTMLInputElement;
+    input.value = "x";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    expect($("todos-search-count").textContent).toBe("");
+  });
+
+  it("stops dragging when the pointer capture is lost", async () => {
+    rects(1000, 0);
+    await start(snapshot([]));
+    const h = $("todos-resize");
+    h.dispatchEvent(new MouseEvent("pointerdown", { clientX: 800, bubbles: true }));
+    h.dispatchEvent(new MouseEvent("pointermove", { clientX: 700, bubbles: true }));
+    expect(width()).toBe("520px");
+    h.dispatchEvent(new Event("lostpointercapture", { bubbles: true }));
+    h.dispatchEvent(new MouseEvent("pointermove", { clientX: 600, bubbles: true }));
+    expect(width()).toBe("520px");
+  });
+
+  it("reads the priority as P1 · High, and the thread header carries the count", async () => {
+    const p = point({ id: "a", due: "2026-12-09" });
+    const comments = [{ id: "c1", pointId: "a", author: "me", text: "hi", at: 1 }];
+    const { view } = await start(snapshot([p], { today: [p] }), detailFor(p, comments));
+    expect(
+      [...document.querySelectorAll("#todos-priority option")].map((o) => o.textContent),
+    ).toEqual(["P1 · High", "P2 · Medium", "P3 · Low"]);
+    await view.open("a");
+    expect($("todos-thread-label").textContent).toBe("Thread · 1");
+  });
+
+  it("shows state and age in one span of the session meta line", async () => {
+    const p = point({ id: "a", due: "2026-12-09" });
+    const link: LinkedSession = {
+      pointId: "a",
+      sessionId: "abcdefghij",
+      agentId: "claude-acme",
+      linkedAt: NOW.getTime() - 2 * 3_600_000,
+      state: "done",
+    };
+    const { view } = await start(snapshot([p], { today: [p] }), detailFor(p, [], [link]));
+    await view.open("a");
+    const meta = document.querySelector("#todos-sessions .todos-session-meta") as HTMLElement;
+    expect(meta.children.length).toBe(3);
+    expect(meta.querySelector(".todos-session-age")?.textContent).toBe("ended 2h ago");
   });
 });

@@ -2253,6 +2253,18 @@ export const MESSAGES = {
   todosSessionPointFallback: (agentId: string, language: "ar" | "en"): string =>
     language === "ar" ? `جلسة ${agentId}` : `${agentId} session`,
   // Todos v2: tags, search, expandable rows, resizable detail.
+  todosPriorityName: (priority: 1 | 2 | 3, language: "ar" | "en"): string =>
+    priority === 1
+      ? language === "ar"
+        ? "عالية"
+        : "High"
+      : priority === 2
+        ? language === "ar"
+          ? "متوسطة"
+          : "Medium"
+        : language === "ar"
+          ? "منخفضة"
+          : "Low",
   todosPoint: (language: "ar" | "en"): string => (language === "ar" ? "نقطة" : "Point"),
   todosWiden: (language: "ar" | "en"): string =>
     language === "ar" ? "توسيع اللوحة" : "Widen the panel",

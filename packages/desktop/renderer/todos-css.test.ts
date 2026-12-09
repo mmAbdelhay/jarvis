@@ -98,7 +98,9 @@ describe("Todos v2 CSS", () => {
   });
 
   it("the width variable has a fallback and the handle shows only from 900px up", () => {
-    expect(css).toContain("flex: 0 0 var(--todos-detail-w, 420px)");
+    expect(css).toMatch(
+      /flex: 0 1 var\(--todos-detail-w, 420px\); max-width: none; min-width: 320px/,
+    );
     expect(declarations(".todos-resize")).toContain("display: none");
     expect(css).toMatch(/@media \(min-width: 900px\)[^@]*\.todos-resize \{[^}]*display: flex/);
   });

@@ -311,7 +311,9 @@ export function initTodos(deps: {
   commentBox.placeholder = MESSAGES.todosCommentPlaceholder(L);
   commentBox.setAttribute("aria-label", MESSAGES.todosCommentPlaceholder(L));
   $("todos-comment-send").textContent = MESSAGES.todosSend(L);
-  for (const p of PRIORITIES) priority.append(new Option(`P${p}`, String(p)));
+  for (const p of PRIORITIES) {
+    priority.append(new Option(`P${p} · ${MESSAGES.todosPriorityName(p, L)}`, String(p)));
+  }
   for (const s of STATUSES) status.append(new Option(statusLabel(s), s));
 
   // ---- helpers ------------------------------------------------------------
@@ -856,7 +858,7 @@ export function initTodos(deps: {
 
   function renderSearchBar(matches: number | undefined): void {
     $("todos-search-count").textContent =
-      matches === undefined ? "" : MESSAGES.todosMatches(matches, L);
+      matches === undefined || snap?.unavailable === true ? "" : MESSAGES.todosMatches(matches, L);
     const box = $("todos-search-tags");
     box.replaceChildren();
     for (const tag of tagFilter) {
@@ -936,17 +938,40 @@ export function initTodos(deps: {
     subtaskAdd.hidden = depthOf(point) >= MAX_DEPTH;
   }
 
+  // The tag set this page last asked for, until the push brings it back: a
+  // second change builds on it instead of on the stale set (and drops the first).
+  let pendingTags: { id: string; tags: string[] } | undefined;
+  const tagsOf = (point: Point): string[] =>
+    pendingTags?.id === point.id ? pendingTags.tags : point.tags;
+
+  function saveTags(id: string, tags: string[]): void {
+    const mine = { id, tags };
+    pendingTags = mine;
+    void run(() => api.todosUpdatePoint(id, { tags })).then((saved) => {
+      // A failed save gives the set back to what the point says.
+      if (saved === undefined && pendingTags === mine) {
+        pendingTags = undefined;
+        if (detail !== undefined) renderPointTags(detail.point);
+      }
+    });
+    if (detail !== undefined && detail.point.id === id) renderPointTags(detail.point);
+  }
+
   /** The point's tags as removable chips; "+ add" opens the input (see submitTag). */
   function renderPointTags(point: Point): void {
     const box = $("todos-point-tags");
     box.replaceChildren();
-    for (const tag of point.tags) {
+    const tags = tagsOf(point);
+    for (const tag of tags) {
       const chipEl = tagChip(tag);
       const remove = el("button", "todos-tag-x", "×");
       remove.type = "button";
       remove.setAttribute("aria-label", MESSAGES.todosRemoveTag(tag, L));
       remove.addEventListener("click", () =>
-        update(point.id, { tags: point.tags.filter((t) => t !== tag) }),
+        saveTags(
+          point.id,
+          tagsOf(point).filter((t) => t !== tag),
+        ),
       );
       chipEl.append(remove);
       box.append(chipEl);
@@ -981,8 +1006,11 @@ export function initTodos(deps: {
     meta.append(
       el("span", "todos-session-agent", link.agentId),
       el("span", "todos-session-id", shortId(link.sessionId)),
-      el("span", "todos-session-state", state),
-      el("span", "todos-session-age", formatAgo(link.linkedAt, now().getTime(), L)),
+      el(
+        "span",
+        "todos-session-age",
+        `${state.toLocaleLowerCase(L)} ${formatAgo(link.linkedAt, now().getTime(), L)}`,
+      ),
     );
     const body: HTMLElement[] = [];
     // Nothing for a missing session, or one with no summary.
@@ -1217,6 +1245,10 @@ export function initTodos(deps: {
     const box = $("todos-comments");
     const hadFocus = box.querySelector(".todos-comment-edit") === document.activeElement;
     box.replaceChildren();
+    $("todos-thread-label").textContent =
+      comments.length === 0
+        ? MESSAGES.todosThread(L)
+        : `${MESSAGES.todosThread(L)} · ${comments.length}`;
     if (comments.length === 0) box.append(el("div", "todos-empty", MESSAGES.todosNoComments(L)));
     for (const c of comments) {
       // Only the person's own comments can be changed from here.
@@ -1305,6 +1337,14 @@ export function initTodos(deps: {
       confirmingCommentId = null;
     }
     renderAccount(point);
+    // The push caught up with the pending set (or moved to another point).
+    if (
+      pendingTags !== undefined &&
+      (pendingTags.id !== point.id ||
+        [...pendingTags.tags].sort().join("\n") === [...point.tags].sort().join("\n"))
+    ) {
+      pendingTags = undefined;
+    }
     renderPointTags(point);
     renderSubtasks(point);
     renderSessions();
@@ -1336,6 +1376,10 @@ export function initTodos(deps: {
       newListButton,
       $("todos-group-urgency"),
       $("todos-group-project"),
+      search,
+      $("todos-scope-list"),
+      $("todos-scope-all"),
+      tagAdd,
     ] as Array<HTMLInputElement | HTMLButtonElement>) {
       control.disabled = down;
     }
@@ -1702,13 +1746,13 @@ export function initTodos(deps: {
       return;
     }
     const tag = typed.toLocaleLowerCase("en");
-    const current = detail.point.tags;
+    const current = tagsOf(detail.point);
     if (!current.includes(tag)) {
       if (current.length >= MAX_TAGS) {
         tagProblem(MESSAGES.todosTooManyTags(L));
         return;
       }
-      update(detail.point.id, { tags: [...current, tag] });
+      saveTags(detail.point.id, [...current, tag]);
     }
     closeTagInput();
   }
@@ -1750,7 +1794,12 @@ export function initTodos(deps: {
     const w = page.getBoundingClientRect().width;
     return w > 0 ? w : window.innerWidth;
   };
-  const maxWidth = (): number => Math.max(MIN_WIDTH, Math.floor(pageWidth() * 0.6));
+  // At most 60% of the page, and always leaving the centre 240px beside the rail
+  // and the 9px handle, so the page never scrolls sideways; never under 320.
+  const maxWidth = (): number => {
+    const room = pageWidth() - $("todos-rail").getBoundingClientRect().width - 9 - 240;
+    return Math.max(MIN_WIDTH, Math.min(Math.floor(pageWidth() * 0.6), Math.floor(room)));
+  };
   const clampWidth = (w: number): number =>
     Math.min(maxWidth(), Math.max(MIN_WIDTH, Math.round(w)));
   const isRtl = (): boolean => getComputedStyle(page).direction === "rtl";
@@ -1803,6 +1852,7 @@ export function initTodos(deps: {
   };
   handle.addEventListener("pointerup", endDrag);
   handle.addEventListener("pointercancel", endDrag);
+  handle.addEventListener("lostpointercapture", endDrag);
   handle.addEventListener("keydown", (event) => {
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
     event.preventDefault();
