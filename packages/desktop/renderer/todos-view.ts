@@ -501,14 +501,14 @@ export function initTodos(deps: { api: TodosApi; now?: () => Date }): TodosView 
       if (level > MAX_DEPTH) return;
       for (const child of tree.get(parentId) ?? []) {
         const done = child.status === "done";
-        const row = el("div", done ? "todos-sub todos-sub--done" : "todos-sub");
+        const row = el("div", done ? "todos-subtask todos-subtask--done" : "todos-subtask");
         row.style.paddingInlineStart = `${(level - 1) * 18}px`;
         const check = el("button", "todos-check");
         check.type = "button";
         check.setAttribute("aria-label", MESSAGES.todosMarkDone(child.title, done, L));
         check.setAttribute("aria-pressed", String(done));
         check.addEventListener("click", () => update(child.id, { status: done ? "todo" : "done" }));
-        const name = el("button", "todos-sub-title", child.title);
+        const name = el("button", "todos-subtask-title", child.title);
         name.type = "button";
         name.addEventListener("click", () => void open(child.id));
         row.append(check, name);

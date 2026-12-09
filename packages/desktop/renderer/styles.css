@@ -9714,11 +9714,11 @@ body:not(.platform-darwin) ::-webkit-scrollbar-thumb:hover { background-color: v
 .todos-chip--account { color: var(--text-secondary); }
 .todos-due { flex: none; min-width: 64px; text-align: end; color: var(--text-secondary); font-size: 12.5px; }
 .todos-due--bad { color: var(--bad); }
-.todos-stale { padding: var(--s2) var(--s3); border-radius: 9px; background: var(--warn-ground); color: var(--warn); font-size: 12.5px; }
+.todos-stale { padding: var(--s2) var(--s3); border-radius: 9px; background: var(--warn-ground); color: var(--warn); font-size: 12.5px; min-width: 0; overflow-wrap: anywhere; }
 .todos-empty { color: var(--text-dim); font-size: 13px; padding: var(--s3) 0; }
 .todos-empty[hidden] { display: none; }
 .todos-detail { flex: 1 1 340px; max-width: 460px; padding: var(--s4) 20px; border-inline-start: 1px solid var(--hairline); display: flex; flex-direction: column; overflow: auto; }
-.todos-detail-body { display: flex; flex-direction: column; gap: var(--s2); }
+.todos-detail-body { min-width: 0; display: flex; flex-direction: column; gap: var(--s2); }
 .todos-detail-body[hidden] { display: none; }
 .todos-detail-bar { display: flex; align-items: center; gap: var(--s3); }
 .todos-link-btn { border: 0; background: none; color: var(--accent-text); font: inherit; font-size: 12.5px; cursor: pointer; padding: 2px 0; }
@@ -9727,19 +9727,19 @@ body:not(.platform-darwin) ::-webkit-scrollbar-thumb:hover { background-color: v
 .todos-link-btn--bad { color: var(--bad); }
 .todos-chips { display: flex; flex-wrap: wrap; gap: var(--s2); }
 .todos-select { height: 28px; padding: 0 var(--s2); border-radius: 6px; border: 1px solid var(--border); background: var(--surface-alt); color: var(--text-secondary); font: inherit; font-size: 12px; }
-.todos-detail-title { height: 40px; padding: 0 10px; border-radius: 8px; border: 1px solid transparent; background: transparent; color: var(--text); font: inherit; font-size: 18px; font-weight: 700; }
+.todos-detail-title { min-width: 0; width: 100%; box-sizing: border-box; overflow-wrap: anywhere; height: 40px; padding: 0 10px; border-radius: 8px; border: 1px solid transparent; background: transparent; color: var(--text); font: inherit; font-size: 18px; font-weight: 700; }
 .todos-detail-title:hover, .todos-detail-title:focus { border-color: var(--border); background: var(--surface-alt); outline: none; }
 .todos-detail .todos-lbl { margin: var(--s3) 0 var(--s1); }
-.todos-textarea { padding: var(--s2) 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-alt); color: var(--text); font: inherit; font-size: 13px; resize: vertical; }
+.todos-textarea { min-width: 0; width: 100%; box-sizing: border-box; overflow-wrap: anywhere; padding: var(--s2) 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-alt); color: var(--text); font: inherit; font-size: 13px; resize: vertical; }
 .todos-subtasks { display: flex; flex-direction: column; gap: var(--s1); }
-.todos-sub { display: flex; align-items: center; gap: 10px; padding: 3px 0; }
-.todos-sub-title { flex: 1 1 auto; border: 0; background: none; color: var(--text); font: inherit; font-size: 13px; text-align: start; cursor: pointer; }
-.todos-sub--done .todos-sub-title { color: var(--text-dim); text-decoration: line-through; }
+.todos-subtask { display: flex; align-items: center; min-width: 0; gap: 10px; padding: 3px 0; }
+.todos-subtask-title { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; white-space: normal; border: 0; background: none; color: var(--text); font: inherit; font-size: 13px; text-align: start; cursor: pointer; }
+.todos-subtask--done .todos-subtask-title { color: var(--text-dim); text-decoration: line-through; }
 .todos-sessions { display: flex; flex-direction: column; gap: var(--s1); }
 .todos-comments { display: flex; flex-direction: column; gap: var(--s2); }
-.todos-comment { padding: var(--s2) 10px; border-radius: 8px; background: var(--surface); }
+.todos-comment { min-width: 0; padding: var(--s2) 10px; border-radius: 8px; background: var(--surface); }
 .todos-comment-head { display: flex; align-items: center; gap: var(--s2); font-size: 11.5px; color: var(--text-muted); }
 .todos-comment-author { color: var(--text-secondary); font-weight: 600; }
 .todos-comment-at { flex: 1 1 auto; }
-.todos-comment-text { margin-top: var(--s1); font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.todos-comment-text { min-width: 0; margin-top: var(--s1); font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .todos-send { align-self: flex-end; height: 30px; padding: 0 14px; border: 0; border-radius: 8px; background: var(--accent); color: var(--ground); font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; }

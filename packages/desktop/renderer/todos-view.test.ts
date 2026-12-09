@@ -220,6 +220,33 @@ describe("the Todos page", () => {
     expect(api.todosUpdatePoint).toHaveBeenCalledWith("a", { due: null });
   });
 
+  it("renders a comment as text, never as markup", async () => {
+    const a = point({ id: "a", due: "2026-12-09" });
+    const detail: PointDetail = {
+      point: a,
+      children: [],
+      comments: [
+        { id: "c1", pointId: "a", author: "me", text: "<img src=x onerror=alert(1)>", at: 1 },
+      ],
+      sessions: [],
+    };
+    const { view } = await start(snapshot([a], { today: [a] }), detail);
+    await view.open("a");
+    const thread = $("todos-comments");
+    expect(thread.querySelector("img")).toBeNull();
+    expect(thread.textContent).toContain("<img src=x onerror=alert(1)>");
+  });
+
+  it("shows a 10 000-character single-word title in full in the detail panel", async () => {
+    const word = "w".repeat(10_000);
+    const a = point({ id: "a", title: word, due: "2026-12-09" });
+    const detail: PointDetail = { point: a, children: [], comments: [], sessions: [] };
+    const { view } = await start(snapshot([a], { today: [a] }), detail);
+    await view.open("a");
+    expect(($("todos-detail-title") as HTMLInputElement).value).toBe(word);
+    expect(document.querySelector("#todos-list .todos-row-title")?.textContent).toBe(word);
+  });
+
   it("shows the nav count, hidden at 0 and 3 for 1 overdue + 2 today", async () => {
     const { api, view } = await start(snapshot([]));
     expect($("nav-todos-count").hidden).toBe(true);
