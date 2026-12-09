@@ -133,6 +133,7 @@ import {
   type PendingRelay,
 } from "./collab-network-settings.js";
 import { createReviewService } from "../review-service.js";
+import { createTodoService } from "../todo-service.js";
 import {
   createKeepAwake,
   IDLE_TIME_COMMAND,
@@ -215,6 +216,7 @@ import {
   parseLsofCwd,
   createGhReviews,
   createReviewStore,
+  createTodoStore,
   resolveProject,
   transcriptsForProcesses,
   createShellManager,
@@ -1469,6 +1471,13 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       });
       if (input !== undefined) child.stdin?.end(input);
     });
+  // Todos: ~/.config/jarvis/todos.db. A list per configured project, kept in
+  // step with the config at start and on every Settings save.
+  const todos = createTodoService({
+    store: createTodoStore(join(homedir(), ".config/jarvis/todos.db")),
+    sessions: () => [...sessions.list(), ...sessionStore.history()],
+  });
+  todos.ensureProjectLists(Object.keys(config.projects));
   const reviewStore = createReviewStore(join(homedir(), ".config/jarvis/reviews.json"));
   const reviews = createReviewService({
     shells,
@@ -1868,6 +1877,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
           next as unknown as Record<string, unknown>,
         );
         registry.replace(next.registry);
+        todos.ensureProjectLists(Object.keys(config.projects));
         keepAwake?.refresh();
         const nextAgents = registry.list();
         if (!providerAgentListsEqual(previousAgents, nextAgents)) {
@@ -2011,6 +2021,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   // coalescing rules, audit) every other push kind does. Both listeners
   // are cleared by reviews.dispose() at shutdown.
   reviews.onChanged((prKey) => broadcast.send("reviews:changed", prKey));
+  todos.onChanged(() => broadcast.send("todos:changed", null));
   reviews.onNotify((event) => notifier.review(event));
 
   // Keep awake (Task 18): the core decides when the machine must stay
@@ -2344,6 +2355,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     safely("session importer", () => sessionImporter.stop());
     // The review poller's timer and the delivery timers.
     safely("reviews", () => reviews.dispose());
+    safely("todos", () => todos.dispose());
     // Releases the stay-awake and the fallback's timers.
     safely("keep awake", () => awake.dispose());
     // Its gh children: after dispose, so nothing spawns another.
@@ -4045,6 +4057,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     // Phase 1: remote:openWebClient's system browser (dispatch.ts).
     openExternal: (url) => host.openExternal(url),
     reviews,
+    todos,
     awake,
     tailnetPeers,
     claudeView,

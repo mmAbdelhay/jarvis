@@ -20,7 +20,10 @@ import {
   anchorComments,
   formatFeedback,
   canPaste,
+  isDue,
+  isPriority,
   isSessionState,
+  isStatus,
   parseDeviceSignal,
   parseMediaState,
   parseRepairList,
@@ -37,6 +40,7 @@ import {
   type Turn,
 } from "@jarvis/core";
 import type { DockerConfig, PlanCommentStore, PlanFiles, SnippetLanguage } from "@jarvis/platform";
+import type { TodoService } from "./todo-service.js";
 import { isWithin } from "@jarvis/platform";
 import { randomInt } from "node:crypto";
 import type { AgentAttachResult } from "./agent-attach.js";
@@ -576,6 +580,27 @@ export type DispatchDeps = {
     | "postSummary"
     | "pollNow"
   >;
+  // Todos: todo-service.ts's createTodoService, built once in compose.ts.
+  // Narrowed to the calls the todos:* channels make — never onChanged
+  // (compose.ts wires it to the broadcaster), ensureProjectLists or dispose.
+  todos: Pick<
+    TodoService,
+    | "snapshot"
+    | "detail"
+    | "createList"
+    | "renameList"
+    | "deleteList"
+    | "quickAdd"
+    | "addPoint"
+    | "updatePoint"
+    | "deletePoint"
+    | "addComment"
+    | "editComment"
+    | "deleteComment"
+    | "link"
+    | "unlink"
+    | "pointsForSession"
+  >;
   // Keep awake (Task 18): keep-awake.ts's createKeepAwake, built once in
   // compose.ts — narrowed to the two calls its channels make.
   awake: Pick<KeepAwake, "status" | "set">;
@@ -770,6 +795,121 @@ const MAX_PLAN_ARG_CHARS = 4096;
  *  this becomes, so a source this large is refused before it is even
  *  handed to the write queue. */
 const MAX_PLAN_SOURCE_BYTES = 1024 * 1024;
+
+/** Caps on the todos:* arguments — the same ones core's validators apply,
+ *  checked here first so a refusal names the argument. */
+const TODO_ID_MAX = 128;
+const TODO_TITLE_MAX = 500;
+const TODO_NOTES_MAX = 20_000;
+const TODO_COMMENT_MAX = 5_000;
+const TODO_LIST_NAME_MAX = 80;
+const TODO_QUICK_ADD_MAX = 1_000;
+
+/** A todos:* argument that is a non-empty string (after trim) of at most
+ *  `max` characters; `empty` lets it be blank (notes). */
+function todoText(
+  channel: string,
+  name: string,
+  value: unknown,
+  max: number,
+  empty = false,
+): string {
+  if (typeof value !== "string" || value.length > max || (!empty && value.trim() === "")) {
+    throw new Error(`${channel}: invalid ${name}`);
+  }
+  return value;
+}
+
+function todoId(channel: string, name: string, value: unknown): string {
+  return todoText(channel, name, value, TODO_ID_MAX);
+}
+
+/** `null` and absent both mean "not given" over the wire. */
+function todoOptional<T>(value: unknown, check: (v: unknown) => T): T | undefined {
+  return value === undefined || value === null ? undefined : check(value);
+}
+
+function todoRecord(channel: string, name: string, value: unknown): Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error(`${channel}: invalid ${name}`);
+  }
+  return value as Record<string, unknown>;
+}
+
+function todoPriority(channel: string, value: unknown): 1 | 2 | 3 {
+  if (!isPriority(value)) throw new Error(`${channel}: invalid priority`);
+  return value;
+}
+
+function todoDue(channel: string, value: unknown): string {
+  if (!isDue(value)) throw new Error(`${channel}: invalid due`);
+  return value;
+}
+
+/** todos:updatePoint's patch: only known keys; a key set to `null` clears
+ *  that field (JSON has no undefined), which the store reads as `undefined`. */
+function todoPatch(channel: string, value: unknown): Record<string, unknown> {
+  const raw = todoRecord(channel, "patch", value);
+  const patch: Record<string, unknown> = {};
+  for (const [key, v] of Object.entries(raw)) {
+    const clears = v === null;
+    switch (key) {
+      case "title":
+        patch[key] = todoText(channel, "title", v, TODO_TITLE_MAX);
+        break;
+      case "notes":
+        patch[key] = clears ? undefined : todoText(channel, "notes", v, TODO_NOTES_MAX, true);
+        break;
+      case "priority":
+        patch[key] = todoPriority(channel, v);
+        break;
+      case "status":
+        if (!isStatus(v)) throw new Error(`${channel}: invalid status`);
+        patch[key] = v;
+        break;
+      case "due":
+        patch[key] = clears ? undefined : todoDue(channel, v);
+        break;
+      case "remindAt":
+        if (!clears && (typeof v !== "number" || !Number.isFinite(v))) {
+          throw new Error(`${channel}: invalid remindAt`);
+        }
+        patch[key] = clears ? undefined : v;
+        break;
+      case "listId":
+        patch[key] = todoId(channel, "listId", v);
+        break;
+      case "agentAccount": {
+        if (clears) {
+          patch[key] = undefined;
+          break;
+        }
+        const account = todoRecord(channel, "agentAccount", v);
+        const agentId = todoText(channel, "agentAccount", account.agentId, TODO_ID_MAX);
+        const vendor = account.vendor;
+        if (
+          vendor !== undefined &&
+          vendor !== "anthropic" &&
+          vendor !== "github" &&
+          vendor !== "openai"
+        ) {
+          throw new Error(`${channel}: invalid agentAccount`);
+        }
+        patch[key] = vendor === undefined ? { agentId } : { agentId, vendor };
+        break;
+      }
+      default:
+        throw new Error(`${channel}: invalid patch`);
+    }
+  }
+  return patch;
+}
+
+/** A todos:* `prKey`-style note: who wrote a comment — this laptop's user,
+ *  or the paired phone's name. */
+function todoAuthor(origin: Origin): string {
+  return origin.kind === "remote" ? origin.deviceName : "me";
+}
 
 /** Cap on a reviews:reply body — GitHub's own comment limit. A caller
  *  sending more is refused, never truncated. */
@@ -2710,6 +2850,84 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
       }
       await deps.openExternal(url);
     },
+
+    "todos:snapshot": () => deps.todos.snapshot(),
+    "todos:detail": ([idArg]) => deps.todos.detail(todoId("todos:detail", "id", idArg)),
+    "todos:createList": ([nameArg]) =>
+      deps.todos.createList(todoText("todos:createList", "name", nameArg, TODO_LIST_NAME_MAX)),
+    "todos:renameList": ([idArg, nameArg]) =>
+      deps.todos.renameList(
+        todoId("todos:renameList", "id", idArg),
+        todoText("todos:renameList", "name", nameArg, TODO_LIST_NAME_MAX),
+      ),
+    "todos:deleteList": ([idArg]) => deps.todos.deleteList(todoId("todos:deleteList", "id", idArg)),
+    "todos:quickAdd": ([textArg, listIdArg]) =>
+      deps.todos.quickAdd(
+        todoText("todos:quickAdd", "text", textArg, TODO_QUICK_ADD_MAX),
+        todoOptional(listIdArg, (v) => todoId("todos:quickAdd", "listId", v)),
+      ),
+    "todos:addPoint": ([inputArg]) => {
+      const input = todoRecord("todos:addPoint", "input", inputArg);
+      const parentId = todoOptional(input.parentId, (v) => todoId("todos:addPoint", "parentId", v));
+      const priority = todoOptional(input.priority, (v) => todoPriority("todos:addPoint", v));
+      const due = todoOptional(input.due, (v) => todoDue("todos:addPoint", v));
+      const notes = todoOptional(input.notes, (v) =>
+        todoText("todos:addPoint", "notes", v, TODO_NOTES_MAX, true),
+      );
+      return deps.todos.addPoint({
+        listId: todoId("todos:addPoint", "listId", input.listId),
+        title: todoText("todos:addPoint", "title", input.title, TODO_TITLE_MAX),
+        ...(parentId !== undefined ? { parentId } : {}),
+        ...(priority !== undefined ? { priority } : {}),
+        ...(due !== undefined ? { due } : {}),
+        ...(notes !== undefined ? { notes } : {}),
+      });
+    },
+    "todos:updatePoint": ([idArg, patchArg]) =>
+      deps.todos.updatePoint(
+        todoId("todos:updatePoint", "id", idArg),
+        todoPatch("todos:updatePoint", patchArg) as never,
+      ),
+    "todos:deletePoint": ([idArg]) =>
+      deps.todos.deletePoint(todoId("todos:deletePoint", "id", idArg)),
+    "todos:addComment": ([idArg, textArg], origin) =>
+      deps.todos.addComment(
+        todoId("todos:addComment", "id", idArg),
+        todoAuthor(origin),
+        todoText("todos:addComment", "text", textArg, TODO_COMMENT_MAX),
+      ),
+    "todos:editComment": ([idArg, textArg]) =>
+      deps.todos.editComment(
+        todoId("todos:editComment", "id", idArg),
+        todoText("todos:editComment", "text", textArg, TODO_COMMENT_MAX),
+      ),
+    "todos:deleteComment": ([idArg]) =>
+      deps.todos.deleteComment(todoId("todos:deleteComment", "id", idArg)),
+    "todos:link": ([inputArg]) => {
+      const input = todoRecord("todos:link", "input", inputArg);
+      const vendor = input.vendor;
+      if (
+        vendor !== undefined &&
+        vendor !== "anthropic" &&
+        vendor !== "github" &&
+        vendor !== "openai"
+      ) {
+        throw new Error("todos:link: invalid vendor");
+      }
+      return deps.todos.link({
+        pointId: todoId("todos:link", "pointId", input.pointId),
+        sessionId: todoId("todos:link", "sessionId", input.sessionId),
+        agentId: todoId("todos:link", "agentId", input.agentId),
+        ...(vendor !== undefined ? { vendor } : {}),
+      });
+    },
+    "todos:unlink": ([pointIdArg, sessionIdArg]) =>
+      deps.todos.unlink(
+        todoId("todos:unlink", "pointId", pointIdArg),
+        todoId("todos:unlink", "sessionId", sessionIdArg),
+      ),
+    "todos:pointsForSession": ([sessionIdArg]) =>
+      deps.todos.pointsForSession(todoId("todos:pointsForSession", "sessionId", sessionIdArg)),
 
     "awake:status": () => deps.awake.status(),
     "awake:set": async ([patchArg]) => deps.awake.set(awakePatch(patchArg)),

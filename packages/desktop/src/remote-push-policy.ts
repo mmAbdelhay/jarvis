@@ -169,6 +169,8 @@ export const REMOTE_PUSH_POLICY: {
   // (mobile) subscribes to the bare channel and decides from the payload
   // whether its open thread needs a re-read.
   "reviews:changed": { kind: "reliable" },
+  // Todos: no payload; the phone re-reads todos:snapshot.
+  "todos:changed": { kind: "reliable" },
   // Keep awake (Task 18): unkeyed; the payload is the whole status, so a
   // phone's toggle redraws from the push alone.
   "awake:changed": { kind: "reliable" },

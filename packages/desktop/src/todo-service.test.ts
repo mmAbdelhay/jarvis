@@ -1,0 +1,122 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createTodoStore } from "@jarvis/platform";
+import type { Session } from "@jarvis/core";
+import { createTodoService, type TodoService } from "./todo-service.js";
+
+const NOW = new Date(2026, 11, 9, 10, 0, 0);
+
+let dir: string;
+let sessions: Session[];
+let svc: TodoService;
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "todo-service-"));
+  sessions = [];
+  svc = createTodoService({
+    store: createTodoStore(join(dir, "todos.db")),
+    sessions: () => sessions,
+    now: () => NOW,
+  });
+  svc.ensureProjectLists(["jarvis", "other"]);
+});
+
+afterEach(() => {
+  svc.dispose();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+const listNamed = (project: string) => svc.snapshot().lists.find((l) => l.project === project)!;
+
+describe("quickAdd", () => {
+  it("files by #project, case-insensitively, and reads priority", () => {
+    const p = svc.quickAdd("Ship it #JARVIS !p1");
+    expect(p.listId).toBe(listNamed("jarvis").id);
+    expect(p.priority).toBe(1);
+    expect(p.title).toBe("Ship it");
+  });
+
+  it("uses the given list, else the first project list", () => {
+    expect(svc.quickAdd("a", listNamed("other").id).listId).toBe(listNamed("other").id);
+    expect(svc.quickAdd("b").listId).toBe(
+      svc.snapshot().lists.find((l) => l.kind === "project")!.id,
+    );
+  });
+
+  it("keeps an unknown #word in the title", () => {
+    const p = svc.quickAdd("Fix #nowhere thing !p3");
+    expect(p.title).toBe("Fix #nowhere thing");
+    expect(p.priority).toBe(3);
+  });
+});
+
+describe("onChanged", () => {
+  it("fires once per mutation and not for reads", () => {
+    const cb = vi.fn();
+    svc.onChanged(cb);
+    const p = svc.quickAdd("one");
+    svc.snapshot();
+    svc.detail(p.id);
+    expect(cb).toHaveBeenCalledTimes(1);
+    svc.updatePoint(p.id, { status: "doing" });
+    svc.addComment(p.id, "me", "hi");
+    expect(cb).toHaveBeenCalledTimes(3);
+  });
+
+  it("unsubscribes", () => {
+    const cb = vi.fn();
+    const off = svc.onChanged(cb);
+    off();
+    svc.quickAdd("one");
+    expect(cb).not.toHaveBeenCalled();
+  });
+});
+
+describe("detail", () => {
+  it("reports a link to an unknown session as missing and a known one with its state", () => {
+    const p = svc.quickAdd("task");
+    svc.link({ pointId: p.id, sessionId: "gone", agentId: "claude" });
+    svc.link({ pointId: p.id, sessionId: "live", agentId: "claude" });
+    sessions = [
+      { id: "live", project: "jarvis", state: "running", summary: "doing it" } as Session,
+    ];
+    const d = svc.detail(p.id)!;
+    const byId = Object.fromEntries(d.sessions.map((s) => [s.sessionId, s]));
+    expect(byId.gone?.state).toBe("missing");
+    expect(byId.live).toMatchObject({ state: "running", summary: "doing it", project: "jarvis" });
+  });
+
+  it("returns children and comments, and undefined for an unknown id", () => {
+    const p = svc.quickAdd("parent");
+    const child = svc.addPoint({ listId: p.listId, parentId: p.id, title: "child" });
+    svc.addComment(p.id, "me", "note");
+    const d = svc.detail(p.id)!;
+    expect(d.children.map((c) => c.id)).toEqual([child.id]);
+    expect(d.comments).toHaveLength(1);
+    expect(svc.detail("nope")).toBeUndefined();
+  });
+});
+
+describe("snapshot", () => {
+  it("keeps archived lists out of the rail but their points in today", () => {
+    const other = listNamed("other");
+    const p = svc.addPoint({ listId: other.id, title: "due today", due: "2026-12-09" });
+    svc.ensureProjectLists(["jarvis"]);
+    const snap = svc.snapshot();
+    expect(snap.lists.map((l) => l.id)).not.toContain(other.id);
+    expect(snap.today.today.map((x) => x.id)).toContain(p.id);
+    expect(snap.counts).toEqual({ openToday: 1, overdue: 0 });
+  });
+
+  it("lists upcoming top-level open points soonest first", () => {
+    const l = listNamed("jarvis").id;
+    const later = svc.addPoint({ listId: l, title: "later", due: "2026-12-20" });
+    const soon = svc.addPoint({ listId: l, title: "soon", due: "2026-12-10" });
+    svc.addPoint({ listId: l, title: "none" });
+    const done = svc.addPoint({ listId: l, title: "done", due: "2026-12-11" });
+    svc.updatePoint(done.id, { status: "done" });
+    expect(svc.snapshot().upcoming.map((p) => p.id)).toEqual([soon.id, later.id]);
+  });
+});

@@ -78,6 +78,7 @@ describe("the channel table", () => {
       "terminal:data",
       "terminal:exit",
       "terminal:layout",
+      "todos:changed",
       "turn:new",
       "update:state",
       "voice:hotkeys",

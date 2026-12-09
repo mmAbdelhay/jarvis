@@ -32,6 +32,8 @@ import {
   type Turn,
 } from "@jarvis/core";
 import type { AgentAttachResult } from "./agent-attach.js";
+import type { PointDetail, TodoSnapshot } from "./todo-service.js";
+import type { NewPoint, PointPatch } from "@jarvis/platform";
 import type { AgentChatView } from "./agent-chat-doc.js";
 import type { AgentCommandResult, AgentModeResult, AgentStopResult } from "./agent-controls.js";
 import type { DictationFinish, DictationKeep, DictationStart } from "./dictation.js";
@@ -49,6 +51,10 @@ import type {
   DeviceSignal,
   ReviewComment,
   Role,
+  Comment as TodoComment,
+  Point as TodoPoint,
+  SessionLink as TodoSessionLink,
+  TodoList,
   WorkspaceState,
   WorkspaceTab,
 } from "@jarvis/core";
@@ -1704,6 +1710,36 @@ export type RendererApi = {
   /** A PR's review state changed (`null`: possibly any PR's). Re-read with
    *  reviewsList/reviewsThread on receipt. */
   onReviewsChanged(cb: (prKey: string | null) => void): void;
+  /** Todos: every list (archived left out), every point, and the Today and
+   *  Upcoming groupings, all computed in the main process. */
+  todosSnapshot(): Promise<TodoSnapshot>;
+  /** One point with its sub-tasks, comments and linked sessions. */
+  todosDetail(pointId: string): Promise<PointDetail | undefined>;
+  todosCreateList(name: string): Promise<TodoList>;
+  todosRenameList(id: string, name: string): Promise<TodoList>;
+  todosDeleteList(id: string): Promise<void>;
+  /** Adds a point from one line: `#project`, `!p1`-`!p3`, `due <day>`. */
+  todosQuickAdd(text: string, listId?: string): Promise<TodoPoint>;
+  todosAddPoint(input: NewPoint): Promise<TodoPoint>;
+  /** A key set to `null` clears that field. */
+  todosUpdatePoint(
+    id: string,
+    patch: { [K in keyof PointPatch]?: PointPatch[K] | null },
+  ): Promise<TodoPoint>;
+  todosDeletePoint(id: string): Promise<void>;
+  todosAddComment(pointId: string, text: string): Promise<TodoComment>;
+  todosEditComment(id: string, text: string): Promise<TodoComment>;
+  todosDeleteComment(id: string): Promise<void>;
+  todosLink(input: {
+    pointId: string;
+    sessionId: string;
+    agentId: string;
+    vendor?: TodoSessionLink["vendor"];
+  }): Promise<TodoSessionLink>;
+  todosUnlink(pointId: string, sessionId: string): Promise<void>;
+  todosPointsForSession(sessionId: string): Promise<TodoPoint[]>;
+  /** Something in the todos changed; re-read with todosSnapshot. */
+  onTodosChanged(cb: () => void): void;
   /** Keep awake (Task 18): whether Jarvis holds the screen and machine
    *  awake now, and why. */
   awakeStatus(): Promise<AwakeStatus>;

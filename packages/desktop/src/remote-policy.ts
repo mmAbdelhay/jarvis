@@ -508,6 +508,24 @@ export const CHANNEL_POLICY = {
   // Electron-bound channel in this table already is. A paired phone opens
   // a plan's links with its own OS, not this one's.
   "plans:openLink": "desktop-only",
+  // Todos: the phone reads, adds and updates points and comments; lists,
+  // deletes, comment edits and session links stay on the desktop until the
+  // phone PR.
+  "todos:snapshot": "remote",
+  "todos:detail": "remote",
+  "todos:createList": "desktop-only",
+  "todos:renameList": "desktop-only",
+  "todos:deleteList": "desktop-only",
+  "todos:quickAdd": "remote",
+  "todos:addPoint": "remote",
+  "todos:updatePoint": "remote",
+  "todos:deletePoint": "desktop-only",
+  "todos:addComment": "remote",
+  "todos:editComment": "desktop-only",
+  "todos:deleteComment": "desktop-only",
+  "todos:link": "desktop-only",
+  "todos:unlink": "desktop-only",
+  "todos:pointsForSession": "desktop-only",
   // Reviews (Task 10): remote, all but openOnGithub — the phone reads and
   // answers PR conversations the same as the desktop page. Every argument
   // (prKey shape, body size, paneKey liveness) is re-checked in
@@ -814,6 +832,13 @@ export const REMOTE_EFFECT = {
   "reviews:postSummary": "mutate",
   "reviews:pollNow": "mutate",
   "reviews:requeue": "mutate",
+  // Todos: the reads and the remote-legal writes (which persist to todos.db).
+  "todos:snapshot": "read",
+  "todos:detail": "read",
+  "todos:quickAdd": "mutate",
+  "todos:addPoint": "mutate",
+  "todos:updatePoint": "mutate",
+  "todos:addComment": "mutate",
   // Keep awake: the status is a read; a set writes jarvis.yaml.
   "awake:status": "read",
   "awake:set": "mutate",

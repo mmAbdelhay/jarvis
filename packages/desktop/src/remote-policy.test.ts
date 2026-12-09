@@ -58,6 +58,16 @@ describe("remote policy", () => {
     "plans:openLink",
     // Reviews: opens the laptop's own browser.
     "reviews:openOnGithub",
+    // Todos: lists, deletes, comment edits and session links wait for the phone PR.
+    "todos:createList",
+    "todos:renameList",
+    "todos:deleteList",
+    "todos:deletePoint",
+    "todos:editComment",
+    "todos:deleteComment",
+    "todos:link",
+    "todos:unlink",
+    "todos:pointsForSession",
     // The file sidebar's "Open in editor" for a folder: opens a tab on the
     // laptop, like terminal:openFile.
     "terminal:openFolder",
@@ -508,6 +518,22 @@ describe("reviews:* policy", () => {
     expect(REMOTE_EFFECT[channel as keyof typeof REMOTE_EFFECT]).toBe("mutate");
     expect(auditPolicyFor(channel, () => false)).toBe("always");
   });
+});
+
+describe("todos:* policy", () => {
+  it.each(["todos:snapshot", "todos:detail"])("allows %s remotely as a read", (channel) => {
+    expect(isRemoteAllowed(channel)).toBe(true);
+    expect(REMOTE_EFFECT[channel as keyof typeof REMOTE_EFFECT]).toBe("read");
+  });
+
+  it.each(["todos:quickAdd", "todos:addPoint", "todos:updatePoint", "todos:addComment"])(
+    "allows %s remotely and audits it as a mutation",
+    (channel) => {
+      expect(isRemoteAllowed(channel)).toBe(true);
+      expect(REMOTE_EFFECT[channel as keyof typeof REMOTE_EFFECT]).toBe("mutate");
+      expect(auditPolicyFor(channel, () => false)).toBe("always");
+    },
+  );
 });
 
 // The phone's chat view of a terminal pane: a read, a verified prompt
