@@ -260,13 +260,24 @@ export function createTodosStore(deps: TodosStoreDeps): TodosStore {
     const result = await deps.client.call("todos:snapshot", []);
     if (sequence !== loadSequence) return;
     const parsed = result.ok ? parseTodoSnapshot(result.value) : undefined;
-    if (!result.ok) state.error = rpcError(result, "loadFailed");
-    else if (parsed === undefined) state.error = { code: "loadFailed" };
+    if (!result.ok) setLoadError(rpcError(result, "loadFailed"));
+    else if (parsed === undefined) setLoadError({ code: "loadFailed" });
     else {
       state.snapshot = parsed;
-      if (state.error?.code === "loadFailed") state.error = undefined;
+      if (state.error?.code === "loadFailed" || state.error?.code === "updateFailed") {
+        state.error = undefined;
+      }
     }
     emit();
+  }
+
+  // A background load must not replace an inline mutation error (the user's
+  // text is still in its input).
+  function setLoadError(error: TodosError): void {
+    const current = state.error?.code;
+    if (current === undefined || current === "loadFailed" || current === "notFound") {
+      state.error = error;
+    }
   }
 
   async function openPoint(id: string): Promise<void> {
@@ -280,7 +291,7 @@ export function createTodosStore(deps: TodosStoreDeps): TodosStore {
     if (sequence !== detailSequence) return;
     const parsed = result.ok ? parsePointDetail(result.value) : undefined;
     const detail = parsed?.point.id === id ? parsed : undefined;
-    if (!result.ok) state.error = rpcError(result, "loadFailed");
+    if (!result.ok) setLoadError(rpcError(result, "loadFailed"));
     else if (detail === undefined) {
       state.detail = undefined;
       state.error = { code: "notFound" };

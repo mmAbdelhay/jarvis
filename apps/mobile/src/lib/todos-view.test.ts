@@ -8,7 +8,10 @@ import {
   dashboardPoints,
   dueView,
   filteredList,
+  listItems,
   listPills,
+  MAX_DEPTH,
+  pointDepth,
   parseSearchQuery,
   pointIdFromParam,
   rowModel,
@@ -169,6 +172,33 @@ describe("rows", () => {
     expect(dueView("2026-12-09T08:00:00", now, "en")?.tone).toBe("overdue");
     expect(dueView(undefined, now, "en")).toBeUndefined();
     expect(dueView("garbage", now, "en")).toBeUndefined();
+  });
+});
+
+describe("listItems / pointDepth", () => {
+  const a = point("a", { due: "2026-12-10" });
+  const b = point("b", { parentId: "a" });
+  const c = point("c", { parentId: "b" });
+  const s = snapshot({
+    points: [a, b, c],
+    today: { overdue: [], today: [a], doing: [], blocked: [], stale: [] },
+  });
+  it("flattens sections into labels and rows", () => {
+    const { items } = listItems(s, { search: { tags: [], text: "" } });
+    expect(items.map((i) => i.kind)).toEqual(["label", "row"]);
+  });
+  it("is rows only when filtered", () => {
+    const { items } = listItems(s, { listId: "l1", search: { tags: [], text: "" } });
+    expect(items.every((i) => i.kind === "row")).toBe(true);
+  });
+  it("counts depth", () => {
+    expect([
+      pointDepth(s.points, "a"),
+      pointDepth(s.points, "b"),
+      pointDepth(s.points, "c"),
+    ]).toEqual([1, 2, 3]);
+    expect(pointDepth(s.points, "missing")).toBe(1);
+    expect(MAX_DEPTH).toBe(3);
   });
 });
 

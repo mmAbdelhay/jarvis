@@ -1,9 +1,9 @@
 import { Pressable, StyleSheet, Text, View } from "react-native";
-import { TodoCheck, TodoChips } from "@/components/TodoParts";
+import { checkLabel, TodoCheck, TodoChips } from "@/components/TodoParts";
 import { type Language, t } from "@/lib/i18n";
 import { theme } from "@/lib/theme";
 import type { TodoSnapshotView } from "@/lib/todos-store";
-import { dashboardPoints, rowModel, todosSubtitle } from "@/lib/todos-view";
+import { childrenByParent, dashboardPoints, rowModel, todosSubtitle } from "@/lib/todos-view";
 
 /**
  * Home's TODOS section, next to REVIEWS: the overdue / due-today counts and up
@@ -22,7 +22,8 @@ export function TodosSection(props: {
   const { language, snapshot } = props;
   if (snapshot === undefined || snapshot.unavailable === true) return null;
   const points = dashboardPoints(snapshot);
-  const childrenOf = (id: string) => snapshot.points.filter((p) => p.parentId === id);
+  const byParent = childrenByParent(snapshot.points);
+  const childrenOf = (id: string) => byParent.get(id) ?? [];
   return (
     <View style={styles.section} accessibilityLabel={t(language, "todos.title")}>
       <View style={styles.header}>
@@ -31,7 +32,11 @@ export function TodosSection(props: {
           {todosSubtitle(language, snapshot.counts)}
         </Text>
         <View style={styles.spacer} />
-        <Pressable accessibilityRole="link" onPress={props.onAll}>
+        <Pressable
+          accessibilityRole="link"
+          onPress={props.onAll}
+          hitSlop={{ top: 14, bottom: 14, left: 14, right: 14 }}
+        >
           <Text style={styles.link}>{t(language, "todos.all")}</Text>
         </Pressable>
       </View>
@@ -44,7 +49,7 @@ export function TodosSection(props: {
           <View key={point.id} style={styles.card}>
             <TodoCheck
               done={false}
-              label={t(language, "todos.check")}
+              label={checkLabel(language, false, point.title)}
               onPress={() => props.onCheck(point.id)}
             />
             <Pressable

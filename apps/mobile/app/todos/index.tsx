@@ -1,6 +1,8 @@
 import { useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useMemo, useState } from "react";
 import {
+  ActivityIndicator,
+  FlatList,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -22,10 +24,8 @@ import { useRpcClient } from "@/lib/rpc-context";
 import { theme } from "@/lib/theme";
 import { createTodosStore, type TodosState } from "@/lib/todos-store";
 import {
-  buildSections,
   childrenByParent,
-  filteredList,
-  filterActive,
+  listItems,
   listPills,
   parseSearchQuery,
   rowModel,
@@ -33,6 +33,7 @@ import {
   todosSubtitle,
 } from "@/lib/todos-view";
 import { useLayoutClass } from "@/lib/use-layout-class";
+import { useReconnectReload } from "@/lib/use-reconnect-reload";
 
 const SECTION_COPY = {
   overdue: "todos.section.overdue",
@@ -67,16 +68,23 @@ export default function TodosRoute() {
       return unsubscribe;
     }, [store]),
   );
+  useReconnectReload(() => void store.load());
   const refresh = useCallback(() => {
     setRefreshing(true);
     void store.load().finally(() => setRefreshing(false));
   }, [store]);
   const snapshot = state.snapshot;
   const now = new Date();
-  const filter = { listId, search: parseSearchQuery(query) };
-  const flat = snapshot !== undefined && filterActive(filter);
+  const search = useMemo(() => parseSearchQuery(query), [query]);
+  const list = useMemo(
+    () =>
+      snapshot === undefined
+        ? { items: [], expand: new Set<string>() }
+        : listItems(snapshot, { listId, search }),
+    [snapshot, listId, search],
+  );
   const children = useMemo(() => childrenByParent(snapshot?.points ?? []), [snapshot]);
-  const filtered = snapshot !== undefined && flat ? filteredList(snapshot, filter) : undefined;
+  const byId = useMemo(() => new Map((snapshot?.points ?? []).map((p) => [p.id, p])), [snapshot]);
   const toggle = (id: string) =>
     setExpanded((current) => {
       const next = new Set(current);
@@ -85,17 +93,16 @@ export default function TodosRoute() {
     });
   const check = (id: string, done: boolean) => void store.setDone(id, done);
   const openPoint = (id: string) => router.push({ pathname: "/todos/[id]", params: { id } });
-  const renderRow = (id: string, searchExpand?: ReadonlySet<string>) => {
-    const point = snapshot?.points.find((p) => p.id === id);
+  const renderRow = (id: string, searchExpand: ReadonlySet<string>) => {
+    const point = byId.get(id);
     if (point === undefined) return null;
     const subs = children.get(id) ?? [];
     return (
       <TodoRow
-        key={id}
         language={language}
         row={rowModel(point, subs, now, language)}
         subtasks={subs.map((sub) => rowModel(sub, children.get(sub.id) ?? [], now, language))}
-        expanded={expanded.has(id) || searchExpand?.has(id) === true}
+        expanded={expanded.has(id) || searchExpand.has(id)}
         onToggle={() => toggle(id)}
         onOpen={openPoint}
         onCheck={check}
@@ -103,12 +110,14 @@ export default function TodosRoute() {
     );
   };
   const submitAdd = async () => {
-    if (busy || draft.trim().length === 0) return;
+    const sent = draft.trim();
+    if (busy || sent.length === 0) return;
     setBusy(true);
-    const ok = await store.quickAdd(draft, listId);
+    const ok = await store.quickAdd(sent, listId);
     setBusy(false);
     if (ok) {
-      setDraft("");
+      // Text typed while the save was in flight stays.
+      setDraft((current) => (current.trim() === sent ? "" : current));
       setAdding(false);
     }
   };
@@ -119,6 +128,54 @@ export default function TodosRoute() {
   const title = t(language, "todos.title");
   const unavailable = snapshot?.unavailable === true;
   const errorCode = state.error?.code;
+  const refreshControl = (
+    <RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={theme.colors.accent} />
+  );
+  const header =
+    snapshot === undefined || unavailable ? null : (
+      <View style={styles.header}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.pills}
+          accessibilityLabel={t(language, "todos.lists")}
+          keyboardShouldPersistTaps="handled"
+        >
+          <Pill
+            label={t(language, "todos.all")}
+            on={listId === undefined}
+            onPress={() => setListId(undefined)}
+          />
+          {listPills(snapshot).map((pill) => (
+            <Pill
+              key={pill.id}
+              label={pill.name}
+              on={listId === pill.id}
+              onPress={() => setListId(pill.id)}
+            />
+          ))}
+        </ScrollView>
+        <View style={styles.search}>
+          <Icon name="search" size={16} color={theme.colors.textDim} />
+          <TextInput
+            value={query}
+            onChangeText={setQuery}
+            placeholder={t(language, "todos.searchPlaceholder")}
+            placeholderTextColor={theme.colors.textDim}
+            accessibilityLabel={t(language, "todos.searchLabel")}
+            autoCapitalize="none"
+            autoCorrect={false}
+            style={styles.searchInput}
+          />
+        </View>
+        {errorCode === "loadFailed" && (
+          <Text style={styles.error}>{t(language, "todos.loadFailed")}</Text>
+        )}
+        {errorCode === "updateFailed" && (
+          <Text style={styles.error}>{t(language, "todos.updateFailed")}</Text>
+        )}
+      </View>
+    );
   return (
     <WideShell>
       <WidePanel title={title}>
@@ -136,94 +193,49 @@ export default function TodosRoute() {
               onBack={router.canGoBack() ? router.back : undefined}
             />
           )}
-          <ScrollView
-            contentContainerStyle={[styles.content, { paddingBottom: 96 + insets.bottom }]}
-            keyboardShouldPersistTaps="handled"
-            refreshControl={
-              <RefreshControl
-                refreshing={refreshing}
-                onRefresh={refresh}
-                tintColor={theme.colors.accent}
-              />
-            }
-          >
-            {snapshot === undefined && errorCode === "loadFailed" && (
-              <Text style={styles.error}>{t(language, "todos.loadFailed")}</Text>
-            )}
-            {unavailable && <Text style={styles.empty}>{t(language, "todos.unavailable")}</Text>}
-            {snapshot !== undefined && !unavailable && (
-              <>
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={styles.pills}
-                  accessibilityLabel={t(language, "todos.lists")}
-                >
-                  <Pill
-                    label={t(language, "todos.all")}
-                    on={listId === undefined}
-                    onPress={() => setListId(undefined)}
-                  />
-                  {listPills(snapshot).map((pill) => (
-                    <Pill
-                      key={pill.id}
-                      label={pill.name}
-                      on={listId === pill.id}
-                      onPress={() => setListId(pill.id)}
-                    />
-                  ))}
-                </ScrollView>
-                <View style={styles.search}>
-                  <Icon name="search" size={16} color={theme.colors.textDim} />
-                  <TextInput
-                    value={query}
-                    onChangeText={setQuery}
-                    placeholder={t(language, "todos.searchPlaceholder")}
-                    placeholderTextColor={theme.colors.textDim}
-                    accessibilityLabel={t(language, "todos.searchLabel")}
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    style={styles.searchInput}
-                  />
-                </View>
-                {errorCode === "loadFailed" && (
+          {(snapshot === undefined || unavailable) && (
+            <ScrollView contentContainerStyle={styles.content} refreshControl={refreshControl}>
+              {snapshot === undefined && errorCode === "loadFailed" && (
+                <>
                   <Text style={styles.error}>{t(language, "todos.loadFailed")}</Text>
-                )}
-                {errorCode === "updateFailed" && (
-                  <Text style={styles.error}>{t(language, "todos.updateFailed")}</Text>
-                )}
-                {filtered !== undefined ? (
-                  <View style={styles.group}>
-                    {filtered.points.length === 0 && (
-                      <Text style={styles.empty}>{t(language, "todos.empty")}</Text>
-                    )}
-                    {filtered.points.map((p) => renderRow(p.id, filtered.expand))}
-                  </View>
+                  <Pressable accessibilityRole="button" onPress={refresh} style={styles.retry}>
+                    <Text style={styles.retryText}>{t(language, "todos.retry")}</Text>
+                  </Pressable>
+                </>
+              )}
+              {snapshot === undefined && errorCode !== "loadFailed" && (
+                <ActivityIndicator color={theme.colors.accent} />
+              )}
+              {unavailable && <Text style={styles.empty}>{t(language, "todos.unavailable")}</Text>}
+            </ScrollView>
+          )}
+          {snapshot !== undefined && !unavailable && (
+            <FlatList
+              data={list.items}
+              keyExtractor={(item) => item.key}
+              contentContainerStyle={[styles.content, { paddingBottom: 96 + insets.bottom }]}
+              keyboardShouldPersistTaps="handled"
+              refreshControl={refreshControl}
+              ListHeaderComponent={header}
+              ListEmptyComponent={<Text style={styles.empty}>{t(language, "todos.empty")}</Text>}
+              ItemSeparatorComponent={Gap}
+              renderItem={({ item }) =>
+                item.kind === "label" ? (
+                  <Text style={styles.label}>
+                    {t(language, SECTION_COPY[item.section]).toUpperCase()} · {item.count}
+                  </Text>
                 ) : (
-                  <>
-                    {buildSections(snapshot).length === 0 && (
-                      <Text style={styles.empty}>{t(language, "todos.empty")}</Text>
-                    )}
-                    {buildSections(snapshot).map((section) => (
-                      <View key={section.key} style={styles.group}>
-                        <Text style={styles.label}>
-                          {t(language, SECTION_COPY[section.key]).toUpperCase()} ·{" "}
-                          {section.points.length}
-                        </Text>
-                        {section.points.map((p) => renderRow(p.id))}
-                      </View>
-                    ))}
-                  </>
-                )}
-              </>
-            )}
-          </ScrollView>
+                  renderRow(item.id, list.expand)
+                )
+              }
+            />
+          )}
           {snapshot !== undefined && !unavailable && (
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={t(language, "todos.addButton")}
               onPress={openAdd}
-              style={[styles.fab, { bottom: 20 + insets.bottom }]}
+              style={[styles.fab, { bottom: theme.spacing.lg + insets.bottom }]}
             >
               <Icon name="plus" size={22} color={theme.colors.primaryText} />
             </Pressable>
@@ -245,7 +257,8 @@ export default function TodosRoute() {
               placeholderTextColor={theme.colors.textDim}
               accessibilityLabel={t(language, "todos.addLabel")}
               autoFocus
-              multiline
+              returnKeyType="done"
+              blurOnSubmit
               style={styles.input}
               onSubmitEditing={() => void submitAdd()}
             />
@@ -268,6 +281,10 @@ export default function TodosRoute() {
   );
 }
 
+function Gap() {
+  return <View style={styles.gap} />;
+}
+
 function Pill(props: { label: string; on: boolean; onPress(): void }) {
   return (
     <Pressable
@@ -285,14 +302,28 @@ function Pill(props: { label: string; on: boolean; onPress(): void }) {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: theme.colors.ground },
-  content: { paddingHorizontal: 20, paddingTop: 8, gap: 12 },
+  content: { paddingHorizontal: theme.spacing.gutter, paddingTop: theme.spacing.sm },
+  header: { gap: theme.spacing.sm, paddingBottom: theme.spacing.sm },
+  gap: { height: theme.spacing.sm },
   error: { ...theme.type.body, color: theme.colors.danger },
   empty: { ...theme.type.body, color: theme.colors.textMuted },
-  pills: { gap: 8, paddingVertical: 2 },
-  pill: {
-    minHeight: 36,
+  retry: {
+    alignSelf: "flex-start",
+    minHeight: 44,
     justifyContent: "center",
-    paddingHorizontal: 14,
+    paddingHorizontal: theme.spacing.lg,
+    marginTop: theme.spacing.sm,
+    borderRadius: theme.radius.control,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    backgroundColor: theme.colors.surfaceAlt,
+  },
+  retryText: { ...theme.type.button, color: theme.colors.accentText },
+  pills: { gap: theme.spacing.sm, paddingVertical: 2 },
+  pill: {
+    minHeight: 44,
+    justifyContent: "center",
+    paddingHorizontal: theme.spacing.md,
     borderRadius: theme.radius.pill,
     backgroundColor: theme.colors.surfaceAlt,
   },
@@ -303,7 +334,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
-    paddingHorizontal: 14,
+    paddingHorizontal: theme.spacing.md,
     minHeight: 44,
     borderRadius: theme.radius.lg,
     borderWidth: 1,
@@ -314,15 +345,13 @@ const styles = StyleSheet.create({
     flex: 1,
     color: theme.colors.text,
     ...theme.type.body,
-    fontSize: 15,
     writingDirection: "auto",
     textAlign: "auto",
   },
-  group: { gap: 8 },
   label: { ...theme.type.sectionLabel, color: theme.colors.textMuted, marginTop: 6 },
   fab: {
     position: "absolute",
-    end: 20,
+    end: theme.spacing.lg,
     width: 56,
     height: 56,
     borderRadius: theme.radius.full,
@@ -330,10 +359,9 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     backgroundColor: theme.colors.accent,
   },
-  sheetBody: { gap: 10, paddingBottom: 8 },
+  sheetBody: { gap: 10, paddingBottom: theme.spacing.sm },
   input: {
     minHeight: 46,
-    maxHeight: 140,
     paddingHorizontal: 16,
     paddingVertical: 12,
     borderRadius: theme.radius.lg,
@@ -342,7 +370,6 @@ const styles = StyleSheet.create({
     backgroundColor: theme.colors.surface,
     color: theme.colors.text,
     ...theme.type.body,
-    fontSize: 15,
     writingDirection: "auto",
     textAlign: "auto",
   },

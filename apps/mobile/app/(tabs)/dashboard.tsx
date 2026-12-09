@@ -39,6 +39,7 @@ import { loadScreenMachine } from "@/lib/machine-store-instance";
 import { createReviewsStore, type ReviewListItem, reviewRoute } from "@/lib/reviews-store";
 import { useConnectionStore, useMachineId, useRpcClient } from "@/lib/rpc-context";
 import { createTodosStore, type TodosState } from "@/lib/todos-store";
+import { useReconnectReload } from "@/lib/use-reconnect-reload";
 import { usePhoneUpdateSelect } from "@/lib/phone-update-context";
 import type { PhoneUpdateView } from "@/lib/phone-update-types";
 import { openSession, sessionTarget } from "@/lib/session-nav";
@@ -79,6 +80,7 @@ export default function DashboardScreen() {
   // TODOS next to REVIEWS: the laptop's Today points, live via todos:changed.
   const todosStore = useMemo(() => createTodosStore({ client }), [client]);
   const [todos, setTodos] = useState<TodosState>({});
+  useReconnectReload(() => void todosStore.load());
   // Keep awake: the laptop's stay-awake switch, live via awake:changed.
   const awakeStore = useMemo(() => createAwakeStore({ client }), [client]);
   const [awake, setAwake] = useState<{ status?: AwakeStatus; busy: boolean }>({ busy: false });

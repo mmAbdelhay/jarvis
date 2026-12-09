@@ -82,6 +82,51 @@ export function filteredList(
   return { points, expand: searching ? expand : new Set<string>() };
 }
 
+export type ListItem =
+  | { kind: "label"; key: string; section: TodoSectionKey; count: number }
+  | { kind: "row"; key: string; id: string };
+
+/** The Today screen as one flat, virtualisable list: section labels and rows. */
+export function listItems(
+  snapshot: TodoSnapshotView,
+  filter: TodoFilter,
+): { items: ListItem[]; expand: Set<string> } {
+  if (filterActive(filter)) {
+    const { points, expand } = filteredList(snapshot, filter);
+    return { items: points.map((p) => ({ kind: "row", key: p.id, id: p.id })), expand };
+  }
+  const items: ListItem[] = [];
+  for (const section of buildSections(snapshot)) {
+    items.push({
+      kind: "label",
+      key: `label:${section.key}`,
+      section: section.key,
+      count: section.points.length,
+    });
+    for (const p of section.points) {
+      items.push({ kind: "row", key: `${section.key}:${p.id}`, id: p.id });
+    }
+  }
+  return { items, expand: new Set<string>() };
+}
+
+/** How deep a point sits: a top-level point is 1, its sub-task 2, and so on. */
+export function pointDepth(points: readonly Point[], id: string): number {
+  const byId = new Map(points.map((p) => [p.id, p]));
+  let depth = 1;
+  let cursor = byId.get(id);
+  while (cursor?.parentId !== undefined && depth <= points.length) {
+    const parent = byId.get(cursor.parentId);
+    if (parent === undefined) break;
+    depth++;
+    cursor = parent;
+  }
+  return depth;
+}
+
+/** The desktop draws three levels; no sub-task is added below the third. */
+export const MAX_DEPTH = 3;
+
 export function childrenByParent(points: readonly Point[]): Map<string, Point[]> {
   const out = new Map<string, Point[]>();
   for (const p of points) {

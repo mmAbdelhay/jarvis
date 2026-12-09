@@ -1,9 +1,11 @@
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import {
+  ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
   Pressable,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
@@ -13,7 +15,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ScreenHeader } from "@/components/ScreenHeader";
 import { SegmentTabs } from "@/components/SegmentTabs";
-import { dueChipTone, priorityTone, TodoCheck, TodoChip } from "@/components/TodoParts";
+import { checkLabel, dueChipTone, priorityTone, TodoCheck, TodoChip } from "@/components/TodoParts";
 import { useWidePanelTitle, WidePanel } from "@/components/WidePanel";
 import { WideShell } from "@/components/WideShell";
 import { t } from "@/lib/i18n";
@@ -21,11 +23,13 @@ import { keyboardAvoidingBehavior, keyboardBottomPadding } from "@/lib/keyboard-
 import { useLanguage } from "@/lib/language-context";
 import { useRpcClient } from "@/lib/rpc-context";
 import { theme } from "@/lib/theme";
-import { createTodosStore, type TodosState } from "@/lib/todos-store";
+import { createTodosStore, type PointDetailView, type TodosState } from "@/lib/todos-store";
 import {
   commentTime,
   dueView,
   listName,
+  MAX_DEPTH,
+  pointDepth,
   pointIdFromParam,
   STATUS_ORDER,
   sessionLine,
@@ -33,6 +37,7 @@ import {
 } from "@/lib/todos-view";
 import { useKeyboardHeight } from "@/lib/use-keyboard-height";
 import { useLayoutClass } from "@/lib/use-layout-class";
+import { useReconnectReload } from "@/lib/use-reconnect-reload";
 
 // One point: status, chips, notes, sub-tasks with progress, linked sessions
 // and the thread with a pinned composer. The store's open point is closed
@@ -50,6 +55,18 @@ export default function TodoPointRoute() {
   const [subtask, setSubtask] = useState("");
   const [comment, setComment] = useState("");
   const [busy, setBusy] = useState<"subtask" | "comment" | undefined>(undefined);
+  const [refreshing, setRefreshing] = useState(false);
+  const lastDetail = useRef<PointDetailView | undefined>(undefined);
+  const reload = useCallback(() => {
+    void store.load();
+    if (id !== undefined) void store.openPoint(id);
+  }, [store, id]);
+  const refresh = useCallback(() => {
+    setRefreshing(true);
+    void Promise.all([store.load(), id === undefined ? undefined : store.openPoint(id)]).finally(
+      () => setRefreshing(false),
+    );
+  }, [store, id]);
   useFocusEffect(
     useCallback(() => {
       const unsubscribe = store.subscribe(() => setState({ ...store.state }));
@@ -61,31 +78,55 @@ export default function TodoPointRoute() {
       };
     }, [store, id]),
   );
-  const detail = state.detail?.point.id === id ? state.detail : undefined;
-  const point = detail?.point;
-  const missing = id === undefined || (detail === undefined && state.error?.code === "notFound");
-  const loadFailed = detail === undefined && state.error?.code === "loadFailed";
+  useReconnectReload(reload);
   const errorCode = state.error?.code;
+  const unavailable = state.snapshot?.unavailable === true;
+  // Keep the last detail of this point while a refocus reloads it, so the
+  // screen does not flash empty (closePoint on blur drops the store's copy).
+  const fresh = state.detail?.point.id === id ? state.detail : undefined;
+  if (fresh !== undefined) lastDetail.current = fresh;
+  if (lastDetail.current !== undefined && lastDetail.current.point.id !== id) {
+    lastDetail.current = undefined;
+  }
+  if (errorCode === "notFound") lastDetail.current = undefined;
+  const detail = unavailable ? undefined : (fresh ?? lastDetail.current);
+  const point = detail?.point;
+  const missing =
+    !unavailable && (id === undefined || (detail === undefined && errorCode === "notFound"));
+  const loadFailed = !unavailable && detail === undefined && errorCode === "loadFailed";
+  const loading = !unavailable && detail === undefined && !missing && !loadFailed;
   useWidePanelTitle(point?.title);
   const goBack = () => (router.canGoBack() ? router.back() : router.replace("/todos"));
   const addSubtask = async () => {
-    if (busy !== undefined || point === undefined || subtask.trim().length === 0) return;
+    const sent = subtask.trim();
+    if (busy !== undefined || point === undefined || sent.length === 0) return;
     setBusy("subtask");
-    const ok = await store.addSubtask(point.id, point.listId, subtask);
+    const ok = await store.addSubtask(point.id, point.listId, sent);
     setBusy(undefined);
-    if (ok) setSubtask("");
+    // Text typed while the save was in flight stays.
+    if (ok) setSubtask((current) => (current.trim() === sent ? "" : current));
   };
   const send = async () => {
-    if (busy !== undefined || point === undefined || comment.trim().length === 0) return;
+    const sent = comment.trim();
+    if (busy !== undefined || point === undefined || sent.length === 0) return;
     setBusy("comment");
-    const ok = await store.comment(point.id, comment);
+    const ok = await store.comment(point.id, sent);
     setBusy(undefined);
-    if (ok) setComment("");
+    if (ok) setComment((current) => (current.trim() === sent ? "" : current));
   };
   const now = new Date();
   const progress = subtaskProgress(detail?.children ?? []);
   const due = point === undefined ? undefined : dueView(point.due, now, language);
   const crumb = point === undefined ? "" : listName(state.snapshot, point.listId);
+  const canAddSubtask =
+    point === undefined ||
+    state.snapshot === undefined ||
+    pointDepth(state.snapshot.points, point.id) < MAX_DEPTH;
+  const backButton = (
+    <Pressable accessibilityRole="button" onPress={goBack} style={styles.back}>
+      <Text style={styles.backText}>{t(language, "common.back")}</Text>
+    </Pressable>
+  );
   return (
     <WideShell>
       <WidePanel title={t(language, "todos.title")}>
@@ -97,31 +138,49 @@ export default function TodoPointRoute() {
           behavior={keyboardAvoidingBehavior(Platform.OS)}
         >
           {!wide && (
-            <ScreenHeader
-              title={crumb === "" ? t(language, "todos.title") : crumb}
-              bordered={false}
-              onBack={goBack}
-            />
+            <ScreenHeader title={t(language, "todos.title")} bordered={false} onBack={goBack} />
           )}
-          <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+          <ScrollView
+            contentContainerStyle={styles.content}
+            keyboardShouldPersistTaps="handled"
+            refreshControl={
+              <RefreshControl
+                refreshing={refreshing}
+                onRefresh={refresh}
+                tintColor={theme.colors.accent}
+              />
+            }
+          >
+            {unavailable && (
+              <View style={styles.missing}>
+                <Text style={styles.empty}>{t(language, "todos.unavailable")}</Text>
+                {backButton}
+              </View>
+            )}
             {missing && (
               <View style={styles.missing}>
                 <Text style={styles.empty}>{t(language, "todos.notFound")}</Text>
-                <Pressable accessibilityRole="button" onPress={goBack} style={styles.back}>
-                  <Text style={styles.backText}>{t(language, "common.back")}</Text>
-                </Pressable>
+                {backButton}
               </View>
             )}
             {loadFailed && !missing && (
-              <Text style={styles.error}>{t(language, "todos.loadFailed")}</Text>
+              <View style={styles.missing}>
+                <Text style={styles.error}>{t(language, "todos.loadFailed")}</Text>
+                <Pressable accessibilityRole="button" onPress={refresh} style={styles.back}>
+                  <Text style={styles.backText}>{t(language, "todos.retry")}</Text>
+                </Pressable>
+                {backButton}
+              </View>
             )}
+            {loading && <ActivityIndicator color={theme.colors.accent} />}
             {point !== undefined && detail !== undefined && (
               <>
+                {crumb !== "" && <Text style={styles.crumb}>{crumb}</Text>}
                 <View style={styles.titleRow}>
                   <TodoCheck
                     done={point.status === "done"}
                     size={28}
-                    label={t(language, point.status === "done" ? "todos.uncheck" : "todos.check")}
+                    label={checkLabel(language, point.status === "done", point.title)}
                     onPress={() => void store.setDone(point.id, point.status !== "done")}
                   />
                   <Text style={[styles.title, point.status === "done" && styles.titleDone]}>
@@ -174,10 +233,7 @@ export default function TodoPointRoute() {
                       <TodoCheck
                         done={child.status === "done"}
                         size={20}
-                        label={t(
-                          language,
-                          child.status === "done" ? "todos.uncheck" : "todos.check",
-                        )}
+                        label={checkLabel(language, child.status === "done", child.title)}
                         onPress={() => void store.setDone(child.id, child.status !== "done")}
                       />
                       <Pressable
@@ -201,19 +257,21 @@ export default function TodoPointRoute() {
                       </Pressable>
                     </View>
                   ))}
-                  <TextInput
-                    value={subtask}
-                    onChangeText={(text) => {
-                      setSubtask(text);
-                      if (errorCode === "addFailed") store.clearError();
-                    }}
-                    onSubmitEditing={() => void addSubtask()}
-                    returnKeyType="done"
-                    placeholder={t(language, "todos.subtaskPlaceholder")}
-                    placeholderTextColor={theme.colors.textDim}
-                    accessibilityLabel={t(language, "todos.subtaskLabel")}
-                    style={styles.input}
-                  />
+                  {canAddSubtask && (
+                    <TextInput
+                      value={subtask}
+                      onChangeText={(text) => {
+                        setSubtask(text);
+                        if (errorCode === "addFailed") store.clearError();
+                      }}
+                      onSubmitEditing={() => void addSubtask()}
+                      returnKeyType="done"
+                      placeholder={t(language, "todos.subtaskPlaceholder")}
+                      placeholderTextColor={theme.colors.textDim}
+                      accessibilityLabel={t(language, "todos.subtaskLabel")}
+                      style={styles.input}
+                    />
+                  )}
                   {errorCode === "addFailed" && (
                     <Text style={styles.error}>{t(language, "todos.addFailed")}</Text>
                   )}
@@ -289,7 +347,13 @@ const userText = { writingDirection: "auto", textAlign: "auto" } as const;
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: theme.colors.ground },
-  content: { paddingHorizontal: 20, paddingTop: 8, paddingBottom: 24, gap: 14 },
+  content: {
+    paddingHorizontal: theme.spacing.gutter,
+    paddingTop: theme.spacing.sm,
+    paddingBottom: theme.spacing.lg,
+    gap: theme.spacing.md,
+  },
+  crumb: { ...theme.type.meta, color: theme.colors.textMuted, ...userText },
   empty: { ...theme.type.body, color: theme.colors.textMuted },
   error: { ...theme.type.body, color: theme.colors.danger },
   missing: { gap: 14, alignItems: "flex-start" },

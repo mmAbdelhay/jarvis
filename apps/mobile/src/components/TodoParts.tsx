@@ -23,6 +23,11 @@ const DUE_TONE: Record<DueTone, TodoChipTone> = {
   upcoming: "muted",
 };
 
+/** The check button's accessibility name, with the point's title. */
+export function checkLabel(language: Language, done: boolean, title: string): string {
+  return t(language, done ? "todos.uncheckNamed" : "todos.checkNamed", { title });
+}
+
 export function priorityTone(priority: 1 | 2 | 3): TodoChipTone {
   return PRIORITY_TONE[priority];
 }
@@ -105,7 +110,7 @@ export function TodoRow(props: {
       <View style={styles.rowTop}>
         <TodoCheck
           done={row.done}
-          label={t(language, row.done ? "todos.uncheck" : "todos.check")}
+          label={checkLabel(language, row.done, row.title)}
           onPress={() => props.onCheck(row.id, !row.done)}
         />
         <Pressable
@@ -136,7 +141,7 @@ export function TodoRow(props: {
             <TodoCheck
               done={sub.done}
               size={18}
-              label={t(language, sub.done ? "todos.uncheck" : "todos.check")}
+              label={checkLabel(language, sub.done, sub.title)}
               onPress={() => props.onCheck(sub.id, !sub.done)}
             />
             <Pressable

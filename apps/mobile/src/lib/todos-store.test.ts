@@ -265,6 +265,32 @@ describe("todos store", () => {
     expect(store.state.detail).toBeUndefined();
   });
 
+  it("a failed background load does not replace a mutation error", async () => {
+    const store = createTodosStore({
+      client: fakeClient((channel) =>
+        channel === "todos:quickAdd" ? remote("no") : remote("down"),
+      ),
+    });
+    await store.quickAdd("x");
+    expect(store.state.error?.code).toBe("addFailed");
+    await store.load();
+    expect(store.state.error?.code).toBe("addFailed");
+  });
+
+  it("a successful load clears a stale updateFailed", async () => {
+    let failUpdate = true;
+    const client = fakeClient((channel) => {
+      if (channel === "todos:updatePoint" && failUpdate) return remote("no");
+      return channel === "todos:snapshot" ? ok(snapshot) : ok({ ok: true });
+    });
+    const store = createTodosStore({ client });
+    await store.setDone("a", true);
+    expect(store.state.error?.code).toBe("updateFailed");
+    failUpdate = false;
+    await store.load();
+    expect(store.state.error).toBeUndefined();
+  });
+
   it("clearError clears and notifies", async () => {
     const store = createTodosStore({
       client: fakeClient(() => remote("x")),
