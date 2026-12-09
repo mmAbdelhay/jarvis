@@ -2110,6 +2110,88 @@ export const MESSAGES = {
   navSession: (language: "ar" | "en"): string => (language === "ar" ? "الجلسة" : "Session"),
   navPeople: (language: "ar" | "en"): string => (language === "ar" ? "الأشخاص" : "People"),
   navReviews: (language: "ar" | "en"): string => (language === "ar" ? "المراجعات" : "Reviews"),
+  navTodos: (language: "ar" | "en"): string => (language === "ar" ? "المهام" : "Todos"),
+  todosToday: (language: "ar" | "en"): string => (language === "ar" ? "اليوم" : "Today"),
+  todosUpcoming: (language: "ar" | "en"): string => (language === "ar" ? "القادمة" : "Upcoming"),
+  todosProjects: (language: "ar" | "en"): string => (language === "ar" ? "المشاريع" : "Projects"),
+  todosLists: (language: "ar" | "en"): string => (language === "ar" ? "القوائم" : "Lists"),
+  todosNewList: (language: "ar" | "en"): string =>
+    language === "ar" ? "+ قائمة جديدة" : "+ New list",
+  todosNewListLabel: (language: "ar" | "en"): string =>
+    language === "ar" ? "اسم القائمة الجديدة" : "New list name",
+  todosGroupBy: (language: "ar" | "en"): string => (language === "ar" ? "تجميع حسب" : "Group by"),
+  todosByUrgency: (language: "ar" | "en"): string =>
+    language === "ar" ? "حسب الاستعجال" : "By urgency",
+  todosByProject: (language: "ar" | "en"): string =>
+    language === "ar" ? "حسب المشروع" : "By project",
+  todosQuickAddLabel: (language: "ar" | "en"): string =>
+    language === "ar" ? "إضافة سريعة" : "Quick add",
+  todosQuickAddPlaceholder: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "أضف نقطة…  مثال: «إصلاح تحديث الرمز #Payments !p1 due fri»"
+      : "Add a point…  e.g. “Fix token refresh #Payments !p1 due fri”",
+  todosGroupOverdue: (language: "ar" | "en"): string => (language === "ar" ? "متأخرة" : "Overdue"),
+  todosGroupToday: (language: "ar" | "en"): string =>
+    language === "ar" ? "مستحقة اليوم" : "Due today",
+  todosGroupDoing: (language: "ar" | "en"): string =>
+    language === "ar" ? "قيد التنفيذ" : "In progress",
+  todosGroupBlocked: (language: "ar" | "en"): string => (language === "ar" ? "معطّلة" : "Blocked"),
+  todosGroupOpen: (language: "ar" | "en"): string => (language === "ar" ? "مفتوحة" : "Open"),
+  todosGroupDone: (language: "ar" | "en"): string => (language === "ar" ? "منجزة" : "Done"),
+  todosStatusTodo: (language: "ar" | "en"): string => (language === "ar" ? "للتنفيذ" : "To do"),
+  todosStatusDoing: (language: "ar" | "en"): string =>
+    language === "ar" ? "قيد التنفيذ" : "Doing",
+  todosStatusBlocked: (language: "ar" | "en"): string => (language === "ar" ? "معطّلة" : "Blocked"),
+  todosStatusDone: (language: "ar" | "en"): string => (language === "ar" ? "منجزة" : "Done"),
+  todosPriorityLabel: (language: "ar" | "en"): string =>
+    language === "ar" ? "الأولوية" : "Priority",
+  todosStatusLabel: (language: "ar" | "en"): string => (language === "ar" ? "الحالة" : "Status"),
+  todosDueLabel: (language: "ar" | "en"): string =>
+    language === "ar" ? "تاريخ الاستحقاق" : "Due date",
+  todosDueToday: (language: "ar" | "en"): string => (language === "ar" ? "اليوم" : "Today"),
+  todosDueTomorrow: (language: "ar" | "en"): string => (language === "ar" ? "غدًا" : "Tomorrow"),
+  todosDueYesterday: (language: "ar" | "en"): string => (language === "ar" ? "أمس" : "Yesterday"),
+  todosNoDue: (language: "ar" | "en"): string => (language === "ar" ? "بلا موعد" : "No due date"),
+  todosEmpty: (language: "ar" | "en"): string =>
+    language === "ar" ? "لا شيء هنا بعد." : "Nothing here yet.",
+  todosEmptyDetail: (language: "ar" | "en"): string =>
+    language === "ar" ? "اختر نقطة لعرض تفاصيلها." : "Select a point to see its details.",
+  todosTitleLabel: (language: "ar" | "en"): string => (language === "ar" ? "العنوان" : "Title"),
+  todosNotes: (language: "ar" | "en"): string => (language === "ar" ? "ملاحظات" : "Notes"),
+  todosNotesPlaceholder: (language: "ar" | "en"): string =>
+    language === "ar" ? "أضف ملاحظات…" : "Add notes…",
+  todosSubtasks: (language: "ar" | "en"): string =>
+    language === "ar" ? "المهام الفرعية" : "Sub-tasks",
+  todosAddSubtask: (language: "ar" | "en"): string =>
+    language === "ar" ? "أضف مهمة فرعية…" : "Add a sub-task…",
+  todosLinkedSessions: (language: "ar" | "en"): string =>
+    language === "ar" ? "الجلسات المرتبطة" : "Linked sessions",
+  todosThread: (language: "ar" | "en"): string => (language === "ar" ? "النقاش" : "Thread"),
+  todosCommentPlaceholder: (language: "ar" | "en"): string =>
+    language === "ar" ? "اكتب تعليقًا…" : "Write a comment…",
+  todosSend: (language: "ar" | "en"): string => (language === "ar" ? "إرسال" : "Send"),
+  todosNoComments: (language: "ar" | "en"): string =>
+    language === "ar" ? "لا تعليقات بعد." : "No comments yet.",
+  todosDelete: (language: "ar" | "en"): string => (language === "ar" ? "حذف" : "Delete"),
+  todosConfirmDelete: (language: "ar" | "en"): string =>
+    language === "ar" ? "اضغط مرة أخرى للحذف" : "Click again to delete",
+  todosBack: (language: "ar" | "en"): string =>
+    language === "ar" ? "العودة إلى الأصل" : "Back to parent",
+  todosClose: (language: "ar" | "en"): string => (language === "ar" ? "إغلاق" : "Close"),
+  todosDeleteComment: (language: "ar" | "en"): string =>
+    language === "ar" ? "حذف التعليق" : "Delete comment",
+  todosError: (language: "ar" | "en"): string =>
+    language === "ar" ? "لم تنجح العملية. حاول مجددًا." : "That did not work. Try again.",
+  todosMe: (language: "ar" | "en"): string => (language === "ar" ? "أنت" : "you"),
+  todosStale: (count: number, language: "ar" | "en"): string =>
+    language === "ar" ? `${count} بلا تحديث منذ 7 أيام أو أكثر` : `${count} untouched for 7+ days`,
+  todosSubtitle: (open: number, overdue: number, language: "ar" | "en"): string =>
+    language === "ar" ? `${open} مفتوحة · ${overdue} متأخرة` : `${open} open · ${overdue} overdue`,
+  todosMarkDone: (title: string, done: boolean, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `${done ? "إعادة فتح" : "إنجاز"}: ${title}`
+      : `${done ? "Reopen" : "Mark done"}: ${title}`,
+  todosSubtaskProgress: (done: number, total: number): string => `${done}/${total}`,
   navWorkspace: (language: "ar" | "en"): string =>
     language === "ar" ? "مساحة العمل" : "Workspace",
   navSettings: (language: "ar" | "en"): string => (language === "ar" ? "الإعدادات" : "Settings"),

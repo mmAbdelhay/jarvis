@@ -1,0 +1,735 @@
+import type { Comment, Point, PointStatus, Priority } from "@jarvis/core";
+import type { RendererApi } from "../src/ipc.js";
+import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
+import type { PointDetail, TodoSnapshot } from "../src/todo-service.js";
+import { detectLanguage, formatAgo } from "./format.js";
+
+// The Todos page: a rail of lists on the left, the grouped points in the
+// middle, the selected point on the right. Titles, notes and comments are
+// user text: no innerHTML anywhere in this file, every string goes in through
+// textContent. Grouping and due states come from the snapshot (the renderer
+// cannot import core values); the only date work here is the due label.
+//
+// Every input lives in index.html and is never replaced: a push re-renders
+// the rail, the rows, the sub-task tree and the comment list, and writes a
+// field's value only when that field is not the one being typed in.
+
+export type TodosApi = Pick<
+  RendererApi,
+  | "todosSnapshot"
+  | "todosDetail"
+  | "todosCreateList"
+  | "todosQuickAdd"
+  | "todosAddPoint"
+  | "todosUpdatePoint"
+  | "todosDeletePoint"
+  | "todosAddComment"
+  | "todosDeleteComment"
+  | "onTodosChanged"
+>;
+
+export type TodosView = {
+  /** Re-reads the snapshot (and the open point's detail) and redraws. */
+  refresh(): Promise<void>;
+  /** Shows the point's detail panel. */
+  open(pointId: string): Promise<void>;
+};
+
+type Scope = { kind: "today" } | { kind: "upcoming" } | { kind: "list"; id: string };
+type Group = { key: string; label: string; points: Point[]; tone?: "bad" };
+
+const L = PRIMARY_LANGUAGE;
+/** The sub-task levels the detail panel draws under the open point. */
+const MAX_DEPTH = 3;
+const STATUSES: readonly PointStatus[] = ["todo", "doing", "blocked", "done"];
+const PRIORITIES: readonly Priority[] = [1, 2, 3];
+
+const $ = (id: string): HTMLElement => {
+  const element = document.getElementById(id);
+  if (element === null) throw new Error(`Missing element #${id}`);
+  return element;
+};
+
+function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  className?: string,
+  text?: string,
+): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  if (className !== undefined) node.className = className;
+  if (text !== undefined) setText(node, text);
+  return node;
+}
+
+/** Text and direction together, so an Arabic title reads RTL. */
+function setText(node: HTMLElement, text: string): void {
+  node.dir = detectLanguage(text) === "ar" ? "rtl" : "ltr";
+  node.textContent = text;
+}
+
+function statusLabel(status: PointStatus): string {
+  switch (status) {
+    case "todo":
+      return MESSAGES.todosStatusTodo(L);
+    case "doing":
+      return MESSAGES.todosStatusDoing(L);
+    case "blocked":
+      return MESSAGES.todosStatusBlocked(L);
+    case "done":
+      return MESSAGES.todosStatusDone(L);
+  }
+}
+
+function pad(n: number): string {
+  return String(n).padStart(2, "0");
+}
+
+function dayKey(d: Date): string {
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+/** The local day a `due` falls on: `YYYY-MM-DD`, or a full ISO datetime. */
+function dueDay(due: string): { key: string; time?: string } {
+  if (due.length <= 10) return { key: due };
+  const at = new Date(due);
+  if (Number.isNaN(at.getTime())) return { key: due.slice(0, 10) };
+  return {
+    key: dayKey(at),
+    time: `${pad(at.getHours())}:${pad(at.getMinutes())}`,
+  };
+}
+
+function dayNumber(key: string): number {
+  const [y, m, d] = key.split("-").map(Number);
+  return Math.round(Date.UTC(y ?? 1970, (m ?? 1) - 1, d ?? 1) / 86_400_000);
+}
+
+/** "Today 17:00", "Yesterday", "Mon", "9 Dec": what the row's right edge says. */
+function dueLabel(due: string, now: Date): { text: string; overdue: boolean } {
+  const { key, time } = dueDay(due);
+  const diff = dayNumber(key) - dayNumber(dayKey(now));
+  const at = new Date(dayNumber(key) * 86_400_000);
+  let text: string;
+  if (diff === 0) text = MESSAGES.todosDueToday(L);
+  else if (diff === 1) text = MESSAGES.todosDueTomorrow(L);
+  else if (diff === -1) text = MESSAGES.todosDueYesterday(L);
+  else if (Math.abs(diff) < 7)
+    text = at.toLocaleDateString(L, { weekday: "short", timeZone: "UTC" });
+  else
+    text = at.toLocaleDateString(L, {
+      day: "numeric",
+      month: "short",
+      timeZone: "UTC",
+    });
+  if (time !== undefined && diff === 0) text = time;
+  return { text, overdue: diff < 0 };
+}
+
+function byUrgency(a: Point, b: Point): number {
+  if (a.priority !== b.priority) return a.priority - b.priority;
+  if (a.due !== b.due) return (a.due ?? "9999") < (b.due ?? "9999") ? -1 : 1;
+  return a.createdAt - b.createdAt;
+}
+
+export function initTodos(deps: { api: TodosApi; now?: () => Date }): TodosView {
+  const { api } = deps;
+  const now = deps.now ?? (() => new Date());
+
+  let snap: TodoSnapshot | undefined;
+  let scope: Scope = { kind: "today" };
+  let groupBy: "urgency" | "project" = "urgency";
+  let selectedId: string | null = null;
+  let detail: PointDetail | undefined;
+  let readSeq = 0;
+  let filledFor: string | null = null;
+  let titleBase = "";
+  let notesBase = "";
+  let deleteArmed = false;
+
+  const quick = $("todos-quick") as HTMLInputElement;
+  const newListButton = $("todos-new-list");
+  const newListInput = $("todos-new-list-input") as HTMLInputElement;
+  const priority = $("todos-priority") as HTMLSelectElement;
+  const status = $("todos-status") as HTMLSelectElement;
+  const due = $("todos-due") as HTMLInputElement;
+  const titleInput = $("todos-detail-title") as HTMLInputElement;
+  const notes = $("todos-notes") as HTMLTextAreaElement;
+  const subtaskAdd = $("todos-subtask-add") as HTMLInputElement;
+  const commentBox = $("todos-comment") as HTMLTextAreaElement;
+  const deleteButton = $("todos-detail-delete");
+
+  // ---- static labels ------------------------------------------------------
+  $("todos-group").setAttribute("aria-label", MESSAGES.todosGroupBy(L));
+  $("todos-group-urgency").textContent = MESSAGES.todosByUrgency(L);
+  $("todos-group-project").textContent = MESSAGES.todosByProject(L);
+  quick.placeholder = MESSAGES.todosQuickAddPlaceholder(L);
+  quick.setAttribute("aria-label", MESSAGES.todosQuickAddLabel(L));
+  newListButton.textContent = MESSAGES.todosNewList(L);
+  newListInput.placeholder = MESSAGES.todosNewListLabel(L);
+  newListInput.setAttribute("aria-label", MESSAGES.todosNewListLabel(L));
+  $("todos-detail-empty").textContent = MESSAGES.todosEmptyDetail(L);
+  $("todos-detail-close").textContent = MESSAGES.todosClose(L);
+  deleteButton.textContent = MESSAGES.todosDelete(L);
+  priority.setAttribute("aria-label", MESSAGES.todosPriorityLabel(L));
+  status.setAttribute("aria-label", MESSAGES.todosStatusLabel(L));
+  due.setAttribute("aria-label", MESSAGES.todosDueLabel(L));
+  titleInput.setAttribute("aria-label", MESSAGES.todosTitleLabel(L));
+  $("todos-notes-label").textContent = MESSAGES.todosNotes(L);
+  notes.placeholder = MESSAGES.todosNotesPlaceholder(L);
+  $("todos-subtasks-label").textContent = MESSAGES.todosSubtasks(L);
+  subtaskAdd.placeholder = MESSAGES.todosAddSubtask(L);
+  subtaskAdd.setAttribute("aria-label", MESSAGES.todosAddSubtask(L));
+  $("todos-sessions-label").textContent = MESSAGES.todosLinkedSessions(L);
+  $("todos-thread-label").textContent = MESSAGES.todosThread(L);
+  commentBox.placeholder = MESSAGES.todosCommentPlaceholder(L);
+  commentBox.setAttribute("aria-label", MESSAGES.todosCommentPlaceholder(L));
+  $("todos-comment-send").textContent = MESSAGES.todosSend(L);
+  for (const p of PRIORITIES) priority.append(new Option(`P${p}`, String(p)));
+  for (const s of STATUSES) status.append(new Option(statusLabel(s), s));
+
+  // ---- helpers ------------------------------------------------------------
+  function showError(message: string | null): void {
+    const box = $("todos-error");
+    box.hidden = message === null;
+    box.textContent = message ?? "";
+  }
+
+  /** Runs a bridge call; a failure shows a line instead of an unhandled rejection. */
+  async function run<T>(call: () => Promise<T>): Promise<T | undefined> {
+    try {
+      const result = await call();
+      showError(null);
+      return result;
+    } catch {
+      showError(MESSAGES.todosError(L));
+      return undefined;
+    }
+  }
+
+  function update(id: string, patch: Parameters<TodosApi["todosUpdatePoint"]>[1]): void {
+    void run(() => api.todosUpdatePoint(id, patch));
+  }
+
+  function childrenOf(): Map<string, Point[]> {
+    const map = new Map<string, Point[]>();
+    for (const p of snap?.points ?? []) {
+      if (p.parentId === undefined) continue;
+      const siblings = map.get(p.parentId) ?? [];
+      siblings.push(p);
+      map.set(p.parentId, siblings);
+    }
+    return map;
+  }
+
+  function descendants(id: string, tree: Map<string, Point[]>): Point[] {
+    const out: Point[] = [];
+    for (const child of tree.get(id) ?? []) out.push(child, ...descendants(child.id, tree));
+    return out;
+  }
+
+  function depthOf(point: Point): number {
+    const byId = new Map((snap?.points ?? []).map((p) => [p.id, p]));
+    let depth = 0;
+    let cursor = point;
+    while (cursor.parentId !== undefined && depth < 16) {
+      const parent = byId.get(cursor.parentId);
+      if (parent === undefined) break;
+      cursor = parent;
+      depth += 1;
+    }
+    return depth;
+  }
+
+  function openCount(listId: string): number {
+    return (snap?.points ?? []).filter(
+      (p) => p.listId === listId && p.parentId === undefined && p.status !== "done",
+    ).length;
+  }
+
+  // ---- rail ---------------------------------------------------------------
+  function railItem(label: string, count: number, on: boolean, go: () => void): HTMLElement {
+    const item = el("button", on ? "todos-rail-item todos-rail-item--on" : "todos-rail-item");
+    item.type = "button";
+    if (on) item.setAttribute("aria-current", "page");
+    item.append(
+      el("span", "todos-rail-name", label),
+      el("span", "todos-rail-count mono", String(count)),
+    );
+    item.addEventListener("click", go);
+    return item;
+  }
+
+  function renderRail(): void {
+    const rail = $("todos-rail-items");
+    rail.replaceChildren();
+    if (snap === undefined) return;
+    const today = snap.counts.openToday + snap.counts.overdue;
+    rail.append(
+      railItem(MESSAGES.todosToday(L), today, scope.kind === "today", () =>
+        setScope({ kind: "today" }),
+      ),
+      railItem(MESSAGES.todosUpcoming(L), snap.upcoming.length, scope.kind === "upcoming", () =>
+        setScope({ kind: "upcoming" }),
+      ),
+    );
+    for (const [kind, heading] of [
+      ["project", MESSAGES.todosProjects(L)],
+      ["custom", MESSAGES.todosLists(L)],
+    ] as const) {
+      const lists = snap.lists.filter((l) => l.kind === kind);
+      if (lists.length === 0) continue;
+      rail.append(el("div", "todos-lbl", heading));
+      for (const list of lists) {
+        rail.append(
+          railItem(
+            list.name,
+            openCount(list.id),
+            scope.kind === "list" && scope.id === list.id,
+            () => setScope({ kind: "list", id: list.id }),
+          ),
+        );
+      }
+    }
+  }
+
+  function setScope(next: Scope): void {
+    scope = next;
+    renderRail();
+    renderCentre();
+  }
+
+  // ---- centre -------------------------------------------------------------
+  function buildGroups(): Group[] {
+    if (snap === undefined) return [];
+    if (scope.kind === "upcoming") {
+      return [
+        {
+          key: "upcoming",
+          label: MESSAGES.todosUpcoming(L),
+          points: snap.upcoming,
+        },
+      ];
+    }
+    if (scope.kind === "list") {
+      const id = scope.id;
+      const mine = snap.points.filter((p) => p.listId === id && p.parentId === undefined);
+      return [
+        {
+          key: "open",
+          label: MESSAGES.todosGroupOpen(L),
+          points: mine.filter((p) => p.status !== "done").sort(byUrgency),
+        },
+        {
+          key: "done",
+          label: MESSAGES.todosGroupDone(L),
+          points: mine.filter((p) => p.status === "done").sort(byUrgency),
+        },
+      ];
+    }
+    const t = snap.today;
+    if (groupBy === "urgency") {
+      return [
+        {
+          key: "overdue",
+          label: MESSAGES.todosGroupOverdue(L),
+          points: t.overdue,
+          tone: "bad",
+        },
+        { key: "today", label: MESSAGES.todosGroupToday(L), points: t.today },
+        { key: "doing", label: MESSAGES.todosGroupDoing(L), points: t.doing },
+        {
+          key: "blocked",
+          label: MESSAGES.todosGroupBlocked(L),
+          points: t.blocked,
+        },
+      ];
+    }
+    const seen = new Set<string>();
+    const all = [...t.overdue, ...t.today, ...t.doing, ...t.blocked].filter((p) => {
+      if (seen.has(p.id)) return false;
+      seen.add(p.id);
+      return true;
+    });
+    return snap.lists.map((list) => ({
+      key: list.id,
+      label: list.name,
+      points: all.filter((p) => p.listId === list.id).sort(byUrgency),
+    }));
+  }
+
+  function chip(text: string, className: string): HTMLElement {
+    return el("span", `todos-chip ${className}`, text);
+  }
+
+  function renderRow(point: Point, tree: Map<string, Point[]>): HTMLElement {
+    const done = point.status === "done";
+    const row = el("div", "todos-row");
+    row.dataset.id = point.id;
+    row.tabIndex = 0;
+    row.classList.toggle("todos-row--on", point.id === selectedId);
+    row.classList.toggle("todos-row--done", done);
+
+    const check = el("button", "todos-check");
+    check.type = "button";
+    check.setAttribute("aria-label", MESSAGES.todosMarkDone(point.title, done, L));
+    check.setAttribute("aria-pressed", String(done));
+    check.addEventListener("click", (event) => {
+      event.stopPropagation();
+      update(point.id, { status: done ? "todo" : "done" });
+    });
+
+    row.append(
+      check,
+      chip(`P${point.priority}`, `todos-chip--p${point.priority}`),
+      el("span", "todos-row-title", point.title),
+    );
+    if (point.ticket !== undefined) row.append(chip(point.ticket.key, "todos-chip--ticket"));
+    row.append(chip(statusLabel(point.status), `todos-chip--${point.status}`));
+    if (point.agentAccount !== undefined) {
+      row.append(chip(point.agentAccount.agentId, "todos-chip--account"));
+    }
+    const subs = descendants(point.id, tree);
+    if (subs.length > 0) {
+      const finished = subs.filter((s) => s.status === "done").length;
+      row.append(
+        chip(MESSAGES.todosSubtaskProgress(finished, subs.length), "todos-chip--progress"),
+      );
+    }
+    if (point.due !== undefined) {
+      const label = dueLabel(point.due, now());
+      row.append(
+        el("span", label.overdue && !done ? "todos-due todos-due--bad" : "todos-due", label.text),
+      );
+    }
+    row.addEventListener("click", () => void open(point.id));
+    row.addEventListener("keydown", (event) => {
+      if (event.target === row && event.key === "Enter") void open(point.id);
+    });
+    return row;
+  }
+
+  function renderCentre(): void {
+    const title = $("todos-title");
+    const sub = $("todos-sub");
+    const list = $("todos-list");
+    list.replaceChildren();
+    if (snap === undefined) return;
+
+    if (scope.kind === "today") {
+      title.textContent = MESSAGES.todosToday(L);
+      sub.textContent = MESSAGES.todosSubtitle(snap.counts.openToday, snap.counts.overdue, L);
+    } else if (scope.kind === "upcoming") {
+      title.textContent = MESSAGES.todosUpcoming(L);
+      sub.textContent = "";
+    } else {
+      const id = scope.id;
+      const found = snap.lists.find((l) => l.id === id);
+      if (found === undefined) {
+        scope = { kind: "today" };
+        renderRail();
+        renderCentre();
+        return;
+      }
+      setText(title, found.name);
+      sub.textContent = "";
+    }
+    const toggle = $("todos-group");
+    toggle.hidden = scope.kind !== "today";
+    for (const [id, mode] of [
+      ["todos-group-urgency", "urgency"],
+      ["todos-group-project", "project"],
+    ] as const) {
+      const on = groupBy === mode;
+      $(id).classList.toggle("todos-seg-btn--on", on);
+      $(id).setAttribute("aria-pressed", String(on));
+    }
+
+    const tree = childrenOf();
+    let shown = 0;
+    for (const group of buildGroups()) {
+      if (group.points.length === 0) continue;
+      shown += group.points.length;
+      const section = el("section", "todos-group");
+      const label = el(
+        "div",
+        group.tone === "bad"
+          ? "todos-lbl todos-group-label todos-lbl--bad"
+          : "todos-lbl todos-group-label",
+      );
+      setText(label, `${group.label} · ${group.points.length}`);
+      section.append(label);
+      for (const point of group.points) section.append(renderRow(point, tree));
+      list.append(section);
+    }
+    if (scope.kind === "today" && snap.today.stale.length > 0) {
+      list.append(el("div", "todos-stale", MESSAGES.todosStale(snap.today.stale.length, L)));
+    }
+    if (shown === 0) list.append(el("div", "todos-empty", MESSAGES.todosEmpty(L)));
+  }
+
+  function renderBadge(): void {
+    const badge = document.getElementById("nav-todos-count");
+    if (badge === null || snap === undefined) return;
+    const total = snap.counts.openToday + snap.counts.overdue;
+    badge.hidden = total === 0;
+    badge.textContent = total === 0 ? "" : String(total);
+    // The tile's aria-label is its name; the pill's number joins it there.
+    const tile = badge.closest("button");
+    const label = tile?.querySelector(".nav-label")?.textContent ?? "";
+    if (tile !== null && tile !== undefined && label !== "") {
+      tile.setAttribute("aria-label", total === 0 ? label : `${label} (${total})`);
+    }
+  }
+
+  // ---- detail -------------------------------------------------------------
+  /** Writes a field's value unless the person is typing in it (or it is already right). */
+  function fill(
+    field: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement,
+    value: string,
+    force: boolean,
+  ): void {
+    if (field.value === value) return;
+    if (!force && document.activeElement === field) return;
+    field.value = value;
+  }
+
+  function renderSubtasks(point: Point): void {
+    const box = $("todos-subtasks");
+    box.replaceChildren();
+    const tree = childrenOf();
+    const walk = (parentId: string, level: number): void => {
+      if (level > MAX_DEPTH) return;
+      for (const child of tree.get(parentId) ?? []) {
+        const done = child.status === "done";
+        const row = el("div", done ? "todos-sub todos-sub--done" : "todos-sub");
+        row.style.paddingInlineStart = `${(level - 1) * 18}px`;
+        const check = el("button", "todos-check");
+        check.type = "button";
+        check.setAttribute("aria-label", MESSAGES.todosMarkDone(child.title, done, L));
+        check.setAttribute("aria-pressed", String(done));
+        check.addEventListener("click", () => update(child.id, { status: done ? "todo" : "done" }));
+        const name = el("button", "todos-sub-title", child.title);
+        name.type = "button";
+        name.addEventListener("click", () => void open(child.id));
+        row.append(check, name);
+        box.append(row);
+        walk(child.id, level + 1);
+      }
+    };
+    walk(point.id, 1);
+    subtaskAdd.hidden = depthOf(point) >= MAX_DEPTH;
+  }
+
+  function renderComments(comments: Comment[]): void {
+    const box = $("todos-comments");
+    box.replaceChildren();
+    if (comments.length === 0) box.append(el("div", "todos-empty", MESSAGES.todosNoComments(L)));
+    for (const c of comments) {
+      const item = el("div", "todos-comment");
+      const head = el("div", "todos-comment-head");
+      head.append(
+        el("span", "todos-comment-author", c.author === "me" ? MESSAGES.todosMe(L) : c.author),
+        el("span", "todos-comment-at mono", formatAgo(c.at, now().getTime())),
+      );
+      const remove = el(
+        "button",
+        "todos-link-btn todos-link-btn--bad",
+        MESSAGES.todosDeleteComment(L),
+      );
+      remove.type = "button";
+      remove.addEventListener("click", () => void run(() => api.todosDeleteComment(c.id)));
+      head.append(remove);
+      item.append(head, el("div", "todos-comment-text", c.text));
+      box.append(item);
+    }
+  }
+
+  function renderDetail(): void {
+    const empty = $("todos-detail-empty");
+    const body = $("todos-detail-body");
+    if (detail === undefined) {
+      empty.hidden = false;
+      body.hidden = true;
+      filledFor = null;
+      return;
+    }
+    empty.hidden = true;
+    body.hidden = false;
+    const point = detail.point;
+    const force = filledFor !== point.id;
+    if (force) {
+      filledFor = point.id;
+      deleteArmed = false;
+      deleteButton.textContent = MESSAGES.todosDelete(L);
+    }
+    fill(priority, String(point.priority), force);
+    fill(status, point.status, force);
+    fill(due, point.due === undefined ? "" : dueDay(point.due).key, force);
+    if (force || document.activeElement !== titleInput) {
+      fill(titleInput, point.title, force);
+      titleBase = point.title;
+    }
+    if (force || document.activeElement !== notes) {
+      fill(notes, point.notes ?? "", force);
+      notesBase = point.notes ?? "";
+    }
+    titleInput.dir = detectLanguage(titleInput.value) === "ar" ? "rtl" : "ltr";
+    const parentButton = $("todos-detail-parent");
+    const parentId = point.parentId;
+    parentButton.hidden = parentId === undefined;
+    parentButton.textContent = `← ${MESSAGES.todosBack(L)}`;
+    parentButton.onclick = () => {
+      if (parentId !== undefined) void open(parentId);
+    };
+    renderSubtasks(point);
+    renderComments(detail.comments);
+  }
+
+  // ---- reading ------------------------------------------------------------
+  async function refresh(): Promise<void> {
+    const seq = ++readSeq;
+    const next = await api.todosSnapshot();
+    const nextDetail = selectedId === null ? undefined : await api.todosDetail(selectedId);
+    if (seq !== readSeq) return;
+    snap = next;
+    detail = nextDetail;
+    if (selectedId !== null && detail === undefined) selectedId = null;
+    renderBadge();
+    renderRail();
+    renderCentre();
+    renderDetail();
+  }
+
+  async function open(pointId: string): Promise<void> {
+    selectedId = pointId;
+    await refresh();
+  }
+
+  // ---- events (wired once; the inputs are never replaced) -----------------
+  api.onTodosChanged(() => {
+    void refresh().catch(() => showError(MESSAGES.todosError(L)));
+  });
+
+  $("todos-group-urgency").addEventListener("click", () => {
+    groupBy = "urgency";
+    renderCentre();
+  });
+  $("todos-group-project").addEventListener("click", () => {
+    groupBy = "project";
+    renderCentre();
+  });
+
+  quick.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" || event.isComposing) return;
+    const text = quick.value.trim();
+    if (text === "") return;
+    const listId = scope.kind === "list" ? scope.id : undefined;
+    void run(() => api.todosQuickAdd(text, listId)).then((added) => {
+      if (added !== undefined && quick.value.trim() === text) quick.value = "";
+    });
+  });
+
+  newListButton.addEventListener("click", () => {
+    newListInput.hidden = false;
+    newListInput.focus();
+  });
+  newListInput.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      newListInput.value = "";
+      newListInput.hidden = true;
+      return;
+    }
+    if (event.key !== "Enter" || event.isComposing) return;
+    const name = newListInput.value.trim();
+    if (name === "") return;
+    void run(() => api.todosCreateList(name)).then((created) => {
+      if (created === undefined) return;
+      newListInput.value = "";
+      newListInput.hidden = true;
+      scope = { kind: "list", id: created.id };
+      void refresh().catch(() => showError(MESSAGES.todosError(L)));
+    });
+  });
+
+  priority.addEventListener("change", () => {
+    if (detail !== undefined)
+      update(detail.point.id, { priority: Number(priority.value) as Priority });
+  });
+  status.addEventListener("change", () => {
+    if (detail !== undefined) update(detail.point.id, { status: status.value as PointStatus });
+  });
+  due.addEventListener("change", () => {
+    if (detail !== undefined) update(detail.point.id, { due: due.value === "" ? null : due.value });
+  });
+
+  function saveTitle(): void {
+    if (detail === undefined) return;
+    const next = titleInput.value.trim();
+    if (next === "") {
+      titleInput.value = titleBase;
+      return;
+    }
+    if (next === titleBase) return;
+    titleBase = next;
+    update(detail.point.id, { title: next });
+  }
+  titleInput.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && !event.isComposing) saveTitle();
+  });
+  titleInput.addEventListener("blur", saveTitle);
+
+  notes.addEventListener("blur", () => {
+    if (detail === undefined || notes.value === notesBase) return;
+    notesBase = notes.value;
+    update(detail.point.id, {
+      notes: notes.value.trim() === "" ? null : notes.value,
+    });
+  });
+
+  subtaskAdd.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" || event.isComposing || detail === undefined) return;
+    const text = subtaskAdd.value.trim();
+    if (text === "") return;
+    const { id, listId } = detail.point;
+    void run(() => api.todosAddPoint({ listId, parentId: id, title: text })).then((added) => {
+      if (added !== undefined && subtaskAdd.value.trim() === text) subtaskAdd.value = "";
+    });
+  });
+
+  function sendComment(): void {
+    if (detail === undefined) return;
+    const text = commentBox.value.trim();
+    if (text === "") return;
+    void run(() => api.todosAddComment(detail?.point.id ?? "", text)).then((added) => {
+      if (added !== undefined && commentBox.value.trim() === text) commentBox.value = "";
+    });
+  }
+  $("todos-comment-send").addEventListener("click", sendComment);
+  commentBox.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.isComposing) {
+      event.preventDefault();
+      sendComment();
+    }
+  });
+
+  $("todos-detail-close").addEventListener("click", () => {
+    selectedId = null;
+    detail = undefined;
+    renderCentre();
+    renderDetail();
+  });
+  deleteButton.addEventListener("click", () => {
+    if (detail === undefined) return;
+    if (!deleteArmed) {
+      deleteArmed = true;
+      deleteButton.textContent = MESSAGES.todosConfirmDelete(L);
+      return;
+    }
+    const id = detail.point.id;
+    deleteArmed = false;
+    deleteButton.textContent = MESSAGES.todosDelete(L);
+    void run(() => api.todosDeletePoint(id));
+  });
+
+  return { refresh, open };
+}
