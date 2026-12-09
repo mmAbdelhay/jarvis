@@ -35,6 +35,11 @@ describe("parseQuickAdd", () => {
       title: "ship it !p9 due someday",
     });
   });
+  it("keeps the spacing inside the title as typed", () => {
+    expect(parseQuickAdd("a  b #jarvis", WED).title).toBe("a  b");
+    expect(parseQuickAdd("a  b !p2   c due fri  d", WED).title).toBe("a  b   c  d");
+    expect(parseQuickAdd("#x a  b", WED).title).toBe("a  b");
+  });
   it("leaves a plain title alone", () => {
     expect(parseQuickAdd("  just a title ", WED)).toEqual({ title: "just a title" });
   });

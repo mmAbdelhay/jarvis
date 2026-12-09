@@ -72,6 +72,21 @@ describe("quickAdd with several #words", () => {
   it("keeps every #word when none names a project", () => {
     expect(svc.quickAdd("x #a #b").title).toBe("x #a #b");
   });
+
+  it("matches a #word with trailing punctuation and keeps the punctuation", () => {
+    const a = svc.quickAdd("Fix #jarvis, now");
+    expect(a.listId).toBe(listNamed("jarvis").id);
+    expect(a.title).toBe("Fix, now");
+    const b = svc.quickAdd("see #jarvis.", listNamed("other").id);
+    expect(b.listId).toBe(listNamed("jarvis").id);
+    expect(b.title).toBe("see.");
+  });
+
+  it("keeps the spacing inside the title as typed", () => {
+    const p = svc.quickAdd("a  b #jarvis");
+    expect(p.title).toBe("a  b");
+    expect(svc.quickAdd("a  b #jarvis  c   d !p1").title).toBe("a  b  c   d");
+  });
 });
 
 describe("onChanged", () => {

@@ -6,6 +6,7 @@ import {
   dueState,
   groupToday,
   parseQuickAdd,
+  removeSpans,
   TodoInputError,
   type Comment,
   type Point,
@@ -139,25 +140,29 @@ export function createTodoService(deps: {
     // Archived lists are never matched: a #word naming one stays in the title.
     const projectOf = (word: string) =>
       open.find((l) => l.kind === "project" && l.project?.toLowerCase() === word.toLowerCase());
-    // The first #word naming a project picks the list and leaves the title;
-    // every other #word stays in it, where it was. The parser would take a
-    // #word as its project, so those are hidden from it behind KEEP_HASH.
+    // The first #word naming a project picks the list and leaves the title.
     let list: TodoList | undefined;
-    const words = text
-      .trim()
-      .split(/\s+/)
-      .filter((w) => {
-        if (list === undefined && /^#\S+$/.test(w)) {
-          const found = projectOf(w.slice(1));
-          if (found) {
-            list = found;
-            return false;
-          }
-        }
-        return true;
-      })
-      .map((w) => (w.startsWith("#") ? KEEP_HASH + w.slice(1) : w));
-    const parsed = parseQuickAdd(words.join(" "), now());
+    let rest = text.trim();
+    for (const m of rest.matchAll(/\S+/g)) {
+      if (!m[0].startsWith("#")) continue;
+      // Trailing punctuation is not part of the name: "#jarvis," names jarvis.
+      const word = m[0].replace(/[.,;:!?)]+$/, "");
+      const found = word.length > 1 ? projectOf(word.slice(1)) : undefined;
+      if (!found) continue;
+      list = found;
+      const start = m.index ?? 0;
+      const end = start + m[0].length;
+      const trailing = m[0].slice(word.length);
+      // Only the #word goes. Punctuation after it stays, closed up to the word
+      // before it ("Fix #jarvis, now" -> "Fix, now").
+      rest = trailing
+        ? (rest.slice(0, start).replace(/\s$/, "") + trailing + rest.slice(end)).trim()
+        : removeSpans(rest, [[start, end]]);
+      break;
+    }
+    // Every other #word stays in the title; the parser would take one as its
+    // project, so it is hidden behind KEEP_HASH.
+    const parsed = parseQuickAdd(rest.replace(/(^|\s)#(?=\S)/g, `$1${KEEP_HASH}`), now());
     parsed.title = parsed.title.split(KEEP_HASH).join("#");
     if (list === undefined && listId !== undefined) list = open.find((l) => l.id === listId);
     list ??= open.find((l) => l.kind === "project") ?? open[0];

@@ -31,34 +31,62 @@ function resolveDue(word: string, today: Date): string | undefined {
 }
 
 /**
+ * Removes each [start, end) span from `text` together with one adjacent
+ * space (the one before it, else the one after), so the whitespace inside
+ * the rest of the text is kept as typed. The ends are trimmed.
+ */
+export function removeSpans(text: string, spans: Array<[number, number]>): string {
+  let out = text;
+  for (const [from, to] of [...spans].sort((a, b) => b[0] - a[0])) {
+    let start = from;
+    let end = to;
+    if (start > 0 && /\s/.test(out[start - 1] ?? "")) start--;
+    else if (/\s/.test(out[end] ?? "")) end++;
+    out = out.slice(0, start) + out.slice(end);
+  }
+  return out.trim();
+}
+
+/**
  * Reads quick-add tokens out of a line: `#project`, `!p1`-`!p3`,
  * `due <today|tomorrow|mon..sun|YYYY-MM-DD>` and `@login`. Recognised
- * tokens leave the title, except `@login`, which stays in it for now.
+ * tokens leave the title, except `@login`, which stays in it for now. The
+ * spacing of the rest of the title is kept as typed.
  */
 export function parseQuickAdd(text: string, today: Date): QuickAdd {
-  const words = text.trim().split(/\s+/).filter(Boolean);
-  const kept: string[] = [];
+  const src = text.trim();
+  const tokens = [...src.matchAll(/\S+/g)].map((m) => ({
+    word: m[0],
+    start: m.index ?? 0,
+    end: (m.index ?? 0) + m[0].length,
+  }));
+  const spans: Array<[number, number]> = [];
   const out: QuickAdd = { title: "" };
-  for (let i = 0; i < words.length; i++) {
-    const w = words[i] ?? "";
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i];
+    if (!t) continue;
+    const w = t.word;
     const lower = w.toLowerCase();
     if (/^#\S+$/.test(w) && out.project === undefined) {
       out.project = w.slice(1);
+      spans.push([t.start, t.end]);
     } else if (/^!p[123]$/i.test(w) && out.priority === undefined) {
       out.priority = Number(lower[2]) as Priority;
+      spans.push([t.start, t.end]);
     } else if (/^@\S+$/.test(w) && out.mention === undefined) {
       // Sharing is not built yet: the token stays in the title, so "Bump
       // @types/node" is not rewritten. The mention is still reported.
       out.mention = w.slice(1);
-      kept.push(w);
-    } else if (lower === "due" && out.due === undefined && i + 1 < words.length) {
-      const due = resolveDue((words[i + 1] ?? "").toLowerCase(), today);
-      if (due) {
+    } else if (lower === "due" && out.due === undefined && i + 1 < tokens.length) {
+      const next = tokens[i + 1];
+      const due = next ? resolveDue(next.word.toLowerCase(), today) : undefined;
+      if (due && next) {
         out.due = due;
+        spans.push([t.start, next.end]);
         i++;
-      } else kept.push(w);
-    } else kept.push(w);
+      }
+    }
   }
-  out.title = kept.join(" ");
+  out.title = removeSpans(src, spans);
   return out;
 }
