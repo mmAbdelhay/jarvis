@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { groupToday } from "./today.js";
 import type { Point } from "./types.js";
 
@@ -17,6 +17,30 @@ function pt(id: string, over: Partial<Point> = {}): Point {
     ...over,
   };
 }
+
+const TZ = process.env.TZ;
+afterEach(() => {
+  if (TZ === undefined) delete process.env.TZ;
+  else process.env.TZ = TZ;
+});
+
+describe("groupToday across time zones", () => {
+  // 23:30 on 9 December in Los Angeles is already 10 December in UTC and
+  // Auckland: "today" is the local day wherever the machine is.
+  it.each(["America/Los_Angeles", "UTC", "Pacific/Auckland"])(
+    "uses the local day under TZ=%s",
+    (zone) => {
+      process.env.TZ = zone;
+      const now = new Date(2026, 11, 9, 23, 30);
+      const g = groupToday(
+        [pt("today", { due: "2026-12-09" }), pt("late", { due: "2026-12-08" })],
+        now,
+      );
+      expect(g.today.map((p) => p.id)).toEqual(["today"]);
+      expect(g.overdue.map((p) => p.id)).toEqual(["late"]);
+    },
+  );
+});
 
 describe("groupToday", () => {
   it("puts an overdue doing point only in overdue", () => {
