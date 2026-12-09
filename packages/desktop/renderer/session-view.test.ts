@@ -31,6 +31,8 @@ function layoutDom(): void {
       <div id="session-voice" hidden></div>
       <div id="session-view-state"></div>
       <button id="session-resume" hidden></button>
+      <button id="session-add-todo" hidden></button>
+      <div id="session-todo-menu" hidden></div>
       <div id="session-view-agent"></div>
       <button id="session-back" hidden></button>
       <div id="session-detail" hidden></div>
@@ -67,6 +69,10 @@ type Jarvis = Pick<
   | "resizeSession"
   | "setVoiceTarget"
   | "editSession"
+  | "todosPointsForSession"
+  | "todosSnapshot"
+  | "todosQuickAdd"
+  | "todosLink"
 >;
 
 function stubJarvis(overrides: Partial<Jarvis> = {}): Jarvis {
@@ -86,6 +92,10 @@ function stubJarvis(overrides: Partial<Jarvis> = {}): Jarvis {
     resizeSession: vi.fn(async () => {}),
     setVoiceTarget: vi.fn(async () => {}),
     editSession: vi.fn(async () => ({ ok: true as const, value: null })),
+    todosPointsForSession: vi.fn(async () => []),
+    todosSnapshot: vi.fn(async () => ({ lists: [], points: [] }) as never),
+    todosQuickAdd: vi.fn(async () => ({ id: "p-new", title: "x" }) as never),
+    todosLink: vi.fn(async () => ({}) as never),
     ...overrides,
   };
   (window as unknown as { jarvis: Jarvis }).jarvis = api;
@@ -1553,5 +1563,91 @@ describe("session filters", () => {
     const { openSession } = await import("./session-view.js");
     await openSession(makeSession());
     expect(document.getElementById("session-detail")?.hidden).toBe(false);
+  });
+});
+
+describe("the header's Add to todo menu", () => {
+  const flush = async (): Promise<void> => {
+    for (let i = 0; i < 8; i++) await Promise.resolve();
+  };
+  const menuButtons = (): HTMLElement[] => [
+    ...document.querySelectorAll<HTMLElement>("#session-todo-menu .session-todo-item"),
+  ];
+
+  it("makes a point from the session summary in its project list, then links it", async () => {
+    const jarvis = stubJarvis({
+      todosSnapshot: vi.fn(
+        async () =>
+          ({
+            lists: [
+              { id: "inbox", kind: "inbox", name: "Inbox" },
+              { id: "L-acme", kind: "project", project: "acme", name: "Acme" },
+            ],
+            points: [],
+          }) as never,
+      ),
+    });
+    const { openSession } = await import("./session-view.js");
+    await openSession(makeSession({ summary: "Fix the login bug\nmore detail" }));
+    document.getElementById("session-add-todo")?.click();
+    await flush();
+    const newPoint = menuButtons().find((b) => b.textContent === "New point from this session");
+    newPoint?.click();
+    await flush();
+    expect(jarvis.todosQuickAdd).toHaveBeenCalledWith("Fix the login bug", "L-acme");
+    expect(jarvis.todosLink).toHaveBeenCalledWith({
+      pointId: "p-new",
+      sessionId: "s1",
+      agentId: "claude-acme",
+    });
+  });
+
+  it("lists the points the session is already linked to", async () => {
+    stubJarvis({
+      todosPointsForSession: vi.fn(async () => [{ id: "p1", title: "Ship it" }] as never),
+    });
+    const { openSession } = await import("./session-view.js");
+    await openSession(makeSession());
+    document.getElementById("session-add-todo")?.click();
+    await flush();
+    expect(document.getElementById("session-todo-menu")?.textContent).toContain(
+      "Linked to: Ship it",
+    );
+  });
+
+  it("links to an existing point found by search", async () => {
+    const jarvis = stubJarvis({
+      todosSnapshot: vi.fn(
+        async () =>
+          ({
+            lists: [],
+            points: [
+              { id: "p1", title: "Write docs", status: "todo" },
+              { id: "p2", title: "Fix login", status: "todo" },
+            ],
+          }) as never,
+      ),
+    });
+    const { openSession } = await import("./session-view.js");
+    await openSession(makeSession());
+    document.getElementById("session-add-todo")?.click();
+    await flush();
+    menuButtons()
+      .find((b) => b.textContent === "Link to existing point…")
+      ?.click();
+    await flush();
+    const search = document.querySelector<HTMLInputElement>(".session-todo-search");
+    if (search === null) throw new Error("no search box");
+    search.value = "login";
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    const hits = menuButtons().filter((b) => b.textContent === "Fix login");
+    expect(hits).toHaveLength(1);
+    hits[0]?.click();
+    await flush();
+    expect(jarvis.todosLink).toHaveBeenCalledWith({
+      pointId: "p2",
+      sessionId: "s1",
+      agentId: "claude-acme",
+    });
   });
 });

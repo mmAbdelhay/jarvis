@@ -1,7 +1,7 @@
-import type { Comment, Point, PointStatus, Priority } from "@jarvis/core";
+import type { Comment, Point, PointStatus, Priority, Session } from "@jarvis/core";
 import type { RendererApi } from "../src/ipc.js";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
-import type { PointDetail, TodoSnapshot } from "../src/todo-service.js";
+import type { LinkedSession, PointDetail, TodoSnapshot } from "../src/todo-service.js";
 import { detectLanguage, formatAgo } from "./format.js";
 
 // The Todos page: a rail of lists on the left, the grouped points in the
@@ -25,6 +25,9 @@ export type TodosApi = Pick<
   | "todosDeletePoint"
   | "todosAddComment"
   | "todosDeleteComment"
+  | "todosLink"
+  | "todosUnlink"
+  | "listSessions"
   | "onTodosChanged"
 >;
 
@@ -33,6 +36,8 @@ export type TodosView = {
   refresh(): Promise<void>;
   /** Shows the point's detail panel. */
   open(pointId: string): Promise<void>;
+  /** The registry's agent ids: the "Agent account" choices. */
+  setAgents(agents: string[]): void;
 };
 
 type Scope = { kind: "today" } | { kind: "upcoming" } | { kind: "list"; id: string };
@@ -131,7 +136,25 @@ function byUrgency(a: Point, b: Point): number {
   return a.createdAt - b.createdAt;
 }
 
-export function initTodos(deps: { api: TodosApi; now?: () => Date }): TodosView {
+/** First 4 and last 3 characters: enough to tell two sessions apart. */
+function shortId(id: string): string {
+  return id.length <= 8 ? id : `${id.slice(0, 4)}…${id.slice(-3)}`;
+}
+
+function dotKind(state: LinkedSession["state"]): "running" | "ended" | "missing" {
+  if (state === "missing") return "missing";
+  return state === "done" || state === "dead" ? "ended" : "running";
+}
+
+/** At most this many sessions in the picker, newest first within each group. */
+const PICKER_LIMIT = 40;
+
+export function initTodos(deps: {
+  api: TodosApi;
+  now?: () => Date;
+  /** Opens a session in the Session view (the existing open-session path). */
+  openSession?: (session: Session) => void | Promise<void>;
+}): TodosView {
   const { api } = deps;
   const now = deps.now ?? (() => new Date());
 
@@ -145,12 +168,16 @@ export function initTodos(deps: { api: TodosApi; now?: () => Date }): TodosView 
   let titleBase = "";
   let notesBase = "";
   let deleteArmed = false;
+  let agents: string[] = [];
+  let pickerOpen = false;
+  let pickerSessions: Session[] = [];
 
   const quick = $("todos-quick") as HTMLInputElement;
   const newListButton = $("todos-new-list");
   const newListInput = $("todos-new-list-input") as HTMLInputElement;
   const priority = $("todos-priority") as HTMLSelectElement;
   const status = $("todos-status") as HTMLSelectElement;
+  const account = $("todos-account") as HTMLSelectElement;
   const due = $("todos-due") as HTMLInputElement;
   const titleInput = $("todos-detail-title") as HTMLInputElement;
   const notes = $("todos-notes") as HTMLTextAreaElement;
@@ -172,6 +199,7 @@ export function initTodos(deps: { api: TodosApi; now?: () => Date }): TodosView 
   deleteButton.textContent = MESSAGES.todosDelete(L);
   priority.setAttribute("aria-label", MESSAGES.todosPriorityLabel(L));
   status.setAttribute("aria-label", MESSAGES.todosStatusLabel(L));
+  account.setAttribute("aria-label", MESSAGES.todosAgentAccount(L));
   due.setAttribute("aria-label", MESSAGES.todosDueLabel(L));
   titleInput.setAttribute("aria-label", MESSAGES.todosTitleLabel(L));
   $("todos-notes-label").textContent = MESSAGES.todosNotes(L);
@@ -520,6 +548,119 @@ export function initTodos(deps: { api: TodosApi; now?: () => Date }): TodosView 
     subtaskAdd.hidden = depthOf(point) >= MAX_DEPTH;
   }
 
+  function renderAccount(point: Point): void {
+    const current = point.agentAccount?.agentId ?? "";
+    const ids = current !== "" && !agents.includes(current) ? [...agents, current] : agents;
+    const want = ["", ...ids].join("\n");
+    if (account.dataset["options"] !== want) {
+      account.dataset["options"] = want;
+      account.replaceChildren(new Option(MESSAGES.todosNoAccount(L), ""));
+      for (const id of ids) account.append(new Option(id, id));
+    }
+    account.value = current;
+  }
+
+  function sessionRow(link: LinkedSession): HTMLElement {
+    const kind = dotKind(link.state);
+    const row = el("div", `todos-session todos-session--${kind}`);
+    const dot = el("span", `todos-dot todos-dot--${kind}`);
+    dot.setAttribute(
+      "aria-label",
+      kind === "missing"
+        ? MESSAGES.todosSessionMissing(L)
+        : kind === "ended"
+          ? MESSAGES.todosSessionEnded(L)
+          : MESSAGES.todosSessionRunning(L),
+    );
+    const body = [
+      el("span", "todos-session-agent", link.agentId),
+      el("span", "todos-session-id", shortId(link.sessionId)),
+      el("span", "todos-session-age", formatAgo(link.linkedAt, now().getTime(), L)),
+    ];
+    if (kind === "missing") {
+      const text = el("span", "todos-session-main");
+      text.append(...body);
+      row.append(dot, text);
+    } else {
+      const open = el("button", "todos-session-main");
+      open.type = "button";
+      open.append(...body);
+      if (link.summary !== undefined && link.summary !== "") open.title = link.summary;
+      open.addEventListener("click", () => void openLinked(link.sessionId));
+      row.append(dot, open);
+    }
+    const unlink = el("button", "todos-link-btn todos-link-btn--bad", MESSAGES.todosUnlink(L));
+    unlink.type = "button";
+    unlink.addEventListener("click", () => {
+      void run(() => api.todosUnlink(link.pointId, link.sessionId));
+    });
+    row.append(unlink);
+    return row;
+  }
+
+  async function openLinked(sessionId: string): Promise<void> {
+    const sessions = await run(() => api.listSessions());
+    const found = sessions?.find((s) => s.id === sessionId);
+    if (found === undefined) return;
+    await deps.openSession?.(found);
+  }
+
+  /** Sessions in the point's project first, then the rest; each by recency. */
+  function pickerOrder(sessions: Session[], linked: Set<string>): Session[] {
+    const list = snap?.lists.find((l) => l.id === detail?.point.listId);
+    const project = list?.kind === "project" ? list.project : undefined;
+    const fresh = (a: Session, b: Session): number => b.lastActivityAt - a.lastActivityAt;
+    const open = sessions.filter((s) => !linked.has(s.id));
+    const same = open.filter((s) => project !== undefined && s.project === project).sort(fresh);
+    const rest = open.filter((s) => !same.includes(s)).sort(fresh);
+    return [...same, ...rest].slice(0, PICKER_LIMIT);
+  }
+
+  function renderSessions(): void {
+    const box = $("todos-sessions");
+    box.replaceChildren();
+    if (detail === undefined) return;
+    const linked = detail.sessions;
+    for (const link of linked) box.append(sessionRow(link));
+    const toggle = el("button", "todos-link-btn", MESSAGES.todosLinkSession(L));
+    toggle.type = "button";
+    toggle.addEventListener("click", () => {
+      pickerOpen = !pickerOpen;
+      if (!pickerOpen) {
+        renderSessions();
+        return;
+      }
+      void run(() => api.listSessions()).then((sessions) => {
+        pickerSessions = sessions ?? [];
+        renderSessions();
+      });
+    });
+    box.append(toggle);
+    if (!pickerOpen) return;
+    const point = detail.point;
+    const options = pickerOrder(pickerSessions, new Set(linked.map((l) => l.sessionId)));
+    const picker = el("div", "todos-picker");
+    if (options.length === 0)
+      picker.append(el("div", "todos-empty", MESSAGES.todosNoSessionsToLink(L)));
+    for (const session of options) {
+      const item = el("button", "todos-picker-item");
+      item.type = "button";
+      item.append(
+        el("span", "todos-session-agent", session.agentId),
+        el("span", "todos-session-id", shortId(session.id)),
+        el("span", "todos-session-summary", session.summary),
+      );
+      item.addEventListener("click", () => {
+        pickerOpen = false;
+        void run(() =>
+          api.todosLink({ pointId: point.id, sessionId: session.id, agentId: session.agentId }),
+        ).then(() => renderSessions());
+      });
+      picker.append(item);
+    }
+    box.append(picker);
+  }
+
   function renderComments(comments: Comment[]): void {
     const box = $("todos-comments");
     box.replaceChildren();
@@ -581,7 +722,10 @@ export function initTodos(deps: { api: TodosApi; now?: () => Date }): TodosView 
     parentButton.onclick = () => {
       if (parentId !== undefined) void open(parentId);
     };
+    if (force) pickerOpen = false;
+    renderAccount(point);
     renderSubtasks(point);
+    renderSessions();
     renderComments(detail.comments);
   }
 
@@ -651,6 +795,12 @@ export function initTodos(deps: { api: TodosApi; now?: () => Date }): TodosView 
     });
   });
 
+  account.addEventListener("change", () => {
+    if (detail === undefined) return;
+    update(detail.point.id, {
+      agentAccount: account.value === "" ? null : { agentId: account.value },
+    });
+  });
   priority.addEventListener("change", () => {
     if (detail !== undefined)
       update(detail.point.id, { priority: Number(priority.value) as Priority });
@@ -731,5 +881,12 @@ export function initTodos(deps: { api: TodosApi; now?: () => Date }): TodosView 
     void run(() => api.todosDeletePoint(id));
   });
 
-  return { refresh, open };
+  return {
+    refresh,
+    open,
+    setAgents(next) {
+      agents = [...next].sort();
+      if (detail !== undefined) renderAccount(detail.point);
+    },
+  };
 }

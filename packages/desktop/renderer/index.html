@@ -440,6 +440,7 @@
         <div class="todos-chips">
           <select id="todos-priority" class="todos-select"></select>
           <select id="todos-status" class="todos-select"></select>
+          <select id="todos-account" class="todos-select"></select>
           <input id="todos-due" class="todos-select" type="date" />
         </div>
         <input id="todos-detail-title" class="todos-detail-title" type="text" dir="auto" maxlength="500" autocomplete="off" />
@@ -471,6 +472,10 @@
         <div id="session-view-state" class="mono changes-dim"></div>
         <div class="vrule"></div>
         <div id="session-view-agent" class="mono changes-muted"></div>
+      </div>
+      <div class="session-todo">
+        <button id="session-add-todo" class="workspace-nav" type="button" hidden></button>
+        <div id="session-todo-menu" class="session-todo-menu" hidden></div>
       </div>
       <button id="session-back" class="workspace-nav" type="button" hidden>← Sessions</button>
       <button id="session-resume" class="workspace-nav" type="button" hidden>Resume</button>

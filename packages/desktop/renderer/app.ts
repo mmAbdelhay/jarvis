@@ -655,7 +655,7 @@ function wireNav(): void {
   // counts today's work before the page is opened, then on every push.
   let todos: TodosView | undefined;
   try {
-    todos = initTodos({ api: window.jarvis });
+    todos = initTodos({ api: window.jarvis, openSession });
     void todos.refresh();
   } catch {
     // The Todos page's own markup is absent in this harness.
@@ -750,6 +750,7 @@ function wireNav(): void {
         setBrowserSnapshot(settings.browser);
         setTerminalLinksInternal(settings.browser.openTerminalLinksInternally);
         setKnownAgents(Object.keys(settings.registry.agents));
+        todos?.setAgents(Object.keys(settings.registry.agents));
         setKnownAgentIds(Object.keys(settings.registry.agents));
       })
       .catch(() => undefined);
@@ -766,6 +767,7 @@ function wireNav(): void {
           setBrowserSnapshot(settings.browser);
           setTerminalLinksInternal(settings.browser.openTerminalLinksInternally);
           setKnownAgents(Object.keys(settings.registry.agents));
+          todos?.setAgents(Object.keys(settings.registry.agents));
           setKnownAgentIds(Object.keys(settings.registry.agents));
         })
         .catch(() => undefined);

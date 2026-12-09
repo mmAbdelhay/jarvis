@@ -9743,3 +9743,30 @@ body:not(.platform-darwin) ::-webkit-scrollbar-thumb:hover { background-color: v
 .todos-comment-at { flex: 1 1 auto; }
 .todos-comment-text { min-width: 0; margin-top: var(--s1); font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .todos-send { align-self: flex-end; height: 30px; padding: 0 14px; border: 0; border-radius: 8px; background: var(--accent); color: var(--ground); font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+
+/* Todos: linked sessions, the picker, and the session header's "Add to todo" menu. */
+.todos-session { display: flex; align-items: center; min-width: 0; gap: 10px; padding: 3px 0; }
+.todos-session-main { flex: 1 1 auto; min-width: 0; display: flex; align-items: baseline; gap: 8px; border: 0; background: none; color: var(--text); font: inherit; font-size: 13px; text-align: start; padding: 0; }
+button.todos-session-main { cursor: pointer; }
+button.todos-session-main:hover .todos-session-agent { color: var(--accent-text); }
+.todos-session--missing .todos-session-main { color: var(--text-dim); }
+.todos-session-agent { font-weight: 600; overflow-wrap: anywhere; }
+.todos-session-id { color: var(--text-muted); font-family: var(--font-mono); font-size: 12px; }
+.todos-session-age { margin-inline-start: auto; color: var(--text-muted); font-size: 12px; white-space: nowrap; }
+.todos-session-summary { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-secondary); }
+.todos-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--text-faint); }
+.todos-dot--running { background: var(--good); }
+.todos-dot--ended { background: var(--text-dim); }
+.todos-dot--missing { background: transparent; box-shadow: inset 0 0 0 1.5px var(--bad); }
+.todos-picker { display: flex; flex-direction: column; gap: 2px; max-height: 220px; overflow: auto; padding: 4px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-raised); }
+.todos-picker-item { display: flex; align-items: baseline; gap: 8px; min-width: 0; padding: 5px var(--s2); border: 0; border-radius: 6px; background: none; color: var(--text); font: inherit; font-size: 13px; text-align: start; cursor: pointer; }
+.todos-picker-item:hover { background: var(--accent-quiet); }
+.session-todo { position: relative; flex-shrink: 0; }
+.session-todo-menu { position: absolute; inset-block-start: calc(100% + 6px); inset-inline-end: 0; z-index: 30; width: 300px; max-height: 360px; overflow: auto; padding: 4px; display: flex; flex-direction: column; gap: 2px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-raised); font: 13px/1.4 var(--font-ui); }
+.session-todo-menu[hidden] { display: none; }
+.session-todo-note { padding: var(--s2) 10px; font-size: 12px; color: var(--text-secondary); overflow-wrap: anywhere; }
+.session-todo-item { min-height: 30px; padding: 4px 10px; border: 0; border-radius: 6px; background: none; color: var(--text); font: inherit; text-align: start; cursor: pointer; overflow-wrap: anywhere; }
+.session-todo-item:hover, .session-todo-item:focus-visible { background: var(--accent-quiet); outline: none; }
+.session-todo-search { height: 30px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface-alt); color: var(--text); font: inherit; font-size: 13px; }
+#session-add-todo { width: auto; min-width: 0; padding: 0 10px; height: 28px; flex-shrink: 0; white-space: nowrap; }
+#session-add-todo[hidden] { display: none; }

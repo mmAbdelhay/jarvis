@@ -6,8 +6,8 @@
 // drift apart, then drives the module through a fake of the todos:* bridge.
 import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { Point, TodoList } from "@jarvis/core";
-import type { PointDetail, TodoSnapshot } from "../src/todo-service.js";
+import type { Point, Session, TodoList } from "@jarvis/core";
+import type { LinkedSession, PointDetail, TodoSnapshot } from "../src/todo-service.js";
 import { initTodos, type TodosApi } from "./todos-view.js";
 
 const html = readFileSync("packages/desktop/renderer/index.html", "utf8");
@@ -67,7 +67,20 @@ function snapshot(points: Point[], groups: Partial<TodoSnapshot["today"]> = {}):
   };
 }
 
-function fakeApi(snap: TodoSnapshot, detail?: PointDetail) {
+function session(over: Partial<Session> & { id: string }): Session {
+  return {
+    project: null,
+    projectPath: "/p",
+    agentId: "claude-acme",
+    state: "running",
+    summary: "",
+    startedAt: 1,
+    lastActivityAt: 1,
+    ...over,
+  };
+}
+
+function fakeApi(snap: TodoSnapshot, detail?: PointDetail, sessions: Session[] = []) {
   let push: () => void = () => undefined;
   const api = {
     todosSnapshot: vi.fn(async () => snap),
@@ -88,6 +101,9 @@ function fakeApi(snap: TodoSnapshot, detail?: PointDetail) {
     todosAddComment: vi.fn(),
     todosEditComment: vi.fn(),
     todosDeleteComment: vi.fn(async () => undefined),
+    todosLink: vi.fn(async () => ({})),
+    todosUnlink: vi.fn(async () => undefined),
+    listSessions: vi.fn(async () => sessions),
     onTodosChanged: vi.fn((cb: () => void) => {
       push = cb;
     }),
@@ -99,9 +115,14 @@ async function flush(): Promise<void> {
   for (let i = 0; i < 5; i++) await Promise.resolve();
 }
 
-async function start(snap: TodoSnapshot, detail?: PointDetail) {
-  const fake = fakeApi(snap, detail);
-  const view = initTodos({ api: fake.api, now: () => NOW });
+async function start(
+  snap: TodoSnapshot,
+  detail?: PointDetail,
+  sessions: Session[] = [],
+  openSession?: (s: Session) => void,
+) {
+  const fake = fakeApi(snap, detail, sessions);
+  const view = initTodos({ api: fake.api, now: () => NOW, openSession });
   await view.refresh();
   return { ...fake, view };
 }
@@ -257,5 +278,103 @@ describe("the Todos page", () => {
     await view.refresh();
     expect($("nav-todos-count").hidden).toBe(false);
     expect($("nav-todos-count").textContent).toBe("3");
+  });
+
+  describe("linked sessions and the agent account", () => {
+    const a = point({ id: "a", title: "Parent", due: "2026-12-09" });
+    const link = (over: Partial<LinkedSession> & { sessionId: string }): LinkedSession => ({
+      pointId: "a",
+      agentId: "claude-acme",
+      linkedAt: NOW.getTime() - 3 * 3_600_000,
+      state: "running",
+      ...over,
+    });
+    const detailWith = (sessions: LinkedSession[]): PointDetail => ({
+      point: a,
+      children: [],
+      comments: [],
+      sessions,
+    });
+
+    it("lists same-project sessions first in the picker, then the rest by recency", async () => {
+      const sessions = [
+        session({ id: "onew", project: "x", lastActivityAt: 90 }),
+        session({ id: "mold", project: "jarvis", lastActivityAt: 10 }),
+        session({ id: "oold", project: "x", lastActivityAt: 20 }),
+        session({ id: "mnew", project: "jarvis", lastActivityAt: 50 }),
+      ];
+      const { view } = await start(snapshot([a]), detailWith([]), sessions);
+      await view.open("a");
+      (document.querySelector("#todos-sessions .todos-link-btn") as HTMLElement).click();
+      await flush();
+      const ids = [...document.querySelectorAll("#todos-sessions .todos-picker-item")].map(
+        (n) => n.querySelector(".todos-session-id")?.textContent,
+      );
+      expect(ids).toEqual(["mnew", "mold", "onew", "oold"]);
+    });
+
+    it("links the picked session with its agentId", async () => {
+      const sessions = [session({ id: "s-1234567", agentId: "codex-acme" })];
+      const { api, view } = await start(snapshot([a]), detailWith([]), sessions);
+      await view.open("a");
+      (document.querySelector("#todos-sessions .todos-link-btn") as HTMLElement).click();
+      await flush();
+      (document.querySelector("#todos-sessions .todos-picker-item") as HTMLElement).click();
+      await flush();
+      expect(api.todosLink).toHaveBeenCalledWith({
+        pointId: "a",
+        sessionId: "s-1234567",
+        agentId: "codex-acme",
+      });
+    });
+
+    it("shows a linked row with a short id and opens the session on click", async () => {
+      const open = vi.fn();
+      const live = session({ id: "abcdefghij" });
+      const { view } = await start(
+        snapshot([a]),
+        detailWith([link({ sessionId: "abcdefghij" })]),
+        [live],
+        open,
+      );
+      await view.open("a");
+      const row = document.querySelector("#todos-sessions .todos-session") as HTMLElement;
+      expect(row.querySelector(".todos-session-id")?.textContent).toBe("abcd…hij");
+      expect(row.querySelector(".todos-session-agent")?.textContent).toBe("claude-acme");
+      expect(row.querySelector(".todos-session-age")?.textContent).toBe("3h ago");
+      expect(row.querySelector(".todos-dot--running")).not.toBeNull();
+      (row.querySelector("button.todos-session-main") as HTMLElement).click();
+      await flush();
+      expect(open).toHaveBeenCalledWith(live);
+    });
+
+    it("renders a missing session as text with an unlink button and no open", async () => {
+      const { api, view } = await start(
+        snapshot([a]),
+        detailWith([link({ sessionId: "gone-session", state: "missing" })]),
+      );
+      await view.open("a");
+      const row = document.querySelector("#todos-sessions .todos-session") as HTMLElement;
+      expect(row.querySelector("button.todos-session-main")).toBeNull();
+      expect(row.querySelector(".todos-dot--missing")).not.toBeNull();
+      (row.querySelector(".todos-link-btn--bad") as HTMLElement).click();
+      expect(api.todosUnlink).toHaveBeenCalledWith("a", "gone-session");
+    });
+
+    it("sets and clears the agent account through the select", async () => {
+      const { api, view } = await start(snapshot([a]), detailWith([]));
+      view.setAgents(["claude-acme", "codex-acme"]);
+      await view.open("a");
+      const select = $("todos-account") as HTMLSelectElement;
+      expect([...select.options].map((o) => o.value)).toEqual(["", "claude-acme", "codex-acme"]);
+      select.value = "codex-acme";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+      expect(api.todosUpdatePoint).toHaveBeenCalledWith("a", {
+        agentAccount: { agentId: "codex-acme" },
+      });
+      select.value = "";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+      expect(api.todosUpdatePoint).toHaveBeenCalledWith("a", { agentAccount: null });
+    });
   });
 });

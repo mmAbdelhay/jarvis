@@ -2192,6 +2192,34 @@ export const MESSAGES = {
       ? `${done ? "إعادة فتح" : "إنجاز"}: ${title}`
       : `${done ? "Reopen" : "Mark done"}: ${title}`,
   todosSubtaskProgress: (done: number, total: number): string => `${done}/${total}`,
+  todosLinkSession: (language: "ar" | "en"): string =>
+    language === "ar" ? "ربط جلسة" : "Link a session",
+  todosNoSessionsToLink: (language: "ar" | "en"): string =>
+    language === "ar" ? "لا توجد جلسات للربط." : "No sessions to link.",
+  todosUnlink: (language: "ar" | "en"): string => (language === "ar" ? "فصل" : "Unlink"),
+  todosSessionMissing: (language: "ar" | "en"): string =>
+    language === "ar" ? "الجلسة غير موجودة" : "Session not found",
+  todosSessionRunning: (language: "ar" | "en"): string =>
+    language === "ar" ? "قيد التشغيل" : "Running",
+  todosSessionEnded: (language: "ar" | "en"): string => (language === "ar" ? "انتهت" : "Ended"),
+  todosAgentAccount: (language: "ar" | "en"): string =>
+    language === "ar" ? "حساب الوكيل" : "Agent account",
+  todosNoAccount: (language: "ar" | "en"): string =>
+    language === "ar" ? "بلا حساب" : "No account",
+  todosAddToTodo: (language: "ar" | "en"): string =>
+    language === "ar" ? "أضف إلى المهام" : "Add to todo",
+  todosLinkedTo: (titles: string, language: "ar" | "en"): string =>
+    language === "ar" ? `مرتبطة بـ: ${titles}` : `Linked to: ${titles}`,
+  todosNewFromSession: (language: "ar" | "en"): string =>
+    language === "ar" ? "نقطة جديدة من هذه الجلسة" : "New point from this session",
+  todosLinkExisting: (language: "ar" | "en"): string =>
+    language === "ar" ? "ربط بنقطة موجودة…" : "Link to existing point…",
+  todosSearchPoints: (language: "ar" | "en"): string =>
+    language === "ar" ? "ابحث في النقاط" : "Search points",
+  todosNoMatchingPoints: (language: "ar" | "en"): string =>
+    language === "ar" ? "لا نقاط مطابقة." : "No matching points.",
+  todosSessionPointFallback: (agentId: string, language: "ar" | "en"): string =>
+    language === "ar" ? `جلسة ${agentId}` : `${agentId} session`,
   navWorkspace: (language: "ar" | "en"): string =>
     language === "ar" ? "مساحة العمل" : "Workspace",
   navSettings: (language: "ar" | "en"): string => (language === "ar" ? "الإعدادات" : "Settings"),
