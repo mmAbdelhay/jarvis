@@ -25,11 +25,10 @@ import { useRpcClient } from "@/lib/rpc-context";
 import { theme } from "@/lib/theme";
 import { createTodosStore, type PointDetailView, type TodosState } from "@/lib/todos-store";
 import {
+  canAddSubtask,
   commentTime,
   dueView,
   listName,
-  MAX_DEPTH,
-  pointDepth,
   pointIdFromParam,
   STATUS_ORDER,
   sessionLine,
@@ -118,10 +117,10 @@ export default function TodoPointRoute() {
   const progress = subtaskProgress(detail?.children ?? []);
   const due = point === undefined ? undefined : dueView(point.due, now, language);
   const crumb = point === undefined ? "" : listName(state.snapshot, point.listId);
-  const canAddSubtask =
+  const showSubtaskInput =
     point === undefined ||
     state.snapshot === undefined ||
-    pointDepth(state.snapshot.points, point.id) < MAX_DEPTH;
+    canAddSubtask(state.snapshot.points, point.id);
   const backButton = (
     <Pressable accessibilityRole="button" onPress={goBack} style={styles.back}>
       <Text style={styles.backText}>{t(language, "common.back")}</Text>
@@ -257,7 +256,7 @@ export default function TodoPointRoute() {
                       </Pressable>
                     </View>
                   ))}
-                  {canAddSubtask && (
+                  {showSubtaskInput && (
                     <TextInput
                       value={subtask}
                       onChangeText={(text) => {

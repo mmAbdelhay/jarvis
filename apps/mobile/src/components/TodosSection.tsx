@@ -32,11 +32,7 @@ export function TodosSection(props: {
           {todosSubtitle(language, snapshot.counts)}
         </Text>
         <View style={styles.spacer} />
-        <Pressable
-          accessibilityRole="link"
-          onPress={props.onAll}
-          hitSlop={{ top: 14, bottom: 14, left: 14, right: 14 }}
-        >
+        <Pressable accessibilityRole="link" onPress={props.onAll} hitSlop={14}>
           <Text style={styles.link}>{t(language, "todos.all")}</Text>
         </Pressable>
       </View>

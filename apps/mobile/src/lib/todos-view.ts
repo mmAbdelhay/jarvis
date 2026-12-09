@@ -82,6 +82,11 @@ export function filteredList(
   return { points, expand: searching ? expand : new Set<string>() };
 }
 
+/** True when a connection moves into "open" from any other state. */
+export function becameOpen(previous: string | undefined, next: string): boolean {
+  return next === "open" && previous !== "open";
+}
+
 export type ListItem =
   | { kind: "label"; key: string; section: TodoSectionKey; count: number }
   | { kind: "row"; key: string; id: string };
@@ -110,22 +115,30 @@ export function listItems(
   return { items, expand: new Set<string>() };
 }
 
-/** How deep a point sits: a top-level point is 1, its sub-task 2, and so on. */
+/**
+ * How deep a point sits, as the desktop's depthOf counts it: a top-level point
+ * is 0, its sub-task 1, and so on.
+ */
 export function pointDepth(points: readonly Point[], id: string): number {
   const byId = new Map(points.map((p) => [p.id, p]));
-  let depth = 1;
+  let depth = 0;
   let cursor = byId.get(id);
-  while (cursor?.parentId !== undefined && depth <= points.length) {
+  while (cursor?.parentId !== undefined && depth < 16) {
     const parent = byId.get(cursor.parentId);
     if (parent === undefined) break;
-    depth++;
     cursor = parent;
+    depth += 1;
   }
   return depth;
 }
 
-/** The desktop draws three levels; no sub-task is added below the third. */
+/** The desktop's MAX_DEPTH: its add-sub-task input is hidden at this depth. */
 export const MAX_DEPTH = 3;
+
+/** True where the desktop shows the add-sub-task input (`depthOf < MAX_DEPTH`). */
+export function canAddSubtask(points: readonly Point[], id: string): boolean {
+  return pointDepth(points, id) < MAX_DEPTH;
+}
 
 export function childrenByParent(points: readonly Point[]): Map<string, Point[]> {
   const out = new Map<string, Point[]>();

@@ -216,6 +216,7 @@ export default function TodosRoute() {
               contentContainerStyle={[styles.content, { paddingBottom: 96 + insets.bottom }]}
               keyboardShouldPersistTaps="handled"
               refreshControl={refreshControl}
+              extraData={expanded}
               ListHeaderComponent={header}
               ListEmptyComponent={<Text style={styles.empty}>{t(language, "todos.empty")}</Text>}
               ItemSeparatorComponent={Gap}

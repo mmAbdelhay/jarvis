@@ -2,6 +2,7 @@ import type { Point } from "@jarvis/core";
 import { describe, expect, it } from "vitest";
 import type { TodoSnapshotView } from "./todos-store";
 import {
+  becameOpen,
   buildSections,
   childrenByParent,
   commentTime,
@@ -10,6 +11,7 @@ import {
   filteredList,
   listItems,
   listPills,
+  canAddSubtask,
   MAX_DEPTH,
   pointDepth,
   parseSearchQuery,
@@ -196,9 +198,30 @@ describe("listItems / pointDepth", () => {
       pointDepth(s.points, "a"),
       pointDepth(s.points, "b"),
       pointDepth(s.points, "c"),
-    ]).toEqual([1, 2, 3]);
-    expect(pointDepth(s.points, "missing")).toBe(1);
+    ]).toEqual([0, 1, 2]);
+    expect(pointDepth(s.points, "missing")).toBe(0);
     expect(MAX_DEPTH).toBe(3);
+  });
+  it("matches the desktop: add allowed at depth 0-2, hidden at 3", () => {
+    const d = point("d", { parentId: "c" });
+    const e = point("e", { parentId: "d" });
+    const all = [a, b, c, d, e];
+    expect(["a", "b", "c", "d", "e"].map((id) => canAddSubtask(all, id))).toEqual([
+      true,
+      true,
+      true,
+      false,
+      false,
+    ]);
+  });
+});
+
+describe("becameOpen", () => {
+  it("fires only on a transition into open", () => {
+    expect(becameOpen("reconnecting", "open")).toBe(true);
+    expect(becameOpen(undefined, "open")).toBe(true);
+    expect(becameOpen("open", "open")).toBe(false);
+    expect(becameOpen("open", "closed")).toBe(false);
   });
 });
 
