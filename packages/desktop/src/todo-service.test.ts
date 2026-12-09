@@ -52,6 +52,21 @@ describe("quickAdd", () => {
   });
 });
 
+describe("quickAdd with several #words", () => {
+  it("files by the first #word that names a project, keeping the others in the title", () => {
+    const a = svc.quickAdd("Fix #123 #jarvis");
+    expect(a.listId).toBe(listNamed("jarvis").id);
+    expect(a.title).toBe("Fix #123");
+    const b = svc.quickAdd("#jarvis #payments do it");
+    expect(b.listId).toBe(listNamed("jarvis").id);
+    expect(b.title).toBe("#payments do it");
+  });
+
+  it("keeps every #word when none names a project", () => {
+    expect(svc.quickAdd("x #a #b").title).toBe("x #a #b");
+  });
+});
+
 describe("onChanged", () => {
   it("fires once per mutation and not for reads", () => {
     const cb = vi.fn();

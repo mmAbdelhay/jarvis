@@ -60,8 +60,8 @@ export type TodoService = {
   dispose(): void;
 };
 
-// Stands in for the leading "#" of a word that names no project, so the
-// parser leaves it in the title; swapped back afterwards.
+// Stands in for the leading "#" of a word that is not the chosen project, so
+// the parser leaves it in the title; swapped back afterwards.
 const KEEP_HASH = "\u0000";
 
 export function createTodoService(deps: {
@@ -129,21 +129,30 @@ export function createTodoService(deps: {
   }
 
   function quickAdd(text: string, listId?: string): Point {
-    const open = store.lists().filter((l) => !l.archived);
+    const all = store.lists();
+    const open = all.filter((l) => !l.archived);
     const projectOf = (word: string) =>
-      open.find((l) => l.kind === "project" && l.project?.toLowerCase() === word.toLowerCase());
-    let parsed = parseQuickAdd(text, now());
-    let list = parsed.project !== undefined ? projectOf(parsed.project) : undefined;
-    if (parsed.project !== undefined && list === undefined) {
-      // An unknown #word stays in the title.
-      const word = parsed.project;
-      const kept = text.replace(
-        new RegExp(`(^|\\s)#${escapeRegExp(word)}(?=\\s|$)`),
-        `$1${KEEP_HASH}${word}`,
-      );
-      parsed = parseQuickAdd(kept, now());
-      parsed.title = parsed.title.replace(KEEP_HASH, "#");
-    }
+      all.find((l) => l.kind === "project" && l.project?.toLowerCase() === word.toLowerCase());
+    // The first #word naming a project picks the list and leaves the title;
+    // every other #word stays in it, where it was. The parser would take a
+    // #word as its project, so those are hidden from it behind KEEP_HASH.
+    let list: TodoList | undefined;
+    const words = text
+      .trim()
+      .split(/\s+/)
+      .filter((w) => {
+        if (list === undefined && /^#\S+$/.test(w)) {
+          const found = projectOf(w.slice(1));
+          if (found) {
+            list = found;
+            return false;
+          }
+        }
+        return true;
+      })
+      .map((w) => (w.startsWith("#") ? KEEP_HASH + w.slice(1) : w));
+    const parsed = parseQuickAdd(words.join(" "), now());
+    parsed.title = parsed.title.split(KEEP_HASH).join("#");
     if (list === undefined && listId !== undefined) list = open.find((l) => l.id === listId);
     list ??= open.find((l) => l.kind === "project") ?? open[0];
     if (!list) throw new TodoInputError("no list to add to");
@@ -184,8 +193,4 @@ export function createTodoService(deps: {
       store.close();
     },
   };
-}
-
-function escapeRegExp(s: string): string {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
