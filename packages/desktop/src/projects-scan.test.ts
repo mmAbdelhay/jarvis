@@ -18,7 +18,7 @@ type Tree = {
 
 /** The fixtures are keyed by POSIX paths; scanProjects joins with the host's
  *  separator, so on Windows its paths are turned back into "/" before lookup. */
-const posix = (path: string): string => path.replaceAll("\\", "/");
+const posix = (path: string): string => path.replaceAll("\\", "/").replace(/^[A-Za-z]:/, "");
 
 function onPosixKeys(deps: ScanDeps): ScanDeps {
   return {

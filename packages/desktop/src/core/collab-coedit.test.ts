@@ -1567,8 +1567,10 @@ describe("coedit host: fix round 2", () => {
       code: "ECHANGED",
     });
     symlinkSync(f, join(root, "link.ts"));
+    // Refused either way. Windows has no O_NOFOLLOW, so the open follows the
+    // link and the dev/ino check is what catches it there.
     await expect(nodeCoeditFs.readFile(join(root, "link.ts"), id)).rejects.toMatchObject({
-      code: "ELOOP",
+      code: process.platform === "win32" ? "ECHANGED" : "ELOOP",
     });
     await expect(
       nodeCoeditFs.writeAtomic(f, "no\n", 0o644, { ...id, ino: id.ino + 1 }),

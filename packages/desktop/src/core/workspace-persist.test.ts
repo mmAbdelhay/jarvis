@@ -35,7 +35,8 @@ function memoryFs(initial: Record<string, string> = {}) {
       files.set(to, files.get(from) ?? "");
       files.delete(from);
     },
-    readdir: (dir) => [...files.keys()].filter((p) => dirname(p) === dir).map((p) => basename(p)),
+    readdir: (dir) =>
+      [...files.keys()].filter((p) => dirname(p) === join(dir)).map((p) => basename(p)),
     rm: (path) => {
       files.delete(path);
     },

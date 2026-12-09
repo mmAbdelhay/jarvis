@@ -1191,7 +1191,12 @@ describe("controller (unsynced changes, fix round 4)", () => {
     const [path, bytes] = saved[0] as [string, Uint8Array];
     expect(path).toMatch(/^\/storage\/unsynced-a\.ts-\d+\.txt$/);
     expect(snapshots(new TextDecoder().decode(bytes))).toEqual(["hexllo world"]);
-    expect(h.vs.messages.some((m) => m.level === "warning" && m.text.includes(path))).toBe(true);
+    // The warning names the file by its native path (backslashes on Windows),
+    // while the fake workspace reports it in URI form: match on the file name.
+    const fileName = path.slice(path.lastIndexOf("/") + 1);
+    expect(h.vs.messages.some((m) => m.level === "warning" && m.text.includes(fileName))).toBe(
+      true,
+    );
   });
 
   it("appends later snapshots to the same editor, even one the user typed in", async () => {
