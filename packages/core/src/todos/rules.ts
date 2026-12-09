@@ -46,8 +46,8 @@ export function validateListName(s: unknown): string {
 
 export const MAX_TAGS = 10;
 
-/** A tag word: letters, digits, "_" and "-" in any script, 1-32 long. */
-export const TAG_WORD = /^[\p{L}\p{N}_-]{1,32}$/u;
+/** A tag word: letters, marks, digits, "_" and "-" in any script, 1-32 long, with at least one letter (so "+1" and phone numbers are not tags). */
+export const TAG_WORD = /^(?=[\p{N}\p{M}_-]*\p{L})[\p{L}\p{M}\p{N}_-]{1,32}$/u;
 
 /**
  * Checks a tag list: each item is a valid word (a leading "+" is allowed and
@@ -59,7 +59,7 @@ export function normalizeTags(x: unknown): string[] {
   const out = new Set<string>();
   for (const item of x) {
     if (typeof item !== "string") throw new TodoInputError("a tag must be text");
-    const word = item.startsWith("+") ? item.slice(1) : item;
+    const word = (item.startsWith("+") ? item.slice(1) : item).normalize("NFC");
     if (!TAG_WORD.test(word)) throw new TodoInputError(`invalid tag: ${item}`);
     out.add(word.toLocaleLowerCase("en"));
   }

@@ -841,21 +841,22 @@ function todoPriority(channel: string, value: unknown): 1 | 2 | 3 {
   return value;
 }
 
-/** An optional agent vendor: absent stays absent, anything else must be one
- *  of the three providers. */
 /** A `tags` argument: a list of at most 10 non-empty strings, each short
- *  enough to be a "+word" tag. The store checks each word's characters. */
+ *  enough (in code points) to be a "+word" tag. The store checks each word's
+ *  characters. */
 function todoTags(channel: string, value: unknown): string[] {
   if (
     !Array.isArray(value) ||
     value.length > 10 ||
-    !value.every((t) => typeof t === "string" && t.length >= 1 && t.length <= 33)
+    !value.every((t) => typeof t === "string" && t.length >= 1 && [...t].length <= 33)
   ) {
     throw new Error(`${channel}: invalid tags`);
   }
   return value as string[];
 }
 
+/** An optional agent vendor: absent stays absent, anything else must be one
+ *  of the three providers. */
 function todoVendor(
   channel: string,
   name: string,

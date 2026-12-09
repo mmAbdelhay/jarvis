@@ -59,11 +59,15 @@ export function extractTags(text: string): { title: string; tags: string[] } {
   const spans: Array<[number, number]> = [];
   const found: string[] = [];
   for (const m of src.matchAll(/\S+/g)) {
-    const w = m[0];
-    if (!w.startsWith("+") || !TAG_WORD.test(w.slice(1))) continue;
+    // Trailing punctuation is not part of the tag: "+auth," is the tag auth.
+    const raw = m[0];
+    const w = raw.replace(/[.,;:!?)]+$/, "");
+    if (!w.startsWith("+") || !TAG_WORD.test(w.slice(1).normalize("NFC"))) continue;
     found.push(w);
     const start = m.index ?? 0;
-    spans.push([start, start + w.length]);
+    // Only the +word goes; punctuation after it closes up to the word before
+    // it. At the start of the line there is none, so the punctuation goes too.
+    spans.push([start, start === 0 ? start + raw.length : start + w.length]);
   }
   if (found.length === 0) return { title: src, tags: [] };
   return { title: removeSpans(src, spans), tags: normalizeTags(found) };

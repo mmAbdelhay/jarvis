@@ -121,6 +121,11 @@ describe("todos:updatePoint", () => {
       "todos:updatePoint: invalid tags",
     );
     expect(updatePoint).toHaveBeenCalledTimes(2);
+    // Length counts code points: 32 astral characters (64 UTF-16 units) pass.
+    const astral = "\u{1d400}".repeat(32);
+    desktop(t, "todos:updatePoint", "p1", { tags: [astral] });
+    expect(updatePoint).toHaveBeenCalledTimes(3);
+    expect(bad(["\u{1d400}".repeat(34)])).toThrow("todos:updatePoint: invalid tags");
   });
 
   it("todos:addPoint takes the same tags check", () => {

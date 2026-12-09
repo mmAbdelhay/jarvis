@@ -36,6 +36,9 @@ const queries: PointSearch[] = [
   { tags: ["urgent", "+IOS"] },
   { tags: ["nope"] },
   { text: "apk", tags: ["ios"] },
+  { text: "+" },
+  { text: "c++" },
+  { text: "  " },
 ];
 
 describe("renderer searchPoints", () => {
@@ -45,6 +48,11 @@ describe("renderer searchPoints", () => {
       expect(rendererSearch(points, q)).toEqual(coreSearch(points, q));
     },
   );
+
+  it("has the same body as core's", () => {
+    const body = (f: unknown) => String(f).replace(/\s+/g, "");
+    expect(body(rendererSearch)).toBe(body(coreSearch));
+  });
 
   it("finds a sub-task and opens its ancestors", () => {
     const r = rendererSearch(points, { text: "apk" });

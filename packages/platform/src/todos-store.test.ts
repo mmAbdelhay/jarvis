@@ -273,6 +273,24 @@ describe("todo store tags", () => {
     expect(s.point("p1")).toMatchObject({ title: "Old", tags: [] });
     expect(s.comments("p1")).toHaveLength(1);
     expect(s.updatePoint("p1", { tags: ["a"] }).tags).toEqual(["a"]);
+    expect(count("point_tags")).toBe(1);
+    s.deletePoint("p1");
+    expect(count("point_tags")).toBe(0);
+    s.close();
+    const raw = new DatabaseSync(dbPath);
+    const version = (raw.prepare("PRAGMA user_version").get() as { user_version: number })
+      .user_version;
+    raw.close();
+    expect(version).toBe(2);
+  });
+
+  it("drops a list's tags when the list is deleted", () => {
+    const s = openStore();
+    const l = s.createList("Inbox");
+    s.addPoint({ listId: l.id, title: "x", tags: ["a", "b"] });
+    expect(count("point_tags")).toBe(2);
+    s.deleteList(l.id);
+    expect(count("point_tags")).toBe(0);
   });
 
   it("round-trips tags, sorted, unique and lowercased", () => {

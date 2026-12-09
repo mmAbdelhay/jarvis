@@ -58,6 +58,28 @@ describe("parseQuickAdd tags", () => {
     expect(parseQuickAdd("a + b", WED)).toEqual({ title: "a + b" });
     expect(parseQuickAdd(`x +${"a".repeat(33)}`, WED).tags).toBeUndefined();
   });
+  it("does not take numbers or phone numbers as tags", () => {
+    expect(parseQuickAdd("Vote +1 on PR", WED)).toEqual({ title: "Vote +1 on PR" });
+    expect(parseQuickAdd("Call +201234567890", WED)).toEqual({ title: "Call +201234567890" });
+    expect(parseQuickAdd("a +- b", WED)).toEqual({ title: "a +- b" });
+  });
+  it("takes a tag followed by punctuation and keeps the punctuation", () => {
+    expect(parseQuickAdd("Fix login +auth, now", WED)).toEqual({
+      title: "Fix login, now",
+      tags: ["auth"],
+    });
+    expect(parseQuickAdd("+auth, fix login", WED)).toEqual({
+      title: "fix login",
+      tags: ["auth"],
+    });
+    expect(parseQuickAdd("done +release.", WED)).toEqual({ title: "done.", tags: ["release"] });
+  });
+  it("normalises a tag to NFC", () => {
+    const r = parseQuickAdd("x +عاجِل", WED);
+    expect(r.tags).toEqual(["عاجِل".normalize("NFC")]);
+    expect(r.title).toBe("x");
+    expect(parseQuickAdd("x +é", WED).tags).toEqual(["é"]);
+  });
   it("reads Arabic tags", () => {
     expect(parseQuickAdd("+عاجل مراجعة", WED)).toEqual({ title: "مراجعة", tags: ["عاجل"] });
   });
