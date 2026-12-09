@@ -1664,4 +1664,29 @@ describe("Todos v2, fix round 1", () => {
     expect(meta.children.length).toBe(3);
     expect(meta.querySelector(".todos-session-age")?.textContent).toBe("ended 2h ago");
   });
+
+  it("shows the pushed tags once the save resolved, and the next add builds on them", async () => {
+    const p = point({ id: "a", due: "2026-12-09" });
+    const detail: PointDetail = { point: p, children: [], comments: [], sessions: [] };
+    const { api, view, fire } = await start(snapshot([p], { today: [p] }), detail);
+    await view.open("a");
+    const input = $("todos-tag-input") as HTMLInputElement;
+    const add = (tag: string): void => {
+      click($("todos-tag-add"));
+      input.value = tag;
+      key(input, "Enter");
+    };
+    add("alpha");
+    await flush();
+    // Another device changed the tags: the push wins over the stale local set.
+    detail.point = { ...p, tags: ["zeta"] };
+    fire();
+    await flush();
+    const names = [...document.querySelectorAll("#todos-point-tags .todos-tag-name")].map(
+      (n) => n.textContent,
+    );
+    expect(names).toEqual(["+zeta"]);
+    add("beta");
+    expect(api.todosUpdatePoint).toHaveBeenLastCalledWith("a", { tags: ["zeta", "beta"] });
+  });
 });

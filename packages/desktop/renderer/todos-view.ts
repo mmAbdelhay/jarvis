@@ -944,12 +944,22 @@ export function initTodos(deps: {
   const tagsOf = (point: Point): string[] =>
     pendingTags?.id === point.id ? pendingTags.tags : point.tags;
 
+  /** Tag saves still in flight, by point: the pending set stands until the last one lands. */
+  const tagSaves = new Map<string, number>();
+
   function saveTags(id: string, tags: string[]): void {
-    const mine = { id, tags };
-    pendingTags = mine;
-    void run(() => api.todosUpdatePoint(id, { tags })).then((saved) => {
-      // A failed save gives the set back to what the point says.
-      if (saved === undefined && pendingTags === mine) {
+    pendingTags = { id, tags };
+    tagSaves.set(id, (tagSaves.get(id) ?? 0) + 1);
+    void run(() => api.todosUpdatePoint(id, { tags })).then(() => {
+      const left = (tagSaves.get(id) ?? 1) - 1;
+      if (left > 0) {
+        tagSaves.set(id, left);
+        return;
+      }
+      tagSaves.delete(id);
+      // The last save is done, worked or not: what the point says (the next
+      // push, or the one this save caused) wins over the local set.
+      if (pendingTags?.id === id) {
         pendingTags = undefined;
         if (detail !== undefined) renderPointTags(detail.point);
       }
