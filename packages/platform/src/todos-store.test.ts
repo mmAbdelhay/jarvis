@@ -102,6 +102,84 @@ describe("todo store", () => {
     expect(s.point(child.id)?.parentId).toBe(root.id);
   });
 
+  it("detaches a sub-task moved on its own, and its own children follow it", () => {
+    const s = openStore();
+    const a = s.createList("A");
+    const b = s.createList("B");
+    const root = s.addPoint({ listId: a.id, title: "root" });
+    const child = s.addPoint({ listId: a.id, parentId: root.id, title: "child" });
+    const grand = s.addPoint({ listId: a.id, parentId: child.id, title: "grand" });
+    s.updatePoint(child.id, { listId: b.id });
+    expect(s.point(child.id)?.listId).toBe(b.id);
+    expect(s.point(child.id)?.parentId).toBeUndefined();
+    expect(s.point(grand.id)?.listId).toBe(b.id);
+    expect(s.point(grand.id)?.parentId).toBe(child.id);
+    expect(s.point(root.id)?.listId).toBe(a.id);
+  });
+
+  it("refuses to move a point into an archived list", () => {
+    const s = openStore();
+    s.ensureProjectLists(["A", "B"]);
+    const live = s.createList("L");
+    const p = s.addPoint({ listId: live.id, title: "t" });
+    s.ensureProjectLists(["A"]);
+    const archived = s.lists().find((l) => l.project === "B");
+    expect(() => s.updatePoint(p.id, { listId: archived?.id })).toThrow(/archived/);
+    expect(s.point(p.id)?.listId).toBe(live.id);
+  });
+
+  it("throws a TodoInputError for unknown ids", () => {
+    const s = openStore();
+    s.createList("L");
+    expect(() => s.updatePoint("nope", { title: "x" })).toThrow(/no such point/);
+    expect(() => s.addPoint({ listId: "nope", title: "x" })).toThrow(/no such list/);
+    expect(() => s.addComment("nope", "me", "x")).toThrow(/no such point/);
+    expect(() => s.editComment("nope", "x")).toThrow(/no such comment/);
+    expect(() => s.renameList("nope", "x")).toThrow(/no such list/);
+    expect(() => s.deleteList("nope")).toThrow(/no such list/);
+    expect(s.point("nope")).toBeUndefined();
+    expect(s.lists()).toHaveLength(1);
+  });
+
+  it("renames a list and validates the name", () => {
+    const s = openStore();
+    const list = s.createList("Old");
+    expect(s.renameList(list.id, "  New ").name).toBe("New");
+    expect(() => s.renameList(list.id, "   ")).toThrow();
+    expect(() => s.renameList(list.id, "x".repeat(81))).toThrow();
+    expect(s.lists()[0]?.name).toBe("New");
+  });
+
+  it("deleting a custom list deletes its points", () => {
+    const s = openStore();
+    const list = s.createList("L");
+    const p = s.addPoint({ listId: list.id, title: "t" });
+    s.addComment(p.id, "me", "c");
+    s.deleteList(list.id);
+    expect(count("points")).toBe(0);
+    expect(count("comments")).toBe(0);
+  });
+
+  it("validates remindAt and keeps doneAt when a done point is set done again", () => {
+    const s = openStore();
+    const list = s.createList("L");
+    const p = s.addPoint({ listId: list.id, title: "t" });
+    expect(() => s.updatePoint(p.id, { remindAt: Number.NaN })).toThrow(/remindAt/);
+    expect(s.updatePoint(p.id, { remindAt: 5000 }).remindAt).toBe(5000);
+    expect(s.updatePoint(p.id, { remindAt: undefined }).remindAt).toBeUndefined();
+    const done = s.updatePoint(p.id, { status: "done" });
+    const again = s.updatePoint(p.id, { status: "done" });
+    expect(again.doneAt).toBe(done.doneAt);
+  });
+
+  it("unlinking a link that does not exist is a silent no-op", () => {
+    const s = openStore();
+    const list = s.createList("L");
+    const p = s.addPoint({ listId: list.id, title: "t" });
+    expect(() => s.unlink(p.id, "never")).not.toThrow();
+    expect(s.links(p.id)).toEqual([]);
+  });
+
   it("caps nesting at 8 levels", () => {
     const s = openStore();
     const list = s.createList("L");

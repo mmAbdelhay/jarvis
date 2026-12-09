@@ -404,7 +404,9 @@ export function createTodoStore(
         run(`UPDATE points SET ${sets.join(", ")} WHERE id = ?`, ...vals, id);
 
         if ("listId" in patch && patch.listId !== undefined && patch.listId !== cur.listId) {
-          listRow(patch.listId);
+          if (listRow(patch.listId).archived === 1) {
+            throw new TodoInputError("cannot move a point into an archived list");
+          }
           // The whole sub-tree follows. A sub-task moved on its own has left
           // its parent behind, so it becomes a root of the new list.
           if (cur.parentId !== null) run("UPDATE points SET parentId = NULL WHERE id = ?", id);
