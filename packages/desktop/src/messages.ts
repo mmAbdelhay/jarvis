@@ -2110,6 +2110,205 @@ export const MESSAGES = {
   navSession: (language: "ar" | "en"): string => (language === "ar" ? "الجلسة" : "Session"),
   navPeople: (language: "ar" | "en"): string => (language === "ar" ? "الأشخاص" : "People"),
   navReviews: (language: "ar" | "en"): string => (language === "ar" ? "المراجعات" : "Reviews"),
+  navTodos: (language: "ar" | "en"): string => (language === "ar" ? "المهام" : "Todos"),
+  todosToday: (language: "ar" | "en"): string => (language === "ar" ? "اليوم" : "Today"),
+  todosUpcoming: (language: "ar" | "en"): string => (language === "ar" ? "القادمة" : "Upcoming"),
+  todosProjects: (language: "ar" | "en"): string => (language === "ar" ? "المشاريع" : "Projects"),
+  todosArchived: (language: "ar" | "en"): string => (language === "ar" ? "المؤرشفة" : "Archived"),
+  todosArchivedListLabel: (name: string, language: "ar" | "en"): string =>
+    language === "ar" ? `${name} (مؤرشفة)` : `${name} (archived)`,
+  todosLists: (language: "ar" | "en"): string => (language === "ar" ? "القوائم" : "Lists"),
+  todosNewList: (language: "ar" | "en"): string =>
+    language === "ar" ? "+ قائمة جديدة" : "+ New list",
+  todosNewListLabel: (language: "ar" | "en"): string =>
+    language === "ar" ? "اسم القائمة الجديدة" : "New list name",
+  todosGroupBy: (language: "ar" | "en"): string => (language === "ar" ? "تجميع حسب" : "Group by"),
+  todosByUrgency: (language: "ar" | "en"): string =>
+    language === "ar" ? "حسب الاستعجال" : "By urgency",
+  todosByProject: (language: "ar" | "en"): string =>
+    language === "ar" ? "حسب المشروع" : "By project",
+  todosQuickAddLabel: (language: "ar" | "en"): string =>
+    language === "ar" ? "إضافة سريعة" : "Quick add",
+  todosQuickAddPlaceholder: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "أضف نقطة…  مثال: «إصلاح تحديث الرمز #Payments !p1 due fri»"
+      : "Add a point…  e.g. “Fix token refresh #Payments !p1 due fri”",
+  todosGroupOverdue: (language: "ar" | "en"): string => (language === "ar" ? "متأخرة" : "Overdue"),
+  todosGroupToday: (language: "ar" | "en"): string =>
+    language === "ar" ? "مستحقة اليوم" : "Due today",
+  todosGroupDoing: (language: "ar" | "en"): string =>
+    language === "ar" ? "قيد التنفيذ" : "In progress",
+  todosGroupBlocked: (language: "ar" | "en"): string => (language === "ar" ? "معطّلة" : "Blocked"),
+  todosGroupOpen: (language: "ar" | "en"): string => (language === "ar" ? "مفتوحة" : "Open"),
+  todosGroupDone: (language: "ar" | "en"): string => (language === "ar" ? "منجزة" : "Done"),
+  todosStatusTodo: (language: "ar" | "en"): string => (language === "ar" ? "للتنفيذ" : "To do"),
+  todosStatusDoing: (language: "ar" | "en"): string =>
+    language === "ar" ? "قيد التنفيذ" : "Doing",
+  todosStatusBlocked: (language: "ar" | "en"): string => (language === "ar" ? "معطّلة" : "Blocked"),
+  todosStatusDone: (language: "ar" | "en"): string => (language === "ar" ? "منجزة" : "Done"),
+  todosPriorityLabel: (language: "ar" | "en"): string =>
+    language === "ar" ? "الأولوية" : "Priority",
+  todosStatusLabel: (language: "ar" | "en"): string => (language === "ar" ? "الحالة" : "Status"),
+  todosDueLabel: (language: "ar" | "en"): string =>
+    language === "ar" ? "تاريخ الاستحقاق" : "Due date",
+  todosDueToday: (language: "ar" | "en"): string => (language === "ar" ? "اليوم" : "Today"),
+  todosDueTomorrow: (language: "ar" | "en"): string => (language === "ar" ? "غدًا" : "Tomorrow"),
+  todosDueYesterday: (language: "ar" | "en"): string => (language === "ar" ? "أمس" : "Yesterday"),
+  todosEmpty: (language: "ar" | "en"): string =>
+    language === "ar" ? "لا شيء هنا بعد." : "Nothing here yet.",
+  todosEmptyDetail: (language: "ar" | "en"): string =>
+    language === "ar" ? "اختر نقطة لعرض تفاصيلها." : "Select a point to see its details.",
+  todosTitleLabel: (language: "ar" | "en"): string => (language === "ar" ? "العنوان" : "Title"),
+  todosNotes: (language: "ar" | "en"): string => (language === "ar" ? "ملاحظات" : "Notes"),
+  todosNotesPlaceholder: (language: "ar" | "en"): string =>
+    language === "ar" ? "أضف ملاحظات…" : "Add notes…",
+  todosSubtasks: (language: "ar" | "en"): string =>
+    language === "ar" ? "المهام الفرعية" : "Sub-tasks",
+  todosAddSubtask: (language: "ar" | "en"): string =>
+    language === "ar" ? "أضف مهمة فرعية…" : "Add a sub-task…",
+  todosLinkedSessions: (language: "ar" | "en"): string =>
+    language === "ar" ? "الجلسات المرتبطة" : "Linked sessions",
+  todosThread: (language: "ar" | "en"): string => (language === "ar" ? "النقاش" : "Thread"),
+  todosCommentPlaceholder: (language: "ar" | "en"): string =>
+    language === "ar" ? "اكتب تعليقًا…" : "Write a comment…",
+  todosSend: (language: "ar" | "en"): string => (language === "ar" ? "إرسال" : "Send"),
+  todosNoComments: (language: "ar" | "en"): string =>
+    language === "ar" ? "لا تعليقات بعد." : "No comments yet.",
+  todosDelete: (language: "ar" | "en"): string => (language === "ar" ? "حذف" : "Delete"),
+  todosConfirmDelete: (language: "ar" | "en"): string =>
+    language === "ar" ? "اضغط مرة أخرى للحذف" : "Click again to delete",
+  todosBack: (language: "ar" | "en"): string =>
+    language === "ar" ? "العودة إلى الأصل" : "Back to parent",
+  todosClose: (language: "ar" | "en"): string => (language === "ar" ? "إغلاق" : "Close"),
+  todosDeleteComment: (language: "ar" | "en"): string =>
+    language === "ar" ? "حذف التعليق" : "Delete comment",
+  todosError: (language: "ar" | "en"): string =>
+    language === "ar" ? "لم تنجح العملية. حاول مجددًا." : "That did not work. Try again.",
+  todosMe: (language: "ar" | "en"): string => (language === "ar" ? "أنت" : "you"),
+  todosStale: (count: number, language: "ar" | "en"): string =>
+    language === "ar" ? `${count} بلا تحديث منذ 7 أيام أو أكثر` : `${count} untouched for 7+ days`,
+  todosSubtitle: (open: number, overdue: number, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `${open} مستحقة اليوم · ${overdue} متأخرة`
+      : `${open} due today · ${overdue} overdue`,
+  todosMarkDone: (title: string, done: boolean, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `${done ? "إعادة فتح" : "إنجاز"}: ${title}`
+      : `${done ? "Reopen" : "Mark done"}: ${title}`,
+  todosSubtaskProgress: (done: number, total: number): string => `${done}/${total}`,
+  todosLinkSession: (language: "ar" | "en"): string =>
+    language === "ar" ? "ربط جلسة" : "Link a session",
+  todosNoSessionsToLink: (language: "ar" | "en"): string =>
+    language === "ar" ? "لا توجد جلسات للربط." : "No sessions to link.",
+  todosUnlink: (language: "ar" | "en"): string => (language === "ar" ? "فصل" : "Unlink"),
+  todosSessionMissing: (language: "ar" | "en"): string =>
+    language === "ar" ? "الجلسة غير موجودة" : "Session not found",
+  todosSessionRunning: (language: "ar" | "en"): string =>
+    language === "ar" ? "قيد التشغيل" : "Running",
+  todosSessionEnded: (language: "ar" | "en"): string => (language === "ar" ? "انتهت" : "Ended"),
+  todosAgentAccount: (language: "ar" | "en"): string =>
+    language === "ar" ? "حساب الوكيل" : "Agent account",
+  todosNoAccount: (language: "ar" | "en"): string =>
+    language === "ar" ? "بلا حساب" : "No account",
+  todosAddToTodo: (language: "ar" | "en"): string =>
+    language === "ar" ? "أضف إلى المهام" : "Add to todo",
+  todosLinkedTo: (titles: string, language: "ar" | "en"): string =>
+    language === "ar" ? `مرتبطة بـ: ${titles}` : `Linked to: ${titles}`,
+  todosNewFromSession: (language: "ar" | "en"): string =>
+    language === "ar" ? "نقطة جديدة من هذه الجلسة" : "New point from this session",
+  todosLinkExisting: (language: "ar" | "en"): string =>
+    language === "ar" ? "ربط بنقطة موجودة…" : "Link to existing point…",
+  todosSearchPoints: (language: "ar" | "en"): string =>
+    language === "ar" ? "ابحث في النقاط" : "Search points",
+  todosNoMatchingPoints: (language: "ar" | "en"): string =>
+    language === "ar" ? "لا نقاط مطابقة." : "No matching points.",
+  todosUnavailable: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "المهام غير متاحة: تعذّر فتح قاعدة بياناتها."
+      : "Todos unavailable: its database could not be opened.",
+  todosRenameList: (language: "ar" | "en"): string =>
+    language === "ar" ? "إعادة تسمية القائمة" : "Rename list",
+  todosRenameListLabel: (language: "ar" | "en"): string =>
+    language === "ar" ? "اسم القائمة" : "List name",
+  todosDeleteList: (language: "ar" | "en"): string =>
+    language === "ar" ? "حذف القائمة" : "Delete list",
+  todosConfirmDeleteList: (name: string, count: number, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `حذف القائمة "${name}" و${count} نقطة فيها؟`
+      : `Delete the list "${name}" and its ${count} ${count === 1 ? "point" : "points"}?`,
+  todosConfirmYesDelete: (language: "ar" | "en"): string =>
+    language === "ar" ? "نعم، احذف" : "Yes, delete",
+  todosCancel: (language: "ar" | "en"): string => (language === "ar" ? "إلغاء" : "Cancel"),
+  todosEditComment: (language: "ar" | "en"): string =>
+    language === "ar" ? "تعديل التعليق" : "Edit comment",
+  todosSaveComment: (language: "ar" | "en"): string => (language === "ar" ? "حفظ" : "Save"),
+  todosEditCommentLabel: (language: "ar" | "en"): string =>
+    language === "ar" ? "نص التعليق" : "Comment text",
+  todosConfirmDeleteComment: (language: "ar" | "en"): string =>
+    language === "ar" ? "حذف هذا التعليق؟" : "Delete this comment?",
+  todosSearchSessions: (language: "ar" | "en"): string =>
+    language === "ar" ? "ابحث في الجلسات" : "Search sessions",
+  todosNoMatchingSessions: (language: "ar" | "en"): string =>
+    language === "ar" ? "لا جلسات مطابقة." : "No matching sessions.",
+  todosSessionPointFallback: (agentId: string, language: "ar" | "en"): string =>
+    language === "ar" ? `جلسة ${agentId}` : `${agentId} session`,
+  // Todos v2: tags, search, expandable rows, resizable detail.
+  todosPriorityName: (priority: 1 | 2 | 3, language: "ar" | "en"): string =>
+    priority === 1
+      ? language === "ar"
+        ? "عالية"
+        : "High"
+      : priority === 2
+        ? language === "ar"
+          ? "متوسطة"
+          : "Medium"
+        : language === "ar"
+          ? "منخفضة"
+          : "Low",
+  todosPoint: (language: "ar" | "en"): string => (language === "ar" ? "نقطة" : "Point"),
+  todosWiden: (language: "ar" | "en"): string =>
+    language === "ar" ? "توسيع اللوحة" : "Widen the panel",
+  todosRestoreWidth: (language: "ar" | "en"): string =>
+    language === "ar" ? "استعادة العرض" : "Restore the width",
+  todosResizeLabel: (language: "ar" | "en"): string =>
+    language === "ar" ? "تغيير عرض لوحة التفاصيل" : "Resize the detail panel",
+  todosShowSubtasks: (language: "ar" | "en"): string =>
+    language === "ar" ? "عرض المهام الفرعية" : "Show sub-tasks",
+  todosHideSubtasks: (language: "ar" | "en"): string =>
+    language === "ar" ? "إخفاء المهام الفرعية" : "Hide sub-tasks",
+  todosTags: (language: "ar" | "en"): string => (language === "ar" ? "الوسوم" : "Tags"),
+  todosAddTag: (language: "ar" | "en"): string => (language === "ar" ? "+ إضافة" : "+ add"),
+  todosAddTagLabel: (language: "ar" | "en"): string =>
+    language === "ar" ? "أضف وسمًا" : "Add a tag",
+  todosRemoveTag: (tag: string, language: "ar" | "en"): string =>
+    language === "ar" ? `إزالة الوسم ${tag}` : `Remove the tag ${tag}`,
+  todosBadTag: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "الوسم كلمة واحدة: حروف وأرقام و - أو _ (حتى 32)، وفيه حرف."
+      : "A tag is one word: letters, numbers, - or _ (up to 32), with a letter in it.",
+  todosTooManyTags: (language: "ar" | "en"): string =>
+    language === "ar" ? "الحد الأقصى 10 وسوم." : "At most 10 tags.",
+  todosSubtasksOf: (done: number, total: number, language: "ar" | "en"): string =>
+    language === "ar" ? `${done} من ${total}` : `${done} of ${total}`,
+  todosLinkShort: (language: "ar" | "en"): string => (language === "ar" ? "+ ربط" : "+ Link"),
+  todosSearchScope: (language: "ar" | "en"): string =>
+    language === "ar" ? "نطاق البحث" : "Search scope",
+  todosScopeList: (language: "ar" | "en"): string =>
+    language === "ar" ? "هذه القائمة" : "This list",
+  todosScopeAll: (language: "ar" | "en"): string =>
+    language === "ar" ? "كل القوائم" : "All lists",
+  todosMatches: (count: number, language: "ar" | "en"): string =>
+    language === "ar" ? `${count} نتيجة` : count === 1 ? "1 match" : `${count} matches`,
+  todosFilterOn: (tag: string, on: boolean, language: "ar" | "en"): string =>
+    language === "ar"
+      ? on
+        ? `إزالة تصفية الوسم ${tag}`
+        : `تصفية بالوسم ${tag}`
+      : on
+        ? `Remove the ${tag} tag filter`
+        : `Filter by the ${tag} tag`,
+  todosAddSubtaskHint: (language: "ar" | "en"): string =>
+    language === "ar" ? "أضف مهمة فرعية… (+وسم)" : "Add a sub-task… (+tag works too)",
   navWorkspace: (language: "ar" | "en"): string =>
     language === "ar" ? "مساحة العمل" : "Workspace",
   navSettings: (language: "ar" | "en"): string => (language === "ar" ? "الإعدادات" : "Settings"),

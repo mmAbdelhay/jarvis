@@ -38,7 +38,10 @@ describe("design tokens", () => {
     // constant screen size) and each employee's --ow-shirt/skin/hair.
     // code.ts writes --ac-mk on each reply list (its marker column's width).
     // agent-chat.ts writes --ac-term-top on a pane (where its Term panel starts).
+    // todos-view.ts writes --todos-detail-w on the Todos page (the detail
+    // panel's width; its use carries a 420px fallback).
     const setAtRuntime = new Set([
+      "--todos-detail-w",
       "--ac-mk",
       "--ac-term-top",
       "--tab-color",

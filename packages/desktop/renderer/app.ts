@@ -20,6 +20,7 @@ import {
 } from "./changes.js";
 import { currentView, onViewChange, setMachineShown, showView, syncHostedView } from "./views.js";
 import { initReviews, listTerminalPanes, type ReviewsView } from "./reviews-view.js";
+import { initTodos, type TodosView } from "./todos-view.js";
 import {
   focusTerminalPane,
   initWorkspace,
@@ -650,6 +651,28 @@ function wireNav(): void {
     showView("reviews");
     void reviews?.open(prKey);
   });
+  // The Todos page: guarded like Reviews. It reads once now so the nav badge
+  // counts today's work before the page is opened, then on every push.
+  let todos: TodosView | undefined;
+  try {
+    todos = initTodos({ api: window.jarvis, openSession });
+    void todos.refresh();
+  } catch {
+    // The Todos page's own markup is absent in this harness.
+  }
+  document.getElementById("nav-todos")?.addEventListener("click", () => {
+    releaseVoice();
+    showView("todos");
+    void todos?.refresh();
+  });
+  // The detail is the point's id; other views (a session's linked todos) open it.
+  window.addEventListener("jarvis:open-todos", (event) => {
+    const pointId = (event as CustomEvent<unknown>).detail;
+    if (typeof pointId !== "string") return;
+    releaseVoice();
+    showView("todos");
+    void todos?.open(pointId);
+  });
   document.getElementById("nav-workspace")?.addEventListener("click", () => {
     releaseVoice();
     showView("workspace");
@@ -727,6 +750,7 @@ function wireNav(): void {
         setBrowserSnapshot(settings.browser);
         setTerminalLinksInternal(settings.browser.openTerminalLinksInternally);
         setKnownAgents(Object.keys(settings.registry.agents));
+        todos?.setAgents(Object.keys(settings.registry.agents));
         setKnownAgentIds(Object.keys(settings.registry.agents));
       })
       .catch(() => undefined);
@@ -743,6 +767,7 @@ function wireNav(): void {
           setBrowserSnapshot(settings.browser);
           setTerminalLinksInternal(settings.browser.openTerminalLinksInternally);
           setKnownAgents(Object.keys(settings.registry.agents));
+          todos?.setAgents(Object.keys(settings.registry.agents));
           setKnownAgentIds(Object.keys(settings.registry.agents));
         })
         .catch(() => undefined);

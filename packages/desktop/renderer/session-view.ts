@@ -1199,6 +1199,194 @@ function renderHeader(session: Session): void {
   const empty = $("session-empty");
   if (empty !== null) empty.hidden = true;
   renderResume(session);
+  renderAddToTodo(session);
+}
+
+/** The session the "Add to todo" menu acts on: the one in the header. */
+let todoSession: Session | undefined;
+
+function todoItem(text: string, onClick: () => void): HTMLButtonElement {
+  const item = document.createElement("button");
+  item.type = "button";
+  item.className = "session-todo-item";
+  item.textContent = text;
+  item.dir = detectLanguage(text) === "ar" ? "rtl" : "ltr";
+  item.addEventListener("click", onClick);
+  return item;
+}
+
+/**
+ * The header's "Add to todo" action: a small menu with the points this
+ * session is already linked to, a new point made from its summary, and a
+ * search over existing points. Every title and summary goes in through
+ * textContent.
+ */
+function renderAddToTodo(session: Session): void {
+  const button = $("session-add-todo");
+  const menu = $("session-todo-menu");
+  if (button === null || menu === null) return;
+  if (todoSession?.id !== session.id) menu.hidden = true;
+  todoSession = session;
+  button.hidden = false;
+  button.textContent = MESSAGES.todosAddToTodo(PRIMARY_LANGUAGE);
+  button.onclick = () => {
+    if (!menu.hidden) {
+      menu.hidden = true;
+      return;
+    }
+    menu.hidden = false;
+    void drawTodoMenu(menu, session);
+  };
+  // Escape is heard on the menu and its button only, never on the document.
+  const onKey = (event: KeyboardEvent): void => {
+    if (event.key !== "Escape" || menu.hidden) return;
+    event.stopPropagation();
+    menu.hidden = true;
+    button.focus();
+  };
+  menu.onkeydown = onKey;
+  button.onkeydown = onKey;
+  wireTodoMenuOutsideClick();
+}
+
+let todoOutsideClickWired = false;
+
+/** A click anywhere but the button and the menu closes the menu. */
+function wireTodoMenuOutsideClick(): void {
+  if (todoOutsideClickWired) return;
+  todoOutsideClickWired = true;
+  document.addEventListener("click", (event) => {
+    const menu = $("session-todo-menu");
+    const button = $("session-add-todo");
+    if (menu === null || menu.hidden) return;
+    const target = event.target;
+    if (target instanceof Node && (menu.contains(target) || button?.contains(target))) return;
+    menu.hidden = true;
+  });
+}
+
+async function drawTodoMenu(menu: HTMLElement, session: Session): Promise<void> {
+  const L = PRIMARY_LANGUAGE;
+  let linked: { id: string; title: string }[] = [];
+  try {
+    linked = await window.jarvis.todosPointsForSession(session.id);
+  } catch {
+    // The menu still offers the two ways to link.
+  }
+  if (menu.hidden || todoSession?.id !== session.id) return;
+  const close = (): void => {
+    menu.hidden = true;
+  };
+  // A failed call keeps the menu open and says so in it.
+  const fail = (): void => {
+    menu.querySelector(".session-todo-error")?.remove();
+    const line = document.createElement("div");
+    line.className = "session-todo-note session-todo-error";
+    line.setAttribute("role", "alert");
+    line.textContent = MESSAGES.todosError(L);
+    menu.append(line);
+  };
+  const link = async (pointId: string): Promise<void> => {
+    try {
+      await window.jarvis.todosLink({ pointId, sessionId: session.id, agentId: session.agentId });
+      close();
+    } catch {
+      fail();
+    }
+  };
+  const nodes: HTMLElement[] = [];
+  if (linked.length > 0) {
+    const note = document.createElement("div");
+    note.className = "session-todo-note";
+    note.textContent = MESSAGES.todosLinkedTo(linked.map((p) => p.title).join(", "), L);
+    nodes.push(note);
+    for (const point of linked) {
+      nodes.push(
+        todoItem(point.title, () => {
+          close();
+          window.dispatchEvent(new CustomEvent("jarvis:open-todos", { detail: point.id }));
+        }),
+      );
+    }
+  }
+  nodes.push(
+    todoItem(MESSAGES.todosNewFromSession(L), () => {
+      void (async () => {
+        try {
+          const snapshot = await window.jarvis.todosSnapshot();
+          const list =
+            snapshot.lists.find(
+              (l) =>
+                l.kind === "project" && session.project !== null && l.project === session.project,
+            ) ??
+            snapshot.lists.find((l) => l.kind === "project") ??
+            snapshot.lists[0];
+          if (list === undefined) throw new Error("no list");
+          const firstLine = session.summary.trim().split("\n")[0]?.trim() ?? "";
+          // The summary is the title as written: quick-add tokens in it
+          // (#word, !p1, due fri) must not be read as instructions.
+          const title =
+            firstLine === ""
+              ? MESSAGES.todosSessionPointFallback(session.agentId, L)
+              : firstLine.slice(0, 500);
+          const added = await window.jarvis.todosAddPoint({ listId: list.id, title });
+          // The point is worked by the agent that ran this session.
+          // If that fails the point still gets linked (a retry would make a
+          // duplicate); the error line then says the account was not set.
+          let accountFailed = false;
+          try {
+            await window.jarvis.todosUpdatePoint(added.id, {
+              agentAccount: { agentId: session.agentId },
+            });
+          } catch {
+            accountFailed = true;
+          }
+          await link(added.id);
+          if (accountFailed) {
+            menu.hidden = false;
+            fail();
+          }
+        } catch {
+          fail();
+        }
+      })();
+    }),
+  );
+  const existing = todoItem(MESSAGES.todosLinkExisting(L), () => {
+    existing.hidden = true;
+    const search = document.createElement("input");
+    search.type = "search";
+    search.className = "session-todo-search";
+    search.placeholder = MESSAGES.todosSearchPoints(L);
+    search.setAttribute("aria-label", MESSAGES.todosSearchPoints(L));
+    const results = document.createElement("div");
+    results.className = "session-todo-results";
+    menu.append(search, results);
+    search.focus();
+    void window.jarvis
+      .todosSnapshot()
+      .then((snapshot) => {
+        const draw = (): void => {
+          const needle = search.value.trim().toLowerCase();
+          const found = snapshot.points
+            .filter((p) => p.status !== "done" && p.title.toLowerCase().includes(needle))
+            .slice(0, 8);
+          if (found.length === 0) {
+            const none = document.createElement("div");
+            none.className = "session-todo-note";
+            none.textContent = MESSAGES.todosNoMatchingPoints(L);
+            results.replaceChildren(none);
+            return;
+          }
+          results.replaceChildren(...found.map((p) => todoItem(p.title, () => void link(p.id))));
+        };
+        search.addEventListener("input", draw);
+        draw();
+      })
+      .catch(fail);
+  });
+  nodes.push(existing);
+  menu.replaceChildren(...nodes);
 }
 
 /**

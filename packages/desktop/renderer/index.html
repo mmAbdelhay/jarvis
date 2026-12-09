@@ -33,6 +33,7 @@
       <button id="nav-people" class="nav-btn nav-tile" type="button" aria-label="People" title="People"><svg class="nav-ico" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="9" cy="8" r="3.5"></circle><path d="M2.5 20a6.5 6.5 0 0 1 13 0"></path><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.2a6.5 6.5 0 0 1 3.5 5.8"></path></svg><span class="nav-label">People</span></button>
       <button id="nav-changes" class="nav-btn nav-tile" type="button" aria-label="Changes" title="Changes"><svg class="nav-ico" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="6" cy="5" r="2.2"></circle><circle cx="6" cy="19" r="2.2"></circle><circle cx="18" cy="12" r="2.2"></circle><path d="M6 7.2v9.6M8.1 5.6c5 .3 7.6 2.6 8 4.3"></path></svg><span class="nav-label">Changes</span></button>
       <button id="nav-reviews" class="nav-btn nav-tile" type="button" aria-label="Reviews" title="Reviews"><svg class="nav-ico" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21 12a9 9 0 1 1-4.2-7.6"></path><path d="m8.5 12 2.5 2.5L21 4.5"></path></svg><span class="nav-label">Reviews</span><span id="nav-reviews-count" class="nav-count mono" hidden></span></button>
+      <button id="nav-todos" class="nav-btn nav-tile" type="button" aria-label="Todos" title="Todos"><svg class="nav-ico" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="4" y="4" width="16" height="16" rx="3"></rect><path d="m8.5 12 2.5 2.5 4.5-5"></path></svg><span class="nav-label">Todos</span><span id="nav-todos-count" class="nav-count mono" hidden></span></button>
       <button id="nav-session" class="nav-btn nav-tile" type="button" aria-label="Session" title="Session"><svg class="nav-ico" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="4" width="18" height="16" rx="2.5"></rect><path d="m7 10 3 2.5L7 15M12.5 15H17"></path></svg><span class="nav-label">Session</span></button>
       <!-- Workspace is a split control: the button keeps going to the tabs for
            every caller that clicks it; the chevron opens the Tabs | Office
@@ -398,6 +399,128 @@
   </div>
   <!-- /Reviews view -->
 
+  <!-- Todos view -->
+  <!-- The Todos page (todos-view.ts): a rail of lists, the grouped points in
+       the middle and the selected point's detail on the right. The skeleton
+       is static and holds every input, so a push re-renders the rows and the
+       rail but never replaces something being typed in. The module fills the
+       labels from MESSAGES and builds rows with textContent only. -->
+  <div class="main main--todos" id="view-todos" hidden>
+    <aside class="todos-rail" id="todos-rail">
+      <nav id="todos-rail-items" class="todos-rail-items"></nav>
+      <div id="todos-tags" class="todos-tags-sec" hidden>
+        <div class="todos-tags-head"><span id="todos-tags-label" class="todos-lbl"></span><span id="todos-tags-count" class="todos-tags-count"></span></div>
+        <div id="todos-tags-list" class="todos-tag-list"></div>
+      </div>
+      <button id="todos-new-list" class="todos-new-list" type="button">+ New list</button>
+      <input id="todos-new-list-input" class="todos-input" type="text" dir="auto" maxlength="80" autocomplete="off" hidden />
+    </aside>
+    <section class="todos-centre" id="todos-centre">
+      <div class="todos-head">
+        <h1 id="todos-title" class="todos-title">Todos</h1>
+        <span id="todos-sub" class="todos-sub"></span>
+        <div class="todos-spacer"></div>
+        <fieldset id="todos-group" class="todos-seg">
+          <button id="todos-group-urgency" class="todos-seg-btn" type="button"></button>
+          <button id="todos-group-project" class="todos-seg-btn" type="button"></button>
+        </fieldset>
+      </div>
+      <div id="todos-list-actions" class="todos-list-actions" hidden>
+        <button id="todos-list-rename" class="todos-link-btn" type="button"></button>
+        <input id="todos-list-rename-input" class="todos-input" type="text" dir="auto" maxlength="80" autocomplete="off" hidden />
+        <button id="todos-list-delete" class="todos-link-btn todos-link-btn--bad" type="button"></button>
+      </div>
+      <div id="todos-list-confirm" class="todos-confirm" role="alert" hidden>
+        <span id="todos-list-confirm-text" class="todos-confirm-text"></span>
+        <button id="todos-list-confirm-yes" class="todos-link-btn todos-link-btn--bad" type="button"></button>
+        <button id="todos-list-confirm-no" class="todos-link-btn" type="button"></button>
+      </div>
+      <search class="todos-searchbar">
+        <div class="todos-search">
+          <svg class="todos-search-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
+          <span id="todos-search-tags" class="todos-search-tags"></span>
+          <input id="todos-search" class="todos-search-input" type="text" dir="auto" autocomplete="off" />
+          <span id="todos-search-count" class="todos-search-count" aria-live="polite"></span>
+        </div>
+        <fieldset id="todos-scope" class="todos-seg">
+          <button id="todos-scope-list" class="todos-seg-btn" type="button"></button>
+          <button id="todos-scope-all" class="todos-seg-btn" type="button"></button>
+        </fieldset>
+      </search>
+      <label class="todos-quick">
+        <span class="todos-quick-plus" aria-hidden="true">+</span>
+        <input id="todos-quick" class="todos-quick-input" type="text" dir="auto" autocomplete="off" />
+      </label>
+      <div id="todos-error" class="todos-error" role="alert" hidden></div>
+      <div id="todos-unavailable" class="todos-error" role="alert" hidden></div>
+      <div id="todos-list" class="todos-list"></div>
+    </section>
+    <!-- biome-ignore lint/a11y/useSemanticElements: a focusable, adjustable separator (window splitter) has no native element; an <hr> cannot hold the grip. -->
+    <div id="todos-resize" class="todos-resize" role="separator" aria-orientation="vertical" aria-valuemin="320" aria-valuenow="420" tabindex="0"><span class="todos-resize-grip" aria-hidden="true"></span></div>
+    <aside class="todos-detail" id="todos-detail">
+      <div id="todos-detail-empty" class="todos-empty"></div>
+      <div id="todos-detail-body" class="todos-detail-body" hidden>
+        <div class="todos-detail-bar">
+          <span id="todos-crumb-list" class="todos-crumb" dir="auto"></span>
+          <span class="todos-crumb-sep" aria-hidden="true">›</span>
+          <span id="todos-crumb-point" class="todos-crumb todos-crumb--on"></span>
+          <button id="todos-detail-parent" class="todos-link-btn" type="button" hidden></button>
+          <div class="todos-spacer"></div>
+          <button id="todos-widen" class="todos-icon-btn" type="button" aria-pressed="false">⇤</button>
+          <button id="todos-detail-delete" class="todos-link-btn todos-link-btn--bad" type="button"></button>
+          <button id="todos-detail-close" class="todos-icon-btn" type="button">✕</button>
+        </div>
+        <div class="todos-detail-scroll">
+          <div class="todos-titlerow">
+            <button id="todos-detail-check" class="todos-check todos-check--lg" type="button" aria-pressed="false"></button>
+            <input id="todos-detail-title" class="todos-detail-title" type="text" dir="auto" maxlength="500" autocomplete="off" />
+          </div>
+          <div class="todos-props">
+            <div class="todos-prop"><span id="todos-status-label" class="todos-prop-lbl"></span><span class="todos-prop-val"><select id="todos-status" class="todos-select"></select></span></div>
+            <div class="todos-prop"><span id="todos-priority-label" class="todos-prop-lbl"></span><span class="todos-prop-val"><select id="todos-priority" class="todos-select"></select></span></div>
+            <div class="todos-prop"><span id="todos-due-label" class="todos-prop-lbl"></span><span class="todos-prop-val"><input id="todos-due" class="todos-select" type="date" /></span></div>
+            <div class="todos-prop"><span id="todos-account-label" class="todos-prop-lbl"></span><span class="todos-prop-val"><select id="todos-account" class="todos-select"></select></span></div>
+            <div class="todos-prop"><span id="todos-tags-row-label" class="todos-prop-lbl"></span><span class="todos-prop-val todos-prop-val--tags">
+              <span id="todos-point-tags" class="todos-tag-list"></span>
+              <button id="todos-tag-add" class="todos-tag todos-tag--add" type="button"></button>
+              <input id="todos-tag-input" class="todos-tag-input" type="text" dir="auto" maxlength="40" autocomplete="off" hidden />
+            </span></div>
+            <div id="todos-tag-error" class="todos-error" role="alert" hidden></div>
+          </div>
+          <div class="todos-sec">
+            <div id="todos-notes-label" class="todos-lbl"></div>
+            <textarea id="todos-notes" class="todos-textarea" dir="auto" maxlength="20000" rows="4"></textarea>
+          </div>
+          <div class="todos-sec">
+            <div class="todos-sec-head">
+              <span id="todos-subtasks-label" class="todos-lbl"></span>
+              <span id="todos-subtasks-count" class="todos-sec-note"></span>
+              <span id="todos-subtasks-bar" class="todos-bar" hidden><span id="todos-subtasks-fill" class="todos-bar-fill"></span></span>
+            </div>
+            <div id="todos-subtasks" class="todos-subtasks"></div>
+            <input id="todos-subtask-add" class="todos-input" type="text" dir="auto" maxlength="500" autocomplete="off" />
+          </div>
+          <div class="todos-sec">
+            <div class="todos-sec-head">
+              <span id="todos-sessions-label" class="todos-lbl"></span>
+              <button id="todos-link-session" class="todos-link-btn todos-sec-action" type="button"></button>
+            </div>
+            <div id="todos-sessions" class="todos-sessions"></div>
+          </div>
+          <div class="todos-sec">
+            <div id="todos-thread-label" class="todos-lbl"></div>
+            <div id="todos-comments" class="todos-comments"></div>
+            <div class="todos-composer">
+              <textarea id="todos-comment" class="todos-composer-input" dir="auto" maxlength="5000" rows="2"></textarea>
+              <button id="todos-comment-send" class="todos-send" type="button"></button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </aside>
+  </div>
+  <!-- /Todos view -->
+
   <div class="main main--session" id="view-session" hidden>
 
     <div class="session-head">
@@ -410,6 +533,10 @@
         <div id="session-view-state" class="mono changes-dim"></div>
         <div class="vrule"></div>
         <div id="session-view-agent" class="mono changes-muted"></div>
+      </div>
+      <div class="session-todo">
+        <button id="session-add-todo" class="workspace-nav" type="button" hidden></button>
+        <div id="session-todo-menu" class="session-todo-menu" hidden></div>
       </div>
       <button id="session-back" class="workspace-nav" type="button" hidden>← Sessions</button>
       <button id="session-resume" class="workspace-nav" type="button" hidden>Resume</button>

@@ -62,6 +62,9 @@ export type PushChannels = IpcChannels & {
   // payload is a key, never comment text; the renderer and a paired phone
   // re-read with reviewsList/reviewsThread on receipt.
   "reviews:changed": string | null;
+  // Todos: any change to lists, points, comments or links. No payload; the
+  // renderer and a paired phone re-read todosSnapshot on receipt.
+  "todos:changed": null;
   // Keep awake (Task 18): the whole status, after it changes — small, and
   // nothing in it is private; the renderer and a paired phone redraw from it.
   "awake:changed": AwakeStatus;
@@ -360,6 +363,23 @@ export const INVOKE_CHANNELS = {
   reviewsRequeue: "reviews:requeue",
   // Desktop-only: opens the PR in the laptop's own browser.
   reviewsOpenOnGithub: "reviews:openOnGithub",
+  // Todos: the todo service's surface. Policy per channel in remote-policy.ts;
+  // dispatch.ts checks every argument first regardless of origin.
+  todosSnapshot: "todos:snapshot",
+  todosDetail: "todos:detail",
+  todosCreateList: "todos:createList",
+  todosRenameList: "todos:renameList",
+  todosDeleteList: "todos:deleteList",
+  todosQuickAdd: "todos:quickAdd",
+  todosAddPoint: "todos:addPoint",
+  todosUpdatePoint: "todos:updatePoint",
+  todosDeletePoint: "todos:deletePoint",
+  todosAddComment: "todos:addComment",
+  todosEditComment: "todos:editComment",
+  todosDeleteComment: "todos:deleteComment",
+  todosLink: "todos:link",
+  todosUnlink: "todos:unlink",
+  todosPointsForSession: "todos:pointsForSession",
   // Keep awake (Task 18, keep-awake.ts): both remote-legal — a phone may
   // read it and flip it; idleSeconds changes only through Settings' save.
   awakeStatus: "awake:status",
@@ -584,6 +604,7 @@ export const PUSH_CHANNELS = {
   onAppFocus: "window:appFocus",
   onPlansChanged: "plans:changed",
   onReviewsChanged: "reviews:changed",
+  onTodosChanged: "todos:changed",
   onAwakeChanged: "awake:changed",
   onTabPlans: "workspace:tabPlans",
   onUpdateState: "update:state",
