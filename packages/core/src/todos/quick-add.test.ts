@@ -1,0 +1,35 @@
+import { describe, expect, it } from "vitest";
+import { parseQuickAdd } from "./quick-add.js";
+
+const WED = new Date(2026, 11, 9);
+
+describe("parseQuickAdd", () => {
+  it("extracts every token and strips it from the title", () => {
+    expect(parseQuickAdd("Fix token refresh #Payments !p1 due fri @sara-k", WED)).toEqual({
+      title: "Fix token refresh",
+      project: "Payments",
+      priority: 1,
+      due: "2026-12-11",
+      mention: "sara-k",
+    });
+  });
+  it("resolves the same weekday to next week", () => {
+    expect(parseQuickAdd("due wed", WED).due).toBe("2026-12-16");
+  });
+  it("resolves today, tomorrow and explicit dates", () => {
+    expect(parseQuickAdd("a due today", WED).due).toBe("2026-12-09");
+    expect(parseQuickAdd("a due tomorrow", WED).due).toBe("2026-12-10");
+    expect(parseQuickAdd("a due 2027-01-05", WED).due).toBe("2027-01-05");
+  });
+  it("crosses a month boundary", () => {
+    expect(parseQuickAdd("a due mon", new Date(2026, 11, 30)).due).toBe("2027-01-04");
+  });
+  it("keeps unknown tokens in the title", () => {
+    expect(parseQuickAdd("ship it !p9 due someday", WED)).toEqual({
+      title: "ship it !p9 due someday",
+    });
+  });
+  it("leaves a plain title alone", () => {
+    expect(parseQuickAdd("  just a title ", WED)).toEqual({ title: "just a title" });
+  });
+});
