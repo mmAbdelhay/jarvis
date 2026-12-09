@@ -162,7 +162,7 @@ function parseComment(value: unknown): Comment | undefined {
   return { id, pointId, author, text, at, ...(time(editedAt) ? { editedAt } : {}) };
 }
 
-function parseSession(value: unknown): LinkedSessionView | undefined {
+function parseLinkedSession(value: unknown): LinkedSessionView | undefined {
   const raw = record(value);
   if (raw === undefined) return undefined;
   const { pointId, sessionId, agentId, vendor, linkedAt, state, summary, project } = raw;
@@ -191,7 +191,7 @@ export function parsePointDetail(value: unknown): PointDetailView | undefined {
     point,
     children: parseMany(raw.children, parsePoint),
     comments: parseMany(raw.comments, parseComment),
-    sessions: parseMany(raw.sessions, parseSession),
+    sessions: parseMany(raw.sessions, parseLinkedSession),
   };
 }
 

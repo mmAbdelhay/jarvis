@@ -16,6 +16,7 @@ import { AwakeToggle } from "@/components/AwakeToggle";
 import { NewSessionSheet } from "@/components/NewSessionSheet";
 import { ProjectToolRow } from "@/components/ProjectToolRow";
 import { ReviewsSection } from "@/components/ReviewsSection";
+import { TodosSection } from "@/components/TodosSection";
 import { Icon } from "@/components/Icon";
 import { IconButton } from "@/components/IconButton";
 import { MachineSwitcherButton } from "@/components/MachineSwitcher";
@@ -37,6 +38,7 @@ import { loadProjectChoices } from "@/lib/new-session";
 import { loadScreenMachine } from "@/lib/machine-store-instance";
 import { createReviewsStore, type ReviewListItem, reviewRoute } from "@/lib/reviews-store";
 import { useConnectionStore, useMachineId, useRpcClient } from "@/lib/rpc-context";
+import { createTodosStore, type TodosState } from "@/lib/todos-store";
 import { usePhoneUpdateSelect } from "@/lib/phone-update-context";
 import type { PhoneUpdateView } from "@/lib/phone-update-types";
 import { openSession, sessionTarget } from "@/lib/session-nav";
@@ -74,6 +76,9 @@ export default function DashboardScreen() {
   // REVIEWS above SESSIONS: the laptop's watched PRs, live via reviews:changed.
   const reviewsStore = useMemo(() => createReviewsStore({ client }), [client]);
   const [reviews, setReviews] = useState<ReviewListItem[] | undefined>(undefined);
+  // TODOS next to REVIEWS: the laptop's Today points, live via todos:changed.
+  const todosStore = useMemo(() => createTodosStore({ client }), [client]);
+  const [todos, setTodos] = useState<TodosState>({});
   // Keep awake: the laptop's stay-awake switch, live via awake:changed.
   const awakeStore = useMemo(() => createAwakeStore({ client }), [client]);
   const [awake, setAwake] = useState<{ status?: AwakeStatus; busy: boolean }>({ busy: false });
@@ -111,6 +116,8 @@ export default function DashboardScreen() {
       countsStore.focus();
       const unsubscribeReviews = reviewsStore.subscribe(() => setReviews(reviewsStore.state.items));
       void reviewsStore.load();
+      const unsubscribeTodos = todosStore.subscribe(() => setTodos({ ...todosStore.state }));
+      void todosStore.load();
       const syncAwake = () =>
         setAwake({ status: awakeStore.state.status, busy: awakeStore.state.busy });
       const unsubscribeAwake = awakeStore.subscribe(syncAwake);
@@ -134,11 +141,21 @@ export default function DashboardScreen() {
         unsubscribeCounts();
         countsStore.blur();
         unsubscribeReviews();
+        unsubscribeTodos();
         unsubscribeAwake();
         unsubscribeConnection();
         cancelled = true;
       };
-    }, [store, homeStore, countsStore, reviewsStore, awakeStore, connectionStore, machineId]),
+    }, [
+      store,
+      homeStore,
+      countsStore,
+      reviewsStore,
+      todosStore,
+      awakeStore,
+      connectionStore,
+      machineId,
+    ]),
   );
   // The sessions a question could be waiting in: Jarvis's own live ones.
   // A row found by the process scan has no terminal to answer through.
@@ -235,6 +252,17 @@ export default function DashboardScreen() {
       onAll={() => router.push("/reviews")}
     />
   );
+  const todosSection = (
+    <TodosSection
+      language={language}
+      snapshot={todos.snapshot}
+      now={new Date(now)}
+      failed={todos.error?.code === "updateFailed"}
+      onOpen={(id) => router.push({ pathname: "/todos/[id]", params: { id } })}
+      onCheck={(id) => void todosStore.setDone(id, true)}
+      onAll={() => router.push("/todos")}
+    />
+  );
   return (
     <ScrollView
       style={styles.container}
@@ -301,6 +329,7 @@ export default function DashboardScreen() {
             <View style={[styles.activeStack, homeSideBySide(content) && styles.activeCol]}>
               {awakeToggle}
               {reviewsSection}
+              {todosSection}
               <ActiveTable
                 language={language}
                 sessions={view.sessions}
@@ -372,6 +401,7 @@ export default function DashboardScreen() {
           </View>
           {awakeToggle}
           {reviewsSection}
+          {todosSection}
           <ActiveList
             language={language}
             sessions={view.sessions}

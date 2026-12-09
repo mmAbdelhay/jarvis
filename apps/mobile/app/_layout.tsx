@@ -628,6 +628,22 @@ function ScopedTree(props: {
                     }}
                   />
                   <Stack.Screen
+                    name="todos/index"
+                    options={{
+                      headerShown: false,
+                      animation: wide ? "none" : "default",
+                      title: t(language, "todos.title"),
+                    }}
+                  />
+                  <Stack.Screen
+                    name="todos/[id]"
+                    options={{
+                      headerShown: false,
+                      animation: wide ? "none" : "default",
+                      title: t(language, "todos.title"),
+                    }}
+                  />
+                  <Stack.Screen
                     name="unlock"
                     // No swipe back past the lock: it closes itself once unlocked.
                     options={{ headerShown: false, gestureEnabled: false }}

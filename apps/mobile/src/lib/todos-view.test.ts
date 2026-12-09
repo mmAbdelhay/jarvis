@@ -1,0 +1,197 @@
+import type { Point } from "@jarvis/core";
+import { describe, expect, it } from "vitest";
+import type { TodoSnapshotView } from "./todos-store";
+import {
+  buildSections,
+  childrenByParent,
+  commentTime,
+  dashboardPoints,
+  dueView,
+  filteredList,
+  listPills,
+  parseSearchQuery,
+  pointIdFromParam,
+  rowModel,
+  sessionLine,
+  subtaskProgress,
+  todosSubtitle,
+} from "./todos-view";
+
+const point = (id: string, over: Partial<Point> = {}): Point => ({
+  id,
+  listId: "l1",
+  title: `Point ${id}`,
+  priority: 2,
+  status: "todo",
+  createdAt: 1,
+  updatedAt: 2,
+  tags: [],
+  ...over,
+});
+
+const list = (id: string, name: string, archived = false) => ({
+  id,
+  name,
+  kind: "custom" as const,
+  owner: "me" as const,
+  archived,
+  order: 0,
+  createdAt: 1,
+});
+
+function snapshot(over: Partial<TodoSnapshotView> = {}): TodoSnapshotView {
+  return {
+    lists: [list("l1", "Inbox"), list("l2", "Payments"), list("l3", "Old", true)],
+    archivedLists: [],
+    points: [],
+    today: { overdue: [], today: [], doing: [], blocked: [], stale: [] },
+    upcoming: [],
+    counts: { openToday: 0, overdue: 0 },
+    tags: [],
+    ...over,
+  };
+}
+
+describe("parseSearchQuery", () => {
+  it("splits +tags from text", () => {
+    expect(parseSearchQuery("+qa login")).toEqual({ tags: ["qa"], text: "login" });
+  });
+  it("lowercases and NFC-normalises", () => {
+    expect(parseSearchQuery("+QA Café")).toEqual({ tags: ["qa"], text: "café" });
+  });
+  it("ignores a lone + and repeated tags", () => {
+    expect(parseSearchQuery("+ +a +A login  ")).toEqual({ tags: ["a"], text: "login" });
+    expect(parseSearchQuery("   ")).toEqual({ tags: [], text: "" });
+  });
+});
+
+describe("buildSections", () => {
+  it("orders the groups and drops empty ones", () => {
+    const s = snapshot({
+      today: {
+        overdue: [point("a")],
+        today: [],
+        doing: [point("b")],
+        blocked: [point("c")],
+        stale: [],
+      },
+      upcoming: [point("d")],
+    });
+    expect(buildSections(s).map((x) => x.key)).toEqual(["overdue", "doing", "blocked", "upcoming"]);
+  });
+});
+
+describe("filteredList", () => {
+  const points = [
+    point("a", { title: "Login bug", tags: ["qa"] }),
+    point("b", { title: "Pay run", listId: "l2" }),
+    point("c", { title: "Child login", parentId: "b", listId: "l2" }),
+    point("d", { title: "Done one", status: "done" }),
+    point("e", { title: "Plain", due: "2026-12-10" }),
+  ];
+  const s = snapshot({
+    points,
+    today: { overdue: [], today: [points[4]], doing: [], blocked: [], stale: [] },
+  });
+
+  it("filters by list pill, open top-level only", () => {
+    const out = filteredList(s, { listId: "l1", search: { tags: [], text: "" } });
+    expect(out.points.map((p) => p.id)).toEqual(["e", "a"]);
+  });
+  it("search by text keeps parents of matching sub-tasks and expands them", () => {
+    const out = filteredList(s, { search: parseSearchQuery("child") });
+    expect(out.points.map((p) => p.id)).toEqual(["b"]);
+    expect(out.expand.has("b")).toBe(true);
+  });
+  it("search by tag", () => {
+    const out = filteredList(s, { search: parseSearchQuery("+qa") });
+    expect(out.points.map((p) => p.id)).toEqual(["a"]);
+  });
+  it("combines a pill and a search", () => {
+    const out = filteredList(s, { listId: "l2", search: parseSearchQuery("login") });
+    expect(out.points.map((p) => p.id)).toEqual(["b"]);
+  });
+});
+
+describe("listPills / dashboardPoints / subtitle", () => {
+  it("skips archived lists", () => {
+    expect(listPills(snapshot()).map((p) => p.name)).toEqual(["Inbox", "Payments"]);
+  });
+  it("takes overdue first, dedupes, limits to 3", () => {
+    const a = point("a");
+    const s = snapshot({
+      today: {
+        overdue: [a],
+        today: [a, point("b"), point("c")],
+        doing: [point("d")],
+        blocked: [],
+        stale: [],
+      },
+    });
+    expect(dashboardPoints(s).map((p) => p.id)).toEqual(["a", "b", "c"]);
+  });
+  it("words the counts in both languages", () => {
+    const counts = { openToday: 3, overdue: 2 };
+    expect(todosSubtitle("en", counts)).toBe("3 due today · 2 overdue");
+    expect(todosSubtitle("ar", counts)).toContain("3");
+    expect(todosSubtitle("ar", counts)).toContain("2");
+    expect(todosSubtitle("ar", counts)).not.toBe(todosSubtitle("en", counts));
+  });
+});
+
+describe("rows", () => {
+  const now = new Date(2026, 11, 9, 10, 0); // Wed 9 Dec 2026
+  it("writes progress text", () => {
+    const kids = [point("x", { status: "done" }), point("y"), point("z")];
+    expect(subtaskProgress(kids)?.text).toBe("1/3");
+    expect(subtaskProgress([])).toBeUndefined();
+  });
+  it("builds a row with progress, due and tags", () => {
+    const parent = point("p", { priority: 1, tags: ["a", "b"], due: "2026-12-14" });
+    const kids = [point("x", { parentId: "p", status: "done" }), point("y", { parentId: "p" })];
+    const row = rowModel(parent, kids, now, "en");
+    expect(row.priorityLabel).toBe("P1");
+    expect(row.progress?.text).toBe("1/2");
+    expect(row.due).toEqual({ label: "Mon", tone: "upcoming" });
+    expect(row.hasChildren).toBe(true);
+    expect(rowModel(point("q"), [], now, "en").progress).toBeUndefined();
+  });
+  it("groups children by parent", () => {
+    const map = childrenByParent([point("a"), point("b", { parentId: "a" })]);
+    expect(map.get("a")?.map((p) => p.id)).toEqual(["b"]);
+  });
+  it("labels dues", () => {
+    expect(dueView("2026-12-09", now, "en")).toEqual({ label: "Today", tone: "today" });
+    expect(dueView("2026-12-08", now, "en")).toEqual({ label: "Yesterday", tone: "overdue" });
+    expect(dueView("2026-12-10", now, "en")).toEqual({ label: "Tomorrow", tone: "upcoming" });
+    expect(dueView("2026-12-01", now, "en")).toEqual({ label: "1 Dec", tone: "overdue" });
+    expect(dueView("2026-12-09T17:00:00", now, "en")).toEqual({ label: "17:00", tone: "today" });
+    expect(dueView("2026-12-09T08:00:00", now, "en")?.tone).toBe("overdue");
+    expect(dueView(undefined, now, "en")).toBeUndefined();
+    expect(dueView("garbage", now, "en")).toBeUndefined();
+  });
+});
+
+describe("detail helpers", () => {
+  it("reads the id param", () => {
+    expect(pointIdFromParam(["a%20b", "c"])).toBe("a b");
+    expect(pointIdFromParam("%E0%A4%A")).toBe("%E0%A4%A");
+    expect(pointIdFromParam(undefined)).toBeUndefined();
+  });
+  it("shows a comment's clock time today and the date otherwise", () => {
+    const now = new Date(2026, 11, 9, 10, 0);
+    expect(commentTime(new Date(2026, 11, 9, 8, 5).getTime(), now, "en")).toBe("08:05");
+    expect(commentTime(new Date(2026, 11, 1, 17, 0).getTime(), now, "en")).toBe("1 Dec 17:00");
+  });
+  it("shortens long session ids", () => {
+    expect(
+      sessionLine({
+        pointId: "p",
+        sessionId: "7f3a99999999c21",
+        agentId: "claude",
+        linkedAt: 1,
+        state: "running",
+      }),
+    ).toBe("claude · 7f3a…c21 · running");
+  });
+});
