@@ -1879,7 +1879,13 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
           next as unknown as Record<string, unknown>,
         );
         registry.replace(next.registry);
-        todos.ensureProjectLists(Object.keys(config.projects));
+        // The settings file is already written: a failing Todos db must not
+        // turn this save into a reported failure.
+        try {
+          todos.ensureProjectLists(Object.keys(config.projects));
+        } catch (error) {
+          console.error(`todos: could not sync project lists: ${String(error)}`);
+        }
         keepAwake?.refresh();
         const nextAgents = registry.list();
         if (!providerAgentListsEqual(previousAgents, nextAgents)) {

@@ -46,6 +46,7 @@ export type TodoService = {
   snapshot(): TodoSnapshot;
   detail(pointId: string): PointDetail | undefined;
   quickAdd(text: string, listId?: string): Point;
+  /** Tells listeners only when a list was added, archived or restored. */
   ensureProjectLists(projects: string[]): void;
   createList(name: string): TodoList;
   renameList(id: string, name: string): TodoList;
@@ -182,7 +183,9 @@ export function createTodoService(deps: {
     snapshot,
     detail,
     quickAdd,
-    ensureProjectLists: (projects) => mutate(() => store.ensureProjectLists(projects)),
+    ensureProjectLists(projects) {
+      if (store.ensureProjectLists(projects)) changed();
+    },
     createList: (name) => mutate(() => store.createList(name)),
     renameList: (id, name) => mutate(() => store.renameList(id, name)),
     deleteList: (id) => mutate(() => store.deleteList(id)),

@@ -45,7 +45,8 @@ export type NewPoint = {
 
 export type TodoStore = {
   lists(): TodoList[];
-  ensureProjectLists(projects: string[]): void;
+  /** Returns true when a list was added, archived or restored. */
+  ensureProjectLists(projects: string[]): boolean;
   createList(name: string): TodoList;
   renameList(id: string, name: string): TodoList;
   deleteList(id: string): void;
@@ -253,7 +254,8 @@ export function createTodoStore(
     },
 
     ensureProjectLists(projects) {
-      inTransaction(() => {
+      return inTransaction(() => {
+        let touched = false;
         const names = new Set(projects);
         for (const name of names) {
           const existing = get<ListRow>(
@@ -261,6 +263,7 @@ export function createTodoStore(
             name,
           );
           if (!existing) {
+            touched = true;
             run(
               "INSERT INTO lists (id, name, kind, project, archived, position, createdAt) VALUES (?, ?, 'project', ?, 0, ?, ?)",
               newId(),
@@ -270,6 +273,7 @@ export function createTodoStore(
               now(),
             );
           } else if (existing.archived === 1) {
+            touched = true;
             run("UPDATE lists SET archived = 0 WHERE id = ?", existing.id);
           }
         }
@@ -277,9 +281,11 @@ export function createTodoStore(
           "SELECT * FROM lists WHERE kind = 'project' AND archived = 0",
         )) {
           if (row.project !== null && !names.has(row.project)) {
+            touched = true;
             run("UPDATE lists SET archived = 1 WHERE id = ?", row.id);
           }
         }
+        return touched;
       });
     },
 

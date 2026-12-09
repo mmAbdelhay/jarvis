@@ -102,6 +102,17 @@ describe("onChanged", () => {
     expect(cb).toHaveBeenCalledTimes(3);
   });
 
+  it("tells listeners about project lists only when they changed", () => {
+    const cb = vi.fn();
+    svc.onChanged(cb);
+    svc.ensureProjectLists(["jarvis", "other"]);
+    expect(cb).not.toHaveBeenCalled();
+    svc.ensureProjectLists(["jarvis"]);
+    expect(cb).toHaveBeenCalledTimes(1);
+    svc.ensureProjectLists(["jarvis", "other", "third"]);
+    expect(cb).toHaveBeenCalledTimes(2);
+  });
+
   it("unsubscribes", () => {
     const cb = vi.fn();
     const off = svc.onChanged(cb);

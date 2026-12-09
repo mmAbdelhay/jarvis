@@ -841,6 +841,20 @@ function todoPriority(channel: string, value: unknown): 1 | 2 | 3 {
   return value;
 }
 
+/** An optional agent vendor: absent stays absent, anything else must be one
+ *  of the three providers. */
+function todoVendor(
+  channel: string,
+  name: string,
+  value: unknown,
+): "anthropic" | "github" | "openai" | undefined {
+  if (value === undefined) return undefined;
+  if (value !== "anthropic" && value !== "github" && value !== "openai") {
+    throw new Error(`${channel}: invalid ${name}`);
+  }
+  return value;
+}
+
 function todoDue(channel: string, value: unknown): string {
   if (!isDue(value)) throw new Error(`${channel}: invalid due`);
   return value;
@@ -886,15 +900,7 @@ function todoPatch(channel: string, value: unknown): Record<string, unknown> {
         }
         const account = todoRecord(channel, "agentAccount", v);
         const agentId = todoText(channel, "agentAccount", account.agentId, TODO_ID_MAX);
-        const vendor = account.vendor;
-        if (
-          vendor !== undefined &&
-          vendor !== "anthropic" &&
-          vendor !== "github" &&
-          vendor !== "openai"
-        ) {
-          throw new Error(`${channel}: invalid agentAccount`);
-        }
+        const vendor = todoVendor(channel, "agentAccount", account.vendor);
         patch[key] = vendor === undefined ? { agentId } : { agentId, vendor };
         break;
       }
@@ -905,8 +911,7 @@ function todoPatch(channel: string, value: unknown): Record<string, unknown> {
   return patch;
 }
 
-/** A todos:* `prKey`-style note: who wrote a comment — this laptop's user,
- *  or the paired phone's name. */
+/** Who wrote a comment: this laptop's user ("me"), or the paired phone's name. */
 function todoAuthor(origin: Origin): string {
   return origin.kind === "remote" ? origin.deviceName : "me";
 }
@@ -2905,15 +2910,7 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
       deps.todos.deleteComment(todoId("todos:deleteComment", "id", idArg)),
     "todos:link": ([inputArg]) => {
       const input = todoRecord("todos:link", "input", inputArg);
-      const vendor = input.vendor;
-      if (
-        vendor !== undefined &&
-        vendor !== "anthropic" &&
-        vendor !== "github" &&
-        vendor !== "openai"
-      ) {
-        throw new Error("todos:link: invalid vendor");
-      }
+      const vendor = todoVendor("todos:link", "vendor", input.vendor);
       return deps.todos.link({
         pointId: todoId("todos:link", "pointId", input.pointId),
         sessionId: todoId("todos:link", "sessionId", input.sessionId),

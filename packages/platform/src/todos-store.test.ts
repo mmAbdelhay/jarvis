@@ -39,7 +39,8 @@ afterEach(() => {
 describe("todo store", () => {
   it("archives project lists that disappear and restores them", () => {
     const s = openStore();
-    s.ensureProjectLists(["A", "B"]);
+    expect(s.ensureProjectLists(["A", "B"])).toBe(true);
+    expect(s.ensureProjectLists(["A", "B"])).toBe(false);
     const b = s.lists().find((l) => l.project === "B");
     expect(b).toBeDefined();
     const p = s.addPoint({ listId: b?.id ?? "", title: "keep me" });
