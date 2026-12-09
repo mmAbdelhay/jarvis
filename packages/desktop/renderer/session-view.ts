@@ -1251,11 +1251,21 @@ async function drawTodoMenu(menu: HTMLElement, session: Session): Promise<void> 
   const close = (): void => {
     menu.hidden = true;
   };
+  // A failed call keeps the menu open and says so in it.
+  const fail = (): void => {
+    menu.querySelector(".session-todo-error")?.remove();
+    const line = document.createElement("div");
+    line.className = "session-todo-note session-todo-error";
+    line.setAttribute("role", "alert");
+    line.textContent = MESSAGES.todosError(L);
+    menu.append(line);
+  };
   const link = async (pointId: string): Promise<void> => {
     try {
       await window.jarvis.todosLink({ pointId, sessionId: session.id, agentId: session.agentId });
-    } finally {
       close();
+    } catch {
+      fail();
     }
   };
   const nodes: HTMLElement[] = [];
@@ -1278,19 +1288,25 @@ async function drawTodoMenu(menu: HTMLElement, session: Session): Promise<void> 
       void (async () => {
         try {
           const snapshot = await window.jarvis.todosSnapshot();
-          const list = snapshot.lists.find(
-            (l) =>
-              l.kind === "project" && session.project !== null && l.project === session.project,
-          );
+          const list =
+            snapshot.lists.find(
+              (l) =>
+                l.kind === "project" && session.project !== null && l.project === session.project,
+            ) ??
+            snapshot.lists.find((l) => l.kind === "project") ??
+            snapshot.lists[0];
+          if (list === undefined) throw new Error("no list");
           const firstLine = session.summary.trim().split("\n")[0]?.trim() ?? "";
+          // The summary is the title as written: quick-add tokens in it
+          // (#word, !p1, due fri) must not be read as instructions.
           const title =
             firstLine === ""
               ? MESSAGES.todosSessionPointFallback(session.agentId, L)
-              : firstLine.slice(0, 200);
-          const added = await window.jarvis.todosQuickAdd(title, list?.id);
+              : firstLine.slice(0, 500);
+          const added = await window.jarvis.todosAddPoint({ listId: list.id, title });
           await link(added.id);
         } catch {
-          close();
+          fail();
         }
       })();
     }),
@@ -1306,24 +1322,27 @@ async function drawTodoMenu(menu: HTMLElement, session: Session): Promise<void> 
     results.className = "session-todo-results";
     menu.append(search, results);
     search.focus();
-    void window.jarvis.todosSnapshot().then((snapshot) => {
-      const draw = (): void => {
-        const needle = search.value.trim().toLowerCase();
-        const found = snapshot.points
-          .filter((p) => p.status !== "done" && p.title.toLowerCase().includes(needle))
-          .slice(0, 8);
-        if (found.length === 0) {
-          const none = document.createElement("div");
-          none.className = "session-todo-note";
-          none.textContent = MESSAGES.todosNoMatchingPoints(L);
-          results.replaceChildren(none);
-          return;
-        }
-        results.replaceChildren(...found.map((p) => todoItem(p.title, () => void link(p.id))));
-      };
-      search.addEventListener("input", draw);
-      draw();
-    });
+    void window.jarvis
+      .todosSnapshot()
+      .then((snapshot) => {
+        const draw = (): void => {
+          const needle = search.value.trim().toLowerCase();
+          const found = snapshot.points
+            .filter((p) => p.status !== "done" && p.title.toLowerCase().includes(needle))
+            .slice(0, 8);
+          if (found.length === 0) {
+            const none = document.createElement("div");
+            none.className = "session-todo-note";
+            none.textContent = MESSAGES.todosNoMatchingPoints(L);
+            results.replaceChildren(none);
+            return;
+          }
+          results.replaceChildren(...found.map((p) => todoItem(p.title, () => void link(p.id))));
+        };
+        search.addEventListener("input", draw);
+        draw();
+      })
+      .catch(fail);
   });
   nodes.push(existing);
   menu.replaceChildren(...nodes);

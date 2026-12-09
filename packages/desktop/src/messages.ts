@@ -2114,6 +2114,9 @@ export const MESSAGES = {
   todosToday: (language: "ar" | "en"): string => (language === "ar" ? "اليوم" : "Today"),
   todosUpcoming: (language: "ar" | "en"): string => (language === "ar" ? "القادمة" : "Upcoming"),
   todosProjects: (language: "ar" | "en"): string => (language === "ar" ? "المشاريع" : "Projects"),
+  todosArchived: (language: "ar" | "en"): string => (language === "ar" ? "المؤرشفة" : "Archived"),
+  todosArchivedListLabel: (name: string, language: "ar" | "en"): string =>
+    language === "ar" ? `${name} (مؤرشفة)` : `${name} (archived)`,
   todosLists: (language: "ar" | "en"): string => (language === "ar" ? "القوائم" : "Lists"),
   todosNewList: (language: "ar" | "en"): string =>
     language === "ar" ? "+ قائمة جديدة" : "+ New list",

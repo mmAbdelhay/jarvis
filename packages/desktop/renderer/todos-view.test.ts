@@ -49,7 +49,11 @@ function point(over: Partial<Point> & { id: string }): Point {
   };
 }
 
-function snapshot(points: Point[], groups: Partial<TodoSnapshot["today"]> = {}): TodoSnapshot {
+function snapshot(
+  points: Point[],
+  groups: Partial<TodoSnapshot["today"]> = {},
+  archivedLists: TodoList[] = [],
+): TodoSnapshot {
   const today = {
     overdue: [],
     today: [],
@@ -60,6 +64,7 @@ function snapshot(points: Point[], groups: Partial<TodoSnapshot["today"]> = {}):
   };
   return {
     lists: [LIST],
+    archivedLists,
     points,
     today,
     upcoming: [],
@@ -80,7 +85,12 @@ function session(over: Partial<Session> & { id: string }): Session {
   };
 }
 
-function fakeApi(snap: TodoSnapshot, detail?: PointDetail, sessions: Session[] = []) {
+function fakeApi(
+  snap: TodoSnapshot,
+  detail?: PointDetail,
+  sessions: Session[] = [],
+  history: Session[] = [],
+) {
   let push: () => void = () => undefined;
   const api = {
     todosSnapshot: vi.fn(async () => snap),
@@ -104,6 +114,7 @@ function fakeApi(snap: TodoSnapshot, detail?: PointDetail, sessions: Session[] =
     todosLink: vi.fn(async () => ({})),
     todosUnlink: vi.fn(async () => undefined),
     listSessions: vi.fn(async () => sessions),
+    getHistory: vi.fn(async () => history),
     onTodosChanged: vi.fn((cb: () => void) => {
       push = cb;
     }),
@@ -120,8 +131,9 @@ async function start(
   detail?: PointDetail,
   sessions: Session[] = [],
   openSession?: (s: Session) => void,
+  history: Session[] = [],
 ) {
-  const fake = fakeApi(snap, detail, sessions);
+  const fake = fakeApi(snap, detail, sessions, history);
   const view = initTodos({ api: fake.api, now: () => NOW, openSession });
   await view.refresh();
   return { ...fake, view };
@@ -280,6 +292,81 @@ describe("the Todos page", () => {
     expect($("nav-todos-count").textContent).toBe("3");
   });
 
+  describe("archived lists", () => {
+    const OLD: TodoList = {
+      ...LIST,
+      id: "old",
+      name: "Old project",
+      project: "old",
+      archived: true,
+    };
+    const hidden = point({ id: "h", title: "Undated backlog", listId: "old" });
+
+    it("reaches an undated point through the rail's Archived section", async () => {
+      await start(snapshot([hidden], {}, [OLD]));
+      const head = document.querySelector(".todos-rail-archived") as HTMLElement;
+      expect(head.getAttribute("aria-expanded")).toBe("false");
+      expect(document.body.textContent).not.toContain("Old project");
+      head.click();
+      const item = [...document.querySelectorAll("#todos-rail-items .todos-rail-item")].find((n) =>
+        n.textContent?.includes("Old project"),
+      ) as HTMLElement;
+      item.click();
+      const titles = [...document.querySelectorAll("#todos-list .todos-row-title")].map(
+        (n) => n.textContent,
+      );
+      expect(titles).toEqual(["Undated backlog"]);
+      expect($("todos-title").textContent).toBe("Old project");
+    });
+
+    it("hides the Archived section when there are no archived lists", async () => {
+      await start(snapshot([]));
+      expect(document.querySelector(".todos-rail-archived")).toBeNull();
+    });
+
+    it("shows it under its list name with (archived) when grouped by project", async () => {
+      await start(snapshot([hidden], {}, [OLD]));
+      $("todos-group-project").click();
+      const labels = [...document.querySelectorAll("#todos-list .todos-group-label")].map(
+        (n) => n.textContent,
+      );
+      expect(labels).toEqual(["Old project (archived) · 1"]);
+    });
+  });
+
+  describe("failures", () => {
+    it("shows the error line, and rejects nothing, when the snapshot fails", async () => {
+      const unhandled = vi.fn();
+      process.on("unhandledRejection", unhandled);
+      const fake = fakeApi(snapshot([]));
+      fake.api.todosSnapshot = vi.fn(async () => {
+        throw new Error("down");
+      });
+      const view = initTodos({ api: fake.api, now: () => NOW });
+      await view.refresh();
+      expect($("todos-error").hidden).toBe(false);
+      expect($("todos-error").textContent).toMatch(/did not work/i);
+      fake.fire();
+      await view.open("a");
+      await new Promise((r) => setTimeout(r, 0));
+      process.off("unhandledRejection", unhandled);
+      expect(unhandled).not.toHaveBeenCalled();
+    });
+
+    it("shows the error line when the detail read fails on a row click", async () => {
+      const a = point({ id: "a", due: "2026-12-09" });
+      const fake = fakeApi(snapshot([a], { today: [a] }));
+      fake.api.todosDetail = vi.fn(async () => {
+        throw new Error("down");
+      });
+      const view = initTodos({ api: fake.api, now: () => NOW });
+      await view.refresh();
+      (document.querySelector("#todos-list .todos-row") as HTMLElement).click();
+      await flush();
+      expect($("todos-error").hidden).toBe(false);
+    });
+  });
+
   describe("linked sessions and the agent account", () => {
     const a = point({ id: "a", title: "Parent", due: "2026-12-09" });
     const link = (over: Partial<LinkedSession> & { sessionId: string }): LinkedSession => ({
@@ -346,6 +433,44 @@ describe("the Todos page", () => {
       (row.querySelector("button.todos-session-main") as HTMLElement).click();
       await flush();
       expect(open).toHaveBeenCalledWith(live);
+    });
+
+    it("opens an ended, history-only session on click", async () => {
+      const open = vi.fn();
+      const ended = session({ id: "old-session-1", state: "done" });
+      const { view } = await start(
+        snapshot([a]),
+        detailWith([link({ sessionId: "old-session-1", state: "done" })]),
+        [],
+        open,
+        [ended],
+      );
+      await view.open("a");
+      const row = document.querySelector("#todos-sessions .todos-session") as HTMLElement;
+      expect(row.querySelector(".todos-dot--ended")).not.toBeNull();
+      (row.querySelector("button.todos-session-main") as HTMLElement).click();
+      await flush();
+      expect(open).toHaveBeenCalledWith(ended);
+    });
+
+    it("offers history sessions in the picker, the live entry winning for a shared id", async () => {
+      const { view } = await start(
+        snapshot([a]),
+        detailWith([]),
+        [session({ id: "dup", summary: "live copy" })],
+        undefined,
+        [session({ id: "dup", state: "done", summary: "history copy" }), session({ id: "hist" })],
+      );
+      await view.open("a");
+      (document.querySelector("#todos-sessions .todos-link-btn") as HTMLElement).click();
+      await flush();
+      const items = [...document.querySelectorAll("#todos-sessions .todos-picker-item")];
+      expect(items.map((n) => n.querySelector(".todos-session-id")?.textContent).sort()).toEqual([
+        "dup",
+        "hist",
+      ]);
+      expect(items.map((n) => n.textContent).join("|")).toContain("live copy");
+      expect(items.map((n) => n.textContent).join("|")).not.toContain("history copy");
     });
 
     it("renders a missing session as text with an unlink button and no open", async () => {

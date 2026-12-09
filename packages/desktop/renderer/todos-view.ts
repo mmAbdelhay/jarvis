@@ -28,6 +28,7 @@ export type TodosApi = Pick<
   | "todosLink"
   | "todosUnlink"
   | "listSessions"
+  | "getHistory"
   | "onTodosChanged"
 >;
 
@@ -171,6 +172,7 @@ export function initTodos(deps: {
   let agents: string[] = [];
   let pickerOpen = false;
   let pickerSessions: Session[] = [];
+  let archivedOpen = false;
 
   const quick = $("todos-quick") as HTMLInputElement;
   const newListButton = $("todos-new-list");
@@ -232,6 +234,14 @@ export function initTodos(deps: {
       showError(MESSAGES.todosError(L));
       return undefined;
     }
+  }
+
+  /** Live (and external) sessions plus history, by id; the live entry wins. */
+  async function knownSessions(): Promise<Session[]> {
+    const [live, history] = await Promise.all([api.listSessions(), api.getHistory()]);
+    const byId = new Map<string, Session>();
+    for (const s of [...history, ...live]) byId.set(s.id, s);
+    return [...byId.values()];
   }
 
   function update(id: string, patch: Parameters<TodosApi["todosUpdatePoint"]>[1]): void {
@@ -318,6 +328,30 @@ export function initTodos(deps: {
         );
       }
     }
+    renderArchivedRail(rail);
+  }
+
+  function renderArchivedRail(rail: HTMLElement): void {
+    if (snap === undefined || snap.archivedLists.length === 0) return;
+    const current = scope.kind === "list" ? scope.id : undefined;
+    const inArchived = current !== undefined && snap.archivedLists.some((l) => l.id === current);
+    const open = archivedOpen || inArchived;
+    const head = el("button", "todos-lbl todos-rail-archived", MESSAGES.todosArchived(L));
+    head.type = "button";
+    head.setAttribute("aria-expanded", String(open));
+    head.addEventListener("click", () => {
+      archivedOpen = !open;
+      renderRail();
+    });
+    rail.append(head);
+    if (!open) return;
+    for (const list of snap.archivedLists) {
+      rail.append(
+        railItem(list.name, openCount(list.id), scope.kind === "list" && scope.id === list.id, () =>
+          setScope({ kind: "list", id: list.id }),
+        ),
+      );
+    }
   }
 
   function setScope(next: Scope): void {
@@ -378,11 +412,22 @@ export function initTodos(deps: {
       seen.add(p.id);
       return true;
     });
-    return snap.lists.map((list) => ({
+    const open = snap.lists.map((list) => ({
       key: list.id,
       label: list.name,
       points: all.filter((p) => p.listId === list.id).sort(byUrgency),
     }));
+    // An archived list's open points all show, dated or not: the rail's
+    // "Archived" section is the other way in.
+    const archived = snap.archivedLists.map((list) => ({
+      key: list.id,
+      label: MESSAGES.todosArchivedListLabel(list.name, L),
+      points:
+        snap?.points
+          .filter((p) => p.listId === list.id && p.parentId === undefined && p.status !== "done")
+          .sort(byUrgency) ?? [],
+    }));
+    return [...open, ...archived];
   }
 
   function chip(text: string, className: string): HTMLElement {
@@ -451,7 +496,7 @@ export function initTodos(deps: {
       sub.textContent = "";
     } else {
       const id = scope.id;
-      const found = snap.lists.find((l) => l.id === id);
+      const found = [...snap.lists, ...snap.archivedLists].find((l) => l.id === id);
       if (found === undefined) {
         scope = { kind: "today" };
         renderRail();
@@ -599,7 +644,7 @@ export function initTodos(deps: {
   }
 
   async function openLinked(sessionId: string): Promise<void> {
-    const sessions = await run(() => api.listSessions());
+    const sessions = await run(knownSessions);
     const found = sessions?.find((s) => s.id === sessionId);
     if (found === undefined) return;
     await deps.openSession?.(found);
@@ -630,7 +675,7 @@ export function initTodos(deps: {
         renderSessions();
         return;
       }
-      void run(() => api.listSessions()).then((sessions) => {
+      void run(knownSessions).then((sessions) => {
         pickerSessions = sessions ?? [];
         renderSessions();
       });
@@ -730,11 +775,20 @@ export function initTodos(deps: {
   }
 
   // ---- reading ------------------------------------------------------------
+  /** Never rejects: a failed read shows the error line and keeps the last draw. */
   async function refresh(): Promise<void> {
     const seq = ++readSeq;
-    const next = await api.todosSnapshot();
-    const nextDetail = selectedId === null ? undefined : await api.todosDetail(selectedId);
+    let next: TodoSnapshot;
+    let nextDetail: PointDetail | undefined;
+    try {
+      next = await api.todosSnapshot();
+      nextDetail = selectedId === null ? undefined : await api.todosDetail(selectedId);
+    } catch {
+      if (seq === readSeq) showError(MESSAGES.todosError(L));
+      return;
+    }
     if (seq !== readSeq) return;
+    showError(null);
     snap = next;
     detail = nextDetail;
     if (selectedId !== null && detail === undefined) selectedId = null;
@@ -751,7 +805,7 @@ export function initTodos(deps: {
 
   // ---- events (wired once; the inputs are never replaced) -----------------
   api.onTodosChanged(() => {
-    void refresh().catch(() => showError(MESSAGES.todosError(L)));
+    void refresh();
   });
 
   $("todos-group-urgency").addEventListener("click", () => {
@@ -791,7 +845,7 @@ export function initTodos(deps: {
       newListInput.value = "";
       newListInput.hidden = true;
       scope = { kind: "list", id: created.id };
-      void refresh().catch(() => showError(MESSAGES.todosError(L)));
+      void refresh();
     });
   });
 

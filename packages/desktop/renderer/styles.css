@@ -9674,6 +9674,8 @@ body:not(.platform-darwin) ::-webkit-scrollbar-thumb:hover { background-color: v
 .todos-rail-count { color: var(--text-muted); font-size: 12px; }
 .todos-lbl { margin: var(--s4) 10px 6px; font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--text-muted); }
 .todos-lbl--bad { color: var(--bad); }
+.todos-rail-archived { display: block; width: calc(100% - 20px); border: 0; background: none; font-family: inherit; text-align: start; cursor: pointer; }
+.todos-rail-archived:hover { color: var(--text); }
 .todos-new-list { margin-top: 10px; height: 36px; border-radius: 9px; border: 1px dashed var(--border); background: none; color: var(--text-muted); font: inherit; font-size: 13px; cursor: pointer; }
 .todos-new-list:hover { color: var(--text); }
 .todos-input { height: 34px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-alt); color: var(--text); font: inherit; font-size: 13px; }
@@ -9765,6 +9767,7 @@ button.todos-session-main:hover .todos-session-agent { color: var(--accent-text)
 .session-todo-menu { position: absolute; inset-block-start: calc(100% + 6px); inset-inline-end: 0; z-index: 30; width: 300px; max-height: 360px; overflow: auto; padding: 4px; display: flex; flex-direction: column; gap: 2px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-raised); font: 13px/1.4 var(--font-ui); }
 .session-todo-menu[hidden] { display: none; }
 .session-todo-note { padding: var(--s2) 10px; font-size: 12px; color: var(--text-secondary); overflow-wrap: anywhere; }
+.session-todo-error { color: var(--bad); }
 .session-todo-item { min-height: 30px; padding: 4px 10px; border: 0; border-radius: 6px; background: none; color: var(--text); font: inherit; text-align: start; cursor: pointer; overflow-wrap: anywhere; }
 .session-todo-item:hover, .session-todo-item:focus-visible { background: var(--accent-quiet); outline: none; }
 .session-todo-search { height: 30px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface-alt); color: var(--text); font: inherit; font-size: 13px; }

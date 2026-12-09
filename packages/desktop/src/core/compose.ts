@@ -1475,7 +1475,9 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   // step with the config at start and on every Settings save.
   const todos = createTodoService({
     store: createTodoStore(join(homedir(), ".config/jarvis/todos.db")),
-    sessions: () => [...sessions.list(), ...sessionStore.history()],
+    // The one "known sessions" list: live and external first, so a live
+    // session's state wins over its history row.
+    sessions: () => [...mergedSessions(), ...sessionStore.history()],
   });
   todos.ensureProjectLists(Object.keys(config.projects));
   const reviewStore = createReviewStore(join(homedir(), ".config/jarvis/reviews.json"));

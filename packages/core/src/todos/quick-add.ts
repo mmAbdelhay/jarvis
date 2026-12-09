@@ -33,7 +33,7 @@ function resolveDue(word: string, today: Date): string | undefined {
 /**
  * Reads quick-add tokens out of a line: `#project`, `!p1`-`!p3`,
  * `due <today|tomorrow|mon..sun|YYYY-MM-DD>` and `@login`. Recognised
- * tokens leave the title; anything else stays in it.
+ * tokens leave the title, except `@login`, which stays in it for now.
  */
 export function parseQuickAdd(text: string, today: Date): QuickAdd {
   const words = text.trim().split(/\s+/).filter(Boolean);
@@ -47,7 +47,10 @@ export function parseQuickAdd(text: string, today: Date): QuickAdd {
     } else if (/^!p[123]$/i.test(w) && out.priority === undefined) {
       out.priority = Number(lower[2]) as Priority;
     } else if (/^@\S+$/.test(w) && out.mention === undefined) {
+      // Sharing is not built yet: the token stays in the title, so "Bump
+      // @types/node" is not rewritten. The mention is still reported.
       out.mention = w.slice(1);
+      kept.push(w);
     } else if (lower === "due" && out.due === undefined && i + 1 < words.length) {
       const due = resolveDue((words[i + 1] ?? "").toLowerCase(), today);
       if (due) {

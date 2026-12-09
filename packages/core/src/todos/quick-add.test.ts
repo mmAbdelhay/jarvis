@@ -4,13 +4,19 @@ import { parseQuickAdd } from "./quick-add.js";
 const WED = new Date(2026, 11, 9);
 
 describe("parseQuickAdd", () => {
-  it("extracts every token and strips it from the title", () => {
+  it("extracts every token and strips all but @word from the title", () => {
     expect(parseQuickAdd("Fix token refresh #Payments !p1 due fri @sara-k", WED)).toEqual({
-      title: "Fix token refresh",
+      title: "Fix token refresh @sara-k",
       project: "Payments",
       priority: 1,
       due: "2026-12-11",
       mention: "sara-k",
+    });
+  });
+  it("leaves @word in the title while still reporting the mention", () => {
+    expect(parseQuickAdd("Bump @types/node", WED)).toEqual({
+      title: "Bump @types/node",
+      mention: "types/node",
     });
   });
   it("resolves the same weekday to next week", () => {

@@ -17,8 +17,10 @@ import {
 import type { NewPoint, PointPatch, TodoStore } from "@jarvis/platform";
 
 export type TodoSnapshot = {
-  // Archived lists are left out (the rail); their points stay in `points`.
+  // Open lists (the rail); their points are in `points`.
   lists: TodoList[];
+  // Lists whose project left the config: kept, under the rail's "Archived".
+  archivedLists: TodoList[];
   points: Point[];
   today: TodayGroups;
   // Open top-level points due after today, soonest first.
@@ -66,6 +68,7 @@ const KEEP_HASH = "\u0000";
 
 export function createTodoService(deps: {
   store: TodoStore;
+  /** Every session the app knows, live ones first: for an id in both, the first wins. */
   sessions: () => Session[];
   now?: () => Date;
 }): TodoService {
@@ -93,12 +96,14 @@ export function createTodoService(deps: {
   function snapshot(): TodoSnapshot {
     const at = now();
     const points = store.points();
+    const all = store.lists();
     const today = groupToday(points, at);
     const upcoming = points
       .filter((p) => !p.parentId && p.status !== "done" && dueState(p.due, at) === "upcoming")
       .sort((a, b) => dueMs(a.due ?? "") - dueMs(b.due ?? "") || a.createdAt - b.createdAt);
     return {
-      lists: store.lists().filter((l) => !l.archived),
+      lists: all.filter((l) => !l.archived),
+      archivedLists: all.filter((l) => l.archived),
       points,
       today,
       upcoming,
@@ -109,7 +114,8 @@ export function createTodoService(deps: {
   function detail(pointId: string): PointDetail | undefined {
     const point = store.point(pointId);
     if (!point) return undefined;
-    const live = new Map(deps.sessions().map((s) => [s.id, s]));
+    const live = new Map<string, Session>();
+    for (const s of deps.sessions()) if (!live.has(s.id)) live.set(s.id, s);
     const sessions = store.links(pointId).map((link): LinkedSession => {
       const s = live.get(link.sessionId);
       if (!s) return { ...link, state: "missing" };
@@ -129,10 +135,10 @@ export function createTodoService(deps: {
   }
 
   function quickAdd(text: string, listId?: string): Point {
-    const all = store.lists();
-    const open = all.filter((l) => !l.archived);
+    const open = store.lists().filter((l) => !l.archived);
+    // Archived lists are never matched: a #word naming one stays in the title.
     const projectOf = (word: string) =>
-      all.find((l) => l.kind === "project" && l.project?.toLowerCase() === word.toLowerCase());
+      open.find((l) => l.kind === "project" && l.project?.toLowerCase() === word.toLowerCase());
     // The first #word naming a project picks the list and leaves the title;
     // every other #word stays in it, where it was. The parser would take a
     // #word as its project, so those are hidden from it behind KEEP_HASH.

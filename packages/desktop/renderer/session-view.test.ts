@@ -71,7 +71,7 @@ type Jarvis = Pick<
   | "editSession"
   | "todosPointsForSession"
   | "todosSnapshot"
-  | "todosQuickAdd"
+  | "todosAddPoint"
   | "todosLink"
 >;
 
@@ -94,7 +94,7 @@ function stubJarvis(overrides: Partial<Jarvis> = {}): Jarvis {
     editSession: vi.fn(async () => ({ ok: true as const, value: null })),
     todosPointsForSession: vi.fn(async () => []),
     todosSnapshot: vi.fn(async () => ({ lists: [], points: [] }) as never),
-    todosQuickAdd: vi.fn(async () => ({ id: "p-new", title: "x" }) as never),
+    todosAddPoint: vi.fn(async () => ({ id: "p-new", title: "x" }) as never),
     todosLink: vi.fn(async () => ({}) as never),
     ...overrides,
   };
@@ -1594,12 +1594,92 @@ describe("the header's Add to todo menu", () => {
     const newPoint = menuButtons().find((b) => b.textContent === "New point from this session");
     newPoint?.click();
     await flush();
-    expect(jarvis.todosQuickAdd).toHaveBeenCalledWith("Fix the login bug", "L-acme");
+    expect(jarvis.todosAddPoint).toHaveBeenCalledWith({
+      listId: "L-acme",
+      title: "Fix the login bug",
+    });
     expect(jarvis.todosLink).toHaveBeenCalledWith({
       pointId: "p-new",
       sessionId: "s1",
       agentId: "claude-acme",
     });
+  });
+
+  it("uses the summary as written: quick-add tokens in it are not parsed", async () => {
+    const jarvis = stubJarvis({
+      todosSnapshot: vi.fn(
+        async () =>
+          ({
+            lists: [{ id: "L-acme", kind: "project", project: "acme", name: "Acme" }],
+            points: [],
+          }) as never,
+      ),
+    });
+    const { openSession } = await import("./session-view.js");
+    await openSession(makeSession({ summary: "  Fix #foo !p1 due fri  \nrest" }));
+    document.getElementById("session-add-todo")?.click();
+    await flush();
+    menuButtons()
+      .find((b) => b.textContent === "New point from this session")
+      ?.click();
+    await flush();
+    // No priority or due is passed, so the store's defaults (P2, none) apply.
+    expect(jarvis.todosAddPoint).toHaveBeenCalledWith({
+      listId: "L-acme",
+      title: "Fix #foo !p1 due fri",
+    });
+  });
+
+  it("shows an error line, with nothing unhandled, when the snapshot or the link fails", async () => {
+    const unhandled = vi.fn();
+    process.on("unhandledRejection", unhandled);
+    const jarvis = stubJarvis({
+      todosSnapshot: vi.fn(async () => {
+        throw new Error("down");
+      }),
+    });
+    const { openSession } = await import("./session-view.js");
+    await openSession(makeSession());
+    document.getElementById("session-add-todo")?.click();
+    await flush();
+    menuButtons()
+      .find((b) => b.textContent === "New point from this session")
+      ?.click();
+    await flush();
+    const menu = document.getElementById("session-todo-menu");
+    expect(menu?.querySelector(".session-todo-error")?.textContent).toMatch(/did not work/i);
+    expect(menu?.hidden).toBe(false);
+    expect(jarvis.todosAddPoint).not.toHaveBeenCalled();
+
+    // The search path: the snapshot rejects while the box is open.
+    menuButtons()
+      .find((b) => b.textContent === "Link to existing point…")
+      ?.click();
+    await flush();
+    expect(menu?.querySelectorAll(".session-todo-error")).toHaveLength(1);
+
+    // The link call rejecting is shown too.
+    jarvis.todosSnapshot = vi.fn(
+      async () => ({ lists: [], points: [{ id: "p1", title: "Doc", status: "todo" }] }) as never,
+    );
+    jarvis.todosLink = vi.fn(async () => {
+      throw new Error("nope");
+    });
+    document.getElementById("session-add-todo")?.click();
+    document.getElementById("session-add-todo")?.click();
+    await flush();
+    menuButtons()
+      .find((b) => b.textContent === "Link to existing point…")
+      ?.click();
+    await flush();
+    menuButtons()
+      .find((b) => b.textContent === "Doc")
+      ?.click();
+    await flush();
+    expect(menu?.querySelector(".session-todo-error")).not.toBeNull();
+    await new Promise((r) => setTimeout(r, 0));
+    process.off("unhandledRejection", unhandled);
+    expect(unhandled).not.toHaveBeenCalled();
   });
 
   it("lists the points the session is already linked to", async () => {

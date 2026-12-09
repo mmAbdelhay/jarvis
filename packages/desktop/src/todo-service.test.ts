@@ -62,6 +62,13 @@ describe("quickAdd with several #words", () => {
     expect(b.title).toBe("#payments do it");
   });
 
+  it("never files into an archived list: its #word stays in the title", () => {
+    svc.ensureProjectLists(["jarvis"]);
+    const p = svc.quickAdd("Fix #other");
+    expect(p.title).toBe("Fix #other");
+    expect(p.listId).toBe(listNamed("jarvis").id);
+  });
+
   it("keeps every #word when none names a project", () => {
     expect(svc.quickAdd("x #a #b").title).toBe("x #a #b");
   });
@@ -103,6 +110,28 @@ describe("detail", () => {
     expect(byId.live).toMatchObject({ state: "running", summary: "doing it", project: "jarvis" });
   });
 
+  it("does not call an external or history-only session missing", () => {
+    const p = svc.quickAdd("task");
+    svc.link({ pointId: p.id, sessionId: "ext-42", agentId: "claude" });
+    svc.link({ pointId: p.id, sessionId: "past", agentId: "claude" });
+    sessions = [
+      { id: "ext-42", project: null, state: "running", summary: "", origin: "external" } as Session,
+      { id: "past", project: "jarvis", state: "done", summary: "old" } as Session,
+    ];
+    const byId = Object.fromEntries(svc.detail(p.id)!.sessions.map((s) => [s.sessionId, s.state]));
+    expect(byId).toEqual({ "ext-42": "running", past: "done" });
+  });
+
+  it("lets the live session win over a history row with the same id", () => {
+    const p = svc.quickAdd("task");
+    svc.link({ pointId: p.id, sessionId: "s1", agentId: "claude" });
+    sessions = [
+      { id: "s1", project: "jarvis", state: "running", summary: "live" } as Session,
+      { id: "s1", project: "jarvis", state: "done", summary: "history" } as Session,
+    ];
+    expect(svc.detail(p.id)!.sessions[0]).toMatchObject({ state: "running", summary: "live" });
+  });
+
   it("returns children and comments, and undefined for an unknown id", () => {
     const p = svc.quickAdd("parent");
     const child = svc.addPoint({ listId: p.listId, parentId: p.id, title: "child" });
@@ -121,6 +150,7 @@ describe("snapshot", () => {
     svc.ensureProjectLists(["jarvis"]);
     const snap = svc.snapshot();
     expect(snap.lists.map((l) => l.id)).not.toContain(other.id);
+    expect(snap.archivedLists.map((l) => l.id)).toEqual([other.id]);
     expect(snap.today.today.map((x) => x.id)).toContain(p.id);
     expect(snap.counts).toEqual({ openToday: 1, overdue: 0 });
   });
