@@ -855,7 +855,7 @@ export function initTodos(deps: {
     yes.type = "button";
     yes.addEventListener("click", () => {
       confirmingCommentId = null;
-      void run(() => api.todosDeleteComment(c.id));
+      void run(() => api.todosDeleteComment(c.id)).then(() => redrawComments());
     });
     const no = el("button", "todos-link-btn", MESSAGES.todosCancel(L));
     no.type = "button";
@@ -991,6 +991,9 @@ export function initTodos(deps: {
     }
     if (seq !== readSeq) return;
     showError(null);
+    const gone = $("todos-unavailable");
+    gone.hidden = next.unavailable !== true;
+    gone.textContent = next.unavailable === true ? MESSAGES.todosUnavailable(L) : "";
     snap = next;
     detail = nextDetail;
     if (selectedId !== null && detail === undefined) selectedId = null;
@@ -1000,8 +1003,12 @@ export function initTodos(deps: {
     renderDetail();
   }
 
+  let openSeq = 0;
   async function open(pointId: string): Promise<void> {
+    const seq = ++openSeq;
     await flushEdits();
+    // A later open while this one was saving wins.
+    if (seq !== openSeq) return;
     selectedId = pointId;
     await refresh();
   }

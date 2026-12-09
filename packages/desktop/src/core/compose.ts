@@ -133,7 +133,7 @@ import {
   type PendingRelay,
 } from "./collab-network-settings.js";
 import { createReviewService } from "../review-service.js";
-import { createTodoService } from "../todo-service.js";
+import { openTodoService } from "../todo-service.js";
 import {
   createKeepAwake,
   IDLE_TIME_COMMAND,
@@ -216,7 +216,6 @@ import {
   parseLsofCwd,
   createGhReviews,
   createReviewStore,
-  createTodoStore,
   resolveProject,
   transcriptsForProcesses,
   createShellManager,
@@ -1473,13 +1472,14 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     });
   // Todos: ~/.config/jarvis/todos.db. A list per configured project, kept in
   // step with the config at start and on every Settings save.
-  const todos = createTodoService({
-    store: createTodoStore(join(homedir(), ".config/jarvis/todos.db")),
+  // A bad todos.db leaves Todos unavailable; it never stops the core starting.
+  const todos = openTodoService({
+    dbPath: join(homedir(), ".config/jarvis/todos.db"),
+    projects: Object.keys(config.projects),
     // The one "known sessions" list: live and external first, so a live
     // session's state wins over its history row.
     sessions: () => [...mergedSessions(), ...sessionStore.history()],
   });
-  todos.ensureProjectLists(Object.keys(config.projects));
   const reviewStore = createReviewStore(join(homedir(), ".config/jarvis/reviews.json"));
   const reviews = createReviewService({
     shells,

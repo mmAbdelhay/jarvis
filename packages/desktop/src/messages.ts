@@ -2220,6 +2220,10 @@ export const MESSAGES = {
     language === "ar" ? "ابحث في النقاط" : "Search points",
   todosNoMatchingPoints: (language: "ar" | "en"): string =>
     language === "ar" ? "لا نقاط مطابقة." : "No matching points.",
+  todosUnavailable: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "المهام غير متاحة: تعذّر فتح قاعدة بياناتها."
+      : "Todos unavailable: its database could not be opened.",
   todosRenameList: (language: "ar" | "en"): string =>
     language === "ar" ? "إعادة تسمية القائمة" : "Rename list",
   todosRenameListLabel: (language: "ar" | "en"): string =>

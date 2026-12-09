@@ -15,7 +15,7 @@ import {
   type TodayGroups,
   type TodoList,
 } from "@jarvis/core";
-import type { NewPoint, PointPatch, TodoStore } from "@jarvis/platform";
+import { createTodoStore, type NewPoint, type PointPatch, type TodoStore } from "@jarvis/platform";
 
 export type TodoSnapshot = {
   // Open lists (the rail); their points are in `points`.
@@ -27,6 +27,9 @@ export type TodoSnapshot = {
   // Open top-level points due after today, soonest first.
   upcoming: Point[];
   counts: { openToday: number; overdue: number };
+  // Set when todos.db could not be opened: everything above is empty.
+  unavailable?: boolean;
+  reason?: string;
 };
 
 export type LinkedSession = SessionLink & {
@@ -63,6 +66,75 @@ export type TodoService = {
   onChanged(cb: () => void): () => void;
   dispose(): void;
 };
+
+/**
+ * What the app runs on when todos.db cannot be opened (corrupt, locked):
+ * reads are empty and say so, writes refuse with a clear error. A feature
+ * database must never stop Jarvis from starting.
+ */
+export function createUnavailableTodoService(reason: string): TodoService {
+  const refuse = (): never => {
+    throw new TodoInputError(`todos unavailable: ${reason}`);
+  };
+  const emptyDay: TodayGroups = { overdue: [], today: [], doing: [], blocked: [], stale: [] };
+  return {
+    snapshot: () => ({
+      lists: [],
+      archivedLists: [],
+      points: [],
+      today: emptyDay,
+      upcoming: [],
+      counts: { openToday: 0, overdue: 0 },
+      unavailable: true,
+      reason,
+    }),
+    detail: () => undefined,
+    quickAdd: refuse,
+    ensureProjectLists: () => undefined,
+    createList: refuse,
+    renameList: refuse,
+    deleteList: refuse,
+    addPoint: refuse,
+    updatePoint: refuse,
+    deletePoint: refuse,
+    addComment: refuse,
+    editComment: refuse,
+    deleteComment: refuse,
+    link: refuse,
+    unlink: refuse,
+    pointsForSession: () => [],
+    onChanged: () => () => undefined,
+    dispose: () => undefined,
+  };
+}
+
+/** Opens the Todos service on `dbPath`; on any failure, the unavailable one. */
+export function openTodoService(deps: {
+  dbPath: string;
+  projects: string[];
+  sessions: () => Session[];
+  now?: () => Date;
+}): TodoService {
+  let store: TodoStore | undefined;
+  try {
+    store = createTodoStore(deps.dbPath);
+    const service = createTodoService({
+      store,
+      sessions: deps.sessions,
+      ...(deps.now ? { now: deps.now } : {}),
+    });
+    service.ensureProjectLists(deps.projects);
+    return service;
+  } catch (error) {
+    console.error(`todos: unavailable, could not open ${deps.dbPath}: ${String(error)}`);
+    try {
+      store?.close();
+    } catch {
+      // Already closed or never opened.
+    }
+    return createUnavailableTodoService(error instanceof Error ? error.message : String(error));
+  }
+}
 
 // Stands in for the leading "#" of a word that is not the chosen project, so
 // the parser leaves it in the title; swapped back afterwards.
@@ -156,9 +228,12 @@ export function createTodoService(deps: {
       const trailing = m[0].slice(word.length);
       // Only the #word goes. Punctuation after it stays, closed up to the word
       // before it ("Fix #jarvis, now" -> "Fix, now").
-      rest = trailing
-        ? (rest.slice(0, start).replace(/\s$/, "") + trailing + rest.slice(end)).trim()
-        : removeSpans(rest, [[start, end]]);
+      // At the start there is no word before it, so the punctuation goes too.
+      rest = !trailing
+        ? removeSpans(rest, [[start, end]])
+        : start === 0
+          ? rest.slice(end).trim()
+          : (rest.slice(0, start).replace(/\s$/, "") + trailing + rest.slice(end)).trim();
       break;
     }
     // Every other #word stays in the title; the parser would take one as its

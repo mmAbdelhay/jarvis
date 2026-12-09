@@ -181,6 +181,8 @@ export function createTodoStore(
   try {
     // Outside any transaction: the pragma is a no-op inside one.
     db.exec("PRAGMA foreign_keys = ON");
+    // A second core opening the same file waits instead of failing at once.
+    db.exec("PRAGMA busy_timeout = 5000");
     migrate(db);
   } catch (error) {
     db.close();

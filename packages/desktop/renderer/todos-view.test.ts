@@ -805,6 +805,41 @@ describe("the Todos page, polish", () => {
     });
   });
 
+  describe("an unavailable database", () => {
+    it("shows the Todos unavailable line, and hides it when the data is back", async () => {
+      const down = { ...snapshot([]), unavailable: true, reason: "file is not a database" };
+      const { api, view } = await start(down);
+      expect($("todos-unavailable").hidden).toBe(false);
+      expect($("todos-unavailable").textContent).toMatch(/Todos unavailable/);
+      api.todosSnapshot.mockResolvedValue(snapshot([]));
+      await view.refresh();
+      expect($("todos-unavailable").hidden).toBe(true);
+    });
+  });
+
+  describe("quick opens", () => {
+    it("ends on the last point opened while an earlier flush is still saving", async () => {
+      const a = point({ id: "a", title: "Alpha", due: "2026-12-09" });
+      const b = point({ id: "b", title: "Beta", due: "2026-12-09" });
+      const c = point({ id: "c", title: "Gamma", due: "2026-12-09" });
+      const { api, view } = await start(snapshot([a, b, c], { today: [a, b, c] }), detailOf(a));
+      api.todosDetail.mockImplementation(async (id: string) =>
+        detailOf(id === "a" ? a : id === "b" ? b : c),
+      );
+      await view.open("a");
+      let release: () => void = () => undefined;
+      api.todosUpdatePoint.mockImplementation(
+        () => new Promise((resolve) => (release = () => resolve(point({ id: "a" })))),
+      );
+      ($("todos-notes") as HTMLTextAreaElement).value = "pending";
+      const first = view.open("b");
+      const second = view.open("c");
+      release();
+      await Promise.all([first, second]);
+      expect(($("todos-detail-title") as HTMLInputElement).value).toBe("Gamma");
+    });
+  });
+
   describe("minor fixes", () => {
     it("keeps typed title and notes, and their focus, when a push changes the point", async () => {
       const a = point({ id: "a", title: "Alpha", due: "2026-12-09" });

@@ -1,10 +1,10 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTodoStore } from "@jarvis/platform";
 import type { Session } from "@jarvis/core";
-import { createTodoService, type TodoService } from "./todo-service.js";
+import { createTodoService, openTodoService, type TodoService } from "./todo-service.js";
 
 const NOW = new Date(2026, 11, 9, 10, 0, 0);
 
@@ -80,6 +80,12 @@ describe("quickAdd with several #words", () => {
     const b = svc.quickAdd("see #jarvis.", listNamed("other").id);
     expect(b.listId).toBe(listNamed("jarvis").id);
     expect(b.title).toBe("see.");
+  });
+
+  it("drops the punctuation after a leading #word with it", () => {
+    const p = svc.quickAdd("#jarvis, fix");
+    expect(p.listId).toBe(listNamed("jarvis").id);
+    expect(p.title).toBe("fix");
   });
 
   it("keeps the spacing inside the title as typed", () => {
@@ -189,5 +195,39 @@ describe("snapshot", () => {
     const done = svc.addPoint({ listId: l, title: "done", due: "2026-12-11" });
     svc.updatePoint(done.id, { status: "done" });
     expect(svc.snapshot().upcoming.map((p) => p.id)).toEqual([soon.id, later.id]);
+  });
+});
+
+describe("openTodoService", () => {
+  it("opens a good database and syncs the project lists", () => {
+    const opened = openTodoService({
+      dbPath: join(dir, "good.db"),
+      projects: ["jarvis"],
+      sessions: () => [],
+    });
+    expect(opened.snapshot().unavailable).toBeUndefined();
+    expect(opened.snapshot().lists.map((l) => l.project)).toEqual(["jarvis"]);
+    opened.dispose();
+  });
+
+  it("falls back to an unavailable service for a corrupt file instead of throwing", () => {
+    const bad = join(dir, "bad.db");
+    writeFileSync(bad, Buffer.from("this is not a sqlite database ".repeat(200)));
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    let opened: TodoService | undefined;
+    expect(() => {
+      opened = openTodoService({ dbPath: bad, projects: ["jarvis"], sessions: () => [] });
+    }).not.toThrow();
+    expect(error).toHaveBeenCalled();
+    error.mockRestore();
+    const snap = opened?.snapshot();
+    expect(snap).toMatchObject({ unavailable: true, lists: [], points: [] });
+    expect(snap?.reason).toBeTruthy();
+    expect(opened?.detail("x")).toBeUndefined();
+    expect(opened?.pointsForSession("s")).toEqual([]);
+    expect(() => opened?.quickAdd("x")).toThrow(/todos unavailable/);
+    expect(() => opened?.updatePoint("x", { title: "y" })).toThrow(/todos unavailable/);
+    expect(() => opened?.ensureProjectLists(["a"])).not.toThrow();
+    opened?.dispose();
   });
 });
