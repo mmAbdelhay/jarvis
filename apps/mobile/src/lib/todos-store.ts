@@ -215,6 +215,7 @@ export type TodosStore = {
   state: TodosState;
   load(): Promise<void>;
   openPoint(id: string): Promise<void>;
+  closePoint(): void;
   quickAdd(text: string, listId?: string): Promise<boolean>;
   addSubtask(parentId: string, listId: string, title: string): Promise<boolean>;
   setDone(id: string, done: boolean): Promise<boolean>;
@@ -248,13 +249,16 @@ export function createTodosStore(deps: TodosStoreDeps): TodosStore {
   let stopPush: (() => void) | undefined;
   let openId: string | undefined;
   let detailSequence = 0;
+  let loadSequence = 0;
 
   function emit(): void {
     for (const listener of [...listeners]) listener();
   }
 
   async function load(): Promise<void> {
+    const sequence = ++loadSequence;
     const result = await deps.client.call("todos:snapshot", []);
+    if (sequence !== loadSequence) return;
     const parsed = result.ok ? parseTodoSnapshot(result.value) : undefined;
     if (!result.ok) state.error = rpcError(result, "loadFailed");
     else if (parsed === undefined) state.error = { code: "loadFailed" };
@@ -266,7 +270,10 @@ export function createTodosStore(deps: TodosStoreDeps): TodosStore {
   }
 
   async function openPoint(id: string): Promise<void> {
-    if (openId !== id) state.detail = undefined;
+    if (openId !== id) {
+      state.detail = undefined;
+      emit();
+    }
     openId = id;
     const sequence = ++detailSequence;
     const result = await deps.client.call("todos:detail", [id]);
@@ -286,8 +293,20 @@ export function createTodosStore(deps: TodosStoreDeps): TodosStore {
     emit();
   }
 
+  function closePoint(): void {
+    openId = undefined;
+    detailSequence++;
+    state.detail = undefined;
+    if (state.error?.code === "notFound") state.error = undefined;
+    emit();
+  }
+
   async function mutate(channel: string, args: unknown[], code: TodosErrorCode): Promise<boolean> {
-    if (state.error !== undefined) {
+    if (
+      state.error !== undefined &&
+      state.error.code !== "loadFailed" &&
+      state.error.code !== "notFound"
+    ) {
       state.error = undefined;
       emit();
     }
@@ -359,6 +378,7 @@ export function createTodosStore(deps: TodosStoreDeps): TodosStore {
     state,
     load,
     openPoint,
+    closePoint,
     quickAdd,
     addSubtask,
     setDone,

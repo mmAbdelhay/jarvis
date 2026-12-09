@@ -68,7 +68,7 @@ describe("mobile searchPoints", () => {
     expect([...mobileSearch(points, { tags: ["urgent", "ios"] }).matched]).toEqual(["leaf"]);
   });
 
-  it("matches case-insensitively on NFC text", () => {
+  it("matches case-insensitively on precomposed text", () => {
     expect([...mobileSearch(points, { text: "CAFÉ" }).matched]).toEqual(["cafe"]);
   });
 });

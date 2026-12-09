@@ -222,6 +222,49 @@ describe("todos store", () => {
     expect(client.unsubscribe).toHaveBeenCalledWith("todos:changed");
   });
 
+  it("ignores an older snapshot that resolves after a newer one", async () => {
+    const resolvers: Array<(r: RpcResult) => void> = [];
+    const client = fakeClient(() => new Promise<RpcResult>((resolve) => resolvers.push(resolve)));
+    const store = createTodosStore({ client });
+    const first = store.load();
+    const second = store.load();
+    resolvers[1]?.(ok({ ...snapshot, points: [point("new")] }));
+    await second;
+    resolvers[0]?.(ok({ ...snapshot, points: [point("old")] }));
+    await first;
+    expect(store.state.snapshot?.points.map((p) => p.id)).toEqual(["new"]);
+  });
+
+  it("closePoint clears the detail and a notFound error, and stops detail refetches", async () => {
+    const client = fakeClient((channel) =>
+      channel === "todos:snapshot" ? ok(snapshot) : ok(detail("a")),
+    );
+    const store = createTodosStore({ client });
+    store.subscribe(() => undefined);
+    await store.openPoint("a");
+    expect(store.state.detail?.point.id).toBe("a");
+    store.state.error = { code: "notFound" };
+    store.closePoint();
+    expect(store.state.detail).toBeUndefined();
+    expect(store.state.error).toBeUndefined();
+    client.call.mockClear();
+    client.push("todos:changed", null);
+    await vi.waitFor(() => expect(client.call).toHaveBeenCalledWith("todos:snapshot", []));
+    await store.setDone("a", true);
+    expect(client.call).not.toHaveBeenCalledWith("todos:detail", expect.anything());
+  });
+
+  it("closePoint drops an in-flight detail response", async () => {
+    const resolvers: Array<(r: RpcResult) => void> = [];
+    const client = fakeClient(() => new Promise<RpcResult>((resolve) => resolvers.push(resolve)));
+    const store = createTodosStore({ client });
+    const pending = store.openPoint("a");
+    store.closePoint();
+    resolvers[0]?.(ok(detail("a")));
+    await pending;
+    expect(store.state.detail).toBeUndefined();
+  });
+
   it("clearError clears and notifies", async () => {
     const store = createTodosStore({
       client: fakeClient(() => remote("x")),
