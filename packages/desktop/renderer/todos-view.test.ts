@@ -878,6 +878,36 @@ describe("the Todos page, polish", () => {
       expect(notes.value).toBe("keep me");
     });
 
+    it("forgets abandoned text once the field is back at its saved value", async () => {
+      const { api, view } = await startTwo();
+      const notes = $("todos-notes") as HTMLTextAreaElement;
+      notes.value = "abandoned";
+      await view.open("b");
+      await view.open("a");
+      expect(notes.value).toBe("abandoned");
+      notes.value = "";
+      api.todosUpdatePoint.mockClear();
+      await view.open("b");
+      expect(api.todosUpdatePoint).not.toHaveBeenCalled();
+      await view.open("a");
+      expect(notes.value).toBe("");
+    });
+
+    it("a close during a pending open keeps the panel closed", async () => {
+      const { api, view } = await startTwo();
+      let release: () => void = () => undefined;
+      api.todosUpdatePoint.mockImplementation(
+        () => new Promise((resolve) => (release = () => resolve(point({ id: "a" })))),
+      );
+      ($("todos-notes") as HTMLTextAreaElement).value = "pending";
+      const opening = view.open("b");
+      $("todos-detail-close").click();
+      release();
+      await opening;
+      await flush();
+      expect($("todos-detail-body").hidden).toBe(true);
+    });
+
     it("puts the typed text back when the point is reopened after a failed flush", async () => {
       const { api, view } = await startTwo();
       ($("todos-notes") as HTMLTextAreaElement).value = "unsaved thought";

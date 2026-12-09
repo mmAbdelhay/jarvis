@@ -376,6 +376,7 @@ export function initTodos(deps: {
   }
 
   function setScope(next: Scope): void {
+    openSeq++;
     void flushEdits();
     scope = next;
     resetListActions();
@@ -1010,6 +1011,9 @@ export function initTodos(deps: {
     snap = next;
     detail = nextDetail;
     if (selectedId !== null && detail === undefined) selectedId = null;
+    // Unsaved text of a point that no longer exists has nowhere to go.
+    const alive = new Set(next.points.map((p) => p.id));
+    for (const id of [...unsaved.keys()]) if (!alive.has(id)) unsaved.delete(id);
     renderBadge();
     renderRail();
     renderCentre();
@@ -1177,18 +1181,32 @@ export function initTodos(deps: {
       typed: {},
       prev: { title: titleBase, notes: notesBase },
     };
+    const id = detail?.point.id;
+    // A field back at its saved value has nothing left to retry.
+    const forget = (field: "title" | "notes"): void => {
+      const held = id === undefined ? undefined : unsaved.get(id);
+      if (id === undefined || held === undefined) return;
+      delete held[field];
+      if (held.title === undefined && held.notes === undefined) unsaved.delete(id);
+    };
     const title = titleInput.value.trim();
-    if (title !== titleBase) {
-      if (title === "" || title.length > 500) titleInput.value = titleBase;
-      else {
+    if (title === titleBase) forget("title");
+    else {
+      if (title === "" || title.length > 500) {
+        titleInput.value = titleBase;
+        forget("title");
+      } else {
         edits.patch.title = title;
         edits.typed.title = title;
         titleBase = title;
       }
     }
-    if (notes.value !== notesBase) {
-      if (notes.value.length > 20_000) notes.value = notesBase;
-      else {
+    if (notes.value === notesBase) forget("notes");
+    else {
+      if (notes.value.length > 20_000) {
+        notes.value = notesBase;
+        forget("notes");
+      } else {
         edits.patch.notes = notes.value.trim() === "" ? null : notes.value;
         edits.typed.notes = notes.value;
         notesBase = notes.value;
@@ -1266,6 +1284,7 @@ export function initTodos(deps: {
   });
 
   $("todos-detail-close").addEventListener("click", () => {
+    openSeq++;
     void flushEdits();
     selectedId = null;
     detail = undefined;
