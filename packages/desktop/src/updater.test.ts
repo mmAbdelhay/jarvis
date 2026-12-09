@@ -156,10 +156,13 @@ describe("createUpdater", () => {
     });
     expect(h.pushed.map((state) => state.phase)).toEqual(["checking", "available"]);
     expect(h.calls).toEqual([API]);
-    await settle();
-    expect(JSON.parse(readFileSync(join(updatesDir(), "state.json"), "utf8"))).toEqual({
-      lastChecked: 1_000_000,
-    });
+    // The state write is not awaited by start(): wait for it, a slow runner
+    // can still be mid-write after a fixed pause.
+    await vi.waitFor(() =>
+      expect(JSON.parse(readFileSync(join(updatesDir(), "state.json"), "utf8"))).toEqual({
+        lastChecked: 1_000_000,
+      }),
+    );
   });
 
   it("shows the persisted last-checked time until a check succeeds", async () => {
