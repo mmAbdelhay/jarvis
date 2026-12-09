@@ -9773,3 +9773,12 @@ button.todos-session-main:hover .todos-session-agent { color: var(--accent-text)
 .session-todo-search { height: 30px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface-alt); color: var(--text); font: inherit; font-size: 13px; }
 #session-add-todo { width: auto; min-width: 0; padding: 0 10px; height: 28px; flex-shrink: 0; white-space: nowrap; }
 #session-add-todo[hidden] { display: none; }
+
+/* Todos: custom-list actions, in-page confirm rows, comment editing, picker search. */
+.todos-list-actions { display: flex; align-items: center; gap: var(--s3); margin-bottom: var(--s2); }
+.todos-list-actions[hidden], .todos-confirm[hidden] { display: none; }
+.todos-confirm { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s2) var(--s3); min-width: 0; margin-bottom: var(--s2); padding: var(--s2) 10px; border: 1px solid var(--bad); border-radius: 8px; font-size: 13px; }
+.todos-confirm-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.todos-comment-actions { display: flex; align-items: center; gap: var(--s3); margin-top: var(--s1); }
+.todos-comment-edit { min-width: 0; width: 100%; box-sizing: border-box; overflow-wrap: anywhere; padding: var(--s2) 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-alt); color: var(--text); font: inherit; font-size: 13px; resize: vertical; }
+.todos-picker-search { height: 30px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface-alt); color: var(--text); font: inherit; font-size: 13px; }

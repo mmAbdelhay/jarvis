@@ -421,6 +421,16 @@
           <button id="todos-group-project" class="todos-seg-btn" type="button"></button>
         </fieldset>
       </div>
+      <div id="todos-list-actions" class="todos-list-actions" hidden>
+        <button id="todos-list-rename" class="todos-link-btn" type="button"></button>
+        <input id="todos-list-rename-input" class="todos-input" type="text" dir="auto" maxlength="80" autocomplete="off" hidden />
+        <button id="todos-list-delete" class="todos-link-btn todos-link-btn--bad" type="button"></button>
+      </div>
+      <div id="todos-list-confirm" class="todos-confirm" role="alert" hidden>
+        <span id="todos-list-confirm-text" class="todos-confirm-text"></span>
+        <button id="todos-list-confirm-yes" class="todos-link-btn todos-link-btn--bad" type="button"></button>
+        <button id="todos-list-confirm-no" class="todos-link-btn" type="button"></button>
+      </div>
       <label class="todos-quick">
         <span class="todos-quick-plus" aria-hidden="true">+</span>
         <input id="todos-quick" class="todos-quick-input" type="text" dir="auto" autocomplete="off" />

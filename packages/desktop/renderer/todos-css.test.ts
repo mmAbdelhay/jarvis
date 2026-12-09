@@ -26,6 +26,8 @@ describe("Todos page CSS: a long word wraps inside its box", () => {
     ".todos-comment-text",
     ".todos-textarea",
     ".todos-stale",
+    ".todos-comment-edit",
+    ".todos-confirm-text",
   ]) {
     it(`${selector} wraps`, () => {
       expect(declarations(selector)).toContain("overflow-wrap: anywhere");
@@ -38,6 +40,8 @@ describe("Todos page CSS: a long word wraps inside its box", () => {
     ".todos-comment-text",
     ".todos-textarea",
     ".todos-stale",
+    ".todos-comment-edit",
+    ".todos-confirm-text",
     ".todos-detail-body",
     ".todos-comment",
     ".todos-subtask",

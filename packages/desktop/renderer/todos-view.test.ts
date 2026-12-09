@@ -503,3 +503,354 @@ describe("the Todos page", () => {
     });
   });
 });
+
+describe("the Todos page, polish", () => {
+  const CUSTOM: TodoList = {
+    ...LIST,
+    id: "c1",
+    name: "Errands",
+    kind: "custom",
+    project: undefined,
+  };
+  const detailOf = (p: Point, comments: PointDetail["comments"] = []): PointDetail => ({
+    point: p,
+    children: [],
+    comments,
+    sessions: [],
+  });
+  const click = (el: Element | null): void => (el as HTMLElement).click();
+  const key = (el: Element, k: string, init: KeyboardEventInit = {}): void => {
+    el.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, ...init }));
+  };
+  const railItem = (name: string): HTMLElement =>
+    [...document.querySelectorAll("#todos-rail-items .todos-rail-item")].find((n) =>
+      n.textContent?.includes(name),
+    ) as HTMLElement;
+
+  describe("the Archived rail", () => {
+    const OLD: TodoList = {
+      ...LIST,
+      id: "old",
+      name: "Old project",
+      project: "old",
+      archived: true,
+    };
+
+    it("collapses from its header even while an archived list is selected", async () => {
+      await start(snapshot([point({ id: "h", listId: "old" })], {}, [OLD]));
+      const head = () => document.querySelector(".todos-rail-archived") as HTMLElement;
+      click(head());
+      expect(head().getAttribute("aria-expanded")).toBe("true");
+      click(railItem("Old project"));
+      expect($("todos-title").textContent).toBe("Old project");
+      expect(head().getAttribute("aria-expanded")).toBe("true");
+      click(head());
+      expect(head().getAttribute("aria-expanded")).toBe("false");
+      expect(document.querySelector("#todos-rail-items")?.textContent).not.toContain("Old project");
+      click(head());
+      expect(head().getAttribute("aria-expanded")).toBe("true");
+    });
+
+    it("hides an archived group with no open points when grouped by project", async () => {
+      const finished = point({ id: "f", listId: "old", status: "done" });
+      await start(snapshot([finished], {}, [OLD]));
+      click($("todos-group-project"));
+      const labels = [...document.querySelectorAll("#todos-list .todos-group-label")].map(
+        (n) => n.textContent,
+      );
+      expect(labels).toEqual([]);
+    });
+  });
+
+  describe("unsaved edits", () => {
+    const a = point({ id: "a", title: "Alpha", due: "2026-12-09" });
+    const b = point({ id: "b", title: "Beta", due: "2026-12-09" });
+    async function startTwo() {
+      const fake = await start(snapshot([a, b], { today: [a, b] }), detailOf(a));
+      fake.api.todosDetail.mockImplementation(async (id: string) => detailOf(id === "a" ? a : b));
+      await fake.view.open("a");
+      return fake;
+    }
+
+    it("saves typed notes before another point opens", async () => {
+      const { api, view } = await startTwo();
+      ($("todos-notes") as HTMLTextAreaElement).value = "half a thought";
+      api.todosDetail.mockClear();
+      await view.open("b");
+      expect(api.todosUpdatePoint).toHaveBeenCalledWith("a", { notes: "half a thought" });
+      expect(api.todosUpdatePoint.mock.invocationCallOrder[0]).toBeLessThan(
+        api.todosDetail.mock.invocationCallOrder[0] ?? 0,
+      );
+      expect(($("todos-detail-title") as HTMLInputElement).value).toBe("Beta");
+    });
+
+    it("saves a typed title when a sub-task, a parent or a list switch moves away", async () => {
+      const { api, view } = await startTwo();
+      ($("todos-detail-title") as HTMLInputElement).value = "Alpha 2";
+      click(railItem("Jarvis"));
+      await flush();
+      expect(api.todosUpdatePoint).toHaveBeenCalledWith("a", { title: "Alpha 2" });
+      await view.open("b");
+      expect(api.todosUpdatePoint).toHaveBeenCalledTimes(1);
+    });
+
+    it("discards an empty title and saves nothing when nothing changed", async () => {
+      const { api, view } = await startTwo();
+      const title = $("todos-detail-title") as HTMLInputElement;
+      title.value = "   ";
+      await view.open("b");
+      expect(api.todosUpdatePoint).not.toHaveBeenCalled();
+      await view.open("a");
+      expect(title.value).toBe("Alpha");
+    });
+  });
+
+  describe("custom lists", () => {
+    const inList = [point({ id: "p1", listId: "c1" }), point({ id: "p2", listId: "c1" })];
+    const withCustom = () => {
+      const snap = snapshot(inList);
+      snap.lists = [LIST, CUSTOM];
+      return snap;
+    };
+
+    it("renames through an inline input on Enter, once", async () => {
+      const { api } = await start(withCustom());
+      click(railItem("Errands"));
+      click($("todos-list-rename"));
+      const input = $("todos-list-rename-input") as HTMLInputElement;
+      expect(input.hidden).toBe(false);
+      expect(input.value).toBe("Errands");
+      input.value = "  Chores ";
+      key(input, "Enter");
+      input.dispatchEvent(new Event("blur"));
+      await flush();
+      expect(api.todosRenameList).toHaveBeenCalledTimes(1);
+      expect(api.todosRenameList).toHaveBeenCalledWith("c1", "Chores");
+    });
+
+    it("renames on blur and drops the edit on Escape", async () => {
+      const { api } = await start(withCustom());
+      click(railItem("Errands"));
+      click($("todos-list-rename"));
+      const input = $("todos-list-rename-input") as HTMLInputElement;
+      input.value = "Blurred";
+      input.dispatchEvent(new Event("blur"));
+      expect(api.todosRenameList).toHaveBeenCalledWith("c1", "Blurred");
+      click($("todos-list-rename"));
+      input.value = "Nope";
+      key(input, "Escape");
+      input.dispatchEvent(new Event("blur"));
+      expect(api.todosRenameList).toHaveBeenCalledTimes(1);
+    });
+
+    it("deletes only after an in-page confirm that states the point count", async () => {
+      const confirm = vi.spyOn(window, "confirm");
+      const { api } = await start(withCustom());
+      click(railItem("Errands"));
+      click($("todos-list-delete"));
+      expect($("todos-list-confirm").hidden).toBe(false);
+      expect($("todos-list-confirm-text").textContent).toContain("2 points");
+      expect($("todos-list-confirm-text").textContent).toContain("Errands");
+      expect(api.todosDeleteList).not.toHaveBeenCalled();
+      click($("todos-list-confirm-no"));
+      expect($("todos-list-confirm").hidden).toBe(true);
+      expect(api.todosDeleteList).not.toHaveBeenCalled();
+      click($("todos-list-delete"));
+      click($("todos-list-confirm-yes"));
+      await flush();
+      expect(api.todosDeleteList).toHaveBeenCalledWith("c1");
+      expect($("todos-title").textContent).toBe("Today");
+      expect(confirm).not.toHaveBeenCalled();
+    });
+
+    it("offers neither action on a project list", async () => {
+      await start(withCustom());
+      click(railItem("Jarvis"));
+      expect($("todos-title").textContent).toBe("Jarvis");
+      expect($("todos-list-actions").hidden).toBe(true);
+      expect($("todos-list-confirm").hidden).toBe(true);
+    });
+  });
+
+  describe("comments", () => {
+    const a = point({ id: "a", due: "2026-12-09" });
+    const comments = [
+      { id: "c1", pointId: "a", author: "me", text: "mine", at: 1 },
+      { id: "c2", pointId: "a", author: "Ali's phone", text: "theirs", at: 2 },
+    ];
+    const buttons = (item: Element) =>
+      [...item.querySelectorAll("button")].map((x) => x.textContent);
+
+    it("gives only the person's own comments Edit and Delete", async () => {
+      const { view } = await start(snapshot([a], { today: [a] }), detailOf(a, comments));
+      await view.open("a");
+      const items = document.querySelectorAll("#todos-comments .todos-comment");
+      expect(buttons(items[0] as Element)).toEqual(["Edit comment", "Delete comment"]);
+      expect(buttons(items[1] as Element)).toEqual([]);
+    });
+
+    it("edits in an inline textarea and saves through todosEditComment", async () => {
+      const { api, view } = await start(snapshot([a], { today: [a] }), detailOf(a, comments));
+      await view.open("a");
+      click(document.querySelector("#todos-comments .todos-link-btn"));
+      const area = document.querySelector(".todos-comment-edit") as HTMLTextAreaElement;
+      expect(area.value).toBe("mine");
+      area.value = "mine, edited";
+      area.dispatchEvent(new Event("input", { bubbles: true }));
+      key(area, "Enter", { ctrlKey: true });
+      await flush();
+      expect(api.todosEditComment).toHaveBeenCalledWith("c1", "mine, edited");
+    });
+
+    it("keeps the edit draft across a push", async () => {
+      const { api, view, fire } = await start(snapshot([a], { today: [a] }), detailOf(a, comments));
+      await view.open("a");
+      click(document.querySelector("#todos-comments .todos-link-btn"));
+      const area = document.querySelector(".todos-comment-edit") as HTMLTextAreaElement;
+      area.value = "draft";
+      area.dispatchEvent(new Event("input", { bubbles: true }));
+      fire();
+      await flush();
+      expect((document.querySelector(".todos-comment-edit") as HTMLTextAreaElement).value).toBe(
+        "draft",
+      );
+      expect(api.todosEditComment).not.toHaveBeenCalled();
+    });
+
+    it("deletes only after an in-page confirm", async () => {
+      const confirm = vi.spyOn(window, "confirm");
+      const { api, view } = await start(snapshot([a], { today: [a] }), detailOf(a, comments));
+      await view.open("a");
+      click(document.querySelectorAll("#todos-comments .todos-link-btn")[1] ?? null);
+      expect(api.todosDeleteComment).not.toHaveBeenCalled();
+      const item = document.querySelector("#todos-comments .todos-comment") as Element;
+      expect(item.querySelector(".todos-confirm")).not.toBeNull();
+      click(item.querySelector(".todos-confirm .todos-link-btn--bad"));
+      await flush();
+      expect(api.todosDeleteComment).toHaveBeenCalledWith("c1");
+      expect(confirm).not.toHaveBeenCalled();
+    });
+
+    it("cancels a delete confirm without deleting", async () => {
+      const { api, view } = await start(snapshot([a], { today: [a] }), detailOf(a, comments));
+      await view.open("a");
+      click(document.querySelectorAll("#todos-comments .todos-link-btn")[1] ?? null);
+      const buttonsNow = [...document.querySelectorAll("#todos-comments .todos-confirm button")];
+      click(buttonsNow[1] ?? null);
+      expect(document.querySelector("#todos-comments .todos-confirm")).toBeNull();
+      expect(api.todosDeleteComment).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("the session picker search", () => {
+    const a = point({ id: "a", title: "Parent", due: "2026-12-09" });
+    const sessions = [
+      session({
+        id: "s-one",
+        agentId: "claude-acme",
+        project: "billing",
+        summary: "Fix Invoice bug",
+      }),
+      session({ id: "s-two", agentId: "codex-zed", project: "jarvis", summary: "Tidy" }),
+      session({ id: "s-three", agentId: "claude-acme", project: "docs", summary: "Write" }),
+    ];
+    const shown = () =>
+      [...document.querySelectorAll("#todos-sessions .todos-picker-item")].map(
+        (n) => n.querySelector(".todos-session-id")?.textContent,
+      );
+    async function openPicker() {
+      const fake = await start(snapshot([a]), detailOf(a), sessions);
+      await fake.view.open("a");
+      click(document.querySelector("#todos-sessions .todos-link-btn"));
+      await flush();
+      return document.querySelector(".todos-picker-search") as HTMLInputElement;
+    }
+    const type = (input: HTMLInputElement, text: string): void => {
+      input.value = text;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+
+    it("filters on summary, project and agent id, ignoring case", async () => {
+      const input = await openPicker();
+      expect(shown()).toHaveLength(3);
+      type(input, "INVOICE");
+      expect(shown()).toEqual(["s-one"]);
+      type(input, "Jarvis");
+      expect(shown()).toEqual(["s-two"]);
+      type(input, "CODEX");
+      expect(shown()).toEqual(["s-two"]);
+      type(input, "claude");
+      expect(shown().sort()).toEqual(["s-one", "s-three"]);
+      type(input, "zzz");
+      expect(shown()).toEqual([]);
+      expect(document.querySelector("#todos-sessions .todos-empty")?.textContent).toMatch(
+        /no matching/i,
+      );
+    });
+
+    it("keeps the query and focus across a push", async () => {
+      const fake = await start(snapshot([a]), detailOf(a), sessions);
+      await fake.view.open("a");
+      click(document.querySelector("#todos-sessions .todos-link-btn"));
+      await flush();
+      const input = document.querySelector(".todos-picker-search") as HTMLInputElement;
+      input.focus();
+      type(input, "tidy");
+      fake.fire();
+      await flush();
+      const again = document.querySelector(".todos-picker-search") as HTMLInputElement;
+      expect(again.value).toBe("tidy");
+      expect(document.activeElement).toBe(again);
+      expect(shown()).toEqual(["s-two"]);
+    });
+  });
+
+  describe("minor fixes", () => {
+    it("keeps typed title and notes, and their focus, when a push changes the point", async () => {
+      const a = point({ id: "a", title: "Alpha", due: "2026-12-09" });
+      const detail = detailOf(a);
+      const { view, fire } = await start(snapshot([a], { today: [a] }), detail);
+      await view.open("a");
+      const title = $("todos-detail-title") as HTMLInputElement;
+      title.focus();
+      title.value = "Alpha typing";
+      detail.point = { ...a, title: "Alpha from elsewhere", notes: "n" };
+      fire();
+      await flush();
+      expect(title.value).toBe("Alpha typing");
+      expect(document.activeElement).toBe(title);
+      const notes = $("todos-notes") as HTMLTextAreaElement;
+      notes.focus();
+      notes.value = "my notes";
+      detail.point = { ...detail.point, notes: "changed elsewhere" };
+      fire();
+      await flush();
+      expect(notes.value).toBe("my notes");
+      expect(document.activeElement).toBe(notes);
+    });
+
+    it("marks a datetime due earlier today as overdue in the row", async () => {
+      const early = new Date(2026, 11, 9, 8, 0).toISOString();
+      const late = new Date(2026, 11, 9, 17, 0).toISOString();
+      const a = point({ id: "a", due: early });
+      const b = point({ id: "b", due: late });
+      await start(snapshot([a, b], { overdue: [a], today: [b] }));
+      const dues = [...document.querySelectorAll("#todos-list .todos-due")];
+      expect(dues.map((d) => d.classList.contains("todos-due--bad"))).toEqual([true, false]);
+    });
+
+    it("keeps the time of a datetime due when only the day changes", async () => {
+      const at = new Date(2026, 11, 9, 17, 0).toISOString();
+      const a = point({ id: "a", due: at });
+      const { api, view } = await start(snapshot([a], { today: [a] }), detailOf(a));
+      await view.open("a");
+      const due = $("todos-due") as HTMLInputElement;
+      expect(due.value).toBe("2026-12-09");
+      due.value = "2026-12-12";
+      due.dispatchEvent(new Event("change", { bubbles: true }));
+      expect(api.todosUpdatePoint).toHaveBeenCalledWith("a", {
+        due: new Date(2026, 11, 12, 17, 0).toISOString(),
+      });
+    });
+  });
+});

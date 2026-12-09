@@ -1,4 +1,4 @@
-import type { Comment, Point, PointStatus, Priority, Session } from "@jarvis/core";
+import type { Comment, Point, PointStatus, Priority, Session, TodoList } from "@jarvis/core";
 import type { RendererApi } from "../src/ipc.js";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
 import type { LinkedSession, PointDetail, TodoSnapshot } from "../src/todo-service.js";
@@ -19,11 +19,14 @@ export type TodosApi = Pick<
   | "todosSnapshot"
   | "todosDetail"
   | "todosCreateList"
+  | "todosRenameList"
+  | "todosDeleteList"
   | "todosQuickAdd"
   | "todosAddPoint"
   | "todosUpdatePoint"
   | "todosDeletePoint"
   | "todosAddComment"
+  | "todosEditComment"
   | "todosDeleteComment"
   | "todosLink"
   | "todosUnlink"
@@ -128,7 +131,9 @@ function dueLabel(due: string, now: Date): { text: string; overdue: boolean } {
       timeZone: "UTC",
     });
   if (time !== undefined && diff === 0) text = time;
-  return { text, overdue: diff < 0 };
+  // A datetime due earlier today is overdue too, as the Overdue group says.
+  const late = diff === 0 && time !== undefined && new Date(due).getTime() < now.getTime();
+  return { text, overdue: diff < 0 || late };
 }
 
 function byUrgency(a: Point, b: Point): number {
@@ -173,6 +178,12 @@ export function initTodos(deps: {
   let pickerOpen = false;
   let pickerSessions: Session[] = [];
   let archivedOpen = false;
+  let pickerQuery = "";
+  let confirmListDelete = false;
+  let renamingList = false;
+  let editingCommentId: string | null = null;
+  let editingDraft = "";
+  let confirmingCommentId: string | null = null;
 
   const quick = $("todos-quick") as HTMLInputElement;
   const newListButton = $("todos-new-list");
@@ -186,6 +197,11 @@ export function initTodos(deps: {
   const subtaskAdd = $("todos-subtask-add") as HTMLInputElement;
   const commentBox = $("todos-comment") as HTMLTextAreaElement;
   const deleteButton = $("todos-detail-delete");
+  const listActions = $("todos-list-actions");
+  const listRename = $("todos-list-rename");
+  const listRenameInput = $("todos-list-rename-input") as HTMLInputElement;
+  const listDelete = $("todos-list-delete");
+  const listConfirm = $("todos-list-confirm");
 
   // ---- static labels ------------------------------------------------------
   $("todos-group").setAttribute("aria-label", MESSAGES.todosGroupBy(L));
@@ -199,6 +215,11 @@ export function initTodos(deps: {
   $("todos-detail-empty").textContent = MESSAGES.todosEmptyDetail(L);
   $("todos-detail-close").textContent = MESSAGES.todosClose(L);
   deleteButton.textContent = MESSAGES.todosDelete(L);
+  listRename.textContent = MESSAGES.todosRenameList(L);
+  listRenameInput.setAttribute("aria-label", MESSAGES.todosRenameListLabel(L));
+  listDelete.textContent = MESSAGES.todosDeleteList(L);
+  $("todos-list-confirm-yes").textContent = MESSAGES.todosConfirmYesDelete(L);
+  $("todos-list-confirm-no").textContent = MESSAGES.todosCancel(L);
   priority.setAttribute("aria-label", MESSAGES.todosPriorityLabel(L));
   status.setAttribute("aria-label", MESSAGES.todosStatusLabel(L));
   account.setAttribute("aria-label", MESSAGES.todosAgentAccount(L));
@@ -333,14 +354,12 @@ export function initTodos(deps: {
 
   function renderArchivedRail(rail: HTMLElement): void {
     if (snap === undefined || snap.archivedLists.length === 0) return;
-    const current = scope.kind === "list" ? scope.id : undefined;
-    const inArchived = current !== undefined && snap.archivedLists.some((l) => l.id === current);
-    const open = archivedOpen || inArchived;
+    const open = archivedOpen;
     const head = el("button", "todos-lbl todos-rail-archived", MESSAGES.todosArchived(L));
     head.type = "button";
     head.setAttribute("aria-expanded", String(open));
     head.addEventListener("click", () => {
-      archivedOpen = !open;
+      archivedOpen = !archivedOpen;
       renderRail();
     });
     rail.append(head);
@@ -355,7 +374,13 @@ export function initTodos(deps: {
   }
 
   function setScope(next: Scope): void {
+    void flushEdits();
     scope = next;
+    resetListActions();
+    // Selecting an archived list opens the section once; the header can close it.
+    if (next.kind === "list" && snap?.archivedLists.some((l) => l.id === next.id)) {
+      archivedOpen = true;
+    }
     renderRail();
     renderCentre();
   }
@@ -481,6 +506,32 @@ export function initTodos(deps: {
     return row;
   }
 
+  function resetListActions(): void {
+    confirmListDelete = false;
+    renamingList = false;
+    listRenameInput.hidden = true;
+    listRenameInput.value = "";
+  }
+
+  /** Rename and delete, for a custom list only: a project list has neither. */
+  function renderListActions(): void {
+    const id = scope.kind === "list" ? scope.id : undefined;
+    const list: TodoList | undefined = snap?.lists.find((l) => l.id === id);
+    if (list === undefined || list.kind !== "custom") {
+      listActions.hidden = true;
+      listConfirm.hidden = true;
+      return;
+    }
+    listActions.hidden = false;
+    listRename.hidden = renamingList;
+    listRenameInput.hidden = !renamingList;
+    listConfirm.hidden = !confirmListDelete;
+    if (confirmListDelete) {
+      const count = (snap?.points ?? []).filter((p) => p.listId === list.id).length;
+      setText($("todos-list-confirm-text"), MESSAGES.todosConfirmDeleteList(list.name, count, L));
+    }
+  }
+
   function renderCentre(): void {
     const title = $("todos-title");
     const sub = $("todos-sub");
@@ -489,9 +540,13 @@ export function initTodos(deps: {
     if (snap === undefined) return;
 
     if (scope.kind === "today") {
+      listActions.hidden = true;
+      listConfirm.hidden = true;
       title.textContent = MESSAGES.todosToday(L);
       sub.textContent = MESSAGES.todosSubtitle(snap.counts.openToday, snap.counts.overdue, L);
     } else if (scope.kind === "upcoming") {
+      listActions.hidden = true;
+      listConfirm.hidden = true;
       title.textContent = MESSAGES.todosUpcoming(L);
       sub.textContent = "";
     } else {
@@ -506,6 +561,7 @@ export function initTodos(deps: {
       setText(title, found.name);
       sub.textContent = "";
     }
+    renderListActions();
     const toggle = $("todos-group");
     toggle.hidden = scope.kind !== "today";
     for (const [id, mode] of [
@@ -651,18 +707,26 @@ export function initTodos(deps: {
   }
 
   /** Sessions in the point's project first, then the rest; each by recency. */
-  function pickerOrder(sessions: Session[], linked: Set<string>): Session[] {
+  function pickerOrder(sessions: Session[], linked: Set<string>, query: string): Session[] {
     const list = snap?.lists.find((l) => l.id === detail?.point.listId);
     const project = list?.kind === "project" ? list.project : undefined;
     const fresh = (a: Session, b: Session): number => b.lastActivityAt - a.lastActivityAt;
-    const open = sessions.filter((s) => !linked.has(s.id));
+    const needle = query.trim().toLowerCase();
+    const matches = (s: Session): boolean =>
+      needle === "" ||
+      [s.summary, s.project ?? "", s.agentId].some((field) => field.toLowerCase().includes(needle));
+    const open = sessions.filter((s) => !linked.has(s.id) && matches(s));
     const same = open.filter((s) => project !== undefined && s.project === project).sort(fresh);
     const rest = open.filter((s) => !same.includes(s)).sort(fresh);
     return [...same, ...rest].slice(0, PICKER_LIMIT);
   }
 
+  let focusPickerSearch = false;
+
   function renderSessions(): void {
     const box = $("todos-sessions");
+    // A push redraws this box: keep the caret in the search field if it was there.
+    const hadFocus = box.querySelector(".todos-picker-search") === document.activeElement;
     box.replaceChildren();
     if (detail === undefined) return;
     const linked = detail.sessions;
@@ -671,10 +735,12 @@ export function initTodos(deps: {
     toggle.type = "button";
     toggle.addEventListener("click", () => {
       pickerOpen = !pickerOpen;
+      pickerQuery = "";
       if (!pickerOpen) {
         renderSessions();
         return;
       }
+      focusPickerSearch = true;
       void run(knownSessions).then((sessions) => {
         pickerSessions = sessions ?? [];
         renderSessions();
@@ -683,49 +749,180 @@ export function initTodos(deps: {
     box.append(toggle);
     if (!pickerOpen) return;
     const point = detail.point;
-    const options = pickerOrder(pickerSessions, new Set(linked.map((l) => l.sessionId)));
+    const taken = new Set(linked.map((l) => l.sessionId));
+    const search = el("input", "todos-picker-search");
+    search.type = "search";
+    search.value = pickerQuery;
+    search.placeholder = MESSAGES.todosSearchSessions(L);
+    search.setAttribute("aria-label", MESSAGES.todosSearchSessions(L));
     const picker = el("div", "todos-picker");
-    if (options.length === 0)
-      picker.append(el("div", "todos-empty", MESSAGES.todosNoSessionsToLink(L)));
-    for (const session of options) {
-      const item = el("button", "todos-picker-item");
-      item.type = "button";
-      item.append(
-        el("span", "todos-session-agent", session.agentId),
-        el("span", "todos-session-id", shortId(session.id)),
-        el("span", "todos-session-summary", session.summary),
-      );
-      item.addEventListener("click", () => {
-        pickerOpen = false;
-        void run(() =>
-          api.todosLink({ pointId: point.id, sessionId: session.id, agentId: session.agentId }),
-        ).then(() => renderSessions());
-      });
-      picker.append(item);
+    const drawOptions = (): void => {
+      const options = pickerOrder(pickerSessions, taken, pickerQuery);
+      picker.replaceChildren();
+      if (options.length === 0) {
+        picker.append(
+          el(
+            "div",
+            "todos-empty",
+            pickerQuery.trim() === ""
+              ? MESSAGES.todosNoSessionsToLink(L)
+              : MESSAGES.todosNoMatchingSessions(L),
+          ),
+        );
+      }
+      for (const session of options) {
+        const item = el("button", "todos-picker-item");
+        item.type = "button";
+        item.append(
+          el("span", "todos-session-agent", session.agentId),
+          el("span", "todos-session-id", shortId(session.id)),
+          el("span", "todos-session-summary", session.summary),
+        );
+        item.addEventListener("click", () => {
+          pickerOpen = false;
+          void run(() =>
+            api.todosLink({ pointId: point.id, sessionId: session.id, agentId: session.agentId }),
+          ).then(() => renderSessions());
+        });
+        picker.append(item);
+      }
+    };
+    search.addEventListener("input", () => {
+      pickerQuery = search.value;
+      drawOptions();
+    });
+    drawOptions();
+    box.append(search, picker);
+    if (hadFocus || focusPickerSearch) search.focus();
+    focusPickerSearch = false;
+  }
+
+  function redrawComments(): void {
+    if (detail !== undefined) renderComments(detail.comments);
+  }
+
+  function cancelCommentEdit(): void {
+    editingCommentId = null;
+    editingDraft = "";
+    redrawComments();
+  }
+
+  function saveCommentEdit(comment: Comment): void {
+    const text = editingDraft.trim();
+    if (text === "" || text.length > 5000) return;
+    if (text === comment.text) {
+      cancelCommentEdit();
+      return;
     }
-    box.append(picker);
+    void run(() => api.todosEditComment(comment.id, text)).then((saved) => {
+      if (saved !== undefined && editingCommentId === comment.id) cancelCommentEdit();
+    });
+  }
+
+  function commentActions(c: Comment): HTMLElement {
+    const actions = el("div", "todos-comment-actions");
+    const edit = el("button", "todos-link-btn", MESSAGES.todosEditComment(L));
+    edit.type = "button";
+    edit.addEventListener("click", () => {
+      editingCommentId = c.id;
+      editingDraft = c.text;
+      confirmingCommentId = null;
+      redrawComments();
+      document.querySelector<HTMLTextAreaElement>("#todos-comments .todos-comment-edit")?.focus();
+    });
+    const remove = el(
+      "button",
+      "todos-link-btn todos-link-btn--bad",
+      MESSAGES.todosDeleteComment(L),
+    );
+    remove.type = "button";
+    remove.addEventListener("click", () => {
+      confirmingCommentId = c.id;
+      redrawComments();
+    });
+    actions.append(edit, remove);
+    return actions;
+  }
+
+  function commentConfirm(c: Comment): HTMLElement {
+    const row = el("div", "todos-confirm");
+    row.setAttribute("role", "alert");
+    const yes = el(
+      "button",
+      "todos-link-btn todos-link-btn--bad",
+      MESSAGES.todosConfirmYesDelete(L),
+    );
+    yes.type = "button";
+    yes.addEventListener("click", () => {
+      confirmingCommentId = null;
+      void run(() => api.todosDeleteComment(c.id));
+    });
+    const no = el("button", "todos-link-btn", MESSAGES.todosCancel(L));
+    no.type = "button";
+    no.addEventListener("click", () => {
+      confirmingCommentId = null;
+      redrawComments();
+    });
+    row.append(el("span", "todos-confirm-text", MESSAGES.todosConfirmDeleteComment(L)), yes, no);
+    return row;
+  }
+
+  function commentEditor(c: Comment, hadFocus: boolean): HTMLElement {
+    const wrap = el("div", "todos-comment-editor");
+    const area = el("textarea", "todos-comment-edit");
+    area.dir = "auto";
+    area.rows = 3;
+    area.maxLength = 5000;
+    area.value = editingDraft;
+    area.setAttribute("aria-label", MESSAGES.todosEditCommentLabel(L));
+    area.addEventListener("input", () => {
+      editingDraft = area.value;
+    });
+    area.addEventListener("keydown", (event) => {
+      if (event.isComposing) return;
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        cancelCommentEdit();
+      } else if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+        event.preventDefault();
+        saveCommentEdit(c);
+      }
+    });
+    const save = el("button", "todos-link-btn", MESSAGES.todosSaveComment(L));
+    save.type = "button";
+    save.addEventListener("click", () => saveCommentEdit(c));
+    const cancel = el("button", "todos-link-btn", MESSAGES.todosCancel(L));
+    cancel.type = "button";
+    cancel.addEventListener("click", cancelCommentEdit);
+    const actions = el("div", "todos-comment-actions");
+    actions.append(save, cancel);
+    wrap.append(area, actions);
+    // A push redraws the list mid-edit: the draft survives and so does the caret.
+    if (hadFocus) queueMicrotask(() => area.focus());
+    return wrap;
   }
 
   function renderComments(comments: Comment[]): void {
     const box = $("todos-comments");
+    const hadFocus = box.querySelector(".todos-comment-edit") === document.activeElement;
     box.replaceChildren();
     if (comments.length === 0) box.append(el("div", "todos-empty", MESSAGES.todosNoComments(L)));
     for (const c of comments) {
+      // Only the person's own comments can be changed from here.
+      const mine = c.author === "me";
       const item = el("div", "todos-comment");
       const head = el("div", "todos-comment-head");
       head.append(
-        el("span", "todos-comment-author", c.author === "me" ? MESSAGES.todosMe(L) : c.author),
-        el("span", "todos-comment-at mono", formatAgo(c.at, now().getTime())),
+        el("span", "todos-comment-author", mine ? MESSAGES.todosMe(L) : c.author),
+        el("span", "todos-comment-at mono", formatAgo(c.at, now().getTime(), L)),
       );
-      const remove = el(
-        "button",
-        "todos-link-btn todos-link-btn--bad",
-        MESSAGES.todosDeleteComment(L),
-      );
-      remove.type = "button";
-      remove.addEventListener("click", () => void run(() => api.todosDeleteComment(c.id)));
-      head.append(remove);
-      item.append(head, el("div", "todos-comment-text", c.text));
+      item.append(head);
+      if (mine && editingCommentId === c.id) {
+        item.append(commentEditor(c, hadFocus));
+      } else {
+        item.append(el("div", "todos-comment-text", c.text));
+        if (mine) item.append(confirmingCommentId === c.id ? commentConfirm(c) : commentActions(c));
+      }
       box.append(item);
     }
   }
@@ -767,7 +964,12 @@ export function initTodos(deps: {
     parentButton.onclick = () => {
       if (parentId !== undefined) void open(parentId);
     };
-    if (force) pickerOpen = false;
+    if (force) {
+      pickerOpen = false;
+      pickerQuery = "";
+      editingCommentId = null;
+      confirmingCommentId = null;
+    }
     renderAccount(point);
     renderSubtasks(point);
     renderSessions();
@@ -799,6 +1001,7 @@ export function initTodos(deps: {
   }
 
   async function open(pointId: string): Promise<void> {
+    await flushEdits();
     selectedId = pointId;
     await refresh();
   }
@@ -849,6 +1052,67 @@ export function initTodos(deps: {
     });
   });
 
+  function currentCustomList(): TodoList | undefined {
+    const id = scope.kind === "list" ? scope.id : undefined;
+    const list = snap?.lists.find((l) => l.id === id);
+    return list?.kind === "custom" ? list : undefined;
+  }
+  listRename.addEventListener("click", () => {
+    const list = currentCustomList();
+    if (list === undefined) return;
+    renamingList = true;
+    confirmListDelete = false;
+    listRenameInput.value = list.name;
+    renderListActions();
+    listRenameInput.focus();
+    listRenameInput.select();
+  });
+  function endRename(save: boolean): void {
+    // Enter, then the blur its hiding causes, must save once.
+    if (!renamingList) return;
+    const list = currentCustomList();
+    const name = listRenameInput.value.trim();
+    renamingList = false;
+    listRenameInput.hidden = true;
+    listRename.hidden = false;
+    if (!save || list === undefined || name === "" || name === list.name) return;
+    void run(() => api.todosRenameList(list.id, name));
+  }
+  listRenameInput.addEventListener("keydown", (event) => {
+    if (event.isComposing) return;
+    if (event.key === "Enter") {
+      endRename(true);
+      listRename.focus();
+    } else if (event.key === "Escape") {
+      event.stopPropagation();
+      endRename(false);
+      listRename.focus();
+    }
+  });
+  listRenameInput.addEventListener("blur", () => endRename(true));
+  listDelete.addEventListener("click", () => {
+    if (currentCustomList() === undefined) return;
+    resetListActions();
+    confirmListDelete = true;
+    renderListActions();
+  });
+  $("todos-list-confirm-no").addEventListener("click", () => {
+    confirmListDelete = false;
+    renderListActions();
+  });
+  $("todos-list-confirm-yes").addEventListener("click", () => {
+    const list = currentCustomList();
+    confirmListDelete = false;
+    if (list === undefined) return;
+    void run(async () => {
+      await api.todosDeleteList(list.id);
+      return true;
+    }).then((gone) => {
+      if (gone) setScope({ kind: "today" });
+      else renderListActions();
+    });
+  });
+
   account.addEventListener("change", () => {
     if (detail === undefined) return;
     update(detail.point.id, {
@@ -863,19 +1127,57 @@ export function initTodos(deps: {
     if (detail !== undefined) update(detail.point.id, { status: status.value as PointStatus });
   });
   due.addEventListener("change", () => {
-    if (detail !== undefined) update(detail.point.id, { due: due.value === "" ? null : due.value });
+    if (detail === undefined) return;
+    let next: string | null = due.value === "" ? null : due.value;
+    // A due with a time keeps its time when only the day is changed.
+    const current = detail.point.due;
+    const time = current === undefined ? undefined : dueDay(current).time;
+    if (next !== null && time !== undefined) {
+      const at = new Date(`${next}T${time}:00`);
+      if (!Number.isNaN(at.getTime())) next = at.toISOString();
+    }
+    update(detail.point.id, { due: next });
   });
 
-  function saveTitle(): void {
-    if (detail === undefined) return;
+  /** The typed title when it is a change and valid; an invalid one is discarded. */
+  function pendingTitle(): string | undefined {
     const next = titleInput.value.trim();
-    if (next === "") {
+    if (next === titleBase) return undefined;
+    if (next === "" || next.length > 500) {
       titleInput.value = titleBase;
-      return;
+      return undefined;
     }
-    if (next === titleBase) return;
     titleBase = next;
-    update(detail.point.id, { title: next });
+    return next;
+  }
+
+  /** The typed notes when they are a change and valid (blank clears them). */
+  function pendingNotes(): string | null | undefined {
+    if (notes.value === notesBase) return undefined;
+    if (notes.value.length > 20_000) {
+      notes.value = notesBase;
+      return undefined;
+    }
+    notesBase = notes.value;
+    return notes.value.trim() === "" ? null : notes.value;
+  }
+
+  /** Saves a pending title or notes edit of the open point, before the view moves off it. */
+  async function flushEdits(): Promise<void> {
+    if (detail === undefined) return;
+    const id = detail.point.id;
+    const patch: { title?: string; notes?: string | null } = {};
+    const title = pendingTitle();
+    if (title !== undefined) patch.title = title;
+    const note = pendingNotes();
+    if (note !== undefined) patch.notes = note;
+    if (Object.keys(patch).length === 0) return;
+    await run(() => api.todosUpdatePoint(id, patch));
+  }
+
+  function saveTitle(): void {
+    const title = pendingTitle();
+    if (title !== undefined && detail !== undefined) update(detail.point.id, { title });
   }
   titleInput.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && !event.isComposing) saveTitle();
@@ -883,11 +1185,8 @@ export function initTodos(deps: {
   titleInput.addEventListener("blur", saveTitle);
 
   notes.addEventListener("blur", () => {
-    if (detail === undefined || notes.value === notesBase) return;
-    notesBase = notes.value;
-    update(detail.point.id, {
-      notes: notes.value.trim() === "" ? null : notes.value,
-    });
+    const text = pendingNotes();
+    if (text !== undefined && detail !== undefined) update(detail.point.id, { notes: text });
   });
 
   subtaskAdd.addEventListener("keydown", (event) => {
@@ -904,7 +1203,8 @@ export function initTodos(deps: {
     if (detail === undefined) return;
     const text = commentBox.value.trim();
     if (text === "") return;
-    void run(() => api.todosAddComment(detail?.point.id ?? "", text)).then((added) => {
+    const id = detail.point.id;
+    void run(() => api.todosAddComment(id, text)).then((added) => {
       if (added !== undefined && commentBox.value.trim() === text) commentBox.value = "";
     });
   }
@@ -917,6 +1217,7 @@ export function initTodos(deps: {
   });
 
   $("todos-detail-close").addEventListener("click", () => {
+    void flushEdits();
     selectedId = null;
     detail = undefined;
     renderCentre();

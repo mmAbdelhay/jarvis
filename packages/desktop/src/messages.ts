@@ -2154,7 +2154,6 @@ export const MESSAGES = {
   todosDueToday: (language: "ar" | "en"): string => (language === "ar" ? "اليوم" : "Today"),
   todosDueTomorrow: (language: "ar" | "en"): string => (language === "ar" ? "غدًا" : "Tomorrow"),
   todosDueYesterday: (language: "ar" | "en"): string => (language === "ar" ? "أمس" : "Yesterday"),
-  todosNoDue: (language: "ar" | "en"): string => (language === "ar" ? "بلا موعد" : "No due date"),
   todosEmpty: (language: "ar" | "en"): string =>
     language === "ar" ? "لا شيء هنا بعد." : "Nothing here yet.",
   todosEmptyDetail: (language: "ar" | "en"): string =>
@@ -2221,6 +2220,30 @@ export const MESSAGES = {
     language === "ar" ? "ابحث في النقاط" : "Search points",
   todosNoMatchingPoints: (language: "ar" | "en"): string =>
     language === "ar" ? "لا نقاط مطابقة." : "No matching points.",
+  todosRenameList: (language: "ar" | "en"): string =>
+    language === "ar" ? "إعادة تسمية القائمة" : "Rename list",
+  todosRenameListLabel: (language: "ar" | "en"): string =>
+    language === "ar" ? "اسم القائمة" : "List name",
+  todosDeleteList: (language: "ar" | "en"): string =>
+    language === "ar" ? "حذف القائمة" : "Delete list",
+  todosConfirmDeleteList: (name: string, count: number, language: "ar" | "en"): string =>
+    language === "ar"
+      ? `حذف القائمة "${name}" و${count} نقطة فيها؟`
+      : `Delete the list "${name}" and its ${count} ${count === 1 ? "point" : "points"}?`,
+  todosConfirmYesDelete: (language: "ar" | "en"): string =>
+    language === "ar" ? "نعم، احذف" : "Yes, delete",
+  todosCancel: (language: "ar" | "en"): string => (language === "ar" ? "إلغاء" : "Cancel"),
+  todosEditComment: (language: "ar" | "en"): string =>
+    language === "ar" ? "تعديل التعليق" : "Edit comment",
+  todosSaveComment: (language: "ar" | "en"): string => (language === "ar" ? "حفظ" : "Save"),
+  todosEditCommentLabel: (language: "ar" | "en"): string =>
+    language === "ar" ? "نص التعليق" : "Comment text",
+  todosConfirmDeleteComment: (language: "ar" | "en"): string =>
+    language === "ar" ? "حذف هذا التعليق؟" : "Delete this comment?",
+  todosSearchSessions: (language: "ar" | "en"): string =>
+    language === "ar" ? "ابحث في الجلسات" : "Search sessions",
+  todosNoMatchingSessions: (language: "ar" | "en"): string =>
+    language === "ar" ? "لا جلسات مطابقة." : "No matching sessions.",
   todosSessionPointFallback: (agentId: string, language: "ar" | "en"): string =>
     language === "ar" ? `جلسة ${agentId}` : `${agentId} session`,
   navWorkspace: (language: "ar" | "en"): string =>
