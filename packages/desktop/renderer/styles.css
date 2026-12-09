@@ -9776,7 +9776,8 @@ button.todos-session-main:hover .todos-session-agent { color: var(--accent-text)
 
 /* Todos: custom-list actions, in-page confirm rows, comment editing, picker search. */
 .todos-list-actions { display: flex; align-items: center; gap: var(--s3); margin-bottom: var(--s2); }
-.todos-list-actions[hidden], .todos-confirm[hidden] { display: none; }
+.todos-list-actions[hidden] { display: none; }
+.todos-confirm[hidden] { display: none; }
 .todos-confirm { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s2) var(--s3); min-width: 0; margin-bottom: var(--s2); padding: var(--s2) 10px; border: 1px solid var(--bad); border-radius: 8px; font-size: 13px; }
 .todos-confirm-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .todos-comment-actions { display: flex; align-items: center; gap: var(--s3); margin-top: var(--s1); }
