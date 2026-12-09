@@ -44,3 +44,26 @@ describe("parseQuickAdd", () => {
     expect(parseQuickAdd("  just a title ", WED)).toEqual({ title: "just a title" });
   });
 });
+
+describe("parseQuickAdd tags", () => {
+  it("lifts +tags out of the title, lowercased, sorted, beside the other tokens", () => {
+    const r = parseQuickAdd("Fix login #Payments +auth +Mobile !p1", WED);
+    expect(r.tags).toEqual(["auth", "mobile"]);
+    expect(r.title).toBe("Fix login");
+    expect(r.project).toBe("Payments");
+    expect(r.priority).toBe(1);
+  });
+  it("leaves a + that is not a tag in the title", () => {
+    expect(parseQuickAdd("C++ parser", WED)).toEqual({ title: "C++ parser" });
+    expect(parseQuickAdd("a + b", WED)).toEqual({ title: "a + b" });
+    expect(parseQuickAdd(`x +${"a".repeat(33)}`, WED).tags).toBeUndefined();
+  });
+  it("reads Arabic tags", () => {
+    expect(parseQuickAdd("+عاجل مراجعة", WED)).toEqual({ title: "مراجعة", tags: ["عاجل"] });
+  });
+  it("dedupes and throws on more than 10 tags", () => {
+    expect(parseQuickAdd("x +a +A", WED).tags).toEqual(["a"]);
+    const eleven = Array.from({ length: 11 }, (_, i) => `+t${i}`).join(" ");
+    expect(() => parseQuickAdd(`x ${eleven}`, WED)).toThrow(/at most 10 tags/);
+  });
+});

@@ -843,6 +843,19 @@ function todoPriority(channel: string, value: unknown): 1 | 2 | 3 {
 
 /** An optional agent vendor: absent stays absent, anything else must be one
  *  of the three providers. */
+/** A `tags` argument: a list of at most 10 non-empty strings, each short
+ *  enough to be a "+word" tag. The store checks each word's characters. */
+function todoTags(channel: string, value: unknown): string[] {
+  if (
+    !Array.isArray(value) ||
+    value.length > 10 ||
+    !value.every((t) => typeof t === "string" && t.length >= 1 && t.length <= 33)
+  ) {
+    throw new Error(`${channel}: invalid tags`);
+  }
+  return value as string[];
+}
+
 function todoVendor(
   channel: string,
   name: string,
@@ -892,6 +905,9 @@ function todoPatch(channel: string, value: unknown): Record<string, unknown> {
         break;
       case "listId":
         patch[key] = todoId(channel, "listId", v);
+        break;
+      case "tags":
+        patch[key] = todoTags(channel, v);
         break;
       case "agentAccount": {
         if (clears) {
@@ -2879,6 +2895,7 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
       const notes = todoOptional(input.notes, (v) =>
         todoText("todos:addPoint", "notes", v, TODO_NOTES_MAX, true),
       );
+      const tags = todoOptional(input.tags, (v) => todoTags("todos:addPoint", v));
       return deps.todos.addPoint({
         listId: todoId("todos:addPoint", "listId", input.listId),
         title: todoText("todos:addPoint", "title", input.title, TODO_TITLE_MAX),
@@ -2886,6 +2903,7 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
         ...(priority !== undefined ? { priority } : {}),
         ...(due !== undefined ? { due } : {}),
         ...(notes !== undefined ? { notes } : {}),
+        ...(tags !== undefined ? { tags } : {}),
       });
     },
     "todos:updatePoint": ([idArg, patchArg]) =>

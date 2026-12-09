@@ -198,6 +198,63 @@ describe("snapshot", () => {
   });
 });
 
+describe("tags", () => {
+  it("quickAdd reads +tags and leaves them out of the title", () => {
+    const p = svc.quickAdd("Fix login +Auth +mobile !p1");
+    expect(p.title).toBe("Fix login");
+    expect(p.tags).toEqual(["auth", "mobile"]);
+    expect(svc.quickAdd("C++ parser").title).toBe("C++ parser");
+  });
+
+  it("a sub-task added with +ios gets the tag, and nothing else is parsed", () => {
+    const l = listNamed("jarvis").id;
+    const parent = svc.addPoint({ listId: l, title: "Parent" });
+    const sub = svc.addPoint({
+      listId: l,
+      parentId: parent.id,
+      title: "Sign build +iOS #jarvis !p1 due fri",
+    });
+    expect(sub.tags).toEqual(["ios"]);
+    expect(sub.title).toBe("Sign build #jarvis !p1 due fri");
+    expect(sub.priority).toBe(2);
+  });
+
+  it("a point created without a parent keeps its title literal", () => {
+    const p = svc.addPoint({ listId: listNamed("jarvis").id, title: "Fix +auth thing" });
+    expect(p.title).toBe("Fix +auth thing");
+    expect(p.tags).toEqual([]);
+  });
+
+  it("a sub-task title that is only a tag is refused", () => {
+    const l = listNamed("jarvis").id;
+    const parent = svc.addPoint({ listId: l, title: "Parent" });
+    expect(() => svc.addPoint({ listId: l, parentId: parent.id, title: "+ios" })).toThrow(
+      /title is required/,
+    );
+  });
+
+  it("updatePoint validates and replaces the tags", () => {
+    const p = svc.addPoint({ listId: listNamed("jarvis").id, title: "x", tags: ["a"] });
+    expect(svc.updatePoint(p.id, { tags: ["B", "c"] }).tags).toEqual(["b", "c"]);
+    expect(() => svc.updatePoint(p.id, { tags: ["bad tag"] })).toThrow(/invalid tag/);
+  });
+
+  it("the snapshot counts open points in open lists only, by count then name", () => {
+    const j = listNamed("jarvis").id;
+    const o = listNamed("other").id;
+    const a = svc.addPoint({ listId: j, title: "a", tags: ["web", "api"] });
+    svc.addPoint({ listId: j, parentId: a.id, title: "sub +web" });
+    const done = svc.addPoint({ listId: j, title: "d", tags: ["api", "old"] });
+    svc.updatePoint(done.id, { status: "done" });
+    svc.addPoint({ listId: o, title: "archived", tags: ["api", "gone"] });
+    svc.ensureProjectLists(["jarvis"]);
+    expect(svc.snapshot().tags).toEqual([
+      { tag: "web", count: 2 },
+      { tag: "api", count: 1 },
+    ]);
+  });
+});
+
 describe("openTodoService", () => {
   it("opens a good database and syncs the project lists", () => {
     const opened = openTodoService({

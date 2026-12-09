@@ -44,6 +44,29 @@ export function validateListName(s: unknown): string {
   return required(s, "list name", MAX_LIST_NAME);
 }
 
+export const MAX_TAGS = 10;
+
+/** A tag word: letters, digits, "_" and "-" in any script, 1-32 long. */
+export const TAG_WORD = /^[\p{L}\p{N}_-]{1,32}$/u;
+
+/**
+ * Checks a tag list: each item is a valid word (a leading "+" is allowed and
+ * dropped), lowercased; the result is sorted and unique. More than MAX_TAGS,
+ * or anything that is not a valid word, throws a TodoInputError.
+ */
+export function normalizeTags(x: unknown): string[] {
+  if (!Array.isArray(x)) throw new TodoInputError("tags must be a list");
+  const out = new Set<string>();
+  for (const item of x) {
+    if (typeof item !== "string") throw new TodoInputError("a tag must be text");
+    const word = item.startsWith("+") ? item.slice(1) : item;
+    if (!TAG_WORD.test(word)) throw new TodoInputError(`invalid tag: ${item}`);
+    out.add(word.toLocaleLowerCase("en"));
+  }
+  if (out.size > MAX_TAGS) throw new TodoInputError(`at most ${MAX_TAGS} tags`);
+  return [...out].sort();
+}
+
 export function isPriority(x: unknown): x is Priority {
   return x === 1 || x === 2 || x === 3;
 }

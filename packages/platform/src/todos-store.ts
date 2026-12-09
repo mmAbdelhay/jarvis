@@ -6,6 +6,7 @@ import {
   isDue,
   isPriority,
   isStatus,
+  normalizeTags,
   TodoInputError,
   validateComment,
   validateListName,
@@ -21,7 +22,7 @@ import {
   type TodoList,
 } from "@jarvis/core";
 
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 
 // A sub-task chain is capped at this many levels on insert (root = 1). The
 // UI shows fewer; the data is allowed to be deeper than what is drawn.
@@ -31,7 +32,10 @@ export type PointPatch = Partial<
   Pick<
     Point,
     "title" | "notes" | "priority" | "status" | "due" | "remindAt" | "listId" | "agentAccount"
-  >
+  > & {
+    // Replaces the whole set.
+    tags: string[];
+  }
 >;
 
 export type NewPoint = {
@@ -41,6 +45,7 @@ export type NewPoint = {
   priority?: Priority;
   due?: string;
   notes?: string;
+  tags?: string[];
 };
 
 export type TodoStore = {
@@ -123,7 +128,7 @@ function toList(r: ListRow): TodoList {
   };
 }
 
-function toPoint(r: PointRow): Point {
+function toPoint(r: PointRow, tags: string[] = []): Point {
   return {
     id: r.id,
     listId: r.listId,
@@ -141,6 +146,7 @@ function toPoint(r: PointRow): Point {
       ? { agentAccount: JSON.parse(r.agentAccount) as AgentAccountRef }
       : {}),
     ...(r.ticket !== null ? { ticket: JSON.parse(r.ticket) as TicketRef } : {}),
+    tags,
   };
 }
 
@@ -240,6 +246,32 @@ export function createTodoStore(
     return row?.d ?? 0;
   };
 
+  const tagsOf = (pointId: string): string[] =>
+    all<{ tag: string }>("SELECT tag FROM point_tags WHERE pointId = ? ORDER BY tag", pointId).map(
+      (r) => r.tag,
+    );
+  const writeTags = (pointId: string, tags: string[]): void => {
+    run("DELETE FROM point_tags WHERE pointId = ?", pointId);
+    for (const tag of tags)
+      run("INSERT INTO point_tags (pointId, tag) VALUES (?, ?)", pointId, tag);
+  };
+  // A point with its tags; many rows get theirs in one query.
+  const loadPoint = (id: string): Point => toPoint(pointRow(id), tagsOf(id));
+  const loadPoints = (rows: PointRow[], listId?: string): Point[] => {
+    const byPoint = new Map<string, string[]>();
+    for (const t of all<{ pointId: string; tag: string }>(
+      listId === undefined
+        ? "SELECT pointId, tag FROM point_tags ORDER BY tag"
+        : "SELECT t.pointId, t.tag FROM point_tags t JOIN points p ON p.id = t.pointId WHERE p.listId = ? ORDER BY t.tag",
+      ...(listId === undefined ? [] : [listId]),
+    )) {
+      const list = byPoint.get(t.pointId);
+      if (list) list.push(t.tag);
+      else byPoint.set(t.pointId, [t.tag]);
+    }
+    return rows.map((r) => toPoint(r, byPoint.get(r.id) ?? []));
+  };
+
   const subtree = (id: string): string[] =>
     all<{ id: string }>(
       `WITH RECURSIVE sub(id) AS (
@@ -325,12 +357,12 @@ export function createTodoStore(
               "SELECT * FROM points WHERE listId = ? ORDER BY createdAt, rowid",
               listId,
             );
-      return rows.map(toPoint);
+      return loadPoints(rows, listId);
     },
 
     point(id) {
       const row = get<PointRow>("SELECT * FROM points WHERE id = ?", id);
-      return row ? toPoint(row) : undefined;
+      return row ? toPoint(row, tagsOf(id)) : undefined;
     },
 
     addPoint(input) {
@@ -339,6 +371,7 @@ export function createTodoStore(
       const priority = input.priority ?? 2;
       if (!isPriority(priority)) throw new TodoInputError("priority must be 1, 2 or 3");
       if (input.due !== undefined && !isDue(input.due)) throw new TodoInputError("invalid due");
+      const tags = input.tags === undefined ? [] : normalizeTags(input.tags);
       return inTransaction(() => {
         listRow(input.listId);
         if (input.parentId !== undefined) {
@@ -365,7 +398,8 @@ export function createTodoStore(
           t,
           t,
         );
-        return toPoint(pointRow(id));
+        writeTags(id, tags);
+        return loadPoint(id);
       });
     },
 
@@ -405,11 +439,13 @@ export function createTodoStore(
           }
           set("remindAt", patch.remindAt ?? null);
         }
+        const tags = "tags" in patch ? normalizeTags(patch.tags) : undefined;
         if ("agentAccount" in patch) {
           set("agentAccount", patch.agentAccount ? JSON.stringify(patch.agentAccount) : null);
         }
         set("updatedAt", t);
         run(`UPDATE points SET ${sets.join(", ")} WHERE id = ?`, ...vals, id);
+        if (tags !== undefined) writeTags(id, tags);
 
         if ("listId" in patch && patch.listId !== undefined && patch.listId !== cur.listId) {
           if (listRow(patch.listId).archived === 1) {
@@ -422,12 +458,12 @@ export function createTodoStore(
             run("UPDATE points SET listId = ?, updatedAt = ? WHERE id = ?", patch.listId, t, sid);
           }
         }
-        return toPoint(pointRow(id));
+        return loadPoint(id);
       });
     },
 
     deletePoint(id) {
-      // Children, comments and links go with it through ON DELETE CASCADE.
+      // Children, comments, tags and links go with it through ON DELETE CASCADE.
       inTransaction(() => run("DELETE FROM points WHERE id = ?", id));
     },
 
@@ -503,7 +539,7 @@ export function createTodoStore(
         `SELECT p.* FROM points p JOIN session_links l ON l.pointId = p.id
          WHERE l.sessionId = ? ORDER BY l.linkedAt, p.rowid`,
         sessionId,
-      ).map(toPoint);
+      ).map((r) => toPoint(r, tagsOf(r.id)));
     },
 
     close() {
@@ -571,6 +607,18 @@ function createSchemaV1(db: DatabaseSync): void {
   `);
 }
 
+// v2: tags on points.
+function createSchemaV2(db: DatabaseSync): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS point_tags (
+      pointId TEXT NOT NULL REFERENCES points(id) ON DELETE CASCADE,
+      tag TEXT NOT NULL,
+      PRIMARY KEY (pointId, tag)
+    );
+    CREATE INDEX IF NOT EXISTS point_tags_tag ON point_tags(tag);
+  `);
+}
+
 function migrate(db: DatabaseSync): void {
   const row = db.prepare("PRAGMA user_version").get() as { user_version: number } | undefined;
   const version = row?.user_version ?? 0;
@@ -580,6 +628,7 @@ function migrate(db: DatabaseSync): void {
   db.exec("BEGIN");
   try {
     if (version < 1) createSchemaV1(db);
+    if (version < 2) createSchemaV2(db);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     db.exec("COMMIT");
   } catch (error) {

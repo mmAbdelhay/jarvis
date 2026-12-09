@@ -14,6 +14,7 @@ function pt(id: string, over: Partial<Point> = {}): Point {
     status: "todo",
     createdAt: NOW.getTime(),
     updatedAt: NOW.getTime(),
+    tags: [],
     ...over,
   };
 }

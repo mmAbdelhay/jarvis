@@ -240,6 +240,78 @@ describe("todo store", () => {
     const version = (db.prepare("PRAGMA user_version").get() as { user_version: number })
       .user_version;
     db.close();
-    expect(version).toBe(1);
+    expect(version).toBe(2);
+  });
+});
+
+describe("todo store tags", () => {
+  it("upgrades a v1 database in place, keeping its rows", () => {
+    const db = new DatabaseSync(dbPath);
+    // The v1 shape, as shipped (a frozen copy of createSchemaV1's tables).
+    db.exec(`
+      CREATE TABLE lists (id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, project TEXT,
+        archived INTEGER NOT NULL DEFAULT 0, position INTEGER NOT NULL, createdAt INTEGER NOT NULL);
+      CREATE TABLE points (id TEXT PRIMARY KEY,
+        listId TEXT NOT NULL REFERENCES lists(id) ON DELETE CASCADE,
+        parentId TEXT REFERENCES points(id) ON DELETE CASCADE, title TEXT NOT NULL, notes TEXT,
+        priority INTEGER NOT NULL DEFAULT 2, status TEXT NOT NULL DEFAULT 'todo', due TEXT,
+        remindAt INTEGER, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL, doneAt INTEGER,
+        agentAccount TEXT, ticket TEXT);
+      CREATE TABLE comments (id TEXT PRIMARY KEY,
+        pointId TEXT NOT NULL REFERENCES points(id) ON DELETE CASCADE, author TEXT NOT NULL,
+        text TEXT NOT NULL, at INTEGER NOT NULL, editedAt INTEGER);
+      CREATE TABLE session_links (pointId TEXT NOT NULL REFERENCES points(id) ON DELETE CASCADE,
+        sessionId TEXT NOT NULL, agentId TEXT NOT NULL, vendor TEXT, linkedAt INTEGER NOT NULL,
+        PRIMARY KEY (pointId, sessionId));
+      INSERT INTO lists VALUES ('l1', 'Inbox', 'custom', NULL, 0, 0, 1);
+      INSERT INTO points (id, listId, title, createdAt, updatedAt) VALUES ('p1', 'l1', 'Old', 1, 1);
+      INSERT INTO comments VALUES ('c1', 'p1', 'me', 'hi', 2, NULL);
+      PRAGMA user_version = 1;
+    `);
+    db.close();
+    const s = openStore();
+    expect(s.point("p1")).toMatchObject({ title: "Old", tags: [] });
+    expect(s.comments("p1")).toHaveLength(1);
+    expect(s.updatePoint("p1", { tags: ["a"] }).tags).toEqual(["a"]);
+  });
+
+  it("round-trips tags, sorted, unique and lowercased", () => {
+    const s = openStore();
+    const l = s.createList("Inbox");
+    const p = s.addPoint({ listId: l.id, title: "x", tags: ["Zed", "api", "zed", "+Api"] });
+    expect(p.tags).toEqual(["api", "zed"]);
+    expect(s.point(p.id)?.tags).toEqual(["api", "zed"]);
+    expect(s.points(l.id)[0]?.tags).toEqual(["api", "zed"]);
+    expect(s.addPoint({ listId: l.id, title: "y" }).tags).toEqual([]);
+  });
+
+  it("replaces the set on a patch and clears it with an empty list", () => {
+    const s = openStore();
+    const l = s.createList("Inbox");
+    const p = s.addPoint({ listId: l.id, title: "x", tags: ["a", "b"] });
+    expect(s.updatePoint(p.id, { tags: ["c"] }).tags).toEqual(["c"]);
+    expect(s.updatePoint(p.id, { title: "z" }).tags).toEqual(["c"]);
+    expect(s.updatePoint(p.id, { tags: [] }).tags).toEqual([]);
+  });
+
+  it("rejects bad tags and leaves the point untouched", () => {
+    const s = openStore();
+    const l = s.createList("Inbox");
+    const p = s.addPoint({ listId: l.id, title: "x", tags: ["a"] });
+    const eleven = Array.from({ length: 11 }, (_, i) => `t${i}`);
+    expect(() => s.updatePoint(p.id, { tags: eleven, title: "new" })).toThrow(/at most 10/);
+    expect(() => s.updatePoint(p.id, { tags: ["a b"] })).toThrow(/invalid tag/);
+    expect(() => s.addPoint({ listId: l.id, title: "y", tags: eleven })).toThrow(/at most 10/);
+    expect(s.point(p.id)).toMatchObject({ title: "x", tags: ["a"] });
+  });
+
+  it("removes a point's tags with it, sub-tasks included", () => {
+    const s = openStore();
+    const l = s.createList("Inbox");
+    const p = s.addPoint({ listId: l.id, title: "x", tags: ["a"] });
+    s.addPoint({ listId: l.id, parentId: p.id, title: "sub", tags: ["b"] });
+    expect(count("point_tags")).toBe(2);
+    s.deletePoint(p.id);
+    expect(count("point_tags")).toBe(0);
   });
 });

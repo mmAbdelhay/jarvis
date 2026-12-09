@@ -104,6 +104,34 @@ describe("todos:updatePoint", () => {
     );
     expect(() => desktop(t, "todos:updatePoint", 1, {})).toThrow("todos:updatePoint: invalid id");
   });
+
+  it("accepts a list of tags and refuses anything else", () => {
+    const updatePoint = vi.fn();
+    const t = table({ updatePoint });
+    desktop(t, "todos:updatePoint", "p1", { tags: ["a", "B"] });
+    desktop(t, "todos:updatePoint", "p1", { tags: [] });
+    expect(updatePoint).toHaveBeenNthCalledWith(1, "p1", { tags: ["a", "B"] });
+    expect(updatePoint).toHaveBeenNthCalledWith(2, "p1", { tags: [] });
+    const bad = (tags: unknown) => () => desktop(t, "todos:updatePoint", "p1", { tags });
+    expect(bad("x")).toThrow("todos:updatePoint: invalid tags");
+    expect(bad(null)).toThrow("todos:updatePoint: invalid tags");
+    expect(bad([1])).toThrow("todos:updatePoint: invalid tags");
+    expect(bad([""])).toThrow("todos:updatePoint: invalid tags");
+    expect(bad(Array.from({ length: 11 }, (_, i) => `t${i}`))).toThrow(
+      "todos:updatePoint: invalid tags",
+    );
+    expect(updatePoint).toHaveBeenCalledTimes(2);
+  });
+
+  it("todos:addPoint takes the same tags check", () => {
+    const addPoint = vi.fn();
+    const t = table({ addPoint });
+    desktop(t, "todos:addPoint", { listId: "l1", title: "t", tags: ["a"] });
+    expect(addPoint).toHaveBeenCalledWith({ listId: "l1", title: "t", tags: ["a"] });
+    expect(() => desktop(t, "todos:addPoint", { listId: "l1", title: "t", tags: "a" })).toThrow(
+      "todos:addPoint: invalid tags",
+    );
+  });
 });
 
 describe("other todos:* channels", () => {

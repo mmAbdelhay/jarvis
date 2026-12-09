@@ -45,6 +45,7 @@ function point(over: Partial<Point> & { id: string }): Point {
     status: "todo",
     createdAt: 1,
     updatedAt: 1,
+    tags: [],
     ...over,
   };
 }
@@ -69,6 +70,7 @@ function snapshot(
     today,
     upcoming: [],
     counts: { openToday: today.today.length, overdue: today.overdue.length },
+    tags: [],
   };
 }
 

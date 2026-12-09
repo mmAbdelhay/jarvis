@@ -1,4 +1,4 @@
-import { localDay } from "./rules.js";
+import { localDay, normalizeTags, TAG_WORD } from "./rules.js";
 import type { Priority } from "./types.js";
 
 export type QuickAdd = {
@@ -7,6 +7,8 @@ export type QuickAdd = {
   priority?: Priority;
   due?: string;
   mention?: string;
+  // Present only when the line had `+tag` tokens.
+  tags?: string[];
 };
 
 const WEEKDAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
@@ -48,8 +50,28 @@ export function removeSpans(text: string, spans: Array<[number, number]>): strin
 }
 
 /**
+ * Pulls `+tag` tokens out of a line, with the same space clean-up as `!p1`.
+ * A `+` not followed by a valid word ("C++", "a + b") stays in the title.
+ * More than MAX_TAGS distinct tags throws a TodoInputError.
+ */
+export function extractTags(text: string): { title: string; tags: string[] } {
+  const src = text.trim();
+  const spans: Array<[number, number]> = [];
+  const found: string[] = [];
+  for (const m of src.matchAll(/\S+/g)) {
+    const w = m[0];
+    if (!w.startsWith("+") || !TAG_WORD.test(w.slice(1))) continue;
+    found.push(w);
+    const start = m.index ?? 0;
+    spans.push([start, start + w.length]);
+  }
+  if (found.length === 0) return { title: src, tags: [] };
+  return { title: removeSpans(src, spans), tags: normalizeTags(found) };
+}
+
+/**
  * Reads quick-add tokens out of a line: `#project`, `!p1`-`!p3`,
- * `due <today|tomorrow|mon..sun|YYYY-MM-DD>` and `@login`. Recognised
+ * `due <today|tomorrow|mon..sun|YYYY-MM-DD>`, `+tag` and `@login`. Recognised
  * tokens leave the title, except `@login`, which stays in it for now. The
  * spacing of the rest of the title is kept as typed.
  */
@@ -87,6 +109,8 @@ export function parseQuickAdd(text: string, today: Date): QuickAdd {
       }
     }
   }
-  out.title = removeSpans(src, spans);
+  const tagged = extractTags(removeSpans(src, spans));
+  out.title = tagged.title;
+  if (tagged.tags.length > 0) out.tags = tagged.tags;
   return out;
 }

@@ -4,7 +4,9 @@
 import {
   dueMs,
   dueState,
+  extractTags,
   groupToday,
+  normalizeTags,
   parseQuickAdd,
   removeSpans,
   TodoInputError,
@@ -27,6 +29,8 @@ export type TodoSnapshot = {
   // Open top-level points due after today, soonest first.
   upcoming: Point[];
   counts: { openToday: number; overdue: number };
+  // Open points and sub-tasks in open lists per tag: most used first, then by name.
+  tags: { tag: string; count: number }[];
   // Set when todos.db could not be opened: everything above is empty.
   unavailable?: boolean;
   reason?: string;
@@ -85,6 +89,7 @@ export function createUnavailableTodoService(reason: string): TodoService {
       today: emptyDay,
       upcoming: [],
       counts: { openToday: 0, overdue: 0 },
+      tags: [],
       unavailable: true,
       reason,
     }),
@@ -175,6 +180,15 @@ export function createTodoService(deps: {
     const upcoming = points
       .filter((p) => !p.parentId && p.status !== "done" && dueState(p.due, at) === "upcoming")
       .sort((a, b) => dueMs(a.due ?? "") - dueMs(b.due ?? "") || a.createdAt - b.createdAt);
+    const openListIds = new Set(all.filter((l) => !l.archived).map((l) => l.id));
+    const tagCounts = new Map<string, number>();
+    for (const p of points) {
+      if (p.status === "done" || !openListIds.has(p.listId)) continue;
+      for (const tag of p.tags) tagCounts.set(tag, (tagCounts.get(tag) ?? 0) + 1);
+    }
+    const tags = [...tagCounts]
+      .map(([tag, count]) => ({ tag, count }))
+      .sort((a, b) => b.count - a.count || (a.tag < b.tag ? -1 : a.tag > b.tag ? 1 : 0));
     return {
       lists: all.filter((l) => !l.archived),
       archivedLists: all.filter((l) => l.archived),
@@ -182,6 +196,7 @@ export function createTodoService(deps: {
       today,
       upcoming,
       counts: { openToday: today.today.length, overdue: today.overdue.length },
+      tags,
     };
   }
 
@@ -250,6 +265,7 @@ export function createTodoService(deps: {
         title: parsed.title,
         ...(parsed.priority !== undefined ? { priority: parsed.priority } : {}),
         ...(parsed.due !== undefined ? { due: parsed.due } : {}),
+        ...(parsed.tags !== undefined ? { tags: parsed.tags } : {}),
       }),
     );
   }
@@ -264,7 +280,15 @@ export function createTodoService(deps: {
     createList: (name) => mutate(() => store.createList(name)),
     renameList: (id, name) => mutate(() => store.renameList(id, name)),
     deleteList: (id) => mutate(() => store.deleteList(id)),
-    addPoint: (input) => mutate(() => store.addPoint(input)),
+    addPoint(input) {
+      // A sub-task's title may carry +tags (the renderer sends the raw line);
+      // nothing else in it is read. A point without a parent, such as one a
+      // session creates, keeps its title literal.
+      if (input.parentId === undefined) return mutate(() => store.addPoint(input));
+      const { title, tags } = extractTags(input.title);
+      const merged = normalizeTags([...(input.tags ?? []), ...tags]);
+      return mutate(() => store.addPoint({ ...input, title, tags: merged }));
+    },
     updatePoint: (id, patch) => mutate(() => store.updatePoint(id, patch)),
     deletePoint: (id) => mutate(() => store.deletePoint(id)),
     addComment: (pointId, author, text) => mutate(() => store.addComment(pointId, author, text)),

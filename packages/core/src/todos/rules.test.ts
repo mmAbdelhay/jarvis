@@ -15,7 +15,17 @@ import {
 import type { Point } from "./types.js";
 
 function pt(id: string, parentId?: string, status: Point["status"] = "todo"): Point {
-  return { id, listId: "l", parentId, title: id, priority: 2, status, createdAt: 1, updatedAt: 1 };
+  return {
+    id,
+    listId: "l",
+    parentId,
+    title: id,
+    priority: 2,
+    status,
+    createdAt: 1,
+    updatedAt: 1,
+    tags: [],
+  };
 }
 
 describe("dueState", () => {

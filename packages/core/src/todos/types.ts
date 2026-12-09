@@ -52,6 +52,8 @@ export type Point = {
   doneAt?: number;
   agentAccount?: AgentAccountRef;
   ticket?: TicketRef;
+  // Lowercase, no leading "+", sorted, unique, at most MAX_TAGS.
+  tags: string[];
 };
 
 export type Comment = {
