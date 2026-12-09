@@ -8,7 +8,8 @@ import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Point, Session, TodoList } from "@jarvis/core";
 import type { LinkedSession, PointDetail, TodoSnapshot } from "../src/todo-service.js";
-import { initTodos, type TodosApi } from "./todos-view.js";
+import { TAG_WORD as CORE_TAG_WORD } from "@jarvis/core";
+import { initTodos, TAG_WORD, type TodosApi } from "./todos-view.js";
 
 const html = readFileSync("packages/desktop/renderer/index.html", "utf8");
 
@@ -394,7 +395,7 @@ describe("the Todos page", () => {
       ];
       const { view } = await start(snapshot([a]), detailWith([]), sessions);
       await view.open("a");
-      (document.querySelector("#todos-sessions .todos-link-btn") as HTMLElement).click();
+      (document.querySelector("#todos-link-session") as HTMLElement).click();
       await flush();
       const ids = [...document.querySelectorAll("#todos-sessions .todos-picker-item")].map(
         (n) => n.querySelector(".todos-session-id")?.textContent,
@@ -406,7 +407,7 @@ describe("the Todos page", () => {
       const sessions = [session({ id: "s-1234567", agentId: "codex-acme" })];
       const { api, view } = await start(snapshot([a]), detailWith([]), sessions);
       await view.open("a");
-      (document.querySelector("#todos-sessions .todos-link-btn") as HTMLElement).click();
+      (document.querySelector("#todos-link-session") as HTMLElement).click();
       await flush();
       (document.querySelector("#todos-sessions .todos-picker-item") as HTMLElement).click();
       await flush();
@@ -464,7 +465,7 @@ describe("the Todos page", () => {
         [session({ id: "dup", state: "done", summary: "history copy" }), session({ id: "hist" })],
       );
       await view.open("a");
-      (document.querySelector("#todos-sessions .todos-link-btn") as HTMLElement).click();
+      (document.querySelector("#todos-link-session") as HTMLElement).click();
       await flush();
       const items = [...document.querySelectorAll("#todos-sessions .todos-picker-item")];
       expect(items.map((n) => n.querySelector(".todos-session-id")?.textContent).sort()).toEqual([
@@ -763,7 +764,7 @@ describe("the Todos page, polish", () => {
     async function openPicker() {
       const fake = await start(snapshot([a]), detailOf(a), sessions);
       await fake.view.open("a");
-      click(document.querySelector("#todos-sessions .todos-link-btn"));
+      click(document.querySelector("#todos-link-session"));
       await flush();
       return document.querySelector(".todos-picker-search") as HTMLInputElement;
     }
@@ -793,7 +794,7 @@ describe("the Todos page, polish", () => {
     it("keeps the query and focus across a push", async () => {
       const fake = await start(snapshot([a]), detailOf(a), sessions);
       await fake.view.open("a");
-      click(document.querySelector("#todos-sessions .todos-link-btn"));
+      click(document.querySelector("#todos-link-session"));
       await flush();
       const input = document.querySelector(".todos-picker-search") as HTMLInputElement;
       input.focus();
@@ -1021,6 +1022,527 @@ describe("the Todos page, polish", () => {
       expect(api.todosUpdatePoint).toHaveBeenCalledWith("a", {
         due: new Date(2026, 11, 12, 17, 0).toISOString(),
       });
+    });
+  });
+});
+
+// ---- Todos v2: detail redesign, resize, expandable rows, tags, search -------
+describe("the Todos page, v2", () => {
+  const L2: TodoList = { ...LIST, id: "l2", name: "Other", kind: "custom" };
+  const detailFor = (p: Point): PointDetail => ({
+    point: p,
+    children: [],
+    comments: [],
+    sessions: [],
+  });
+  const withTags = (s: TodoSnapshot, tags: { tag: string; count: number }[]): TodoSnapshot => ({
+    ...s,
+    tags,
+  });
+  const names = (): (string | null)[] =>
+    [...document.querySelectorAll("#todos-list .todos-row-title")].map((n) => n.textContent);
+  const typeSearch = (text: string): void => {
+    const input = $("todos-search") as HTMLInputElement;
+    input.value = text;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  const key = (target: HTMLElement, k: string): void => {
+    target.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true }));
+  };
+  const click = (target: Element | null): void => (target as HTMLElement).click();
+
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  describe("the detail panel", () => {
+    const a = point({
+      id: "a",
+      title: "Fix it",
+      status: "doing",
+      priority: 1,
+      due: "2026-12-09",
+      tags: ["mobile"],
+      agentAccount: { agentId: "claude-acme" },
+    });
+
+    it("shows the breadcrumb and the property rows with their values", async () => {
+      const { view } = await start(snapshot([a], { today: [a] }), detailFor(a));
+      view.setAgents(["claude-acme"]);
+      await view.open("a");
+      expect($("todos-crumb-list").textContent).toBe("Jarvis");
+      expect($("todos-crumb-point").textContent).toBe("Point");
+      expect(($("todos-status") as HTMLSelectElement).value).toBe("doing");
+      expect(($("todos-priority") as HTMLSelectElement).value).toBe("1");
+      expect(($("todos-due") as HTMLInputElement).value).toBe("2026-12-09");
+      expect(($("todos-account") as HTMLSelectElement).value).toBe("claude-acme");
+      expect($("todos-tags-row-label").textContent).toBe("Tags");
+      expect($("todos-status-label").textContent).toBe("Status");
+      const chips = [...document.querySelectorAll("#todos-point-tags .todos-tag-name")];
+      expect(chips.map((c) => c.textContent)).toEqual(["+mobile"]);
+    });
+
+    it("marks the point done from the title checkbox", async () => {
+      const { api, view } = await start(snapshot([a], { today: [a] }), detailFor(a));
+      await view.open("a");
+      click($("todos-detail-check"));
+      expect(api.todosUpdatePoint).toHaveBeenCalledWith("a", { status: "done" });
+    });
+
+    it("adds the tag Auth as auth through the update call", async () => {
+      const p = point({ id: "a", due: "2026-12-09" });
+      const { api, view } = await start(snapshot([p], { today: [p] }), detailFor(p));
+      await view.open("a");
+      click($("todos-tag-add"));
+      const input = $("todos-tag-input") as HTMLInputElement;
+      expect(input.hidden).toBe(false);
+      input.value = "Auth";
+      key(input, "Enter");
+      expect(api.todosUpdatePoint).toHaveBeenCalledWith("a", { tags: ["auth"] });
+      expect(input.hidden).toBe(true);
+    });
+
+    it("keeps the existing tags when adding one", async () => {
+      const { api, view } = await start(snapshot([a], { today: [a] }), detailFor(a));
+      await view.open("a");
+      click($("todos-tag-add"));
+      const input = $("todos-tag-input") as HTMLInputElement;
+      input.value = "+Auth,";
+      key(input, "Enter");
+      expect(api.todosUpdatePoint).toHaveBeenCalledWith("a", { tags: ["mobile", "auth"] });
+    });
+
+    it("removes a tag by saving the set without it", async () => {
+      const p = point({ id: "a", tags: ["auth", "mobile"], due: "2026-12-09" });
+      const { api, view } = await start(snapshot([p], { today: [p] }), detailFor(p));
+      await view.open("a");
+      click(document.querySelector("#todos-point-tags .todos-tag-x"));
+      expect(api.todosUpdatePoint).toHaveBeenCalledWith("a", { tags: ["mobile"] });
+    });
+
+    it("shows an error and makes no call for a bad tag, and Escape cancels", async () => {
+      const { api, view } = await start(snapshot([a], { today: [a] }), detailFor(a));
+      await view.open("a");
+      click($("todos-tag-add"));
+      const input = $("todos-tag-input") as HTMLInputElement;
+      for (const bad of ["two words", "123", "", "x".repeat(33)]) {
+        input.value = bad;
+        key(input, "Enter");
+        expect($("todos-tag-error").hidden, bad).toBe(false);
+      }
+      expect(api.todosUpdatePoint).not.toHaveBeenCalled();
+      key(input, "Escape");
+      expect(input.hidden).toBe(true);
+      expect($("todos-tag-error").hidden).toBe(true);
+    });
+
+    it("refuses an eleventh tag", async () => {
+      const full = Array.from({ length: 10 }, (_, i) => `t${i}x`);
+      const p = point({ id: "a", tags: full, due: "2026-12-09" });
+      const { api, view } = await start(snapshot([p], { today: [p] }), detailFor(p));
+      await view.open("a");
+      click($("todos-tag-add"));
+      const input = $("todos-tag-input") as HTMLInputElement;
+      input.value = "extra";
+      key(input, "Enter");
+      expect($("todos-tag-error").hidden).toBe(false);
+      expect(api.todosUpdatePoint).not.toHaveBeenCalled();
+    });
+
+    it("pins the local tag rule to core's", () => {
+      const cases = [
+        "auth",
+        "Auth",
+        "a",
+        "1",
+        "12",
+        "1a",
+        "a_b-c",
+        "-",
+        "_a",
+        "é",
+        "é",
+        "́",
+        "漢字",
+        "مرحبا",
+        "ab cd",
+        "",
+        "a".repeat(32),
+        "a".repeat(33),
+        "+a",
+        "a+",
+        "a.b",
+      ];
+      for (const c of cases)
+        expect(TAG_WORD.test(c), JSON.stringify(c)).toBe(CORE_TAG_WORD.test(c));
+    });
+
+    it("shows 2 of 4 and a half-full bar, with each sub-task's tag chips", async () => {
+      const p = point({ id: "p", due: "2026-12-09" });
+      const kids = [
+        point({ id: "k1", parentId: "p", status: "done", tags: ["auth"] }),
+        point({ id: "k2", parentId: "p", status: "done" }),
+        point({ id: "k3", parentId: "p" }),
+        point({ id: "k4", parentId: "p" }),
+      ];
+      const { view } = await start(snapshot([p, ...kids], { today: [p] }), detailFor(p));
+      await view.open("p");
+      expect($("todos-subtasks-count").textContent).toBe("2 of 4");
+      expect($("todos-subtasks-bar").hidden).toBe(false);
+      expect($("todos-subtasks-fill").style.width).toBe("50%");
+      expect(document.querySelectorAll("#todos-subtasks .todos-subtask").length).toBe(4);
+      expect(
+        document.querySelector("#todos-subtasks .todos-subtask .todos-tag-name")?.textContent,
+      ).toBe("+auth");
+    });
+
+    it("passes +tag through the sub-task add input as typed", async () => {
+      const p = point({ id: "p", due: "2026-12-09" });
+      const { api, view } = await start(snapshot([p], { today: [p] }), detailFor(p));
+      await view.open("p");
+      const add = $("todos-subtask-add") as HTMLInputElement;
+      add.value = "Write tests +auth";
+      key(add, "Enter");
+      await flush();
+      expect(api.todosAddPoint).toHaveBeenCalledWith({
+        listId: "l1",
+        parentId: "p",
+        title: "Write tests +auth",
+      });
+    });
+
+    it("puts + Link in the sessions header", async () => {
+      const { view } = await start(snapshot([a], { today: [a] }), detailFor(a));
+      await view.open("a");
+      expect($("todos-link-session").textContent).toBe("+ Link");
+    });
+  });
+
+  describe("the resizable panel", () => {
+    const page = (): HTMLElement => $("view-todos");
+    const width = (): string => page().style.getPropertyValue("--todos-detail-w");
+    const setPage = (w: number): void => {
+      page().getBoundingClientRect = () => ({ width: w }) as DOMRect;
+    };
+    const pointer = (type: string, x: number): void => {
+      $("todos-resize").dispatchEvent(new MouseEvent(type, { clientX: x, bubbles: true }));
+    };
+
+    it("is a focusable vertical separator", async () => {
+      setPage(1000);
+      await start(snapshot([]));
+      const handle = $("todos-resize");
+      expect(handle.getAttribute("role")).toBe("separator");
+      expect(handle.getAttribute("aria-orientation")).toBe("vertical");
+      expect(handle.getAttribute("aria-valuenow")).toBe("420");
+      expect(handle.tabIndex).toBe(0);
+      expect(width()).toBe("420px");
+    });
+
+    it("drags with the pointer, clamped to 320 and 60% of the page", async () => {
+      setPage(1000);
+      await start(snapshot([]));
+      pointer("pointerdown", 800);
+      pointer("pointermove", 700);
+      expect(width()).toBe("520px");
+      expect($("todos-resize").getAttribute("aria-valuenow")).toBe("520");
+      pointer("pointermove", 0);
+      expect(width()).toBe("600px");
+      pointer("pointermove", 5000);
+      expect(width()).toBe("320px");
+      pointer("pointerup", 5000);
+      pointer("pointermove", 100);
+      expect(width()).toBe("320px");
+    });
+
+    it("moves by 24px with the arrow keys", async () => {
+      setPage(1000);
+      await start(snapshot([]));
+      key($("todos-resize"), "ArrowLeft");
+      expect(width()).toBe("444px");
+      key($("todos-resize"), "ArrowRight");
+      key($("todos-resize"), "ArrowRight");
+      expect(width()).toBe("396px");
+    });
+
+    it("resets to 420 on a double click", async () => {
+      setPage(1000);
+      await start(snapshot([]));
+      key($("todos-resize"), "ArrowLeft");
+      $("todos-resize").dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+      expect(width()).toBe("420px");
+    });
+
+    it("restores the stored width, re-clamped, and persists changes", async () => {
+      localStorage.setItem("jarvis.todos.detailWidth", "500");
+      setPage(1000);
+      await start(snapshot([]));
+      expect(width()).toBe("500px");
+      key($("todos-resize"), "ArrowLeft");
+      expect(localStorage.getItem("jarvis.todos.detailWidth")).toBe("524");
+      setPage(700);
+      window.dispatchEvent(new Event("resize"));
+      expect(width()).toBe("420px");
+    });
+
+    it("ignores a stored width that is not a number", async () => {
+      localStorage.setItem("jarvis.todos.detailWidth", "wide");
+      setPage(1000);
+      await start(snapshot([]));
+      expect(width()).toBe("420px");
+    });
+
+    it("widens to 60% and back to the remembered width", async () => {
+      setPage(1000);
+      await start(snapshot([]), detailFor(point({ id: "a" })));
+      key($("todos-resize"), "ArrowLeft");
+      const widen = $("todos-widen");
+      click(widen);
+      expect(width()).toBe("600px");
+      expect(widen.getAttribute("aria-pressed")).toBe("true");
+      click(widen);
+      expect(width()).toBe("444px");
+      expect(widen.getAttribute("aria-pressed")).toBe("false");
+    });
+  });
+
+  describe("expandable rows", () => {
+    const parent = point({ id: "p", title: "Parent", due: "2026-12-09" });
+    const kids = [
+      point({ id: "c1", parentId: "p", title: "Child one", tags: ["auth"] }),
+      point({ id: "c2", parentId: "p", title: "Child two" }),
+    ];
+    const all = [parent, ...kids];
+    const toggle = (): HTMLElement =>
+      document.querySelector("#todos-list .todos-row button.todos-tw") as HTMLElement;
+    const subs = (): string[] =>
+      [...document.querySelectorAll("#todos-list .todos-sub-title")].map(
+        (n) => n.textContent ?? "",
+      );
+
+    it("shows and hides the sub-tasks with an aria-expanded toggle", async () => {
+      await start(snapshot(all, { today: [parent] }));
+      expect(toggle().getAttribute("aria-expanded")).toBe("false");
+      expect(toggle().getAttribute("aria-label")).toBe("Show sub-tasks");
+      expect(subs()).toEqual([]);
+      click(toggle());
+      expect(toggle().getAttribute("aria-expanded")).toBe("true");
+      expect(toggle().getAttribute("aria-label")).toBe("Hide sub-tasks");
+      expect(subs()).toEqual(["Child one", "Child two"]);
+      click(toggle());
+      expect(subs()).toEqual([]);
+    });
+
+    it("does not open the detail when the toggle is clicked", async () => {
+      const { api } = await start(snapshot(all, { today: [parent] }), detailFor(parent));
+      click(toggle());
+      await flush();
+      expect(api.todosDetail).not.toHaveBeenCalled();
+    });
+
+    it("gives a row without sub-tasks an empty spacer", async () => {
+      const lone = point({ id: "z", due: "2026-12-09" });
+      await start(snapshot([lone], { today: [lone] }));
+      const tw = document.querySelector("#todos-list .todos-row .todos-tw") as HTMLElement;
+      expect(tw.tagName).toBe("SPAN");
+      expect(tw.textContent).toBe("");
+    });
+
+    it("toggles a sub-task through the update call without opening the detail", async () => {
+      const { api } = await start(snapshot(all, { today: [parent] }), detailFor(kids[0] as Point));
+      click(toggle());
+      click(document.querySelector("#todos-list .todos-subrow .todos-check"));
+      await flush();
+      expect(api.todosUpdatePoint).toHaveBeenCalledWith("c1", { status: "done" });
+      expect(api.todosDetail).not.toHaveBeenCalled();
+      expect($("todos-detail-body").hidden).toBe(true);
+    });
+
+    it("opens a sub-task in the detail from its title", async () => {
+      await start(snapshot(all, { today: [parent] }), detailFor(kids[0] as Point));
+      click(toggle());
+      click(document.querySelector("#todos-list .todos-sub-title"));
+      await flush();
+      expect($("todos-detail-body").hidden).toBe(false);
+      expect(($("todos-detail-title") as HTMLInputElement).value).toBe("Child one");
+    });
+
+    it("keeps the expanded set across a push", async () => {
+      const { fire } = await start(snapshot(all, { today: [parent] }));
+      click(toggle());
+      fire();
+      await flush();
+      expect(toggle().getAttribute("aria-expanded")).toBe("true");
+      expect(subs()).toEqual(["Child one", "Child two"]);
+    });
+
+    it("nests a sub-task that has its own children, with its own toggle", async () => {
+      const grand = point({ id: "g", parentId: "c1", title: "Grandchild" });
+      await start(snapshot([...all, grand], { today: [parent] }));
+      click(toggle());
+      expect(subs()).toEqual(["Child one", "Child two"]);
+      click(document.querySelector("#todos-list .todos-subrow button.todos-tw"));
+      expect(subs()).toEqual(["Child one", "Grandchild", "Child two"]);
+    });
+
+    it("shows at most 3 tag chips, then +N", async () => {
+      const busy = point({ id: "b", due: "2026-12-09", tags: ["a1", "b1", "c1", "d1", "e1"] });
+      await start(snapshot([busy], { today: [busy] }));
+      const row = document.querySelector("#todos-list .todos-row") as HTMLElement;
+      expect([...row.querySelectorAll(".todos-tag-name")].map((n) => n.textContent)).toEqual([
+        "+a1",
+        "+b1",
+        "+c1",
+      ]);
+      expect(row.querySelector(".todos-tag--more")?.textContent).toBe("+2");
+    });
+  });
+
+  describe("tags", () => {
+    const a = point({ id: "a", title: "Alpha", due: "2026-12-09", tags: ["auth", "mobile"] });
+    const b = point({ id: "b", title: "Beta", due: "2026-12-09", tags: ["auth"] });
+    const c = point({ id: "c", title: "Gamma", due: "2026-12-09", tags: ["mobile"] });
+    const snap = (): TodoSnapshot =>
+      withTags(snapshot([a, b, c], { today: [a, b, c] }), [
+        { tag: "auth", count: 2 },
+        { tag: "mobile", count: 2 },
+      ]);
+    const rail = (tag: string): HTMLElement =>
+      [...document.querySelectorAll("#todos-tags-list .todos-tag")].find(
+        (n) => n.querySelector(".todos-tag-name")?.textContent === `+${tag}`,
+      ) as HTMLElement;
+
+    it("lists the snapshot's tags with counts in the rail", async () => {
+      await start(snap());
+      expect($("todos-tags").hidden).toBe(false);
+      const chips = [...document.querySelectorAll("#todos-tags-list .todos-tag")];
+      expect(chips.map((n) => n.querySelector(".todos-tag-n")?.textContent)).toEqual(["2", "2"]);
+      expect($("todos-tags-label").textContent).toBe("Tags");
+    });
+
+    it("hides the section when there are no tags", async () => {
+      await start(snapshot([]));
+      expect($("todos-tags").hidden).toBe(true);
+    });
+
+    it("filters on click, and two tags combine with AND", async () => {
+      await start(snap());
+      click(rail("auth"));
+      expect(names()).toEqual(["Alpha", "Beta"]);
+      expect(rail("auth").classList.contains("todos-tag--on")).toBe(true);
+      expect(document.querySelectorAll("#todos-search-tags .todos-tag").length).toBe(1);
+      click(rail("mobile"));
+      expect(names()).toEqual(["Alpha"]);
+      click(rail("auth"));
+      expect(names()).toEqual(["Alpha", "Gamma"]);
+    });
+
+    it("removes a filter from its chip in the search box", async () => {
+      await start(snap());
+      click(rail("auth"));
+      click(document.querySelector("#todos-search-tags .todos-tag"));
+      expect(names()).toEqual(["Alpha", "Beta", "Gamma"]);
+    });
+
+    it("adds the filter when a row's tag chip is clicked, without opening the detail", async () => {
+      const { api } = await start(snap(), detailFor(c));
+      const row = document.querySelectorAll("#todos-list .todos-row")[2] as HTMLElement;
+      click(row.querySelector(".todos-tag"));
+      await flush();
+      expect(names()).toEqual(["Alpha", "Gamma"]);
+      expect(api.todosDetail).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("search", () => {
+    const one = point({ id: "one", title: "Fix login", due: "2026-12-09" });
+    const two = point({ id: "two", title: "Write docs", due: "2026-12-09" });
+
+    it("filters the rows by text and counts the matches", async () => {
+      await start(snapshot([one, two], { today: [one, two] }));
+      typeSearch("login");
+      expect(names()).toEqual(["Fix login"]);
+      expect($("todos-search-count").textContent).toBe("1 match");
+      typeSearch("");
+      expect(names()).toEqual(["Fix login", "Write docs"]);
+      expect($("todos-search-count").textContent).toBe("");
+    });
+
+    it("counts a parent and its sub-task separately", async () => {
+      const p = point({ id: "p", title: "needle parent", due: "2026-12-09" });
+      const k = point({ id: "k", parentId: "p", title: "needle child" });
+      await start(snapshot([p, k], { today: [p] }));
+      typeSearch("needle");
+      expect($("todos-search-count").textContent).toBe("2 matches");
+    });
+
+    it("expands the parent of a matching sub-task and dims the parent as context", async () => {
+      const p = point({ id: "p", title: "Parent", due: "2026-12-09" });
+      const k = point({ id: "k", parentId: "p", title: "Has the needle" });
+      await start(snapshot([p, k], { today: [p] }));
+      typeSearch("needle");
+      const row = document.querySelector("#todos-list .todos-row") as HTMLElement;
+      expect(row.classList.contains("todos-row--context")).toBe(true);
+      expect(row.querySelector("button.todos-tw")?.getAttribute("aria-expanded")).toBe("true");
+      const sub = document.querySelector("#todos-list .todos-sub-title") as HTMLElement;
+      expect(sub.querySelector("mark")?.textContent).toBe("needle");
+      typeSearch("");
+      expect(document.querySelector("#todos-list .todos-sub-title")).toBeNull();
+    });
+
+    it("highlights with DOM nodes: a title containing <b> stays text", async () => {
+      const t = point({ id: "t", title: "<b>bold</b> and more", due: "2026-12-09" });
+      await start(snapshot([t], { today: [t] }));
+      typeSearch("bold");
+      const title = document.querySelector("#todos-list .todos-row-title") as HTMLElement;
+      expect(title.querySelector("b")).toBeNull();
+      expect(title.querySelector("mark")?.textContent).toBe("bold");
+      expect(title.textContent).toBe("<b>bold</b> and more");
+    });
+
+    it("searches every open list, grouped by list, with All lists", async () => {
+      const p1 = point({ id: "p1", title: "alpha needle" });
+      const p2 = point({ id: "p2", listId: "l2", title: "beta needle" });
+      const p3 = point({ id: "p3", listId: "l2", title: "gamma" });
+      const s: TodoSnapshot = { ...snapshot([p1, p2, p3]), lists: [LIST, L2] };
+      await start(s);
+      click($("todos-rail-items").querySelectorAll(".todos-rail-item")[2] ?? null);
+      typeSearch("needle");
+      expect(names()).toEqual(["alpha needle"]);
+      click($("todos-scope-all"));
+      const labels = [...document.querySelectorAll("#todos-list .todos-group-label")].map(
+        (n) => n.textContent,
+      );
+      expect(labels).toEqual(["Jarvis · 1", "Other · 1"]);
+      expect(names()).toEqual(["alpha needle", "beta needle"]);
+      expect($("todos-search-count").textContent).toBe("2 matches");
+    });
+
+    it("shows an empty line when nothing matches", async () => {
+      await start(snapshot([one], { today: [one] }));
+      typeSearch("zzz");
+      expect(names()).toEqual([]);
+      expect(document.querySelector("#todos-list .todos-empty")?.textContent).toBe(
+        "No matching points.",
+      );
+      expect($("todos-search-count").textContent).toBe("0 matches");
+    });
+
+    it("clears on Escape", async () => {
+      await start(snapshot([one, two], { today: [one, two] }));
+      typeSearch("login");
+      key($("todos-search"), "Escape");
+      expect(($("todos-search") as HTMLInputElement).value).toBe("");
+      expect(names()).toEqual(["Fix login", "Write docs"]);
+    });
+
+    it("survives a push", async () => {
+      const { fire } = await start(snapshot([one, two], { today: [one, two] }));
+      typeSearch("login");
+      fire();
+      await flush();
+      expect(($("todos-search") as HTMLInputElement).value).toBe("login");
+      expect(names()).toEqual(["Fix login"]);
     });
   });
 });

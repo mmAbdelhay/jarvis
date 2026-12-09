@@ -2252,6 +2252,51 @@ export const MESSAGES = {
     language === "ar" ? "لا جلسات مطابقة." : "No matching sessions.",
   todosSessionPointFallback: (agentId: string, language: "ar" | "en"): string =>
     language === "ar" ? `جلسة ${agentId}` : `${agentId} session`,
+  // Todos v2: tags, search, expandable rows, resizable detail.
+  todosPoint: (language: "ar" | "en"): string => (language === "ar" ? "نقطة" : "Point"),
+  todosWiden: (language: "ar" | "en"): string =>
+    language === "ar" ? "توسيع اللوحة" : "Widen the panel",
+  todosRestoreWidth: (language: "ar" | "en"): string =>
+    language === "ar" ? "استعادة العرض" : "Restore the width",
+  todosResizeLabel: (language: "ar" | "en"): string =>
+    language === "ar" ? "تغيير عرض لوحة التفاصيل" : "Resize the detail panel",
+  todosShowSubtasks: (language: "ar" | "en"): string =>
+    language === "ar" ? "عرض المهام الفرعية" : "Show sub-tasks",
+  todosHideSubtasks: (language: "ar" | "en"): string =>
+    language === "ar" ? "إخفاء المهام الفرعية" : "Hide sub-tasks",
+  todosTags: (language: "ar" | "en"): string => (language === "ar" ? "الوسوم" : "Tags"),
+  todosAddTag: (language: "ar" | "en"): string => (language === "ar" ? "+ إضافة" : "+ add"),
+  todosAddTagLabel: (language: "ar" | "en"): string =>
+    language === "ar" ? "أضف وسمًا" : "Add a tag",
+  todosRemoveTag: (tag: string, language: "ar" | "en"): string =>
+    language === "ar" ? `إزالة الوسم ${tag}` : `Remove the tag ${tag}`,
+  todosBadTag: (language: "ar" | "en"): string =>
+    language === "ar"
+      ? "الوسم كلمة واحدة: حروف وأرقام و - أو _ (حتى 32)، وفيه حرف."
+      : "A tag is one word: letters, numbers, - or _ (up to 32), with a letter in it.",
+  todosTooManyTags: (language: "ar" | "en"): string =>
+    language === "ar" ? "الحد الأقصى 10 وسوم." : "At most 10 tags.",
+  todosSubtasksOf: (done: number, total: number, language: "ar" | "en"): string =>
+    language === "ar" ? `${done} من ${total}` : `${done} of ${total}`,
+  todosLinkShort: (language: "ar" | "en"): string => (language === "ar" ? "+ ربط" : "+ Link"),
+  todosSearchScope: (language: "ar" | "en"): string =>
+    language === "ar" ? "نطاق البحث" : "Search scope",
+  todosScopeList: (language: "ar" | "en"): string =>
+    language === "ar" ? "هذه القائمة" : "This list",
+  todosScopeAll: (language: "ar" | "en"): string =>
+    language === "ar" ? "كل القوائم" : "All lists",
+  todosMatches: (count: number, language: "ar" | "en"): string =>
+    language === "ar" ? `${count} نتيجة` : count === 1 ? "1 match" : `${count} matches`,
+  todosFilterOn: (tag: string, on: boolean, language: "ar" | "en"): string =>
+    language === "ar"
+      ? on
+        ? `إزالة تصفية الوسم ${tag}`
+        : `تصفية بالوسم ${tag}`
+      : on
+        ? `Remove the ${tag} tag filter`
+        : `Filter by the ${tag} tag`,
+  todosAddSubtaskHint: (language: "ar" | "en"): string =>
+    language === "ar" ? "أضف مهمة فرعية… (+وسم)" : "Add a sub-task… (+tag works too)",
   navWorkspace: (language: "ar" | "en"): string =>
     language === "ar" ? "مساحة العمل" : "Workspace",
   navSettings: (language: "ar" | "en"): string => (language === "ar" ? "الإعدادات" : "Settings"),

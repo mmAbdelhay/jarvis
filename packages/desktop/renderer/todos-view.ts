@@ -1,8 +1,9 @@
 import type { Comment, Point, PointStatus, Priority, Session, TodoList } from "@jarvis/core";
 import type { RendererApi } from "../src/ipc.js";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
+import { searchPoints } from "../src/todo-search.js";
 import type { LinkedSession, PointDetail, TodoSnapshot } from "../src/todo-service.js";
-import { detectLanguage, formatAgo } from "./format.js";
+import { formatAgo } from "./format.js";
 
 // The Todos page: a rail of lists on the left, the grouped points in the
 // middle, the selected point on the right. Titles, notes and comments are
@@ -50,6 +51,18 @@ type Group = { key: string; label: string; points: Point[]; tone?: "bad" };
 const L = PRIMARY_LANGUAGE;
 /** The sub-task levels the detail panel draws under the open point. */
 const MAX_DEPTH = 3;
+/**
+ * A tag word, the renderer's copy of core's TAG_WORD (the renderer cannot
+ * value-import core); todos-view.test.ts pins the two to the same cases.
+ */
+export const TAG_WORD = /^(?=[\p{N}\p{M}_-]*\p{L})[\p{L}\p{M}\p{N}_-]{1,32}$/u;
+const MAX_TAGS = 10;
+/** Tag chips a row shows before "+N". */
+const ROW_TAGS = 3;
+const WIDTH_KEY = "jarvis.todos.detailWidth";
+const MIN_WIDTH = 320;
+const DEFAULT_WIDTH = 420;
+const WIDTH_STEP = 24;
 const STATUSES: readonly PointStatus[] = ["todo", "doing", "blocked", "done"];
 const PRIORITIES: readonly Priority[] = [1, 2, 3];
 
@@ -70,10 +83,38 @@ function el<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
-/** Text and direction together, so an Arabic title reads RTL. */
+/** Text and direction together: dir="auto" lets each line of Arabic read RTL. */
 function setText(node: HTMLElement, text: string): void {
-  node.dir = detectLanguage(text) === "ar" ? "rtl" : "ltr";
+  node.dir = "auto";
   node.textContent = text;
+}
+
+/**
+ * Sets the text with every case-insensitive occurrence of `needle` wrapped in
+ * a <mark>. Built from text nodes and elements, never markup, so a title
+ * holding "<b>" stays text. A case fold that changes the length (a rare
+ * letter) falls back to plain text rather than mis-cut the title.
+ */
+function setMarked(node: HTMLElement, text: string, needle: string): void {
+  node.dir = "auto";
+  const folded = text.toLocaleLowerCase("en");
+  const want = needle.toLocaleLowerCase("en");
+  if (want === "" || folded.length !== text.length || !folded.includes(want)) {
+    node.textContent = text;
+    return;
+  }
+  node.textContent = "";
+  let at = 0;
+  for (;;) {
+    const hit = folded.indexOf(want, at);
+    if (hit === -1) break;
+    if (hit > at) node.append(document.createTextNode(text.slice(at, hit)));
+    const mark = document.createElement("mark");
+    mark.textContent = text.slice(hit, hit + want.length);
+    node.append(mark);
+    at = hit + want.length;
+  }
+  if (at < text.length) node.append(document.createTextNode(text.slice(at)));
 }
 
 function statusLabel(status: PointStatus): string {
@@ -186,6 +227,12 @@ export function initTodos(deps: {
   let editingCommentId: string | null = null;
   let editingDraft = "";
   let confirmingCommentId: string | null = null;
+  // Search and tag filters, and the rows opened in place: all kept in memory,
+  // so a push or a refresh redraws them as they were.
+  let searchText = "";
+  let searchAll = false;
+  let tagFilter: string[] = [];
+  const expanded = new Set<string>();
 
   const quick = $("todos-quick") as HTMLInputElement;
   const newListButton = $("todos-new-list");
@@ -204,6 +251,13 @@ export function initTodos(deps: {
   const listRenameInput = $("todos-list-rename-input") as HTMLInputElement;
   const listDelete = $("todos-list-delete");
   const listConfirm = $("todos-list-confirm");
+  const search = $("todos-search") as HTMLInputElement;
+  const tagInput = $("todos-tag-input") as HTMLInputElement;
+  const tagAdd = $("todos-tag-add");
+  const tagError = $("todos-tag-error");
+  const page = $("view-todos");
+  const handle = $("todos-resize");
+  const widenButton = $("todos-widen");
 
   // ---- static labels ------------------------------------------------------
   $("todos-group").setAttribute("aria-label", MESSAGES.todosGroupBy(L));
@@ -215,7 +269,8 @@ export function initTodos(deps: {
   newListInput.placeholder = MESSAGES.todosNewListLabel(L);
   newListInput.setAttribute("aria-label", MESSAGES.todosNewListLabel(L));
   $("todos-detail-empty").textContent = MESSAGES.todosEmptyDetail(L);
-  $("todos-detail-close").textContent = MESSAGES.todosClose(L);
+  $("todos-detail-close").setAttribute("aria-label", MESSAGES.todosClose(L));
+  $("todos-detail-close").title = MESSAGES.todosClose(L);
   deleteButton.textContent = MESSAGES.todosDelete(L);
   listRename.textContent = MESSAGES.todosRenameList(L);
   listRenameInput.setAttribute("aria-label", MESSAGES.todosRenameListLabel(L));
@@ -227,10 +282,29 @@ export function initTodos(deps: {
   account.setAttribute("aria-label", MESSAGES.todosAgentAccount(L));
   due.setAttribute("aria-label", MESSAGES.todosDueLabel(L));
   titleInput.setAttribute("aria-label", MESSAGES.todosTitleLabel(L));
+  $("todos-status-label").textContent = MESSAGES.todosStatusLabel(L);
+  $("todos-priority-label").textContent = MESSAGES.todosPriorityLabel(L);
+  $("todos-due-label").textContent = MESSAGES.todosDueLabel(L);
+  $("todos-account-label").textContent = MESSAGES.todosAgentAccount(L);
+  $("todos-tags-row-label").textContent = MESSAGES.todosTags(L);
+  $("todos-tags-label").textContent = MESSAGES.todosTags(L);
+  $("todos-crumb-point").textContent = MESSAGES.todosPoint(L);
+  tagAdd.textContent = MESSAGES.todosAddTag(L);
+  tagAdd.setAttribute("aria-label", MESSAGES.todosAddTagLabel(L));
+  tagInput.placeholder = MESSAGES.todosAddTagLabel(L);
+  tagInput.setAttribute("aria-label", MESSAGES.todosAddTagLabel(L));
+  search.placeholder = MESSAGES.todosSearchPoints(L);
+  search.setAttribute("aria-label", MESSAGES.todosSearchPoints(L));
+  $("todos-scope").setAttribute("aria-label", MESSAGES.todosSearchScope(L));
+  $("todos-scope-list").textContent = MESSAGES.todosScopeList(L);
+  $("todos-scope-all").textContent = MESSAGES.todosScopeAll(L);
+  handle.setAttribute("aria-label", MESSAGES.todosResizeLabel(L));
+  $("todos-link-session").textContent = MESSAGES.todosLinkShort(L);
+  $("todos-link-session").setAttribute("aria-label", MESSAGES.todosLinkSession(L));
   $("todos-notes-label").textContent = MESSAGES.todosNotes(L);
   notes.placeholder = MESSAGES.todosNotesPlaceholder(L);
   $("todos-subtasks-label").textContent = MESSAGES.todosSubtasks(L);
-  subtaskAdd.placeholder = MESSAGES.todosAddSubtask(L);
+  subtaskAdd.placeholder = MESSAGES.todosAddSubtaskHint(L);
   subtaskAdd.setAttribute("aria-label", MESSAGES.todosAddSubtask(L));
   $("todos-sessions-label").textContent = MESSAGES.todosLinkedSessions(L);
   $("todos-thread-label").textContent = MESSAGES.todosThread(L);
@@ -354,6 +428,63 @@ export function initTodos(deps: {
     renderArchivedRail(rail);
   }
 
+  /** A tag as a chip: "+name", with its count when it has one. */
+  function tagChip(
+    tag: string,
+    opts: { count?: number; on?: boolean; onClick?: () => void } = {},
+  ): HTMLElement {
+    const chipEl = opts.onClick === undefined ? el("span", "todos-tag") : el("button", "todos-tag");
+    if (chipEl instanceof HTMLButtonElement) {
+      chipEl.type = "button";
+      chipEl.setAttribute("aria-pressed", String(opts.on === true));
+      chipEl.title = MESSAGES.todosFilterOn(tag, opts.on === true, L);
+    }
+    chipEl.classList.toggle("todos-tag--on", opts.on === true);
+    chipEl.append(el("span", "todos-tag-name", `+${tag}`));
+    if (opts.count !== undefined) chipEl.append(el("span", "todos-tag-n", String(opts.count)));
+    const go = opts.onClick;
+    if (go !== undefined) {
+      chipEl.addEventListener("click", (event) => {
+        event.stopPropagation();
+        go();
+      });
+    }
+    return chipEl;
+  }
+
+  /** Up to `max` clickable tag chips, then "+N". */
+  function tagChips(tags: readonly string[], max: number): HTMLElement[] {
+    const out = tags
+      .slice(0, max)
+      .map((tag) =>
+        tagChip(tag, { on: tagFilter.includes(tag), onClick: () => toggleTagFilter(tag) }),
+      );
+    if (tags.length > max)
+      out.push(el("span", "todos-tag todos-tag--more", `+${tags.length - max}`));
+    return out;
+  }
+
+  function toggleTagFilter(tag: string): void {
+    hushed.clear();
+    tagFilter = tagFilter.includes(tag) ? tagFilter.filter((t) => t !== tag) : [...tagFilter, tag];
+    renderTags();
+    renderCentre();
+    if (detail !== undefined) renderSubtasks(detail.point);
+  }
+
+  function renderTags(): void {
+    const tags = snap?.tags ?? [];
+    $("todos-tags").hidden = tags.length === 0;
+    $("todos-tags-count").textContent = tags.length === 0 ? "" : String(tags.length);
+    const list = $("todos-tags-list");
+    list.replaceChildren();
+    for (const { tag, count } of tags) {
+      list.append(
+        tagChip(tag, { count, on: tagFilter.includes(tag), onClick: () => toggleTagFilter(tag) }),
+      );
+    }
+  }
+
   function renderArchivedRail(rail: HTMLElement): void {
     if (snap === undefined || snap.archivedLists.length === 0) return;
     const open = archivedOpen;
@@ -462,14 +593,90 @@ export function initTodos(deps: {
     return el("span", `todos-chip ${className}`, text);
   }
 
-  function renderRow(point: Point, tree: Map<string, Point[]>): HTMLElement {
+  type Ctx = { tree: Map<string, Point[]>; matched?: Set<string>; expand: Set<string> };
+  const searching = (): boolean => searchText.trim() !== "" || tagFilter.length > 0;
+  /** Rows the search forced open that the person closed again, until the search changes. */
+  const hushed = new Set<string>();
+  const isOpen = (id: string, ctx: Ctx): boolean =>
+    expanded.has(id) || (ctx.expand.has(id) && !hushed.has(id));
+
+  /** The ▸/▾ at a row's start; a row with nothing to open gets an empty spacer of the same width. */
+  function toggleCell(point: Point, ctx: Ctx, canOpen: boolean): HTMLElement {
+    if (!canOpen) {
+      const spacer = el("span", "todos-tw");
+      spacer.setAttribute("aria-hidden", "true");
+      return spacer;
+    }
+    const open = isOpen(point.id, ctx);
+    const button = el("button", "todos-tw", open ? "▾" : "▸");
+    button.dir = "ltr";
+    button.type = "button";
+    button.dataset["for"] = point.id;
+    button.setAttribute("aria-expanded", String(open));
+    button.setAttribute(
+      "aria-label",
+      open ? MESSAGES.todosHideSubtasks(L) : MESSAGES.todosShowSubtasks(L),
+    );
+    button.addEventListener("click", (event) => {
+      event.stopPropagation();
+      if (open) {
+        expanded.delete(point.id);
+        if (ctx.expand.has(point.id)) hushed.add(point.id);
+      } else {
+        expanded.add(point.id);
+        hushed.delete(point.id);
+      }
+      renderCentre();
+      document.querySelector<HTMLElement>(`.todos-tw[data-for="${point.id}"]`)?.focus();
+    });
+    return button;
+  }
+
+  /** The sub-tasks of a point opened in place, up to MAX_DEPTH levels. */
+  function renderSubs(parentId: string, level: number, ctx: Ctx): HTMLElement {
+    const box = el("div", "todos-subs");
+    for (const child of ctx.tree.get(parentId) ?? []) {
+      const done = child.status === "done";
+      const row = el("div", "todos-subrow");
+      row.dataset["id"] = child.id;
+      row.style.marginInlineStart = `${(level - 1) * 18}px`;
+      row.classList.toggle("todos-subrow--done", done);
+      row.classList.toggle("todos-subrow--on", child.id === selectedId);
+      row.classList.toggle(
+        "todos-subrow--context",
+        ctx.matched !== undefined && !ctx.matched.has(child.id),
+      );
+      const grand = level < MAX_DEPTH && (ctx.tree.get(child.id)?.length ?? 0) > 0;
+      const check = el("button", "todos-check");
+      check.type = "button";
+      check.setAttribute("aria-label", MESSAGES.todosMarkDone(child.title, done, L));
+      check.setAttribute("aria-pressed", String(done));
+      check.addEventListener("click", () => update(child.id, { status: done ? "todo" : "done" }));
+      const name = el("button", "todos-sub-title");
+      name.type = "button";
+      setMarked(name, child.title, searchText.trim());
+      name.addEventListener("click", () => void open(child.id));
+      row.append(toggleCell(child, ctx, grand), check, name, ...tagChips(child.tags, ROW_TAGS));
+      box.append(row);
+      if (grand && isOpen(child.id, ctx)) box.append(renderSubs(child.id, level + 1, ctx));
+    }
+    return box;
+  }
+
+  function renderRow(point: Point, ctx: Ctx): HTMLElement {
     const done = point.status === "done";
+    const item = el("div", "todos-item");
     const row = el("div", "todos-row");
-    row.dataset.id = point.id;
+    row.dataset["id"] = point.id;
     row.tabIndex = 0;
     row.classList.toggle("todos-row--on", point.id === selectedId);
     row.classList.toggle("todos-row--done", done);
+    row.classList.toggle(
+      "todos-row--context",
+      ctx.matched !== undefined && !ctx.matched.has(point.id),
+    );
 
+    const kids = ctx.tree.get(point.id) ?? [];
     const check = el("button", "todos-check");
     check.type = "button";
     check.setAttribute("aria-label", MESSAGES.todosMarkDone(point.title, done, L));
@@ -478,18 +685,22 @@ export function initTodos(deps: {
       event.stopPropagation();
       update(point.id, { status: done ? "todo" : "done" });
     });
+    const title = el("span", "todos-row-title");
+    setMarked(title, point.title, searchText.trim());
 
     row.append(
+      toggleCell(point, ctx, kids.length > 0),
       check,
       chip(`P${point.priority}`, `todos-chip--p${point.priority}`),
-      el("span", "todos-row-title", point.title),
+      title,
+      ...tagChips(point.tags, ROW_TAGS),
     );
     if (point.ticket !== undefined) row.append(chip(point.ticket.key, "todos-chip--ticket"));
     row.append(chip(statusLabel(point.status), `todos-chip--${point.status}`));
     if (point.agentAccount !== undefined) {
       row.append(chip(point.agentAccount.agentId, "todos-chip--account"));
     }
-    const subs = descendants(point.id, tree);
+    const subs = descendants(point.id, ctx.tree);
     if (subs.length > 0) {
       const finished = subs.filter((s) => s.status === "done").length;
       row.append(
@@ -506,7 +717,9 @@ export function initTodos(deps: {
     row.addEventListener("keydown", (event) => {
       if (event.target === row && event.key === "Enter") void open(point.id);
     });
-    return row;
+    item.append(row);
+    if (kids.length > 0 && isOpen(point.id, ctx)) item.append(renderSubs(point.id, 1, ctx));
+    return item;
   }
 
   function resetListActions(): void {
@@ -577,8 +790,30 @@ export function initTodos(deps: {
     }
 
     const tree = childrenOf();
+    const groups = searching() && searchAll ? allListGroups() : buildGroups();
+    let ctx: Ctx = { tree, expand: new Set() };
+    let matches: number | undefined;
+    let visible = groups;
+    if (searching()) {
+      // The scope is what the page would list: those points and their sub-tasks.
+      const inScope = new Map<string, Point>();
+      for (const g of groups) {
+        for (const p of g.points) {
+          inScope.set(p.id, p);
+          for (const d of descendants(p.id, tree)) inScope.set(d.id, d);
+        }
+      }
+      const found = searchPoints([...inScope.values()], { text: searchText, tags: tagFilter });
+      ctx = { tree, matched: found.matched, expand: found.expand };
+      matches = found.matched.size;
+      visible = groups.map((g) => ({
+        ...g,
+        points: g.points.filter((p) => found.matched.has(p.id) || found.expand.has(p.id)),
+      }));
+    }
+    renderSearchBar(matches);
     let shown = 0;
-    for (const group of buildGroups()) {
+    for (const group of visible) {
       if (group.points.length === 0) continue;
       shown += group.points.length;
       const section = el("section", "todos-group");
@@ -590,14 +825,52 @@ export function initTodos(deps: {
       );
       setText(label, `${group.label} · ${group.points.length}`);
       section.append(label);
-      for (const point of group.points) section.append(renderRow(point, tree));
+      for (const point of group.points) section.append(renderRow(point, ctx));
       list.append(section);
     }
-    if (scope.kind === "today" && snap.today.stale.length > 0) {
+    if (scope.kind === "today" && snap.today.stale.length > 0 && !searching()) {
       list.append(el("div", "todos-stale", MESSAGES.todosStale(snap.today.stale.length, L)));
     }
     if (shown === 0 && snap.unavailable !== true) {
-      list.append(el("div", "todos-empty", MESSAGES.todosEmpty(L)));
+      list.append(
+        el(
+          "div",
+          "todos-empty",
+          searching() ? MESSAGES.todosNoMatchingPoints(L) : MESSAGES.todosEmpty(L),
+        ),
+      );
+    }
+  }
+
+  /** Every open list's top-level points, one group per list: "All lists" search. */
+  function allListGroups(): Group[] {
+    const points = snap?.points ?? [];
+    return (snap?.lists ?? []).map((list) => ({
+      key: list.id,
+      label: list.name,
+      points: points
+        .filter((p) => p.listId === list.id && p.parentId === undefined)
+        .sort(byUrgency),
+    }));
+  }
+
+  function renderSearchBar(matches: number | undefined): void {
+    $("todos-search-count").textContent =
+      matches === undefined ? "" : MESSAGES.todosMatches(matches, L);
+    const box = $("todos-search-tags");
+    box.replaceChildren();
+    for (const tag of tagFilter) {
+      const filterChip = tagChip(tag, { on: true, onClick: () => toggleTagFilter(tag) });
+      filterChip.append(el("span", "todos-tag-mark", "×"));
+      filterChip.setAttribute("aria-label", MESSAGES.todosFilterOn(tag, true, L));
+      box.append(filterChip);
+    }
+    for (const [id, on] of [
+      ["todos-scope-list", !searchAll],
+      ["todos-scope-all", searchAll],
+    ] as const) {
+      $(id).classList.toggle("todos-seg-btn--on", on);
+      $(id).setAttribute("aria-pressed", String(on));
     }
   }
 
@@ -631,10 +904,14 @@ export function initTodos(deps: {
     const box = $("todos-subtasks");
     box.replaceChildren();
     const tree = childrenOf();
+    let total = 0;
+    let finished = 0;
     const walk = (parentId: string, level: number): void => {
       if (level > MAX_DEPTH) return;
       for (const child of tree.get(parentId) ?? []) {
         const done = child.status === "done";
+        total += 1;
+        if (done) finished += 1;
         const row = el("div", done ? "todos-subtask todos-subtask--done" : "todos-subtask");
         row.style.paddingInlineStart = `${(level - 1) * 18}px`;
         const check = el("button", "todos-check");
@@ -645,13 +922,35 @@ export function initTodos(deps: {
         const name = el("button", "todos-subtask-title", child.title);
         name.type = "button";
         name.addEventListener("click", () => void open(child.id));
-        row.append(check, name);
+        row.append(check, name, ...tagChips(child.tags, ROW_TAGS));
         box.append(row);
         walk(child.id, level + 1);
       }
     };
     walk(point.id, 1);
+    $("todos-subtasks-count").textContent =
+      total === 0 ? "" : MESSAGES.todosSubtasksOf(finished, total, L);
+    $("todos-subtasks-bar").hidden = total === 0;
+    $("todos-subtasks-fill").style.width =
+      `${total === 0 ? 0 : Math.round((finished * 100) / total)}%`;
     subtaskAdd.hidden = depthOf(point) >= MAX_DEPTH;
+  }
+
+  /** The point's tags as removable chips; "+ add" opens the input (see submitTag). */
+  function renderPointTags(point: Point): void {
+    const box = $("todos-point-tags");
+    box.replaceChildren();
+    for (const tag of point.tags) {
+      const chipEl = tagChip(tag);
+      const remove = el("button", "todos-tag-x", "×");
+      remove.type = "button";
+      remove.setAttribute("aria-label", MESSAGES.todosRemoveTag(tag, L));
+      remove.addEventListener("click", () =>
+        update(point.id, { tags: point.tags.filter((t) => t !== tag) }),
+      );
+      chipEl.append(remove);
+      box.append(chipEl);
+    }
   }
 
   function renderAccount(point: Point): void {
@@ -670,23 +969,27 @@ export function initTodos(deps: {
     const kind = dotKind(link.state);
     const row = el("div", `todos-session todos-session--${kind}`);
     const dot = el("span", `todos-dot todos-dot--${kind}`);
-    dot.setAttribute(
-      "aria-label",
+    const state =
       kind === "missing"
         ? MESSAGES.todosSessionMissing(L)
         : kind === "ended"
           ? MESSAGES.todosSessionEnded(L)
-          : MESSAGES.todosSessionRunning(L),
-    );
-    const body = [
+          : MESSAGES.todosSessionRunning(L);
+    dot.setAttribute("aria-label", state);
+    // Two lines: the summary (one line, ellipsis), then agent · short id · state age.
+    const meta = el("span", "todos-session-meta");
+    meta.append(
       el("span", "todos-session-agent", link.agentId),
       el("span", "todos-session-id", shortId(link.sessionId)),
-    ];
-    // The summary reads as one ellipsised line; nothing when there is none.
+      el("span", "todos-session-state", state),
+      el("span", "todos-session-age", formatAgo(link.linkedAt, now().getTime(), L)),
+    );
+    const body: HTMLElement[] = [];
+    // Nothing for a missing session, or one with no summary.
     if (kind !== "missing" && link.summary !== undefined && link.summary.trim() !== "") {
       body.push(el("span", "todos-session-summary", link.summary));
     }
-    body.push(el("span", "todos-session-age", formatAgo(link.linkedAt, now().getTime(), L)));
+    body.push(meta);
     if (kind === "missing") {
       const text = el("span", "todos-session-main");
       text.append(...body);
@@ -732,6 +1035,21 @@ export function initTodos(deps: {
 
   let focusPickerSearch = false;
 
+  /** "+ Link" in the sessions header: opens or closes the picker. */
+  function togglePicker(): void {
+    pickerOpen = !pickerOpen;
+    pickerQuery = "";
+    if (!pickerOpen) {
+      renderSessions();
+      return;
+    }
+    focusPickerSearch = true;
+    void run(knownSessions).then((sessions) => {
+      pickerSessions = sessions ?? [];
+      renderSessions();
+    });
+  }
+
   function renderSessions(): void {
     const box = $("todos-sessions");
     // A push redraws this box: keep the caret in the search field if it was there.
@@ -740,22 +1058,6 @@ export function initTodos(deps: {
     if (detail === undefined) return;
     const linked = detail.sessions;
     for (const link of linked) box.append(sessionRow(link));
-    const toggle = el("button", "todos-link-btn", MESSAGES.todosLinkSession(L));
-    toggle.type = "button";
-    toggle.addEventListener("click", () => {
-      pickerOpen = !pickerOpen;
-      pickerQuery = "";
-      if (!pickerOpen) {
-        renderSessions();
-        return;
-      }
-      focusPickerSearch = true;
-      void run(knownSessions).then((sessions) => {
-        pickerSessions = sessions ?? [];
-        renderSessions();
-      });
-    });
-    box.append(toggle);
     if (!pickerOpen) return;
     const point = detail.point;
     const taken = new Set(linked.map((l) => l.sessionId));
@@ -953,7 +1255,20 @@ export function initTodos(deps: {
       filledFor = point.id;
       deleteArmed = false;
       deleteButton.textContent = MESSAGES.todosDelete(L);
+      closeTagInput();
     }
+    const listName = [...(snap?.lists ?? []), ...(snap?.archivedLists ?? [])].find(
+      (l) => l.id === point.listId,
+    )?.name;
+    setText($("todos-crumb-list"), listName ?? "");
+    const finished = point.status === "done";
+    const mark = $("todos-detail-check");
+    mark.setAttribute("aria-label", MESSAGES.todosMarkDone(point.title, finished, L));
+    mark.setAttribute("aria-pressed", String(finished));
+    due.classList.toggle(
+      "todos-select--bad",
+      point.due !== undefined && !finished && dueLabel(point.due, now()).overdue,
+    );
     fill(priority, String(point.priority), force);
     fill(status, point.status, force);
     fill(due, point.due === undefined ? "" : dueDay(point.due).key, force);
@@ -976,7 +1291,6 @@ export function initTodos(deps: {
     const held = force ? unsaved.get(point.id) : undefined;
     if (held?.title !== undefined) titleInput.value = held.title;
     if (held?.notes !== undefined) notes.value = held.notes;
-    titleInput.dir = detectLanguage(titleInput.value) === "ar" ? "rtl" : "ltr";
     const parentButton = $("todos-detail-parent");
     const parentId = point.parentId;
     parentButton.hidden = parentId === undefined;
@@ -991,6 +1305,7 @@ export function initTodos(deps: {
       confirmingCommentId = null;
     }
     renderAccount(point);
+    renderPointTags(point);
     renderSubtasks(point);
     renderSessions();
     renderComments(detail.comments);
@@ -1036,8 +1351,11 @@ export function initTodos(deps: {
     for (const id of [...unsaved.keys()]) if (!alive.has(id)) unsaved.delete(id);
     renderBadge();
     renderRail();
+    renderTags();
     renderCentre();
     renderDetail();
+    // The page may have just been shown: measure it again.
+    applyWidth();
   }
 
   let openSeq = 0;
@@ -1323,6 +1641,185 @@ export function initTodos(deps: {
     deleteButton.textContent = MESSAGES.todosDelete(L);
     void run(() => api.todosDeletePoint(id));
   });
+
+  // ---- search and tag filters ---------------------------------------------
+  search.addEventListener("input", () => {
+    searchText = search.value;
+    hushed.clear();
+    renderCentre();
+  });
+  search.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || event.isComposing) return;
+    event.stopPropagation();
+    // First the text, then (on another press) the tag filters.
+    if (search.value !== "") {
+      search.value = "";
+      searchText = "";
+    } else {
+      tagFilter = [];
+    }
+    hushed.clear();
+    renderTags();
+    renderCentre();
+  });
+  for (const [id, all] of [
+    ["todos-scope-list", false],
+    ["todos-scope-all", true],
+  ] as const) {
+    $(id).addEventListener("click", () => {
+      searchAll = all;
+      renderCentre();
+    });
+  }
+
+  // ---- detail: title checkbox, tags, linking -----------------------------------
+  $("todos-detail-check").addEventListener("click", () => {
+    if (detail === undefined) return;
+    update(detail.point.id, { status: detail.point.status === "done" ? "todo" : "done" });
+  });
+  $("todos-link-session").addEventListener("click", togglePicker);
+
+  function closeTagInput(): void {
+    tagInput.hidden = true;
+    tagInput.value = "";
+    tagError.hidden = true;
+    tagError.textContent = "";
+  }
+  function tagProblem(message: string): void {
+    tagError.hidden = false;
+    tagError.textContent = message;
+  }
+  /** Validates the typed tag like core does, then saves the point's whole set. */
+  function submitTag(): void {
+    if (detail === undefined) return;
+    const typed = tagInput.value
+      .trim()
+      .replace(/^\+/, "")
+      .replace(/[.,;:!?،؛]+$/u, "")
+      .normalize("NFC");
+    if (!TAG_WORD.test(typed)) {
+      tagProblem(MESSAGES.todosBadTag(L));
+      return;
+    }
+    const tag = typed.toLocaleLowerCase("en");
+    const current = detail.point.tags;
+    if (!current.includes(tag)) {
+      if (current.length >= MAX_TAGS) {
+        tagProblem(MESSAGES.todosTooManyTags(L));
+        return;
+      }
+      update(detail.point.id, { tags: [...current, tag] });
+    }
+    closeTagInput();
+  }
+  tagAdd.addEventListener("click", () => {
+    tagInput.hidden = false;
+    tagError.hidden = true;
+    tagInput.focus();
+  });
+  tagInput.addEventListener("keydown", (event) => {
+    if (event.isComposing) return;
+    if (event.key === "Enter") {
+      event.preventDefault();
+      submitTag();
+    } else if (event.key === "Escape") {
+      event.stopPropagation();
+      closeTagInput();
+      tagAdd.focus();
+    }
+  });
+
+  // ---- the resizable detail panel ----------------------------------------------
+  // The width lives in --todos-detail-w on the page element. What the person
+  // chose is kept as typed; what is applied is that, clamped to the room the
+  // page has now (so a smaller window narrows it and a bigger one gives it back).
+  function storedWidth(): number {
+    try {
+      const n = Number(localStorage.getItem(WIDTH_KEY));
+      return Number.isFinite(n) && n > 0 ? n : DEFAULT_WIDTH;
+    } catch {
+      return DEFAULT_WIDTH;
+    }
+  }
+  let preferred = storedWidth();
+  let widened = false;
+  let appliedWidth = DEFAULT_WIDTH;
+  let dragging: { x: number; width: number } | undefined;
+
+  const pageWidth = (): number => {
+    const w = page.getBoundingClientRect().width;
+    return w > 0 ? w : window.innerWidth;
+  };
+  const maxWidth = (): number => Math.max(MIN_WIDTH, Math.floor(pageWidth() * 0.6));
+  const clampWidth = (w: number): number =>
+    Math.min(maxWidth(), Math.max(MIN_WIDTH, Math.round(w)));
+  const isRtl = (): boolean => getComputedStyle(page).direction === "rtl";
+
+  function applyWidth(): void {
+    appliedWidth = widened ? maxWidth() : clampWidth(preferred);
+    page.style.setProperty("--todos-detail-w", `${appliedWidth}px`);
+    handle.setAttribute("aria-valuenow", String(appliedWidth));
+    handle.setAttribute("aria-valuemax", String(maxWidth()));
+    widenButton.setAttribute("aria-pressed", String(widened));
+    const label = widened ? MESSAGES.todosRestoreWidth(L) : MESSAGES.todosWiden(L);
+    widenButton.setAttribute("aria-label", label);
+    widenButton.title = label;
+  }
+  function saveWidth(): void {
+    try {
+      localStorage.setItem(WIDTH_KEY, String(preferred));
+    } catch {
+      // Private mode or a full disk: the width just is not remembered.
+    }
+  }
+  function setWidth(w: number): void {
+    widened = false;
+    preferred = clampWidth(w);
+    applyWidth();
+  }
+
+  handle.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    dragging = { x: event.clientX, width: appliedWidth };
+    page.classList.add("todos-resizing");
+    try {
+      handle.setPointerCapture(event.pointerId);
+    } catch {
+      // No capture (or a synthetic pointer): the move events still reach the handle.
+    }
+  });
+  handle.addEventListener("pointermove", (event) => {
+    if (dragging === undefined) return;
+    // The panel sits at the inline end: dragging toward the start widens it.
+    const toward = isRtl() ? event.clientX - dragging.x : dragging.x - event.clientX;
+    setWidth(dragging.width + toward);
+  });
+  const endDrag = (): void => {
+    if (dragging === undefined) return;
+    dragging = undefined;
+    page.classList.remove("todos-resizing");
+    saveWidth();
+  };
+  handle.addEventListener("pointerup", endDrag);
+  handle.addEventListener("pointercancel", endDrag);
+  handle.addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    event.preventDefault();
+    const wider = (event.key === "ArrowLeft") !== isRtl();
+    setWidth(appliedWidth + (wider ? WIDTH_STEP : -WIDTH_STEP));
+    saveWidth();
+  });
+  handle.addEventListener("dblclick", () => {
+    setWidth(DEFAULT_WIDTH);
+    saveWidth();
+  });
+  widenButton.addEventListener("click", () => {
+    widened = !widened;
+    applyWidth();
+  });
+  window.addEventListener("resize", applyWidth);
+  applyWidth();
 
   return {
     refresh,

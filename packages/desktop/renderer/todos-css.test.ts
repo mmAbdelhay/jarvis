@@ -57,3 +57,57 @@ describe("Todos page CSS: a long word wraps inside its box", () => {
     expect(rules).toContain("text-overflow: ellipsis");
   });
 });
+
+describe("Todos v2 CSS", () => {
+  // A display base rule on an element hidden with the attribute needs its own
+  // [hidden] rule, never a grouped selector (setup-overlay-css.test.ts).
+  for (const selector of [".todos-tags-sec", ".todos-tag-input", ".todos-bar"]) {
+    it(`${selector}[hidden] hides it, in a rule of its own`, () => {
+      expect(declarations(`${selector}[hidden]`)).toContain("display: none");
+      const grouped = [...css.matchAll(/([^{}]*)\{/g)].filter((m) => {
+        const list = (m[1] ?? "").split(",");
+        return list.length > 1 && list.some((part) => part.trim() === `${selector}[hidden]`);
+      });
+      expect(grouped.length, selector).toBe(0);
+    });
+  }
+
+  for (const selector of [
+    ".todos-sub-title",
+    ".todos-subs",
+    ".todos-subrow",
+    ".todos-item",
+    ".todos-session-meta",
+    ".todos-composer-input",
+    ".todos-crumb",
+    ".todos-detail-scroll",
+    ".todos-prop-val",
+    ".todos-sec",
+  ]) {
+    it(`${selector} may shrink`, () => {
+      expect(declarations(selector)).toContain("min-width: 0");
+    });
+  }
+
+  it("the sub-task row title keeps its ellipsis", () => {
+    expect(declarations(".todos-sub-title")).toContain("text-overflow: ellipsis");
+  });
+
+  it("the composer input wraps a long word", () => {
+    expect(declarations(".todos-composer-input")).toContain("overflow-wrap: anywhere");
+  });
+
+  it("the width variable has a fallback and the handle shows only from 900px up", () => {
+    expect(css).toContain("flex: 0 0 var(--todos-detail-w, 420px)");
+    expect(declarations(".todos-resize")).toContain("display: none");
+    expect(css).toMatch(/@media \(min-width: 900px\)[^@]*\.todos-resize \{[^}]*display: flex/);
+  });
+
+  it("writes no hex colour anywhere in the Todos rules", () => {
+    const from = css.indexOf("/* Todos page (todos-view.ts)");
+    const to = css.indexOf("#todos-widen");
+    expect(from).toBeGreaterThan(-1);
+    expect(to).toBeGreaterThan(from);
+    expect(css.slice(from, to).match(/#[0-9a-fA-F]{3,8}\b/g) ?? []).toEqual([]);
+  });
+});
