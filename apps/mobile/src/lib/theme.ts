@@ -19,6 +19,10 @@ export const theme = {
     primary: "#5CA3FF",
     accentSoft: "#14203A",
     accentText: "#8CBEFF",
+    // First-run welcome (design/collab/beta2/welcome-wizard.html): the violet end of the accent
+    // gradient and its pale start.
+    violet: "#B38CFF",
+    accentPale: "#CFE3FF",
     primaryText: "#0B0D12",
     userBubble: "#1B2740",
     transcriptText: "#E3E7EF",
@@ -63,7 +67,38 @@ export const theme = {
     claudeAskGround: "#0E1626",
     claudePath: "#9AB8E0",
     scrim: "rgba(3,4,7,0.72)",
+    // The call screen over video: a glass round button, the bottom gradient's two ends, and the
+    // caption bar (the design's .capt; keeps 4.5:1 for the original line over any frame).
+    callGlass: "rgba(255,255,255,0.12)",
+    callGradientEnd: "rgba(0,0,0,0.75)",
+    callGradientStart: "rgba(0,0,0,0)",
+    callCaption: "rgba(5,6,10,0.82)",
+    // Collab boards (design/collab/Phone-*.dc.html).
+    successQuiet: "#143226",
+    // Phone chat (design/collab/beta2/phone-chat.html): my bubble, the raised sheet, the agent
+    // card, inline code, a reaction I made, the out-of-office banner.
+    chatMine: "#1B2B47",
+    raised: "#1A1E2C",
+    chatAgentGround: "#122023",
+    chatAgentBorder: "#1F4A44",
+    chatAgentText: "#7FE3CF",
+    chatCode: "#FFD58A",
+    reactionMineBorder: "#2B4A7A",
+    oooGround: "#1D1630",
+    oooText: "#D7C4FF",
+    codeGround: "rgba(255,255,255,0.06)",
+    sendOn: "#06121F",
+    // The sheet grabber (design .grab).
+    grabber: "#3A3F4F",
+    // Out of office (design/collab/beta2/statuses.html --ooo).
+    ooo: "#B38CFF",
   },
+  /** Avatar tints (background, initials), picked per login by collab-ui tintFor. */
+  avatarTints: [
+    { bg: "#173A31", fg: "#7FE0C0" },
+    { bg: "#30264A", fg: "#C9B0FF" },
+    { bg: "#3D2C1C", fg: "#F2BD8C" },
+  ],
   spacing: { xs: 4, sm: 8, md: 14, lg: 20, xl: 32, gutter: 20, section: 18 },
   radius: {
     sm: 10,
@@ -75,7 +110,7 @@ export const theme = {
     control: 12,
     small: 10,
     tiny: 6,
-    sheet: 22,
+    sheet: 18,
     chip: 9,
     card16: 16,
   },

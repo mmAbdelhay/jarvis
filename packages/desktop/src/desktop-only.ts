@@ -8,10 +8,15 @@ import type { BrowserWindow, Dialog, MenuItemConstructorOptions, Screen, Shell }
 import { isDevToolsDock, type DevToolsDock } from "./browser-host.js";
 import type { ElectronBoundChannel } from "./dispatch.js";
 import type { ChangeResult, DaemonStatus } from "./daemon/mode.js";
+import type { FileHandles } from "./file-handles.js";
 import type { ReportedRect } from "./ipc.js";
+import type { ProjectScan } from "./projects-scan.js";
 import { isMachineTarget, type MachineViews } from "./machine-views.js";
 import { errorMessage, MESSAGES } from "./messages.js";
 import type { DesktopOnlyChannel } from "./remote-policy.js";
+import type { MediaKinds, ScreenSources } from "./call-media.js";
+import type { TranslateResult } from "./call-translate.js";
+import type { ModelStatus } from "./whisper-model.js";
 import { tabMenuTemplate } from "./tab-menu.js";
 import type { Popouts } from "./popout.js";
 import { screenshotMenuTemplate, type ScreenshotOutcome, type Screenshots } from "./screenshot.js";
@@ -39,6 +44,8 @@ export const ELECTRON_BOUND_CHANNELS: readonly (ElectronBoundChannel & DesktopOn
   "workspace:hideAll",
   "workspace:pip",
   "dialog:pickFiles",
+  "projects:scan",
+  "files:pick",
   "plans:openLink",
   "update:check",
   "update:download",
@@ -49,6 +56,17 @@ export const ELECTRON_BOUND_CHANNELS: readonly (ElectronBoundChannel & DesktopOn
   "background:setEnabled",
   "background:restart",
   "background:stopNow",
+  "call:armMedia",
+  "chat:armClip",
+  "chat:viewing",
+  "collab:testNotification",
+  "call:screenSources",
+  "call:pickScreen",
+  "call:captionModelStatus",
+  "call:captionModelDownload",
+  "call:captionModelCancel",
+  "call:captionModelDelete",
+  "call:translateCaption",
   "machine:show",
   "machine:showLocal",
   "machine:bounds",
@@ -66,6 +84,8 @@ export const ELECTRON_BOUND_CHANNELS: readonly (ElectronBoundChannel & DesktopOn
   "office:pageShot",
   "screenshot:menu",
   "screenshot:save",
+  "collab:myAvatar",
+  "collab:avatarFor",
 ];
 
 /** plans:openLink's own gate (Task 8, controller ruling). main's own
@@ -141,6 +161,8 @@ export type DesktopOnlyDeps = {
   /** The updater (updater.ts); its state pushes go out from main.ts. */
   updater: Pick<Updater, "checkNow" | "download" | "cancel" | "counts" | "install">;
   language: "ar" | "en";
+  /** B1: picked files to send, by opaque handle (main.ts swaps it back in files:offer). */
+  fileHandles: Pick<FileHandles, "remember">;
   /** Task 23: the background service (daemon/mode.ts, wired in main.ts). */
   background: {
     status(): Promise<DaemonStatus>;
@@ -148,6 +170,24 @@ export type DesktopOnlyDeps = {
     restart(): Promise<ChangeResult>;
     stopNow(): Promise<ChangeResult>;
   };
+  /** B2: call-media.ts, bound to systemPreferences and desktopCapturer. */
+  callMedia: {
+    arm(kinds: MediaKinds): Promise<boolean>;
+    sources(): Promise<ScreenSources>;
+    pick(id: string): boolean;
+  };
+  /** Beta 2 captions: the speech model's download (whisper-model.ts) and caption translation. */
+  captions?: {
+    status(): Promise<ModelStatus>;
+    download(): boolean;
+    cancel(): void;
+    delete(): Promise<void>;
+    translate(input: unknown): Promise<TranslateResult>;
+  };
+  /** Beta 5: native collaboration alerts (desktop-alerts.ts). */
+  alerts?: { setViewing(conv: string | undefined): void; test(): boolean };
+  /** Beta 2: the microphone/camera arm for a chat voice message or video clip. */
+  clipMedia?: { arm(kinds: MediaKinds): Promise<boolean> };
   /** Tailnet machines: other machines' web clients over this window
    *  (machine-views.ts). */
   machines: Pick<MachineViews, "show" | "showLocal" | "setBounds" | "close">;
@@ -176,6 +216,12 @@ export type DesktopOnlyDeps = {
   /** broadcast.local("screenshot:result", outcome) */
   screenshotDone: (outcome: ScreenshotOutcome) => void;
   platform: NodeJS.Platform;
+  /** My GitHub photo as a data: URL (collab-avatar.ts, bound to the signed-in status in main). */
+  myAvatar: () => Promise<string | undefined>;
+  /** A contact's photo by GitHub login (collab-avatar.ts avatarUrlForLogin); undefined if not a login. */
+  avatarFor: (login: string) => Promise<string | undefined>;
+  /** The welcome screen's repository finder (projects-scan.ts, bound to the real filesystem in main). */
+  scanProjects: () => Promise<ProjectScan>;
 };
 
 /** The webContents id of whoever made an IPC call, or undefined. */
@@ -347,9 +393,27 @@ export function registerDesktopOnly(deps: DesktopOnlyDeps): void {
     });
     return result.canceled ? [] : result.filePaths;
   });
+  // Takes no arguments: which folders are read is this process's decision, not the caller's.
+  deps.handle("projects:scan", () => deps.scanProjects());
+  // B1: a file to send in a chat. The path stays in this process; the renderer gets a handle.
+  // The handle is bound to the asking window (its webContents id): only it can spend it.
+  deps.handle("files:pick", async (event) => {
+    const owner = (event as { sender?: { id?: unknown } } | undefined)?.sender?.id;
+    if (typeof owner !== "number") return null;
+    const result = await deps.dialog.showOpenDialog(deps.window, { properties: ["openFile"] });
+    const path = result.canceled ? undefined : result.filePaths[0];
+    return path === undefined ? null : deps.fileHandles.remember(path, owner);
+  });
   // Task 23: "Keep Jarvis running in the background". The toggle's value
   // crosses an untyped boundary, so anything but a real boolean is refused.
   deps.handle("background:status", () => deps.background.status());
+  // No arguments: whose photo is main's to know (the signed-in status), never the caller's.
+  deps.handle("collab:myAvatar", () => deps.myAvatar().catch(() => undefined));
+  deps.handle("collab:avatarFor", async (_event, input) => {
+    const login = (input as { login?: unknown } | null | undefined)?.login;
+    if (typeof login !== "string" || login.length > 40) return undefined;
+    return deps.avatarFor(login).catch(() => undefined);
+  });
   deps.handle("background:setEnabled", async (_event, enabled): Promise<ChangeResult> => {
     if (typeof enabled !== "boolean") {
       return { ok: false, reason: "failed", detail: "enabled must be true or false" };
@@ -358,6 +422,44 @@ export function registerDesktopOnly(deps: DesktopOnlyDeps): void {
   });
   deps.handle("background:restart", () => deps.background.restart());
   deps.handle("background:stopNow", () => deps.background.stopNow());
+  // B2: the renderer calls these from a click handler only. Anything but the
+  // exact shapes is refused.
+  deps.handle("call:armMedia", async (_event, kinds) => {
+    if (typeof kinds !== "object" || kinds === null) return false;
+    const { audio, video } = kinds as Record<string, unknown>;
+    if (typeof audio !== "boolean" || typeof video !== "boolean") return false;
+    return deps.callMedia.arm({ audio, video });
+  });
+  deps.handle("chat:armClip", async (_event, kinds) => {
+    if (typeof kinds !== "object" || kinds === null || deps.clipMedia === undefined) return false;
+    const { audio, video } = kinds as Record<string, unknown>;
+    if (audio !== true || typeof video !== "boolean") return false;
+    return deps.clipMedia.arm({ audio, video });
+  });
+  // Beta 5: which conversation this window shows (a message alert for it is skipped while the
+  // window has focus), and Settings' "Send a test notification".
+  deps.handle("chat:viewing", (_event, input) => {
+    const conv = (input as { conv?: unknown } | null | undefined)?.conv;
+    deps.alerts?.setViewing(typeof conv === "string" && conv.length <= 64 ? conv : undefined);
+  });
+  deps.handle("collab:testNotification", () => ({ supported: deps.alerts?.test() ?? false }));
+  deps.handle("call:screenSources", () => deps.callMedia.sources());
+  // Beta 2 captions. Arguments are checked in call-translate.ts; the model's files and URLs are
+  // fixed in whisper-model.ts, so no renderer value ever names a path or a host.
+  deps.handle("call:captionModelStatus", () => deps.captions?.status());
+  deps.handle("call:captionModelDownload", () => deps.captions?.download() ?? false);
+  deps.handle("call:captionModelCancel", () => deps.captions?.cancel());
+  deps.handle("call:captionModelDelete", () => deps.captions?.delete());
+  deps.handle("call:translateCaption", (_event, input) =>
+    deps.captions !== undefined
+      ? deps.captions.translate(input)
+      : { ok: false, reason: "unavailable" },
+  );
+  deps.handle("call:pickScreen", (_event, input) => {
+    const id = (input as { id?: unknown } | null | undefined)?.id;
+    return typeof id === "string" && id.length <= 256 ? deps.callMedia.pick(id) : false;
+  });
+
   // Tailnet machines. machine-views.ts checks the target itself; a machine
   // view covers the window, so the workspace pages are hidden under it.
   deps.handle("machine:show", (_event, target) => {

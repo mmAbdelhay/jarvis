@@ -16,7 +16,6 @@ import { useFocusEffect, useIsFocused, useLocalSearchParams, useRouter } from "e
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
-  I18nManager,
   Linking,
   RefreshControl,
   ScrollView,
@@ -31,10 +30,12 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ActionSheet } from "@/components/ActionSheet";
 import { FileList } from "@/components/FileList";
 import { Icon } from "@/components/Icon";
+import { SegmentTabs } from "@/components/SegmentTabs";
 import { IconButton } from "@/components/IconButton";
 import { RenameField } from "@/components/RenameField";
 import { dialogs } from "@/lib/dialog";
 import { t } from "@/lib/i18n";
+import { platformRtl } from "@/lib/platform-rtl";
 import type { Language } from "@/lib/i18n";
 import {
   closeLaptopTab,
@@ -58,6 +59,7 @@ import {
   workspaceShowsPlanDock,
 } from "@/lib/wide-breakpoints";
 import type { WorkspaceProjectView, WorkspaceView } from "@/lib/workspace-store";
+import { laptopTabRoute } from "@/lib/workspace-tabs";
 import type { WorkspaceStripTab, WorkspaceTabItem } from "@/lib/workspace-tabs";
 import {
   activeTab,
@@ -99,13 +101,6 @@ import {
   safeExternalUrl,
 } from "@/lib/workspace-store";
 
-/** Routes that already exist on the phone for a kind of laptop tab — the
- *  rest (`api`, `chat` handled separately below) have none yet and render
- *  as read-only rows. */
-function sidecarKind(kind: MobileWorkspaceTab["kind"]): boolean {
-  return kind === "editor" || kind === "database" || kind === "cluster";
-}
-
 export default function WorkspaceScreen() {
   const language = useLanguage();
   const router = useRouter();
@@ -138,11 +133,27 @@ export default function WorkspaceScreen() {
   const sideContent = contentWidth(windowWidth, "rail");
   const filesAside = wide && workspaceShowsFilesAside(sideContent);
   const planDock = wide && workspaceShowsPlanDock(sideContent);
-  const params = useLocalSearchParams<{ tab?: string; pane?: string; project?: string }>();
+  const params = useLocalSearchParams<{
+    tab?: string;
+    pane?: string;
+    project?: string;
+    /** Beta 6: "changes" opens the Changes section (what /changes leads to on a phone). */
+    section?: string;
+    /** With section=changes: the session whose changes to show. */
+    session?: string;
+  }>();
+  const sectionParam = sessionRouteId(params.section);
+  const changesSession = sessionRouteId(params.session);
+  const [section, setSection] = useState<"files" | "changes">(
+    sectionParam === "changes" ? "changes" : "files",
+  );
+  useEffect(() => {
+    if (sectionParam === "changes" || sectionParam === "files") setSection(sectionParam);
+  }, [sectionParam]);
   const tabParam = sessionRouteId(params.tab);
   const paneParam = sessionRouteId(params.pane);
   const projectParam = sessionRouteId(params.project);
-  const split = splitLayout({ language, platformRtl: I18nManager.getConstants().isRTL });
+  const split = splitLayout({ language, platformRtl: platformRtl(language) });
 
   useFocusEffect(
     useCallback(() => {
@@ -189,24 +200,13 @@ export default function WorkspaceScreen() {
       store.readPanes(tab.id);
       return;
     }
-    if (sidecarKind(tab.kind)) {
-      router.push(`/sidecars/${encodeURIComponent(project)}`);
-      return;
-    }
-    if (tab.kind === "docker") {
-      router.push(`/docker/${encodeURIComponent(project)}`);
-      return;
-    }
     if (tab.kind === "web" || tab.kind === "chat") {
       void openExternal(tab.url);
       return;
     }
-    if (tab.kind === "api") {
-      // M9 Task 5: the API pane now has a phone route — one per project,
-      // same as Docker/Sidecars, since a collection tree is a view of the
-      // filesystem, not a per-tab session.
-      router.push(`/api/${encodeURIComponent(project)}`);
-    }
+    // Room, sidecars, Docker and API each have a phone route (one per project, or the Rooms screen).
+    const route = laptopTabRoute(project, tab.kind);
+    if (route !== undefined) router.push(route);
   }
 
   async function openChat(project: string, name: string): Promise<void> {
@@ -502,6 +502,7 @@ export default function WorkspaceScreen() {
           </Text>
         </TouchableOpacity>
       </View>
+      {!wide && <SectionSwitch section={section} language={language} onPick={setSection} />}
       {view.loading && view.projects.length === 0 && (
         <View style={styles.center}>
           <ActivityIndicator
@@ -544,6 +545,19 @@ export default function WorkspaceScreen() {
       )}
     </ScrollView>
   );
+
+  // Phone: Changes is a section of Workspace (the bottom bar stays), [Files | Changes].
+  if (!wide && section === "changes") {
+    return (
+      <View style={styles.root}>
+        <View style={[styles.sectionTop, { paddingTop: insets.top + 18 }]}>
+          <Text style={[styles.title, styles.titleGap]}>{t(language, "workspace.title")}</Text>
+          <SectionSwitch section={section} language={language} onPick={setSection} />
+        </View>
+        <ChangesScreen sessionId={changesSession} embedded />
+      </View>
+    );
+  }
 
   return (
     // One tree for both layouts: the inline content sits in the same slot
@@ -623,9 +637,10 @@ export default function WorkspaceScreen() {
             onPress={backToList}
             accessibilityRole="button"
           >
-            <Text style={styles.backText}>
-              {language === "ar" ? "›" : "‹"} {t(language, "workspace.back")}
-            </Text>
+            <View style={styles.backRow}>
+              <Icon name="back" size={18} color={theme.colors.primary} />
+              <Text style={styles.backText}>{t(language, "workspace.back")}</Text>
+            </View>
           </TouchableOpacity>
         )}
         {layout.showList && list}
@@ -710,6 +725,31 @@ export default function WorkspaceScreen() {
         )}
       </View>
     </View>
+  );
+}
+
+/** Workspace's two sections on a phone: the project's files and tabs, or its git changes. */
+function SectionSwitch(props: {
+  section: "files" | "changes";
+  language: Language;
+  onPick(section: "files" | "changes"): void;
+}) {
+  return (
+    <SegmentTabs
+      tall
+      label={t(props.language, "workspace.sections")}
+      tabs={(
+        [
+          ["files", t(props.language, "workspace.sectionFiles")],
+          ["changes", t(props.language, "nav.changes")],
+        ] as const
+      ).map(([value, label]) => ({
+        key: value,
+        label,
+        selected: props.section === value,
+        onPress: () => props.onPick(value),
+      }))}
+    />
   );
 }
 
@@ -901,6 +941,26 @@ function ProjectSection(props: {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: theme.colors.background },
+  titleGap: { marginBottom: 12 },
+  sectionTop: { paddingHorizontal: 16, paddingBottom: 8 },
+  sectionBar: {
+    flexDirection: "row",
+    gap: 4,
+    padding: 3,
+    borderRadius: 12,
+    backgroundColor: theme.colors.surfaceAlt,
+    marginBottom: 12,
+  },
+  sectionBtn: {
+    flex: 1,
+    minHeight: 44,
+    borderRadius: 9,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  sectionOn: { backgroundColor: theme.colors.selected },
+  sectionText: { color: theme.colors.textMuted, fontFamily: theme.font.semibold, fontSize: 14 },
+  sectionTextOn: { color: theme.colors.text },
   // The desktop's content measure; a phone is narrower than it anyway.
   column: { flex: 1, width: "100%", maxWidth: 1180, alignSelf: "center" },
   // The wide Workspace uses the whole content width: the tab strip, the
@@ -910,6 +970,7 @@ const styles = StyleSheet.create({
   paneHost: { flex: 1, minHeight: 0 },
   emptyPane: { flex: 1, alignItems: "center", justifyContent: "center", padding: 24 },
   back: { paddingHorizontal: 14, paddingBottom: 10, backgroundColor: theme.colors.ground },
+  backRow: { flexDirection: "row", alignItems: "center", gap: 4, minHeight: 48 },
   backText: { color: theme.colors.primary, fontFamily: theme.font.semibold, fontSize: 14 },
   status: { color: theme.colors.warning, padding: theme.spacing.sm },
   container: { flex: 1, backgroundColor: theme.colors.background },

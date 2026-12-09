@@ -1,6 +1,7 @@
 import { chmodSync, existsSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, join } from "node:path";
+import { homedir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import type { AgentConfig, ProcessHandle, Spawner } from "@jarvis/core";
 import { ptySpawnTarget } from "./executable.js";
 
@@ -247,6 +248,10 @@ export function sanitizedShellEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
  * TERM of its own, and an agent that finds none falls back to a dumb
  * terminal with no colour and no cursor addressing.
  */
+/** `~` and `~/x` mean the home directory; the agent's own shell never sees the literal tilde. */
+const expandHome = (dir: string): string =>
+  dir === "~" || dir.startsWith("~/") ? join(homedir(), dir.slice(1)) : dir;
+
 export function createPtySpawner(
   /**
    * The environment a child gets — or a function returning it, read at
@@ -262,13 +267,30 @@ export function createPtySpawner(
    * starts a session, long after that lookup has finished.
    */
   env: NodeJS.ProcessEnv | (() => NodeJS.ProcessEnv) = process.env,
+  options: {
+    /**
+     * Args appended after argsFor's (e.g. `--mcp-config`), read at spawn time. They must stay
+     * last. When any are added, an agent with a non-default configDir also gets
+     * CLAUDE_CONFIG_DIR so the room guard finds its state.
+     */
+    extraArgs?: (agent: AgentConfig, projectPath: string) => string[];
+  } = {},
 ): Spawner {
   ensureSpawnHelperExecutable();
   const pty = require("node-pty") as PtyModule;
 
   return (agent: AgentConfig, projectPath: string, sessionId?: string): ProcessHandle => {
     const resolved = typeof env === "function" ? env() : env;
-    const childEnv: NodeJS.ProcessEnv = { ...sanitizedShellEnv(resolved), TERM };
+    const extra = options.extraArgs?.(agent, projectPath) ?? [];
+    const childEnv: NodeJS.ProcessEnv = {
+      ...sanitizedShellEnv(resolved),
+      TERM,
+      ...(extra.length > 0 &&
+      agent.configDir !== undefined &&
+      resolve(expandHome(agent.configDir)) !== resolve(homedir(), ".claude")
+        ? { CLAUDE_CONFIG_DIR: expandHome(agent.configDir) }
+        : {}),
+    };
 
     // Resolved on Windows so a bare `claude` finds claude.exe, or an npm
     // shim's claude.cmd: ConPTY resolves nothing itself and reports the miss
@@ -277,7 +299,7 @@ export function createPtySpawner(
     // convention allows to read process.platform.
     const target = ptySpawnTarget(
       agent.command,
-      argsFor(agent, sessionId),
+      [...argsFor(agent, sessionId), ...extra],
       childEnv,
       process.platform,
     );

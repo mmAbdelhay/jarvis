@@ -1,0 +1,18 @@
+{
+  "name": "@jarvis/coedit-extension",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -b",
+    "bundle": "node scripts/bundle.mjs"
+  },
+  "dependencies": {
+    "@jarvis/core": "workspace:*",
+    "yjs": "13.6.33"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "esbuild": "0.28.1"
+  }
+}

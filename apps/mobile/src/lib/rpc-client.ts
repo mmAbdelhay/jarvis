@@ -145,6 +145,12 @@ export type RpcClient = {
   // touches the socket itself — the connection stays open (or keeps
   // reconnecting) the whole time.
   setAppActive(active: boolean): void;
+  /** B2 fix round 2: a pinned subscription stays on the wire while the app is
+   *  suspended (`setAppActive(false)`) — the call screen pins `call:event`
+   *  for the length of a call so a backgrounded screen share still hears
+   *  hang-ups and signals. Unpinning while suspended drops it like the
+   *  suspend would have. Pins are dropped with the subscription itself. */
+  pinSubscription?(target: SubTarget, pinned: boolean): void;
   /** Phase 0: locked -> open once an `auth:*` call unlocked the laptop side:
    *  re-sends every subscription (the laptop dropped them on lock) and
    *  flushes the queued requests, exactly as a welcome used to. A no-op in
@@ -313,6 +319,12 @@ export function createRpcClient(deps: RpcClientDeps): RpcClient {
   // the app is still backgrounded stays quiet (rule 3/behaviour test:
   // "ignore `suspended` in the welcome path").
   let suspended = false;
+  // B2 fix round 2: subscription keys that stay on the wire while suspended.
+  const pinned = new Set<string>();
+  /** Whether this target's `sub` frames go on the wire now (open or not). */
+  const live = (key: string): boolean => !suspended || pinned.has(key);
+  const liveTargets = (): SubTarget[] =>
+    [...subscriptionMap].filter(([key]) => live(key)).map(([, entry]) => entry.target);
   const pushHandlers = new Map<
     string,
     Set<(payload: unknown, dropped: number | undefined) => void>
@@ -828,6 +840,8 @@ export function createRpcClient(deps: RpcClientDeps): RpcClient {
   function becomeOpen(): void {
     if (!suspended && subscriptionMap.size > 0) {
       sendSubAddAll();
+    } else if (suspended) {
+      sendSubFrames("add", liveTargets());
     }
     flushQueue();
     setState("open");
@@ -841,12 +855,7 @@ export function createRpcClient(deps: RpcClientDeps): RpcClient {
 
   function lock(): void {
     if (currentState !== "open") return;
-    if (!suspended && subscriptionMap.size > 0) {
-      sendSubFrames(
-        "drop",
-        [...subscriptionMap.values()].map((entry) => entry.target),
-      );
-    }
+    sendSubFrames("drop", liveTargets());
     setState("locked");
   }
 
@@ -1190,7 +1199,7 @@ export function createRpcClient(deps: RpcClientDeps): RpcClient {
     // — only the frame is skipped while suspended, so the target is ready
     // for `setAppActive(true)`'s own `sub add` without this call ever
     // touching the socket.
-    if (currentState === "open" && !suspended) {
+    if (currentState === "open" && live(key)) {
       const frame: ClientMessage = { t: "sub", add: [target] };
       socket?.send(encodeMessage(frame));
     }
@@ -1207,12 +1216,14 @@ export function createRpcClient(deps: RpcClientDeps): RpcClient {
       return;
     }
     subscriptionMap.delete(key);
+    const wasLive = live(key);
+    pinned.delete(key);
     deps.log(`rpc: unsubscribe ch=${targetChannel(target)} ref=0`);
     // Task 5, rule 3: same as subscribe() above — while suspended, the
     // target is simply gone from the map already, so there is nothing for
     // the next `sub add` (on resume) to carry, without a `sub drop` ever
     // reaching the wire for it.
-    if (currentState === "open" && !suspended) {
+    if (currentState === "open" && wasLive) {
       const frame: ClientMessage = { t: "sub", drop: [target] };
       socket?.send(encodeMessage(frame));
     }
@@ -1245,9 +1256,11 @@ export function createRpcClient(deps: RpcClientDeps): RpcClient {
       // being supported while this device was suspended is dropped and
       // logged here too, not silently re-added.
       pruneUnsupportedSubscriptions();
-      if (subscriptionMap.size > 0) {
-        sendSubAddAll();
-      }
+      // Pinned targets never left the wire.
+      sendSubFrames(
+        "add",
+        [...subscriptionMap].filter(([key]) => !pinned.has(key)).map(([, entry]) => entry.target),
+      );
       deps.log(`rpc: resume subs n=${subscriptionMap.size}`);
       // rule 4: delivered through the same ordered notification queue
       // every other state change uses (setState), so a re-entrant handler
@@ -1257,17 +1270,27 @@ export function createRpcClient(deps: RpcClientDeps): RpcClient {
     }
     if (suspended) return; // rule 2: idempotent
     suspended = true;
-    if (currentState === "open" && subscriptionMap.size > 0) {
+    const dropping = [...subscriptionMap]
+      .filter(([key]) => !pinned.has(key))
+      .map(([, entry]) => entry.target);
+    if (currentState === "open" && dropping.length > 0) {
       // Fix round 2: chunked the same way `sendSubAddAll` chunks the
       // resume/welcome add, via the shared `sendSubFrames` — a watching
       // set past MAX_SUB_TARGETS is split into multiple `sub drop` frames
       // instead of being refused by the server as an oversized `sub`.
-      sendSubFrames(
-        "drop",
-        [...subscriptionMap.values()].map((entry) => entry.target),
-      );
-      deps.log(`rpc: suspend subs n=${subscriptionMap.size}`);
+      sendSubFrames("drop", dropping);
+      deps.log(`rpc: suspend subs n=${dropping.length}`);
     }
+  }
+
+  function pinSubscription(target: SubTarget, pin: boolean): void {
+    const key = subKey(target);
+    if (!subscriptionMap.has(key) || pinned.has(key) === pin) return;
+    if (pin) pinned.add(key);
+    else pinned.delete(key);
+    deps.log(`rpc: ${pin ? "pin" : "unpin"} ch=${targetChannel(target)}`);
+    // Only a suspended app's wire changes: awake, the target is on it either way.
+    if (currentState === "open" && suspended) sendSubFrames(pin ? "add" : "drop", [target]);
   }
 
   function onState(
@@ -1296,6 +1319,7 @@ export function createRpcClient(deps: RpcClientDeps): RpcClient {
     subscriptions: () => [...subscriptionMap.values()].map((entry) => entry.target),
     lastFrameAt: () => lastFrameAtValue,
     setAppActive,
+    pinSubscription,
     unlock,
     lock,
   };

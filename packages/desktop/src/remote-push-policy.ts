@@ -95,6 +95,7 @@ export const REMOTE_PUSH_POLICY: {
   "workspace:devtoolsClosed": "desktop-only",
   // A phone has no chip of its own on the laptop's tab strip to rename.
   "workspace:tabRename": "desktop-only",
+  "workspace:hostKey": "desktop-only",
   // Task 8: nor a laptop-side plan panel of its own to toggle — a phone
   // reads and edits plans through its own plans-store.ts (mobile) instead.
   "workspace:tabPlans": "desktop-only",
@@ -113,6 +114,16 @@ export const REMOTE_PUSH_POLICY: {
   // Local to this window only (remote-access.ts's onStatus, ruling 36) — the
   // wire protocol has no message that carries a RemoteStatus at all.
   "remote:update": "desktop-only",
+  // Settings → Collaboration's own feed (relay setup, Tailscale relay): the laptop's setup.
+  "collab:relay": "desktop-only",
+  // "Let people find me on GitHub": the gist-scope device-flow code and the owner's GitHub lists.
+  "collab:github": "desktop-only",
+  // Beta 5: this laptop's own alerts, and main's answers to its notifications.
+  "collab:alert": "desktop-only",
+  "chat:openTarget": "desktop-only",
+  "call:notificationAction": "desktop-only",
+  "call:captionModel": "desktop-only",
+  "window:appFocus": "desktop-only",
   // The Office's activity changed; this window's own.
   "office:changed": "desktop-only",
 
@@ -126,7 +137,29 @@ export const REMOTE_PUSH_POLICY: {
   "voice:speaking": { kind: "reliable" },
   "voice:notice": { kind: "reliable" },
   "workspace:update": { kind: "reliable" },
-  // Task 5: unkeyed, like the five above it — plans-store.ts (mobile)
+  // Collaboration (C0b Task 7): four different shapes share this channel
+  // (status, contacts, requests, presence), so a "latest" slot would drop
+  // one kind in favour of another; each must arrive.
+  "collab:update": { kind: "reliable" },
+  // Rooms (A1 Task 6): the whole list each time, with host status; every change must arrive.
+  "rooms:update": { kind: "reliable" },
+  // Live co-editing (B4 Task 5): one shape, the whole status each time, so the latest wins.
+  "coedit:update": { kind: "latest" },
+  // B3: the whole work snapshot each time, so only the newest matters.
+  "work:update": { kind: "latest" },
+  // I7: the light viewing list; only the newest matters.
+  "work:viewingUpdate": { kind: "latest" },
+  // Calls (B2): ring, pair, SDP/ICE relay and the end. Every one must arrive in order; a
+  // "latest" slot would drop an ICE candidate or an offer.
+  "call:event": { kind: "reliable" },
+  // Presence statuses (beta 2): the whole snapshot each time (mine + contacts), newest wins.
+  "status:update": { kind: "latest" },
+  // People chat (B1): `{conv}` or `{list:true}`, a refetch hint; every one must arrive.
+  "chat:update": { kind: "reliable" },
+  // Beta 2: "@x is typing" in a conversation; a repeat every few seconds, so only the newest
+  // matters (the phone's chat shows "typing…" for a few seconds after the last one).
+  "chat:typingUpdate": { kind: "latest" },
+  // Task 5: unkeyed, like the reliable channels above it — plans-store.ts (mobile)
   // subscribes to the bare channel, never a per-path key, since it wants
   // every plan's own change notice regardless of which one it currently
   // has open (it re-derives what to do with each payload itself: reload
@@ -215,4 +248,22 @@ export function remoteKeyAuthorizer(owners: StreamOwners): AuthorizeKey {
         return false;
     }
   };
+}
+
+/**
+ * What a phone is sent for `payload` on `channel`. A phone must never see the
+ * GitHub device-flow user code or verification URL (sign-in is desktop-only
+ * and that code is the owner's to enter), so a `signing-in` collab status is
+ * reduced to `{ state: "signing-in" }`. Every other payload passes unchanged.
+ */
+export function remotePushPayload(channel: string, payload: unknown): unknown {
+  if (
+    channel === "collab:update" &&
+    isRecord(payload) &&
+    "state" in payload &&
+    payload.state === "signing-in"
+  ) {
+    return { state: "signing-in" };
+  }
+  return payload;
 }

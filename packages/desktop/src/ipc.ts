@@ -1,5 +1,6 @@
 import { homedir } from "node:os";
 import type { DevToolsDock } from "./browser-host.js";
+import type { HostKey } from "./hosted-keys.js";
 import {
   checkAgent,
   gitFailureText,
@@ -40,7 +41,73 @@ import type { OfficeActivity } from "./office-activity.js";
 import type { OfficeScreen } from "./office-screen.js";
 import type { ScreenshotOutcome, ScreenshotSaveResult } from "./screenshot.js";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import type { Brain, ReviewComment, WorkspaceState, WorkspaceTab } from "@jarvis/core";
+import type {
+  Brain,
+  CallKind,
+  CollabProject,
+  Contact,
+  DeviceSignal,
+  ReviewComment,
+  Role,
+  WorkspaceState,
+  WorkspaceTab,
+} from "@jarvis/core";
+import type { InvitePreview } from "@jarvis/platform";
+import type { IncomingRequest, Presence } from "./core/collab-peer.js";
+import type {
+  CallEvent,
+  CallOk,
+  CallResult,
+  CallStatus,
+  HandoffResult,
+} from "./core/collab-calls.js";
+import type { SetStatusInput, StatusPush } from "./core/collab-status.js";
+import type { MediaKinds, ScreenSources } from "./call-media.js";
+import type { TranslateResult } from "./call-translate.js";
+import type { ModelProgress, ModelStatus } from "./whisper-model.js";
+import type { AcceptResult, CollabStatus, CollabUpdate } from "./core/collab-service.js";
+import type {
+  DiscoveryEvent,
+  DiscoveryStatus,
+  GithubConnectResult,
+  GithubPeople,
+} from "./core/collab-discovery.js";
+import type {
+  CollabNetworkInfo,
+  CollabRelayEvent,
+  NetworkResult,
+  TestResult,
+} from "./core/collab-network-settings.js";
+import type {
+  CoeditStatus,
+  InviteReason,
+  JoinReason,
+  OpenReason,
+  StartResult,
+} from "./core/collab-coedit.js";
+import type {
+  WorkBody,
+  WorkResult,
+  WorkSnapshot,
+  WorkViewing,
+  WorkViewingText,
+} from "./core/collab-work.js";
+import type {
+  JoinOutcome,
+  RoomMessagesResult,
+  RoomsUpdate,
+  RoomTasksResult,
+} from "./core/rooms-remote.js";
+import type {
+  ChatMessageView,
+  ChatSummary,
+  ChatTyping,
+  ChatUpdate,
+  ScheduledView,
+} from "./core/collab-chat.js";
+import type { ClipKind, TransferView } from "./core/collab-files.js";
+import type { GifSearchResult } from "./core/giphy.js";
+import type { CollabAlert } from "./core/collab-alerts.js";
 import type { BindChoice, OwnerStatus, RemoteStatus, SetOwnerPasswordResult } from "@jarvis/remote";
 import type {
   AttachUploadResult,
@@ -116,6 +183,7 @@ import type { UsageHistory } from "./usage-history.js";
 import type { TailnetSwitchResult } from "./tailnet-switch.js";
 import type { TailscaleCertResult } from "./tailscale-cert.js";
 import type { IpLocateResult } from "./ip-locate.js";
+import type { ProjectScan } from "./projects-scan.js";
 import type { OpenResult } from "./popout.js";
 import type { PopoutTerminalState } from "./popout-state.js";
 import type {
@@ -142,13 +210,52 @@ export type VoiceNotice = { text: string; language: "ar" | "en" };
 export type IpcChannels = {
   "metrics:update": SystemMetrics;
   "sessions:update": Session[];
+  // Collaboration status, contacts, requests and presence. Forwarded to phones (reliable); a
+  // signing-in status is reduced to its state so the device-flow code stays on the laptop.
+  "collab:update": CollabUpdate;
+  // Settings → Collaboration (beta 2): relay setup progress, the account picker, the Tailscale
+  // relay's state and "re-read collab:network". This window only; never the access key.
+  "collab:relay": CollabRelayEvent;
+  // "Let people find me on GitHub" and the From GitHub list (beta 2): this window only (the
+  // gist-scope device-flow code rides on it).
+  "collab:github": DiscoveryEvent;
+  // Rooms (A1): the room list with per-host status. Forwarded to phones (reliable); never a token.
+  "rooms:update": RoomsUpdate;
+  // Live co-editing (B4): the whole session state each time. Forwarded to phones (latest);
+  // logins, project keys and shared paths only, never file contents.
+  "coedit:update": CoeditStatus;
+  // B3: work cards (incoming), outgoing requests and shares; a light snapshot each time
+  // (I7: no text, diff or reply bodies — those come from work:body per card).
+  "work:update": WorkSnapshot;
+  // B3 (I7): incoming shares' list after new text arrived, at most twice a second; text via work:viewing.
+  "work:viewingUpdate": { viewing: WorkViewing[] };
+  // Calls (B2): to the renderer and paired phones (reliable). Media events name the owning device.
+  "call:event": CallEvent;
+  // Beta 2: my status (chosen and shown) and what contacts told us. This window only.
+  "status:update": StatusPush;
+  // People chat (B1): which conversation (or the list) changed; clients refetch. Forwarded to
+  // phones (reliable). Never message text.
+  "chat:update": ChatUpdate;
+  // Beta 2: "@login is typing" in a conversation; ephemeral, this laptop's window only.
+  "chat:typingUpdate": ChatTyping;
+  // Beta 5: a collaboration alert for this laptop's app (main shows it natively, the window
+  // sounds it). Never forwarded to phones (they get their own push).
+  "collab:alert": CollabAlert;
+  // Main → window: a notification was clicked; open that conversation (or person).
+  "chat:openTarget": { conv?: string; login?: string };
+  // Main → window: Accept or Decline pressed on an incoming call's notification.
+  "call:notificationAction": { call: string; action: "accept" | "decline" };
+  // Main → window: the speech model download for captions (whisper-model.ts).
+  "call:captionModel": ModelProgress;
+  // Main → window: the app (any of its windows) gained or lost the keyboard; drives the call PiP.
+  "window:appFocus": { focused: boolean };
   "turn:new": Turn;
   "voice:listening": boolean;
   "voice:speaking": boolean;
   "voice:notice": VoiceNotice;
   /** Which voice hotkeys are actually live, sent once at startup and only
    *  when they are not the default pair — see src/hotkeys.ts. */
-  "voice:hotkeys": { start: string; stop: string };
+  "voice:hotkeys": { start: string; stop: string } | null;
   "git:counts": SessionChanges[];
   "providers:update": ProviderStatus[];
   "session:output": SessionOutput;
@@ -527,8 +634,12 @@ export type RendererApi = {
   firstRun: boolean;
   checkPrerequisites(): Promise<PrerequisiteStatus[]>;
   installPrerequisite(id: string): Promise<{ ok: boolean; detail?: string }>;
-  onInstallOutput(cb: (chunk: string) => void): void;
+  /** Git repositories one level inside ~/projects, ~/code and the like, for the welcome screen. Desktop only. */
+  scanProjects(): Promise<ProjectScan>;
+  onInstallOutput(cb: (output: { id: string; chunk: string }) => void): void;
   send(text: string, language: "ar" | "en"): Promise<void>;
+  /** Confirms the brain's pending action `id` (a turn's `confirm`). Desktop-only. */
+  brainConfirm(id: string, language: "ar" | "en"): Promise<void>;
   // Drives the exact same start/stop path as the Alt+Space / Alt+Shift+Space
   // global hotkey — the renderer's mic button is a second control on one
   // voice implementation, not a separate click-to-talk feature.
@@ -550,8 +661,9 @@ export type RendererApi = {
   // nothing" — shown briefly in the voice-state element, never added to
   // the conversation as a hollow turn.
   onNotice(cb: (notice: VoiceNotice) => void): void;
-  /** Which voice hotkeys main registered, when they are not the default pair. */
-  onVoiceHotkeys(cb: (hotkeys: { start: string; stop: string }) => void): void;
+  /** Which voice hotkeys main registered, when they are not the default pair;
+   *  null when none could be registered. */
+  onVoiceHotkeys(cb: (hotkeys: { start: string; stop: string } | null) => void): void;
   // Session history is pulled on demand (when the history panel opens),
   // not pushed like sessions:update — there is no live subscriber to keep
   // in sync, only a snapshot to render once.
@@ -721,6 +833,8 @@ export type RendererApi = {
   closeTab(id: string): Promise<void>;
   activateTab(id: string): Promise<void>;
   renameTab(id: string, title: string): Promise<void>;
+  /** A terminal tab's file sidebar / plan panel opened or closed. */
+  setTabUi(id: string, ui: { explorerOpen?: boolean; planOpen?: boolean }): Promise<void>;
   moveTab(id: string, targetId: string, after: boolean): Promise<void>;
   navigateTab(id: string, input: string): Promise<void>;
   tabBack(id: string): Promise<void>;
@@ -752,6 +866,8 @@ export type RendererApi = {
    *  whether the panel is open. */
   tabMenu(tabId: string, x: number, y: number): Promise<void>;
   onTabRename(cb: (tabId: string) => void): void;
+  /** A key a focused native view swallowed that the renderer handles (see hosted-keys.ts). */
+  onHostKey(cb: (key: HostKey) => void): void;
   onTabPlans(cb: (tabId: string) => void): void;
   /** Called by showView on EVERY route change, not only when entering the
    *  Workspace — a view left visible floats over whatever route follows. */
@@ -822,6 +938,8 @@ export type RendererApi = {
   suggestCompletions(paneKey: string, input: string, path?: string): Promise<string[]>;
   /** Opens (or reuses) the project's Docker tab. */
   openDockerTab(project: string): Promise<GitViewResult<void>>;
+  /** Opens (or reuses) the project's Room tab. */
+  openRoomTab(project: string): Promise<GitViewResult<void>>;
   dockerNames(project: string): Promise<GitViewResult<string[]>>;
   dockerView(project: string): Promise<GitViewResult<DockerView>>;
   /** Every container on the machine, unscoped to a project. Used by Settings
@@ -1164,6 +1282,297 @@ export type RendererApi = {
   /** Pushed on every bridge state change (remote-access.ts's `onStatus`),
    *  local to this window only. */
   onRemoteStatus(cb: (status: RemoteStatus) => void): void;
+  /** Collaboration (C0a). Sign-in, sign-out, invites, roles, projects, remove and block are
+   *  desktop-only; status, contacts, requests (approve/decline), presence and previewing or
+   *  accepting an invite are usable by a paired phone (remote-policy.ts). Sign-in progress
+   *  and contact changes arrive on onCollab. */
+  collabStatus(): Promise<CollabStatus>;
+  collabSignIn(): Promise<CollabStatus>;
+  collabCancelSignIn(): Promise<void>;
+  collabSignOut(): Promise<void>;
+  /** My GitHub photo as a data: URL (fetched and cached by main, collab-avatar.ts), or
+   *  undefined when signed out, offline with nothing cached, or anything about it is off. */
+  collabMyAvatar(): Promise<string | undefined>;
+  /** A contact's GitHub photo by login, the same way (collab-avatar.ts), or undefined. */
+  collabAvatarFor(input: { login: string }): Promise<string | undefined>;
+  collabCreateInvite(opts: { ttlDays?: number }): Promise<{ uri: string; exp: number }>;
+  collabPreviewInvite(input: { uri: string }): Promise<InvitePreview>;
+  collabAcceptInvite(input: { uri: string }): Promise<AcceptResult>;
+  collabContacts(): Promise<Contact[]>;
+  collabSetRole(input: { login: string; projectId: string; role: Role | null }): Promise<void>;
+  /** Jarvis projects with their room/role key (git origin); desktop-only. */
+  collabProjects(): Promise<CollabProject[]>;
+  collabRemoveContact(input: { login: string }): Promise<void>;
+  collabBlock(input: { login: string }): Promise<void>;
+  collabUnblock(input: { login: string }): Promise<void>;
+  collabRequests(): Promise<IncomingRequest[]>;
+  collabApprove(input: { login: string }): Promise<void>;
+  collabDecline(input: { login: string }): Promise<void>;
+  collabPresence(): Promise<Presence>;
+  onCollab(cb: (update: CollabUpdate) => void): void;
+  /** Settings → Collaboration (beta 2), all desktop-only. The Cloudflare access key is passed
+   *  once to collabCloudflareSetup/Remove and never comes back. */
+  collabNetwork(): Promise<CollabNetworkInfo>;
+  collabSetNetwork(input: {
+    network: "cloudflare" | "tailscale" | "custom";
+    rendezvousUrl?: string;
+  }): Promise<NetworkResult>;
+  collabCloudflareSetup(input: { token: string; accountId?: string }): Promise<NetworkResult>;
+  collabCloudflareChoose(input: { accountId: string | null }): Promise<void>;
+  /** Re-runs only the connection test of the relay the last setup deployed; no key. */
+  collabCloudflareRetest(): Promise<NetworkResult>;
+  collabCloudflareRemove(input: { token: string }): Promise<NetworkResult & { turnLeft?: string }>;
+  collabTestRelay(input: { url?: string }): Promise<TestResult>;
+  collabSetClientId(input: { clientId: string | null }): Promise<NetworkResult>;
+  collabSetGuard(input: { on: boolean }): Promise<NetworkResult>;
+  onCollabRelay(cb: (event: CollabRelayEvent) => void): void;
+  /** "Let people find me on GitHub" (beta 2), all desktop-only. */
+  collabDiscovery(): Promise<DiscoveryStatus>;
+  collabSetDiscoverable(input: { on: boolean }): Promise<DiscoveryStatus>;
+  /** Starts the device flow for the gist scope; the code is in the returned status. */
+  collabDiscoveryAllow(): Promise<DiscoveryStatus>;
+  collabDiscoveryCancel(): Promise<DiscoveryStatus>;
+  /** "Update now": re-signs and rewrites the card. */
+  collabDiscoveryUpdate(): Promise<DiscoveryStatus>;
+  /** Followers and following, who is on Jarvis; progress arrives on onCollabGithub. */
+  collabGithubPeople(input?: { refresh?: boolean }): Promise<GithubPeople>;
+  collabGithubConnect(input: { login: string }): Promise<GithubConnectResult>;
+  onCollabGithub(cb: (event: DiscoveryEvent) => void): void;
+  /** Rooms (A1). List and messages are readable by a paired phone; join and leave are desktop-only.
+   *  Member tokens never appear in any of these. */
+  roomsList(): Promise<RoomsUpdate>;
+  roomsJoin(input: { projectKey: string; host: string }): Promise<JoinOutcome>;
+  roomsLeave(input: { projectKey: string; host: string }): Promise<void>;
+  roomsMessages(input: {
+    projectKey: string;
+    host?: string;
+    roomId: string;
+    since?: number;
+  }): Promise<RoomMessagesResult>;
+  /** A2: a titled room on this Jarvis's own team, created as `host.user`. Desktop-only. */
+  roomsCreate(input: { projectKey: string; title: string }): Promise<{ roomId: string }>;
+  /** A2: posts as the person (`host.user` / `<login>-user`), 1..8000 characters. Never queued. */
+  roomsPost(input: {
+    projectKey: string;
+    host?: string;
+    roomId: string;
+    text: string;
+  }): Promise<{ seq: number }>;
+  roomsTasks(input: {
+    projectKey: string;
+    host?: string;
+    roomId: string;
+  }): Promise<RoomTasksResult>;
+  onRooms(cb: (update: RoomsUpdate) => void): void;
+  /** Live co-editing (B4). A paired phone may read the status and end a session it shows;
+   *  start, invite, kick, join and leave are desktop-only. */
+  coeditStatus(): Promise<CoeditStatus>;
+  coeditStart(input: { project: string; files: string[] | "open" }): Promise<StartResult>;
+  coeditInvite(input: {
+    sid: string;
+    login: string;
+  }): Promise<{ ok: true } | { ok: false; reason: InviteReason }>;
+  coeditKick(input: { sid: string; login: string }): Promise<{ ok: boolean }>;
+  coeditEnd(input: { sid: string }): Promise<{ ok: boolean }>;
+  coeditJoin(input: { sid: string }): Promise<{ ok: true } | { ok: false; reason: JoinReason }>;
+  coeditLeave(input: { sid: string }): Promise<{ ok: boolean }>;
+  /** Opens a shared file in this laptop's editor (desktop-only). */
+  coeditOpen(input: {
+    sid: string;
+    file: string;
+  }): Promise<{ ok: true } | { ok: false; reason: OpenReason }>;
+  onCoedit(cb: (update: CoeditStatus) => void): void;
+  /** B3, working together. Cards, approve/reject and sendReply reach a paired phone;
+   *  sendMessage, editing a diff and starting a share are desktop-only. */
+  workCards(): Promise<WorkSnapshot>;
+  workApprove(input: {
+    id: string;
+    /** A pending request: how the owner handles it. */
+    as?: "agent" | "apply" | "chat";
+    sessionId?: string;
+    editedDiff?: string;
+    /** I2: the owner confirmed applying a diff that touches sensitive paths (desktop only). */
+    confirmSensitive?: boolean;
+  }): Promise<WorkResult>;
+  workReject(input: { id: string }): Promise<WorkResult>;
+  /** `rev`: the reply revision the owner reviewed; a newer one is refused as `stale`. */
+  workSendReply(input: { id: string; rev: number }): Promise<WorkResult>;
+  workRefreshReply(input: { id: string }): Promise<WorkResult>;
+  workSendMessage(input: { login: string; project: string; text: string }): Promise<WorkResult>;
+  /** One request (text, and a diff when their role allows); the owner picks how to handle it. */
+  workRequest(input: {
+    login: string;
+    project: string;
+    text: string;
+    diff?: string;
+  }): Promise<WorkResult>;
+  workProposeEdit(input: {
+    login: string;
+    project: string;
+    title: string;
+    diff: string;
+  }): Promise<WorkResult>;
+  workShareStart(
+    input: { login: string; sessionId: string } | { login: string; terminalId: string },
+  ): Promise<WorkResult>;
+  workShareStop(input: { id: string }): Promise<WorkResult>;
+  workViewing(input?: { id?: string }): Promise<WorkViewingText[]>;
+  /** I7: one card's (or outgoing item's) text, reply and diff; undefined for an unknown id. */
+  workBody(input: { id: string }): Promise<WorkBody | undefined>;
+  onWork(cb: (snapshot: WorkSnapshot) => void): void;
+  onWorkViewing(cb: (update: { viewing: WorkViewing[] }) => void): void;
+  /** Calls (B2): signaling with this laptop's daemon; media stays in the renderer. */
+  callStart(input: { logins: string[]; kind: CallKind }): Promise<CallResult>;
+  callAccept(input: { call: string }): Promise<CallResult>;
+  callDecline(input: { call: string }): Promise<CallOk>;
+  callHangup(input: { call: string }): Promise<CallOk>;
+  callSignal(input: { call: string; sess: string; payload: DeviceSignal }): Promise<CallOk>;
+  callState(input: { call: string; mic: boolean; cam: boolean; screen: boolean }): Promise<CallOk>;
+  /** Beta 2: this device takes a live call over from my other device. */
+  callHandoff(input: { call: string }): Promise<HandoffResult>;
+  callHandoffDone(input: { call: string; ok: boolean }): Promise<CallOk>;
+  /** Asks my other device to take the live call ("Move to phone"). */
+  callMoveRequest(input: { call: string }): Promise<CallOk>;
+  callStatus(): Promise<CallStatus>;
+  callSetDnd(input: { on: boolean }): Promise<CallStatus>;
+  /** A phone asks this laptop to translate one final caption (call-translate.ts). */
+  callTranslate(input: { text: string; from: string; to: string }): Promise<TranslateResult>;
+  /** Desktop-only: arms the camera/microphone for getUserMedia; called from a
+   *  click. False when the OS refused access. */
+  callArmMedia(kinds: MediaKinds): Promise<boolean>;
+  /** Desktop-only: the screens and windows the picker shows. */
+  callScreenSources(): Promise<ScreenSources>;
+  /** Desktop-only: the user's pick, which the next getDisplayMedia shares. */
+  callPickScreen(input: { id: string }): Promise<boolean>;
+  /** Desktop-only (beta 2 captions): the on-device speech model's state, and its download. */
+  callCaptionModelStatus(): Promise<ModelStatus>;
+  callCaptionModelDownload(): Promise<boolean>;
+  callCaptionModelCancel(): Promise<void>;
+  callCaptionModelDelete(): Promise<void>;
+  /** Desktop-only: one final caption translated through the user's own Claude (call-translate.ts). */
+  callTranslateCaption(input: { text: string; from: string; to: string }): Promise<TranslateResult>;
+  onCallCaptionModel(cb: (p: ModelProgress) => void): void;
+  onCall(cb: (event: CallEvent) => void): void;
+  /** Presence statuses (beta 2). Contact messages are untrusted text: textContent only. */
+  statusGet(): Promise<StatusPush>;
+  /** A status, message, "clear after" and automatic reply; `{ reset: true }` is Reset status. */
+  statusSet(input: SetStatusInput | { reset: true }): Promise<StatusPush>;
+  /** The app's idle report (main.ts, Electron powerMonitor); not the renderer's. */
+  statusActivity(input: { idleMs: number }): Promise<void>;
+  onStatus(cb: (update: StatusPush) => void): void;
+  /** People chat (B1). Message text is a contact's untrusted text: render with textContent only.
+   *  createGroup and filesOffer are desktop-only; the rest are readable/usable by a paired phone. */
+  chatList(): Promise<ChatSummary[]>;
+  chatMessages(input: { conv: string; limit?: number }): Promise<ChatMessageView[]>;
+  /** Beta 6: a chat message mentioning @x-agent, also sent to x's agent as a Request. */
+  chatSendToAgent(input: {
+    conv?: string;
+    to?: string;
+    text: string;
+    agent: string;
+    project: string;
+  }): Promise<
+    { ok: true; conv: string; id: string; request: WorkResult } | { ok: false; reason: string }
+  >;
+  chatSend(input: {
+    conv?: string;
+    to?: string;
+    text: string;
+    /** A reply in the thread of this message. */
+    thread?: string;
+  }): Promise<{ conv: string; id: string }>;
+  /** Beta 2 (Slack-style chat). Reactions, edits, deletes and pins are signed ops sent to every
+   *  member; only the author may edit or delete. Desktop-only for now (remote-policy). */
+  chatReact(input: { conv: string; id: string; emoji: string; on: boolean }): Promise<void>;
+  chatEdit(input: { conv: string; id: string; text: string }): Promise<void>;
+  chatDelete(input: { conv: string; id: string }): Promise<void>;
+  chatPin(input: { conv: string; id: string; on: boolean }): Promise<void>;
+  /** "X is typing…" to the members connected now (throttled, never stored). */
+  chatTyping(input: { conv: string }): Promise<void>;
+  chatMarkUnread(input: { conv: string; id: string }): Promise<void>;
+  /** Send later: at `sendAt`, or when the other person of a 1:1 is online. Local only. */
+  chatSchedule(input: {
+    conv?: string;
+    to?: string;
+    text: string;
+    thread?: string;
+    sendAt?: number;
+    whenOnline?: true;
+  }): Promise<{ sid: string; conv: string }>;
+  chatScheduled(input: { conv: string }): Promise<ScheduledView[]>;
+  chatCancelScheduled(input: { sid: string }): Promise<void>;
+  /** Whether a GIPHY key is set (never the key). */
+  chatGifStatus(): Promise<{ configured: boolean }>;
+  /** GIPHY search ("" is trending), run by the core with the user's key. */
+  chatGifSearch(input: { query: string; offset?: number }): Promise<GifSearchResult>;
+  /** A GIF on GIPHY's media hosts as a data: URL (the core fetches it); undefined otherwise. */
+  chatGifMedia(input: { url: string }): Promise<string | undefined>;
+  /** Settings → Collaboration → Chat: "Show message previews in notifications" and
+   *  "Notification sounds". */
+  chatPrefs(): Promise<{ previews: boolean; sounds: boolean }>;
+  chatSetPrefs(input: {
+    previews?: boolean;
+    sounds?: boolean;
+  }): Promise<{ ok: boolean; previews: boolean; sounds: boolean }>;
+  /** The Inbox's missed calls the user dismissed (keys `caller:call`); they stay in the call
+   *  history. Shared by the laptop and paired phones. */
+  inboxDismissedCalls(): Promise<string[]>;
+  inboxDismissCall(input: { key: string }): Promise<string[]>;
+  collabPhoto(input: {
+    login: string;
+    have?: string;
+  }): Promise<{ rev: string; data?: string } | null>;
+  /** Beta 5: calling a contact who is offline queues a "missed call" notice for them. */
+  chatOfflineCall(input: { to: string; kind: "audio" | "video" }): Promise<{ id: string }>;
+  /** "Notify me when @login is online" (one time), or cancel it. */
+  collabNotifyOnline(input: { login: string; on: boolean }): Promise<{ on: boolean }>;
+  /** Desktop-only (main): the conversation this window shows now (or none), so a message alert
+   *  for it is skipped while the window has focus. */
+  chatViewing(input: { conv: string | null }): Promise<void>;
+  /** Desktop-only (main): sends a test notification; false when this system has none. */
+  collabTestNotification(): Promise<{ supported: boolean }>;
+  /** Settings → Collaboration: saves collab.giphyKey (null clears it). */
+  collabSetGiphyKey(input: { key: string | null }): Promise<{ ok: boolean; configured: boolean }>;
+  /** A recorded voice message or video clip (WebM, base64): written by the core to its own
+   *  folder and offered like a picked file. Desktop-only. */
+  filesOfferClip(input: {
+    conv: string;
+    kind: ClipKind;
+    data: string;
+  }): Promise<{ xfers: string[] }>;
+  /** Desktop-only, from the record button's click: arms the microphone (and camera for a
+   *  video clip) for one getUserMedia, like a call's arm. False when the OS refused. */
+  chatArmClip(kinds: { audio: true; video: boolean }): Promise<boolean>;
+  /** A clip's or image's bytes for the inline player; undefined when it is neither. A phone
+   *  reads it in ranges (`offset`/`length`, at most 512 KiB each); `size` is the whole file's. */
+  filesMedia(input: {
+    xfer: string;
+    offset?: number;
+    length?: number;
+  }): Promise<{ mime: string; data: string; size: number } | undefined>;
+  /** Remote-only: offers a file this same phone staged with `remote:uploadFile` (a photo, a
+   *  file, or a recorded voice note with `voice`) to the conversation's members. */
+  filesOfferUpload(input: {
+    conv: string;
+    uploadId: string;
+    voice?: boolean;
+  }): Promise<{ xfers: string[] }>;
+  chatMarkRead(input: { conv: string }): Promise<void>;
+  chatCreateGroup(input: { members: string[]; title?: string }): Promise<{ conv: string }>;
+  /** The host's native picker for a file to send: an opaque, single-use handle (never a path)
+   *  and the file's name, or null when cancelled. */
+  filesPick(): Promise<{ handle: string; name: string } | null>;
+  /** Offers the picked file (its handle from filesPick) to the conversation's members. */
+  filesOffer(input: { conv: string; handle: string }): Promise<{ xfers: string[] }>;
+  filesAccept(input: { xfer: string }): Promise<void>;
+  filesDecline(input: { xfer: string }): Promise<void>;
+  filesList(input?: { conv?: string }): Promise<TransferView[]>;
+  onChat(cb: (update: ChatUpdate) => void): void;
+  onChatTyping(cb: (update: ChatTyping) => void): void;
+  onCollabAlert(cb: (alert: CollabAlert) => void): void;
+  onChatOpen(cb: (target: { conv?: string; login?: string }) => void): void;
+  onCallNotificationAction(cb: (a: { call: string; action: "accept" | "decline" }) => void): void;
+  onAppFocus(cb: (a: { focused: boolean }) => void): void;
   /** Registers this device's Expo push token — remote-legal, and acts only
    *  on the calling device: the laptop never learns any device id but the
    *  authenticated one, whatever this call's own arguments carry. */
@@ -1492,9 +1901,21 @@ export type SetupHandlerDeps = {
   env: () => NodeJS.ProcessEnv;
   home: string;
   fileExists: (path: string) => boolean;
-  installDeps: (onOutput: (chunk: string) => void) => InstallDeps;
-  onOutput: (chunk: string) => void;
+  /** `signal` aborts when the watchdog gives up on the install: whatever the
+   *  deps started (a child process, a download) should stop. */
+  installDeps: (onOutput: (chunk: string) => void, signal: AbortSignal) => InstallDeps;
+  /** How long an install may be silent, and how long it may run in all. */
+  watchdog?: { idleMs: number; maxMs: number };
+  /** Install output, tagged with the prerequisite that is being installed. */
+  onOutput: (output: SetupOutput) => void;
 };
+
+/** A chunk of install output and which prerequisite produced it. */
+export type SetupOutput = { id: string; chunk: string };
+
+/** A silent install this long, or any install this long, is given up on so one
+ *  stalled download does not hold every later install behind it. */
+const INSTALL_WATCHDOG = { idleMs: 5 * 60_000, maxMs: 30 * 60_000 };
 
 export function createSetupHandlers(deps: SetupHandlerDeps): SetupHandlers {
   const check = async (): Promise<PrerequisiteStatus[]> =>
@@ -1506,23 +1927,75 @@ export function createSetupHandlers(deps: SetupHandlerDeps): SetupHandlers {
       fileExists: deps.fileExists,
     });
 
+  // One install at a time, app-wide. The first-run wizard's queue and the
+  // Settings → Tools screen both land here, and two package managers running
+  // at once (a second `brew install` refuses on the first one's lock) would
+  // fail one of them for no fault of the user's. Callers wait their turn in
+  // the order they asked.
+  let tail: Promise<unknown> = Promise.resolve();
+
+  async function installOne(id: unknown): Promise<{ ok: boolean; detail?: string }> {
+    const statuses = await check();
+    const status = statuses.find((candidate) => candidate.id === id);
+    // Asked for again while waiting behind the same install: it is there now.
+    if (status?.installed === true) return { ok: true };
+    // Refused rather than attempted for anything the check did not mark
+    // installable — a manual step, an already-installed tool, or an id the
+    // renderer made up. The renderer is not trusted to have read its own
+    // checkboxes correctly.
+    if (status === undefined || !status.installable) {
+      return { ok: false, detail: "not installable" };
+    }
+
+    const step = installFor(status.id, deps.platform, deps.arch);
+    if (step === undefined) return { ok: false, detail: "no install for this platform" };
+
+    const tag = status.id;
+    const { idleMs, maxMs } = deps.watchdog ?? INSTALL_WATCHDOG;
+    const controller = new AbortController();
+    let giveUp: (detail: string) => void = () => undefined;
+    const gaveUp = new Promise<{ ok: false; detail: string }>((resolve) => {
+      giveUp = (detail) => resolve({ ok: false, detail });
+    });
+    const fail = (detail: string): void => {
+      deps.onOutput({ id: tag, chunk: `\n${detail}\n` });
+      controller.abort();
+      giveUp(detail);
+    };
+    let idle: ReturnType<typeof setTimeout> | undefined;
+    const arm = (): void => {
+      if (idle !== undefined) clearTimeout(idle);
+      idle = setTimeout(() => fail(`no output for ${Math.round(idleMs / 60_000)} minutes`), idleMs);
+    };
+    const hardStop = setTimeout(
+      () => fail(`ran longer than ${Math.round(maxMs / 60_000)} minutes`),
+      maxMs,
+    );
+    arm();
+    try {
+      // The chain moves on when the watchdog fires even if the install ignores the abort.
+      return await Promise.race([
+        runInstall(
+          step,
+          deps.installDeps((chunk) => {
+            arm();
+            deps.onOutput({ id: tag, chunk });
+          }, controller.signal),
+        ),
+        gaveUp,
+      ]);
+    } finally {
+      if (idle !== undefined) clearTimeout(idle);
+      clearTimeout(hardStop);
+    }
+  }
+
   return {
     check,
-    async install(id) {
-      const statuses = await check();
-      const status = statuses.find((candidate) => candidate.id === id);
-      // Refused rather than attempted for anything the check did not mark
-      // installable — a manual step, an already-installed tool, or an id the
-      // renderer made up. The renderer is not trusted to have read its own
-      // checkboxes correctly.
-      if (status === undefined || !status.installable) {
-        return { ok: false, detail: "not installable" };
-      }
-
-      const step = installFor(status.id, deps.platform, deps.arch);
-      if (step === undefined) return { ok: false, detail: "no install for this platform" };
-
-      return runInstall(step, deps.installDeps(deps.onOutput));
+    install(id) {
+      const run = tail.then(() => installOne(id));
+      tail = run.catch(() => undefined);
+      return run;
     },
   };
 }
@@ -2560,6 +3033,9 @@ export type TerminalHandlerDeps = {
    *  replaces the project's name in the tab's title, for a terminal whose
    *  shell is rooted somewhere other than its project. */
   openTerminalTab: (project: string, label?: string) => string;
+  /** Records where a new tab's shell starts, on the tab itself, so a
+   *  renderer can root its file sidebar before the shell's first report. */
+  setTabCwd?: (tabId: string, cwd: string) => void;
   /** Name to absolute path, from config. The renderer never sees a path. */
   projects: Readonly<Record<string, string>>;
   language: "ar" | "en";
@@ -2712,38 +3188,44 @@ function isExplainPayload(value: unknown): value is ExplainPayload {
 }
 
 /**
- * The `vscode-remote://` URI for `filePath` — what the pinned code-server
- * build's workbench reads out of an `openFile` payload entry. `remote` is
- * the authority every code-server instance resolves such a URI against; it
- * is not host:port, which is the guess an earlier version of this plan
- * made before the spike this task's brief records. Encoded per path
- * segment, not with one `encodeURIComponent` over the whole string, so the
- * `/` between segments survives while a space, `#`, `?`, `&` or a
- * non-ASCII character inside a segment does not break the URI the
- * workbench parses back. Splits on `sep`, the platform's own separator —
- * correct for the POSIX paths this file otherwise assumes (Jarvis today
- * only ships for macOS); a Windows path's drive letter would need its own
- * handling this does not attempt.
+ * The `vscode-remote://` URI for `filePath` — what code-server's workbench
+ * reads out of an `openFile` payload entry. `authority` is the host:port the
+ * workbench is served from: that is the remote authority its workspace folder
+ * lives under, so the payload's file is the same document the workspace (and
+ * the jarvis-coedit extension) sees. Any other authority still opens the file,
+ * but as a second document beside the workspace's own copy: the two-instance
+ * test found a live co-editing participant's file opened from Jarvis as a tab
+ * that never joined the session. Encoded per path segment, not with one
+ * `encodeURIComponent` over the whole string, so the `/` between segments
+ * survives while a space, `#`, `?`, `&` or a non-ASCII character inside a
+ * segment does not break the URI the workbench parses back. Splits on `sep`,
+ * the platform's own separator; a Windows path's drive letter gets the leading
+ * slash VS Code itself spells (`/C%3A/proj/…`).
  */
-function vscodeRemoteUri(filePath: string): string {
-  // A POSIX path's first segment is empty (it begins with "/") and the join
-  // restores that leading slash. A Windows path's first segment is its drive,
-  // and the URI needs the slash put in front of it — `/C%3A/proj/…`, which is
-  // how VS Code itself spells a Windows path in a URI.
+function vscodeRemoteUri(filePath: string, authority: string): string {
   const path = filePath.split(sep).map(encodeURIComponent).join("/");
-  return `vscode-remote://remote${path.startsWith("/") ? path : `/${path}`}`;
+  return `vscode-remote://${authority}${path.startsWith("/") ? path : `/${path}`}`;
+}
+
+/** The host:port `baseUrl` is served from; `remote` (code-server still opens the file) when the
+ *  URL has none. */
+function authorityOf(baseUrl: string): string {
+  try {
+    const host = new URL(baseUrl).host;
+    return host === "" ? "remote" : host;
+  } catch {
+    return "remote";
+  }
 }
 
 /**
  * `baseUrl` (code-server's own `?folder=…`) with an `openFile` payload for
  * `filePath` appended. One URL carrying both — not two requests and not a
- * fallback branch: if the pinned build's workbench honours `payload`, the
- * file opens; if it does not, `folder` alone still opens the containing
- * directory, and there is nothing further this code needs to do either
- * way.
+ * fallback branch: if the workbench honours `payload`, the file opens; if it
+ * does not, `folder` alone still opens the containing directory.
  */
-function withOpenFilePayload(baseUrl: string, filePath: string): string {
-  const payload = JSON.stringify([["openFile", vscodeRemoteUri(filePath)]]);
+export function withOpenFilePayload(baseUrl: string, filePath: string): string {
+  const payload = JSON.stringify([["openFile", vscodeRemoteUri(filePath, authorityOf(baseUrl))]]);
   const joiner = baseUrl.includes("?") ? "&" : "?";
   return `${baseUrl}${joiner}payload=${encodeURIComponent(payload)}`;
 }
@@ -2970,6 +3452,7 @@ export function createTerminalHandlers(deps: TerminalHandlerDeps): TerminalHandl
       // The tab first, then the shell: the pty is keyed by the tab id, and
       // a shell with no tab to draw it would be an orphan process.
       const tabId = deps.openTerminalTab(project, label);
+      deps.setTabCwd?.(tabId, cwd);
       directories.set(tabId, cwd);
       deps.shells.start(tabId, cwd);
       return { ok: true, value: tabId };
@@ -4273,6 +4756,14 @@ export type SettingsHandlerDeps = {
   language: "ar" | "en";
 };
 
+/** The config as Settings reads it: without the GIPHY key (beta 2), which only Settings →
+ *  Collaboration → Chat writes and which no window or phone ever reads back. */
+export function withoutGiphyKey(config: JarvisConfig): JarvisConfig {
+  if (config.collab?.giphyKey === undefined) return config;
+  const { giphyKey: _key, ...collab } = config.collab;
+  return { ...config, collab };
+}
+
 export function createSettingsHandlers(deps: SettingsHandlerDeps): SettingsHandlers {
   const saveResult = (result: { ok: true } | { ok: false; detail: string }): SettingsSaveResult =>
     result.ok
@@ -4285,7 +4776,7 @@ export function createSettingsHandlers(deps: SettingsHandlerDeps): SettingsHandl
         };
 
   return {
-    read: () => deps.readConfig(),
+    read: async () => withoutGiphyKey(await deps.readConfig()),
 
     async save(draft) {
       return saveResult(await deps.writeConfig(draft as JarvisConfig));
@@ -4307,11 +4798,21 @@ export function createSettingsHandlers(deps: SettingsHandlerDeps): SettingsHandl
         };
       }
       return saveResult(
-        await deps.writeConfig((current) => ({
-          ...validated.value,
-          remote: current.remote,
-          daemon: current.daemon,
-        })),
+        await deps.writeConfig((current) => {
+          // The GIPHY key is the laptop's (Settings → Collaboration → Chat): whatever a phone's
+          // draft says of it is dropped, and the file's key stays.
+          const giphyKey = current.collab?.giphyKey;
+          const { giphyKey: _fromPhone, ...collab } = validated.value.collab ?? {};
+          const hasCollab = validated.value.collab !== undefined || giphyKey !== undefined;
+          return {
+            ...validated.value,
+            remote: current.remote,
+            daemon: current.daemon,
+            ...(hasCollab
+              ? { collab: { ...collab, ...(giphyKey === undefined ? {} : { giphyKey }) } }
+              : {}),
+          };
+        }),
       );
     },
 

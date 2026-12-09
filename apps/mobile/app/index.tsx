@@ -1,8 +1,12 @@
 import { Redirect } from "expo-router";
 import { useEffect, useState } from "react";
+import { Platform } from "react-native";
 import { loadActiveMachine } from "@/lib/machine-store-instance";
+import { loadWelcomeSeen, setWelcomeSeen } from "@/lib/prefs";
+import { filePrefsStore } from "@/lib/prefs-file";
+import { type LaunchRoute, launchRoute } from "@/lib/welcome-model";
 
-type Target = "/pair" | "/dashboard";
+type Target = LaunchRoute;
 
 // The real check Task 5 replaces the always-"/pair" placeholder with: a
 // stored pairing record (with its matching token) routes straight to the
@@ -15,6 +19,7 @@ export default function Index() {
     let cancelled = false;
     void (async () => {
       let loaded: Awaited<ReturnType<typeof loadActiveMachine>>;
+      let readFailed = false;
       try {
         loaded = await loadActiveMachine();
       } catch {
@@ -24,9 +29,36 @@ export default function Index() {
         // read failed.
         console.warn("index: reading the active machine failed, routing to /pair");
         loaded = undefined;
+        readFailed = true;
+      }
+      // First launch with nothing paired: the welcome, once (then /pair). A read that throws
+      // counts as seen, so it can never trap anyone in the welcome.
+      let welcomeSeen = true;
+      try {
+        welcomeSeen = await loadWelcomeSeen(
+          filePrefsStore,
+          Intl.DateTimeFormat().resolvedOptions().locale,
+        );
+      } catch {
+        welcomeSeen = true;
+      }
+      // Someone who already has a machine never needs the welcome later: mark it seen.
+      if (loaded !== undefined && !welcomeSeen) {
+        void setWelcomeSeen(filePrefsStore, Intl.DateTimeFormat().resolvedOptions().locale).catch(
+          () => undefined,
+        );
       }
       if (!cancelled) {
-        setTarget(loaded === undefined ? "/pair" : "/dashboard");
+        // A failed machine read goes to /pair (which shows its own check-failed), not the welcome.
+        setTarget(
+          readFailed
+            ? "/pair"
+            : launchRoute({
+                machineStored: loaded !== undefined,
+                welcomeSeen,
+                welcomeApplies: Platform.OS !== "web",
+              }),
+        );
       }
     })();
     return () => {

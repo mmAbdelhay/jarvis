@@ -3,6 +3,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Icon } from "@/components/Icon";
 import type { IconName } from "@/lib/icon-paths";
 import { t, type Language, type MessageKey } from "@/lib/i18n";
+import { PHONE_BAR_ORDER, TAB_ICONS } from "@/lib/tab-model";
 import { theme } from "@/lib/theme";
 
 /** The parts of the navigator's tab-bar props this bar uses. */
@@ -12,25 +13,32 @@ export type TabBarInput = {
 };
 
 type Slot =
-  | { kind: "tab"; route: string; label: MessageKey; icon: IconName }
-  | { kind: "talk"; route: string }
-  | { kind: "link"; label: MessageKey; icon: IconName; onPress(): void };
+  | { kind: "tab"; route: string; label: MessageKey; icon: IconName; badge?: string }
+  | { kind: "talk"; route: string };
 
 /**
- * The phone's bottom bar: Home, Sessions, a raised Talk button in the
- * middle (the Voice tab), Workspace, and Changes — which is a screen of its
- * own above the tabs, so it is a link rather than a tab.
+ * The phone's bottom bar (beta 6): Home · People (with the inbox badge) · the raised Talk
+ * button (the Voice tab) · Sessions · Workspace — four tabs, two on each side, so the mic is
+ * exactly centred. Changes lives inside Workspace ([Files | Changes]). The row follows the
+ * layout direction, so it mirrors in RTL with the mic still in the middle.
  */
-export function PhoneTabBar(props: TabBarInput & { language: Language; onChanges(): void }) {
+export function PhoneTabBar(
+  props: TabBarInput & { language: Language; peopleBadge: string | undefined },
+) {
   const insets = useSafeAreaInsets();
   const current = props.state.routes[props.state.index]?.name;
-  const slots: Slot[] = [
-    { kind: "tab", route: "dashboard", label: "nav.dashboard", icon: "home" },
-    { kind: "tab", route: "sessions", label: "nav.sessions", icon: "sessions" },
-    { kind: "talk", route: "voice" },
-    { kind: "tab", route: "workspace", label: "nav.workspace", icon: "workspace" },
-    { kind: "link", label: "nav.changes", icon: "changes", onPress: props.onChanges },
-  ];
+  const slots: Slot[] = PHONE_BAR_ORDER.map((route): Slot => {
+    if (route === "voice") return { kind: "talk", route };
+    return {
+      kind: "tab",
+      route,
+      label: `nav.${route}`,
+      icon: TAB_ICONS[route],
+      ...(route === "people" && props.peopleBadge !== undefined
+        ? { badge: props.peopleBadge }
+        : {}),
+    };
+  });
   return (
     <View style={[styles.bar, { paddingBottom: Math.max(insets.bottom, 26) }]}>
       {slots.map((slot) => {
@@ -39,7 +47,7 @@ export function PhoneTabBar(props: TabBarInput & { language: Language; onChanges
           return (
             <View key="talk" style={styles.slot}>
               <TouchableOpacity
-                accessibilityRole="button"
+                accessibilityRole="tab"
                 accessibilityLabel={t(props.language, "nav.talk")}
                 accessibilityState={{ selected: active }}
                 onPress={() => props.navigation.navigate(slot.route)}
@@ -50,20 +58,36 @@ export function PhoneTabBar(props: TabBarInput & { language: Language; onChanges
             </View>
           );
         }
-        const active = slot.kind === "tab" && current === slot.route;
+        const active = current === slot.route;
         const color = active ? theme.colors.accent : theme.colors.textDim;
         return (
           <TouchableOpacity
             key={slot.label}
-            accessibilityRole={slot.kind === "tab" ? "tab" : "link"}
-            accessibilityState={{ selected: active }}
-            onPress={() =>
-              slot.kind === "tab" ? props.navigation.navigate(slot.route) : slot.onPress()
+            accessibilityRole="tab"
+            accessibilityLabel={
+              slot.badge === undefined
+                ? t(props.language, slot.label)
+                : `${t(props.language, slot.label)}, ${slot.badge}`
             }
+            accessibilityState={{ selected: active }}
+            onPress={() => props.navigation.navigate(slot.route)}
             style={styles.slot}
           >
-            <Icon name={slot.icon} size={22} color={color} />
-            <Text style={[styles.label, { color }, active && styles.labelActive]} numberOfLines={1}>
+            <View>
+              <Icon name={slot.icon} size={22} color={color} />
+              {slot.badge !== undefined ? (
+                <View style={styles.badge}>
+                  <Text style={styles.badgeText} maxFontSizeMultiplier={1.3}>
+                    {slot.badge}
+                  </Text>
+                </View>
+              ) : null}
+            </View>
+            <Text
+              style={[styles.label, { color }, active && styles.labelActive]}
+              numberOfLines={1}
+              maxFontSizeMultiplier={1.3}
+            >
               {t(props.language, slot.label)}
             </Text>
           </TouchableOpacity>
@@ -86,6 +110,19 @@ const styles = StyleSheet.create({
   slot: { flex: 1, minHeight: 48, alignItems: "center", justifyContent: "center", gap: 3 },
   label: { fontFamily: theme.font.semibold, fontSize: 11 },
   labelActive: { fontFamily: theme.font.bold },
+  badge: {
+    position: "absolute",
+    top: -6,
+    end: -12,
+    minWidth: 18,
+    minHeight: 18,
+    paddingHorizontal: 4,
+    borderRadius: 999,
+    backgroundColor: theme.colors.warning,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  badgeText: { color: theme.colors.ground, fontFamily: theme.font.bold, fontSize: 10 },
   talk: {
     width: 58,
     height: 58,

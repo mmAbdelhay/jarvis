@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Nav bar with icons — options</title>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{
+  --ground:#0b0d12;--surface:#10131b;--surface-alt:#151826;--surface-dim:#0e1119;
+  --hairline:#1f2433;--hairline-soft:#1a1e2b;--border:#23283a;
+  --text:#f4f5f7;--text-secondary:#c9d0e0;--text-muted:#9aa1b2;--text-dim:#7c8598;--text-faint:#5c6478;
+  --accent:#5ca3ff;--accent-quiet:#14203a;--accent-text:#8cbeff;--accent-dim:#2b4a7a;
+  --good:#3ecf8e;--warn:#f5b93f;--bad:#ff6b6b;--selected:#1e2433;--r-ctl:9px;--r-panel:14px;
+  --sans:"Manrope",system-ui,sans-serif;--mono:"JetBrains Mono",ui-monospace,monospace;
+}
+*{box-sizing:border-box}
+body{margin:0;background:#05060a;color:var(--text);font-family:var(--sans);font-size:13px;-webkit-font-smoothing:antialiased;padding:24px}
+button{font:inherit;color:inherit;cursor:pointer;border:0;background:transparent}
+h1{font-size:18px;margin:0 0 4px}.lead{color:var(--text-muted);margin:0 0 20px}
+.opt{margin:0 auto 34px;max-width:1440px}
+.opt h2{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:#8a90a0;margin:0 0 4px}
+.opt p{color:var(--text-muted);margin:0 0 10px;font-size:12.5px}
+.win{background:var(--ground);border-radius:12px;overflow:hidden;border:1px solid #1c1f2a;box-shadow:0 20px 60px rgba(0,0,0,.5)}
+.topbar{height:52px;display:flex;align-items:center;gap:6px;padding:0 10px 0 16px;background:var(--surface-dim);border-bottom:1px solid var(--hairline)}
+.brand{font-weight:700;letter-spacing:.32em;font-size:13px;margin-right:6px}
+.machine{display:flex;align-items:center;gap:6px;height:30px;padding:0 10px;border-radius:var(--r-ctl);background:var(--surface-alt);color:var(--text-secondary);font-weight:600;font-size:12px;margin-right:10px}
+.machine .d{width:7px;height:7px;border-radius:50%;background:var(--good)}
+.sp{flex:1}
+.right{display:flex;align-items:center;gap:4px}
+.ib{width:34px;height:34px;border-radius:var(--r-ctl);display:grid;place-items:center;color:var(--text-muted);position:relative}
+.ib:hover{background:var(--surface-alt);color:var(--text-secondary)}
+.badge{position:absolute;top:3px;right:2px;min-width:16px;height:16px;padding:0 4px;border-radius:8px;background:var(--accent);color:#06121f;font-family:var(--mono);font-size:10px;font-weight:600;display:grid;place-items:center;border:2px solid var(--surface-dim)}
+.me{width:30px;height:30px;border-radius:50%;background:linear-gradient(140deg,#3d6fb6,#22375e);display:grid;place-items:center;font-weight:700;margin-left:4px;position:relative}
+.me::after{content:"";position:absolute;right:-1px;bottom:-1px;width:10px;height:10px;border-radius:50%;background:var(--good);border:2px solid var(--surface-dim)}
+.body{height:120px;display:flex;align-items:center;justify-content:center;color:var(--text-faint);font-size:12px}
+svg.i{width:18px;height:18px;flex:none}
+.count{font-family:var(--mono);font-size:10px;font-weight:600;background:var(--accent);color:#06121f;padding:0 5px;border-radius:8px;line-height:15px}
+
+/* A: icon + label pills */
+.navA{display:flex;gap:2px}
+.navA a{display:flex;align-items:center;gap:8px;height:34px;padding:0 12px;border-radius:var(--r-ctl);color:var(--text-muted);font-weight:600;font-size:13px;text-decoration:none}
+.navA a:hover{background:var(--surface-alt);color:var(--text-secondary)}
+.navA a.on{background:var(--accent-quiet);color:var(--accent-text)}
+
+/* B: icon-only segmented with labels on hover */
+.navB{display:flex;gap:2px;padding:3px;border-radius:12px;background:var(--surface-alt)}
+.navB a{position:relative;width:40px;height:34px;border-radius:9px;display:grid;place-items:center;color:var(--text-muted);text-decoration:none}
+.navB a:hover{color:var(--text)}
+.navB a.on{background:var(--selected);color:var(--text);box-shadow:inset 0 -2px 0 var(--accent)}
+.navB a .tip{position:absolute;top:40px;left:50%;transform:translateX(-50%);background:#232838;color:var(--text);font-size:11.5px;font-weight:600;padding:4px 8px;border-radius:6px;white-space:nowrap;opacity:0;pointer-events:none;transition:opacity .12s;z-index:5}
+.navB a:hover .tip,.navB a.show .tip{opacity:1}
+.navB a .count{position:absolute;top:1px;right:1px}
+
+/* C: icon over small label (macOS toolbar style) */
+.navC{display:flex;gap:2px}
+.navC a{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;width:70px;height:46px;border-radius:10px;color:var(--text-muted);text-decoration:none;position:relative}
+.navC a span{font-size:10.5px;font-weight:600}
+.navC a:hover{background:var(--surface-alt);color:var(--text-secondary)}
+.navC a.on{color:var(--accent-text);background:var(--accent-quiet)}
+.navC a .count{position:absolute;top:3px;right:12px}
+.topbar.tall{height:58px}
+</style>
+</head>
+<body>
+<h1>Top navigation with icons — pick one</h1>
+<p class="lead">Same app, three treatments. Hover the icons in Option B to see the labels. Nothing else on the bar changes.</p>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-dash" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></symbol>
+    <symbol id="i-people" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.2a6.5 6.5 0 0 1 3.5 5.8"/></symbol>
+    <symbol id="i-changes" viewBox="0 0 24 24"><circle cx="6" cy="5" r="2.2"/><circle cx="6" cy="19" r="2.2"/><circle cx="18" cy="12" r="2.2"/><path d="M6 7.2v9.6M8.1 5.6c5 .3 7.6 2.6 8 4.3"/></symbol>
+    <symbol id="i-reviews" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-4.2-7.6"/><path d="m8.5 12 2.5 2.5L21 4.5"/></symbol>
+    <symbol id="i-session" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="m7 10 3 2.5L7 15M12.5 15H17"/></symbol>
+    <symbol id="i-work" viewBox="0 0 24 24"><path d="m12 3 9 4.5-9 4.5-9-4.5L12 3Z"/><path d="m3 12 9 4.5 9-4.5M3 16.5 12 21l9-4.5"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1A2 2 0 1 1 4.3 17l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1A2 2 0 1 1 7 4.3l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1A2 2 0 1 1 19.7 7l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol>
+    <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/></symbol>
+    <symbol id="i-hist" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></symbol>
+  </defs>
+</svg>
+
+<!-- reusable right side -->
+<template id="right">
+  <div class="right">
+    <button class="ib" aria-label="Inbox"><svg class="i" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-bell"/></svg><span class="badge">2</span></button>
+    <button class="ib" aria-label="History"><svg class="i" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-hist"/></svg></button>
+    <div class="me">A</div>
+  </div>
+</template>
+
+<section class="opt">
+  <h2>Option A — icon + label (recommended)</h2>
+  <p>Icons make each tab easy to spot; labels stay, so nothing needs learning. The active tab is a soft blue pill instead of an underline.</p>
+  <div class="win"><div class="topbar">
+    <span class="brand">JARVIS</span><span class="machine"><span class="d"></span>This Mac ▾</span>
+    <nav class="navA" aria-label="Main">
+      <a href="#"><svg class="i" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-dash"/></svg>Dashboard</a>
+      <a href="#"><svg class="i" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-people"/></svg>People</a>
+      <a href="#"><svg class="i" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-changes"/></svg>Changes</a>
+      <a href="#"><svg class="i" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-reviews"/></svg>Reviews <span class="count">2</span></a>
+      <a href="#"><svg class="i" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-session"/></svg>Session</a>
+      <a href="#" class="on"><svg class="i" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-work"/></svg>Workspace ▾</a>
+      <a href="#"><svg class="i" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-settings"/></svg>Settings</a>
+    </nav>
+    <span class="sp"></span><slot-r></slot-r>
+  </div><div class="body">app content</div></div>
+</section>
+
+<section class="opt">
+  <h2>Option B — icons only, compact</h2>
+  <p>The tightest bar: one segmented group of icons, labels appear as a tooltip on hover (shown here on Workspace). Most room for the rest of the bar; needs a moment to learn.</p>
+  <div class="win"><div class="topbar">
+    <span class="brand">JARVIS</span><span class="machine"><span class="d"></span>This Mac ▾</span>
+    <nav class="navB" aria-label="Main">
+      <a href="#" aria-label="Dashboard"><svg class="i" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-dash"/></svg><span class="tip">Dashboard</span></a>
+      <a href="#" aria-label="People"><svg class="i" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-people"/></svg><span class="tip">People</span></a>
+      <a href="#" aria-label="Changes"><svg class="i" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-changes"/></svg><span class="tip">Changes</span></a>
+      <a href="#" aria-label="Reviews, 2"><svg class="i" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-reviews"/></svg><span class="count">2</span><span class="tip">Reviews</span></a>
+      <a href="#" aria-label="Session"><svg class="i" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-session"/></svg><span class="tip">Session</span></a>
+      <a href="#" aria-label="Workspace" class="on show"><svg class="i" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-work"/></svg><span class="tip">Workspace ▾</span></a>
+      <a href="#" aria-label="Settings"><svg class="i" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-settings"/></svg><span class="tip">Settings</span></a>
+    </nav>
+    <span class="sp"></span><slot-r></slot-r>
+  </div><div class="body">app content</div></div>
+</section>
+
+<section class="opt">
+  <h2>Option C — icon above a small label</h2>
+  <p>Like a macOS toolbar: big icon, small label underneath. Very clear, but the bar gets a little taller (58 px).</p>
+  <div class="win"><div class="topbar tall">
+    <span class="brand">JARVIS</span><span class="machine"><span class="d"></span>This Mac ▾</span>
+    <nav class="navC" aria-label="Main">
+      <a href="#"><svg class="i" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-dash"/></svg><span>Dashboard</span></a>
+      <a href="#"><svg class="i" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-people"/></svg><span>People</span></a>
+      <a href="#"><svg class="i" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-changes"/></svg><span>Changes</span></a>
+      <a href="#"><svg class="i" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-reviews"/></svg><span>Reviews</span><span class="count">2</span></a>
+      <a href="#"><svg class="i" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-session"/></svg><span>Session</span></a>
+      <a href="#" class="on"><svg class="i" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-work"/></svg><span>Workspace</span></a>
+      <a href="#"><svg class="i" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-settings"/></svg><span>Settings</span></a>
+    </nav>
+    <span class="sp"></span><slot-r></slot-r>
+  </div><div class="body">app content</div></div>
+</section>
+
+<section class="opt">
+  <h2>Option C · Office, way 1 — stays in the Workspace menu (as today)</h2>
+  <p>The Workspace tile gets a small ▾. Its menu shows <b>Tabs</b> and <b>Office</b>, each with an icon; the blue number on the tile is how many agents are working in the Office.</p>
+  <div class="win"><div class="topbar tall" style="position:relative">
+    <span class="brand">JARVIS</span><span class="machine"><span class="d"></span>This Mac ▾</span>
+    <nav class="navC" aria-label="Main">
+      <a href="#"><svg class="i" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-dash"/></svg><span>Dashboard</span></a>
+      <a href="#"><svg class="i" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-people"/></svg><span>People</span></a>
+      <a href="#"><svg class="i" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-changes"/></svg><span>Changes</span></a>
+      <a href="#"><svg class="i" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-reviews"/></svg><span>Reviews</span><span class="count">2</span></a>
+      <a href="#"><svg class="i" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-session"/></svg><span>Session</span></a>
+      <a href="#" class="on" style="width:84px"><svg class="i" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-work"/></svg><span>Workspace ▾</span><span class="count">3</span></a>
+      <a href="#"><svg class="i" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-settings"/></svg><span>Settings</span></a>
+    </nav>
+    <span class="sp"></span><slot-r></slot-r>
+    <div style="position:absolute;top:56px;left:676px;width:200px;background:var(--surface-alt);border-radius:12px;padding:6px;box-shadow:0 18px 50px rgba(0,0,0,.55),0 0 0 1px var(--hairline);z-index:3">
+      <div style="display:flex;align-items:center;gap:10px;height:34px;padding:0 10px;border-radius:9px;background:var(--selected);color:var(--text)"><svg class="i" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-tabs"/></svg>Tabs<span style="margin-left:auto;color:var(--accent)">✓</span></div>
+      <div style="display:flex;align-items:center;gap:10px;height:34px;padding:0 10px;border-radius:9px;color:var(--text-secondary)"><svg class="i" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-office"/></svg>Office<span class="count" style="margin-left:auto">3</span></div>
+    </div>
+  </div><div class="body" style="height:150px">app content</div></div>
+</section>
+
+<section class="opt">
+  <h2>Option C · Office, way 2 — its own tile</h2>
+  <p>Office gets its own tile (a building icon) right after Workspace, with the working-agents number on it. One click instead of two; the Workspace ▾ goes away.</p>
+  <div class="win"><div class="topbar tall">
+    <span class="brand">JARVIS</span><span class="machine"><span class="d"></span>This Mac ▾</span>
+    <nav class="navC" aria-label="Main">
+      <a href="#"><svg class="i" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-dash"/></svg><span>Dashboard</span></a>
+      <a href="#"><svg class="i" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-people"/></svg><span>People</span></a>
+      <a href="#"><svg class="i" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-changes"/></svg><span>Changes</span></a>
+      <a href="#"><svg class="i" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-reviews"/></svg><span>Reviews</span><span class="count">2</span></a>
+      <a href="#"><svg class="i" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-session"/></svg><span>Session</span></a>
+      <a href="#"><svg class="i" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-work"/></svg><span>Workspace</span></a>
+      <a href="#" class="on"><svg class="i" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-office"/></svg><span>Office</span><span class="count">3</span></a>
+      <a href="#"><svg class="i" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-settings"/></svg><span>Settings</span></a>
+    </nav>
+    <span class="sp"></span><slot-r></slot-r>
+  </div><div class="body">app content</div></div>
+</section>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <symbol id="i-office" viewBox="0 0 24 24"><path d="M4 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16"/><path d="M16 9h2a2 2 0 0 1 2 2v10M2 21h20M8 7h4M8 11h4M8 15h4"/></symbol>
+  <symbol id="i-tabs" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="15" rx="2"/><path d="M3 9h18M8 5v4M13 5v4"/></symbol>
+</defs></svg>
+
+<script>
+const tpl=document.getElementById("right");
+document.querySelectorAll("slot-r").forEach(s=>s.replaceWith(tpl.content.cloneNode(true)));
+</script>
+</body>
+</html>

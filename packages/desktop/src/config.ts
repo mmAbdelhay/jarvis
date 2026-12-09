@@ -27,6 +27,7 @@ import type {
 import { DB_GATE_ENGINES, isChatDriver } from "@jarvis/platform";
 import { PERSONAL_PROJECT } from "./personal.js";
 import { isAwakeMode } from "./keep-awake.js";
+import { COLLAB_NETWORKS, type CollabNetwork } from "./core/collab-relays.js";
 import {
   isTerminalFontSize,
   TERMINAL_FONT_SIZE_MAX,
@@ -289,6 +290,38 @@ export type JarvisConfig = {
   remote: RemoteConfig;
   /** The `daemon:` section — see DaemonConfig. */
   daemon: DaemonConfig;
+  /** The `collab:` section: the GitHub OAuth app's client id for device-flow
+   *  sign-in (public by design; there is no client secret). Absent means
+   *  collaboration is "unconfigured". */
+  collab?: {
+    githubClientId?: string;
+    githubApiBase?: string;
+    githubLoginBase?: string;
+    /** How this Jarvis is reached: the home relay is `relayUrl` (cloudflare), the embedded
+     *  Tailscale relay (tailscale) or `rendezvousUrl` (custom). Absent: `rendezvousUrl` if set.
+     *  Any other text is kept and reported as an invalid setting, never a startup error. */
+    network?: CollabNetwork | (string & {});
+    /** The Cloudflare relay URL setup wrote. Like rendezvousUrl, kept even when it is not a relay
+     *  URL, so the status can say so (collab-relays.ts resolveHomeRelay). */
+    relayUrl?: string;
+    /** ws:// or wss:// signaling relay for PeerLink (http(s) in the file is converted). */
+    rendezvousUrl?: string;
+    /** The embedded Tailscale relay's port; absent means 8787. Out of range: reported invalid. */
+    tailscalePort?: number;
+    /** Test-only (SECURITY.md): gather WebRTC candidates on 127.0.0.1 only. */
+    iceLoopbackOnly?: boolean;
+    /** Opt in to installing the room guard into the default ~/.claude (global hooks). */
+    allowGuardInDefaultClaudeDir?: boolean;
+    /** "Let people find me on GitHub" (beta 2): publish a signed card in a public gist and accept
+     *  connect requests from followers and people followed. Default off. */
+    discoverable?: boolean;
+    /** The user's own GIPHY API key for the chat's GIF picker (beta 2). Absent: no GIF search. */
+    giphyKey?: string;
+    /** "Show message previews in notifications" (beta 5). Absent: on; only `false` is stored. */
+    messagePreviews?: false;
+    /** "Notification sounds" (beta 5): the message sound. Absent: on; only `false` is stored. */
+    notificationSounds?: false;
+  };
   /** The `reviews:` section (PR comments into terminal sessions). Always
    *  set by parseConfig; optional only because Settings drafts from an
    *  older renderer reach toRawConfig without it. */
@@ -458,9 +491,149 @@ export function parseConfig(raw: unknown): JarvisConfig {
     sessions,
     remote,
     daemon,
+    ...parseCollab(root["collab"]),
     reviews: parseReviews(root["reviews"]),
     awake: parseAwake(root["awake"]),
     sessionsDbPath: defaultSessionsDbPath(),
+  };
+}
+
+function httpUrl(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  try {
+    const url = new URL(value.trim());
+    return url.protocol === "http:" || url.protocol === "https:"
+      ? value.trim().replace(/\/+$/, "")
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** ws(s):// as is; http(s):// becomes ws(s)://. An empty path or "/" becomes the relay's mailbox
+ *  path "/v1/mailbox". Any other non-empty string is kept as written: it is never silently
+ *  dropped, the status reports it as not a relay URL. A non-string is ignored. */
+export function rendezvousWsUrl(raw: unknown): string | undefined {
+  if (typeof raw !== "string" || raw.trim() === "") return undefined;
+  let u: URL;
+  try {
+    u = new URL(raw.trim());
+  } catch {
+    return raw.trim();
+  }
+  if (u.protocol === "http:") u.protocol = "ws:";
+  else if (u.protocol === "https:") u.protocol = "wss:";
+  if (u.protocol !== "ws:" && u.protocol !== "wss:") return raw.trim();
+  if (u.pathname === "" || u.pathname === "/") u.pathname = "/v1/mailbox";
+  return u.toString();
+}
+
+/** The connection method, soft: a bad value must not stop Jarvis from starting. A known one in
+ *  any case is canonical; any other text is kept as written and the home relay resolves to
+ *  issue "invalid" (collab-relays.ts resolveHomeRelay). */
+function parseCollabNetwork(raw: unknown): CollabNetwork | (string & {}) | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  const text = String(raw).trim();
+  if (text === "") return undefined;
+  return COLLAB_NETWORKS.find((n) => n === text.toLowerCase()) ?? text;
+}
+
+/** Any number is kept (one outside 1..65535 resolves to issue "invalid" in tailscale mode); a
+ *  value that is not a number is ignored. */
+function parseTailscalePort(raw: unknown): number | undefined {
+  return typeof raw === "number" && Number.isFinite(raw) ? raw : undefined;
+}
+
+/** The GitHub OAuth app Jarvis signs in with when `collab.githubClientId` is absent (that key
+ *  still overrides it). A client id is public by design: the device flow has no secret. Typed as
+ *  possibly undefined so a build without a built-in app keeps working (sign-in then needs
+ *  `collab.githubClientId`). */
+export const DEFAULT_GITHUB_CLIENT_ID: string | undefined = "Ov23liFmPSuKZKRTes6P";
+
+/** The client id sign-in uses: jarvis.yaml's own app, else the built-in one. */
+export function collabGithubClientId(
+  collab: JarvisConfig["collab"],
+  opts: { builtIn: string | undefined } = { builtIn: DEFAULT_GITHUB_CLIENT_ID },
+): string | undefined {
+  return collab?.githubClientId ?? opts.builtIn;
+}
+
+/** The `collab:` section as parseConfig reads it; undefined when it says nothing. */
+export function parseCollabSection(raw: unknown): JarvisConfig["collab"] {
+  return parseCollab(raw).collab;
+}
+
+function parseCollab(raw: unknown): {
+  collab?: {
+    githubClientId?: string;
+    allowGuardInDefaultClaudeDir?: boolean;
+    discoverable?: boolean;
+    githubApiBase?: string;
+    githubLoginBase?: string;
+    rendezvousUrl?: string;
+    iceLoopbackOnly?: boolean;
+    network?: CollabNetwork | (string & {});
+    relayUrl?: string;
+    tailscalePort?: number;
+    giphyKey?: string;
+    messagePreviews?: false;
+    notificationSounds?: false;
+  };
+} {
+  if (typeof raw !== "object" || raw === null) return {};
+  const section = raw as Record<string, unknown>;
+  const rawId = section["githubClientId"];
+  const id = typeof rawId === "string" && rawId.trim() !== "" ? rawId.trim() : undefined;
+  const allowGuard = section["allowGuardInDefaultClaudeDir"] === true;
+  const discoverable = section["discoverable"] === true;
+  const network = parseCollabNetwork(section["network"]);
+  const relayUrl = rendezvousWsUrl(section["relayUrl"]);
+  const rendezvous = rendezvousWsUrl(section["rendezvousUrl"]);
+  const tailscalePort = parseTailscalePort(section["tailscalePort"]);
+  const rawGiphy = section["giphyKey"];
+  const giphyKey =
+    typeof rawGiphy === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(rawGiphy.trim())
+      ? rawGiphy.trim()
+      : undefined;
+  // The connection settings alone keep the section (setup writes them; the client id may be
+  // built in rather than in the file).
+  const connection =
+    network !== undefined ||
+    relayUrl !== undefined ||
+    rendezvous !== undefined ||
+    tailscalePort !== undefined;
+  const noPreviews = section["messagePreviews"] === false;
+  const noSounds = section["notificationSounds"] === false;
+  if (
+    id === undefined &&
+    !allowGuard &&
+    !discoverable &&
+    !connection &&
+    giphyKey === undefined &&
+    !noPreviews &&
+    !noSounds
+  ) {
+    return {};
+  }
+  // The bases exist for tests (see SECURITY.md); an invalid one is ignored.
+  const api = httpUrl(section["githubApiBase"]);
+  const login = httpUrl(section["githubLoginBase"]);
+  return {
+    collab: {
+      ...(id === undefined ? {} : { githubClientId: id }),
+      ...(allowGuard ? { allowGuardInDefaultClaudeDir: true } : {}),
+      ...(discoverable ? { discoverable: true } : {}),
+      ...(giphyKey === undefined ? {} : { giphyKey }),
+      ...(noPreviews ? { messagePreviews: false as const } : {}),
+      ...(noSounds ? { notificationSounds: false as const } : {}),
+      ...(network === undefined ? {} : { network }),
+      ...(relayUrl === undefined ? {} : { relayUrl }),
+      ...(rendezvous === undefined ? {} : { rendezvousUrl: rendezvous }),
+      ...(tailscalePort === undefined ? {} : { tailscalePort }),
+      ...(section["iceLoopbackOnly"] === true ? { iceLoopbackOnly: true } : {}),
+      ...(api === undefined ? {} : { githubApiBase: api }),
+      ...(login === undefined ? {} : { githubLoginBase: login }),
+    },
   };
 }
 

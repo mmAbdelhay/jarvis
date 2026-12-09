@@ -55,6 +55,7 @@ function fakeCore() {
   const lifecycle: string[] = [];
 
   const core: Core = {
+    tailscaleRelay: {} as never,
     firstRun: true,
     hostConfig: () => ({ ...config }),
     dispatch: table as DispatchTable,
@@ -171,7 +172,7 @@ describe("inProcessCoreClient: pushes", () => {
     tabs.onChange((state) => core.broadcast.send("workspace:update", state));
 
     core.broadcast.send("voice:listening", true);
-    core.broadcast.local("setup:output", "installing");
+    core.broadcast.local("setup:output", { id: "ffmpeg", chunk: "installing" });
     tabs.openTerminal("acme");
     core.broadcast.send("voice:listening", false);
 

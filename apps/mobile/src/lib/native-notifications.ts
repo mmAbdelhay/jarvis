@@ -74,6 +74,12 @@ export type NativeModules = {
   Platform: PlatformModule;
 };
 
+/** The raw module, for connected-mode local notifications (local-notifications.ts): this file
+ *  is the one place `expo-notifications` is ever loaded from. */
+export function loadExpoNotifications(): unknown {
+  return require("expo-notifications");
+}
+
 function loadNativeModules(): NativeModules {
   return {
     Notifications: require("expo-notifications") as NotificationsModule,
@@ -190,7 +196,9 @@ export function buildNotificationsAdapter(getModules: () => NativeModules): Noti
         handleNotification: async () => ({
           shouldShowBanner: true,
           shouldShowList: true,
-          shouldPlaySound: false,
+          // Connected-mode notifications (local-notifications.ts) carry the channel's own
+          // sound; a quiet one sits on a low-importance channel that has none.
+          shouldPlaySound: true,
           shouldSetBadge: false,
         }),
       });

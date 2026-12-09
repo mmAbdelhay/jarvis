@@ -6,6 +6,7 @@ import {
   webContents as allWebContents,
   type Session,
 } from "electron";
+import { hostedKeyToForward, type HostKey } from "./hosted-keys.js";
 import {
   bridgeEvents,
   bridgePopupWindow,
@@ -60,6 +61,10 @@ const CAPTURE_MAX_WIDTH = 560;
 export type ElectronViewOptions = {
   /** Asked on every popup, so the setting is read where it is used. */
   allowPopups(): boolean;
+  /** The host OS (read at the edge, in main.ts). */
+  platform: NodeJS.Platform;
+  /** A key the focused view would swallow that the main renderer handles (Inbox, ringing call). */
+  onHostKey?(key: HostKey): void;
 };
 
 /** Sessions that already answer getDisplayMedia. A partition is shared by
@@ -169,6 +174,16 @@ export function createElectronViewFactory(
       ) {
         event.preventDefault();
         emit({ kind: "popoutClose" });
+        return;
+      }
+      const forwarded = hostedKeyToForward(
+        input,
+        { kind, visible: view.getVisible() },
+        options.platform,
+      );
+      if (forwarded !== undefined) {
+        event.preventDefault();
+        options.onHostKey?.(forwarded);
         return;
       }
       if (kind !== "web") return;

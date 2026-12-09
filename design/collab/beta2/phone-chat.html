@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Phone chat and calls — parity with the laptop</title>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Noto+Sans+Arabic:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{
+  --ground:#0b0d12;--surface:#10131b;--surface-alt:#151826;--surface-dim:#0e1119;--raised:#1a1e2c;
+  --hairline:#1f2433;--border:#23283a;--text:#f4f5f7;--text-secondary:#c9d0e0;--text-muted:#9aa1b2;--text-dim:#7c8598;
+  --accent:#5ca3ff;--accent-quiet:#14203a;--accent-text:#8cbeff;--mine:#1b2b47;--good:#3ecf8e;--warn:#f5b93f;--bad:#ff6b6b;--ooo:#b38cff;
+  --selected:#1e2433;--sans:"Manrope","Noto Sans Arabic",system-ui,sans-serif;--mono:"JetBrains Mono",ui-monospace,monospace;
+}
+*{box-sizing:border-box}
+body{margin:0;background:#05060a;color:var(--text);font-family:var(--sans);font-size:13px;-webkit-font-smoothing:antialiased;padding:28px}
+h1{font-size:20px;margin:0 0 4px}.lead{color:var(--text-muted);margin:0 0 24px;max-width:1100px;line-height:1.6}
+.grid{display:flex;gap:28px;flex-wrap:wrap;align-items:flex-start}
+.ph{width:340px}
+.cap{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--text-dim);font-weight:700;margin:0 0 8px}
+.scr{width:340px;height:720px;border-radius:34px;border:8px solid #1b1d24;background:var(--ground);overflow:hidden;position:relative;display:flex;flex-direction:column}
+.sb{height:26px;display:flex;justify-content:space-between;padding:6px 20px 0;font-size:11px;color:var(--text-secondary)}
+svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.hd{display:flex;align-items:center;gap:10px;padding:8px 12px 10px;border-bottom:1px solid var(--hairline)}
+.av{width:34px;height:34px;border-radius:50%;background:linear-gradient(140deg,#9a5a2e,#5a2f17);display:grid;place-items:center;font-weight:700;position:relative;flex:none}
+.av .st{position:absolute;right:-1px;bottom:-1px;width:11px;height:11px;border-radius:50%;background:var(--good);border:2px solid var(--ground)}
+.av.sm{width:24px;height:24px;font-size:10px}
+.nm{font-weight:700;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.sub{color:var(--text-muted);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hd .who{flex:1;min-width:0;line-height:1.25}
+.hd .back{width:32px;height:44px;display:grid;place-items:center;margin-left:-6px}
+.hb{width:40px;height:40px;border-radius:12px;display:grid;place-items:center;color:var(--text-secondary)}
+.hb:active{background:var(--selected)}
+.feed{flex:1;overflow:hidden;padding:10px 12px;display:flex;flex-direction:column;gap:4px}
+.day{align-self:center;font-size:10px;letter-spacing:.1em;color:var(--text-dim);font-weight:700;margin:4px 0}
+.ooo{background:#1d1630;color:#d7c4ff;border-radius:10px;padding:7px 10px;font-size:11.5px;margin-bottom:6px}
+.m{max-width:78%;padding:8px 11px;border-radius:16px;background:var(--surface-alt);line-height:1.45;font-size:13px;position:relative}
+.m.me{align-self:flex-end;background:var(--mine);border-bottom-right-radius:5px}
+.m.them{border-bottom-left-radius:5px}
+.m code{font-family:var(--mono);font-size:11.5px;color:#ffd58a;background:rgba(255,255,255,.06);padding:0 4px;border-radius:4px}
+.m b{font-weight:700}
+.meta{font-size:10px;color:var(--text-dim);font-family:var(--mono);margin:1px 4px 6px}
+.meta.r{align-self:flex-end}
+.rx{display:flex;gap:4px;margin:-2px 0 2px}
+.rx span{font-size:11px;background:var(--surface-alt);border-radius:10px;padding:2px 7px;box-shadow:inset 0 0 0 1px var(--border)}
+.rx span.mine{box-shadow:inset 0 0 0 1px #2b4a7a;background:var(--accent-quiet)}
+.thr{font-size:11.5px;color:var(--accent-text);font-weight:700;margin:-2px 4px 6px;display:flex;align-items:center;gap:6px}
+.gif{width:150px;height:110px;border-radius:12px;background:linear-gradient(135deg,#6b4b2e,#2a1a10);position:relative}
+.gif i{position:absolute;left:6px;bottom:6px;font-style:normal;font-size:9px;font-weight:800;background:rgba(0,0,0,.55);padding:1px 5px;border-radius:4px}
+.vn{display:flex;align-items:center;gap:8px;width:200px}
+.vn .pl{width:28px;height:28px;border-radius:50%;background:var(--accent);color:#06121f;display:grid;place-items:center}
+.wave{flex:1;display:flex;gap:2px;align-items:center;height:22px}.wave i{width:2.5px;border-radius:2px;background:var(--text-muted)}
+.agent{align-self:flex-start;max-width:86%;border-radius:14px;padding:8px 11px;background:#122023;box-shadow:inset 0 0 0 1px #1f4a44}
+.agent .who{font-size:11px;font-weight:800;color:#7fe3cf;display:flex;gap:5px;align-items:center;margin-bottom:3px}
+.chip{align-self:flex-end;font-size:10.5px;color:var(--warn);margin:-2px 4px 6px}
+.typing{font-size:11px;color:var(--text-dim);padding:2px 4px}
+.cmp{border-top:1px solid var(--hairline);padding:8px 10px 10px;background:var(--surface-dim)}
+.inp{min-height:38px;border-radius:12px;background:var(--surface-alt);padding:9px 12px;color:var(--text-dim);box-shadow:inset 0 0 0 1px var(--border)}
+.tools{display:flex;align-items:center;gap:2px;margin-top:6px}
+.tb{width:34px;height:32px;border-radius:9px;display:grid;place-items:center;color:var(--text-secondary)}
+.tb.on{background:var(--selected);color:var(--text)}
+.send{margin-left:auto;height:34px;border-radius:10px;background:var(--accent);color:#06121f;display:flex;align-items:center;overflow:hidden}
+.send span{width:38px;height:34px;display:grid;place-items:center}.send span+span{width:24px;border-left:1px solid rgba(0,0,0,.2)}
+.fmt{display:flex;gap:2px;padding:0 0 6px}
+.kb{height:220px;background:#1b1d22;display:grid;grid-template-columns:repeat(10,1fr);gap:5px;padding:10px 6px}
+.kb i{background:#2d3038;border-radius:5px}
+.sheet{position:absolute;left:0;right:0;bottom:0;background:var(--raised);border-radius:18px 18px 0 0;padding:10px 12px 18px;box-shadow:0 -20px 40px rgba(0,0,0,.6)}
+.grab{width:40px;height:4px;border-radius:2px;background:#3a3f4f;margin:0 auto 12px}
+.emo{display:flex;justify-content:space-between;font-size:24px;padding:0 4px 12px;border-bottom:1px solid var(--hairline)}
+.emo span:last-child{font-size:16px;width:34px;height:34px;border-radius:50%;background:var(--surface-alt);display:grid;place-items:center;color:var(--text-muted)}
+.act{display:flex;align-items:center;gap:12px;padding:11px 4px;font-size:14px}
+.act.bad{color:var(--bad)}
+.dim{position:absolute;inset:0;background:rgba(0,0,0,.5)}
+.lifted{position:absolute;left:12px;right:60px;top:250px}
+.call{flex:1;position:relative;background:radial-gradient(ellipse at 50% 38%,#3a2a20,#0b0907 70%)}
+.person{position:absolute;left:50%;bottom:150px;transform:translateX(-50%);width:150px;height:170px;border-radius:75px 75px 0 0;background:linear-gradient(#c99872,#8a5e44)}
+.person:before{content:"";position:absolute;left:50%;top:-80px;transform:translateX(-50%);width:90px;height:100px;border-radius:50%;background:linear-gradient(#d9a982,#a0704f)}
+.self{position:absolute;right:12px;top:60px;width:92px;height:130px;border-radius:12px;background:linear-gradient(135deg,#7aa2d6,#1d2f4d);border:2px solid var(--good)}
+.hand{position:absolute;left:12px;top:60px;background:var(--warn);color:#1a1300;font-weight:800;border-radius:9px;padding:5px 9px;font-size:11.5px}
+.flo{position:absolute;font-size:26px}
+.capt{position:absolute;left:12px;right:12px;bottom:140px;background:rgba(5,6,10,.82);border-radius:10px;padding:7px 10px;font-size:12.5px;line-height:1.45}
+.capt b{color:var(--accent-text)}.capt div{color:var(--text-dim);font-size:11px;direction:rtl;text-align:right}
+.cbar{position:absolute;left:0;right:0;bottom:0;padding:12px 12px 22px;background:linear-gradient(transparent,rgba(0,0,0,.75))}
+.crow{display:flex;justify-content:space-around;margin-bottom:10px}
+.cb{width:46px;height:46px;border-radius:50%;background:rgba(255,255,255,.12);display:grid;place-items:center}
+.cb.on{background:var(--accent-quiet);color:var(--accent-text)}.cb.end{background:var(--bad)}
+.ctop{position:absolute;left:0;right:0;top:26px;display:flex;justify-content:space-between;padding:6px 14px;font-weight:700}
+.note{max-width:1100px;color:var(--text-muted);line-height:1.75;margin-top:26px}
+.note b{color:var(--text)}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute"><defs>
+<symbol id="back" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></symbol>
+<symbol id="ph" viewBox="0 0 24 24"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z"/></symbol>
+<symbol id="vid" viewBox="0 0 24 24"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="m16 10 5-3v10l-5-3"/></symbol>
+<symbol id="dots" viewBox="0 0 24 24"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></symbol>
+<symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+<symbol id="aa" viewBox="0 0 24 24"><path d="M4 18 8.5 6 13 18M5.7 14h5.6M15 18v-6.5a2.5 2.5 0 0 1 5 0V18M15 14.5h5"/></symbol>
+<symbol id="smile" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8.5 14.5a4.5 4.5 0 0 0 7 0M9 9.5h.01M15 9.5h.01"/></symbol>
+<symbol id="at" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8"/></symbol>
+<symbol id="mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></symbol>
+<symbol id="send" viewBox="0 0 24 24"><path d="M5 12h13M13 6l6 6-6 6"/></symbol>
+<symbol id="bot" viewBox="0 0 24 24"><rect x="4" y="8" width="16" height="11" rx="3"/><path d="M12 4v4M9 13h.01M15 13h.01"/></symbol>
+<symbol id="reply" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 6 6v4"/></symbol>
+<symbol id="pin" viewBox="0 0 24 24"><path d="M12 17v5M9 3h6l-1 6 4 4H6l4-4z"/></symbol>
+<symbol id="edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></symbol>
+<symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></symbol>
+<symbol id="trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></symbol>
+<symbol id="cam" viewBox="0 0 24 24"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="m16 10 5-3v10l-5-3"/></symbol>
+<symbol id="end" viewBox="0 0 24 24"><path d="M3 14.5c5-4.7 13-4.7 18 0l-2.3 2.6-3.4-1.4v-2.3a11 11 0 0 0-6.6 0v2.3l-3.4 1.4z"/></symbol>
+<symbol id="hand" viewBox="0 0 24 24"><path d="M8 13V5.5a1.5 1.5 0 0 1 3 0V11M11 10V4.5a1.5 1.5 0 0 1 3 0V11M14 10.5V6a1.5 1.5 0 0 1 3 0v8a7 7 0 0 1-7 7h-.5A6.5 6.5 0 0 1 4 16l-1.3-3.2a1.5 1.5 0 0 1 2.6-1.4L8 14"/></symbol>
+<symbol id="cc" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 10.5a2 2 0 1 0 0 3M16 10.5a2 2 0 1 0 0 3"/></symbol>
+<symbol id="bgi" viewBox="0 0 24 24"><circle cx="12" cy="9" r="3.5"/><path d="M5 20a7 7 0 0 1 14 0"/><path d="M3 3h4M17 3h4M3 3v4M21 3v4"/></symbol>
+<symbol id="flip" viewBox="0 0 24 24"><path d="M4 9a8 8 0 0 1 14-3l2 2M20 15a8 8 0 0 1-14 3l-2-2"/><path d="M20 4v4h-4M4 20v-4h4"/></symbol>
+</defs></svg>
+
+<h1>Phone chat and calls — same features as the laptop</h1>
+<p class="lead">Four phone screens. Everything the laptop chat and call can do, laid out for one hand: long-press a message for its actions, the toolbar under the message box, the keyboard pushing the chat up (never covering it).</p>
+
+<div class="grid">
+  <!-- 1 thread -->
+  <div class="ph"><div class="cap">1 · Chat</div>
+  <div class="scr">
+    <div class="sb"><span>12:07</span><span>100%</span></div>
+    <div class="hd"><span class="back"><svg><use href="#back"/></svg></span><div class="av">G<span class="st"></span></div>
+      <div class="who"><div class="nm">Mohamed Gaber</div><div class="sub">Available</div></div>
+      <span class="hb"><svg><use href="#ph"/></svg></span><span class="hb"><svg><use href="#vid"/></svg></span><span class="hb"><svg><use href="#dots"/></svg></span></div>
+    <div class="feed">
+      <div class="day">TODAY</div>
+      <div class="m them">Pushed the relay fix 🎉 can you check <code>peer-link.ts</code>?</div>
+      <div class="rx"><span class="mine">👍 2</span><span>❤️ 1</span></div>
+      <div class="thr"><div class="av sm">M</div>3 replies · last 11:42</div>
+      <div class="m them" style="padding:4px"><div class="gif"><i>GIF</i></div></div>
+      <div class="meta">11:30</div>
+      <div class="m me"><b>Looks good.</b> keep UDP TURN on <code>3478</code></div>
+      <div class="m me"><div class="vn"><span class="pl">▶</span><span class="wave"><i style="height:8px"></i><i style="height:16px"></i><i style="height:11px"></i><i style="height:20px"></i><i style="height:9px"></i><i style="height:14px"></i><i style="height:18px"></i><i style="height:7px"></i><i style="height:12px"></i><i style="height:16px"></i></span><span style="font-family:var(--mono);font-size:10.5px">0:14</span></div></div>
+      <div class="meta r">✓✓ Read · 11:44</div>
+      <div class="m me"><span style="color:var(--accent-text)">@gaber-agent</span> what does the 45 s timeout cover?</div>
+      <div class="chip">→ Gaber's agent · waiting for approval</div>
+      <div class="agent"><div class="who"><svg style="width:13px;height:13px"><use href="#bot"/></svg>Gaber's agent</div>The connect timeout covers ICE gathering plus the DTLS handshake…</div>
+      <div class="typing">Gaber is typing…</div>
+    </div>
+    <div class="cmp">
+      <div class="inp">Message Mohamed Gaber</div>
+      <div class="tools"><span class="tb"><svg><use href="#plus"/></svg></span><span class="tb"><svg><use href="#aa"/></svg></span><span class="tb"><svg><use href="#smile"/></svg></span><span class="tb" style="font-size:10px;font-weight:800">GIF</span><span class="tb"><svg><use href="#at"/></svg></span><span class="tb"><svg><use href="#mic"/></svg></span>
+        <span class="send"><span><svg><use href="#send"/></svg></span><span>▾</span></span></div>
+    </div>
+  </div></div>
+
+  <!-- 1b header menu -->
+  <div class="ph"><div class="cap">1b · Header: tap ⋯ / tap the name</div>
+  <div class="scr">
+    <div class="sb"><span>12:07</span><span>100%</span></div>
+    <div class="hd"><span class="back"><svg><use href="#back"/></svg></span><div class="av">G<span class="st"></span></div><div class="who"><div class="nm">Mohamed Gaber</div><div class="sub">Available</div></div><span class="hb"><svg><use href="#ph"/></svg></span><span class="hb"><svg><use href="#vid"/></svg></span><span class="hb" style="background:var(--selected);color:var(--text)"><svg><use href="#dots"/></svg></span></div>
+    <div style="position:absolute;right:12px;top:86px;width:230px;background:var(--raised);border-radius:14px;padding:6px;box-shadow:0 18px 40px rgba(0,0,0,.55),inset 0 0 0 1px var(--border)">
+      <div class="act" style="padding:10px"><svg><use href="#bot"/></svg>Request to his agent</div>
+      <div class="act" style="padding:10px"><svg><use href="#pin"/></svg>Pinned messages</div>
+      <div class="act" style="padding:10px">🔍&nbsp; Search in chat</div>
+      <div class="act" style="padding:10px">👤&nbsp; View profile</div>
+      <div class="act" style="padding:10px">🔕&nbsp; Mute</div>
+    </div>
+    <div style="position:absolute;left:16px;right:16px;top:380px;color:var(--text-muted);font-size:12px;line-height:1.6">Name and status always one line (long names end with …). The status line shows the custom status text when set, e.g. "🏝 Out of office until Sun", or "typing…" in blue. The green dot lives only on the photo. Tapping the name opens his profile.</div>
+  </div></div>
+
+  <!-- 2 keyboard + formatting -->
+  <div class="ph"><div class="cap">2 · Typing: chat moves up, format bar</div>
+  <div class="scr">
+    <div class="sb"><span>12:07</span><span>100%</span></div>
+    <div class="hd"><span class="back"><svg><use href="#back"/></svg></span><div class="av">G<span class="st"></span></div><div class="who"><div class="nm">Mohamed Gaber</div><div class="sub" style="color:var(--accent-text)">typing…</div></div><span class="hb"><svg><use href="#ph"/></svg></span><span class="hb"><svg><use href="#vid"/></svg></span><span class="hb"><svg><use href="#dots"/></svg></span></div>
+    <div class="feed" style="justify-content:flex-end">
+      <div class="m me"><span style="color:var(--accent-text)">@gaber-agent</span> what does the 45 s timeout cover?</div>
+      <div class="agent"><div class="who"><svg style="width:13px;height:13px"><use href="#bot"/></svg>Gaber's agent</div>ICE gathering plus the DTLS handshake.</div>
+      <div class="meta">11:46</div>
+    </div>
+    <div class="cmp">
+      <div class="fmt"><span class="tb on"><b>B</b></span><span class="tb"><i>I</i></span><span class="tb"><u>U</u></span><span class="tb"><s>S</s></span><span class="tb">🔗</span><span class="tb">•</span><span class="tb">1.</span><span class="tb">❝</span><span class="tb" style="font-family:var(--mono);font-size:11px">&lt;/&gt;</span></div>
+      <div class="inp" style="color:var(--text)"><b>Thanks</b> — merging after lunch|</div>
+      <div class="tools"><span class="tb"><svg><use href="#plus"/></svg></span><span class="tb on"><svg><use href="#aa"/></svg></span><span class="tb"><svg><use href="#smile"/></svg></span><span class="tb" style="font-size:10px;font-weight:800">GIF</span><span class="tb"><svg><use href="#at"/></svg></span><span class="tb"><svg><use href="#mic"/></svg></span><span class="send"><span><svg><use href="#send"/></svg></span><span>▾</span></span></div>
+    </div>
+    <div class="kb"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+  </div></div>
+
+  <!-- 3 long-press -->
+  <div class="ph"><div class="cap">3 · Long-press a message</div>
+  <div class="scr">
+    <div class="sb"><span>12:07</span><span>100%</span></div>
+    <div class="hd"><span class="back"><svg><use href="#back"/></svg></span><div class="av">G<span class="st"></span></div><div class="who"><div class="nm">Mohamed Gaber</div><div class="sub">Available</div></div><span class="hb"><svg><use href="#ph"/></svg></span><span class="hb"><svg><use href="#vid"/></svg></span><span class="hb"><svg><use href="#dots"/></svg></span></div>
+    <div class="feed"></div>
+    <div class="dim"></div>
+    <div class="lifted"><div class="m them" style="max-width:100%">Pushed the relay fix 🎉 can you check <code>peer-link.ts</code>?</div></div>
+    <div class="sheet"><div class="grab"></div>
+      <div class="emo"><span>👍</span><span>❤️</span><span>😂</span><span>😮</span><span>👏</span><span>🎉</span><span>＋</span></div>
+      <div class="act"><svg><use href="#reply"/></svg>Reply in thread</div>
+      <div class="act"><svg><use href="#bot"/></svg>Ask my agent about this</div>
+      <div class="act"><svg><use href="#pin"/></svg>Pin to conversation</div>
+      <div class="act"><svg><use href="#copy"/></svg>Copy text</div>
+      <div class="act"><svg><use href="#edit"/></svg>Edit <span style="color:var(--text-dim);font-size:11px;margin-left:auto">your messages</span></div>
+      <div class="act bad"><svg><use href="#trash"/></svg>Delete <span style="color:var(--text-dim);font-size:11px;margin-left:auto">your messages</span></div>
+    </div>
+  </div></div>
+
+  <!-- 4 call -->
+  <div class="ph"><div class="cap">4 · Call with the extras</div>
+  <div class="scr">
+    <div class="sb"><span>12:07</span><span>100%</span></div>
+    <div class="call">
+      <div class="ctop"><span>Mohamed Gaber · 12:41</span><span style="color:var(--text-muted)">⧉</span></div>
+      <div class="person"></div>
+      <div class="self"></div>
+      <div class="hand">✋ Gaber raised his hand</div>
+      <span class="flo" style="left:120px;top:250px">👍</span><span class="flo" style="left:170px;top:210px">😂</span>
+      <div class="capt"><b>Gaber</b> The reconnect works after the fix.<div>الـ reconnect شغال بعد الفيكس.</div></div>
+      <div class="cbar">
+        <div class="crow"><span class="cb"><svg><use href="#smile"/></svg></span><span class="cb"><svg><use href="#hand"/></svg></span><span class="cb on"><svg><use href="#cc"/></svg></span><span class="cb on"><svg><use href="#bgi"/></svg></span><span class="cb"><svg><use href="#flip"/></svg></span></div>
+        <div class="crow"><span class="cb"><svg><use href="#mic"/></svg></span><span class="cb"><svg><use href="#cam"/></svg></span><span class="cb end"><svg><use href="#end"/></svg></span></div>
+      </div>
+    </div>
+  </div></div>
+</div>
+
+<div class="note">
+<b>Chat (1):</b> header with name, photo and status (and the out-of-office banner when set) · the Request robot · call and video. Bubbles mine right / theirs left; formatting, code, links, @mentions; reactions under the bubble (tap to add yours); "3 replies" opens the thread as a full screen; GIFs, images, voice notes with a play bar, video clips; read receipts; pinned messages bar at the top when there are any; typing line; search from the ⋯ menu. @someone-agent works like on the laptop and the agent's answer arrives as a "Gaber's agent" message.<br>
+<b>Composer (1–2):</b> ＋ (photo, file, video clip, Request), Aa opens the format bar above the box, emoji and GIF pickers as bottom sheets, @ mention list, hold 🎤 to record a voice note (slide left to cancel), send ▾ for "send later" with the same Jarvis date picker. The keyboard pushes the chat up; the newest message always stays in view.<br>
+<b>Long-press (3):</b> quick reactions + full emoji, reply in thread, ask my agent, pin, copy, edit/delete for your own messages.<br>
+<b>Statuses:</b> tap your avatar on the People tab → the same status list as the laptop (incl. Out of office with message, end date and auto-reply).<br>
+<b>Calls (4):</b> reactions, raise hand, captions (on-device, same "I speak / Translate to" settings), background blur/scenes, flip camera, Android picture-in-picture when you leave the app.
+</div>
+</body>
+</html>

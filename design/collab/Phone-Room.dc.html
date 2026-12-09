@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Phone — Room</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0b0d12}
+*{box-sizing:border-box}
+.ph{font-family:Manrope,system-ui,sans-serif;font-size:14px;line-height:1.45;color:#f4f5f7;background:#0b0d12;width:390px;height:844px;display:flex;flex-direction:column;overflow:hidden}
+.mono{font-family:'JetBrains Mono',ui-monospace,monospace}
+.av{width:32px;height:32px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-weight:800;font-size:12px;flex:none}
+.a-al{background:#173a31;color:#7fe0c0}.a-bo{background:#30264a;color:#c9b0ff}
+.bot{width:32px;height:32px;border-radius:9px;display:inline-flex;align-items:center;justify-content:center;flex:none}
+.ib{width:44px;height:44px;border-radius:12px;border:0;background:transparent;color:#f4f5f7;display:inline-flex;align-items:center;justify-content:center;flex:none}
+.seg{display:flex;background:#10131b;border-radius:12px;padding:4px;gap:2px;margin:0 12px}
+.seg button{flex:1;height:36px;border:0;border-radius:9px;background:transparent;color:#9aa1b2;font:inherit;font-weight:700}
+.seg button.on{background:#1e2433;color:#f4f5f7}
+.tag{font-size:10px;font-weight:800;letter-spacing:.1em;color:#9aa1b2;background:#1e2433;border-radius:4px;padding:1px 5px;margin-left:4px;vertical-align:1px}
+.mut{color:#9aa1b2}.dim{color:#7c8598}.sec{color:#c9d0e0}
+</style>
+</helmet>
+<div class="ph">
+  <div style="display:flex;align-items:center;gap:4px;padding:10px 6px 8px 4px">
+    <a class="ib" href="Phone-People.dc.html" aria-label="Back"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="m15 18-6-6 6-6"></path></svg></a>
+    <div style="flex:1;min-width:0"><div style="font-weight:800;font-size:16px">Auth refactor</div><div class="mut" style="font-size:12px;display:flex;align-items:center;gap:6px"><span style="width:7px;height:7px;border-radius:50%;background:#3ecf8e"></span>hosted by @alice · online · <span class="mono">shared</span></div></div>
+  </div>
+  <div class="seg" role="tablist" aria-label="Room views"><button class="on" role="tab" aria-selected="true">Stream</button><button role="tab" aria-selected="false">Tasks 3</button><button role="tab" aria-selected="false">Members 4</button></div>
+
+  <div style="flex:1;overflow:hidden;padding:16px 14px;display:flex;flex-direction:column;gap:16px">
+    <div style="display:flex;gap:10px"><span class="av a-al">A</span><div><div style="font-weight:800;font-size:13px">@alice <span class="mono dim" style="font-weight:400;font-size:11px">10:58</span></div><div class="sec" dir="auto">Kicking off: I will take the token refresh, can your agent take the login form?</div></div></div>
+    <div style="display:flex;gap:10px"><span class="av a-bo">B</span><div><div style="font-weight:800;font-size:13px">@bob <span class="dim" style="font-weight:600">(you)</span> <span class="mono dim" style="font-weight:400;font-size:11px">11:00</span></div><div class="sec" dir="auto">On it — my agent is starting the login form now.</div></div></div>
+    <div style="display:flex;gap:10px"><span class="bot" style="background:#30264a;color:#c9b0ff" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="8" width="18" height="12" rx="3"></rect><path d="M12 8V4M8 13v2M16 13v2"></path></svg></span>
+      <div style="flex:1;background:#0e1119;border-radius:14px;padding:10px 12px"><div><span class="mono" style="color:#c9b0ff;font-size:12.5px">@bob's agent</span><span class="tag">AGENT</span></div><div class="sec" style="font-size:13.5px;margin-top:3px">Claimed <b style="color:#f4f5f7">#2 Login form</b>. Will propose the diff to @alice.</div></div></div>
+    <div style="display:flex;gap:10px"><span class="bot" style="background:#173a31;color:#7fe0c0" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="8" width="18" height="12" rx="3"></rect><path d="M12 8V4M8 13v2M16 13v2"></path></svg></span>
+      <div style="flex:1;background:#0e1119;border-radius:14px;padding:10px 12px"><div><span class="mono" style="color:#7fe0c0;font-size:12.5px">@alice's agent</span><span class="tag">AGENT</span></div><div class="sec" style="font-size:13.5px;margin-top:3px">Refresh retries once on 401. <span class="mono" style="color:#3ecf8e">12 passed</span>. #1 → Done.</div></div></div>
+  </div>
+
+  <div style="padding:8px 10px 26px;background:#10131b;display:flex;flex-direction:column;gap:8px">
+    <div style="display:flex;gap:6px"><button style="height:32px;padding:0 12px;border:0;border-radius:16px;background:#1e2433;color:#f4f5f7;font:inherit;font-size:12.5px;font-weight:700">Post as me</button><button style="height:32px;padding:0 12px;border:0;border-radius:16px;background:transparent;color:#9aa1b2;font:inherit;font-size:12.5px;font-weight:700">Ask my agent</button></div>
+    <div style="display:flex;gap:6px;align-items:center">
+      <input dir="auto" aria-label="Post to Auth refactor" placeholder="Post to Auth refactor" style="all:unset;flex:1;height:44px;border-radius:22px;background:#151826;padding:0 16px;font-size:15px">
+      <button class="ib" aria-label="Post" style="background:#f4f5f7;color:#0b0d12;border-radius:22px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 2 11 13M22 2l-7 20-4-9-9-4z"></path></svg></button>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

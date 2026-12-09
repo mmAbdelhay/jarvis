@@ -60,7 +60,7 @@ const styles = StyleSheet.create({
   row: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 10,
+    gap: 8,
     paddingVertical: 12,
     paddingHorizontal: 14,
     borderRadius: theme.radius.card,
@@ -72,10 +72,10 @@ const styles = StyleSheet.create({
   // Spelled out rather than `flex: 0`: react-native-web turns that into
   // `flex: 0 1 0%`, a zero basis that left the name 0px tall on phone Home.
   nameStacked: { flexGrow: 0, flexShrink: 0, flexBasis: "auto" },
-  buttons: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  buttons: { flexDirection: "row", flexWrap: "wrap", gap: 8, rowGap: 8 },
   name: { flex: 1, minWidth: 0, ...theme.type.rowTitle, color: theme.colors.text },
   button: {
-    minHeight: 34,
+    minHeight: 48,
     justifyContent: "center",
     paddingHorizontal: 10,
     borderRadius: theme.radius.chip,

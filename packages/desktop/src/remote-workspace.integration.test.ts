@@ -249,6 +249,8 @@ describe("remote-workspace.integration: dispatch + policy + blob + api-executor 
       move: vi.fn(),
       navigate: vi.fn(),
       openDocker: vi.fn(),
+      openRoom: vi.fn(),
+      patchTerminal: vi.fn(),
       openApi: vi.fn(),
     };
 
@@ -274,6 +276,7 @@ describe("remote-workspace.integration: dispatch + policy + blob + api-executor 
         onOutput: () => () => {},
         onShellExit: () => () => {},
         log: () => "",
+        seed: () => {},
         snapshot: () => ({ text: "", end: 0 }),
         has: () => false,
         panes: () => [],
@@ -358,7 +361,11 @@ describe("remote-workspace.integration: dispatch + policy + blob + api-executor 
       sessionTranscript,
       sessionStore,
       sessionResume: resume,
-      uploads: { readJson: uploadStore.readJson },
+      uploads: {
+        readJson: uploadStore.readJson,
+        resolve: uploadStore.resolve,
+        release: uploadStore.release,
+      },
       language: "en",
     });
     const table = () => createDispatchTable(dispatchDeps);
@@ -417,6 +424,7 @@ describe("remote-workspace.integration: dispatch + policy + blob + api-executor 
       ["workspace:navigate", ["tab-terminal-1", "https://x"]],
       ["workspace:visible", [true]],
       ["docker:open", [PROJECT]],
+      ["room:open", [PROJECT]],
       ["dialog:readJson", ["/etc/passwd"]],
       ["dialog:pickFiles", []],
       ["api:saveSettings", [PROJECT, {}]],

@@ -1,4 +1,5 @@
-import { initSetup, openSetupIfNeeded } from "./setup.js";
+import { initSetup } from "./setup.js";
+import { initWelcome, openWelcomeOrSetup } from "./welcome.js";
 import { hostPlatform, keyLabel, setVoiceHotkeys } from "./keys.js";
 import type {
   ProviderStatus,
@@ -23,6 +24,7 @@ import {
   focusTerminalPane,
   initWorkspace,
   NEW_TAB_URL,
+  openRoom,
   openWorkspaceTab,
   refreshWorkspaceProjects,
   renderWorkspace,
@@ -40,12 +42,29 @@ import {
   renderPrayer,
   setPrayerSnapshot,
 } from "./prayer.js";
+import { browserCallAudio } from "./call-audio.js";
+import { setAvatarPhotoLoader } from "./collab-ui.js";
+import { type CallWindow, createCallWindow } from "./call-window.js";
+import { browserChatSound } from "./chat-sound.js";
+import { routeToSpeaker, withPreferredDevices } from "./call-devices.js";
+import { openCollabSettings, renderCollabSettings } from "./collab-settings.js";
+import { mountHostKeys } from "./host-key.js";
+import { mountCollabTopbar } from "./collab-topbar.js";
+import { mountAccountMenu } from "./account-menu.js";
+import { initStatusStore } from "./status-ui.js";
+import { mountAddPerson } from "./add-person.js";
+import { type Inbox, mountInbox, wireInboxChord } from "./inbox-view.js";
+import { mountPeopleView } from "./people-view.js";
+import { onRoomSummary, roomCount, roomSummary } from "./room-summary.js";
+import { installRoomView, mountRoomView } from "./room-view.js";
+import { installCoeditStrip, mountCoeditStrip } from "./coedit-strip.js";
 import { initRemoteStatus } from "./remote-status.js";
 import { initKeepAwake } from "./keep-awake.js";
 import { initScreenshotButton } from "./screenshot-button.js";
 import { initMachineSwitcher } from "./machine-switcher.js";
 import { initBattery, topbarDate } from "./topbar-status.js";
-import { initTopbarFit } from "./topbar-fit.js";
+import { initStatusbar, initTopbar } from "./statusbar.js";
+import { onAgentProgress, progressForSession, refreshAgentProgress } from "./agent-progress.js";
 import { initWorkspaceMenu } from "./workspace-menu.js";
 import { initOffice, type Office } from "./office-view.js";
 import type { OfficeTarget } from "./office-model.js";
@@ -67,6 +86,7 @@ import { renderSessionsChart } from "./usage-charts.js";
 import { promptBlock, refreshPrompts } from "./session-prompts.js";
 import { sessionToAutoOpen } from "./session-auto-open.js";
 import { threadPaths } from "./link-layout.js";
+import { confirmButton } from "./turn-confirm.js";
 import {
   appendSessionOutput,
   claimVoice,
@@ -136,6 +156,7 @@ type ProjectNode = {
   el: HTMLElement;
   count: HTMLElement;
   status: HTMLElement;
+  room: HTMLButtonElement;
 };
 const projectNodes = new Map<string, ProjectNode>();
 
@@ -239,6 +260,7 @@ function presenceText(
   };
 }
 
+let calls: CallWindow | undefined;
 let listening = false;
 let speaking = false;
 let thinking = false;
@@ -389,14 +411,17 @@ window.jarvis.onVoiceHotkeys?.((hotkeys) => {
   setVoiceHotkeys(hotkeys);
   labelShortcuts();
   renderPresence();
+  window.dispatchEvent(new Event("jarvis:voice-hotkeys"));
 });
 
-// The first-run prerequisites screen. Opens on a first run, and on any launch
-// where the required agent CLI is missing — an app with no agent has nothing
-// to offer, and finding that out one failed session at a time is the
-// experience this replaces. See renderer/setup.ts.
+// What a launch opens. A first run opens the welcome wizard; a later launch
+// where the required agent CLI is missing opens the prerequisites screen — an
+// app with no agent has nothing to offer, and finding that out one failed
+// session at a time is the experience that screen replaces. See
+// renderer/welcome.ts (openWelcomeOrSetup) and renderer/setup.ts.
 initSetup(window.jarvis);
-void openSetupIfNeeded(window.jarvis, window.jarvis.firstRun).catch(() => undefined);
+initWelcome(window.jarvis);
+void openWelcomeOrSetup(window.jarvis, window.jarvis.firstRun).catch(() => undefined);
 applyStaticChrome();
 wireComposer();
 wireMicButton();
@@ -447,6 +472,9 @@ function reportViewing(): void {
 }
 
 function wireNav(): void {
+  // Contacts' GitHub photos on every avatar: main fetches them (collab-avatar.ts) as data: URLs.
+  if (typeof window.jarvis?.collabAvatarFor === "function")
+    setAvatarPhotoLoader((login) => window.jarvis.collabAvatarFor({ login }));
   // Leaving the Session view hands speech back to the brain: while a
   // session's terminal is open, ⌥Space types into that agent, and once it
   // is not, speaking is addressed to Jarvis again.
@@ -454,6 +482,120 @@ function wireNav(): void {
     showView("dashboard");
     releaseVoice();
   });
+  document.getElementById("nav-people")?.addEventListener("click", () => {
+    releaseVoice();
+    showView("people");
+  });
+  // The Inbox sheet and the Add person dialog are mounted once each (their on* pushes cannot be
+  // unsubscribed); the bell, the People view and the chord only open and close them.
+  let inbox: Inbox | undefined;
+  const openInbox = (): void => {
+    releaseVoice();
+    inbox?.open();
+  };
+  let addPerson: ReturnType<typeof mountAddPerson> | undefined;
+  let people: ReturnType<typeof mountPeopleView> | undefined;
+  if (window.jarvis !== undefined) {
+    try {
+      inbox = mountInbox(window.jarvis, {
+        // A missed call's Call back / Video: the call window (created later, looked up now).
+        startCall: (logins, kind) => {
+          void calls?.start(logins, kind).catch(() => undefined);
+        },
+        // Its Message: the 1:1 conversation in People.
+        openChat: (login, draft) => {
+          showView("people");
+          people?.openDirect(login, draft);
+        },
+      });
+    } catch (error) {
+      console.error(`inbox did not initialise: ${String(error)}`);
+    }
+    // The Room tab's view: mounted once, shown and hidden by the Workspace (see room-view.ts).
+    const roomRoot = document.getElementById("workspace-room");
+    if (roomRoot !== null) {
+      try {
+        installRoomView(mountRoomView(roomRoot, window.jarvis));
+      } catch (error) {
+        console.error(`room view did not initialise: ${String(error)}`);
+      }
+    }
+    // The Editor tab's live-session strip: mounted once, shown by the Workspace (coedit-strip.ts).
+    const stripRoot = document.getElementById("coedit-strip");
+    if (stripRoot !== null) {
+      try {
+        installCoeditStrip(mountCoeditStrip(stripRoot, window.jarvis, reportWorkspaceBounds));
+      } catch (error) {
+        console.error(`coedit strip did not initialise: ${String(error)}`);
+      }
+    }
+    try {
+      addPerson = mountAddPerson(window.jarvis, {
+        // From GitHub → Message: the People view, on that contact's conversation.
+        onMessage: (login) => {
+          showView("people");
+          people?.openDirect(login);
+        },
+      });
+    } catch (error) {
+      console.error(`add person did not initialise: ${String(error)}`);
+    }
+    try {
+      // Presence statuses: one store every collab view reads (status-ui.ts).
+      initStatusStore(window.jarvis);
+    } catch (error) {
+      console.error(`statuses did not initialise: ${String(error)}`);
+    }
+    try {
+      mountCollabTopbar(window.jarvis, { onInbox: () => inbox?.toggle() });
+    } catch (error) {
+      console.error(`collab top bar did not initialise: ${String(error)}`);
+    }
+    try {
+      mountAccountMenu(window.jarvis, {
+        onAddPerson: () => {
+          releaseVoice();
+          addPerson?.open();
+        },
+        // Settings, then its Collaboration section (the nav link's own click shows it).
+        onOpenSettings: () => {
+          document.getElementById("nav-settings")?.click();
+          document.getElementById("settings-nav-collab")?.click();
+        },
+      });
+    } catch (error) {
+      console.error(`account menu did not initialise: ${String(error)}`);
+    }
+    if (inbox !== undefined) wireInboxChord(inbox, hostPlatform);
+    try {
+      mountHostKeys(window.jarvis);
+    } catch (error) {
+      console.error(`host keys did not initialise: ${String(error)}`);
+    }
+    document
+      .getElementById("inbox-button")
+      ?.setAttribute("title", keyLabel("inbox", hostPlatform()));
+    // The People view: mounted once, hidden by the route, never remounted (on* pushes stay).
+    const peopleRoot = document.getElementById("people-root");
+    if (peopleRoot !== null) {
+      try {
+        people = mountPeopleView(peopleRoot, window.jarvis, {
+          // The empty state's two buttons pass nothing; the "+" opens on the invite side.
+          onAddPerson: (focus) => addPerson?.open(focus),
+          onOpenInbox: openInbox,
+          // The call window is created later (wireNav); looked up when the button is pressed.
+          startCall: (logins, kind) => calls?.start(logins, kind) ?? Promise.resolve(),
+          onOpenRoom: (project) => {
+            void openRoom(project);
+            showView("workspace");
+          },
+          onOpenCollabSettings: openCollabSettings,
+        });
+      } catch (error) {
+        console.error(`people view did not initialise: ${String(error)}`);
+      }
+    }
+  }
   document.getElementById("nav-changes")?.addEventListener("click", () => {
     releaseVoice();
     // With no session chosen yet, the most recently active one is the one
@@ -626,6 +768,53 @@ function wireNav(): void {
   } catch {
     // The topbar indicator's own markup is absent in this harness.
   }
+  // B2: the call toast and overlay live in their own root above everything.
+  try {
+    const callRoot = document.createElement("div");
+    callRoot.id = "call-root";
+    document.body.append(callRoot);
+    // …and the speaker picked there, for every audio and video element of a call.
+    routeToSpeaker(callRoot);
+    const audio = browserCallAudio();
+    calls = createCallWindow(callRoot, {
+      api: window.jarvis,
+      // The microphone and camera picked on the Calls page (call-devices.ts).
+      devices: withPreferredDevices(navigator.mediaDevices),
+      createPeer: (config) => new RTCPeerConnection(config),
+      host: window,
+      ...(audio !== undefined ? { audio } : {}),
+      route: { current: currentView, onChange: onViewChange },
+    });
+  } catch {
+    // No WebRTC or no call channels in a minimal test harness.
+  }
+  // Beta 5: native notifications are main's (desktop-alerts.ts); the window plays the message
+  // sound, opens what a click names, and answers a call from its notification's buttons.
+  try {
+    const chatSound = browserChatSound();
+    window.jarvis.onCollabAlert?.((alert) => {
+      if (alert.kind !== "message" || !alert.sound) return;
+      // Already looking at that conversation in a focused window: no sound.
+      if (document.hasFocus() && alert.conv !== undefined && people?.viewing() === alert.conv)
+        return;
+      chatSound.message();
+    });
+    window.jarvis.onChatOpen?.((target) => {
+      showView("people");
+      people?.open(target);
+    });
+    window.jarvis.onCallNotificationAction?.((a) => calls?.answer(a.call, a.action));
+    window.jarvis.onAppFocus?.((a) => calls?.appFocus(a.focused));
+  } catch {
+    // A minimal test harness without these pushes.
+  }
+  try {
+    const collabRoot = document.getElementById("settings-section-collab");
+    if (collabRoot !== null)
+      renderCollabSettings(collabRoot, window.jarvis, { openView: (name) => showView(name) });
+  } catch {
+    // The Collaboration section is absent from a minimal test harness.
+  }
   // Keep awake (Task 18): the topbar button. Absent markup is a no-op, and
   // a failed first read only waits for the first awake:changed push.
   void initKeepAwake(window.jarvis).catch(() => undefined);
@@ -647,7 +836,20 @@ function wireNav(): void {
     },
   }).catch(() => undefined);
   void initBattery(navigator as Parameters<typeof initBattery>[0]).catch(() => undefined);
-  initTopbarFit(document.querySelector<HTMLElement>(".topbar"));
+  initTopbar(document.querySelector<HTMLElement>(".topbar"));
+  initStatusbar(document.getElementById("statusbar"));
+  // An agent pane's to-do count moved: the running pill's tip says it (only
+  // the tip; the orbs are the sessions' and stay as they are).
+  onAgentProgress(() => renderPillTitle(latestSessions));
+  // Panes not on screen read their agents only when asked: hovering or
+  // focusing the pill asks, and redraws the tip from what is fresh now.
+  const runningPill = document.getElementById("running-pill");
+  for (const type of ["mouseenter", "focus"]) {
+    runningPill?.addEventListener(type, () => {
+      refreshAgentProgress();
+      renderPillTitle(latestSessions);
+    });
+  }
   initFontKeys();
 
   // Tabs shown in windows of their own: answer the host's request for a
@@ -810,14 +1012,29 @@ function renderRunningPill(sessions: Session[]): void {
     }),
   );
 
-  // The whole list, not just the three with orbs: the tooltip is where
-  // someone goes for the detail the pill is too small to carry.
+  renderPillTitle(sessions);
+}
+
+/** The running pill's tip alone: the whole list, not just the three with
+ *  orbs, since the tooltip is where someone goes for the detail the pill is
+ *  too small to carry — with each agent's to-do count when it is known. */
+function renderPillTitle(sessions: Session[]): void {
+  const pill = document.getElementById("running-pill");
+  if (pill === null) return;
+  const live = sessions.filter((session) => LIVE_STATES.has(session.state));
   // projectLabel, not core's sessionLabel: a renderer module may import
   // types from a workspace package but never a value — see format.ts.
   pill.title =
     live.length === 0
       ? "No sessions running"
-      : live.map((session) => `${projectLabel(session)} · ${session.agentId}`).join("\n");
+      : live
+          .map((session) => {
+            // How far through its to-do list, when its pane has told us.
+            const progress = progressForSession(session);
+            const line = `${projectLabel(session)} · ${session.agentId}`;
+            return progress === undefined ? line : `${line} · ${progress.done}/${progress.total}`;
+          })
+          .join("\n");
 }
 
 /**
@@ -991,6 +1208,10 @@ function layoutLinks(): void {
   });
 }
 
+onRoomSummary(() => {
+  for (const [project, node] of projectNodes) updateRoomChip(node, project);
+});
+
 /** A project's node: its name, status dot, per-project count badge, one
  *  status line, and the four places you would go next (board 0's PROJECTS
  *  card: Terminal / Editor / Browser / Docker). Built once per project and
@@ -1028,6 +1249,17 @@ function buildNode(project: string): ProjectNode {
   const count = document.createElement("span");
   count.className = "node__count mono";
   head.append(count);
+
+  // "Room · N": a way into the project's Room tab, shown only when the project has a room.
+  const room = document.createElement("button");
+  room.type = "button";
+  room.className = "node__room mono";
+  room.hidden = true;
+  room.addEventListener("click", () => {
+    void openRoom(project);
+    showView("workspace");
+  });
+  head.append(room);
   el.append(head);
 
   const status = document.createElement("div");
@@ -1052,10 +1284,23 @@ function buildNode(project: string): ProjectNode {
   }
   el.append(actions);
 
-  return { el, count, status };
+  return { el, count, status, room };
+}
+
+/** The "Room · N" chip: N is the unread count, else the message count, else no number. */
+function updateRoomChip(node: ProjectNode, project: string): void {
+  const rooms = roomSummary(project);
+  node.room.hidden = rooms === undefined;
+  if (rooms === undefined) return;
+  const n = roomCount(project);
+  const label = MESSAGES.roomUi(PRIMARY_LANGUAGE).room;
+  node.room.textContent = n > 0 ? `${label} · ${n}` : label;
+  node.room.setAttribute("aria-label", node.room.textContent);
+  node.room.title = MESSAGES.roomUi(PRIMARY_LANGUAGE).openRoomTip;
 }
 
 function updateNode(node: ProjectNode, project: string): void {
+  updateRoomChip(node, project);
   const status = projectStatus(project);
   node.el.className = `node ${status}`;
 
@@ -1487,6 +1732,9 @@ function renderTurn(turn: Turn): void {
   }
   text.textContent = turn.text;
   bubble.append(text);
+
+  const confirm = confirmButton(turn, (id, language) => window.jarvis.brainConfirm(id, language));
+  if (confirm !== undefined) bubble.append(confirm);
 
   const meta = [turn.agentId, turn.model].filter(Boolean).join(" › ");
   if (meta !== "") {

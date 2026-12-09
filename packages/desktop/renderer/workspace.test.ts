@@ -41,6 +41,9 @@ function harness(): Recorded[] {
       <div id="workspace-chat-menu" hidden></div>
       <button id="workspace-open-docker" title="Manage the project's containers"></button>
       <div id="workspace-docker" hidden></div>
+      <button id="workspace-open-room" title="Open the project's room"></button>
+      <span id="workspace-room-badge" hidden></span>
+      <div id="workspace-room" hidden></div>
       <button id="workspace-toggle-bookmarks"></button>
       <span id="workspace-tool-status"></span>
       <div id="workspace-browser">
@@ -192,6 +195,7 @@ function harness(): Recorded[] {
     openTerminal: recordOk("openTerminal"),
     openApiTab: recordOk("openApiTab"),
     openDockerTab: recordOk("openDockerTab"),
+    openRoomTab: recordOk("openRoomTab"),
     dockerNames: () => Promise.resolve({ ok: true, value: ["app"] }),
     dockerView: () =>
       Promise.resolve({
@@ -3299,6 +3303,56 @@ describe("open the API tab", () => {
     await flush();
 
     expect(calls).toContainEqual({ call: "openApiTab", args: ["acme"] });
+  });
+
+  it("opens a room tab for the selected project", async () => {
+    renderWorkspace({ tabs: [], activeTabId: undefined });
+
+    document.getElementById("workspace-open-room")?.click();
+    await flush();
+
+    expect(calls).toContainEqual({ call: "openRoomTab", args: ["acme"] });
+  });
+
+  it("activates the existing room tab instead of opening a second", async () => {
+    renderWorkspace({
+      tabs: [tab({ id: "tab-7", kind: "room", url: "" })],
+      activeTabId: "tab-7",
+    });
+
+    document.getElementById("workspace-open-room")?.click();
+    await flush();
+
+    expect(calls).toContainEqual({ call: "activateTab", args: ["tab-7"] });
+    expect(calls.some((entry) => entry.call === "openRoomTab")).toBe(false);
+  });
+
+  it("opens one when the existing room tab belongs to another project", async () => {
+    renderWorkspace({
+      tabs: [tab({ id: "tab-7", kind: "room", project: "storefront", url: "" })],
+      activeTabId: "tab-7",
+    });
+
+    document.getElementById("workspace-open-room")?.click();
+    await flush();
+
+    expect(calls).toContainEqual({ call: "openRoomTab", args: ["acme"] });
+  });
+
+  it("shows the room pane only for the active room tab of the selected project", async () => {
+    const pane = document.getElementById("workspace-room") as HTMLElement;
+    renderWorkspace({
+      tabs: [tab({ id: "tab-7", kind: "room", url: "" })],
+      activeTabId: "tab-7",
+    });
+    expect(pane.hidden).toBe(false);
+    expect(document.getElementById("workspace-page")?.hidden).toBe(true);
+
+    renderWorkspace({
+      tabs: [tab({ id: "tab-7", kind: "room", project: "storefront", url: "" })],
+      activeTabId: "tab-7",
+    });
+    expect(pane.hidden).toBe(true);
   });
 
   it("shows a localised failure in the shared status line", async () => {

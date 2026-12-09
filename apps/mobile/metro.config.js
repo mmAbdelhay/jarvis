@@ -6,6 +6,9 @@ const { vendoredWebAsset } = require("./scripts/web-export-paths.cjs");
 const projectRoot = __dirname;
 const repoRoot = path.resolve(projectRoot, "../..");
 
+// A release bundle must never ship a stale @jarvis/wire (see scripts/ensure-wire-dist.cjs).
+require("./scripts/ensure-wire-dist.cjs").ensureWireDist(repoRoot);
+
 const config = getDefaultConfig(projectRoot);
 
 // Monorepo: Metro must watch the whole workspace (so changes to

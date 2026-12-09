@@ -3639,6 +3639,21 @@ describe("createBridge: owner login (Phase 0)", () => {
     expect(closeDevice).toHaveBeenCalledWith(a.id);
   });
 
+  it("reports a device's unlocked connection and fires onDeviceLocked when it locks", async () => {
+    const onDeviceLocked = vi.fn();
+    const { h, bridge, a, b } = await twoDevices();
+    h.deps.onDeviceLocked = onDeviceLocked;
+    expect(bridge.hasUnlockedConnection(a.id)).toBe(false);
+    await login(a.handlers, a.socket);
+    expect(bridge.hasUnlockedConnection(a.id)).toBe(true);
+    expect(bridge.hasUnlockedConnection(b.id)).toBe(false);
+    a.handlers?.onText(reqFrame(11, "auth:logout"));
+    for (let i = 0; i < 5; i++) await flush();
+    expect(onDeviceLocked).toHaveBeenCalledWith(a.id);
+    expect(bridge.hasUnlockedConnection(a.id)).toBe(false);
+    expect(a.socket.closed).toBeUndefined();
+  });
+
   it("publishSidecar refuses locked for a device with no logged-in connection", async () => {
     const { bridge, a } = await twoDevices();
     expect(bridge.publishSidecar(a.id, TARGET)).toEqual({ unavailable: "locked" });

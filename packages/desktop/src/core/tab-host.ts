@@ -33,7 +33,7 @@ export const MAX_TABS = 8;
 
 /** The kinds the renderer draws itself: a terminal's xterm, the API client
  *  and the Docker panel. They never get a hosted page. */
-const VIEWLESS_KINDS: ReadonlySet<TabKind> = new Set(["terminal", "api", "docker"]);
+const VIEWLESS_KINDS: ReadonlySet<TabKind> = new Set(["terminal", "api", "docker", "room"]);
 
 /** The tab-strip label for every kind but "web", which wears the page's own
  *  title. */
@@ -44,6 +44,7 @@ const HOSTED_APP_LABELS: Record<Exclude<TabKind, "web">, string> = {
   api: "API",
   cluster: "Cluster",
   docker: "Docker",
+  room: "Room",
   chat: "Chat",
 };
 
@@ -187,6 +188,11 @@ export class TabHost {
     return this.#openViewless(project, "docker");
   }
 
+  /** A room tab: no hosted page, the project's room drawn by the renderer. */
+  openRoom(project: string): TabId {
+    return this.#openViewless(project, "room");
+  }
+
   /**
    * Opens a tab and resolves with the first URL it navigates to that starts
    * with `redirectPrefix` — the OAuth2 authorization-code dance, where the
@@ -215,6 +221,52 @@ export class TabHost {
       this.#store.update(tab.id, { title: `${project}${AUTHORIZE_TITLE_SUFFIX}` });
       this.#request({ kind: "reveal" });
     });
+  }
+
+  /**
+   * Recreates a hosted-page tab from a previous run, suspended: no page is
+   * built until the tab is activated, which goes through #resume and so
+   * gives a hosted app its fresh sidecar URL. Suspended tabs do not count
+   * toward the cap, so nothing is evicted here. Returns the new tab's id, or undefined for an address that is refused.
+   */
+  restoreHosted(tab: {
+    project: string;
+    url: string;
+    kind: Exclude<TabKind, "terminal" | "api" | "docker" | "room">;
+    title: string;
+    customTitle?: string | undefined;
+    detail?: string | undefined;
+  }): TabId | undefined {
+    // The file is not trusted: the address goes through the same gate as one
+    // typed into the address bar, and a scheme it refuses drops the tab.
+    const target = normalizeInput(tab.url);
+    if (target.kind !== "url") return undefined;
+    return this.#store.open(tab.project, target.url, tab.kind, {
+      title: tab.title,
+      suspended: true,
+      loading: false,
+      ...(tab.customTitle === undefined ? {} : { customTitle: tab.customTitle }),
+      ...(tab.detail === undefined ? {} : { detail: tab.detail }),
+    }).id;
+  }
+
+  /** What the renderer needs to redraw a terminal tab as it was: where its
+   *  shell started and whether its sidebar and plan panel are open. */
+  patchTerminal(
+    id: TabId,
+    patch: { cwd?: string; explorerOpen?: boolean; planOpen?: boolean },
+  ): void {
+    const tab = this.#store.get(id);
+    if (tab?.kind !== "terminal") return;
+    const changed = (Object.keys(patch) as (keyof typeof patch)[]).some(
+      (key) => patch[key] !== undefined && tab[key] !== patch[key],
+    );
+    if (changed) this.#store.update(id, patch);
+  }
+
+  /** Whether `id` is an openForResult tab still waiting for its redirect. */
+  isPending(id: TabId): boolean {
+    return this.#pending.has(id);
   }
 
   /** Points a tab's existing page somewhere else. A tab with no live page —
@@ -345,7 +397,11 @@ export class TabHost {
    * A tab with no hosted page behind it. There is no URL to normalise and
    * nothing to load; the renderer draws the surface itself.
    */
-  #openViewless(project: string, kind: "terminal" | "api" | "docker", detail?: string): TabId {
+  #openViewless(
+    project: string,
+    kind: "terminal" | "api" | "docker" | "room",
+    detail?: string,
+  ): TabId {
     this.#evictIfFull();
     const tab = this.#store.open(project, "", kind);
     this.#label(tab.id, project, kind, detail);

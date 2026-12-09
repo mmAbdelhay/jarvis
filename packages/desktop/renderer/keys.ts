@@ -37,7 +37,8 @@ export type ChordAction =
   | "fontSmaller"
   | "fontReset"
   | "sendRequest"
-  | "saveRequest";
+  | "saveRequest"
+  | "inbox";
 
 /** A chord a caller can ask for a label of, including the two the main
  *  process owns — the voice hotkeys are registered by globalShortcut, not
@@ -209,6 +210,12 @@ const BINDINGS: Record<LabelledChord, Binding> = {
     linux: { key: "s", ctrl: true },
     label: { darwin: "⌘S", linux: "Ctrl+S" },
   },
+  // The collab Inbox sheet, from anywhere in the window (mounted in app.ts, not a pane).
+  inbox: {
+    darwin: { key: "a", meta: true, shift: true },
+    linux: { key: "a", ctrl: true, shift: true },
+    label: { darwin: "⌘⇧A", linux: "Ctrl+Shift+A" },
+  },
   // Registered by the main process with globalShortcut, never matched here —
   // but advertised in the Dashboard hint, the mic button's label and the
   // composer placeholder, which is why the spelling lives in this table too.
@@ -277,9 +284,19 @@ export function matchChord(
  * exists to prevent, so main's answer wins over the table.
  */
 let liveVoiceHotkeys: { start: string; stop: string } | undefined;
+/** Main tried and registered nothing (a Wayland session, or every pair taken). */
+let noVoiceHotkeys = false;
 
-export function setVoiceHotkeys(hotkeys: { start: string; stop: string }): void {
-  liveVoiceHotkeys = hotkeys;
+export function setVoiceHotkeys(hotkeys: { start: string; stop: string } | null): void {
+  noVoiceHotkeys = hotkeys === null;
+  liveVoiceHotkeys = hotkeys ?? undefined;
+}
+
+/** The pair that actually works, or undefined when nothing is registered. The
+ *  default pair until main says otherwise. */
+export function registeredVoiceHotkeys(): { start: string; stop: string } | undefined {
+  if (noVoiceHotkeys) return undefined;
+  return liveVoiceHotkeys ?? { start: "Alt+Space", stop: "Alt+Shift+Space" };
 }
 
 /** How a chord is written where a user can read it. */

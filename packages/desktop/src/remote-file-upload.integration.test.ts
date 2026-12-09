@@ -106,7 +106,10 @@ describe("remote file upload + bounded JSON import: integration", () => {
     const uploadFile = createFileUploadHandler(store, "en");
     const blobs = () => createBlobTable({ uploadAudio, uploadFile });
 
-    const dispatchDeps = fakeDeps({ api, uploads: { readJson: store.readJson } });
+    const dispatchDeps = fakeDeps({
+      api,
+      uploads: { readJson: store.readJson, resolve: store.resolve, release: store.release },
+    });
     const table = () => createDispatchTable(dispatchDeps);
     const handle = remoteRequestHandler(table, blobs);
 

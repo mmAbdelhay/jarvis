@@ -21,6 +21,8 @@ import {
   createGitWorktrees,
   DEFAULT_GIT_TIMEOUT_MS,
   type GhRunner,
+  gitIsIgnored,
+  gitOriginUrl,
 } from "./git.js";
 
 /**
@@ -946,6 +948,32 @@ describe("createGitProvider() staging and commit", () => {
     const after = await provider.changes(dir);
     if (!after.ok) throw new Error("expected ok");
     expect(after.value.files[0]?.staged).toBe(true);
+  });
+});
+
+describe("gitOriginUrl", () => {
+  it("reads origin, and is undefined without one or outside a repo", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "jarvis-origin-"));
+    cleanups.push(() => rm(dir, { recursive: true, force: true }));
+    expect(await gitOriginUrl(dir)).toBeUndefined();
+    const git = simpleGit(dir);
+    await git.init();
+    expect(await gitOriginUrl(dir)).toBeUndefined();
+    await git.addRemote("origin", "git@github.com:o/r.git");
+    expect(await gitOriginUrl(dir)).toBe("git@github.com:o/r.git");
+  });
+});
+
+describe("gitIsIgnored", () => {
+  it("follows .gitignore, and fails closed outside a repo", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "jarvis-ignored-"));
+    cleanups.push(() => rm(dir, { recursive: true, force: true }));
+    expect(await gitIsIgnored(dir, "a.ts")).toBe(true);
+    await simpleGit(dir).init();
+    await writeFile(join(dir, ".gitignore"), "secret.env\nbuild/\n");
+    expect(await gitIsIgnored(dir, "a.ts")).toBe(false);
+    expect(await gitIsIgnored(dir, "secret.env")).toBe(true);
+    expect(await gitIsIgnored(dir, "build/out.js")).toBe(true);
   });
 });
 

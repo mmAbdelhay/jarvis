@@ -17,6 +17,7 @@ describe("wideNavItems", () => {
     const items = wideNavItems("en");
     expect(items.map((item) => item.key)).toEqual([
       "dashboard",
+      "people",
       "sessions",
       "workspace",
       "changes",
@@ -26,6 +27,7 @@ describe("wideNavItems", () => {
     ]);
     expect(items.map((item) => item.href)).toEqual([
       "/dashboard",
+      "/people",
       "/sessions",
       "/workspace",
       "/changes",
@@ -40,6 +42,7 @@ describe("wideNavItems", () => {
     const items = wideNavItems("ar");
     expect(items.map((item) => item.label)).toEqual([
       STRINGS["nav.dashboard"].ar,
+      STRINGS["nav.people"].ar,
       STRINGS["nav.sessions"].ar,
       STRINGS["nav.workspace"].ar,
       STRINGS["nav.changes"].ar,
@@ -73,6 +76,9 @@ describe("activeNavKey", () => {
     expect(activeNavKey("/history")).toBe("history");
     expect(activeNavKey("/transcript/abc")).toBe("history");
     expect(activeNavKey("/changes")).toBe("changes");
+    expect(activeNavKey("/chat?to=sara")).toBe("people");
+    expect(activeNavKey("/inbox")).toBe("people");
+    expect(activeNavKey("/rooms")).toBe("people");
   });
 
   it("has no active item for an unknown route", () => {

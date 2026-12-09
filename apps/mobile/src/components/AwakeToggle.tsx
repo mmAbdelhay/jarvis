@@ -1,4 +1,5 @@
-import { StyleSheet, Switch, Text, View } from "react-native";
+import { StyleSheet, Text, View } from "react-native";
+import { AppSwitch } from "@/components/AppSwitch";
 import { awakeHintKey, type AwakeStatus } from "@/lib/awake-store";
 import { type Language, t } from "@/lib/i18n";
 import { theme } from "@/lib/theme";
@@ -23,12 +24,15 @@ export function AwakeToggle(props: {
           {t(props.language, awakeHintKey(status))}
         </Text>
       </View>
-      <Switch
+      <AppSwitch
         value={status.mode !== "off"}
         disabled={props.busy}
         accessibilityLabel={t(props.language, "awake.title")}
         onValueChange={props.onToggle}
-        trackColor={{ true: status.active ? theme.colors.success : theme.colors.warning }}
+        trackColor={{
+          true: status.active ? theme.colors.success : theme.colors.warning,
+          false: theme.colors.disabledDot,
+        }}
       />
     </View>
   );

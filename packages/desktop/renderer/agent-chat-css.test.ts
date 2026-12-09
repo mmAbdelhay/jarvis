@@ -55,6 +55,25 @@ describe("the agent chat's layout", () => {
     expect(ruleBodyFor(".agent-chat[hidden]")).toMatch(/display\s*:\s*none/);
   });
 
+  it("gives the Term side panel its room after the alt rule, whose padding: 0 would win", () => {
+    const side = css.indexOf('.terminal-pane[data-term-side="on"] {');
+    const alt = css.indexOf('.terminal-pane[data-state="alt"] { overflow: hidden; padding: 0; }');
+    expect(alt).toBeGreaterThan(0);
+    expect(side).toBeGreaterThan(alt);
+    expect(ruleBodyFor('.terminal-pane[data-term-side="on"]')).toMatch(/padding-inline-end/);
+    expect(ruleBodyFor(".ac-termside[hidden]")).toMatch(/display\s*:\s*none/);
+  });
+
+  it("keeps the progress row in the pane's flow, and its fill still under reduced motion", () => {
+    const row = ruleBodyFor(".ac-progress");
+    expect(row).toMatch(/flex\s*:\s*0\s+0\s+auto/);
+    expect(row).not.toMatch(/position\s*:\s*(absolute|fixed)/);
+    expect(ruleBodyFor(".ac-progress__fill")).toMatch(/transition\s*:\s*inline-size/);
+    expect(css).toMatch(
+      /prefers-reduced-motion:\s*reduce\)\s*\{\s*\.ac-progress__fill\s*\{\s*transition:\s*none/,
+    );
+  });
+
   it("draws the user's bubble with the shared token", () => {
     expect(ruleBodyFor(".agent-chat__bubble")).toContain("var(--user-bubble)");
   });
@@ -80,7 +99,9 @@ describe("the agent chat's layout", () => {
   it("centres a 820px column and gives the side panel 320px", () => {
     expect(ruleBodyFor(".ac-column")).toMatch(/width\s*:\s*min\(820px,\s*100%\)/);
     expect(ruleBodyFor(".ac-lower")).toMatch(/width\s*:\s*min\(820px,\s*100%\)/);
-    expect(ruleBodyFor(".ac-side")).toMatch(/width\s*:\s*320px/);
+    // One token for the panel's width, in Chat and beside the terminal in Term.
+    expect(css).toMatch(/--ac-side-w\s*:\s*320px/);
+    expect(ruleBodyFor(".ac-side")).toMatch(/width\s*:\s*var\(--ac-side-w\)/);
   });
 
   it("lays the live terminal over the card's slot for the drawer, anchored to its bottom rows", () => {

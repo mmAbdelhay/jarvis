@@ -16,11 +16,25 @@ import type { AgentHealth, AgentRegistry, CommandRunner, ProviderStatus } from "
  */
 const REPAIR_HINT = 'Repair with: node "$(npm root -g)/@anthropic-ai/claude-code/install.cjs"';
 
+/** How long startup waits before checking a failing agent once more. */
+export const RECHECK_DELAY_MS = 20_000;
+
 export async function startupReport(
   registry: AgentRegistry,
   run: CommandRunner,
+  wait: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
 ): Promise<{ healthy: AgentHealth[]; broken: AgentHealth[]; message: string }> {
-  const results = await checkAll(registry.list(), run);
+  let results = await checkAll(registry.list(), run);
+  // A CLI that auto-updated overnight may be repairing itself on its first run (a launcher
+  // re-running the postinstall), which outlasts the probe. Check the failures once more
+  // after a pause before calling them broken: the report is only a message, and a wrong
+  // "Broken" sends people chasing a problem that fixed itself.
+  if (results.some((r) => !r.ok)) {
+    await wait(RECHECK_DELAY_MS);
+    const failing = registry.list().filter((a) => results.find((r) => r.id === a.id && !r.ok));
+    const again = await checkAll(failing, run);
+    results = results.map((r) => (r.ok ? r : (again.find((x) => x.id === r.id) ?? r)));
+  }
   const healthy = results.filter((result) => result.ok);
   const broken = results.filter((result) => !result.ok);
 

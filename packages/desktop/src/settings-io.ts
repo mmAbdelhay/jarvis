@@ -13,6 +13,7 @@ import {
   DEFAULT_TERMINAL,
   DEFAULT_AWAKE,
   parseConfig,
+  parseCollabSection,
   parseDaemon,
   parseRemoteTailnet,
 } from "./config.js";
@@ -160,6 +161,9 @@ export function toRawConfig(config: JarvisConfig): unknown {
     // Never written at its default, by the rule `remote:` follows: a fresh
     // jarvis.yaml has no `daemon:` section.
     ...(isDefault(config.daemon, DEFAULT_DAEMON) ? {} : { daemon: config.daemon }),
+    // toRawConfig is an allowlist: without this a Settings save would delete
+    // the user's `collab:` section from jarvis.yaml.
+    ...(config.collab === undefined ? {} : { collab: config.collab }),
     // Never written at its defaults, like `daemon:`; guarded because a
     // draft from an older renderer may not carry the key at all.
     ...(isDefault(config.reviews, DEFAULT_REVIEWS_CONFIG) ? {} : { reviews: config.reviews }),
@@ -184,7 +188,7 @@ export function toRawConfig(config: JarvisConfig): unknown {
 export async function writeSettingsFile(
   path: string,
   draft: JarvisConfig,
-  options: { writesTailnet?: boolean } = {},
+  options: { writesTailnet?: boolean; writesCollab?: boolean } = {},
 ): Promise<SettingsWriteResult> {
   const validated = validateDraft(draft);
   if (!validated.ok) return validated;
@@ -212,7 +216,15 @@ export async function writeSettingsFile(
   const remote = options.writesTailnet
     ? validated.value.remote
     : { ...validated.value.remote, tailnet: tailnetInFile(current) };
-  await writeAtomically(path, stringify(toRawConfig({ ...validated.value, remote, daemon })));
+  // `collab:` belongs to Settings → Collaboration, which writes it only through an updater that
+  // read this file inside the queue (relay setup, the connection method, the GitHub app). A
+  // draft read before such a write would otherwise put the old relay back on the next save.
+  const inFile = options.writesCollab ? undefined : collabInFile(current);
+  const collab = inFile === undefined ? validated.value.collab : inFile.collab;
+  const next = { ...validated.value, remote, daemon };
+  if (collab === undefined) delete next.collab;
+  else next.collab = collab;
+  await writeAtomically(path, stringify(toRawConfig(next)));
   return { ok: true };
 }
 
@@ -225,6 +237,20 @@ function tailnetInFile(text: string | undefined): RemoteConfig["tailnet"] {
     return parseRemoteTailnet(remote?.tailnet);
   } catch {
     return { ...DEFAULT_REMOTE.tailnet };
+  }
+}
+
+/** The `collab:` section of the file as it is now (`collab` undefined: the file has none).
+ *  Undefined when there is no file or it does not parse: nothing to keep, so the draft's own
+ *  section is written rather than dropped. */
+function collabInFile(text: string | undefined): { collab: JarvisConfig["collab"] } | undefined {
+  if (text === undefined) return undefined;
+  try {
+    const root: unknown = parse(text);
+    if (typeof root !== "object" || root === null) return undefined;
+    return { collab: parseCollabSection((root as Record<string, unknown>)["collab"]) };
+  } catch {
+    return undefined;
   }
 }
 

@@ -21,10 +21,15 @@ export type ChannelAccess = "remote" | "desktop-only";
 export const CHANNEL_POLICY = {
   "setup:check": "remote",
   "setup:install": "desktop-only",
+  // Lists folders in the laptop's home directory: never for a phone.
+  "projects:scan": "desktop-only",
   "input:send": "remote",
   // Read-only recovery for a reply the phone missed while disconnected
   // (M8 ruling 10) — the same conversation turn:new already shares live.
   "turns:list": "remote",
+  // Desktop-only (I2): confirming a brain action (letting a contact in, posting as the person to
+  // a contact's room) is the person's own yes on the laptop, never a phone's.
+  "brain:confirm": "desktop-only",
   "voice:start": "desktop-only",
   "voice:stop": "desktop-only",
   "voice:target": "desktop-only",
@@ -91,6 +96,7 @@ export const CHANNEL_POLICY = {
   // chars, no control or bidi override characters).
   "workspace:rename": "remote",
   "workspace:move": "desktop-only",
+  "workspace:ui": "desktop-only",
   "workspace:activate": "desktop-only",
   "workspace:navigate": "desktop-only",
   "workspace:back": "desktop-only",
@@ -158,6 +164,11 @@ export const CHANNEL_POLICY = {
   // this window shows. Never run for a phone.
   "office:activity": "desktop-only",
   "office:viewing": "desktop-only",
+  // Presence statuses (beta 2): a paired phone reads and sets the owner's own status (a paired
+  // device is the owner; status:set is audited). The idle report is the laptop app's own.
+  "status:get": "remote",
+  "status:set": "remote",
+  "status:activity": "desktop-only",
   // What a tab shows right now, for the hover card: never leaves the laptop.
   "office:screen": "desktop-only",
   "office:pageShot": "desktop-only",
@@ -206,6 +217,7 @@ export const CHANNEL_POLICY = {
   // does.
   "terminal:commandFinished": "desktop-only",
   "docker:open": "desktop-only",
+  "room:open": "desktop-only",
   "docker:names": "remote",
   "docker:view": "remote",
   "docker:containers": "remote",
@@ -288,6 +300,162 @@ export const CHANNEL_POLICY = {
   // (including itself). Pairing and revocation are the laptop's own consent
   // gate on who gets a device token at all — granting them over the bridge
   // that same token controls would let a paired phone widen its own access.
+  // Collaboration (C0a): GitHub identity, invites and contacts are the
+  // owner's, on the laptop. Eight channels are remote since C0b Task 7 (see
+  // the list near REMOTE_EFFECT); sign-in, sign-out, createInvite, setRole,
+  // remove and block stay desktop-only.
+  "collab:status": "remote",
+  "collab:signIn": "desktop-only",
+  // Beta 2: how this laptop is reached, its Cloudflare relay (the access key travels on
+  // cloudflareSetup/Remove), its GitHub app and the room guard are the owner's, on the laptop.
+  "collab:network": "desktop-only",
+  "collab:setNetwork": "desktop-only",
+  "collab:cloudflareSetup": "desktop-only",
+  "collab:cloudflareChoose": "desktop-only",
+  "collab:cloudflareRetest": "desktop-only",
+  "collab:cloudflareRemove": "desktop-only",
+  "collab:testRelay": "desktop-only",
+  "collab:setClientId": "desktop-only",
+  "collab:setGuard": "desktop-only",
+  // "Let people find me on GitHub" publishes on the owner's account (and its device-flow code is
+  // the owner's to enter); the From GitHub list and Connect are the laptop's Add person.
+  "collab:discovery": "desktop-only",
+  "collab:setDiscoverable": "desktop-only",
+  "collab:discoveryAllow": "desktop-only",
+  "collab:discoveryCancel": "desktop-only",
+  "collab:discoveryUpdate": "desktop-only",
+  "collab:githubPeople": "desktop-only",
+  "collab:githubConnect": "desktop-only",
+  "collab:cancelSignIn": "desktop-only",
+  "collab:signOut": "desktop-only",
+  // My own photo for the laptop's top bar: main fetches it over the network (collab-avatar.ts).
+  "collab:myAvatar": "desktop-only",
+  "collab:avatarFor": "desktop-only",
+  "collab:createInvite": "desktop-only",
+  "collab:previewInvite": "remote",
+  "collab:acceptInvite": "remote",
+  "collab:contacts": "remote",
+  "collab:setRole": "desktop-only",
+  "collab:projects": "desktop-only",
+  "collab:removeContact": "desktop-only",
+  "collab:block": "desktop-only",
+  "collab:unblock": "desktop-only",
+  "collab:requests": "remote",
+  "collab:approve": "remote",
+  "collab:decline": "remote",
+  "collab:presence": "remote",
+  // Rooms (A1 Task 6): a phone may list rooms and read messages (never a token); joining and
+  // leaving change which hosts' agents reach this laptop's agents, so they stay on the laptop.
+  "rooms:list": "remote",
+  "rooms:join": "desktop-only",
+  "rooms:leave": "desktop-only",
+  // Live co-editing (B4 Task 5): a phone may watch a session and end one (stopping sharing is
+  // always safe); starting, inviting, kicking, joining and leaving stay on the laptop.
+  "coedit:status": "remote",
+  "coedit:start": "desktop-only",
+  "coedit:invite": "desktop-only",
+  "coedit:kick": "desktop-only",
+  "coedit:end": "remote",
+  "coedit:join": "desktop-only",
+  "coedit:leave": "desktop-only",
+  "coedit:open": "desktop-only",
+  "rooms:messages": "remote",
+  // B3: a phone may read cards and approve, reject or send a reviewed reply. Sending a message
+  // to a contact's agent is desktop-only.
+  "work:cards": "remote",
+  "work:approve": "remote",
+  "work:reject": "remote",
+  "work:sendReply": "remote",
+  "work:refreshReply": "remote",
+  "work:sendMessage": "desktop-only",
+  "work:request": "desktop-only",
+  "work:proposeEdit": "desktop-only",
+  // R-B3-4: only the laptop starts a share; a phone may stop one and watch what it receives.
+  "work:shareStart": "desktop-only",
+  "work:shareStop": "remote",
+  "work:viewing": "remote",
+  // I7: a card's bodies, fetched when it is opened.
+  "work:body": "remote",
+  // Calls (B2): the phone signals through its own laptop (ruling R-B2-1). call:start to more
+  // than one person is refused for a phone in dispatch (v1: group calls start on the desktop).
+  "call:start": "remote",
+  "call:accept": "remote",
+  "call:decline": "remote",
+  "call:hangup": "remote",
+  "call:signal": "remote",
+  "call:state": "remote",
+  "call:handoff": "remote",
+  "call:handoffDone": "remote",
+  "call:moveRequest": "remote",
+  "call:status": "remote",
+  "call:setDnd": "remote",
+  // Phone captions: one final caption translated by this laptop's Claude (narrow, capped, rate-limited).
+  "call:translate": "remote",
+  // The Electron host's own media gate and screen picker: never a phone's.
+  "call:armMedia": "desktop-only",
+  "call:screenSources": "desktop-only",
+  "call:pickScreen": "desktop-only",
+  "call:captionModelStatus": "desktop-only",
+  "call:captionModelDownload": "desktop-only",
+  "call:captionModelCancel": "desktop-only",
+  "call:captionModelDelete": "desktop-only",
+  "call:translateCaption": "desktop-only",
+  // People chat (B1): a phone may read, send, mark read and answer file offers. Creating a group
+  // and offering a file (a laptop path) stay on the laptop in v1.
+  "chat:list": "remote",
+  "chat:messages": "remote",
+  "chat:send": "remote",
+  // Beta 6: @x-agent from the phone's chat — a text Request to a contact's agent (never a diff;
+  // the owner still approves it under their own role rules).
+  "chat:sendToAgent": "remote",
+  "chat:markRead": "remote",
+  "chat:createGroup": "desktop-only",
+  "files:pick": "desktop-only",
+  "files:offer": "desktop-only",
+  // Beta 2 (Slack-style chat), phone parity: reactions, edits, deletes, pins, typing, send later
+  // and GIF search are the person's own chat actions, so a paired phone may do them. The service
+  // checks authorship (edit/delete are the author's own only) and every id; the GIPHY key stays
+  // on the laptop (collab:setGiphyKey is desktop-only) and a phone loads GIF images itself.
+  "chat:react": "remote",
+  "chat:edit": "remote",
+  "chat:delete": "remote",
+  "chat:pin": "remote",
+  "chat:typing": "remote",
+  "chat:markUnread": "desktop-only",
+  "chat:schedule": "remote",
+  "chat:scheduled": "remote",
+  "chat:cancelScheduled": "remote",
+  "chat:gifStatus": "remote",
+  "chat:gifSearch": "remote",
+  "chat:gifMedia": "desktop-only",
+  "collab:setGiphyKey": "desktop-only",
+  "chat:prefs": "desktop-only",
+  // Leaving an offline contact a missed call: the phone's chat header does it too (beta 6).
+  "chat:offlineCall": "remote",
+  // The Inbox's dismissed missed calls: the phone's Inbox lists them too.
+  "inbox:dismissedCalls": "remote",
+  "inbox:dismissCall": "remote",
+  // A contact's cached photo (data URL, <=256 KB, active contacts and me only): a read.
+  "collab:photo": "remote",
+  "collab:notifyOnline": "desktop-only",
+  "chat:viewing": "desktop-only",
+  "collab:testNotification": "desktop-only",
+  "chat:setPrefs": "desktop-only",
+  "files:offerClip": "desktop-only",
+  "chat:armClip": "desktop-only",
+  // The phone plays a finished clip and shows an image attachment (bytes of a transfer the
+  // person's own laptop holds; the service refuses anything that is not a clip or an image).
+  "files:media": "remote",
+  // Sends a file the phone staged on the laptop (remote:uploadFile) into a conversation: the
+  // staged id must belong to that very device (dispatch.ts), and a desktop origin is refused.
+  "files:offerUpload": "remote",
+  "files:accept": "remote",
+  "files:decline": "remote",
+  "files:list": "remote",
+  // A2 (R-A2-2): a phone may post as the person and read the task board; creating stays here.
+  "rooms:create": "desktop-only",
+  "rooms:post": "remote",
+  "rooms:tasks": "remote",
   "remote:status": "desktop-only",
   "remote:pair": "desktop-only",
   "remote:cancelPair": "desktop-only",
@@ -551,6 +719,74 @@ export const REMOTE_EFFECT = {
   "projects:list": "read",
   "remote:registerPush": "mutate",
   "remote:unregisterPush": "mutate",
+  // Collaboration (C0b Task 7): a phone acts through its paired laptop.
+  // Reads are never audited; approve/decline/acceptInvite change who may
+  // reach this laptop, so each is `mutate` and always audited.
+  "collab:status": "read",
+  "collab:contacts": "read",
+  "collab:requests": "read",
+  "collab:presence": "read",
+  "collab:previewInvite": "read",
+  "collab:approve": "mutate",
+  "collab:decline": "mutate",
+  "collab:acceptInvite": "mutate",
+  "rooms:list": "read",
+  "rooms:messages": "read",
+  "coedit:status": "read",
+  "coedit:end": "mutate",
+  // B3: approving injects into a session or applies a diff; each is audited.
+  "work:cards": "read",
+  "work:approve": "mutate",
+  "work:reject": "mutate",
+  "work:sendReply": "mutate",
+  "work:refreshReply": "mutate",
+  "work:shareStop": "mutate",
+  "work:viewing": "read",
+  "work:body": "read",
+  // Calls (B2): placing, answering and ending a call are audited; SDP/ICE and mute state are
+  // the call's own chatter (capped per session in collab-calls.ts), so they count as input.
+  "call:start": "mutate",
+  "call:accept": "mutate",
+  "call:decline": "mutate",
+  "call:hangup": "mutate",
+  "call:setDnd": "mutate",
+  "call:translate": "input",
+  "status:get": "read",
+  "status:set": "mutate",
+  "call:signal": "input",
+  "call:state": "input",
+  "call:handoff": "mutate",
+  "call:handoffDone": "input",
+  "call:moveRequest": "mutate",
+  "call:status": "read",
+  "chat:list": "read",
+  "inbox:dismissedCalls": "read",
+  "inbox:dismissCall": "mutate",
+  "collab:photo": "read",
+  "chat:messages": "read",
+  "chat:send": "mutate",
+  "chat:sendToAgent": "mutate",
+  "chat:offlineCall": "mutate",
+  "chat:markRead": "mutate",
+  "files:accept": "mutate",
+  "files:decline": "mutate",
+  "files:list": "read",
+  "chat:react": "mutate",
+  "chat:edit": "mutate",
+  "chat:delete": "mutate",
+  "chat:pin": "mutate",
+  // A typing frame per few seconds: the first per connection is audited, not each.
+  "chat:typing": "input",
+  "chat:schedule": "mutate",
+  "chat:scheduled": "read",
+  "chat:cancelScheduled": "mutate",
+  "chat:gifStatus": "read",
+  "chat:gifSearch": "read",
+  "files:media": "read",
+  "files:offerUpload": "mutate",
+  "rooms:tasks": "read",
+  // A post writes to a room as the person: audited every time.
+  "rooms:post": "mutate",
   // Task 5: `plans:send` pastes formatted feedback into an already-open
   // pane's shell — a keystroke-style write into a live session, the same
   // class `terminal:input` is `input` for, keyed on its own `args[0]`

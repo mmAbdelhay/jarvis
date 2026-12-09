@@ -26,6 +26,12 @@ describe("the pop-out window", () => {
     expect(source).toMatch(/event\.preventDefault\(\)/);
   });
 
+  it("hides this Mac's LAN and tailnet addresses from WebRTC (mDNS hiding is off app-wide)", () => {
+    expect(source).toMatch(/contents\.setWebRTCIPHandlingPolicy\(HOSTED_WEBRTC_IP_POLICY\)/);
+    // The main window (calls) is left unrestricted.
+    expect(main).not.toMatch(/setWebRTCIPHandlingPolicy/);
+  });
+
   it("is never parented, and reaches its renderer only through the broadcaster's sink", () => {
     expect(source).not.toMatch(/\bparent:/);
     expect(source).not.toMatch(/webContents\.send/);

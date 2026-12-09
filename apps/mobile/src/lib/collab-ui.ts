@@ -1,0 +1,96 @@
+// Shared, renderer-free helpers for the phone's collab screens (People, Chat, Call, Inbox,
+// Room): avatar initials and tint, short times. The desktop's renderer/collab-ui.ts is the
+// counterpart; the phone keeps its own copy (it imports no desktop code).
+
+import { type Language, t } from "./i18n";
+import { sessionDateLabel } from "./session-date-groups";
+import { theme } from "./theme";
+
+export type Tint = { bg: string; fg: string };
+
+/** A tint picked from the login alone, so a person keeps one colour everywhere. */
+export function tintFor(login: string): Tint {
+  let hash = 0;
+  for (const ch of login.toLowerCase()) hash = (hash * 31 + (ch.codePointAt(0) ?? 0)) >>> 0;
+  const tints = theme.avatarTints;
+  return tints[hash % tints.length] ?? tints[0];
+}
+
+/** One capital letter: the display name's first, else the login's. */
+export function initials(login: string, name?: string): string {
+  const source = (name ?? "").trim() || login.replace(/^@/, "");
+  const first = [...source][0] ?? "?";
+  return first.toLocaleUpperCase();
+}
+
+/** 24-hour HH:MM, Latin digits in both languages (as the desktop clock). */
+export function hhmm(at: number): string {
+  const d = new Date(at);
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+/** A running timer, MM:SS (H:MM:SS past an hour). */
+export function elapsed(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  const mmss = `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+  return h > 0 ? `${h}:${mmss}` : mmss;
+}
+
+/** "Today", "Yesterday", else "D/M/YYYY" (chat day separators). */
+export function dayLabel(at: number, nowMs: number, language: Language): string {
+  const label = sessionDateLabel(at, nowMs);
+  if (label.kind === "today") return t(language, "collab.today");
+  if (label.kind === "yesterday") return t(language, "collab.yesterday");
+  const d = new Date(at);
+  return `${d.getDate()}/${d.getMonth() + 1}/${d.getFullYear()}`;
+}
+
+/** "Today 18:40", "Yesterday 18:40", else "D/M/YYYY 18:40" (call history). */
+export function dayTime(at: number, nowMs: number, language: Language): string {
+  return `${dayLabel(at, nowMs, language)} ${hhmm(at)}`;
+}
+
+/**
+ * A short, one-line "when" for a list row, as on the laptop: "Today 14:32", "Yesterday",
+ * a weekday ("Thu") within the last week, else "23/11" (with the year when it is not this one).
+ */
+export function compactWhen(at: number, nowMs: number, language: Language): string {
+  const label = sessionDateLabel(at, nowMs);
+  if (label.kind === "today") return `${t(language, "collab.today")} ${hhmm(at)}`;
+  if (label.kind === "yesterday") return t(language, "collab.yesterday");
+  const d = new Date(at);
+  const now = new Date(nowMs);
+  const days = Math.floor(
+    (now.setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 86_400_000,
+  );
+  if (days > 1 && days < 7) {
+    return d.toLocaleDateString(language === "ar" ? "ar" : "en-US", { weekday: "short" });
+  }
+  const dm = `${d.getDate()}/${d.getMonth() + 1}`;
+  return d.getFullYear() === new Date(nowMs).getFullYear()
+    ? dm
+    : `${dm}/${String(d.getFullYear()).slice(-2)}`;
+}
+
+/** Presence for `login`, matched case-insensitively (GitHub logins are). */
+export function isOnline(
+  presence: Readonly<Record<string, "online" | "offline">>,
+  login: string,
+): boolean {
+  const key = login.toLowerCase();
+  for (const [k, v] of Object.entries(presence)) if (k.toLowerCase() === key) return v === "online";
+  return false;
+}
+
+const LOGIN_RE = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/;
+/**
+ * The contact's GitHub photo, small, from GitHub's own avatar host — or undefined on the web
+ * build (its CSP allows only same-origin images) or for anything that is not a GitHub login.
+ */
+export function avatarPhotoUrl(login: string, platform: string): string | undefined {
+  if (platform === "web" || !LOGIN_RE.test(login)) return undefined;
+  return `https://avatars.githubusercontent.com/${login}?s=96`;
+}

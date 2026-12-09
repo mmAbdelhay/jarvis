@@ -200,6 +200,7 @@ function fakeBridge(): { bridge: Bridge; push: ReturnType<typeof vi.fn> } {
     watchingDevices: vi.fn(() => new Set<string>()),
     push,
     hasSubscriber: vi.fn(() => false),
+    hasUnlockedConnection: vi.fn(() => false),
     status: vi.fn(() => CLOSED_STATUS),
     ownerStatus: vi.fn(() => ({ hasPassword: true, passkeys: [] })),
     setOwnerPassword: vi.fn(async () => ({ ok: true as const })),
@@ -662,6 +663,27 @@ describe("createRemoteAccess: push sink lifecycle", () => {
     expect(push).toHaveBeenCalledTimes(2);
   });
 
+  it("a collab:update push reaches the phone sink with the sign-in code stripped", async () => {
+    const { remoteAccess, broadcast, emit, push } = harness();
+    await remoteAccess.start(REMOTE_CONFIG);
+    emit({
+      ...CLOSED_STATUS,
+      enabled: true,
+      listening: {
+        host: "127.0.0.1",
+        port: 4100,
+        fingerprint: "ab",
+        certificate: { source: "self-signed", hostname: undefined },
+      },
+    });
+    broadcast.send("collab:update", {
+      state: "signing-in",
+      userCode: "ABCD-1234",
+      verificationUri: "https://github.com/login/device",
+    } as never);
+    expect(push).toHaveBeenCalledWith("collab:update", { state: "signing-in" });
+  });
+
   it("always broadcasts remote:update locally, to the renderer alone", async () => {
     const { remoteAccess, toRenderer, broadcast, emit } = harness();
     await remoteAccess.start(REMOTE_CONFIG);
@@ -795,6 +817,27 @@ describe("createRemoteAccess: hasSubscriber", () => {
     (bridge.hasSubscriber as ReturnType<typeof vi.fn>).mockReturnValue(true);
 
     expect(remoteAccess.hasSubscriber("metrics:update")).toBe(true);
+  });
+});
+
+describe("createRemoteAccess: isDeviceUnlocked", () => {
+  it("is false before start, then asks the bridge for an unlocked connection", async () => {
+    const { remoteAccess, bridge } = harness();
+    expect(remoteAccess.isDeviceUnlocked("d1")).toBe(false);
+    await remoteAccess.start(REMOTE_CONFIG);
+    (bridge.hasUnlockedConnection as ReturnType<typeof vi.fn>).mockImplementation(
+      (id: string) => id === "d1",
+    );
+    expect(remoteAccess.isDeviceUnlocked("d1")).toBe(true);
+    expect(remoteAccess.isDeviceUnlocked("d2")).toBe(false);
+  });
+
+  it("passes the device lock notice through to its own dep", async () => {
+    const onDeviceLocked = vi.fn();
+    const { remoteAccess, createBridge } = harness({ onDeviceLocked });
+    await remoteAccess.start(REMOTE_CONFIG);
+    createBridge.mock.calls[0]?.[0].onDeviceLocked?.("d1");
+    expect(onDeviceLocked).toHaveBeenCalledWith("d1");
   });
 });
 

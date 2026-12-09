@@ -5,6 +5,7 @@ import { createFakeClock } from "./clock";
 import { createTerminalStream } from "./terminal-stream";
 import {
   activeTab,
+  laptopTabRoute,
   openToolsWith,
   openWorkspaceTab,
   terminalTargetFromElsewhere,
@@ -340,6 +341,20 @@ describe("RF2: attach count across the breakpoint", () => {
     render(workspaceLayout("wide", "t1").paneKey);
     render(workspaceLayout("wide", "t2").paneKey);
     expect(attaches).toEqual(["t1", "t2"]);
+  });
+});
+
+describe("laptopTabRoute", () => {
+  it("opens the Rooms screen for a Room tab, not nothing", () => {
+    expect(laptopTabRoute("acme", "room")).toBe("/rooms");
+  });
+  it("routes sidecars, Docker and API per project, and leaves terminal/web/chat to other paths", () => {
+    expect(laptopTabRoute("a b", "editor")).toBe("/sidecars/a%20b");
+    expect(laptopTabRoute("a", "cluster")).toBe("/sidecars/a");
+    expect(laptopTabRoute("a", "docker")).toBe("/docker/a");
+    expect(laptopTabRoute("a", "api")).toBe("/api/a");
+    expect(laptopTabRoute("a", "terminal")).toBeUndefined();
+    expect(laptopTabRoute("a", "web")).toBeUndefined();
   });
 });
 

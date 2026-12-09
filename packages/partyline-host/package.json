@@ -1,0 +1,21 @@
+{
+  "name": "@jarvis/partyline-host",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -b",
+    "bundle": "node scripts/bundle.mjs"
+  },
+  "main": "./dist/index.mjs",
+  "types": "./dist/types/index.d.ts",
+  "dependencies": {
+    "ws": "8.21.3",
+    "partyline": "github:yehia-khalil/partyline#eef4c24f701c39f3a10e7e56f9f61f0986c8073d"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "@types/ws": "8.18.1",
+    "esbuild": "0.28.1"
+  }
+}

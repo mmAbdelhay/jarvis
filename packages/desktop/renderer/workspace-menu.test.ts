@@ -141,7 +141,7 @@ describe("the Workspace nav control", () => {
     expect(document.activeElement).toBe($("nav-workspace-more"));
   });
 
-  it("shows the raised hands on the Office item and on the chevron, and clears at zero", () => {
+  it("shows the raised hands on the Office item and as the Workspace tile pill, and clears at zero", () => {
     const { menu } = setup();
     menu.setHands(3);
     expect($("nav-office-count").textContent).toBe("3");

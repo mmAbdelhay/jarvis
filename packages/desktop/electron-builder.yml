@@ -53,6 +53,7 @@ files:
   # app — every renderer/*.test.js and every .d.ts in the tree.
   - "!dist/**/*.test.js"
   - "!dist/**/*.test.js.map"
+  - "!dist/**/*-e2e-support.js*"
   - "!dist/**/*.test.d.ts"
   - "!dist/**/*.d.ts"
   - "!**/*.tsbuildinfo"
@@ -105,6 +106,29 @@ files:
 extraResources:
   - from: web
     to: web
+  # The partyline rooms host: one esbuild bundle of the pinned partyline core (see
+  # packages/partyline-host/scripts/bundle.mjs) and the MIT licence that must ship with it.
+  # Outside the archive so plain Node can run it as a file.
+  - from: ../partyline-host/dist
+    to: partyline-host
+    filter:
+      - index.mjs
+      - LICENSE-partyline
+      - hooks/**/*
+  # The jarvis-coedit code-server extension (live co-editing): a .vsix packed by
+  # packages/coedit-extension/scripts/bundle.mjs and installed offline into Jarvis's own
+  # code-server profile on its first start (createCodeServerExtensionInstaller).
+  - from: ../coedit-extension/dist
+    to: coedit-extension
+    filter:
+      - jarvis-coedit.vsix
+  # The Cloudflare relay Worker: one ES module bundled by packages/rendezvous/scripts/bundle.mjs.
+  # Never run by Jarvis itself: Settings → Collaboration reads it as text and uploads it to the
+  # person's own Cloudflare account (core/cloudflare-relay.ts; relayWorkerPath finds it).
+  - from: ../rendezvous/dist
+    to: rendezvous-worker
+    filter:
+      - relay-worker.mjs
   # The `jarvisd` launchers (bin/jarvisd for macOS and Linux, bin/jarvisd.cmd
   # for Windows), at Contents/Resources/bin (resources/bin elsewhere). Each
   # finds the app binary it ships beside and runs the CLI script inside
@@ -208,6 +232,7 @@ mac:
     - "package.json"
     - "!dist/**/*.test.js"
     - "!dist/**/*.test.js.map"
+    - "!dist/**/*-e2e-support.js*"
     - "!dist/**/*.test.d.ts"
     - "!dist/**/*.d.ts"
     - "!**/*.tsbuildinfo"
@@ -267,6 +292,7 @@ win:
     - "package.json"
     - "!dist/**/*.test.js"
     - "!dist/**/*.test.js.map"
+    - "!dist/**/*-e2e-support.js*"
     - "!dist/**/*.test.d.ts"
     - "!dist/**/*.d.ts"
     - "!**/*.tsbuildinfo"
@@ -322,6 +348,7 @@ linux:
     - "package.json"
     - "!dist/**/*.test.js"
     - "!dist/**/*.test.js.map"
+    - "!dist/**/*-e2e-support.js*"
     - "!dist/**/*.test.d.ts"
     - "!dist/**/*.d.ts"
     - "!**/*.tsbuildinfo"

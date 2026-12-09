@@ -1,0 +1,791 @@
+// The phone's people-chat store (B1): conversations, messages and file offers, through the
+// paired laptop over the bridge. The phone may list, read, send, mark read and answer file
+// offers; creating a group and offering a file stay on the laptop
+// (packages/desktop/src/remote-policy.ts).
+//
+// The phone imports no desktop code: the shapes below mirror
+// packages/desktop/src/core/collab-chat.ts (ChatSummary, ChatMessageView) and collab-files.ts
+// (TransferView) structurally, parsed field by field. Every message text, login, group title
+// and file name is a contact's untrusted text: it is cleaned here, once, at the parse boundary,
+// and rendered by <Text> only (never as markup or a link).
+
+import { type AppStateLike, clean } from "./collab-store";
+import type { MessageKey } from "./i18n";
+import type { RpcClient } from "./rpc-client";
+
+export type ChatSummary = {
+  id: string;
+  kind: "direct" | "group";
+  members: string[];
+  title?: string;
+  unread: number;
+  last?: { from: string; at: number; text: string };
+  unreachable: string[];
+  /** Members' own reports of other members they can't reach (best effort). */
+  cantReach: { from: string; to: string }[];
+};
+
+export type ChatMessage = {
+  id: string;
+  from: string;
+  at: number;
+  text: string;
+  mine: boolean;
+  delivered: string[];
+  read: string[];
+  /** The author deleted it (its text is then ""), or edited it. */
+  deleted?: true;
+  edited?: true;
+  pinned?: true;
+  /** A reply in a thread: the thread's first message. */
+  thread?: string;
+  /** A thread's first message: how many replies, the newest one's time, who replied. */
+  replies?: number;
+  lastReplyAt?: number;
+  repliers?: string[];
+  reactions: ChatReaction[];
+  /** A file announcement ("📎 name [att:<sha256>]"): the file's name and hash, to find its
+   *  transfer. `text` then reads "📎 name". */
+  att?: { name: string; sha256: string };
+};
+
+export type ChatReaction = { emoji: string; count: number; mine: boolean; by: string[] };
+
+/** A message waiting to be sent later (kept on the laptop). */
+export type ScheduledMessage = {
+  sid: string;
+  conv: string;
+  text: string;
+  thread?: string;
+  sendAt?: number;
+  whenOnline?: string;
+  createdAt: number;
+};
+
+/** A contact's chosen status (read from the laptop's status feed when the phone may). */
+export type ContactStatusInfo = { status: string; emoji?: string; text?: string; until?: number };
+
+export type GifPick = {
+  id: string;
+  title: string;
+  url: string;
+  width: number;
+  height: number;
+  preview: string;
+};
+export type GifSearch =
+  | { ok: true; results: GifPick[] }
+  | { ok: false; reason: "no-key" | "invalid-key" | "failed" };
+
+export type TransferState = "offered" | "accepted" | "streaming" | "done" | "declined" | "failed";
+
+export type Transfer = {
+  xfer: string;
+  peer: string;
+  direction: "in" | "out";
+  name: string;
+  size: number;
+  state: TransferState;
+  received: number;
+  path?: string;
+  error?: string;
+  sha256?: string;
+  createdAt?: number;
+};
+
+export type ChatState = {
+  phase: "idle" | "loading" | "ready";
+  self?: string;
+  conversations: ChatSummary[];
+  /** The open conversation, or a 1:1 draft to someone with none yet (`to`). */
+  open?: { conv: string } | { to: string };
+  messages: ChatMessage[];
+  transfers: Transfer[];
+  sending: boolean;
+  /** xfer ids whose Accept/Decline is in flight. */
+  busy: string[];
+  error?: MessageKey;
+  /** Who is typing in the open conversation (cleared a few seconds after the last frame). */
+  typing: string[];
+  /** Contacts' chosen statuses by lower-case login (empty when the phone may not read them). */
+  statuses: Record<string, ContactStatusInfo>;
+  scheduled: ScheduledMessage[];
+};
+
+export type ChatStore = {
+  get(): ChatState;
+  subscribe(fn: (state: ChatState) => void): () => void;
+  open(): void;
+  close(): void;
+  refresh(): void;
+  select(conv: string): void;
+  /** Opens the 1:1 with `login`, or a draft to them when there is none yet. */
+  startDirect(login: string): void;
+  back(): void;
+  send(text: string, opts?: { thread?: string }): Promise<boolean>;
+  react(id: string, emoji: string, on: boolean): Promise<boolean>;
+  edit(id: string, text: string): Promise<boolean>;
+  remove(id: string): Promise<boolean>;
+  pin(id: string, on: boolean): Promise<boolean>;
+  /** Tells the others we are typing (the laptop throttles it). */
+  typing(): void;
+  /** Send later: at `sendAt`, or when the contact is next online (`whenOnline`, a 1:1). */
+  schedule(input: {
+    text: string;
+    sendAt?: number;
+    whenOnline?: boolean;
+    thread?: string;
+  }): Promise<boolean>;
+  loadScheduled(): Promise<void>;
+  cancelScheduled(sid: string): Promise<boolean>;
+  gifStatus(): Promise<boolean>;
+  gifSearch(query: string, offset?: number): Promise<GifSearch>;
+  /** Offers a file staged on the laptop (remote:uploadFile) to the open conversation. */
+  offerUpload(uploadId: string, voice?: boolean): Promise<boolean>;
+  /** A clip's or image's bytes, base64, read in ranges; undefined when it cannot be shown. */
+  media(xfer: string): Promise<{ mime: string; data: string } | undefined>;
+  accept(xfer: string): Promise<void>;
+  decline(xfer: string): Promise<void>;
+  /** A message mentioning @agent-login-agent: sent, and also a Request to that member's agent
+   *  on `project` (chat:sendToAgent). The reason when it went nowhere. */
+  sendToAgent(
+    text: string,
+    agent: string,
+    project: string,
+  ): Promise<{ ok: true } | { ok: false; reason: string }>;
+  /** The contact is offline: leaves them a missed call (chat:offlineCall), as the laptop does. */
+  offlineCall(to: string, kind: "audio" | "video"): Promise<boolean>;
+};
+
+export const MAX_TEXT_BYTES = 16 * 1024;
+const ID_RE = /^[A-Za-z0-9_-]{22}$/;
+// Copied from @jarvis/wire (GITHUB_LOGIN_PATTERN), as collab-store does.
+const GITHUB_LOGIN_PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/;
+const DROP_PATTERN = /[\u{061C}\u{200B}-\u{200F}\u{202A}-\u{202E}\u{2060}-\u{2069}\u{FEFF}]/gu;
+// biome-ignore lint/suspicious/noControlCharactersInRegex: deliberately matches control code points to strip them.
+const CONTROL_PATTERN = /[\x00-\x08\x0B-\x1F\x7F-\x9F]/g;
+const LIST_MAX = 500;
+const MESSAGES_MAX = 1000;
+const TRANSFER_STATES = new Set<string>([
+  "offered",
+  "accepted",
+  "streaming",
+  "done",
+  "declined",
+  "failed",
+]);
+
+const ATT_RE = /^📎 (.{1,200}) \[att:([0-9a-f]{64})\]$/u;
+
+function parseReactions(v: unknown): ChatReaction[] {
+  if (!Array.isArray(v)) return [];
+  const out: ChatReaction[] = [];
+  for (const r of v.slice(0, 40)) {
+    if (!isRecord(r) || typeof r.emoji !== "string" || r.emoji === "" || !isCount(r.count))
+      continue;
+    out.push({
+      emoji: [...clean(r.emoji, 16)].join(""),
+      count: r.count,
+      mine: r.mine === true,
+      by: Array.isArray(r.by) ? r.by.filter(isLogin).slice(0, 50) : [],
+    });
+  }
+  return out;
+}
+
+/** Message text: bidi/invisible marks and control characters dropped, newlines and tabs kept. */
+export function cleanText(raw: string, max = MAX_TEXT_BYTES): string {
+  const cleaned = raw.replace(DROP_PATTERN, "").replace(CONTROL_PATTERN, "");
+  return [...cleaned].slice(0, max).join("");
+}
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+const isLogin = (v: unknown): v is string => typeof v === "string" && GITHUB_LOGIN_PATTERN.test(v);
+const isId = (v: unknown): v is string => typeof v === "string" && ID_RE.test(v);
+const isCount = (v: unknown): v is number =>
+  typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
+const logins = (v: unknown): string[] | undefined =>
+  Array.isArray(v) && v.length <= 4 && v.every(isLogin) ? [...v] : undefined;
+
+export function parseConversations(v: unknown): ChatSummary[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const out: ChatSummary[] = [];
+  for (const c of v.slice(0, LIST_MAX)) {
+    if (!isRecord(c) || !isId(c.id) || (c.kind !== "direct" && c.kind !== "group"))
+      return undefined;
+    const members = logins(c.members);
+    const unreachable = logins(c.unreachable) ?? [];
+    const cantReach = Array.isArray(c.cantReach)
+      ? c.cantReach
+          .slice(0, 16)
+          .filter(
+            (r): r is { from: string; to: string } =>
+              isRecord(r) && isLogin(r.from) && isLogin(r.to),
+          )
+          .map((r) => ({ from: r.from, to: r.to }))
+      : [];
+    if (members === undefined || !isCount(c.unread)) return undefined;
+    const title = typeof c.title === "string" ? clean(c.title, 80) : "";
+    const last = c.last;
+    out.push({
+      id: c.id,
+      kind: c.kind,
+      members,
+      ...(title === "" ? {} : { title }),
+      unread: c.unread,
+      ...(isRecord(last) && isLogin(last.from) && isCount(last.at) && typeof last.text === "string"
+        ? { last: { from: last.from, at: last.at, text: clean(last.text, 120) } }
+        : {}),
+      unreachable,
+      cantReach,
+    });
+  }
+  return out;
+}
+
+export function parseMessages(v: unknown): ChatMessage[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const out: ChatMessage[] = [];
+  for (const m of v.slice(-MESSAGES_MAX)) {
+    if (
+      !isRecord(m) ||
+      !isId(m.id) ||
+      !isLogin(m.from) ||
+      !isCount(m.at) ||
+      typeof m.text !== "string" ||
+      typeof m.mine !== "boolean"
+    )
+      return undefined;
+    const full = cleanText(m.text);
+    const att = ATT_RE.exec(full.trim());
+    out.push({
+      id: m.id,
+      from: m.from,
+      at: m.at,
+      // A file announcement ("📎 name [att:<sha256>]") reads as "📎 name"; the hash is kept apart.
+      text: att === null ? full : `📎 ${att[1] as string}`,
+      mine: m.mine,
+      delivered: Array.isArray(m.delivered) ? m.delivered.filter(isLogin) : [],
+      read: Array.isArray(m.read) ? m.read.filter(isLogin) : [],
+      reactions: parseReactions(m.reactions),
+      ...(m.deleted === true ? { deleted: true as const } : {}),
+      ...(m.edited === true && m.deleted !== true ? { edited: true as const } : {}),
+      ...(m.pinned === true && m.deleted !== true ? { pinned: true as const } : {}),
+      ...(isId(m.thread) ? { thread: m.thread } : {}),
+      ...(isCount(m.replies) && m.replies > 0 ? { replies: m.replies } : {}),
+      ...(isCount(m.lastReplyAt) ? { lastReplyAt: m.lastReplyAt } : {}),
+      ...(Array.isArray(m.repliers) ? { repliers: m.repliers.filter(isLogin).slice(0, 8) } : {}),
+      ...(att !== null && m.deleted !== true
+        ? { att: { name: clean(att[1] as string, 200), sha256: att[2] as string } }
+        : {}),
+    });
+  }
+  return out;
+}
+
+export function parseTransfers(v: unknown): Transfer[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const out: Transfer[] = [];
+  for (const t of v.slice(0, LIST_MAX)) {
+    if (
+      !isRecord(t) ||
+      !isId(t.xfer) ||
+      !isLogin(t.peer) ||
+      (t.direction !== "in" && t.direction !== "out") ||
+      typeof t.name !== "string" ||
+      !isCount(t.size) ||
+      typeof t.state !== "string" ||
+      !TRANSFER_STATES.has(t.state) ||
+      !isCount(t.received)
+    )
+      return undefined;
+    out.push({
+      xfer: t.xfer,
+      peer: t.peer,
+      direction: t.direction,
+      name: clean(t.name, 200) || "file",
+      size: t.size,
+      state: t.state as TransferState,
+      received: t.received,
+      ...(typeof t.path === "string" ? { path: clean(t.path, 1024) } : {}),
+      ...(typeof t.error === "string" ? { error: clean(t.error, 200) } : {}),
+      ...(typeof t.sha256 === "string" && /^[0-9a-f]{64}$/.test(t.sha256)
+        ? { sha256: t.sha256 }
+        : {}),
+      ...(isCount(t.createdAt) ? { createdAt: t.createdAt } : {}),
+    });
+  }
+  return out;
+}
+
+/** The name of a conversation: its title, else the other members' logins. */
+export function conversationName(c: ChatSummary, self: string | undefined): string {
+  if (c.title !== undefined) return c.title;
+  const others = c.members.filter((m) => m.toLowerCase() !== self?.toLowerCase());
+  return others.map((m) => `@${m}`).join(", ");
+}
+
+/** "sent" | "delivered" | "read" for our own message, against everyone else in it. */
+export function receiptOf(m: ChatMessage, memberCount: number): "sent" | "delivered" | "read" {
+  const others = Math.max(1, memberCount - 1);
+  if (m.read.length >= others) return "read";
+  if (m.delivered.length >= others) return "delivered";
+  return "sent";
+}
+
+export function formatSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+const TYPING_SHOW_MS = 5_000;
+const MEDIA_RANGE = 384 * 1024;
+const MEDIA_PARTS_MAX = 40;
+
+/** Base64 pieces joined into one string: every range but the last is a whole number of 3-byte
+ *  groups (MEDIA_RANGE is a multiple of 3), so only the last carries padding. */
+export const joinBase64 = (parts: readonly string[]): string => parts.join("");
+
+export function parseGifSearch(v: Record<string, unknown>): GifSearch {
+  if (v.ok === true && Array.isArray(v.results)) {
+    const results: GifPick[] = [];
+    for (const r of v.results.slice(0, 60)) {
+      if (!isRecord(r) || typeof r.id !== "string" || typeof r.url !== "string") continue;
+      if (typeof r.preview !== "string" || !isCount(r.width) || !isCount(r.height)) continue;
+      if (!/^https:\/\/media[0-9]?\.giphy\.com\//.test(r.url) || r.width < 1 || r.height < 1)
+        continue;
+      if (!/^https:\/\/media[0-9]?\.giphy\.com\//.test(r.preview)) continue;
+      results.push({
+        id: clean(r.id, 64),
+        title: typeof r.title === "string" ? clean(r.title, 100) : "",
+        url: r.url,
+        width: r.width,
+        height: r.height,
+        preview: r.preview,
+      });
+    }
+    return { ok: true, results };
+  }
+  const reason = v.reason === "no-key" || v.reason === "invalid-key" ? v.reason : "failed";
+  return { ok: false, reason };
+}
+
+export function createChatStore(deps: { client: RpcClient; appState?: AppStateLike }): ChatStore {
+  const listeners = new Set<(state: ChatState) => void>();
+  let state: ChatState = {
+    phase: "idle",
+    conversations: [],
+    messages: [],
+    transfers: [],
+    sending: false,
+    busy: [],
+    typing: [],
+    statuses: {},
+    scheduled: [],
+  };
+  let visible = false;
+  let attached = false;
+  let generation = 0;
+  let unsubscribePush: (() => void) | undefined;
+  let unsubscribeTyping: (() => void) | undefined;
+  const typingTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  let unsubscribeState: (() => void) | undefined;
+  let appStateSub: { remove(): void } | undefined;
+
+  function setState(patch: Partial<ChatState>): void {
+    state = { ...state, ...patch };
+    for (const listener of [...listeners]) listener(state);
+  }
+  const openConv = (): string | undefined =>
+    state.open !== undefined && "conv" in state.open ? state.open.conv : undefined;
+
+  const call = (channel: string, args: unknown[] = []) =>
+    deps.client.call(channel, args, { whenNotOpen: "reject" });
+
+  /** "@x is typing": shown for TYPING_SHOW_MS after the last frame. */
+  function applyTyping(payload: unknown): void {
+    if (!attached || !isRecord(payload) || !isLogin(payload.from) || payload.conv !== openConv()) {
+      return;
+    }
+    const from = payload.from;
+    if (from.toLowerCase() === state.self?.toLowerCase()) return;
+    const key = from.toLowerCase();
+    clearTimeout(typingTimers.get(key));
+    typingTimers.set(
+      key,
+      setTimeout(() => {
+        typingTimers.delete(key);
+        setState({ typing: state.typing.filter((l) => l.toLowerCase() !== key) });
+      }, TYPING_SHOW_MS),
+    );
+    if (!state.typing.some((l) => l.toLowerCase() === key)) {
+      setState({ typing: [...state.typing, from] });
+    }
+  }
+
+  /** Contacts' chosen statuses: best effort, only where the paired laptop lets this phone read. */
+  async function loadStatuses(gen = generation): Promise<void> {
+    const result = await call("status:get");
+    if (!attached || gen !== generation || !result.ok || !isRecord(result.value)) return;
+    const contacts = result.value.contacts;
+    if (!isRecord(contacts)) return;
+    const statuses: Record<string, ContactStatusInfo> = {};
+    for (const [login, v] of Object.entries(contacts).slice(0, LIST_MAX)) {
+      if (!isLogin(login) || !isRecord(v) || typeof v.status !== "string") continue;
+      const message = isRecord(v.message) ? v.message : undefined;
+      const text = typeof message?.text === "string" ? clean(message.text, 100) : "";
+      const emoji = typeof message?.emoji === "string" ? clean(message.emoji, 16) : "";
+      statuses[login.toLowerCase()] = {
+        status: clean(v.status, 24),
+        ...(text === "" ? {} : { text }),
+        ...(emoji === "" ? {} : { emoji }),
+        ...(isCount(v.until) ? { until: v.until } : {}),
+      };
+    }
+    setState({ statuses });
+  }
+
+  /** One action on the open conversation's message; reloads on success. */
+  async function act(channel: string, args: Record<string, unknown>): Promise<boolean> {
+    const conv = openConv();
+    if (conv === undefined) return false;
+    const result = await call(channel, [{ conv, ...args }]);
+    if (!result.ok) {
+      setState({ error: "chat.err.action" });
+      return false;
+    }
+    if (attached) void loadOpen();
+    return true;
+  }
+
+  async function loadList(gen = generation): Promise<void> {
+    if (state.self === undefined) {
+      const status = await call("collab:status");
+      if (!attached || gen !== generation) return;
+      if (status.ok && isRecord(status.value) && isLogin(status.value.login)) {
+        setState({ self: status.value.login });
+      }
+    }
+    const result = await call("chat:list");
+    if (!attached || gen !== generation) return;
+    const conversations = result.ok ? parseConversations(result.value) : undefined;
+    if (conversations === undefined) setState({ error: "chat.err.list", phase: "ready" });
+    else setState({ conversations, phase: "ready" });
+  }
+
+  async function loadOpen(gen = generation): Promise<void> {
+    const conv = openConv();
+    if (conv === undefined) return;
+    const [m, t] = await Promise.all([
+      call("chat:messages", [{ conv }]),
+      call("files:list", [{ conv }]),
+    ]);
+    if (!attached || gen !== generation || openConv() !== conv) return;
+    const messages = m.ok ? parseMessages(m.value) : undefined;
+    const transfers = t.ok ? parseTransfers(t.value) : undefined;
+    if (messages === undefined || transfers === undefined) {
+      setState({ error: "chat.err.messages" });
+      return;
+    }
+    setState({ messages, transfers });
+    if (state.conversations.find((c) => c.id === conv)?.unread) {
+      const read = await call("chat:markRead", [{ conv }]);
+      if (read.ok && attached && gen === generation) {
+        setState({
+          conversations: state.conversations.map((c) => (c.id === conv ? { ...c, unread: 0 } : c)),
+        });
+      }
+    }
+  }
+
+  function applyUpdate(payload: unknown): void {
+    if (!attached || !isRecord(payload)) return;
+    const gen = generation;
+    void loadList(gen).then(() => {
+      if (payload.conv !== undefined && payload.conv === openConv()) void loadOpen(gen);
+    });
+  }
+
+  function attach(): void {
+    if (!visible || attached) return;
+    attached = true;
+    generation += 1;
+    unsubscribePush = deps.client.onPush("chat:update", (payload) => applyUpdate(payload));
+    deps.client.subscribe("chat:update");
+    unsubscribeTyping = deps.client.onPush("chat:typingUpdate", (payload) => applyTyping(payload));
+    deps.client.subscribe("chat:typingUpdate");
+    unsubscribeState = deps.client.onState((s) => {
+      if (s === "open") reload();
+    });
+    reload();
+  }
+
+  function detach(): void {
+    if (!attached) return;
+    attached = false;
+    generation += 1;
+    deps.client.unsubscribe("chat:update");
+    deps.client.unsubscribe("chat:typingUpdate");
+    unsubscribeTyping?.();
+    unsubscribeTyping = undefined;
+    for (const timer of typingTimers.values()) clearTimeout(timer);
+    typingTimers.clear();
+    unsubscribePush?.();
+    unsubscribeState?.();
+    unsubscribePush = undefined;
+    unsubscribeState = undefined;
+  }
+
+  function reload(): void {
+    const gen = generation;
+    setState({ error: undefined });
+    void loadList(gen).then(() => loadOpen(gen));
+    void loadStatuses(gen);
+  }
+
+  function select(conv: string): void {
+    if (!isId(conv)) return;
+    setState({ open: { conv }, messages: [], transfers: [], error: undefined });
+    if (attached) void loadOpen();
+  }
+
+  async function answer(channel: "files:accept" | "files:decline", xfer: string): Promise<void> {
+    if (state.busy.includes(xfer)) return;
+    setState({ busy: [...state.busy, xfer], error: undefined });
+    const result = await call(channel, [{ xfer }]);
+    setState({
+      busy: state.busy.filter((b) => b !== xfer),
+      ...(result.ok ? {} : { error: "chat.err.file" as const }),
+    });
+    if (attached) void loadOpen();
+  }
+
+  return {
+    get: () => state,
+    subscribe(fn) {
+      listeners.add(fn);
+      return () => {
+        listeners.delete(fn);
+      };
+    },
+    open() {
+      if (visible) return;
+      visible = true;
+      setState({ phase: "loading" });
+      // A backgrounded app (or hidden web tab) stops listening and resumes on return.
+      appStateSub = deps.appState?.addEventListener("change", (next) => {
+        if (next === "active") attach();
+        else detach();
+      });
+      attach();
+    },
+    close() {
+      if (!visible) return;
+      detach();
+      visible = false;
+      appStateSub?.remove();
+      appStateSub = undefined;
+      setState({ phase: "idle", busy: [], sending: false, typing: [] });
+    },
+    refresh() {
+      if (attached) reload();
+    },
+    select,
+    startDirect(raw) {
+      const login = raw.trim().replace(/^@/, "");
+      if (!isLogin(login)) {
+        setState({ error: "chat.err.login" });
+        return;
+      }
+      const existing = state.conversations.find(
+        (c) =>
+          c.kind === "direct" && c.members.some((m) => m.toLowerCase() === login.toLowerCase()),
+      );
+      if (existing !== undefined) {
+        select(existing.id);
+        return;
+      }
+      setState({ open: { to: login }, messages: [], transfers: [], error: undefined });
+    },
+    back() {
+      setState({ open: undefined, messages: [], transfers: [], error: undefined });
+    },
+    async send(text, opts) {
+      const target = state.open;
+      if (target === undefined || state.sending || text.trim() === "") return false;
+      if (new TextEncoder().encode(text).length > MAX_TEXT_BYTES) {
+        setState({ error: "chat.err.tooLong" });
+        return false;
+      }
+      setState({ sending: true, error: undefined });
+      const result = await call("chat:send", [
+        { ...target, text, ...(opts?.thread === undefined ? {} : { thread: opts.thread }) },
+      ]);
+      const sent =
+        result.ok && isRecord(result.value) && isId(result.value.conv)
+          ? result.value.conv
+          : undefined;
+      setState({
+        sending: false,
+        ...(sent === undefined ? { error: "chat.err.send" as const } : { open: { conv: sent } }),
+      });
+      if (sent !== undefined && attached) {
+        const gen = generation;
+        void loadList(gen).then(() => loadOpen(gen));
+      }
+      return sent !== undefined;
+    },
+    react: (id, emoji, on) => act("chat:react", { id, emoji, on }),
+    edit: (id, text) => act("chat:edit", { id, text }),
+    remove: (id) => act("chat:delete", { id }),
+    pin: (id, on) => act("chat:pin", { id, on }),
+    typing() {
+      const conv = openConv();
+      if (conv !== undefined) void call("chat:typing", [{ conv }]);
+    },
+    async schedule(input) {
+      const target = state.open;
+      if (target === undefined || input.text.trim() === "") return false;
+      const result = await call("chat:schedule", [
+        {
+          ...target,
+          text: input.text,
+          ...(input.sendAt === undefined ? {} : { sendAt: input.sendAt }),
+          ...(input.whenOnline === true ? { whenOnline: true } : {}),
+          ...(input.thread === undefined ? {} : { thread: input.thread }),
+        },
+      ]);
+      if (!result.ok) {
+        setState({ error: "chat.err.send" });
+        return false;
+      }
+      const conv =
+        isRecord(result.value) && isId(result.value.conv) ? result.value.conv : undefined;
+      if (conv !== undefined && openConv() === undefined) setState({ open: { conv } });
+      await this.loadScheduled();
+      return true;
+    },
+    async loadScheduled() {
+      const conv = openConv();
+      if (conv === undefined) return;
+      const result = await call("chat:scheduled", [{ conv }]);
+      if (!result.ok || !Array.isArray(result.value)) return;
+      const scheduled: ScheduledMessage[] = [];
+      for (const v of result.value.slice(0, 200)) {
+        if (!isRecord(v) || typeof v.sid !== "string" || !isCount(v.createdAt)) continue;
+        if (typeof v.text !== "string" || !isId(v.conv)) continue;
+        scheduled.push({
+          sid: clean(v.sid, 64),
+          conv: v.conv,
+          text: cleanText(v.text, 400),
+          createdAt: v.createdAt,
+          ...(isCount(v.sendAt) ? { sendAt: v.sendAt } : {}),
+          ...(typeof v.whenOnline === "string" ? { whenOnline: v.whenOnline } : {}),
+          ...(isId(v.thread) ? { thread: v.thread } : {}),
+        });
+      }
+      setState({ scheduled });
+    },
+    async cancelScheduled(sid) {
+      const result = await call("chat:cancelScheduled", [{ sid }]);
+      if (result.ok) await this.loadScheduled();
+      return result.ok;
+    },
+    async gifStatus() {
+      const result = await call("chat:gifStatus");
+      return result.ok && isRecord(result.value) && result.value.configured === true;
+    },
+    async gifSearch(query, offset) {
+      const result = await call("chat:gifSearch", [
+        { query, ...(offset === undefined ? {} : { offset }) },
+      ]);
+      if (!result.ok || !isRecord(result.value)) return { ok: false, reason: "failed" };
+      return parseGifSearch(result.value);
+    },
+    async offerUpload(uploadId, voice) {
+      const conv = openConv();
+      if (conv === undefined) return false;
+      const result = await call("files:offerUpload", [
+        { conv, uploadId, ...(voice === true ? { voice: true } : {}) },
+      ]);
+      if (!result.ok) {
+        setState({ error: "chat.err.send" });
+        return false;
+      }
+      if (attached) void loadOpen();
+      return true;
+    },
+    async media(xfer) {
+      const parts: string[] = [];
+      let mime = "";
+      let size = Number.POSITIVE_INFINITY;
+      let got = 0;
+      while (got < size && parts.length < MEDIA_PARTS_MAX) {
+        const result = await call("files:media", [{ xfer, offset: got, length: MEDIA_RANGE }]);
+        if (!result.ok || !isRecord(result.value)) return undefined;
+        const v = result.value;
+        if (typeof v.mime !== "string" || typeof v.data !== "string" || !isCount(v.size)) {
+          return undefined;
+        }
+        mime = v.mime;
+        size = v.size;
+        const bytes =
+          Math.floor((v.data.length * 3) / 4) -
+          (v.data.endsWith("==") ? 2 : v.data.endsWith("=") ? 1 : 0);
+        if (bytes <= 0) return undefined;
+        parts.push(v.data);
+        got += bytes;
+      }
+      return mime === "" || got < size ? undefined : { mime, data: joinBase64(parts) };
+    },
+    accept: (xfer) => answer("files:accept", xfer),
+    decline: (xfer) => answer("files:decline", xfer),
+    async sendToAgent(text, agent, project) {
+      const target = state.open;
+      if (target === undefined || state.sending) return { ok: false, reason: "busy" };
+      if (new TextEncoder().encode(text).length > MAX_TEXT_BYTES) {
+        setState({ error: "chat.err.tooLong" });
+        return { ok: false, reason: "too-long" };
+      }
+      setState({ sending: true, error: undefined });
+      const result = await call("chat:sendToAgent", [{ ...target, text, agent, project }]);
+      const v = result.ok && isRecord(result.value) ? result.value : undefined;
+      const sent = v !== undefined && v.ok === true && isId(v.conv) ? v.conv : undefined;
+      setState({
+        sending: false,
+        ...(sent === undefined ? { error: "chat.err.send" as const } : { open: { conv: sent } }),
+      });
+      if (sent !== undefined && attached) {
+        const gen = generation;
+        void loadList(gen).then(() => loadOpen(gen));
+      }
+      if (sent === undefined) {
+        return {
+          ok: false,
+          reason: v !== undefined && typeof v.reason === "string" ? v.reason : "failed",
+        };
+      }
+      const request = isRecord(v?.request) ? v.request : undefined;
+      if (request?.ok !== true) {
+        return {
+          ok: false,
+          reason: typeof request?.reason === "string" ? request.reason : "failed",
+        };
+      }
+      return { ok: true };
+    },
+    async offlineCall(to, kind) {
+      if (!GITHUB_LOGIN_PATTERN.test(to)) return false;
+      const result = await call("chat:offlineCall", [{ to, kind }]);
+      if (!result.ok) setState({ error: "chat.err.send" });
+      else if (attached) {
+        const gen = generation;
+        void loadOpen(gen);
+      }
+      return result.ok;
+    },
+  };
+}

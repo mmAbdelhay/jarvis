@@ -1,0 +1,408 @@
+// The People route: a 272px list | the conversation | a 320px profile (design/collab/Main.dc.html,
+// People-Group.dc.html, Empty-States.dc.html). Mounted ONCE into #people-root: the on* pushes
+// cannot be unsubscribed, so the view re-renders inside itself and is only hidden by the route.
+// The columns live in people-list / people-thread / people-profile and share one small state.
+//
+// Everything a contact wrote (names, logins, message text, file names, project and room titles)
+// is untrusted: textContent only, bidi/invisible marks dropped (cleanText), logins in <bdi>,
+// bubbles dir="auto".
+import type { Grant } from "@jarvis/core";
+import type { ChatUpdate } from "../src/core/collab-chat.js";
+import type { WorkOutgoing, WorkShare, WorkViewing } from "../src/core/collab-work.js";
+import { icon } from "./collab-icons.js";
+import { watchContacts } from "./collab-contacts.js";
+import { createList } from "./people-list.js";
+import { createProfile } from "./people-profile.js";
+import {
+  type Ctx,
+  type PeopleApi,
+  type PeopleOpts,
+  type Selection,
+  T,
+  btn,
+  contactOf,
+  el,
+  isSelf,
+  lc,
+  newState,
+  selKey,
+  selectedConv,
+} from "./people-shared.js";
+import { createPresenceCache } from "./collab-presence.js";
+import { onStatusChange } from "./status-ui.js";
+import { hasOpenModal, onModalClosed } from "./collab-modal.js";
+import { type PeopleOutgoing, createOutgoing } from "./people-outgoing.js";
+import { type PeopleShares, createShares } from "./people-share.js";
+import { createThread } from "./people-thread.js";
+import { type PeopleCalls, createCalls } from "./people-calls.js";
+
+export type { PeopleApi, PeopleOpts } from "./people-shared.js";
+
+export function mountPeopleView(
+  root: HTMLElement,
+  api: PeopleApi,
+  opts: PeopleOpts,
+): {
+  /** `draft`: put in the composer (a request quoted, to answer it in the chat). */
+  openDirect(login: string, draft?: string): void;
+  /** A notification was clicked: that conversation, or that person's 1:1. */
+  open(target: { conv?: string; login?: string }): void;
+  /** The conversation shown now, when the view is in sight. */
+  viewing(): string | undefined;
+} {
+  const s = newState();
+  /** Runs after every render (set once mounted: tells main which conversation is in sight). */
+  let afterRender = (): void => {};
+  const drafts = new Map<string, string>();
+  // Messages count as read only while they can be seen: not behind the Inbox, not in a hidden window.
+  const visible = (): boolean =>
+    root.closest("[hidden]") === null && !document.hidden && !hasOpenModal();
+
+  const presenceCache = createPresenceCache(() => api.collabPresence());
+  const applyPresence = (v: Record<string, string>): void => {
+    s.presence = Object.fromEntries(Object.entries(v).map(([k, st]) => [lc(k), st]));
+  };
+
+  const guard = async <V>(p: Promise<V>, apply: (v: V) => void): Promise<void> => {
+    try {
+      apply(await p);
+    } catch {
+      // Keep what we had; the next push retries.
+    }
+  };
+
+  let shares!: PeopleShares;
+  let outgoing!: PeopleOutgoing;
+  let list!: ReturnType<typeof createList>;
+  let thread!: ReturnType<typeof createThread>;
+  let profile!: ReturnType<typeof createProfile>;
+  let calls!: PeopleCalls;
+  const shell = el("div", "people-shell");
+  const empty = el("div", "people-empty");
+  empty.hidden = true;
+
+  let threadGen = 0;
+  const ctx: Ctx = {
+    get shares() {
+      return shares;
+    },
+    get outgoing() {
+      return outgoing;
+    },
+    api,
+    opts,
+    s,
+    render: () => render(),
+    select(next: Selection) {
+      drafts.set(selKey(s.selection), thread.getDraft());
+      // A recording belongs to the conversation it started in: switching drops it.
+      if (selKey(next) !== selKey(s.selection)) thread.cancelRecording();
+      s.selection = next;
+      s.error = undefined;
+      s.profileError = undefined;
+      delete s.holdRead;
+      delete s.offlineCall;
+      if (s.tab === "calls") s.tab = next.kind === "group" ? "groups" : "chats";
+      thread.setDraft(drafts.get(selKey(next)) ?? "");
+      s.messages = [];
+      s.transfers = [];
+      render();
+      void ctx.loadThread();
+    },
+    async loadThread() {
+      const gen = ++threadGen;
+      const summary = selectedConv(s);
+      if (summary === undefined) {
+        s.messages = [];
+        s.transfers = [];
+        render();
+        return;
+      }
+      try {
+        const [m, t] = await Promise.all([
+          api.chatMessages({ conv: summary.id }),
+          api.filesList({ conv: summary.id }),
+        ]);
+        if (gen !== threadGen) return;
+        s.messages = m;
+        s.transfers = t;
+        if (summary.unread > 0 && visible() && s.holdRead !== summary.id) {
+          summary.unread = 0;
+          await api.chatMarkRead({ conv: summary.id });
+        }
+      } catch {
+        // A stale thread beats a blank one.
+      }
+      if (gen === threadGen) render();
+    },
+    reloadContacts: () =>
+      guard(api.collabContacts(), (v) => {
+        s.contacts = v;
+        render();
+      }),
+    refreshConvs: () =>
+      guard(api.chatList(), (v) => {
+        s.convs = v;
+      }),
+    showCalls(login) {
+      s.tab = "calls";
+      calls.showPeer(login);
+      render();
+    },
+    fail(message, scope = "main") {
+      if (scope === "profile") s.profileError = message;
+      else s.error = message;
+      render();
+    },
+  };
+
+  shares = createShares(ctx);
+  outgoing = createOutgoing(ctx);
+  list = createList(ctx);
+  thread = createThread(ctx);
+  profile = createProfile(ctx);
+  calls = createCalls(ctx);
+  list.callsHost.append(calls.left);
+  calls.mid.hidden = true;
+  calls.right.hidden = true;
+  shell.append(list.el, thread.el, profile.el, calls.mid, calls.right);
+  root.replaceChildren(shell, empty);
+
+  const loadMeta = async (): Promise<void> => {
+    await Promise.all([
+      guard(api.collabStatus(), (v) => {
+        s.status = v;
+      }),
+      guard(presenceCache.get(), applyPresence),
+      guard(api.collabRequests(), (v) => {
+        s.requestCount = v.length;
+      }),
+      ctx.refreshConvs(),
+      guard(api.callStatus(), (v) => {
+        s.history = v.history;
+      }),
+      guard(api.coeditStatus(), (v) => {
+        s.owned = v.owned;
+      }),
+    ]);
+  };
+  const loadRooms = (): Promise<void> =>
+    guard(api.roomsList(), (v) => {
+      s.rooms = v.rooms;
+    });
+  const loadProjects = (): Promise<void> =>
+    guard(api.collabProjects(), (v) => {
+      s.projects = v.flatMap((p) => (p.key === undefined ? [] : [{ name: p.name, key: p.key }]));
+    });
+
+  let signInError: string | undefined;
+  const emptyCard = (title: string, body: string, actions: HTMLElement[], error?: string): void => {
+    const box = el("div", "people-empty-card");
+    const ico = el("span", "people-empty-ico");
+    ico.append(icon("users", 22));
+    const row = el("div", "people-empty-actions");
+    row.append(...actions);
+    box.append(ico, el("h2", "people-empty-title", title), el("p", "people-muted", body));
+    if (error !== undefined) {
+      const err = el("div", "people-error", error);
+      err.setAttribute("role", "alert");
+      box.append(err);
+    }
+    box.append(row);
+    const foot = list.requestsFooter();
+    empty.replaceChildren(box, ...(foot ? [foot] : []));
+  };
+
+  function render(): void {
+    const signedIn = s.status?.state === "signed-in";
+    const noPeople =
+      s.contacts.filter((c) => c.state === "active" || c.state === "blocked").length === 0 &&
+      s.convs.length === 0;
+    if (s.status !== undefined && !signedIn) {
+      shell.hidden = true;
+      empty.hidden = false;
+      emptyCard(
+        T().signedOutTitle,
+        T().signedOutBody,
+        [
+          btn(
+            T().signIn,
+            () => {
+              signInError = undefined;
+              // No GitHub app configured: sign-in cannot start; Settings is where it is set up.
+              if (s.status?.state === "unconfigured" && opts.onOpenCollabSettings !== undefined) {
+                opts.onOpenCollabSettings();
+                return;
+              }
+              api.collabSignIn().then(
+                () => {
+                  void loadMeta().then(render);
+                },
+                () => {
+                  signInError = T().failed;
+                  render();
+                },
+              );
+            },
+            "people-btn people-btn--pri",
+          ),
+        ],
+        signInError ?? ("error" in s.status ? s.status.error : undefined),
+      );
+      return;
+    }
+    if (signedIn && noPeople) {
+      shell.hidden = true;
+      empty.hidden = false;
+      emptyCard(T().noContactsTitle, T().noContactsBody, [
+        btn(T().createInvite, () => opts.onAddPerson("create"), "people-btn people-btn--pri"),
+        btn(T().pasteInvite, () => opts.onAddPerson("paste")),
+      ]);
+      return;
+    }
+    shell.hidden = false;
+    empty.hidden = true;
+    const sel = s.selection;
+    const has =
+      sel !== undefined &&
+      (sel.kind === "group"
+        ? selectedConv(s) !== undefined
+        : contactOf(s, sel.login) !== undefined);
+    const onCalls = s.tab === "calls";
+    shell.classList.toggle("people-shell--calls", onCalls);
+    shell.classList.toggle("people-shell--no-profile", !onCalls && (!s.profileOpen || !has));
+    list.render();
+    thread.el.hidden = onCalls;
+    calls.mid.hidden = !onCalls;
+    calls.right.hidden = !onCalls;
+    if (onCalls) {
+      profile.el.hidden = true;
+      calls.render();
+    } else {
+      calls.stop();
+      thread.render();
+      profile.render();
+    }
+    afterRender();
+  }
+
+  api.onChat((update: ChatUpdate) => {
+    void ctx.refreshConvs().then(() => {
+      const open = selectedConv(s);
+      if ("list" in update || open === undefined || update.conv === open.id)
+        return ctx.loadThread();
+      render();
+      return undefined;
+    });
+  });
+  api.onRooms(() => {
+    void loadRooms().then(render);
+  });
+  // Read-only shares: subscribed once; open viewers re-read their text on every push.
+  const applyWork = (next: {
+    shares?: WorkShare[];
+    viewing?: WorkViewing[];
+    outgoing?: WorkOutgoing[];
+    grants?: Record<string, Grant[]>;
+  }): void => {
+    if (next.grants !== undefined) s.grants = next.grants;
+    shares.set(next);
+    if (next.outgoing !== undefined) outgoing.set(next.outgoing);
+    render();
+    void shares.refresh();
+  };
+  api.onWork((snap) =>
+    applyWork({
+      shares: snap.shares,
+      viewing: snap.viewing,
+      outgoing: snap.outgoing,
+      ...(snap.grants === undefined ? {} : { grants: snap.grants }),
+    }),
+  );
+  api.onWorkViewing((u) => applyWork({ viewing: u.viewing }));
+  void guard(api.workCards(), (snap) =>
+    applyWork({
+      shares: snap.shares,
+      viewing: snap.viewing,
+      outgoing: snap.outgoing,
+      ...(snap.grants === undefined ? {} : { grants: snap.grants }),
+    }),
+  );
+  api.onCall((event) => {
+    // Only a finished call changes the history; signals and pairing are media plumbing.
+    if (event.type !== "ended" && event.type !== "history") return;
+    void guard(api.callStatus(), (v) => {
+      s.history = v.history;
+    }).then(render);
+  });
+  // One onCollab (watchContacts owns it). A push or the view coming back into sight refetches
+  // contacts; presence, requests and chats ride along.
+  watchContacts(
+    root,
+    api,
+    (contacts) => {
+      s.contacts = contacts;
+      void Promise.all([loadMeta(), loadProjects()]).then(() => {
+        render();
+        if (s.selection !== undefined) void ctx.loadThread();
+      });
+    },
+    (update) => {
+      // A presence push carries the map: use it, no contacts or presence read.
+      if ("presence" in update) {
+        presenceCache.note(update.presence);
+        applyPresence(update.presence);
+        render();
+      } else if (!("contacts" in update) && !("requests" in update)) presenceCache.invalidate();
+    },
+  );
+
+  // Coming back into sight (window shown, Inbox closed) reads the open thread, which marks it read.
+  const reread = (): void => {
+    if (s.selection !== undefined && visible()) void ctx.loadThread();
+  };
+  document.addEventListener("visibilitychange", reread);
+  onModalClosed(reread);
+
+  // Presence statuses (status-ui.ts): dots, lines and the out-of-office banner follow.
+  onStatusChange(render);
+  render();
+  void Promise.all([loadMeta(), loadRooms(), loadProjects()]).then(render);
+  // Which conversation is in sight, told to main (a message alert for it is skipped while the
+  // window has focus); sent only when it changes.
+  let reportedViewing: string | null | undefined;
+  const viewingNow = (): string | undefined =>
+    root.closest("[hidden]") === null ? selectedConv(s)?.id : undefined;
+  const reportViewing = (): void => {
+    const conv = (s.tab === "calls" ? undefined : viewingNow()) ?? null;
+    if (conv === reportedViewing) return;
+    reportedViewing = conv;
+    api.chatViewing?.({ conv }).catch(() => undefined);
+  };
+  const observer =
+    typeof MutationObserver === "function" ? new MutationObserver(reportViewing) : undefined;
+  for (let n: HTMLElement | null = root; n !== null; n = n.parentElement) {
+    observer?.observe(n, { attributes: true, attributeFilter: ["hidden"] });
+  }
+  afterRender = reportViewing;
+  reportViewing();
+
+  // Add person → From GitHub → Message: the direct conversation with that contact.
+  return {
+    openDirect: (login, draft) => {
+      ctx.select({ kind: "direct", login: lc(login) });
+      if (draft !== undefined) thread.setDraft(draft);
+    },
+    open(target) {
+      const conv =
+        target.conv === undefined ? undefined : s.convs.find((c) => c.id === target.conv);
+      if (conv?.kind === "group") ctx.select({ kind: "group", conv: conv.id });
+      else if (conv !== undefined) {
+        const other = conv.members.find((m) => !isSelf(s, m));
+        if (other !== undefined) ctx.select({ kind: "direct", login: lc(other) });
+      } else if (target.login !== undefined)
+        ctx.select({ kind: "direct", login: lc(target.login) });
+    },
+    viewing: viewingNow,
+  };
+}

@@ -16,14 +16,22 @@
 // process.platform (platform-convention.test.ts). Whatever needs either is
 // built in main.ts and handed in through DispatchDeps.
 import {
+  isCallId,
   anchorComments,
   formatFeedback,
   canPaste,
   isSessionState,
+  parseDeviceSignal,
+  parseMediaState,
+  parseRepairList,
+  parseStartRequest,
+  ROLES,
   readPrompt,
   type HandleOptions,
+  type Role,
   type PlanComment,
   type Session,
+  type CollabProject,
   type SessionEditPatch,
   type StreamSnapshot,
   type Turn,
@@ -40,10 +48,22 @@ import type { AgentAnswerResult, AgentSendResult, AgentView } from "./agent-view
 import type { OfficeActivity } from "./office-activity.js";
 import type { OfficeScreen } from "./office-screen.js";
 import { bracketedSubmit } from "./bracketed.js";
+import type { CollabCalls } from "./core/collab-calls.js";
+import type { StatusService } from "./core/collab-status.js";
+import type { ChatService } from "./core/collab-chat.js";
+import type { FilesService } from "./core/collab-files.js";
+import type { GifSearchResult } from "./core/giphy.js";
+import type { CollabService } from "./core/collab-service.js";
+import type { CollabNetworkSettings } from "./core/collab-network-settings.js";
+import type { Discovery } from "./core/collab-discovery.js";
+import type { Coedit } from "./core/collab-coedit.js";
+import type { WorkService } from "./core/collab-work.js";
+import type { RoomsRemote } from "./core/rooms-remote.js";
 import {
   type AttachUploadResult,
   type ClaudeAnswerResult,
   type ClaudeView,
+  GITHUB_LOGIN_PATTERN,
   isFileId,
   isPrKey,
   isSubscriptionKey,
@@ -94,6 +114,7 @@ import {
   type TerminalLayoutChange,
   hasControlCharacter,
 } from "./ipc.js";
+import { checkPostText, ROOM_ID } from "./core/rooms-api.js";
 import { errorMessage, MESSAGES } from "./messages.js";
 import type { Notifier } from "./notify.js";
 import { historyPage, parseHistoryPageRequest } from "./history-page.js";
@@ -231,6 +252,10 @@ export type ElectronBoundChannel =
   | "workspace:hideAll"
   | "workspace:pip"
   | "dialog:pickFiles"
+  // The welcome screen's project finder: main reads the home folder (projects-scan.ts).
+  | "projects:scan"
+  // B1: the native picker for a file to send; it hands the renderer a handle, not a path.
+  | "files:pick"
   | "plans:openLink"
   // The updater: downloads, swaps and quits this app (updater.ts).
   | "update:check"
@@ -244,6 +269,18 @@ export type ElectronBoundChannel =
   | "background:setEnabled"
   | "background:restart"
   | "background:stopNow"
+  // B2: the camera/microphone arm and the screen picker (call-media.ts).
+  | "call:armMedia"
+  | "chat:armClip"
+  | "chat:viewing"
+  | "collab:testNotification"
+  | "call:screenSources"
+  | "call:pickScreen"
+  | "call:captionModelStatus"
+  | "call:captionModelDownload"
+  | "call:captionModelCancel"
+  | "call:captionModelDelete"
+  | "call:translateCaption"
   // Tailnet machines: the machine views are this window's own
   // (machine-views.ts).
   | "machine:show"
@@ -265,7 +302,10 @@ export type ElectronBoundChannel =
   | "office:pageShot"
   // The topbar screenshot button (screenshot.ts).
   | "screenshot:menu"
-  | "screenshot:save";
+  | "screenshot:save"
+  // My GitHub photo: main fetches and caches it (collab-avatar.ts).
+  | "collab:myAvatar"
+  | "collab:avatarFor";
 
 export type TableChannel = Exclude<InvokeChannel, ElectronBoundChannel>;
 
@@ -285,6 +325,8 @@ export type DispatchDeps = {
     // while disconnected by pulling the last TURNS_LIST_MAX turns rather
     // than replaying a push it never received.
     transcript(): Turn[];
+    // I2: the desktop's confirm button for an action the brain asked the person to confirm.
+    confirm(id: string, language: "ar" | "en"): Promise<unknown>;
   };
   sessionStore: { history(): unknown; edit(id: string, patch: SessionEditPatch): void };
   // Bug 5's fallback lookup (ip-locate.ts), built in main.ts around the
@@ -342,6 +384,8 @@ export type DispatchDeps = {
     | "move"
     | "navigate"
     | "openDocker"
+    | "openRoom"
+    | "patchTerminal"
     | "openApi"
     | "state"
   >;
@@ -400,7 +444,15 @@ export type DispatchDeps = {
   // For remote:readJsonUpload (M9 Task 3) — file-upload.ts's own store,
   // narrowed to the one method this channel needs. `deviceId` is always the
   // authenticated origin's, never a value from `args`.
-  uploads: { readJson(deviceId: string, fileId: string): Promise<GitViewResult<unknown>> };
+  uploads: {
+    readJson(deviceId: string, fileId: string): Promise<GitViewResult<unknown>>;
+    /** files:offerUpload: the staged bytes of one of this device's own uploads. */
+    resolve(
+      deviceId: string,
+      fileId: string,
+    ): Promise<{ bytes: Uint8Array; name: string; contentType: string } | undefined>;
+    release(deviceId: string, fileId: string): Promise<void>;
+  };
   // os.networkInterfaces, injected: reading the host belongs to main.ts, and
   // injected it makes remote:bindChoices a table test over a fake map.
   networkInterfaces: () => InterfaceMap;
@@ -457,6 +509,53 @@ export type DispatchDeps = {
   // window inside Jarvis. Only remote:openWebClient calls it, with a URL
   // built from the bridge's own status.
   openExternal(url: string): Promise<void>;
+  // collab-service.ts — the owner's GitHub identity, invites and contacts.
+  // Sign-in, invites, roles, remove and block are desktop-only by policy; status, contacts,
+  // requests, presence and invite preview/accept are also a paired phone's (remote-policy.ts).
+  collab: CollabService;
+  // Settings → Collaboration (collab-network-settings.ts): method, relay setup, GitHub app.
+  collabNetwork: CollabNetworkSettings;
+  // "Let people find me on GitHub" and Add person → From GitHub (collab-discovery.ts).
+  discovery: Discovery;
+  // Jarvis projects with their git-remote key (collab:projects).
+  collabProjects(): Promise<CollabProject[]>;
+  // rooms-remote.ts: room status, join/leave and messages (A1 Task 6).
+  rooms: RoomsRemote;
+  // collab-coedit.ts: live co-editing sessions (B4).
+  coedit: Pick<Coedit, "status" | "start" | "invite" | "kick" | "end" | "join" | "leave" | "open">;
+  // collab-work.ts: B3 cards, approvals, replies, edits and shares.
+  work: WorkService;
+  /** Calls (B2): the daemon's signaling relay. */
+  calls: CollabCalls;
+  /** Caption translation for a phone (call-translate.ts); absent: call:translate answers unavailable. */
+  captionTranslate?: (input: unknown) => Promise<unknown>;
+  /** Presence statuses (collab-status.ts). Absent: status:* refuses. */
+  status?: StatusService;
+  // collab-chat.ts / collab-files.ts: people chat and file transfer (B1).
+  peopleChat: ChatService;
+  peopleFiles: FilesService;
+  /** GIFs in chat (giphy.ts): search with the user's key, GIF images as data: URLs. The key
+   *  itself never leaves the core: clients only learn whether one is set. */
+  chatGifs?: {
+    configured(): boolean;
+    search(input: { query: string; offset?: number }): Promise<GifSearchResult>;
+    media(url: string): Promise<string | undefined>;
+    setKey(key: string | null): Promise<boolean>;
+  };
+  /** Chat notification preferences (collab.messagePreviews, collab.notificationSounds). */
+  chatPrefs?: {
+    previews(): boolean;
+    sounds(): boolean;
+    set(input: { previews?: boolean; sounds?: boolean }): Promise<boolean>;
+  };
+  /** The Inbox's dismissed missed calls (a call preference; history keeps the calls). */
+  /** The phone-photo service (phone-photo.ts); absent in a host with no network layer. */
+  photos?: {
+    get(login: string, have: string | undefined): Promise<{ rev: string; data?: string } | null>;
+  };
+  inboxDismissed?: { list(): string[]; add(key: string): string[] };
+  /** "Notify me when @login is online" (compose's online watch). */
+  notifyOnline?(login: string, on: boolean): boolean;
   // Reviews (Task 10): review-service.ts's createReviewService, built once
   // in compose.ts. Narrowed to the calls the reviews:* channels make —
   // never onChanged/onNotify (compose.ts wires those to the broadcaster
@@ -574,6 +673,88 @@ function isDimension(value: unknown): value is number {
  *  as RECENT_TURNS_PER_DEVICE elsewhere: a phone reconnecting after a long
  *  gap gets a bounded catch-up, not the whole session's history. */
 export const TURNS_LIST_MAX = 50;
+const CONFIRM_ID_MAX = 64;
+
+/** A required string field of a collab:* payload. */
+function collabString(input: unknown, field: string): string {
+  const value = (input as Record<string, unknown> | null | undefined)?.[field];
+  if (typeof value !== "string" || value === "") throw new Error(`${field} must be a string`);
+  return value;
+}
+
+const COEDIT_MAX_START_FILES = 64;
+const COEDIT_MAX_PATH_CHARS = 4096;
+
+/** coedit:start's `files`: "open" (the files open in the editor) or a short list of paths. The
+ *  coedit module re-validates each path (shape, git-ignore, realpath containment). */
+function coeditFiles(input: unknown): string[] | "open" {
+  const v = (input as Record<string, unknown> | null | undefined)?.["files"];
+  if (v === "open") return "open";
+  if (
+    !Array.isArray(v) ||
+    v.length > COEDIT_MAX_START_FILES ||
+    !v.every((f) => typeof f === "string" && f !== "" && f.length <= COEDIT_MAX_PATH_CHARS)
+  ) {
+    throw new Error('files must be "open" or a list of paths');
+  }
+  return [...(v as string[])];
+}
+
+/** The call origin of a paired phone (collab-calls keys call ownership by it). */
+export const remoteCallOrigin = (deviceId: string): string => `remote:${deviceId}`;
+
+/** The device a call request came from; collab-calls lets only that device signal. */
+function needStatus(deps: DispatchDeps): StatusService {
+  if (deps.status === undefined) throw new Error("Statuses are not available");
+  return deps.status;
+}
+
+function callOrigin(origin: Origin): string {
+  return origin.kind === "remote" ? remoteCallOrigin(origin.deviceId) : "desktop";
+}
+
+function callId(input: unknown): string {
+  const id = (input as Record<string, unknown> | null | undefined)?.["call"];
+  if (!isCallId(id)) throw new Error("call must be a call id");
+  return id;
+}
+
+/** A required boolean field. */
+function boolField(input: unknown, field: string): boolean {
+  const value = (input as Record<string, unknown> | null | undefined)?.[field];
+  if (typeof value !== "boolean") throw new Error(`${field} must be true or false`);
+  return value;
+}
+
+/** A required string field of at most `max` characters (the service checks the content). */
+function cappedString(input: unknown, field: string, max: number): string {
+  const value = (input as Record<string, unknown> | null | undefined)?.[field];
+  if (typeof value !== "string" || value.length > max) throw new Error(`${field} must be a string`);
+  return value;
+}
+
+/** An optional string field of a chat:/files: payload: absent, or a non-empty string. */
+function optionalString(input: unknown, field: string): string | undefined {
+  const value = (input as Record<string, unknown> | null | undefined)?.[field];
+  if (value === undefined) return undefined;
+  if (typeof value !== "string" || value === "") throw new Error(`${field} must be a string`);
+  return value;
+}
+
+/** An optional rooms `host`: absent, or a non-empty string. */
+function roomsHost(input: unknown): string | undefined {
+  const host = (input as Record<string, unknown> | null | undefined)?.["host"];
+  if (host !== undefined && (typeof host !== "string" || host === "")) {
+    throw new Error("host must be a string");
+  }
+  return host;
+}
+
+function roomsRoomId(input: unknown): string {
+  const roomId = collabString(input, "roomId");
+  if (!ROOM_ID.test(roomId)) throw new Error("Invalid room id");
+  return roomId;
+}
 
 /** Cap on any `path`/`blockId`/comment-id string argument a plans:* channel
  *  accepts, checked at the handler boundary before any of it is used — the
@@ -709,8 +890,14 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
       // same leak input:send had before muting was per-turn rather than a
       // global flag. The desktop path calls handle with exactly its
       // original two arguments, unchanged.
+      // C1: and it is marked remote, so the brain's room tools that change who may reach this
+      // laptop refuse it and it can never confirm a pending action.
       if (origin.kind === "remote") {
-        await orchestrator.handle(text, language, { speakAloud: false });
+        await orchestrator.handle(text, language, {
+          speakAloud: false,
+          origin: "remote",
+          device: origin.deviceId,
+        });
       } else {
         await orchestrator.handle(text, language);
       }
@@ -719,6 +906,12 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
     // disconnected (ruling 10). Ignores its args like sessions:list above;
     // the renderer never calls this — it already gets turn:new live.
     "turns:list": () => orchestrator.transcript().slice(-TURNS_LIST_MAX),
+    // Desktop-only (I2): confirms the brain's pending action by the id its turn carried.
+    "brain:confirm": async ([id, language]) => {
+      if (typeof id !== "string" || id.length > CONFIRM_ID_MAX) return;
+      if (language !== "ar" && language !== "en") return;
+      await orchestrator.confirm(id, language);
+    },
     // Pulled on demand when the renderer's history panel opens, not
     // pushed — there is no live subscriber to keep in sync for a past-
     // sessions view, only a snapshot to render once per open.
@@ -943,6 +1136,14 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
       }
       if (typeof id === "string" && typeof title === "string") workspace.rename(id, title);
     },
+    "workspace:ui": ([id, ui]) => {
+      if (typeof id !== "string" || typeof ui !== "object" || ui === null) return;
+      const { explorerOpen, planOpen } = ui as { explorerOpen?: unknown; planOpen?: unknown };
+      workspace.patchTerminal(id, {
+        ...(typeof explorerOpen === "boolean" ? { explorerOpen } : {}),
+        ...(typeof planOpen === "boolean" ? { planOpen } : {}),
+      });
+    },
     "workspace:move": ([id, targetId, after]) => {
       if (typeof id === "string" && typeof targetId === "string" && typeof after === "boolean") {
         workspace.move(id, targetId, after);
@@ -1056,6 +1257,17 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
         };
       }
       workspace.openDocker(project);
+      return { ok: true, value: undefined };
+    },
+    "room:open": ([project]) => {
+      if (typeof project !== "string" || deps.projects[project] === undefined) {
+        return {
+          ok: false,
+          text: MESSAGES.unknownProject(deps.language),
+          language: deps.language,
+        };
+      }
+      workspace.openRoom(project);
       return { ok: true, value: undefined };
     },
     "docker:names": ([project]) => docker.names(project as string),
@@ -1470,6 +1682,510 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
     // Settings' address picker. Takes no arguments, so there is nothing to
     // coerce; the policy, not this body, is what keeps a phone out.
     "remote:bindChoices": () => bindChoices(deps.networkInterfaces()),
+    "collab:status": async (_args, origin) => {
+      const status = await deps.collab.status();
+      // A phone is never shown the owner's device-flow code or URL.
+      return origin.kind === "remote" && status.state === "signing-in"
+        ? { state: "signing-in" }
+        : status;
+    },
+    "collab:signIn": () => deps.collab.signIn(),
+    "collab:cancelSignIn": () => deps.collab.cancelSignIn(),
+    "collab:signOut": () => deps.collab.signOut(),
+    "collab:createInvite": async ([opts]) => {
+      const ttlDays = (opts as { ttlDays?: unknown } | null | undefined)?.ttlDays;
+      if (ttlDays !== undefined && (typeof ttlDays !== "number" || !Number.isFinite(ttlDays))) {
+        throw new Error("ttlDays must be a number");
+      }
+      return deps.collab.createInvite(ttlDays === undefined ? {} : { ttlDays });
+    },
+    "collab:previewInvite": async ([input]) =>
+      deps.collab.previewInvite({ uri: collabString(input, "uri") }),
+    "collab:acceptInvite": async ([input]) =>
+      deps.collab.acceptInvite({ uri: collabString(input, "uri") }),
+    "collab:contacts": () => deps.collab.contacts(),
+    "collab:setRole": async ([input]) => {
+      const role = (input as { role?: unknown } | null | undefined)?.role;
+      if (role !== null && !ROLES.includes(role as Role)) throw new Error("Invalid role");
+      return deps.collab.setRole({
+        login: collabString(input, "login"),
+        projectId: collabString(input, "projectId"),
+        role: role as Role | null,
+      });
+    },
+    "collab:projects": () => deps.collabProjects(),
+    "collab:removeContact": async ([input]) =>
+      deps.collab.removeContact({ login: collabString(input, "login") }),
+    "collab:block": async ([input]) => deps.collab.block({ login: collabString(input, "login") }),
+    "collab:unblock": async ([input]) =>
+      deps.collab.unblock({ login: collabString(input, "login") }),
+    "collab:requests": () => deps.collab.requests(),
+    "collab:approve": async ([input]) =>
+      deps.collab.approve({ login: collabString(input, "login") }),
+    "collab:decline": async ([input]) =>
+      deps.collab.decline({ login: collabString(input, "login") }),
+    "collab:presence": () => deps.collab.presence(),
+    // Beta 2: Settings → Collaboration. The module validates its own input; the access key is
+    // handed to the Cloudflare service and dropped.
+    "collab:network": () => deps.collabNetwork.info(),
+    "collab:setNetwork": ([input]) => deps.collabNetwork.setNetwork(input),
+    "collab:cloudflareSetup": ([input]) => deps.collabNetwork.cloudflareSetup(input),
+    "collab:cloudflareChoose": async ([input]) => deps.collabNetwork.cloudflareChooseAccount(input),
+    "collab:cloudflareRetest": () => deps.collabNetwork.cloudflareRetest(),
+    "collab:cloudflareRemove": ([input]) => deps.collabNetwork.cloudflareRemove(input),
+    "collab:testRelay": ([input]) => deps.collabNetwork.testRelay(input),
+    "collab:setClientId": ([input]) => deps.collabNetwork.setGithubClientId(input),
+    "collab:setGuard": ([input]) => deps.collabNetwork.setAllowGuard(input),
+    "collab:discovery": () => deps.discovery.status(),
+    "collab:setDiscoverable": async ([input]) => {
+      const on = (input as { on?: unknown } | null | undefined)?.on;
+      if (typeof on !== "boolean") throw new Error("on must be a boolean");
+      return deps.discovery.setDiscoverable(on);
+    },
+    "collab:discoveryAllow": () => deps.discovery.allow(),
+    "collab:discoveryCancel": () => deps.discovery.cancelAllow(),
+    "collab:discoveryUpdate": () => deps.discovery.reconcile(true),
+    "collab:githubPeople": async ([input]) => {
+      const refresh = (input as { refresh?: unknown } | null | undefined)?.refresh;
+      if (refresh !== undefined && typeof refresh !== "boolean") {
+        throw new Error("refresh must be a boolean");
+      }
+      return deps.discovery.people(refresh ? { refresh: true } : {});
+    },
+    "collab:githubConnect": async ([input]) => {
+      const login = collabString(input, "login");
+      if (!GITHUB_LOGIN_PATTERN.test(login)) throw new Error("Invalid login");
+      return deps.discovery.connect(login);
+    },
+    "rooms:list": () => {
+      deps.rooms.refreshIndex();
+      return deps.rooms.list();
+    },
+    "rooms:join": async ([input]) =>
+      deps.rooms.join({
+        projectKey: collabString(input, "projectKey"),
+        host: collabString(input, "host"),
+      }),
+    "rooms:leave": async ([input]) =>
+      deps.rooms.leave({
+        projectKey: collabString(input, "projectKey"),
+        host: collabString(input, "host"),
+      }),
+    "rooms:messages": async ([input]) => {
+      const o = (input ?? {}) as Record<string, unknown>;
+      const since = o["since"];
+      if (since !== undefined && (typeof since !== "number" || !Number.isSafeInteger(since))) {
+        throw new Error("since must be an integer");
+      }
+      const host = o["host"];
+      if (host !== undefined && (typeof host !== "string" || host === "")) {
+        throw new Error("host must be a string");
+      }
+      return deps.rooms.messages({
+        projectKey: collabString(input, "projectKey"),
+        roomId: collabString(input, "roomId"),
+        ...(host === undefined ? {} : { host }),
+        ...(since === undefined ? {} : { since }),
+      });
+    },
+    "coedit:status": () => deps.coedit.status(),
+    "coedit:start": async ([input]) =>
+      deps.coedit.start({ project: collabString(input, "project"), files: coeditFiles(input) }),
+    "coedit:invite": async ([input]) =>
+      deps.coedit.invite({ sid: collabString(input, "sid"), login: collabString(input, "login") }),
+    "coedit:kick": async ([input]) =>
+      deps.coedit.kick({ sid: collabString(input, "sid"), login: collabString(input, "login") }),
+    "coedit:end": async ([input]) => deps.coedit.end({ sid: collabString(input, "sid") }),
+    "coedit:join": async ([input]) => deps.coedit.join({ sid: collabString(input, "sid") }),
+    "coedit:leave": async ([input]) => deps.coedit.leave({ sid: collabString(input, "sid") }),
+    // The coedit module opens only a file the session shares, under its own project root.
+    "coedit:open": async ([input]) => {
+      const file = collabString(input, "file");
+      if (file.length > COEDIT_MAX_PATH_CHARS) throw new Error("file is too long");
+      return deps.coedit.open({ sid: collabString(input, "sid"), file });
+    },
+    // B3. The work service validates every field itself; the one rule that depends on who is
+    // calling is here: editing a diff before applying it is desktop-only.
+    "work:cards": () => deps.work.snapshot(),
+    "work:approve": async ([input], origin) => {
+      const edited = (input as Record<string, unknown> | null | undefined)?.["editedDiff"];
+      if (origin.kind === "remote" && edited !== undefined) {
+        throw new Error("editing a diff is desktop-only");
+      }
+      return deps.work.approve(input, { remote: origin.kind === "remote" });
+    },
+    "work:reject": ([input]) => deps.work.reject(input),
+    "work:sendReply": ([input]) => deps.work.sendReply(input),
+    "work:refreshReply": ([input]) => deps.work.refreshReply(input),
+    "work:sendMessage": ([input]) => deps.work.sendMessage(input),
+    "work:request": ([input]) => deps.work.request(input),
+    "work:proposeEdit": ([input]) => deps.work.proposeEdit(input),
+    "work:shareStart": ([input]) => deps.work.shareStart(input),
+    "work:shareStop": ([input]) => deps.work.shareStop(input),
+    "work:viewing": ([input]) => deps.work.viewing(input),
+    "work:body": ([input]) => deps.work.body(input),
+    "call:start": async ([input], origin) => {
+      const req = parseStartRequest(input);
+      if (!req) throw new Error("Invalid call");
+      // v1: a phone calls one person; group calls start on the desktop.
+      if (origin.kind === "remote" && req.logins.length > 1) {
+        throw new Error("Group calls start on the desktop");
+      }
+      return deps.calls.start(callOrigin(origin), req);
+    },
+    "call:accept": async ([input], origin) => deps.calls.accept(callOrigin(origin), callId(input)),
+    "call:decline": async ([input], origin) =>
+      deps.calls.decline(callOrigin(origin), callId(input)),
+    "call:hangup": async ([input], origin) => deps.calls.hangup(callOrigin(origin), callId(input)),
+    "call:signal": async ([input], origin) => {
+      const sess = (input as Record<string, unknown> | null | undefined)?.["sess"];
+      const payload = parseDeviceSignal((input as Record<string, unknown> | null)?.["payload"]);
+      if (!isCallId(sess) || !payload) throw new Error("Invalid signal");
+      return deps.calls.signal(callOrigin(origin), callId(input), sess, payload);
+    },
+    "call:state": async ([input], origin) => {
+      const o = (input ?? {}) as Record<string, unknown>;
+      const media = parseMediaState({ mic: o["mic"], cam: o["cam"], screen: o["screen"] });
+      // Optional `repair`: the members whose pair this device missed (see CollabCalls.state).
+      const repair = o["repair"] === undefined ? undefined : parseRepairList(o["repair"]);
+      const keys = Object.keys(o).length - (o["repair"] === undefined ? 0 : 1);
+      if (!media || keys !== 4 || (o["repair"] !== undefined && !repair)) {
+        throw new Error("Invalid state");
+      }
+      return deps.calls.state(callOrigin(origin), callId(input), media, repair);
+    },
+    // Beta 2: moving a live call between my own devices (core/collab/call-handoff.ts).
+    "call:handoff": async ([input], origin) =>
+      deps.calls.handoff(callOrigin(origin), callId(input)),
+    "call:handoffDone": async ([input], origin) => {
+      const ok = (input as Record<string, unknown> | null | undefined)?.["ok"];
+      if (typeof ok !== "boolean") throw new Error("ok must be a boolean");
+      return deps.calls.handoffDone(callOrigin(origin), callId(input), ok);
+    },
+    "call:moveRequest": async ([input], origin) =>
+      deps.calls.moveRequest(callOrigin(origin), callId(input)),
+    "call:status": () => deps.calls.status(),
+    "call:translate": async ([input]) =>
+      deps.captionTranslate !== undefined
+        ? deps.captionTranslate(input)
+        : { ok: false, reason: "unavailable" },
+    "call:setDnd": async ([input]) => {
+      const on = (input as Record<string, unknown> | null | undefined)?.["on"];
+      if (typeof on !== "boolean") throw new Error("on must be a boolean");
+      const out = deps.calls.setDnd(on);
+      // The DND switch is a shortcut for the Do not disturb status: contacts see the change.
+      deps.status?.refresh();
+      return out;
+    },
+    "status:get": () => needStatus(deps).get(),
+    "status:set": ([input]) => {
+      const s = needStatus(deps);
+      if ((input as Record<string, unknown> | null | undefined)?.["reset"] === true) {
+        return s.reset();
+      }
+      return s.set(input);
+    },
+    "status:activity": ([input]) => {
+      needStatus(deps).activity(input);
+    },
+    "chat:list": () => deps.peopleChat.list(),
+    "chat:messages": async ([input]) => {
+      const limit = (input as Record<string, unknown> | null | undefined)?.["limit"];
+      if (
+        limit !== undefined &&
+        (typeof limit !== "number" || !Number.isSafeInteger(limit) || limit < 1)
+      ) {
+        throw new Error("limit must be a positive integer");
+      }
+      return deps.peopleChat.messages({
+        conv: collabString(input, "conv"),
+        ...(limit === undefined ? {} : { limit }),
+      });
+    },
+    "chat:send": async ([input]) => {
+      const conv = optionalString(input, "conv");
+      const to = optionalString(input, "to");
+      if ((conv === undefined) === (to === undefined)) throw new Error("conv or to is required");
+      const text = (input as Record<string, unknown>)["text"];
+      if (typeof text !== "string") throw new Error("text must be a string");
+      const thread = optionalString(input, "thread");
+      return deps.peopleChat.send({
+        ...(conv === undefined ? {} : { conv }),
+        ...(to === undefined ? {} : { to }),
+        text,
+        ...(thread === undefined ? {} : { thread }),
+      });
+    },
+    // Beta 6: a chat message that mentions @x-agent is also a Request to x (their agent), on
+    // one of the projects x granted. The message goes out as typed; the request carries its
+    // text without the mention, and the message id so the reviewed reply lands in this chat.
+    // x must be in the conversation; in a group only x's agent is asked. Text only (no diff).
+    "chat:sendToAgent": async ([input]) => {
+      const conv = optionalString(input, "conv");
+      const to = optionalString(input, "to");
+      if ((conv === undefined) === (to === undefined)) throw new Error("conv or to is required");
+      const o = input as Record<string, unknown>;
+      const text = o["text"];
+      const agent = o["agent"];
+      const project = o["project"];
+      if (typeof text !== "string") throw new Error("text must be a string");
+      if (typeof agent !== "string" || !/^[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){0,38}$/i.test(agent)) {
+        throw new Error("agent must be a login");
+      }
+      if (typeof project !== "string") throw new Error("project must be a string");
+      const login = agent.toLowerCase();
+      const member =
+        to !== undefined
+          ? to.toLowerCase() === login
+          : (deps.peopleChat.list().find((c) => c.id === conv)?.members ?? []).some(
+              (m) => m.toLowerCase() === login,
+            );
+      if (!member) return { ok: false as const, reason: "not-in-chat" };
+      const mention = new RegExp(`@${login}-agent(?![A-Za-z0-9-])`, "gi");
+      const ask = text
+        .replace(mention, " ")
+        .replace(/[ \t]+/g, " ")
+        .trim();
+      if (ask === "") return { ok: false as const, reason: "empty" };
+      const sent = await deps.peopleChat.send({
+        ...(conv === undefined ? {} : { conv }),
+        ...(to === undefined ? {} : { to }),
+        text,
+      });
+      const request = await deps.work.request({
+        login,
+        project,
+        text: ask,
+        chat: { conv: sent.conv, msg: sent.id },
+      });
+      return { ok: true as const, conv: sent.conv, id: sent.id, request };
+    },
+    // Beta 2 (Slack-style chat): ops on existing messages; the service checks ids, authorship
+    // and content, these only the shapes.
+    "chat:react": async ([input]) =>
+      deps.peopleChat.react({
+        conv: collabString(input, "conv"),
+        id: collabString(input, "id"),
+        emoji: cappedString(input, "emoji", 64),
+        on: boolField(input, "on"),
+      }),
+    "chat:edit": async ([input]) =>
+      deps.peopleChat.edit({
+        conv: collabString(input, "conv"),
+        id: collabString(input, "id"),
+        text: cappedString(input, "text", 64 * 1024),
+      }),
+    "chat:delete": async ([input]) =>
+      deps.peopleChat.remove({ conv: collabString(input, "conv"), id: collabString(input, "id") }),
+    "chat:pin": async ([input]) =>
+      deps.peopleChat.pin({
+        conv: collabString(input, "conv"),
+        id: collabString(input, "id"),
+        on: boolField(input, "on"),
+      }),
+    "chat:typing": async ([input]) => deps.peopleChat.typing({ conv: collabString(input, "conv") }),
+    "chat:markUnread": async ([input]) =>
+      deps.peopleChat.markUnread({
+        conv: collabString(input, "conv"),
+        id: collabString(input, "id"),
+      }),
+    "chat:schedule": async ([input]) => {
+      const conv = optionalString(input, "conv");
+      const to = optionalString(input, "to");
+      if ((conv === undefined) === (to === undefined)) throw new Error("conv or to is required");
+      const o = (input ?? {}) as Record<string, unknown>;
+      const sendAt = o["sendAt"];
+      if (sendAt !== undefined && (typeof sendAt !== "number" || !Number.isSafeInteger(sendAt))) {
+        throw new Error("sendAt must be a time");
+      }
+      const whenOnline = o["whenOnline"];
+      if (whenOnline !== undefined && whenOnline !== true)
+        throw new Error("whenOnline must be true");
+      const thread = optionalString(input, "thread");
+      return deps.peopleChat.schedule({
+        ...(conv === undefined ? {} : { conv }),
+        ...(to === undefined ? {} : { to }),
+        text: cappedString(input, "text", 64 * 1024),
+        ...(thread === undefined ? {} : { thread }),
+        ...(sendAt === undefined ? {} : { sendAt }),
+        ...(whenOnline === true ? { whenOnline } : {}),
+      });
+    },
+    "chat:scheduled": async ([input]) =>
+      deps.peopleChat.scheduledList({ conv: collabString(input, "conv") }),
+    "chat:cancelScheduled": async ([input]) =>
+      deps.peopleChat.cancelScheduled({ sid: collabString(input, "sid") }),
+    "chat:gifStatus": async () => ({ configured: deps.chatGifs?.configured() ?? false }),
+    "chat:prefs": async () => ({
+      previews: deps.chatPrefs?.previews() ?? true,
+      sounds: deps.chatPrefs?.sounds() ?? true,
+    }),
+    "chat:setPrefs": async ([input]) => {
+      const o = (input ?? {}) as Record<string, unknown>;
+      const next: { previews?: boolean; sounds?: boolean } = {};
+      for (const k of ["previews", "sounds"] as const) {
+        if (o[k] === undefined) continue;
+        if (typeof o[k] !== "boolean") throw new Error(`${k} must be true or false`);
+        next[k] = o[k];
+      }
+      const ok = (await deps.chatPrefs?.set(next).catch(() => false)) ?? false;
+      return {
+        ok,
+        previews: deps.chatPrefs?.previews() ?? true,
+        sounds: deps.chatPrefs?.sounds() ?? true,
+      };
+    },
+    "collab:photo": async ([input]) => {
+      const login = cappedString(input, "login", 39);
+      const have = (input as Record<string, unknown> | null)?.["have"];
+      if (have !== undefined && (typeof have !== "string" || have.length > 32)) {
+        throw new Error("have must be a short string");
+      }
+      return (await deps.photos?.get(login, have)) ?? null;
+    },
+    "inbox:dismissedCalls": async () => deps.inboxDismissed?.list() ?? [],
+    "inbox:dismissCall": async ([input]) => {
+      const key = cappedString(input, "key", 100);
+      if (!/^[a-z0-9-]{1,39}:[A-Za-z0-9_-]{1,64}$/.test(key))
+        throw new Error("key must be a call key");
+      return deps.inboxDismissed?.add(key) ?? [];
+    },
+    "chat:offlineCall": async ([input]) => {
+      const kind = (input as Record<string, unknown> | null | undefined)?.["kind"];
+      if (kind !== "audio" && kind !== "video") throw new Error("kind must be audio or video");
+      return deps.peopleChat.offlineCall({ to: collabString(input, "to"), kind });
+    },
+    "collab:notifyOnline": async ([input]) => ({
+      on: deps.notifyOnline?.(collabString(input, "login"), boolField(input, "on")) ?? false,
+    }),
+    "chat:gifSearch": async ([input]) => {
+      if (!deps.chatGifs) return { ok: false, reason: "failed" };
+      const o = (input ?? {}) as Record<string, unknown>;
+      const offset = o["offset"];
+      return deps.chatGifs.search({
+        query: cappedString(input, "query", 200),
+        ...(typeof offset === "number" ? { offset } : {}),
+      });
+    },
+    "chat:gifMedia": async ([input]) =>
+      deps.chatGifs?.media(cappedString(input, "url", 600)) ?? undefined,
+    "collab:setGiphyKey": async ([input]) => {
+      const key = (input as Record<string, unknown> | null | undefined)?.["key"];
+      if (key !== null && (typeof key !== "string" || key.length > 200)) {
+        throw new Error("key must be a string or null");
+      }
+      const trimmed = typeof key === "string" ? key.trim() : null;
+      const ok =
+        (await deps.chatGifs?.setKey(trimmed === "" ? null : trimmed).catch(() => false)) ?? false;
+      return { ok, configured: deps.chatGifs?.configured() ?? false };
+    },
+    "chat:markRead": async ([input]) =>
+      deps.peopleChat.markRead({ conv: collabString(input, "conv") }),
+    "chat:createGroup": async ([input]) => {
+      const o = (input ?? {}) as Record<string, unknown>;
+      const members = o["members"];
+      if (
+        !Array.isArray(members) ||
+        members.length > 4 ||
+        !members.every((m) => typeof m === "string" && m !== "")
+      ) {
+        throw new Error("members must be a list of logins");
+      }
+      const title = o["title"];
+      if (title !== undefined && typeof title !== "string")
+        throw new Error("title must be a string");
+      return deps.peopleChat.createGroup({
+        members: members as string[],
+        ...(title === undefined ? {} : { title }),
+      });
+    },
+    "files:offer": async ([input]) =>
+      deps.peopleFiles.offer({
+        conv: collabString(input, "conv"),
+        path: collabString(input, "path"),
+      }),
+    "files:offerClip": async ([input]) => {
+      const kind = (input as Record<string, unknown> | null | undefined)?.["kind"];
+      if (kind !== "voice" && kind !== "video") throw new Error("kind must be voice or video");
+      return deps.peopleFiles.offerClip({
+        conv: collabString(input, "conv"),
+        kind,
+        data: cappedString(input, "data", 16 * 1024 * 1024),
+      });
+    },
+    "files:media": async ([input], origin) => {
+      const o = (input ?? {}) as Record<string, unknown>;
+      const num = (k: string): number | undefined =>
+        typeof o[k] === "number" && Number.isSafeInteger(o[k]) && (o[k] as number) >= 0
+          ? (o[k] as number)
+          : undefined;
+      const offset = num("offset");
+      const length = num("length");
+      return deps.peopleFiles.media({
+        xfer: collabString(input, "xfer"),
+        ...(offset === undefined ? {} : { offset }),
+        // A phone's reply is one bridge frame (1 MiB): it always reads a range.
+        ...(length === undefined && origin.kind !== "remote"
+          ? {}
+          : { length: length ?? 512 * 1024 }),
+      });
+    },
+    // A phone's photo, file or voice note, staged on this laptop with remote:uploadFile, sent
+    // into a conversation. The staged id must be this very device's (the owner is the
+    // authenticated origin's deviceId, never a value from args); a desktop origin is refused
+    // because it has files:offer. The staged copy is released once it is sent.
+    "files:offerUpload": async ([input], origin) => {
+      if (origin.kind !== "remote") throw new Error("files:offerUpload is for a paired phone");
+      const o = (input ?? {}) as Record<string, unknown>;
+      const uploadId = o["uploadId"];
+      if (typeof uploadId !== "string" || !isFileId(uploadId))
+        throw new Error("uploadId is invalid");
+      if (o["voice"] !== undefined && typeof o["voice"] !== "boolean") {
+        throw new Error("voice must be true or false");
+      }
+      const staged = await deps.uploads.resolve(origin.deviceId, uploadId);
+      if (staged === undefined) throw new Error("That upload is gone");
+      try {
+        return await deps.peopleFiles.offerBytes({
+          conv: collabString(input, "conv"),
+          name: staged.name,
+          bytes: staged.bytes,
+          ...(o["voice"] === true ? { voice: true } : {}),
+        });
+      } finally {
+        await deps.uploads.release(origin.deviceId, uploadId).catch(() => undefined);
+      }
+    },
+    "files:accept": async ([input]) =>
+      deps.peopleFiles.accept({ xfer: collabString(input, "xfer") }),
+    "files:decline": async ([input]) =>
+      deps.peopleFiles.decline({ xfer: collabString(input, "xfer") }),
+    "files:list": async ([input]) => {
+      const conv = optionalString(input, "conv");
+      return deps.peopleFiles.list(conv === undefined ? {} : { conv });
+    },
+    "rooms:create": async ([input]) =>
+      deps.rooms.create({
+        projectKey: collabString(input, "projectKey"),
+        title: collabString(input, "title"),
+      }),
+    "rooms:post": async ([input]) => {
+      const host = roomsHost(input);
+      return deps.rooms.post({
+        projectKey: collabString(input, "projectKey"),
+        roomId: roomsRoomId(input),
+        text: checkPostText((input as Record<string, unknown> | undefined)?.["text"]),
+        ...(host === undefined ? {} : { host }),
+      });
+    },
+    "rooms:tasks": async ([input]) => {
+      const host = roomsHost(input);
+      return deps.rooms.tasks({
+        projectKey: collabString(input, "projectKey"),
+        roomId: roomsRoomId(input),
+        ...(host === undefined ? {} : { host }),
+      });
+    },
     "remote:status": () => deps.remote.status(),
     "remote:pair": async () => {
       const result = await deps.remote.openPairing();

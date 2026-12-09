@@ -6,6 +6,21 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExpoConfig } from "expo/config";
+/** Pre-release builds (betas) cannot be encoded by the major/minor/patch
+ *  formula below, so each one is listed here with an explicit Android
+ *  versionCode: above the last stable release it follows, below the release
+ *  it previews. Any other pre-release version is rejected. */
+const PRERELEASE_VERSION_CODES: Readonly<Record<string, number>> = {
+  // After 0.1.19 (119); 0.2.0 itself will be 200.
+  "0.2.0-beta.1": 120,
+  "0.2.0-beta.2": 121,
+  "0.2.0-beta.3": 122,
+  "0.2.0-beta.4": 123,
+  "0.2.0-beta.5": 124,
+  "0.2.0-beta.6": 125,
+  "0.2.0-beta.7": 126,
+};
+
 /** Build-time only: the desktop package is the release version's source of truth. */
 export function appVersion(desktopPackageJsonText: string): {
   version: string;
@@ -16,6 +31,9 @@ export function appVersion(desktopPackageJsonText: string): {
     typeof metadata === "object" && metadata !== null && "version" in metadata
       ? metadata.version
       : undefined;
+  if (typeof version === "string" && Object.hasOwn(PRERELEASE_VERSION_CODES, version)) {
+    return { version, versionCode: PRERELEASE_VERSION_CODES[version] as number };
+  }
   if (typeof version !== "string" || !/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version)) {
     throw new Error("Desktop package version must be major.minor.patch");
   }
@@ -41,9 +59,24 @@ const { version, versionCode } = appVersion(
 );
 // Rule: `android.googleServicesFile` only if the file actually exists —
 // a checkout without Firebase credentials must still produce a valid
-// config instead of failing prebuild on a missing path.
+// config instead of failing prebuild on a missing path. With the file (see
+// docs/guide/phone-notifications.md) closed-app push works through Expo; without it the app
+// runs connected mode (notifications while connected, a foreground service in the background).
 const GOOGLE_SERVICES_FILE = "./google-services.json";
 const HAS_GOOGLE_SERVICES = existsSync(join(HERE, "google-services.json"));
+// B2 Task 4: `collab.iosScreenShare` — the iOS ReplayKit screen-share
+// extension (plugins/ios-screen-share.cjs). Off unless the build sets
+// JARVIS_IOS_SCREEN_SHARE=1; it adds an app extension target and an app
+// group, so it needs those provisioned on the Apple developer account.
+const IOS_SCREEN_SHARE = process.env.JARVIS_IOS_SCREEN_SHARE === "1";
+
+// Shared by expo-audio / the infoPlist and the react-native-webrtc plugin
+// (B2 calls): that plugin overwrites both Info.plist keys from its own
+// options, so all of them must carry the same text.
+const CAMERA_TEXT =
+  "Jarvis uses the camera to scan the pairing QR code shown by the desktop app and for video calls with your contacts. / يستخدم Jarvis الكاميرا لمسح رمز الاقتران المعروض في تطبيق سطح المكتب ولمكالمات الفيديو مع جهات اتصالك.";
+const MICROPHONE_TEXT =
+  "Jarvis uses the microphone to record what you say to it and for calls with your contacts. / يستخدم Jarvis الميكروفون لتسجيل ما تقوله له وللمكالمات مع جهات اتصالك.";
 
 const config: ExpoConfig = {
   name: "Jarvis",
@@ -78,8 +111,7 @@ const config: ExpoConfig = {
     // Native config: takes effect only in a new EAS build.
     supportsTablet: true,
     infoPlist: {
-      NSCameraUsageDescription:
-        "Jarvis uses the camera to scan the pairing QR code shown by the desktop app. / يستخدم Jarvis الكاميرا لمسح رمز الاقتران المعروض في تطبيق سطح المكتب.",
+      NSCameraUsageDescription: CAMERA_TEXT,
       // iOS 14+: shown once, the first time the app dials the laptop over
       // the LAN. Without this key the OS still prompts, but with no
       // app-specific explanation — and App Review rejects that (final
@@ -95,7 +127,23 @@ const config: ExpoConfig = {
       foregroundImage: "./assets/adaptive-icon.png",
       backgroundColor: "#0B0D12",
     },
-    permissions: ["CAMERA", "RECORD_AUDIO", "REQUEST_INSTALL_PACKAGES"],
+    permissions: [
+      "CAMERA",
+      "RECORD_AUDIO",
+      "REQUEST_INSTALL_PACKAGES",
+      // The chat's long-press and record taps, and the light tap on selections (src/lib/haptics.ts).
+      "VIBRATE",
+      // Connected mode (notifications without Firebase; modules/jarvis-connected): a typed
+      // foreground service keeps the bridge alive in the background (Android 14 needs the
+      // type's own permission: remoteMessaging has no 6-hour limit, unlike dataSync), the
+      // notifications themselves (Android 13+), and incoming calls ringing over the lock screen.
+      "FOREGROUND_SERVICE",
+      "FOREGROUND_SERVICE_REMOTE_MESSAGING",
+      "POST_NOTIFICATIONS",
+      "USE_FULL_SCREEN_INTENT",
+    ],
+    // The react-native-webrtc plugin adds "draw over other apps"; calls never use it.
+    blockedPermissions: ["android.permission.SYSTEM_ALERT_WINDOW"],
     ...(HAS_GOOGLE_SERVICES ? { googleServicesFile: GOOGLE_SERVICES_FILE } : {}),
   },
   // Browser client (Task 12): a single-page app (one index.html, client-side
@@ -122,8 +170,10 @@ const config: ExpoConfig = {
     [
       "expo-image-picker",
       {
-        photosPermission: "Jarvis attaches the photos you pick to your message to Claude.",
-        cameraPermission: "Jarvis attaches the photo you take to your message to Claude.",
+        photosPermission:
+          "Jarvis attaches the photos you pick to your message to Claude or to a chat.",
+        cameraPermission:
+          "Jarvis attaches the photo you take to your message to Claude or to a chat.",
       },
     ],
     [
@@ -132,8 +182,7 @@ const config: ExpoConfig = {
         // Unlike NSCameraUsageDescription above, this string is not set
         // directly in `infoPlist`: the expo-audio config plugin writes it
         // into `NSMicrophoneUsageDescription` itself from this option.
-        microphonePermission:
-          "Jarvis uses the microphone to record what you say to it. / يستخدم Jarvis الميكروفون لتسجيل ما تقوله له.",
+        microphonePermission: MICROPHONE_TEXT,
         // Explicit, not left at the plugin's default `true`: the default
         // pushes `UIBackgroundModes: ["audio"]` into Info.plist and adds
         // `FOREGROUND_SERVICE`/`FOREGROUND_SERVICE_MEDIA_PLAYBACK` plus a
@@ -161,6 +210,18 @@ const config: ExpoConfig = {
         icon: "./assets/notification-icon.png",
       },
     ],
+    // B2 calls (src/lib/call-store.ts + native-webrtc.ts): native WebRTC.
+    // Native code — needs a new dev client / EAS build.
+    [
+      "@config-plugins/react-native-webrtc",
+      { cameraPermission: CAMERA_TEXT, microphonePermission: MICROPHONE_TEXT },
+    ],
+    ["./plugins/ios-screen-share.cjs", { enabled: IOS_SCREEN_SHARE }],
+    // Android screen share: react-native-webrtc's media-projection foreground service.
+    "./plugins/android-screen-share.cjs",
+    // Chat GIFs animate on Android (Fresco animated-gif via expo.gif.enabled).
+    "./plugins/android-gif.cjs",
+    "./plugins/android-call-pip.cjs",
   ],
   extra: {
     router: {
@@ -169,6 +230,8 @@ const config: ExpoConfig = {
     eas: {
       projectId: "508ab972-df39-4a66-958a-b998cd614d78",
     },
+    // Read at runtime by call-store.ts's screenShareSupported.
+    collab: { iosScreenShare: IOS_SCREEN_SHARE },
   },
   owner: "mmabdelhay",
 };

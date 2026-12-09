@@ -9,7 +9,7 @@
 // (#composer/#composer-send so wireComposer doesn't throw, #clock-time in
 // its .clock container so startClock has somewhere to write, #voice-state),
 // and re-imports the module fresh via vi.resetModules().
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import type { Session, SessionChanges, SessionOutput, SystemMetrics } from "@jarvis/core";
 import type { VoiceNotice } from "../src/ipc.js";
@@ -41,6 +41,7 @@ async function loadApp(
     language: "en",
   }),
   getSessionLog: (sessionId: string) => Promise<string> = async () => "",
+  extraHtml = "",
 ): Promise<Callbacks> {
   vi.resetModules();
   FakeTerminal.last = undefined;
@@ -144,6 +145,7 @@ async function loadApp(
         <table><thead><tr><th data-sort="project"></th><th data-sort="lastActivityAt"></th></tr></thead><tbody id="session-table-body"></tbody></table>
       </div>
     </div>
+    ${extraHtml}
   `;
 
   const callbacks: Callbacks = {};
@@ -165,6 +167,7 @@ async function loadApp(
     openApiTab: vi.fn(async () => ({ ok: true, value: undefined })),
     openTab: vi.fn(async () => undefined),
     openDockerTab: vi.fn(async () => ({ ok: true, value: undefined })),
+    openRoomTab: vi.fn(async () => ({ ok: true, value: undefined })),
     onSessions: (cb: (sessions: Session[]) => void) => {
       callbacks.onSessions = cb;
     },
@@ -238,6 +241,14 @@ function voiceStateEl(): HTMLElement {
   if (el === null) throw new Error("Missing #voice-state");
   return el;
 }
+
+// The first fresh import of app.ts transforms its whole module graph, which takes seconds on a
+// loaded machine (a full-suite run). Paid once here, with its own bounded budget, so whichever
+// test happens to run first is not the one that blows its 5 s timeout; every later loadApp()
+// re-imports from the warm transform cache.
+beforeAll(async () => {
+  await loadApp();
+}, 60_000);
 
 describe("voice-state rendering", () => {
   beforeEach(() => {
@@ -1419,6 +1430,45 @@ describe("the running-sessions indicator", () => {
     expect(document.getElementById("running-count")?.textContent).toBe("3 running");
   });
 
+  // The tip names each live session; an agent whose terminal pane shows a
+  // to-do list adds how far through it is, and drops it when the list goes.
+  it("adds each running agent's to-do progress to the tip when it is known", async () => {
+    const { onSessions } = await loadApp();
+    const { setAgentProgress } = await import("./agent-progress.js");
+    onSessions?.([
+      makeSession({ id: "ext-1", state: "running", terminalPaneKey: "tab-1" }),
+      makeSession({ id: "s2", state: "running" }),
+    ]);
+    expect(pill().title).not.toMatch(/\d+\/\d+/);
+
+    setAgentProgress("tab-1", { sessionId: "transcript-1", done: 5, total: 8 });
+    const lines = pill().title.split("\n");
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toBe("acme · claude-main · 5/8");
+    expect(lines[1]).toBe("acme · claude-main");
+
+    setAgentProgress("tab-1", undefined);
+    expect(pill().title).toBe("acme · claude-main\nacme · claude-main");
+  });
+
+  // A new count changes the tip and nothing else: the orbs keep breathing.
+  it("redraws only the tip when a count moves, and asks the panes again on hover", async () => {
+    const { onSessions } = await loadApp();
+    const progress = await import("./agent-progress.js");
+    onSessions?.([makeSession({ id: "ext-1", state: "running", terminalPaneKey: "tab-1" })]);
+    const orb = document.getElementById("running-orbs")?.firstElementChild;
+    expect(orb).not.toBeNull();
+    progress.setAgentProgress("tab-1", { sessionId: "x", done: 1, total: 2 });
+    expect(document.getElementById("running-orbs")?.firstElementChild).toBe(orb);
+    expect(pill().title).toBe("acme · claude-main · 1/2");
+
+    const refresh = vi.fn();
+    progress.registerProgressSource("tab-1", refresh);
+    pill().dispatchEvent(new MouseEvent("mouseenter"));
+    pill().dispatchEvent(new FocusEvent("focus"));
+    expect(refresh).toHaveBeenCalledTimes(2);
+  });
+
   it("says it in the singular for one", async () => {
     const { onSessions } = await loadApp();
     onSessions?.([makeSession({ state: "running" })]);
@@ -1508,5 +1558,30 @@ describe("the running-sessions indicator", () => {
 
     // The table is what settled — no terminal to describe.
     expect(jarvis.resizeSession).not.toHaveBeenCalled();
+  });
+});
+
+describe("People call button", () => {
+  afterEach(() => {
+    vi.doUnmock("./people-view.js");
+    vi.doUnmock("./call-window.js");
+  });
+
+  it("reaches CallWindow.start (media, heartbeat), not callStart directly", async () => {
+    const start = vi.fn(async () => undefined);
+    let peopleOpts: { startCall(l: string[], k: "audio" | "video"): Promise<void> } | undefined;
+    vi.doMock("./call-window.js", () => ({
+      createCallWindow: () => ({ start, dispose: vi.fn() }),
+    }));
+    vi.doMock("./people-view.js", () => ({
+      mountPeopleView: (_root: HTMLElement, _api: unknown, opts: typeof peopleOpts) => {
+        peopleOpts = opts;
+      },
+    }));
+    await loadApp(undefined, undefined, undefined, '<div id="people-root"></div>');
+    expect(peopleOpts).toBeDefined();
+    await peopleOpts?.startCall(["bob"], "video");
+    expect(start).toHaveBeenCalledWith(["bob"], "video");
+    expect((jarvisApi() as unknown as { callStart?: unknown }).callStart).toBeUndefined();
   });
 });

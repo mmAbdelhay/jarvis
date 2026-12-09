@@ -22,6 +22,8 @@ export function SegmentTabs(props: {
   tabs: SegmentTab[];
   label: string;
   compact?: boolean;
+  /** 48 dp targets (Material/HIG minimum) instead of the compact 36. */
+  tall?: boolean;
   /** "inline" (wide header): intrinsic widths, the count in the label's own colour. */
   variant?: "grid" | "inline";
 }) {
@@ -41,6 +43,7 @@ export function SegmentTabs(props: {
           style={[
             styles.tab,
             props.compact && styles.tabCompact,
+            props.tall && styles.tabTall,
             inline && styles.tabInline,
             tab.selected && styles.tabOn,
           ]}
@@ -83,6 +86,7 @@ const styles = StyleSheet.create({
     borderRadius: 9,
   },
   tabCompact: { minHeight: 34 },
+  tabTall: { minHeight: 48 },
   rowInline: { alignSelf: "flex-start", backgroundColor: theme.colors.surface },
   tabInline: {
     flexGrow: 0,

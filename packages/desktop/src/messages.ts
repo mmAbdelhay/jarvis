@@ -413,6 +413,12 @@ export const MESSAGES = {
     language === "ar" ? "تفاصيل الجلسة" : "Session details",
   agentChatPanelTodo: (language: "ar" | "en"): string =>
     language === "ar" ? "المهام، {done} من {total}" : "To-do, {done} of {total}",
+  agentChatProgress: (language: "ar" | "en"): string =>
+    language === "ar" ? "التقدم {done} من {total}" : "Progress {done} of {total}",
+  agentChatProgressItem: (language: "ar" | "en"): string =>
+    language === "ar" ? "التقدم {done} من {total}: {item}" : "Progress {done} of {total}: {item}",
+  agentChatProgressAllDone: (language: "ar" | "en"): string =>
+    language === "ar" ? "اكتملت كل المهام" : "All done",
   agentChatQuestionDetails: (language: "ar" | "en"): string =>
     language === "ar" ? "ما سأله الوكيل" : "What the agent asked",
   agentChatQuestionInTerm: (language: "ar" | "en"): string =>
@@ -1257,6 +1263,26 @@ export const MESSAGES = {
     language === "ar"
       ? `تعذّر تثبيت ${PREREQUISITE_TEXT[id].ar.name}: ${detail}`
       : `Could not install ${PREREQUISITE_TEXT[id].en.name}: ${detail}`,
+  /** One line of the welcome wizard, with `{n}`, `{m}`, `{name}` and `{key}` filled in. */
+  welcomeText: (
+    key: WelcomeKey,
+    language: "ar" | "en",
+    values: { n?: number; m?: number; name?: string; key?: string; stop?: string } = {},
+  ): string => {
+    // A counted line in Arabic has its own singular, dual and plural forms.
+    const counted = language === "ar" ? ARABIC_COUNTED[key] : undefined;
+    if (counted !== undefined && values.n !== undefined) return counted(values.n);
+    const digits = (n: number | undefined): string =>
+      n === undefined ? "" : language === "ar" ? arabicDigits(n) : String(n);
+    // Function replacers: a GitHub display name may contain `$&` or `$'`,
+    // which a string replacement would interpret.
+    return WELCOME_TEXT[key][language]
+      .replace("{n}", () => digits(values.n))
+      .replace("{m}", () => digits(values.m))
+      .replace("{name}", () => values.name ?? "")
+      .replace("{stop}", () => values.stop ?? "{stop}")
+      .replace("{key}", () => values.key ?? "{key}");
+  },
   setupVoiceSize: (language: "ar" | "en"): string =>
     language === "ar" ? "نحو ٦١ ميجابايت للتنزيل" : "about 61 MB to download",
   /** Windows only: the primary pair was taken and a second one is live. */
@@ -2082,6 +2108,132 @@ export const MESSAGES = {
   navDashboard: (language: "ar" | "en"): string => (language === "ar" ? "اللوحة" : "Dashboard"),
   navChanges: (language: "ar" | "en"): string => (language === "ar" ? "التغييرات" : "Changes"),
   navSession: (language: "ar" | "en"): string => (language === "ar" ? "الجلسة" : "Session"),
+  navPeople: (language: "ar" | "en"): string => (language === "ar" ? "الأشخاص" : "People"),
+  navReviews: (language: "ar" | "en"): string => (language === "ar" ? "المراجعات" : "Reviews"),
+  navWorkspace: (language: "ar" | "en"): string =>
+    language === "ar" ? "مساحة العمل" : "Workspace",
+  navSettings: (language: "ar" | "en"): string => (language === "ar" ? "الإعدادات" : "Settings"),
+  // Top bar: inbox bell, my status and the online-contacts stack.
+  inboxButtonLabel: (count: number, language: "ar" | "en"): string =>
+    count === 0
+      ? language === "ar"
+        ? "صندوق الوارد"
+        : "Inbox"
+      : language === "ar"
+        ? `صندوق الوارد، ${count} بانتظارك`
+        : `Inbox, ${count} waiting`,
+  presenceStackLabel: (names: string, language: "ar" | "en"): string =>
+    language === "ar" ? `متصلون: ${names}` : `Online: ${names}`,
+  /** The top bar's presence stack: "2 online". */
+  presenceCount: (count: number, language: "ar" | "en"): string => {
+    if (language !== "ar") return `${count} online`;
+    // Arabic counts: singular, dual, 3–10 (plural genitive), 11+ (singular accusative).
+    if (count === 1) return "متصل واحد";
+    if (count === 2) return "متصلان";
+    if (count >= 3 && count <= 10) return `${count} متصلين`;
+    return `${count} متصلًا`;
+  },
+  presenceOnline: (language: "ar" | "en"): string => (language === "ar" ? "متصل" : "online"),
+  presenceOffline: (language: "ar" | "en"): string => (language === "ar" ? "غير متصل" : "offline"),
+  presenceConnecting: (language: "ar" | "en"): string =>
+    language === "ar" ? "جارٍ الاتصال" : "connecting",
+  // The top bar's avatar, its account menu and the Sign in chip (account-menu.ts), and the
+  // bottom status bar's own label.
+  accountMenuUi: (language: "ar" | "en") => {
+    const ar = language === "ar";
+    return {
+      /** The avatar button: "@alice, Available. Account menu". */
+      button: (login: string, status: string): string =>
+        ar ? `@${login}، ${status}. قائمة الحساب` : `@${login}, ${status}. Account menu`,
+      menu: ar ? "الحساب" : "Account",
+      status: ar ? "الحالة" : "Status",
+      available: ar ? "متاح" : "Available",
+      dnd: ar ? "عدم الإزعاج" : "Do Not Disturb",
+      dndHint: ar ? "بلا رنين" : "no ringing",
+      verified: ar ? "موثّق على GitHub" : "Verified on GitHub",
+      notPublished: ar ? "المفتاح غير منشور" : "Key not published",
+      deviceKey: ar ? "مفتاح الجهاز" : "Device key",
+      copy: ar ? "نسخ" : "Copy",
+      copied: ar ? "تم النسخ" : "Copied",
+      copyKey: ar ? "نسخ بصمة المفتاح كاملة" : "Copy the full key fingerprint",
+      addPerson: ar ? "إضافة شخص" : "Add person",
+      settings: ar ? "إعدادات التعاون" : "Collaboration settings",
+      github: ar ? "عرض على GitHub" : "View on GitHub",
+      signOut: ar ? "تسجيل الخروج" : "Sign out",
+      signIn: ar ? "تسجيل الدخول" : "Sign in",
+      signInLabel: ar ? "تسجيل الدخول عبر GitHub" : "Sign in with GitHub",
+      statusBar: ar ? "الحالة" : "Status",
+    };
+  },
+  // Presence statuses (status-ui.ts, status-dialog.ts; design/collab/beta2/statuses.html).
+  statusUi: (language: "ar" | "en") => {
+    const ar = language === "ar";
+    return {
+      available: ar ? "متاح" : "Available",
+      busy: ar ? "مشغول" : "Busy",
+      dnd: ar ? "عدم الإزعاج" : "Do not disturb",
+      brb: ar ? "سأعود قريبًا" : "Be right back",
+      away: ar ? "بالخارج" : "Away",
+      appearAway: ar ? "الظهور بالخارج" : "Appear away",
+      offline: ar ? "غير متصل" : "Offline",
+      appearOffline: ar ? "الظهور غير متصل" : "Appear offline",
+      ooo: ar ? "خارج المكتب" : "Out of office",
+      inCall: ar ? "في مكالمة" : "In a call",
+      online: ar ? "متصل" : "Online",
+      busyHint: ar ? "المكالمات ترنّ" : "calls still ring",
+      dndHint: ar ? "بلا رنين" : "no rings",
+      autoIdle: ar ? "تلقائيًا بعد ١٠ دقائق خمول" : "automatically, after 10 minutes idle",
+      autoCall: ar ? "تلقائيًا أثناء المكالمة" : "automatically, during a call",
+      setMessage: ar ? "تعيين رسالة الحالة…" : "Set status message…",
+      reset: ar ? "إعادة ضبط الحالة" : "Reset status",
+      clearMessage: ar ? "مسح رسالة الحالة" : "Clear status message",
+      /** "Out of office · 🌴 Back on Sunday" */
+      line: (status: string, message: string): string =>
+        message === "" ? status : `${status} · ${message}`,
+      // The dialog
+      dialogLabel: (status: string): string =>
+        ar ? `رسالة الحالة: ${status}` : `Status message: ${status}`,
+      message: ar ? "رسالة الحالة" : "Status message",
+      emoji: ar ? "رمز تعبيري" : "Emoji",
+      messagePlaceholder: ar ? "ما الذي تفعله؟" : "What's happening?",
+      clearAfter: ar ? "المسح بعد" : "Clear after",
+      endsAt: ar ? "ينتهي في" : "Ends",
+      hour: ar ? "ساعة" : "1 hour",
+      today: ar ? "اليوم" : "Today",
+      week: ar ? "هذا الأسبوع" : "This week",
+      pick: ar ? "اختيار تاريخ…" : "Pick a date…",
+      never: ar ? "أبدًا" : "Never",
+      pickLabel: ar ? "التاريخ والوقت" : "Date and time",
+      autoReply: ar ? "الرد التلقائي (اختياري)" : "Automatic reply (optional)",
+      autoReplyPlaceholder: ar
+        ? "أنا خارج المكتب حتى الأحد. للأمور العاجلة اسأل وكيلي."
+        : "I'm out until Sunday. For urgent things, ask my agent.",
+      autoReplySwitch: ar
+        ? "إرسال الرد مرة واحدة لكل شخص، فقط عندما يراسلني"
+        : "Send the reply once per person, only when they message me",
+      cancel: ar ? "إلغاء" : "Cancel",
+      save: ar ? "حفظ" : "Save",
+      tooLong: ar ? "الرسالة أطول من ١٠٠ حرف." : "The message is longer than 100 characters.",
+      badDate: ar ? "اختر وقتًا في المستقبل." : "Choose a time in the future.",
+      failed: ar ? "تعذّر حفظ الحالة." : "Couldn't save the status.",
+      // Out of office banner in a chat: "Muhammad is out of office until Sun 7 Dec".
+      oooBanner: (who: string, until: string | undefined): string =>
+        until === undefined
+          ? ar
+            ? `${who} خارج المكتب`
+            : `${who} is out of office`
+          : ar
+            ? `${who} خارج المكتب حتى ${until}`
+            : `${who} is out of office until ${until}`,
+      oooStillArrive: ar ? "الرسائل تصل كالمعتاد." : "Messages still arrive.",
+      // Settings → Collaboration → Availability
+      current: ar ? "حالتك" : "Your status",
+      change: ar ? "تغيير…" : "Change…",
+      dndShortcut: ar
+        ? "اختصار لحالة «عدم الإزعاج»: لا ترنّ المكالمات."
+        : "A shortcut for the Do not disturb status: calls don't ring.",
+    };
+  },
   // The Session view's empty state, before the agent has printed anything.
   // Distinct from "this session produced no output at all": a just-started
   // process routinely sits here for a second or two.
@@ -2244,6 +2396,1789 @@ export const MESSAGES = {
   dashboardActionBrowser: (language: "ar" | "en"): string =>
     language === "ar" ? "المتصفح" : "Browser",
   dashboardActionDocker: (language: "ar" | "en"): string => (language === "ar" ? "دوكر" : "Docker"),
+
+  // Settings → Collaboration (collab-settings.ts): identity, network, Do Not Disturb, blocked.
+  // Settings → Collaboration (design/collab/beta2/collab-settings.html). A string array is a
+  // sentence with bold parts: every odd item is drawn bold (collab-settings.ts rich()).
+  /** Native collaboration alerts (desktop-alerts.ts). */
+  collabAlerts: (language: "ar" | "en") => {
+    const ar = language === "ar";
+    return {
+      accept: ar ? "قبول" : "Accept",
+      decline: ar ? "رفض" : "Decline",
+      test: "Jarvis",
+      testBody: ar ? "الإشعارات تعمل." : "Notifications are working.",
+    };
+  },
+
+  collabSettingsUi: (language: "ar" | "en") => {
+    const ar = language === "ar";
+    return {
+      // Beta 2: the chat's GIF picker (GIPHY, with the user's own key).
+      chatCard: ar ? "الدردشة" : "Chat",
+      chatCardSub: ar
+        ? "الإشعارات وصور GIF في محادثات الأشخاص"
+        : "Notifications and GIFs in people chat",
+      soundsTitle: ar ? "أصوات الإشعارات" : "Notification sounds",
+      soundsDesc: ar
+        ? "صوت قصير لكل رسالة جديدة. المكالمات ترن دائمًا، إلا في وضع عدم الإزعاج."
+        : "A short sound for each new message. Calls always ring, except in Do not disturb.",
+      testTitle: ar ? "إشعارات سطح المكتب" : "Desktop notifications",
+      testNote: ar
+        ? "إن لم يظهر شيء، فإشعارات Jarvis متوقفة في إعدادات النظام ← الإشعارات."
+        : "If nothing appears, notifications for Jarvis are turned off in System Settings → Notifications.",
+      testButton: ar ? "أرسل إشعارًا تجريبيًا" : "Send a test notification",
+      testSent: ar
+        ? "تم الإرسال. إن لم يظهر، فعّل إشعارات Jarvis في إعدادات النظام ← الإشعارات."
+        : "Sent. If it didn't appear, allow notifications for Jarvis in System Settings → Notifications.",
+      testUnsupported: ar
+        ? "هذا النظام لا يدعم إشعارات سطح المكتب."
+        : "This system has no desktop notifications.",
+      previewsTitle: ar
+        ? "عرض معاينة الرسائل في الإشعارات"
+        : "Show message previews in notifications",
+      previewsDesc: ar
+        ? "اسم المرسل وبداية رسالته. على الهاتف فقط إذا سمحت إعدادات الإشعارات بالتفاصيل."
+        : "The sender's name and the start of their message. On your phone only when its notification settings allow details.",
+      giphyLabel: ar ? "مفتاح GIPHY API" : "GIPHY API key",
+      giphyPlaceholder: ar ? "ألصق مفتاحك من GIPHY" : "Paste your GIPHY key",
+      giphyNote: ar
+        ? "يبحث Jarvis عن صور GIF ويجلبها من GIPHY بمفتاحك. ترى GIPHY عنوان IP وما تبحث عنه، ويجلب جهاز من تراسله صورة GIF التي ترسلها من GIPHY أيضًا. الرسائل نفسها لا تمر بـ GIPHY."
+        : "Jarvis searches and fetches GIFs from GIPHY with your key. GIPHY sees your IP address and what you search, and the person you send a GIF to fetches it from GIPHY too. Messages themselves never go through GIPHY.",
+      giphyGetKey: ar ? "احصل على مفتاح" : "Get a key",
+      giphySave: ar ? "حفظ" : "Save",
+      giphyRemove: ar ? "إزالة المفتاح" : "Remove key",
+      giphySet: ar ? "المفتاح محفوظ" : "Key saved",
+      giphyNone: ar ? "بلا مفتاح" : "No key",
+      giphyInvalid: ar
+        ? "هذا لا يبدو مفتاح GIPHY (حروف وأرقام فقط)."
+        : "That doesn't look like a GIPHY key (letters and numbers only).",
+      giphyFailed: ar ? "تعذّر حفظ المفتاح." : "Couldn't save the key.",
+      title: ar ? "التعاون" : "Collaboration",
+      intro: ar
+        ? {
+            before:
+              "تواصل مع الناس عبر هويتهم في GitHub: بلا حساب Jarvis وبلا خادم Jarvis. المحادثات والمكالمات والغرف موجودة في ",
+            people: "الأشخاص",
+            and: " و",
+            workspace: "مساحة العمل",
+            after: "؛ وهذه الصفحة للإعداد.",
+          }
+        : {
+            before:
+              "Connect with people by their GitHub identity: no Jarvis account and no Jarvis server. Chat, calls and rooms live in ",
+            people: "People",
+            and: " and ",
+            workspace: "Workspace",
+            after: "; this page is setup.",
+          },
+      loading: ar ? "جارٍ التحميل…" : "Loading…",
+      copy: ar ? "نسخ" : "Copy",
+      copied: ar ? "تم النسخ" : "Copied",
+      copyFailed: ar ? "تعذّر النسخ إلى الحافظة." : "Couldn't copy to the clipboard.",
+      statusFailed: ar ? "تعذّرت قراءة حالة التعاون." : "Couldn't read collaboration status.",
+      // Restart banner
+      restartOwn: ar
+        ? ["", "أعد تشغيل Jarvis", " لاستخدام تطبيق GitHub الخاص بك."]
+        : ["", "Restart Jarvis", " to use your own GitHub app."],
+      restartBuiltIn: ar
+        ? ["", "أعد تشغيل Jarvis", " لاستخدام تطبيق GitHub المدمج."]
+        : ["", "Restart Jarvis", " to use Jarvis's built-in GitHub app."],
+      restartNow: ar ? "أعد التشغيل الآن" : "Restart now",
+      restartFailed: ar ? "تعذّرت إعادة التشغيل." : "Couldn't restart.",
+      // Your identity
+      identity: ar ? "هويتك" : "Your identity",
+      identitySub: ar
+        ? "يتحقق الناس من أنك أنت فعلًا عبر حسابك العام في GitHub."
+        : "People check that it's really you against your public GitHub account.",
+      verified: ar ? "موثّق" : "Verified",
+      keyNotPublished: ar ? "المفتاح غير منشور" : "Key not published",
+      signedOut: ar ? "غير مسجّل الدخول" : "Signed out",
+      waitingGithub: ar ? "بانتظار GitHub" : "Waiting for GitHub",
+      notSetUp: ar ? "غير مُعدّ" : "Not set up",
+      signOut: ar ? "تسجيل الخروج" : "Sign out",
+      signOutFailed: ar ? "تعذّر تسجيل الخروج." : "Couldn't sign out.",
+      deviceKey: ar ? "مفتاح الجهاز" : "Device key",
+      onGithub: ar ? "على GitHub" : "On GitHub",
+      published: ar ? "منشور كمفتاح توقيع على حسابك" : "Published as a signing key on your account",
+      notPublished: ar
+        ? "غير منشور؛ قد يكون مرتبطًا بحساب GitHub آخر"
+        : "Not published: it may be attached to another GitHub account",
+      open: ar ? "فتح ↗" : "Open ↗",
+      signedOutBody: ar
+        ? "سجّل الدخول مرة واحدة. ينشئ Jarvis مفتاحًا لهذا الماك وينشره على حسابك في GitHub، ليمكن التحقق من دعواتك."
+        : "Sign in once. Jarvis creates a key for this Mac and publishes it on your GitHub account, so invites from you can be checked.",
+      unconfiguredBody: ar
+        ? "لا يوجد بعد تطبيق GitHub لتسجيل الدخول به. أضف معرّف العميل لتطبيق OAuth الخاص بك في «تطبيق GitHub» أدناه."
+        : "Jarvis has no GitHub app to sign in with yet. Add your own OAuth app's Client ID under GitHub app below.",
+      signIn: ar ? "تسجيل الدخول عبر GitHub" : "Sign in with GitHub",
+      signInFailed: ar ? "تعذّر بدء تسجيل الدخول." : "Couldn't start sign-in.",
+      enterCode: ar ? "أدخل هذا الرمز في GitHub" : "Enter this code on GitHub",
+      copyCode: ar ? "نسخ الرمز" : "Copy code",
+      openDevice: (where: string) => (ar ? `فتح ${where} ↗` : `Open ${where} ↗`),
+      waitingApprove: ar ? "بانتظار موافقتك في GitHub." : "Waiting for you to approve on GitHub.",
+      cancel: ar ? "إلغاء" : "Cancel",
+      cancelFailed: ar ? "تعذّر الإلغاء." : "Couldn't cancel.",
+      githubApp: ar ? "تطبيق GitHub" : "GitHub app",
+      appBuiltIn: ar
+        ? "يستخدم تطبيق GitHub المدمج في Jarvis"
+        : "Using Jarvis's built-in GitHub app",
+      appOwn: ar ? "يستخدم تطبيق GitHub الخاص بك" : "Using your own GitHub app",
+      appNone: ar ? "لا يوجد تطبيق GitHub بعد" : "No GitHub app yet",
+      appBuiltInNote: ar
+        ? "معظم الناس لا يغيّرون هذا أبدًا. استخدم تطبيقك فقط إن طلبت شركتك ذلك."
+        : "Most people never change this. Use your own only if your company requires it.",
+      appNoneNote: ar
+        ? "أنشئ تطبيق OAuth في GitHub مع تفعيل «Device flow»، ثم الصق معرّف العميل هنا."
+        : "Create a GitHub OAuth app with device flow turned on, then paste its Client ID here.",
+      appPlaceholder: ar
+        ? "معرّف العميل لتطبيق OAuth، مثل Ov23li…"
+        : "Your OAuth app Client ID, e.g. Ov23li…",
+      appAria: ar
+        ? "معرّف العميل لتطبيق GitHub OAuth الخاص بك"
+        : "Your own GitHub OAuth app Client ID",
+      useApp: ar ? "استخدم هذا التطبيق" : "Use this app",
+      useBuiltIn: ar ? "استخدم التطبيق المدمج" : "Use the built-in app",
+      badClientId: ar ? "هذا ليس معرّف عميل." : "That isn't a Client ID.",
+      saveFailed: ar
+        ? "تعذّر حفظ الإعداد في jarvis.yaml."
+        : "Couldn't save the setting to jarvis.yaml.",
+      // How people reach you
+      network: ar ? "كيف يصل إليك الناس" : "How people reach you",
+      networkSub: ar
+        ? "يجد Jarvis لدى جهات اتصالك جهازك بهذه الطريقة. ثم تمر المحادثات والمكالمات والملفات بينكم مباشرة ومشفّرة."
+        : "Your contacts' Jarvis finds yours this way. Chat, calls and files then go directly between you, encrypted.",
+      methodAria: ar ? "طريقة الاتصال" : "Connection method",
+      chip: {
+        connected: ar ? "متصل" : "Connected",
+        connecting: ar ? "جارٍ الاتصال…" : "Connecting…",
+        offline: ar ? "غير متصل" : "Offline",
+        replaced: ar ? "Jarvis آخر يستخدم هويتك" : "Another Jarvis took over",
+        settingUp: ar ? "جارٍ الإعداد…" : "Setting up…",
+        removing: ar ? "جارٍ الحذف…" : "Removing…",
+        checking: ar ? "جارٍ التحقق…" : "Checking…",
+        notSetUp: ar ? "غير مُعدّ" : "Not set up",
+        notConnected: ar ? "غير متصل (سجّل الدخول أولًا)" : "Not connected (sign in first)",
+        invalid: ar ? "إعداد غير صالح" : "Setting not valid",
+      },
+      recommended: ar ? "موصى به" : "Recommended",
+      cfTitle: ar ? "مُرحِّل Cloudflare" : "Cloudflare relay",
+      cfDesc: ar
+        ? "مُرحِّلك المجاني الخاص. يعمل من أي مكان؛ لا شيء لتثبيته."
+        : "Your own free relay. Works from anywhere; nothing to install.",
+      tsTitle: "Tailscale",
+      tsDesc: ar
+        ? "مباشرة عبر شبكتك في Tailscale. للأشخاص الذين تشاركهم هذا الماك."
+        : "Direct over your tailnet. For people you share this Mac with.",
+      customTitle: ar ? "مُرحِّل مخصّص" : "Custom relay",
+      customDesc: ar ? "عنوان مُرحِّل فريقك أو شركتك." : "Your team's or company's relay address.",
+      // Cloudflare: not set up
+      cfStep1: ar ? "افتح Cloudflare وسجّل الدخول" : "Open Cloudflare and sign in",
+      cfStep1Note: ar
+        ? "أنشئ حسابًا مجانيًا إن لم يكن لديك واحد. لا حاجة لبطاقة."
+        : "Create a free account if you don't have one. No card needed.",
+      openCloudflare: ar ? "فتح Cloudflare ↗" : "Open Cloudflare ↗",
+      cfStep2: ar ? "أنشئ مفتاح وصول لـ Jarvis" : "Create an access key for Jarvis",
+      cfStep2Note: (manual: string) =>
+        ar
+          ? [
+              "تُفتح الصفحة والاسم والصلاحيات معبّأة مسبقًا. أضف أيضًا صلاحية ",
+              manual,
+              " بنفسك (لا يمكن تعبئتها لك)؛ بدونها يبقى بديل المكالمات متوقفًا. ثم اضغط ",
+              "Create",
+              " وانسخ المفتاح.",
+            ]
+          : [
+              "The page opens with the name and permissions already filled in. Also add the ",
+              manual,
+              " permission by hand (it can't be filled in for you); without it the call fallback stays off. Then click ",
+              "Create",
+              " and copy the key.",
+            ],
+      createKey: ar ? "إنشاء المفتاح ↗" : "Create the key ↗",
+      cfStep3: ar ? "الصق المفتاح" : "Paste the key",
+      keyPlaceholder: ar ? "الصق مفتاح الوصول من Cloudflare" : "Paste the Cloudflare access key",
+      keyAria: ar ? "مفتاح الوصول من Cloudflare" : "Cloudflare access key",
+      setUp: ar ? "أعدّ مُرحِّلي" : "Set up my relay",
+      keyNote: ar
+        ? "يستخدم Jarvis المفتاح مرة واحدة لإعداد مُرحِّلك ثم ينساه. لا يُحفظ أي شيء ذو صلاحيات على هذا الماك."
+        : "Jarvis uses the key once to set up your relay, then forgets it. Nothing powerful is stored on this Mac.",
+      signInFirst: ar
+        ? "سجّل الدخول عبر GitHub أولًا: عنوان مُرحِّلك يُصنع من اسمك في GitHub."
+        : "Sign in with GitHub first: your relay's address is made from your GitHub name.",
+      // Cloudflare: setting up / removing
+      ck: {
+        keyWorking: ar ? "جارٍ التحقق من المفتاح…" : "Checking the key…",
+        keyTodo: ar ? "التحقق من المفتاح" : "Checking the key",
+        keyDone: (account?: string) =>
+          account === undefined
+            ? ar
+              ? "تم التحقق من المفتاح"
+              : "Key checked"
+            : ar
+              ? `تم التحقق من المفتاح: الحساب «${account}»`
+              : `Key checked: account "${account}"`,
+        deployWorking: ar ? "جارٍ نشر المُرحِّل…" : "Deploying the relay…",
+        deployTodo: ar ? "نشر المُرحِّل" : "Deploying the relay",
+        deployDone: ar ? "نُشر المُرحِّل باسم " : "Relay deployed as ",
+        turnWorking: ar ? "جارٍ تشغيل بديل المكالمات…" : "Turning on the call fallback…",
+        turnTodo: ar ? "تشغيل بديل المكالمات" : "Turning on the call fallback",
+        turnDone: ar ? "بديل المكالمات يعمل" : "Call fallback on",
+        turnOff: ar ? "بديل المكالمات متوقف" : "Call fallback off",
+        testWorking: ar ? "جارٍ اختبار الاتصال…" : "Testing the connection…",
+        testTodo: ar ? "اختبار الاتصال" : "Testing the connection",
+        testDone: (ms: string) => (ar ? `تم اختبار الاتصال · ${ms}` : `Connection tested · ${ms}`),
+        forgetTodo: ar ? "نسيان المفتاح" : "Forgetting the key",
+        forgetDone: ar ? "نُسي المفتاح" : "Key forgotten",
+        removeWorking: ar ? "جارٍ حذف المُرحِّل…" : "Removing the relay…",
+        removeTodo: ar ? "حذف المُرحِّل" : "Removing the relay",
+        removeDone: ar ? "حُذف المُرحِّل" : "Relay removed",
+      },
+      chooseAccount: ar
+        ? "يمكن لهذا المفتاح استخدام عدة حسابات في Cloudflare. اختر الحساب لمُرحِّلك."
+        : "This key can use several Cloudflare accounts. Choose the one for your relay.",
+      tryAgain: ar ? "حاول مجددًا" : "Try again",
+      testAgain: ar ? "اختبر الاتصال مجددًا" : "Test the connection again",
+      pendingRelay: ar
+        ? "نُشر مُرحِّلك في Cloudflare لكن اختبار الاتصال لم ينجح بعد. اختبره مجددًا؛ لا حاجة إلى مفتاح."
+        : "Your relay is deployed on Cloudflare, but the connection test hasn't passed yet. Test it again; no key needed.",
+      partial: ar
+        ? "رُفع المُرحِّل إلى حسابك؛ إعداد جديد أو «احذف مُرحِّلي» ينظّفه."
+        : "The relay was uploaded to your account; a new setup or “Remove my relay” cleans it up.",
+      cloudflareSays: (detail: string) => (ar ? `Cloudflare: ${detail}` : `Cloudflare: ${detail}`),
+      // Cloudflare: connected
+      relayOnCloudflare: ar ? "مُرحِّلك على Cloudflare" : "Your relay on Cloudflare",
+      setUpAt: (when: string) => (ar ? `أُعدّ ${when}` : `set up ${when}`),
+      today: (time: string) => (ar ? `اليوم في ${time}` : `today at ${time}`),
+      onDay: (day: string) => (ar ? `في ${day}` : `on ${day}`),
+      test: ar ? "اختبار" : "Test",
+      testing: ar ? "جارٍ الاختبار…" : "Testing…",
+      latency: ar ? "زمن الاستجابة" : "Latency",
+      ms: (n: number) => (ar ? `${n} مللي ثانية` : `${n} ms`),
+      unknown: "—",
+      callFallback: ar ? "بديل المكالمات" : "Call fallback",
+      on: ar ? "يعمل" : "On",
+      off: ar ? "متوقف" : "Off",
+      turnWhy: {
+        "no-permission": ar
+          ? "المفتاح بلا صلاحية Realtime: Edit"
+          : "The key had no Realtime: Edit permission",
+        "not-available": ar
+          ? "غير متاح في خطة Cloudflare هذه"
+          : "Not available on this Cloudflare plan",
+        failed: ar ? "لم يشغّله Cloudflare" : "Cloudflare didn't turn it on",
+      },
+      accessKey: ar ? "مفتاح الوصول" : "Access key",
+      forgotten: ar ? "منسي" : "Forgotten",
+      learnNew: ar
+        ? "تعرف جهات اتصالك العنوان الجديد تلقائيًا عند اتصالكم التالي."
+        : "Contacts learn a new address automatically the next time you connect.",
+      removeRelay: ar ? "احذف مُرحِّلي" : "Remove my relay",
+      removeNeedsKey: ar
+        ? "لحذف مُرحِّلك يحتاج Jarvis مفتاح وصول مرة أخرى. أنشئ واحدًا من «إنشاء المفتاح»، واستخدمه مرة، ثم احذفه من Cloudflare."
+        : "To remove your relay, Jarvis needs an access key again. Create one with “Create the key”, use it once, then delete it in Cloudflare.",
+      turnLeft: ar
+        ? "حُذف المُرحِّل، لكن تعذّر حذف مفتاح TURN «jarvis-relay»؛ احذفه من لوحة Cloudflare."
+        : "The relay is gone, but its TURN key “jarvis-relay” couldn't be deleted; delete it in the Cloudflare dashboard.",
+      testFailed: {
+        timeout: ar ? "لا رد من المُرحِّل." : "No answer from the relay.",
+        refused: ar ? "تعذّر الاتصال بالمُرحِّل." : "Couldn't connect to the relay.",
+        "not-a-relay": ar
+          ? "أجاب هذا العنوان، لكنه ليس مُرحِّل Jarvis."
+          : "That address answered, but it isn't a Jarvis relay.",
+        "no-relay": ar ? "لا يوجد مُرحِّل مُعدّ." : "No relay is set up.",
+        "invalid-url": ar
+          ? "هذا ليس عنوان مُرحِّل. يبدو مثل wss://relay.example.com"
+          : "That isn't a relay address. It looks like wss://relay.example.com",
+      },
+      reachable: (ms: string) => (ar ? `يمكن الوصول · ${ms}` : `Reachable · ${ms}`),
+      saved: ar ? "حُفظ؛ هذا هو مُرحِّلك الآن" : "Saved; this is your relay now",
+      // Tailscale
+      // With a name: [before, name, after] (the name is drawn as code); without: one part.
+      tsRunningMeta: (host?: string) =>
+        ar
+          ? host === undefined
+            ? ["Tailscale يعمل · يستمع Jarvis على Tailscale فقط، وليس على Wi-Fi أو الإنترنت"]
+            : [
+                "Tailscale يعمل · هذا الماك هو ",
+                host,
+                " · يستمع Jarvis على Tailscale فقط، وليس على Wi-Fi أو الإنترنت",
+              ]
+          : host === undefined
+            ? [
+                "Tailscale is running · Jarvis listens only on Tailscale, never on Wi-Fi or the internet",
+              ]
+            : [
+                "Tailscale is running · this Mac is ",
+                host,
+                " · Jarvis listens only on Tailscale, never on Wi-Fi or the internet",
+              ],
+      tsStep1: ar ? "شارك هذا الماك مع كل شخص" : "Share this Mac with each person",
+      tsStep1Note: ar
+        ? [
+            "في Tailscale، افتح هذا الماك واختر ",
+            "Share…",
+            ". شارك هذا الماك فقط؛ لا تدعُهم إلى شبكتك كلها.",
+          ]
+        : [
+            "In Tailscale, open this Mac and choose ",
+            "Share…",
+            ". Share only this Mac; don't invite them to your whole network.",
+          ],
+      openTailscale: ar ? "فتح Tailscale ↗" : "Open Tailscale ↗",
+      tsStep2: ar ? "قيّد ما يمكنهم الوصول إليه" : "Limit what they can reach",
+      tsStep2Note: ar
+        ? 'في Tailscale ← Access controls، ضع هذين السطرين داخل "grants": [ ... ] مكان القاعدة الافتراضية التي تسمح بكل شيء {"src":["*"],"dst":["*"],"ip":["*"]}، وإلا بقي من تشاركهم يصلون إلى كل منفذ. هكذا يصلون إلى Jarvis فقط.'
+        : 'In Tailscale → Access controls, put these inside "grants": [ ... ], replacing the default allow-all grant {"src":["*"],"dst":["*"],"ip":["*"]}; otherwise people you share with still reach every port. Then they reach only Jarvis.',
+      showRule: ar ? "عرض القاعدة" : "Show the rule",
+      ruleComment: (mac?: string) =>
+        mac === undefined
+          ? '// inside "grants": you keep full access; shared people reach only Jarvis'
+          : `// inside "grants": you keep full access; shared people reach only Jarvis on ${mac}`,
+      tsUse: ar ? "استخدم Tailscale" : "Use Tailscale",
+      tsUseNote: ar
+        ? "يتحقق Jarvis من أن Tailscale يعمل، ثم ينتقل إليه."
+        : "Jarvis checks that Tailscale is running, then switches to it.",
+      copyRule: ar ? "نسخ القاعدة" : "Copy rule",
+      ruleWarning: ar
+        ? "بدون القاعدة، يمكن لمن تشاركهم هذا الماك الوصول إلى كل تطبيق عليه يستمع على الشبكة، لا Jarvis وحده."
+        : "Without the rule, people you share this Mac with can reach every app on it that listens on the network, not just Jarvis.",
+      tsNotRunning: ar ? "Tailscale لا يعمل" : "Tailscale isn't running",
+      tsNotRunningNote: ar
+        ? "ثبّت Tailscale وسجّل الدخول، ثم تحقق مجددًا."
+        : "Install Tailscale and sign in, then check again.",
+      tsPortBusy: (port: number) => (ar ? `المنفذ ${port} مشغول` : `Port ${port} is in use`),
+      tsPortBusyNote: ar
+        ? "يستخدم تطبيق آخر على هذا الماك هذا المنفذ. أغلقه، ثم تحقق مجددًا."
+        : "Another app on this Mac is using it. Close that app, then check again.",
+      getTailscale: ar ? "تنزيل Tailscale ↗" : "Get Tailscale ↗",
+      checkAgain: ar ? "تحقق مجددًا" : "Check again",
+      // Custom
+      relayAddress: ar ? "عنوان المُرحِّل" : "Relay address",
+      relayAddressNote: ar
+        ? "اطلبه ممن يدير مُرحِّل فريقك."
+        : "Ask whoever runs your team's relay for it.",
+      save: ar ? "حفظ" : "Save",
+      // Errors, by code (collab-network-settings.ts and cloudflare-relay.ts)
+      errors: {
+        network: ar
+          ? "تعذّر الوصول إلى Cloudflare. تحقق من اتصالك وحاول مجددًا."
+          : "Couldn't reach Cloudflare. Check your connection and try again.",
+        "bad-key": ar
+          ? "لم يقبل Cloudflare هذا المفتاح. أنشئ مفتاحًا جديدًا من الخطوة 2 والصقه مجددًا."
+          : "Cloudflare didn't accept that key. Create a new one in step 2 and paste it again.",
+        "no-account": ar
+          ? "لا يرى هذا المفتاح أي حساب في Cloudflare. تأكد أنه أُنشئ لحسابك."
+          : "That key can't see a Cloudflare account. Make sure it was created for your account.",
+        "wrong-account": ar
+          ? "لا يرى هذا المفتاح حساب Cloudflare الذي يحمل مُرحِّلك. استخدم مفتاحًا لذلك الحساب."
+          : "That key can't see the Cloudflare account that holds your relay. Use a key for that account.",
+        "relay-refused": ar
+          ? "نُشر المُرحِّل لكنه رفض تسجيل دخول Jarvis. أزله ثم أعِد إعداده."
+          : "The relay is deployed, but it refused Jarvis's sign-in. Remove it, then set it up again.",
+        "several-accounts": ar
+          ? "اختر حساب Cloudflare لمُرحِّلك."
+          : "Choose the Cloudflare account for your relay.",
+        "no-permission": ar
+          ? "ينقص المفتاحَ صلاحيةٌ. أنشئه مجددًا من الخطوة 2 لتُعبّأ الصلاحيات."
+          : "The key is missing a permission. Create it again from step 2 so the permissions are filled in.",
+        "no-subdomain": ar
+          ? "تعذّر على Cloudflare منح حسابك عنوان workers.dev. افتح Workers في لوحة Cloudflare مرة، ثم حاول مجددًا."
+          : "Cloudflare couldn't give your account a workers.dev address. Open Workers in the Cloudflare dashboard once, then try again.",
+        "upload-failed": ar
+          ? "رفض Cloudflare المُرحِّل. حاول مجددًا بعد دقيقة."
+          : "Cloudflare refused the relay. Try again in a minute.",
+        "enable-failed": ar
+          ? "نُشر المُرحِّل لكن تعذّر تشغيله على workers.dev. حاول مجددًا."
+          : "The relay is deployed but couldn't be turned on at workers.dev. Try again.",
+        unreachable: ar
+          ? "نُشر المُرحِّل، لكن تعذّر على Jarvis الوصول إليه بعد. قد يستغرق عنوان جديد بضع دقائق؛ حاول مجددًا بعد قليل."
+          : "The relay is deployed, but Jarvis couldn't reach it yet. A new address can take a few minutes; try again shortly.",
+        "dns-not-ready": ar
+          ? "لا يستطيع جهاز الماك البحث عن العنوان الجديد بعد (ذاكرة DNS المؤقتة). حاول مجددًا بعد بضع دقائق، أو امسح ذاكرة DNS."
+          : "Your Mac can't look up the new address yet (DNS cache). Try again in a few minutes, or flush DNS.",
+        "dns-not-published": ar
+          ? "نُشر المُرحِّل، لكن Cloudflare لم ينشر عنوانه الجديد بعد. حاول مجددًا بعد بضع دقائق."
+          : "The relay is deployed, but Cloudflare hasn't published its new address yet. Try again in a few minutes.",
+        "remove-failed": ar
+          ? "تعذّر على Cloudflare حذف المُرحِّل. حاول مجددًا."
+          : "Cloudflare couldn't remove the relay. Try again.",
+        busy: ar ? "تغيير آخر ما زال قيد التنفيذ." : "Another change is still running.",
+        "signed-out": ar ? "سجّل الدخول عبر GitHub أولًا." : "Sign in with GitHub first.",
+        "no-worker": ar
+          ? "لا يحتوي هذا الإصدار من Jarvis على مُرحِّل للرفع. أعد تثبيت Jarvis."
+          : "This copy of Jarvis has no relay to upload. Reinstall Jarvis.",
+        "write-failed": ar
+          ? "تعذّر حفظ الإعداد في jarvis.yaml."
+          : "Couldn't save the setting to jarvis.yaml.",
+        "invalid-url": ar
+          ? "هذا ليس عنوان مُرحِّل. يبدو مثل wss://relay.example.com"
+          : "That isn't a relay address. It looks like wss://relay.example.com",
+        "not-set-up": ar ? "لم يُعدّ مُرحِّل Cloudflare بعد." : "The Cloudflare relay isn't set up yet.",
+        "tailscale-not-running": ar ? "Tailscale لا يعمل." : "Tailscale isn't running.",
+        "port-busy": ar ? "المنفذ مشغول." : "The port is in use.",
+        "invalid-client-id": ar ? "هذا ليس معرّف عميل." : "That isn't a Client ID.",
+        unknown: ar ? "تعذّر إكمال ذلك." : "That didn't work.",
+      } as Record<string, string>,
+      switchFailed: ar ? "تعذّر تغيير طريقة الاتصال." : "Couldn't change the connection method.",
+      // Availability
+      availability: ar ? "التوفّر" : "Availability",
+      dnd: ar ? "عدم الإزعاج" : "Do Not Disturb",
+      dndNote: ar
+        ? "لا ترنّ المكالمات؛ ويرى المتصلون أنك غير متاح. وتصل الرسائل بهدوء."
+        : "Calls don't ring; callers see that you're unavailable. Messages still arrive quietly.",
+      dndFailed: ar ? "تعذّر تغيير عدم الإزعاج." : "Couldn't change Do Not Disturb.",
+      // Blocked people
+      blocked: ar ? "المحظورون" : "Blocked people",
+      blockedSub: ar
+        ? "لا يمكنهم مراسلتك أو الاتصال بك أو دخول غرفك، ولا يُخبَرون بذلك."
+        : "They can't message, call or join your rooms, and they aren't told.",
+      historyKept: ar ? "سجلّ المحادثة محفوظ" : "Chat history kept",
+      noBlocked: ar ? "لا أحد محظور." : "Nobody is blocked.",
+      unblock: ar ? "إلغاء الحظر" : "Unblock",
+      unblockFailed: ar ? "تعذّر إلغاء الحظر." : "Couldn't unblock.",
+      // Advanced
+      advanced: ar ? "متقدم" : "Advanced",
+      guard: ar
+        ? "يمكن لوكلاء الغرف استخدام مجلد Claude الافتراضي"
+        : "Room agents may use your default Claude folder",
+      guardNote: ar
+        ? "عند الإيقاف: يمنح Jarvis وكلاء الغرف مجلد إعدادات Claude خاصًا بهم. شغّله فقط إن احتاج وكلاؤك إعدادات Claude العامة."
+        : "Off: Jarvis gives room agents their own Claude settings folder. Turn on only if your agents need your global Claude settings.",
+    };
+  },
+
+  // People: read-only sharing of a session or terminal (people-share.ts).
+  peopleShareUi: (language: "ar" | "en") => {
+    const ar = language === "ar";
+    return {
+      shareView: ar ? "مشاركة العرض" : "Share view",
+      shareTitle: ar ? "شارك عرضًا للقراءة فقط" : "Share a view (read only)",
+      shareEmpty: ar ? "لا توجد جلسات أو طرفيات للمشاركة." : "No sessions or terminals to share.",
+      agentSession: ar ? "جلسة وكيل" : "Agent session",
+      terminal: ar ? "طرفية" : "Terminal",
+      sharing: (title: string, who: string) =>
+        ar ? `مشاركة ${title} مع ${who}` : `Sharing ${title} with ${who}`,
+      stop: ar ? "إيقاف" : "Stop",
+      isSharing: (who: string, title: string) =>
+        ar ? `${who} يشارك ${title} (للقراءة فقط)` : `${who} is sharing ${title} (read only)`,
+      open: ar ? "فتح" : "Open",
+      close: ar ? "إغلاق" : "Close",
+      stopViewing: ar ? "إيقاف المشاهدة" : "Stop viewing",
+      stopped: ar ? "توقفت المشاركة" : "Sharing stopped",
+      loading: ar ? "جارٍ التحميل…" : "Loading…",
+      sectionTitle: ar ? "المشاركة للقراءة فقط" : "Read-only sharing",
+      none: ar ? "لا توجد مشاركات." : "Nothing shared.",
+      failed: ar ? "تعذّر إكمال ذلك." : "That didn't work.",
+    };
+  },
+
+  // People: what I sent a contact's agent and what came back (people-outgoing.ts).
+  peopleOutgoingUi: (language: "ar" | "en") => {
+    const ar = language === "ar";
+    return {
+      toAgent: (who: string, text: string): string =>
+        ar ? `إلى وكيل ${who}: ${text}` : `To ${who}'s agent: ${text}`,
+      editFor: (who: string, title: string): string =>
+        ar ? `تعديل لـ ${who}: ${title}` : `Edit for ${who}: ${title}`,
+      /** Their Jarvis dropped it before the owner saw it; `reason` is the code it sent. */
+      refused: (who: string, reason: string): string => {
+        const why: Record<string, [string, string]> = {
+          "no-access": ["you don't have access to this project", "ليس لديك وصول إلى هذا المشروع"],
+          "no-project": ["that project isn't set up on their side", "هذا المشروع غير مُعدّ لديه"],
+          empty: ["the request was empty", "كان الطلب فارغًا"],
+          expired: ["it expired (your role changed)", "انتهت صلاحيته (تغيّر دورك)"],
+        };
+        const w = why[reason] ?? ["it was refused", "رُفض"];
+        return ar ? `رفضه Jarvis لدى ${who}: ${w[1]}` : `${who}'s Jarvis declined: ${w[0]}`;
+      },
+      noAnswer: (who: string): string =>
+        ar
+          ? `لا رد من Jarvis لدى ${who} — قد يحتاج إلى التحديث`
+          : `No answer from ${who}'s Jarvis — they may need to update`,
+      requestTo: (who: string, text: string): string =>
+        ar ? `طلب إلى ${who}: ${text}` : `Request to ${who}: ${text}`,
+      reply: ar ? "ردّ الوكيل" : "Agent reply",
+      states: {
+        "in-chat": ar ? "يرد في المحادثة" : "answering in chat",
+        refused: ar ? "مرفوض" : "refused",
+        "no-answer": ar ? "لا رد" : "no answer",
+        sent: ar ? "أُرسل" : "sent",
+        replied: ar ? "ردّ" : "replied",
+        declined: ar ? "رُفض" : "declined",
+        applied: ar ? "طُبّق" : "applied",
+        rejected: ar ? "مرفوض" : "rejected",
+        failed: ar ? "فشل" : "failed",
+      } as Record<string, string>,
+    };
+  },
+
+  // The Workspace Room tab (room-view.ts). Logins, titles and paths are wrapped in <bdi> there.
+  roomUi: (language: "ar" | "en") => {
+    const ar = language === "ar";
+    return {
+      room: ar ? "الغرفة" : "Room",
+      openRoomTip: ar ? "افتح غرفة المشروع" : "Open the project's room",
+      loading: ar ? "جارٍ التحميل…" : "Loading…",
+      noRemote: ar
+        ? "الغرف تحتاج إلى مستودع git بعنوان remote. أضف origin لهذا المشروع ثم أعد فتح هذه التبويبة."
+        : "Rooms need a git remote. Add an origin to this project's repository, then reopen this tab.",
+      noRoomTitle: ar ? "لا توجد غرفة لهذا المشروع بعد" : "No room for this project yet",
+      noRoomHint: ar
+        ? "أنشئ غرفة لتتحدث مع فريقك ووكلائهم هنا."
+        : "Create one to talk with your team and their agents here.",
+      titlePlaceholder: ar ? "عنوان الغرفة" : "Room title",
+      createRoom: ar ? "إنشاء غرفة" : "Create room",
+      giveTitle: ar ? "أعطِ الغرفة عنوانًا." : "Give the room a title.",
+      joinRooms: (who: string): string => (ar ? `انضم إلى غرف ${who}` : `Join ${who}'s rooms`),
+      hostedByYou: ar ? "تستضيفها أنت" : "Hosted by you",
+      hostedBy: (who: string): string => (ar ? `يستضيفها ${who}` : `hosted by ${who}`),
+      online: ar ? "متصل" : "online",
+      offline: ar ? "غير متصل" : "offline",
+      hostOffline: ar ? "المضيف غير متصل — سجل للقراءة فقط" : "host offline — read-only history",
+      postingOff: (who: string): string =>
+        ar ? `النشر متوقف حتى يعود ${who}` : `Posting is off until ${who} is back online`,
+      notAllowed: (who: string): string =>
+        ar
+          ? `لم يعد لديك وصول إلى غرف ${who} لهذا المشروع`
+          : `You no longer have access to ${who}'s rooms for this project`,
+      notAllowedPosting: ar ? "النشر غير متاح" : "Posting is not available",
+      restartAgents: ar
+        ? "أعد تشغيل الوكيل ليلتقط تغييرات الغرفة"
+        : "restart agent to pick up room changes",
+      roomPicker: ar ? "الغرفة" : "Room",
+      closed: ar ? "مغلقة" : "closed",
+      moreContacts: (n: number): string => (ar ? `${n} أخرى…` : `${n} more…`),
+      untitled: ar ? "غرفة بلا عنوان" : "Untitled room",
+      noMessages: ar ? "لا رسائل بعد." : "No messages yet.",
+      agentTag: ar ? "وكيل" : "AGENT",
+      me: ar ? "أنا" : "me",
+      you: ar ? "(أنت)" : "(you)",
+      myAgent: ar ? "وكيلي" : "my agent",
+      agentOf: (who: string): string => (ar ? `وكيل ${who}` : `${who}'s agent`),
+      postAsMe: ar ? "انشر باسمي" : "Post as me",
+      post: ar ? "نشر" : "Post",
+      postTo: (title: string): string => (ar ? `انشر في ${title}` : `Post to ${title}`),
+      tooLong: (n: number): string =>
+        ar ? `الرسائل لا تتجاوز ${n} حرف.` : `Messages are at most ${n} characters.`,
+      couldNotSend: ar ? "تعذر الإرسال." : "Couldn't send.",
+      couldNotRead: ar ? "تعذرت قراءة الغرفة." : "Couldn't read the room.",
+      couldNotCreate: ar ? "تعذر إنشاء الغرفة." : "Couldn't create the room.",
+      leaveRooms: (who: string): string => (ar ? `غادر غرف ${who}` : `Leave ${who}'s rooms`),
+      confirmLeave: (who: string): string =>
+        ar ? `مغادرة غرف ${who} لهذا المشروع؟` : `Leave ${who}'s rooms for this project?`,
+      couldNotLeave: ar ? "تعذرت المغادرة." : "Couldn't leave.",
+      couldNotJoin: (why: string): string =>
+        ar ? `تعذر الانضمام: ${why}.` : `Couldn't join: ${why}.`,
+      tasks: ar ? "المهام" : "Tasks",
+      doing: ar ? "قيد التنفيذ" : "Doing",
+      todo: ar ? "للتنفيذ" : "To do",
+      done: ar ? "منجزة" : "Done",
+      unclaimed: ar ? "غير مُسندة" : "unclaimed",
+      blocked: ar ? "محجوبة" : "blocked",
+      noTasks: ar ? "لا مهام." : "No tasks.",
+      members: ar ? "الأعضاء" : "Members",
+      host: ar ? "المضيف" : "host",
+      agent: ar ? "وكيل" : "agent",
+    };
+  },
+
+  // The People view (list | conversation | profile). Logins and names are never part of these
+  // strings' fixed text where avoidable; the view wraps them in <bdi>.
+  peopleUi: (language: "ar" | "en") => {
+    const ar = language === "ar";
+    return {
+      // ---- beta 2: Slack-style chat ----
+      fmtBold: ar ? "عريض (⌘B)" : "Bold (⌘B)",
+      fmtItalic: ar ? "مائل (⌘I)" : "Italic (⌘I)",
+      fmtUnderline: ar ? "تسطير (⌘U)" : "Underline (⌘U)",
+      fmtStrike: ar ? "يتوسطه خط" : "Strikethrough",
+      fmtLink: ar ? "رابط" : "Link",
+      fmtOl: ar ? "قائمة مرقّمة" : "Numbered list",
+      fmtUl: ar ? "قائمة نقطية" : "Bulleted list",
+      fmtQuote: ar ? "اقتباس" : "Quote",
+      fmtCode: ar ? "شيفرة" : "Code",
+      fmtCodeBlock: ar ? "كتلة شيفرة" : "Code block",
+      formatting: ar ? "التنسيق" : "Formatting",
+      showFormatting: ar ? "إظهار التنسيق" : "Show formatting",
+      hideFormatting: ar ? "إخفاء التنسيق" : "Hide formatting",
+      emoji: ar ? "رموز تعبيرية" : "Emoji",
+      gif: "GIF",
+      mention: ar ? "إشارة" : "Mention",
+      recordVideo: ar ? "تسجيل مقطع فيديو" : "Record video clip",
+      recordVoice: ar ? "تسجيل رسالة صوتية" : "Record voice message",
+      commands: ar ? "الأوامر" : "Commands",
+      sendLater: ar ? "إرسال لاحقًا" : "Send later",
+      searchEmoji: ar ? "ابحث عن رمز" : "Search emoji",
+      frequent: ar ? "الأكثر استخدامًا" : "Frequent",
+      frequentlyUsed: ar ? "الأكثر استخدامًا" : "Frequently used",
+      emojiCat: (c: string): string => {
+        const m: Record<string, [string, string]> = {
+          smileys: ["Smileys", "الوجوه"],
+          people: ["People", "الأشخاص"],
+          nature: ["Nature", "الطبيعة"],
+          food: ["Food", "الطعام"],
+          objects: ["Objects", "الأشياء"],
+          symbols: ["Symbols", "الرموز"],
+        };
+        const l = m[c];
+        return l === undefined ? c : ar ? l[1] : l[0];
+      },
+      noEmoji: ar ? "لا رموز مطابقة" : "No matching emoji",
+      searchGifs: ar ? "ابحث عن GIF" : "Search GIFs",
+      gifTrending: ar ? "الرائج" : "Trending",
+      gifReactions: ar ? "ردود الفعل" : "Reactions",
+      gifThanks: ar ? "شكرًا" : "Thanks",
+      gifNote: ar ? "عمليات البحث تذهب إلى خدمة GIF" : "Searches go to the GIF service",
+      gifNoKey: ar
+        ? "تحتاج صور GIF إلى مفتاح GIPHY API خاص بك. أضفه من الإعدادات ← التعاون ← الدردشة."
+        : "GIFs need your own GIPHY API key. Add it in Settings → Collaboration → Chat.",
+      gifOpenSettings: ar ? "افتح الإعدادات" : "Open Settings",
+      gifBadKey: ar
+        ? "رفضت GIPHY المفتاح. راجعه في الإعدادات ← التعاون."
+        : "GIPHY refused the key. Check it in Settings → Collaboration.",
+      gifFailed: ar ? "تعذّر الوصول إلى خدمة GIF." : "Couldn't reach the GIF service.",
+      gifNone: ar ? "لا صور GIF" : "No GIFs found",
+      gifLoading: ar ? "جارٍ التحميل…" : "Loading…",
+      laterIn30: ar ? "بعد 30 دقيقة" : "In 30 minutes",
+      laterTomorrow: ar ? "غدًا الساعة 9:00" : "Tomorrow at 9:00",
+      laterOnline: (who: string): string => (ar ? `عندما يتصل ${who}` : `When ${who} is online`),
+      laterCustom: ar ? "وقت مخصص…" : "Custom time…",
+      laterPick: ar ? "اختر الوقت" : "Pick a time",
+      schedule: ar ? "جدولة" : "Schedule",
+      scheduledFor: (time: string): string => (ar ? `مجدولة لـ ${time}` : `Scheduled for ${time}`),
+      scheduledOnline: (who: string): string =>
+        ar ? `تُرسل عندما يتصل ${who}` : `Sends when ${who} is online`,
+      scheduledTitle: ar ? "رسائل مجدولة" : "Scheduled messages",
+      laterPast: ar ? "اختر وقتًا في المستقبل." : "Pick a time in the future.",
+      slashCall: ar ? "ابدأ مكالمة صوتية" : "Start a voice call",
+      slashShare: ar ? "شارك عرضًا لجلسة أو طرفية" : "Share a view of a session or terminal",
+      slashPropose: ar ? "اقترح تعديلًا على هذا المشروع" : "Propose an edit to this project",
+      slashAsk: (who: string): string =>
+        ar ? `اسأل وكيل ${who} شيئًا` : `Ask ${who}'s agent something`,
+      slashRequest: (who: string): string =>
+        ar
+          ? `اطلب شيئًا من ${who} (وكيله، أو تغييرًا يطبّقه)`
+          : `Ask ${who} for something (their agent, or a change to apply)`,
+      slashSnippet: ar ? "أرسل مقتطف شيفرة" : "Send a code snippet",
+      slashDirectOnly: ar ? "في المحادثات الفردية فقط" : "Only in a 1:1 conversation",
+      recording: ar ? "جارٍ التسجيل" : "Recording",
+      stopRecording: ar ? "إيقاف وإرسال" : "Stop and send",
+      cancelRecording: ar ? "إلغاء التسجيل" : "Cancel recording",
+      micDenied: ar
+        ? "لا يستطيع Jarvis استخدام الميكروفون أو الكاميرا. اسمح له من إعدادات النظام ← الخصوصية."
+        : "Jarvis can't use the microphone or camera. Allow it in System Settings → Privacy.",
+      clipNeedsOnline: ar
+        ? "تُرسل المقاطع كملفات: يجب أن تكونا متصلين، ويقبلها الطرف الآخر ليشغّلها."
+        : "Clips go as files: you both need to be online, and they accept it to play it.",
+      clipTooBig: ar ? "المقطع كبير جدًا للإرسال." : "That clip is too large to send.",
+      typing: (who: string): string => (ar ? `${who} يكتب…` : `${who} is typing…`),
+      typingMany: ar ? "عدة أشخاص يكتبون…" : "Several people are typing…",
+      react: ar ? "تفاعل" : "React",
+      addReaction: ar ? "أضف تفاعلًا" : "Add reaction",
+      reactedWith: (who: string, emoji: string): string =>
+        ar ? `${who} تفاعل بـ ${emoji}` : `${who} reacted with ${emoji}`,
+      replyThread: ar ? "الرد في سلسلة" : "Reply in thread",
+      edit: ar ? "تعديل" : "Edit",
+      pin: ar ? "تثبيت" : "Pin",
+      unpin: ar ? "إلغاء التثبيت" : "Unpin",
+      more: ar ? "المزيد" : "More",
+      messageActions: ar ? "إجراءات الرسالة" : "Message actions",
+      deleteMessage: ar ? "حذف الرسالة" : "Delete message",
+      deleteConfirm: ar ? "حذف هذه الرسالة لدى الجميع؟" : "Delete this message for everyone?",
+      copyLink: ar ? "نسخ الرابط" : "Copy link",
+      copyText: ar ? "نسخ النص" : "Copy text",
+      markUnread: ar ? "تعليم كغير مقروءة" : "Mark unread",
+      edited: ar ? "(معدّلة)" : "(edited)",
+      deleted: ar ? "تم حذف الرسالة" : "message deleted",
+      replies: (n: number): string => (ar ? `${n} ردود` : `${n} ${n === 1 ? "reply" : "replies"}`),
+      lastReply: (time: string): string => (ar ? `آخر رد ${time}` : `Last reply ${time}`),
+      thread: ar ? "سلسلة" : "Thread",
+      closeThread: ar ? "إغلاق السلسلة" : "Close thread",
+      replyPlaceholder: ar ? "رد…" : "Reply…",
+      newMarker: ar ? "جديد" : "New",
+      pinnedCount: (n: number): string => (ar ? `${n} مثبّتة` : `${n} pinned`),
+      pinnedTitle: ar ? "الرسائل المثبّتة" : "Pinned messages",
+      noPinned: ar ? "لا شيء مثبّت بعد" : "Nothing pinned yet",
+      searchConv: ar ? "ابحث في هذه المحادثة" : "Search this conversation",
+      searchResults: (n: number): string =>
+        ar ? `${n} نتيجة` : `${n} result${n === 1 ? "" : "s"}`,
+      save: ar ? "حفظ" : "Save",
+      editHint: ar ? "Esc للإلغاء · ⏎ للحفظ" : "Esc to cancel · ⏎ to save",
+      voiceMessage: ar ? "رسالة صوتية" : "Voice message",
+      videoClip: ar ? "مقطع فيديو" : "Video clip",
+      play: ar ? "تشغيل" : "Play",
+      pause: ar ? "إيقاف مؤقت" : "Pause",
+      clipWaiting: ar ? "اقبله لتشغيله" : "Accept it to play it",
+      clipUnavailable: ar ? "لا يمكن تشغيله هنا" : "Can't be played here",
+      gifAlt: (title: string): string => (title === "" ? "GIF" : `GIF: ${title}`),
+      copyCode: ar ? "نسخ الشيفرة" : "Copy code",
+      inThread: ar ? "رد في سلسلة" : "replied in a thread",
+      agentSuffix: ar ? " (وكيل)" : "'s agent",
+      // Grants: what a contact lets you target (their projects and your role there).
+      grantsNone: (who: string): string =>
+        ar
+          ? `لم يمنحك ${who} الوصول إلى أي مشروع بعد — اطلب منه ضبط دورك في لوحة ملفك لديه (الدور لكل مشروع).`
+          : `${who} hasn't given you access to any project yet — ask them to set your role in their profile panel (Role per project).`,
+      grantsNoneFor: (who: string): string =>
+        ar
+          ? `لا يسمح لك ${who} بهذا في أي مشروع بعد — اطلب منه رفع دورك (الدور لكل مشروع).`
+          : `${who} doesn't let you do this on any project yet — ask them to raise your role (Role per project).`,
+      grantsOlder: (who: string): string =>
+        ar
+          ? `إصدار Jarvis لدى ${who} أقدم — اطلب منه التحديث إلى الإصدار التجريبي 6 لإرسال الطلبات.`
+          : `${who}'s Jarvis is older — ask them to update to beta 6 to send requests.`,
+      grantApproves: ar ? "يوافق على كل رسالة" : "approves each message",
+      // @x-agent in a chat message (beta 6).
+      agentPickProject: (who: string): string =>
+        ar ? `أي مشروع لدى ${who}؟` : `Which of ${who}'s projects?`,
+      agentAskEmpty: ar
+        ? "اكتب ما تحتاجه بعد الإشارة إلى الوكيل."
+        : "Write what you need after the agent mention.",
+      agentOneAtATime: ar ? "اذكر وكيلًا واحدًا في كل رسالة." : "Mention one agent per message.",
+      agentOf: (who: string): string => (ar ? `وكيل ${who}` : `${who}'s agent`),
+      /** The chip under my message that asked an agent. */
+      agentChip: (who: string, state: string, acked: boolean, detail: string): string => {
+        const to = ar ? `← وكيل ${who}` : `→ ${who}'s agent`;
+        const reasons: Record<string, [string, string]> = {
+          "no-access": ["you don't have access to this project", "ليس لديك وصول إلى هذا المشروع"],
+          "no-project": ["that project isn't set up on their side", "هذا المشروع غير مُعدّ لديه"],
+          empty: ["the request was empty", "كان الطلب فارغًا"],
+          expired: ["it expired (your role changed)", "انتهت صلاحيته (تغيّر دورك)"],
+        };
+        const words: Record<string, [string, string]> = {
+          answered: ["answered", "أجاب"],
+          replied: ["answered", "أجاب"],
+          "in-chat": ["answering in chat", "يرد في المحادثة"],
+          declined: ["declined", "رُفض"],
+          rejected: ["declined", "رُفض"],
+          failed: ["failed", "فشل"],
+          "no-answer": ["no answer — they may need to update", "لا رد — قد يحتاج إلى التحديث"],
+          sent: acked ? ["waiting for approval", "بانتظار الموافقة"] : ["sent", "أُرسل"],
+        };
+        const why = reasons[detail];
+        const w: [string, string] =
+          state === "refused"
+            ? [`declined: ${why?.[0] ?? "refused"}`, `رُفض: ${why?.[1] ?? "مرفوض"}`]
+            : (words[state] ?? [state, state]);
+        return `${to} · ${ar ? w[1] : w[0]}`;
+      },
+      grantApprovesEdit: ar ? "يوافق على كل تعديل" : "approves each edit",
+      grantStraightIn: ar ? "يصل مباشرة" : "goes straight in",
+      grantsOffline: (who: string): string =>
+        ar
+          ? `${who} غير متصل: الإرسال يعود عند اتصاله.`
+          : `${who} is offline: you can send once they're back.`,
+      grantsLetYou: (who: string): string => (ar ? `يسمح لك ${who} بـ` : `${who} lets you`),
+      grantsLetYouNone: ar ? "لا شيء بعد." : "Nothing yet.",
+      grantPlain: (role: string): string => {
+        const m: Record<string, [string, string]> = {
+          viewer: ["see what they share", "رؤية ما يشاركه"],
+          chat: ["chat", "الدردشة"],
+          "agent-chat": [
+            "ask their agent (they approve each message)",
+            "سؤال وكيله (يوافق على كل رسالة)",
+          ],
+          "propose-edits": [
+            "ask their agent and propose edits (they approve each)",
+            "سؤال وكيله واقتراح تعديلات (يوافق على كل منها)",
+          ],
+          "live-edit": [
+            "ask their agent (goes straight in) and propose edits",
+            "سؤال وكيله (يصل مباشرة) واقتراح تعديلات",
+          ],
+        };
+        const l = m[role];
+        return l === undefined ? role : ar ? l[1] : l[0];
+      },
+      // The Calls page (design/collab/beta2/calls-page.html).
+      tabChats: ar ? "المحادثات" : "Chats",
+      tabCalls: ar ? "المكالمات" : "Calls",
+      tabGroups: ar ? "المجموعات" : "Groups",
+      peopleTabs: ar ? "أقسام الأشخاص" : "People sections",
+      typeName: ar ? "اكتب اسمًا" : "Type a name",
+      callPerson: (who: string): string => (ar ? `اتصل بـ ${who}` : `Call ${who}`),
+      pickSomeone: ar ? "اختر شخصًا للاتصال به" : "Pick someone to call",
+      offlineSeen: ar ? "غير متصل" : "offline",
+      devices: ar ? "أجهزة المكالمات" : "Call devices",
+      mic: ar ? "الميكروفون" : "Mic",
+      speaker: ar ? "السماعة" : "Speaker",
+      camera: ar ? "الكاميرا" : "Camera",
+      systemDefault: ar ? "افتراضي النظام" : "System default",
+      deviceN: (kind: string, n: number): string => (ar ? `${kind} ${n}` : `${kind} ${n}`),
+      testSound: ar ? "اختبار الصوت" : "Test sound",
+      micLevel: ar ? "مستوى الميكروفون" : "Microphone level",
+      devicesNoAccess: ar
+        ? "أسماء الأجهزة تظهر بعد السماح لـ Jarvis بالميكروفون (اختبار الصوت)."
+        : "Device names appear once Jarvis may use the microphone (Test sound).",
+      history: ar ? "السجل" : "History",
+      filterAll: ar ? "الكل" : "All",
+      filterMissed: ar ? "الفائتة" : "Missed",
+      filterIncoming: ar ? "الواردة" : "Incoming",
+      filterOutgoing: ar ? "الصادرة" : "Outgoing",
+      filterVideo: ar ? "الفيديو" : "Video",
+      historyFilters: ar ? "تصفية السجل" : "Filter the history",
+      withPerson: (who: string): string => (ar ? `مع ${who}` : `With ${who}`),
+      clearPerson: ar ? "عرض الجميع" : "Show everyone",
+      noHistory: ar ? "لا مكالمات هنا بعد" : "No calls here yet",
+      dirOutgoing: ar ? "صادرة" : "Outgoing",
+      dirIncoming: ar ? "واردة" : "Incoming",
+      dirMissedVoice: ar ? "مكالمة صوتية فائتة" : "Missed voice call",
+      dirMissedVideo: ar ? "مكالمة فيديو فائتة" : "Missed video call",
+      groupCallFrom: (who: string): string =>
+        ar ? `مكالمة جماعية واردة من ${who}` : `Incoming group call from ${who}`,
+      groupCallOut: ar ? "مكالمة جماعية صادرة" : "Outgoing group call",
+      video: ar ? "فيديو" : "Video",
+      declinedWord: ar ? "مرفوضة" : "declined",
+      noAnswerWord: ar ? "بلا رد" : "no answer",
+      screenShared: ar ? "تمت مشاركة الشاشة" : "screen shared",
+      callBack: ar ? "معاودة الاتصال" : "Call back",
+      message: ar ? "رسالة" : "Message",
+      speedDial: ar ? "الاتصال السريع" : "Speed dial",
+      addSpeedDial: ar ? "إضافة إلى الاتصال السريع" : "Add to speed dial",
+      removeSpeedDial: (who: string): string =>
+        ar ? `إزالة ${who} من الاتصال السريع` : `Remove ${who} from speed dial`,
+      add: ar ? "إضافة" : "Add",
+      speedDialEmpty: ar ? "ثبّت أشخاصًا للاتصال بنقرة واحدة." : "Pin people for one-click calls.",
+      nobodyToAdd: ar ? "لا جهات اتصال أخرى" : "No other contacts",
+      seeAllCalls: ar ? "كل المكالمات" : "See all calls",
+      // Beta 5: calling someone offline.
+      offlineCallNotice: (who: string): string =>
+        ar
+          ? `${who} غير متصل. سيرى مكالمة فائتة منك عندما يعود.`
+          : `${who} is offline. They'll see a missed call from you when they're back.`,
+      notifyWhenOnline: (who: string): string =>
+        ar ? `نبّهني عندما يتصل ${who}` : `Notify me when ${who} is online`,
+      notifyOnlineSet: (who: string): string =>
+        ar ? `سننبّهك عندما يتصل ${who}.` : `We'll tell you when ${who} is online.`,
+      offlineCallTitle: (who: string): string =>
+        ar
+          ? `${who} غير متصل: اضغط ليرى مكالمة فائتة`
+          : `${who} is offline: press to leave a missed call`,
+      search: ar ? "ابحث عن شخص أو غرفة" : "Find person or room",
+      addPerson: ar ? "إضافة شخص" : "Add person",
+      direct: ar ? "مباشر" : "Direct",
+      groups: ar ? "المجموعات" : "Groups",
+      rooms: ar ? "الغرف" : "Rooms",
+      newGroup: ar ? "مجموعة جديدة" : "New group",
+      newGroupHint: ar ? "(حتى 4)" : "(up to 4)",
+      groupTitle: ar ? "اسم المجموعة (اختياري)" : "Group name (optional)",
+      groupPick: ar ? "اختر حتى 3 أشخاص" : "Pick up to 3 people",
+      createGroup: ar ? "إنشاء المجموعة" : "Create group",
+      cancel: ar ? "إلغاء" : "Cancel",
+      offlineNever: ar ? "غير متصل" : "offline",
+      online: ar ? "متصل" : "online",
+      blocked: ar ? "محظور" : "blocked",
+      on: ar ? "على" : "on",
+      hostedByYou: ar ? "تستضيفها أنت" : "hosted by you",
+      requestsWaiting: (n: number): string =>
+        ar ? `${n} طلب اتصال بالانتظار` : `${n} connect request${n === 1 ? "" : "s"} waiting`,
+      openInbox: ar ? "افتح الوارد" : "Open inbox",
+      nothingFound: ar ? "لا نتائج" : "No matches",
+      pickConversation: ar ? "اختر محادثة من القائمة" : "Pick a conversation from the list",
+      askAgent: ar ? "اسأل الوكيل" : "Ask agent",
+      proposeEdit: ar ? "اقترح تعديلًا" : "Propose edit",
+      voiceCall: ar ? "مكالمة صوتية" : "Voice call",
+      videoCall: ar ? "مكالمة فيديو" : "Video call",
+      groupVoiceCall: ar ? "مكالمة صوتية جماعية" : "Group voice call",
+      groupVideoCall: ar ? "مكالمة فيديو جماعية" : "Group video call",
+      callOff: (who: string): string => (ar ? `${who} غير متصل` : `${who} is offline`),
+      showProfile: ar ? "إظهار اللوحة الجانبية" : "Show profile panel",
+      hideProfile: ar ? "إخفاء اللوحة الجانبية" : "Hide profile panel",
+      people: (n: number, online: number): string =>
+        ar ? `${n} أشخاص · ${online} متصل` : `${n} people · ${online} online`,
+      // Receipts: the English words are what mobile and tests share; Arabic reads naturally.
+      receiptSent: ar ? "تم الإرسال" : "Sent",
+      receiptDelivered: ar ? "تم التسليم" : "Delivered",
+      receiptRead: ar ? "تمت القراءة" : "Read",
+      limit16k: ar ? "الرسائل محدودة بـ 16 كيلوبايت." : "Messages are limited to 16 KB.",
+      unreadAria: (n: number): string => (ar ? `${n} غير مقروءة` : `${n} unread`),
+      notYourContact: ar
+        ? " ليس من جهات اتصالك: لا يمكنك الوصول إليه."
+        : " isn't your contact: you can't reach them.",
+      blockedNote: ar
+        ? " محظور — ارفع الحظر عنه لمراسلته أو الاتصال به."
+        : " is blocked — unblock them to message or call.",
+      savedTo: ar ? "تم الحفظ في" : "Saved to",
+      downloads: ar ? "التنزيلات" : "Downloads",
+      codeLabel: ar ? "شيفرة" : "code",
+      moreLines: (n: number): string => (ar ? `… ${n} أسطر أخرى` : `… ${n} more lines`),
+      insertSnippet: ar ? "إدراج مقتطف شيفرة" : "Insert code snippet",
+      groupOffline: ar ? "لا أحد متصل" : "Nobody is online",
+      noProjectsSend: ar ? "أضف مشروعًا له أصل git أولًا" : "Add a project with a git origin first",
+      roleLabel: (r: string): string => {
+        const labels: Record<string, [string, string]> = {
+          viewer: ["Viewer", "مشاهد"],
+          chat: ["Chat", "دردشة"],
+          "agent-chat": ["Agent chat", "دردشة الوكيل"],
+          "propose-edits": ["Propose edits", "اقتراح تعديلات"],
+          "live-edit": ["Live edit", "تحرير مباشر"],
+        };
+        const l = labels[r];
+        return l === undefined ? r : ar ? l[1] : l[0];
+      },
+      /** One call-history line; outcomes are core's: completed | cancelled | declined | missed |
+       *  no-answer | busy | failed. `missed` is true for the ones the user should notice. */
+      callLine: (
+        direction: "in" | "out",
+        outcome: string,
+        video: boolean,
+        minutes: number,
+      ): { text: string; missed: boolean } => {
+        const kind = video ? (ar ? "فيديو" : "video") : ar ? "صوتية" : "voice";
+        const missed =
+          direction === "in" &&
+          (outcome === "missed" || outcome === "cancelled" || outcome === "no-answer");
+        if (missed) return { text: ar ? `${kind} فائتة` : `Missed ${kind}`, missed };
+        const dir = direction === "out" ? (ar ? "صادرة" : "Outgoing") : ar ? "واردة" : "Incoming";
+        const base = ar ? `${kind} ${dir}` : `${dir} ${kind}`;
+        const tail: Record<string, [string, string]> = {
+          completed: [` · ${minutes} min`, ` · ${minutes} د`],
+          cancelled: [" · cancelled", " · أُلغيت"],
+          declined: [" · declined", " · رُفضت"],
+          missed: [" · no answer", " · بلا رد"],
+          "no-answer": [" · no answer", " · بلا رد"],
+          busy: [" · busy", " · مشغول"],
+          failed: [" · failed", " · فشلت"],
+        };
+        const t = tail[outcome];
+        return { text: base + (t === undefined ? "" : ar ? t[1] : t[0]), missed };
+      },
+      blockedTitle: ar ? "محظور" : "is blocked",
+      request: ar ? "طلب" : "Request",
+      requestTitlePre: ar ? "طلب إلى" : "Request to",
+      requestTitlePost: "",
+      requestPlaceholder: ar ? "ماذا تحتاج؟" : "What do you need?",
+      attachChange: ar ? "إرفاق تغيير (diff)" : "Attach a change (diff)",
+      requestHow: ar
+        ? "يختار هو كيف يتعامل معه: وكيله، أو تطبيق التغيير، أو الرد في المحادثة."
+        : "They choose how to handle it: their agent, applying the change, or a reply in chat.",
+      agentTitlePre: ar ? "اسأل وكيل" : "Ask",
+      agentTitlePost: ar ? "" : "'s agent",
+      hostedByPre: ar ? "يستضيفها" : "hosted by",
+      offlineQueueTail: ar
+        ? " غير متصل. الرسائل تنتظر وتصل عند عودته. المكالمات متوقفة حتى ذلك الحين."
+        : " is offline. Messages queue and deliver when they're back. Calls are off until then.",
+      today: ar ? "اليوم" : "Today",
+      yesterday: ar ? "أمس" : "Yesterday",
+      you: ar ? "أنت" : "You",
+      attach: ar ? "إرفاق ملف" : "Attach file",
+      send: ar ? "إرسال" : "Send",
+      composerHint: ar ? "⏎ إرسال · ⇧⏎ سطر جديد" : "⏎ send · ⇧⏎ new line",
+      messageTo: (who: string): string => (ar ? `رسالة إلى ${who}` : `Message ${who}`),
+      accept: ar ? "قبول" : "Accept",
+      decline: ar ? "رفض" : "Decline",
+      fileWaiting: ar ? "بانتظار القبول" : "Waiting to be accepted",
+      fileDeclined: ar ? "تم الرفض" : "Declined",
+      fileFailed: ar ? "فشل" : "Failed",
+      fileMoving: (got: string, of: string): string => (ar ? `${got} من ${of}` : `${got} of ${of}`),
+      copied: ar ? "تم النسخ" : "Copied",
+      copySnippet: ar ? "نسخ المقتطف" : "Copy snippet",
+      joinedSession: ar ? "انضم إلى جلستك المباشرة" : "joined your live session",
+      agentPlaceholder: ar ? "اسأل وكيله…" : "Ask their agent…",
+      editTitle: ar ? "عنوان الاقتراح" : "Title",
+      editDiff: ar ? "ألصق diff موحّدًا (git diff)" : "Paste a unified diff (git diff)",
+      sendProposal: ar ? "أرسل الاقتراح" : "Send proposal",
+      project: ar ? "المشروع" : "Project",
+      noProjects: ar ? "لا مشاريع بأصل git" : "No projects with a git origin",
+      failed: ar ? "تعذّر الإرسال" : "Couldn't send that.",
+      verified: ar ? "موثّق على GitHub" : "Verified on GitHub",
+      key: ar ? "المفتاح" : "Key",
+      copyFingerprint: ar ? "نسخ البصمة الكاملة" : "Copy full fingerprint",
+      rolePerProject: ar ? "الدور لكل مشروع" : "Role per project",
+      roleNone: ar ? "بلا" : "none",
+      roleHint: ar ? "خفض الدور يسري فورًا." : "Lowering a role applies at once.",
+      together: ar ? "معًا" : "Together",
+      liveSession: ar ? "جلسة مباشرة" : "Live session",
+      calls: ar ? "المكالمات" : "Calls",
+      noCalls: ar ? "لا مكالمات بعد" : "No calls yet",
+      remove: ar ? "إزالة" : "Remove",
+      block: ar ? "حظر" : "Block",
+      unblock: ar ? "إلغاء الحظر" : "Unblock",
+      removeContact: ar ? "إزالة جهة الاتصال" : "Remove contact",
+      confirmRemove: (who: string): string =>
+        ar ? `إزالة ${who} من جهات اتصالك؟` : `Remove ${who} from your contacts?`,
+      confirmBlock: (who: string): string =>
+        ar
+          ? `حظر ${who}؟ لن يتمكن من مراسلتك أو الاتصال بك أو دخول غرفك.`
+          : `Block ${who}? They won't be able to message, call or join your rooms.`,
+      blockedBody: ar
+        ? "لا يستطيع مراسلتك أو الاتصال بك أو دخول غرفك. لا يُبلَّغ بالحظر. يبقى سجل المحادثة."
+        : "They can't message you, call you or join your rooms. They aren't told. Your chat history stays.",
+      signedOutTitle: ar ? "سجّل الدخول بـ GitHub للتعاون" : "Sign in with GitHub to collaborate",
+      signedOutBody: ar
+        ? "ينشر جارفيس مفتاح هذا الجهاز على حسابك في GitHub ليتحقق الآخرون أنك أنت. لا حساب جارفيس ولا خادم."
+        : "Jarvis publishes this device's key on your GitHub account so people can check it's really you. No Jarvis account, no server.",
+      signIn: ar ? "تسجيل الدخول بـ GitHub" : "Sign in with GitHub",
+      noContactsTitle: ar ? "لا أحد هنا بعد" : "No one here yet",
+      noContactsBody: ar
+        ? "ادعُ زميلًا برابط، أو الصق رابطًا أرسله لك."
+        : "Invite a teammate with a link, or paste one they sent you.",
+      createInvite: ar ? "إنشاء رابط دعوة" : "Create invite link",
+      pasteInvite: ar ? "الصق دعوة" : "Paste invite",
+      reasons: ar
+        ? ({
+            "no-role": "لم يعد لديه دور يسمح بذلك.",
+            "start-failed": "تعذّر تشغيل وكيل لهذا المشروع.",
+            "does-not-apply": "التعديل لا ينطبق على شجرة العمل.",
+            "not-a-repo": "مجلد المشروع ليس جذر مستودع git.",
+            symlink: "التعديل يكتب عبر رابط رمزي.",
+            path: "التعديل يحتوي مسارًا خارج المشروع.",
+            "git-dir": "التعديل يمس .git.",
+            binary: "التعديلات الثنائية غير مقبولة.",
+            mode: "التعديل يغيّر صلاحيات ملف غير مسموح بها.",
+            malformed: "ليس diff موحّدًا صالحًا.",
+            invisible: "التعديل يضيف محارف خفية أو تغيّر الاتجاه.",
+            "not-claude": "الرسائل تذهب إلى وكيل Claude Code فقط.",
+            "too-large": "التعديل كبير جدًا.",
+            offline: "لا يمكن الوصول إليه الآن.",
+            "not-a-contact": "ليس من جهات اتصالك.",
+            "no-project": "ليس في مشروع له أصل git.",
+          } as Record<string, string>)
+        : ({} as Record<string, string>),
+      noMessages: ar ? "لا رسائل بعد" : "No messages yet",
+    };
+  },
+
+  // The Add person dialog (design/collab/Add-Person.dc.html). Logins stay out of the fixed text.
+  addPersonUi: (language: "ar" | "en") => {
+    const ar = language === "ar";
+    return {
+      title: ar ? "إضافة شخص" : "Add person",
+      escHint: ar ? "Esc للإغلاق" : "Esc to close",
+      close: ar ? "إغلاق" : "Close",
+      inviteHeading: ar ? "ادعُ شخصًا" : "Invite someone",
+      inviteBody: ar
+        ? "أرسل هذا الرابط بأي طريقة. يفتحه في جارفيس ثم توافق عليه."
+        : "Send this link any way you like. They open it in Jarvis, then you approve them.",
+      expiryLabel: ar ? "ينتهي الرابط بعد" : "Link expires in",
+      expiryAria: ar ? "مدة الصلاحية" : "Expiry",
+      expiry: ar ? ["ساعة", "٢٤ ساعة", "٧ أيام"] : ["1 hour", "24 hours", "7 days"],
+      linkAria: ar ? "رابط الدعوة" : "Your invite link",
+      copyLink: ar ? "نسخ رابط الدعوة" : "Copy invite link",
+      copied: ar ? "تم النسخ" : "Copied",
+      creating: ar ? "جارٍ إنشاء الرابط…" : "Creating the link…",
+      createLink: ar ? "إنشاء رابط دعوة" : "Create invite link",
+      createNewLink: ar ? "إنشاء رابط جديد" : "Create a new link",
+      thatPerson: ar ? "ذلك الشخص" : "that person",
+      signedNote: (when: string): string =>
+        ar ? `موقّع بمفتاح جهازك · ينتهي ${when}` : `Signed with your device key · expires ${when}`,
+      haveHeading: ar ? "لديك دعوة؟" : "Have an invite?",
+      haveBody: ar
+        ? "الصقها. يتحقق جارفيس من مفتاح المرسل على GitHub قبل أن تتصل."
+        : "Paste it. Jarvis checks the sender's key on GitHub before you connect.",
+      pasteLabel: ar ? "رابط الدعوة" : "Invite link",
+      pastePlaceholder: ar ? "الصق رابط الدعوة…" : "paste invite link…",
+      checking: ar ? "جارٍ التحقق…" : "Checking…",
+      verified: ar ? "تم التحقق على GitHub" : "verified on GitHub",
+      key: ar ? "المفتاح" : "Key",
+      copy: ar ? "نسخ" : "Copy",
+      expires: ar ? "ينتهي" : "Expires",
+      expiresIn: (ms: number): string => {
+        const h = Math.max(1, Math.round(ms / 3_600_000));
+        const d = Math.round(ms / 86_400_000);
+        if (h < 24) return ar ? `بعد ${h} ساعة` : `in ${h} hour${h === 1 ? "" : "s"}`;
+        return ar ? `بعد ${d} يوم` : `in ${d} day${d === 1 ? "" : "s"}`;
+      },
+      askToConnect: ar ? "اطلب الاتصال" : "Ask to connect",
+      askNote: ar ? "يوافق من جهته." : "They approve on their side.",
+      sentTitle: ar ? "أُرسل الطلب" : "Request sent",
+      sentBody: ar ? "يوافقون من جهتهم." : "they approve on their side",
+      connectedTitle: ar ? "أصبحتما على اتصال" : "You're connected",
+      done: ar ? "تم" : "Done",
+      signedOut: ar ? "سجّل الدخول بـ GitHub أولًا." : "Sign in with GitHub first.",
+      createFailed: ar ? "تعذّر إنشاء دعوة." : "Couldn't create an invite.",
+      copyFailed: ar ? "تعذّر النسخ." : "Couldn't copy.",
+      checkFailed: ar ? "تعذّر فحص هذه الدعوة." : "Couldn't check that invite.",
+      acceptFailed: ar ? "تعذّر إضافة هذا الشخص." : "Couldn't add that contact.",
+      cantUse: ar ? "لا يمكن استخدام هذه الدعوة." : "That invite can't be used.",
+      failure: (reason: string, who: string): string | undefined => {
+        const en: Record<string, string> = {
+          malformed: "That isn't a complete Jarvis invite link.",
+          expired: "This invite has expired; ask for a new one.",
+          "too-long": "This invite's expiry is too far away; ask for a new one.",
+          self: "That's your own invite.",
+          "already-contact": "Already in your contacts.",
+          blocked: "You blocked this person.",
+          "unknown-key": `This invite's key isn't on ${who}'s GitHub account any more.`,
+          "bad-signature": `This invite was not signed by ${who} — don't trust it.`,
+          "github-unreachable": "Couldn't reach GitHub to check this invite; try again.",
+        };
+        const arabic: Record<string, string> = {
+          malformed: "هذا ليس رابط دعوة كاملًا من جارفيس.",
+          expired: "انتهت هذه الدعوة؛ اطلب دعوة جديدة.",
+          "too-long": "مدة هذه الدعوة بعيدة جدًا؛ اطلب دعوة جديدة.",
+          self: "هذه دعوتك أنت.",
+          "already-contact": "هو بالفعل في جهات اتصالك.",
+          blocked: "لقد حظرت هذا الشخص.",
+          "unknown-key": `مفتاح هذه الدعوة لم يعد على حساب ${who} في GitHub.`,
+          "bad-signature": `لم يوقّع ${who} هذه الدعوة — لا تثق بها.`,
+          "github-unreachable": "تعذّر الوصول إلى GitHub لفحص الدعوة؛ حاول مجددًا.",
+        };
+        return (ar ? arabic : en)[reason];
+      },
+    };
+  },
+
+  // "Connect from GitHub" (design/collab/beta2/github-friends.html): Add person → From GitHub,
+  // and Settings → Collaboration → "Let people find me on GitHub".
+  githubFriendsUi: (language: "ar" | "en") => {
+    const ar = language === "ar";
+    return {
+      tabsAria: ar ? "طريقة الإضافة" : "How to add",
+      tabGithub: ar ? "من GitHub" : "From GitHub",
+      tabInvite: ar ? "رابط دعوة" : "Invite link",
+      searchPlaceholder: ar ? "ابحث في متابعيك ومن تتابعهم" : "Search your followers and following",
+      searchAria: ar ? "بحث" : "Search",
+      listAria: ar ? "القائمة" : "List",
+      followers: ar ? "المتابِعون" : "Followers",
+      following: ar ? "تتابعهم" : "Following",
+      onJarvis: ar ? "على جارفيس" : "On Jarvis",
+      notOnJarvis: ar ? "ليسوا على جارفيس بعد" : "Not on Jarvis yet",
+      notChecked: ar ? "لم يُفحصوا بعد" : "Not checked yet",
+      connected: ar ? "متصل" : "Connected",
+      relation: (follower: boolean, following: boolean): string => {
+        if (follower && following) return ar ? "يتابعك · تتابعه" : "Follows you · you follow";
+        if (follower) return ar ? "يتابعك" : "Follows you";
+        return ar ? "تتابعه" : "You follow";
+      },
+      asksYou: ar ? "طلب الاتصال بك" : "Asked to connect",
+      blocked: ar ? "محظور" : "Blocked",
+      connect: ar ? "اتصال" : "Connect",
+      connectAria: (who: string): string => (ar ? `الاتصال بـ ${who}` : `Connect with ${who}`),
+      requestSent: ar ? "أُرسل الطلب" : "Request sent",
+      message: ar ? "رسالة" : "Message",
+      copyInvite: ar ? "نسخ رابط الدعوة" : "Copy invite link",
+      copyInviteAria: (who: string): string =>
+        ar ? `نسخ رابط دعوة لإرساله إلى ${who}` : `Copy an invite link to send ${who}`,
+      copied: ar ? "تم النسخ" : "Copied",
+      checking: ar ? "جارٍ التحقق من الموجودين على جارفيس…" : "Checking who's on Jarvis…",
+      loading: ar ? "جارٍ جلب متابعيك ومن تتابعهم…" : "Loading your followers and following…",
+      footBold: ar ? "على جارفيس" : "On Jarvis",
+      footRest: ar
+        ? " تعني أنهم فعّلوا «اسمح للناس بإيجادي على GitHub». زر الاتصال يرسل طلبًا يوافقون عليه في صندوق الوارد. لا يُشارَك شيء قبل موافقتهم."
+        : ' means they turned on "Let people find me on GitHub". Connect sends a request; they approve it in their Inbox. Nothing is shared until they do.',
+      signedOut: ar
+        ? "سجّل الدخول بـ GitHub لترى متابعيك ومن تتابعهم."
+        : "Sign in with GitHub to see your followers and the people you follow.",
+      emptyTitle: ar ? "لا أحد هنا بعد" : "No one here yet",
+      emptyFollowers: ar ? "لا يتابعك أحد على GitHub بعد." : "Nobody follows you on GitHub yet.",
+      emptyFollowing: ar
+        ? "لا تتابع أحدًا على GitHub بعد."
+        : "You don't follow anyone on GitHub yet.",
+      noMatch: ar ? "لا أحد يطابق البحث." : "Nobody matches that search.",
+      githubFailed: ar ? "تعذّر الوصول إلى GitHub." : "Couldn't reach GitHub.",
+      retry: ar ? "حاول مجددًا" : "Try again",
+      rateLimited: (at: string | undefined): string =>
+        at === undefined
+          ? ar
+            ? "بلغ GitHub حدّ الطلبات؛ لم يُفحص الباقون بعد."
+            : "GitHub's rate limit was reached; the rest aren't checked yet."
+          : ar
+            ? `بلغ GitHub حدّ الطلبات؛ يُفحص الباقون بعد ${at}.`
+            : `GitHub's rate limit was reached; the rest can be checked after ${at}.`,
+      connectFailed: (reason: string): string => {
+        const en: Record<string, string> = {
+          "not-on-jarvis": "They're no longer on Jarvis.",
+          "github-unreachable": "Couldn't reach GitHub to check their card; try again.",
+          "rate-limited": "GitHub's rate limit was reached; try again later.",
+          blocked: "You blocked this person.",
+          "already-contact": "Already in your contacts.",
+          "signed-out": "Sign in with GitHub first.",
+          self: "That's you.",
+        };
+        const arabic: Record<string, string> = {
+          "not-on-jarvis": "لم يعد على جارفيس.",
+          "github-unreachable": "تعذّر الوصول إلى GitHub لفحص بطاقته؛ حاول مجددًا.",
+          "rate-limited": "بلغ GitHub حدّ الطلبات؛ حاول لاحقًا.",
+          blocked: "لقد حظرت هذا الشخص.",
+          "already-contact": "هو بالفعل في جهات اتصالك.",
+          "signed-out": "سجّل الدخول بـ GitHub أولًا.",
+          self: "هذا أنت.",
+        };
+        return (ar ? arabic : en)[reason] ?? (ar ? "تعذّر الاتصال." : "Couldn't connect.");
+      },
+      // Settings → Collaboration → Your identity
+      findTitle: ar ? "اسمح للناس بإيجادي على GitHub" : "Let people find me on GitHub",
+      findBody: ar
+        ? "يرى متابعوك ومن تتابعهم أنك على جارفيس، ويمكنهم إرسال طلب اتصال دون رابط دعوة. ينشر جارفيس بطاقة صغيرة موقّعة في gist عام على حسابك: عنوان المرحّل وبصمة المفتاح. لا مشاريع ولا جهات اتصال ولا رسائل. حين يرسل أحد متابعيك طلبًا يمكنه معرفة عناوين IP لجهازك، كما مع رابط الدعوة، لكن لأي شخص يتابعك."
+        : "Your followers and the people you follow see that you're on Jarvis and can send you a connect request without an invite link. Jarvis publishes a small signed card in a public gist on your account: your relay address and key fingerprint. No projects, contacts or messages. Anyone who follows you can learn this computer's IP addresses when they send a request, as with an invite link, but open to every follower.",
+      published: ar ? "منشورة" : "Published",
+      publishing: ar ? "جارٍ النشر…" : "Publishing…",
+      view: ar ? "عرض" : "View",
+      updateNow: ar ? "حدّث الآن" : "Update now",
+      permission: ar
+        ? "يحتاج جارفيس إذنًا لإنشاء gists على حسابك في GitHub. ستؤكد برمز قصير على GitHub، كما عند تسجيل الدخول."
+        : "Jarvis needs permission to create gists on your GitHub account. You'll confirm with a short code on GitHub, as when you signed in.",
+      permissionRemove: ar
+        ? "يحتاج جارفيس إذنًا لحذف بطاقتك من gist على حسابك في GitHub. ما زالت منشورة حتى توافق."
+        : "Jarvis needs permission to remove your card from your GitHub gists. It stays published until you allow it.",
+      allow: ar ? "اسمح على GitHub" : "Allow on GitHub",
+      enterCode: ar ? "أدخل هذا الرمز على GitHub" : "Enter this code on GitHub",
+      copyCode: ar ? "نسخ الرمز" : "Copy code",
+      openDevice: (where: string): string => (ar ? `افتح ${where}` : `Open ${where}`),
+      waiting: ar ? "بانتظار موافقتك على GitHub…" : "Waiting for you to approve on GitHub…",
+      cancel: ar ? "إلغاء" : "Cancel",
+      signedOutNote: ar ? "سجّل الدخول بـ GitHub لاستخدام هذا." : "Sign in with GitHub to use this.",
+      failed: ar ? "تعذّر تغيير الإعداد." : "Couldn't change that setting.",
+      errors: (code: string, login: string): string => {
+        const en: Record<string, string> = {
+          "no-relay": "Set up how people reach you first: the card carries your relay address.",
+          github: "Couldn't reach GitHub; try Update now.",
+          "rate-limited": "GitHub's rate limit was reached; try again later.",
+          "wrong-account": `That GitHub approval was for another account. Approve it signed in as @${login}.`,
+          denied: "GitHub permission was not given.",
+          expired: "The code expired; press Allow on GitHub again.",
+          "write-failed": "Couldn't save the setting.",
+          "insecure-relay":
+            "Your relay address isn't wss:// (a Tailscale or local relay), so people outside your network couldn't reach it. Use a Cloudflare or wss:// relay to publish your card.",
+          "other-account": `Your card is still published on @${login}'s GitHub account. Sign in as @${login} to remove it, or delete the "Jarvis card" gist there.`,
+        };
+        const arabic: Record<string, string> = {
+          "no-relay": "اضبط أولًا كيف يصل الناس إليك: تحمل البطاقة عنوان المرحّل.",
+          github: "تعذّر الوصول إلى GitHub؛ جرّب «حدّث الآن».",
+          "rate-limited": "بلغ GitHub حدّ الطلبات؛ حاول لاحقًا.",
+          "wrong-account": `كانت موافقة GitHub لحساب آخر. وافق وأنت مسجّل باسم @${login}.`,
+          denied: "لم يُمنح الإذن على GitHub.",
+          expired: "انتهى الرمز؛ اضغط «اسمح على GitHub» مجددًا.",
+          "write-failed": "تعذّر حفظ الإعداد.",
+          "insecure-relay":
+            "عنوان المرحّل ليس wss:// (مرحّل Tailscale أو محلي)، فلن يصل إليه من هم خارج شبكتك. استخدم مرحّل Cloudflare أو wss:// لنشر بطاقتك.",
+          "other-account": `ما زالت بطاقتك منشورة على حساب @${login} في GitHub. سجّل الدخول باسم @${login} لحذفها، أو احذف gist «Jarvis card» هناك.`,
+        };
+        return (ar ? arabic : en)[code] ?? (ar ? arabic : en)["github"] ?? "";
+      },
+    };
+  },
+
+  // The Editor tab's live-session strip (design/collab/Editor-*.dc.html).
+  coeditUi: (language: "ar" | "en") => {
+    const ar = language === "ar";
+    return {
+      label: ar ? "جلسة مباشرة" : "Live session",
+      aria: ar ? "جلسة التحرير المباشر" : "Live editing session",
+      editing: ar ? "يحرّر" : "editing",
+      invited: ar ? "مدعو" : "invited",
+      invitedUnanswered: ar ? "مدعو، لم يردّ بعد" : "invited, no answer yet",
+      kick: ar ? "طرد" : "Kick",
+      kickAria: (who: string): string =>
+        ar ? `طرد ${who} من الجلسة` : `Kick ${who} from the live session`,
+      confirmKick: (who: string): string =>
+        ar ? `طرد ${who} من الجلسة المباشرة؟` : `Remove ${who} from the live session?`,
+      shared: ar ? "المشترَك" : "Shared",
+      sharedFiles: ar ? "الملفات المشتركة" : "Shared files",
+      moreFiles: (n: number): string => (ar ? `و${n} أخرى` : `and ${n} more`),
+      openFileTip: (file: string): string =>
+        ar ? `افتح ${file} في محرر Jarvis` : `Open ${file} in Jarvis's editor`,
+      invite: ar ? "دعوة" : "Invite",
+      sendInvite: ar ? "أرسل الدعوة" : "Send invite",
+      pickContact: ar ? "اختر جهة اتصال" : "Pick a contact",
+      noInvitable: ar
+        ? "لا أحد لديه دور التحرير المباشر لهذا المشروع."
+        : "Nobody has the live-edit role for this project yet.",
+      stop: ar ? "إيقاف المشاركة" : "Stop sharing",
+      confirmStop: ar ? "إيقاف الجلسة المباشرة للجميع؟" : "End the live session for everyone?",
+      share: ar ? "شارك للتحرير المباشر" : "Share for live editing",
+      shareOpen: ar ? "شارك الملفات المفتوحة" : "Share open files",
+      sharePaths: ar ? "اختر مسارات" : "Choose paths",
+      shareChosen: ar ? "شارك هذه المسارات" : "Share these paths",
+      pathsPlaceholder: ar ? "مسار في كل سطر" : "one path per line",
+      tooMany: (n: number): string => (ar ? `${n} ملفًا كحد أقصى.` : `At most ${n} files.`),
+      editingWith: ar ? "تحرّر مع " : "Editing with ",
+      alsoHere: ar ? "موجودون أيضًا" : "Also here",
+      syncing: ar ? "جارٍ المزامنة…" : "syncing…",
+      untouched: ar ? "نسختك على القرص لم تتغير" : "Your own copy on disk is untouched",
+      leave: ar ? "مغادرة" : "Leave",
+      invitesYou: ar ? " يدعوك للتحرير" : " invites you to edit",
+      files: (n: number): string => (ar ? `${n} ملفات` : n === 1 ? "1 file" : `${n} files`),
+      join: ar ? "انضمام" : "Join",
+      changedOnDisk: ar ? "تغيّرت على القرص: " : "Changed on disk: ",
+      notShared: ar ? "تعديلات لم تُشارَك: " : "Some edits weren't shared: ",
+      openHint: ar
+        ? "تعذّر الفتح. افتح محرر Jarvis؛ تُفتح الملفات المشتركة تلقائيًا."
+        : "Couldn't open it. Open Jarvis's editor; shared files open automatically.",
+      startFailed: ar ? "تعذّر بدء الجلسة." : "Couldn't start the session.",
+      inviteFailed: ar ? "تعذّرت الدعوة." : "Couldn't invite them.",
+      joinFailed: ar ? "تعذّر الانضمام." : "Couldn't join.",
+      kickFailed: ar ? "تعذّر الطرد." : "Couldn't remove them.",
+      endFailed: ar ? "تعذّر إنهاء الجلسة." : "Couldn't end the session.",
+      leaveFailed: ar ? "تعذّرت المغادرة." : "Couldn't leave.",
+      startReason: ar
+        ? {
+            "signed-out": "سجّل الدخول عبر GitHub أولًا.",
+            "no-project": "هذا المشروع غير متاح.",
+            "no-project-key": "هذا المشروع بلا remote في git فلا يمكن مشاركته.",
+            "already-sharing": "هذا المشروع مشارَك بالفعل.",
+            "no-files": "لا ملفات للمشاركة: افتح بعضها في المحرر أو اكتب مساراتها.",
+            "too-large": "هذه الملفات كبيرة جدًا لتُشارَك معًا.",
+            "file-refused": "تعذّرت مشاركة ملف",
+          }
+        : {
+            "signed-out": "Sign in with GitHub first.",
+            "no-project": "That project isn't available.",
+            "no-project-key": "That project has no git remote, so it can't be shared.",
+            "already-sharing": "That project is already being shared.",
+            "no-files": "No files to share: open some in the editor, or list their paths.",
+            "too-large": "Those files are too large to share together.",
+            "file-refused": "A file can't be shared",
+          },
+      inviteReason: ar
+        ? {
+            "no-session": "انتهت تلك الجلسة.",
+            "no-contact": "ليس من جهات اتصالك.",
+            "no-role": "امنحه دور التحرير المباشر لهذا المشروع أولًا.",
+            offline: "غير متصل.",
+            ended: "انتهت تلك الجلسة.",
+            full: "الجلسة ممتلئة.",
+            self: "هذا أنت.",
+            already: "مدعو بالفعل.",
+          }
+        : {
+            "no-session": "That session has ended.",
+            "no-contact": "Not one of your contacts.",
+            "no-role": "Give them the live-edit role for this project first.",
+            offline: "They're offline.",
+            ended: "That session has ended.",
+            full: "The session is full.",
+            self: "That's you.",
+            already: "Already invited.",
+          },
+      joinReason: ar
+        ? {
+            "no-invitation": "انتهت صلاحية الدعوة.",
+            "signed-out": "سجّل الدخول عبر GitHub أولًا.",
+            "no-local-project": "تحتاج نسخة محلية من هذا المشروع مضافة إلى Jarvis.",
+            already: "أنت في هذه الجلسة بالفعل.",
+            offline: "المالك غير متصل.",
+            timeout: "لم يردّ المالك.",
+            ended: "انتهت تلك الجلسة.",
+            "not-invited": "لم تعد مدعوًا.",
+            "no-role": "لم يعد لديك دور التحرير المباشر.",
+            full: "الجلسة ممتلئة.",
+            mismatch: "ملفات المالك لم تطابق الدعوة فغادرت.",
+            unknown: "رفض المالك.",
+          }
+        : {
+            "no-invitation": "That invitation has expired.",
+            "signed-out": "Sign in with GitHub first.",
+            "no-local-project": "You need a local checkout of this project, added to Jarvis.",
+            already: "Already in that session.",
+            offline: "The owner is offline.",
+            timeout: "The owner didn't answer.",
+            ended: "That session has ended.",
+            "not-invited": "You're no longer invited.",
+            "no-role": "You no longer have the live-edit role for this project.",
+            full: "The session is full.",
+            mismatch: "The owner's files didn't match the invitation, so you left.",
+            unknown: "The owner refused.",
+          },
+    };
+  },
+  // The Inbox sheet (design/collab/Inbox.dc.html): everything waiting on this person.
+  // The call toast, in-call window and top-bar pill (renderer/call-window.ts).
+  callUi: (language: "ar" | "en") => {
+    const ar = language === "ar";
+    return {
+      incomingVoice: ar ? "مكالمة صوتية واردة" : "Incoming voice call",
+      incomingVideo: ar ? "مكالمة فيديو واردة" : "Incoming video call",
+      ringing: (clock: string): string => (ar ? `يرن · ${clock}` : `ringing · ${clock}`),
+      accept: ar ? "قبول" : "Accept",
+      decline: ar ? "رفض" : "Decline",
+      keyHint: (mod: string): string =>
+        ar ? `${mod}⏎ للقبول · Esc للرفض` : `${mod}⏎ accept · Esc decline`,
+      toastLabel: (name: string): string =>
+        ar ? `مكالمة واردة من ${name}` : `Incoming call from ${name}`,
+      windowLabel: ar ? "مكالمة" : "Call",
+      you: ar ? "أنت" : "You",
+      youSharing: ar ? "تشارك شاشتك" : "You are sharing your screen",
+      sharing: (name: string): string =>
+        ar ? `${name} يشارك شاشته` : `${name} is sharing their screen`,
+      screenOf: (name: string): string => (ar ? `شاشة ${name}` : `${name}'s screen`),
+      cameraOff: ar ? "الكاميرا متوقفة" : "camera off",
+      muted: ar ? "مكتوم" : "muted",
+      connectionFailed: ar ? "فشل الاتصال" : "connection failed",
+      ringingMember: ar ? "يرن…" : "ringing…",
+      connecting: ar ? "جارٍ الاتصال…" : "connecting…",
+      mute: ar ? "كتم" : "Mute",
+      unmute: ar ? "إلغاء الكتم" : "Unmute",
+      cameraOn: ar ? "تشغيل الكاميرا" : "Camera on",
+      cameraOffAction: ar ? "إيقاف الكاميرا" : "Camera off",
+      shareScreen: ar ? "مشاركة الشاشة" : "Share screen",
+      stopSharing: ar ? "إيقاف المشاركة" : "Stop sharing",
+      shareBlocked: (name: string): string =>
+        ar
+          ? `مشاركة الشاشة: ${name} يشارك، ولا يشارك أكثر من شخص في كل مرة`
+          : `Share screen: ${name} is sharing, one sharer at a time`,
+      hangUp: ar ? "إنهاء المكالمة" : "Hang up",
+      minimize: ar ? "تصغير إلى الشريط العلوي" : "Minimize to top bar",
+      pillLabel: (names: string, clock: string): string =>
+        ar ? `العودة إلى المكالمة مع ${names}، ${clock}` : `Return to call with ${names}, ${clock}`,
+      micOn: ar ? "الميكروفون يعمل" : "Microphone on",
+      micOff: ar ? "الميكروفون مكتوم" : "Microphone muted",
+      camOnState: ar ? "الكاميرا تعمل" : "Camera on",
+      camOffState: ar ? "الكاميرا متوقفة" : "Camera off",
+      micLevel: ar ? "مستوى صوت الميكروفون" : "Microphone level",
+      speaking: ar ? "يتحدث" : "speaking",
+      elsewhere: ar ? "في مكالمة على جهاز آخر" : "In a call on another device",
+      pillConfirm: ar
+        ? "إنهاء المكالمة على جهازك الآخر؟"
+        : "Hang up the call on your other device?",
+      pillCancel: ar ? "إلغاء" : "Cancel",
+      pillElsewhere: ar ? "على جهاز آخر · إنهاء المكالمة" : "On another device · Hang up",
+      choose: ar ? "اختر ما تشاركه" : "Choose what to share",
+      cancel: ar ? "إلغاء" : "Cancel",
+      listFailed: ar ? "تعذّر عرض شاشاتك ونوافذك." : "Couldn't list your screens and windows.",
+      shareFailed: ar
+        ? "تعذّرت مشاركة تلك الشاشة. تحقق من إذن تسجيل الشاشة."
+        : "Couldn't share that screen. Check screen-recording permission.",
+      screenPermission: ar
+        ? "لا يستطيع Jarvis تسجيل شاشتك. اسمح لـ Jarvis في إعدادات النظام ← الخصوصية والأمان ← تسجيل الشاشة، ثم أعد تشغيل Jarvis."
+        : "Jarvis can't record your screen. Allow Jarvis in System Settings → Privacy & Security → Screen Recording, then restart Jarvis.",
+      noScreens: ar
+        ? "لا توجد شاشات للمشاركة. على Linux اختر شاشة في نافذة المشاركة الخاصة بالنظام؛ يحتاج Wayland إلى xdg-desktop-portal وPipeWire."
+        : "No screens to share. On Linux, choose a screen in the system's sharing dialog; Wayland needs xdg-desktop-portal and PipeWire.",
+      shareFailedLinux: ar
+        ? "تعذّرت مشاركة تلك الشاشة. اسمح بها في نافذة المشاركة الخاصة بالنظام؛ يحتاج Wayland إلى xdg-desktop-portal وPipeWire."
+        : "Couldn't share that screen. Allow it in the system's sharing dialog; Wayland needs xdg-desktop-portal and PipeWire.",
+      permissionAudioMac: ar
+        ? "لا يستطيع Jarvis استخدام الميكروفون. اسمح لـ Jarvis في إعدادات النظام ← الخصوصية والأمان ← الميكروفون، ثم حاول مجددًا."
+        : "Jarvis can't use the microphone. Allow Jarvis in System Settings → Privacy & Security → Microphone, then try again.",
+      permissionVideoMac: ar
+        ? "لا يستطيع Jarvis استخدام الكاميرا أو الميكروفون. اسمح لـ Jarvis في إعدادات النظام ← الخصوصية والأمان ← الكاميرا والميكروفون، ثم حاول مجددًا."
+        : "Jarvis can't use the camera or microphone. Allow Jarvis in System Settings → Privacy & Security → Camera and Microphone, then try again.",
+      noDevice: ar
+        ? "لم يُعثر على ميكروفون أو كاميرا. وصّل واحدًا ثم حاول مجددًا."
+        : "No microphone or camera found. Connect one and try again.",
+      deviceBusy: ar
+        ? "الميكروفون أو الكاميرا قيد الاستخدام في تطبيق آخر."
+        : "The microphone or camera is in use by another app.",
+      lost: ar
+        ? "انتهت المكالمة — فُقد الاتصال بـ Jarvis"
+        : "Call ended — lost the connection to Jarvis",
+      permissionVideo: ar
+        ? "لا يستطيع Jarvis استخدام الكاميرا أو الميكروفون. اسمح بذلك في إعدادات الخصوصية في نظامك ثم حاول مجددًا."
+        : "Jarvis can't use the camera or microphone. Allow it in your system's privacy settings and try again.",
+      permissionAudio: ar
+        ? "لا يستطيع Jarvis استخدام الميكروفون. اسمح بذلك في إعدادات الخصوصية في نظامك ثم حاول مجددًا."
+        : "Jarvis can't use the microphone. Allow it in your system's privacy settings and try again.",
+      ended: {
+        completed: ar ? "انتهت المكالمة" : "Call ended",
+        cancelled: ar ? "أُلغيت المكالمة" : "Call cancelled",
+        declined: ar ? "رُفضت المكالمة" : "Call declined",
+        missed: ar ? "مكالمة فائتة" : "Missed call",
+        "no-answer": ar ? "لا يوجد رد" : "No answer",
+        busy: ar ? "مشغول — هم في مكالمة أخرى" : "Busy — they're on another call",
+        failed: ar ? "فشلت المكالمة — تعذّر التحقق" : "Call failed — couldn't be verified",
+      },
+      errors: {
+        "not-signed-in": ar
+          ? "سجّل الدخول إلى GitHub في إعدادات التعاون لإجراء مكالمات."
+          : "Sign in to GitHub in Collaboration settings to make calls.",
+        "not-a-contact": ar
+          ? "هذا الشخص ليس جهة اتصال نشطة."
+          : "That person is not an active contact.",
+        busy: ar ? "أنت في مكالمة بالفعل." : "You're already in a call.",
+        "unknown-call": ar ? "انتهت تلك المكالمة." : "That call has ended.",
+        "not-owner": ar
+          ? "يُرد على هذه المكالمة من جهاز آخر."
+          : "This call is answered on another device.",
+        "bad-state": ar
+          ? "لم يعد بالإمكان الرد على تلك المكالمة."
+          : "That call can't be answered any more.",
+        "unknown-session": ar
+          ? "أُعيد ضبط الاتصال؛ حاول مجددًا."
+          : "The connection was reset; try again.",
+        "bad-sdp": ar ? "تعذّر إعداد الاتصال." : "The connection couldn't be set up.",
+        "ice-limit": ar ? "تعذّر إعداد الاتصال." : "The connection couldn't be set up.",
+        "screen-busy": ar ? "شخص آخر يشارك شاشته." : "Someone else is sharing their screen.",
+        "share-unreachable": ar
+          ? "تعذّر الوصول إلى مضيف المكالمة لبدء المشاركة."
+          : "Couldn't reach the call host to start sharing.",
+        "rate-limited": ar
+          ? "تغييرات كثيرة دفعة واحدة؛ حاول بعد لحظة."
+          : "Too many changes at once; try again in a moment.",
+      },
+    };
+  },
+  /** Beta 2 call extras: reactions, raise hand, pop-out and picture-in-picture (renderer/call-extras.ts, call-popout.ts). */
+  callExtrasUi: (language: "ar" | "en") => {
+    const ar = language === "ar";
+    return {
+      reactions: {
+        button: ar ? "التفاعلات" : "Reactions",
+        group: ar ? "اختر تفاعلًا" : "Pick a reaction",
+        send: (emoji: string): string => (ar ? `أرسل ${emoji}` : `React with ${emoji}`),
+        from: (name: string, emoji: string): string =>
+          ar ? `${name} أرسل ${emoji}` : `${name} reacted ${emoji}`,
+      },
+      hand: {
+        raise: ar ? "رفع اليد" : "Raise hand",
+        lower: ar ? "خفض اليد" : "Lower hand",
+        raised: (name: string): string => (ar ? `${name} رفع يده` : `${name} raised their hand`),
+        you: ar ? "رفعت يدك" : "You raised your hand",
+        badge: ar ? "رفع يده" : "Hand raised",
+      },
+      popout: {
+        open: ar ? "فتح المكالمة في نافذة منفصلة" : "Pop the call out into its own window",
+        dock: ar ? "إعادة المكالمة إلى النافذة الرئيسية" : "Bring the call back to the main window",
+        windowTitle: (names: string): string => (ar ? `مكالمة مع ${names}` : `Call with ${names}`),
+        pillName: (names: string): string => (ar ? `في مكالمة · ${names}` : `In call · ${names}`),
+        pillLabel: (names: string, clock: string): string =>
+          ar
+            ? `في مكالمة مع ${names}، ${clock}. تفتح نافذة المكالمة.`
+            : `In a call with ${names}, ${clock}. Focuses the call window.`,
+        failed: ar ? "تعذّر فتح نافذة المكالمة." : "The call window couldn't be opened.",
+      },
+      handoff: {
+        toPhone: ar ? "نقل المكالمة إلى الهاتف" : "Move to phone",
+        toLaptop: ar ? "نقل المكالمة إلى الحاسوب" : "Move to laptop",
+        here: ar ? "انضم هنا" : "Join here",
+        elsewhere: (names: string, device: "desktop" | "phone"): string =>
+          ar
+            ? `في مكالمة مع ${names} على ${device === "phone" ? "هاتفك" : "حاسوبك"}`
+            : `In a call with ${names} on your ${device === "phone" ? "phone" : "laptop"}`,
+        pillLabel: (names: string, device: "desktop" | "phone"): string =>
+          ar
+            ? `في مكالمة مع ${names} على ${device === "phone" ? "هاتفك" : "حاسوبك"}. انقر لنقل المكالمة إلى هنا.`
+            : `In a call with ${names} on your ${device === "phone" ? "phone" : "laptop"}. Click to move the call here.`,
+        moving: ar ? "جارٍ نقل المكالمة…" : "Moving the call…",
+        failed: ar
+          ? "تعذّر نقل المكالمة؛ بقيت على الجهاز الآخر."
+          : "Couldn't move the call; it stays on the other device.",
+        movedTo: (device: "desktop" | "phone"): string =>
+          ar
+            ? `نُقلت المكالمة إلى ${device === "phone" ? "هاتفك" : "حاسوبك"}`
+            : `The call moved to your ${device === "phone" ? "phone" : "laptop"}`,
+        asked: ar ? "طُلب من هاتفك الانضمام." : "Asked your phone to join.",
+      },
+      pip: {
+        open: ar ? "صورة داخل صورة" : "Picture-in-picture",
+        close: ar ? "العودة إلى المكالمة الكاملة" : "Back to the full call",
+        setting: ar
+          ? "عوّم المكالمة تلقائيًا عند مغادرة Jarvis"
+          : "Float the call when I leave Jarvis",
+        windowTitle: ar ? "مكالمة — صورة داخل صورة" : "Call — picture-in-picture",
+        hint: ar
+          ? "انقر مرتين للعودة إلى المكالمة الكاملة"
+          : "Double-click to go back to the full call",
+        nobody: ar ? "لا أحد يتحدث" : "Nobody is talking",
+      },
+      captions: {
+        button: ar ? "الترجمة النصية" : "Captions",
+        panel: ar ? "إعدادات الترجمة النصية" : "Caption settings",
+        show: ar ? "إظهار الترجمة النصية" : "Show captions",
+        translateTo: ar ? "ترجمة إلى" : "Translate to",
+        iSpeak: ar ? "أتحدث" : "I speak",
+        off: ar ? "بدون ترجمة (الأصل فقط)" : "Off (original only)",
+        auto: ar ? "كشف تلقائي" : "Auto-detect",
+        you: ar ? "أنت" : "You",
+        live: ar ? "ترجمة نصية مباشرة" : "Live captions",
+        note: ar
+          ? "يُحوَّل كلامك إلى نص على جهازك ويُرسل النص فقط إلى الآخرين. لا يغادر أي صوت جهازك، ولا يُحفظ شيء بعد المكالمة."
+          : "Your speech is turned into text on this computer and only the text is sent to the others. No audio leaves it, and nothing is kept after the call.",
+        language: (code: string): string => {
+          const names: Record<string, [string, string]> = {
+            en: ["English", "الإنجليزية"],
+            ar: ["Arabic", "العربية"],
+            "ar-EG": ["Arabic (Egypt)", "العربية (مصر)"],
+            fr: ["French", "الفرنسية"],
+            es: ["Spanish", "الإسبانية"],
+            de: ["German", "الألمانية"],
+            tr: ["Turkish", "التركية"],
+            ur: ["Urdu", "الأردية"],
+            hi: ["Hindi", "الهندية"],
+            pt: ["Portuguese", "البرتغالية"],
+            ru: ["Russian", "الروسية"],
+          };
+          const n = names[code];
+          return n === undefined ? code : n[ar ? 1 : 0];
+        },
+        model: {
+          title: (mb: number): string =>
+            ar ? `نموذج الكلام · ${mb} ميغابايت` : `Speech model · ${mb} MB`,
+          missing: ar
+            ? "نزّل النموذج لتحويل صوتك إلى نص. يمكنك قراءة ترجمة الآخرين دونه."
+            : "Download it to caption your own voice. You can still read everyone else's captions without it.",
+          ready: ar ? "جاهز · مخزّن على هذا الجهاز" : "Ready · stored on this computer",
+          download: ar ? "تنزيل" : "Download",
+          cancel: ar ? "إلغاء" : "Cancel",
+          remove: ar ? "حذف" : "Delete",
+          progress: (pct: number): string => (ar ? `جارٍ التنزيل… ${pct}٪` : `Downloading… ${pct}%`),
+          failed: ar ? "تعذّر التنزيل. حاول مجددًا." : "The download failed. Try again.",
+          loading: ar ? "جارٍ تحميل نموذج الكلام…" : "Loading the speech model…",
+          engineFailed: ar
+            ? "تعذّر تحويل ميكروفونك إلى نص الآن."
+            : "Your microphone can't be captioned right now.",
+        },
+      },
+      bg: {
+        button: ar ? "الخلفية" : "Background",
+        menu: ar ? "خلفية الكاميرا" : "Camera background",
+        none: ar ? "بدون" : "None",
+        blur: ar ? "تمويه" : "Blur",
+        scenes: {
+          office: ar ? "مكتب" : "Office",
+          plants: ar ? "نباتات" : "Plants",
+          night: ar ? "ليل" : "Night",
+          wood: ar ? "خشب" : "Wood",
+          dusk: ar ? "غروب" : "Dusk",
+        },
+        addImage: ar ? "＋ صورة" : "＋ Image",
+        yourImage: ar ? "صورتك" : "Your image",
+        tag: (name: string): string => (ar ? `خلفية ${name}` : `${name} background`),
+        note: ar
+          ? "تعمل على جهازك؛ الطرف الآخر يستلم الفيديو النهائي فقط. معاينة قبل التطبيق."
+          : "Runs on your computer; the other side only gets the finished video. A preview before you join.",
+        preview: ar ? "معاينة الكاميرا مع الخلفية" : "Camera preview with the background",
+        apply: ar ? "تطبيق" : "Apply",
+        cancel: ar ? "إلغاء" : "Cancel",
+        failed: ar
+          ? "تعذّر تشغيل مؤثرات الخلفية على هذا الجهاز؛ تظهر الكاميرا كما هي."
+          : "Background effects can't run on this computer; your camera is shown as it is.",
+        imageFailed: ar ? "تعذّر استخدام تلك الصورة." : "That image couldn't be used.",
+        needCamera: ar ? "شغّل الكاميرا لاختيار خلفية" : "Turn the camera on to choose a background",
+      },
+    };
+  },
+  inboxUi: (language: "ar" | "en") => {
+    const ar = language === "ar";
+    return {
+      title: ar ? "الوارد" : "Inbox",
+      close: ar ? "إغلاق" : "Close",
+      waiting: (n: number): string => (ar ? `${n} بانتظارك` : `${n} waiting for you`),
+      /** The header when only missed calls are listed (they are never counted as waiting). */
+      missedCalls: (n: number): string => {
+        if (!ar) return `${n} missed call${n === 1 ? "" : "s"}`;
+        if (n === 1) return "مكالمة فائتة واحدة";
+        if (n === 2) return "مكالمتان فائتتان";
+        if (n >= 3 && n <= 10) return `${n} مكالمات فائتة`;
+        return `${n} مكالمة فائتة`;
+      },
+      voiceCall: ar ? "مكالمة صوتية" : "Voice call",
+      videoCall: ar ? "مكالمة فيديو" : "Video call",
+      callBack: ar ? "معاودة الاتصال" : "Call back",
+      callBackVideo: ar ? "فيديو" : "Video",
+      message: ar ? "رسالة" : "Message",
+      dismiss: ar ? "تجاهل" : "Dismiss",
+      ago: (ms: number): string => {
+        const min = Math.max(0, Math.floor(ms / 60_000));
+        if (min < 1) return ar ? "الآن" : "just now";
+        if (min < 60) return ar ? `منذ ${min} د` : `${min} min ago`;
+        const h = Math.floor(min / 60);
+        if (h < 24) return ar ? `منذ ${h} س` : `${h} h ago`;
+        const d = Math.floor(h / 24);
+        return ar ? `منذ ${d} يوم` : `${d} d ago`;
+      },
+      nothing: ar ? "لا شيء بانتظارك." : "Nothing is waiting for you.",
+      filters: ar
+        ? {
+            all: "الكل",
+            edits: "التعديلات",
+            connect: "الاتصال",
+            agent: "الوكيل",
+            calls: "المكالمات",
+          }
+        : { all: "All", edits: "Edits", connect: "Connect", agent: "Agent", calls: "Calls" },
+      filterAria: ar ? "تصفية الوارد" : "Filter the inbox",
+      proposedEdit: ar ? "تعديل مقترح" : "Proposed edit",
+      sensitiveTag: ar ? "حسّاس" : "sensitive",
+      connectRequest: ar ? "طلب اتصال" : "Connect request",
+      wantsToConnect: ar ? " يريد الاتصال بك" : " wants to connect",
+      viaGithub: ar
+        ? "عبر GitHub (يتابعك أو تتابعه)، دون رابط دعوة"
+        : "via GitHub (follows you, or you follow them), no invite link",
+      agentMessage: ar ? "رسالة إلى وكيلك" : "Message to your agent",
+      agentReply: ar ? "رد وكيلك" : "Your agent's reply",
+      loadingReply: ar ? "جارٍ تحميل الرد…" : "Loading the reply…",
+      sendReply: ar ? "إرسال الرد" : "Send reply",
+      refreshReply: ar ? "تحديث الرد" : "Refresh reply",
+      replyMore: ar ? "أضاف الوكيل المزيد منذ هذا الرد." : "The agent added more since this reply.",
+      waitingIdle: ar ? "بانتظار أن يصبح الوكيل متاحًا…" : "Waiting for the agent to be idle…",
+      waitingReply: ar ? "بانتظار رد وكيلك…" : "Waiting for your agent's reply…",
+      refused: ar ? "رُفض تلقائيًا" : "Refused automatically",
+      refusedTitle: (title: string): string =>
+        ar ? `رُفض تعديل: ${title}` : `Edit refused: ${title}`,
+      refusedGit: ar
+        ? "التعديلات داخل .git لا تُطبَّق أبدًا. لم يتغير شيء."
+        : "Diffs into .git are never applied. Nothing changed.",
+      coedit: ar ? "دعوة تحرير مشترك" : "Co-edit invitation",
+      invitedYou: ar ? " دعاك للتحرير المشترك" : " invited you to edit together",
+      missedCall: (video: boolean): string =>
+        video
+          ? ar
+            ? "مكالمة فيديو فائتة"
+            : "Missed video call"
+          : ar
+            ? "مكالمة فائتة"
+            : "Missed call",
+      declinedCall: ar ? "مكالمة مرفوضة" : "Declined call",
+      verified: ar ? "تم التحقق على GitHub" : "verified on GitHub",
+      approve: ar ? "موافقة" : "Approve",
+      decline: ar ? "رفض" : "Decline",
+      letAgentAnswer: ar ? "دع الوكيل يجيب" : "Let agent answer",
+      requestKind: ar ? "طلب" : "Request",
+      attachedChange: ar ? "التغيير المرفق" : "The attached change",
+      requestInChat: ar
+        ? "طُلب في محادثة: الرد الذي ترسله يظهر فيها أيضًا."
+        : "Asked in a chat: the reply you send also appears there.",
+      handleAs: ar ? "التعامل معه كـ" : "Handle it as",
+      handleAgent: ar ? "اسأل وكيلي" : "Ask my agent",
+      handleApply: ar ? "طبّق التغيير" : "Apply the change",
+      handleChat: ar ? "رد في المحادثة فقط" : "Just reply in chat",
+      handleApplyOff: ar
+        ? "لا يوجد تغيير مرفق، أو دوره لا يسمح بالتطبيق."
+        : "No change attached, or their role doesn't allow applying it.",
+      agentSession: ar ? "جلسة الوكيل:" : "Agent session:",
+      newSession: ar ? "جلسة جديدة" : "a new session",
+      inChat: ar ? "تُجيب في المحادثة" : "Answering in chat",
+      join: ar ? "انضمام" : "Join",
+      guardBlocked: ar ? "هذه الجلسة محظورة بحارس غرفة" : "This session is blocked by a room guard",
+      files: (n: number): string => (ar ? `${n} ملفات` : `${n} file${n === 1 ? "" : "s"}`),
+      keys: ar ? "J/K التالي والسابق · A تطبيق · R رفض" : "J/K next · A apply · R reject",
+      proposedBy: ar ? "اقترحه" : "Proposed by",
+      sensitiveBannerTitle: ar ? "يمس ملفًا حسّاسًا:" : "Touches a sensitive file:",
+      sensitiveBannerBody: ar
+        ? "قد تشغّل هذه الملفات شيفرة أو تغيّر سلوك المستودع. اقرأ التغيير قبل تطبيقه."
+        : "These files can run code or change how the repository behaves. Read this change before applying.",
+      readChange: ar ? "قرأتُ التغيير في" : "I read the change to",
+      reject: ar ? "رفض" : "Reject",
+      editDiff: ar ? "تعديل الـ diff" : "Edit diff",
+      discardEdits: ar ? "تجاهل التعديلات" : "Discard edits",
+      apply: (n: number): string =>
+        ar ? `تطبيق ${n} ملفات` : `Apply ${n} file${n === 1 ? "" : "s"}`,
+      applying: ar ? "جارٍ التطبيق…" : "Applying…",
+      refusedBanner: ar
+        ? "مرفوض: هذا التعديل يمس .git ولا يُطبَّق أبدًا."
+        : "Refused: this change touches .git and is never applied.",
+      loadingDiff: ar ? "جارٍ تحميل التعديل…" : "Loading the change…",
+      openEditHint: ar
+        ? "افتح «تعديل الـ diff» لمراجعة التغيير كاملًا."
+        : "Open Edit diff to review the whole change.",
+      pickItem: ar ? "اختر عنصرًا من القائمة" : "Pick an item from the list",
+      noDetail: ar ? "لا تفاصيل أخرى لهذا العنصر." : "Nothing more to review here.",
+      failed: ar ? "لم تنجح العملية." : "That didn't work.",
+      joinFailed: ar ? "تعذّر الانضمام." : "Couldn't join.",
+      joinReasons: ar
+        ? ({
+            "no-invitation": "انتهت هذه الدعوة.",
+            "signed-out": "سجّل الدخول بـ GitHub أولًا.",
+            "no-local-project": "تحتاج نسخة محلية من المشروع مضافة إلى جارفيس.",
+            already: "أنت في هذه الجلسة بالفعل.",
+            offline: "المالك غير متصل.",
+            timeout: "لم يرد المالك.",
+            ended: "انتهت الجلسة.",
+          } as Record<string, string>)
+        : ({
+            "no-invitation": "That invitation has expired.",
+            "signed-out": "Sign in with GitHub first.",
+            "no-local-project": "You need a local checkout of this project, added to Jarvis.",
+            already: "Already in that session.",
+            offline: "The owner is offline.",
+            timeout: "The owner didn't answer.",
+            ended: "That session has ended.",
+          } as Record<string, string>),
+    };
+  },
 
   // Settings → Remote access. Every line of this panel is bilingual, its
   // title included, unlike the older section titles (ruling S22): it is new,
@@ -3132,6 +5067,8 @@ export const MESSAGES = {
       }
       case "reply":
         return language === "ar" ? "ردّ جارفيس على رسالتك." : "Jarvis replied to your message.";
+      case "call":
+        return language === "ar" ? "مكالمة واردة." : "Incoming call.";
       case "review-comment":
         return language === "ar"
           ? `تعليق مراجعة جديد على ${prLabel}.`
@@ -3394,6 +5331,269 @@ function arabicToolsCount(count: number): string {
   return `${count} أداة`;
 }
 
+// The first-run welcome wizard (renderer/welcome.ts). A table rather than a
+// function per line: there are a hundred of them, and a missing Arabic string
+// is a type error here instead of a blank on screen. `*word*` marks the
+// gradient word in a heading, `{key}` the hotkey cap, `{n}` a count and
+// `{name}` a name — filled in by `welcomeText`.
+const WELCOME_TEXT = {
+  dialogLabel: { en: "Welcome to Jarvis", ar: "مرحبًا بك في جارفيس" },
+  close: { en: "Skip setup", ar: "تخطَّ الإعداد" },
+  back: { en: "Back", ar: "رجوع" },
+  skip: { en: "Skip", ar: "تخطَّ" },
+  getStarted: { en: "Get started", ar: "هيا نبدأ" },
+  continue: { en: "Continue", ar: "متابعة" },
+  openJarvis: { en: "Open Jarvis", ar: "افتح جارفيس" },
+  addProjects: { en: "Add {n} projects", ar: "أضف {n} مشاريع" },
+  addOneProject: { en: "Add 1 project", ar: "أضف مشروعًا واحدًا" },
+  installTools: { en: "Install {n} tools", ar: "ثبِّت {n} أدوات" },
+  installOneTool: { en: "Install 1 tool", ar: "ثبِّت أداة واحدة" },
+  stepOf: { en: "Step {n} of {m}", ar: "الخطوة {n} من {m}" },
+
+  welcomeKicker: { en: "Welcome", ar: "أهلًا" },
+  welcomeHello: { en: "Hello, I'm *Jarvis*.", ar: "مرحبًا، أنا *جارفيس*." },
+  welcomeLead: {
+    en: "Your agents, your projects and your voice, in one place. Let's set things up — it takes about two minutes, and you can skip anything.",
+    ar: "وكلاؤك ومشاريعك وصوتك في مكان واحد. لنجهّز كل شيء — يستغرق الأمر دقيقتين تقريبًا، ويمكنك تخطي أي خطوة.",
+  },
+
+  agentsKicker: { en: "Step 1 · Agents", ar: "الخطوة ١ · الوكلاء" },
+  agentsTitle: { en: "First, your *agents*.", ar: "أولًا، *وكلاؤك*." },
+  agentsLead: {
+    en: "Jarvis runs the coding agents you already use. Here's what I found on this computer.",
+    ar: "يشغّل جارفيس وكلاء البرمجة الذين تستخدمهم أصلًا. هذا ما وجدته على هذا الحاسوب.",
+  },
+  agentLooking: { en: "Looking…", ar: "جارٍ البحث…" },
+  agentReady: { en: "Ready", ar: "جاهز" },
+  agentNotInstalled: { en: "Not installed", ar: "غير مثبَّت" },
+  agentUnregistered: {
+    en: "Installed · add in Settings → Agents",
+    ar: "مثبَّت · أضفه من الإعدادات ← الوكلاء",
+  },
+  agentUnavailable: { en: "Not available on this computer", ar: "غير متاح على هذا الحاسوب" },
+  agentInstall: { en: "Install", ar: "ثبِّت" },
+  agentInstalling: { en: "Installing…", ar: "جارٍ التثبيت…" },
+  agentFailed: { en: "Install failed", ar: "فشل التثبيت" },
+  retry: { en: "Retry", ar: "أعد المحاولة" },
+
+  voiceKicker: { en: "Step 2 · Voice", ar: "الخطوة ٢ · الصوت" },
+  voiceTitle: { en: "Talk to me.", ar: "تحدّث إليّ." },
+  voiceLead: {
+    en: "Press {key} anywhere to talk, and {stop} to stop. Speech stays on this computer — recognition and voices run locally.",
+    ar: "اضغط {key} في أي مكان لتتحدث، و{stop} للإيقاف. يبقى الكلام على هذا الحاسوب — التعرف والأصوات يعملان محليًا.",
+  },
+  voiceLeadNoKey: {
+    en: "Set a voice shortcut in Settings. Speech stays on this computer — recognition and voices run locally.",
+    ar: "عيّن اختصار الصوت من الإعدادات. يبقى الكلام على هذا الحاسوب — التعرف والأصوات يعملان محليًا.",
+  },
+  micIdle: { en: "Click the mic to check it hears you", ar: "اضغط الميكروفون للتأكد أنه يسمعك" },
+  micListening: { en: "Listening… say something", ar: "أستمع… قل شيئًا" },
+  micWorks: { en: "Your microphone works.", ar: "الميكروفون يعمل." },
+  micDenied: {
+    en: "The microphone is blocked — allow it in your system settings.",
+    ar: "الميكروفون محجوب — اسمح به من إعدادات النظام.",
+  },
+  speechWaiting: {
+    en: "Speech works once it finishes installing",
+    ar: "يعمل الكلام بعد اكتمال التثبيت",
+  },
+  speechReady: {
+    en: "Speech is ready — press {key} to talk, {stop} to stop.",
+    ar: "الكلام جاهز — اضغط {key} لتتحدث و{stop} للإيقاف.",
+  },
+  speechReadyNoKey: {
+    en: "Speech is ready — set a voice shortcut in Settings.",
+    ar: "الكلام جاهز — عيّن اختصار الصوت من الإعدادات.",
+  },
+  speechManual: {
+    en: "Speech needs {name} — install it yourself, see Settings → Tools",
+    ar: "يحتاج الكلام إلى {name} — ثبّته بنفسك، انظر الإعدادات ← الأدوات",
+  },
+  speechFailed: {
+    en: "Speech setup failed: {name}",
+    ar: "فشل إعداد الكلام: {name}",
+  },
+  voiceEnName: { en: "English", ar: "الإنجليزية" },
+  voiceEnSub: { en: "Alan · British, calm", ar: "آلان · بريطاني، هادئ" },
+  voiceArName: { en: "العربية", ar: "العربية" },
+  voiceArSub: { en: "Kareem · clear", ar: "كريم · واضح" },
+  voicePlay: { en: "Play a sample", ar: "شغّل عيّنة" },
+  voicePlayLater: {
+    en: "A sample plays once the voice is installed",
+    ar: "تُشغَّل العيّنة بعد تثبيت الصوت",
+  },
+
+  projectsKicker: { en: "Step 3 · Projects", ar: "الخطوة ٣ · المشاريع" },
+  projectsTitle: { en: "Where do you *work*?", ar: "أين *تعمل*؟" },
+  projectsLead: {
+    en: "Pick the folders Jarvis should know. Each one gets its own agents, terminals and tabs.",
+    ar: "اختر المجلدات التي ينبغي أن يعرفها جارفيس. لكل منها وكلاؤه وطرفياته وتبويباته.",
+  },
+  projectsScanning: { en: "Looking for projects…", ar: "جارٍ البحث عن المشاريع…" },
+  projectsFound: { en: "Found in {name}", ar: "وُجدت في {name}" },
+  projectsNone: {
+    en: "No git projects in the usual folders. Choose one below.",
+    ar: "لا مشاريع git في المجلدات المعتادة. اختر مجلدًا أدناه.",
+  },
+  projectsChosen: { en: "Chosen by you", ar: "اخترتها بنفسك" },
+  projectAdded: { en: "Added", ar: "مضاف" },
+  projectsDrop: { en: "Drop a folder here, or choose…", ar: "أسقط مجلدًا هنا، أو اختر…" },
+  projectsAddFailed: {
+    en: "Could not add the projects: {name}",
+    ar: "تعذّرت إضافة المشاريع: {name}",
+  },
+  ageToday: { en: "edited today", ar: "عُدّل اليوم" },
+  ageYesterday: { en: "edited yesterday", ar: "عُدّل أمس" },
+  ageDays: { en: "{n} days ago", ar: "قبل {n} أيام" },
+  ageWeeks: { en: "{n} weeks ago", ar: "قبل {n} أسابيع" },
+  ageMonths: { en: "{n} months ago", ar: "قبل {n} أشهر" },
+
+  toolsKicker: { en: "Step 4 · Workspace", ar: "الخطوة ٤ · مساحة العمل" },
+  toolsTitle: { en: "Your tools, *inside* Jarvis.", ar: "أدواتك، *داخل* جارفيس." },
+  toolsLead: {
+    en: "Open these as tabs next to your agents. They install in the background while you carry on.",
+    ar: "افتحها كتبويبات بجانب وكلائك. تُثبَّت في الخلفية بينما تواصل.",
+  },
+  toolEditor: { en: "Editor", ar: "المحرر" },
+  toolEditorSub: { en: "VS Code in a tab", ar: "VS Code في تبويب" },
+  toolDatabase: { en: "Database", ar: "قواعد البيانات" },
+  toolDatabaseSub: { en: "Browse and query", ar: "تصفّح واستعلم" },
+  toolDocker: { en: "Docker", ar: "Docker" },
+  toolDockerSub: { en: "Containers and logs", ar: "الحاويات والسجلات" },
+  toolKubernetes: { en: "Kubernetes", ar: "Kubernetes" },
+  toolKubernetesSub: { en: "Clusters and pods", ar: "العناقيد والحاويات" },
+  toolInstalled: { en: "Installed", ar: "مثبَّت" },
+  toolGet: { en: "Get {name}", ar: "احصل على {name}" },
+  toolInstalling: { en: "Installing…", ar: "جارٍ التثبيت…" },
+  toolFailed: { en: "Install failed", ar: "فشل التثبيت" },
+
+  peopleKicker: { en: "Step 5 · People", ar: "الخطوة ٥ · الأشخاص" },
+  peopleTitle: { en: "Work *together*.", ar: "اعملوا *معًا*." },
+  peopleLead: {
+    en: "Chat, call and share your agents with people you invite. No account with us — just your GitHub.",
+    ar: "تحدّث واتصل وشارك وكلاءك مع من تدعوهم. بلا حساب لدينا — حساب GitHub فقط.",
+  },
+  peopleSignIn: { en: "Continue with GitHub", ar: "المتابعة عبر GitHub" },
+  peopleFine: {
+    en: "Only your public profile and one signing key. You can do this later in People.",
+    ar: "ملفك العام ومفتاح توقيع واحد فقط. يمكنك فعل ذلك لاحقًا من الأشخاص.",
+  },
+  peopleEnterCode: { en: "Enter this code on GitHub", ar: "أدخل هذا الرمز في GitHub" },
+  peopleOpenGithub: { en: "Open GitHub", ar: "افتح GitHub" },
+  peopleCopy: { en: "Copy", ar: "انسخ" },
+  peopleCopied: { en: "Copied", ar: "نُسخ" },
+  peopleWaiting: { en: "Waiting for you to approve on GitHub…", ar: "بانتظار موافقتك في GitHub…" },
+  peopleCancel: { en: "Cancel", ar: "إلغاء" },
+  peopleSignedIn: { en: "Signed in as {name}", ar: "سجّلت الدخول باسم {name}" },
+  peopleUnconfigured: {
+    en: "GitHub sign-in is not set up in this build. You can finish it later in People.",
+    ar: "تسجيل الدخول عبر GitHub غير مُعدّ في هذه النسخة. يمكنك إكماله لاحقًا من الأشخاص.",
+  },
+  peopleFailed: {
+    en: "Sign-in did not start. Try again.",
+    ar: "لم يبدأ تسجيل الدخول. حاول مجددًا.",
+  },
+
+  phoneKicker: { en: "Step 6 · Phone", ar: "الخطوة ٦ · الهاتف" },
+  phoneTitle: { en: "Take me *with you*.", ar: "خذني *معك*." },
+  phoneLead: {
+    en: "Your sessions, calls and approvals on your phone — straight to this computer, nothing in between.",
+    ar: "جلساتك ومكالماتك وموافقاتك على هاتفك — مباشرة إلى هذا الحاسوب، بلا وسيط.",
+  },
+  phoneStep1: { en: "Install Jarvis on your phone", ar: "ثبّت جارفيس على هاتفك" },
+  phoneStep2: { en: "Tap *Pair a computer*", ar: "اضغط *اقتران بحاسوب*" },
+  phoneStep3: { en: "Scan this code", ar: "امسح هذا الرمز" },
+  phoneOff: {
+    en: "Phone access is off. Turning it on lets a paired phone reach this computer; you approve every phone here.",
+    ar: "الوصول من الهاتف متوقف. تشغيله يتيح لهاتف مقترن الوصول إلى هذا الحاسوب؛ وأنت توافق على كل هاتف هنا.",
+  },
+  phonePassword: {
+    en: "Choose an owner password (12 or more characters)",
+    ar: "اختر كلمة مرور المالك (١٢ حرفًا أو أكثر)",
+  },
+  phonePasswordConfirm: { en: "Type it again", ar: "اكتبها مرة أخرى" },
+  phoneEnable: { en: "Turn on phone access", ar: "شغّل الوصول من الهاتف" },
+  phoneEnabling: { en: "Turning on…", ar: "جارٍ التشغيل…" },
+  phonePreparing: { en: "Preparing your code…", ar: "جارٍ تجهيز الرمز…" },
+  phoneNewCode: { en: "Show a new code", ar: "اعرض رمزًا جديدًا" },
+  phoneLoopback: {
+    en: "Phone access only listens on this computer right now. Pick a network address in Settings → Devices so your phone can reach it.",
+    ar: "الوصول من الهاتف يستمع على هذا الحاسوب فقط حاليًا. اختر عنوان شبكة من الإعدادات ← الأجهزة ليصل إليه هاتفك.",
+  },
+  phoneOpenSettings: { en: "Open Settings", ar: "افتح الإعدادات" },
+  phoneProblem: {
+    en: "Phone access could not start: {name}",
+    ar: "تعذّر تشغيل الوصول من الهاتف: {name}",
+  },
+  passwordTooShort: {
+    en: "The password must be at least 12 characters.",
+    ar: "يجب أن تتكون كلمة المرور من ١٢ حرفًا على الأقل.",
+  },
+
+  doneKicker: { en: "All set", ar: "اكتمل كل شيء" },
+  doneTitle: { en: "Ready when *you are*.", ar: "جاهز *متى شئت*." },
+  doneLead: {
+    en: "Everything still installing will finish in the background. You'll find all of this again in Settings.",
+    ar: "كل ما لا يزال يُثبَّت سيكتمل في الخلفية. ستجد هذا كله في الإعدادات مرة أخرى.",
+  },
+  chipClaude: { en: "Claude Code", ar: "Claude Code" },
+  chipCodex: { en: "Codex", ar: "Codex" },
+  chipSpeech: { en: "Speech recognition", ar: "التعرف على الكلام" },
+  chipVoiceEn: { en: "English voice", ar: "صوت إنجليزي" },
+  chipVoiceAr: { en: "Arabic voice", ar: "صوت عربي" },
+  chipProject: { en: "1 project", ar: "مشروع واحد" },
+  chipProjects: { en: "{n} projects", ar: "{n} مشاريع" },
+  chipProjectsLabel: { en: "Projects", ar: "المشاريع" },
+  chipEditor: { en: "Editor", ar: "المحرر" },
+  chipDatabase: { en: "Database", ar: "قواعد البيانات" },
+  chipDocker: { en: "Docker", ar: "Docker" },
+  chipKubernetes: { en: "Kubernetes", ar: "Kubernetes" },
+  chipPeople: { en: "People", ar: "الأشخاص" },
+  chipPhone: { en: "Phone", ar: "الهاتف" },
+  chipLater: { en: "later", ar: "لاحقًا" },
+  chipAddInSettings: { en: "add in Settings", ar: "أضفه من الإعدادات" },
+  chipFailed: { en: "failed", ar: "فشل" },
+  chipCouldNotCheck: { en: "couldn't check", ar: "تعذّر الفحص" },
+  chipInstalling: { en: "installing", ar: "قيد التثبيت" },
+
+  installingItem: {
+    en: "Installing {name} · {n} of {m}",
+    ar: "جارٍ تثبيت {name} · {n} من {m}",
+  },
+  installsDone: { en: "Everything installed", ar: "اكتمل التثبيت كله" },
+  installFailedItem: { en: "Could not install {name}", ar: "تعذّر تثبيت {name}" },
+
+  settingsWelcome: { en: "Show welcome again", ar: "اعرض الترحيب مرة أخرى" },
+  settingsWelcomeHint: {
+    en: "Walk through the first-run setup again: agents, voice, projects, tools, people and phone.",
+    ar: "مرّ على إعداد التشغيل الأول مجددًا: الوكلاء والصوت والمشاريع والأدوات والأشخاص والهاتف.",
+  },
+} as const;
+
+export type WelcomeKey = keyof typeof WELCOME_TEXT;
+
+function arabicDigits(n: number): string {
+  return String(n).replace(/\d/g, (d) => "٠١٢٣٤٥٦٧٨٩"[Number(d)] ?? d);
+}
+
+/** One Arabic counted phrase: the noun's singular and dual stand alone, 3-10
+ *  take the plural, 11 and up take the singular accusative. */
+function arabicCounted(n: number, one: string, two: string, few: string, many: string): string {
+  if (n === 1) return one;
+  if (n === 2) return two;
+  if (n >= 3 && n <= 10) return `${arabicDigits(n)} ${few}`;
+  return `${arabicDigits(n)} ${many}`;
+}
+
+const ARABIC_COUNTED: Partial<Record<WelcomeKey, (n: number) => string>> = {
+  addProjects: (n) => `أضف ${arabicCounted(n, "مشروعًا واحدًا", "مشروعين", "مشاريع", "مشروعًا")}`,
+  installTools: (n) => `ثبِّت ${arabicCounted(n, "أداة واحدة", "أداتين", "أدوات", "أداة")}`,
+  chipProjects: (n) => arabicCounted(n, "مشروع واحد", "مشروعان", "مشاريع", "مشروعًا"),
+  ageDays: (n) => `قبل ${arabicCounted(n, "يوم", "يومين", "أيام", "يومًا")}`,
+  ageWeeks: (n) => `قبل ${arabicCounted(n, "أسبوع", "أسبوعين", "أسابيع", "أسبوعًا")}`,
+  ageMonths: (n) => `قبل ${arabicCounted(n, "شهر", "شهرين", "أشهر", "شهرًا")}`,
+};
+
 /** What each prerequisite is called, and the one line saying why anyone would
  *  want it. Kept beside the other bilingual strings rather than in the
  *  catalogue, so a tool cannot gain an entry without gaining both languages. */
@@ -3404,6 +5604,10 @@ const PREREQUISITE_TEXT: Record<
   agent: {
     en: { name: "Claude Code", unlocks: "Sessions — the point of the app" },
     ar: { name: "Claude Code", unlocks: "الجلسات — وهي جوهر التطبيق" },
+  },
+  codex: {
+    en: { name: "Codex", unlocks: "Codex sessions, beside Claude Code" },
+    ar: { name: "Codex", unlocks: "جلسات Codex بجانب Claude Code" },
   },
   ffmpeg: {
     en: { name: "ffmpeg", unlocks: "Recording your voice" },

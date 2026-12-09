@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Inbox — review proposed edit</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0b0d12}
+*{box-sizing:border-box}
+a{color:#8cbeff}a:hover{color:#f4f5f7}
+.app{font-family:Manrope,system-ui,sans-serif;font-size:13px;line-height:1.45;color:#f4f5f7;background:#0b0d12;width:100%;height:900px;display:flex;flex-direction:column;overflow:hidden}
+.mono{font-family:'JetBrains Mono',ui-monospace,monospace}
+.top{height:52px;flex:none;display:flex;align-items:center;gap:28px;padding:0 20px;border-bottom:1px solid #1a1e2b}
+.brand{font-weight:800;letter-spacing:.34em;font-size:13px}
+.tab{color:#9aa1b2;text-decoration:none;font-weight:600;padding:0 10px;height:52px;display:flex;align-items:center}
+.av{width:32px;height:32px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-weight:800;font-size:12px;position:relative;flex:none}
+.av.sm{width:24px;height:24px;font-size:10px}
+.a-al{background:#173a31;color:#7fe0c0}.a-bo{background:#30264a;color:#c9b0ff}.a-sa{background:#3d2c1c;color:#f2bd8c}
+.ibtn{width:32px;height:32px;border-radius:9px;border:0;background:transparent;color:#c9d0e0;display:inline-flex;align-items:center;justify-content:center;position:relative;flex:none}
+.badge{position:absolute;top:0;right:-2px;min-width:16px;height:16px;padding:0 4px;border-radius:8px;background:#f5b93f;color:#0b0d12;font-size:10px;font-weight:800;display:flex;align-items:center;justify-content:center}
+.btn{height:32px;padding:0 12px;border-radius:9px;border:0;background:#1e2433;color:#f4f5f7;font:inherit;font-weight:700;display:inline-flex;align-items:center;gap:7px;white-space:nowrap}
+.btn.good{background:#143226;color:#3ecf8e}.btn.bad{background:#351b20;color:#ff6b6b}.btn.pri{background:#f4f5f7;color:#0b0d12}
+.lbl{font-size:11px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;color:#9aa1b2}
+.mut{color:#9aa1b2}.dim{color:#7c8598}.sec{color:#c9d0e0}
+.chip{height:28px;padding:0 10px;border-radius:14px;background:#151826;color:#c9d0e0;font-size:12px;font-weight:700;display:inline-flex;align-items:center;gap:6px;border:0;font-family:inherit}
+.chip.on{background:#1e2433;color:#f4f5f7;box-shadow:inset 0 0 0 1px #2b4a7a}
+.item{display:flex;gap:12px;padding:14px;border-radius:14px;background:#10131b}
+.item.sel{background:#1e2433}
+.kind{font-size:11px;font-weight:800;letter-spacing:.08em;text-transform:uppercase}
+.dl{display:grid;grid-template-columns:44px 44px 18px 1fr;font-family:'JetBrains Mono',monospace;font-size:12px;line-height:22px;white-space:pre}
+.dl span:nth-child(-n+2){color:#7c8598;text-align:right;padding-right:10px}
+.add{background:#122a20}.del{background:#2c171b}
+</style>
+</helmet>
+<div class="app">
+  <header class="top">
+    <div class="brand">JARVIS</div>
+    <nav style="display:flex;gap:2px;flex:1" aria-label="Main"><a class="tab" href="#">Dashboard</a><a class="tab" href="#">People</a><a class="tab" href="#">Changes</a><a class="tab" href="#">Session</a><a class="tab" href="#">Workspace</a><a class="tab" href="#">Settings</a></nav>
+    <button class="ibtn" aria-label="Inbox, 5 waiting" aria-pressed="true" style="background:#1e2433"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.9 1.9 0 0 0 3.4 0"></path></svg><span class="badge">5</span></button>
+  </header>
+
+  <div style="flex:1;display:grid;grid-template-columns:420px minmax(0,1fr);min-height:0">
+    <aside style="background:#0e1119;padding:18px 14px;display:flex;flex-direction:column;gap:12px;overflow:hidden">
+      <div style="display:flex;align-items:baseline;gap:10px;padding:0 4px"><h1 style="margin:0;font-size:18px;font-weight:800">Inbox</h1><span class="mut">5 waiting for you</span><span style="flex:1"></span><span class="mono dim" style="font-size:11px">⌘⇧A</span></div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap"><button class="chip on">All 5</button><button class="chip">Edits 2</button><button class="chip">Connect 1</button><button class="chip">Agent 1</button><button class="chip">Rooms 1</button><button class="chip">Calls</button></div>
+
+      <a href="#" class="item sel" style="text-decoration:none;color:inherit" aria-current="true">
+        <span class="av a-bo">B</span>
+        <div style="flex:1;min-width:0"><div class="kind" style="color:#f5b93f">Proposed edit · sensitive</div><div style="font-weight:700;margin-top:2px">Add login form section to README</div><div class="mut" style="font-size:12px"><bdi>@bob</bdi> · <span class="mono">shared</span> · 2 files · <span class="mono">11:32</span></div></div>
+      </a>
+      <div class="item">
+        <span class="av a-sa">S</span>
+        <div style="flex:1;min-width:0"><div class="kind mut">Connect request</div><div style="font-weight:700;margin-top:2px"><bdi>@sara</bdi> wants to connect</div><div style="color:#3ecf8e;font-size:12px;font-weight:700">verified on GitHub</div>
+          <div style="display:flex;gap:6px;margin-top:10px"><button class="btn good">Approve</button><button class="btn">Decline</button></div></div>
+      </div>
+      <div class="item">
+        <span class="av a-bo">B</span>
+        <div style="flex:1;min-width:0"><div class="kind mut">Message to your agent</div><div class="sec" style="margin-top:2px" dir="auto">“Which test covers token refresh?”</div><div class="mut" style="font-size:12px"><bdi>@bob</bdi> · <span class="mono">shared</span> · role chat</div>
+          <div style="display:flex;gap:6px;margin-top:10px"><button class="btn good">Let agent answer</button><button class="btn">Decline</button></div></div>
+      </div>
+      <div class="item">
+        <span class="av a-sa">S</span>
+        <div style="flex:1;min-width:0"><div class="kind mut">Room join</div><div style="margin-top:2px"><bdi>@sara</bdi> → <span style="font-weight:700">Auth refactor</span></div>
+          <div style="display:flex;gap:6px;margin-top:10px"><button class="btn good">Let in</button><button class="btn">Decline</button></div></div>
+      </div>
+      <div class="item" style="opacity:.9">
+        <span class="av a-bo">B</span>
+        <div style="flex:1;min-width:0"><div class="kind" style="color:#ff6b6b">Refused automatically</div><div style="margin-top:2px">Edit touched <span class="mono">.git/hooks/pre-commit</span></div><div class="mut" style="font-size:12px">Diffs into <span class="mono">.git</span> are never applied. Nothing changed.</div></div>
+      </div>
+    </aside>
+
+    <main style="display:flex;flex-direction:column;min-width:0;overflow:hidden">
+      <div style="padding:18px 24px;display:flex;align-items:center;gap:12px;border-bottom:1px solid #1a1e2b">
+        <span class="av a-bo">B</span>
+        <div style="flex:1"><div style="font-weight:800;font-size:16px">Add login form section to README</div><div class="mut" style="font-size:12px">Proposed by <bdi>@bob</bdi> (his agent wrote it) · <span class="mono">shared</span> · base <span class="mono">a3f9c21</span> · +4 −1</div></div>
+        <span class="mono dim" style="font-size:11px">J/K next file · A apply · R reject</span>
+      </div>
+
+      <div style="flex:1;overflow:hidden;padding:18px 24px;display:flex;flex-direction:column;gap:14px">
+        <div style="background:#382e17;border-radius:14px;padding:12px 14px;display:flex;gap:10px;align-items:flex-start">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#f5b93f" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex:none;margin-top:1px"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4M12 17h.01"></path></svg>
+          <div><div style="color:#f5b93f;font-weight:800">Touches a sensitive file: <span class="mono">.vscode/settings.json</span></div><div class="sec" style="font-size:12.5px">Editor settings can run tasks or change what your tools do. Read this change before applying.</div></div>
+        </div>
+
+        <div style="background:#10131b;border-radius:14px;overflow:hidden">
+          <div style="display:flex;align-items:center;gap:10px;padding:9px 14px;background:#151826"><span class="mono" style="font-size:12.5px;flex:1">README.md</span><span class="mono" style="font-size:12px;color:#3ecf8e">+3</span></div>
+          <div class="dl" style="background:#07090e;padding:6px 0">
+            <span>1</span><span>1</span><span> </span><span class="sec"># shared project (alice)</span>
+            <span>2</span><span>2</span><span> </span><span> </span>
+            <span>3</span><span>3</span><span> </span><span class="sec">hello from alice</span>
+            <span class="add"> </span><span class="add">4</span><span class="add" style="color:#3ecf8e">+</span><span class="add" style="color:#f4f5f7"> </span>
+            <span class="add"> </span><span class="add">5</span><span class="add" style="color:#3ecf8e">+</span><span class="add" style="color:#f4f5f7">## Login form — added by @bob's agent</span>
+            <span class="add"> </span><span class="add">6</span><span class="add" style="color:#3ecf8e">+</span><span class="add" style="color:#f4f5f7">Email + password, remember me, error states.</span>
+          </div>
+        </div>
+
+        <div style="background:#10131b;border-radius:14px;overflow:hidden">
+          <div style="display:flex;align-items:center;gap:10px;padding:9px 14px;background:#151826"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#f5b93f" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4"></path></svg><span class="mono" style="font-size:12.5px;flex:1">.vscode/settings.json</span><span style="color:#f5b93f;font-size:11px;font-weight:800;letter-spacing:.08em">SENSITIVE</span><span class="mono" style="font-size:12px"><span style="color:#3ecf8e">+1</span> <span style="color:#ff6b6b">−1</span></span></div>
+          <div class="dl" style="background:#07090e;padding:6px 0">
+            <span>1</span><span>1</span><span> </span><span class="sec">{</span>
+            <span class="del">2</span><span class="del"> </span><span class="del" style="color:#ff6b6b">−</span><span class="del" style="color:#f4f5f7">  "editor.tabSize": 4</span>
+            <span class="add"> </span><span class="add">2</span><span class="add" style="color:#3ecf8e">+</span><span class="add" style="color:#f4f5f7">  "editor.tabSize": 2</span>
+            <span>3</span><span>3</span><span> </span><span class="sec">}</span>
+          </div>
+        </div>
+      </div>
+
+      <div style="padding:14px 24px;display:flex;align-items:center;gap:10px;background:#10131b">
+        <label style="display:flex;align-items:center;gap:8px;flex:1;cursor:pointer"><input type="checkbox" checked="" style="width:16px;height:16px;accent-color:#5ca3ff"><span class="sec">I read the change to <span class="mono">.vscode/settings.json</span></span></label>
+        <button class="btn bad">Reject</button>
+        <button class="btn">Edit diff</button>
+        <button class="btn good" style="height:36px">Apply 2 files</button>
+      </div>
+    </main>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

@@ -14,7 +14,7 @@ export type TabId = string;
  *  others it renames its own document.title as you move through resources,
  *  which is exactly why a hosted app's title is fixed at open.
  *
- *  "terminal", "api" and "docker" are the odd ones: tabs with no hosted page
+ *  "terminal", "api", "docker" and "room" are the odd ones: tabs with no hosted page
  *  at all. A terminal's pty, an api tab's requests and a docker tab's
  *  commands live in the main process while their surfaces are drawn by the
  *  renderer itself, so they have no URL, no view, and nothing for the
@@ -33,6 +33,7 @@ export type TabKind =
   | "api"
   | "cluster"
   | "docker"
+  | "room"
   | "chat";
 
 export type WorkspaceTab = {
@@ -73,6 +74,15 @@ export type WorkspaceTab = {
    *  gone, and activating the tab builds a new one at the same URL. False
    *  for every tab that never had a view to lose (terminal, api, docker). */
   suspended: boolean;
+  /** Terminal tabs: the directory the shell was started in, known the moment
+   *  the tab exists. The renderer roots its file sidebar here until the
+   *  shell reports a directory of its own, which a shell that starts a
+   *  foreground program before its first prompt never does. */
+  cwd?: string;
+  /** Terminal tabs: whether the file sidebar / the plan panel is open, as the
+   *  renderer last reported — kept so a restart can put them back. */
+  explorerOpen?: boolean;
+  planOpen?: boolean;
 };
 
 export type WorkspaceState = {

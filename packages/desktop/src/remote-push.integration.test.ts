@@ -212,6 +212,7 @@ function createFakePushBridge(): {
     },
     push() {},
     hasSubscriber: () => false,
+    hasUnlockedConnection: () => false,
     status: () => ({
       enabled: false,
       listening: undefined,

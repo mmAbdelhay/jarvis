@@ -17,6 +17,8 @@ export const PUSH_KINDS = [
   "session-waiting",
   "command-finished",
   "reply",
+  // B2: an incoming call ("@login is calling"); a tap opens the phone's call screen.
+  "call",
   // Reviews: a new PR comment, one still waiting for a pane after two
   // minutes, and a review request. Each carries only `pr` — never the
   // comment's own text.

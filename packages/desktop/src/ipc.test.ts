@@ -52,6 +52,7 @@ import {
   resolveWithin,
   showEditorTab,
   type WiringDeps,
+  withOpenFilePayload,
 } from "./ipc.js";
 import type {
   AwsSessionChecker,
@@ -1193,7 +1194,7 @@ describe("editor handlers", () => {
       expect(result).toEqual({
         ok: true,
         value: `http://127.0.0.1:9001/?folder=%2Fp%2Facme&payload=${encodeURIComponent(
-          JSON.stringify([["openFile", "vscode-remote://remote/p/acme/src/a%20b.ts"]]),
+          JSON.stringify([["openFile", "vscode-remote://127.0.0.1:9001/p/acme/src/a%20b.ts"]]),
         )}`,
       });
     });
@@ -1785,6 +1786,35 @@ describe("createSettingsHandlers", () => {
     expect(disk.projects).toEqual({ acme: "/p/acme", extra: "/p/extra" });
   });
 
+  it("never reads the GIPHY key back, and a phone's save keeps the file's key", async () => {
+    let disk: JarvisConfig = {
+      ...sampleConfig,
+      collab: { discoverable: true, giphyKey: "SECRET" },
+    };
+    const handlers = createSettingsHandlers(
+      settingsDeps({
+        readConfig: () => Promise.resolve(disk),
+        writeConfig: (input) => {
+          disk = typeof input === "function" ? input(disk) : input;
+          return Promise.resolve({ ok: true });
+        },
+      }),
+    );
+    const read = await handlers.read();
+    expect(JSON.stringify(read)).not.toContain("SECRET");
+    expect(read.collab).toEqual({ discoverable: true });
+    expect(await handlers.saveFromRemote(read)).toEqual({ ok: true });
+    expect(disk.collab).toEqual({ discoverable: true, giphyKey: "SECRET" });
+    // A phone cannot set or replace the key either.
+    expect(
+      await handlers.saveFromRemote({ ...read, collab: { discoverable: true, giphyKey: "EVIL" } }),
+    ).toEqual({ ok: true });
+    expect(disk.collab).toEqual({ discoverable: true, giphyKey: "SECRET" });
+    disk = { ...disk, collab: { discoverable: true } };
+    await handlers.saveFromRemote({ ...read, collab: { discoverable: true, giphyKey: "EVIL" } });
+    expect(disk.collab).toEqual({ discoverable: true });
+  });
+
   it("saveFromRemote refuses a draft that does not validate and writes nothing", async () => {
     const written: unknown[] = [];
     const handlers = createSettingsHandlers(
@@ -2336,6 +2366,7 @@ describe("terminal handlers", () => {
         onOutput: () => () => {},
         onShellExit: () => () => {},
         log: () => "",
+        seed: () => {},
         snapshot: () => ({ text: "", end: 0 }),
         has: () => false,
         panes: () => [],
@@ -2445,6 +2476,26 @@ describe("terminal handlers", () => {
     expect(result.ok).toBe(false);
     expect(openedTab).toBe(false);
     expect(started).toEqual([]);
+  });
+
+  it("records the directory a new tab's shell starts in on the tab itself", () => {
+    const { manager } = shells();
+    const recorded: [string, string][] = [];
+    const handlers = createTerminalHandlers({
+      shells: manager,
+      openTerminalTab: () => "tab-7",
+      setTabCwd: (tabId, cwd) => recorded.push([tabId, cwd]),
+      projects: { acme: "/p/acme" },
+      language: "en",
+      terminal: terminalConfig,
+      terminalScrollback: 5000,
+    });
+    handlers.open("acme");
+    handlers.open("acme", "/elsewhere");
+    expect(recorded).toEqual([
+      ["tab-7", "/p/acme"],
+      ["tab-7", "/elsewhere"],
+    ]);
   });
 
   it("refuses a non-string project", () => {
@@ -4053,7 +4104,7 @@ describe("terminal handlers", () => {
           url:
             "http://127.0.0.1:9999/?folder=%2Fproj&payload=" +
             encodeURIComponent(
-              JSON.stringify([["openFile", "vscode-remote://remote/proj/src/a.ts"]]),
+              JSON.stringify([["openFile", "vscode-remote://127.0.0.1:9999/proj/src/a.ts"]]),
             ),
         },
       ]);
@@ -4097,7 +4148,9 @@ describe("terminal handlers", () => {
 
       expect(opened).toEqual([{ projectPath: "/real", folderPath: "/real" }]);
       expect(tabs[0]?.url).toContain(
-        encodeURIComponent(JSON.stringify([["openFile", "vscode-remote://remote/real/src/a.ts"]])),
+        encodeURIComponent(
+          JSON.stringify([["openFile", "vscode-remote://127.0.0.1:9999/real/src/a.ts"]]),
+        ),
       );
     });
 
@@ -4111,7 +4164,8 @@ describe("terminal handlers", () => {
       const path = "/proj/a b#c?d&e/résumé.txt";
       await handlers.openFile("tab-1", path);
 
-      const expectedUri = "vscode-remote://remote/proj/a%20b%23c%3Fd%26e/r%C3%A9sum%C3%A9.txt";
+      const expectedUri =
+        "vscode-remote://127.0.0.1:9999/proj/a%20b%23c%3Fd%26e/r%C3%A9sum%C3%A9.txt";
       const expectedPayload = encodeURIComponent(JSON.stringify([["openFile", expectedUri]]));
       expect(tabs).toEqual([
         {
@@ -4221,7 +4275,9 @@ describe("terminal handlers", () => {
 
       expect(opened).toEqual([{ projectPath: "/proj", folderPath: "/proj" }]);
       expect(tabs[0]?.url).toContain(
-        encodeURIComponent(JSON.stringify([["openFile", "vscode-remote://remote/proj/real/a.ts"]])),
+        encodeURIComponent(
+          JSON.stringify([["openFile", "vscode-remote://127.0.0.1:9999/proj/real/a.ts"]]),
+        ),
       );
     });
 
@@ -4514,7 +4570,7 @@ describe("terminal handlers", () => {
       expect(opened).toEqual([{ projectPath: PROJ, folderPath: PROJ }]);
       expect(tabs[0]?.url).toContain(
         encodeURIComponent(
-          JSON.stringify([["openFile", "vscode-remote://remote/C%3A/proj/src/a.ts"]]),
+          JSON.stringify([["openFile", "vscode-remote://127.0.0.1:9999/C%3A/proj/src/a.ts"]]),
         ),
       );
 
@@ -6728,5 +6784,24 @@ describe("createResumeInTerminalHandler", () => {
   it("refuses an unknown session", async () => {
     const { handler } = harness(past());
     expect((await handler("not-a-session", "app")).ok).toBe(false);
+  });
+});
+
+describe("withOpenFilePayload", () => {
+  const fileOf = (url: string) =>
+    (JSON.parse(new URL(url).searchParams.get("payload") ?? "[]") as string[][])[0]?.[1];
+
+  // The workbench's workspace folder lives under the host:port it is served from; a payload file
+  // under any other authority opens as a second document that live co-editing never binds.
+  it("names the file under the editor's own host:port", () => {
+    expect(
+      fileOf(withOpenFilePayload("http://127.0.0.1:5123/?folder=%2Fp", join("/p", "a.ts"))),
+    ).toBe("vscode-remote://127.0.0.1:5123/p/a.ts");
+  });
+
+  it("falls back to the `remote` authority when the base URL has no host", () => {
+    const url = withOpenFilePayload("not a url", join("/p", "a.ts"));
+    const payload = decodeURIComponent(url.slice(url.indexOf("payload=") + 8));
+    expect(JSON.parse(payload)).toEqual([["openFile", "vscode-remote://remote/p/a.ts"]]);
   });
 });

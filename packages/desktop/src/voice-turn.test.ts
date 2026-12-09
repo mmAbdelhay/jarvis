@@ -87,7 +87,7 @@ describe("handleUtterance", () => {
         }),
       });
       const { outcome, answered } = await handleUtterance(
-        request({ origin: { kind: "remote", replyTo: "turn-1" } }),
+        request({ origin: { kind: "remote", replyTo: "turn-1", deviceId: "dev-1" } }),
         deps,
       );
       await answered;
@@ -121,7 +121,7 @@ describe("handleUtterance", () => {
         transcribe: vi.fn(async () => ({ text: "", language: "en" })),
       });
       const { outcome, answered } = await handleUtterance(
-        request({ origin: { kind: "remote", replyTo: "turn-2" } }),
+        request({ origin: { kind: "remote", replyTo: "turn-2", deviceId: "dev-1" } }),
         deps,
       );
       await answered;
@@ -157,7 +157,10 @@ describe("handleUtterance", () => {
         },
       });
       const { outcome, answered } = await handleUtterance(
-        request({ targetSessionId: "s1", origin: { kind: "remote", replyTo: "turn-3" } }),
+        request({
+          targetSessionId: "s1",
+          origin: { kind: "remote", replyTo: "turn-3", deviceId: "dev-1" },
+        }),
         deps,
       );
       await answered;
@@ -209,16 +212,18 @@ describe("handleUtterance", () => {
     });
 
     // [bite-proof: pass speakAloud:true for remote]
-    it("remote origin calls handle(text, language, { speakAloud: false, replyTo })", async () => {
+    it("remote origin calls handle(text, language, { speakAloud: false, replyTo, origin: remote })", async () => {
       const { deps } = fakeDeps();
       const { answered } = await handleUtterance(
-        request({ origin: { kind: "remote", replyTo: "turn-9" } }),
+        request({ origin: { kind: "remote", replyTo: "turn-9", deviceId: "dev-1" } }),
         deps,
       );
       await answered;
       expect(deps.orchestrator.handle).toHaveBeenCalledWith("hello", "en", {
         speakAloud: false,
         replyTo: "turn-9",
+        origin: "remote",
+        device: "dev-1",
       });
     });
 

@@ -36,6 +36,11 @@ describe("planNavigation (rule 8)", () => {
     expect(plan).toEqual({ route: "/voice" });
   });
 
+  test("kind: call -> /call (the screen shows the ring; nothing is dialled from the payload)", () => {
+    const plan = planNavigation({ kind: "call", sessionId: "s1" }, new Set(["s1"]));
+    expect(plan).toEqual({ route: "/call" });
+  });
+
   test("kind: command-finished -> dashboard", () => {
     const plan = planNavigation({ kind: "command-finished" }, new Set(["s1"]));
     expect(plan).toEqual({ route: undefined, reason: "dashboard" });

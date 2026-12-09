@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
@@ -75,5 +75,68 @@ describe("$() id contract", () => {
 
   it.each(Array.from(new Set(ids)))('index.html has an element with id="%s"', (id) => {
     expect(htmlSource).toMatch(new RegExp(`id="${id}"`));
+  });
+});
+
+describe("index.html ids", () => {
+  // UI-4: the people chat once reused the Chat config section's id, so getElementById mounted
+  // it over that section and left its own card empty.
+  it("are unique", () => {
+    const ids = [...htmlSource.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]);
+    const dupes = ids.filter((id, i) => ids.indexOf(id) !== i);
+    expect(dupes).toEqual([]);
+  });
+
+  it("give every settings nav link its own section and its own label", () => {
+    const links = [
+      ...htmlSource.matchAll(/class="settings-nav-link[^"]*" href="#([^"]+)">([^<]+)</g),
+    ];
+    const targets = links.map((m) => m[1]);
+    const labels = links.map((m) => m[2]);
+    expect(new Set(targets).size).toBe(targets.length);
+    expect(new Set(labels).size).toBe(labels.length);
+    for (const target of targets) expect(htmlSource).toContain(`id="${target}"`);
+  });
+});
+
+describe("collab-topbar.ts id contract", () => {
+  // Its lookups are optional-chained, so a typo would fail silently (a control that never fills).
+  const source = readFileSync(
+    fileURLToPath(new URL("./collab-topbar.ts", import.meta.url)),
+    "utf8",
+  );
+  const ids = [...source.matchAll(/getElementById\("([^"]+)"\)/g)].map((m) => m[1] ?? "");
+
+  it("looks up at least one id", () => {
+    expect(ids.length).toBeGreaterThan(0);
+  });
+
+  it.each(ids)('index.html has an element with id="%s"', (id) => {
+    expect(htmlSource).toContain(`id="${id}"`);
+  });
+});
+
+describe("Settings after the collab redesign", () => {
+  const removed = ["coedit", "work", "calls", "people-chat", "rooms"];
+
+  it("has no nav link or section for the panels that moved to People and Workspace", () => {
+    for (const name of removed) {
+      expect(htmlSource).not.toContain(`settings-nav-${name}"`);
+      expect(htmlSource).not.toContain(`settings-section-${name}"`);
+    }
+  });
+
+  it("keeps the Collaboration link and section", () => {
+    expect(htmlSource).toContain('id="settings-nav-collab"');
+    expect(htmlSource).toContain('id="settings-section-collab"');
+  });
+
+  it("no source refers to a removed section id", () => {
+    const dir = fileURLToPath(new URL(".", import.meta.url));
+    const pattern = new RegExp(`settings-(nav|section)-(${removed.join("|")})\\b`);
+    const offenders = readdirSync(dir)
+      .filter((f) => f.endsWith(".ts") && f !== "id-contract.test.ts")
+      .filter((f) => pattern.test(readFileSync(`${dir}${f}`, "utf8")));
+    expect(offenders).toEqual([]);
   });
 });

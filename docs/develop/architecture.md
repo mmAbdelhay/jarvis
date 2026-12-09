@@ -11,7 +11,10 @@ imports):
 | `@jarvis/wire` | none | the shared wire protocol — no Node, no other package |
 | `@jarvis/core` | none | pure logic — no Node, no Electron, no filesystem |
 | `@jarvis/remote` | `@jarvis/wire` | the remote bridge's transport |
-| `@jarvis/platform` | `@jarvis/core` | the machine: processes, ptys, sqlite, git, http, files |
+| `@jarvis/rendezvous` | `@jarvis/wire` | the collab signaling relay: stateless, forwards signed envelopes between mailboxes (Node `ws` adapter + Cloudflare Worker adapter) |
+| `@jarvis/platform` | `@jarvis/core`, `@jarvis/wire` | the machine: processes, ptys, sqlite, git, http, files; it imports `wire` because the collab invite codec is shared with the phone |
+| `@jarvis/partyline-host` | none (bundles the pinned `partyline` core, MIT) | an embeddable rooms server for agent collaboration: loopback only, live-editable teams and tokens, shipped as one esbuild `.mjs` |
+| `@jarvis/coedit-extension` | `@jarvis/core` (only `collab/coedit.ts` is bundled) | the jarvis-coedit code-server extension for live co-editing: binds editor buffers to Yjs docs over the daemon's loopback editor socket; packed by esbuild into an offline `.vsix` that the code-server manager installs before its first start |
 | `@jarvis/desktop` | `@jarvis/core`, `@jarvis/platform`, `@jarvis/remote` | Electron: main process + preload + renderer |
 | `apps/mobile` | `@jarvis/wire` (values + types), `@jarvis/core` (type-only) | Expo Router + React Native — never `remote`, `platform` or `desktop` |
 
@@ -129,6 +132,8 @@ src/main.ts              the Electron host: owns the window, holds one CoreClien
 src/core/compose.ts      createCore — the whole core, with no window (below)
 src/core/core-client.ts  the CoreClient seam and its in-process adapter
 src/core/tab-host.ts     TabHost: the Workspace's tab state, Electron-free
+src/core/collab-chat.ts  people chat over a contact's PeerLink `chat` label: signed messages, receipts, groups ≤ 4
+src/core/collab-files.ts file transfer over the `file` label: offer, accept, 48 KiB chunks, sha256 check
 src/ipc.ts               handler bodies, as pure functions over injected deps
 src/dispatch.ts          the one table of handlers, keyed by channel, any transport
 src/desktop-only.ts      the few handlers that need a window, a dialog or a view
@@ -482,7 +487,8 @@ the shell:
 | `@usebruno/lang` | `.bru` parse and serialise | pinned exactly — a byte-identical round trip is what the API tab's file format rests on |
 | `undici` | http | used explicitly because Node's global `fetch` cannot express a proxy or relaxed TLS |
 | `systeminformation` | machine metrics | |
-| `code-server`, `dbgate-serve` | Editor and Database tabs | spawned, never linked; installed by the user |
+| `code-server`, `dbgate-serve` | Editor and Database tabs | spawned, never linked; installed by the user. Jarvis installs its own jarvis-coedit `.vsix` into its code-server profile (offline, `--install-extension`) |
+| `yjs` | live co-editing CRDT | pinned exactly; used by the daemon (`core/collab-coedit.ts`) and bundled into the jarvis-coedit extension with its licence (and lib0's) in `THIRD-PARTY-NOTICES.txt` |
 | `headlamp-server` | Cluster tab | spawned, never linked; installed by the user |
 
 ### Electron for Content Security, and Widevine

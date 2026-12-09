@@ -5,7 +5,9 @@
   "references": [
     { "path": "../core" },
     { "path": "../platform" },
+    { "path": "../partyline-host" },
     { "path": "../remote" },
+    { "path": "../rendezvous" },
     { "path": "../wire" }
   ]
 }

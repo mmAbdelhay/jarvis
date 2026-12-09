@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { Modal, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
+import { StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
+import { Sheet } from "@/components/Sheet";
 import { dialogs } from "../lib/dialog";
 import { t, type Language } from "../lib/i18n";
 import type { PlansStore } from "../lib/plans-store";
@@ -63,92 +64,81 @@ export function PlanBlockSheet(props: {
   }
 
   return (
-    <Modal transparent animationType="slide" visible onRequestClose={props.onClose}>
-      <View style={styles.backdrop}>
-        <View style={styles.sheet}>
-          <View style={styles.grabber} />
-          <View style={styles.segmented}>
-            {(["comment", "edit"] as const).map((item) => (
-              <TouchableOpacity
-                key={item}
-                onPress={() => setMode(item)}
-                style={[styles.segment, mode === item && styles.segmentActive]}
-              >
-                <Text style={[styles.segmentText, mode === item && styles.segmentTextActive]}>
-                  {t(props.language, item === "comment" ? "plans.comment" : "plans.editBlock")}
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-          {props.store.state.error !== undefined && (
-            <View style={styles.errorBanner}>
-              <Text style={styles.errorText}>
-                {planErrorText(props.language, props.store.state.error.code)}
+    <Sheet visible onClose={props.onClose}>
+      <View style={styles.body}>
+        <View style={styles.segmented}>
+          {(["comment", "edit"] as const).map((item) => (
+            <TouchableOpacity
+              key={item}
+              onPress={() => setMode(item)}
+              style={[styles.segment, mode === item && styles.segmentActive]}
+            >
+              <Text style={[styles.segmentText, mode === item && styles.segmentTextActive]}>
+                {t(props.language, item === "comment" ? "plans.comment" : "plans.editBlock")}
               </Text>
-              {props.store.state.error.detail !== undefined && (
-                <Text style={styles.errorDetail}>{props.store.state.error.detail}</Text>
-              )}
-            </View>
-          )}
-          {mode === "comment" ? (
-            <>
-              <Text style={styles.label}>{t(props.language, "plans.quotedText")}</Text>
-              <Text style={styles.quote}>{quote}</Text>
-              <TextInput
-                multiline
-                autoFocus
-                value={body}
-                onChangeText={setBody}
-                placeholder={t(props.language, "plans.commentPlaceholder")}
-                placeholderTextColor={theme.colors.textFaint}
-                style={styles.input}
+            </TouchableOpacity>
+          ))}
+        </View>
+        {props.store.state.error !== undefined && (
+          <View style={styles.errorBanner}>
+            <Text style={styles.errorText}>
+              {planErrorText(props.language, props.store.state.error.code)}
+            </Text>
+            {props.store.state.error.detail !== undefined && (
+              <Text style={styles.errorDetail}>{props.store.state.error.detail}</Text>
+            )}
+          </View>
+        )}
+        {mode === "comment" ? (
+          <>
+            <Text style={styles.label}>{t(props.language, "plans.quotedText")}</Text>
+            <Text style={styles.quote}>{quote}</Text>
+            <TextInput
+              multiline
+              autoFocus
+              value={body}
+              onChangeText={setBody}
+              placeholder={t(props.language, "plans.commentPlaceholder")}
+              placeholderTextColor={theme.colors.textFaint}
+              style={styles.input}
+            />
+            <View style={styles.actions}>
+              <Action label={t(props.language, "common.cancel")} onPress={props.onClose} />
+              <Action label={t(props.language, "plans.queue")} onPress={() => void queue(false)} />
+              <Action
+                primary
+                label={t(props.language, "plans.sendNow")}
+                onPress={() => void queue(true)}
               />
-              <View style={styles.actions}>
-                <Action label={t(props.language, "common.cancel")} onPress={props.onClose} />
-                <Action
-                  label={t(props.language, "plans.queue")}
-                  onPress={() => void queue(false)}
-                />
+            </View>
+          </>
+        ) : (
+          <>
+            {notice !== undefined && (
+              <View style={styles.errorBanner}>
+                <Text style={styles.errorText}>
+                  {t(
+                    props.language,
+                    notice === "blockGone" ? "plans.blockGoneKept" : "plans.changedOnDiskKept",
+                  )}
+                </Text>
+              </View>
+            )}
+            <TextInput multiline value={source} onChangeText={setSource} style={styles.editInput} />
+            <View style={styles.actions}>
+              <Action label={t(props.language, "common.cancel")} onPress={props.onClose} />
+              {notice !== "blockGone" && (
                 <Action
                   primary
-                  label={t(props.language, "plans.sendNow")}
-                  onPress={() => void queue(true)}
+                  label={t(props.language, "plans.save")}
+                  onPress={() => void save()}
                 />
-              </View>
-            </>
-          ) : (
-            <>
-              {notice !== undefined && (
-                <View style={styles.errorBanner}>
-                  <Text style={styles.errorText}>
-                    {t(
-                      props.language,
-                      notice === "blockGone" ? "plans.blockGoneKept" : "plans.changedOnDiskKept",
-                    )}
-                  </Text>
-                </View>
               )}
-              <TextInput
-                multiline
-                value={source}
-                onChangeText={setSource}
-                style={styles.editInput}
-              />
-              <View style={styles.actions}>
-                <Action label={t(props.language, "common.cancel")} onPress={props.onClose} />
-                {notice !== "blockGone" && (
-                  <Action
-                    primary
-                    label={t(props.language, "plans.save")}
-                    onPress={() => void save()}
-                  />
-                )}
-              </View>
-            </>
-          )}
-        </View>
+            </View>
+          </>
+        )}
       </View>
-    </Modal>
+    </Sheet>
   );
 }
 
@@ -164,21 +154,7 @@ function Action(props: { label: string; onPress(): void; primary?: boolean }) {
 }
 
 const styles = StyleSheet.create({
-  backdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.55)", justifyContent: "flex-end" },
-  sheet: {
-    backgroundColor: theme.colors.surface,
-    borderTopStartRadius: theme.radius.lg,
-    borderTopEndRadius: theme.radius.lg,
-    padding: theme.spacing.md,
-    gap: theme.spacing.sm,
-  },
-  grabber: {
-    width: 42,
-    height: 4,
-    alignSelf: "center",
-    borderRadius: 2,
-    backgroundColor: theme.colors.textFaint,
-  },
+  body: { gap: theme.spacing.sm },
   segmented: {
     flexDirection: "row",
     backgroundColor: theme.colors.ground,

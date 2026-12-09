@@ -1,6 +1,6 @@
 # The routes
 
-Five, along the top. Only one is visible at a time, and the Workspace's hosted
+Six, along the top: Dashboard, People, Changes, Session, Workspace and Settings. Only one is visible at a time, and the Workspace's hosted
 pages are native views floating over the window — which is why leaving that
 route explicitly hides them rather than merely covering them up.
 
@@ -53,6 +53,27 @@ What every agent is doing, and what the machine is doing.
 - **Sessions** carries a row of small bars in its header: sessions started on
   each of the last 14 days, hover for the day and count.
 - **Conversation** and **History** — what has been said, and to whom.
+
+## People
+
+Everyone you collaborate with, in one place: a contact list with presence, a
+chat thread per person or group (files, calls, edits and agent messages appear
+in the thread), and a profile with roles per project and **Remove**, **Block**
+and **Unblock**. The thread header also has **Ask agent**, **Propose edit** and
+**Share view** (a read-only view of one of your sessions or terminals, with a Stop
+pill while it runs); what you sent a contact's agent, and its reply, appear in the
+thread as system cards. **Add person** creates an invite link or accepts one (the pasted link is checked
+as you paste, then **Ask to connect** sends the request). Requests waiting for
+your approval live in the **Inbox**; People has a footer link to it, and a paired
+phone handles them in its own Inbox. See
+**[Collaboration](collaboration.md)**.
+
+The top bar has a presence stack of who is online, the **Inbox** bell next to
+History (⌘⇧A, Ctrl+Shift+A elsewhere, from anywhere except while a web page tab
+has the keyboard) and your avatar. The avatar menu holds your status (Available
+or Do Not Disturb), copying your device key, Add person, Collaboration
+settings, View on GitHub and Sign out. Machine metrics are in a status bar at
+the bottom of the window.
 
 ## Changes
 
@@ -111,8 +132,9 @@ that the terminal itself cannot show.
 ## Workspace
 
 A browser with tabs, per project — and the tabs are not only web pages. See
-**[Workspace tabs](workspace-tabs.md)**. The chevron beside the button also opens
-the **Office**, a floor plan of every tab and agent.
+**[Workspace tabs](workspace-tabs.md)**. The **Room** tab is the project's
+partyline room; the Editor tab has a live-session strip above it. The chevron
+beside the button also opens the **Office**, a floor plan of every tab and agent.
 
 ## Settings
 
@@ -127,6 +149,10 @@ Most changes apply at once. The brain, voice, Whisper and terminal services
 are built at startup, so after changing one of those a **Restart Jarvis**
 button stays until you restart — restarting is left to you, because it ends
 running sessions.
+
+**Collaboration** is deliberately short: your GitHub identity and device key,
+how people reach you (your relay), Do Not Disturb and the blocked list. Rooms, chat, calls
+and live sessions moved to People and Workspace.
 
 Path fields have a **Browse…** button that opens the system's folder or
 file picker; a path can still be typed or pasted.

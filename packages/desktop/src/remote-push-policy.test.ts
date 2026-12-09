@@ -5,6 +5,7 @@ import { createDockerFollowers } from "./docker-followers.js";
 import {
   REMOTE_PUSH_POLICY,
   remoteKeyAuthorizer,
+  remotePushPayload,
   remotePushPolicies,
   type StreamOwners,
 } from "./remote-push-policy.js";
@@ -14,9 +15,17 @@ const DESKTOP_ONLY = new Set([
   "voice:hotkeys",
   "workspace:devtoolsDockChosen",
   "workspace:devtoolsClosed",
+  "workspace:hostKey",
   "workspace:tabRename",
   "workspace:tabPlans",
   "remote:update",
+  "collab:relay",
+  "collab:github",
+  "collab:alert",
+  "chat:openTarget",
+  "call:notificationAction",
+  "call:captionModel",
+  "window:appFocus",
   "update:state",
   "machine:state",
   "office:changed",
@@ -24,6 +33,7 @@ const DESKTOP_ONLY = new Set([
   "popout:handover",
   "popout:focusPane",
   "screenshot:result",
+  // status:update is forwarded to a phone (latest-only), so it is not listed here.
 ]);
 
 describe("REMOTE_PUSH_POLICY", () => {
@@ -43,6 +53,42 @@ describe("REMOTE_PUSH_POLICY", () => {
     for (const channel of DESKTOP_ONLY) {
       expect(policies.has(channel)).toBe(false);
     }
+  });
+
+  it("forwards status:update to a phone as latest-only", () => {
+    expect(REMOTE_PUSH_POLICY["status:update"]).toEqual({ kind: "latest" });
+  });
+
+  it("forwards work:update to a phone as latest-only", () => {
+    expect(REMOTE_PUSH_POLICY["work:update"]).toEqual({ kind: "latest" });
+    expect(remotePushPolicies().has("work:update")).toBe(true);
+    expect(REMOTE_PUSH_POLICY["work:viewingUpdate"]).toEqual({ kind: "latest" });
+    expect(remotePushPolicies().has("work:viewingUpdate")).toBe(true);
+  });
+
+  it("forwards call:event to a phone, reliably (ring, SDP and ICE must all arrive)", () => {
+    expect(REMOTE_PUSH_POLICY["call:event"]).toEqual({ kind: "reliable" });
+    expect(remotePushPolicies().has("call:event")).toBe(true);
+  });
+
+  it("forwards chat:update to a phone, reliably", () => {
+    expect(REMOTE_PUSH_POLICY["chat:update"]).toEqual({ kind: "reliable" });
+    expect(remotePushPolicies().has("chat:update")).toBe(true);
+  });
+
+  it("forwards rooms:update to a phone, reliably", () => {
+    expect(REMOTE_PUSH_POLICY["rooms:update"]).toEqual({ kind: "reliable" });
+    expect(remotePushPolicies().has("rooms:update")).toBe(true);
+  });
+
+  it("forwards coedit:update to a phone as the latest snapshot", () => {
+    expect(REMOTE_PUSH_POLICY["coedit:update"]).toEqual({ kind: "latest" });
+    expect(remotePushPolicies().has("coedit:update")).toBe(true);
+  });
+
+  it("forwards collab:update to a phone, reliably", () => {
+    expect(REMOTE_PUSH_POLICY["collab:update"]).toEqual({ kind: "reliable" });
+    expect(remotePushPolicies().has("collab:update")).toBe(true);
   });
 
   it("remotePushPolicies() includes every non-desktop-only channel, unchanged", () => {
@@ -247,5 +293,24 @@ describe("remoteKeyAuthorizer", () => {
 
     expect(authorize("docker:log", "remote-1", DEVICE)).toBe(false);
     expect(authorize("docker:log", "remote-1", OTHER_DEVICE)).toBe(true);
+  });
+});
+
+describe("remotePushPayload", () => {
+  it("strips the sign-in code from a collab status push", () => {
+    expect(
+      remotePushPayload("collab:update", {
+        state: "signing-in",
+        userCode: "ABCD-1234",
+        verificationUri: "https://x/y",
+      }),
+    ).toEqual({ state: "signing-in" });
+  });
+  it("passes everything else through", () => {
+    const p = { requests: [] };
+    expect(remotePushPayload("collab:update", p)).toBe(p);
+    expect(remotePushPayload("sessions:update", { state: "signing-in" })).toEqual({
+      state: "signing-in",
+    });
   });
 });

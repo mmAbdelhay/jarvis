@@ -1,5 +1,6 @@
 import type { RemoteStatus } from "@jarvis/remote";
 import type { DevToolsDock } from "./browser-host.js";
+import type { HostKey } from "./hosted-keys.js";
 import type { IpcChannels, RendererApi } from "./ipc.js";
 import type { AwakeStatus } from "./keep-awake.js";
 import type { MachineViewState } from "./machine-views.js";
@@ -27,7 +28,7 @@ import type { UpdateState } from "./updater.js";
  * the interval wiring deserve real adapter types too.
  */
 export type PushChannels = IpcChannels & {
-  "setup:output": string;
+  "setup:output": { id: string; chunk: string };
   "docker:log": { tabId: string; chunk: string };
   "workspace:devtoolsDockChosen": DevToolsDock;
   "workspace:devtoolsClosed": string;
@@ -35,6 +36,9 @@ export type PushChannels = IpcChannels & {
   // 2): the renderer owns the inline rename input, so main only names which
   // chip should start it.
   "workspace:tabRename": string;
+  // A key a focused native view swallowed (Cmd+Shift+A, a ringing call's accept/decline); the
+  // renderer replays it as a keydown so the existing chord handlers see it.
+  "workspace:hostKey": HostKey;
   // Task 8: main pushes this after the tab menu's own Plans item is
   // clicked — the renderer owns every tab's plan panel, so main only names
   // which tab's panel should toggle (the same division of labour
@@ -109,12 +113,16 @@ export type InvokeChannel = (typeof INVOKE_CHANNELS)[InvokeKey];
 export const INVOKE_CHANNELS = {
   checkPrerequisites: "setup:check",
   installPrerequisite: "setup:install",
+  // The welcome screen's project finder: reads this machine's home folder (projects-scan.ts).
+  scanProjects: "projects:scan",
   send: "input:send",
   // Read-only recovery for a phone that missed a turn:new push while
   // disconnected (M8 ruling 10). Not called by the renderer — it already
   // gets turn:new live — kept here so the channel exists to be reached at
   // all.
   listTurns: "turns:list",
+  // I2: the desktop's confirm button for a brain action awaiting the person's yes.
+  brainConfirm: "brain:confirm",
   startVoice: "voice:start",
   stopVoice: "voice:stop",
   getHistory: "history:list",
@@ -162,6 +170,7 @@ export const INVOKE_CHANNELS = {
   closeTab: "workspace:close",
   activateTab: "workspace:activate",
   renameTab: "workspace:rename",
+  setTabUi: "workspace:ui",
   moveTab: "workspace:move",
   navigateTab: "workspace:navigate",
   tabBack: "workspace:back",
@@ -240,6 +249,7 @@ export const INVOKE_CHANNELS = {
   // laptop can decide whether to push — never the command itself.
   reportCommandFinished: "terminal:commandFinished",
   openDockerTab: "docker:open",
+  openRoomTab: "room:open",
   dockerNames: "docker:names",
   dockerView: "docker:view",
   dockerContainers: "docker:containers",
@@ -385,6 +395,150 @@ export const INVOKE_CHANNELS = {
   // Desktop-only (Phase 1): opens the browser client in the system
   // browser. Takes no URL — main builds it from the bridge's own status.
   openWebClient: "remote:openWebClient",
+  // Collaboration (C0a): GitHub sign-in, invites and contacts. All
+  // desktop-only — identity and consent live on the laptop (remote-policy.ts).
+  collabStatus: "collab:status",
+  collabSignIn: "collab:signIn",
+  collabCancelSignIn: "collab:cancelSignIn",
+  collabSignOut: "collab:signOut",
+  collabMyAvatar: "collab:myAvatar",
+  collabAvatarFor: "collab:avatarFor",
+  collabCreateInvite: "collab:createInvite",
+  collabPreviewInvite: "collab:previewInvite",
+  collabAcceptInvite: "collab:acceptInvite",
+  collabContacts: "collab:contacts",
+  collabSetRole: "collab:setRole",
+  collabProjects: "collab:projects",
+  collabRemoveContact: "collab:removeContact",
+  collabBlock: "collab:block",
+  collabUnblock: "collab:unblock",
+  // C0b: contact requests and presence (desktop-only until the phone parity task).
+  collabRequests: "collab:requests",
+  collabApprove: "collab:approve",
+  collabDecline: "collab:decline",
+  collabPresence: "collab:presence",
+  // Beta 2: Settings → Collaboration (connection method, Cloudflare relay, GitHub app, guard).
+  // All desktop-only: they change how this laptop is reached and carry the Cloudflare key.
+  collabNetwork: "collab:network",
+  collabSetNetwork: "collab:setNetwork",
+  collabCloudflareSetup: "collab:cloudflareSetup",
+  collabCloudflareChoose: "collab:cloudflareChoose",
+  collabCloudflareRetest: "collab:cloudflareRetest",
+  collabCloudflareRemove: "collab:cloudflareRemove",
+  collabTestRelay: "collab:testRelay",
+  collabSetClientId: "collab:setClientId",
+  collabSetGuard: "collab:setGuard",
+  // Beta 2: "Let people find me on GitHub" and Add person → From GitHub. All desktop-only: they
+  // publish a card on the owner's GitHub account and carry the gist-scope device-flow code.
+  collabDiscovery: "collab:discovery",
+  collabSetDiscoverable: "collab:setDiscoverable",
+  collabDiscoveryAllow: "collab:discoveryAllow",
+  collabDiscoveryCancel: "collab:discoveryCancel",
+  collabDiscoveryUpdate: "collab:discoveryUpdate",
+  collabGithubPeople: "collab:githubPeople",
+  collabGithubConnect: "collab:githubConnect",
+  // A1 Task 6: rooms. List and messages are phone-visible reads; join and leave are desktop-only.
+  roomsList: "rooms:list",
+  roomsJoin: "rooms:join",
+  roomsLeave: "rooms:leave",
+  roomsMessages: "rooms:messages",
+  // B4 Task 5: live co-editing. Status and end are phone-visible; the rest are desktop-only.
+  coeditStatus: "coedit:status",
+  coeditStart: "coedit:start",
+  coeditInvite: "coedit:invite",
+  coeditKick: "coedit:kick",
+  coeditEnd: "coedit:end",
+  coeditJoin: "coedit:join",
+  coeditLeave: "coedit:leave",
+  coeditOpen: "coedit:open",
+  // B3: working together. Cards and approvals reach a phone; sending stays on the laptop.
+  workCards: "work:cards",
+  workApprove: "work:approve",
+  workReject: "work:reject",
+  workSendReply: "work:sendReply",
+  workRefreshReply: "work:refreshReply",
+  workSendMessage: "work:sendMessage",
+  workRequest: "work:request",
+  workProposeEdit: "work:proposeEdit",
+  workShareStart: "work:shareStart",
+  workShareStop: "work:shareStop",
+  workViewing: "work:viewing",
+  workBody: "work:body",
+  // B2: calls. Signaling only (media is peer to peer); every one is phone-legal, except that
+  // dispatch refuses a phone's call:start to more than one person.
+  callStart: "call:start",
+  callAccept: "call:accept",
+  callDecline: "call:decline",
+  callHangup: "call:hangup",
+  callSignal: "call:signal",
+  callState: "call:state",
+  callHandoff: "call:handoff",
+  callHandoffDone: "call:handoffDone",
+  callMoveRequest: "call:moveRequest",
+  callStatus: "call:status",
+  callSetDnd: "call:setDnd",
+  callTranslate: "call:translate",
+  // Beta 2: presence statuses (collab-status.ts). Desktop-only: my status, its message and the
+  // automatic reply are set on the laptop; status:activity is the app's idle report (main.ts).
+  statusGet: "status:get",
+  statusSet: "status:set",
+  statusActivity: "status:activity",
+  // The Electron host's half (call-media.ts): arming the camera/microphone
+  // from a click, and the screen-share picker. Desktop-only.
+  callArmMedia: "call:armMedia",
+  callScreenSources: "call:screenSources",
+  callPickScreen: "call:pickScreen",
+  // Beta 2 captions: the speech model's download (whisper-model.ts) and translating one final
+  // caption through the user's own Claude (call-translate.ts). Desktop-only.
+  callCaptionModelStatus: "call:captionModelStatus",
+  callCaptionModelDownload: "call:captionModelDownload",
+  callCaptionModelCancel: "call:captionModelCancel",
+  callCaptionModelDelete: "call:captionModelDelete",
+  callTranslateCaption: "call:translateCaption",
+  // B1: people chat and file transfer. createGroup and filesOffer are desktop-only (remote-policy).
+  chatList: "chat:list",
+  chatMessages: "chat:messages",
+  chatSend: "chat:send",
+  chatSendToAgent: "chat:sendToAgent",
+  chatMarkRead: "chat:markRead",
+  chatCreateGroup: "chat:createGroup",
+  // Beta 2: Slack-style chat. Desktop-only for now (remote-policy); phones keep plain text.
+  chatReact: "chat:react",
+  chatEdit: "chat:edit",
+  chatDelete: "chat:delete",
+  chatPin: "chat:pin",
+  chatTyping: "chat:typing",
+  chatMarkUnread: "chat:markUnread",
+  chatSchedule: "chat:schedule",
+  chatScheduled: "chat:scheduled",
+  chatCancelScheduled: "chat:cancelScheduled",
+  chatGifStatus: "chat:gifStatus",
+  chatGifSearch: "chat:gifSearch",
+  chatGifMedia: "chat:gifMedia",
+  collabSetGiphyKey: "collab:setGiphyKey",
+  chatPrefs: "chat:prefs",
+  chatSetPrefs: "chat:setPrefs",
+  chatOfflineCall: "chat:offlineCall",
+  inboxDismissedCalls: "inbox:dismissedCalls",
+  inboxDismissCall: "inbox:dismissCall",
+  // A contact's GitHub photo for a paired phone, served from this laptop's cache (phone-photo.ts).
+  collabPhoto: "collab:photo",
+  collabNotifyOnline: "collab:notifyOnline",
+  chatViewing: "chat:viewing",
+  collabTestNotification: "collab:testNotification",
+  filesOfferClip: "files:offerClip",
+  chatArmClip: "chat:armClip",
+  filesMedia: "files:media",
+  filesOfferUpload: "files:offerUpload",
+  filesPick: "files:pick",
+  filesOffer: "files:offer",
+  filesAccept: "files:accept",
+  filesDecline: "files:decline",
+  filesList: "files:list",
+  // A2: create is desktop-only; post and the task board are phone-visible too (R-A2-2).
+  roomsCreate: "rooms:create",
+  roomsPost: "rooms:post",
+  roomsTasks: "rooms:tasks",
 } as const satisfies Record<InvokeKey, string>;
 
 /** Method → channel, for every push. */
@@ -411,6 +565,23 @@ export const PUSH_CHANNELS = {
   onDockerLog: "docker:log",
   onRemoteStatus: "remote:update",
   onTabRename: "workspace:tabRename",
+  onHostKey: "workspace:hostKey",
+  onCollab: "collab:update",
+  onCollabRelay: "collab:relay",
+  onCollabGithub: "collab:github",
+  onRooms: "rooms:update",
+  onCoedit: "coedit:update",
+  onWork: "work:update",
+  onWorkViewing: "work:viewingUpdate",
+  onCall: "call:event",
+  onCallCaptionModel: "call:captionModel",
+  onStatus: "status:update",
+  onChat: "chat:update",
+  onChatTyping: "chat:typingUpdate",
+  onCollabAlert: "collab:alert",
+  onChatOpen: "chat:openTarget",
+  onCallNotificationAction: "call:notificationAction",
+  onAppFocus: "window:appFocus",
   onPlansChanged: "plans:changed",
   onReviewsChanged: "reviews:changed",
   onAwakeChanged: "awake:changed",

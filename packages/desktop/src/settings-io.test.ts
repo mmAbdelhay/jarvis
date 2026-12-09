@@ -105,6 +105,7 @@ const fullDraft: JarvisConfig = {
     idleDisableMinutes: 30,
   },
   daemon: { enabled: true },
+  collab: { githubClientId: "Iv1.test", rendezvousUrl: "wss://rdv.example.com/v1/mailbox" },
   reviews: {
     enabled: true,
     intervalSeconds: 120,
@@ -152,6 +153,7 @@ const FILE_KEYS: Record<keyof JarvisConfig, readonly string[] | null> = {
   sessions: ["sessions"],
   remote: ["remote"],
   daemon: ["daemon"],
+  collab: ["collab"],
   reviews: ["reviews"],
   awake: ["awake"],
   // Computed by parseConfig from the config directory, never a source of
@@ -192,6 +194,7 @@ describe("toRawConfig covers every section", () => {
     expect(reparsed.remote).toEqual(fullDraft.remote);
     expect(reparsed.prayer).toEqual(fullDraft.prayer);
     expect(reparsed.daemon).toEqual(fullDraft.daemon);
+    expect(reparsed.collab).toEqual(fullDraft.collab);
     expect(reparsed.reviews).toEqual(fullDraft.reviews);
     expect(reparsed.awake).toEqual(fullDraft.awake);
   });
@@ -366,6 +369,62 @@ describe("writeSettingsFile", () => {
 
     await writeSettingsFile(path, { ...draft, daemon: { enabled: true } });
     expect(parse(await readFile(path, "utf8"))).not.toHaveProperty("daemon");
+  });
+
+  // Settings → Collaboration's alone: a draft read before relay setup must not put the old
+  // relay back, nor drop the section setup wrote.
+  describe("collab", () => {
+    it("keeps the file's collab section, whatever a draft says", async () => {
+      const dir = await tempDir();
+      const path = join(dir, "jarvis.yaml");
+      await writeFile(
+        path,
+        "placeholder: true\ncollab:\n  network: cloudflare\n  relayUrl: wss://jarvis-relay.a.workers.dev/v1/mailbox\n",
+      );
+      await writeSettingsFile(path, {
+        ...draft,
+        collab: { rendezvousUrl: "wss://old.example.com/v1/mailbox" },
+      });
+      expect(parse(await readFile(path, "utf8")).collab).toEqual({
+        network: "cloudflare",
+        relayUrl: "wss://jarvis-relay.a.workers.dev/v1/mailbox",
+      });
+      const { collab: _dropped, ...withoutCollab } = draft;
+      await writeSettingsFile(path, withoutCollab as JarvisConfig);
+      expect(parse(await readFile(path, "utf8")).collab.network).toBe("cloudflare");
+    });
+
+    it("writes no collab section from a draft when the file has none", async () => {
+      const dir = await tempDir();
+      const path = join(dir, "jarvis.yaml");
+      await writeFile(path, "placeholder: true");
+      await writeSettingsFile(path, { ...draft, collab: { githubClientId: "Iv1.x" } });
+      expect(parse(await readFile(path, "utf8"))).not.toHaveProperty("collab");
+    });
+
+    it("no file, or one that doesn't parse: the draft's collab is written, not dropped", async () => {
+      const dir = await tempDir();
+      const path = join(dir, "jarvis.yaml");
+      await writeSettingsFile(path, { ...draft, collab: { githubClientId: "Iv1.x" } });
+      expect(parse(await readFile(path, "utf8")).collab).toEqual({ githubClientId: "Iv1.x" });
+
+      const broken = join(dir, "broken.yaml");
+      await writeFile(broken, "collab: [unclosed\n  : :");
+      await writeSettingsFile(broken, { ...draft, collab: { network: "tailscale" } });
+      expect(parse(await readFile(broken, "utf8")).collab).toEqual({ network: "tailscale" });
+    });
+
+    it("an updater write (writesCollab) sets it", async () => {
+      const dir = await tempDir();
+      const path = join(dir, "jarvis.yaml");
+      await writeFile(path, "placeholder: true");
+      await writeSettingsFile(
+        path,
+        { ...draft, collab: { network: "tailscale" } },
+        { writesCollab: true },
+      );
+      expect(parse(await readFile(path, "utf8")).collab).toEqual({ network: "tailscale" });
+    });
   });
 
   // The Tailscale access switch's alone (tailnet-switch.ts): a Settings draft

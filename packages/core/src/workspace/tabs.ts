@@ -36,7 +36,10 @@ export class TabStore {
     return tab === undefined ? undefined : { ...tab };
   }
 
-  open(project: string, url: string, kind: TabKind = "web"): WorkspaceTab {
+  /** `initial` is applied before the first emit, so a listener never sees
+   *  the tab in its default state (a restored tab arrives suspended; a
+   *  listener that saw it live for one frame would build a page for it). */
+  open(project: string, url: string, kind: TabKind = "web", initial?: TabPatch): WorkspaceTab {
     const tab: WorkspaceTab = {
       id: this.#nextId(),
       project,
@@ -50,6 +53,7 @@ export class TabStore {
       hasPlayingVideo: false,
       pageFullscreen: false,
       suspended: false,
+      ...initial,
     };
     this.#tabs.push(tab);
     this.#activity.push(tab.id);

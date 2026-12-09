@@ -37,8 +37,10 @@ describe("design tokens", () => {
     // office-view.ts writes --office-inv (one over the zoom, so signs keep a
     // constant screen size) and each employee's --ow-shirt/skin/hair.
     // code.ts writes --ac-mk on each reply list (its marker column's width).
+    // agent-chat.ts writes --ac-term-top on a pane (where its Term panel starts).
     const setAtRuntime = new Set([
       "--ac-mk",
+      "--ac-term-top",
       "--tab-color",
       "--terminal-font-size",
       "--office-inv",
@@ -196,5 +198,17 @@ describe("renderer buttons", () => {
       .some((className) => /background/.test(declarationsFor(className)));
 
     expect(styled).toBe(true);
+  });
+
+  it("themes scrollbars on Linux and Windows (no buttons, transparent track), not on macOS", () => {
+    expect(css).toMatch(
+      /body:not\(\.platform-darwin\) ::-webkit-scrollbar \{[^}]*var\(--scrollbar-size\)/,
+    );
+    expect(css).toMatch(/::-webkit-scrollbar-button \{ display: none/);
+    expect(css).toMatch(/::-webkit-scrollbar-track[^{]*\{ background: transparent/);
+    expect(css).toMatch(/::-webkit-scrollbar-thumb \{ background: var\(--scrollbar-thumb\)/);
+    expect(css).toMatch(
+      /::-webkit-scrollbar-thumb:hover \{ background-color: var\(--scrollbar-thumb-hover\)/,
+    );
   });
 });

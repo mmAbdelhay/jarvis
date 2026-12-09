@@ -11,6 +11,7 @@ export type MobileWorkspaceTabKind =
   | "api"
   | "cluster"
   | "docker"
+  | "room"
   | "chat";
 
 export type MobileWorkspaceTab = {

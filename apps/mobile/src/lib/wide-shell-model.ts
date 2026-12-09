@@ -10,6 +10,7 @@ import type { IconName } from "./icon-paths";
 
 export type WideNavKey =
   | "dashboard"
+  | "people"
   | "sessions"
   | "workspace"
   | "changes"
@@ -21,6 +22,7 @@ export type WideNavItem = { key: WideNavKey; label: string; href: string; icon: 
 
 const NAV_ORDER: readonly WideNavKey[] = [
   "dashboard",
+  "people",
   "sessions",
   "workspace",
   "changes",
@@ -33,6 +35,7 @@ const NAV_ORDER: readonly WideNavKey[] = [
  *  sidebar (the mockup's items are text only). */
 const NAV_ICONS: Record<WideNavKey, IconName> = {
   dashboard: "home",
+  people: "people",
   sessions: "sessions",
   workspace: "workspace",
   changes: "changes",
@@ -55,6 +58,13 @@ export function wideNavItems(language: Language): WideNavItem[] {
 // Detail routes belong to the section they are opened from.
 const SECTION_OF: Record<string, WideNavKey> = {
   dashboard: "dashboard",
+  people: "people",
+  chat: "people",
+  inbox: "people",
+  rooms: "people",
+  call: "people",
+  collab: "people",
+  work: "people",
   history: "history",
   transcript: "history",
   sessions: "sessions",

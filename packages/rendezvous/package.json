@@ -1,0 +1,32 @@
+{
+  "name": "@jarvis/rendezvous",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -b",
+    "bundle": "node scripts/bundle.mjs"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./node": {
+      "types": "./dist/node.d.ts",
+      "import": "./dist/node.js"
+    }
+  },
+  "dependencies": {
+    "@jarvis/wire": "workspace:*",
+    "ws": "8.21.3"
+  },
+  "devDependencies": {
+    "@jarvis/platform": "workspace:*",
+    "@types/node": "^22.10.2",
+    "@types/ws": "8.18.1",
+    "esbuild": "0.28.1"
+  }
+}

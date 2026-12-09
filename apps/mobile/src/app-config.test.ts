@@ -47,6 +47,10 @@ describe("app.config.ts", () => {
     expect(config.android?.permissions).toContain("CAMERA");
   });
 
+  test("android.permissions includes VIBRATE for the chat's haptics", () => {
+    expect(config.android?.permissions).toContain("VIBRATE");
+  });
+
   test("android.permissions lets the phone updater open the installer", () => {
     expect(config.android?.permissions).toContain("REQUEST_INSTALL_PACKAGES");
   });
@@ -166,6 +170,43 @@ describe("app.config.ts: web target (Task 12)", () => {
   });
 });
 
+// B2 Task 3: react-native-webrtc (calls). Its config plugin writes
+// NSCameraUsageDescription/NSMicrophoneUsageDescription from its own options,
+// overriding whatever ran before it — so both options must be the exact same
+// bilingual text the app already uses, and that text must now cover calls.
+describe("app.config.ts: calls (B2 Task 3)", () => {
+  test("a react-native-webrtc plugin entry carries the app's own camera and microphone text", () => {
+    const entry = findPlugin("@config-plugins/react-native-webrtc");
+    expect(entry).toBeDefined();
+    expect(entry?.[1].cameraPermission).toBe(config.ios?.infoPlist?.NSCameraUsageDescription);
+    expect(entry?.[1].microphonePermission).toBe(
+      findPlugin("expo-audio")?.[1].microphonePermission,
+    );
+  });
+
+  test("the camera and microphone text mention calls in both languages", () => {
+    for (const text of [
+      config.ios?.infoPlist?.NSCameraUsageDescription as string,
+      findPlugin("expo-audio")?.[1].microphonePermission as string,
+    ]) {
+      expect(text).toMatch(/call/i);
+      expect(text).toContain("مكالم");
+    }
+  });
+
+  // Fix round 1 (I2): Android screen share needs the media-projection service.
+  test("the Android screen-share plugin is listed, after react-native-webrtc's", () => {
+    const names = (config.plugins ?? []).map((p) => (Array.isArray(p) ? p[0] : p));
+    const own = names.indexOf("./plugins/android-screen-share.cjs");
+    expect(own).toBeGreaterThan(names.indexOf("@config-plugins/react-native-webrtc"));
+  });
+
+  // The plugin also asks for "draw over other apps", which calls never use.
+  test("SYSTEM_ALERT_WINDOW is blocked", () => {
+    expect(config.android?.blockedPermissions).toContain("android.permission.SYSTEM_ALERT_WINDOW");
+  });
+});
+
 describe("app.config.ts: release version", () => {
   test("Expo loads release config without Node TypeScript stripping", () => {
     const result = spawnSync(
@@ -192,5 +233,59 @@ describe("app.config.ts: release version", () => {
     const { version, versionCode } = appVersion(desktopText);
     expect(config.version).toBe(version);
     expect(config.android?.versionCode).toBe(versionCode);
+  });
+});
+
+describe("connected mode (notifications without Firebase)", () => {
+  test("android.permissions carries the typed foreground service, notifications and full-screen calls", () => {
+    for (const permission of [
+      "FOREGROUND_SERVICE",
+      "FOREGROUND_SERVICE_REMOTE_MESSAGING",
+      "POST_NOTIFICATIONS",
+      "USE_FULL_SCREEN_INTENT",
+    ]) {
+      expect(config.android?.permissions).toContain(permission);
+    }
+  });
+
+  test("the module's own manifest declares the service with the remoteMessaging type", () => {
+    const manifest = readFileSync(
+      fileURLToPath(
+        new URL(
+          "../modules/jarvis-connected/android/src/main/AndroidManifest.xml",
+          import.meta.url,
+        ),
+      ),
+      "utf8",
+    );
+    expect(manifest).toMatch(
+      /ConnectedService"[^>]*android:foregroundServiceType="remoteMessaging"/s,
+    );
+    expect(manifest).toContain("android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING");
+    expect(manifest).toContain("android.permission.USE_FULL_SCREEN_INTENT");
+    // Never exported: only this app starts it.
+    expect(manifest).toMatch(/ConnectedService"[^>]*android:exported="false"/s);
+    expect(manifest).toMatch(/CallActionReceiver"[^>]*android:exported="false"/s);
+    // A dataSync service would be cut off after six hours on Android 15.
+    expect(manifest).not.toMatch(/foregroundServiceType="[^"]*dataSync/);
+  });
+
+  test("the native service passes the same type on Android 14", () => {
+    const source = readFileSync(
+      fileURLToPath(
+        new URL(
+          "../modules/jarvis-connected/android/src/main/java/expo/modules/jarvisconnected/ConnectedService.kt",
+          import.meta.url,
+        ),
+      ),
+      "utf8",
+    );
+    expect(source).toContain("FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING");
+    expect(source).toContain("START_NOT_STICKY");
+  });
+
+  test("google-services.json is read only when the file exists", () => {
+    const hasFile = existsSync(fileURLToPath(new URL("../google-services.json", import.meta.url)));
+    expect(config.android?.googleServicesFile !== undefined).toBe(hasFile);
   });
 });

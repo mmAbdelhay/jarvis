@@ -1,7 +1,9 @@
 import { attachFromRenderer } from "./agent-attach-ipc.js";
 import { spawn } from "node:child_process";
+import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { homedir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
+import { scanProjects } from "./projects-scan.js";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   BrowserWindow,
@@ -9,13 +11,16 @@ import {
   Notification,
   app,
   components,
+  desktopCapturer,
   dialog,
   globalShortcut,
   ipcMain,
+  powerMonitor,
   powerSaveBlocker,
   screen,
   session,
   shell as electronShell,
+  systemPreferences,
 } from "electron";
 import type { Session } from "electron";
 import { appMenuTemplate } from "./app-menu.js";
@@ -23,6 +28,12 @@ import { windowChrome } from "./window-chrome.js";
 import { rendererSink } from "./broadcast.js";
 import { INVOKE_CHANNELS, preloadChannelArgs, type PushChannels } from "./channels.js";
 import { createCore } from "./core/compose.js";
+import {
+  mergeDisableFeatures,
+  mergeEnableFeatures,
+  PIPEWIRE_CAPTURER_FEATURE,
+  WEBRTC_MDNS_FEATURE,
+} from "./chromium-features.js";
 import { inProcessCoreClient, type CoreChannel, type CoreClient } from "./core/core-client.js";
 import type { SocketCoreClient } from "./core/socket-core-client.js";
 import { switchableCoreClient } from "./core/switchable-core-client.js";
@@ -39,8 +50,16 @@ import {
 import { nodeDaemonModeDeps } from "./daemon/mode-node.js";
 import { answerDbGateChallenge } from "./dbgate-login.js";
 import { ELECTRON_BOUND_CHANNELS, registerDesktopOnly } from "./desktop-only.js";
+import { createFileHandles, rendererArgs } from "./file-handles.js";
+import { coeditExtensionPath, partylineBundlePath, relayWorkerPath } from "./partyline-bundle.js";
 import { createPowerBlocker } from "./keep-awake.js";
 import { createElectronScreenshots } from "./electron-screenshot.js";
+import {
+  avatarTestOrigin,
+  avatarUrlForLogin,
+  createAvatarCache,
+  photoAllowed,
+} from "./collab-avatar.js";
 import {
   countRunning,
   createUpdater,
@@ -58,7 +77,11 @@ import { PROTOCOL_VERSION } from "@jarvis/wire";
 import { ViewReconciler } from "./view-reconciler.js";
 import { cacheFavicon as fetchFavicon } from "./favicon-fetch.js";
 import { isAllowedNavigation } from "./navigation.js";
-import { decidePermission } from "./permissions.js";
+import { decidePermission, decidePermissionCheck } from "./permissions.js";
+import { createAppFocusWatch } from "./app-focus.js";
+import { createCallMedia } from "./call-media.js";
+import { createCaptionsHost } from "./call-captions-host.js";
+import { createCallWindowSet, decideWindowOpen, prepareCallWindow } from "./call-windows.js";
 import { PRIMARY_HOTKEYS, registerVoiceHotkeys } from "./hotkeys.js";
 import { errorMessage, isWayland, MESSAGES, PRIMARY_LANGUAGE } from "./messages.js";
 import { daemonScriptPath } from "./daemon/script-path.js";
@@ -66,6 +89,8 @@ import { launchDaemonFromApp } from "./daemon/app-launcher.js";
 import { appImageOf } from "./daemon/service-linux.js";
 import { claimSingleInstance } from "./single-instance.js";
 import { openBridgeWebUrl } from "./open-external-guard.js";
+import { createDesktopAlerts } from "./desktop-alerts.js";
+import type { CollabAlert } from "./collab-alert-types.js";
 import type { RemoteStatus } from "@jarvis/remote";
 
 /**
@@ -105,12 +130,31 @@ if (launchingDaemon) {
   });
 }
 
+// Calls across a tailnet need Chromium's real host candidates: with mDNS hiding on, a peer on
+// another machine gets a `.local` name it cannot resolve. Merged with any existing value.
+app.commandLine.appendSwitch(
+  "disable-features",
+  mergeDisableFeatures(app.commandLine.getSwitchValue("disable-features"), WEBRTC_MDNS_FEATURE),
+);
+// Screen sharing under Wayland (the Linux AppImage) goes through xdg-desktop-portal and PipeWire.
+if (process.platform === "linux") {
+  app.commandLine.appendSwitch(
+    "enable-features",
+    mergeEnableFeatures(
+      app.commandLine.getSwitchValue("enable-features"),
+      PIPEWIRE_CAPTURER_FEATURE,
+    ),
+  );
+}
+
 /** The app's window, once there is one: a second instance brings it forward. */
 let focusAppWindow: () => void = () => {};
 
 // Keep awake (keep-awake.ts): at most one OS stay-awake, for this app's
 // whole life — the core asks for it through DesktopHost.setStayAwake.
 const stayAwake = createPowerBlocker(powerSaveBlocker);
+/** How often the system idle time is reported to the core (presence statuses). */
+const IDLE_REPORT_MS = 30_000;
 app.on("will-quit", () => stayAwake.set(false));
 
 /** One app per user data directory (single-instance.ts, review I1). */
@@ -183,6 +227,8 @@ function createDesktopHost(client: CoreClient) {
     show: false,
     width: 1440,
     height: 900,
+    // Below this the top bar's tiles, even with their labels hidden, no longer fit.
+    minWidth: 720,
     // Linux and Windows draw the menu bar inside the window; macOS never
     // has and ignores this. See appMenuTemplate for what is in it and why
     // it is not simply removed.
@@ -213,21 +259,109 @@ function createDesktopHost(client: CoreClient) {
       // `window.jarvis.send`. These already match Electron 44's implicit
       // defaults; stated explicitly so a future edit that weakens them
       // is visible in review.
+      // Beta 5: a call must ring, and a message sound play, while the window is hidden,
+      // minimised or behind other apps; a throttled background page would hold its audio.
+      backgroundThrottling: false,
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
     },
   });
 
-  window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  // The only window the main renderer may open: a call's pop-out or picture-in-picture, an empty
+  // about:blank under a fixed name that the renderer then draws the live call into (call-windows.ts).
+  const callWindows = createCallWindowSet();
+  window.webContents.setWindowOpenHandler(({ url, frameName }) => {
+    const decision = decideWindowOpen({ url, frameName });
+    if (decision.action === "deny") return { action: "deny" };
+    return {
+      action: "allow",
+      overrideBrowserWindowOptions:
+        decision.overrideBrowserWindowOptions as Electron.BrowserWindowConstructorOptions,
+    };
+  });
+  window.webContents.on("did-create-window", (child, details) => {
+    const decision = decideWindowOpen({ url: details.url, frameName: details.frameName });
+    if (decision.action === "deny") {
+      child.destroy();
+      return;
+    }
+    callWindows.add(child, (cb) => child.on("closed", cb));
+    prepareCallWindow(child, decision.kind);
+    child.on("focus", () => appFocus.poke());
+    child.on("blur", () => appFocus.poke());
+  });
   // Hosted views use persist:project-* partitions and never reach this
   // handler. In the Jarvis session, only geolocation needs caller gating.
+  // B2: a call's camera and microphone only after a click armed exactly
+  // those kinds (call:armMedia), and only the screen picked in Jarvis's own
+  // picker (call:pickScreen). See call-media.ts.
+  const callMedia = createCallMedia({
+    platform: process.platform,
+    // The twin test harness (scripts/twin-test.mjs) runs with Chromium's fake camera and
+    // microphone; it must not raise the OS permission prompt on the developer's screen.
+    askForMediaAccess: (kind) =>
+      process.env["JARVIS_TWIN_FAKE_MEDIA"] === "1"
+        ? Promise.resolve(true)
+        : systemPreferences.askForMediaAccess(kind),
+    getSources: () =>
+      desktopCapturer.getSources({
+        types: ["screen", "window"],
+        thumbnailSize: { width: 320, height: 180 },
+      }),
+    screenAccess: () =>
+      process.platform === "darwin" ? systemPreferences.getMediaAccessStatus("screen") : "granted",
+    callLive: async () => {
+      const s = (await client.invoke("call:status", [])) as {
+        calls?: { phase?: unknown }[];
+      } | null;
+      return Array.isArray(s?.calls) && s.calls.some((c) => c.phase !== "ended");
+    },
+  });
   // Jarvis's own renderers are the main window's and a pop-out's, and
   // nothing else: the check is by webContents id, against the live windows.
-  window.webContents.session.setPermissionRequestHandler((requesting, permission, callback) => {
-    const ours =
-      requesting.id === window.webContents.id || popouts.tabOf(requesting.id) !== undefined;
-    callback(decidePermission(permission, ours));
+  // Call media stays the main window's (its call window is the only caller).
+  // Beta 2: a chat voice message or video clip, recorded from a click on its button
+  // (chat:armClip): the same one-grant, 15-second arm as a call's, with no call needed.
+  const clipMedia = createCallMedia({
+    platform: process.platform,
+    askForMediaAccess: (kind) => systemPreferences.askForMediaAccess(kind),
+    getSources: async () => [],
+    callLive: async () => true,
+  });
+  window.webContents.session.setPermissionRequestHandler(
+    (requesting, permission, callback, details) => {
+      const mediaTypes =
+        permission === "media" ? ((details as { mediaTypes?: string[] }).mediaTypes ?? []) : [];
+      callback(
+        decidePermission(
+          permission,
+          requesting.id === window.webContents.id || popouts.tabOf(requesting.id) !== undefined,
+          requesting.id === window.webContents.id &&
+            permission === "media" &&
+            (callMedia.allowsMedia(mediaTypes) || clipMedia.allowsMedia(mediaTypes)),
+        ),
+      );
+    },
+  );
+  window.webContents.session.setPermissionCheckHandler(
+    (requesting, permission, _origin, details) => {
+      const mediaType = (details as { mediaType?: string }).mediaType ?? "";
+      return decidePermissionCheck(permission, requesting?.id === window.webContents.id, {
+        mediaArmed:
+          permission === "media" &&
+          (callMedia.checkMedia(mediaType) || clipMedia.checkMedia(mediaType)),
+        picking: permission === "display-capture" && callMedia.hasPick(),
+      });
+    },
+  );
+  window.webContents.session.setDisplayMediaRequestHandler((request, callback) => {
+    const source =
+      request.frame?.processId === window.webContents.getProcessId()
+        ? callMedia.takeSource()
+        : undefined;
+    // An empty answer is how getDisplayMedia is refused.
+    callback(source === undefined ? {} : { video: source });
   });
 
   // The Workspace's hosted pages. Each is a native WebContentsView over
@@ -237,6 +371,9 @@ function createDesktopHost(client: CoreClient) {
   const views = new ViewReconciler(
     createElectronViewFactory(window, {
       allowPopups: () => client.hostConfig().allowPopups,
+      platform: process.platform,
+      // toWindow is bound below; a key can only arrive once the window is running.
+      onHostKey: (key) => toWindow("workspace:hostKey", key),
     }),
     client.workspace,
     {
@@ -373,6 +510,27 @@ function createDesktopHost(client: CoreClient) {
   }
   window.on("focus", refocus);
   window.on("blur", refocus);
+  // Picture-in-picture follows the app losing the keyboard (not a hosted page taking it).
+  const appFocus = createAppFocusWatch({
+    anyFocused: () => window.isFocused() || popouts.anyFocused() || callWindows.anyFocused(),
+    mainAway: () => window.isDestroyed() || window.isMinimized() || !window.isVisible(),
+    send: (focused) => {
+      if (!window.isDestroyed()) toWindow("window:appFocus", { focused });
+    },
+    schedule: (fn, ms) => {
+      const timer = setTimeout(fn, ms);
+      return () => clearTimeout(timer);
+    },
+  });
+  window.on("focus", () => appFocus.poke());
+  window.on("blur", () => appFocus.poke());
+  window.on("minimize", () => appFocus.poke());
+  window.on("restore", () => appFocus.poke());
+  window.on("show", () => appFocus.poke());
+  window.on("hide", () => appFocus.poke());
+  window.on("closed", () => {
+    for (const w of callWindows.all()) (w as unknown as { destroy(): void }).destroy();
+  });
 
   const detach = client.attachHost({
     isFocused: () => window.isFocused() || popouts.anyFocused(),
@@ -417,7 +575,30 @@ function createDesktopHost(client: CoreClient) {
   // jarvisd keeps running after the window closes, so it would never ask.
   // Detaching first also stops a core timer from calling isFocused() on a
   // destroyed BrowserWindow, which throws.
+  // Presence statuses: the system idle time, which only an app can read (powerMonitor). The core
+  // decides what it means (Away after 10 minutes, only from Available); a core in jarvisd with
+  // no app attached gets no report and treats the user as not idle.
+  const reportIdle = (): void => {
+    let idleMs: number;
+    try {
+      idleMs = powerMonitor.getSystemIdleTime() * 1000;
+    } catch {
+      return;
+    }
+    client.invoke("status:activity", [{ idleMs }]).catch(() => undefined);
+  };
+  const idleTimer = setInterval(reportIdle, IDLE_REPORT_MS);
+  reportIdle();
+  const reportActive = (): void => {
+    client.invoke("status:activity", [{ idleMs: 0 }]).catch(() => undefined);
+  };
+  powerMonitor.on("unlock-screen", reportActive);
+  powerMonitor.on("resume", reportActive);
+
   window.on("closed", () => {
+    clearInterval(idleTimer);
+    powerMonitor.off("unlock-screen", reportActive);
+    powerMonitor.off("resume", reportActive);
     // The pop-outs go with the main window; their pages are views, destroyed
     // just below with the rest.
     popouts.closeAll();
@@ -435,6 +616,32 @@ function createDesktopHost(client: CoreClient) {
     toWindow(channel, payload);
   }
 
+  // Beta 5: the core's collaboration alerts, shown natively (desktop-alerts.ts).
+  const alerts = createDesktopAlerts({
+    platform: process.platform,
+    supported: () => Notification.isSupported(),
+    create: (options) => new Notification(options),
+    isFocused: () => window.isFocused() || popouts.anyFocused(),
+    focus: () => {
+      if (window.isDestroyed()) return;
+      if (window.isMinimized()) window.restore();
+      window.show();
+      window.focus();
+    },
+    open: (target) => local("chat:openTarget", target),
+    callAction: (call, action) => local("call:notificationAction", { call, action }),
+    bounce: () => app.dock?.bounce("critical") ?? -1,
+    cancelBounce: (id) => app.dock?.cancelBounce(id),
+    flash: (on) => {
+      if (!window.isDestroyed()) window.flashFrame(on);
+    },
+    labels: MESSAGES.collabAlerts(PRIMARY_LANGUAGE),
+  });
+  const stopAlerts = client.onPush((channel, payload) => {
+    if (channel === "collab:alert") alerts.handle(payload as CollabAlert);
+  });
+  window.on("closed", stopAlerts);
+
   // Cmd+Q and every quit that closes windows one by one: a pop-out vetoes
   // its own close (it returns its tab first), so it must be gone before then.
   app.on("before-quit", () => popouts.closeAll());
@@ -450,7 +657,18 @@ function createDesktopHost(client: CoreClient) {
     );
   }
 
-  return { window, views, machines, local, popouts, reportViewing, mainContentsId };
+  return {
+    window,
+    views,
+    machines,
+    local,
+    popouts,
+    reportViewing,
+    mainContentsId,
+    callMedia,
+    clipMedia,
+    alerts,
+  };
 }
 
 /**
@@ -523,6 +741,24 @@ app.whenReady().then(async () => {
             // copies the mobile app's web export (scripts/copy-web.mjs) —
             // the same directory electron-builder ships.
             devDir: fileURLToPath(new URL("../../web", import.meta.url)),
+          }),
+        partylineBundle: () =>
+          partylineBundlePath({
+            packaged: app.isPackaged,
+            resourcesPath: process.resourcesPath,
+            devRoot: fileURLToPath(new URL("../../../../", import.meta.url)),
+          }),
+        coeditExtension: () =>
+          coeditExtensionPath({
+            packaged: app.isPackaged,
+            resourcesPath: process.resourcesPath,
+            devRoot: fileURLToPath(new URL("../../../../", import.meta.url)),
+          }),
+        relayWorker: () =>
+          relayWorkerPath({
+            packaged: app.isPackaged,
+            resourcesPath: process.resourcesPath,
+            devRoot: fileURLToPath(new URL("../../../../", import.meta.url)),
           }),
       });
     let appWindow: BrowserWindow | undefined;
@@ -599,7 +835,9 @@ app.whenReady().then(async () => {
       async stopInProcess() {
         const core = inProcessCore;
         inProcessCore = undefined;
-        await core?.shutdown();
+        // The process lives on: its tabs pass to the daemon, which restores
+        // once this core's shells have exited.
+        await core?.shutdown({ processExiting: false });
       },
       async useDaemon(link) {
         // Ask each pop-out's renderer for its layout and drafts and bring the
@@ -650,8 +888,18 @@ app.whenReady().then(async () => {
         : inProcessCoreClient(inProcessCore as Awaited<ReturnType<typeof createCore>>),
       (line) => console.error(line),
     );
-    const { window, views, machines, local, popouts, reportViewing, mainContentsId } =
-      createDesktopHost(client);
+    const {
+      window,
+      views,
+      machines,
+      local,
+      popouts,
+      reportViewing,
+      mainContentsId,
+      callMedia,
+      clipMedia,
+      alerts,
+    } = createDesktopHost(client);
     appWindow = window;
     appPopouts = popouts;
     focusAppWindow = () => {
@@ -700,17 +948,20 @@ app.whenReady().then(async () => {
 
     // Every request the core answers (dispatch.ts's table), forwarded
     // through the client in a loop — the renderer's arguments as they
-    // came, the origin always the desktop's.
+    // came (but files:offer's picker handle swapped for its path, see
+    // file-handles.ts), the origin always the desktop's.
+    const fileHandles = createFileHandles();
     for (const channel of coreChannels()) {
       // `office:viewing` is kept per window, so a pop-out's tab counts as
       // viewed only while that window is focused (popout.ts's
       // createViewingAggregate); the aggregate is what reaches the core.
+      // Any other call has its file handles resolved for this sender first.
       ipcMain.handle(channel, (event, ...args: unknown[]) =>
         channel === "office:viewing"
           ? reportViewing(event.sender.id, args[0])
           : channel === "terminal:agentAttach"
             ? attachFromRenderer(client, args)
-            : client.invoke(channel, args),
+            : client.invoke(channel, rendererArgs(channel, args, fileHandles, event.sender.id)),
       );
     }
 
@@ -762,6 +1013,19 @@ app.whenReady().then(async () => {
     app.on("will-quit", () => updater.stop());
     replayStateOnLoad(window.webContents, updater, (state) => local("update:state", state));
 
+    // My GitHub photo for the top bar (collab-avatar.ts): the renderer's CSP stays data:-only.
+    const avatars = createAvatarCache({
+      fetch: (url, init) => session.defaultSession.fetch(url, init),
+      files: {
+        read: (path) => readFile(path, "utf8"),
+        write: (path, data) => writeFile(path, data, { mode: 0o600 }),
+        mkdir: async (path) => {
+          await mkdir(path, { recursive: true });
+        },
+      },
+      dir: join(app.getPath("userData"), "collab-avatars"),
+      testOrigin: avatarTestOrigin(process.env, app.isPackaged),
+    });
     registerDesktopOnly({
       handle: (channel, listener) => ipcMain.handle(channel, listener),
       window,
@@ -799,11 +1063,83 @@ app.whenReady().then(async () => {
       shell: electronShell,
       updater,
       language: PRIMARY_LANGUAGE,
+      fileHandles,
       background: {
         status: () => mode.status(),
         setEnabled: (enabled) => settle(() => mode.setEnabled(enabled)),
         restart: () => settle(() => mode.restart()),
         stopNow: () => settle(() => mode.stopNow()),
+      },
+      callMedia,
+      clipMedia,
+      captions: createCaptionsHost({
+        userData: app.getPath("userData"),
+        push: (p) => local("call:captionModel", p),
+        log: (token) => console.error(token),
+      }),
+      alerts,
+      myAvatar: async () => {
+        const status = (await client.invoke("collab:status", [])) as {
+          state?: unknown;
+          avatarUrl?: unknown;
+        };
+        return status.state === "signed-in" && typeof status.avatarUrl === "string"
+          ? avatars.get(status.avatarUrl)
+          : undefined;
+      },
+      // Only the signed-in login and active contacts (collab-avatar.ts photoAllowed), checked
+      // here against the core's own lists, never against what the window passed.
+      scanProjects: () =>
+        scanProjects({
+          home: homedir(),
+          readDir: async (path) => {
+            try {
+              const entries = await readdir(path, { withFileTypes: true });
+              return entries.map((entry) => ({
+                name: entry.name,
+                isDirectory: entry.isDirectory(),
+                isSymlink: entry.isSymbolicLink(),
+              }));
+            } catch {
+              return undefined;
+            }
+          },
+          // A symlinked checkout counts as a folder; stat resolves it.
+          linkIsDirectory: async (path) =>
+            stat(path).then(
+              (s) => s.isDirectory(),
+              () => false,
+            ),
+          readText: async (path) => {
+            try {
+              const text = await readFile(path, "utf8");
+              return text.length > 4096 ? undefined : text;
+            } catch {
+              return undefined;
+            }
+          },
+          mtimeMs: async (path) => {
+            try {
+              return (await stat(path)).mtimeMs;
+            } catch {
+              return undefined;
+            }
+          },
+        }),
+      avatarFor: async (login) => {
+        const status = (await client.invoke("collab:status", [])) as {
+          state?: unknown;
+          login?: unknown;
+        };
+        if (status.state !== "signed-in") return undefined;
+        const self = typeof status.login === "string" ? status.login : undefined;
+        const contacts = (await client.invoke("collab:contacts", [])) as {
+          login: string;
+          state: string;
+        }[];
+        if (!photoAllowed(login, self, Array.isArray(contacts) ? contacts : [])) return undefined;
+        const url = avatarUrlForLogin(login);
+        return url === undefined ? undefined : avatars.get(url);
       },
     });
     views.onDevToolsClosed((tabId) => local("workspace:devtoolsClosed", tabId));
@@ -899,8 +1235,10 @@ app.whenReady().then(async () => {
         });
       }
     }
-    if (hotkeys.active !== undefined && hotkeys.active !== PRIMARY_HOTKEYS) {
-      client.broadcast("voice:hotkeys", hotkeys.active);
+    // The default pair is what every renderer assumes; anything else — the
+    // Windows fallback, or nothing registered at all (null) — is said out loud.
+    if (hotkeys.active !== PRIMARY_HOTKEYS) {
+      client.broadcast("voice:hotkeys", hotkeys.active ?? null);
     }
 
     await client.announceStartup();

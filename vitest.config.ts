@@ -5,6 +5,9 @@ export default defineConfig({
   resolve: {
     alias: {
       "@jarvis/core": fileURLToPath(new URL("./packages/core/src/index.ts", import.meta.url)),
+      "@jarvis/partyline-host": fileURLToPath(
+        new URL("./packages/partyline-host/src/index.ts", import.meta.url),
+      ),
       "@jarvis/platform": fileURLToPath(
         new URL("./packages/platform/src/index.ts", import.meta.url),
       ),
@@ -12,10 +15,18 @@ export default defineConfig({
         new URL("./packages/remote/src/listen.ts", import.meta.url),
       ),
       "@jarvis/remote": fileURLToPath(new URL("./packages/remote/src/index.ts", import.meta.url)),
+      "@jarvis/rendezvous/node": fileURLToPath(
+        new URL("./packages/rendezvous/src/node.ts", import.meta.url),
+      ),
+      "@jarvis/rendezvous": fileURLToPath(
+        new URL("./packages/rendezvous/src/index.ts", import.meta.url),
+      ),
       "@jarvis/wire": fileURLToPath(new URL("./packages/wire/src/index.ts", import.meta.url)),
     },
   },
   test: {
+    // partyline ships TypeScript sources and no build, so vite must transform them.
+    server: { deps: { inline: ["partyline"] } },
     include: [
       "packages/*/src/**/*.test.ts",
       "packages/*/renderer/**/*.test.ts",

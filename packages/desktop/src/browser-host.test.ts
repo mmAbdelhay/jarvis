@@ -97,6 +97,19 @@ describe("popup windows", () => {
   });
 });
 
+// main.ts turns off Chromium's mDNS hiding app-wide (Tailscale calls); a hosted web page must
+// still never see this Mac's LAN or tailnet addresses through WebRTC.
+describe("WebRTC addresses", () => {
+  it("a hosted page and its popup windows see the public interface only", () => {
+    const page = new FakeContents();
+    bridgeEvents(page, { canGoBack: () => false, canGoForward: () => false }, () => undefined);
+    expect(page.webRtcPolicy).toBe("default_public_interface_only");
+    const popup = new FakeContents();
+    bridgePopupWindow(popup, () => undefined, { allow: () => true });
+    expect(popup.webRtcPolicy).toBe("default_public_interface_only");
+  });
+});
+
 class FakeContents implements WebContentsLike {
   #handlers = new Map<string, ((...args: never[]) => void)[]>();
   popupHandler: ((details: WindowOpenDetails) => WindowOpenResponse) | undefined;
@@ -115,6 +128,10 @@ class FakeContents implements WebContentsLike {
   }
   setWindowOpenHandler(handler: (details: WindowOpenDetails) => WindowOpenResponse): void {
     this.popupHandler = handler;
+  }
+  webRtcPolicy: string | undefined;
+  setWebRTCIPHandlingPolicy(policy: string): void {
+    this.webRtcPolicy = policy;
   }
   getURL(): string {
     return this.url;

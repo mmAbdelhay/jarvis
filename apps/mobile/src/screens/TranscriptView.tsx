@@ -1,6 +1,7 @@
 import { Stack, useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { MarkdownText } from "@/components/MarkdownText";
 import { ResumeButton } from "@/components/ResumeButton";
 import { useWidePanelTitle } from "@/components/WidePanel";
 import {
@@ -161,14 +162,14 @@ export function TranscriptBody({
               accessibilityLabel={chatTurnLabel(entry, language)}
               style={entry.role === "user" ? styles.userTurn : styles.assistantTurn}
             >
-              {entry.text !== "" && (
-                <Text
-                  selectable
-                  style={entry.role === "user" ? styles.userText : styles.assistantText}
-                >
-                  {withLrmPrefixes(entry.text, language)}
-                </Text>
-              )}
+              {entry.text !== "" &&
+                (entry.role === "user" ? (
+                  <Text selectable style={styles.userText}>
+                    {withLrmPrefixes(entry.text, language)}
+                  </Text>
+                ) : (
+                  <MarkdownText text={entry.text} language={language} />
+                ))}
               {entry.tools.length > 0 && (
                 <View style={styles.chips}>
                   {entry.tools.map((tool, toolIndex) => (
@@ -202,9 +203,7 @@ export function TranscriptBody({
                 // is RTL and that line is LTR code/diff content, instead
                 // of the iOS-only `writingDirection` style (history-
                 // screen.ts's `withLrmPrefixes`).
-                <Text selectable style={styles.body}>
-                  {withLrmPrefixes(entry.text, language)}
-                </Text>
+                <MarkdownText text={entry.text} language={language} />
               )}
               {entry.tools.length > 0 && (
                 <Text selectable style={styles.tools}>

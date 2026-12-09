@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Collaboration component sheet</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0b0d12}
+*{box-sizing:border-box}
+.sheet{font-family:Manrope,system-ui,sans-serif;font-size:13px;line-height:1.45;color:#f4f5f7;background:#0b0d12;width:1440px;height:1240px;padding:40px;display:flex;flex-direction:column;gap:24px}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;flex:1}
+.cell{background:#10131b;border-radius:14px;padding:18px;display:flex;flex-direction:column;gap:14px}
+.t{font-size:11px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;color:#9aa1b2}
+.mono{font-family:'JetBrains Mono',ui-monospace,monospace}
+.av{width:32px;height:32px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-weight:800;font-size:12px;position:relative;flex:none}
+.a-al{background:#173a31;color:#7fe0c0}.a-bo{background:#30264a;color:#c9b0ff}.a-sa{background:#3d2c1c;color:#f2bd8c}
+.dot{position:absolute;right:-2px;bottom:-2px;width:11px;height:11px;border-radius:50%;border:2.5px solid #10131b}
+.btn{height:32px;padding:0 12px;border-radius:9px;border:0;background:#1e2433;color:#f4f5f7;font:inherit;font-weight:700;display:inline-flex;align-items:center;gap:7px;white-space:nowrap}
+.btn.pri{background:#f4f5f7;color:#0b0d12}.btn.good{background:#143226;color:#3ecf8e}.btn.bad{background:#351b20;color:#ff6b6b}
+.mut{color:#9aa1b2}.dim{color:#7c8598}.sec{color:#c9d0e0}
+.msg{padding:8px 12px;border-radius:14px;font-size:13px;max-width:300px}
+.seg{display:flex;background:#0e1119;border-radius:9px;padding:3px;gap:2px}
+.seg span{flex:1;text-align:center;font-size:11px;font-weight:700;color:#9aa1b2;padding:5px 0;border-radius:6px}
+.seg span.on{background:#1e2433;color:#f4f5f7;box-shadow:inset 0 0 0 1px #2b4a7a}
+.rc{font-family:'JetBrains Mono',monospace;font-size:11px;color:#7c8598;display:flex;align-items:center;gap:5px}
+</style>
+</helmet>
+<div class="sheet">
+  <div style="display:flex;align-items:baseline;gap:16px"><h1 style="margin:0;font-size:24px;font-weight:800">People &amp; Rooms — components</h1><span class="mut">Jarvis tokens · Manrope / JetBrains Mono · 9px controls, 14px panels · accent = live, focused, selected only</span></div>
+  <div class="grid">
+    <section class="cell"><span class="t">Avatar + presence</span>
+      <div style="display:flex;gap:20px;align-items:center;flex-wrap:wrap">
+        <span style="display:flex;flex-direction:column;align-items:center;gap:6px"><span class="av a-bo">B<span class="dot" style="background:#3ecf8e"></span></span><span class="dim" style="font-size:11px">online</span></span>
+        <span style="display:flex;flex-direction:column;align-items:center;gap:6px"><span class="av a-al">A<span class="dot" style="background:#f5b93f"></span></span><span class="dim" style="font-size:11px">connecting</span></span>
+        <span style="display:flex;flex-direction:column;align-items:center;gap:6px"><span class="av a-sa">S<span class="dot" style="background:#3a4152"></span></span><span class="dim" style="font-size:11px">offline</span></span>
+        <span style="display:flex;flex-direction:column;align-items:center;gap:6px"><span class="av a-bo" style="width:24px;height:24px;font-size:10px">B</span><span class="dim" style="font-size:11px">24 · lists</span></span>
+        <span style="display:flex;flex-direction:column;align-items:center;gap:6px"><span class="av a-bo" style="width:32px;height:32px;border-radius:9px"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3" y="8" width="18" height="12" rx="3"></rect><path d="M12 8V4M8 13v2M16 13v2"></path></svg></span><span class="dim" style="font-size:11px">agent</span></span>
+      </div>
+      <span class="dim" style="font-size:12px">Dot always has a text label or tooltip. Person hue is identity, never state.</span>
+    </section>
+
+    <section class="cell"><span class="t">Contact row</span>
+      <div style="display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:9px;background:#1e2433"><span class="av a-bo">B<span class="dot" style="background:#3ecf8e;border-color:#1e2433"></span></span><span style="flex:1"><b style="display:block">Bob Test</b><span class="mut" style="font-size:12px">online · on <span class="mono">shared</span></span></span></div>
+      <div style="display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:9px"><span class="av a-sa">S<span class="dot" style="background:#3a4152"></span></span><span style="flex:1"><b style="display:block">@sara</b><span class="dim" style="font-size:12px">offline · seen 2h ago</span></span><span style="min-width:20px;height:20px;border-radius:10px;background:#f4f5f7;color:#0b0d12;font-size:11px;font-weight:800;display:flex;align-items:center;justify-content:center">1</span></div>
+    </section>
+
+    <section class="cell"><span class="t">Message bubbles</span>
+      <div class="msg" style="background:#1b2740;align-self:flex-end;border-bottom-right-radius:4px">Mine — user-bubble</div>
+      <div class="msg" style="background:#151826;border-bottom-left-radius:4px" dir="auto">وعليكم السلام! Theirs — surface-alt</div>
+      <div class="msg" style="background:#0e1119;max-width:none"><span class="mono" style="color:#c9b0ff">@bob's agent</span> <span style="font-size:10px;font-weight:800;letter-spacing:.1em;color:#9aa1b2;background:#1e2433;border-radius:4px;padding:1px 5px">AGENT</span><div class="sec">Agent — dim card, mono name, tag</div></div>
+      <div style="align-self:center;font-size:12px;color:#9aa1b2;background:#10131b;border-radius:20px;padding:4px 12px;box-shadow:inset 0 0 0 1px #1f2433">System — @bob joined · 11:36</div>
+    </section>
+
+    <section class="cell"><span class="t">Receipt states</span>
+      <div class="rc"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="8"></circle><path d="M12 8v4l2 2"></path></svg>Queued — recipient offline</div>
+      <div class="rc"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"></path></svg>Sent</div>
+      <div class="rc"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 7 17l-5-5M22 10l-7.5 7.5L13 16"></path></svg>Delivered</div>
+      <div class="rc" style="color:#c9d0e0"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M18 6 7 17l-5-5M22 10l-7.5 7.5L13 16"></path></svg>Read</div>
+      <div class="rc" style="color:#ff6b6b"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 8v5M12 16h.01"></path></svg>Not sent — Retry</div>
+    </section>
+
+    <section class="cell"><span class="t">File card + snippet</span>
+      <div style="display:flex;align-items:center;gap:12px;background:#151826;border-radius:14px;padding:12px 14px"><span style="width:32px;height:32px;border-radius:9px;background:#1e2433;display:flex;align-items:center;justify-content:center;color:#c9d0e0"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6"></path></svg></span><div style="flex:1"><div class="mono" style="font-size:12.5px">login-form-spec.md</div><div class="dim" style="font-size:12px">12 KB · Markdown</div></div><button class="btn">Save</button></div>
+      <div style="background:#151826;border-radius:14px;overflow:hidden"><div class="mono sec" style="padding:6px 12px;font-size:12px;background:#1e2433">refresh.ts <span class="dim">:13</span></div><pre class="mono" style="margin:0;padding:8px 12px;background:#07090e;font-size:12px;color:#c9d0e0">if (!t.expiresSoon()) return t;</pre></div>
+    </section>
+
+    <section class="cell"><span class="t">Role control</span>
+      <div style="display:flex;justify-content:space-between"><span class="mono" style="font-size:12.5px">shared</span><span class="sec" style="font-weight:700;font-size:12px">propose-edits</span></div>
+      <div class="seg" role="radiogroup" aria-label="Role"><span>none</span><span>view</span><span>chat</span><span>agent</span><span class="on">edits</span><span>live</span></div>
+      <span class="dim" style="font-size:12px">Ordered ladder: each step includes the ones before. Arrow keys move; lowering applies at once and ends any live session above the new role.</span>
+    </section>
+
+    <section class="cell"><span class="t">Inbox item</span>
+      <div style="display:flex;gap:12px;padding:14px;border-radius:14px;background:#151826"><span class="av a-sa">S</span><div style="flex:1"><div style="font-size:11px;font-weight:800;letter-spacing:.08em;color:#9aa1b2">CONNECT REQUEST</div><div style="font-weight:700"><bdi>@sara</bdi> wants to connect</div><div style="color:#3ecf8e;font-size:12px;font-weight:700">verified on GitHub</div><div style="display:flex;gap:6px;margin-top:10px"><button class="btn good">Approve</button><button class="btn">Decline</button></div></div></div>
+    </section>
+
+    <section class="cell"><span class="t">Diff block</span>
+      <div style="border-radius:14px;overflow:hidden;background:#07090e">
+        <div style="display:flex;gap:8px;padding:8px 12px;background:#151826;align-items:center"><span class="mono" style="font-size:12px;flex:1">.vscode/settings.json</span><span style="color:#f5b93f;font-size:10.5px;font-weight:800;letter-spacing:.08em">SENSITIVE</span></div>
+        <div class="mono" style="font-size:12px;line-height:22px;white-space:pre"><div style="background:#2c171b;padding:0 12px"><span style="color:#ff6b6b">− </span>  "editor.tabSize": 4</div><div style="background:#122a20;padding:0 12px"><span style="color:#3ecf8e">+ </span>  "editor.tabSize": 2</div></div>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;background:#351b20;border-radius:9px;padding:8px 10px;color:#ff6b6b;font-weight:700;font-size:12px">Refused: touches <span class="mono">.git/hooks/pre-commit</span></div>
+    </section>
+
+    <section class="cell"><span class="t">Call tile + toast</span>
+      <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px">
+        <div style="height:92px;border-radius:14px;background:#151826;display:flex;align-items:center;justify-content:center;position:relative;box-shadow:inset 0 0 0 2px #3ecf8e"><span class="av a-bo" style="width:44px;height:44px">B</span><span style="position:absolute;left:6px;bottom:6px;font-size:11px;font-weight:700;background:rgba(7,9,14,.75);border-radius:5px;padding:1px 6px">@bob · speaking</span></div>
+        <div style="height:92px;border-radius:14px;background:#151826;display:flex;align-items:center;justify-content:center;position:relative"><span class="av a-sa" style="width:44px;height:44px">S</span><span style="position:absolute;left:6px;bottom:6px;font-size:11px;font-weight:700;background:rgba(7,9,14,.75);border-radius:5px;padding:1px 6px">@sara · muted</span></div>
+      </div>
+      <div style="background:#1e2433;border-radius:14px;padding:10px 12px;display:flex;align-items:center;gap:10px"><span class="av a-al" style="box-shadow:0 0 0 4px rgba(62,207,142,.25)">A</span><span style="flex:1;font-weight:700">Alice Test <span class="mut" style="font-weight:500">· calling</span></span><button class="btn bad">Decline</button><button class="btn" style="background:#3ecf8e;color:#0b0d12">Accept</button></div>
+    </section>
+
+    <section class="cell"><span class="t">Presence strip</span>
+      <div style="background:#151826;border-radius:14px;padding:8px 10px;display:flex;align-items:center;gap:10px;flex-wrap:wrap"><span style="width:9px;height:9px;border-radius:50%;background:#5ca3ff;box-shadow:0 0 0 4px #14203a"></span><b>Live</b><span class="av a-bo" style="width:24px;height:24px;font-size:10px;box-shadow:0 0 0 2px #c9b0ff">B</span><span class="mut" style="font-size:12px">@bob editing</span><button class="btn bad" style="height:28px;font-size:12px">Kick</button><span style="flex:1"></span><button class="btn bad" style="height:28px;font-size:12px">Stop</button></div>
+      <div style="background:#151826;border-radius:14px;padding:8px 10px;display:flex;align-items:center;gap:10px"><span style="width:9px;height:9px;border-radius:50%;background:#5ca3ff;box-shadow:0 0 0 4px #14203a"></span><span class="av a-al" style="width:24px;height:24px;font-size:10px;box-shadow:0 0 0 2px #7fe0c0">A</span><b style="flex:1">Editing with @alice</b><button class="btn" style="height:28px;font-size:12px">Leave</button></div>
+    </section>
+
+    <section class="cell"><span class="t">Buttons</span>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri">Primary</button><button class="btn">Secondary</button><button class="btn good">Apply</button><button class="btn bad">Block</button><button class="btn bad">Hang up</button></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" style="box-shadow:0 0 0 2px #10131b,0 0 0 4px #5ca3ff">Focused</button><button class="btn" disabled="" style="opacity:.45">Disabled</button></div>
+      <span class="dim" style="font-size:12px">Danger = bad text on bad-quiet. Focus ring = accent, 2px offset. Hit area ≥ 32px.</span>
+    </section>
+
+    <section class="cell"><span class="t">Confirm dialog</span>
+      <div style="background:#151826;border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:10px;box-shadow:0 16px 40px rgba(0,0,0,.45)">
+        <b style="font-size:15px">Block @bob?</b>
+        <span class="sec" style="font-size:12.5px">He can't message, call or join your rooms. Any live session with him ends now.</span>
+        <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn">Cancel</button><button class="btn bad">Block @bob</button></div>
+      </div>
+    </section>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1240}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

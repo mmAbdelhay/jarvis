@@ -15,7 +15,7 @@ export type WorkspaceTabKind = "terminal" | "docker" | "api" | "changes";
 export type WorkspaceToolKind = "docker" | "api" | "changes";
 
 /** Laptop tabs a wide screen cannot show inline. */
-export type LaptopOnlyKind = "web" | "chat" | "editor" | "database" | "cluster";
+export type LaptopOnlyKind = "web" | "chat" | "editor" | "database" | "cluster" | "room";
 
 export type WorkspaceTabItem = {
   id: string;
@@ -308,4 +308,18 @@ export function workspaceLayout(kind: LayoutClass, paneKey: string | undefined):
     paneKey,
     showEmpty: wide && paneKey === undefined,
   };
+}
+
+/** The phone route a laptop tab opens (the Room tab opens the Rooms screen); undefined when it opens
+ *  another way (a terminal, a browser). */
+export function laptopTabRoute(
+  project: string,
+  kind: MobileWorkspaceTab["kind"],
+): string | undefined {
+  const p = encodeURIComponent(project);
+  if (kind === "room") return "/rooms";
+  if (kind === "editor" || kind === "database" || kind === "cluster") return `/sidecars/${p}`;
+  if (kind === "docker") return `/docker/${p}`;
+  if (kind === "api") return `/api/${p}`;
+  return undefined;
 }

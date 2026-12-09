@@ -25,6 +25,10 @@ function listJsFiles(dir: string): string[] {
     const full = join(dir, entry);
     const stat = statSync(full);
     if (stat.isDirectory()) {
+      // Third-party bundles vendored for the renderer (the on-device speech and segmentation
+      // libraries): a webpack build carries import-looking strings that are not our module graph.
+      if (full.endsWith(join("vendor", "captions")) || full.endsWith(join("vendor", "call-bg")))
+        continue;
       out.push(...listJsFiles(full));
     } else if (entry.endsWith(".js") && !entry.endsWith(".test.js")) {
       // Emitted test files are excluded: they're never part of the shipped

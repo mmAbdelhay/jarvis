@@ -25,6 +25,8 @@ import {
   parseAwake,
   parseDaemon,
   parseReviews,
+  DEFAULT_GITHUB_CLIENT_ID,
+  collabGithubClientId,
 } from "./config.js";
 import { DEFAULT_REVIEWS_CONFIG } from "@jarvis/core";
 
@@ -1799,6 +1801,107 @@ describe("daemon", () => {
   });
 });
 
+describe("parseConfig collab", () => {
+  it("keeps valid test endpoints and ignores invalid ones", () => {
+    const ok = parseConfig({
+      ...valid,
+      collab: {
+        githubClientId: "cid",
+        githubApiBase: "http://127.0.0.1:1234",
+        githubLoginBase: "https://example.test/login",
+      },
+    });
+    expect(ok.collab).toEqual({
+      githubClientId: "cid",
+      githubApiBase: "http://127.0.0.1:1234",
+      githubLoginBase: "https://example.test/login",
+    });
+    const bad = parseConfig({
+      ...valid,
+      collab: { githubClientId: "cid", githubApiBase: "ftp://x", githubLoginBase: "nope" },
+    });
+    expect(bad.collab).toEqual({ githubClientId: "cid" });
+  });
+
+  it("parses allowGuardInDefaultClaudeDir only when exactly true", () => {
+    expect(
+      parseConfig({ ...valid, collab: { allowGuardInDefaultClaudeDir: true } }).collab,
+    ).toEqual({ allowGuardInDefaultClaudeDir: true });
+    expect(
+      parseConfig({ ...valid, collab: { allowGuardInDefaultClaudeDir: "yes" } }).collab,
+    ).toBeUndefined();
+  });
+
+  it("keeps collab.giphyKey alone in the section, and drops a key that is not one", () => {
+    expect(parseConfig({ ...valid, collab: { giphyKey: " Ab12_x " } }).collab).toEqual({
+      giphyKey: "Ab12_x",
+    });
+    for (const giphyKey of ["", "has space", "<script>", 42, "x".repeat(129)]) {
+      expect(parseConfig({ ...valid, collab: { giphyKey } }).collab).toBeUndefined();
+    }
+  });
+
+  it("keeps collab.messagePreviews only when it is false", () => {
+    expect(parseConfig({ ...valid, collab: { messagePreviews: false } }).collab).toEqual({
+      messagePreviews: false,
+    });
+    expect(parseConfig({ ...valid, collab: { messagePreviews: true } }).collab).toBeUndefined();
+  });
+
+  it("normalizes rendezvousUrl: http(s) becomes ws(s), other text is kept to be reported", () => {
+    const cfg = (rendezvousUrl: unknown) =>
+      parseConfig({ ...valid, collab: { githubClientId: "cid", rendezvousUrl } }).collab;
+    expect(cfg("ws://127.0.0.1:9/v1/mailbox")).toEqual({
+      githubClientId: "cid",
+      rendezvousUrl: "ws://127.0.0.1:9/v1/mailbox",
+    });
+    expect(cfg("https://rdv.example.com")?.rendezvousUrl).toBe("wss://rdv.example.com/v1/mailbox");
+    expect(cfg("http://localhost:8787")?.rendezvousUrl).toBe("ws://localhost:8787/v1/mailbox");
+    // Not a relay URL: kept as written, so the status can say so (never silently dropped).
+    expect(cfg("ftp://x")).toEqual({ githubClientId: "cid", rendezvousUrl: "ftp://x" });
+    expect(cfg(" not a url ")?.rendezvousUrl).toBe("not a url");
+    expect(cfg(42)).toEqual({ githubClientId: "cid" });
+    expect(cfg("  ")).toEqual({ githubClientId: "cid" });
+  });
+
+  it("parses the connection method, the Cloudflare relay URL and the Tailscale port", () => {
+    const cfg = (collab: Record<string, unknown>) => parseConfig({ ...valid, collab }).collab;
+    expect(
+      cfg({
+        githubClientId: "cid",
+        network: "cloudflare",
+        relayUrl: "https://jarvis-relay.me.workers.dev",
+        tailscalePort: 9000,
+      }),
+    ).toEqual({
+      githubClientId: "cid",
+      network: "cloudflare",
+      relayUrl: "wss://jarvis-relay.me.workers.dev/v1/mailbox",
+      tailscalePort: 9000,
+    });
+    expect(cfg({ network: "tailscale" })).toEqual({ network: "tailscale" });
+    expect(cfg({ network: "custom", rendezvousUrl: "wss://r.example.com/v1/mailbox" })).toEqual({
+      network: "custom",
+      rendezvousUrl: "wss://r.example.com/v1/mailbox",
+    });
+    // The port is not defaulted into the file's section (8787 is applied where it is used).
+    expect(cfg({ network: "tailscale" })?.tailscalePort).toBeUndefined();
+    expect(cfg({ network: null })).toBeUndefined();
+    expect(cfg({ network: "Tailscale" })).toEqual({ network: "tailscale" });
+  });
+
+  it("never fails on a bad connection method or port: kept for the status to report", () => {
+    const cfg = (collab: Record<string, unknown>) => parseConfig({ ...valid, collab }).collab;
+    expect(cfg({ network: "wifi" })).toEqual({ network: "wifi" });
+    expect(cfg({ network: 5 })).toEqual({ network: "5" });
+    expect(cfg({ network: "tailscale", tailscalePort: 70000 })).toEqual({
+      network: "tailscale",
+      tailscalePort: 70000,
+    });
+    expect(cfg({ network: "tailscale", tailscalePort: "8787" })).toEqual({ network: "tailscale" });
+  });
+});
+
 // Reviews (spec §5 config): every key optional, defaults from core.
 describe("reviews", () => {
   const base = { agents: { claude: { command: "claude" } }, brain: { cwd: "/tmp/brain" } };
@@ -1900,5 +2003,21 @@ describe("awake", () => {
     [{ idleSeconds: Number.NaN }, "Config `awake.idleSeconds` must be a number"],
   ])("refuses %j", (awake, message) => {
     expect(() => parseConfig({ ...base, awake })).toThrow(message);
+  });
+});
+
+describe("the GitHub app sign-in uses", () => {
+  it("is built in, and jarvis.yaml's own collab.githubClientId overrides it", () => {
+    expect(DEFAULT_GITHUB_CLIENT_ID).toBe("Ov23liFmPSuKZKRTes6P");
+    expect(collabGithubClientId(undefined)).toBe("Ov23liFmPSuKZKRTes6P");
+    expect(collabGithubClientId({ network: "custom" })).toBe("Ov23liFmPSuKZKRTes6P");
+    expect(collabGithubClientId({ githubClientId: "Iv1.own" })).toBe("Iv1.own");
+  });
+
+  it("a build without a built-in app falls back to the file alone", () => {
+    expect(collabGithubClientId(undefined, { builtIn: undefined })).toBeUndefined();
+    expect(collabGithubClientId({ githubClientId: "Iv1.own" }, { builtIn: undefined })).toBe(
+      "Iv1.own",
+    );
   });
 });

@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Chat — Slack-style composer and messages</title>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{
+  --ground:#0b0d12;--surface:#10131b;--surface-alt:#151826;--surface-dim:#0e1119;--terminal-ground:#07090e;
+  --hairline:#1f2433;--hairline-soft:#1a1e2b;--border:#23283a;
+  --text:#f4f5f7;--text-secondary:#c9d0e0;--text-muted:#9aa1b2;--text-dim:#7c8598;--text-faint:#5c6478;
+  --accent:#5ca3ff;--accent-quiet:#14203a;--accent-text:#8cbeff;--accent-dim:#2b4a7a;--user-bubble:#1b2740;
+  --good:#3ecf8e;--warn:#f5b93f;--bad:#ff6b6b;--good-quiet:#143226;--selected:#1e2433;--r-ctl:9px;--r-panel:14px;
+  --sans:"Manrope",system-ui,sans-serif;--mono:"JetBrains Mono",ui-monospace,monospace;
+}
+*{box-sizing:border-box}
+body{margin:0;background:#05060a;color:var(--text);font-family:var(--sans);font-size:13.5px;-webkit-font-smoothing:antialiased;padding:24px}
+button{font:inherit;color:inherit;cursor:pointer;border:0;background:transparent}
+.review{display:flex;gap:10px;align-items:center;margin:0 auto 14px;max-width:1100px;color:#aab;font-size:12px}
+.review button{background:#262a35;border:1px solid #333847;border-radius:6px;padding:4px 9px;color:#ccd}
+.review button.on{background:#3a4a6a;border-color:#5ca3ff;color:#fff}
+.win{max-width:1100px;margin:0 auto;background:var(--ground);border-radius:12px;border:1px solid #1c1f2a;overflow:hidden;display:flex;flex-direction:column;height:860px;position:relative}
+.hdr{display:flex;align-items:center;gap:12px;padding:12px 18px;border-bottom:1px solid var(--hairline)}
+.av{width:34px;height:34px;border-radius:50%;flex:none;display:grid;place-items:center;font-weight:700;color:#fff;position:relative;background:linear-gradient(140deg,#3d6fb6,#22375e)}
+.av.g{background:linear-gradient(140deg,#9a5a2e,#5a2f17)}
+.av .dot{position:absolute;right:-1px;bottom:-1px;width:10px;height:10px;border-radius:50%;background:var(--good);border:2px solid var(--ground)}
+.hdr .n{font-weight:700}.hdr .s{color:var(--text-muted);font-size:12px}
+.feed{flex:1;overflow:auto;padding:16px 18px;display:flex;flex-direction:column;gap:2px}
+.day{display:flex;align-items:center;gap:10px;color:var(--text-dim);font-size:11px;letter-spacing:.1em;text-transform:uppercase;font-weight:700;margin:8px 0}
+.day::before,.day::after{content:"";flex:1;height:1px;background:var(--hairline)}
+.msg{display:flex;gap:12px;padding:6px 10px;border-radius:10px;position:relative}
+.msg:hover{background:var(--surface-dim)}
+.msg .body{flex:1;min-width:0}
+.msg .meta{display:flex;gap:8px;align-items:baseline}
+.msg .who{font-weight:700}.msg .t{color:var(--text-dim);font-size:11.5px;font-family:var(--mono)}
+.msg p{margin:3px 0 0;line-height:1.5;color:var(--text-secondary)}
+.msg b{color:var(--text)}
+.msg code{font-family:var(--mono);font-size:12px;background:var(--surface-alt);padding:1px 5px;border-radius:5px;color:#e7c38b}
+.msg pre{margin:6px 0 0;background:var(--terminal-ground);border-radius:10px;padding:10px 12px;font-family:var(--mono);font-size:12px;color:var(--text-secondary);overflow:auto}
+.msg blockquote{margin:6px 0 0;padding:2px 0 2px 12px;border-inline-start:3px solid var(--accent-dim);color:var(--text-muted)}
+.msg ul{margin:4px 0 0;padding-inline-start:20px;color:var(--text-secondary)}
+.mention{background:var(--accent-quiet);color:var(--accent-text);padding:0 4px;border-radius:5px;font-weight:600}
+.edited{color:var(--text-faint);font-size:11px;margin-inline-start:4px}
+.reacts{display:flex;gap:6px;margin-top:6px;flex-wrap:wrap}
+.react{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 8px;border-radius:12px;background:var(--surface-alt);font-size:12.5px;color:var(--text-secondary)}
+.react.mine{background:var(--accent-quiet);box-shadow:inset 0 0 0 1px var(--accent-dim);color:var(--accent-text)}
+.react.add{color:var(--text-dim)}
+.thread{display:inline-flex;align-items:center;gap:8px;margin-top:6px;color:var(--accent-text);font-weight:600;font-size:12.5px}
+.thread .mini{width:20px;height:20px;font-size:10px}
+.thread span.l{color:var(--text-dim);font-weight:500}
+.hover-bar{position:absolute;top:-14px;right:14px;display:flex;gap:2px;padding:3px;border-radius:9px;background:var(--surface-alt);box-shadow:0 6px 20px rgba(0,0,0,.45),0 0 0 1px var(--hairline)}
+.hover-bar button{width:28px;height:28px;border-radius:7px;display:grid;place-items:center;color:var(--text-muted)}
+.hover-bar button:hover{background:var(--selected);color:var(--text)}
+.voice{display:flex;align-items:center;gap:10px;margin-top:6px;padding:8px 12px;border-radius:12px;background:var(--surface-alt);width:330px}
+.voice .play{width:30px;height:30px;border-radius:50%;background:var(--text);color:#0b0d12;display:grid;place-items:center}
+.wave{flex:1;display:flex;align-items:center;gap:2px;height:24px}
+.wave i{display:block;width:3px;border-radius:2px;background:var(--text-dim)}
+.wave i.p{background:var(--accent)}
+.voice .d{font-family:var(--mono);font-size:11.5px;color:var(--text-dim)}
+.gif{margin-top:6px;width:240px;height:150px;border-radius:12px;background:linear-gradient(135deg,#2a3350,#1b2134);display:grid;place-items:center;color:var(--text-dim);font-size:12px;position:relative}
+.gif .tag{position:absolute;left:8px;bottom:8px;font-size:10px;font-weight:700;letter-spacing:.06em;background:rgba(0,0,0,.5);padding:2px 6px;border-radius:4px;color:#ddd}
+.typing{color:var(--text-dim);font-size:12px;padding:2px 22px 6px;display:flex;gap:6px;align-items:center}
+.typing i{width:5px;height:5px;border-radius:50%;background:var(--text-dim);display:inline-block;animation:b 1.2s infinite}
+.typing i:nth-child(2){animation-delay:.15s}.typing i:nth-child(3){animation-delay:.3s}
+@keyframes b{0%,60%,100%{opacity:.3}30%{opacity:1}}
+
+/* composer */
+.comp{margin:0 18px 18px;border-radius:12px;background:var(--surface);box-shadow:inset 0 0 0 1px var(--border)}
+.comp:focus-within{box-shadow:inset 0 0 0 1px var(--accent-dim)}
+.tb{display:flex;align-items:center;gap:2px;padding:8px 10px 0}
+.ib{width:30px;height:30px;border-radius:7px;display:grid;place-items:center;color:var(--text-muted)}
+.ib:hover{background:var(--surface-alt);color:var(--text)}
+.ib.on{background:var(--selected);color:var(--text)}
+.sep{width:1px;height:18px;background:var(--hairline);margin:0 6px}
+.input{padding:10px 14px;min-height:44px;color:var(--text);line-height:1.5}
+.input .ph{color:var(--text-faint)}
+.input .caret{display:inline-block;width:1px;height:16px;background:var(--accent);vertical-align:-3px;animation:c 1s steps(1) infinite}
+@keyframes c{50%{opacity:0}}
+.bb{display:flex;align-items:center;gap:2px;padding:0 8px 8px}
+.plus{width:30px;height:30px;border-radius:50%;background:var(--surface-alt);display:grid;place-items:center;color:var(--text-secondary)}
+.send{margin-inline-start:auto;display:flex;align-items:center;border-radius:8px;background:var(--accent);color:#06121f;overflow:hidden}
+.send button{height:30px;display:grid;place-items:center;color:#06121f}
+.send .s1{width:38px}.send .s2{width:24px;border-inline-start:1px solid rgba(0,0,0,.25)}
+.send.idle{background:var(--surface-alt)}.send.idle button{color:var(--text-dim)}
+.hint{margin-inline-start:8px;color:var(--text-faint);font-size:11px}
+svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+
+/* popovers */
+.pop{position:absolute;background:var(--surface-alt);border-radius:14px;box-shadow:0 18px 50px rgba(0,0,0,.55),0 0 0 1px var(--hairline);z-index:5}
+.emoji{left:80px;bottom:120px;width:350px;padding:10px}
+.emoji .search{display:flex;align-items:center;gap:8px;height:34px;padding:0 10px;border-radius:9px;background:var(--surface);box-shadow:inset 0 0 0 1px var(--border);color:var(--text-dim);font-size:12.5px}
+.emoji .tabs{display:flex;gap:4px;margin:8px 0}
+.emoji .tabs button{padding:5px 9px;border-radius:7px;font-size:12px;color:var(--text-muted);font-weight:600}
+.emoji .tabs button.on{background:var(--selected);color:var(--text)}
+.emoji .lbl{font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--text-dim);font-weight:700;margin:6px 2px}
+.grid{display:grid;grid-template-columns:repeat(9,1fr);gap:2px}
+.grid span{height:34px;display:grid;place-items:center;font-size:20px;border-radius:8px}
+.grid span:hover{background:var(--selected)}
+.gifs{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:6px}
+.gifs div{height:78px;border-radius:8px;background:linear-gradient(135deg,#2a3350,#1b2134)}
+.mentionpop{left:180px;bottom:120px;width:300px;padding:6px}
+.mrow{display:flex;align-items:center;gap:10px;padding:7px 8px;border-radius:9px}
+.mrow.on{background:var(--selected)}
+.mrow .av{width:26px;height:26px;font-size:11px}
+.mrow .x{color:var(--text-dim);font-size:12px;margin-inline-start:auto}
+.slashpop{left:260px;bottom:120px;width:380px;padding:6px}
+.srow{display:flex;gap:10px;padding:8px;border-radius:9px;align-items:baseline}
+.srow.on{background:var(--selected)}
+.srow b{font-family:var(--mono);font-size:12.5px;color:var(--accent-text);white-space:nowrap}
+.srow span{color:var(--text-muted);font-size:12.5px}
+.later{right:18px;bottom:60px;width:230px;padding:6px}
+.later .mrow{font-size:13px}
+.recording{display:flex;align-items:center;gap:10px;padding:10px 14px}
+.recording .red{width:10px;height:10px;border-radius:50%;background:var(--bad);animation:b 1.2s infinite}
+.notes{max-width:1100px;margin:16px auto;color:#9aa1b2;font-size:13px;line-height:1.6}
+</style>
+</head>
+<body>
+<div class="review"><b>Show:</b>
+  <button data-p="none" class="on">Nothing open</button><button data-p="emoji">Emoji picker</button><button data-p="gif">GIF picker</button><button data-p="mention">@mention</button><button data-p="slash">/ commands</button><button data-p="later">Send later</button><button data-p="rec">Recording voice</button><button data-p="tb">Hide toolbar (Aa)</button>
+</div>
+
+<div class="win">
+  <div class="hdr"><div class="av g">G<span class="dot"></span></div><div><div class="n">Mohamed Gaber <span style="color:var(--text-muted);font-weight:500">@mohamedgaber</span></div><div class="s">online</div></div></div>
+
+  <div class="feed">
+    <div class="day">Today</div>
+    <div class="msg"><div class="av g">G</div><div class="body">
+      <div class="meta"><span class="who">Mohamed Gaber</span><span class="t">13:41</span></div>
+      <p>Pushed the relay fix 🎉 can you check <code>peer-link.ts</code> before we merge?</p>
+      <div class="reacts"><span class="react mine">👍 2</span><span class="react">🚀 1</span><span class="react add">☺+</span></div>
+      <div class="thread"><div class="av mini">A</div><div class="av g mini">G</div>3 replies <span class="l">Last reply 13:52</span></div>
+    </div></div>
+
+    <div class="msg"><div class="av">A</div><div class="body">
+      <div class="meta"><span class="who">You</span><span class="t">13:44</span></div>
+      <p><b>Looks good.</b> Two notes for <span class="mention">@mohamedgaber</span>:</p>
+      <ul><li>keep UDP TURN on 3478 only</li><li>connect timeout → <code>45 s</code></li></ul>
+      <pre>const timeoutMs = deps.connectTimeoutMs ?? 45_000;</pre>
+      <blockquote>Office firewalls drop TURN over UDP 443.</blockquote>
+      <div class="hover-bar" aria-label="Message actions">
+        <button aria-label="React">☺</button><button aria-label="Reply in thread"><svg viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.2L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg></button><button aria-label="Edit"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg></button><button aria-label="Pin"><svg viewBox="0 0 24 24"><path d="M9 4h6l-1 6 4 4H6l4-4zM12 14v7"/></svg></button><button aria-label="More">⋯</button>
+      </div>
+    </div></div>
+
+    <div class="msg"><div class="av g">G</div><div class="body">
+      <div class="meta"><span class="who">Mohamed Gaber</span><span class="t">13:46</span><span class="edited">(edited)</span></div>
+      <div class="voice"><span class="play">▶</span><span class="wave"><i class="p" style="height:8px"></i><i class="p" style="height:16px"></i><i class="p" style="height:22px"></i><i class="p" style="height:12px"></i><i style="height:18px"></i><i style="height:9px"></i><i style="height:20px"></i><i style="height:14px"></i><i style="height:6px"></i><i style="height:17px"></i><i style="height:11px"></i><i style="height:21px"></i><i style="height:8px"></i><i style="height:15px"></i><i style="height:10px"></i><i style="height:19px"></i></span><span class="d">0:07 / 0:24</span></div>
+    </div></div>
+
+    <div class="msg"><div class="av">A</div><div class="body">
+      <div class="meta"><span class="who">You</span><span class="t">13:47</span></div>
+      <div class="gif">GIF<span class="tag">GIF</span></div>
+    </div></div>
+  </div>
+  <div class="typing"><i></i><i></i><i></i> Mohamed Gaber is typing…</div>
+
+  <div class="comp">
+    <div class="tb" id="tb">
+      <button class="ib on" aria-label="Bold"><b>B</b></button><button class="ib" aria-label="Italic"><i style="font-family:serif;font-size:15px">I</i></button><button class="ib" aria-label="Underline"><u>U</u></button><button class="ib" aria-label="Strikethrough"><s>S</s></button>
+      <span class="sep"></span>
+      <button class="ib" aria-label="Link"><svg viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg></button><button class="ib" aria-label="Numbered list"><svg viewBox="0 0 24 24"><path d="M10 6h11M10 12h11M10 18h11M4 6h1v4M4 10h2M4 14h2l-2 3h2"/></svg></button><button class="ib" aria-label="Bulleted list"><svg viewBox="0 0 24 24"><path d="M9 6h12M9 12h12M9 18h12M4.5 6h.01M4.5 12h.01M4.5 18h.01"/></svg></button>
+      <span class="sep"></span>
+      <button class="ib" aria-label="Quote"><svg viewBox="0 0 24 24"><path d="M5 5v14M10 7h10M10 12h10M10 17h7"/></svg></button><button class="ib" aria-label="Code"><svg viewBox="0 0 24 24"><path d="m8 8-4 4 4 4M16 8l4 4-4 4M14 5l-4 14"/></svg></button><button class="ib" aria-label="Code block"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m9 10-2 2 2 2M15 10l2 2-2 2"/></svg></button>
+    </div>
+    <div class="input" id="inp"><span class="ph">Message @mohamedgaber</span></div>
+    <div class="recording" id="rec" hidden><span class="red"></span><span class="wave" style="max-width:420px"><i class="p" style="height:6px"></i><i class="p" style="height:14px"></i><i class="p" style="height:20px"></i><i class="p" style="height:10px"></i><i class="p" style="height:18px"></i><i class="p" style="height:22px"></i><i class="p" style="height:9px"></i><i class="p" style="height:15px"></i></span><span class="mono" style="font-family:var(--mono);color:var(--text-muted)">0:12</span><button class="ib" style="margin-inline-start:auto" aria-label="Cancel">✕</button></div>
+    <div class="bb">
+      <button class="plus" aria-label="Attach">＋</button>
+      <button class="ib on" id="aa" aria-label="Show formatting"><span style="font-weight:600;text-decoration:underline">Aa</span></button>
+      <button class="ib" aria-label="Emoji"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8.5 14a4 4 0 0 0 7 0M9 9.5h.01M15 9.5h.01"/></svg></button>
+      <button class="ib" aria-label="GIF"><span style="font-size:10.5px;font-weight:800;border:1.6px solid currentColor;border-radius:4px;padding:0 3px">GIF</span></button>
+      <button class="ib" aria-label="Mention"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8"/></svg></button>
+      <span class="sep"></span>
+      <button class="ib" aria-label="Record video clip"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="m16 10 5-3v10l-5-3"/></svg></button>
+      <button class="ib" aria-label="Record voice message"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+      <span class="sep"></span>
+      <button class="ib" aria-label="Commands"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="m14 8-4 8"/></svg></button>
+      <span class="hint">⏎ send · ⇧⏎ new line</span>
+      <div class="send idle"><button class="s1" aria-label="Send"><svg viewBox="0 0 24 24"><path d="M4 12 20 4l-4 16-4-7z"/></svg></button><button class="s2" aria-label="Send later">▾</button></div>
+    </div>
+  </div>
+
+  <!-- popovers -->
+  <div class="pop emoji" data-show="emoji" hidden>
+    <div class="search">🔍 Search emoji</div>
+    <div class="tabs"><button class="on">Frequent</button><button>Smileys</button><button>People</button><button>Nature</button><button>Objects</button><button>Symbols</button></div>
+    <div class="lbl">Frequently used</div>
+    <div class="grid"><span>👍</span><span>🚀</span><span>🎉</span><span>😂</span><span>❤️</span><span>🙏</span><span>👀</span><span>✅</span><span>🔥</span></div>
+    <div class="lbl">Smileys</div>
+    <div class="grid"><span>😀</span><span>😃</span><span>😄</span><span>😁</span><span>😆</span><span>😅</span><span>🤣</span><span>🙂</span><span>😉</span><span>😊</span><span>😇</span><span>🥰</span><span>😍</span><span>🤩</span><span>😘</span><span>😎</span><span>🤔</span><span>🫡</span></div>
+  </div>
+  <div class="pop emoji" data-show="gif" hidden>
+    <div class="search">🔍 Search GIFs</div>
+    <div class="tabs"><button class="on">Trending</button><button>Reactions</button><button>Thanks</button></div>
+    <div class="gifs"><div></div><div></div><div></div><div></div><div></div><div></div></div>
+    <div style="color:var(--text-faint);font-size:10.5px;margin-top:8px">Searches go to the GIF service</div>
+  </div>
+  <div class="pop mentionpop" data-show="mention" hidden>
+    <div class="mrow on"><div class="av g">G</div><b>Mohamed Gaber</b><span class="x">@mohamedgaber</span></div>
+    <div class="mrow"><div class="av" style="background:linear-gradient(140deg,#4f8a5b,#244530)">S</div><b>Sara</b><span class="x">@sara</span></div>
+    <div class="mrow"><div class="av" style="background:linear-gradient(140deg,#7a4f9a,#3b2550)">🤖</div><b>Gaber's agent</b><span class="x">@mohamedgaber-agent</span></div>
+  </div>
+  <div class="pop slashpop" data-show="slash" hidden>
+    <div class="srow on"><b>/call</b><span>Start a voice call</span></div>
+    <div class="srow"><b>/share</b><span>Share your screen</span></div>
+    <div class="srow"><b>/propose</b><span>Propose an edit to this project</span></div>
+    <div class="srow"><b>/ask-agent</b><span>Ask Gaber's agent something</span></div>
+    <div class="srow"><b>/snippet</b><span>Send a code snippet</span></div>
+  </div>
+  <div class="pop later" data-show="later" hidden>
+    <div class="mrow">In 30 minutes</div><div class="mrow">Tomorrow at 9:00</div><div class="mrow">When @mohamedgaber is online</div><div class="mrow">Custom time…</div>
+  </div>
+</div>
+
+<div class="notes">
+  <b>What's here:</b> Slack-style message box with a formatting toolbar (toggle with Aa), attach, emoji, GIF, @mention, video clip, voice message, / commands, send with "send later". Messages render formatting, code, quotes, lists, @mentions, reactions (yours highlighted), thread replies, "(edited)", voice messages with a waveform, GIFs and a typing indicator. Hover a message for React · Reply in thread · Edit · Pin · More (Delete, Copy link, Mark unread).
+</div>
+
+<script>
+const show=(p)=>{document.querySelectorAll("[data-p]").forEach(b=>b.classList.toggle("on",b.dataset.p===p));
+document.querySelectorAll("[data-show]").forEach(e=>e.hidden=e.dataset.show!==p);
+document.getElementById("rec").hidden=p!=="rec";document.getElementById("inp").hidden=p==="rec";
+document.getElementById("tb").hidden=p==="tb";document.getElementById("aa").classList.toggle("on",p!=="tb");
+const inp=document.getElementById("inp"); inp.innerHTML = p==="mention"?'Thanks <span class="mention">@moh</span><span class="caret"></span>':p==="slash"?'/<span class="caret"></span>':'<span class="ph">Message @mohamedgaber</span>';
+document.querySelector(".send").classList.toggle("idle",!(p==="mention"||p==="later"));};
+document.querySelectorAll("[data-p]").forEach(b=>b.addEventListener("click",()=>show(b.dataset.p)));
+</script>
+</body>
+</html>

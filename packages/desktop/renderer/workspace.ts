@@ -5,6 +5,9 @@ import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
 import { PERSONAL_PROJECT, isPersonalProject } from "../src/personal.js";
 import { detectLanguage } from "./format.js";
 import { initApi, renderApi } from "./api.js";
+import { roomSummary, onRoomSummary } from "./room-summary.js";
+import { showRoom } from "./room-view.js";
+import { showCoeditStrip } from "./coedit-strip.js";
 import { isPopped, onPoppedChange } from "./popped.js";
 import { attachDockerPane, detachDockerPane } from "./workspace-docker.js";
 import {
@@ -130,7 +133,7 @@ function projectLabel(project: string): string {
   return isPersonalProject(project) ? MESSAGES.personalProject(PRIMARY_LANGUAGE) : project;
 }
 
-/** The four buttons that open something rooted in the project's directory.
+/** The buttons that open something rooted in the project's directory.
  *  Their own tooltips, captured before the personal browser overwrites
  *  them with its reason, so returning to a project restores each one's. */
 const PROJECT_TOOL_BUTTONS = [
@@ -138,6 +141,7 @@ const PROJECT_TOOL_BUTTONS = [
   "workspace-open-database",
   "workspace-open-terminal",
   "workspace-open-api",
+  "workspace-open-room",
 ] as const;
 const toolTitles = new Map<string, string>();
 
@@ -377,6 +381,7 @@ async function selectProjectChrome(project: string): Promise<void> {
   closeChatMenu();
 
   renderProjectTools();
+  renderRoomBadge();
   void renderClusterButton();
   void renderDockerButton();
   void renderChatButton();
@@ -399,7 +404,12 @@ const devToolsByTab = new Set<string>();
 /** Tab kinds whose surface the renderer draws itself, over the region a
  *  hosted page would occupy. The page slot and these panes are flex
  *  siblings that both grow, so exactly one may be in the layout at a time. */
-const RENDERER_DRAWN: ReadonlySet<WorkspaceTab["kind"]> = new Set(["terminal", "api", "docker"]);
+const RENDERER_DRAWN: ReadonlySet<WorkspaceTab["kind"]> = new Set([
+  "terminal",
+  "api",
+  "docker",
+  "room",
+]);
 
 /** The panel's share of the stage — its height docked to the bottom, its
  *  width docked to a side. Dragged by the handle between page and panel,
@@ -1186,6 +1196,8 @@ export function initWorkspace(projects: string[]): void {
   $("workspace-open-terminal").addEventListener("click", () => void openTerminal());
   $("workspace-open-api").addEventListener("click", () => void openApi());
   $("workspace-open-docker").addEventListener("click", () => void openDocker());
+  $("workspace-open-room").addEventListener("click", () => void openRoom());
+  onRoomSummary(renderRoomBadge);
   initApi();
   initWorkspaceTerminals();
 
@@ -1734,6 +1746,50 @@ async function openDocker(): Promise<void> {
   }
 }
 
+/** Opens the project's Room tab, or activates the one it already has. One per
+ *  project: the tab shows that project's rooms, so a second would repeat it. */
+export async function openRoom(project: string = selectedProject()): Promise<void> {
+  // Opened from elsewhere (a dashboard chip, People): the switcher follows the project first.
+  if (project !== selectedProject()) await selectProjectChrome(project);
+  const existing = latest.tabs.find((tab) => tab.kind === "room" && tab.project === project);
+  if (existing !== undefined) {
+    void window.jarvis.activateTab(existing.id);
+    return;
+  }
+
+  const status = $("workspace-tool-status");
+  status.textContent = "";
+  status.classList.remove("workspace-tool-status--error");
+
+  const result = await window.jarvis.openRoomTab(project);
+  if (!result.ok) {
+    status.textContent = result.text;
+    status.classList.add("workspace-tool-status--error");
+  }
+}
+
+/** The unread count on the Room button, for the selected project. */
+function renderRoomBadge(): void {
+  const badge = $("workspace-room-badge");
+  const n = roomSummary(selectedProject())?.unread ?? 0;
+  badge.textContent = n > 99 ? "99+" : String(n);
+  badge.hidden = n <= 0;
+}
+
+/** Shows the Room pane when the active tab is this project's room, and tells
+ *  room-view which project that is (undefined stops its poll). The view
+ *  subscribes once for the whole app; this only toggles and re-targets it. */
+function renderRoom(
+  tabs: WorkspaceTab[],
+  activeTabId: string | undefined,
+  selectedProject: string,
+): void {
+  const active = tabs.find((tab) => tab.id === activeTabId);
+  const showing = active?.kind === "room" && active.project === selectedProject;
+  ($("workspace-room") as HTMLElement).hidden = !showing;
+  showRoom(showing ? selectedProject : undefined);
+}
+
 /** The docker tab currently polling, if any. Unlike a terminal — which keeps
  *  every open tab's pty alive in the background — the Docker pane's poll is
  *  only worth running while it is actually on screen, so there is at most
@@ -2083,6 +2139,9 @@ export function renderWorkspace(state: WorkspaceState): void {
   renderWorkspaceTerminals(state.tabs, state.activeTabId, selected);
   renderApi(state.tabs, state.activeTabId, selected);
   renderDocker(state.tabs, state.activeTabId, selected);
+  renderRoom(state.tabs, state.activeTabId, selected);
+  showCoeditStrip(tab?.kind === "editor" && tab.project === selected ? selected : undefined);
+  renderRoomBadge();
   // dockerNames is a config lookup, not a docker subprocess (see
   // renderDockerButton) — cheap enough to recheck on every push of
   // workspace state, which is what lets a config change or a stale answer

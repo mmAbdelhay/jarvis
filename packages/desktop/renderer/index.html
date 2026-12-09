@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <meta
   http-equiv="Content-Security-Policy"
-  content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:"
+  content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; media-src blob:"
 />
 <title>Jarvis</title>
 <link rel="stylesheet" href="vendor/xterm.css" />
@@ -26,94 +26,51 @@
          machine shown full-window, so it never hides. -->
     <button id="machine-button" class="machine-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="machine-menu"><span id="machine-button-label">This machine</span><span class="machine-btn-caret" aria-hidden="true">&#9662;</span></button>
     <div class="nav">
-      <button id="nav-dashboard" class="nav-btn nav-btn--on" type="button">Dashboard</button>
-      <button id="nav-changes" class="nav-btn" type="button">Changes</button>
-      <button id="nav-reviews" class="nav-btn" type="button">Reviews<span id="nav-reviews-count" class="nav-count mono" hidden></span></button>
-      <button id="nav-session" class="nav-btn" type="button">Session</button>
+      <!-- Icon tiles (design/collab/beta2/nav-icons.html, option C): an icon over
+           a small label. changes.ts fills each label, aria-label and title from
+           messages.ts; topbar-fit.ts hides the labels first on a narrow window. -->
+      <button id="nav-dashboard" class="nav-btn nav-tile nav-btn--on" type="button" aria-label="Dashboard" title="Dashboard" aria-current="page"><svg class="nav-ico" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="3" width="7" height="9" rx="1.5"></rect><rect x="14" y="3" width="7" height="5" rx="1.5"></rect><rect x="14" y="12" width="7" height="9" rx="1.5"></rect><rect x="3" y="16" width="7" height="5" rx="1.5"></rect></svg><span class="nav-label">Dashboard</span></button>
+      <button id="nav-people" class="nav-btn nav-tile" type="button" aria-label="People" title="People"><svg class="nav-ico" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="9" cy="8" r="3.5"></circle><path d="M2.5 20a6.5 6.5 0 0 1 13 0"></path><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.2a6.5 6.5 0 0 1 3.5 5.8"></path></svg><span class="nav-label">People</span></button>
+      <button id="nav-changes" class="nav-btn nav-tile" type="button" aria-label="Changes" title="Changes"><svg class="nav-ico" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="6" cy="5" r="2.2"></circle><circle cx="6" cy="19" r="2.2"></circle><circle cx="18" cy="12" r="2.2"></circle><path d="M6 7.2v9.6M8.1 5.6c5 .3 7.6 2.6 8 4.3"></path></svg><span class="nav-label">Changes</span></button>
+      <button id="nav-reviews" class="nav-btn nav-tile" type="button" aria-label="Reviews" title="Reviews"><svg class="nav-ico" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21 12a9 9 0 1 1-4.2-7.6"></path><path d="m8.5 12 2.5 2.5L21 4.5"></path></svg><span class="nav-label">Reviews</span><span id="nav-reviews-count" class="nav-count mono" hidden></span></button>
+      <button id="nav-session" class="nav-btn nav-tile" type="button" aria-label="Session" title="Session"><svg class="nav-ico" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="4" width="18" height="16" rx="2.5"></rect><path d="m7 10 3 2.5L7 15M12.5 15H17"></path></svg><span class="nav-label">Session</span></button>
       <!-- Workspace is a split control: the button keeps going to the tabs for
            every caller that clicks it; the chevron opens the Tabs | Office
            menu (workspace-menu.ts). The menu itself sits outside the topbar,
-           which clips overflow. -->
-      <span class="nav-split"><button id="nav-workspace" class="nav-btn" type="button">Workspace</button><button id="nav-workspace-more" class="nav-btn nav-btn--more" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="nav-workspace-menu" aria-label="Workspace views"><svg width="10" height="6" viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6"></path></svg><span id="nav-office-dot" class="nav-count mono" hidden></span></button></span>
-      <button id="nav-settings" class="nav-btn" type="button">Settings<span id="nav-settings-dot" class="nav-dot" hidden></span></button>
+           which clips overflow. The Office count is the tile's pill. -->
+      <span class="nav-split"><button id="nav-workspace" class="nav-btn nav-tile" type="button" aria-label="Workspace" title="Workspace"><svg class="nav-ico" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m12 3 9 4.5-9 4.5-9-4.5L12 3Z"></path><path d="m3 12 9 4.5 9-4.5M3 16.5 12 21l9-4.5"></path></svg><span class="nav-label">Workspace</span></button><button id="nav-workspace-more" class="nav-btn nav-btn--more" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="nav-workspace-menu" aria-label="Workspace views" title="Workspace views"><svg width="8" height="5" viewBox="0 0 10 6" aria-hidden="true" focusable="false"><path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8"></path></svg></button><span id="nav-office-dot" class="nav-count mono" hidden></span></span>
+      <button id="nav-settings" class="nav-btn nav-tile" type="button" aria-label="Settings" title="Settings"><svg class="nav-ico" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1A2 2 0 1 1 4.3 17l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1A2 2 0 1 1 7 4.3l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1A2 2 0 1 1 19.7 7l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"></path></svg><span class="nav-label">Settings</span><span id="nav-settings-dot" class="nav-dot" hidden></span></button>
     </div>
+    <!-- The right end (design/collab/beta2/collab-settings.html): the call
+         pill while a call is up, who is online, then the Inbox bell and
+         History together, then my avatar — or a "Sign in" chip while I am
+         signed out. The machine facts that used to sit here moved to the
+         status bar at the bottom of the window (#statusbar). -->
     <div class="status-group">
-    <!-- board 0 removed this ambient CPU/RAM/DISK/network readout in favour
-         of the danger dot alone; brought back on request. renderMetrics
-         (app.ts) fills it from the same values as the Dashboard's SYSTEM
-         card. topbar-fit.ts hides the net readout, then the whole readout,
-         when the window is too narrow — the danger dot below still covers
-         that width. -->
-    <span id="topbar-metrics" class="topbar-metrics mono">
-      <span class="unit">CPU</span><span id="header-cpu">--%</span>
-      <span class="sep">·</span>
-      <span class="unit">RAM</span><span id="header-mem">--%</span>
-      <span class="sep">·</span>
-      <span class="unit">DISK</span><span id="header-disk">--%</span>
-      <span class="sep metric-net">·</span>
-      <span id="header-net" class="metric-net">↓0.0 ↑0.0 Mbps</span>
-    </span>
-    <!-- board 0's danger dot: shown only when renderMetrics() finds disk or
-         CPU at/above 95%, named in its own tooltip so "why is there a red
-         dot" has an answer without opening the Dashboard. -->
-    <span id="topbar-danger-dot" class="topbar-danger-dot" hidden></span>
-    <!-- Voice's own state lives here now, beside the status dot, rather than
-         under a wordmark in the middle of the screen. It is ambient
-         information about the app, which is what this strip is for. -->
-    <div class="pill"><span class="pill-dot"></span><span id="voice-state">Online</span></div>
+    <!-- The minimized call (and a ringing call whose toast is hidden); call-window.ts fills it. -->
+    <button id="call-pill" class="call-pill" type="button" hidden></button>
+    <!-- Who is online (up to 3 + N) and the inbox bell with its count;
+         collab-topbar.ts fills them. -->
+    <div id="presence-stack" class="presence-stack" hidden></div>
     <span class="topbar-divider" aria-hidden="true"></span>
-    <!-- What is running, from wherever you are. The dashboard lists the
-         sessions, but this strip is the only thing on screen in every view,
-         so a session started in the Workspace was invisible until you went
-         back to look. Always here, dimmed while nothing is running: hiding
-         it at zero made "nothing is running" look like "no indicator". -->
-    <button id="running-pill" class="pill pill--running pill--idle" type="button" title="No sessions running">
-      <span id="running-orbs" class="running-orbs" aria-hidden="true"></span>
-      <span id="running-count" class="mono">0 running</span>
+    <button id="inbox-button" class="icon-btn inbox-button" type="button" aria-label="Inbox">
+      <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"></path><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"></path></svg>
+      <span id="inbox-badge" class="collab-badge inbox-badge" hidden></span>
     </button>
-    <span class="topbar-divider" aria-hidden="true"></span>
-    <!-- The bridge's persistent listening indicator (Global Constraints:
-         "Dashboard indicator" — the topbar rather than only the Dashboard,
-         since it is visible from every route, ruling 37). Hidden until
-         remote-status.ts learns the bridge is actually listening. A wifi
-         glyph carries the tri-state colour board 0 asks for (green
-         listening / amber idle-armed / grey off) instead of a plain dot. -->
-    <button id="remote-pill" class="pill pill--remote" type="button" hidden>
-      <svg class="remote-glyph" aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.55a11 11 0 0 1 14.08 0"></path><path d="M1.42 9a16 16 0 0 1 21.16 0"></path><path d="M8.53 16.11a6 6 0 0 1 6.95 0"></path><line x1="12" y1="20" x2="12.01" y2="20"></line></svg>
-      <span id="remote-pill-text" class="mono" dir="ltr"></span>
+    <button id="history-button" class="icon-btn history-button" type="button" aria-label="Session history" title="Session history">
+      <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"></path><path d="M3 3v5h5"></path><path d="M12 7v5l3 2"></path></svg>
+    </button>
+    <!-- Me: avatar with my status dot (account-menu.ts), or the Sign in chip.
+         Both stay hidden until the first collab status arrives. -->
+    <button id="account-button" class="account-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="account-menu" aria-label="Account menu" hidden>
+      <span id="account-avatar" class="account-av"></span>
+      <span id="account-dot" class="account-dot" aria-hidden="true"></span>
+    </button>
+    <button id="signin-chip" class="signin-chip" type="button" hidden>
+      <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M12 .5a11.5 11.5 0 0 0-3.6 22.4c.6.1.8-.3.8-.6v-2c-3.2.7-3.9-1.5-3.9-1.5-.5-1.3-1.3-1.7-1.3-1.7-1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.8 1.3 3.5 1 .1-.8.4-1.3.7-1.6-2.6-.3-5.3-1.3-5.3-5.7 0-1.3.5-2.3 1.2-3.1-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.2 1.2a11 11 0 0 1 5.8 0c2.2-1.5 3.2-1.2 3.2-1.2.6 1.6.2 2.8.1 3.1.8.8 1.2 1.8 1.2 3.1 0 4.4-2.7 5.4-5.3 5.7.4.4.8 1.1.8 2.2v3.2c0 .3.2.7.8.6A11.5 11.5 0 0 0 12 .5z"></path></svg>
+      <span id="signin-chip-label">Sign in</span>
     </button>
     </div>
-    <div id="header-prayer" class="prayer-chip" hidden>
-      <svg class="prayer-ring" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24">
-        <circle cx="12" cy="12" r="9"></circle>
-        <circle class="prayer-ring-fill" cx="12" cy="12" r="9"></circle>
-      </svg>
-      <span class="prayer-label"></span>
-    </div>
-    <!-- Battery (topbar-status.ts, Chromium's Battery Status API): hidden
-         until a battery is read. data-battery-state colours it. -->
-    <span id="battery-chip" class="battery-chip mono" hidden>
-      <svg class="battery-glyph" aria-hidden="true" width="18" height="12" viewBox="0 0 26 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><rect x="1" y="1" width="21" height="12" rx="2.5"></rect><rect class="battery-fill" x="3" y="3" width="17" height="8" rx="1" fill="currentColor" stroke="none"></rect><path d="M24.5 5v4" stroke-linecap="round"></path><path class="battery-bolt" d="M12.5 3 9 7.5h3.5L10.5 11" stroke-linecap="round"></path></svg>
-      <span id="battery-text" dir="ltr">--%</span>
-    </span>
-    <div class="clock mono">
-      <span id="clock-date" class="clock-date" dir="ltr"></span>
-      <span id="clock-time" dir="ltr">--:--</span>
-    </div>
-    <!-- Keep awake (Task 18, keep-awake.ts): lit while Jarvis holds the
-         screen and machine awake; a click turns it off, or back on. -->
-    <!-- Screenshot (screenshot-button.ts). Its menu is native, and its result
-         popover (#screenshot-toast) sits outside the topbar, which clips
-         overflow. Hidden when the bridge has no screenshot api. -->
-    <button id="screenshot-button" class="icon-btn screenshot-btn" type="button" aria-haspopup="menu" aria-label="Screenshot" title="Screenshot">
-      <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l1.6-2.4h6.8L17 8h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1Z"></path><circle cx="12" cy="13.5" r="3.5"></circle></svg>
-    </button>
-    <button id="awake-button" class="icon-btn awake-btn" type="button" aria-label="Keep awake" aria-pressed="false">
-      <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M17 8h1a4 4 0 1 1 0 8h-1"></path><path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z"></path><line x1="6" y1="2" x2="6" y2="4"></line><line x1="10" y1="2" x2="10" y2="4"></line><line x1="14" y1="2" x2="14" y2="4"></line></svg>
-    </button>
-    <button id="history-button" class="icon-btn" type="button" aria-label="Session history">
-      <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#9fb7c4" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path><path d="M3 3v5h5M12 7v5l4 2"></path></svg>
-    </button>
   </div>
 
   <!-- Behind another machine's view: covers this machine's routes below the
@@ -131,9 +88,42 @@
     </div>
     <button id="screenshot-dismiss" class="shot-toast-close" type="button" aria-label="Dismiss" title="Dismiss">&times;</button>
   </div>
+  <!-- My account menu, opened from #account-button (account-menu.ts). Outside
+       the topbar, which clips overflow; placed under the avatar on open. -->
+  <div id="account-menu" class="account-menu" role="menu" aria-label="Account" hidden>
+    <div class="account-who" role="none">
+      <span id="account-menu-avatar" class="account-who-av"></span>
+      <div class="account-who-text">
+        <div id="account-name" class="account-name"></div>
+        <div id="account-login" class="account-login"></div>
+        <div id="account-verified" class="account-verified"></div>
+      </div>
+    </div>
+    <div id="account-msg" class="account-msgchip" role="none" hidden><span id="account-msg-text" class="account-msg-text"></span><button id="account-msg-clear" class="account-msg-x" type="button" role="menuitem" tabindex="-1" aria-label="Clear status message">✕</button></div>
+    <hr class="account-sep" role="none" />
+    <div id="account-status-label" class="account-lbl" role="none">Status</div>
+    <!-- The statuses (status-ui.ts icons), built by account-menu.ts as menuitemradio rows. -->
+    <fieldset id="account-status-group" class="account-group" aria-labelledby="account-status-label"></fieldset>
+    <hr class="account-sep" role="none" />
+    <button id="account-set-message" class="account-mi" type="button" role="menuitem" tabindex="-1"><span aria-hidden="true">✎</span><span id="account-set-message-label">Set status message…</span></button>
+    <button id="account-reset-status" class="account-mi account-mi--muted" type="button" role="menuitem" tabindex="-1"><span id="account-reset-status-label">Reset status</span></button>
+    <hr class="account-sep" role="none" />
+    <div id="account-key-label" class="account-lbl" role="none">Device key</div>
+    <div class="account-fprow" role="none">
+      <code id="account-fp" class="account-fp"></code>
+      <button id="account-copy-key" class="account-copy" type="button" role="menuitem" tabindex="-1">Copy</button>
+      <span id="account-copy-status" class="sr-only" role="status" aria-live="polite"></span>
+    </div>
+    <hr class="account-sep" role="none" />
+    <button id="account-add-person" class="account-mi" type="button" role="menuitem" tabindex="-1"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="9" cy="8" r="4"></circle><path d="M2 21a7 7 0 0 1 14 0M17 11h6M20 8v6"></path></svg><span id="account-add-person-label">Add person</span></button>
+    <button id="account-settings" class="account-mi" type="button" role="menuitem" tabindex="-1"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1A2 2 0 1 1 4.3 17l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1A2 2 0 1 1 7 4.3l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1A2 2 0 1 1 19.7 7l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"></path></svg><span id="account-settings-label">Collaboration settings</span></button>
+    <button id="account-github" class="account-mi" type="button" role="menuitem" tabindex="-1"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6M15 3h6v6M10 14 21 3"></path></svg><span id="account-github-label">View on GitHub</span></button>
+    <hr class="account-sep" role="none" />
+    <button id="account-sign-out" class="account-mi account-mi--danger" type="button" role="menuitem" tabindex="-1"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"></path></svg><span id="account-sign-out-label">Sign out</span></button>
+  </div>
   <div id="nav-workspace-menu" class="nav-menu" role="menu" aria-label="Workspace views" hidden>
-    <button id="nav-menu-tabs" class="nav-menu-item" type="button" role="menuitem" tabindex="-1">Tabs</button>
-    <button id="nav-menu-office" class="nav-menu-item" type="button" role="menuitem" tabindex="-1">Office<span id="nav-office-count" class="nav-count mono" hidden></span></button>
+    <button id="nav-menu-tabs" class="nav-menu-item" type="button" role="menuitem" tabindex="-1"><svg class="nav-ico" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="5" width="18" height="15" rx="2"></rect><path d="M3 9h18M8 5v4M13 5v4"></path></svg><span class="nav-menu-label">Tabs</span></button>
+    <button id="nav-menu-office" class="nav-menu-item" type="button" role="menuitem" tabindex="-1"><svg class="nav-ico" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16"></path><path d="M16 9h2a2 2 0 0 1 2 2v10M2 21h20M8 7h4M8 11h4M8 15h4"></path></svg><span class="nav-menu-label">Office</span><span id="nav-office-count" class="nav-count mono" hidden></span></button>
   </div>
 
   <div class="main" id="view-dashboard">
@@ -470,6 +460,8 @@
              than one `editors:` root; empty and hidden otherwise. -->
         <div id="workspace-editor-menu" class="workspace-menu" hidden></div>
       </div>
+      <button id="workspace-open-room" class="workspace-nav workspace-nav--room" type="button"
+              style="width: auto; padding: 0 12px;" title="Open the project's room">Room<span id="workspace-room-badge" class="collab-badge workspace-room-badge" hidden></span></button>
       <button id="workspace-open-database" class="workspace-nav" type="button"
               style="width: auto; padding: 0 12px;" title="Browse the project's databases">Database</button>
       <button id="workspace-open-terminal" class="workspace-nav" type="button"
@@ -532,6 +524,9 @@
            bottom, a row while they dock to a side — workspace.ts swaps the
            modifier class, so changing sides never reorders the markup.
            Hidden in lockstep with #workspace-body, for the same reason. -->
+      <!-- The Editor tab's live-session strip (coedit-strip.ts): normal flow, never an overlay,
+           so the native Editor view below it shrinks instead of painting over it. -->
+      <div id="coedit-strip" class="coedit-strip" hidden></div>
       <div id="workspace-stage" class="workspace-stage workspace-stage--bottom">
         <!-- The row holding the bookmarks sidebar and the page slot. Hidden
              in lockstep with #workspace-page (see workspace.ts): a terminal
@@ -689,10 +684,16 @@
            hosted view; the whole surface is drawn by workspace-docker.ts
            over the page slot's region. -->
       <div id="workspace-docker" class="workspace-docker" hidden></div>
+      <!-- The Room tab: drawn by room-view.ts, also with no hosted view. -->
+      <div id="workspace-room" class="workspace-room" hidden></div>
     </div>
 
   </div>
 
+  <div class="main main--people" id="view-people" hidden>
+    <!-- Filled by the People view (Task 2); mounted once. -->
+    <div id="people-root" class="people-root"></div>
+  </div>
   <!-- The Office (office-view.ts): one room per project, one employee per
        tab. The skeleton is filled by the module; nothing here is text from
        an agent or a tab. -->
@@ -762,9 +763,11 @@
         <a class="settings-nav-link" href="#settings-section-whisper">Whisper</a>
         <div id="settings-nav-group-devices" class="settings-nav-group"></div>
         <a id="settings-nav-remote" class="settings-nav-link" href="#settings-section-remote">Remote access</a>
+        <a id="settings-nav-collab" class="settings-nav-link" href="#settings-section-collab">Collaboration</a>
       </nav>
       <div class="spacer"></div>
       <div class="settings-head-actions">
+        <button id="settings-welcome" class="workspace-nav" type="button" title="Show welcome again">Show welcome again</button>
         <button id="settings-tools" class="workspace-nav" type="button">Tools…</button>
       </div>
     </div>
@@ -1225,9 +1228,87 @@
         <div id="settings-remote-no-credential" class="settings-note"></div>
       </section>
 
+      <!-- Collaboration (C0a): built entirely by collab-settings.ts
+           (renderCollabSettings) — nothing in it is markup, because logins
+           and names in it come from other people's invites. -->
+      <section class="settings-section" id="settings-section-collab"></section>
+
       </div>
     </div>
   </div>
+
+  <!-- The bottom status bar (design/collab/beta2/collab-settings.html): the
+       machine facts that used to crowd the topbar — CPU/RAM/DISK/network,
+       voice, the remote bridge, running sessions, prayer, battery, the date
+       and time, Screenshot and Keep awake. Same ids and behaviour as in the
+       topbar. A flex item of #app after every route, so the routes (and the
+       workspace page slot the hosted view is pinned to) end above it. -->
+  <section id="statusbar" class="statusbar" aria-label="Status">
+    <!-- renderMetrics (app.ts) fills the readout from the same values as the
+         Dashboard's SYSTEM card; topbar-fit.ts drops pieces of this bar on a
+         narrow window so Screenshot and Keep awake at its end stay. -->
+    <span id="topbar-metrics" class="topbar-metrics">
+      <span class="sb-item"><span class="unit">CPU</span><span id="header-cpu">--%</span></span>
+      <span class="sb-item"><span class="unit">RAM</span><span id="header-mem">--%</span></span>
+      <span class="sb-item"><span class="unit">DISK</span><span id="header-disk">--%</span></span>
+      <span id="header-net" class="sb-item metric-net" dir="ltr">↓0.0 ↑0.0 Mbps</span>
+    </span>
+    <!-- board 0's danger dot: shown only when renderMetrics() finds disk or
+         CPU at/above 95%, named in its own tooltip. -->
+    <span id="topbar-danger-dot" class="topbar-danger-dot" hidden></span>
+    <span class="sb-divider" aria-hidden="true"></span>
+    <!-- Voice's own state. -->
+    <div class="pill sb-voice"><svg class="sb-voice-glyph" aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="3" width="6" height="11" rx="3"></rect><path d="M5 11a7 7 0 0 0 14 0M12 18v3"></path></svg><span id="voice-state">Online</span></div>
+    <!-- Background installs the welcome wizard (or the setup screen) queued
+         (welcome-installer.ts): shown while they run and, if one failed, until
+         it is clicked to retry. -->
+    <button id="install-status" class="install-status" type="button"><i class="install-status-spin" aria-hidden="true"></i><span id="install-status-text"></span><span id="install-status-pct" class="mono" dir="ltr"></span></button>
+    <span class="sb-spacer"></span>
+    <!-- The bridge's persistent listening indicator (Global Constraints:
+         "Dashboard indicator" — visible from every route, ruling 37). Hidden
+         until remote-status.ts learns the bridge is actually listening. The
+         wifi glyph carries the tri-state colour (green listening / amber
+         idle-armed / grey off). -->
+    <button id="remote-pill" class="pill pill--remote" type="button" hidden>
+      <svg class="remote-glyph" aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.55a11 11 0 0 1 14.08 0"></path><path d="M1.42 9a16 16 0 0 1 21.16 0"></path><path d="M8.53 16.11a6 6 0 0 1 6.95 0"></path><line x1="12" y1="20" x2="12.01" y2="20"></line></svg>
+      <span id="remote-pill-text" dir="ltr"></span>
+    </button>
+    <!-- What is running, from wherever you are. Always here, dimmed while
+         nothing is running: hiding it at zero made "nothing is running" look
+         like "no indicator". -->
+    <button id="running-pill" class="pill pill--running pill--idle" type="button" title="No sessions running">
+      <span id="running-orbs" class="running-orbs" aria-hidden="true"></span>
+      <span id="running-count" class="mono">0 running</span>
+    </button>
+    <div id="header-prayer" class="prayer-chip" hidden>
+      <svg class="prayer-ring" aria-hidden="true" width="12" height="12" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="9"></circle>
+        <circle class="prayer-ring-fill" cx="12" cy="12" r="9"></circle>
+      </svg>
+      <span class="prayer-label"></span>
+    </div>
+    <!-- Battery (topbar-status.ts, Chromium's Battery Status API): hidden
+         until a battery is read. data-battery-state colours it. -->
+    <span id="battery-chip" class="battery-chip" hidden>
+      <svg class="battery-glyph" aria-hidden="true" width="16" height="10" viewBox="0 0 26 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><rect x="1" y="1" width="21" height="12" rx="2.5"></rect><rect class="battery-fill" x="3" y="3" width="17" height="8" rx="1" fill="currentColor" stroke="none"></rect><path d="M24.5 5v4" stroke-linecap="round"></path><path class="battery-bolt" d="M12.5 3 9 7.5h3.5L10.5 11" stroke-linecap="round"></path></svg>
+      <span id="battery-text" dir="ltr">--%</span>
+    </span>
+    <div class="clock">
+      <span id="clock-date" class="clock-date" dir="ltr"></span>
+      <span id="clock-time" dir="ltr">--:--</span>
+    </div>
+    <!-- Screenshot (screenshot-button.ts). Its menu is native, and its result
+         popover (#screenshot-toast) sits outside this bar. Hidden when the
+         bridge has no screenshot api. -->
+    <button id="screenshot-button" class="icon-btn screenshot-btn" type="button" aria-haspopup="menu" aria-label="Screenshot" title="Screenshot">
+      <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>
+    </button>
+    <!-- Keep awake (Task 18, keep-awake.ts): lit while Jarvis holds the
+         screen and machine awake; a click turns it off, or back on. -->
+    <button id="awake-button" class="icon-btn awake-btn" type="button" aria-label="Keep awake" aria-pressed="false">
+      <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 8h1a4 4 0 1 1 0 8h-1"></path><path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z"></path><line x1="6" y1="2" x2="6" y2="4"></line><line x1="10" y1="2" x2="10" y2="4"></line><line x1="14" y1="2" x2="14" y2="4"></line></svg>
+    </button>
+  </section>
 
   <div id="history-overlay" class="history-overlay" hidden>
     <div class="panel history-panel">
@@ -1315,6 +1396,99 @@
         <div class="setup-panel__foot">
           <button id="setup-install" class="setup-panel__install" type="button">Install</button>
         </div>
+      </div>
+    </div>
+
+    <!-- The first-run welcome wizard (renderer/welcome.ts), from
+         design/collab/beta2/welcome-wizard.html. A full-window overlay above
+         the app, never a route; the finale reveals the real app behind it.
+         Text is filled in from MESSAGES, so this is skeleton only. -->
+    <div id="welcome-overlay" class="welcome-overlay" role="dialog" aria-modal="true" hidden>
+      <div class="wz-window" id="wz-window">
+      <div class="wz-backdrop" id="wz-backdrop"></div>
+      <div class="wz-glow" id="wz-glow"></div>
+      <canvas id="wz-field" class="wz-field" aria-hidden="true"></canvas>
+      <button id="wz-close" class="wz-close" type="button"></button>
+
+      <div class="wz-stage" id="wz-stage">
+        <section class="wz-step" data-step="welcome">
+          <div class="wz-kicker" data-t="welcomeKicker"></div>
+          <h1 class="wz-h1" id="wz-hello" data-h="welcomeHello">Hello, I'm Jarvis.</h1>
+          <p class="wz-lead" data-t="welcomeLead"></p>
+        </section>
+
+        <section class="wz-step wz-split" data-step="agents">
+          <div class="wz-kicker" data-t="agentsKicker"></div>
+          <h1 class="wz-h1" data-h="agentsTitle">First, your agents.</h1>
+          <p class="wz-lead" data-t="agentsLead"></p>
+          <div class="wz-panel" id="wz-agents"></div>
+        </section>
+
+        <section class="wz-step" data-step="voice">
+          <div class="wz-kicker" data-t="voiceKicker"></div>
+          <h1 class="wz-h1" data-h="voiceTitle">Talk to me.</h1>
+          <p class="wz-lead" id="wz-voice-lead"></p>
+          <div class="wz-mic">
+            <button class="wz-micbtn" id="wz-micbtn" type="button" aria-label="Microphone"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+            <div class="wz-heard">
+              <div id="wz-heard"></div>
+              <div class="wz-meter" aria-hidden="true"><i id="wz-meter-fill"></i></div>
+            </div>
+          </div>
+          <div class="wz-voices" id="wz-voices"></div>
+          <div class="wz-speech" id="wz-speech"></div>
+        </section>
+
+        <section class="wz-step wz-split" data-step="projects">
+          <div class="wz-kicker" data-t="projectsKicker"></div>
+          <h1 class="wz-h1" data-h="projectsTitle">Where do you work?</h1>
+          <p class="wz-lead" data-t="projectsLead"></p>
+          <div class="wz-panel" id="wz-projects"></div>
+          <button class="wz-drop" id="wz-drop" type="button"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 11v5M9.5 13.5h5"/></svg><span id="wz-drop-text"></span></button>
+        </section>
+
+        <section class="wz-step wz-split" data-step="tools">
+          <div class="wz-kicker" data-t="toolsKicker"></div>
+          <h1 class="wz-h1" data-h="toolsTitle">Your tools, inside Jarvis.</h1>
+          <p class="wz-lead" data-t="toolsLead"></p>
+          <div class="wz-grid" id="wz-tools"></div>
+        </section>
+
+        <section class="wz-step" data-step="people">
+          <div class="wz-kicker" data-t="peopleKicker"></div>
+          <h1 class="wz-h1" data-h="peopleTitle">Work together.</h1>
+          <p class="wz-lead" data-t="peopleLead"></p>
+          <div class="wz-people" id="wz-people"></div>
+        </section>
+
+        <section class="wz-step wz-split" data-step="phone">
+          <div class="wz-kicker" data-t="phoneKicker"></div>
+          <h1 class="wz-h1" data-h="phoneTitle">Take me with you.</h1>
+          <p class="wz-lead" data-t="phoneLead"></p>
+          <div class="wz-phone" id="wz-phone"></div>
+        </section>
+
+        <section class="wz-step" data-step="done">
+          <div class="wz-kicker" data-t="doneKicker"></div>
+          <h1 class="wz-h1" data-h="doneTitle">Ready when you are.</h1>
+          <p class="wz-lead" data-t="doneLead"></p>
+          <div class="wz-sum" id="wz-chips"></div>
+        </section>
+      </div>
+
+      <div class="wz-foot" id="wz-foot">
+        <div class="wz-seg" id="wz-seg"></div>
+        <div class="wz-bg" id="wz-bg">
+          <div class="wz-bar"><b id="wz-barfill"></b></div>
+          <span id="wz-bgtext"></span>
+          <span class="wz-pct" id="wz-bgpct"></span>
+        </div>
+        <div class="wz-acts">
+          <button class="wz-btn wz-btn--ghost" id="wz-back" type="button"></button>
+          <button class="wz-btn wz-btn--ghost" id="wz-skip" type="button"></button>
+          <button class="wz-btn wz-btn--primary" id="wz-next" type="button"><span id="wz-next-text"></span><span class="wz-kbd">↵</span></button>
+        </div>
+      </div>
       </div>
     </div>
 

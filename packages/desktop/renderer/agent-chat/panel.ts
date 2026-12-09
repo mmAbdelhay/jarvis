@@ -445,6 +445,8 @@ export type PanelOptions = {
   /** Whether a collapsible section was left open or closed (remembered); undefined = default. */
   sectionOpen?(kind: SectionKind): boolean | undefined;
   setSectionOpen?(kind: SectionKind, open: boolean): void;
+  /** The side panel appeared or went (after the repaint): the place beside it changed size. */
+  asideChanged?(shown: boolean): void;
 };
 
 export type Panel = {
@@ -643,6 +645,7 @@ export function createPanel(options: PanelOptions): Panel {
       update(data, narrow);
     };
 
+    const wasHidden = aside.hidden;
     aside.hidden = !anything || narrow || hidden;
     if (!aside.hidden) {
       paintAside(kinds);
@@ -682,6 +685,13 @@ export function createPanel(options: PanelOptions): Panel {
         `[data-key="${focusKey}"]`,
       );
       again?.focus();
+    }
+    if (aside.hidden !== wasHidden) {
+      try {
+        options.asideChanged?.(!aside.hidden);
+      } catch {
+        // Only a layout hint.
+      }
     }
   }
 

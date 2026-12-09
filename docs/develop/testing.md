@@ -153,6 +153,16 @@ and dashboard store together. `e2e-session.test.ts` drives the real session stor
   actual appearance, token rotation on a real device, or the credentials
   (`eas credentials`) configured on EAS — all manual-pass only
   (`apps/mobile/README.md`).
+- **Calls.** `call-store.test.ts` drives the real `RpcClient` with a fake
+  WebRTC adapter; `native-webrtc.ts` (react-native-webrtc) and
+  `app/call.tsx` are never run. Real media, ICE through NAT, the OS's
+  camera/microphone prompts and Android screen capture are manual-pass only.
+  `ios-screen-share-plugin.test.ts` pins the iOS extension's Info.plist and
+  entitlements, but its Xcode target and Swift handler only build on a Mac.
+  `android-screen-share-plugin.test.ts` runs the Android plugin's mods on a
+  MainApplication / manifest fixture; the foreground service itself is
+  manual-pass. Electron's permission check handler is unit-tested as a pure
+  decision (`permissions.test.ts`), never inside real Electron.
 - Everything the desktop side's blind spots above already name — a real
   socket close code arriving from a real TLS stack, an app actually
   backgrounded and resumed, a phone on a real LAN reaching a real laptop —

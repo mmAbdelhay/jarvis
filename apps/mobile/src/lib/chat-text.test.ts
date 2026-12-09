@@ -106,3 +106,40 @@ describe("parseChatText", () => {
     ]);
   });
 });
+
+describe("headings and rules (session transcripts)", () => {
+  it("a --- line is a rule, not text", () => {
+    expect(parseChatText("above\n\n---\n\nbelow")).toEqual([
+      { kind: "para", inlines: [{ kind: "text", text: "above" }] },
+      { kind: "rule" },
+      { kind: "para", inlines: [{ kind: "text", text: "below" }] },
+    ]);
+    expect(parseChatText("***")).toEqual([{ kind: "rule" }]);
+    expect(parseChatText("___")).toEqual([{ kind: "rule" }]);
+    expect(parseChatText("- - -")).toEqual([{ kind: "rule" }]);
+  });
+  it("a rule right after a paragraph line still ends the paragraph", () => {
+    expect(parseChatText("title\n---\nbody").map((b) => b.kind)).toEqual(["para", "rule", "para"]);
+  });
+  it("# headings carry their level and inline formatting", () => {
+    expect(parseChatText("## The **plan**")).toEqual([
+      {
+        kind: "heading",
+        level: 2,
+        inlines: [
+          { kind: "text", text: "The " },
+          { kind: "bold", text: "plan" },
+        ],
+      },
+    ]);
+    // Not a heading: no space after the hashes, or seven of them.
+    expect(parseChatText("#hashtag")[0]?.kind).toBe("para");
+    expect(parseChatText("####### seven")[0]?.kind).toBe("para");
+  });
+  it("a list marker line is still a list, and ** pairs are bold, never raw", () => {
+    expect(parseChatText("- one\n- two")[0]?.kind).toBe("list");
+    const para = parseChatText("This is **important**.")[0];
+    expect(para).toMatchObject({ kind: "para" });
+    expect(JSON.stringify(para)).not.toContain("**");
+  });
+});

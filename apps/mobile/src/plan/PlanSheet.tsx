@@ -1,14 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import {
-  Linking,
-  Modal,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  useWindowDimensions,
-  View,
-} from "react-native";
+import { Linking, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { Sheet } from "@/components/Sheet";
 import WebView, { type WebViewMessageEvent } from "react-native-webview";
 import { sendNotesText, t, type Language } from "../lib/i18n";
 import type { PlansStore } from "../lib/plans-store";
@@ -245,22 +237,16 @@ export function PlanSheet(props: {
   tabTitle: string;
   onClose(): void;
 }) {
-  const { height } = useWindowDimensions();
   return (
-    <Modal transparent animationType="slide" visible={props.visible} onRequestClose={props.onClose}>
-      <View style={styles.backdrop}>
-        <View style={[styles.sheet, { height: height * 0.82 }]}>
-          <View style={styles.grabber} />
-          <PlanPanelBody
-            active={props.visible}
-            store={props.store}
-            language={props.language}
-            tabTitle={props.tabTitle}
-            onClose={props.onClose}
-          />
-        </View>
-      </View>
-    </Modal>
+    <Sheet visible={props.visible} onClose={props.onClose} tall>
+      <PlanPanelBody
+        active={props.visible}
+        store={props.store}
+        language={props.language}
+        tabTitle={props.tabTitle}
+        onClose={props.onClose}
+      />
+    </Sheet>
   );
 }
 
@@ -335,24 +321,6 @@ function PlanPicker(props: {
 }
 
 const styles = StyleSheet.create({
-  backdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.55)", justifyContent: "flex-end" },
-  sheet: {
-    backgroundColor: theme.colors.ground,
-    borderTopStartRadius: theme.radius.sheet,
-    borderTopEndRadius: theme.radius.sheet,
-    borderTopWidth: 1,
-    borderColor: theme.colors.border,
-    overflow: "hidden",
-  },
-  grabber: {
-    width: 40,
-    height: 5,
-    alignSelf: "center",
-    marginTop: 8,
-    marginBottom: 2,
-    borderRadius: theme.radius.full,
-    backgroundColor: theme.colors.handle,
-  },
   header: {
     minHeight: 62,
     flexDirection: "row",

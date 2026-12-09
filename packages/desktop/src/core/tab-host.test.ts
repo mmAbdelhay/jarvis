@@ -349,3 +349,37 @@ describe("TabHost", () => {
     ]);
   });
 });
+
+describe("TabHost.restoreHosted", () => {
+  it("opens a suspended tab without ever showing it live, and does not count toward the cap", () => {
+    const host = new TabHost({ maxTabs: 1 });
+    const { states } = recording(host);
+    host.restoreHosted({
+      project: "acme",
+      url: "https://a",
+      kind: "web",
+      title: "A",
+      customTitle: "Mine",
+    });
+    host.restoreHosted({ project: "acme", url: "https://b", kind: "web", title: "B" });
+    expect(states.every((s) => s.tabs.every((t) => t.suspended))).toBe(true);
+    expect(host.state().tabs).toHaveLength(2);
+    expect(host.state().tabs[0]).toMatchObject({ title: "A", customTitle: "Mine", loading: false });
+  });
+});
+
+describe("TabHost.patchTerminal", () => {
+  it("records a terminal's starting directory and layout, and only for terminals", () => {
+    const host = new TabHost();
+    const term = host.openTerminal("acme");
+    host.open("acme", "https://a.example");
+    const web = host.state().tabs[1]?.id ?? "";
+    const { states } = recording(host);
+    host.patchTerminal(term, { cwd: "/p", explorerOpen: true });
+    host.patchTerminal(web, { cwd: "/nope" });
+    host.patchTerminal(term, { cwd: "/p" }); // unchanged: no update pushed
+    expect(host.state().tabs[0]).toMatchObject({ cwd: "/p", explorerOpen: true });
+    expect(host.state().tabs[1]?.cwd).toBeUndefined();
+    expect(states).toHaveLength(1);
+  });
+});

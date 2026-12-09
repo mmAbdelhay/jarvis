@@ -915,7 +915,11 @@ export function renderWorkspaceTerminals(
   // The AWS login tab is the one terminal in Jarvis drawn without blocks —
   // see paneSettings.
   if (showing !== undefined) {
-    ensurePane(showing, selectedProject, host, active?.detail === LOGIN_TERMINAL_DETAIL);
+    ensurePane(showing, selectedProject, host, active?.detail === LOGIN_TERMINAL_DETAIL, {
+      cwd: active?.cwd,
+      explorerOpen: active?.explorerOpen,
+      planOpen: active?.planOpen,
+    });
   }
   for (const [tabId, pane] of panes) pane.element.hidden = tabId !== showing;
   // Reviews: workspace.ts may have just rebuilt a tab's element, badge and
@@ -1029,6 +1033,11 @@ function ensurePane(
   project: string,
   host: HTMLElement,
   isLoginTerminal: boolean,
+  start: {
+    cwd?: string | undefined;
+    explorerOpen?: boolean | undefined;
+    planOpen?: boolean | undefined;
+  },
 ): Pane {
   const existing = panes.get(tabId);
   if (existing !== undefined) return existing;
@@ -1087,10 +1096,28 @@ function ensurePane(
   // The tab's file sidebar, on the left — one for the whole tab, however
   // many panes it is split into, following whichever of them has the
   // focus. Appended before the tree so it sits left of the panes.
+  // Whether the sidebar's or the plan panel's visibility is being applied
+  // from saved state rather than chosen by the user: not reported back.
+  let applyingSavedUi = true;
+  const reportUi = (ui: { explorerOpen?: boolean; planOpen?: boolean }): void => {
+    if (applyingSavedUi) return;
+    try {
+      void Promise.resolve(window.jarvis.setTabUi(tabId, ui)).catch(() => {});
+    } catch {
+      // A preload without the channel: the layout just is not remembered.
+    }
+  };
+  let reportedExplorer: boolean | undefined;
+  const explorerHasRoot = (): boolean => !explorerToggle.disabled;
   const explorer = createTerminalExplorer(element, terminalSettings.home, {
     onVisibility: (open, canToggle) => {
       explorerToggle.setAttribute("aria-pressed", String(open));
       explorerToggle.disabled = !canToggle;
+      // Only a sidebar that has a directory has a state worth keeping.
+      if (canToggle && open !== reportedExplorer) {
+        reportedExplorer = open;
+        reportUi({ explorerOpen: open });
+      }
     },
     // Guarded: a preload without the channel leaves a sidebar with nothing
     // to draw, never a terminal that throws. The pane key travels with
@@ -1145,6 +1172,15 @@ function ensurePane(
    *  the sidebar follows the newly focused pane, and that pane's prompt
    *  may be minutes old. */
   const lastCwd = new Map<string, string>();
+  function reportCwd(paneKey: string, path: string): void {
+    lastCwd.set(paneKey, path);
+    if (focusedKey() === paneKey) {
+      explorer.setRoot(paneKey, path);
+      planPanel?.setPane(paneKey, path);
+      setFocusedPane(tabId, paneKey, path);
+      scheduleSessionPlanRefresh(tabId, paneKey, path);
+    }
+  }
 
   // A layout carried back from a pop-out: its panes' shells exist already.
   const carried = stagedCarry.get(tabId);
@@ -1171,15 +1207,7 @@ function ensurePane(
         // plan panel, which follows it the same way — Task 8 rule 1): a
         // background pane running `cd` must never re-root either under
         // someone reading it in another pane.
-        (path) => {
-          lastCwd.set(paneKey, path);
-          if (focusedKey() === paneKey) {
-            explorer.setRoot(paneKey, path);
-            planPanel?.setPane(paneKey, path);
-            setFocusedPane(tabId, paneKey, path);
-            scheduleSessionPlanRefresh(tabId, paneKey, path);
-          }
-        },
+        (path) => reportCwd(paneKey, path),
         // No chord: one palette action, and the button below.
         toggleExplorer,
         // A re-read now, keeping open folders open. The prompt and the
@@ -1269,6 +1297,7 @@ function ensurePane(
     // — plan-panel.ts's open()/close() do not move it either, which is
     // what keeps an auto-open from stealing the terminal's keys.
     onToggle: (open) => {
+      reportUi({ planOpen: open });
       planHandle.hidden = !open;
       if (open) handlePlanPanelWindowResize(builtPanel.element);
       planToggle.setAttribute("aria-pressed", String(open));
@@ -1368,6 +1397,17 @@ function ensurePane(
     linkChips: new Map(),
   };
   panes.set(tabId, pane);
+  // Where the shell started is known from the tab itself, so the sidebar has
+  // a root and its switch works before the shell has said anything: a shell
+  // that runs a program ahead of its first prompt (a resumed Claude) never
+  // does. A real report replaces it as usual.
+  if (start.cwd !== undefined && !lastCwd.has(tabId)) reportCwd(tabId, start.cwd);
+  // The sidebar and plan panel as they were left, applied without being
+  // reported back as if the user had just chosen them.
+  if (start.explorerOpen === false && explorer.isOpen()) explorer.toggle();
+  if (start.planOpen === true) void builtPanel.open().catch(() => undefined);
+  reportedExplorer = explorer.isOpen() ? true : explorerHasRoot() ? false : undefined;
+  applyingSavedUi = false;
   // What this tab shows comes from the shared list: drawn from it now, and
   // re-read soon so a brand-new tab need not wait for the next push.
   applyReviews(tabId, pane);
@@ -1584,6 +1624,7 @@ function makePane(
         },
       },
       liveScreen: () => view.liveScreen(),
+      refitTerm: () => view.refit(),
       focusTerm: () => view.focus(),
       chatKey: (event) => view.chatKey(event),
       // A TUI holding the alternate screen is running too, whatever the

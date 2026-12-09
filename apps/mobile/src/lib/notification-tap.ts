@@ -61,6 +61,8 @@ export function planNavigation(data: unknown, sessionIds: ReadonlySet<string>): 
   switch (parsed.kind) {
     case "reply":
       return { route: "/voice" };
+    case "call":
+      return { route: "/call" };
     case "session-done":
     case "session-failed":
     case "session-waiting":

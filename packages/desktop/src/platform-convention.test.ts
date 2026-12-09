@@ -24,6 +24,8 @@ const ALLOWED = new Set([
   "jarvisd.ts",
   "pty.ts",
   "sdk-executable.ts",
+  // Test-only e2e helpers (not shipped): they spawn real daemons for this host.
+  "collab-e2e-support.ts",
 ]);
 
 const ROOTS = [

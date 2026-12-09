@@ -53,6 +53,53 @@ describe("desktop-only registrations", () => {
     expect(deps.background.stopNow).toHaveBeenCalledOnce();
   });
 
+  // B2: the media arm and screen picker take exact shapes only.
+  it("routes the call media channels, refusing malformed arguments", async () => {
+    const deps = fakeDesktopDeps();
+    const handle = vi.fn();
+    registerDesktopOnly({ ...deps, handle });
+    const listener = (channel: string) =>
+      handle.mock.calls.find(([c]) => c === channel)![1] as (
+        event: unknown,
+        ...args: unknown[]
+      ) => Promise<unknown>;
+
+    expect(await listener("call:armMedia")({}, { audio: "yes", video: false })).toBe(false);
+    expect(await listener("call:armMedia")({}, null)).toBe(false);
+    expect(deps.callMedia.arm).not.toHaveBeenCalled();
+    expect(await listener("call:armMedia")({}, { audio: true, video: false })).toBe(true);
+    expect(deps.callMedia.arm).toHaveBeenCalledWith({ audio: true, video: false });
+
+    expect(await listener("call:screenSources")({})).toMatchObject({ ok: true, sources: [{}] });
+    expect(await listener("call:pickScreen")({}, { id: 7 })).toBe(false);
+    expect(await listener("call:pickScreen")({}, { id: "x".repeat(300) })).toBe(false);
+    expect(deps.callMedia.pick).not.toHaveBeenCalled();
+    expect(await listener("call:pickScreen")({}, { id: "screen:1" })).toBe(true);
+    expect(deps.callMedia.pick).toHaveBeenCalledWith("screen:1");
+    for (const channel of ["call:armMedia", "call:screenSources", "call:pickScreen"] as const) {
+      expect(CHANNEL_POLICY[channel]).toBe("desktop-only");
+    }
+  });
+
+  // Beta 5: which conversation is in sight, and the test notification, go to main's alerts.
+  it("routes chat:viewing and collab:testNotification to the native alerts", async () => {
+    const alerts = { setViewing: vi.fn(), test: vi.fn(() => true) };
+    const handle = vi.fn();
+    registerDesktopOnly({ ...fakeDesktopDeps(), alerts, handle });
+    const listener = (channel: string) =>
+      handle.mock.calls.find(([c]) => c === channel)![1] as (
+        event: unknown,
+        ...args: unknown[]
+      ) => Promise<unknown>;
+    await listener("chat:viewing")({}, { conv: "d1" });
+    expect(alerts.setViewing).toHaveBeenLastCalledWith("d1");
+    await listener("chat:viewing")({}, { conv: null });
+    expect(alerts.setViewing).toHaveBeenLastCalledWith(undefined);
+    await listener("chat:viewing")({}, { conv: "x".repeat(65) });
+    expect(alerts.setViewing).toHaveBeenLastCalledWith(undefined);
+    expect(await listener("collab:testNotification")({})).toEqual({ supported: true });
+  });
+
   it("routes the update channels to the updater, ignoring any arguments", async () => {
     const deps = fakeDesktopDeps();
     const handle = vi.fn();
@@ -109,6 +156,35 @@ describe("desktop-only registrations", () => {
     expect(dialog.showOpenDialog.mock.calls[0]![1]).toEqual({
       properties: ["openFile", "multiSelections"],
     });
+  });
+
+  it("files:pick hands the renderer a handle, never the path; null on cancel", async () => {
+    const handle = vi.fn();
+    const remembered: string[] = [];
+    const dialog = {
+      showOpenDialog: vi.fn(async (..._args: unknown[]) => ({
+        canceled: false,
+        filePaths: ["/Users/me/secret/report.pdf"],
+      })),
+    };
+    const fileHandles = {
+      remember: (path: string, owner: number) => {
+        remembered.push(`${owner}:${path}`);
+        return { handle: "k".repeat(22), name: "report.pdf" };
+      },
+    };
+    registerDesktopOnly({ ...fakeDesktopDeps(), handle, dialog, fileHandles });
+    const listener = handle.mock.calls.find(([c]) => c === "files:pick")![1];
+    expect(await listener({ sender: { id: 7 } })).toEqual({
+      handle: "k".repeat(22),
+      name: "report.pdf",
+    });
+    // Bound to the asking window.
+    expect(remembered).toEqual(["7:/Users/me/secret/report.pdf"]);
+    dialog.showOpenDialog.mockResolvedValueOnce({ canceled: true, filePaths: [] });
+    expect(await listener({ sender: { id: 7 } })).toBeNull();
+    // No sender, no picker.
+    expect(await listener({})).toBeNull();
   });
 
   it("dialog:pickFiles picks one folder when asked, opening at defaultPath", async () => {
@@ -372,6 +448,56 @@ describe("desktop-only registrations", () => {
     });
   });
 
+  describe("collab:myAvatar", () => {
+    function avatarListener(deps: ReturnType<typeof fakeDesktopDeps>) {
+      const handle = vi.fn();
+      registerDesktopOnly({ ...deps, handle });
+      return handle.mock.calls.find(([c]) => c === "collab:myAvatar")![1] as (
+        event: unknown,
+        ...args: unknown[]
+      ) => Promise<unknown>;
+    }
+
+    it("answers main's own photo and ignores whatever the caller passes", async () => {
+      const myAvatar = vi.fn(async () => "data:image/png;base64,AAAA");
+      const listener = avatarListener({ ...fakeDesktopDeps(), myAvatar });
+      await expect(listener({}, "https://evil.example/x.png")).resolves.toBe(
+        "data:image/png;base64,AAAA",
+      );
+      expect(myAvatar).toHaveBeenCalledWith();
+    });
+
+    it("turns a failure into undefined", async () => {
+      const myAvatar = vi.fn(async () => {
+        throw new Error("offline");
+      });
+      const listener = avatarListener({ ...fakeDesktopDeps(), myAvatar });
+      await expect(listener({})).resolves.toBeUndefined();
+    });
+  });
+
+  describe("collab:avatarFor", () => {
+    it("passes only a short string login to main, and a failure is undefined", async () => {
+      const avatarFor = vi.fn(async (login: string) =>
+        login === "gaber" ? "data:image/png;base64,AAAA" : undefined,
+      );
+      const handle = vi.fn();
+      registerDesktopOnly({ ...fakeDesktopDeps(), avatarFor, handle });
+      const listener = handle.mock.calls.find(([c]) => c === "collab:avatarFor")![1] as (
+        event: unknown,
+        ...args: unknown[]
+      ) => Promise<unknown>;
+      await expect(listener({}, { login: "gaber" })).resolves.toBe("data:image/png;base64,AAAA");
+      await expect(listener({}, { login: 7 })).resolves.toBeUndefined();
+      await expect(listener({}, "gaber")).resolves.toBeUndefined();
+      await expect(listener({}, { login: "x".repeat(41) })).resolves.toBeUndefined();
+      expect(avatarFor).toHaveBeenCalledTimes(1);
+      avatarFor.mockRejectedValueOnce(new Error("offline"));
+      await expect(listener({}, { login: "gaber" })).resolves.toBeUndefined();
+      expect(CHANNEL_POLICY["collab:avatarFor"]).toBe("desktop-only");
+    });
+  });
+
   describe("plans:openLink", () => {
     function openLinkListener(deps: ReturnType<typeof fakeDesktopDeps>) {
       const handle = vi.fn();
@@ -449,6 +575,9 @@ describe("isAllowedPlanLinkUrl", () => {
 
 function fakeDesktopDeps(): DesktopOnlyDeps {
   return {
+    myAvatar: vi.fn(async () => undefined),
+    avatarFor: vi.fn(async () => undefined),
+    scanProjects: vi.fn(async () => ({ roots: [], projects: [] })),
     handle: vi.fn(),
     window: { getBounds: () => ({ x: 0, y: 0, width: 800, height: 600 }) } as never,
     screen: { getDisplayMatching: () => ({ scaleFactor: 2 }) },
@@ -487,6 +616,14 @@ function fakeDesktopDeps(): DesktopOnlyDeps {
       restart: vi.fn(async () => ({ ok: true as const })),
       stopNow: vi.fn(async () => ({ ok: true as const })),
     },
+    callMedia: {
+      arm: vi.fn(async () => true),
+      sources: vi.fn(async () => ({
+        ok: true as const,
+        sources: [{ id: "screen:1", name: "Screen", thumbnail: "" }],
+      })),
+      pick: vi.fn(() => true),
+    },
     machines: {
       show: vi.fn(),
       showLocal: vi.fn(),
@@ -497,6 +634,9 @@ function fakeDesktopDeps(): DesktopOnlyDeps {
     mainContentsId: () => 1,
     focusMain: vi.fn(),
     language: "en" as const,
+    fileHandles: {
+      remember: (path: string, _owner: number) => ({ handle: "h".repeat(22), name: path }),
+    },
     platform: "darwin" as const,
     screenshots: {
       capture: vi.fn(async () => ({ ok: false as const, reason: "cancelled" as const })),
@@ -815,5 +955,24 @@ describe("the screenshot channels", () => {
       expect(await listener(event, "abc")).toMatchObject({ ok: false, reason: "invalid" });
     }
     expect(deps.screenshots.save).not.toHaveBeenCalled();
+  });
+});
+
+describe("projects:scan", () => {
+  it("answers whatever the scanner finds, takes no argument, and is desktop-only", async () => {
+    const scan = {
+      roots: ["~/projects"],
+      projects: [{ name: "a", path: "/h/projects/a", modifiedMs: 1 }],
+    };
+    const scanProjects = vi.fn(async () => scan);
+    const handle = vi.fn();
+    registerDesktopOnly({ ...fakeDesktopDeps(), scanProjects, handle });
+    const listener = handle.mock.calls.find(([c]) => c === "projects:scan")![1] as (
+      event: unknown,
+      ...args: unknown[]
+    ) => Promise<unknown>;
+    expect(await listener({}, "~/.ssh")).toBe(scan);
+    expect(scanProjects).toHaveBeenCalledWith();
+    expect(CHANNEL_POLICY["projects:scan"]).toBe("desktop-only");
   });
 });

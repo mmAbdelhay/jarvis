@@ -34,7 +34,9 @@ describe("remote policy", () => {
     "workspace:hideAll",
     "workspace:pip",
     "setup:install",
+    "projects:scan",
     "dialog:pickFiles",
+    "files:pick",
     "dialog:readJson",
     "voice:target",
     "voice:start",
@@ -187,9 +189,265 @@ describe("remote policy", () => {
     "remote:signOutEverywhere",
     // Phase 1: opens the system browser on the laptop.
     "remote:openWebClient",
+    // Collaboration (C0a): the owner's identity, invites and contacts.
+    "collab:signIn",
+    "collab:cancelSignIn",
+    "collab:signOut",
+    "collab:createInvite",
+    "collab:setRole",
+    "collab:projects",
+    "collab:removeContact",
+    "collab:block",
+    "collab:unblock",
   ])("keeps %s desktop-only", (channel) => {
     expect(CHANNEL_POLICY[channel as keyof typeof CHANNEL_POLICY]).toBe("desktop-only");
     expect(isRemoteAllowed(channel)).toBe(false);
+  });
+
+  // Collaboration (C0b Task 7): exactly these collab channels are remote.
+  const COLLAB_REMOTE = [
+    "collab:status",
+    "collab:contacts",
+    "collab:requests",
+    "collab:approve",
+    "collab:decline",
+    "collab:presence",
+    "collab:previewInvite",
+    "collab:acceptInvite",
+    "collab:photo",
+  ];
+  it("makes exactly the listed collab channels remote", () => {
+    const remote = Object.entries(CHANNEL_POLICY)
+      .filter(([c, a]) => c.startsWith("collab:") && a === "remote")
+      .map(([c]) => c);
+    expect(new Set(remote)).toEqual(new Set(COLLAB_REMOTE));
+  });
+
+  // Rooms (A1 Task 6): exactly list and messages are remote; join and leave never leave the laptop.
+  // A2 (R-A2-2): a phone may also post and read the task board; create stays on the laptop.
+  it("makes exactly rooms:list, messages, post and tasks remote", () => {
+    const remote = Object.entries(CHANNEL_POLICY)
+      .filter(([c, a]) => c.startsWith("rooms:") && a === "remote")
+      .map(([c]) => c);
+    expect(new Set(remote)).toEqual(
+      new Set(["rooms:list", "rooms:messages", "rooms:post", "rooms:tasks"]),
+    );
+    expect(CHANNEL_POLICY["rooms:create"]).toBe("desktop-only");
+    expect(isRemoteAllowed("rooms:create")).toBe(false);
+    expect(CHANNEL_POLICY["rooms:join"]).toBe("desktop-only");
+    expect(CHANNEL_POLICY["rooms:leave"]).toBe("desktop-only");
+    expect(isRemoteAllowed("rooms:join")).toBe(false);
+    expect(isRemoteAllowed("rooms:leave")).toBe(false);
+    expect(isRemoteAllowed("rooms:list")).toBe(true);
+    expect(isRemoteAllowed("rooms:messages")).toBe(true);
+  });
+
+  // The Room tab (collab UI Task 4): opening a tab is a laptop-window decision, like docker:open.
+  it("keeps room:open desktop-only", () => {
+    expect(CHANNEL_POLICY["room:open"]).toBe("desktop-only");
+    expect(isRemoteAllowed("room:open")).toBe(false);
+  });
+
+  // Live co-editing (B4 Task 5): a phone sees the session status and may end it; starting,
+  // inviting, kicking, joining and leaving stay on the laptop.
+  it("makes exactly coedit:status and coedit:end remote", () => {
+    const remote = Object.entries(CHANNEL_POLICY)
+      .filter(([c, a]) => c.startsWith("coedit:") && a === "remote")
+      .map(([c]) => c);
+    expect(new Set(remote)).toEqual(new Set(["coedit:status", "coedit:end"]));
+    for (const c of [
+      "coedit:start",
+      "coedit:invite",
+      "coedit:kick",
+      "coedit:join",
+      "coedit:leave",
+    ]) {
+      expect(CHANNEL_POLICY[c as keyof typeof CHANNEL_POLICY]).toBe("desktop-only");
+      expect(isRemoteAllowed(c)).toBe(false);
+    }
+  });
+
+  // B3: a phone reads and decides on cards; sending to a contact stays on the laptop.
+  it("makes exactly the listed work channels remote", () => {
+    const remote = Object.entries(CHANNEL_POLICY)
+      .filter(([c, a]) => c.startsWith("work:") && a === "remote")
+      .map(([c]) => c);
+    expect(new Set(remote)).toEqual(
+      new Set([
+        "work:cards",
+        "work:approve",
+        "work:reject",
+        "work:sendReply",
+        "work:refreshReply",
+        "work:shareStop",
+        "work:viewing",
+        "work:body",
+      ]),
+    );
+    expect(isRemoteAllowed("work:sendMessage")).toBe(false);
+    expect(isRemoteAllowed("work:request")).toBe(false);
+    expect(isRemoteAllowed("work:shareStart")).toBe(false);
+    expect(isRemoteAllowed("work:proposeEdit")).toBe(false);
+  });
+
+  // Calls (B2): the phone may use every call channel (R-B2-1); dispatch refuses a phone's
+  // call:start to more than one person.
+  it("makes every call channel remote", () => {
+    const calls = Object.entries(CHANNEL_POLICY)
+      .filter(([c, a]) => c.startsWith("call:") && a === "remote")
+      .map(([c]) => c);
+    expect(calls.sort()).toEqual([
+      "call:accept",
+      "call:decline",
+      "call:handoff",
+      "call:handoffDone",
+      "call:hangup",
+      "call:moveRequest",
+      "call:setDnd",
+      "call:signal",
+      "call:start",
+      "call:state",
+      "call:status",
+      "call:translate",
+    ]);
+    for (const c of calls) expect(isRemoteAllowed(c)).toBe(true);
+    // The Electron host's media arm and screen picker never are.
+    for (const c of ["call:armMedia", "call:screenSources", "call:pickScreen"]) {
+      expect(isRemoteAllowed(c)).toBe(false);
+    }
+  });
+
+  // People chat (B1): the phone reads, sends, marks read and answers offers; it never creates a
+  // group or offers a laptop file.
+  it("makes exactly the listed chat and files channels remote", () => {
+    const remote = Object.entries(CHANNEL_POLICY)
+      .filter(([c, a]) => (c.startsWith("chat:") || c.startsWith("files:")) && a === "remote")
+      .map(([c]) => c);
+    expect(new Set(remote)).toEqual(
+      new Set([
+        // The project Chat tab's own channels (not people chat), remote since before B1.
+        "chat:open",
+        "chat:names",
+        "chat:list",
+        "chat:messages",
+        "chat:send",
+        "chat:sendToAgent",
+        "chat:markRead",
+        // Beta 6: the phone's chat header leaves an offline contact a missed call.
+        "chat:offlineCall",
+        // Beta 2 chat parity: the phone's own chat actions on messages, send later, GIF search,
+        // playing clips/images, and sending a file it staged on the laptop.
+        "chat:react",
+        "chat:edit",
+        "chat:delete",
+        "chat:pin",
+        "chat:typing",
+        "chat:schedule",
+        "chat:scheduled",
+        "chat:cancelScheduled",
+        "chat:gifStatus",
+        "chat:gifSearch",
+        "files:media",
+        "files:offerUpload",
+        "files:accept",
+        "files:decline",
+        "files:list",
+      ]),
+    );
+    expect(isRemoteAllowed("chat:createGroup")).toBe(false);
+    expect(isRemoteAllowed("files:offer")).toBe(false);
+    // Not the phone's: a path on the laptop, the GIPHY key (and the proxy that holds it),
+    // the laptop's own notification prefs and the mark-unread move.
+    for (const c of [
+      "files:pick",
+      "files:offerClip",
+      "chat:armClip",
+      "chat:gifMedia",
+      "collab:setGiphyKey",
+      "chat:prefs",
+      "chat:setPrefs",
+      "chat:markUnread",
+      "chat:viewing",
+    ]) {
+      expect(isRemoteAllowed(c), c).toBe(false);
+    }
+  });
+
+  it("audits every chat mutation a phone makes, and only the first typing frame", () => {
+    const no = () => false;
+    for (const c of [
+      "chat:react",
+      "chat:edit",
+      "chat:delete",
+      "chat:pin",
+      "chat:schedule",
+      "chat:cancelScheduled",
+      "files:offerUpload",
+    ]) {
+      expect(auditPolicyFor(c, no), c).toBe("always");
+    }
+    expect(auditPolicyFor("chat:typing", no)).toBe("first-per-key");
+    for (const c of ["chat:scheduled", "chat:gifStatus", "chat:gifSearch", "files:media"]) {
+      expect(auditPolicyFor(c, no), c).toBe("never");
+    }
+  });
+
+  // Statuses (beta 2 phone): the phone reads and sets the owner's status; the idle report stays
+  // the laptop app's own.
+  it("makes status:get and status:set remote, status:activity desktop-only", () => {
+    expect(isRemoteAllowed("status:get")).toBe(true);
+    expect(isRemoteAllowed("status:set")).toBe(true);
+    expect(isRemoteAllowed("status:activity")).toBe(false);
+  });
+
+  it("keeps brain:confirm on the laptop: a phone never confirms a brain action (I2)", () => {
+    expect(CHANNEL_POLICY["brain:confirm"]).toBe("desktop-only");
+    expect(isRemoteAllowed("brain:confirm")).toBe(false);
+  });
+
+  it.each([
+    ["coedit:status", "never"],
+    ["coedit:end", "always"],
+    ["work:cards", "never"],
+    ["work:approve", "always"],
+    ["work:reject", "always"],
+    ["work:sendReply", "always"],
+    ["work:refreshReply", "always"],
+    ["work:shareStop", "always"],
+    ["work:viewing", "never"],
+    ["work:body", "never"],
+    ["rooms:list", "never"],
+    ["chat:list", "never"],
+    ["chat:messages", "never"],
+    ["files:list", "never"],
+    ["chat:send", "always"],
+    ["chat:markRead", "always"],
+    ["files:accept", "always"],
+    ["files:decline", "always"],
+    ["rooms:messages", "never"],
+    ["rooms:tasks", "never"],
+    ["rooms:post", "always"],
+    ["collab:status", "never"],
+    ["collab:contacts", "never"],
+    ["collab:requests", "never"],
+    ["collab:presence", "never"],
+    ["collab:previewInvite", "never"],
+    ["collab:approve", "always"],
+    ["collab:decline", "always"],
+    ["collab:acceptInvite", "always"],
+    ["collab:photo", "never"],
+    ["call:status", "never"],
+    ["call:start", "always"],
+    ["call:accept", "always"],
+    ["call:decline", "always"],
+    ["call:hangup", "always"],
+    ["call:setDnd", "always"],
+    ["status:get", "never"],
+    ["status:set", "always"],
+    ["call:signal", "first-per-key"],
+    ["call:state", "first-per-key"],
+  ])("audits %s as %s", (channel, expected) => {
+    expect(auditPolicyFor(channel, () => false)).toBe(expected);
   });
 
   // M10 Task 4: a phone registers and clears only its own push token.

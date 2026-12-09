@@ -18,3 +18,12 @@ describe("popup windows", () => {
     expect(source.slice(start, end)).not.toMatch(/\bparent\s*:/);
   });
 });
+
+// The WebRTC address policy is set by bridgeEvents and bridgePopupWindow (browser-host.ts,
+// tested there): every hosted page and every popup it opens must go through them.
+describe("hosted contents", () => {
+  it("pages and their popups are bridged, so both get the WebRTC address policy", () => {
+    expect(source).toMatch(/bridgeEvents\(\s*contents as unknown as WebContentsLike/);
+    expect(source).toMatch(/bridgePopupWindow\(popup\.webContents/);
+  });
+});

@@ -1,0 +1,708 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Beta 2 — Collaboration settings, top bar, status bar</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{
+  --ground:#0b0d12;--surface:#10131b;--surface-alt:#151826;--surface-dim:#0e1119;--terminal-ground:#07090e;
+  --hairline:#1f2433;--hairline-soft:#1a1e2b;--border:#23283a;
+  --text:#f4f5f7;--text-secondary:#c9d0e0;--text-muted:#9aa1b2;--text-dim:#7c8598;--text-faint:#5c6478;
+  --accent:#5ca3ff;--accent-quiet:#14203a;--accent-text:#8cbeff;--accent-dim:#2b4a7a;
+  --good:#3ecf8e;--warn:#f5b93f;--bad:#ff6b6b;--good-quiet:#143226;--warn-quiet:#382e17;--bad-quiet:#351b20;
+  --selected:#1e2433;--disabled-dot:#3a4152;
+  --r-ctl:9px;--r-panel:14px;
+  --sans:"Manrope",system-ui,sans-serif;--mono:"JetBrains Mono",ui-monospace,monospace;
+}
+*{box-sizing:border-box}
+body{margin:0;background:#05060a;color:var(--text);font-family:var(--sans);font-size:13px;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;cursor:pointer}
+.mono{font-family:var(--mono)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+/* review toolbar (not part of the design) */
+.review{position:sticky;top:0;z-index:50;display:flex;flex-wrap:wrap;gap:16px;align-items:center;padding:10px 16px;background:#1b1d24;border-bottom:1px solid #2a2d38;font-size:12px;color:#aab}
+.review b{color:#dde;font-weight:600}
+.review .grp{display:flex;gap:4px;align-items:center}
+.review button{background:#262a35;border:1px solid #333847;border-radius:6px;padding:4px 9px;font-size:12px;color:#ccd}
+.review button.on{background:#3a4a6a;border-color:#5ca3ff;color:#fff}
+
+.frame-label{max-width:1440px;margin:28px auto 8px;padding:0 16px;color:#8a90a0;font-size:12px;letter-spacing:.08em;text-transform:uppercase}
+.window{max-width:1440px;margin:0 auto 24px;background:var(--ground);border-radius:12px;overflow:hidden;box-shadow:0 30px 80px rgba(0,0,0,.6);border:1px solid #1c1f2a;display:flex;flex-direction:column;height:900px;position:relative}
+
+/* ---------- top bar ---------- */
+.topbar{height:48px;flex:none;display:flex;align-items:center;gap:6px;padding:0 10px 0 84px;background:var(--surface-dim);border-bottom:1px solid var(--hairline);position:relative}
+.traffic{position:absolute;left:14px;top:17px;display:flex;gap:8px}
+.traffic i{width:12px;height:12px;border-radius:50%;background:#3a3f4d;display:block}
+.machine{display:flex;align-items:center;gap:6px;height:30px;padding:0 10px;border-radius:var(--r-ctl);background:var(--surface-alt);color:var(--text-secondary);font-weight:600;font-size:12px;border:0;margin-right:8px}
+.machine .dot{width:7px;height:7px;border-radius:50%;background:var(--good)}
+.nav{display:flex;gap:2px;height:100%}
+.nav a{display:flex;align-items:center;padding:0 12px;color:var(--text-muted);font-weight:600;font-size:13.5px;text-decoration:none;position:relative}
+.nav a:hover{color:var(--text-secondary)}
+.nav a.on{color:var(--text)}
+.nav a.on::after{content:"";position:absolute;left:10px;right:10px;bottom:-1px;height:2px;border-radius:2px;background:var(--accent)}
+.nav .count{margin-left:6px;font-family:var(--mono);font-size:10.5px;background:var(--surface-alt);color:var(--text-secondary);padding:1px 6px;border-radius:9px}
+.nav .chev{margin-left:4px;opacity:.7}
+.spacer{flex:1}
+.callpill{display:flex;align-items:center;gap:8px;height:30px;padding:0 6px 0 10px;border-radius:15px;background:var(--good-quiet);color:var(--good);font-weight:600;font-size:12px;border:0}
+.callpill .t{font-family:var(--mono);font-weight:500}
+.callpill .hang{width:22px;height:22px;border-radius:50%;background:var(--bad-quiet);color:var(--bad);display:grid;place-items:center}
+.presence{display:flex;align-items:center;margin:0 6px}
+.presence .av{width:24px;height:24px;border:2px solid var(--surface-dim);margin-left:-7px}
+.presence .av:first-child{margin-left:0}
+.presence .more{font-family:var(--mono);font-size:10.5px;color:var(--text-muted);margin-left:6px}
+.vsep{width:1px;height:20px;background:var(--hairline);margin:0 6px}
+.iconbtn{width:34px;height:34px;border-radius:var(--r-ctl);display:grid;place-items:center;background:transparent;border:0;color:var(--text-muted);position:relative}
+.iconbtn:hover{background:var(--surface-alt);color:var(--text-secondary)}
+.iconbtn.open{background:var(--selected);color:var(--text)}
+.badge{position:absolute;top:3px;right:2px;min-width:16px;height:16px;padding:0 4px;border-radius:8px;background:var(--accent);color:#06121f;font-family:var(--mono);font-size:10px;font-weight:600;display:grid;place-items:center;border:2px solid var(--surface-dim)}
+.me{position:relative;width:34px;height:34px;border-radius:50%;padding:0;border:0;background:transparent;display:grid;place-items:center;margin-left:4px}
+.me .av{width:30px;height:30px}
+.me:hover .av,.me.open .av{box-shadow:0 0 0 2px var(--accent-dim)}
+.me .st{position:absolute;right:0;bottom:0;width:11px;height:11px;border-radius:50%;background:var(--good);border:2px solid var(--surface-dim)}
+.me .st.dnd{background:var(--warn)}
+.signin-chip{height:30px;padding:0 12px;border-radius:15px;border:0;background:var(--surface-alt);color:var(--text-secondary);font-weight:600;font-size:12px;display:flex;align-items:center;gap:7px;margin-left:4px}
+
+/* avatar art */
+.av{border-radius:50%;flex:none;display:grid;place-items:center;font-weight:700;color:#fff;overflow:hidden}
+.av.a{background:linear-gradient(140deg,#3d6fb6,#22375e)}
+.av.b{background:linear-gradient(140deg,#9a5a2e,#5a2f17)}
+.av.s{background:linear-gradient(140deg,#4f8a5b,#244530)}
+.av svg{width:72%;height:72%;opacity:.9}
+
+/* avatar menu */
+.menu{position:absolute;top:44px;right:8px;width:288px;background:var(--surface-alt);border-radius:var(--r-panel);box-shadow:0 18px 50px rgba(0,0,0,.55),0 0 0 1px var(--hairline);padding:6px;z-index:20}
+.menu .who{display:flex;gap:12px;align-items:center;padding:10px 10px 12px}
+.menu .who .av{width:42px;height:42px}
+.menu .name{font-weight:700;font-size:14px}
+.menu .login{color:var(--text-muted);font-size:12px}
+.verified{display:inline-flex;align-items:center;gap:4px;color:var(--good);font-size:11.5px;font-weight:600;margin-top:3px}
+.menu hr{border:0;height:1px;background:var(--hairline);margin:4px 6px}
+.menu .lbl{font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--text-dim);font-weight:700;padding:8px 10px 4px}
+.mi{display:flex;align-items:center;gap:10px;width:100%;min-height:34px;padding:0 10px;border-radius:var(--r-ctl);background:transparent;border:0;text-align:left;color:var(--text-secondary);font-size:13px}
+.mi:hover{background:var(--selected);color:var(--text)}
+.mi .k{margin-left:auto;font-family:var(--mono);font-size:11px;color:var(--text-dim)}
+.mi .sd{width:9px;height:9px;border-radius:50%}
+.mi .check{margin-left:auto;color:var(--accent)}
+.mi.danger{color:var(--bad)}
+.mi.danger:hover{background:var(--bad-quiet)}
+.fprow{display:flex;align-items:center;gap:8px;padding:6px 10px 8px}
+.fprow code{font-family:var(--mono);font-size:11.5px;color:var(--text-muted);flex:1}
+
+/* ---------- body ---------- */
+.body{flex:1;display:flex;min-height:0}
+.snav{width:216px;flex:none;padding:20px 12px;border-right:1px solid var(--hairline-soft);background:var(--surface-dim);overflow:auto}
+.snav .g{font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--text-dim);font-weight:700;padding:14px 10px 6px}
+.snav a{display:flex;align-items:center;gap:8px;height:32px;padding:0 10px;border-radius:var(--r-ctl);color:var(--text-muted);text-decoration:none;font-weight:600}
+.snav a:hover{color:var(--text-secondary);background:var(--surface)}
+.snav a.on{background:var(--selected);color:var(--text)}
+.snav a .pip{margin-left:auto;width:7px;height:7px;border-radius:50%;background:var(--good)}
+.content{flex:1;overflow:auto;padding:32px 40px 64px}
+.page{max-width:860px;margin:0 auto;display:flex;flex-direction:column;gap:20px}
+.ph h1{margin:0;font-size:22px;font-weight:700;letter-spacing:-.01em}
+.ph p{margin:6px 0 0;color:var(--text-muted);font-size:13.5px;line-height:1.5}
+.ph p a{color:var(--accent-text);text-decoration:none}
+
+.card{background:var(--surface);border-radius:var(--r-panel);box-shadow:0 1px 0 rgba(255,255,255,.02) inset,0 10px 30px rgba(0,0,0,.25)}
+.card-h{display:flex;align-items:center;gap:12px;padding:18px 22px 0}
+.card-h h2{margin:0;font-size:15px;font-weight:700}
+.card-h .sub{color:var(--text-muted);font-size:12.5px;margin-top:3px}
+.card-b{padding:16px 22px 22px}
+.row{display:flex;align-items:center;gap:14px}
+.sep{height:1px;background:var(--hairline-soft);margin:16px 0}
+
+.btn{height:34px;padding:0 14px;border-radius:var(--r-ctl);border:0;background:var(--surface-alt);color:var(--text-secondary);font-weight:600;font-size:12.5px;display:inline-flex;align-items:center;gap:7px;white-space:nowrap;text-decoration:none}
+.btn:hover{background:var(--selected);color:var(--text)}
+.btn.primary{background:var(--text);color:#0b0d12}
+.btn.primary:hover{background:#fff}
+.btn.danger{background:var(--bad-quiet);color:var(--bad)}
+.btn.ghost{background:transparent;color:var(--text-muted)}
+.btn.ghost:hover{background:var(--surface-alt)}
+.btn.sm{height:28px;padding:0 10px;font-size:12px}
+.btn[disabled]{opacity:.45;cursor:not-allowed}
+
+.status{display:inline-flex;align-items:center;gap:7px;height:26px;padding:0 10px;border-radius:13px;font-size:12px;font-weight:600}
+.status .d{width:7px;height:7px;border-radius:50%}
+.status.good{background:var(--good-quiet);color:var(--good)} .status.good .d{background:var(--good)}
+.status.warn{background:var(--warn-quiet);color:var(--warn)} .status.warn .d{background:var(--warn)}
+.status.off{background:var(--surface-alt);color:var(--text-muted)} .status.off .d{background:var(--disabled-dot)}
+.status.live .d{animation:pulse 1.6s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.35}}
+
+/* identity */
+.idrow{display:flex;align-items:center;gap:16px}
+.idrow .av{width:52px;height:52px;font-size:20px}
+.idname{font-size:16px;font-weight:700}
+.idlogin{color:var(--text-muted);font-size:13px;margin-top:2px}
+.kv{display:grid;grid-template-columns:140px 1fr auto;gap:10px 16px;align-items:center;margin-top:18px}
+.kv .k{color:var(--text-dim);font-size:11px;letter-spacing:.08em;text-transform:uppercase;font-weight:700}
+.kv .v{color:var(--text-secondary)}
+.kv code{font-family:var(--mono);font-size:12px;color:var(--text-secondary)}
+.codebox{display:flex;align-items:center;gap:18px;padding:18px 20px;border-radius:12px;background:var(--surface-alt)}
+.code{font-family:var(--mono);font-size:28px;font-weight:500;letter-spacing:.12em;color:var(--text)}
+.spinner{width:14px;height:14px;border-radius:50%;border:2px solid var(--accent-dim);border-top-color:var(--accent);animation:spin .9s linear infinite;flex:none}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+details.adv{margin-top:16px}
+details.adv summary{list-style:none;cursor:pointer;color:var(--text-muted);font-size:12.5px;font-weight:600;display:inline-flex;gap:6px;align-items:center}
+details.adv summary::-webkit-details-marker{display:none}
+details.adv[open] summary .car{transform:rotate(90deg)}
+.car{transition:transform .15s}
+.advbox{margin-top:12px;padding:14px 16px;border-radius:12px;background:var(--surface-dim)}
+
+/* connection choice */
+.choices{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.choice{position:relative;text-align:left;padding:14px 14px 13px;border-radius:12px;background:var(--surface-alt);border:0;box-shadow:inset 0 0 0 1px transparent;display:flex;flex-direction:column;gap:6px;min-height:96px}
+.choice:hover{background:var(--selected)}
+.choice.on{background:var(--accent-quiet);box-shadow:inset 0 0 0 1.5px var(--accent)}
+.choice .t{font-weight:700;font-size:13.5px;display:flex;gap:8px;align-items:center}
+.choice .d{color:var(--text-muted);font-size:12px;line-height:1.45}
+.choice .rec{font-size:10px;letter-spacing:.08em;text-transform:uppercase;font-weight:700;color:var(--accent-text);background:var(--accent-quiet);padding:2px 6px;border-radius:5px}
+.choice.on .rec{background:#1b2c4f}
+.choice .radio{position:absolute;top:14px;right:14px;width:16px;height:16px;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--text-faint)}
+.choice.on .radio{box-shadow:inset 0 0 0 5px var(--accent)}
+.choice .ic{width:28px;height:28px;border-radius:8px;display:grid;place-items:center;background:var(--surface);color:var(--text-secondary)}
+
+.panel{margin-top:16px;padding:18px;border-radius:12px;background:var(--surface-dim)}
+.steps{display:flex;flex-direction:column;gap:0}
+.step{display:grid;grid-template-columns:28px 1fr auto;gap:14px;align-items:start;padding:12px 0}
+.step + .step{border-top:1px solid var(--hairline-soft)}
+.num{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;font-family:var(--mono);font-size:12px;font-weight:600;background:var(--surface-alt);color:var(--text-secondary)}
+.num.done{background:var(--good-quiet);color:var(--good)}
+.step .t{font-weight:700;font-size:13.5px;margin-top:3px}
+.step .d{color:var(--text-muted);font-size:12.5px;line-height:1.5;margin-top:3px}
+.field{display:flex;gap:8px;margin-top:10px}
+.input{flex:1;height:36px;border-radius:var(--r-ctl);border:0;background:var(--surface-alt);box-shadow:inset 0 0 0 1px var(--border);color:var(--text);padding:0 12px;font-family:var(--mono);font-size:12.5px;outline:none}
+.input:focus{box-shadow:inset 0 0 0 1.5px var(--accent)}
+.input::placeholder{color:var(--text-faint)}
+.note{display:flex;gap:10px;align-items:flex-start;color:var(--text-muted);font-size:12px;line-height:1.5;margin-top:14px}
+.note svg{flex:none;margin-top:1px;color:var(--text-dim)}
+.callout{display:flex;gap:10px;align-items:flex-start;padding:12px 14px;border-radius:10px;font-size:12.5px;line-height:1.5}
+.callout.warn{background:var(--warn-quiet);color:#f3d79a}
+.callout.warn svg{color:var(--warn);flex:none;margin-top:2px}
+
+.checklist{display:flex;flex-direction:column;gap:10px}
+.ck{display:flex;align-items:center;gap:12px;font-size:13px;color:var(--text-secondary)}
+.ck .m{width:20px;height:20px;border-radius:50%;display:grid;place-items:center;flex:none}
+.ck .m.ok{background:var(--good-quiet);color:var(--good)}
+.ck .m.wait{background:transparent}
+.ck .m.todo{box-shadow:inset 0 0 0 1.5px var(--text-faint)}
+.ck.dim{color:var(--text-dim)}
+.bar{height:4px;border-radius:2px;background:var(--surface-alt);overflow:hidden;margin-top:16px}
+.bar i{display:block;height:100%;width:62%;background:var(--accent);border-radius:2px}
+
+.relay{display:flex;align-items:center;gap:14px;padding:14px 16px;border-radius:12px;background:var(--surface-alt)}
+.relay .addr{font-family:var(--mono);font-size:13px;color:var(--text)}
+.relay .meta{color:var(--text-muted);font-size:12px;margin-top:3px}
+.facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:12px}
+.fact{padding:12px 14px;border-radius:10px;background:var(--surface-alt)}
+.fact .k{font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--text-dim);font-weight:700}
+.fact .v{margin-top:5px;font-weight:600;color:var(--text-secondary);display:flex;gap:6px;align-items:center}
+.fact .v.mono{font-family:var(--mono);font-weight:500;font-size:12.5px}
+
+pre.rule{margin:10px 0 0;padding:12px 14px;border-radius:10px;background:var(--terminal-ground);font-family:var(--mono);font-size:11.5px;line-height:1.6;color:var(--text-secondary);overflow:auto}
+pre.rule .c{color:var(--text-dim)}
+
+/* toggles */
+.toggle-row{display:flex;align-items:center;gap:16px}
+.toggle-row .tx{flex:1}
+.toggle-row .t{font-weight:700;font-size:13.5px}
+.toggle-row .d{color:var(--text-muted);font-size:12.5px;margin-top:3px;line-height:1.45}
+.switch{width:40px;height:24px;border-radius:12px;background:var(--surface-alt);box-shadow:inset 0 0 0 1px var(--border);border:0;position:relative;flex:none;padding:0}
+.switch::after{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:var(--text-muted);transition:transform .15s,background .15s}
+.switch[aria-checked="true"]{background:var(--accent);box-shadow:none}
+.switch[aria-checked="true"]::after{transform:translateX(16px);background:#fff}
+
+.people{display:flex;flex-direction:column}
+.person{display:flex;align-items:center;gap:12px;padding:10px 0}
+.person + .person{border-top:1px solid var(--hairline-soft)}
+.person .av{width:32px;height:32px;font-size:13px}
+.person .n{font-weight:600}
+.person .s{color:var(--text-dim);font-size:12px;margin-top:2px}
+.empty{color:var(--text-muted);font-size:13px}
+
+.restart{display:flex;align-items:center;gap:12px;padding:12px 16px;border-radius:12px;background:var(--accent-quiet);color:var(--accent-text);font-size:13px}
+.restart b{color:var(--text)}
+
+/* ---------- status bar ---------- */
+.statusbar{height:28px;flex:none;display:flex;align-items:center;gap:14px;padding:0 12px;background:var(--surface-dim);border-top:1px solid var(--hairline);font-family:var(--mono);font-size:11px;color:var(--text-dim);white-space:nowrap;overflow:hidden}
+.statusbar .g{color:var(--good)} .statusbar .w{color:var(--warn)}
+.statusbar .item{display:flex;align-items:center;gap:6px}
+.statusbar .sp{flex:1}
+.statusbar .dv{width:1px;height:12px;background:var(--hairline)}
+.statusbar .dot{width:6px;height:6px;border-radius:50%;background:var(--good)}
+.statusbar button{background:transparent;border:0;color:var(--text-dim);padding:0 2px;display:grid;place-items:center;height:22px}
+.statusbar button:hover{color:var(--text-secondary)}
+.statusbar .t{color:var(--text-secondary)}
+
+.notes{max-width:1440px;margin:0 auto 60px;padding:0 16px;color:#9aa1b2;font-size:13px;line-height:1.6}
+.notes h3{color:#dde;font-size:14px;margin:18px 0 6px}
+.notes li{margin:3px 0}
+</style>
+</head>
+<body>
+
+<div class="review" role="toolbar" aria-label="Mockup state (review only)">
+  <b>Review states</b>
+  <div class="grp">Identity:
+    <button data-set="id" data-v="in" class="on">Signed in</button>
+    <button data-set="id" data-v="out">Signed out</button>
+    <button data-set="id" data-v="code">Waiting for code</button>
+  </div>
+  <div class="grp">Reach me via:
+    <button data-set="mode" data-v="cf" class="on">Cloudflare</button>
+    <button data-set="mode" data-v="ts">Tailscale</button>
+    <button data-set="mode" data-v="custom">Custom relay</button>
+  </div>
+  <div class="grp">Cloudflare:
+    <button data-set="cf" data-v="setup">Not set up</button>
+    <button data-set="cf" data-v="deploying">Setting up</button>
+    <button data-set="cf" data-v="done" class="on">Connected</button>
+  </div>
+  <div class="grp">Tailscale:
+    <button data-set="ts" data-v="found" class="on">Running</button>
+    <button data-set="ts" data-v="missing">Not running</button>
+  </div>
+  <div class="grp">
+    <button data-toggle="menu">Avatar menu</button>
+    <button data-toggle="call">In a call</button>
+  </div>
+</div>
+
+<div class="frame-label">Beta 2 · Settings → Collaboration, with the new top bar and bottom status bar · 1440 × 900</div>
+
+<div class="window">
+  <!-- TOP BAR -->
+  <header class="topbar">
+    <div class="traffic" aria-hidden="true"><i></i><i></i><i></i></div>
+    <button class="machine"><span class="dot"></span>This Mac <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 3.5l3 3 3-3" stroke="currentColor" stroke-width="1.4" fill="none" stroke-linecap="round"/></svg></button>
+    <nav class="nav" aria-label="Main">
+      <a href="#">Dashboard</a>
+      <a href="#">People</a>
+      <a href="#">Changes</a>
+      <a href="#">Reviews<span class="count">2</span></a>
+      <a href="#">Session</a>
+      <a href="#">Workspace<svg class="chev" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 3.5l3 3 3-3" stroke="currentColor" stroke-width="1.4" fill="none" stroke-linecap="round"/></svg></a>
+      <a href="#" class="on">Settings</a>
+    </nav>
+    <div class="spacer"></div>
+
+    <button class="callpill" id="callpill" hidden aria-label="Call with @bob, 04:12, open call">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z"/></svg>
+      @bob <span class="t">04:12</span>
+      <span class="hang" aria-hidden="true"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M18 6 6 18M6 6l12 12"/></svg></span>
+    </button>
+
+    <div class="presence" title="Online: @bob, @sara">
+      <div class="av b" style="width:24px;height:24px;font-size:10px">B</div>
+      <div class="av s" style="width:24px;height:24px;font-size:10px">S</div>
+      <span class="more">2 online</span>
+    </div>
+    <span class="vsep" aria-hidden="true"></span>
+    <button class="iconbtn" aria-label="Inbox, 2 waiting (⌘⇧A)" title="Inbox  ⌘⇧A">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/></svg>
+      <span class="badge">2</span>
+    </button>
+    <button class="iconbtn" aria-label="Session history" title="Session history">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg>
+    </button>
+    <button class="me" id="mebtn" aria-label="@alice, Available. Account menu" aria-haspopup="menu">
+      <div class="av a" style="font-size:13px">A</div>
+      <span class="st" id="mestatus"></span>
+    </button>
+    <button class="signin-chip" id="signinchip" hidden>
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5a11.5 11.5 0 0 0-3.6 22.4c.6.1.8-.3.8-.6v-2c-3.2.7-3.9-1.5-3.9-1.5-.5-1.3-1.3-1.7-1.3-1.7-1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.8 1.3 3.5 1 .1-.8.4-1.3.7-1.6-2.6-.3-5.3-1.3-5.3-5.7 0-1.3.5-2.3 1.2-3.1-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.2 1.2a11 11 0 0 1 5.8 0c2.2-1.5 3.2-1.2 3.2-1.2.6 1.6.2 2.8.1 3.1.8.8 1.2 1.8 1.2 3.1 0 4.4-2.7 5.4-5.3 5.7.4.4.8 1.1.8 2.2v3.2c0 .3.2.7.8.6A11.5 11.5 0 0 0 12 .5z"/></svg>
+      Sign in
+    </button>
+
+    <!-- avatar menu -->
+    <div class="menu" id="menu" role="menu" hidden>
+      <div class="who">
+        <div class="av a" style="font-size:16px">A</div>
+        <div>
+          <div class="name">Alice Test</div>
+          <div class="login">@alice</div>
+          <div class="verified"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg>Verified on GitHub</div>
+        </div>
+      </div>
+      <hr>
+      <div class="lbl">Status</div>
+      <button class="mi" role="menuitemradio" aria-checked="true" data-status="available"><span class="sd" style="background:var(--good)"></span>Available<svg class="check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg></button>
+      <button class="mi" role="menuitemradio" aria-checked="false" data-status="dnd"><span class="sd" style="background:var(--warn)"></span>Do Not Disturb<span class="k" style="margin-left:auto">no ringing</span></button>
+      <hr>
+      <div class="lbl">Device key</div>
+      <div class="fprow"><code>SHA256:Xk3f…pL9Q</code><button class="btn sm ghost">Copy</button></div>
+      <hr>
+      <button class="mi" role="menuitem"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="9" cy="8" r="4"/><path d="M2 21a7 7 0 0 1 14 0M17 11h6M20 8v6"/></svg>Add person</button>
+      <button class="mi" role="menuitem"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1A2 2 0 1 1 4.3 17l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1A2 2 0 1 1 7 4.3l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1A2 2 0 1 1 19.7 7l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>Collaboration settings</button>
+      <button class="mi" role="menuitem"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6M15 3h6v6M10 14 21 3"/></svg>View on GitHub</button>
+      <hr>
+      <button class="mi danger" role="menuitem"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg>Sign out</button>
+    </div>
+  </header>
+
+  <div class="body">
+    <!-- settings nav -->
+    <nav class="snav" aria-label="Settings sections">
+      <div class="g">App</div>
+      <a href="#">General</a>
+      <a href="#">Voice</a>
+      <a href="#">Agents</a>
+      <a href="#">Projects</a>
+      <a href="#">Notifications</a>
+      <a href="#">Remote &amp; phone</a>
+      <div class="g">People</div>
+      <a href="#" class="on">Collaboration<span class="pip" title="Connected"></span></a>
+      <div class="g">System</div>
+      <a href="#">Background service</a>
+      <a href="#">Updates</a>
+      <a href="#">About</a>
+    </nav>
+
+    <main class="content">
+      <div class="page">
+        <div class="ph">
+          <h1>Collaboration</h1>
+          <p>Connect with people by their GitHub identity: no Jarvis account and no Jarvis server. Chat, calls and rooms live in <a href="#">People</a> and <a href="#">Workspace</a>; this page is setup.</p>
+        </div>
+
+        <!-- restart banner (shown only after changing the GitHub app) -->
+        <div class="restart" id="restart" hidden>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg>
+          <span style="flex:1"><b>Restart Jarvis</b> to use your own GitHub app.</span>
+          <button class="btn sm primary">Restart now</button>
+        </div>
+
+        <!-- IDENTITY -->
+        <section class="card" aria-labelledby="h-id">
+          <div class="card-h">
+            <div style="flex:1"><h2 id="h-id">Your identity</h2><div class="sub">People check that it's really you against your public GitHub account.</div></div>
+            <span class="status good" data-show="id:in"><span class="d"></span>Verified</span>
+            <span class="status off" data-show="id:out"><span class="d"></span>Signed out</span>
+            <span class="status warn live" data-show="id:code"><span class="d"></span>Waiting for GitHub</span>
+          </div>
+          <div class="card-b">
+            <!-- signed in -->
+            <div data-show="id:in">
+              <div class="idrow">
+                <div class="av a">A</div>
+                <div style="flex:1">
+                  <div class="idname">Alice Test</div>
+                  <div class="idlogin">@alice · github.com/alice</div>
+                </div>
+                <button class="btn">Sign out</button>
+              </div>
+              <div class="kv">
+                <div class="k">Device key</div>
+                <code>SHA256:Xk3fQm7v…J2pL9Q</code>
+                <button class="btn sm ghost">Copy</button>
+                <div class="k">On GitHub</div>
+                <div class="v">Published as a signing key, "Jarvis · This Mac"</div>
+                <a class="btn sm ghost" href="#">Open ↗</a>
+              </div>
+            </div>
+            <!-- signed out -->
+            <div data-show="id:out" hidden>
+              <div class="row">
+                <div style="flex:1;color:var(--text-secondary);line-height:1.5">Sign in once. Jarvis creates a key for this Mac and publishes it on your GitHub account, so invites from you can be checked.</div>
+                <button class="btn primary"><svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5a11.5 11.5 0 0 0-3.6 22.4c.6.1.8-.3.8-.6v-2c-3.2.7-3.9-1.5-3.9-1.5-.5-1.3-1.3-1.7-1.3-1.7-1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.8 1.3 3.5 1 .1-.8.4-1.3.7-1.6-2.6-.3-5.3-1.3-5.3-5.7 0-1.3.5-2.3 1.2-3.1-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.2 1.2a11 11 0 0 1 5.8 0c2.2-1.5 3.2-1.2 3.2-1.2.6 1.6.2 2.8.1 3.1.8.8 1.2 1.8 1.2 3.1 0 4.4-2.7 5.4-5.3 5.7.4.4.8 1.1.8 2.2v3.2c0 .3.2.7.8.6A11.5 11.5 0 0 0 12 .5z"/></svg>Sign in with GitHub</button>
+              </div>
+            </div>
+            <!-- device code -->
+            <div data-show="id:code" hidden>
+              <div class="codebox">
+                <div>
+                  <div style="color:var(--text-muted);font-size:12px;margin-bottom:6px">Enter this code on GitHub</div>
+                  <div class="code">WDJB-MJHT</div>
+                </div>
+                <div style="flex:1"></div>
+                <button class="btn">Copy code</button>
+                <a class="btn primary" href="#">Open github.com/login/device ↗</a>
+              </div>
+              <div class="row" style="margin-top:14px;color:var(--text-muted)">
+                <span class="spinner" aria-hidden="true"></span>
+                <span style="flex:1">Waiting for you to approve on GitHub. The code expires in 14:32.</span>
+                <button class="btn ghost sm">Cancel</button>
+              </div>
+            </div>
+
+            <details class="adv">
+              <summary><svg class="car" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M3.5 2l3 3-3 3" stroke="currentColor" stroke-width="1.5" fill="none" stroke-linecap="round"/></svg>GitHub app</summary>
+              <div class="advbox">
+                <div class="row">
+                  <div style="flex:1">
+                    <div style="font-weight:600;color:var(--text-secondary)">Using Jarvis's built-in GitHub app</div>
+                    <div style="color:var(--text-muted);font-size:12px;margin-top:3px">Most people never change this. Use your own only if your company requires it.</div>
+                  </div>
+                </div>
+                <div class="field">
+                  <input class="input" placeholder="Your OAuth app Client ID, e.g. Ov23li…" aria-label="Your own GitHub OAuth app Client ID">
+                  <button class="btn" id="saveid">Use this app</button>
+                </div>
+              </div>
+            </details>
+          </div>
+        </section>
+
+        <!-- CONNECTION -->
+        <section class="card" aria-labelledby="h-net">
+          <div class="card-h">
+            <div style="flex:1"><h2 id="h-net">How people reach you</h2><div class="sub">Your contacts' Jarvis finds yours this way. Chat, calls and files then go directly between you, encrypted.</div></div>
+            <span class="status good" id="netstatus"><span class="d"></span>Connected</span>
+          </div>
+          <div class="card-b">
+            <div class="choices" role="radiogroup" aria-label="Connection method">
+              <button class="choice on" role="radio" aria-checked="true" data-mode="cf">
+                <span class="radio" aria-hidden="true"></span>
+                <span class="ic" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M17.5 19H8a6 6 0 1 1 1.4-11.8A5 5 0 0 1 19 9.5a4.5 4.5 0 0 1-1.5 9.5z"/></svg></span>
+                <span class="t">Cloudflare relay <span class="rec">Recommended</span></span>
+                <span class="d">Your own free relay. Works from anywhere; nothing to install.</span>
+              </button>
+              <button class="choice" role="radio" aria-checked="false" data-mode="ts">
+                <span class="radio" aria-hidden="true"></span>
+                <span class="ic" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="5" r="2.2"/><circle cx="12" cy="5" r="2.2"/><circle cx="19" cy="5" r="2.2" opacity=".35"/><circle cx="5" cy="12" r="2.2" opacity=".35"/><circle cx="12" cy="12" r="2.2"/><circle cx="19" cy="12" r="2.2"/><circle cx="5" cy="19" r="2.2" opacity=".35"/><circle cx="12" cy="19" r="2.2"/><circle cx="19" cy="19" r="2.2" opacity=".35"/></svg></span>
+                <span class="t">Tailscale</span>
+                <span class="d">Direct over your tailnet. For people you share this Mac with.</span>
+              </button>
+              <button class="choice" role="radio" aria-checked="false" data-mode="custom">
+                <span class="radio" aria-hidden="true"></span>
+                <span class="ic" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg></span>
+                <span class="t">Custom relay</span>
+                <span class="d">Your team's or company's relay address.</span>
+              </button>
+            </div>
+
+            <!-- Cloudflare: not set up -->
+            <div class="panel" data-show="cfpanel:setup" hidden>
+              <div class="steps">
+                <div class="step">
+                  <span class="num">1</span>
+                  <div><div class="t">Open Cloudflare and sign in</div><div class="d">Create a free account if you don't have one. No card needed.</div></div>
+                  <a class="btn" href="#">Open Cloudflare ↗</a>
+                </div>
+                <div class="step">
+                  <span class="num">2</span>
+                  <div><div class="t">Create an access key for Jarvis</div><div class="d">The page opens with the name and permissions already filled in. Click <b style="color:var(--text-secondary)">Create</b>, then copy the key.</div></div>
+                  <a class="btn" href="#">Create the key ↗</a>
+                </div>
+                <div class="step">
+                  <span class="num">3</span>
+                  <div style="grid-column:2 / 4">
+                    <div class="t">Paste the key</div>
+                    <div class="field">
+                      <input class="input" type="password" placeholder="Paste the Cloudflare access key" aria-label="Cloudflare access key">
+                      <button class="btn primary">Set up my relay</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div class="note"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>Jarvis uses the key once to set up your relay, then forgets it. Nothing powerful is stored on this Mac.</div>
+            </div>
+
+            <!-- Cloudflare: deploying -->
+            <div class="panel" data-show="cfpanel:deploying" hidden>
+              <div class="checklist">
+                <div class="ck"><span class="m ok"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M5 12l5 5L20 7"/></svg></span>Key checked: account "Alice's Account"</div>
+                <div class="ck"><span class="m ok"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M5 12l5 5L20 7"/></svg></span>Relay deployed as <code class="mono" style="font-size:12px">jarvis-relay</code></div>
+                <div class="ck"><span class="m wait"><span class="spinner"></span></span>Turning on the call fallback…</div>
+                <div class="ck dim"><span class="m todo"></span>Testing the connection</div>
+                <div class="ck dim"><span class="m todo"></span>Forgetting the key</div>
+              </div>
+              <div class="bar" aria-hidden="true"><i></i></div>
+            </div>
+
+            <!-- Cloudflare: connected -->
+            <div class="panel" data-show="cfpanel:done">
+              <div class="relay">
+                <span class="status good live" style="padding:0;background:none"><span class="d" style="width:9px;height:9px"></span></span>
+                <div style="flex:1">
+                  <div class="addr">jarvis-relay.alice.workers.dev</div>
+                  <div class="meta">Your relay on Cloudflare · set up today at 11:42</div>
+                </div>
+                <button class="btn sm ghost">Copy</button>
+                <button class="btn sm">Test</button>
+              </div>
+              <div class="facts">
+                <div class="fact"><div class="k">Latency</div><div class="v mono">38 ms</div></div>
+                <div class="fact"><div class="k">Call fallback</div><div class="v"><span style="width:7px;height:7px;border-radius:50%;background:var(--good)"></span>On</div></div>
+                <div class="fact"><div class="k">Access key</div><div class="v">Forgotten <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--good)" stroke-width="3" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg></div></div>
+              </div>
+              <div class="row" style="margin-top:14px">
+                <div style="flex:1;color:var(--text-dim);font-size:12px">Contacts learn a new address automatically the next time you connect.</div>
+                <button class="btn sm danger">Remove my relay</button>
+              </div>
+            </div>
+
+            <!-- Tailscale: running -->
+            <div class="panel" data-show="tspanel:found" hidden>
+              <div class="relay">
+                <span class="status good live" style="padding:0;background:none"><span class="d" style="width:9px;height:9px"></span></span>
+                <div style="flex:1">
+                  <div class="addr">100.101.23.4:8787</div>
+                  <div class="meta">Tailscale is running · this Mac is <span class="mono">alice-mbp</span> · Jarvis listens only on Tailscale, never on Wi-Fi or the internet</div>
+                </div>
+                <button class="btn sm">Test</button>
+              </div>
+              <div class="steps" style="margin-top:6px">
+                <div class="step">
+                  <span class="num">1</span>
+                  <div><div class="t">Share this Mac with each person</div><div class="d">In Tailscale, open this Mac and choose <b style="color:var(--text-secondary)">Share…</b>. Share only this Mac; don't invite them to your whole network.</div></div>
+                  <a class="btn" href="#">Open Tailscale ↗</a>
+                </div>
+                <div class="step">
+                  <span class="num">2</span>
+                  <div>
+                    <div class="t">Limit what they can reach <span class="rec" style="font-size:10px;letter-spacing:.08em;text-transform:uppercase;font-weight:700;color:var(--warn);background:var(--warn-quiet);padding:2px 6px;border-radius:5px;margin-left:6px">Recommended</span></div>
+                    <div class="d">Add this rule in Tailscale → Access controls so people you share with reach only Jarvis.</div>
+                    <details class="adv" style="margin-top:8px"><summary><svg class="car" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M3.5 2l3 3-3 3" stroke="currentColor" stroke-width="1.5" fill="none" stroke-linecap="round"/></svg>Show the rule</summary>
+<pre class="rule"><span class="c">// you keep full access; shared people reach only Jarvis</span>
+{"action": "accept", "src": ["autogroup:member"], "dst": ["*:*"]},
+{"action": "accept", "src": ["autogroup:shared"], "proto": "tcp", "dst": ["alice-mbp:8787"]},
+{"action": "accept", "src": ["autogroup:shared"], "proto": "udp", "dst": ["alice-mbp:*"]}</pre>
+                    </details>
+                  </div>
+                  <button class="btn">Copy rule</button>
+                </div>
+              </div>
+              <div class="callout warn" style="margin-top:8px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4M12 17h.01"/></svg>Without the rule, people you share this Mac with can reach every app on it that listens on the network, not just Jarvis.</div>
+            </div>
+
+            <!-- Tailscale: missing -->
+            <div class="panel" data-show="tspanel:missing" hidden>
+              <div class="row">
+                <span class="status off"><span class="d"></span>Tailscale isn't running</span>
+                <div style="flex:1;color:var(--text-muted)">Install Tailscale and sign in, then check again.</div>
+                <a class="btn" href="#">Get Tailscale ↗</a>
+                <button class="btn primary">Check again</button>
+              </div>
+            </div>
+
+            <!-- Custom -->
+            <div class="panel" data-show="custompanel" hidden>
+              <div class="t" style="font-weight:700;font-size:13.5px">Relay address</div>
+              <div class="d" style="color:var(--text-muted);font-size:12.5px;margin-top:3px">Ask whoever runs your team's relay for it.</div>
+              <div class="field">
+                <input class="input" value="wss://relay.example.com" aria-label="Relay address">
+                <button class="btn">Test</button>
+                <button class="btn primary">Save</button>
+              </div>
+              <div class="row" style="margin-top:10px;color:var(--text-muted);font-size:12px"><span class="status good" style="height:22px"><span class="d"></span>Reachable · 61 ms</span></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- AVAILABILITY -->
+        <section class="card" aria-labelledby="h-av">
+          <div class="card-h"><div style="flex:1"><h2 id="h-av">Availability</h2></div></div>
+          <div class="card-b">
+            <div class="toggle-row">
+              <div class="tx"><div class="t" id="dndl">Do Not Disturb</div><div class="d">Calls don't ring; callers see that you're unavailable. Messages still arrive quietly.</div></div>
+              <button class="switch" role="switch" aria-checked="false" aria-labelledby="dndl" id="dnd"></button>
+            </div>
+          </div>
+        </section>
+
+        <!-- BLOCKED -->
+        <section class="card" aria-labelledby="h-bl">
+          <div class="card-h"><div style="flex:1"><h2 id="h-bl">Blocked people</h2><div class="sub">They can't message, call or join your rooms, and they aren't told.</div></div></div>
+          <div class="card-b">
+            <div class="people">
+              <div class="person">
+                <div class="av b">B</div>
+                <div style="flex:1"><div class="n">@bob</div><div class="s">Blocked 2 days ago · chat history kept</div></div>
+                <button class="btn sm">Unblock</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ADVANCED -->
+        <section class="card" aria-labelledby="h-adv">
+          <div class="card-b" style="padding-top:18px">
+            <details class="adv" style="margin:0">
+              <summary id="h-adv" style="font-size:14px;color:var(--text);font-weight:700"><svg class="car" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M3.5 2l3 3-3 3" stroke="currentColor" stroke-width="1.5" fill="none" stroke-linecap="round"/></svg>Advanced</summary>
+              <div style="margin-top:14px" class="toggle-row">
+                <div class="tx"><div class="t" id="guardl">Room agents may use your default Claude folder</div><div class="d">Off: Jarvis gives room agents their own Claude settings folder. Turn on only if your agents need your global Claude settings.</div></div>
+                <button class="switch" role="switch" aria-checked="false" aria-labelledby="guardl"></button>
+              </div>
+            </details>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <!-- STATUS BAR -->
+  <footer class="statusbar" aria-label="Status">
+    <span class="item">CPU <span class="g">25.4%</span></span>
+    <span class="item">RAM <span class="w">79%</span></span>
+    <span class="item">DISK <span class="g">74%</span></span>
+    <span class="item">↓0.0 ↑0.1 Mbps</span>
+    <span class="dv"></span>
+    <span class="item"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>Voice ready</span>
+    <span class="sp"></span>
+    <span class="item"><span class="dot"></span><span class="t">Remote on</span></span>
+    <span class="dv"></span>
+    <span class="item">0 running</span>
+    <span class="dv"></span>
+    <span class="item">Asr 15:12</span>
+    <span class="dv"></span>
+    <span class="item"><svg width="16" height="10" viewBox="0 0 26 14" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="1" y="1" width="21" height="12" rx="3"/><rect x="3" y="3" width="4" height="8" rx="1" fill="var(--warn)" stroke="none"/><path d="M24.5 5v4"/></svg><span class="w">17%</span></span>
+    <span class="dv"></span>
+    <span class="item t">Mon 1 Dec · 11:26</span>
+    <button aria-label="Screenshot" title="Screenshot"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg></button>
+    <button aria-label="Keep awake" title="Keep awake"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M17 8h1a4 4 0 1 1 0 8h-1M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4z"/><path d="M6 2v2M10 2v2M14 2v2"/></svg></button>
+  </footer>
+</div>
+
+<div class="notes">
+  <h3>What moved where</h3>
+  <ul>
+    <li><b>Top bar</b> keeps navigation and people: tabs on the left; on the right the call pill (only during a call), who's online, then Inbox 🔔 and History together, then your avatar.</li>
+    <li><b>Your avatar</b> replaces the "Available" chip. Its dot is your status (green Available, amber Do Not Disturb). Click it for status, device key, Add person, Collaboration settings, View on GitHub and Sign out. Signed out, the avatar is a "Sign in" chip.</li>
+    <li><b>Bottom status bar</b> (28 px, monospace) takes the machine info: CPU, RAM, disk, network, voice state, Remote/phone status, running agents, prayer time, battery, date and time, Screenshot and Keep awake.</li>
+    <li><b>Settings → Collaboration</b> is the one place for setup: identity, how people reach you (Cloudflare default, Tailscale, custom relay), availability, blocked people, advanced.</li>
+  </ul>
+</div>
+
+<script>
+const state={id:"in",mode:"cf",cf:"done",ts:"found",menu:false,call:false};
+function apply(){
+  document.querySelectorAll("[data-set]").forEach(b=>b.classList.toggle("on",state[b.dataset.set]===b.dataset.v));
+  document.querySelectorAll("[data-toggle]").forEach(b=>b.classList.toggle("on",!!state[b.dataset.toggle]));
+  document.querySelectorAll("[data-show]").forEach(el=>{
+    const [k,v]=el.dataset.show.split(":");
+    let show;
+    if(k==="cfpanel") show=state.mode==="cf"&&state.cf===v;
+    else if(k==="tspanel") show=state.mode==="ts"&&state.ts===v;
+    else if(k==="custompanel") show=state.mode==="custom";
+    else show=state[k]===v;
+    el.hidden=!show;
+  });
+  document.querySelectorAll(".choice").forEach(c=>{const on=c.dataset.mode===state.mode;c.classList.toggle("on",on);c.setAttribute("aria-checked",on)});
+  const ns=document.getElementById("netstatus");
+  const ok=(state.mode==="cf"&&state.cf==="done")||(state.mode==="ts"&&state.ts==="found")||state.mode==="custom";
+  const busy=state.mode==="cf"&&state.cf==="deploying";
+  ns.className="status "+(ok?"good":busy?"warn live":"off");
+  ns.innerHTML='<span class="d"></span>'+(ok?"Connected":busy?"Setting up…":"Not set up");
+  const signed=state.id==="in";
+  document.getElementById("mebtn").hidden=!signed;
+  document.getElementById("signinchip").hidden=signed;
+  document.getElementById("menu").hidden=!(state.menu&&signed);
+  document.getElementById("mebtn").classList.toggle("open",state.menu);
+  document.getElementById("callpill").hidden=!state.call;
+}
+document.querySelectorAll("[data-set]").forEach(b=>b.addEventListener("click",()=>{state[b.dataset.set]=b.dataset.v;apply()}));
+document.querySelectorAll("[data-toggle]").forEach(b=>b.addEventListener("click",()=>{state[b.dataset.toggle]=!state[b.dataset.toggle];apply()}));
+document.querySelectorAll(".choice").forEach(c=>c.addEventListener("click",()=>{state.mode=c.dataset.mode;apply()}));
+document.getElementById("mebtn").addEventListener("click",()=>{state.menu=!state.menu;apply()});
+document.querySelectorAll(".switch").forEach(s=>s.addEventListener("click",()=>{const v=s.getAttribute("aria-checked")!=="true";s.setAttribute("aria-checked",v);if(s.id==="dnd"){document.getElementById("mestatus").classList.toggle("dnd",v)}}));
+document.querySelectorAll("[data-status]").forEach(m=>m.addEventListener("click",()=>{const dnd=m.dataset.status==="dnd";document.getElementById("dnd").setAttribute("aria-checked",dnd);document.getElementById("mestatus").classList.toggle("dnd",dnd);document.querySelectorAll("[data-status]").forEach(x=>{const on=x===m;x.setAttribute("aria-checked",on);const c=x.querySelector(".check");if(c)c.remove()});m.insertAdjacentHTML("beforeend",'<svg class="check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg>')}));
+document.getElementById("saveid").addEventListener("click",()=>{document.getElementById("restart").hidden=false});
+apply();
+</script>
+</body>
+</html>

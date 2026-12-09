@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>People — group chat</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0b0d12}
+*{box-sizing:border-box}
+a{color:#8cbeff}a:hover{color:#f4f5f7}
+.app{font-family:Manrope,system-ui,sans-serif;font-size:13px;line-height:1.45;color:#f4f5f7;background:#0b0d12;width:100%;height:900px;display:flex;flex-direction:column;overflow:hidden}
+.mono{font-family:'JetBrains Mono',ui-monospace,monospace}
+.top{height:52px;flex:none;display:flex;align-items:center;gap:28px;padding:0 20px;border-bottom:1px solid #1a1e2b}
+.brand{font-weight:800;letter-spacing:.34em;font-size:13px}
+.tabs{display:flex;gap:2px;flex:1}
+.tab{color:#9aa1b2;text-decoration:none;font-weight:600;padding:0 10px;height:52px;display:flex;align-items:center}
+.tab.on{color:#f4f5f7;box-shadow:inset 0 -2px 0 #5ca3ff}
+.tr{display:flex;align-items:center;gap:12px}
+.av{width:32px;height:32px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-weight:800;font-size:12px;position:relative;flex:none}
+.av.sm{width:24px;height:24px;font-size:10px}
+.a-al{background:#173a31;color:#7fe0c0}.a-bo{background:#30264a;color:#c9b0ff}.a-sa{background:#3d2c1c;color:#f2bd8c}
+.dot{position:absolute;right:-2px;bottom:-2px;width:11px;height:11px;border-radius:50%;border:2.5px solid #10131b}
+.on-d{background:#3ecf8e}.off-d{background:#3a4152}
+.ibtn{width:32px;height:32px;border-radius:9px;border:0;background:transparent;color:#c9d0e0;display:inline-flex;align-items:center;justify-content:center;position:relative;flex:none}
+.ibtn.f{background:#151826}
+.badge{position:absolute;top:0;right:-2px;min-width:16px;height:16px;padding:0 4px;border-radius:8px;background:#f5b93f;color:#0b0d12;font-size:10px;font-weight:800;display:flex;align-items:center;justify-content:center}
+.btn{height:32px;padding:0 12px;border-radius:9px;border:0;background:#151826;color:#f4f5f7;font:inherit;font-weight:700;display:inline-flex;align-items:center;gap:7px;white-space:nowrap}
+.btn.pri{background:#f4f5f7;color:#0b0d12}
+.lbl{font-size:11px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;color:#9aa1b2}
+.mut{color:#9aa1b2}.dim{color:#7c8598}.sec{color:#c9d0e0}
+.kbd{font-family:'JetBrains Mono',monospace;font-size:11px;color:#9aa1b2;background:#151826;border-radius:5px;padding:1px 6px}
+.status{display:flex;align-items:center;gap:7px;color:#c9d0e0;background:#10131b;border:0;border-radius:9px;height:32px;padding:0 10px;font:inherit;font-weight:600}
+.row{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:9px;color:#f4f5f7;text-decoration:none}
+.row.sel{background:#1e2433}
+.unread{min-width:20px;height:20px;border-radius:10px;background:#f4f5f7;color:#0b0d12;font-size:11px;font-weight:800;display:flex;align-items:center;justify-content:center;padding:0 6px}
+.msg{max-width:560px;padding:9px 13px;border-radius:14px;font-size:14px;unicode-bidi:plaintext}
+.me{background:#1b2740;border-bottom-right-radius:4px;align-self:flex-end}
+.th{background:#151826;border-bottom-left-radius:4px}
+.who{font-size:12px;font-weight:700;margin-bottom:3px}
+.rc{font-family:'JetBrains Mono',monospace;font-size:11px;color:#7c8598;display:flex;align-items:center;gap:4px;align-self:flex-end}
+</style>
+</helmet>
+<div class="app">
+  <header class="top">
+    <div class="brand">JARVIS</div>
+    <nav class="tabs" aria-label="Main"><a class="tab" href="#">Dashboard</a><a class="tab on" href="#" aria-current="page">People</a><a class="tab" href="#">Changes</a><a class="tab" href="#">Session</a><a class="tab" href="#">Workspace</a><a class="tab" href="#">Settings</a></nav>
+    <div class="tr">
+      <span class="av sm a-bo" aria-label="@bob online">B</span>
+      <button class="ibtn" aria-label="Inbox, 3 waiting"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.9 1.9 0 0 0 3.4 0"></path></svg><span class="badge">3</span></button>
+      <button class="status" aria-label="My status: Online"><span style="width:8px;height:8px;border-radius:50%;background:#3ecf8e"></span>Online</button>
+      <span class="mono sec">11:40</span>
+    </div>
+  </header>
+  <div style="flex:1;display:grid;grid-template-columns:272px minmax(0,1fr);min-height:0">
+    <aside style="background:#0e1119;display:flex;flex-direction:column;gap:14px;padding:16px 12px">
+      <div style="display:flex;gap:8px;align-items:center">
+        <label style="flex:1;display:flex;align-items:center;gap:8px;height:34px;border-radius:9px;background:#151826;padding:0 10px;color:#9aa1b2"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m21 21-4.3-4.3"></path></svg><input placeholder="Find person or room" aria-label="Find person or room" style="all:unset;flex:1;font-size:13px;min-width:0"><span class="kbd">⌘K</span></label>
+        <button class="ibtn f" aria-label="Add person"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg></button>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:2px">
+        <div class="lbl" style="padding:4px 10px 6px">Direct</div>
+        <a class="row" href="#"><span class="av a-bo">B<span class="dot on-d" style="border-color:#0e1119"></span></span><span style="flex:1"><span style="display:block;font-weight:700">Bob Test</span><span class="mut" style="font-size:12px">online · on <span class="mono">shared</span></span></span></a>
+        <a class="row" href="#"><span class="av a-sa">S<span class="dot off-d" style="border-color:#0e1119"></span></span><span style="flex:1"><span style="display:block;font-weight:700">@sara</span><span class="dim" style="font-size:12px">offline · seen 2h ago</span></span><span class="unread">1</span></a>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:2px">
+        <div class="lbl" style="padding:4px 10px 6px">Groups</div>
+        <a class="row sel" href="#" aria-current="true"><span style="display:flex;padding-left:6px"><span class="av sm a-bo" style="margin-left:-6px;box-shadow:0 0 0 2px #1e2433">B</span><span class="av sm a-sa" style="margin-left:-6px;box-shadow:0 0 0 2px #1e2433">S</span></span><span style="flex:1"><span style="display:block;font-weight:700">Shared pairing</span><span class="mut" style="font-size:12px">3 people · 1 online</span></span></a>
+        <a class="row" href="#" style="color:#9aa1b2"><span class="ibtn f" style="width:24px;height:24px" aria-hidden="true"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg></span><span style="font-weight:600">New group <span class="dim">(up to 4)</span></span></a>
+      </div>
+    </aside>
+
+    <main style="display:flex;flex-direction:column;min-width:0">
+      <div style="height:60px;flex:none;display:flex;align-items:center;gap:12px;padding:0 20px;border-bottom:1px solid #1a1e2b">
+        <span style="display:flex;padding-left:8px"><span class="av a-al" style="margin-left:-8px;box-shadow:0 0 0 2px #0b0d12">A</span><span class="av a-bo" style="margin-left:-8px;box-shadow:0 0 0 2px #0b0d12">B</span><span class="av a-sa" style="margin-left:-8px;box-shadow:0 0 0 2px #0b0d12">S</span></span>
+        <div style="flex:1"><div style="font-weight:800;font-size:15px">Shared pairing</div><div class="mut" style="font-size:12px">You, <bdi>@bob</bdi> (online), <bdi>@sara</bdi> (offline — messages queue until she's back)</div></div>
+        <button class="btn"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM19 8v6M22 11h-6"></path></svg>Add (1 seat left)</button>
+        <button class="ibtn f" aria-label="Group voice call"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z"></path></svg></button>
+        <button class="ibtn f" aria-label="Group video call"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="6" width="14" height="12" rx="2"></rect><path d="m16 10 6-4v12l-6-4"></path></svg></button>
+        <button class="ibtn" aria-label="Show group panel"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"></rect><path d="M15 3v18"></path></svg></button>
+      </div>
+      <div style="flex:1;display:flex;flex-direction:column;gap:6px;padding:20px 28px;max-width:1180px;width:100%;margin:0 auto;overflow:hidden">
+        <div style="display:flex;align-items:center;gap:12px;margin:4px 0 10px"><span style="flex:1;height:1px;background:#1a1e2b"></span><span class="lbl">Today</span><span style="flex:1;height:1px;background:#1a1e2b"></span></div>
+        <div style="align-self:center;color:#9aa1b2;font-size:12px">You created the group and added <bdi>@bob</bdi> and <bdi>@sara</bdi> · <span class="mono">09:12</span></div>
+
+        <div style="display:flex;gap:10px;align-items:flex-end;margin-top:10px"><span class="av sm a-sa">S</span><div><div class="who" style="color:#f2bd8c">@sara</div><div class="msg th" dir="auto">Morning both. I can review the refresh flow after lunch.</div></div></div>
+        <div style="display:flex;gap:10px;align-items:flex-end"><span class="av sm a-bo">B</span><div><div class="who" style="color:#c9b0ff">@bob</div><div class="msg th" dir="auto">On it — my agent is starting the login form now.</div></div></div>
+        <div class="msg me" dir="auto" style="margin-top:8px">Great. I'll share README.md in a live session in 10 min.</div>
+        <div class="rc"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 7 17l-5-5M22 10l-7.5 7.5L13 16"></path></svg>Read by <bdi>@bob</bdi> · Delivered to <bdi>@sara</bdi> · 10:02</div>
+
+        <div style="display:flex;align-items:center;gap:12px;margin:14px 0 10px"><span style="flex:1;height:1px;background:#1a1e2b"></span><span class="lbl">New</span><span style="flex:1;height:1px;background:#1a1e2b"></span></div>
+        <div style="display:flex;gap:10px;align-items:flex-end"><span class="av sm a-bo">B</span><div><div class="who" style="color:#c9b0ff">@bob</div><div class="msg th" dir="auto">ممتاز — joining now. Can <bdi>@sara</bdi> get viewer on <span class="mono">shared</span>?</div></div></div>
+        <div class="msg me" dir="auto" style="margin-top:8px">Done, she's viewer.</div>
+        <div class="rc"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"></path></svg>Sent · queued for <bdi>@sara</bdi> · 11:39</div>
+      </div>
+      <div style="padding:0 28px 18px;max-width:1180px;width:100%;margin:0 auto">
+        <div style="background:#10131b;border-radius:14px;padding:10px;display:flex;align-items:center;gap:8px">
+          <button class="ibtn" aria-label="Attach file"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m21.4 11.1-9.2 9.2a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5"></path></svg></button>
+          <button class="ibtn" aria-label="Insert code snippet"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m16 18 6-6-6-6M8 6l-6 6 6 6"></path></svg></button>
+          <input dir="auto" aria-label="Message Shared pairing" placeholder="Message Shared pairing · @ to mention" style="all:unset;flex:1;height:32px;font-size:14px">
+          <button class="btn pri">Send</button>
+        </div>
+      </div>
+    </main>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

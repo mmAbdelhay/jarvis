@@ -1,22 +1,17 @@
 import Constants from "expo-constants";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useMemo, useRef, useState } from "react";
-import {
-  I18nManager,
-  Platform,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  View,
-} from "react-native";
+import { Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { Icon } from "@/components/Icon";
 import { WideShell } from "@/components/WideShell";
 import { realClock } from "@/lib/clock";
 import { clientPlatformFor } from "@/lib/client-platform";
 import { dialogs } from "@/lib/dialog";
 import { platformKey, t } from "@/lib/i18n";
-import { useLanguage } from "@/lib/language-context";
+import { platformRtl } from "@/lib/platform-rtl";
+import { useApplyLanguage, useLanguage } from "@/lib/language-context";
+import { connectedPrefs } from "@/lib/connected-prefs-instance";
 import { useMachineSessions, useNavigatorGate } from "@/lib/machine-context";
 import { applyForgetOutcome } from "@/lib/machine-sessions";
 import { idleLockMs } from "@/lib/machine-view";
@@ -50,6 +45,7 @@ function SettingsScreen() {
   const insets = useSafeAreaInsets();
   const layout = useLayoutClass();
   const language = useLanguage();
+  const applyLanguage = useApplyLanguage();
   const router = useRouter();
   const client = useRpcClient();
   const connection = useConnectionStore();
@@ -76,7 +72,8 @@ function SettingsScreen() {
   const wide = layout.kind === "wide";
   const wideLayout = settingsWideLayout({
     language,
-    platformRtl: I18nManager.getConstants().isRTL,
+    // The root view carries the direction (live language switch), not the native flag.
+    platformRtl: platformRtl(language),
   });
 
   const store = useMemo(
@@ -119,11 +116,13 @@ function SettingsScreen() {
         // one `PushRegistration` `PushProvider` built for this machine's scope
         // (push-context.tsx), never a second instance built here.
         push,
+        connectedPrefs,
+        onLanguageApplied: applyLanguage,
         auth: authSession,
         // A Jarvis window (machine view) keeps no idle lock whatever is picked.
         setIdleMs: (ms) => sessions.setIdleMs(idleLockMs(IN_MACHINE_VIEW, ms)),
       }),
-    [machineId, sessions, gate, client, connection, router, push, authSession],
+    [machineId, sessions, gate, client, connection, router, push, authSession, applyLanguage],
   );
 
   const [view, setView] = useState<SettingsView>(store.get());
@@ -193,6 +192,7 @@ function SettingsScreen() {
         onValueChange={(on) => void store.setNotifications(on)}
         onLogout={handleLogout}
         onUnpair={handleUnpair}
+        onShowWelcome={() => router.push({ pathname: "/welcome", params: { mode: "revisit" } })}
         onUpdatesLayout={(y) => {
           updatesY.current = y;
           scrollToUpdates();
@@ -241,9 +241,10 @@ function SettingsScreen() {
         <TouchableOpacity
           style={styles.back}
           onPress={() => router.back()}
+          accessibilityRole="button"
           accessibilityLabel={t(language, "common.back")}
         >
-          <Text style={styles.backText}>‹</Text>
+          <Icon name="back" size={24} color={theme.colors.textSecondary} />
         </TouchableOpacity>
         <Text style={styles.title}>{t(language, "settings.title")}</Text>
       </View>
@@ -258,7 +259,6 @@ const styles = StyleSheet.create({
   wideTitle: { color: theme.colors.text, fontSize: 26, fontFamily: theme.font.extrabold },
   phoneContent: { paddingHorizontal: 20, paddingBottom: 34, gap: 8 },
   header: { flexDirection: "row", alignItems: "center", marginStart: -8, marginBottom: 4 },
-  back: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
-  backText: { color: theme.colors.textSecondary, fontSize: 34, lineHeight: 36 },
+  back: { width: 48, height: 48, alignItems: "center", justifyContent: "center" },
   title: { color: theme.colors.text, fontSize: 22, fontFamily: theme.font.bold },
 });
