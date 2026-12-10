@@ -1260,6 +1260,91 @@ describe("people chat, Slack-style (beta 2)", () => {
     }
   });
 
+  it("shows typing in a thread under the thread panel only, and main typing in the main column only", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "Date"] });
+    try {
+      const { root, handlers, api } = await open({
+        chatMessages: vi.fn(async () => [
+          msg("p1", { text: "parent", replies: 1, lastReplyAt: NOW + 1, repliers: ["bob"] }),
+          msg("r1", { text: "reply", thread: "p1", at: NOW + 1 }),
+        ]),
+      });
+      (root.querySelector(".chat-thread-sum") as HTMLButtonElement).click();
+      const main = root.querySelector(".people-main > .chat-typing") as HTMLElement;
+      const side = root.querySelector(".chat-side .chat-typing") as HTMLElement;
+      handlers.typing?.({ conv: "d1", from: "bob", thread: "p1" });
+      expect(side.hidden).toBe(false);
+      expect(side.textContent).toContain("is typing…");
+      expect(main.hidden).toBe(true);
+      handlers.typing?.({ conv: "d1", from: "bob", thread: "other" });
+      handlers.typing?.({ conv: "d1", from: "bob" });
+      expect(main.hidden).toBe(false);
+      vi.advanceTimersByTime(7_000);
+      expect(main.hidden).toBe(true);
+      expect(side.hidden).toBe(true);
+      // Typing a reply tells the others which thread.
+      const reply = root.querySelector(".chat-side .people-input") as HTMLTextAreaElement;
+      reply.value = "hi";
+      reply.dispatchEvent(new Event("input", { bubbles: true }));
+      expect(api.chatTyping).toHaveBeenCalledWith({ conv: "d1", thread: "p1" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("scrolls a new message into view only for a reader at the bottom", async () => {
+    let list = [msg("m1")];
+    const { root, handlers } = await open({ chatMessages: vi.fn(async () => list) });
+    const feed = root.querySelector(".people-thread") as HTMLElement;
+    let top = 0;
+    Object.defineProperty(feed, "scrollHeight", { configurable: true, value: 2000 });
+    Object.defineProperty(feed, "clientHeight", { configurable: true, value: 400 });
+    Object.defineProperty(feed, "scrollTop", {
+      configurable: true,
+      get: () => top,
+      set: (v: number) => {
+        top = v;
+      },
+    });
+    // Reading history: a new message leaves the view where it is.
+    top = 300;
+    list = [...list, msg("m2", { at: NOW + 1 })];
+    handlers.chat?.({ conv: "d1" });
+    await flush();
+    expect(top).toBe(300);
+    // At the bottom: follow it.
+    top = 1600;
+    feed.dispatchEvent(new Event("scroll"));
+    list = [...list, msg("m3", { at: NOW + 2 })];
+    handlers.chat?.({ conv: "d1" });
+    await flush();
+    expect(top).toBe(2000);
+  });
+
+  it("scrolls to the latest message when the People tab comes back into sight", async () => {
+    let list = [msg("m1")];
+    const { root, handlers } = await open({ chatMessages: vi.fn(async () => list) });
+    const feed = root.querySelector(".people-thread") as HTMLElement;
+    let top = 0;
+    Object.defineProperty(feed, "scrollHeight", { configurable: true, value: 2000 });
+    Object.defineProperty(feed, "clientHeight", { configurable: true, value: 400 });
+    Object.defineProperty(feed, "scrollTop", {
+      configurable: true,
+      get: () => top,
+      set: (v: number) => {
+        top = v;
+      },
+    });
+    (document.getElementById("view-people") as HTMLElement).hidden = true;
+    list = [...list, msg("m2", { at: NOW + 1 })];
+    handlers.chat?.({ conv: "d1" });
+    await flush();
+    expect(top).toBe(0);
+    (document.getElementById("view-people") as HTMLElement).hidden = false;
+    await flush();
+    expect(top).toBe(2000);
+  });
+
   it("draws the unread line before the first unread message", async () => {
     const { root } = await open({
       chatMessages: vi.fn(async () => [

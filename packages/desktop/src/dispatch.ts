@@ -1990,7 +1990,13 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
         id: collabString(input, "id"),
         on: boolField(input, "on"),
       }),
-    "chat:typing": async ([input]) => deps.peopleChat.typing({ conv: collabString(input, "conv") }),
+    "chat:typing": async ([input]) => {
+      const thread = optionalString(input, "thread");
+      return deps.peopleChat.typing({
+        conv: collabString(input, "conv"),
+        ...(thread === undefined ? {} : { thread }),
+      });
+    },
     "chat:markUnread": async ([input]) =>
       deps.peopleChat.markUnread({
         conv: collabString(input, "conv"),

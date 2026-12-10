@@ -76,7 +76,7 @@ type Person = {
   logs: string[];
   released: string[];
   mentioned: string[];
-  typings: { conv: string; from: string }[];
+  typings: { conv: string; from: string; thread?: string }[];
   online: Set<string>;
   hidden?: boolean;
   infos: { name?: string; preview: string }[];
@@ -104,7 +104,7 @@ async function person(login: string): Promise<Person> {
     logs: [] as string[],
     released: [] as string[],
     mentioned: [] as string[],
-    typings: [] as { conv: string; from: string }[],
+    typings: [] as { conv: string; from: string; thread?: string }[],
     online: new Set<string>(),
     infos: [] as { name?: string; preview: string }[],
     missed: [] as { from: string; at: number; kind: string }[],
@@ -775,6 +775,35 @@ describe("collab-chat: reactions, edits, deletes, threads, pins (beta 2)", () =>
     a.chat.typing({ conv });
     await settle();
     expect(b.typings).toHaveLength(2);
+  });
+
+  it("carries the thread root on a typing frame, throttled apart from the main chat", async () => {
+    const { a, b, conv, id } = await dm();
+    a.chat.typing({ conv });
+    a.chat.typing({ conv, thread: id });
+    a.chat.typing({ conv, thread: id });
+    await settle();
+    expect(b.typings).toEqual([
+      { conv, from: "alice" },
+      { conv, from: "alice", thread: id },
+    ]);
+    // A thread id that is not an id is never sent.
+    a.chat.typing({ conv, thread: "not an id!" });
+    await settle();
+    expect(b.typings).toHaveLength(2);
+  });
+
+  it("ignores a malformed thread on a received typing frame and keeps the rest", async () => {
+    const { a, conv, id } = await dm();
+    const deliver = (extra: object) =>
+      a.links.get("bob")?.deliver("chat", JSON.stringify({ t: "typing", conv, ...extra }));
+    deliver({ thread: id });
+    deliver({ thread: 5 });
+    await settle();
+    expect(a.typings).toEqual([
+      { conv, from: "bob", thread: id },
+      { conv, from: "bob" },
+    ]);
   });
 
   it("notifies a mention as a mention, without the text", async () => {

@@ -1488,7 +1488,7 @@ export type RendererApi = {
   chatDelete(input: { conv: string; id: string }): Promise<void>;
   chatPin(input: { conv: string; id: string; on: boolean }): Promise<void>;
   /** "X is typing…" to the members connected now (throttled, never stored). */
-  chatTyping(input: { conv: string }): Promise<void>;
+  chatTyping(input: { conv: string; thread?: string }): Promise<void>;
   chatMarkUnread(input: { conv: string; id: string }): Promise<void>;
   /** Send later: at `sendAt`, or when the other person of a 1:1 is online. Local only. */
   chatSchedule(input: {

@@ -55,9 +55,9 @@ import {
   selKey,
   selectedConv,
 } from "./people-shared.js";
+import { followDecision, isAtBottom } from "./chat-scroll.js";
 
 const MAX_SNIPPET_LINES = 200;
-const NEAR_BOTTOM_PX = 80;
 /** Consecutive messages from one sender within this run together (no repeated name). */
 const RUN_MS = 5 * 60_000;
 const TYPING_SHOW_MS = 6_000;
@@ -78,6 +78,12 @@ export type PeopleThread = {
   setDraft(text: string): void;
   /** Drops any recording in progress (conversation switch, route change, dispose). */
   cancelRecording(): void;
+  /** The People route (or the window) came back into sight: finish a scroll that was deferred. */
+  onShown(): void;
+  /** True when the main feed shows its newest message (for a jump-to-latest control). */
+  isAtBottom(): boolean;
+  /** Scrolls the main feed and the open thread to their newest message. */
+  scrollToLatest(): void;
 };
 
 /** "Sent" / "Delivered" / "Read": the English words are shared with mobile and the tests. */
@@ -154,6 +160,8 @@ export function createThread(ctx: Ctx): PeopleThread {
   thread.setAttribute("role", "log");
   const typingLine = el("div", "chat-typing");
   typingLine.setAttribute("aria-live", "polite");
+  const sideTypingLine = el("div", "chat-typing chat-typing--side");
+  sideTypingLine.setAttribute("aria-live", "polite");
   const popHost = el("div", "people-pop-host");
   popHost.hidden = true;
   const errorSlot = el("div", "people-error people-error--slot");
@@ -181,7 +189,20 @@ export function createThread(ctx: Ctx): PeopleThread {
   let marker: { key: string; id: string | undefined } = { key: "", id: undefined };
   let scheduled: ScheduledView[] = [];
   let scheduledKey = "";
+  // Who is typing, per conversation and (for a thread reply) thread root: "conv\nthread".
   const typing = new Map<string, Map<string, number>>();
+  const typingKey = (conv: string, thread?: string): string => `${conv}\n${thread ?? ""}`;
+  // Scrolling (chat-scroll.ts): whether each feed was at its bottom when last seen, and a move
+  // that could not happen while the chat was out of sight.
+  let stick = true;
+  let sideStick = true;
+  let deferMain = false;
+  let deferSide = false;
+  let lastSideKey = "";
+  let lastSideCount = 0;
+  const shown = (): boolean =>
+    root.closest("[hidden]") === null && document.visibilityState !== "hidden";
+  const focused = (): boolean => typeof document.hasFocus !== "function" || document.hasFocus();
   let flash: string | undefined;
 
   const convId = (): string | undefined => selectedConv(s)?.id;
@@ -461,6 +482,13 @@ export function createThread(ctx: Ctx): PeopleThread {
         ? undefined
         : { conv, thread: openThread };
     },
+    typing: () => {
+      const conv = convId();
+      const thread = openThread;
+      if (conv !== undefined && thread !== undefined) {
+        ctx.api.chatTyping({ conv, thread }).catch(() => undefined);
+      }
+    },
     placeholder: () => T().replyPlaceholder,
     laterOnline: () => undefined,
     send: (text) => (openThread === undefined ? Promise.resolve(false) : sendTo(text, openThread)),
@@ -543,28 +571,38 @@ export function createThread(ctx: Ctx): PeopleThread {
   // ---- typing --------------------------------------------------------------------------------
 
   ctx.api.onChatTyping?.((u) => {
-    const byConv = typing.get(u.conv) ?? new Map<string, number>();
+    const k = typingKey(u.conv, u.thread);
+    const byConv = typing.get(k) ?? new Map<string, number>();
     byConv.set(lc(u.from), Date.now() + TYPING_SHOW_MS);
-    typing.set(u.conv, byConv);
+    typing.set(k, byConv);
     renderTyping();
     setTimeout(renderTyping, TYPING_SHOW_MS + 50);
   });
 
-  function renderTyping(): void {
-    const conv = convId();
+  function fillTyping(line: HTMLElement, key: string | undefined): void {
     const now = Date.now();
-    const who = [...(conv === undefined ? [] : (typing.get(conv) ?? new Map<string, number>()))]
+    const who = [...(key === undefined ? [] : (typing.get(key) ?? new Map<string, number>()))]
       .filter(([, until]) => until > now)
       .map(([l]) => l);
-    typingLine.replaceChildren();
-    typingLine.hidden = who.length === 0;
+    line.replaceChildren();
+    line.hidden = who.length === 0;
     if (who.length === 0) return;
     const dots = el("span", "chat-dots");
     dots.append(el("i"), el("i"), el("i"));
     const first = who[0] as string;
     const c = contactOf(s, first);
     const name = c !== undefined ? displayName(c) : at(first);
-    typingLine.append(dots, who.length > 1 ? T().typingMany : T().typing(isolate(name)));
+    line.append(dots, who.length > 1 ? T().typingMany : T().typing(isolate(name)));
+  }
+
+  /** Main-chat typing under the feed; typing in the open thread under its panel's list. */
+  function renderTyping(): void {
+    const conv = convId();
+    fillTyping(typingLine, conv === undefined ? undefined : typingKey(conv));
+    fillTyping(
+      sideTypingLine,
+      conv === undefined || openThread === undefined ? undefined : typingKey(conv, openThread),
+    );
   }
 
   // ---- popovers (built once per open) --------------------------------------------------------
@@ -1449,10 +1487,14 @@ export function createThread(ctx: Ctx): PeopleThread {
       }
       sideTop.replaceChildren();
       sideList.replaceChildren();
+      lastSideKey = "";
+      lastSideCount = 0;
       return;
     }
     // The composer stays where it is: re-attaching it would take the focus out of it.
-    if (threadComposer.el.parentElement !== side) side.append(sideTop, sideList, threadComposer.el);
+    if (threadComposer.el.parentElement !== side) {
+      side.append(sideTop, sideList, sideTypingLine, threadComposer.el);
+    }
     const top = sideTop;
     top.replaceChildren();
     top.append(el("b", undefined, T().thread));
@@ -1465,6 +1507,9 @@ export function createThread(ctx: Ctx): PeopleThread {
       }),
     );
     const list = sideList;
+    const sideKeyNow = `${convId() ?? ""}\n${parent.id}`;
+    const wasAtBottomSide = shown() ? isAtBottom(list) : sideStick;
+    const prevTop = list.scrollTop;
     list.replaceChildren();
     linkAttachments();
     const names = s.selection?.kind === "group";
@@ -1495,7 +1540,25 @@ export function createThread(ctx: Ctx): PeopleThread {
         composer.focus();
       }
     };
-    list.scrollTop = list.scrollHeight;
+    const replyCount = replies.length;
+    const how = followDecision({
+      keyChanged: sideKeyNow !== lastSideKey,
+      newItems: replyCount > lastSideCount,
+      shown: shown(),
+      focused: focused(),
+      wasAtBottom: wasAtBottomSide,
+    });
+    if (how === "bottom") {
+      list.scrollTop = list.scrollHeight;
+      sideStick = true;
+      deferSide = false;
+    } else {
+      list.scrollTop = prevTop;
+      if (how === "defer") deferSide = true;
+    }
+    lastSideKey = sideKeyNow;
+    lastSideCount = replyCount;
+    renderTyping();
   }
 
   // ---- header --------------------------------------------------------------------------------
@@ -1750,8 +1813,9 @@ export function createThread(ctx: Ctx): PeopleThread {
   // ---- thread --------------------------------------------------------------------------------
 
   const renderThread = (): void => {
-    const wasNearBottom =
-      thread.scrollHeight - thread.scrollTop - thread.clientHeight <= NEAR_BOTTOM_PX;
+    // A hidden feed measures 0 high ("at the bottom"), so go by where the reader was when last seen.
+    const wasAtBottom = shown() ? isAtBottom(thread) : stick;
+    const prevTop = thread.scrollTop;
     thread.replaceChildren();
     const sel = s.selection;
     if (sel === undefined) return;
@@ -1844,8 +1908,22 @@ export function createThread(ctx: Ctx): PeopleThread {
       thread.append(...ctx.outgoing.cards(sel.login), ...ctx.shares.cards(sel.login));
     }
     const count = items.length;
-    if (flash === undefined && (key !== lastKey || count > lastCount || wasNearBottom))
+    const how = followDecision({
+      keyChanged: key !== lastKey,
+      newItems: count > lastCount,
+      shown: shown(),
+      focused: focused(),
+      wasAtBottom,
+    });
+    if (flash !== undefined) thread.scrollTop = prevTop;
+    else if (how === "bottom") {
       thread.scrollTop = thread.scrollHeight;
+      stick = true;
+      deferMain = false;
+    } else {
+      thread.scrollTop = prevTop;
+      if (how === "defer") deferMain = true;
+    }
     if (key !== lastKey) {
       openThread = undefined;
       composer.cancelRecording();
@@ -1858,6 +1936,29 @@ export function createThread(ctx: Ctx): PeopleThread {
     }
     lastKey = key;
     lastCount = count;
+  };
+
+  thread.addEventListener("scroll", () => {
+    if (shown()) stick = isAtBottom(thread);
+  });
+  sideList.addEventListener("scroll", () => {
+    if (shown()) sideStick = isAtBottom(sideList);
+  });
+
+  const scrollToLatest = (): void => {
+    thread.scrollTop = thread.scrollHeight;
+    sideList.scrollTop = sideList.scrollHeight;
+    stick = true;
+    sideStick = true;
+    deferMain = false;
+    deferSide = false;
+  };
+  const onShown = (): void => {
+    if (!shown()) return;
+    if (deferMain || stick) thread.scrollTop = thread.scrollHeight;
+    if (deferSide || sideStick) sideList.scrollTop = sideList.scrollHeight;
+    deferMain = false;
+    deferSide = false;
   };
 
   const render = (): void => {
@@ -1916,5 +2017,8 @@ export function createThread(ctx: Ctx): PeopleThread {
     setDraft(text) {
       composer.setDraft(text);
     },
+    onShown,
+    isAtBottom: () => (shown() ? isAtBottom(thread) : stick),
+    scrollToLatest,
   };
 }

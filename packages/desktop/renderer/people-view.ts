@@ -269,6 +269,7 @@ export function mountPeopleView(
         ? selectedConv(s) !== undefined
         : contactOf(s, sel.login) !== undefined);
     const onCalls = s.tab === "calls";
+    const wasOnCalls = thread.el.hidden;
     shell.classList.toggle("people-shell--calls", onCalls);
     shell.classList.toggle("people-shell--no-profile", !onCalls && (!s.profileOpen || !has));
     list.render();
@@ -281,6 +282,8 @@ export function mountPeopleView(
     } else {
       calls.stop();
       thread.render();
+      // Back from the Calls tab: the feed was display:none, so it lost its place.
+      if (wasOnCalls) thread.onShown();
       profile.render();
     }
     afterRender();
@@ -379,8 +382,23 @@ export function mountPeopleView(
     reportedViewing = conv;
     api.chatViewing?.({ conv }).catch(() => undefined);
   };
+  // Back in sight (route shown, window focused again): a scroll to the newest message that
+  // could not happen while hidden is done now.
+  let wasShown = root.closest("[hidden]") === null;
+  const noteShown = (): void => {
+    const now = root.closest("[hidden]") === null;
+    if (now && !wasShown) thread.onShown();
+    wasShown = now;
+  };
+  window.addEventListener("focus", () => thread.onShown());
+  document.addEventListener("visibilitychange", () => thread.onShown());
   const observer =
-    typeof MutationObserver === "function" ? new MutationObserver(reportViewing) : undefined;
+    typeof MutationObserver === "function"
+      ? new MutationObserver(() => {
+          reportViewing();
+          noteShown();
+        })
+      : undefined;
   for (let n: HTMLElement | null = root; n !== null; n = n.parentElement) {
     observer?.observe(n, { attributes: true, attributeFilter: ["hidden"] });
   }

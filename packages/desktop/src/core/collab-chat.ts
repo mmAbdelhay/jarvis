@@ -116,7 +116,7 @@ export type ScheduledView = {
 export type NotifyInfo = { name?: string; preview: string; conv?: string };
 
 /** "@from is typing" in `conv` (ephemeral, never stored). */
-export type ChatTyping = { conv: string; from: string };
+export type ChatTyping = { conv: string; from: string; thread?: string };
 
 export type ChatFileHandler = {
   /** A `file-*` frame on the chat label from an active contact (already rate-limited). */
@@ -173,7 +173,7 @@ export type ChatService = {
   remove(input: { conv: string; id: string }): Promise<void>;
   pin(input: { conv: string; id: string; on: boolean }): Promise<void>;
   /** Tells the members who are connected now that we are typing (throttled). */
-  typing(input: { conv: string }): void;
+  typing(input: { conv: string; thread?: string }): void;
   /** Moves our read mark back to just before message `id` (local only). */
   markUnread(input: { conv: string; id: string }): void;
   /** Stores a message to send at `sendAt`, or when `whenOnline` (a 1:1 only) is online. */
@@ -624,13 +624,16 @@ export function createChatService(deps: ChatDeps): ChatService {
     const c = store.conversation(msg.conv);
     if (!c?.members.includes(from.login) || from.login === self) return;
     // At most one shown per contact and conversation every 2 s, whatever they send.
-    const k = `${from.login}\n${c.id}`;
+    // `thread` is the thread root's id when they type a reply (older peers send none: main chat).
+    const thread =
+      typeof msg.thread === "string" && ID_RE.test(msg.thread) ? msg.thread : undefined;
+    const k = `${from.login}\n${c.id}\n${thread ?? ""}`;
     const now = deps.now();
     const seen = typingSeen.get(k);
     if (seen !== undefined && now - seen < TYPING_RECEIVE_EVERY_MS) return;
     typingSeen.set(k, now);
     if (typingSeen.size > 200) typingSeen.delete(typingSeen.keys().next().value as string);
-    deps.typing?.({ conv: msg.conv, from: from.login });
+    deps.typing?.({ conv: msg.conv, from: from.login, ...(thread === undefined ? {} : { thread }) });
   }
 
   function onReceipt(from: Contact, self: string, msg: Record<string, unknown>): void {
@@ -1017,20 +1020,26 @@ export function createChatService(deps: ChatDeps): ChatService {
       await ownOp(conv, id, on ? "pin" : "unpin", "");
     },
 
-    typing({ conv }) {
+    typing({ conv, thread }) {
       const self = selfLogin();
       const c = self === undefined ? undefined : store.conversation(conv);
       if (!self || !c || deps.appearOffline?.() === true) return;
+      if (thread !== undefined && !ID_RE.test(thread)) return;
       const now = deps.now();
-      const last = lastTyping.get(c.id);
+      const tk = `${c.id}\n${thread ?? ""}`;
+      const last = lastTyping.get(tk);
       if (last !== undefined && now - last < TYPING_EVERY_MS) return;
-      lastTyping.set(c.id, now);
+      lastTyping.set(tk, now);
       if (lastTyping.size > 100) lastTyping.delete(lastTyping.keys().next().value as string);
       for (const m of c.members) {
         if (m === self) continue;
         const contact = activeContact(m);
         const link = contact && liveLinks.get(contact.mbox);
-        if (link) sendLive(link, { t: "typing", conv: c.id });
+        if (link) sendLive(link, {
+          t: "typing",
+          conv: c.id,
+          ...(thread === undefined ? {} : { thread }),
+        });
       }
     },
 
