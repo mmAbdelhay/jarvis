@@ -642,6 +642,7 @@ function createDesktopHost(client: CoreClient) {
     platform: process.platform,
     supported: () => Notification.isSupported(),
     create: (options) => new Notification(options),
+    log: (line) => console.error(line),
     isFocused: () => window.isFocused() || popouts.anyFocused(),
     focus: () => {
       if (window.isDestroyed()) return;
@@ -1035,8 +1036,17 @@ app.whenReady().then(async () => {
     replayStateOnLoad(window.webContents, updater, (state) => local("update:state", state));
 
     // My GitHub photo for the top bar (collab-avatar.ts): the renderer's CSP stays data:-only.
+    // A corporate PAC proxy can answer a block page for GitHub's avatar host; the retry goes
+    // through a session with no proxy at all (collab-avatar.ts allowlists the host).
+    const directSession = session.fromPartition("avatars-direct");
+    const directReady = directSession.setProxy({ mode: "direct" });
     const avatars = createAvatarCache({
       fetch: (url, init) => session.defaultSession.fetch(url, init),
+      directFetch: async (url, init) => {
+        await directReady;
+        return directSession.fetch(url, init);
+      },
+      log: (line) => console.error(line),
       files: {
         read: (path) => readFile(path, "utf8"),
         write: (path, data) => writeFile(path, data, { mode: 0o600 }),

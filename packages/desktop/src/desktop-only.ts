@@ -188,7 +188,10 @@ export type DesktopOnlyDeps = {
     translate(input: unknown): Promise<TranslateResult>;
   };
   /** Beta 5: native collaboration alerts (desktop-alerts.ts). */
-  alerts?: { setViewing(conv: string | undefined): void; test(): boolean };
+  alerts?: {
+    setViewing(conv: string | undefined): void;
+    test(): Promise<{ supported: boolean; failed?: string }>;
+  };
   /** Beta 2: the microphone/camera arm for a chat voice message or video clip. */
   clipMedia?: { arm(kinds: MediaKinds): Promise<boolean> };
   /** Tailnet machines: other machines' web clients over this window
@@ -453,7 +456,10 @@ export function registerDesktopOnly(deps: DesktopOnlyDeps): void {
     const conv = (input as { conv?: unknown } | null | undefined)?.conv;
     deps.alerts?.setViewing(typeof conv === "string" && conv.length <= 64 ? conv : undefined);
   });
-  deps.handle("collab:testNotification", () => ({ supported: deps.alerts?.test() ?? false }));
+  deps.handle(
+    "collab:testNotification",
+    async () => (await deps.alerts?.test()) ?? { supported: false },
+  );
   deps.handle("call:screenSources", () => deps.callMedia.sources());
   // Beta 2 captions. Arguments are checked in call-translate.ts; the model's files and URLs are
   // fixed in whisper-model.ts, so no renderer value ever names a path or a host.

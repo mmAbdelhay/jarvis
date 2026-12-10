@@ -170,9 +170,12 @@ async function download(
         continue;
       }
       const type = mediaType(response.headers.get("content-type"));
-      if (!response.ok) return { reason: `status ${response.status}, content-type ${type || "none"}` };
+      if (!response.ok)
+        return { reason: `status ${response.status}, content-type ${type || "none"}` };
       if (!type.startsWith("image/")) {
-        return { reason: `status ${response.status}, content-type ${type || "none"} (not an image)` };
+        return {
+          reason: `status ${response.status}, content-type ${type || "none"} (not an image)`,
+        };
       }
       if (!ALLOWED_TYPES.has(type)) return { reason: `content-type ${type} is not allowed` };
       const declared = Number(response.headers.get("content-length") ?? Number.NaN);
@@ -184,7 +187,8 @@ async function download(
         return { reason: `body of ${bytes.byteLength} bytes` };
       }
       const sniffed = sniffImage(bytes);
-      if (sniffed === undefined) return { reason: `content-type ${type} but the body is not an image` };
+      if (sniffed === undefined)
+        return { reason: `content-type ${type} but the body is not an image` };
       return { dataUrl: `data:${sniffed};base64,${bytes.toString("base64")}` };
     }
     return { reason: "too many redirects" };

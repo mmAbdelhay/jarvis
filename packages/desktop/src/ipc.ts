@@ -1530,7 +1530,7 @@ export type RendererApi = {
    *  for it is skipped while the window has focus. */
   chatViewing(input: { conv: string | null }): Promise<void>;
   /** Desktop-only (main): sends a test notification; false when this system has none. */
-  collabTestNotification(): Promise<{ supported: boolean }>;
+  collabTestNotification(): Promise<{ supported: boolean; failed?: string }>;
   /** Settings → Collaboration: saves collab.giphyKey (null clears it). */
   collabSetGiphyKey(input: { key: string | null }): Promise<{ ok: boolean; configured: boolean }>;
   /** A recorded voice message or video clip (WebM, base64): written by the core to its own
@@ -1539,6 +1539,14 @@ export type RendererApi = {
     conv: string;
     kind: ClipKind;
     data: string;
+  }): Promise<{ xfers: string[] }>;
+  /** Desktop-only: a pasted or dropped file's bytes (base64, up to 25 MiB) offered like a picked
+   *  file; with `thread`, its message lands in that thread. */
+  filesOfferData(input: {
+    conv: string;
+    name: string;
+    data: string;
+    thread?: string;
   }): Promise<{ xfers: string[] }>;
   /** Desktop-only, from the record button's click: arms the microphone (and camera for a
    *  video clip) for one getUserMedia, like a call's arm. False when the OS refused. */

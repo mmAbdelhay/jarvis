@@ -861,7 +861,11 @@ export function renderCollabSettings(
     () => {
       api.collabTestNotification?.().then(
         (r) => {
-          testNote.textContent = r.supported ? T.testSent : T.testUnsupported;
+          testNote.textContent = !r.supported
+            ? T.testUnsupported
+            : r.failed !== undefined
+              ? `${T.testBlocked} (${r.failed})`
+              : T.testSent;
         },
         () => {
           testNote.textContent = T.testUnsupported;
