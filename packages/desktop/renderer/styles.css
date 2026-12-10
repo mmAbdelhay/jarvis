@@ -8239,9 +8239,8 @@ body.page-fullscreen .statusbar { display: none; }
 .chat-dots i:nth-child(2) { animation-delay: 0.15s; }
 .chat-dots i:nth-child(3) { animation-delay: 0.3s; }
 @keyframes chat-blink { 0%, 60%, 100% { opacity: 0.3; } 30% { opacity: 1; } }
-.chat-edit { display: flex; flex-direction: column; gap: 6px; margin-block-start: 4px; background: var(--surface); border-radius: 10px; padding: 8px 10px; box-shadow: inset 0 0 0 1px var(--accent-dim); }
-.chat-edit-row { display: flex; gap: 8px; align-items: center; justify-content: flex-end; }
-.chat-edit-row .chat-hint { margin-inline-end: auto; }
+.chat-edit { display: flex; flex-direction: column; margin-block-start: 4px; min-inline-size: min(420px, 100%); }
+.chat-edit .chat-comp, .chat-side .chat-edit .chat-comp { margin: 0; }
 
 /* The composer. */
 .chat-comp { position: relative; flex: none; margin: 0 18px 18px; border-radius: 12px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--border); }

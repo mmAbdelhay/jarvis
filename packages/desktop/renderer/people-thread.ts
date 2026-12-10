@@ -78,6 +78,8 @@ export type PeopleThread = {
   setDraft(text: string): void;
   /** Drops any recording in progress (conversation switch, route change, dispose). */
   cancelRecording(): void;
+  /** Frees what the thread put on the document (its composers' listeners). */
+  dispose(): void;
   /** The People route (or the window) came back into sight: finish a scroll that was deferred. */
   onShown(): void;
   /** True when the main feed shows its newest message (for a jump-to-latest control). */
@@ -183,7 +185,7 @@ export function createThread(ctx: Ctx): PeopleThread {
   let lastKey = "";
   let lastCount = 0;
   let openThread: string | undefined;
-  let editing: { id: string; box: HTMLElement; input: HTMLTextAreaElement } | undefined;
+  let editing: { id: string; box: HTMLElement } | undefined;
   let searchQuery = "";
   let pinsOpen = false;
   let marker: { key: string; id: string | undefined } = { key: "", id: undefined };
@@ -814,47 +816,43 @@ export function createThread(ctx: Ctx): PeopleThread {
     openFloat(anchor, picker.el, () => picker.focus());
   };
 
-  const startEdit = (m: ChatMessageView): void => {
-    const input = el("textarea", "people-input chat-edit-input");
-    input.dir = "auto";
-    input.value = m.text;
-    const box = el("div", "chat-edit");
-    const save = (): void => {
-      const conv = convId();
-      const text = input.value;
-      if (conv === undefined || text.trim() === "" || text === m.text) {
-        editing = undefined;
-        ctx.render();
-        return;
-      }
-      editing = undefined;
-      act(ctx.api.chatEdit({ conv, id: m.id, text }));
-    };
-    input.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        editing = undefined;
-        ctx.render();
-      } else if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
-        e.preventDefault();
-        save();
-      }
-    });
-    const row = el("div", "chat-edit-row");
-    row.append(
-      el("span", "chat-hint", T().editHint),
-      btn(T().cancel, () => {
-        editing = undefined;
-        ctx.render();
-      }),
-      btn(T().save, save, "people-btn people-btn--pri"),
-    );
-    box.append(input, row);
-    editing = { id: m.id, box, input };
+  const stopEdit = (): void => {
+    editing = undefined;
     ctx.render();
-    input.focus();
-    input.setSelectionRange(input.value.length, input.value.length);
+  };
+  // One edit composer for the whole panel, moved into the row being edited (a composer puts a
+  // listener on the document, so one per edit would leak).
+  const editBox = el("div", "chat-edit");
+  const editComposer: Composer = createComposer({
+    ...baseComposer,
+    mode: "edit",
+    typing: () => undefined,
+    commands: () => [],
+    placeholder: () => T().edit,
+    laterOnline: () => undefined,
+    onCancel: stopEdit,
+    send: (text) => {
+      const conv = convId();
+      const cur = editing;
+      const original = s.messages.find((x) => x.id === cur?.id)?.text;
+      editing = undefined;
+      if (conv === undefined || cur === undefined || text === original) {
+        ctx.render();
+        return Promise.resolve(true);
+      }
+      act(ctx.api.chatEdit({ conv, id: cur.id, text }));
+      return Promise.resolve(true);
+    },
+    schedule: async () => false,
+  });
+  editBox.append(editComposer.el);
+
+  const startEdit = (m: ChatMessageView): void => {
+    editing = { id: m.id, box: editBox };
+    editComposer.setDraft(m.text);
+    ctx.render();
+    editComposer.focus();
+    editComposer.input.setSelectionRange(m.text.length, m.text.length);
   };
 
   const moreMenu = (m: ChatMessageView, anchor: HTMLElement): void => {
@@ -1969,6 +1967,8 @@ export function createThread(ctx: Ctx): PeopleThread {
     if (pop !== undefined && (pop.key !== selKey(sel) || c?.state !== "active")) closePop();
     else pop?.refresh();
 
+    // The feed is rebuilt: a row moved in the DOM drops the focus, so give it back to the edit box.
+    const editFocused = editing !== undefined && editBox.contains(document.activeElement);
     head.hidden = !has;
     if (has) {
       renderThread();
@@ -1984,6 +1984,8 @@ export function createThread(ctx: Ctx): PeopleThread {
       lastCount = 0;
     }
     renderTyping();
+    if (editFocused && editing !== undefined && !editComposer.input.matches(":focus"))
+      editComposer.focus();
 
     errorSlot.hidden = s.error === undefined;
     errorSlot.textContent = s.error ?? "";
@@ -2016,6 +2018,11 @@ export function createThread(ctx: Ctx): PeopleThread {
     },
     setDraft(text) {
       composer.setDraft(text);
+    },
+    dispose() {
+      composer.dispose();
+      threadComposer.dispose();
+      editComposer.dispose();
     },
     onShown,
     isAtBottom: () => (shown() ? isAtBottom(thread) : stick),

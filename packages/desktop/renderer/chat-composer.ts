@@ -30,6 +30,10 @@ export type ComposerOpts = {
   api: ComposerApi;
   /** The thread panel's box: no commands and no send later. */
   thread?: boolean;
+  /** "edit": changing one sent message. Keeps the toolbar, emoji, mentions and shortcodes; no
+   *  attach, GIF, recording, commands or send later. `send` saves, Esc calls `onCancel`. */
+  mode?: "edit";
+  onCancel?(): void;
   placeholder(): string;
   mentions(): MentionCandidate[];
   commands(): SlashEntry[];
@@ -62,6 +66,8 @@ export type Composer = {
   render(): void;
   /** Inserts text at the caret (a picked emoji, a snippet fence). */
   insert(text: string, caretBack?: number): void;
+  /** Removes the listener this composer put on the document. Call when it is thrown away. */
+  dispose(): void;
 };
 
 const MAX_TEXT_BYTES = 16 * 1024;
@@ -140,7 +146,11 @@ function ib(
 
 export function createComposer(o: ComposerOpts): Composer {
   const T_ = T();
-  const root = el("div", `chat-comp${o.thread ? " chat-comp--thread" : ""}`);
+  const edit = o.mode === "edit";
+  const root = el(
+    "div",
+    `chat-comp${o.thread ? " chat-comp--thread" : ""}${edit ? " chat-comp--edit" : ""}`,
+  );
   const toolbar = el("div", "chat-tb");
   toolbar.setAttribute("role", "toolbar");
   toolbar.setAttribute("aria-label", T_.formatting);
@@ -218,14 +228,20 @@ export function createComposer(o: ComposerOpts): Composer {
       build();
     }
   };
-  document.addEventListener("mousedown", (e) => {
+  const onDocMouseDown = (e: MouseEvent): void => {
     if (pop !== undefined && !root.contains(e.target as Node)) closePop(false);
-  });
+  };
+  document.addEventListener("mousedown", onDocMouseDown);
   root.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && pop !== undefined) {
+    if (e.key !== "Escape") return;
+    if (pop !== undefined) {
       e.preventDefault();
       e.stopPropagation();
       closePop();
+    } else if (edit && !e.defaultPrevented) {
+      e.preventDefault();
+      e.stopPropagation();
+      o.onCancel?.();
     }
   });
 
@@ -355,7 +371,7 @@ export function createComposer(o: ComposerOpts): Composer {
 
   // / commands
   const slashPop = (): void => {
-    const q = o.thread ? undefined : slashQuery(input.value, input.selectionStart);
+    const q = o.thread || edit ? undefined : slashQuery(input.value, input.selectionStart);
     if (q === undefined) {
       if (pop?.kind === "slash") closePop(false);
       return;
@@ -829,25 +845,31 @@ export function createComposer(o: ComposerOpts): Composer {
   });
   const hint = el("span", "chat-hint", T_.composerHint);
   const send = el("div", "chat-send");
-  const s1 = ib(T_.send, ICONS.send(), () => void sendText(), "chat-send-1");
+  const s1 = ib(edit ? T_.save : T_.send, ICONS.send(), () => void sendText(), "chat-send-1");
   const s2 = ib(T_.sendLater, "▾", laterPop, "chat-send-2");
   s2.dataset["pop"] = "later";
   s2.setAttribute("aria-haspopup", "listbox");
   s2.setAttribute("aria-expanded", "false");
-  send.append(s1, ...(o.thread ? [] : [s2]));
-  bar.append(
-    plus,
-    aa,
-    emojiBtn,
-    gifBtn,
-    mentionBtn,
-    el("span", "chat-sep"),
-    videoBtn,
-    micBtn,
-    ...(o.thread ? [] : [el("span", "chat-sep"), slashBtn]),
-    hint,
-    send,
-  );
+  send.append(s1, ...(o.thread || edit ? [] : [s2]));
+  const cancelBtn = ib(T_.cancel, ICONS.close(), () => o.onCancel?.());
+  if (edit) {
+    hint.textContent = T_.editHint;
+    bar.append(aa, emojiBtn, mentionBtn, hint, cancelBtn, send);
+  } else {
+    bar.append(
+      plus,
+      aa,
+      emojiBtn,
+      gifBtn,
+      mentionBtn,
+      el("span", "chat-sep"),
+      videoBtn,
+      micBtn,
+      ...(o.thread ? [] : [el("span", "chat-sep"), slashBtn]),
+      hint,
+      send,
+    );
+  }
 
   // ---- sending -------------------------------------------------------------------------------
   const COMMAND_RE = /^\/(call|share-view|request|ask|ask-agent|propose|snippet)(?:\s+([\s\S]*))?$/;
@@ -856,7 +878,7 @@ export function createComposer(o: ComposerOpts): Composer {
     // :joy: and friends go out as the emoji (older peers and phones show them as typed).
     const text = replaceShortcodes(input.value);
     if (text.trim() === "") return;
-    const cmd = o.thread ? null : COMMAND_RE.exec(text.trim());
+    const cmd = o.thread || edit ? null : COMMAND_RE.exec(text.trim());
     if (cmd) {
       const name = (REQUEST_ALIASES.has(cmd[1] ?? "") ? "request" : cmd[1]) as SlashCommand;
       const entry = o.commands().find((c) => c.cmd === name);
@@ -908,7 +930,7 @@ export function createComposer(o: ComposerOpts): Composer {
     slashPop();
     if (pop?.kind !== "mention" && pop?.kind !== "slash") shortcodePop();
     const now = Date.now();
-    if (input.value.trim() !== "" && now - lastTyping >= TYPING_EVERY_MS) {
+    if (!edit && input.value.trim() !== "" && now - lastTyping >= TYPING_EVERY_MS) {
       lastTyping = now;
       o.typing();
     }
@@ -966,5 +988,6 @@ export function createComposer(o: ComposerOpts): Composer {
     },
     render,
     insert,
+    dispose: () => document.removeEventListener("mousedown", onDocMouseDown),
   };
 }

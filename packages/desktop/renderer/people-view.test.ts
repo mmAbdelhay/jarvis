@@ -1196,11 +1196,40 @@ describe("people chat, Slack-style (beta 2)", () => {
     expect(rowOf(root, "m1").querySelector('[aria-label="Edit"]')).toBeNull();
     expect(rowOf(root, "m2").textContent).toContain("(edited)");
     (rowOf(root, "m2").querySelector('[aria-label="Edit"]') as HTMLButtonElement).click();
-    const box = root.querySelector(".chat-edit-input") as HTMLTextAreaElement;
+    const box = root.querySelector(".chat-edit .chat-input") as HTMLTextAreaElement;
     expect(box.value).toBe("mine");
     box.value = "mine, fixed";
     key(box, "Enter");
     expect(api.chatEdit).toHaveBeenCalledWith({ conv: "d1", id: "m2", text: "mine, fixed" });
+  });
+
+  it("edits in the main composer's own box: toolbar, emoji, mentions, no attach, Esc cancels", async () => {
+    const { root, api } = await open({
+      chatMessages: vi.fn(async () => [msg("m2", { from: "me", mine: true, text: "mine" })]),
+    });
+    (rowOf(root, "m2").querySelector('[aria-label="Edit"]') as HTMLButtonElement).click();
+    const comp = root.querySelector(".chat-edit .chat-comp") as HTMLElement;
+    expect(comp).not.toBeNull();
+    expect(comp.querySelector('[role="toolbar"]')).not.toBeNull();
+    expect(comp.querySelector('[data-pop="emoji"]')).not.toBeNull();
+    expect(comp.querySelector('[aria-label="Mention"]')).not.toBeNull();
+    expect(comp.querySelector(".chat-plus")).toBeNull();
+    expect(comp.querySelector('[data-pop="gif"]')).toBeNull();
+    expect(comp.querySelector(".chat-send-2")).toBeNull();
+    const box = comp.querySelector(".chat-input") as HTMLTextAreaElement;
+    // :shortcodes: are replaced like in the main box.
+    box.value = "mine :joy:";
+    key(box, "Enter");
+    expect(api.chatEdit).toHaveBeenCalledWith({ conv: "d1", id: "m2", text: "mine 😂" });
+    // The same composer element comes back for the next edit, and Esc cancels without a call.
+    api.chatEdit.mockClear();
+    await flush();
+    (rowOf(root, "m2").querySelector('[aria-label="Edit"]') as HTMLButtonElement).click();
+    expect(root.querySelector(".chat-edit .chat-comp")).toBe(comp);
+    expect(root.querySelectorAll(".chat-edit .chat-comp")).toHaveLength(1);
+    key(root.querySelector(".chat-edit .chat-input") as HTMLElement, "Escape");
+    expect(root.querySelector(".chat-edit")).toBeNull();
+    expect(api.chatEdit).not.toHaveBeenCalled();
   });
 
   it("deletes your own message after a confirm, and shows a tombstone", async () => {
