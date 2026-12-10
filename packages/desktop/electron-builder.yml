@@ -206,10 +206,14 @@ npmRebuild: false
 # already knows. Building both costs one extra step and keeps the local
 # workflow exactly as it was.
 #
-# identity: null skips code signing during the build. There is no Developer
-# ID here, and electron-builder's own ad-hoc handling is inconsistent
-# across versions; signing is done afterwards, deliberately and visibly,
-# with `codesign --force --deep --sign -` on the installed app.
+# identity: "-" signs ad hoc, as part of the build, with the app's real bundle id
+# (com.jarvis.desktop) and a sealed Info.plist and resources. There is no Developer ID here, so
+# the build stays unsigned by Apple; but macOS only delivers notifications (UNUserNotificationCenter)
+# to a bundle whose signature is valid and matches its id. Unsigned, the bundle kept the linker's
+# "Electron" ad-hoc signature, `codesign --verify --deep --strict` failed, and notifications were
+# dropped silently. afterPack (the Widevine VMP signature) runs BEFORE this signing, which is the
+# order that leaves both valid. The in-app updater copies the signed bundle as it is and never
+# touches its contents, so it keeps the signature.
 # @anthropic-ai/claude-agent-sdk declares one optional package per platform,
 # each carrying a ~200 MB bundled runtime, and pnpm installs every one of
 # them. Only the host's own is ever loaded; the other seven are a gigabyte of
@@ -257,7 +261,7 @@ mac:
   # Intel Mac cannot run what this produces, which the README says too.
   category: public.app-category.developer-tools
   icon: assets/icon.icns
-  identity: null
+  identity: "-"
   extendInfo:
     NSLocationWhenInUseUsageDescription: "Show prayer times for your current location when you choose Use my location."
   # Jarvis spawns agents and shells that read the user's files, and its

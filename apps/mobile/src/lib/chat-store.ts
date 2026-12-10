@@ -143,7 +143,7 @@ export type ChatStore = {
   gifStatus(): Promise<boolean>;
   gifSearch(query: string, offset?: number): Promise<GifSearch>;
   /** Offers a file staged on the laptop (remote:uploadFile) to the open conversation. */
-  offerUpload(uploadId: string, voice?: boolean): Promise<boolean>;
+  offerUpload(uploadId: string, voice?: boolean, thread?: string): Promise<boolean>;
   /** A clip's or image's bytes, base64, read in ranges; undefined when it cannot be shown. */
   media(xfer: string): Promise<{ mime: string; data: string } | undefined>;
   accept(xfer: string): Promise<void>;
@@ -723,11 +723,16 @@ export function createChatStore(deps: { client: RpcClient; appState?: AppStateLi
       if (!result.ok || !isRecord(result.value)) return { ok: false, reason: "failed" };
       return parseGifSearch(result.value);
     },
-    async offerUpload(uploadId, voice) {
+    async offerUpload(uploadId, voice, thread) {
       const conv = openConv();
       if (conv === undefined) return false;
       const result = await call("files:offerUpload", [
-        { conv, uploadId, ...(voice === true ? { voice: true } : {}) },
+        {
+          conv,
+          uploadId,
+          ...(voice === true ? { voice: true } : {}),
+          ...(thread === undefined ? {} : { thread }),
+        },
       ]);
       if (!result.ok) {
         setState({ error: "chat.err.send" });

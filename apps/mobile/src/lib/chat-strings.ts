@@ -110,6 +110,7 @@ export const CHAT_STRINGS = {
   "chat.plus.camera": { en: "Take a photo", ar: "التقاط صورة" },
   "chat.plus.file": { en: "File", ar: "ملف" },
   "chat.plus.video": { en: "Video clip", ar: "مقطع فيديو" },
+  "chat.plus.paste": { en: "Paste image", ar: "لصق صورة" },
   "chat.plus.request": { en: "Request", ar: "طلب" },
   "chat.fmt.bold": { en: "Bold", ar: "غامق" },
   "chat.fmt.italic": { en: "Italic", ar: "مائل" },
@@ -190,6 +191,15 @@ export const CHAT_STRINGS = {
   "chat.later.dateAt": { en: "{date} {time}", ar: "{date} الساعة {time}" },
   "chat.later.day": { en: "Select {date}", ar: "اختيار {date}" },
   // Attachments
+  "chat.att.removePasted": { en: "Remove the pasted image", ar: "إزالة الصورة الملصقة" },
+  "chat.plus.pasteBusy": {
+    en: "Another upload is still running. Send again when it finishes.",
+    ar: "ما زال رفع آخر جاريًا. أرسل مرة أخرى عند انتهائه.",
+  },
+  "chat.plus.pasteNone": {
+    en: "There is no image to paste. Copy one first.",
+    ar: "لا توجد صورة للصق. انسخ صورة أولًا.",
+  },
   "chat.att.play": { en: "Play", ar: "تشغيل" },
   "chat.att.pause": { en: "Pause", ar: "إيقاف مؤقت" },
   "chat.att.voice": { en: "Voice message", ar: "رسالة صوتية" },

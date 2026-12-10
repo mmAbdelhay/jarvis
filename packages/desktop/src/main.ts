@@ -59,6 +59,7 @@ import { coeditExtensionPath, partylineBundlePath, relayWorkerPath } from "./par
 import { createPowerBlocker } from "./keep-awake.js";
 import { createElectronScreenshots } from "./electron-screenshot.js";
 import {
+  AVATAR_HOSTS,
   avatarTestOrigin,
   avatarUrlForLogin,
   createAvatarCache,
@@ -667,6 +668,7 @@ function createDesktopHost(client: CoreClient) {
     platform: process.platform,
     supported: () => Notification.isSupported(),
     create: (options) => new Notification(options),
+    log: (line) => console.error(line),
     isFocused: () => window.isFocused() || popouts.anyFocused(),
     focus: () => {
       if (window.isDestroyed()) return;
@@ -1073,8 +1075,27 @@ app.whenReady().then(async () => {
     replayStateOnLoad(window.webContents, updater, (state) => local("update:state", state));
 
     // My GitHub photo for the top bar (collab-avatar.ts): the renderer's CSP stays data:-only.
+    // A corporate PAC proxy can answer a block page for GitHub's avatar host; the retry goes
+    // through a session with no proxy at all (collab-avatar.ts allowlists the host).
+    const directSession = session.fromPartition("avatars-direct");
+    const directReady = directSession.setProxy({ mode: "direct" });
+    // Nothing but the avatar host may be reached on the no-proxy session, whatever redirects.
+    directSession.webRequest.onBeforeRequest((details, callback) => {
+      let host = "";
+      try {
+        host = new URL(details.url).hostname;
+      } catch {
+        // Not a URL: cancelled below.
+      }
+      callback({ cancel: !AVATAR_HOSTS.includes(host) });
+    });
     const avatars = createAvatarCache({
       fetch: (url, init) => session.defaultSession.fetch(url, init),
+      directFetch: async (url, init) => {
+        await directReady;
+        return directSession.fetch(url, init);
+      },
+      log: (line) => console.error(line),
       files: {
         read: (path) => readFile(path, "utf8"),
         write: (path, data) => writeFile(path, data, { mode: 0o600 }),
@@ -1207,7 +1228,7 @@ app.whenReady().then(async () => {
             }
           },
         }),
-      avatarFor: async (login) => {
+      avatarFor: async (login, force) => {
         const status = (await client.invoke("collab:status", [])) as {
           state?: unknown;
           login?: unknown;
@@ -1220,7 +1241,7 @@ app.whenReady().then(async () => {
         }[];
         if (!photoAllowed(login, self, Array.isArray(contacts) ? contacts : [])) return undefined;
         const url = avatarUrlForLogin(login);
-        return url === undefined ? undefined : avatars.get(url);
+        return url === undefined ? undefined : avatars.get(url, force);
       },
     });
     views.onDevToolsClosed((tabId) => local("workspace:devtoolsClosed", tabId));

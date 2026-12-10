@@ -86,11 +86,11 @@ describe("desktop alerts: messages", () => {
     alerts.handle(message);
     expect(notes).toHaveLength(2);
   });
-  it("does nothing where the system has no notifications", () => {
+  it("does nothing where the system has no notifications", async () => {
     const { alerts, notes } = setup({ supported: () => false });
     alerts.handle(message);
     expect(notes).toHaveLength(0);
-    expect(alerts.test()).toBe(false);
+    expect(await alerts.test()).toEqual({ supported: false });
   });
 });
 
@@ -143,7 +143,7 @@ describe("desktop alerts: calls", () => {
 });
 
 describe("desktop alerts: the rest", () => {
-  it("a missed call or an online contact opens that person; the test notification shows", () => {
+  it("a missed call or an online contact opens that person; the test notification shows", async () => {
     const { alerts, notes, deps } = setup();
     alerts.handle({
       kind: "missed-call",
@@ -154,7 +154,43 @@ describe("desktop alerts: the rest", () => {
     });
     notes[0]?.emit("click");
     expect(deps.open).toHaveBeenCalledWith({ login: "gaber" });
-    expect(alerts.test()).toBe(true);
+    const test = alerts.test();
+    notes[1]?.emit("show");
+    expect(await test).toEqual({ supported: true });
     expect(notes[1]?.options.title).toBe("Jarvis");
+  });
+
+  it("logs a notification the system refused, and the test button reports it", async () => {
+    const log = vi.fn();
+    const { alerts, notes } = setup({ log });
+    alerts.handle(message);
+    notes[0]?.emit("failed", {}, "notifications are not allowed");
+    expect(log).toHaveBeenCalledWith("notification not delivered: notifications are not allowed");
+    const test = alerts.test();
+    notes[1]?.emit("failed", {}, "denied");
+    expect(await test).toEqual({ supported: true, failed: "denied" });
+  });
+
+  it("the test reports unconfirmed, never sent, when the system answers neither way in time", async () => {
+    const { alerts } = setup({ testWaitMs: 5 });
+    expect(await alerts.test()).toEqual({ supported: true, unconfirmed: true });
+  });
+
+  it("listens before show(), so an answer given at once is seen", async () => {
+    const { alerts } = setup({
+      create: () => {
+        const handlers: Record<string, ((...a: unknown[]) => void)[]> = {};
+        return {
+          show: () => {
+            for (const h of handlers["failed"] ?? []) h({}, "denied");
+          },
+          close: () => undefined,
+          on: (event: string, h: (...a: unknown[]) => void) => {
+            handlers[event] = [...(handlers[event] ?? []), h];
+          },
+        } as never;
+      },
+    });
+    expect(await alerts.test()).toEqual({ supported: true, failed: "denied" });
   });
 });

@@ -53,6 +53,7 @@ import {
   threadOf,
   typingLine,
 } from "@/lib/chat-model";
+import { clipboardImagePicker, sendPastedImage } from "@/lib/chat-paste";
 import { CHAT_PICKERS } from "@/lib/chat-pickers";
 import { createChatUploader, type UploadKind, type UploadState } from "@/lib/chat-upload";
 import {
@@ -169,9 +170,9 @@ export function Conversation(
         client,
         files: nativeRecordingFiles,
         pickers: CHAT_PICKERS,
-        offer: (id, voice) => store.offerUpload(id, voice),
+        offer: (id, voice) => store.offerUpload(id, voice, props.thread),
       }),
-    [client, store],
+    [client, store, props.thread],
   );
   useEffect(() => {
     const off = uploader.subscribe(setUpload);
@@ -352,6 +353,29 @@ export function Conversation(
   }, [conv, store]);
 
   const attach = (kind: UploadKind) => void uploader.start(kind);
+  // The clipboard's image waits as a chip in the composer; Send uploads it, then sends the text.
+  const [pasted, setPasted] = useState<PickedFile | undefined>(undefined);
+  const pasteImage = () => {
+    void clipboardImagePicker.pick().then(
+      (file) =>
+        file === undefined ? setNote(t(language, "chat.plus.pasteNone")) : setPasted(file),
+      () => setNote(t(language, "chat.plus.pasteNone")),
+    );
+  };
+  const sendAll = () => {
+    const file = pasted;
+    if (file === undefined || editing !== undefined) return sendDraft();
+    // The image stays as a chip until its upload really starts.
+    void sendPastedImage(uploader, file).then((result) => {
+      if (result === "busy") {
+        setNote(t(language, "chat.plus.pasteBusy"));
+        return;
+      }
+      setPasted(undefined);
+      // The text follows only when the picture went; a failed one shows its Retry.
+      if (result === "ok" && draft.trim() !== "") sendDraft();
+    });
+  };
   const sendVoice = (file: PickedFile) => void uploader.start("voice", file);
   const request = () => {
     if (peer !== undefined) {
@@ -812,12 +836,19 @@ export function Conversation(
                 members={members}
                 {...(view.self === undefined ? {} : { self: view.self })}
                 store={store}
-                onSend={() => sendDraft()}
+                onSend={sendAll}
+                {...(pasted === undefined || editing !== undefined ? {} : { pasted })}
+                onClearPasted={() => {
+                  if (pasted !== undefined) nativeMediaFiles.remove(pasted.uri);
+                  setPasted(undefined);
+                }}
                 onSchedule={schedule}
                 onTyping={() => store.typing(props.thread)}
                 onSendGif={sendGif}
                 upload={upload}
                 onAttach={attach}
+                clipboardHasImage={() => clipboardImagePicker.available()}
+                onPasteImage={pasteImage}
                 onVoice={sendVoice}
                 onRetryUpload={() => void uploader.retry()}
                 onCancelUpload={() => uploader.cancel()}

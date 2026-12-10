@@ -476,7 +476,9 @@ function reportViewing(): void {
 function wireNav(): void {
   // Contacts' GitHub photos on every avatar: main fetches them (collab-avatar.ts) as data: URLs.
   if (typeof window.jarvis?.collabAvatarFor === "function")
-    setAvatarPhotoLoader((login) => window.jarvis.collabAvatarFor({ login }));
+    setAvatarPhotoLoader((login, force) =>
+      window.jarvis.collabAvatarFor({ login, ...(force ? { force: true } : {}) }),
+    );
   // Leaving the Session view hands speech back to the brain: while a
   // session's terminal is open, ⌥Space types into that agent, and once it
   // is not, speaking is addressed to Jarvis again.

@@ -69,6 +69,18 @@ describe("photo store", () => {
     expect(s.store.get("bob")).toBeUndefined();
   });
 
+  it("a retry after a miss asks the laptop to skip its backoff; the first ask does not", async () => {
+    const s = setup();
+    s.rpc.answer("collab:photo", () => null);
+    s.store.get("bob");
+    await flush();
+    s.advance(RETRY_MS + 1);
+    s.store.get("bob");
+    await flush();
+    expect(s.rpc.calls[0]?.args).toEqual([{ login: "bob" }]);
+    expect(s.rpc.calls[1]?.args).toEqual([{ login: "bob", force: true }]);
+  });
+
   it("refuses a malformed reply (not an image data URL, bad revision) and a bad login", async () => {
     const s = setup();
     s.rpc.answer("collab:photo", () => ({ rev: "aa", data: "data:text/html;base64,AAAA" }));

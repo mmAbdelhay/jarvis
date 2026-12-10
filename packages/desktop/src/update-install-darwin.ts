@@ -1,6 +1,8 @@
 // Installing a verified macOS update. The dmg is mounted read-only, its
 // Jarvis.app copied with `ditto` to `<bundle>.new` beside the running bundle
-// and un-quarantined (the app is unsigned), and the image is always detached.
+// and un-quarantined (the app is ad-hoc signed at build time: `ditto` and clearing the quarantine
+// attribute leave the signature valid, so nothing here may modify the bundle's contents or re-sign
+// it), and the image is always detached.
 // The swap itself happens after the app quits, in a detached sh script.
 // Every command goes through the injected `exec`; nothing here touches
 // electron, the file system or child processes directly.

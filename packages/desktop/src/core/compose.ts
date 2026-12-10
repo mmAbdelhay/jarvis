@@ -3387,9 +3387,13 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     push: (update) => broadcast.send("chat:update", update),
     // The file's label ("🎤 Voice message", "📎 name") only with message previews on.
     notify: (login, info) => notifyChat(login, info, "file"),
-    announce: (conv, attachment) => {
-      peopleChat
-        ?.send({ conv, text: attachmentLine(attachment) })
+    announce: (conv, attachment, thread) => {
+      const text = attachmentLine(attachment);
+      const post = (t: string | undefined) =>
+        peopleChat?.send({ conv, text, ...(t === undefined ? {} : { thread: t }) });
+      // A thread deleted since the paste: the file already went, so its message goes to the feed.
+      post(thread)
+        ?.catch((e: unknown) => (thread === undefined ? Promise.reject(e) : post(undefined)))
         .catch((e: unknown) => console.error(`[collab] attachment message: ${errorMessage(e)}`));
     },
     log: (line) => console.error(`[collab] ${line}`),
@@ -3917,6 +3921,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
         },
       },
       dir: join(homedir(), ".config/jarvis/phone-avatars"),
+      log: (line) => console.error(`[collab] ${line}`),
     }),
     self: () => collab.selfLogin(),
     contacts: () => collabStore.contacts(),

@@ -442,6 +442,8 @@ export const CHANNEL_POLICY = {
   "collab:testNotification": "desktop-only",
   "chat:setPrefs": "desktop-only",
   "files:offerClip": "desktop-only",
+  // A pasted or dropped file's bytes (base64, 25 MiB cap) from the desktop window.
+  "files:offerData": "desktop-only",
   "chat:armClip": "desktop-only",
   // The phone plays a finished clip and shows an image attachment (bytes of a transfer the
   // person's own laptop holds; the service refuses anything that is not a clip or an image).

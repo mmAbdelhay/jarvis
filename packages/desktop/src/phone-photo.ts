@@ -18,15 +18,15 @@ export type PhonePhotoDeps = {
 };
 
 export function createPhonePhotos(deps: PhonePhotoDeps): {
-  get(login: string, have: string | undefined): Promise<PhonePhoto | null>;
+  get(login: string, have: string | undefined, force?: boolean): Promise<PhonePhoto | null>;
 } {
   return {
-    async get(login, have) {
+    async get(login, have, force) {
       try {
         if (!photoAllowed(login, deps.self(), await deps.contacts())) return null;
         const url = avatarUrlForLogin(login);
         if (url === undefined) return null;
-        const data = await deps.cache.get(url);
+        const data = await (force === true ? deps.cache.get(url, true) : deps.cache.get(url));
         if (data === undefined) return null;
         const rev = createHash("sha256").update(data).digest("hex").slice(0, 16);
         return have === rev ? { rev } : { rev, data };

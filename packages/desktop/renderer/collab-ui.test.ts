@@ -5,8 +5,10 @@ import {
   badge,
   bdi,
   initialsOf,
+  PHOTO_RETRY_MS,
   presenceDot,
   relativeSeen,
+  retryMissingPhotos,
   setAvatarPhotoLoader,
   tintFor,
 } from "./collab-ui.js";
@@ -131,5 +133,80 @@ describe("avatar photos by login", () => {
     document.body.append(b);
     await flush();
     expect(b.querySelector("img")).toBeNull();
+  });
+
+  it("remembers a miss for ten minutes only, then asks again", async () => {
+    vi.useFakeTimers();
+    try {
+      let up = false;
+      const loader = vi.fn(async () => (up ? PHOTO : undefined));
+      setAvatarPhotoLoader(loader);
+      document.body.append(avatar("gaber"));
+      await flush();
+      document.body.append(avatar("gaber"));
+      expect(loader).toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(PHOTO_RETRY_MS + 1);
+      up = true;
+      const later = avatar("gaber");
+      document.body.append(later);
+      await flush();
+      expect(loader).toHaveBeenCalledTimes(2);
+      expect(later.querySelector("img")?.getAttribute("src")).toBe(PHOTO);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("asks again for avatars still on initials when the window regains focus or reconnects", async () => {
+    vi.useFakeTimers();
+    try {
+      let up = false;
+      const loader = vi.fn(async () => (up ? PHOTO : undefined));
+      setAvatarPhotoLoader(loader);
+      const a = avatar("gaber");
+      document.body.append(a);
+      await flush();
+      // A focus right after the miss is a burst, not a retry.
+      window.dispatchEvent(new Event("focus"));
+      expect(loader).toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(70_000);
+      up = true;
+      window.dispatchEvent(new Event("focus"));
+      await flush();
+      expect(loader).toHaveBeenLastCalledWith("gaber", true);
+      expect(a.querySelector("img")?.getAttribute("src")).toBe(PHOTO);
+      // Back online retries at once.
+      setAvatarPhotoLoader(loader);
+      up = false;
+      const b = avatar("sara");
+      document.body.append(b);
+      await flush();
+      up = true;
+      window.dispatchEvent(new Event("online"));
+      await flush();
+      expect(b.querySelector("img")?.getAttribute("src")).toBe(PHOTO);
+      retryMissingPhotos();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("treats a photo that fails to draw as a miss that expires, not a success", async () => {
+    vi.useFakeTimers();
+    try {
+      const loader = vi.fn(async () => PHOTO);
+      setAvatarPhotoLoader(loader);
+      const a = avatar("gaber");
+      document.body.append(a);
+      await flush();
+      a.querySelector("img")?.dispatchEvent(new Event("error"));
+      expect(a.querySelector("img")).toBeNull();
+      vi.advanceTimersByTime(PHOTO_RETRY_MS + 1);
+      document.body.append(avatar("gaber"));
+      await flush();
+      expect(loader).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

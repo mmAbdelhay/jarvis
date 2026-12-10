@@ -2292,6 +2292,17 @@ describe("dispatch table: collab", () => {
         voice: true,
       });
       expect(release).toHaveBeenCalledWith("d1", ID);
+      await callAs(table, REMOTE_ORIGIN, "files:offerUpload", {
+        conv: "c",
+        uploadId: ID,
+        thread: "m1",
+      });
+      expect(f.offerBytes).toHaveBeenLastCalledWith({
+        conv: "c",
+        name: "cat.jpg",
+        bytes: new Uint8Array([1, 2, 3]),
+        thread: "m1",
+      });
       // A desktop origin has files:offer; a bad id, a gone upload, a bad flag are refused.
       await expect(call(table, "files:offerUpload", { conv: "c", uploadId: ID })).rejects.toThrow();
       await expect(
@@ -2308,7 +2319,39 @@ describe("dispatch table: collab", () => {
       await expect(
         callAs(table, REMOTE_ORIGIN, "files:offerUpload", { conv: "c", uploadId: ID }),
       ).rejects.toThrow();
-      expect(f.offerBytes).toHaveBeenCalledTimes(1);
+      expect(f.offerBytes).toHaveBeenCalledTimes(2);
+    });
+
+    it("files:offerData sends pasted bytes, into a thread when given, within the size limit", async () => {
+      const f = files();
+      const table = createDispatchTable(fakeDeps({ peopleFiles: f }));
+      const data = Buffer.from([1, 2, 3, 4]).toString("base64");
+      await call(table, "files:offerData", { conv: "c", name: "shot.png", data });
+      expect(f.offerBytes).toHaveBeenLastCalledWith({
+        conv: "c",
+        name: "shot.png",
+        bytes: new Uint8Array([1, 2, 3, 4]),
+      });
+      await call(table, "files:offerData", { conv: "c", name: "shot.png", data, thread: "m1" });
+      expect(f.offerBytes).toHaveBeenLastCalledWith({
+        conv: "c",
+        name: "shot.png",
+        bytes: new Uint8Array([1, 2, 3, 4]),
+        thread: "m1",
+      });
+      // Not base64, empty, too long (refused before decoding), a bad name or thread.
+      for (const bad of [
+        { conv: "c", name: "a", data: "not base64!" },
+        { conv: "c", name: "a", data: "" },
+        { conv: "c", name: "a", data: "A".repeat(35 * 1024 * 1024) },
+        { conv: "c", name: "a".repeat(256), data },
+        { conv: "c", name: 7, data },
+        { conv: "c", name: "a", data, thread: "" },
+        { name: "a", data },
+      ]) {
+        await expect(call(table, "files:offerData", bad)).rejects.toThrow();
+      }
+      expect(f.offerBytes).toHaveBeenCalledTimes(2);
     });
 
     it("files channels need their string ids", async () => {
@@ -2316,6 +2359,23 @@ describe("dispatch table: collab", () => {
       const table = createDispatchTable(fakeDeps({ peopleFiles: f }));
       await call(table, "files:offer", { conv: "c", path: "/tmp/a" });
       expect(f.offer).toHaveBeenCalledWith({ conv: "c", path: "/tmp/a" });
+      await call(table, "files:offer", { conv: "c", path: "/tmp/a", thread: "m1" });
+      expect(f.offer).toHaveBeenLastCalledWith({ conv: "c", path: "/tmp/a", thread: "m1" });
+      await call(table, "files:offerClip", {
+        conv: "c",
+        kind: "voice",
+        data: "AAAA",
+        thread: "m1",
+      });
+      expect(f.offerClip).toHaveBeenLastCalledWith({
+        conv: "c",
+        kind: "voice",
+        data: "AAAA",
+        thread: "m1",
+      });
+      await expect(
+        call(table, "files:offer", { conv: "c", path: "/tmp/a", thread: "" }),
+      ).rejects.toThrow();
       await call(table, "files:accept", { xfer: "x" });
       expect(f.accept).toHaveBeenCalledWith({ xfer: "x" });
       await call(table, "files:decline", { xfer: "x" });

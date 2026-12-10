@@ -84,7 +84,7 @@ describe("desktop-only registrations", () => {
 
   // Beta 5: which conversation is in sight, and the test notification, go to main's alerts.
   it("routes chat:viewing and collab:testNotification to the native alerts", async () => {
-    const alerts = { setViewing: vi.fn(), test: vi.fn(() => true) };
+    const alerts = { setViewing: vi.fn(), test: vi.fn(async () => ({ supported: true })) };
     const handle = vi.fn();
     registerDesktopOnly({ ...fakeDesktopDeps(), alerts, handle });
     const listener = (channel: string) =>

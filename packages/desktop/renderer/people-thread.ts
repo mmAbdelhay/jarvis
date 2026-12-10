@@ -135,6 +135,16 @@ const WAVE_DECODE_MAX_BYTES = 2 * 1024 * 1024;
 const VOICE_MAX_SEC = 5 * 60 + 5;
 const VIDEO_MAX_SEC = 2 * 60 + 5;
 
+/** A clipboard screenshot arrives as "image.png": it gets a name that sorts by time. */
+export function pastedName(file: File, now = new Date()): string {
+  const generic = /^image\.(png|jpe?g|gif|webp)$/i.exec(file.name);
+  if (file.name !== "" && generic === null) return file.name;
+  const p = (n: number): string => String(n).padStart(2, "0");
+  const stamp = `${now.getFullYear()}${p(now.getMonth() + 1)}${p(now.getDate())}-${p(now.getHours())}${p(now.getMinutes())}${p(now.getSeconds())}`;
+  const ext = generic?.[1]?.toLowerCase() ?? (file.type.split("/")[1] || "bin");
+  return `pasted-${stamp}.${ext}`;
+}
+
 function base64Of(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const r = new FileReader();
@@ -442,12 +452,41 @@ export function createThread(ctx: Ctx): PeopleThread {
     if (target.thread === undefined) stick = true;
     else sideStick = true;
     base64Of(blob)
-      .then((data) => ctx.api.filesOfferClip({ conv, kind, data }))
+      .then((data) =>
+        ctx.api.filesOfferClip({
+          conv,
+          kind,
+          data,
+          ...(target.thread === undefined ? {} : { thread: target.thread }),
+        }),
+      )
       .then(okThenLoad, () => ctx.fail(T().clipNeedsOnline));
+  };
+
+  /** The composer's pending attachments go where it points (its thread too), one after the
+   *  other, the way the attach button sends one; screenshots get a dated name. False when one
+   *  failed: the composer keeps them for another try. */
+  const sendPending = async (files: File[], target: ClipTarget): Promise<boolean> => {
+    try {
+      for (const file of files) {
+        await ctx.api.filesOfferData({
+          conv: target.conv,
+          name: pastedName(file),
+          data: await base64Of(file),
+          ...(target.thread === undefined ? {} : { thread: target.thread }),
+        });
+      }
+      await okThenLoad();
+      return true;
+    } catch {
+      ctx.fail(T().failed);
+      return false;
+    }
   };
 
   const baseComposer = {
     api: ctx.api,
+    sendFiles: sendPending,
     mentions: mentionCandidates,
     commands,
     attach: () => sendFile(),
@@ -497,6 +536,7 @@ export function createThread(ctx: Ctx): PeopleThread {
   const threadComposer: Composer = createComposer({
     ...baseComposer,
     thread: true,
+    attach: () => sendFile(openThread),
     clipTarget: (): ClipTarget | undefined => {
       const conv = convId();
       return conv === undefined || openThread === undefined
@@ -531,15 +571,47 @@ export function createThread(ctx: Ctx): PeopleThread {
     floating,
   );
 
-  function sendFile(): void {
+  // A file dropped on the chat goes to the thread when it landed on the thread panel (and one is
+  // open), else to the conversation.
+  const droppedFiles = (e: DragEvent): boolean => e.dataTransfer?.types.includes("Files") === true;
+  root.addEventListener("dragover", (e) => {
+    if (!droppedFiles(e)) return;
+    e.preventDefault();
+    root.classList.add("is-drop");
+  });
+  root.addEventListener("dragleave", (e) => {
+    if (e.relatedTarget === null || !root.contains(e.relatedTarget as Node)) {
+      root.classList.remove("is-drop");
+    }
+  });
+  root.addEventListener("drop", (e) => {
+    root.classList.remove("is-drop");
+    if (!droppedFiles(e)) return;
+    e.preventDefault();
+    const files = [...(e.dataTransfer?.files ?? [])];
+    if (files.length === 0) return;
+    if (convId() === undefined) {
+      ctx.fail(T().openConversationFirst);
+      return;
+    }
+    if (openThread !== undefined && side.contains(e.target as Node)) threadComposer.addFiles(files);
+    else composer.addFiles(files);
+  });
+
+  function sendFile(thread?: string): void {
     const summary = selectedConv(s);
     if (summary === undefined) return;
     ctx.api
       .filesPick()
       .then(async (picked) => {
         if (picked) {
-          stick = true;
-          await ctx.api.filesOffer({ conv: summary.id, handle: picked.handle });
+          if (thread === undefined) stick = true;
+          else sideStick = true;
+          await ctx.api.filesOffer({
+            conv: summary.id,
+            handle: picked.handle,
+            ...(thread === undefined ? {} : { thread }),
+          });
         }
         s.error = undefined;
         await ctx.loadThread();
@@ -1497,7 +1569,10 @@ export function createThread(ctx: Ctx): PeopleThread {
 
   function openThreadPanel(id: string): void {
     // A recording in another thread's panel was meant for that thread.
-    if (openThread !== id) threadComposer.cancelRecording();
+    if (openThread !== id) {
+      threadComposer.cancelRecording();
+      threadComposer.clearPending();
+    }
     openThread = id;
     renderSide();
     threadComposer.render();
@@ -1513,6 +1588,7 @@ export function createThread(ctx: Ctx): PeopleThread {
       if (openThread !== undefined && s.messages.length > 0) {
         openThread = undefined;
         threadComposer.cancelRecording();
+        threadComposer.clearPending();
       }
       sideTop.replaceChildren();
       sideList.replaceChildren();
@@ -1532,6 +1608,7 @@ export function createThread(ctx: Ctx): PeopleThread {
       iconBtn(T().closeThread, "close", () => {
         openThread = undefined;
         threadComposer.cancelRecording();
+        threadComposer.clearPending();
         renderSide();
         composer.focus();
       }),
@@ -1568,6 +1645,7 @@ export function createThread(ctx: Ctx): PeopleThread {
       if (e.key === "Escape" && !e.defaultPrevented) {
         openThread = undefined;
         threadComposer.cancelRecording();
+        threadComposer.clearPending();
         renderSide();
         composer.focus();
       }
@@ -1959,7 +2037,9 @@ export function createThread(ctx: Ctx): PeopleThread {
     if (key !== lastKey) {
       openThread = undefined;
       composer.cancelRecording();
+      composer.clearPending();
       threadComposer.cancelRecording();
+      threadComposer.clearPending();
       editing = undefined;
       searchQuery = "";
       searchInput.value = "";
@@ -2104,7 +2184,9 @@ export function createThread(ctx: Ctx): PeopleThread {
     getDraft: () => composer.getDraft(),
     cancelRecording() {
       composer.cancelRecording();
+      composer.clearPending();
       threadComposer.cancelRecording();
+      threadComposer.clearPending();
     },
     setDraft(text) {
       composer.setDraft(text);

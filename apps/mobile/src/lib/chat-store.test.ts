@@ -453,6 +453,17 @@ describe("chat store: beta 2 actions", () => {
     expect(await p).toBe(true);
   });
 
+  it("files:offerUpload carries the thread of a thread screen", async () => {
+    const { store, socket } = await opened();
+    const p = store.offerUpload("a".repeat(32), false, "m1");
+    await flush();
+    expect(reqs(socket, "files:offerUpload")[0]?.a).toEqual([
+      { conv: CONV, uploadId: "a".repeat(32), thread: "m1" },
+    ]);
+    await answer(socket, "files:offerUpload", { xfers: ["x"] });
+    expect(await p).toBe(true);
+  });
+
   it("reads a clip's bytes in ranges and joins them", async () => {
     const { store, socket } = await opened();
     const p = store.media(XFER);

@@ -53,6 +53,7 @@ export type PeopleApi = Pick<
   | "chatGifMedia"
   | "chatArmClip"
   | "filesOfferClip"
+  | "filesOfferData"
   | "filesMedia"
   | "onChatTyping"
   | "plansOpenLink"

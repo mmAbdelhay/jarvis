@@ -937,11 +937,25 @@ export function renderCollabSettings(
   const testBtn = btn(
     T.testButton,
     () => {
+      if (testBtn.disabled) return;
+      testBtn.disabled = true;
+      testNote.textContent = T.testWaiting;
+      const done = (): void => {
+        testBtn.disabled = false;
+      };
       api.collabTestNotification?.().then(
         (r) => {
-          testNote.textContent = r.supported ? T.testSent : T.testUnsupported;
+          done();
+          testNote.textContent = !r.supported
+            ? T.testUnsupported
+            : r.failed !== undefined
+              ? `${T.testBlocked} (${r.failed})`
+              : r.unconfirmed
+                ? T.testUnconfirmed
+                : T.testSent;
         },
         () => {
+          done();
           testNote.textContent = T.testUnsupported;
         },
       );

@@ -527,6 +527,7 @@ export const INVOKE_CHANNELS = {
   chatViewing: "chat:viewing",
   collabTestNotification: "collab:testNotification",
   filesOfferClip: "files:offerClip",
+  filesOfferData: "files:offerData",
   chatArmClip: "chat:armClip",
   filesMedia: "files:media",
   filesOfferUpload: "files:offerUpload",

@@ -51,7 +51,7 @@ import { bracketedSubmit } from "./bracketed.js";
 import type { CollabCalls } from "./core/collab-calls.js";
 import type { StatusService } from "./core/collab-status.js";
 import type { ChatService } from "./core/collab-chat.js";
-import type { FilesService } from "./core/collab-files.js";
+import { FILE_MAX_BYTES, type FilesService } from "./core/collab-files.js";
 import type { GifSearchResult } from "./core/giphy.js";
 import type { CollabService } from "./core/collab-service.js";
 import type { CollabNetworkSettings } from "./core/collab-network-settings.js";
@@ -559,7 +559,11 @@ export type DispatchDeps = {
   /** The Inbox's dismissed missed calls (a call preference; history keeps the calls). */
   /** The phone-photo service (phone-photo.ts); absent in a host with no network layer. */
   photos?: {
-    get(login: string, have: string | undefined): Promise<{ rev: string; data?: string } | null>;
+    get(
+      login: string,
+      have: string | undefined,
+      force?: boolean,
+    ): Promise<{ rev: string; data?: string } | null>;
   };
   inboxDismissed?: { list(): string[]; add(key: string): string[] };
   /** "Notify me when @login is online" (compose's online watch). */
@@ -2088,7 +2092,9 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
       if (have !== undefined && (typeof have !== "string" || have.length > 32)) {
         throw new Error("have must be a short string");
       }
-      return (await deps.photos?.get(login, have)) ?? null;
+      // The phone re-asking after a failure: skips the backoff (at most once a minute a photo).
+      const force = (input as Record<string, unknown> | null)?.["force"] === true;
+      return (await deps.photos?.get(login, have, force)) ?? null;
     },
     "inbox:dismissedCalls": async () => deps.inboxDismissed?.list() ?? [],
     "inbox:dismissCall": async ([input]) => {
@@ -2146,18 +2152,44 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
         ...(title === undefined ? {} : { title }),
       });
     },
-    "files:offer": async ([input]) =>
-      deps.peopleFiles.offer({
+    "files:offer": async ([input]) => {
+      const thread = optionalString(input, "thread");
+      return deps.peopleFiles.offer({
         conv: collabString(input, "conv"),
         path: collabString(input, "path"),
-      }),
+        ...(thread === undefined ? {} : { thread }),
+      });
+    },
     "files:offerClip": async ([input]) => {
       const kind = (input as Record<string, unknown> | null | undefined)?.["kind"];
       if (kind !== "voice" && kind !== "video") throw new Error("kind must be voice or video");
+      const thread = optionalString(input, "thread");
       return deps.peopleFiles.offerClip({
         conv: collabString(input, "conv"),
         kind,
         data: cappedString(input, "data", 16 * 1024 * 1024),
+        ...(thread === undefined ? {} : { thread }),
+      });
+    },
+    // A file pasted into, or dropped on, the desktop composer: its bytes as base64 (never a
+    // path), held to the same 25 MiB as a picked file before they are decoded.
+    "files:offerData": async ([input]) => {
+      const conv = collabString(input, "conv");
+      const name = cappedString(input, "name", 255);
+      const thread = optionalString(input, "thread");
+      const data = cappedString(input, "data", Math.ceil(FILE_MAX_BYTES / 3) * 4 + 4);
+      if (!/^[A-Za-z0-9+/]*={0,2}$/.test(data) || data.length % 4 !== 0) {
+        throw new Error("data must be base64");
+      }
+      const bytes = Buffer.from(data, "base64");
+      if (bytes.byteLength < 1 || bytes.byteLength > FILE_MAX_BYTES) {
+        throw new Error("Files are limited to 25 MiB");
+      }
+      return deps.peopleFiles.offerBytes({
+        conv,
+        name,
+        bytes: new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength),
+        ...(thread === undefined ? {} : { thread }),
       });
     },
     "files:media": async ([input], origin) => {
@@ -2190,6 +2222,7 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
       if (o["voice"] !== undefined && typeof o["voice"] !== "boolean") {
         throw new Error("voice must be true or false");
       }
+      const thread = optionalString(input, "thread");
       const staged = await deps.uploads.resolve(origin.deviceId, uploadId);
       if (staged === undefined) throw new Error("That upload is gone");
       try {
@@ -2198,6 +2231,7 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
           name: staged.name,
           bytes: staged.bytes,
           ...(o["voice"] === true ? { voice: true } : {}),
+          ...(thread === undefined ? {} : { thread }),
         });
       } finally {
         await deps.uploads.release(origin.deviceId, uploadId).catch(() => undefined);

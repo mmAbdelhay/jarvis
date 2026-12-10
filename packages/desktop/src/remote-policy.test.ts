@@ -361,6 +361,7 @@ describe("remote policy", () => {
     for (const c of [
       "files:pick",
       "files:offerClip",
+      "files:offerData",
       "chat:armClip",
       "chat:gifMedia",
       "collab:setGiphyKey",
