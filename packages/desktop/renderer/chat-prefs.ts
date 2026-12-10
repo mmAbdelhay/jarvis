@@ -8,6 +8,8 @@ export const DEFAULT_VOLUME = 80;
 
 let volume = DEFAULT_VOLUME;
 let timeFormat: TimeFormat = "auto";
+/** The OS clock's 12-hour switch where main can read it (macOS); undefined: ask the locale. */
+let systemHour12: boolean | undefined;
 const listeners = new Set<() => void>();
 
 export const soundVolume = (): number => volume;
@@ -27,6 +29,13 @@ export function noteChatPrefs(next: { volume?: number; timeFormat?: TimeFormat }
   if (changed) for (const l of [...listeners]) l();
 }
 
+/** Records the OS clock main reported (at startup and on focus). */
+export function noteSystemClock(next: { hour12?: boolean }): void {
+  if (next.hour12 === systemHour12) return;
+  systemHour12 = next.hour12;
+  if (timeFormat === "auto") for (const l of [...listeners]) l();
+}
+
 /** Runs `fn` after the volume or time format changes. Returns its removal. */
 export function onChatPrefsChange(fn: () => void): () => void {
   listeners.add(fn);
@@ -43,6 +52,10 @@ export function formatClock(ms: number, format: TimeFormat = timeFormat): string
   return new Date(ms).toLocaleTimeString([], {
     hour: "2-digit",
     minute: "2-digit",
-    ...(format === "auto" ? {} : { hour12: format === "12h" }),
+    ...(format === "auto"
+      ? systemHour12 === undefined
+        ? {}
+        : { hour12: systemHour12 }
+      : { hour12: format === "12h" }),
   });
 }

@@ -1338,7 +1338,7 @@ describe("people chat, Slack-style (beta 2)", () => {
     column.getBoundingClientRect = () => ({ left: 0, right: 1000 }) as DOMRect;
     const pointer = (type: string, clientX: number) => {
       const ev = new Event(type, { bubbles: true, cancelable: true });
-      Object.assign(ev, { clientX, pointerId: 1 });
+      Object.assign(ev, { clientX, pointerId: 1, button: 0 });
       handle.dispatchEvent(ev);
     };
     pointer("pointerdown", 620);
@@ -1385,6 +1385,7 @@ describe("people chat, Slack-style (beta 2)", () => {
     });
     // Reading history: a new message leaves the view where it is.
     top = 300;
+    feed.dispatchEvent(new Event("scroll"));
     list = [...list, msg("m2", { at: NOW + 1 })];
     handlers.chat?.({ conv: "d1" });
     await flush();
@@ -1396,6 +1397,64 @@ describe("people chat, Slack-style (beta 2)", () => {
     handlers.chat?.({ conv: "d1" });
     await flush();
     expect(top).toBe(2000);
+  });
+
+  it("brings your own sent message into view even when you were reading history", async () => {
+    let list = [msg("m1")];
+    const { root, api } = await open({
+      chatMessages: vi.fn(async () => list),
+      chatSend: vi.fn(async () => {
+        list = [...list, msg("m9", { from: "me", mine: true, at: NOW + 5 })];
+        return { conv: "d1", id: "m9" };
+      }),
+    });
+    const feed = root.querySelector(".people-thread") as HTMLElement;
+    let top = 300;
+    Object.defineProperty(feed, "scrollHeight", { configurable: true, value: 2000 });
+    Object.defineProperty(feed, "clientHeight", { configurable: true, value: 400 });
+    Object.defineProperty(feed, "scrollTop", {
+      configurable: true,
+      get: () => top,
+      set: (v: number) => {
+        top = v;
+      },
+    });
+    feed.dispatchEvent(new Event("scroll"));
+    const box = root.querySelector(
+      ".people-main > .chat-comp .people-input",
+    ) as HTMLTextAreaElement;
+    box.value = "mine";
+    box.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+    );
+    await flush();
+    await flush();
+    expect(api.chatSend).toHaveBeenCalled();
+    expect(top).toBe(2000);
+  });
+
+  it("keeps following a reader at the bottom when content below grows without a scroll", async () => {
+    let list = [msg("m1")];
+    const { root, handlers } = await open({ chatMessages: vi.fn(async () => list) });
+    const feed = root.querySelector(".people-thread") as HTMLElement;
+    let top = 1600;
+    let height = 2000;
+    Object.defineProperty(feed, "scrollHeight", { configurable: true, get: () => height });
+    Object.defineProperty(feed, "clientHeight", { configurable: true, value: 400 });
+    Object.defineProperty(feed, "scrollTop", {
+      configurable: true,
+      get: () => top,
+      set: (v: number) => {
+        top = v;
+      },
+    });
+    feed.dispatchEvent(new Event("scroll"));
+    // A clip's metadata loads: 500 px more below, and no scroll event fires.
+    height = 2500;
+    list = [...list, msg("m2", { at: NOW + 1 })];
+    handlers.chat?.({ conv: "d1" });
+    await flush();
+    expect(top).toBe(2500);
   });
 
   it("scrolls to the latest message when the People tab comes back into sight", async () => {

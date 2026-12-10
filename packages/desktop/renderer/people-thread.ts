@@ -186,6 +186,7 @@ export function createThread(ctx: Ctx): PeopleThread {
   sideHandle.setAttribute("aria-orientation", "vertical");
   sideHandle.setAttribute("aria-label", T().resizeThread);
   sideHandle.tabIndex = 0;
+  sideHandle.setAttribute("aria-valuemin", "320");
   const sideTop = el("div", "chat-side-h");
   const sideList = el("div", "chat-side-list");
   const floating = el("div", "chat-float");
@@ -197,7 +198,8 @@ export function createThread(ctx: Ctx): PeopleThread {
   let lastKey = "";
   let lastCount = 0;
   let openThread: string | undefined;
-  let editing: { id: string; box: HTMLElement } | undefined;
+  /** `side`: started in the thread panel (the same message may also be a row in the main feed). */
+  let editing: { id: string; box: HTMLElement; side: boolean } | undefined;
   let searchQuery = "";
   let pinsOpen = false;
   let marker: { key: string; id: string | undefined } = { key: "", id: undefined };
@@ -421,6 +423,9 @@ export function createThread(ctx: Ctx): PeopleThread {
       if (agents[0] !== undefined) return sendToAgent(text, agents[0]);
     }
     s.error = undefined;
+    // Your own message is always brought into view, wherever you were reading.
+    if (thread === undefined) stick = true;
+    else sideStick = true;
     try {
       await ctx.api.chatSend({ ...t, text, ...(thread === undefined ? {} : { thread }) });
       await refresh();
@@ -434,6 +439,8 @@ export function createThread(ctx: Ctx): PeopleThread {
   /** The clip goes where it was recorded, whatever is open when it ends. */
   const sendClip = (kind: ClipKind, blob: Blob, target: ClipTarget): void => {
     const conv = target.conv;
+    if (target.thread === undefined) stick = true;
+    else sideStick = true;
     base64Of(blob)
       .then((data) => ctx.api.filesOfferClip({ conv, kind, data }))
       .then(okThenLoad, () => ctx.fail(T().clipNeedsOnline));
@@ -530,7 +537,10 @@ export function createThread(ctx: Ctx): PeopleThread {
     ctx.api
       .filesPick()
       .then(async (picked) => {
-        if (picked) await ctx.api.filesOffer({ conv: summary.id, handle: picked.handle });
+        if (picked) {
+          stick = true;
+          await ctx.api.filesOffer({ conv: summary.id, handle: picked.handle });
+        }
         s.error = undefined;
         await ctx.loadThread();
       })
@@ -843,24 +853,32 @@ export function createThread(ctx: Ctx): PeopleThread {
     placeholder: () => T().edit,
     laterOnline: () => undefined,
     onCancel: stopEdit,
-    send: (text) => {
+    send: async (text) => {
       const conv = convId();
       const cur = editing;
       const original = s.messages.find((x) => x.id === cur?.id)?.text;
-      editing = undefined;
       if (conv === undefined || cur === undefined || text === original) {
+        editing = undefined;
         ctx.render();
-        return Promise.resolve(true);
+        return true;
       }
-      act(ctx.api.chatEdit({ conv, id: cur.id, text }));
-      return Promise.resolve(true);
+      try {
+        await ctx.api.chatEdit({ conv, id: cur.id, text });
+      } catch {
+        // The edit box stays, with what was typed.
+        ctx.fail(T().failed);
+        return false;
+      }
+      editing = undefined;
+      await refresh();
+      return true;
     },
     schedule: async () => false,
   });
   editBox.append(editComposer.el);
 
-  const startEdit = (m: ChatMessageView): void => {
-    editing = { id: m.id, box: editBox };
+  const startEdit = (m: ChatMessageView, side: boolean): void => {
+    editing = { id: m.id, box: editBox, side };
     editComposer.setDraft(m.text);
     ctx.render();
     editComposer.focus();
@@ -949,7 +967,7 @@ export function createThread(ctx: Ctx): PeopleThread {
     };
     b(T().react, "☺", (me) => reactPicker(m, me));
     if (!inThread) b(T().replyThread, ICONS.thread(), () => openThreadPanel(m.id));
-    if (m.mine) b(T().edit, ICONS.edit(), () => startEdit(m));
+    if (m.mine) b(T().edit, ICONS.edit(), () => startEdit(m, inThread));
     b(m.pinned ? T().unpin : T().pin, ICONS.pin(), () => {
       const conv = convId();
       if (conv !== undefined) act(ctx.api.chatPin({ conv, id: m.id, on: !m.pinned }));
@@ -1221,9 +1239,9 @@ export function createThread(ctx: Ctx): PeopleThread {
   const bubbleClass = (m: ChatMessageView): string =>
     `people-msg${m.mine ? " people-msg--mine" : ""}`;
 
-  const content = (m: ChatMessageView): HTMLElement => {
+  const content = (m: ChatMessageView, inThread = false): HTMLElement => {
     if (m.deleted) return el("div", `${bubbleClass(m)} chat-deleted`, T().deleted);
-    if (editing?.id === m.id) return editing.box;
+    if (editing?.id === m.id && editing.side === inThread) return editing.box;
     const att = parseAttachmentLine(m.text.trim());
     if (att !== undefined) {
       const t = attachments.get(m.id);
@@ -1395,7 +1413,7 @@ export function createThread(ctx: Ctx): PeopleThread {
       row.classList.add("chat-msg--reply");
       col.append(el("div", "chat-reply-note", T().inThread));
     }
-    col.append(content(m));
+    col.append(content(m, o.inThread));
     const chip = agentChip(m);
     if (chip) col.append(chip);
     const r = reactions(m);
@@ -1418,7 +1436,8 @@ export function createThread(ctx: Ctx): PeopleThread {
       line.append(...under);
       col.append(line);
     }
-    if (!m.deleted && editing?.id !== m.id) col.append(hoverBar(m, o.inThread));
+    if (!m.deleted && !(editing?.id === m.id && editing.side === o.inThread))
+      col.append(hoverBar(m, o.inThread));
     return row;
   };
 
@@ -1519,7 +1538,9 @@ export function createThread(ctx: Ctx): PeopleThread {
     );
     const list = sideList;
     const sideKeyNow = `${convId() ?? ""}\n${parent.id}`;
-    const wasAtBottomSide = shown() ? isAtBottom(list) : sideStick;
+    // The flag the scroll listener keeps: content that grows below a reader at the bottom
+    // (a clip's metadata, a file card) must not make them look "scrolled up".
+    const wasAtBottomSide = sideStick;
     const prevTop = list.scrollTop;
     list.replaceChildren();
     linkAttachments();
@@ -1825,7 +1846,7 @@ export function createThread(ctx: Ctx): PeopleThread {
 
   const renderThread = (): void => {
     // A hidden feed measures 0 high ("at the bottom"), so go by where the reader was when last seen.
-    const wasAtBottom = shown() ? isAtBottom(thread) : stick;
+    const wasAtBottom = stick;
     const prevTop = thread.scrollTop;
     thread.replaceChildren();
     const sel = s.selection;
@@ -1956,6 +1977,16 @@ export function createThread(ctx: Ctx): PeopleThread {
     if (shown()) sideStick = isAtBottom(sideList);
   });
 
+  // Late growth (media metadata, a file card replacing its placeholder) keeps a reader who is
+  // at the bottom at the bottom.
+  const regrow = (box: HTMLElement, isStuck: () => boolean): void => {
+    if (shown() && isStuck()) box.scrollTop = box.scrollHeight;
+  };
+  for (const ev of ["load", "loadedmetadata"]) {
+    thread.addEventListener(ev, () => regrow(thread, () => stick), true);
+    sideList.addEventListener(ev, () => regrow(sideList, () => sideStick), true);
+  }
+
   const scrollToLatest = (): void => {
     thread.scrollTop = thread.scrollHeight;
     sideList.scrollTop = sideList.scrollHeight;
@@ -1979,6 +2010,9 @@ export function createThread(ctx: Ctx): PeopleThread {
     const w = clampSideWidth(width, root.clientWidth);
     root.style.setProperty("--chat-side-w", `${w}px`);
     sideHandle.setAttribute("aria-valuenow", String(Math.round(w)));
+    if (root.clientWidth > 0) {
+      sideHandle.setAttribute("aria-valuemax", String(Math.round(root.clientWidth * 0.6)));
+    }
     return w;
   };
   const dragTo = (clientX: number): void => {
@@ -1986,6 +2020,7 @@ export function createThread(ctx: Ctx): PeopleThread {
     sideWidth = applySideWidth(widthFromPointer(clientX, root.getBoundingClientRect(), rtl));
   };
   sideHandle.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
     e.preventDefault();
     sideHandle.setPointerCapture?.(e.pointerId);
     root.classList.add("chat-main--resizing");

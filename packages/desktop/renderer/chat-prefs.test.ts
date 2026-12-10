@@ -4,6 +4,7 @@ import {
   formatClock,
   loadChatPrefs,
   noteChatPrefs,
+  noteSystemClock,
   onChatPrefsChange,
   soundVolume,
   timeFormatPref,
@@ -38,6 +39,19 @@ describe("chat prefs", () => {
     off();
     noteChatPrefs({ volume: 50 });
     expect(seen).toHaveBeenCalledTimes(1);
+  });
+
+  it("follows the OS 12/24-hour switch main reports when automatic", () => {
+    noteSystemClock({ hour12: false });
+    expect(formatClock(AT, "auto")).toBe("15:07");
+    noteSystemClock({ hour12: true });
+    expect(formatClock(AT, "auto")).toMatch(/^0?3:07\s?PM$/i);
+    // An explicit choice wins over the OS.
+    expect(formatClock(AT, "24h")).toBe("15:07");
+    noteSystemClock({});
+    expect(formatClock(AT, "auto")).toBe(
+      new Date(AT).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+    );
   });
 
   it("loads the stored values once, and survives a failing read", async () => {

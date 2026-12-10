@@ -627,6 +627,8 @@ export function createChatService(deps: ChatDeps): ChatService {
     // `thread` is the thread root's id when they type a reply (older peers send none: main chat).
     const thread =
       typeof msg.thread === "string" && ID_RE.test(msg.thread) ? msg.thread : undefined;
+    // A thread we do not hold is not shown (it would also let made-up ids dodge the limit below).
+    if (thread !== undefined && store.chatMessage(c.id, thread) === undefined) return;
     const k = `${from.login}\n${c.id}\n${thread ?? ""}`;
     const now = deps.now();
     const seen = typingSeen.get(k);

@@ -85,6 +85,7 @@ describe("the channel table", () => {
       "voice:notice",
       "voice:speaking",
       "window:appFocus",
+      "window:systemClock",
       "work:update",
       "work:viewingUpdate",
       "workspace:devtoolsClosed",

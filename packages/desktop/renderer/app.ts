@@ -45,7 +45,7 @@ import {
 import { browserCallAudio } from "./call-audio.js";
 import { setAvatarPhotoLoader } from "./collab-ui.js";
 import { type CallWindow, createCallWindow } from "./call-window.js";
-import { loadChatPrefs, soundVolume } from "./chat-prefs.js";
+import { loadChatPrefs, noteSystemClock, soundVolume } from "./chat-prefs.js";
 import { browserChatSound } from "./chat-sound.js";
 import { routeToSpeaker, withPreferredDevices } from "./call-devices.js";
 import { openCollabSettings, renderCollabSettings } from "./collab-settings.js";
@@ -799,6 +799,7 @@ function wireNav(): void {
   // sound, opens what a click names, and answers a call from its notification's buttons.
   try {
     loadChatPrefs(window.jarvis);
+    window.jarvis.onSystemClock?.(noteSystemClock);
     const chatSound = browserChatSound(soundVolume);
     window.jarvis.onCollabAlert?.((alert) => {
       if (alert.kind !== "message" || !alert.sound) return;

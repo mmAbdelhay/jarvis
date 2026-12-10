@@ -435,6 +435,7 @@ function stubJarvis(overrides: Partial<RendererApi>): RendererApi {
     onChatOpen: vi.fn(),
     onCallNotificationAction: vi.fn(),
     onAppFocus: vi.fn(),
+    onSystemClock: vi.fn(),
     onChatTyping: vi.fn(),
     filesPick: vi.fn(async () => null),
     filesOffer: vi.fn(async () => ({ xfers: [] })),

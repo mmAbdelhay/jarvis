@@ -124,6 +124,7 @@ export const REMOTE_PUSH_POLICY: {
   "call:notificationAction": "desktop-only",
   "call:captionModel": "desktop-only",
   "window:appFocus": "desktop-only",
+  "window:systemClock": "desktop-only",
   // The Office's activity changed; this window's own.
   "office:changed": "desktop-only",
 

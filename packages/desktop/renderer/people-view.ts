@@ -10,7 +10,7 @@ import type { Grant } from "@jarvis/core";
 import type { ChatUpdate } from "../src/core/collab-chat.js";
 import type { WorkOutgoing, WorkShare, WorkViewing } from "../src/core/collab-work.js";
 import { icon } from "./collab-icons.js";
-import { onChatPrefsChange } from "./chat-prefs.js";
+import { formatClock, onChatPrefsChange } from "./chat-prefs.js";
 import { watchContacts } from "./collab-contacts.js";
 import { createList } from "./people-list.js";
 import { createProfile } from "./people-profile.js";
@@ -371,7 +371,15 @@ export function mountPeopleView(
   // Presence statuses (status-ui.ts): dots, lines and the out-of-office banner follow.
   onStatusChange(render);
   // The time format changed in Settings: every clock time is drawn again.
-  onChatPrefsChange(render);
+  // (the volume slider also fires this: only a change in how a time reads redraws).
+  const clockSig = (): string => formatClock(Date.UTC(2000, 0, 1, 15, 7));
+  let lastClockSig = clockSig();
+  onChatPrefsChange(() => {
+    const now = clockSig();
+    if (now === lastClockSig) return;
+    lastClockSig = now;
+    render();
+  });
   render();
   void Promise.all([loadMeta(), loadRooms(), loadProjects()]).then(render);
   // Which conversation is in sight, told to main (a message alert for it is skipped while the

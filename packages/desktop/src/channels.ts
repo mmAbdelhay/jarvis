@@ -582,6 +582,7 @@ export const PUSH_CHANNELS = {
   onChatOpen: "chat:openTarget",
   onCallNotificationAction: "call:notificationAction",
   onAppFocus: "window:appFocus",
+  onSystemClock: "window:systemClock",
   onPlansChanged: "plans:changed",
   onReviewsChanged: "reviews:changed",
   onAwakeChanged: "awake:changed",

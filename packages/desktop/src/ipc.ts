@@ -257,6 +257,8 @@ export type IpcChannels = {
   "call:captionModel": ModelProgress;
   // Main → window: the app (any of its windows) gained or lost the keyboard; drives the call PiP.
   "window:appFocus": { focused: boolean };
+  // Main → window: whether the OS clock is 12-hour (macOS reads the 24-hour switch); absent when unknown.
+  "window:systemClock": { hour12?: boolean };
   "turn:new": Turn;
   "voice:listening": boolean;
   "voice:speaking": boolean;
@@ -1584,6 +1586,7 @@ export type RendererApi = {
   onChatOpen(cb: (target: { conv?: string; login?: string }) => void): void;
   onCallNotificationAction(cb: (a: { call: string; action: "accept" | "decline" }) => void): void;
   onAppFocus(cb: (a: { focused: boolean }) => void): void;
+  onSystemClock(cb: (a: { hour12?: boolean }) => void): void;
   /** Registers this device's Expo push token — remote-legal, and acts only
    *  on the calling device: the laptop never learns any device id but the
    *  authenticated one, whatever this call's own arguments carry. */

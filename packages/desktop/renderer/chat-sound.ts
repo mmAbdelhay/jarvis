@@ -35,6 +35,8 @@ export function createChatSound(
 ): ChatSound {
   let last: number | undefined;
   let ctx: SoundContext | undefined;
+  /** A chime waiting for the context to resume: later ones are dropped, not stacked. */
+  let waiting = false;
   const play = (c: SoundContext, peak: number): void => {
     const start = c.currentTime;
     const master = c.createGain();
@@ -69,9 +71,16 @@ export function createChatSound(
       const peak = (level / 100) * MAX_PEAK;
       // A suspended context (no gesture yet) plays nothing until it is resumed: wait for it.
       if (c.state === "suspended") {
+        if (waiting) return false;
+        waiting = true;
         c.resume().then(
-          () => play(c, peak),
-          () => undefined,
+          () => {
+            waiting = false;
+            play(c, peak);
+          },
+          () => {
+            waiting = false;
+          },
         );
       } else play(c, peak);
       return true;

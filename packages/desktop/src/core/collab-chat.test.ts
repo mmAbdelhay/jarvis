@@ -793,6 +793,15 @@ describe("collab-chat: reactions, edits, deletes, threads, pins (beta 2)", () =>
     expect(b.typings).toHaveLength(2);
   });
 
+  it("drops typing for a thread it does not hold", async () => {
+    const { a, conv } = await dm();
+    a.links
+      .get("bob")
+      ?.deliver("chat", JSON.stringify({ t: "typing", conv, thread: "z".repeat(22) }));
+    await settle();
+    expect(a.typings).toEqual([]);
+  });
+
   it("ignores a malformed thread on a received typing frame and keeps the rest", async () => {
     const { a, conv, id } = await dm();
     const deliver = (extra: object) =>

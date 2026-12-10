@@ -1,6 +1,6 @@
 // The app icon's unread count (macOS Dock, Linux launcher): every unread chat message in every
 // conversation, replies in threads included. It follows `chat:update` pushes, so it is right
-// while the window is closed or hidden; the renderer's own badges (nav, top bar) are drawn
+// while the window is hidden or minimised; the renderer's own badges (nav, top bar) are drawn
 // from the same list (renderer/chat-unread.ts). Electron has no count badge on Windows: the
 // taskbar flash of desktop-alerts.ts is what that platform gets.
 

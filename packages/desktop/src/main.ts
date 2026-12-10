@@ -220,6 +220,22 @@ function coreChannels(): CoreChannel[] {
  * favicons are fetched through. It reaches the core only through `client`,
  * which is the same whether the core runs in this process or in jarvisd.
  */
+/** macOS keeps the 24-hour switch in the global defaults; absent means "ask the locale". */
+function systemClock(): { hour12?: boolean } {
+  if (process.platform !== "darwin") return {};
+  try {
+    if (systemPreferences.getUserDefault("AppleICUForce24HourTime", "boolean") === true) {
+      return { hour12: false };
+    }
+    if (systemPreferences.getUserDefault("AppleICUForce12HourTime", "boolean") === true) {
+      return { hour12: true };
+    }
+  } catch {
+    // Unreadable: the locale decides.
+  }
+  return {};
+}
+
 function createDesktopHost(client: CoreClient) {
   const window = new BrowserWindow({
     // Jarvis is the surface you work from, not a panel beside something
@@ -544,6 +560,14 @@ function createDesktopHost(client: CoreClient) {
       return () => clearTimeout(timer);
     },
   });
+  // "Automatic" time format follows the OS 12/24-hour switch where it can be read (macOS);
+  // elsewhere the renderer falls back to the locale.
+  const sendSystemClock = (): void => {
+    if (window.isDestroyed()) return;
+    toWindow("window:systemClock", systemClock());
+  };
+  window.webContents.on("did-finish-load", sendSystemClock);
+  window.on("focus", sendSystemClock);
   window.on("focus", () => appFocus.poke());
   window.on("blur", () => appFocus.poke());
   window.on("minimize", () => appFocus.poke());

@@ -11,7 +11,7 @@ import type { CollabStatus, CollabUpdate } from "../src/core/collab-service.js";
 import type { ChatPrefs, RendererApi } from "../src/ipc.js";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
 import { mountDiscoverySetting } from "./collab-discovery-ui.js";
-import { createChatSound } from "./chat-sound.js";
+import { browserChatSound } from "./chat-sound.js";
 import { noteChatPrefs } from "./chat-prefs.js";
 import { avatar } from "./collab-ui.js";
 import { cleanText } from "./collab-text.js";
@@ -278,6 +278,9 @@ function isMethod(v: unknown): v is Method {
 // ----------------------------------------------------------------------------------------------
 // The page
 // ----------------------------------------------------------------------------------------------
+
+let previewSound: ReturnType<typeof browserChatSound> | undefined;
+let previewVolume: () => number = () => 80;
 
 export function renderCollabSettings(
   root: HTMLElement,
@@ -862,18 +865,11 @@ export function renderCollabSettings(
   volumeInput.id = "cs-volume";
   volumeInput.setAttribute("aria-labelledby", "cs-volume-t");
   const volumeValue = el("span", "cs-td cs-volume-v");
-  let previewClock = 0;
-  const chimePreview = createChatSound(
-    () => {
-      try {
-        return typeof AudioContext === "function" ? new AudioContext() : undefined;
-      } catch {
-        return undefined;
-      }
-    },
-    () => (previewClock += 2_000),
-    () => prefs.volume,
-  );
+  // One sample sound for the window (a render must not open another AudioContext), on the real
+  // clock so a held arrow key does not stack chimes.
+  previewVolume = () => prefs.volume;
+  previewSound ??= browserChatSound(() => previewVolume());
+  const chimePreview = previewSound;
   const volumeRow = el("div", "cs-toggle-row");
   const volumeText = el("div", "cs-grow");
   const volumeTitle = el("div", "cs-t", T.volumeTitle);
