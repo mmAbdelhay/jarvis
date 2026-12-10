@@ -45,6 +45,13 @@ function harness(self = "me") {
   const pushed: string[] = [];
   const sent: Sent[] = [];
   const turns: string[] = [];
+  let blocked = 0;
+  const gate = {
+    blockedUntil: () => blocked,
+    block: (until: number) => {
+      blocked = Math.max(blocked, until);
+    },
+  };
   const gh = {
     result: { kind: "unavailable" } as PrStateResult,
     calls: [] as string[],
@@ -92,6 +99,7 @@ function harness(self = "me") {
       });
     },
     active: () => active,
+    gate,
     turnToMe: (i) => turns.push(`${i.repo}#${i.number}`),
   });
   const deliver = (sender: string, text: string, thread?: string): string => {
@@ -113,6 +121,7 @@ function harness(self = "me") {
     pushed,
     sent,
     turns,
+    gate,
     put,
     deliver,
     advance: (ms: number) => {
@@ -402,6 +411,103 @@ describe("GitHub polling", () => {
     h.advance(121_000);
     await h.svc.tick();
     expect(h.turns).toEqual(["acme/api#412"]);
+  });
+});
+
+describe("review fixes", () => {
+  beforeEach(async () => {
+    h.gh.result = { kind: "ok", snapshot: snap() };
+    await h.svc.track({ conv: CONV, root: ROOT, on: true });
+    await h.svc.settle();
+    h.gh.calls.length = 0;
+    h.advance(121_000);
+  });
+
+  it("a manual Merged marker does not end polling; GitHub still open wins", async () => {
+    await h.svc.setState({ conv: CONV, root: ROOT, state: "merged" });
+    expect(h.svc.viewOf(CONV, ROOT, "")?.status).toBe("merged");
+    h.gh.result = {
+      kind: "ok",
+      snapshot: snap({ reviews: [{ author: "x", state: "APPROVED", at: 5_000_000 }] }),
+    };
+    h.advance(601_000);
+    await h.svc.tick();
+    expect(h.gh.calls).toHaveLength(1);
+    expect(h.svc.viewOf(CONV, ROOT, "")?.status).toBe("approved");
+  });
+
+  it("a manual Merged marker stands when GitHub is unavailable", async () => {
+    await h.svc.setState({ conv: CONV, root: ROOT, state: "merged" });
+    h.gh.result = { kind: "unavailable" };
+    h.advance(601_000);
+    await h.svc.tick();
+    expect(h.svc.viewOf(CONV, ROOT, "")?.status).toBe("merged");
+  });
+
+  it("a rate limit pauses the other PR polls and the next tick", async () => {
+    for (const n of [1, 2]) {
+      const root = h.put("gaber", `https://github.com/acme/api/pull/${n}`);
+      h.deliver("me", prTrackLine({ repo: "acme/api", number: n }), root);
+    }
+    h.gh.calls.length = 0;
+    h.advance(121_000);
+    h.gh.result = { kind: "rate-limited" };
+    await h.svc.tick();
+    expect(h.gh.calls).toHaveLength(1);
+    await h.svc.tick();
+    expect(h.gh.calls).toHaveLength(1);
+    expect(h.gate.blockedUntil()).toBeGreaterThan(0);
+  });
+
+  it("skips polls while the shared gate is blocked", async () => {
+    h.gate.block(Number.MAX_SAFE_INTEGER);
+    await h.svc.tick();
+    expect(h.gh.calls).toEqual([]);
+  });
+
+  it("a member who was not asked to review gets no turn and no alert", async () => {
+    h.gh.result = { kind: "ok", snapshot: snap({ reviewRequests: ["someone"] }) };
+    await h.svc.tick();
+    expect(h.svc.viewOf(CONV, ROOT, "")?.turn).toBe("none");
+    expect(h.turns).toEqual([]);
+  });
+
+  it("a requested reviewer gets the turn", async () => {
+    h.gh.result = { kind: "ok", snapshot: snap({ reviewRequests: ["me"] }) };
+    await h.svc.tick();
+    expect(h.svc.viewOf(CONV, ROOT, "")?.turn).toBe("me");
+  });
+
+  it("deleting my own marker does not alert me", async () => {
+    h.gh.result = { kind: "ok", snapshot: snap({ author: "me" }) };
+    await h.svc.tick();
+    h.deliver("gaber", prStateLine("changes-requested"), ROOT);
+    h.turns.length = 0;
+    const fixed = h.deliver("me", prStateLine("fixed"), ROOT);
+    expect(h.svc.viewOf(CONV, ROOT, "")?.turn).toBe("them");
+    h.store.deleteChatMessage(CONV, fixed, 9_999_999_999);
+    h.svc.changed(CONV, fixed, "me");
+    expect(h.turns).toEqual([]);
+  });
+
+  it("refuses a state for a thread I stopped tracking", async () => {
+    await h.svc.track({ conv: CONV, root: ROOT, on: false });
+    await expect(h.svc.setState({ conv: CONV, root: ROOT, state: "approved" })).rejects.toThrow();
+  });
+
+  it("one contact cannot use more than 3 offer lookups an hour, and the window slides", async () => {
+    h.gh.result = { kind: "unavailable" };
+    h.gh.calls.length = 0;
+    const offer = async (n: number) => {
+      const root = h.put("gaber", `https://github.com/acme/api/pull/${n}`);
+      h.deliver("gaber", prTrackLine({ repo: "acme/api", number: n }), root);
+      await h.svc.settle();
+    };
+    for (let n = 100; n < 106; n++) await offer(n);
+    expect(h.gh.calls).toHaveLength(3);
+    h.advance(3_700_000);
+    await offer(200);
+    expect(h.gh.calls).toHaveLength(4);
   });
 });
 

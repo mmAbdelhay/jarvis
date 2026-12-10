@@ -61,6 +61,8 @@ export type PrsDeps = {
   send(input: { conv: string; text: string; thread: string }): Promise<unknown>;
   /** True while the app is in use (2-minute polls) rather than idle (10 minutes). */
   active(): boolean;
+  /** A GitHub rate-limit gate shared with Reviews: a limit hit by either pauses both. */
+  gate?: { blockedUntil(): number; block(until: number): void };
   /** The turn became mine: a notification (and, later, an Activity entry). */
   turnToMe?(info: {
     conv: string;
@@ -99,7 +101,7 @@ export type PrsService = {
     thread?: string;
   }): boolean;
   /** A message was edited or deleted: a marker may be gone, so its thread is derived again. */
-  changed(conv: string, id: string): void;
+  changed(conv: string, id: string, by?: string): void;
   /** Polls the tracked PRs that are due. Called on a timer. */
   tick(): Promise<void>;
   /** Resolves when the background checks started so far are done (tests, shutdown). */
@@ -109,6 +111,12 @@ export type PrsService = {
 const OFFER_CHECKS_PER_HOUR = 10;
 const HOUR_MS = 3_600_000;
 const POLLS_PER_TICK = 5;
+/** One contact cannot use more than this many of the hourly offer lookups. */
+const OFFER_CHECKS_PER_SENDER = 3;
+/** Offers kept per conversation; a contact cannot grow the table without bound. */
+const OFFERS_PER_CONV = 20;
+/** At most one "your turn" alert per thread in this time. */
+const TURN_ALERT_GAP_MS = 60_000;
 
 const urlOf = (ref: PrRef): string => `https://github.com/${ref.repo}/pull/${ref.number}`;
 const sameRef = (a: PrRef, b: PrRef): boolean =>
@@ -155,7 +163,9 @@ export function createPrsService(deps: PrsDeps): PrsService {
   const { store } = deps;
   const failures = new Map<string, number>();
   const pending = new Set<Promise<unknown>>();
-  const offerChecks: number[] = [];
+  const offerChecks: { at: number; sender: string }[] = [];
+  const lastAlert = new Map<string, number>();
+  let ticking = false;
   const key = (conv: string, root: string): string => `${conv}/${root}`;
 
   const background = (p: Promise<unknown>): void => {
@@ -208,8 +218,10 @@ export function createPrsService(deps: PrsDeps): PrsService {
       row.turn !== "me" &&
       next.turn === "me" &&
       (by === undefined || by.toLowerCase() !== self.toLowerCase()) &&
-      deps.turnToMe !== undefined
+      deps.turnToMe !== undefined &&
+      deps.now() - (lastAlert.get(key(conv, root)) ?? -Infinity) >= TURN_ALERT_GAP_MS
     ) {
+      lastAlert.set(key(conv, root), deps.now());
       deps.turnToMe({ conv, root, repo: next.repo, number: next.number, title: next.title });
       return true;
     }
@@ -254,13 +266,18 @@ export function createPrsService(deps: PrsDeps): PrsService {
       failures.delete(k);
       store.putPrThread({
         ...row,
-        gh: JSON.stringify(result.snapshot),
+        gh: JSON.stringify({ ...result.snapshot, fetchedAt: deps.now() }),
         ghState: "ok",
         checkedAt: deps.now(),
         title: result.snapshot.title || row.title,
       });
     } else {
       failures.set(k, (failures.get(k) ?? 0) + 1);
+      if (result.kind === "rate-limited") {
+        deps.gate?.block(
+          deps.now() + prPollDelay({ active: false, failures: failures.get(k) ?? 1 }),
+        );
+      }
       store.putPrThread({
         ...row,
         ghState: result.kind === "unavailable" ? "unavailable" : row.ghState,
@@ -272,14 +289,21 @@ export function createPrsService(deps: PrsDeps): PrsService {
   }
 
   /** An offer: accept it by myself when GitHub says I am the author or a requested reviewer. */
-  async function considerOffer(conv: string, root: string, ref: PrRef): Promise<void> {
+  async function considerOffer(
+    conv: string,
+    root: string,
+    ref: PrRef,
+    sender: string,
+  ): Promise<void> {
     const self = deps.self()?.toLowerCase();
     if (self === undefined) return;
     const now = deps.now();
-    while (offerChecks.length > 0 && now - (offerChecks[0] as number) > HOUR_MS)
+    while (offerChecks.length > 0 && now - (offerChecks[0] as { at: number }).at > HOUR_MS)
       offerChecks.shift();
     if (offerChecks.length >= OFFER_CHECKS_PER_HOUR) return;
-    offerChecks.push(now);
+    const from = sender.toLowerCase();
+    if (offerChecks.filter((c) => c.sender === from).length >= OFFER_CHECKS_PER_SENDER) return;
+    offerChecks.push({ at: now, sender: from });
     const result = await deps.gh.prState(ref);
     if (result.kind !== "ok") return;
     const s = result.snapshot;
@@ -370,7 +394,9 @@ export function createPrsService(deps: PrsDeps): PrsService {
         throw new Error("Unknown PR state");
       }
       const row = store.prThread(conv, root);
-      if (row === undefined) throw new Error("This thread does not track a pull request");
+      if (row === undefined || row.mode !== "tracking") {
+        throw new Error("This thread does not track a pull request");
+      }
       await deps.send({ conv, text: prStateLine(state), thread: root });
       if (onGithub !== true || (state !== "approved" && state !== "changes-requested")) return {};
       const res = await deps.gh.submitReview(
@@ -400,37 +426,69 @@ export function createPrsService(deps: PrsDeps): PrsService {
         return recompute(m.conv, m.thread, m.sender);
       }
       const mine = self !== undefined && m.sender.toLowerCase() === self.toLowerCase();
+      if (!mine) {
+        const offers = store
+          .prThreads()
+          .filter((r) => r.conv === m.conv && r.mode === "offered").length;
+        if (offers >= OFFERS_PER_CONV) return false;
+      }
       store.putPrThread(blankRow(m.conv, m.thread, link, mine ? "tracking" : "offered", m.sender));
       recompute(m.conv, m.thread, m.sender);
       deps.push({ conv: m.conv });
-      if (!mine) background(considerOffer(m.conv, m.thread, link));
+      if (!mine) background(considerOffer(m.conv, m.thread, link, m.sender));
       return false;
     },
 
-    changed(conv, id) {
+    changed(conv, id, by) {
       const msg = store.chatMessage(conv, id);
       if (msg === undefined) return;
       const root = msg.thread ?? msg.id;
-      if (store.prThread(conv, root) !== undefined) recompute(conv, root);
+      if (store.prThread(conv, root) === undefined) return;
+      if (root === id && msg.deleted === true) {
+        // The thread's first message is gone: nothing left to track.
+        store.deletePrThread(conv, root);
+        deps.push({ conv });
+        return;
+      }
+      recompute(conv, root, by ?? msg.sender);
     },
 
     async tick() {
-      const now = deps.now();
-      const active = deps.active();
-      let polled = 0;
-      for (const row of store.prThreads()) {
-        if (polled >= POLLS_PER_TICK) break;
-        if (row.mode !== "tracking" || terminal(row.status)) continue;
-        const k = key(row.conv, row.root);
-        const wait = prPollDelay({ active, failures: failures.get(k) ?? 0 });
-        if (row.checkedAt !== 0 && now - row.checkedAt < wait) continue;
-        polled += 1;
-        try {
-          applyResult(row.conv, row.root, await deps.gh.prState(row));
-        } catch (e) {
-          failures.set(k, (failures.get(k) ?? 0) + 1);
-          deps.log?.(`pr threads: ${prRefKey(row)}: ${e instanceof Error ? e.message : String(e)}`);
+      if (ticking) return;
+      ticking = true;
+      try {
+        const now = deps.now();
+        if (now < (deps.gate?.blockedUntil() ?? 0)) return;
+        const active = deps.active();
+        let polled = 0;
+        for (const row of store.prThreads()) {
+          if (polled >= POLLS_PER_TICK) break;
+          if (row.mode !== "tracking") continue;
+          // Only GitHub's own word ends polling; a manual "merged" marker is checked now and then.
+          const ghState = parseSnapshot(row.gh)?.state;
+          if (ghState === "MERGED" || ghState === "CLOSED") continue;
+          const k = key(row.conv, row.root);
+          const wait = prPollDelay({
+            active: active && !terminal(row.status),
+            failures: failures.get(k) ?? 0,
+          });
+          if (row.checkedAt !== 0 && now - row.checkedAt < wait) continue;
+          polled += 1;
+          try {
+            const result = await deps.gh.prState(row);
+            applyResult(row.conv, row.root, result);
+            if (result.kind === "rate-limited") break;
+          } catch (e) {
+            failures.set(k, (failures.get(k) ?? 0) + 1);
+            const fresh = store.prThread(row.conv, row.root);
+            if (fresh !== undefined) store.putPrThread({ ...fresh, checkedAt: deps.now() });
+            deps.log?.(
+              `pr threads: ${prRefKey(row)}: ${e instanceof Error ? e.message : String(e)}`,
+            );
+          }
         }
+      } finally {
+        ticking = false;
       }
     },
 

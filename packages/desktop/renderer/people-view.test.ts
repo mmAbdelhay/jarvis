@@ -2728,10 +2728,15 @@ describe("people view: PR review threads", () => {
       state: "changes-requested",
       onGithub: true,
     });
-    // The tick survives the header being drawn again.
-    expect(alsoBox().checked).toBe(true);
-    alsoBox().checked = false;
-    alsoBox().dispatchEvent(new Event("change"));
+    // The tick is spent by the action: the next one (here or on another PR) starts off.
+    expect(alsoBox().checked).toBe(false);
+    byLabel(root.querySelector(".chat-side .pr-head") as HTMLElement, "Approve").click();
+    await flush();
+    expect(api.chatPrSetState).toHaveBeenLastCalledWith({
+      conv: "d1",
+      root: "m1",
+      state: "approved",
+    });
   });
 
   it("offers all three buttons to anyone, the likely one bright", async () => {

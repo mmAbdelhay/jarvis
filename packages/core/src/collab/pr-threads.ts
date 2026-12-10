@@ -84,10 +84,17 @@ export function parsePrMarker(text: string): PrMarker | undefined {
   const track = TRACK_RE.exec(marker);
   if (track !== null) {
     const ref = { repo: track[1] as string, number: Number(track[2]) };
-    return validPrRef(ref) ? { kind: "track", ref } : undefined;
+    // The readable line must say what the marker says (an old peer and previews show it).
+    return validPrRef(ref) && readable === prTrackLine(ref).split("\n")[0]
+      ? { kind: "track", ref }
+      : undefined;
   }
   const state = STATE_RE.exec(marker)?.[1];
-  if (state !== undefined && (PR_MANUAL_STATES as readonly string[]).includes(state)) {
+  if (
+    state !== undefined &&
+    (PR_MANUAL_STATES as readonly string[]).includes(state) &&
+    readable === READABLE[state as PrManualState]
+  ) {
     return { kind: "state", state: state as PrManualState };
   }
   return undefined;
@@ -132,6 +139,8 @@ export type PrGhSnapshot = {
   commits: { at: number }[];
   mergedAt?: number;
   closedAt?: number;
+  /** When it was fetched (set by the service when it stores the snapshot). */
+  fetchedAt?: number;
 };
 
 export type PrEventKind =
@@ -187,11 +196,26 @@ function ghStatus(gh: PrGhSnapshot): { status: PrStatus; at: number } {
   return { status: "approved", at: decisive.at };
 }
 
-function turnOf(status: PrStatus, isAuthor: boolean): PrTurn {
+/** Whether a reviewer is the one the PR waits on: GitHub asked them, or they reviewed before the
+ *  latest push. Without GitHub data it is a guess, so everyone who is not the author counts. */
+function waitsOnMe(self: string, gh: PrGhSnapshot | undefined): boolean {
+  if (gh === undefined) return true;
+  const me = self.toLowerCase();
+  if (gh.reviewRequests.some((r) => r.toLowerCase() === me)) return true;
+  const lastCommit = Math.max(0, ...gh.commits.map((c) => c.at));
+  return gh.reviews.some(
+    (r) =>
+      r.author.toLowerCase() === me &&
+      (r.state === "APPROVED" || r.state === "CHANGES_REQUESTED") &&
+      r.at < lastCommit,
+  );
+}
+
+function turnOf(status: PrStatus, isAuthor: boolean, asked: boolean): PrTurn {
   switch (status) {
     case "waiting-review":
     case "re-review":
-      return isAuthor ? "them" : "me";
+      return isAuthor ? "them" : asked ? "me" : "none";
     case "changes-requested":
       return isAuthor ? "me" : "them";
     case "approved":
@@ -202,24 +226,44 @@ function turnOf(status: PrStatus, isAuthor: boolean): PrTurn {
   }
 }
 
-/** How many times the author pushed after a "changes requested" review. */
-function ghCycles(gh: PrGhSnapshot): number {
-  const steps = [
-    ...gh.reviews
+/** Review rounds after the first: each push or "fixed" marker after changes were asked for. The
+ *  markers and GitHub are walked together in time, so a fix both posted and pushed counts once,
+ *  and a second "fixed" with nothing in between does not count again. */
+function cycles(markers: readonly PrMarkerEvent[], gh: PrGhSnapshot | undefined): number {
+  type Step = { at: number; kind: "ask" | "fix" | "push" | "other" };
+  const steps: Step[] = [
+    ...markers.map(
+      (m): Step => ({
+        at: m.at,
+        kind: m.state === "changes-requested" ? "ask" : m.state === "fixed" ? "fix" : "other",
+      }),
+    ),
+    ...(gh?.reviews ?? [])
       .filter((r) => r.state === "CHANGES_REQUESTED")
-      .map((r) => ({ at: r.at, cr: true })),
-    ...gh.commits.map((c) => ({ at: c.at, cr: false })),
-  ].sort((a, b) => a.at - b.at || Number(b.cr) - Number(a.cr));
+      .map((r): Step => ({ at: r.at, kind: "ask" })),
+    ...(gh?.commits ?? []).map((c): Step => ({ at: c.at, kind: "push" })),
+  ].sort((a, b) => a.at - b.at || Number(b.kind === "ask") - Number(a.kind === "ask"));
   let pending = false;
-  let cycles = 0;
+  let afterFix = false;
+  let n = 0;
   for (const s of steps) {
-    if (s.cr) pending = true;
-    else if (pending) {
-      cycles += 1;
+    if (s.kind === "ask") {
+      pending = true;
+      afterFix = false;
+    } else if (s.kind === "push") {
+      if (pending) {
+        n += 1;
+        pending = false;
+        afterFix = true;
+      }
+    } else if (s.kind === "fix") {
+      // Without a recorded request (the reviewer is on an older Jarvis) a "fixed" still counts.
+      if (pending || !afterFix) n += 1;
       pending = false;
-    }
+      afterFix = true;
+    } else afterFix = false;
   }
-  return cycles;
+  return n;
 }
 
 /** The status, round, whose turn and timeline of one PR thread, for `self`. Each person derives
@@ -247,12 +291,16 @@ export function derivePr(input: {
       status = g.status;
     }
   }
-  const round =
-    1 +
-    Math.max(
-      markers.filter((m) => m.state === "fixed").length,
-      gh === undefined ? 0 : ghCycles(gh),
-    );
+  // A manual "merged" or "closed" never outlives GitHub saying the PR is open.
+  if (
+    gh?.state === "OPEN" &&
+    (status === "merged" || status === "closed") &&
+    // A manual "merged"/"closed" stands until a fetch made after it says open.
+    (gh.fetchedAt ?? Number.POSITIVE_INFINITY) > (lastMarker?.at ?? 0)
+  ) {
+    status = ghStatus(gh).status;
+  }
+  const round = 1 + cycles(markers, gh);
   const author = gh?.author || input.rootFrom;
   const isAuthor = author.toLowerCase() === input.self.toLowerCase();
 
@@ -296,7 +344,7 @@ export function derivePr(input: {
   events.sort((a, b) => a.at - b.at);
   return {
     status,
-    turn: turnOf(status, isAuthor),
+    turn: turnOf(status, isAuthor, waitsOnMe(input.self, gh)),
     round,
     author,
     events: events.slice(-EVENTS_MAX),

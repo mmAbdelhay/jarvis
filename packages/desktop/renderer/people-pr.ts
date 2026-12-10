@@ -16,7 +16,8 @@ export type PrActions = {
 };
 
 /** The "Also on GitHub" tick survives the header being redrawn; it starts off. */
-let alsoOnGithub = false;
+/** The "Also on GitHub" tick per PR: off by default, and off again after each action. */
+const alsoOnGithub = new Set<string>();
 
 const isDone = (pr: PrView): boolean => pr.status === "merged" || pr.status === "closed";
 
@@ -114,10 +115,17 @@ export function prHeader(
 
   const alsoGh = el("input") as HTMLInputElement;
   alsoGh.type = "checkbox";
-  alsoGh.checked = alsoOnGithub;
+  alsoGh.checked = alsoOnGithub.has(pr.url);
   alsoGh.addEventListener("change", () => {
-    alsoOnGithub = alsoGh.checked;
+    if (alsoGh.checked) alsoOnGithub.add(pr.url);
+    else alsoOnGithub.delete(pr.url);
   });
+  const submit = (state: "approved" | "changes-requested"): void => {
+    const also = alsoGh.checked;
+    alsoOnGithub.delete(pr.url);
+    alsoGh.checked = false;
+    o.actions.setState(state, also);
+  };
   const alsoLabel = el("label", "pr-also");
   alsoLabel.append(alsoGh, T().prAlsoGh);
   const acts = el("div", "pr-acts");
@@ -127,8 +135,8 @@ export function prHeader(
   // shared the link); the one most likely theirs is the primary button.
   if (!isDone(pr)) {
     acts.append(
-      btn(T().prApprove, () => o.actions.setState("approved", alsoGh.checked), !iAmAuthor),
-      btn(T().prRequestChanges, () => o.actions.setState("changes-requested", alsoGh.checked)),
+      btn(T().prApprove, () => submit("approved"), !iAmAuthor),
+      btn(T().prRequestChanges, () => submit("changes-requested")),
       btn(T().prFixed, () => o.actions.setState("fixed", false), iAmAuthor),
     );
   }

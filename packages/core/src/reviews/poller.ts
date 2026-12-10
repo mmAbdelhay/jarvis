@@ -17,14 +17,28 @@ type Options = {
   schedule: (fn: () => void, ms: number) => () => void;
   now: () => number;
   onEvent: (event: ReviewEvent) => void;
+  /** A GitHub rate-limit gate shared with the PR review threads: either side blocking it holds
+   *  the other back until it lifts. */
+  gate?: RateGate;
 };
+
+export type RateGate = { blockedUntil(): number; block(until: number): void };
 
 /** A stored cursor whose time is not a finite number is treated as absent. */
 function usable<T extends { since: number }>(cursor: T | undefined): T | undefined {
   return cursor !== undefined && Number.isFinite(cursor.since) ? cursor : undefined;
 }
 
-export function createReviewPoller({ gh, store, config, repos, schedule, now, onEvent }: Options) {
+export function createReviewPoller({
+  gh,
+  store,
+  config,
+  repos,
+  schedule,
+  now,
+  onEvent,
+  gate,
+}: Options) {
   const retryAt = new Map<string, number>();
   const lastPrs = new Map<string, PullRequest[]>();
   let inFlight: Promise<void> | undefined;
@@ -35,6 +49,7 @@ export function createReviewPoller({ gh, store, config, repos, schedule, now, on
   async function tick() {
     const cfg = config();
     if (!cfg.enabled) return;
+    if (gate !== undefined && now() < gate.blockedUntil()) return;
     const status = await gh.status();
     onEvent({ kind: "status", status });
     if (status.kind !== "ok") return;
@@ -80,6 +95,7 @@ export function createReviewPoller({ gh, store, config, repos, schedule, now, on
           });
           if (result.kind === "rate-limited") {
             retryAt.set(normalized, result.retryAt);
+            gate?.block(result.retryAt);
             complete = false;
             break;
           }
@@ -88,7 +104,10 @@ export function createReviewPoller({ gh, store, config, repos, schedule, now, on
             repoSince = Math.max(repoSince, previousSince ?? 0);
             continue;
           }
-          if (result.remainingRatio !== undefined && result.remainingRatio < 0.1) lowQuota = true;
+          if (result.remainingRatio !== undefined && result.remainingRatio < 0.1) {
+            lowQuota = true;
+            gate?.block(now() + 5 * 60_000);
+          }
           const existing = new Set(
             (await store.thread(key)).map((entry) =>
               reviewCommentKey(key, entry.comment.kind, entry.comment.id),

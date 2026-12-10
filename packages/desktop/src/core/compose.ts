@@ -1472,6 +1472,14 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       });
       if (input !== undefined) child.stdin?.end(input);
     });
+  // One GitHub rate-limit gate for Reviews and PR review threads (both go through `gh`).
+  let ghBlockedUntil = 0;
+  const ghGate = {
+    blockedUntil: () => ghBlockedUntil,
+    block: (until: number) => {
+      ghBlockedUntil = Math.max(ghBlockedUntil, until);
+    },
+  };
   const reviewStore = createReviewStore(join(homedir(), ".config/jarvis/reviews.json"));
   const reviews = createReviewService({
     shells,
@@ -1499,7 +1507,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     agents: () => registry.list(),
     config: () => config.reviews ?? DEFAULT_REVIEWS_CONFIG,
     projectDirs: () => Object.values(config.projects),
-    createPoller: (options) => createReviewPoller(options),
+    createPoller: (options) => createReviewPoller({ ...options, gate: ghGate }),
     now: () => Date.now(),
     schedule: (fn, ms) => {
       const timer = setTimeout(fn, ms);
@@ -3403,6 +3411,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     self: () => collab.selfLogin(),
     now: () => Date.now(),
     gh: createGhPrState({ gh: (args, cwd) => runGh(args, cwd) }),
+    gate: ghGate,
     push: (update) => broadcast.send("chat:update", update),
     send: ({ conv, text, thread }) => prsChat.send({ conv, text, thread }),
     // 2-minute polls while I am around, 10 minutes when away or appearing offline.

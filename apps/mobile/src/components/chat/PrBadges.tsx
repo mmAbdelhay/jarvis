@@ -28,15 +28,16 @@ const TONE: Record<PrTone, { bg: string; fg: string }> = {
   good: { bg: theme.colors.successSurface, fg: theme.colors.success },
   violet: { bg: theme.colors.surfaceAlt, fg: theme.colors.violet },
   muted: { bg: theme.colors.surfaceAlt, fg: theme.colors.textMuted },
+  accent: { bg: theme.colors.accentSoft, fg: theme.colors.accentText },
 };
 
 const MARKER_TONE: Record<PrManualState | "track", PrTone> = {
   "changes-requested": "bad",
   approved: "good",
-  fixed: "warn",
+  fixed: "accent",
   merged: "violet",
   closed: "muted",
-  track: "warn",
+  track: "accent",
 };
 
 /** "● Changes requested" · "Your turn · re-review" · "Round 2". */

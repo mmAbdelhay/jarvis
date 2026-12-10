@@ -245,3 +245,66 @@ describe("prPollDelay", () => {
     expect(prPollDelay({ active: false, failures: 20 })).toBe(60 * 60_000);
   });
 });
+
+describe("derivePr (review fixes)", () => {
+  const m = (state: "merged" | "fixed" | "changes-requested", at: number) => ({
+    from: "bob",
+    at,
+    state,
+  });
+
+  it("a manual merged marker stands until a later fetch says the PR is open", () => {
+    const stale = gh({ fetchedAt: 1500 });
+    expect(derivePr({ ...base, self: "me", markers: [m("merged", 2000)], gh: stale }).status).toBe(
+      "merged",
+    );
+    const fresh = gh({ fetchedAt: 3000 });
+    expect(derivePr({ ...base, self: "me", markers: [m("merged", 2000)], gh: fresh }).status).toBe(
+      "waiting-review",
+    );
+  });
+
+  it("a member who was not asked has no turn; a requested one has", () => {
+    const g = gh({ reviewRequests: ["alice"] });
+    expect(derivePr({ ...base, self: "me", markers: [], gh: g }).turn).toBe("none");
+    expect(derivePr({ ...base, self: "alice", markers: [], gh: g }).turn).toBe("me");
+    expect(derivePr({ ...base, self: "gaber", markers: [], gh: g }).turn).toBe("them");
+  });
+
+  it("a reviewer who reviewed before the last push is up again; without gh everyone is", () => {
+    const g = gh({
+      reviews: [{ author: "me", state: "CHANGES_REQUESTED", at: 500 }],
+      commits: [{ at: 100 }, { at: 800 }],
+    });
+    expect(derivePr({ ...base, self: "me", markers: [], gh: g }).turn).toBe("me");
+    expect(derivePr({ ...base, self: "me", markers: [] }).turn).toBe("me");
+  });
+
+  it("two fixed markers in a row are one round", () => {
+    const d = derivePr({
+      ...base,
+      self: "me",
+      markers: [m("changes-requested", 2000), m("fixed", 3000), m("fixed", 4000)],
+    });
+    expect(d.round).toBe(2);
+  });
+
+  it("rounds from markers and from pushes add up", () => {
+    const d = derivePr({
+      ...base,
+      self: "me",
+      markers: [m("changes-requested", 2000), m("fixed", 3000)],
+      gh: gh({
+        reviews: [{ author: "x", state: "CHANGES_REQUESTED", at: 4000 }],
+        commits: [{ at: 100 }, { at: 5000 }],
+      }),
+    });
+    expect(d.round).toBe(3);
+  });
+
+  it("rejects a marker whose readable line says something else", () => {
+    expect(parsePrMarker("● Approved\njarvis-pr-state:changes-requested")).toBeUndefined();
+    expect(parsePrMarker("hello\njarvis-pr:acme/api#412")).toBeUndefined();
+    expect(parsePrMarker(prStateLine("approved"))).toBeDefined();
+  });
+});

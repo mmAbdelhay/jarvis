@@ -195,7 +195,7 @@ export type ChatDeps = {
       thread?: string;
     }): boolean;
     /** A message was edited or deleted: a marker may have gone, so the state is derived again. */
-    changed(conv: string, id: string): void;
+    changed(conv: string, id: string, by?: string): void;
   };
   /** The contact's verified device key (collab-peer: stored, re-checked on GitHub when stale).
    *  Defaults to the stored key. */
@@ -658,7 +658,7 @@ export function createChatService(deps: ChatDeps): ChatService {
     ack();
     if (changed) {
       deps.push({ conv: o.conv });
-      if (o.op === "edit" || o.op === "delete") deps.prs?.changed(o.conv, o.target);
+      if (o.op === "edit" || o.op === "delete") deps.prs?.changed(o.conv, o.target, o.from);
     }
   }
 
@@ -917,7 +917,7 @@ export function createChatService(deps: ChatDeps): ChatService {
     applyOp(o);
     fanOut(conv, self, "chat:op", JSON.stringify({ t: "op", ...o, sig }));
     deps.push({ conv: conv.id });
-    if (op === "edit" || op === "delete") deps.prs?.changed(conv.id, target);
+    if (op === "edit" || op === "delete") deps.prs?.changed(conv.id, target, self);
   }
 
   /** The conversation a send names: `to` (a contact, 1:1 created on first use) or `conv`. */

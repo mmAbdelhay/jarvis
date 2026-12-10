@@ -5,7 +5,7 @@ import type { PrInfo, PrManualState, PrStatus, ThreadSummary } from "./chat-stor
 import { type Language, type MessageKey, STRINGS, t } from "./i18n";
 
 /** Which colour family a status draws in (theme keys: warning, danger, success, violet). */
-export type PrTone = "warn" | "bad" | "good" | "violet" | "muted";
+export type PrTone = "warn" | "bad" | "good" | "violet" | "muted" | "accent";
 
 export function prTone(status: PrStatus | undefined): PrTone {
   switch (status) {
