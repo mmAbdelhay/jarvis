@@ -360,6 +360,67 @@ On a paired phone the same conversations show as plain text: deleted messages
 say "message deleted", edits are marked, and replies, reactions and pins are
 not shown yet.
 
+### PR review threads
+
+A thread can follow one pull request through review, so you can see which
+reviews wait on you and which wait on them (the voice-note idea behind it: stop
+losing review rounds in Slack).
+
+**Start one.** A message whose main content is a GitHub pull request link gets
+**Track as PR review** in its **More** menu (on the phone, in the long-press
+sheet). A link you send yourself also shows the button right under it. Tracking
+posts a short announcement in the thread ("🔀 Tracking PR review:
+acme/api#412"), so the people in the conversation see it too. The link must be
+a pull request of the form `owner/repo#number`; anything else is refused.
+
+**What you see.** The first message shows a status pill (Waiting for review,
+Changes requested, Re-review requested, Approved, Merged, Closed or Draft),
+whose turn it is ("Your turn · re-review", "Waiting on them" or "Done") and the
+round (1, plus one for every "fixed, ready for re-review" cycle). Opening the
+thread shows a header card with the PR, its title, the same pill, when GitHub
+was last asked, the buttons and a timeline (asked for review, requested
+changes, pushed fixes, approved, merged). Each person sees their own turn: the
+author's turn when changes are requested, the reviewer's when a review or a
+re-review waits.
+
+**The buttons.** **Approve**, **Request changes**, **Fixed · re-review** (shown
+to the PR's author instead of the first two), **Open on GitHub**, and **⋯** with
+**Mark merged**, **Mark closed** and **Stop tracking**. Each of the first
+four, and Mark merged or closed, posts a marker reply in the thread ("●
+Requested changes"), shown as a coloured chip. On the laptop, a **Also on
+GitHub** box (off by default) next to Approve and Request changes also submits
+that review through `gh`. Stop tracking is local: nobody is told.
+
+**Where the status comes from.** Both. The markers keep everyone in step, even
+for someone without `gh` or access to the repository. For a PR you tracked,
+your laptop also asks GitHub through the local `gh` sign-in (the same one
+Reviews uses), every 2 minutes while you are around and every 10 when idle,
+backing off after failures, and stops once the PR is merged or closed. Where
+GitHub knows something newer than the latest marker, GitHub wins; a merge or
+close on GitHub always wins. Without `gh` or access, the header says "GitHub
+status unavailable" and the markers alone drive it. The phone never calls
+GitHub: it shows what the laptop worked out.
+
+**Someone else's announcement.** It only offers: the thread shows "@x tracks
+this PR review" with **Track** and **Not now**. Your laptop does not poll a
+repository because a contact mentioned it. The one exception is a single
+look at GitHub (at most ten an hour) to see whether you are the PR's author or
+a requested reviewer; if so the thread is tracked for you without asking.
+
+**The list.** Once a thread tracks a PR, a **PR reviews** chip appears in the
+Threads view (and the phone's Threads segment), with **Waiting on me**,
+**Waiting on them** and **Done** (on the phone **On me** and **On them**)
+narrowing it.
+
+**Notifications.** When the turn becomes yours (someone requested changes on
+your PR, asked for a re-review, or GitHub says so) you get a notification that
+opens the thread. It does not tell you about your own actions.
+
+**With an older Jarvis.** An older Jarvis shows the announcement and the
+markers as ordinary two-line messages ("● Requested changes" with a line
+`jarvis-pr-state:changes-requested` under it) and acknowledges them like any
+message; it just does not draw the pill, header or chips.
+
 ### With an older Jarvis
 
 Reactions, edits, deletes, pins, thread links and typing are new kinds of
