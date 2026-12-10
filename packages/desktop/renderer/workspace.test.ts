@@ -3037,6 +3037,14 @@ describe("devtools panel", () => {
   const toggle = () => document.getElementById("workspace-toggle-devtools") as HTMLElement;
   const click = (id: string) => document.getElementById(id)?.click();
 
+  it("opens no DevTools for a debug tab, whose debugger its bridge holds", () => {
+    renderWorkspace({ tabs: [tab({ debug: true })], activeTabId: "tab-1" });
+    toggle().click();
+
+    expect(calls.some((entry) => entry.call === "setDevTools")).toBe(false);
+    expect(panel().hidden).toBe(true);
+  });
+
   it("docks to the right as a row, sized by width", () => {
     renderWorkspace({ tabs: [tab()], activeTabId: "tab-1" });
     toggle().click();

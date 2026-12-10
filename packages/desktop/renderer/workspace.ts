@@ -1042,6 +1042,9 @@ function toggleDevTools(): void {
   // Nothing to inspect: DevTools attach to a page, and with no tab open
   // there is no page.
   if (tab === undefined) return;
+  // A debug tab's debugger is held by its bridge; main refuses DevTools for
+  // it, and a panel laid out here would stay empty.
+  if (tab.debug === true) return;
 
   const open = !devToolsByTab.has(tab.id);
   if (open) devToolsByTab.add(tab.id);

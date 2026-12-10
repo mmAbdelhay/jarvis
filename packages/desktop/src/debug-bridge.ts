@@ -42,6 +42,9 @@ const ALLOWED_DOMAINS: ReadonlySet<string> = new Set([
 const METHOD_PATTERN = /^([A-Z][A-Za-z]*)\.([a-zA-Z]+)$/;
 const EVENT_BUFFER = 500;
 const MAX_WAIT_MS = 25_000;
+/** Some input never answers on a hidden page (a mouse wheel waits for a
+ *  compositor frame that never comes); a caller must not hang with it. */
+const COMMAND_TIMEOUT_MS = 30_000;
 
 export type BridgeRequest = {
   method: string;
@@ -189,14 +192,25 @@ export function createDebugBridge(deps: DebugBridgeDeps): DebugBridge {
       }
       const command = parseCommand(request.body);
       if (typeof command === "string") return { status: 400, body: { error: command } };
+      let timer: ReturnType<typeof setTimeout> | undefined;
       try {
-        const result = await entry.session.send(command.method, command.params);
+        const result = await Promise.race([
+          entry.session.send(command.method, command.params),
+          new Promise<never>((_resolve, reject) => {
+            timer = setTimeout(
+              () => reject(new Error(`${command.method} timed out`)),
+              COMMAND_TIMEOUT_MS,
+            );
+          }),
+        ]);
         return { status: 200, body: { result } };
       } catch (error) {
         return {
           status: 502,
           body: { error: error instanceof Error ? error.message : String(error) },
         };
+      } finally {
+        clearTimeout(timer);
       }
     }
 

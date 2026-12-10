@@ -160,6 +160,22 @@ describe("createDebugBridge", () => {
     });
   });
 
+  it("answers a command the page never answers with an error, not a hang", async () => {
+    vi.useFakeTimers();
+    try {
+      const { send, session } = await setup();
+      session.send = () => new Promise(() => undefined);
+      const pending = send({ method: "Input.dispatchMouseEvent", params: { type: "mouseWheel" } });
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(await pending).toEqual({
+        status: 502,
+        body: { error: "Input.dispatchMouseEvent timed out" },
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("returns the page's events after a sequence number", async () => {
     const { call, session } = await setup();
     session.emit("Page.loadEventFired", { timestamp: 1 });
