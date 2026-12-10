@@ -86,6 +86,13 @@ export default function PeopleScreen() {
   const inbox = useInbox();
   const [query, setQuery] = useState("");
   const [refreshing, setRefreshing] = useState(false);
+  // The mute list, subscribed: muting a conversation moves the Threads badge at once.
+  const [local, setLocal] = useState(chatLocal.get());
+  useEffect(() => {
+    void chatLocal.load();
+    setLocal(chatLocal.get());
+    return chatLocal.subscribe(setLocal);
+  }, []);
   const [segment, setSegment] = useState<PeopleSegment>("chats");
   // The Threads list is fetched once the segment is opened, then kept fresh by chat updates.
   useEffect(() => {
@@ -134,7 +141,7 @@ export default function PeopleScreen() {
     now,
     // The same number as the tab badge: unread replies per conversation, muted ones left out.
     threads: chatView.conversations
-      .filter((c) => !chatLocal.get().muted.includes(c.id))
+      .filter((c) => !local.muted.includes(c.id))
       .map((c) => ({ unread: c.threadUnread })),
   });
   const names = useMemo(() => {

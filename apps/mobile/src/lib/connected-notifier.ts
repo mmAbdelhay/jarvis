@@ -114,6 +114,8 @@ export function createConnectedNotifier(deps: NotifierDeps): Notifier {
   /** conv -> unread in its main chat; "conv/root" -> unread in that thread (last seen). */
   let mainUnread = new Map<string, number>();
   let threadUnread = new Map<string, number>();
+  /** conv -> its thread replies unread (from the list), to see when they grew. */
+  let beforeThreadPart = new Map<string, number>();
   let seenRequests: Set<string> | undefined;
   let seenCards: Set<string> | undefined;
   const ringing = new Map<string, { caller: string; video: boolean }>();
@@ -146,23 +148,39 @@ export function createConnectedNotifier(deps: NotifierDeps): Notifier {
   async function checkChats(): Promise<void> {
     const generation = ++listGeneration;
     await readSelf();
-    // Thread replies are told apart from the main chat when the laptop can list its threads.
-    const [r, tr] = await Promise.all([call("chat:list"), call("chat:threads")]);
+    const r = await call("chat:list");
     if (!running || generation !== listGeneration) return;
     const list = r.ok ? parseConversations(r.value) : undefined;
     if (list === undefined) return;
-    const threads = tr.ok ? parseThreads(tr.value) : undefined;
     const before = unread;
     const beforeMain = mainUnread;
     const beforeThreads = threadUnread;
+    // The thread list (a scan on the laptop) is read only when a conversation's thread replies
+    // grew, which the list already says; otherwise a main-chat message is all there can be.
+    const threadGrew =
+      before !== undefined && list.some((c) => c.threadUnread > (beforeThreadPart.get(c.id) ?? 0));
+    let threads: ReturnType<typeof parseThreads>;
+    if (threadGrew) {
+      const tr = await call("chat:threads");
+      if (!running || generation !== listGeneration) return;
+      threads = tr.ok ? parseThreads(tr.value) : undefined;
+    }
     const next = new Map<string, number>();
     const nextMain = new Map<string, number>();
-    const nextThreads = new Map<string, number>();
+    const nextThreads = new Map<string, number>(threadGrew ? [] : beforeThreads);
+    const nextPart = new Map<string, number>();
     for (const c of list) {
+      nextPart.set(c.id, c.threadUnread);
+      // A conversation with no unread thread replies has no thread baseline to keep.
+      if (c.threadUnread === 0 && !threadGrew) {
+        for (const k of [...nextThreads.keys()])
+          if (k.startsWith(`${c.id}/`)) nextThreads.delete(k);
+      }
       next.set(c.id, c.unread);
       nextMain.set(c.id, Math.max(0, c.unread - c.threadUnread));
     }
     for (const x of threads ?? []) nextThreads.set(`${x.conv}/${x.root}`, x.unread);
+    beforeThreadPart = nextPart;
     unread = next;
     mainUnread = nextMain;
     threadUnread = nextThreads;
@@ -379,6 +397,7 @@ export function createConnectedNotifier(deps: NotifierDeps): Notifier {
       unread = undefined;
       mainUnread = new Map();
       threadUnread = new Map();
+      beforeThreadPart = new Map();
       seenRequests = undefined;
       seenCards = undefined;
     },

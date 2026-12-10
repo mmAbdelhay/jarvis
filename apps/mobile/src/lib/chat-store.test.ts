@@ -135,7 +135,8 @@ describe("createChatStore", () => {
     await answer(socket, "files:list", [OFFER]);
     expect(store.get().messages.map((m) => m.text)).toEqual(["hi"]);
     expect(store.get().transfers.map((x) => x.name)).toEqual(["notes.txt"]);
-    expect(reqs(socket, "chat:markRead")[0]?.a).toEqual([{ conv: CONV }]);
+    // Main chat only: thread replies keep their own marks (an unscoped call reads them too).
+    expect(reqs(socket, "chat:markRead")[0]?.a).toEqual([{ conv: CONV, scope: "main" }]);
     await answer(socket, "chat:markRead", null);
     expect(store.get().conversations[0]?.unread).toBe(0);
   });

@@ -181,6 +181,18 @@ describe("connected notifier: messages", () => {
     });
   });
 
+  it("reads the thread list only when thread replies grew, not for a main-chat message", async () => {
+    const t = setup();
+    t.notifier.start();
+    await flush();
+    const before = t.rpc.calls.filter((c) => c.channel === "chat:threads").length;
+    t.setConversations([conv(C1, 1, "alice", "plain")]);
+    t.rpc.pushTo("chat:update", {});
+    await flush();
+    expect(t.shown).toHaveLength(1);
+    expect(t.rpc.calls.filter((c) => c.channel === "chat:threads").length).toBe(before);
+  });
+
   it("a thread reply is silent only while that thread is on screen", async () => {
     const t = setup({ viewing: C1, viewingThread: ROOT });
     t.notifier.start();

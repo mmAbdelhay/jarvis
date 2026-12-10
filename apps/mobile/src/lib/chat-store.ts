@@ -616,7 +616,7 @@ export function createChatStore(deps: { client: RpcClient; appState?: AppStateLi
     // that thread is opened. `unread` keeps the thread part.
     const open = state.conversations.find((c) => c.id === conv);
     if (open !== undefined && open.unread - open.threadUnread > 0) {
-      const read = await call("chat:markRead", [{ conv }]);
+      const read = await call("chat:markRead", [{ conv, scope: "main" }]);
       if (read.ok && attached && gen === generation) {
         setState({
           conversations: state.conversations.map((c) =>
