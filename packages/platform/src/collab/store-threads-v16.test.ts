@@ -137,4 +137,51 @@ describe("thread read state (schema v16)", () => {
     expect(s.threadReads(CONV)).toEqual({});
     s.close();
   });
+
+  it("replies that arrive before their first message start at the mark they were read under", () => {
+    const s = createSqliteCollabStore(path);
+    s.putConversation(conv());
+    s.putChatMessage(msg({ id: R1, at: 11, thread: ROOT })); // seq 1, root unknown: main feed
+    s.setReadSeq(CONV, 1);
+    s.putChatMessage(msg({ id: R2, at: 12, thread: ROOT })); // seq 2, unread
+    s.putChatMessage(msg()); // the root arrives, seq 3
+    expect(s.threadReads(CONV)[ROOT]).toBe(1);
+    expect(s.unreadThreadMessages(CONV, "alice").map((m) => m.id)).toEqual([R2]);
+    s.close();
+  });
+
+  it("repairs a v16 database that lost thread_reads, keeping the messages", () => {
+    const first = createSqliteCollabStore(path);
+    first.putConversation(conv());
+    first.putChatMessage(msg());
+    first.setThreadReadSeq(CONV, ROOT, 1);
+    first.close();
+    const raw = new DatabaseSync(path);
+    raw.exec("DROP TABLE thread_reads");
+    raw.close();
+    const s = createSqliteCollabStore(path);
+    expect(s.threadReads(CONV)).toEqual({});
+    s.setThreadReadSeq(CONV, ROOT, 1);
+    expect(s.threadReads(CONV)).toEqual({ [ROOT]: 1 });
+    expect(s.chatMessage(CONV, ROOT)?.text).toBe("root");
+    s.close();
+  });
+
+  it("leaves a database from a newer build untouched", () => {
+    const first = createSqliteCollabStore(path);
+    first.putConversation(conv());
+    first.putChatMessage(msg());
+    first.close();
+    const raw = new DatabaseSync(path);
+    raw.exec("DROP TABLE thread_reads; PRAGMA user_version = 17;");
+    raw.close();
+    const s = createSqliteCollabStore(path);
+    s.close();
+    const check = new DatabaseSync(path);
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 17 });
+    expect(
+      check.prepare("SELECT name FROM sqlite_master WHERE name = 'thread_reads'").get(),
+    ).toBeUndefined();
+    check.close();
+  });
 });

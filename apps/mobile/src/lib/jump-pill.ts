@@ -16,3 +16,19 @@ export function jumpPill(input: {
   if (input.unseen > 0) return { kind: "new", count: input.unseen };
   return input.offset > Math.max(input.viewport, FAR_FROM_BOTTOM) ? { kind: "latest" } : undefined;
 }
+
+/** How many messages from others arrived in this feed since the reader left the bottom: the
+ *  same rule as the laptop's (own and deleted messages do not count, and the main chat leaves
+ *  thread replies out; a thread counts its own replies). */
+export function newSince(
+  messages: readonly { id: string; mine: boolean; deleted?: true; thread?: string }[],
+  seen: ReadonlySet<string>,
+  thread?: string,
+): number {
+  let n = 0;
+  for (const m of messages) {
+    if (m.mine || m.deleted === true || seen.has(m.id)) continue;
+    if (thread === undefined ? m.thread === undefined : m.thread === thread) n++;
+  }
+  return n;
+}

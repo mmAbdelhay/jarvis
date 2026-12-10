@@ -8295,9 +8295,11 @@ body.page-fullscreen .statusbar { display: none; }
 .chat-rec-preview { inline-size: 160px; block-size: 90px; border-radius: 8px; background: var(--terminal-ground); object-fit: cover; }
 
 /* Popovers. */
-.chat-pop-host { position: absolute; inset-block-end: calc(100% + 8px); inset-inline-start: 0; z-index: 5; }
+.chat-pop-host { position: absolute; inset-block-end: calc(100% + 8px); inset-inline: 0; z-index: 5; pointer-events: none; }
+.chat-pop-host > * { pointer-events: auto; }
 .chat-pop { background: var(--surface-alt); border-radius: var(--r-panel); box-shadow: var(--chat-pop-shadow); padding: 10px; }
-.chat-emoji, .chat-gifpop { inline-size: 350px; max-inline-size: calc(100vw - 48px); }
+/* Capped by the composer they hang from (its own pixels, so chat zoom cannot push them out). */
+.chat-emoji, .chat-gifpop { inline-size: 350px; max-inline-size: 100%; }
 .chat-pop-search { box-sizing: border-box; inline-size: 100%; block-size: 34px; padding: 0 10px; border-radius: 9px; border: 0; background: var(--surface); box-shadow: inset 0 0 0 1px var(--border); color: var(--text); font: inherit; font-size: 12.5px; color-scheme: dark; }
 .chat-pop-search:focus { outline: none; box-shadow: inset 0 0 0 1px var(--accent-dim); }
 .chat-pop-tabs { display: flex; gap: 4px; margin: 8px 0; flex-wrap: wrap; }
@@ -8316,8 +8318,8 @@ body.page-fullscreen .statusbar { display: none; }
 .chat-gif-cell { block-size: 78px; border-radius: 8px; border: 0; padding: 0; overflow: hidden; background: linear-gradient(135deg, var(--chat-gif-a), var(--chat-gif-b)); cursor: pointer; }
 .chat-gif-cell img { inline-size: 100%; block-size: 100%; object-fit: cover; display: block; }
 .chat-gif-cell:focus-visible { outline: 2px solid var(--accent); }
-.chat-mentionpop { inline-size: 300px; padding: 6px; }
-.chat-slashpop { inline-size: 380px; padding: 6px; }
+.chat-mentionpop { inline-size: 300px; max-inline-size: 100%; padding: 6px; }
+.chat-slashpop { inline-size: 380px; max-inline-size: 100%; padding: 6px; }
 .chat-laterpop { inline-size: 230px; padding: 6px; display: flex; flex-direction: column; gap: 6px; }
 .chat-pop-host:has(.chat-laterpop) { inset-inline-start: auto; inset-inline-end: 0; }
 .chat-mrow { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 9px; cursor: pointer; font-size: 13px; }
@@ -8461,7 +8463,7 @@ body:not(.platform-darwin) ::-webkit-scrollbar-thumb:hover { background-color: v
 .chat-col { max-inline-size: max(65%, 280px); }
 
 /* The date and time picker (date-time-picker.ts): Send later, and the status dialog. */
-.dtp { display: flex; flex-direction: column; gap: 10px; min-inline-size: 280px; }
+.dtp { display: flex; flex-direction: column; gap: 10px; min-inline-size: min(280px, 100%); max-inline-size: 100%; }
 .dtp-quick { display: flex; flex-wrap: wrap; gap: 6px; }
 .dtp-qp { block-size: 28px; padding: 0 10px; border-radius: 14px; border: 0; background: var(--surface); box-shadow: inset 0 0 0 1px var(--border); color: var(--text-secondary); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
 .dtp-qp:hover, .dtp-qp:focus-visible { background: var(--selected); color: var(--text); outline: none; }
@@ -9683,6 +9685,7 @@ body:not(.platform-darwin) ::-webkit-scrollbar-thumb:hover { background-color: v
 .chat-main > .chat-feed, .chat-main > .chat-comp, .chat-main > .chat-typing, .chat-main > .chat-scheduled, .chat-main > .people-pop-host, .chat-main > .chat-side, .chat-float-box { zoom: var(--chat-scale); }
 .chat-side { inline-size: calc(var(--chat-side-w, 380px) / var(--chat-scale)); }
 .chat-float-box { max-block-size: calc((100% - 16px) / var(--chat-scale)); }
+.chat-float-box.is-unzoomed { zoom: 1; max-block-size: calc(100% - 16px); }
 .chat-main[data-wide="on"] { --measure: none; }
 .chat-main[data-wide="on"] .chat-col { max-inline-size: 100%; }
 .chat-zoom-btn { inline-size: 32px; block-size: 32px; border-radius: var(--r-control); border: 0; background: var(--surface-alt); color: var(--text-secondary); display: inline-flex; align-items: center; justify-content: center; flex: none; cursor: pointer; font: inherit; font-weight: 800; font-size: 12.5px; }

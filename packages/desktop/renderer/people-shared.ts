@@ -38,6 +38,7 @@ export type PeopleApi = Pick<
   | "chatMessages"
   | "chatSend"
   | "chatMarkRead"
+  | "chatMarkThreadsRead"
   | "chatMarkThreadRead"
   | "chatThreads"
   | "chatCreateGroup"

@@ -2736,9 +2736,18 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   // paired phones when push is on. Status rules: Do not disturb shows nothing, Busy shows
   // without sound or push, calls are rung by the call service.
   const soundsOn = (): boolean => config.collab?.notificationSounds !== false;
-  const sendPushes = (body: string, kind?: "call" | "chat"): void => {
+  const sendPushes = (
+    body: string,
+    kind?: "call" | "chat",
+    chat?: { conv?: string; thread?: string },
+  ): void => {
     if (!remoteAccess.pushSettings().enabled) return;
+    // A chat push also names its conversation and thread (opaque ids, no text): a tap opens it.
     const data: Record<string, string> = kind === undefined ? {} : { kind };
+    if (kind === "chat" && chat?.conv !== undefined) {
+      data["conv"] = chat.conv;
+      if (chat.thread !== undefined) data["thread"] = chat.thread;
+    }
     remoteAccess.sendPush(
       remoteAccess.pushTargets().map((target) => ({
         to: target.token,
@@ -2758,7 +2767,10 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     broadcast.local("collab:alert", { ...alert, sound: policy.sound });
     if (policy.push && pushBody !== undefined) {
       // A chat push says so: the phone's "Sound for chat messages" switch looks at the kind.
-      sendPushes(pushBody, pushKindOf(alert.kind));
+      sendPushes(pushBody, pushKindOf(alert.kind), {
+        ...(alert.conv === undefined ? {} : { conv: alert.conv }),
+        ...(alert.thread === undefined ? {} : { thread: alert.thread }),
+      });
     }
   };
   // `pushBody` defaults to the desktop text; the approval notice passes one without the action.

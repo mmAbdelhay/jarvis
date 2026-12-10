@@ -102,9 +102,8 @@ export function createThreadsView(ctx: Ctx): PeopleThreads {
     markAll.type = "button";
     markAll.disabled = unread.length === 0;
     markAll.addEventListener("click", () => {
-      void Promise.all(
-        unread.map((t) => ctx.api.chatMarkThreadRead({ conv: t.conv, root: t.root })),
-      ).then(
+      // One call, so one refresh (not one per thread).
+      void ctx.api.chatMarkThreadsRead({}).then(
         () => refresh(),
         () => refresh(),
       );

@@ -158,7 +158,7 @@ export function mountPeopleView(
         const mainUnread = summary.unread - (summary.threadUnread ?? 0);
         if (mainUnread > 0 && visible() && s.holdRead !== summary.id) {
           summary.unread = summary.threadUnread ?? 0;
-          await api.chatMarkRead({ conv: summary.id });
+          await api.chatMarkRead({ conv: summary.id, scope: "main" });
         }
       } catch {
         // A stale thread beats a blank one.

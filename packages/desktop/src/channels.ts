@@ -501,6 +501,7 @@ export const INVOKE_CHANNELS = {
   chatSend: "chat:send",
   chatSendToAgent: "chat:sendToAgent",
   chatMarkRead: "chat:markRead",
+  chatMarkThreadsRead: "chat:markThreadsRead",
   chatThreads: "chat:threads",
   chatMarkThreadRead: "chat:markThreadRead",
   chatCreateGroup: "chat:createGroup",

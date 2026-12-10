@@ -37,7 +37,7 @@ import { Icon } from "@/components/Icon";
 import { agentAsk, agentMentions, askMyAgentText } from "@/lib/chat-agent";
 import { chatLocal } from "@/lib/chat-local-file";
 import { useTimeFormat } from "@/lib/use-time-format";
-import { FAR_FROM_BOTTOM, jumpPill } from "@/lib/jump-pill";
+import { FAR_FROM_BOTTOM, jumpPill, newSince } from "@/lib/jump-pill";
 import { gifLine } from "@/lib/chat-markup";
 import { createMediaCache, nativeMediaFiles } from "@/lib/chat-media";
 import {
@@ -116,7 +116,7 @@ export function Conversation(
   const scroll = useRef<FlatList<ChatRow>>(null);
   const [away, setAway] = useState(false);
   const [gap, setGap] = useState({ offset: 0, viewport: 0 });
-  const seenAtLeave = useRef(0);
+  const seenAtLeave = useRef<ReadonlySet<string>>(new Set());
   const [toast, setToast] = useState<string | undefined>();
 
   useEffect(() => {
@@ -233,21 +233,28 @@ export function Conversation(
     }
     if (near !== nearEnd.current) {
       nearEnd.current = near;
-      if (!near) seenAtLeave.current = view.messages.length;
+      if (!near) seenAtLeave.current = new Set(view.messages.map((m) => m.id));
       setAway(!near);
     }
   };
+  useEffect(() => {
+    if (props.thread !== undefined) void store.loadThreads();
+  }, [store, props.thread]);
   // Opening a thread reads it (and only it): its unread dot and count clear here.
+  // A group thread I am not in is not in the list but its root still says it has unread replies.
   const threadUnreadHere =
     conv === undefined || props.thread === undefined
       ? 0
-      : (view.threads.find((x) => x.conv === conv && x.root === props.thread)?.unread ?? 0);
+      : Math.max(
+          view.threads.find((x) => x.conv === conv && x.root === props.thread)?.unread ?? 0,
+          view.messages.find((x) => x.id === props.thread)?.threadUnread ?? 0,
+        );
   useEffect(() => {
     if (conv !== undefined && props.thread !== undefined && threadUnreadHere > 0) {
       void store.markThreadRead(conv, props.thread);
     }
   }, [store, conv, props.thread, threadUnreadHere]);
-  const unseen = Math.max(0, view.messages.length - seenAtLeave.current);
+  const unseen = newSince(view.messages, seenAtLeave.current, props.thread);
   const pill = jumpPill({ offset: gap.offset, viewport: gap.viewport, unseen, nearEnd: !away });
   const onScrollFail = (info: { index: number; averageItemLength: number }) => {
     scroll.current?.scrollToOffset({

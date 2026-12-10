@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { jumpPill } from "./jump-pill";
+import { jumpPill, newSince } from "./jump-pill";
 
 describe("jumpPill", () => {
   it("shows nothing near the newest message", () => {
@@ -19,5 +19,20 @@ describe("jumpPill", () => {
     expect(jumpPill({ offset: 350, viewport: 200, unseen: 0, nearEnd: false })).toEqual({
       kind: "latest",
     });
+  });
+});
+
+describe("newSince", () => {
+  const m = (id: string, over: Record<string, unknown> = {}) => ({ id, mine: false, ...over });
+  it("counts others' main-feed messages that are not seen", () => {
+    const msgs = [
+      m("a"),
+      m("b"),
+      m("c", { mine: true }),
+      m("d", { deleted: true }),
+      m("e", { thread: "a" }),
+    ];
+    expect(newSince(msgs, new Set(["a"]))).toBe(1);
+    expect(newSince(msgs, new Set(), "a")).toBe(1);
   });
 });

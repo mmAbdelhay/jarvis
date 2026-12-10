@@ -2149,8 +2149,20 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
         (await deps.chatGifs?.setKey(trimmed === "" ? null : trimmed).catch(() => false)) ?? false;
       return { ok, configured: deps.chatGifs?.configured() ?? false };
     },
-    "chat:markRead": async ([input]) =>
-      deps.peopleChat.markRead({ conv: collabString(input, "conv") }),
+    "chat:markRead": async ([input]) => {
+      const scope = (input as Record<string, unknown> | undefined)?.["scope"];
+      if (scope !== undefined && scope !== "main") throw new Error("scope must be main");
+      return deps.peopleChat.markRead({
+        conv: collabString(input, "conv"),
+        ...(scope === "main" ? { scope: "main" as const } : {}),
+      });
+    },
+    "chat:markThreadsRead": async ([input]) => {
+      const conv = (input as Record<string, unknown> | undefined)?.["conv"];
+      return deps.peopleChat.markThreadsRead(
+        conv === undefined ? {} : { conv: collabString(input, "conv") },
+      );
+    },
     "chat:markThreadRead": async ([input]) =>
       deps.peopleChat.markThreadRead({
         conv: collabString(input, "conv"),

@@ -68,6 +68,7 @@ function build(over: Record<string, unknown> = {}) {
     chatMarkRead: vi.fn(async () => undefined),
     chatThreads: vi.fn(async () => []),
     chatMarkThreadRead: vi.fn(async () => undefined),
+    chatMarkThreadsRead: vi.fn(async () => undefined),
     chatCreateGroup: vi.fn(async () => ({ conv: "g1" })),
     chatReact: vi.fn(async () => undefined),
     chatEdit: vi.fn(async () => undefined),
@@ -234,7 +235,7 @@ describe("people view", () => {
     rowFor(root, "Bob Test").click();
     await flush();
     expect(api.chatMessages).toHaveBeenCalledWith({ conv: "d1" });
-    expect(api.chatMarkRead).toHaveBeenCalledWith({ conv: "d1" });
+    expect(api.chatMarkRead).toHaveBeenCalledWith({ conv: "d1", scope: "main" });
     expect(root.querySelector(".people-msg")?.textContent).toBe("hi");
   });
 
@@ -294,7 +295,7 @@ describe("people view", () => {
     expect(api.chatMarkRead).not.toHaveBeenCalled();
     modal.hide();
     await flush();
-    expect(api.chatMarkRead).toHaveBeenCalledWith({ conv: "d1" });
+    expect(api.chatMarkRead).toHaveBeenCalledWith({ conv: "d1", scope: "main" });
   });
 
   it("marks the open thread read when the window becomes visible again", async () => {
@@ -310,7 +311,7 @@ describe("people view", () => {
       Object.defineProperty(document, "hidden", { value: false, configurable: true });
       document.dispatchEvent(new Event("visibilitychange"));
       await flush();
-      expect(api.chatMarkRead).toHaveBeenCalledWith({ conv: "d1" });
+      expect(api.chatMarkRead).toHaveBeenCalledWith({ conv: "d1", scope: "main" });
     } finally {
       Object.defineProperty(document, "hidden", { value: false, configurable: true });
     }
@@ -2383,8 +2384,8 @@ describe("people view: per-thread unread and the Threads view", () => {
     expect(cards().map((c) => c.dataset["root"])).toEqual(["t1"]);
     byLabel(root, "Mark all read").click();
     await flush();
-    expect(api.chatMarkThreadRead).toHaveBeenCalledTimes(1);
-    expect(api.chatMarkThreadRead).toHaveBeenCalledWith({ conv: "d1", root: "t1" });
+    expect(api.chatMarkThreadsRead).toHaveBeenCalledTimes(1);
+    expect(api.chatMarkThreadsRead).toHaveBeenCalledWith({});
     // The conversation behind the view is not "in sight": nothing is marked read.
     expect(api.chatMarkRead).not.toHaveBeenCalled();
   });
@@ -2549,6 +2550,30 @@ describe("people view: jump to latest and chat zoom", () => {
       percent: 150,
       wide: true,
     });
+  });
+
+  it("the Aa popover is not zoomed and stays put; a menu anchored in the chat closes instead", async () => {
+    const { root } = await open();
+    byLabel(root, "Chat zoom").click();
+    const box = root.querySelector<HTMLElement>(".chat-float-box") as HTMLElement;
+    expect(box.classList.contains("is-unzoomed")).toBe(true);
+    const placed = [box.style.top, box.style.right];
+    root.querySelectorAll<HTMLButtonElement>(".chat-zoom-step")[4]?.click();
+    expect(root.querySelector(".chat-zoom")).not.toBeNull();
+    expect([box.style.top, box.style.right]).toEqual(placed);
+  });
+
+  it("opening a group thread I am not in still reads it, so a later mention starts from here", async () => {
+    const { root, api } = await open({
+      chatList: vi.fn(async () => [conv("d1", ["me", "bob"], { unread: 0, threadUnread: 0 })]),
+      chatMessages: vi.fn(async () => [
+        msg("t1", { replies: 1 }),
+        msg("rr", { thread: "t1", at: NOW + 1, unread: true }),
+      ]),
+    });
+    (root.querySelector(".chat-thread-sum") as HTMLButtonElement).click();
+    await flush();
+    expect(api.chatMarkThreadRead).toHaveBeenCalledWith({ conv: "d1", root: "t1" });
   });
 
   it("the zoom shortcuts act only inside People and step 100 -> 110 -> 100", async () => {

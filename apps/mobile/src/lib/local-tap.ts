@@ -9,10 +9,13 @@ export function planLocalTap(data: unknown): { route: string } | undefined {
   const d = data as Record<string, unknown>;
   if (d.local !== true) return undefined;
   switch (d.kind) {
-    case "chat":
-      return {
-        route: typeof d.conv === "string" && ID.test(d.conv) ? `/chat?conv=${d.conv}` : "/",
-      };
+    case "chat": {
+      if (typeof d.conv !== "string" || !ID.test(d.conv)) return { route: "/" };
+      if (typeof d.thread === "string" && ID.test(d.thread)) {
+        return { route: `/thread?conv=${d.conv}&root=${d.thread}` };
+      }
+      return { route: `/chat?conv=${d.conv}` };
+    }
     case "inbox":
       return { route: "/inbox" };
     case "call":

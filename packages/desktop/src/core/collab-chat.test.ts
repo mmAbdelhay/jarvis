@@ -1025,7 +1025,7 @@ describe("collab-chat: per-thread read state and the Threads list", () => {
     const { a, b, conv, id } = await dm();
     const r = await reply(a, b, conv, id);
     expect(b.chat.list()[0]).toMatchObject({ unread: 2, threadUnread: 1 });
-    b.chat.markRead({ conv });
+    b.chat.markRead({ conv, scope: "main" });
     expect(b.chat.list()[0]).toMatchObject({ unread: 1, threadUnread: 1 });
     const view = b.chat.messages({ conv });
     expect(view.find((m) => m.id === id)).toMatchObject({ replies: 1, threadUnread: 1 });
@@ -1038,6 +1038,49 @@ describe("collab-chat: per-thread read state and the Threads list", () => {
     expect(a.chat.messages({ conv }).find((m) => m.id === r.id)).toMatchObject({ read: ["bob"] });
     await reply(a, b, conv, id, "again");
     expect(b.chat.list()[0]).toMatchObject({ unread: 1, threadUnread: 1 });
+  });
+
+  it("read receipts stay inside their scope: the main chat's does not read a thread reply", async () => {
+    const { a, b, conv, id } = await dm();
+    const r = await reply(a, b, conv, id);
+    clock.t += 1000;
+    const m2 = await a.chat.send({ conv, text: "main again" });
+    await flush(a, [b]);
+    // Bob reads the main chat only.
+    b.chat.markRead({ conv, scope: "main" });
+    await flush(b, [a]);
+    const view = a.chat.messages({ conv });
+    expect(view.find((m) => m.id === m2.id)?.read).toEqual(["bob"]);
+    expect(view.find((m) => m.id === r.id)?.read).toEqual([]);
+    // Then he opens the thread.
+    b.chat.markThreadRead({ conv, root: id });
+    await flush(b, [a]);
+    expect(a.chat.messages({ conv }).find((m) => m.id === r.id)?.read).toEqual(["bob"]);
+  });
+
+  it("an older client's markRead (no scope) reads the conversation's threads too", async () => {
+    const { a, b, conv, id } = await dm();
+    await reply(a, b, conv, id);
+    b.chat.markRead({ conv });
+    expect(b.chat.list()[0]).toMatchObject({ unread: 0, threadUnread: 0 });
+  });
+
+  it("markThreadsRead reads every thread, of one conversation or all", async () => {
+    const { a, b, conv, id } = await dm();
+    await reply(a, b, conv, id);
+    b.chat.markRead({ conv, scope: "main" });
+    expect(b.chat.list()[0]?.threadUnread).toBe(1);
+    b.chat.markThreadsRead({});
+    expect(b.chat.list()[0]).toMatchObject({ unread: 0, threadUnread: 0 });
+    expect(() => b.chat.markThreadsRead({ conv: "nope" })).toThrow();
+  });
+
+  it("markThreadRead given a reply's id reads that reply's thread", async () => {
+    const { a, b, conv, id } = await dm();
+    const r = await reply(a, b, conv, id);
+    b.chat.markThreadRead({ conv, root: r.id });
+    expect(b.chat.list()[0]?.threadUnread).toBe(0);
+    expect(b.store.threadReads(conv)[r.id]).toBeUndefined();
   });
 
   it("a reply from me marks my side of the thread read", async () => {

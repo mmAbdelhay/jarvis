@@ -2045,6 +2045,7 @@ describe("dispatch table: collab", () => {
       messages: vi.fn(() => []),
       send: vi.fn(async () => ({ conv: "c", id: "i" })),
       markRead: vi.fn(),
+      markThreadsRead: vi.fn(),
       markThreadRead: vi.fn(),
       threads: vi.fn(() => []),
       createGroup: vi.fn(async () => ({ conv: "g" })),
@@ -2156,6 +2157,14 @@ describe("dispatch table: collab", () => {
       }
       await call(table, "chat:markRead", { conv: "c" });
       expect(c.markRead).toHaveBeenCalledWith({ conv: "c" });
+      // The split is opt-in: only a client that says "main" leaves threads alone.
+      await call(table, "chat:markRead", { conv: "c", scope: "main" });
+      expect(c.markRead).toHaveBeenLastCalledWith({ conv: "c", scope: "main" });
+      await expect(call(table, "chat:markRead", { conv: "c", scope: "x" })).rejects.toThrow();
+      await call(table, "chat:markThreadsRead", {});
+      expect(c.markThreadsRead).toHaveBeenLastCalledWith({});
+      await call(table, "chat:markThreadsRead", { conv: "c" });
+      expect(c.markThreadsRead).toHaveBeenLastCalledWith({ conv: "c" });
       await expect(call(table, "chat:markRead", {})).rejects.toThrow();
       await call(table, "chat:messages", { conv: "c", thread: "t" });
       expect(c.messages).toHaveBeenLastCalledWith({ conv: "c", thread: "t" });

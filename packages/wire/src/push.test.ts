@@ -190,8 +190,19 @@ function validRegistration(overrides: Record<string, unknown> = {}): Record<stri
 }
 
 describe("chat push data", () => {
-  it("accepts the chat kind and keeps nothing else", () => {
-    expect(parsePushData({ kind: "chat", conv: "x" })).toEqual({ kind: "chat" });
+  it("accepts the chat kind with its conversation and thread, and nothing else", () => {
+    expect(parsePushData({ kind: "chat", conv: "x", thread: "t", body: "hi" })).toEqual({
+      kind: "chat",
+      conv: "x",
+      thread: "t",
+    });
+    expect(parsePushData({ kind: "chat" })).toEqual({ kind: "chat" });
+  });
+
+  it("drops a bad id, a thread without a conversation, and ids on other kinds", () => {
+    expect(parsePushData({ kind: "chat", conv: "../x", thread: "t" })).toEqual({ kind: "chat" });
+    expect(parsePushData({ kind: "chat", thread: "t" })).toEqual({ kind: "chat" });
+    expect(parsePushData({ kind: "call", conv: "x" })).toEqual({ kind: "call" });
   });
 });
 

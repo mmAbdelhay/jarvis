@@ -395,6 +395,7 @@ function stubJarvis(overrides: Partial<RendererApi>): RendererApi {
     chatMarkRead: vi.fn(async () => {}),
     chatThreads: vi.fn(async () => []),
     chatMarkThreadRead: vi.fn(async () => {}),
+    chatMarkThreadsRead: vi.fn(async () => {}),
     chatCreateGroup: vi.fn(async () => ({ conv: "g" })),
     chatReact: vi.fn(async () => {}),
     chatEdit: vi.fn(async () => {}),

@@ -1593,7 +1593,8 @@ export type RendererApi = {
     uploadId: string;
     voice?: boolean;
   }): Promise<{ xfers: string[] }>;
-  chatMarkRead(input: { conv: string }): Promise<void>;
+  chatMarkRead(input: { conv: string; scope?: "main" }): Promise<void>;
+  chatMarkThreadsRead(input: { conv?: string }): Promise<void>;
   chatCreateGroup(input: { members: string[]; title?: string }): Promise<{ conv: string }>;
   /** The host's native picker for a file to send: an opaque, single-use handle (never a path)
    *  and the file's name, or null when cancelled. */

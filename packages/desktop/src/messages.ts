@@ -3138,9 +3138,10 @@ export const MESSAGES = {
       chatZoomShort: "Aa",
       chatZoomPercent: (n: number): string => `${n}%`,
       chatZoomWide: ar ? "استخدام العرض الكامل" : "Use the full width",
-      chatZoomHint: ar
-        ? "⌘+ / ⌘− / ⌘0 أثناء تركيز المحادثة. يتغير حجم المحادثة فقط."
-        : "⌘+ / ⌘− / ⌘0 while the chat has focus. Only the chat changes size.",
+      chatZoomHint: (mod: string): string =>
+        ar
+          ? `${mod}+ / ${mod}− / ${mod}0 أثناء تركيز المحادثة. يتغير حجم المحادثة فقط.`
+          : `${mod}+ / ${mod}− / ${mod}0 while the chat has focus. Only the chat changes size.`,
       threadsTitle: ar ? "السلاسل" : "Threads",
       threadsHint: ar ? "كل السلاسل التي تشارك فيها" : "Every thread you are in",
       threadsAll: ar ? "الكل" : "All",

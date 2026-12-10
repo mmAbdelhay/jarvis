@@ -599,6 +599,9 @@ function guardCallHistoryColumns(db: DatabaseSync): void {
 const MAIN_FEED = `(m.thread IS NULL OR NOT EXISTS (
   SELECT 1 FROM messages r WHERE r.conv = m.conv AND r.id = m.thread))`;
 
+/** Schema v16 (per-thread read marks). Going back to a v15 build and forward again keeps the
+ *  marks, but replies read under the v15 build (which moved only the main mark) show as unread
+ *  again, since a v15 build never writes `thread_reads`. */
 function migrate(db: DatabaseSync): void {
   const row = db.prepare("PRAGMA user_version").get() as { user_version: number } | undefined;
   const version = row?.user_version ?? 0;
@@ -1275,6 +1278,13 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
             `INSERT INTO messages (conv, id, sender, at, text, sig, receivedAt, seq, thread)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           ).run(m.conv, m.id, m.sender, m.at, m.text, m.sig, m.receivedAt, seq, m.thread ?? null);
+          // Replies that arrived before their first message counted under the main mark; now
+          // they are a thread, which starts at the mark they were read under (not at 0).
+          db.prepare(
+            `INSERT OR IGNORE INTO thread_reads (conv, root, readSeq)
+             SELECT ?, ?, c.readSeq FROM conversations c
+              WHERE c.id = ? AND EXISTS (SELECT 1 FROM messages r WHERE r.conv = ? AND r.thread = ?)`,
+          ).run(m.conv, m.id, m.conv, m.conv, m.id);
           // A running count keeps the cap O(log n) per insert: only the oldest one goes.
           db.prepare("UPDATE conversations SET msgCount = msgCount + 1 WHERE id = ?").run(m.conv);
           const n = db.prepare("SELECT msgCount FROM conversations WHERE id = ?").get(m.conv) as

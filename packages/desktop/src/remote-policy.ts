@@ -409,6 +409,7 @@ export const CHANNEL_POLICY = {
   // the owner still approves it under their own role rules).
   "chat:sendToAgent": "remote",
   "chat:markRead": "remote",
+  "chat:markThreadsRead": "remote",
   // The Threads list and reading one thread: the phone has the same segment.
   "chat:threads": "remote",
   "chat:markThreadRead": "remote",
@@ -773,6 +774,7 @@ export const REMOTE_EFFECT = {
   "chat:sendToAgent": "mutate",
   "chat:offlineCall": "mutate",
   "chat:markRead": "mutate",
+  "chat:markThreadsRead": "mutate",
   "chat:threads": "read",
   "chat:markThreadRead": "mutate",
   "files:accept": "mutate",

@@ -45,6 +45,18 @@ describe("planNavigation (rule 8)", () => {
     expect(planNavigation({ kind: "chat" }, new Set())).toEqual({ route: "/people" });
   });
 
+  test("kind: chat with a conversation opens it, with a thread opens the thread", () => {
+    expect(planNavigation({ kind: "chat", conv: "c1" }, new Set())).toEqual({
+      route: "/chat?conv=c1",
+    });
+    expect(planNavigation({ kind: "chat", conv: "c1", thread: "r1" }, new Set())).toEqual({
+      route: "/thread?conv=c1&root=r1",
+    });
+    expect(planNavigation({ kind: "chat", conv: "../x", thread: "r1" }, new Set())).toEqual({
+      route: "/people",
+    });
+  });
+
   test("kind: command-finished -> dashboard", () => {
     const plan = planNavigation({ kind: "command-finished" }, new Set(["s1"]));
     expect(plan).toEqual({ route: undefined, reason: "dashboard" });

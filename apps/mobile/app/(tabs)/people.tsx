@@ -5,7 +5,7 @@
 
 import { useTimeFormat } from "@/lib/use-time-format";
 import { useFocusEffect, useRouter } from "expo-router";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AppState,
   RefreshControl,
@@ -22,6 +22,7 @@ import { SegmentTabs } from "@/components/SegmentTabs";
 import { Icon } from "@/components/Icon";
 import { StatusSheet } from "@/components/StatusSheet";
 import { END_KEY } from "@/lib/call-store";
+import { chatLocal } from "@/lib/chat-local-file";
 import { type ChatState, createChatStore } from "@/lib/chat-store";
 import { compactWhen, hhmm } from "@/lib/collab-ui";
 import { type CollabState, createCollabStore } from "@/lib/collab-store";
@@ -86,6 +87,10 @@ export default function PeopleScreen() {
   const [query, setQuery] = useState("");
   const [refreshing, setRefreshing] = useState(false);
   const [segment, setSegment] = useState<PeopleSegment>("chats");
+  // The Threads list is fetched once the segment is opened, then kept fresh by chat updates.
+  useEffect(() => {
+    if (segment === "threads") void chat.loadThreads();
+  }, [segment, chat]);
   const [statusOpen, setStatusOpen] = useState(false);
   const status = useStatus();
 
@@ -127,7 +132,10 @@ export default function PeopleScreen() {
     history: inbox.history,
     dismissed: inbox.dismissed,
     now,
-    threads: chatView.threads,
+    // The same number as the tab badge: unread replies per conversation, muted ones left out.
+    threads: chatView.conversations
+      .filter((c) => !chatLocal.get().muted.includes(c.id))
+      .map((c) => ({ unread: c.threadUnread })),
   });
   const names = useMemo(() => {
     const out: Record<string, string | undefined> = {};

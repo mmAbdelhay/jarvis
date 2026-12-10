@@ -190,7 +190,11 @@ export type ChatService = {
     thread?: string;
   }): Promise<{ conv: string; id: string }>;
   /** Marks the main feed read; replies in threads stay unread until `markThreadRead`. */
-  markRead(input: { conv: string }): void;
+  /** Reads the conversation. `scope: "main"` reads the main chat only (threads keep their own
+   *  marks); without it, as an older phone expects, the threads of the conversation are read too. */
+  markRead(input: { conv: string; scope?: "main" }): void;
+  /** Reads every unread thread at once (one push). */
+  markThreadsRead(input: { conv?: string }): void;
   /** Marks one thread's replies read (opening the thread does this). */
   markThreadRead(input: { conv: string; root: string }): void;
   /** The threads I am in, newest activity first, across every conversation (or one). */
@@ -789,7 +793,20 @@ export function createChatService(deps: ChatDeps): ChatService {
   /** Who has our message `m`, and who has read it (a read receipt covers everything we sent up
    *  to it, in our own order of sending: our local `seq`). */
   function receiptView(conv: string, rows: ChatMessageRow[]) {
+    const byId = new Map(rows.map((r) => [r.id, r]));
     const seqOf = new Map(rows.map((r) => [r.id, r.seq]));
+    // The main chat and each thread have their own read mark, so a receipt covers only the
+    // messages of its own scope (a thread's root, or "main").
+    const rootHeld = new Map<string, boolean>();
+    const scopeOf = (m: ChatMessageRow): string => {
+      if (m.thread === undefined) return "main";
+      let held = rootHeld.get(m.thread);
+      if (held === undefined) {
+        held = byId.has(m.thread) || store.chatMessage(conv, m.thread) !== undefined;
+        rootHeld.set(m.thread, held);
+      }
+      return held ? m.thread : "main";
+    };
     const delivered = new Map<string, Set<string>>();
     const readUpTo = new Map<string, number>();
     for (const r of store.receipts(conv)) {
@@ -798,12 +815,19 @@ export function createChatService(deps: ChatDeps): ChatService {
         s.add(r.login);
         delivered.set(r.id, s);
       } else {
-        const seq = seqOf.get(r.id) ?? store.chatMessage(conv, r.id)?.seq;
-        if (seq !== undefined) readUpTo.set(r.login, Math.max(readUpTo.get(r.login) ?? 0, seq));
+        const row = byId.get(r.id) ?? store.chatMessage(conv, r.id);
+        const seq = seqOf.get(r.id) ?? row?.seq;
+        if (seq !== undefined && row !== undefined) {
+          const key = `${r.login}\n${scopeOf(row)}`;
+          readUpTo.set(key, Math.max(readUpTo.get(key) ?? 0, seq));
+        }
       }
     }
     return (m: ChatMessageRow): { delivered: string[]; read: string[] } => {
-      const read = [...readUpTo].filter(([, seq]) => seq >= m.seq).map(([l]) => l);
+      const scope = scopeOf(m);
+      const read = [...readUpTo]
+        .filter(([key, seq]) => key.endsWith(`\n${scope}`) && seq >= m.seq)
+        .map(([key]) => key.slice(0, key.indexOf("\n")));
       const has = new Set([...(delivered.get(m.id) ?? []), ...read]);
       return { delivered: [...has].sort(), read: read.sort() };
     };
@@ -927,6 +951,16 @@ export function createChatService(deps: ChatDeps): ChatService {
         JSON.stringify({ t: "rcpt", conv, id: m.id, kind: "read", at: deps.now() }),
       );
     }
+  }
+
+  /** Reads every thread of `conv` that has unread replies; true when any moved. */
+  function readAllThreads(self: string, conv: string): boolean {
+    const roots = new Set<string>();
+    for (const m of store.unreadThreadMessages(conv, self))
+      if (m.thread !== undefined) roots.add(m.thread);
+    let moved = false;
+    for (const root of roots) if (readThread(self, conv, root)) moved = true;
+    return moved;
   }
 
   /** Reads every reply of one thread; false when there was nothing unread. */
@@ -1134,6 +1168,8 @@ export function createChatService(deps: ChatDeps): ChatService {
       if (typeof root !== "string" || !ID_RE.test(root) || !store.chatMessage(conv, root)) {
         throw new Error("No such thread");
       }
+      // A reply's id stands for its thread.
+      root = threadRoot(conv, root) ?? root;
       if (readThread(self, conv, root)) deps.push({ conv });
     },
 
@@ -1347,16 +1383,35 @@ export function createChatService(deps: ChatDeps): ChatService {
       }
     },
 
-    markRead({ conv }) {
+    markRead({ conv, scope }) {
       const self = requireSelf();
       const c = store.conversation(conv);
       if (!c) throw new Error("No such conversation");
       // What we received since the last markRead, whatever its senders' clocks say.
       const unread = store.unreadMessages(conv, self);
-      if (unread.length === 0) return;
-      sendReadReceipts(conv, unread);
-      store.setReadSeq(conv, Math.max(...unread.map((m) => m.seq)));
-      deps.push({ conv });
+      let changed = false;
+      if (unread.length > 0) {
+        sendReadReceipts(conv, unread);
+        store.setReadSeq(conv, Math.max(...unread.map((m) => m.seq)));
+        changed = true;
+      }
+      // An older client has no per-thread call: for it, reading the conversation reads its threads.
+      if (scope !== "main") changed = readAllThreads(self, conv) || changed;
+      if (changed) deps.push({ conv });
+    },
+
+    markThreadsRead({ conv }) {
+      const self = requireSelf();
+      const convs = conv === undefined ? store.conversations().map((c) => c.id) : [conv];
+      let any = false;
+      for (const id of convs) {
+        if (!store.conversation(id)) {
+          if (conv !== undefined) throw new Error("No such conversation");
+          continue;
+        }
+        if (readAllThreads(self, id)) any = true;
+      }
+      if (any) deps.push({ list: true });
     },
 
     async createGroup({ members, title }) {

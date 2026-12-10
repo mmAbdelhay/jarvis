@@ -556,8 +556,11 @@ export function createChatStore(deps: { client: RpcClient; appState?: AppStateLi
     const conversations = result.ok ? parseConversations(result.value) : undefined;
     if (conversations === undefined) setState({ error: "chat.err.list", phase: "ready" });
     else setState({ conversations, phase: "ready" });
-    void loadThreads(gen);
+    // The Threads list is fetched only once something asked for it (the segment, a thread).
+    if (wantThreads) void loadThreads(gen);
   }
+
+  let wantThreads = false;
 
   async function loadThreads(gen = generation): Promise<void> {
     const result = await call("chat:threads");
@@ -725,7 +728,10 @@ export function createChatStore(deps: { client: RpcClient; appState?: AppStateLi
       if (attached) reload();
     },
     select,
-    loadThreads: () => loadThreads(),
+    loadThreads: () => {
+      wantThreads = true;
+      return loadThreads();
+    },
     markThreadRead,
     startDirect(raw) {
       const login = raw.trim().replace(/^@/, "");

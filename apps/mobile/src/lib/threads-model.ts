@@ -6,6 +6,11 @@ import type { ChatSummary, ThreadSummary } from "./chat-store";
 export type ThreadFilter = "all" | "unread";
 export const THREAD_FILTERS: readonly ThreadFilter[] = ["all", "unread"];
 
+/** Chips a later step may add (PR review threads). Hidden until `available` says otherwise. */
+export const HIDDEN_THREAD_FILTERS: readonly { id: "pr"; available: () => boolean }[] = [
+  { id: "pr", available: () => false },
+];
+
 export type ThreadRow = ThreadSummary & {
   /** "in @bob" / "in Pairing": where the thread lives. */
   convName: string;

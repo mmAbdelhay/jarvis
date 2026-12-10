@@ -553,6 +553,12 @@ describe("chat store: beta 2 actions", () => {
   });
 
   describe("threads", () => {
+    it("does not fetch the Threads list until something asks for it", async () => {
+      const { socket } = await openLoaded();
+      await flush();
+      expect(reqs(socket, "chat:threads")).toHaveLength(0);
+    });
+
     const ROOT = "r".repeat(22);
     const THREAD = {
       conv: CONV,
@@ -575,6 +581,7 @@ describe("chat store: beta 2 actions", () => {
       await flush();
       await answer(env.socket, "collab:status", { state: "signed-in", login: "me" });
       await answer(env.socket, "chat:list", [{ ...SUMMARY, unread: 3, threadUnread: 2 }]);
+      void store.loadThreads();
       await flush();
       await answer(env.socket, "chat:threads", [THREAD]);
       store.select(CONV);
@@ -606,6 +613,7 @@ describe("chat store: beta 2 actions", () => {
       await flush();
       await answer(env.socket, "collab:status", { state: "signed-in", login: "me" });
       await answer(env.socket, "chat:list", [{ ...SUMMARY, unread: 3, threadUnread: 2 }]);
+      void store.loadThreads();
       await flush();
       await answer(env.socket, "chat:threads", [THREAD]);
       expect(store.get().conversations[0]?.threadUnread).toBe(2);
@@ -649,6 +657,7 @@ describe("chat store: beta 2 actions", () => {
       await flush();
       await answer(env.socket, "collab:status", { state: "signed-in", login: "me" });
       await answer(env.socket, "chat:list", [{ ...SUMMARY, unread: 3, threadUnread: 2 }]);
+      void store.loadThreads();
       await flush();
       await answer(env.socket, "chat:threads", [THREAD]);
       const done = store.markThreadRead(CONV, ROOT);

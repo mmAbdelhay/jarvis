@@ -6,6 +6,7 @@
 // Everything a contact wrote is untrusted: message text goes through chat-markup.ts, which builds
 // nodes with textContent only; names and logins are cleaned and isolated in <bdi>; GIFs and clips
 // arrive as data/blob URLs the core fetched or read, never as remote URLs in the page.
+import { hostPlatform } from "./keys.js";
 import type { Contact, Grant } from "@jarvis/core";
 import type { ChatMessageView, ScheduledView } from "../src/core/collab-chat.js";
 import type { TransferView } from "../src/core/collab-files.js";
@@ -891,14 +892,25 @@ export function createThread(ctx: Ctx): PeopleThread {
 
   /** A small floating menu or picker next to `anchor` (reactions, More). Esc closes it. */
   let floatClose: (() => void) | undefined;
+  // The Aa popover hangs off the (unzoomed) header, so it is not zoomed and keeps its place when
+  // the scale changes; any other float is anchored in the zoomed chat and closes instead.
+  let floatUnzoomed = false;
   const closeFloat = (): void => {
     floatClose?.();
     floatClose = undefined;
+    floatUnzoomed = false;
     floating.replaceChildren();
   };
-  const openFloat = (anchor: HTMLElement, node: HTMLElement, focus?: () => void): void => {
+  const openFloat = (
+    anchor: HTMLElement,
+    node: HTMLElement,
+    focus?: () => void,
+    unzoomed = false,
+  ): void => {
     closeFloat();
+    floatUnzoomed = unzoomed;
     node.classList.add("chat-float-box");
+    if (unzoomed) node.classList.add("is-unzoomed");
     floating.replaceChildren(node);
     // Above the anchor when it fits, else below it; always inside the view, on the anchor's
     // inline-end edge (physical left/right, so RTL lines up too). The float layer is not zoomed
@@ -907,7 +919,7 @@ export function createThread(ctx: Ctx): PeopleThread {
       anchor: anchor.getBoundingClientRect(),
       host: root.getBoundingClientRect(),
       nodeHeight: node.getBoundingClientRect().height,
-      scale: zoom.percent / 100,
+      scale: unzoomed ? 1 : zoom.percent / 100,
       rtl: getComputedStyle(root).direction === "rtl",
     });
     node.style.top = `${place.top}px`;
@@ -1639,7 +1651,12 @@ export function createThread(ctx: Ctx): PeopleThread {
     const root = openThread;
     if (conv === undefined || root === undefined || !shown()) return;
     const m = s.messages.find((x) => x.id === root);
-    const n = m?.threadUnread ?? 0;
+    // The root's count covers threads I am in; a group thread I am not in has none, but its
+    // unread replies are still read by opening it (so a later mention starts from here).
+    const n = Math.max(
+      m?.threadUnread ?? 0,
+      s.messages.filter((x) => x.thread === root && x.unread && !x.mine).length,
+    );
     if (n <= 0) return;
     const key = `${conv}\n${root}\n${n}`;
     if (key === markedThread) return;
@@ -1839,6 +1856,8 @@ export function createThread(ctx: Ctx): PeopleThread {
     root.style.setProperty("--chat-scale", String(zoom.percent / 100));
     root.dataset["wide"] = zoom.wide ? "on" : "off";
     if (!side.hidden) applySideWidth();
+    // A menu or picker anchored inside the chat would drift off its anchor at the new scale.
+    if (floatClose !== undefined && !floatUnzoomed) closeFloat();
     zoomSync?.();
   };
   const setZoom = (next: ChatZoom): void => {
@@ -1864,7 +1883,11 @@ export function createThread(ctx: Ctx): PeopleThread {
     tog.setAttribute("aria-label", T().chatZoomWide);
     tog.addEventListener("click", () => setZoom({ ...zoom, wide: !zoom.wide }));
     row.append(el("span", undefined, T().chatZoomWide), el("span", "chat-zoom-sp"), tog);
-    box.append(seg, row, el("div", "chat-zoom-hint", T().chatZoomHint));
+    box.append(
+      seg,
+      row,
+      el("div", "chat-zoom-hint", T().chatZoomHint(hostPlatform() === "darwin" ? "⌘" : "Ctrl")),
+    );
     zoomSync = () => {
       for (const [p, b] of steps) {
         b.classList.toggle("is-on", p === zoom.percent);
@@ -1884,7 +1907,7 @@ export function createThread(ctx: Ctx): PeopleThread {
     b.title = T().chatZoom;
     b.addEventListener("click", () => {
       const node = zoomPopover();
-      openFloat(b, node, () => node.querySelector<HTMLButtonElement>(".is-on")?.focus());
+      openFloat(b, node, () => node.querySelector<HTMLButtonElement>(".is-on")?.focus(), true);
       floatClose = ((prev) => () => {
         prev?.();
         zoomSync = undefined;
@@ -2184,7 +2207,9 @@ export function createThread(ctx: Ctx): PeopleThread {
       items.flatMap((it) => (it.kind === "msg" ? [it.m] : [])),
       key !== lastKey || wasAtBottom,
     );
-    seenMain = new Set(items.flatMap((it) => (it.kind === "msg" ? [it.m.id] : [])));
+    // Everything held counts as seen, not only what the search filter shows: clearing a search
+    // must not turn old messages into "new" ones.
+    seenMain = new Set(s.messages.map((m) => m.id));
     paintJump(mainJump.button, thread, pendingMain, true);
     if (key !== lastKey) {
       openThread = undefined;
@@ -2276,6 +2301,16 @@ export function createThread(ctx: Ctx): PeopleThread {
     e.preventDefault();
     jumpEnd(inSide);
   });
+  // A deliberate scroll, key or press on a feed ends the "hold" of a jump in progress, so a
+  // message arriving meanwhile cannot pull a reader who has just scrolled up.
+  for (const [box, release] of [
+    [thread, () => (holdMain = false)],
+    [sideList, () => (holdSide = false)],
+  ] as const) {
+    for (const ev of ["wheel", "touchstart", "pointerdown", "keydown"] as const) {
+      box.addEventListener(ev, release, { passive: true });
+    }
+  }
   // A click on the feed gives it the keyboard, so End reaches it.
   thread.tabIndex = -1;
   sideList.tabIndex = -1;
