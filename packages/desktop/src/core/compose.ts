@@ -59,7 +59,12 @@ import { type ChatService, createChatService } from "./collab-chat.js";
 import { createFilesService, type FilesService } from "./collab-files.js";
 import { createGiphy, validGiphyKey } from "./giphy.js";
 import { type ChatNotifyKind, chatNotification } from "./chat-notify.js";
-import { alertPolicy, type CollabAlert, createOnlineWatch } from "./collab-alerts.js";
+import {
+  alertPolicy,
+  type CollabAlert,
+  createOnlineWatch,
+  pushKindOf,
+} from "./collab-alerts.js";
 import { createCollabService, randomInviteNonce } from "./collab-service.js";
 import { createDiscovery, type Discovery } from "./collab-discovery.js";
 import {
@@ -2736,7 +2741,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   // paired phones when push is on. Status rules: Do not disturb shows nothing, Busy shows
   // without sound or push, calls are rung by the call service.
   const soundsOn = (): boolean => config.collab?.notificationSounds !== false;
-  const sendPushes = (body: string, kind?: "call"): void => {
+  const sendPushes = (body: string, kind?: "call" | "chat"): void => {
     if (!remoteAccess.pushSettings().enabled) return;
     const data: Record<string, string> = kind === undefined ? {} : { kind };
     remoteAccess.sendPush(
@@ -2757,7 +2762,8 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     if (!policy.show) return;
     broadcast.local("collab:alert", { ...alert, sound: policy.sound });
     if (policy.push && pushBody !== undefined) {
-      sendPushes(pushBody, alert.kind === "call" ? "call" : undefined);
+      // A chat push says so: the phone's "Sound for chat messages" switch looks at the kind.
+      sendPushes(pushBody, pushKindOf(alert.kind));
     }
   };
   // `pushBody` defaults to the desktop text; the approval notice passes one without the action.
@@ -2766,7 +2772,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   /** A chat notification (chat-notify.ts): "Name: preview" with previews on. */
   const notifyChat = (
     login: string,
-    info: { name?: string; preview: string; conv?: string } | undefined,
+    info: { name?: string; preview: string; conv?: string; thread?: string } | undefined,
     kind: ChatNotifyKind,
   ): void => {
     const n = chatNotification(login, info, kind, {
@@ -2780,6 +2786,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
         body: n.body,
         login: login.toLowerCase(),
         ...(info?.conv === undefined ? {} : { conv: info.conv }),
+        ...(info?.thread === undefined ? {} : { thread: info.thread }),
       },
       n.pushBody,
     );

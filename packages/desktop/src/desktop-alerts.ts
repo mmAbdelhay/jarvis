@@ -39,7 +39,7 @@ export type DesktopAlertsDeps = {
   /** Shows, restores and focuses the main window. */
   focus(): void;
   /** Main → window: open that conversation or person. */
-  open(target: { conv?: string; login?: string }): void;
+  open(target: { conv?: string; login?: string; thread?: string }): void;
   /** Main → window: Accept/Decline pressed on a call's notification. */
   callAction(call: string, action: "accept" | "decline"): void;
   /** macOS Dock bounce (critical: until the app is focused); its id. */
@@ -56,8 +56,8 @@ export type DesktopAlertsDeps = {
 
 export type DesktopAlerts = {
   handle(alert: CollabAlert): void;
-  /** The conversation the window shows now (chat:viewing). */
-  setViewing(conv: string | undefined): void;
+  /** The conversation (and open thread panel) the window shows now (chat:viewing). */
+  setViewing(conv: string | undefined, thread?: string): void;
   /** Settings' "Send a test notification": unsupported where the system has none; `failed` (the
    *  system's reason) when it refused to post; otherwise supported with no failure. */
   test(): Promise<{ supported: boolean; failed?: string; unconfirmed?: true }>;
@@ -65,6 +65,7 @@ export type DesktopAlerts = {
 
 export function createDesktopAlerts(deps: DesktopAlertsDeps): DesktopAlerts {
   let viewing: string | undefined;
+  let viewingThread: string | undefined;
   /** Live call notifications, by call: closed (with the bounce) when the call stops ringing. */
   const calls = new Map<string, { note?: NativeNotification; bounce?: number }>();
   /** Kept referenced: a garbage-collected Notification loses its click handler. */
@@ -103,17 +104,27 @@ export function createDesktopAlerts(deps: DesktopAlertsDeps): DesktopAlerts {
   };
 
   return {
-    setViewing(conv) {
+    setViewing(conv, thread) {
       viewing = conv;
+      viewingThread = thread;
     },
 
     handle(a) {
       switch (a.kind) {
         case "message": {
           // Looking right at it: the thread shows it, nothing else to do.
-          if (deps.isFocused() && a.conv !== undefined && a.conv === viewing) return;
+          // (A reply is only seen when its own thread panel is open.)
+          if (
+            deps.isFocused() &&
+            a.conv !== undefined &&
+            a.conv === viewing &&
+            (a.thread === undefined || a.thread === viewingThread)
+          ) {
+            return;
+          }
           const target = {
             ...(a.conv ? { conv: a.conv } : {}),
+            ...(a.thread ? { thread: a.thread } : {}),
             ...(a.login ? { login: a.login } : {}),
           };
           show({ title: a.title, body: a.body, silent: true }, () => {

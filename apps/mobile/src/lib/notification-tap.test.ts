@@ -41,6 +41,10 @@ describe("planNavigation (rule 8)", () => {
     expect(plan).toEqual({ route: "/call" });
   });
 
+  test("kind: chat (a relayed message push, no conversation) -> the People tab", () => {
+    expect(planNavigation({ kind: "chat" }, new Set())).toEqual({ route: "/people" });
+  });
+
   test("kind: command-finished -> dashboard", () => {
     const plan = planNavigation({ kind: "command-finished" }, new Set(["s1"]));
     expect(plan).toEqual({ route: undefined, reason: "dashboard" });

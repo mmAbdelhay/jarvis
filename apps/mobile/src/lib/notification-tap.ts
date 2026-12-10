@@ -63,6 +63,9 @@ export function planNavigation(data: unknown, sessionIds: ReadonlySet<string>): 
       return { route: "/voice" };
     case "call":
       return { route: "/call" };
+    case "chat":
+      // No conversation rides on a relay push: the People tab shows what is new.
+      return { route: "/people" };
     case "session-done":
     case "session-failed":
     case "session-waiting":

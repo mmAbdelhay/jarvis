@@ -189,6 +189,12 @@ function validRegistration(overrides: Record<string, unknown> = {}): Record<stri
   };
 }
 
+describe("chat push data", () => {
+  it("accepts the chat kind and keeps nothing else", () => {
+    expect(parsePushData({ kind: "chat", conv: "x" })).toEqual({ kind: "chat" });
+  });
+});
+
 describe("review push data (pr)", () => {
   it("lists the three review kinds", () => {
     expect(PUSH_KINDS).toEqual(

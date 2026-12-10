@@ -101,6 +101,7 @@ import type {
 import type {
   ChatMessageView,
   ChatSummary,
+  ThreadView,
   ChatTyping,
   ChatUpdate,
   ScheduledView,
@@ -250,7 +251,7 @@ export type IpcChannels = {
   // sounds it). Never forwarded to phones (they get their own push).
   "collab:alert": CollabAlert;
   // Main → window: a notification was clicked; open that conversation (or person).
-  "chat:openTarget": { conv?: string; login?: string };
+  "chat:openTarget": { conv?: string; login?: string; thread?: string };
   // Main → window: Accept or Decline pressed on an incoming call's notification.
   "call:notificationAction": { call: string; action: "accept" | "decline" };
   // Main → window: the speech model download for captions (whisper-model.ts).
@@ -1473,7 +1474,16 @@ export type RendererApi = {
   /** People chat (B1). Message text is a contact's untrusted text: render with textContent only.
    *  createGroup and filesOffer are desktop-only; the rest are readable/usable by a paired phone. */
   chatList(): Promise<ChatSummary[]>;
-  chatMessages(input: { conv: string; limit?: number }): Promise<ChatMessageView[]>;
+  chatMessages(input: {
+    conv: string;
+    limit?: number;
+    /** Also bring in this thread's first message and replies when they are older than the window. */
+    thread?: string;
+  }): Promise<ChatMessageView[]>;
+  /** The threads I am in, newest activity first (one conversation, or all). */
+  chatThreads(input: { conv?: string; limit?: number }): Promise<ThreadView[]>;
+  /** Opening a thread reads it (the conversation's own read mark leaves thread replies alone). */
+  chatMarkThreadRead(input: { conv: string; root: string }): Promise<void>;
   /** Beta 6: a chat message mentioning @x-agent, also sent to x's agent as a Request. */
   chatSendToAgent(input: {
     conv?: string;
@@ -1541,7 +1551,7 @@ export type RendererApi = {
   collabNotifyOnline(input: { login: string; on: boolean }): Promise<{ on: boolean }>;
   /** Desktop-only (main): the conversation this window shows now (or none), so a message alert
    *  for it is skipped while the window has focus. */
-  chatViewing(input: { conv: string | null }): Promise<void>;
+  chatViewing(input: { conv: string | null; thread?: string }): Promise<void>;
   /** Desktop-only (main): sends a test notification; false when this system has none. */
   collabTestNotification(): Promise<{
     supported: boolean;
@@ -1600,7 +1610,7 @@ export type RendererApi = {
   onChat(cb: (update: ChatUpdate) => void): void;
   onChatTyping(cb: (update: ChatTyping) => void): void;
   onCollabAlert(cb: (alert: CollabAlert) => void): void;
-  onChatOpen(cb: (target: { conv?: string; login?: string }) => void): void;
+  onChatOpen(cb: (target: { conv?: string; login?: string; thread?: string }) => void): void;
   onCallNotificationAction(cb: (a: { call: string; action: "accept" | "decline" }) => void): void;
   onAppFocus(cb: (a: { focused: boolean }) => void): void;
   onSystemClock(cb: (a: { hour12?: boolean }) => void): void;

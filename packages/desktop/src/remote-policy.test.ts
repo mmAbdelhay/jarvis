@@ -333,6 +333,8 @@ describe("remote policy", () => {
         "chat:send",
         "chat:sendToAgent",
         "chat:markRead",
+        "chat:threads",
+        "chat:markThreadRead",
         // Beta 6: the phone's chat header leaves an offline contact a missed call.
         "chat:offlineCall",
         // Beta 2 chat parity: the phone's own chat actions on messages, send later, GIF search,
@@ -423,6 +425,8 @@ describe("remote policy", () => {
     ["files:list", "never"],
     ["chat:send", "always"],
     ["chat:markRead", "always"],
+    ["chat:threads", "never"],
+    ["chat:markThreadRead", "always"],
     ["files:accept", "always"],
     ["files:decline", "always"],
     ["rooms:messages", "never"],

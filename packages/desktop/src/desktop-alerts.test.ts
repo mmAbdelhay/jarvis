@@ -86,6 +86,21 @@ describe("desktop alerts: messages", () => {
     alerts.handle(message);
     expect(notes).toHaveLength(2);
   });
+  it("a reply is skipped only while its own thread panel is open, and a click opens the thread", () => {
+    const { alerts, notes, deps } = setup({ isFocused: () => true });
+    const reply = { ...message, thread: "t1" };
+    alerts.setViewing("d1");
+    alerts.handle(reply);
+    expect(notes).toHaveLength(1);
+    notes[0]?.emit("click");
+    expect(deps.open).toHaveBeenCalledWith({ conv: "d1", login: "gaber", thread: "t1" });
+    alerts.setViewing("d1", "t2");
+    alerts.handle(reply);
+    expect(notes).toHaveLength(2);
+    alerts.setViewing("d1", "t1");
+    alerts.handle(reply);
+    expect(notes).toHaveLength(2);
+  });
   it("does nothing where the system has no notifications", async () => {
     const { alerts, notes } = setup({ supported: () => false });
     alerts.handle(message);

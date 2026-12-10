@@ -60,7 +60,10 @@ export type ChatSummary = {
   members: string[];
   title?: string;
   creator: string;
+  /** Everything unread here: the main feed plus replies in threads I am in. */
   unread: number;
+  /** The part of `unread` that is thread replies (a thread's own read mark covers them). */
+  threadUnread: number;
   last?: { from: string; at: number; text: string };
   /** Members (other than us) who are not our active contacts: we cannot reach them. */
   unreachable: string[];
@@ -93,12 +96,32 @@ export type ChatMessageView = {
   replies?: number;
   lastReplyAt?: number;
   repliers?: string[];
+  /** A thread's first message: replies in it that I have not read (only for a thread I am in). */
+  threadUnread?: number;
   reactions: ChatReactionView[];
   edited: boolean;
   deleted: boolean;
   pinned: boolean;
   /** From someone else, after this side's read mark. */
   unread: boolean;
+};
+
+/** One thread I am in (I started it, replied in it, or was mentioned in it), for the Threads
+ *  list. In a 1:1 every thread is mine. */
+export type ThreadView = {
+  conv: string;
+  /** The thread's first message. */
+  root: string;
+  from: string;
+  at: number;
+  /** The first message as a short plain line. */
+  text: string;
+  mine: boolean;
+  replies: number;
+  unread: number;
+  lastReplyAt: number;
+  last?: { from: string; at: number; text: string };
+  repliers: string[];
 };
 
 /** A message waiting to be sent later (local only). */
@@ -113,7 +136,7 @@ export type ScheduledView = {
 };
 
 /** What a chat notification may show beside the login: the contact's name, and a preview. */
-export type NotifyInfo = { name?: string; preview: string; conv?: string };
+export type NotifyInfo = { name?: string; preview: string; conv?: string; thread?: string };
 
 /** "@from is typing" in `conv` (ephemeral, never stored). */
 export type ChatTyping = { conv: string; from: string; thread?: string };
@@ -157,14 +180,21 @@ export type ChatService = {
   /** Registers the `chat` label on a contact link. Idempotent; strangers are ignored. */
   attach(link: PeerLink): void;
   list(): ChatSummary[];
-  messages(input: { conv: string; limit?: number }): ChatMessageView[];
+  /** The newest `limit` messages; `thread` also brings in that thread's first message and
+   *  replies when they are older than the window. */
+  messages(input: { conv: string; limit?: number; thread?: string }): ChatMessageView[];
   send(input: {
     conv?: string;
     to?: string;
     text: string;
     thread?: string;
   }): Promise<{ conv: string; id: string }>;
+  /** Marks the main feed read; replies in threads stay unread until `markThreadRead`. */
   markRead(input: { conv: string }): void;
+  /** Marks one thread's replies read (opening the thread does this). */
+  markThreadRead(input: { conv: string; root: string }): void;
+  /** The threads I am in, newest activity first, across every conversation (or one). */
+  threads(input: { conv?: string; limit?: number }): ThreadView[];
   /** Adds (`on`) or removes our reaction `emoji` to a message. */
   react(input: { conv: string; id: string; emoji: string; on: boolean }): Promise<void>;
   /** Replaces the text of one of our own messages. */
@@ -487,10 +517,15 @@ export function createChatService(deps: ChatDeps): ChatService {
     // (and mentions past that) at most every 10 s per contact.
     // An attachment's message is announced by its file offer's own notification.
     if (parseAttachmentLine(m.text.trim()) !== undefined) return;
+    // A reply in a group thread I am not part of is not mine to hear about.
+    if (thread !== undefined && !involvedIn(store.conversation(m.conv), thread, self)) {
+      return;
+    }
     const info: NotifyInfo = {
       ...(from.name === undefined ? {} : { name: from.name }),
       preview: chatPreview(m.text),
       conv: m.conv,
+      ...(thread === undefined ? {} : { thread }),
     };
     const recent = (mentionTimes.get(from.login) ?? []).filter((t) => now - t < MENTION_WINDOW_MS);
     if (mentionsOf(m.text).includes(self) && recent.length < MENTION_NOTIFY_MAX) {
@@ -848,6 +883,64 @@ export function createChatService(deps: ChatDeps): ChatService {
     return p.thread ?? p.id;
   }
 
+  /** Whether I am in a thread: any thread of a 1:1, else one I wrote the first message of or
+   *  replied in, or where someone mentioned me. */
+  function involvedIn(conv: ConversationRow | undefined, root: string, self: string): boolean {
+    if (conv === undefined) return false;
+    if (conv.kind === "direct") return true;
+    return store
+      .chatThread(conv.id, root)
+      .some((m) => m.sender === self || (m.deleted !== true && mentionsOf(m.text).includes(self)));
+  }
+
+  /** Unread replies per thread of `conv`, over the threads I am in. */
+  function threadUnreadOf(conv: ConversationRow, self: string): Map<string, number> {
+    const out = new Map<string, number>();
+    const involved = new Map<string, boolean>();
+    for (const m of store.unreadThreadMessages(conv.id, self)) {
+      const root = m.thread;
+      if (root === undefined) continue;
+      let inv = involved.get(root);
+      if (inv === undefined) {
+        inv = involvedIn(conv, root, self);
+        involved.set(root, inv);
+      }
+      if (inv) out.set(root, (out.get(root) ?? 0) + 1);
+    }
+    return out;
+  }
+
+  /** One read receipt per sender, for its newest message in its own order (its `at` is
+   *  monotonic per conversation): the sender takes it as covering the ones before. */
+  function sendReadReceipts(conv: string, unread: readonly ChatMessageRow[]): void {
+    const latest = new Map<string, ChatMessageRow>();
+    for (const m of unread) {
+      const prev = latest.get(m.sender);
+      if (!prev || m.at > prev.at || (m.at === prev.at && m.id > prev.id)) latest.set(m.sender, m);
+    }
+    for (const [sender, m] of latest) {
+      const contact = activeContact(sender);
+      if (!contact) continue;
+      deps.outbox.enqueue(
+        contact.mbox,
+        "chat:rcpt",
+        JSON.stringify({ t: "rcpt", conv, id: m.id, kind: "read", at: deps.now() }),
+      );
+    }
+  }
+
+  /** Reads every reply of one thread; false when there was nothing unread. */
+  function readThread(self: string, conv: string, root: string): boolean {
+    const rows = store.chatThread(conv, root);
+    const unread = store.unreadThreadMessages(conv, self).filter((m) => m.thread === root);
+    if (unread.length > 0) sendReadReceipts(conv, unread);
+    const top = Math.max(0, ...rows.map((m) => m.seq));
+    const before = store.threadReads(conv)[root] ?? 0;
+    if (top <= before) return false;
+    store.setThreadReadSeq(conv, root, top);
+    return true;
+  }
+
   async function sendNow(
     self: string,
     conv: ConversationRow,
@@ -923,13 +1016,16 @@ export function createChatService(deps: ChatDeps): ChatService {
       if (!self) return [];
       return store.conversations().map((c) => {
         const [last] = store.chatMessages(c.id, 1);
+        let threadUnread = 0;
+        for (const n of threadUnreadOf(c, self).values()) threadUnread += n;
         return {
           id: c.id,
           kind: c.kind,
           members: c.members,
           ...(c.title ? { title: c.title } : {}),
           creator: c.creator,
-          unread: store.unreadCount(c.id, self),
+          unread: store.unreadCount(c.id, self) + threadUnread,
+          threadUnread,
           ...(last
             ? {
                 last: {
@@ -952,13 +1048,32 @@ export function createChatService(deps: ChatDeps): ChatService {
       });
     },
 
-    messages({ conv, limit }) {
+    messages({ conv, limit, thread: wanted }) {
       const self = selfLogin();
-      if (!self || !store.conversation(conv)) return [];
+      const convRow = store.conversation(conv);
+      if (!self || !convRow) return [];
       const n = Math.max(1, Math.min(MESSAGES_MAX, Math.floor(limit ?? MESSAGES_DEFAULT)));
-      const rows = store.chatMessages(conv, n);
+      let rows = store.chatMessages(conv, n);
+      if (typeof wanted === "string" && ID_RE.test(wanted) && store.chatMessage(conv, wanted)) {
+        // An old thread (opened from the Threads list or a notification) outside the window.
+        const have = new Set(rows.map((r) => r.id));
+        const extra = store.chatThread(conv, wanted).filter((r) => !have.has(r.id));
+        rows = [...extra, ...rows].sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : 1));
+      }
       const view = receiptView(conv, rows);
-      const readSeq = store.conversation(conv)?.readSeq ?? 0;
+      const readSeq = convRow.readSeq;
+      const threadReads = store.threadReads(conv);
+      const rootHeld = new Map<string, boolean>();
+      const held = (root: string): boolean => {
+        let v = rootHeld.get(root);
+        if (v === undefined) {
+          v = store.chatMessage(conv, root) !== undefined;
+          rootHeld.set(root, v);
+        }
+        return v;
+      };
+      const threadUnread = threadUnreadOf(convRow, self);
+      const stats = new Map(store.threadRoots(2000, conv).map((r) => [r.root, r]));
       const reactions = new Map<string, Map<string, string[]>>();
       for (const r of store.reactions(conv)) {
         const byEmoji = reactions.get(r.id) ?? new Map<string, string[]>();
@@ -978,6 +1093,11 @@ export function createChatService(deps: ChatDeps): ChatService {
       return rows.map((r) => {
         const mine = r.sender === self;
         const t = threads.get(r.id);
+        const st = stats.get(r.id);
+        const tu = threadUnread.get(r.id) ?? 0;
+        // A reply is read by its thread's mark; one whose first message is gone, by the feed's.
+        const mark =
+          r.thread !== undefined && held(r.thread) ? (threadReads[r.thread] ?? 0) : readSeq;
         return {
           id: r.id,
           from: r.sender,
@@ -986,7 +1106,14 @@ export function createChatService(deps: ChatDeps): ChatService {
           mine,
           ...(mine ? view(r) : { delivered: [], read: [] }),
           ...(r.thread === undefined ? {} : { thread: r.thread }),
-          ...(t === undefined ? {} : { replies: t.n, lastReplyAt: t.last, repliers: t.who }),
+          ...(t === undefined && st === undefined
+            ? {}
+            : {
+                replies: st?.replies ?? t?.n ?? 0,
+                lastReplyAt: st?.lastAt ?? t?.last ?? 0,
+                repliers: t?.who ?? [],
+              }),
+          ...(tu > 0 ? { threadUnread: tu } : {}),
           reactions: [...(reactions.get(r.id) ?? [])].map(([emoji, by]) => ({
             emoji,
             count: by.length,
@@ -996,16 +1123,75 @@ export function createChatService(deps: ChatDeps): ChatService {
           edited: r.editedAt !== undefined && !r.deleted,
           deleted: r.deleted === true,
           pinned: pinned.has(r.id),
-          unread: !mine && r.seq > readSeq && !r.deleted,
+          unread: !mine && r.seq > mark && !r.deleted,
         };
       });
+    },
+
+    markThreadRead({ conv, root }) {
+      const self = requireSelf();
+      if (!store.conversation(conv)) throw new Error("No such conversation");
+      if (typeof root !== "string" || !ID_RE.test(root) || !store.chatMessage(conv, root)) {
+        throw new Error("No such thread");
+      }
+      if (readThread(self, conv, root)) deps.push({ conv });
+    },
+
+    threads({ conv, limit }) {
+      const self = selfLogin();
+      if (!self) return [];
+      const max = Math.max(1, Math.min(200, Math.floor(limit ?? 100)));
+      const convs = new Map(store.conversations().map((c) => [c.id, c]));
+      const unread = new Map<string, Map<string, number>>();
+      const out: ThreadView[] = [];
+      for (const r of store.threadRoots(1000, conv)) {
+        const c = convs.get(r.conv);
+        if (c === undefined || !involvedIn(c, r.root, self)) continue;
+        const rows = store.chatThread(r.conv, r.root);
+        const first = rows.find((m) => m.id === r.root);
+        if (first === undefined) continue;
+        const replies = rows.filter((m) => m.thread === r.root && m.deleted !== true);
+        const lastRow = replies.at(-1);
+        let perConv = unread.get(r.conv);
+        if (perConv === undefined) {
+          perConv = threadUnreadOf(c, self);
+          unread.set(r.conv, perConv);
+        }
+        out.push({
+          conv: r.conv,
+          root: r.root,
+          from: first.sender,
+          at: first.at,
+          text: first.deleted ? "" : chatPreview(first.text).slice(0, PREVIEW_MAX),
+          mine: first.sender === self,
+          replies: r.replies,
+          unread: perConv.get(r.root) ?? 0,
+          lastReplyAt: r.lastAt,
+          ...(lastRow === undefined
+            ? {}
+            : {
+                last: {
+                  from: lastRow.sender,
+                  at: lastRow.at,
+                  text: chatPreview(lastRow.text).slice(0, PREVIEW_MAX),
+                },
+              }),
+          repliers: [...new Set(replies.map((m) => m.sender))].slice(0, 8),
+        });
+        if (out.length >= max) break;
+      }
+      return out;
     },
 
     async send({ conv: convId, to, text, thread }) {
       const self = requireSelf();
       checkText(text);
       const conv = targetConv(self, convId, to);
-      return sendNow(self, conv, text, threadRoot(conv.id, thread));
+      const root = threadRoot(conv.id, thread);
+      const sent = await sendNow(self, conv, text, root);
+      // Answering in a thread means I have seen it.
+      if (root !== undefined && readThread(self, conv.id, root)) deps.push({ conv: conv.id });
+      return sent;
     },
 
     async react({ conv, id, emoji, on }) {
@@ -1168,23 +1354,7 @@ export function createChatService(deps: ChatDeps): ChatService {
       // What we received since the last markRead, whatever its senders' clocks say.
       const unread = store.unreadMessages(conv, self);
       if (unread.length === 0) return;
-      // One read receipt per sender, for its newest message in its own order (its `at` is
-      // monotonic per conversation): the sender takes it as covering the ones before.
-      const latest = new Map<string, ChatMessageRow>();
-      for (const m of unread) {
-        const prev = latest.get(m.sender);
-        if (!prev || m.at > prev.at || (m.at === prev.at && m.id > prev.id))
-          latest.set(m.sender, m);
-      }
-      for (const [sender, m] of latest) {
-        const contact = activeContact(sender);
-        if (!contact) continue;
-        deps.outbox.enqueue(
-          contact.mbox,
-          "chat:rcpt",
-          JSON.stringify({ t: "rcpt", conv, id: m.id, kind: "read", at: deps.now() }),
-        );
-      }
+      sendReadReceipts(conv, unread);
       store.setReadSeq(conv, Math.max(...unread.map((m) => m.seq)));
       deps.push({ conv });
     },

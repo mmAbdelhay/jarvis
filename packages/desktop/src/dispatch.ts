@@ -1930,8 +1930,25 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
       ) {
         throw new Error("limit must be a positive integer");
       }
+      const thread = optionalString(input, "thread");
       return deps.peopleChat.messages({
         conv: collabString(input, "conv"),
+        ...(limit === undefined ? {} : { limit }),
+        ...(thread === undefined ? {} : { thread }),
+      });
+    },
+    "chat:threads": async ([input]) => {
+      const o = (input ?? {}) as Record<string, unknown>;
+      const limit = o["limit"];
+      if (
+        limit !== undefined &&
+        (typeof limit !== "number" || !Number.isSafeInteger(limit) || limit < 1)
+      ) {
+        throw new Error("limit must be a positive integer");
+      }
+      const conv = optionalString(input, "conv");
+      return deps.peopleChat.threads({
+        ...(conv === undefined ? {} : { conv }),
         ...(limit === undefined ? {} : { limit }),
       });
     },
@@ -2134,6 +2151,11 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
     },
     "chat:markRead": async ([input]) =>
       deps.peopleChat.markRead({ conv: collabString(input, "conv") }),
+    "chat:markThreadRead": async ([input]) =>
+      deps.peopleChat.markThreadRead({
+        conv: collabString(input, "conv"),
+        root: collabString(input, "root"),
+      }),
     "chat:createGroup": async ([input]) => {
       const o = (input ?? {}) as Record<string, unknown>;
       const members = o["members"];

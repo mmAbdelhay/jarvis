@@ -25,6 +25,9 @@ export const PUSH_KINDS = [
   "review-comment",
   "review-queued",
   "review-requested",
+  // A people-chat message (relay pushes only: the laptop says "chat" so the phone's "Sound for
+  // chat messages" switch can silence it in the foreground). Carries nothing else.
+  "chat",
   // A device joined over Tailscale with the owner password. Generic: never
   // the device's name.
   "device-joined",

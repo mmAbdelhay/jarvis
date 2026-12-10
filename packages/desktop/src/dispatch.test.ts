@@ -2045,6 +2045,8 @@ describe("dispatch table: collab", () => {
       messages: vi.fn(() => []),
       send: vi.fn(async () => ({ conv: "c", id: "i" })),
       markRead: vi.fn(),
+      markThreadRead: vi.fn(),
+      threads: vi.fn(() => []),
       createGroup: vi.fn(async () => ({ conv: "g" })),
       setFiles: vi.fn(),
       react: vi.fn(async () => undefined),
@@ -2155,6 +2157,16 @@ describe("dispatch table: collab", () => {
       await call(table, "chat:markRead", { conv: "c" });
       expect(c.markRead).toHaveBeenCalledWith({ conv: "c" });
       await expect(call(table, "chat:markRead", {})).rejects.toThrow();
+      await call(table, "chat:messages", { conv: "c", thread: "t" });
+      expect(c.messages).toHaveBeenLastCalledWith({ conv: "c", thread: "t" });
+      await call(table, "chat:threads", {});
+      expect(c.threads).toHaveBeenLastCalledWith({});
+      await call(table, "chat:threads", { conv: "c", limit: 5 });
+      expect(c.threads).toHaveBeenLastCalledWith({ conv: "c", limit: 5 });
+      await expect(call(table, "chat:threads", { limit: 0 })).rejects.toThrow();
+      await call(table, "chat:markThreadRead", { conv: "c", root: "r" });
+      expect(c.markThreadRead).toHaveBeenCalledWith({ conv: "c", root: "r" });
+      await expect(call(table, "chat:markThreadRead", { conv: "c" })).rejects.toThrow();
     });
 
     it("beta 2 chat ops check their shapes before the service", async () => {

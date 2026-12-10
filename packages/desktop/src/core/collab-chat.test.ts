@@ -79,7 +79,7 @@ type Person = {
   typings: { conv: string; from: string; thread?: string }[];
   online: Set<string>;
   hidden?: boolean;
-  infos: { name?: string; preview: string }[];
+  infos: { name?: string; preview: string; conv?: string; thread?: string }[];
   missed: { from: string; at: number; kind: string }[];
 };
 
@@ -995,5 +995,136 @@ describe("collab-chat: calling someone offline (beta 5)", () => {
     await settle();
     expect(b.missed).toEqual([]);
     await expect(a.chat.offlineCall({ to: "zed", kind: "audio" })).rejects.toThrow();
+  });
+});
+
+describe("collab-chat: per-thread read state and the Threads list", () => {
+  async function dm() {
+    const a = await person("alice");
+    const b = await person("bob");
+    befriend(a, b);
+    linkPair(a, b);
+    const { conv, id } = await a.chat.send({ to: "bob", text: "hello" });
+    await flush(a, [b]);
+    return { a, b, conv, id };
+  }
+  const reply = async (
+    from: Person,
+    to: Person | Person[],
+    conv: string,
+    thread: string,
+    text = "re",
+  ) => {
+    clock.t += 1000;
+    const r = await from.chat.send({ conv, text, thread });
+    await flush(from, Array.isArray(to) ? to : [to]);
+    return r;
+  };
+
+  it("opening the conversation leaves thread replies unread until the thread is opened", async () => {
+    const { a, b, conv, id } = await dm();
+    const r = await reply(a, b, conv, id);
+    expect(b.chat.list()[0]).toMatchObject({ unread: 2, threadUnread: 1 });
+    b.chat.markRead({ conv });
+    expect(b.chat.list()[0]).toMatchObject({ unread: 1, threadUnread: 1 });
+    const view = b.chat.messages({ conv });
+    expect(view.find((m) => m.id === id)).toMatchObject({ replies: 1, threadUnread: 1 });
+    expect(view.find((m) => m.id === r.id)?.unread).toBe(true);
+    b.chat.markThreadRead({ conv, root: id });
+    expect(b.chat.list()[0]).toMatchObject({ unread: 0, threadUnread: 0 });
+    expect(b.chat.messages({ conv }).find((m) => m.id === id)?.threadUnread).toBeUndefined();
+    // A later reply is unread again, and the sender is told the first one was read.
+    await flush(b, [a]);
+    expect(a.chat.messages({ conv }).find((m) => m.id === r.id)).toMatchObject({ read: ["bob"] });
+    await reply(a, b, conv, id, "again");
+    expect(b.chat.list()[0]).toMatchObject({ unread: 1, threadUnread: 1 });
+  });
+
+  it("a reply from me marks my side of the thread read", async () => {
+    const { a, b, conv, id } = await dm();
+    await reply(a, b, conv, id);
+    expect(b.chat.list()[0]?.threadUnread).toBe(1);
+    await reply(b, a, conv, id, "answer");
+    expect(b.chat.list()[0]?.threadUnread).toBe(0);
+  });
+
+  it("lists threads I am in, newest activity first, with their unread counts", async () => {
+    const { a, b, conv, id } = await dm();
+    expect(b.chat.threads({})).toEqual([]);
+    await reply(a, b, conv, id, "first reply");
+    clock.t += 1000;
+    const other = await b.chat.send({ conv, text: "second root" });
+    await flush(b, [a]);
+    await reply(a, b, conv, other.id, "on the second");
+    const list = b.chat.threads({});
+    expect(list.map((t) => t.root)).toEqual([other.id, id]);
+    expect(list[1]).toMatchObject({
+      conv,
+      root: id,
+      from: "alice",
+      text: "hello",
+      replies: 1,
+      unread: 1,
+      last: { from: "alice", text: "first reply" },
+      repliers: ["alice"],
+    });
+    b.chat.markThreadRead({ conv, root: id });
+    expect(b.chat.threads({}).map((t) => t.unread)).toEqual([1, 0]);
+    expect(b.chat.threads({ conv: "x".repeat(22) })).toEqual([]);
+  });
+
+  it("a group thread I am not in does not count as unread; a mention or a reply brings me in", async () => {
+    const a = await person("alice");
+    const b = await person("bob");
+    const c = await person("carol");
+    befriend(a, b, c);
+    linkPair(a, b);
+    linkPair(a, c);
+    linkPair(b, c);
+    const { conv } = await a.chat.createGroup({ members: ["bob", "carol"] });
+    await flush(a, [b, c]);
+    clock.t += 1000;
+    const root = await a.chat.send({ conv, text: "plans" });
+    await flush(a, [b, c]);
+    await reply(a, [b, c], conv, root.id, "just between us");
+    // carol never wrote, never replied and is not mentioned: nothing to read.
+    expect(c.chat.list().find((x) => x.id === conv)?.threadUnread).toBe(0);
+    expect(c.chat.threads({})).toEqual([]);
+    // ...and carol was not told about it either (only about the first message).
+    expect(c.infos.map((i) => i.preview)).toEqual(["plans"]);
+    expect(b.chat.threads({}).map((t) => t.root)).toEqual([]);
+    // bob replies: he is in it now.
+    await reply(b, [a, c], conv, root.id, "bob here");
+    expect(b.chat.threads({}).map((t) => t.root)).toEqual([root.id]);
+    // a mention of carol brings her in, with the earlier replies unread.
+    await reply(a, [b, c], conv, root.id, "hey @carol");
+    expect(c.chat.threads({}).map((t) => [t.root, t.unread])).toEqual([[root.id, 3]]);
+    expect(c.chat.list().find((x) => x.id === conv)?.threadUnread).toBe(3);
+  });
+
+  it("a notification for a reply carries its thread", async () => {
+    const { a, b, conv, id } = await dm();
+    clock.t += 11_000;
+    await reply(a, b, conv, id, "ping");
+    expect(b.infos.at(-1)).toMatchObject({ conv, thread: id });
+    clock.t += 11_000;
+    await a.chat.send({ conv, text: "plain" });
+    await flush(a, [b]);
+    expect(b.infos.at(-1)).toMatchObject({ preview: "plain" });
+    expect(b.infos.at(-1)?.thread).toBeUndefined();
+  });
+
+  it("messages({thread}) also returns an old thread that fell out of the window", async () => {
+    const { a, b, conv, id } = await dm();
+    await reply(a, b, conv, id, "old reply");
+    for (let i = 0; i < 5; i++) {
+      clock.t += 1000;
+      await a.chat.send({ conv, text: `filler ${i}` });
+    }
+    await flush(a, [b]);
+    expect(b.chat.messages({ conv, limit: 3 }).some((m) => m.id === id)).toBe(false);
+    const view = b.chat.messages({ conv, limit: 3, thread: id });
+    expect(view.some((m) => m.id === id)).toBe(true);
+    expect(view.find((m) => m.id === id)).toMatchObject({ replies: 1, threadUnread: 1 });
   });
 });

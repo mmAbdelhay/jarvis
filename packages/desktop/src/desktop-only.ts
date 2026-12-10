@@ -189,7 +189,7 @@ export type DesktopOnlyDeps = {
   };
   /** Beta 5: native collaboration alerts (desktop-alerts.ts). */
   alerts?: {
-    setViewing(conv: string | undefined): void;
+    setViewing(conv: string | undefined, thread?: string): void;
     test(): Promise<{ supported: boolean; failed?: string; unconfirmed?: true }>;
   };
   /** Beta 2: the microphone/camera arm for a chat voice message or video clip. */
@@ -453,8 +453,12 @@ export function registerDesktopOnly(deps: DesktopOnlyDeps): void {
   // Beta 5: which conversation this window shows (a message alert for it is skipped while the
   // window has focus), and Settings' "Send a test notification".
   deps.handle("chat:viewing", (_event, input) => {
-    const conv = (input as { conv?: unknown } | null | undefined)?.conv;
-    deps.alerts?.setViewing(typeof conv === "string" && conv.length <= 64 ? conv : undefined);
+    const o = (input ?? {}) as { conv?: unknown; thread?: unknown };
+    const ok = (v: unknown): v is string => typeof v === "string" && v.length <= 64;
+    deps.alerts?.setViewing(
+      ok(o.conv) ? o.conv : undefined,
+      ok(o.conv) && ok(o.thread) ? o.thread : undefined,
+    );
   });
   deps.handle(
     "collab:testNotification",
