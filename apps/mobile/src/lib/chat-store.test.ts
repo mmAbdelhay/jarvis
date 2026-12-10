@@ -568,6 +568,30 @@ describe("chat store: beta 2 actions", () => {
       repliers: ["bob"],
     };
 
+    it("parses a root's unread replies and clears them when the thread is read", async () => {
+      const env = createEnv();
+      const store = createChatStore({ client: env.client });
+      store.open();
+      await flush();
+      await answer(env.socket, "collab:status", { state: "signed-in", login: "me" });
+      await answer(env.socket, "chat:list", [{ ...SUMMARY, unread: 3, threadUnread: 2 }]);
+      await flush();
+      await answer(env.socket, "chat:threads", [THREAD]);
+      store.select(CONV);
+      await flush();
+      await answer(env.socket, "chat:messages", [
+        { ...MESSAGE, id: ROOT, replies: 2, threadUnread: 2 },
+      ]);
+      await answer(env.socket, "files:list", []);
+      await answer(env.socket, "chat:markRead", null);
+      expect(store.get().messages[0]?.threadUnread).toBe(2);
+      const done = store.markThreadRead(CONV, ROOT);
+      await flush();
+      await answer(env.socket, "chat:markThreadRead", null);
+      await done;
+      expect(store.get().messages[0]?.threadUnread).toBe(0);
+    });
+
     it("opening a thread asks for its root and replies too", async () => {
       const { store, socket } = await openLoaded();
       store.select(CONV, "r".repeat(22));

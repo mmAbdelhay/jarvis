@@ -43,6 +43,8 @@ export type ChatMessage = {
   /** A reply in a thread: the thread's first message. */
   thread?: string;
   /** A thread's first message: how many replies, the newest one's time, who replied. */
+  /** A thread's first message: replies in it I have not read. */
+  threadUnread?: number;
   replies?: number;
   lastReplyAt?: number;
   repliers?: string[];
@@ -339,6 +341,7 @@ export function parseMessages(v: unknown): ChatMessage[] | undefined {
       ...(m.pinned === true && m.deleted !== true ? { pinned: true as const } : {}),
       ...(isId(m.thread) ? { thread: m.thread } : {}),
       ...(isCount(m.replies) && m.replies > 0 ? { replies: m.replies } : {}),
+      ...(isCount(m.threadUnread) && m.threadUnread > 0 ? { threadUnread: m.threadUnread } : {}),
       ...(isCount(m.lastReplyAt) ? { lastReplyAt: m.lastReplyAt } : {}),
       ...(Array.isArray(m.repliers) ? { repliers: m.repliers.filter(isLogin).slice(0, 8) } : {}),
       ...(att !== null && m.deleted !== true
@@ -568,9 +571,15 @@ export function createChatStore(deps: { client: RpcClient; appState?: AppStateLi
     const t = state.threads.find((x) => x.conv === conv && x.root === root);
     const read = await call("chat:markThreadRead", [{ conv, root }]);
     if (!read.ok || !attached) return;
+    // What this thread had unread when the mark went out (the list may have moved meanwhile).
     const gone = t?.unread ?? 0;
     setState({
-      threads: state.threads.map((x) => (x === t ? { ...x, unread: 0 } : x)),
+      threads: state.threads.map((x) =>
+        x.conv === conv && x.root === root ? { ...x, unread: 0 } : x,
+      ),
+      messages: state.messages.map((m) =>
+        m.id === root && m.threadUnread !== undefined ? { ...m, threadUnread: 0 } : m,
+      ),
       conversations: state.conversations.map((c) =>
         c.id === conv
           ? {

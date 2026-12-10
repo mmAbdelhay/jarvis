@@ -29,8 +29,9 @@ function ThreadScreen() {
   const stores = useChatStores();
   const { store, view } = stores;
   useEffect(() => {
-    if (conv !== undefined && view.phase === "ready" && view.open === undefined)
-      store.select(conv, root);
+    // The Threads list can open a thread of another conversation than the one still open.
+    const openConv = view.open !== undefined && "conv" in view.open ? view.open.conv : undefined;
+    if (conv !== undefined && view.phase === "ready" && openConv !== conv) store.select(conv, root);
   }, [store, view.phase, view.open, conv, root]);
   return (
     <Conversation

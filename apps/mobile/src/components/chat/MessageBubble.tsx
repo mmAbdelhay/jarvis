@@ -242,6 +242,16 @@ function BubbleImpl(props: BubbleProps) {
             />
           ) : null}
           <Text style={[styles.threadText, scaledFont({ fontSize: 12 }, scale)]}>{summary}</Text>
+          {m.threadUnread !== undefined && (
+            <Text
+              style={styles.threadNew}
+              accessibilityLabel={t(language, "threads.unreadA11y", {
+                count: String(m.threadUnread),
+              })}
+            >
+              {m.threadUnread > 99 ? "99+" : String(m.threadUnread)}
+            </Text>
+          )}
         </Pressable>
       )}
 
@@ -348,6 +358,19 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 6,
     paddingHorizontal: 4,
+  },
+  threadNew: {
+    minWidth: 20,
+    minHeight: 20,
+    borderRadius: 10,
+    overflow: "hidden",
+    backgroundColor: theme.colors.text,
+    color: theme.colors.ground,
+    fontFamily: theme.font.bold,
+    fontSize: 11,
+    textAlign: "center",
+    paddingVertical: 1,
+    paddingHorizontal: 5,
   },
   threadText: { color: theme.colors.accentText, fontFamily: theme.font.bold, fontSize: 12 },
   chip: {

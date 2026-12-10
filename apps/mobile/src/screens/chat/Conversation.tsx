@@ -799,7 +799,6 @@ export function Conversation(
                   scroll.current?.scrollToOffset({ offset: 0, animated: !reduce });
                 }}
               >
-                <Icon name="chevronDown" size={16} color={theme.colors.text} />
                 <Text style={styles.pillText}>
                   {pill.kind === "new"
                     ? t(language, "chat.newMessages", { count: String(pill.count) })
