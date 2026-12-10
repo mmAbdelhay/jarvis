@@ -1,6 +1,6 @@
 import type { PullRequest } from "@jarvis/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createGhReviews } from "./gh-reviews.js";
+import { createGhPrState, createGhReviews } from "./gh-reviews.js";
 import type { GhRunner } from "./git.js";
 
 const pr: PullRequest = {
@@ -323,5 +323,109 @@ describe("createGhReviews", () => {
     await expect(
       client(async () => response(500, { message: "failure" })).listComments(pr, {}),
     ).rejects.toThrow("500");
+  });
+});
+
+describe("createGhPrState", () => {
+  const ref = { repo: "acme/api", number: 412 };
+  const view = {
+    state: "OPEN",
+    isDraft: false,
+    title: "Fix sync",
+    author: { login: "gaber" },
+    reviewDecision: "CHANGES_REQUESTED",
+    reviews: [
+      { author: { login: "me" }, state: "CHANGES_REQUESTED", submittedAt: "2026-12-10T09:40:00Z" },
+      { author: { login: "x" }, state: "WEIRD", submittedAt: "2026-12-10T09:41:00Z" },
+    ],
+    reviewRequests: [{ login: "me" }, { name: "team" }],
+    commits: [{ committedDate: "2026-12-10T08:00:00Z" }, { committedDate: "nope" }],
+    mergedAt: null,
+    closedAt: null,
+  };
+
+  it("asks gh pr view for the repo and number, and reads the snapshot", async () => {
+    const calls: string[][] = [];
+    const port = createGhPrState({
+      gh: async (args) => {
+        calls.push(args);
+        return { code: 0, stdout: JSON.stringify(view), stderr: "" };
+      },
+    });
+    const r = await port.prState(ref);
+    expect(calls[0]?.slice(0, 5)).toEqual(["pr", "view", "412", "--repo", "acme/api"]);
+    expect(r).toEqual({
+      kind: "ok",
+      snapshot: {
+        state: "OPEN",
+        isDraft: false,
+        title: "Fix sync",
+        author: "gaber",
+        reviewDecision: "CHANGES_REQUESTED",
+        reviews: [
+          { author: "me", state: "CHANGES_REQUESTED", at: Date.parse("2026-12-10T09:40:00Z") },
+        ],
+        reviewRequests: ["me"],
+        commits: [{ at: Date.parse("2026-12-10T08:00:00Z") }],
+      },
+    });
+  });
+
+  it("reads a merged PR", async () => {
+    const port = createGhPrState({
+      gh: async () => ({
+        code: 0,
+        stdout: JSON.stringify({ ...view, state: "MERGED", mergedAt: "2026-12-10T12:00:00Z" }),
+        stderr: "",
+      }),
+    });
+    const r = await port.prState(ref);
+    expect(r.kind === "ok" && r.snapshot).toMatchObject({
+      state: "MERGED",
+      mergedAt: Date.parse("2026-12-10T12:00:00Z"),
+    });
+  });
+
+  it("says unavailable without gh or access, rate-limited on a limit", async () => {
+    const enoent = createGhPrState({
+      gh: async () => {
+        throw Object.assign(new Error("spawn gh ENOENT"), { code: "ENOENT" });
+      },
+    });
+    expect(await enoent.prState(ref)).toEqual({ kind: "unavailable" });
+    const denied = createGhPrState({
+      gh: async () => ({ code: 1, stdout: "", stderr: "Could not resolve to a Repository" }),
+    });
+    expect(await denied.prState(ref)).toEqual({ kind: "unavailable" });
+    const limited = createGhPrState({
+      gh: async () => ({ code: 1, stdout: "", stderr: "API rate limit exceeded" }),
+    });
+    expect(await limited.prState(ref)).toEqual({ kind: "rate-limited" });
+    const junk = createGhPrState({ gh: async () => ({ code: 0, stdout: "not json", stderr: "" }) });
+    expect(await junk.prState(ref)).toEqual({ kind: "unavailable" });
+  });
+
+  it("refuses an unsafe repository before running gh", async () => {
+    const gh = vi.fn();
+    const port = createGhPrState({ gh });
+    await expect(port.prState({ repo: "--evil/x", number: 1 })).rejects.toThrow("Invalid");
+    await expect(port.submitReview({ repo: "a/b", number: 0 }, "approve", "x")).rejects.toThrow();
+    expect(gh).not.toHaveBeenCalled();
+  });
+
+  it("submits a review with the right flag", async () => {
+    const calls: string[][] = [];
+    const port = createGhPrState({
+      gh: async (args) => {
+        calls.push(args);
+        return { code: 0, stdout: "", stderr: "" };
+      },
+    });
+    expect(await port.submitReview(ref, "approve", "ok")).toEqual({ ok: true });
+    expect(await port.submitReview(ref, "request-changes", "fix")).toEqual({ ok: true });
+    expect(calls[0]).toContain("--approve");
+    expect(calls[1]).toContain("--request-changes");
+    const bad = createGhPrState({ gh: async () => ({ code: 1, stdout: "", stderr: "denied" }) });
+    expect(await bad.submitReview(ref, "approve", "x")).toEqual({ ok: false, error: "denied" });
   });
 });

@@ -5,7 +5,7 @@ import { type Contact, type ContactState, normalizeLogin, type Role } from "@jar
 
 // Bumped whenever a table shape changes; each bump adds a migration branch
 // in migrate() instead of dropping tables.
-const SCHEMA_VERSION = 16;
+const SCHEMA_VERSION = 17;
 
 export type IssuedInvite = {
   nonce: string;
@@ -227,6 +227,35 @@ export const CHAT_MESSAGES_MAX = 5000;
 /** Ids of pruned messages remembered, so a replay of one is not stored (and unread) again. */
 export const CHAT_PRUNED_IDS_MAX = 10_000;
 
+/** v17: a thread that tracks a pull request (PR review threads). Strings the service owns
+ *  (status, turn, manual, events, gh) are stored as written. */
+export type PrThreadRow = {
+  conv: string;
+  /** The thread's first message. */
+  root: string;
+  repo: string;
+  number: number;
+  title: string;
+  /** "tracking" (polled, shown), "offered" (a member announced it; waiting for my choice) or
+   *  "stopped" (I stopped tracking it). */
+  mode: string;
+  /** Who announced it (offered rows). */
+  offeredBy: string;
+  /** The last `gh pr view` snapshot as JSON, "" before the first check. */
+  gh: string;
+  /** "ok", "unavailable" (no gh or no access) or "unknown" (not checked yet). */
+  ghState: string;
+  checkedAt: number;
+  status: string;
+  turn: string;
+  round: number;
+  author: string;
+  /** The latest manual state, "" for none. */
+  manual: string;
+  /** The timeline as JSON. */
+  events: string;
+};
+
 export type CollabStore = {
   contacts(): Contact[];
   contact(login: string): Contact | undefined;
@@ -312,6 +341,12 @@ export type CollabStore = {
   chatThread(conv: string, root: string): ChatMessageRow[];
   /** v16: threads that have replies, newest activity first; `conv` limits it to one conversation. */
   threadRoots(limit: number, conv?: string): ThreadRootRow[];
+  /** v17: every thread that tracks (or was offered as) a PR. */
+  prThreads(): PrThreadRow[];
+  prThread(conv: string, root: string): PrThreadRow | undefined;
+  /** Inserts or replaces one row (the conversation must exist). */
+  putPrThread(row: PrThreadRow): void;
+  deletePrThread(conv: string, root: string): void;
   /** v13: replaces the text of a message that is not deleted, when `at` is newer than its
    *  last edit. False when nothing changed. */
   editChatMessage(conv: string, id: string, text: string, at: number): boolean;
@@ -490,6 +525,29 @@ const THREADS_V16_DDL = `
   );
 `;
 
+/** v17: threads that track a pull request. */
+const PRS_V17_DDL = `
+  CREATE TABLE IF NOT EXISTS pr_threads (
+    conv TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    root TEXT NOT NULL,
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    title TEXT NOT NULL DEFAULT '',
+    mode TEXT NOT NULL,
+    offeredBy TEXT NOT NULL DEFAULT '',
+    gh TEXT NOT NULL DEFAULT '',
+    ghState TEXT NOT NULL DEFAULT 'unknown',
+    checkedAt INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'waiting-review',
+    turn TEXT NOT NULL DEFAULT 'none',
+    round INTEGER NOT NULL DEFAULT 1,
+    author TEXT NOT NULL DEFAULT '',
+    manual TEXT NOT NULL DEFAULT '',
+    events TEXT NOT NULL DEFAULT '[]',
+    PRIMARY KEY (conv, root)
+  );
+`;
+
 const CHAT_V13_DDL = `
   CREATE TABLE IF NOT EXISTS reactions (
     conv TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
@@ -608,7 +666,7 @@ function migrate(db: DatabaseSync): void {
   if (version >= SCHEMA_VERSION) {
     repairColumns(db);
     if (version === SCHEMA_VERSION) {
-      db.exec(GITHUB_DATA_DDL + CHAT_V13_DDL + GRANTS_V15_DDL + THREADS_V16_DDL);
+      db.exec(GITHUB_DATA_DDL + CHAT_V13_DDL + GRANTS_V15_DDL + THREADS_V16_DDL + PRS_V17_DDL);
       // An early build at this version may lack the thread index (repairColumns added the column).
       db.exec("CREATE INDEX IF NOT EXISTS messages_by_thread ON messages (conv, thread)");
     }
@@ -853,6 +911,8 @@ function migrate(db: DatabaseSync): void {
         WHERE m.thread IS NOT NULL GROUP BY m.conv, m.thread
       `);
     }
+    // v17: PR review threads. A new table only; nothing existing changes.
+    if (version < 17) db.exec(PRS_V17_DDL);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     db.exec("COMMIT");
   } catch (error) {
@@ -1572,6 +1632,42 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
          SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM conversations WHERE id = ?)
          ON CONFLICT(conv, root) DO UPDATE SET readSeq = MAX(readSeq, excluded.readSeq)`,
       ).run(conv, root, seq, conv);
+    },
+    prThreads() {
+      return db.prepare("SELECT * FROM pr_threads ORDER BY conv, root").all() as PrThreadRow[];
+    },
+    prThread(conv, root) {
+      return db.prepare("SELECT * FROM pr_threads WHERE conv = ? AND root = ?").get(conv, root) as
+        | PrThreadRow
+        | undefined;
+    },
+    putPrThread(r) {
+      db.prepare(
+        `INSERT OR REPLACE INTO pr_threads
+          (conv, root, repo, number, title, mode, offeredBy, gh, ghState, checkedAt, status, turn,
+           round, author, manual, events)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(
+        r.conv,
+        r.root,
+        r.repo,
+        r.number,
+        r.title,
+        r.mode,
+        r.offeredBy,
+        r.gh,
+        r.ghState,
+        r.checkedAt,
+        r.status,
+        r.turn,
+        r.round,
+        r.author,
+        r.manual,
+        r.events,
+      );
+    },
+    deletePrThread(conv, root) {
+      db.prepare("DELETE FROM pr_threads WHERE conv = ? AND root = ?").run(conv, root);
     },
     chatThread(conv, root) {
       const rows = db

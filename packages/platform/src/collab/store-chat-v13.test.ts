@@ -70,7 +70,7 @@ describe("chat (schema v13): threads, edits, deletes, reactions, pins, scheduled
     expect(s.chatMessage(CONV, B)?.thread).toBe(A);
     s.close();
     const again = new DatabaseSync(path);
-    expect(again.prepare("PRAGMA user_version").get()).toEqual({ user_version: 16 });
+    expect(again.prepare("PRAGMA user_version").get()).toEqual({ user_version: 17 });
     again.close();
   });
 
@@ -274,7 +274,7 @@ describe("contact grants (schema v15)", () => {
     expect(s.contactGrants("bob")).toBeUndefined();
     s.close();
     const again = new DatabaseSync(path);
-    expect(again.prepare("PRAGMA user_version").get()).toEqual({ user_version: 16 });
+    expect(again.prepare("PRAGMA user_version").get()).toEqual({ user_version: 17 });
     again.close();
   });
 });

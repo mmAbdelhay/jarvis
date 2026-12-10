@@ -1,0 +1,247 @@
+import { describe, expect, it } from "vitest";
+import {
+  derivePr,
+  type PrGhSnapshot,
+  parsePrMarker,
+  prLinkOf,
+  prPollDelay,
+  prStateLine,
+  prTrackLine,
+  stripPrMarker,
+  validPrRef,
+} from "./pr-threads.js";
+
+const URL = "https://github.com/acme/api/pull/412";
+
+describe("PR marker lines", () => {
+  it("round-trips a track announcement", () => {
+    const text = prTrackLine({ repo: "acme/api", number: 412 });
+    expect(text.split("\n")[0]).toContain("acme/api#412");
+    expect(parsePrMarker(text)).toEqual({
+      kind: "track",
+      ref: { repo: "acme/api", number: 412 },
+    });
+  });
+
+  it("round-trips every manual state", () => {
+    for (const state of ["changes-requested", "approved", "fixed", "merged", "closed"] as const) {
+      expect(parsePrMarker(prStateLine(state))).toEqual({ kind: "state", state });
+    }
+  });
+
+  it("reads old-peer text: the first line is readable and the marker is the last line", () => {
+    expect(prStateLine("approved").split("\n")).toHaveLength(2);
+    expect(prStateLine("approved").endsWith("jarvis-pr-state:approved")).toBe(true);
+  });
+
+  it("refuses anything that is not exactly label + marker", () => {
+    expect(parsePrMarker("jarvis-pr-state:approved")).toBeUndefined();
+    expect(parsePrMarker("hello\njarvis-pr-state:nope")).toBeUndefined();
+    expect(parsePrMarker("a\nb\njarvis-pr-state:approved")).toBeUndefined();
+    expect(parsePrMarker("x\njarvis-pr:../../etc#1")).toBeUndefined();
+    expect(parsePrMarker("x\njarvis-pr:acme/api#0")).toBeUndefined();
+    expect(parsePrMarker("x\njarvis-pr:acme/api#99999999999")).toBeUndefined();
+    expect(parsePrMarker("hello there")).toBeUndefined();
+    expect(parsePrMarker(`${"x".repeat(300)}\njarvis-pr-state:approved`)).toBeUndefined();
+  });
+
+  it("strips a marker down to its readable line", () => {
+    expect(stripPrMarker(prStateLine("fixed"))).toBe(prStateLine("fixed").split("\n")[0]);
+    expect(stripPrMarker("plain text")).toBe("plain text");
+  });
+
+  it("validates owner/repo#n", () => {
+    expect(validPrRef({ repo: "acme/api", number: 1 })).toBe(true);
+    expect(validPrRef({ repo: "acme/api/x", number: 1 })).toBe(false);
+    expect(validPrRef({ repo: "acme/api", number: 1.5 })).toBe(false);
+    expect(validPrRef({ repo: "-bad", number: 1 })).toBe(false);
+  });
+});
+
+describe("prLinkOf", () => {
+  it("takes a message whose main content is a PR link", () => {
+    expect(prLinkOf(URL)).toEqual({ repo: "acme/api", number: 412 });
+    expect(prLinkOf(`please review ${URL}`)).toEqual({ repo: "acme/api", number: 412 });
+    expect(prLinkOf(`${URL}/files`)).toEqual({ repo: "acme/api", number: 412 });
+  });
+  it("ignores a link buried in a long message, and other text", () => {
+    expect(prLinkOf(`${"word ".repeat(60)} ${URL}`)).toBeUndefined();
+    expect(prLinkOf("no link here")).toBeUndefined();
+    expect(prLinkOf("https://github.com/acme/api/issues/3")).toBeUndefined();
+  });
+  it("ignores a PR marker message", () => {
+    expect(prLinkOf(prTrackLine({ repo: "acme/api", number: 1 }))).toBeUndefined();
+  });
+});
+
+const gh = (over: Partial<PrGhSnapshot> = {}): PrGhSnapshot => ({
+  state: "OPEN",
+  isDraft: false,
+  title: "Fix sync",
+  author: "gaber",
+  reviews: [],
+  reviewRequests: [],
+  commits: [{ at: 100 }],
+  ...over,
+});
+const base = { rootFrom: "gaber", rootAt: 1000 };
+
+describe("derivePr (manual markers)", () => {
+  it("starts as waiting for review, round 1", () => {
+    const d = derivePr({ self: "me", ...base, markers: [] });
+    expect(d).toMatchObject({ status: "waiting-review", round: 1, turn: "me" });
+    expect(derivePr({ self: "gaber", ...base, markers: [] }).turn).toBe("them");
+  });
+
+  it("walks the review cycle and counts rounds", () => {
+    const markers = [
+      { from: "me", at: 2000, state: "changes-requested" as const },
+      { from: "gaber", at: 3000, state: "fixed" as const },
+    ];
+    const asReviewer = derivePr({ self: "me", ...base, markers: markers.slice(0, 1) });
+    expect(asReviewer).toMatchObject({ status: "changes-requested", turn: "them", round: 1 });
+    const asAuthor = derivePr({ self: "gaber", ...base, markers: markers.slice(0, 1) });
+    expect(asAuthor).toMatchObject({ status: "changes-requested", turn: "me" });
+    const fixed = derivePr({ self: "me", ...base, markers });
+    expect(fixed).toMatchObject({ status: "re-review", turn: "me", round: 2 });
+    expect(derivePr({ self: "gaber", ...base, markers }).turn).toBe("them");
+  });
+
+  it("orders markers by time, not arrival", () => {
+    const d = derivePr({
+      self: "me",
+      ...base,
+      markers: [
+        { from: "gaber", at: 3000, state: "fixed" },
+        { from: "me", at: 2000, state: "changes-requested" },
+      ],
+    });
+    expect(d.status).toBe("re-review");
+  });
+
+  it("approved, merged and closed", () => {
+    const m = (state: "approved" | "merged" | "closed") => [{ from: "me", at: 2000, state }];
+    expect(derivePr({ self: "me", ...base, markers: m("approved") })).toMatchObject({
+      status: "approved",
+      turn: "none",
+    });
+    expect(derivePr({ self: "gaber", ...base, markers: m("approved") }).turn).toBe("me");
+    expect(derivePr({ self: "me", ...base, markers: m("merged") })).toMatchObject({
+      status: "merged",
+      turn: "none",
+    });
+    expect(derivePr({ self: "gaber", ...base, markers: m("closed") })).toMatchObject({
+      status: "closed",
+      turn: "none",
+    });
+  });
+
+  it("lists the events in order", () => {
+    const d = derivePr({
+      self: "me",
+      ...base,
+      markers: [{ from: "me", at: 2000, state: "changes-requested" }],
+    });
+    expect(d.events.map((e) => e.kind)).toEqual(["asked", "changes-requested"]);
+    expect(d.events[0]).toMatchObject({ by: "gaber", at: 1000 });
+  });
+});
+
+describe("derivePr (GitHub)", () => {
+  it("uses the PR author from GitHub for the turn", () => {
+    // The link was posted by someone who is not the author.
+    const d = derivePr({ self: "me", rootFrom: "omar", rootAt: 1, markers: [], gh: gh() });
+    expect(d.author).toBe("gaber");
+    expect(
+      derivePr({ self: "gaber", rootFrom: "omar", rootAt: 1, markers: [], gh: gh() }).turn,
+    ).toBe("them");
+  });
+
+  it("reads changes requested, then fixes pushed as re-review with a new round", () => {
+    const review = { author: "me", state: "CHANGES_REQUESTED" as const, at: 2000, comments: 2 };
+    const cr = derivePr({ self: "me", ...base, markers: [], gh: gh({ reviews: [review] }) });
+    expect(cr).toMatchObject({ status: "changes-requested", turn: "them", round: 1 });
+    const re = derivePr({
+      self: "me",
+      ...base,
+      markers: [],
+      gh: gh({ reviews: [review], commits: [{ at: 100 }, { at: 3000 }] }),
+    });
+    expect(re).toMatchObject({ status: "re-review", turn: "me", round: 2 });
+    expect(re.events.map((e) => e.kind)).toEqual(["asked", "changes-requested", "pushed"]);
+    expect(re.events[1]).toMatchObject({ comments: 2 });
+  });
+
+  it("approved, draft, merged, closed", () => {
+    expect(
+      derivePr({
+        self: "me",
+        ...base,
+        markers: [],
+        gh: gh({ reviews: [{ author: "me", state: "APPROVED", at: 2000 }] }),
+      }).status,
+    ).toBe("approved");
+    expect(derivePr({ self: "me", ...base, markers: [], gh: gh({ isDraft: true }) })).toMatchObject(
+      {
+        status: "draft",
+        turn: "none",
+      },
+    );
+    expect(
+      derivePr({ self: "me", ...base, markers: [], gh: gh({ state: "MERGED", mergedAt: 9000 }) }),
+    ).toMatchObject({ status: "merged", turn: "none" });
+    expect(derivePr({ self: "me", ...base, markers: [], gh: gh({ state: "CLOSED" }) }).status).toBe(
+      "closed",
+    );
+  });
+
+  it("GitHub wins when newer, a marker wins when newer", () => {
+    const review = { author: "me", state: "CHANGES_REQUESTED" as const, at: 2000 };
+    const newerMarker = derivePr({
+      self: "me",
+      ...base,
+      markers: [{ from: "gaber", at: 5000, state: "fixed" }],
+      gh: gh({ reviews: [review] }),
+    });
+    expect(newerMarker.status).toBe("re-review");
+    const newerGh = derivePr({
+      self: "me",
+      ...base,
+      markers: [{ from: "gaber", at: 1500, state: "fixed" }],
+      gh: gh({ reviews: [review] }),
+    });
+    expect(newerGh.status).toBe("changes-requested");
+  });
+
+  it("a merge on GitHub beats any marker", () => {
+    const d = derivePr({
+      self: "me",
+      ...base,
+      markers: [{ from: "gaber", at: 99999, state: "fixed" }],
+      gh: gh({ state: "MERGED", mergedAt: 5 }),
+    });
+    expect(d.status).toBe("merged");
+  });
+
+  it("does not double an event a marker already records", () => {
+    const d = derivePr({
+      self: "me",
+      ...base,
+      markers: [{ from: "me", at: 2000, state: "changes-requested" }],
+      gh: gh({ reviews: [{ author: "me", state: "CHANGES_REQUESTED", at: 2100 }] }),
+    });
+    expect(d.events.filter((e) => e.kind === "changes-requested")).toHaveLength(1);
+  });
+});
+
+describe("prPollDelay", () => {
+  it("polls every 2 minutes while active, 10 when idle", () => {
+    expect(prPollDelay({ active: true, failures: 0 })).toBe(120_000);
+    expect(prPollDelay({ active: false, failures: 0 })).toBe(600_000);
+  });
+  it("backs off on failures, capped", () => {
+    expect(prPollDelay({ active: true, failures: 1 })).toBe(240_000);
+    expect(prPollDelay({ active: true, failures: 3 })).toBe(960_000);
+    expect(prPollDelay({ active: false, failures: 20 })).toBe(60 * 60_000);
+  });
+});
