@@ -32,6 +32,9 @@ export type TabMenuOptions = {
    *  does nothing) is the caller's call, made from the tab's own kind.
    *  Defaults to true, so every existing caller keeps its four items. */
   showPlans?: boolean;
+  /** Open a debug copy: a new debug tab at this page's address. Last, after
+   *  its own separator, and only for a page that can be one. */
+  debugCopy?: { label: string; onClick: () => void };
 };
 
 /** Rename / Reload / Close / Plans, in that order — the first three are the
@@ -56,6 +59,12 @@ export function tabMenuTemplate(
     items.push(
       { type: "separator" },
       { label: options.popout.label, click: options.popout.onClick },
+    );
+  }
+  if (options.debugCopy !== undefined) {
+    items.push(
+      { type: "separator" },
+      { label: options.debugCopy.label, click: options.debugCopy.onClick },
     );
   }
   return items;

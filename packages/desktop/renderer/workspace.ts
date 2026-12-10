@@ -61,9 +61,11 @@ let latest: WorkspaceState = { tabs: [], activeTabId: undefined };
 /** Re-draws when the host's set of popped tabs changes, once for the module. */
 let poppedWired = false;
 
-/** The tab's name as the strip shows it. */
+/** The tab's name as the strip shows it. A debug tab is marked, because
+ *  something outside Jarvis may be driving it. */
 function tabName(tab: WorkspaceTab): string {
-  return tab.customTitle ?? (tab.title === "" ? tab.url : tab.title);
+  const name = tab.customTitle ?? (tab.title === "" ? tab.url : tab.title);
+  return tab.debug === true ? `🐞 ${name}` : name;
 }
 
 /**

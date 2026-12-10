@@ -7,6 +7,7 @@ import {
   type DesktopOnlyDeps,
 } from "./desktop-only.js";
 import { CHANNEL_POLICY } from "./remote-policy.js";
+import { MESSAGES } from "./messages.js";
 
 describe("desktop-only registrations", () => {
   it("registers exactly the Electron-bound channels", () => {
@@ -390,6 +391,25 @@ describe("desktop-only registrations", () => {
       listener({}, "tab-1", 42, 24);
 
       expect(template.map((item) => item.label)).toContain("Plans");
+    });
+
+    it("offers Open debug copy only where debugCopy says, and opens that tab", () => {
+      let template: MenuItemConstructorOptions[] = [];
+      const buildMenu = vi.fn((built: MenuItemConstructorOptions[]) => {
+        template = built;
+        return { popup: vi.fn() };
+      });
+      const debugCopy = { canOpen: vi.fn((id: string) => id === "tab-1"), open: vi.fn() };
+      const listener = tabMenuListener({ ...fakeDesktopDeps(), buildMenu, debugCopy });
+
+      listener({}, "tab-2", 1, 1);
+      expect(template.map((item) => item.label)).not.toContain(MESSAGES.tabMenuDebugCopy("en"));
+
+      listener({}, "tab-1", 1, 1);
+      const item = template.find((entry) => entry.label === MESSAGES.tabMenuDebugCopy("en"));
+      expect(item).toBeDefined();
+      (item!.click as () => void)();
+      expect(debugCopy.open).toHaveBeenCalledWith("tab-1");
     });
   });
 

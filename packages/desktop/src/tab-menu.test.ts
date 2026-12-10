@@ -2,6 +2,19 @@ import { describe, expect, it, vi } from "vitest";
 import { tabMenuTemplate } from "./tab-menu.js";
 
 describe("tabMenuTemplate", () => {
+  it("ends with Open debug copy, after its own separator, when offered", () => {
+    const onClick = () => undefined;
+    const items = tabMenuTemplate(
+      { rename: "Rename", reload: "Reload", close: "Close", plans: "Plans" },
+      { onRename: onClick, onReload: onClick, onClose: onClick, onPlans: onClick },
+      { showPlans: false, debugCopy: { label: "Open debug copy", onClick } },
+    );
+    expect(items.slice(-2)).toEqual([
+      { type: "separator" },
+      { label: "Open debug copy", click: onClick },
+    ]);
+  });
+
   it("orders the items Rename, Reload, Close, Plans with their given labels", () => {
     const template = tabMenuTemplate(
       { rename: "Rename", reload: "Reload", close: "Close", plans: "Plans" },

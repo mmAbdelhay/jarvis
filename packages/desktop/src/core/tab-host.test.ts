@@ -242,6 +242,32 @@ describe("TabHost", () => {
     it("defaults to eight", () => {
       expect(MAX_TABS).toBe(8);
     });
+
+    it("never closes a debug tab to make room", () => {
+      const host = new TabHost({ maxTabs: 2 });
+      host.openDebug("acme", "a.com");
+      host.open("acme", "b.com");
+      host.open("acme", "c.com");
+      expect(host.state().tabs.map((t) => t.url)).toEqual(["https://a.com", "https://c.com"]);
+    });
+  });
+
+  describe("openDebug", () => {
+    it("opens an ordinary page marked as a debug tab, and reveals it", () => {
+      const host = new TabHost();
+      const { requests } = recording(host);
+      host.openDebug("acme", "app.slack.com");
+      expect(host.state().tabs).toMatchObject([
+        { project: "acme", url: "https://app.slack.com", kind: "web", debug: true },
+      ]);
+      expect(requests).toEqual([{ kind: "reveal" }]);
+    });
+
+    it("refuses an address the address bar would refuse", () => {
+      const host = new TabHost();
+      host.openDebug("acme", "javascript:alert(1)");
+      expect(host.state().tabs).toEqual([]);
+    });
   });
 
   describe("suspend and resume", () => {

@@ -8,6 +8,7 @@ import type {
   ViewFactory,
   ViewTarget,
 } from "./browser-host.js";
+import { DEBUG_PARTITION, type DebugBridge } from "./debug-bridge.js";
 import {
   hasView,
   isAuthorizeTab,
@@ -77,6 +78,9 @@ export class ViewReconciler {
   /** Fetches `iconUrl` through `from` and caches it against `pageUrl`'s
    *  origin. Injected: this owns views, not storage or the network. */
   readonly #cacheFavicon: (pageUrl: string, iconUrl: string, from: Session) => Promise<void>;
+  readonly #debugBridge: Pick<DebugBridge, "start" | "stop"> | undefined;
+  /** Debug tabs with a view, whose bridge has to stop with it. */
+  readonly #debugViews = new Set<TabId>();
 
   constructor(
     createView: ViewFactory,
@@ -87,6 +91,9 @@ export class ViewReconciler {
        *  renderer. 0 — the default — never suspends anything. */
       suspendAfterMs?: number;
       now?(): number;
+      /** Serves a debug tab's page (debug-bridge.ts). Without it a debug tab
+       *  is an ordinary page in the debug partition. */
+      debugBridge?: Pick<DebugBridge, "start" | "stop">;
     },
   ) {
     this.#createView = createView;
@@ -94,6 +101,7 @@ export class ViewReconciler {
     this.#cacheFavicon = options?.cacheFavicon ?? (async () => undefined);
     this.#suspendAfterMs = options?.suspendAfterMs ?? 0;
     this.#now = options?.now ?? Date.now;
+    this.#debugBridge = options?.debugBridge;
   }
 
   /** Applies `source`'s current state and follows every later change and
@@ -257,6 +265,8 @@ export class ViewReconciler {
    * slot for them; this only routes it to the right view.
    */
   setDevTools(id: TabId, open: boolean): void {
+    // A page takes one debugger at a time, and the bridge already holds it.
+    if (open && this.#debugViews.has(id)) return;
     if (open) this.#devToolsOpen.add(id);
     else this.#devToolsOpen.delete(id);
     this.#views.get(id)?.view.setDevTools(open);
@@ -330,6 +340,8 @@ export class ViewReconciler {
       if (tab.id === activeTabId) continue;
       if (tab.hasPlayingVideo) continue;
       if (this.#devToolsOpen.has(tab.id)) continue;
+      // Reclaiming it would drop the bridge under whatever is driving it.
+      if (tab.debug === true) continue;
       if (this.#popped.has(tab.id)) continue;
       if (!this.#views.has(tab.id)) continue;
       const since = this.#hiddenSince.get(tab.id);
@@ -341,6 +353,8 @@ export class ViewReconciler {
   /** Destroys every view and stops following: the window is going. */
   destroy(): void {
     this.#destroyed = true;
+    for (const id of this.#debugViews) this.#debugBridge?.stop(id);
+    this.#debugViews.clear();
     for (const { view } of this.#views.values()) view.destroy();
     this.#views.clear();
     this.#popped.clear();
@@ -353,6 +367,7 @@ export class ViewReconciler {
 
     for (const [id, { view }] of [...this.#views]) {
       if (wanted.has(id)) continue;
+      if (this.#debugViews.delete(id)) this.#debugBridge?.stop(id);
       view.destroy();
       this.#views.delete(id);
       this.#hiddenSince.delete(id);
@@ -374,7 +389,7 @@ export class ViewReconciler {
       // is a bug nobody can find. The next change retries it. The URL stays
       // out of the line: an OAuth callback carries its code in it.
       try {
-        this.#attach(tab.id, tab.project, tab.kind, tab.url);
+        this.#attach(tab.id, tab.project, tab.kind, tab.url, tab.debug === true);
       } catch (error) {
         console.error(
           `workspace: could not build the page for tab ${tab.id}: ${
@@ -393,10 +408,25 @@ export class ViewReconciler {
    * The partition is what makes a project's logins its own.
    * encodeURIComponent because a project name is user-supplied config and a
    * partition name with a slash or a space in it is not addressable.
+   * A debug tab gets the shared debug partition instead: whatever drives it
+   * can read its cookies, so it must not be the project's.
    */
-  #attach(id: TabId, project: string, kind: Parameters<ViewFactory>[1], url: string): void {
-    const view = this.#createView(`persist:project-${encodeURIComponent(project)}`, kind);
+  #attach(
+    id: TabId,
+    project: string,
+    kind: Parameters<ViewFactory>[1],
+    url: string,
+    debug = false,
+  ): void {
+    const view = this.#createView(
+      debug ? DEBUG_PARTITION : `persist:project-${encodeURIComponent(project)}`,
+      kind,
+    );
     this.#views.set(id, { view, project });
+    if (debug && this.#debugBridge !== undefined && view.debugSession !== undefined) {
+      this.#debugViews.add(id);
+      void this.#debugBridge.start(id, view.debugSession());
+    }
     view.onEvent((event) => this.#onViewEvent(id, project, event));
     const popped = this.#popped.get(id);
     if (popped !== undefined) this.#place(view, popped);

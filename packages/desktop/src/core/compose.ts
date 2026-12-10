@@ -4403,9 +4403,11 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     clock: workspaceClock,
     state: () => workspace.state(),
     // A sign-in tab waiting for its redirect is nobody's to bring back, nor
-    // is the AWS login terminal, which exists to type one command.
+    // is the AWS login terminal, which exists to type one command. A debug
+    // tab is opened for one job and must not come back with a bridge.
     restorable: (tab) =>
       !workspace.isPending(tab.id) &&
+      tab.debug !== true &&
       !(tab.kind === "terminal" && tab.detail === LOGIN_TERMINAL_DETAIL),
     terminalInfo: (tab) => {
       const snapshot = shells.snapshot(tab.id);

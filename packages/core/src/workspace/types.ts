@@ -74,6 +74,9 @@ export type WorkspaceTab = {
    *  gone, and activating the tab builds a new one at the same URL. False
    *  for every tab that never had a view to lose (terminal, api, docker). */
   suspended: boolean;
+  /** Opened as a debug tab: its own partition, and a loopback-only debugger
+   *  bridge (desktop/src/debug-bridge.ts) for this one page. Never restored. */
+  debug?: boolean;
   /** Terminal tabs: the directory the shell was started in, known the moment
    *  the tab exists. The renderer roots its file sidebar here until the
    *  shell reports a directory of its own, which a shell that starts a

@@ -87,9 +87,24 @@ export type HostedView = {
    *  URL at most 560px wide, or undefined for an empty image or a page that
    *  cannot be read. It never shows the view, focuses it or moves it. */
   capture(): Promise<string | undefined>;
+  /** This page's debugger, for a debug tab's bridge. Optional so a fake
+   *  that never hosts a debug tab need not grow one. */
+  debugSession?(): DebugSession;
 };
 
 export type ViewFactory = (partition: string, kind: TabKind) => HostedView;
+
+/** One page's Chrome DevTools Protocol session: Electron's
+ *  webContents.debugger, which reaches that page and nothing else. */
+export type DebugSession = {
+  /** Throws when something else (DevTools, another client) holds the page. */
+  attach(): void;
+  detach(): void;
+  send(method: string, params: Record<string, unknown> | undefined): Promise<unknown>;
+  onEvent(listener: (method: string, params: unknown) => void): void;
+  /** The session ended from the page's side: closed, crashed, or taken. */
+  onDetach(listener: (reason: string) => void): void;
+};
 
 export type NavigationFacts = { canGoBack(): boolean; canGoForward(): boolean };
 

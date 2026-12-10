@@ -1,6 +1,8 @@
 import { attachFromRenderer } from "./agent-attach-ipc.js";
 import { spawn } from "node:child_process";
 import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
 import { homedir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { scanProjects } from "./projects-scan.js";
@@ -24,6 +26,7 @@ import {
 } from "electron";
 import type { Session } from "electron";
 import { appMenuTemplate } from "./app-menu.js";
+import { createDebugBridge, listenLoopback } from "./debug-bridge.js";
 import { windowChrome } from "./window-chrome.js";
 import { rendererSink } from "./broadcast.js";
 import { INVOKE_CHANNELS, preloadChannelArgs, type PushChannels } from "./channels.js";
@@ -368,6 +371,23 @@ function createDesktopHost(client: CoreClient) {
   // this window, so the host — not CSS — decides where they sit and whether
   // they are visible at all. Which pages exist is the core's tab state; the
   // reconciler follows it.
+  // Debug tabs: each one's port and token in a file only this user can read.
+  // Nothing from a previous run is still listening, so its files go first.
+  const debugTabsDir = join(app.getPath("userData"), "debug-tabs");
+  rmSync(debugTabsDir, { recursive: true, force: true });
+  const debugBridge = createDebugBridge({
+    listen: listenLoopback,
+    token: () => randomBytes(24).toString("base64url"),
+    writeInfo: (info) => {
+      mkdirSync(debugTabsDir, { recursive: true, mode: 0o700 });
+      writeFileSync(join(debugTabsDir, `${info.tabId}.json`), JSON.stringify(info), {
+        mode: 0o600,
+      });
+    },
+    removeInfo: (tabId) => rmSync(join(debugTabsDir, `${tabId}.json`), { force: true }),
+    log: (line) => console.error(line),
+  });
+  app.on("will-quit", () => debugBridge.stopAll());
   const views = new ViewReconciler(
     createElectronViewFactory(window, {
       allowPopups: () => client.hostConfig().allowPopups,
@@ -379,6 +399,7 @@ function createDesktopHost(client: CoreClient) {
     {
       cacheFavicon,
       suspendAfterMs: client.hostConfig().suspendTabsAfterMs,
+      debugBridge,
     },
   );
   views.follow(client.workspace);
@@ -1060,6 +1081,28 @@ app.whenReady().then(async () => {
       // Task 8 fix round 1: only a terminal tab has a plan panel at all.
       isTerminalTab: (tabId) =>
         client.workspace.state().tabs.some((tab) => tab.id === tabId && tab.kind === "terminal"),
+      debugCopy: {
+        // An ordinary page or a chat tab: something a person signs in to.
+        canOpen: (tabId) =>
+          client.workspace
+            .state()
+            .tabs.some(
+              (tab) =>
+                tab.id === tabId &&
+                (tab.kind === "web" || tab.kind === "chat") &&
+                tab.debug !== true &&
+                tab.url !== "",
+            ),
+        open: (tabId) => {
+          const tab = client.workspace.state().tabs.find((candidate) => candidate.id === tabId);
+          if (tab === undefined) return;
+          client
+            .invoke("workspace:open", [tab.project, tab.url, "debug"])
+            .catch((error: unknown) =>
+              console.error(`tab menu: debug copy failed: ${errorMessage(error)}`),
+            );
+        },
+      },
       shell: electronShell,
       updater,
       language: PRIMARY_LANGUAGE,
