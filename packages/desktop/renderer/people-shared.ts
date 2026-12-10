@@ -41,6 +41,9 @@ export type PeopleApi = Pick<
   | "chatMarkThreadsRead"
   | "chatMarkThreadRead"
   | "chatThreads"
+  | "collabActivity"
+  | "collabActivityRead"
+  | "onCollabActivity"
   | "chatPrThreads"
   | "chatPrTrack"
   | "chatPrSetState"
@@ -193,6 +196,8 @@ export type Ctx = {
   openThread(conv: string, root: string): void;
   /** The Threads view in the middle column. */
   showThreads(): void;
+  /** A conversation, thread or person from a notification or an Activity line. */
+  open(target: { conv?: string; login?: string; thread?: string }): void;
   /** The thread panel was opened or closed (told to main so its alerts stay quiet). */
   viewingChanged(): void;
   loadThread(): Promise<void>;

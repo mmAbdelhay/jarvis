@@ -2179,6 +2179,42 @@ describe("dispatch table: collab", () => {
       await expect(call(table, "chat:markThreadRead", { conv: "c" })).rejects.toThrow();
     });
 
+    it("Activity log: lists with a filter, marks read, and reading a chat reads its lines", async () => {
+      const c = chat();
+      const activity = {
+        list: vi.fn(() => ({ entries: [], unread: 2 })),
+        markRead: vi.fn(() => 1),
+        readConversation: vi.fn(),
+        readThreads: vi.fn(),
+      };
+      const table = createDispatchTable(
+        fakeDeps({ peopleChat: c as never, activity: activity as never }),
+      );
+      expect(await call(table, "collab:activity", {})).toEqual({ entries: [], unread: 2 });
+      await call(table, "collab:activity", { filter: "pr", limit: 5 });
+      expect(activity.list).toHaveBeenLastCalledWith({ filter: "pr", limit: 5 });
+      await expect(call(table, "collab:activity", { filter: "x" })).rejects.toThrow();
+      await expect(call(table, "collab:activity", { limit: 0 })).rejects.toThrow();
+      await call(table, "collab:activityRead", { id: "a1" });
+      expect(activity.markRead).toHaveBeenLastCalledWith({ id: "a1" });
+      await call(table, "collab:activityRead", { all: true });
+      expect(activity.markRead).toHaveBeenLastCalledWith({ all: true });
+      await expect(call(table, "collab:activityRead", {})).rejects.toThrow();
+      await call(table, "chat:markRead", { conv: "c" });
+      expect(activity.readConversation).toHaveBeenLastCalledWith({ conv: "c" });
+      await call(table, "chat:markRead", { conv: "c", scope: "main" });
+      expect(activity.readConversation).toHaveBeenLastCalledWith({ conv: "c", thread: "" });
+      await call(table, "chat:markThreadRead", { conv: "c", root: "r" });
+      expect(activity.readConversation).toHaveBeenLastCalledWith({ conv: "c", thread: "r" });
+      await call(table, "chat:markThreadsRead", { conv: "c" });
+      expect(activity.readThreads).toHaveBeenLastCalledWith({ conv: "c" });
+    });
+
+    it("Activity log: empty without a service", async () => {
+      const table = createDispatchTable(fakeDeps({ peopleChat: chat() as never }));
+      expect(await call(table, "collab:activity", {})).toEqual({ entries: [], unread: 0 });
+    });
+
     it("PR review threads: lists by filter, checks shapes before the service", async () => {
       const c = chat();
       const prs = {

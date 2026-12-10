@@ -7,6 +7,7 @@ import { cleanText } from "./collab-text.js";
 import { icon } from "./collab-icons.js";
 import { avatar, badge, bdi } from "./collab-ui.js";
 import { contactDisplay, contactLine } from "./status-ui.js";
+import { createActivity } from "./people-activity.js";
 import {
   type Ctx,
   T,
@@ -43,8 +44,11 @@ export function createList(ctx: Ctx): PeopleList {
   search.setAttribute("aria-label", T().search);
   search.autocomplete = "off";
   searchLabel.append(icon("search", 15), search);
+  // The bell opens the Activity log (a popover over the view); its count follows pushes.
+  const activity = createActivity(ctx);
   searchRow.append(
     searchLabel,
+    activity.button,
     iconBtn(T().addPerson, "plus", () => ctx.opts.onAddPerson()),
   );
   const groupHost = el("div", "people-group-host");
@@ -84,7 +88,7 @@ export function createList(ctx: Ctx): PeopleList {
   tabs.append(...tabButtons);
   const callsHost = el("div", "people-calls-host");
   callsHost.hidden = true;
-  root.append(tabs, searchRow, groupHost, body, callsHost, foot);
+  root.append(tabs, searchRow, groupHost, body, callsHost, foot, activity.popover);
 
   search.addEventListener("input", () => {
     s.query = search.value;

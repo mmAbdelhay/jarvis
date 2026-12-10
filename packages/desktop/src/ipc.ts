@@ -108,6 +108,7 @@ import type {
 } from "./core/collab-chat.js";
 import type { ClipKind, TransferView } from "./core/collab-files.js";
 import type { PrListFilter } from "./core/collab-prs.js";
+import type { ActivityEntry, ActivityFilter } from "./core/collab-activity.js";
 import type { PrManualState } from "@jarvis/core";
 import type { GifSearchResult } from "./core/giphy.js";
 import type { CollabAlert } from "./core/collab-alerts.js";
@@ -252,6 +253,8 @@ export type IpcChannels = {
   // Beta 5: a collaboration alert for this laptop's app (main shows it natively, the window
   // sounds it). Never forwarded to phones (they get their own push).
   "collab:alert": CollabAlert;
+  // C3: the Activity log changed; the unread count. Clients refetch the list when they show it.
+  "collab:activityUpdate": { unread: number };
   // Main → window: a notification was clicked; open that conversation (or person).
   "chat:openTarget": { conv?: string; login?: string; thread?: string };
   // Main → window: Accept or Decline pressed on an incoming call's notification.
@@ -1555,6 +1558,13 @@ export type RendererApi = {
    *  history. Shared by the laptop and paired phones. */
   inboxDismissedCalls(): Promise<string[]>;
   inboxDismissCall(input: { key: string }): Promise<string[]>;
+  /** The Activity log (what notified me), newest first, with the unread count. */
+  collabActivity(input: { filter?: ActivityFilter; limit?: number }): Promise<{
+    entries: ActivityEntry[];
+    unread: number;
+  }>;
+  /** Marks one line (`id`) or all of them read. */
+  collabActivityRead(input: { id: string } | { all: true }): Promise<{ unread: number }>;
   collabPhoto(input: {
     login: string;
     have?: string;
@@ -1625,6 +1635,7 @@ export type RendererApi = {
   onChat(cb: (update: ChatUpdate) => void): void;
   onChatTyping(cb: (update: ChatTyping) => void): void;
   onCollabAlert(cb: (alert: CollabAlert) => void): void;
+  onCollabActivity(cb: (update: { unread: number }) => void): void;
   onChatOpen(cb: (target: { conv?: string; login?: string; thread?: string }) => void): void;
   onCallNotificationAction(cb: (a: { call: string; action: "accept" | "decline" }) => void): void;
   onAppFocus(cb: (a: { focused: boolean }) => void): void;

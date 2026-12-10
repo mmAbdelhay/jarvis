@@ -53,6 +53,7 @@ import { bracketedSubmit } from "./bracketed.js";
 import type { CollabCalls } from "./core/collab-calls.js";
 import type { StatusService } from "./core/collab-status.js";
 import type { ChatService } from "./core/collab-chat.js";
+import type { ActivityFilter, ActivityService } from "./core/collab-activity.js";
 import type { PrsService } from "./core/collab-prs.js";
 import { FILE_MAX_BYTES, type FilesService } from "./core/collab-files.js";
 import type { GifSearchResult } from "./core/giphy.js";
@@ -539,6 +540,8 @@ export type DispatchDeps = {
   peopleChat: ChatService;
   /** PR review threads (collab-prs.ts). Absent: the prTrack / prSetState channels refuse. */
   peoplePrs?: PrsService;
+  /** The Activity log (collab-activity.ts). Absent: the log is empty and marking is a no-op. */
+  activity?: ActivityService;
   peopleFiles: FilesService;
   /** GIFs in chat (giphy.ts): search with the user's key, GIF images as data: URLs. The key
    *  itself never leaves the core: clients only learn whether one is set. */
@@ -2157,16 +2160,51 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
     "chat:markRead": async ([input]) => {
       const scope = (input as Record<string, unknown> | undefined)?.["scope"];
       if (scope !== undefined && scope !== "main") throw new Error("scope must be main");
-      return deps.peopleChat.markRead({
-        conv: collabString(input, "conv"),
+      const conv = collabString(input, "conv");
+      const done = await deps.peopleChat.markRead({
+        conv,
         ...(scope === "main" ? { scope: "main" as const } : {}),
       });
+      // Reading a conversation reads its lines in the Activity log too.
+      deps.activity?.readConversation({ conv, ...(scope === "main" ? { thread: "" } : {}) });
+      return done;
     },
     "chat:markThreadsRead": async ([input]) => {
       const conv = (input as Record<string, unknown> | undefined)?.["conv"];
-      return deps.peopleChat.markThreadsRead(
+      const done = await deps.peopleChat.markThreadsRead(
         conv === undefined ? {} : { conv: collabString(input, "conv") },
       );
+      deps.activity?.readThreads(conv === undefined ? {} : { conv: collabString(input, "conv") });
+      return done;
+    },
+    "collab:activity": async ([input]) => {
+      const o = (input ?? {}) as Record<string, unknown>;
+      const filter = o["filter"];
+      if (
+        filter !== undefined &&
+        !(["all", "unread", "mention", "thread", "pr", "call"] as unknown[]).includes(filter)
+      ) {
+        throw new Error("filter must be all, unread, mention, thread, pr or call");
+      }
+      const limit = o["limit"];
+      if (
+        limit !== undefined &&
+        (typeof limit !== "number" || !Number.isSafeInteger(limit) || limit < 1)
+      ) {
+        throw new Error("limit must be a positive integer");
+      }
+      return (
+        deps.activity?.list({
+          ...(filter === undefined ? {} : { filter: filter as ActivityFilter }),
+          ...(limit === undefined ? {} : { limit }),
+        }) ?? { entries: [], unread: 0 }
+      );
+    },
+    "collab:activityRead": async ([input]) => {
+      const o = (input ?? {}) as Record<string, unknown>;
+      if (o["all"] === true) deps.activity?.markRead({ all: true });
+      else deps.activity?.markRead({ id: collabString(input, "id") });
+      return { unread: deps.activity?.list({ limit: 1 }).unread ?? 0 };
     },
     "chat:prThreads": async ([input]) => {
       const filter = (input as Record<string, unknown> | undefined)?.["filter"];
@@ -2212,11 +2250,13 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
         ...(onGithub === true && origin.kind !== "remote" ? { onGithub } : {}),
       });
     },
-    "chat:markThreadRead": async ([input]) =>
-      deps.peopleChat.markThreadRead({
-        conv: collabString(input, "conv"),
-        root: collabString(input, "root"),
-      }),
+    "chat:markThreadRead": async ([input]) => {
+      const conv = collabString(input, "conv");
+      const root = collabString(input, "root");
+      const done = await deps.peopleChat.markThreadRead({ conv, root });
+      deps.activity?.readConversation({ conv, thread: root });
+      return done;
+    },
     "chat:createGroup": async ([input]) => {
       const o = (input ?? {}) as Record<string, unknown>;
       const members = o["members"];

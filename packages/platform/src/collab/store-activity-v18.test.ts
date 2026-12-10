@@ -1,0 +1,114 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { type ActivityRow, createSqliteCollabStore } from "./store.js";
+
+const row = (id: string, over: Partial<ActivityRow> = {}): ActivityRow => ({
+  id,
+  at: 100,
+  kind: "message",
+  title: "Gaber sent a message",
+  body: "hi",
+  conv: "",
+  thread: "",
+  login: "gaber",
+  read: false,
+  ...over,
+});
+
+let dir: string;
+let path: string;
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "collab-v18-"));
+  path = join(dir, "collab.db");
+});
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+describe("activity_log (schema v18)", () => {
+  it("stores lines newest first and ignores a repeated id", () => {
+    const s = createSqliteCollabStore(path);
+    s.putActivity(row("a", { at: 1 }));
+    s.putActivity(row("b", { at: 3 }));
+    s.putActivity(row("c", { at: 2 }));
+    s.putActivity(row("a", { at: 9, title: "changed" }));
+    expect(s.activity(10).map((r) => r.id)).toEqual(["b", "c", "a"]);
+    expect(s.activity(2)).toHaveLength(2);
+    expect(s.activity(10)[2]?.title).toBe("Gaber sent a message");
+    expect(s.unreadActivity()).toBe(3);
+  });
+
+  it("marks read by id, conversation, thread, threads and all", () => {
+    const s = createSqliteCollabStore(path);
+    s.putActivity(row("main1", { conv: "c1" }));
+    s.putActivity(row("th1", { conv: "c1", thread: "r1", kind: "thread" }));
+    s.putActivity(row("th2", { conv: "c2", thread: "r2", kind: "thread" }));
+    s.putActivity(row("other", { conv: "c2" }));
+    s.putActivity(row("call", { kind: "call" }));
+    expect(s.markActivityRead({ id: "call" })).toBe(1);
+    expect(s.markActivityRead({ id: "call" })).toBe(0);
+    expect(s.markActivityRead({ conv: "c1", thread: "" })).toBe(1);
+    expect(s.markActivityRead({ conv: "c1", thread: "r1" })).toBe(1);
+    expect(s.unreadActivity()).toBe(2);
+    expect(s.markActivityRead({ threads: true, conv: "c9" })).toBe(0);
+    expect(s.markActivityRead({ threads: true })).toBe(1);
+    expect(s.markActivityRead({ conv: "c2" })).toBe(1);
+    s.putActivity(row("x"));
+    expect(s.markActivityRead({ all: true })).toBe(1);
+    expect(s.unreadActivity()).toBe(0);
+    expect(s.activity(10).every((r) => r.read)).toBe(true);
+  });
+
+  it("prunes by age and by cap, keeping the newest", () => {
+    const s = createSqliteCollabStore(path);
+    for (let i = 1; i <= 6; i++) s.putActivity(row(`r${i}`, { at: i * 10 }));
+    s.pruneActivity(25, 100);
+    expect(s.activity(10).map((r) => r.id)).toEqual(["r6", "r5", "r4", "r3"]);
+    s.pruneActivity(0, 2);
+    expect(s.activity(10).map((r) => r.id)).toEqual(["r6", "r5"]);
+  });
+
+  it("keeps a line after its conversation is deleted", () => {
+    const s = createSqliteCollabStore(path);
+    s.putActivity(row("a", { conv: "gone" }));
+    s.deleteConversation("gone");
+    expect(s.activity(10)).toHaveLength(1);
+  });
+
+  it("upgrades a v17 database in place and keeps its data", () => {
+    const first = createSqliteCollabStore(path);
+    first.putActivity(row("a"));
+    const raw = new DatabaseSync(path);
+    raw.exec("DROP TABLE activity_log; PRAGMA user_version = 17;");
+    raw.close();
+    const s = createSqliteCollabStore(path);
+    expect(s.activity(10)).toEqual([]);
+    s.putActivity(row("b"));
+    expect(s.activity(10)).toHaveLength(1);
+    const check = new DatabaseSync(path);
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 18 });
+    check.close();
+  });
+
+  it("repairs a v18 database that lost the table", () => {
+    createSqliteCollabStore(path);
+    const raw = new DatabaseSync(path);
+    raw.exec("DROP TABLE activity_log");
+    raw.close();
+    const s = createSqliteCollabStore(path);
+    s.putActivity(row("a"));
+    expect(s.activity(10)).toHaveLength(1);
+  });
+
+  it("opens a newer database without touching it", () => {
+    createSqliteCollabStore(path);
+    const raw = new DatabaseSync(path);
+    raw.exec("PRAGMA user_version = 19");
+    raw.close();
+    createSqliteCollabStore(path);
+    const check = new DatabaseSync(path);
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 19 });
+    check.close();
+  });
+});

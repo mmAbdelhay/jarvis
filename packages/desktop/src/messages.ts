@@ -3142,6 +3142,22 @@ export const MESSAGES = {
         ar
           ? `${mod}+ / ${mod}− / ${mod}0 أثناء تركيز المحادثة. يتغير حجم المحادثة فقط.`
           : `${mod}+ / ${mod}− / ${mod}0 while the chat has focus. Only the chat changes size.`,
+      activityTitle: ar ? "النشاط" : "Activity",
+      activityOpen: ar ? "النشاط" : "Activity",
+      activityOpenAria: (n: number): string =>
+        ar ? `النشاط، ${n} غير مقروء` : `Activity, ${n} unread`,
+      activityMarkAll: ar ? "تعليم الكل كمقروء" : "Mark all read",
+      activityAll: ar ? "الكل" : "All",
+      activityUnread: ar ? "غير مقروءة" : "Unread",
+      activityMentions: ar ? "الإشارات" : "Mentions",
+      activityThreads: ar ? "السلاسل" : "Threads",
+      activityPrs: ar ? "PR" : "PRs",
+      activityCalls: ar ? "المكالمات" : "Calls",
+      activityEmpty: ar
+        ? "لا نشاط بعد. كل ما يُرسل لك إشعارًا يظهر هنا لمدة 30 يومًا."
+        : "Nothing yet. Everything that notifies you shows up here for 30 days.",
+      activityNoUnread: ar ? "لا نشاط غير مقروء." : "Nothing unread.",
+      activityNoMatch: ar ? "لا شيء في هذا التصنيف." : "Nothing in this filter.",
       threadsTitle: ar ? "السلاسل" : "Threads",
       threadsHint: ar ? "كل السلاسل التي تشارك فيها" : "Every thread you are in",
       threadsAll: ar ? "الكل" : "All",

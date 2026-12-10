@@ -529,6 +529,9 @@ export const INVOKE_CHANNELS = {
   inboxDismissCall: "inbox:dismissCall",
   // A contact's GitHub photo for a paired phone, served from this laptop's cache (phone-photo.ts).
   collabPhoto: "collab:photo",
+  // C3: the Activity log (what notified me): list with a filter, mark read.
+  collabActivity: "collab:activity",
+  collabActivityRead: "collab:activityRead",
   collabNotifyOnline: "collab:notifyOnline",
   chatViewing: "chat:viewing",
   collabTestNotification: "collab:testNotification",
@@ -586,6 +589,7 @@ export const PUSH_CHANNELS = {
   onChat: "chat:update",
   onChatTyping: "chat:typingUpdate",
   onCollabAlert: "collab:alert",
+  onCollabActivity: "collab:activityUpdate",
   onChatOpen: "chat:openTarget",
   onCallNotificationAction: "call:notificationAction",
   onAppFocus: "window:appFocus",

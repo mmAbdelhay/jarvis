@@ -60,6 +60,7 @@ import { createPrsService, type PrsService } from "./collab-prs.js";
 import { createFilesService, type FilesService } from "./collab-files.js";
 import { createGiphy, validGiphyKey } from "./giphy.js";
 import { type ChatNotifyKind, chatNotification } from "./chat-notify.js";
+import { type ActivityInput, activityOfAlert, createActivityService } from "./collab-activity.js";
 import { alertPolicy, type CollabAlert, createOnlineWatch, pushKindOf } from "./collab-alerts.js";
 import { createCollabService, randomInviteNonce } from "./collab-service.js";
 import { createDiscovery, type Discovery } from "./collab-discovery.js";
@@ -2772,7 +2773,22 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       })),
     );
   };
-  const notifyAlert = (alert: Omit<CollabAlert, "sound">, pushBody?: string): void => {
+  // The Activity log: everything below that notified the user is written here too, shown or not
+  // (Do not disturb hides the popup, not the log). Bodies obey "message previews".
+  const activity = createActivityService({
+    store: collabStore,
+    now: () => Date.now(),
+    previews: () => config.collab?.messagePreviews !== false,
+    push: (unread) => broadcast.send("collab:activityUpdate", { unread }),
+  });
+  activity.prune();
+  const notifyAlert = (
+    alert: Omit<CollabAlert, "sound">,
+    pushBody?: string,
+    log?: Pick<ActivityInput, "kind" | "title" | "body">,
+  ): void => {
+    const entry = activityOfAlert(alert, log);
+    if (entry !== undefined) activity.record(entry);
     const policy = alertPolicy(alert.kind, statusRef?.get().mine.chosen, soundsOn());
     if (!policy.show) return;
     broadcast.local("collab:alert", { ...alert, sound: policy.sound });
@@ -2797,6 +2813,16 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       previews: config.collab?.messagePreviews !== false,
       pushDetails: remoteAccess.pushSettings().includeProjectNames,
     });
+    const name = info?.name?.replace(/[\r\n]+/g, " ").trim();
+    const who = name !== undefined && name !== "" ? name : `@${login}`;
+    const logKind: ActivityInput["kind"] =
+      kind === "file"
+        ? "request"
+        : kind === "mention"
+          ? "mention"
+          : info?.thread !== undefined
+            ? "thread"
+            : "message";
     notifyAlert(
       {
         kind: "message",
@@ -2807,6 +2833,18 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
         ...(info?.thread === undefined ? {} : { thread: info.thread }),
       },
       n.pushBody,
+      {
+        kind: logKind,
+        title:
+          kind === "file"
+            ? `${who} wants to send you a file`
+            : kind === "mention"
+              ? `${who} mentioned you`
+              : info?.thread !== undefined
+                ? `${who} replied in a thread`
+                : `${who} sent a message`,
+        body: info?.preview ?? "",
+      },
     );
   };
   const roomsHost = createRoomsHost({
@@ -3435,6 +3473,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
         remoteAccess.pushSettings().includeProjectNames
           ? `Your turn on ${what}`
           : "Your turn on a PR review",
+        { kind: "pr", title: `Your turn on ${what}`, body: title },
       );
     },
     log: (line) => console.error(`[collab] ${line}`),
@@ -4041,6 +4080,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     status,
     peopleChat,
     peoplePrs,
+    activity,
     peopleFiles,
     setup,
     orchestrator,

@@ -133,6 +133,7 @@ export function mountPeopleView(
       render();
       void threads.refresh();
     },
+    open: (target) => openTarget(target),
     viewingChanged: () => afterRender(),
     async loadThread() {
       const gen = ++threadGen;
@@ -490,27 +491,27 @@ export function mountPeopleView(
     thread.zoomBy(dir);
   });
 
+  function openTarget(target: { conv?: string; login?: string; thread?: string }): void {
+    const conv = target.conv === undefined ? undefined : s.convs.find((c) => c.id === target.conv);
+    // A reply's notification opens its thread's panel.
+    if (conv !== undefined && target.thread !== undefined) {
+      ctx.openThread(conv.id, target.thread);
+      return;
+    }
+    if (conv?.kind === "group") ctx.select({ kind: "group", conv: conv.id });
+    else if (conv !== undefined) {
+      const other = conv.members.find((m) => !isSelf(s, m));
+      if (other !== undefined) ctx.select({ kind: "direct", login: lc(other) });
+    } else if (target.login !== undefined) ctx.select({ kind: "direct", login: lc(target.login) });
+  }
+
   // Add person → From GitHub → Message: the direct conversation with that contact.
   return {
     openDirect: (login, draft) => {
       ctx.select({ kind: "direct", login: lc(login) });
       if (draft !== undefined) thread.setDraft(draft);
     },
-    open(target) {
-      const conv =
-        target.conv === undefined ? undefined : s.convs.find((c) => c.id === target.conv);
-      // A reply's notification opens its thread's panel.
-      if (conv !== undefined && target.thread !== undefined) {
-        ctx.openThread(conv.id, target.thread);
-        return;
-      }
-      if (conv?.kind === "group") ctx.select({ kind: "group", conv: conv.id });
-      else if (conv !== undefined) {
-        const other = conv.members.find((m) => !isSelf(s, m));
-        if (other !== undefined) ctx.select({ kind: "direct", login: lc(other) });
-      } else if (target.login !== undefined)
-        ctx.select({ kind: "direct", login: lc(target.login) });
-    },
+    open: openTarget,
     viewing: viewingNow,
     viewingThread: viewingThreadNow,
   };

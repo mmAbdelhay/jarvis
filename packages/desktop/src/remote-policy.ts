@@ -445,6 +445,9 @@ export const CHANNEL_POLICY = {
   "inbox:dismissCall": "remote",
   // A contact's cached photo (data URL, <=256 KB, active contacts and me only): a read.
   "collab:photo": "remote",
+  // The Activity log: the phone's Inbox has the same list.
+  "collab:activity": "remote",
+  "collab:activityRead": "remote",
   "collab:notifyOnline": "desktop-only",
   "chat:viewing": "desktop-only",
   "collab:testNotification": "desktop-only",
@@ -773,6 +776,8 @@ export const REMOTE_EFFECT = {
   "inbox:dismissedCalls": "read",
   "inbox:dismissCall": "mutate",
   "collab:photo": "read",
+  "collab:activity": "read",
+  "collab:activityRead": "mutate",
   "chat:messages": "read",
   "chat:send": "mutate",
   "chat:sendToAgent": "mutate",

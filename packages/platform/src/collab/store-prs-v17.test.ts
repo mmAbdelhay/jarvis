@@ -90,7 +90,7 @@ describe("pr_threads (schema v17)", () => {
     s.putPrThread(row());
     expect(s.prThreads()).toHaveLength(1);
     const check = new DatabaseSync(path);
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 17 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 18 });
     check.close();
   });
 
@@ -107,11 +107,11 @@ describe("pr_threads (schema v17)", () => {
   it("opens a newer database without touching it", () => {
     createSqliteCollabStore(path);
     const raw = new DatabaseSync(path);
-    raw.exec("PRAGMA user_version = 18");
+    raw.exec("PRAGMA user_version = 19");
     raw.close();
     createSqliteCollabStore(path);
     const check = new DatabaseSync(path);
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 18 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 19 });
     check.close();
   });
 });
