@@ -1,15 +1,19 @@
-// The notification chime's volume (Settings → Chat), 0..100, read where the app decides whether
-// a notification that arrives while it is open makes a sound. The phone's chime is the system's
-// notification sound, so the system's volume sets how loud it is; 0 here keeps the app silent.
-import { DEFAULT_SOUND_VOLUME } from "./chat-local";
+// Whether a chat message that arrives while the app is open may play its notification sound
+// (Settings → General, kept in chat-local.json). It reaches only chat messages: missed calls,
+// requests and invitations keep their sound. The sound itself is the system's, so the phone's
+// own volume sets how loud it is.
 
-let volume = DEFAULT_SOUND_VOLUME;
+let messageSound = true;
 
-export function setChimeVolume(v: number): void {
-  volume = v;
+export function setMessageSoundOn(on: boolean): void {
+  messageSound = on;
 }
 
-export const chimeVolume = (): number => volume;
+export const messageSoundEnabled = (): boolean => messageSound;
 
 /** Whether a notification shown while the app is open may play its sound. */
-export const chimeOn = (): boolean => volume > 0;
+export function soundFor(data: unknown): boolean {
+  const kind =
+    typeof data === "object" && data !== null ? (data as { kind?: unknown }).kind : undefined;
+  return kind === "chat" ? messageSound : true;
+}

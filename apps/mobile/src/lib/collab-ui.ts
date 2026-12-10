@@ -38,6 +38,17 @@ export function timeFormatSetting(): TimeFormat {
 
 /** True when the device's own locale writes the time on a 12-hour clock. */
 export function systemUses12Hour(): boolean {
+  // The OS's own 12/24-hour switch (iOS "24-Hour Time", Android "Use 24-hour format").
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { getCalendars } = require("expo-localization") as {
+      getCalendars(): { uses24hourClock?: boolean | null }[];
+    };
+    const uses24 = getCalendars()[0]?.uses24hourClock;
+    if (typeof uses24 === "boolean") return !uses24;
+  } catch {
+    // Not available (tests, an older build): the locale decides.
+  }
   try {
     const o = new Intl.DateTimeFormat(undefined, { hour: "numeric" }).resolvedOptions();
     if (o.hourCycle !== undefined) return o.hourCycle === "h11" || o.hourCycle === "h12";

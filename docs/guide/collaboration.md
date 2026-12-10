@@ -218,14 +218,17 @@ sit under the bubble. Typing `:joy:`, `:+1:`, `:fire:` and other Slack-style
 shortcodes turns them into emoji (a list appears after a colon and two letters).
 
 The conversation follows new messages only while you are at the bottom of it
-(within a few lines). If you have scrolled up to read, nothing moves under you.
+(within a few lines). If you have scrolled up to read, nothing moves under you,
+but a message you send yourself always scrolls into view.
 When the People tab was hidden or Jarvis was in the background as a message came
 in, the conversation is at the latest message when you come back.
 
 **Time format** in **Settings → Collaboration → Chat** sets how every chat time
 shows (messages, threads, the calls list and the Inbox): **Automatic (system)**
-follows your computer's locale, or choose **12-hour** or **24-hour**. The phone
-has the same choice in **Settings**, kept on the phone.
+follows your computer's 12/24-hour setting (macOS reads its "24-hour time" switch;
+on Windows and Linux it follows the language and region), or choose **12-hour** or **24-hour**. The phone
+has the same choice in **Settings**, kept on the phone; there **Automatic** follows
+the phone's own 12/24-hour setting.
 
 ### Notifications
 
@@ -241,9 +244,9 @@ minimised; clicking one opens that conversation. No notification appears for
 the conversation you are looking at. A short two-tone chime plays with each new
 message (**Notification sounds** in the same card turns it off, and
 **Notification volume** sets how loud it is, 0 to 100, default 80; calls ring
-on their own). On the phone, **Settings → Notification volume** does the same
-for a message that arrives while the app is open (0 keeps it silent; the
-phone's own volume sets how loud). An incoming call
+on their own). On the phone, **Settings → Sound for chat messages** turns
+the sound of a new message off while the app is open (missed calls and requests
+always keep theirs; the phone's own volume sets how loud). An incoming call
 shows a notification with **Accept** and **Decline** (macOS; elsewhere a click
 opens the call), bounces the Dock icon or flashes the window, and rings until
 it is answered or stops. A missed call shows one too. **Send a test

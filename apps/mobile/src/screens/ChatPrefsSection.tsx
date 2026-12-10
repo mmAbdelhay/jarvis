@@ -1,13 +1,13 @@
 // Settings → General: the two chat choices kept on this phone (chat-local.json): the clock's
-// format for every chat time, and the volume of the new-message sound.
+// format for every chat time, and whether a chat message plays its sound while the app is open.
 import { useEffect, useState } from "react";
 import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { AppSwitch } from "@/components/AppSwitch";
 import { chatLocal } from "@/lib/chat-local-file";
-import { type TimeFormat, volumeOf } from "@/lib/chat-local";
+import { type TimeFormat, messageSoundOn } from "@/lib/chat-local";
 import { type Language, t } from "@/lib/i18n";
 import { theme } from "@/lib/theme";
 
-export const VOLUME_STEP = 10;
 const FORMATS: readonly TimeFormat[] = ["auto", "12h", "24h"];
 
 export function ChatPrefsSection(props: { language: Language }): React.JSX.Element {
@@ -19,8 +19,8 @@ export function ChatPrefsSection(props: { language: Language }): React.JSX.Eleme
     return off;
   }, []);
   const format: TimeFormat = local.timeFormat ?? "auto";
-  const volume = volumeOf(local);
-  const label = t(props.language, "settings.notificationVolume");
+  const sound = messageSoundOn(local);
+  const label = t(props.language, "settings.chatSound");
   return (
     <>
       <View style={styles.block}>
@@ -41,31 +41,15 @@ export function ChatPrefsSection(props: { language: Language }): React.JSX.Eleme
         <Text style={styles.sub}>{t(props.language, "settings.timeFormat.hint")}</Text>
       </View>
       <View style={styles.block}>
-        <Text style={styles.hint}>{label}</Text>
-        <View style={styles.row}>
-          <TouchableOpacity
-            style={styles.button}
-            accessibilityRole="button"
-            accessibilityLabel={t(props.language, "settings.notificationVolume.down")}
-            disabled={volume <= 0}
-            onPress={() => chatLocal.setSoundVolume(Math.max(0, volume - VOLUME_STEP))}
-          >
-            <Text style={styles.buttonText}>-</Text>
-          </TouchableOpacity>
-          <View style={styles.value} accessible accessibilityLabel={`${label}, ${volume}%`}>
-            <Text style={styles.buttonText}>{`${volume}%`}</Text>
-          </View>
-          <TouchableOpacity
-            style={styles.button}
-            accessibilityRole="button"
-            accessibilityLabel={t(props.language, "settings.notificationVolume.up")}
-            disabled={volume >= 100}
-            onPress={() => chatLocal.setSoundVolume(Math.min(100, volume + VOLUME_STEP))}
-          >
-            <Text style={styles.buttonText}>+</Text>
-          </TouchableOpacity>
+        <View style={styles.switchRow}>
+          <Text style={styles.hint}>{label}</Text>
+          <AppSwitch
+            value={sound}
+            accessibilityLabel={label}
+            onValueChange={(on) => chatLocal.setMessageSound(on)}
+          />
         </View>
-        <Text style={styles.sub}>{t(props.language, "settings.notificationVolume.hint")}</Text>
+        <Text style={styles.sub}>{t(props.language, "settings.chatSound.hint")}</Text>
       </View>
     </>
   );
@@ -87,5 +71,10 @@ const styles = StyleSheet.create({
   },
   buttonOn: { backgroundColor: theme.colors.selected, borderColor: theme.colors.selected },
   buttonText: { color: theme.colors.text, fontFamily: theme.font.bold, fontSize: 14 },
-  value: { flex: 2, alignItems: "center", justifyContent: "center" },
+  switchRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: theme.spacing.sm,
+  },
 });

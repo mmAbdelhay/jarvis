@@ -169,13 +169,11 @@ export const PHONE2_STRINGS = {
     en: "How times show in chat, calls and the Inbox.",
     ar: "كيف تظهر الأوقات في الدردشة والمكالمات وصندوق الوارد.",
   },
-  "settings.notificationVolume": { en: "Notification volume", ar: "مستوى صوت الإشعارات" },
-  "settings.notificationVolume.hint": {
-    en: "The sound of a new message while the app is open. 0 keeps it silent; the phone's own volume sets how loud.",
-    ar: "صوت الرسالة الجديدة أثناء فتح التطبيق. 0 يعني بلا صوت، ومستوى صوت الهاتف يحدد شدته.",
+  "settings.chatSound": { en: "Sound for chat messages", ar: "صوت رسائل الدردشة" },
+  "settings.chatSound.hint": {
+    en: "A new chat message plays its sound while the app is open. Missed calls and requests always keep theirs. The phone's own volume sets how loud.",
+    ar: "تُشغّل الرسالة الجديدة صوتها أثناء فتح التطبيق. المكالمات الفائتة والطلبات تحتفظ بصوتها دائمًا. ومستوى صوت الهاتف يحدد شدته.",
   },
-  "settings.notificationVolume.down": { en: "Lower the volume", ar: "خفض الصوت" },
-  "settings.notificationVolume.up": { en: "Raise the volume", ar: "رفع الصوت" },
   "settings.notificationPreviews": {
     en: "Show message previews in notifications",
     ar: "إظهار معاينة الرسائل في الإشعارات",

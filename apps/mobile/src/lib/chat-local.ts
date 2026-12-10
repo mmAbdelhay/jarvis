@@ -4,13 +4,12 @@ import type { PrefsStore } from "./prefs";
 
 /** "auto" follows the device's locale; it is stored as absence. */
 export type TimeFormat = "auto" | "12h" | "24h";
-export const DEFAULT_SOUND_VOLUME = 80;
 
-/** `soundVolume` (0..100) and `timeFormat` are absent while they are at their defaults. */
+/** `messageSound` (only `false` is stored) and `timeFormat` are absent while at their defaults. */
 export type ChatLocal = {
   recent: string[];
   muted: string[];
-  soundVolume?: number;
+  messageSound?: false;
   timeFormat?: "12h" | "24h";
 };
 export const RECENT_MAX = 24;
@@ -28,11 +27,7 @@ export function parseChatLocal(text: string | undefined): ChatLocal {
             .filter((s): s is string => typeof s === "string" && s !== "" && s.length <= 64)
             .slice(0, max)
         : [];
-    const vol = o.soundVolume;
-    const soundVolume =
-      typeof vol === "number" && Number.isInteger(vol) && vol >= 0 && vol <= 100 && vol !== 80
-        ? { soundVolume: vol }
-        : {};
+    const messageSound = o.messageSound === false ? { messageSound: false as const } : {};
     const timeFormat =
       o.timeFormat === "12h" || o.timeFormat === "24h"
         ? { timeFormat: o.timeFormat as "12h" | "24h" }
@@ -40,7 +35,7 @@ export function parseChatLocal(text: string | undefined): ChatLocal {
     return {
       recent: strings(o.recent, RECENT_MAX),
       muted: strings(o.muted, 500),
-      ...soundVolume,
+      ...messageSound,
       ...timeFormat,
     };
   } catch {
@@ -65,13 +60,12 @@ export function toggleMuted(local: ChatLocal, conv: string): ChatLocal {
   };
 }
 
-/** The notification chime's volume, 0..100 (default 80). */
-export const volumeOf = (local: ChatLocal): number => local.soundVolume ?? DEFAULT_SOUND_VOLUME;
+/** Whether a chat message that arrives while the app is open plays its sound. */
+export const messageSoundOn = (local: ChatLocal): boolean => local.messageSound !== false;
 
-export function setSoundVolume(local: ChatLocal, volume: number): ChatLocal {
-  const v = Math.max(0, Math.min(100, Math.round(volume)));
-  const { soundVolume: _drop, ...rest } = local;
-  return v === DEFAULT_SOUND_VOLUME ? rest : { ...rest, soundVolume: v };
+export function setMessageSound(local: ChatLocal, on: boolean): ChatLocal {
+  const { messageSound: _drop, ...rest } = local;
+  return on ? rest : { ...rest, messageSound: false };
 }
 
 export function setTimeFormat(local: ChatLocal, format: TimeFormat): ChatLocal {
@@ -85,7 +79,7 @@ export type ChatLocalStore = {
   load(): Promise<void>;
   noteRecent(emoji: string): void;
   toggleMuted(conv: string): void;
-  setSoundVolume(volume: number): void;
+  setMessageSound(on: boolean): void;
   setTimeFormat(format: TimeFormat): void;
 };
 
@@ -118,7 +112,7 @@ export function createChatLocalStore(file: PrefsStore): ChatLocalStore {
     },
     noteRecent: (emoji) => set(noteRecent(state, emoji)),
     toggleMuted: (conv) => set(toggleMuted(state, conv)),
-    setSoundVolume: (volume) => set(setSoundVolume(state, volume)),
+    setMessageSound: (on) => set(setMessageSound(state, on)),
     setTimeFormat: (format) => set(setTimeFormat(state, format)),
   };
 }
