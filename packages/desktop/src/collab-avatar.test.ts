@@ -212,9 +212,20 @@ describe("createAvatarCache", () => {
   });
 
   it("accepts JPEG and WebP, dropping content-type parameters", async () => {
-    for (const type of ["image/jpeg; charset=binary", "image/webp"]) {
+    const bodies: Record<string, Uint8Array> = {
+      "image/jpeg; charset=binary": new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1]),
+      "image/webp": new Uint8Array([
+        ...Buffer.from("RIFF"),
+        1,
+        2,
+        3,
+        4,
+        ...Buffer.from("WEBP"),
+      ]),
+    };
+    for (const [type, body] of Object.entries(bodies)) {
       const cache = createAvatarCache({
-        fetch: async () => response({ type }),
+        fetch: async () => response({ type, body }),
         files: files(),
         dir: "/d",
       });
@@ -283,5 +294,73 @@ describe("createAvatarCache", () => {
     const cache = createAvatarCache({ fetch, files: files(), dir: "/d" });
     await Promise.all([cache.get(URL_OK), cache.get(URL_OK)]);
     expect(fetch).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("avatar failures", () => {
+  const HTML = new TextEncoder().encode("<html>Blocked by WebDefence</html>");
+
+  it("refuses an HTML block page, even one labelled image/png, and never caches it", async () => {
+    const f = files();
+    const log = vi.fn();
+    const html = createAvatarCache({
+      fetch: async () => response({ type: "text/html", body: HTML }),
+      files: f,
+      dir: "/d",
+      log,
+    });
+    expect(await html.get(URL_OK)).toBeUndefined();
+    const lying = createAvatarCache({
+      fetch: async () => response({ type: "image/png", body: HTML }),
+      files: f,
+      dir: "/d",
+      log,
+    });
+    expect(await lying.get(URL_OK)).toBeUndefined();
+    expect(f.write).not.toHaveBeenCalled();
+    expect(log.mock.calls[0]?.[0]).toContain("text/html");
+    expect(log.mock.calls[1]?.[0]).toContain("not an image");
+  });
+
+  it("retries once on the direct connection when the proxy answers a block page", async () => {
+    const direct = vi.fn<AvatarFetch>(async () => response());
+    const cache = createAvatarCache({
+      fetch: async () => response({ type: "text/html", body: HTML }),
+      directFetch: direct,
+      files: files(),
+      dir: "/d",
+    });
+    expect(await cache.get(URL_OK)).toBe(PNG_DATA);
+    expect(direct).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not retry directly when the first fetch worked", async () => {
+    const direct = vi.fn<AvatarFetch>(async () => response());
+    const cache = createAvatarCache({
+      fetch: async () => response(),
+      directFetch: direct,
+      files: files(),
+      dir: "/d",
+    });
+    expect(await cache.get(URL_OK)).toBe(PNG_DATA);
+    expect(direct).not.toHaveBeenCalled();
+  });
+
+  it("logs a failure once per photo with both reasons, not on every ask", async () => {
+    const log = vi.fn();
+    const cache = createAvatarCache({
+      fetch: async () => response({ status: 407, ok: false, type: "text/html" }),
+      directFetch: async () => {
+        throw new Error("offline");
+      },
+      files: files(),
+      dir: "/d",
+      log,
+    });
+    await cache.get(URL_OK);
+    await cache.get(URL_OK);
+    await cache.get(URL_OK);
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(log.mock.calls[0]?.[0]).toMatch(/407.*direct retry: Error/);
   });
 });

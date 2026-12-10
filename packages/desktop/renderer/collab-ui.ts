@@ -45,9 +45,16 @@ export function presenceDot(state: Presence): HTMLElement {
 export type PhotoLoader = (login: string) => Promise<string | undefined>;
 
 let photoLoader: PhotoLoader | undefined;
-/** Per login (lowercased, no "@"): the photo, or null once asked and missing (never re-asked
- *  this window: a contact without a reachable photo keeps the initials). */
+/** Per login (lowercased, no "@"): the photo, or null while asked or missing. A miss is
+ *  remembered for PHOTO_RETRY_MS only (never for good: a proxy block page or a startup race must
+ *  not hide a photo for the life of the window), and forgotten on focus and when back online. */
 const photos = new Map<string, string | null>();
+/** When each login's last ask came back empty. */
+const missedAt = new Map<string, number>();
+const inFlight = new Set<string>();
+export const PHOTO_RETRY_MS = 10 * 60_000;
+/** Focus events come in bursts; a miss younger than this is not asked again for one. */
+const PHOTO_FOCUS_GAP_MS = 15_000;
 
 /** Only a data: image is ever put in an <img> (the CSP allows nothing else anyway). */
 function isPhoto(url: unknown): url is string {
@@ -60,6 +67,28 @@ const photoKey = (login: string): string => login.replace(/^@/, "").toLowerCase(
 export function setAvatarPhotoLoader(loader: PhotoLoader | undefined): void {
   photoLoader = loader;
   photos.clear();
+  missedAt.clear();
+  inFlight.clear();
+}
+
+/** Forgets misses (older than `minAge`) and asks again for every initials-only avatar on screen. */
+export function retryMissingPhotos(minAge = 0): void {
+  const now = Date.now();
+  for (const [key, at] of missedAt) {
+    if (now - at >= minAge) {
+      missedAt.delete(key);
+      if (photos.get(key) === null) photos.delete(key);
+    }
+  }
+  for (const art of document.querySelectorAll<HTMLElement>(".collab-av[data-login]")) {
+    const key = art.dataset["login"];
+    if (key !== undefined && art.querySelector("img.collab-av-img") === null) askPhoto(key);
+  }
+}
+
+if (typeof window !== "undefined") {
+  window.addEventListener("focus", () => retryMissingPhotos(PHOTO_FOCUS_GAP_MS));
+  window.addEventListener("online", () => retryMissingPhotos());
 }
 
 /** Lays `photo` over an avatar's initials (which stay underneath as the fallback). */
@@ -79,17 +108,29 @@ export function putPhoto(art: HTMLElement, photo: string): void {
 }
 
 function askPhoto(key: string): void {
-  if (photoLoader === undefined || photos.has(key)) return;
+  if (photoLoader === undefined || inFlight.has(key)) return;
+  if (photos.has(key)) {
+    const at = missedAt.get(key);
+    // A photo is kept; a miss only until it is old enough to try again.
+    if (photos.get(key) !== null || at === undefined || Date.now() - at < PHOTO_RETRY_MS) return;
+  }
   photos.set(key, null);
+  inFlight.add(key);
+  const miss = (): void => {
+    inFlight.delete(key);
+    missedAt.set(key, Date.now());
+  };
   photoLoader(key)
     .then((url) => {
-      if (!isPhoto(url)) return;
+      inFlight.delete(key);
+      if (!isPhoto(url)) return miss();
+      missedAt.delete(key);
       photos.set(key, url);
       for (const art of document.querySelectorAll<HTMLElement>(".collab-av[data-login]")) {
         if (art.dataset["login"] === key) putPhoto(art, url);
       }
     })
-    .catch(() => undefined);
+    .catch(miss);
 }
 
 export function avatar(

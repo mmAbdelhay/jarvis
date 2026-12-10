@@ -10,7 +10,10 @@
 //   - a small size (s=64) is asked for.
 // The answer is cached per avatarUrl in memory and on disk under userData, so the photo shows
 // offline and is not refetched on every window load. Any failure is `undefined`: the renderer then
-// keeps the tinted initials, which is all a missing photo should cost.
+// keeps the tinted initials, which is all a missing photo should cost. The body must really be an
+// image (content-type image/* and its magic bytes): a proxy's HTML block page is a failure and is
+// never cached. A failure through the system proxy is retried once on a direct connection, and
+// logged once per photo with the reason.
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 
@@ -49,6 +52,11 @@ export type AvatarCacheDeps = {
    *  its avatar from. Unset in a real run. */
   testOrigin?: string;
   timeoutMs?: number;
+  /** Retried once when `fetch` fails (a corporate proxy's block page, a PAC that hangs): the same
+   *  request on a connection that skips the proxy. Only ever used for the allowlisted hosts. */
+  directFetch?: AvatarFetch;
+  /** One line per failed login, once per run: why the photo did not load. */
+  log?: (message: string) => void;
 };
 
 export type AvatarCache = {
@@ -115,41 +123,74 @@ function isAvatarDataUrl(value: string): boolean {
   return /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/.test(value);
 }
 
-async function download(deps: AvatarCacheDeps, first: string): Promise<string | undefined> {
+/** The image type the bytes really are, by magic number; undefined for anything else (a proxy's
+ *  HTML block page above all). */
+function sniffImage(bytes: Buffer): "image/png" | "image/jpeg" | "image/webp" | undefined {
+  if (bytes.length >= 4 && bytes.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47])))
+    return "image/png";
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff)
+    return "image/jpeg";
+  if (
+    bytes.length >= 12 &&
+    bytes.subarray(0, 4).toString("latin1") === "RIFF" &&
+    bytes.subarray(8, 12).toString("latin1") === "WEBP"
+  )
+    return "image/webp";
+  return undefined;
+}
+
+type Downloaded = { dataUrl: string } | { reason: string };
+
+async function download(
+  deps: AvatarCacheDeps,
+  doFetch: AvatarFetch,
+  first: string,
+): Promise<Downloaded> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), deps.timeoutMs ?? AVATAR_TIMEOUT_MS);
   try {
     let url = first;
     for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-      const response = await deps.fetch(url, { redirect: "manual", signal: controller.signal });
+      const response = await doFetch(url, { redirect: "manual", signal: controller.signal });
       if (response.status >= 300 && response.status < 400) {
         const location = response.headers.get("location");
-        if (location === null) return undefined;
+        if (location === null) return { reason: `status ${response.status} without location` };
         let next: string;
         try {
           next = new URL(location, url).toString();
         } catch {
-          return undefined;
+          return { reason: `status ${response.status} with a bad location` };
         }
         // Only to a host this would have fetched in the first place.
         const allowed = avatarRequestUrl(next, deps.testOrigin);
-        if (allowed === undefined) return undefined;
+        if (allowed === undefined) {
+          return { reason: `status ${response.status} redirect off the allowlist` };
+        }
         url = allowed;
         continue;
       }
-      if (!response.ok) return undefined;
       const type = mediaType(response.headers.get("content-type"));
-      if (!ALLOWED_TYPES.has(type)) return undefined;
+      if (!response.ok) return { reason: `status ${response.status}, content-type ${type || "none"}` };
+      if (!type.startsWith("image/")) {
+        return { reason: `status ${response.status}, content-type ${type || "none"} (not an image)` };
+      }
+      if (!ALLOWED_TYPES.has(type)) return { reason: `content-type ${type} is not allowed` };
       const declared = Number(response.headers.get("content-length") ?? Number.NaN);
-      if (Number.isFinite(declared) && declared > MAX_AVATAR_BYTES) return undefined;
+      if (Number.isFinite(declared) && declared > MAX_AVATAR_BYTES) {
+        return { reason: `declared size ${declared} over the cap` };
+      }
       const bytes = Buffer.from(await response.arrayBuffer());
-      if (bytes.byteLength === 0 || bytes.byteLength > MAX_AVATAR_BYTES) return undefined;
-      return `data:${type};base64,${bytes.toString("base64")}`;
+      if (bytes.byteLength === 0 || bytes.byteLength > MAX_AVATAR_BYTES) {
+        return { reason: `body of ${bytes.byteLength} bytes` };
+      }
+      const sniffed = sniffImage(bytes);
+      if (sniffed === undefined) return { reason: `content-type ${type} but the body is not an image` };
+      return { dataUrl: `data:${sniffed};base64,${bytes.toString("base64")}` };
     }
-    return undefined;
-  } catch {
+    return { reason: "too many redirects" };
+  } catch (error) {
     // Offline, timed out, refused.
-    return undefined;
+    return { reason: error instanceof Error ? error.name : "fetch failed" };
   } finally {
     clearTimeout(timer);
   }
@@ -182,11 +223,30 @@ export function createAvatarCache(deps: AvatarCacheDeps): AvatarCache {
     }
   };
 
+  /** Logged once per URL per run, so a blocked network is one line per contact, not a stream. */
+  const logged = new Set<string>();
+
+  const fetchImage = async (avatarUrl: string, request: string): Promise<string | undefined> => {
+    const first = await download(deps, deps.fetch, request);
+    if ("dataUrl" in first) return first.dataUrl;
+    let reason = first.reason;
+    if (deps.directFetch !== undefined) {
+      const second = await download(deps, deps.directFetch, request);
+      if ("dataUrl" in second) return second.dataUrl;
+      reason = `${reason}; direct retry: ${second.reason}`;
+    }
+    if (!logged.has(avatarUrl)) {
+      logged.add(avatarUrl);
+      deps.log?.(`avatar not loaded (${new URL(avatarUrl).pathname}): ${reason}`);
+    }
+    return undefined;
+  };
+
   const refresh = (avatarUrl: string, request: string): Promise<string | undefined> => {
     const running = inFlight.get(avatarUrl);
     if (running !== undefined) return running;
     refreshed.add(avatarUrl);
-    const work = download(deps, request)
+    const work = fetchImage(avatarUrl, request)
       .then(async (dataUrl) => {
         if (dataUrl !== undefined) {
           memory.set(avatarUrl, dataUrl);
