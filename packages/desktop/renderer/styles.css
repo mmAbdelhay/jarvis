@@ -5868,6 +5868,8 @@ html.call-pip-doc body { margin: 0; background: var(--terminal-ground); color: v
   justify-content: center;
 }
 .collab-badge[hidden] { display: none; }
+.nav .nav-count--unread { background: var(--text); color: var(--ground); }
+.presence-unread { margin-inline-start: 6px; background: var(--text); }
 
 /* Top bar: online stack and inbox bell (my status is on my avatar, account-menu.ts). */
 .presence-stack { display: flex; align-items: center; padding-inline-start: 6px; }

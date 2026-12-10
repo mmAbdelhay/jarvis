@@ -37,6 +37,7 @@ import {
   PIPEWIRE_CAPTURER_FEATURE,
   WEBRTC_MDNS_FEATURE,
 } from "./chromium-features.js";
+import { createUnreadBadge } from "./unread-badge.js";
 import { inProcessCoreClient, type CoreChannel, type CoreClient } from "./core/core-client.js";
 import type { SocketCoreClient } from "./core/socket-core-client.js";
 import { switchableCoreClient } from "./core/switchable-core-client.js";
@@ -658,8 +659,21 @@ function createDesktopHost(client: CoreClient) {
     },
     labels: MESSAGES.collabAlerts(PRIMARY_LANGUAGE),
   });
+  // The app icon's unread count (Dock on macOS, launcher on Linux): all unread chat messages.
+  const unreadBadge = createUnreadBadge({
+    list: async () => (await client.invoke("chat:list", [])) as { unread?: number }[],
+    setCount: (n) => {
+      try {
+        app.setBadgeCount(n);
+      } catch {
+        // A platform without a count badge.
+      }
+    },
+  });
+  unreadBadge.refresh();
   const stopAlerts = client.onPush((channel, payload) => {
     if (channel === "collab:alert") alerts.handle(payload as CollabAlert);
+    unreadBadge.handle(channel);
   });
   window.on("closed", stopAlerts);
 

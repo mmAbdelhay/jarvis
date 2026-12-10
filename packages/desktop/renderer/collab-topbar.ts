@@ -8,6 +8,8 @@ import type { RendererApi } from "../src/ipc.js";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
 import { avatar, setBadge } from "./collab-ui.js";
 import { contactDisplay, onStatusChange } from "./status-ui.js";
+import { onUnreadChange, unreadOutsidePeople } from "./chat-unread.js";
+import { onViewChange } from "./views.js";
 import { inboxCount, nextInvitationExpiry } from "./inbox-count.js";
 
 type Api = Pick<
@@ -41,9 +43,11 @@ export function mountCollabTopbar(api: Api, opts: { onInbox: () => void }): void
   const renderStack = (): void => {
     if (stack === null) return;
     const online = contacts.filter((c) => c.state === "active" && presence[c.login] === "online");
-    stack.hidden = online.length === 0;
+    // Unread chat messages ride on the stack while People is not the active tab.
+    const unread = unreadOutsidePeople();
+    stack.hidden = online.length === 0 && unread === 0;
     stack.replaceChildren();
-    if (online.length === 0) return;
+    if (online.length === 0 && unread === 0) return;
     for (const c of online.slice(0, MAX_AVATARS)) {
       stack.append(
         avatar(c.login, { name: c.name, size: "sm", status: contactDisplay(c.login, true) }),
@@ -53,11 +57,18 @@ export function mountCollabTopbar(api: Api, opts: { onInbox: () => void }): void
     const count = document.createElement("span");
     count.className = "presence-more";
     count.textContent = MESSAGES.presenceCount(online.length, lang);
-    stack.append(count);
-    stack.title = MESSAGES.presenceStackLabel(
-      online.map((c) => `@${c.displayLogin}`).join(", "),
-      lang,
-    );
+    if (online.length > 0) stack.append(count);
+    if (unread > 0) {
+      const pill = document.createElement("span");
+      pill.className = "collab-badge presence-unread";
+      pill.setAttribute("aria-label", MESSAGES.peopleUi(lang).unreadAria(unread));
+      setBadge(pill, unread);
+      stack.append(pill);
+    }
+    stack.title =
+      online.length > 0
+        ? MESSAGES.presenceStackLabel(online.map((c) => `@${c.displayLogin}`).join(", "), lang)
+        : MESSAGES.peopleUi(lang).unreadAria(unread);
   };
 
   const renderInbox = (): void => {
@@ -75,6 +86,8 @@ export function mountCollabTopbar(api: Api, opts: { onInbox: () => void }): void
   inbox?.addEventListener("click", opts.onInbox);
   // A contact's status changed: the stack's dots follow.
   onStatusChange(renderStack);
+  onUnreadChange(renderStack);
+  onViewChange(renderStack);
 
   api.onCollab((update: CollabUpdate) => {
     if ("contacts" in update) contacts = update.contacts;

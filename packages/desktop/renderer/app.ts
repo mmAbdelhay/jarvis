@@ -50,6 +50,7 @@ import { browserChatSound } from "./chat-sound.js";
 import { routeToSpeaker, withPreferredDevices } from "./call-devices.js";
 import { openCollabSettings, renderCollabSettings } from "./collab-settings.js";
 import { mountHostKeys } from "./host-key.js";
+import { mountChatUnread } from "./chat-unread.js";
 import { mountCollabTopbar } from "./collab-topbar.js";
 import { mountAccountMenu } from "./account-menu.js";
 import { initStatusStore } from "./status-ui.js";
@@ -546,6 +547,11 @@ function wireNav(): void {
       initStatusStore(window.jarvis);
     } catch (error) {
       console.error(`statuses did not initialise: ${String(error)}`);
+    }
+    try {
+      mountChatUnread(window.jarvis);
+    } catch (error) {
+      console.error(`unread badges did not initialise: ${String(error)}`);
     }
     try {
       mountCollabTopbar(window.jarvis, { onInbox: () => inbox?.toggle() });
