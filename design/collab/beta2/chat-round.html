@@ -1,0 +1,405 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Chat round — threads, PR reviews, activity, zoom, jump to latest</title>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{
+  --ground:#0b0d12;--surface:#10131b;--surface-alt:#151826;--surface-dim:#0e1119;
+  --hairline:#1f2433;--border:#23283a;
+  --text:#f4f5f7;--text-secondary:#c9d0e0;--text-muted:#9aa1b2;--text-dim:#7c8598;--text-faint:#5c6478;
+  --accent:#5ca3ff;--accent-quiet:#14203a;--accent-text:#8cbeff;--accent-dim:#2b4a7a;
+  --good:#3ecf8e;--good-quiet:#143226;--warn:#f5b93f;--warn-quiet:#3a2c10;--bad:#ff6b6b;--bad-quiet:#3a1618;
+  --violet:#b48cff;--violet-quiet:#2a1f45;
+  --selected:#1e2433;--sans:"Manrope",system-ui,sans-serif;--mono:"JetBrains Mono",ui-monospace,monospace;
+  --chat-scale:1;
+}
+*{box-sizing:border-box}
+body{margin:0;background:#05060a;color:var(--text);font-family:var(--sans);font-size:13.5px;-webkit-font-smoothing:antialiased;padding:24px}
+button{font:inherit;color:inherit;cursor:pointer;border:0;background:transparent}
+.review{display:flex;gap:8px;align-items:center;margin:0 auto 14px;max-width:1240px;color:#aab;font-size:12px;flex-wrap:wrap}
+.review button{background:#262a35;border:1px solid #333847;border-radius:6px;padding:5px 10px;color:#ccd}
+.review button.on{background:#3a4a6a;border-color:#5ca3ff;color:#fff}
+.note{max-width:1240px;margin:0 auto 12px;color:#99a;font-size:12.5px;line-height:1.55}
+.note b{color:#dde}
+.screen{display:none}.screen.on{display:block}
+.win{max-width:1240px;margin:0 auto;background:var(--ground);border-radius:12px;border:1px solid #1c1f2a;overflow:hidden;display:flex;height:820px;position:relative}
+
+/* nav rail */
+.rail{width:58px;border-right:1px solid var(--hairline);display:flex;flex-direction:column;align-items:center;gap:6px;padding:12px 0}
+.rb{width:38px;height:38px;border-radius:10px;display:grid;place-items:center;color:var(--text-muted);position:relative}
+.rb.on{background:var(--selected);color:var(--text)}
+.badge{position:absolute;top:-3px;right:-5px;min-width:17px;height:17px;padding:0 5px;border-radius:9px;background:var(--bad);color:#fff;font-size:10.5px;font-weight:700;display:grid;place-items:center;border:2px solid var(--ground)}
+
+/* people list */
+.list{width:270px;border-right:1px solid var(--hairline);display:flex;flex-direction:column}
+.lh{padding:14px 14px 8px;display:flex;align-items:center;gap:8px}
+.lh h3{margin:0;font-size:15px;flex:1}
+.ib{width:30px;height:30px;border-radius:8px;display:grid;place-items:center;color:var(--text-muted);position:relative}
+.ib:hover,.ib.on{background:var(--surface-alt);color:var(--text)}
+.ib .badge{top:-2px;right:-3px}
+.sect{padding:10px 14px 4px;color:var(--text-dim);font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;font-weight:700}
+.li{display:flex;align-items:center;gap:10px;padding:7px 12px;margin:0 6px;border-radius:9px;color:var(--text-secondary)}
+.li:hover{background:var(--surface-dim)}
+.li.on{background:var(--selected);color:var(--text)}
+.li .n{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.li.bold .n{font-weight:700;color:var(--text)}
+.pill{min-width:20px;height:18px;padding:0 6px;border-radius:9px;background:var(--accent);color:#06101f;font-size:11px;font-weight:700;display:grid;place-items:center}
+.pill.dim{background:var(--surface-alt);color:var(--text-muted)}
+.av{width:28px;height:28px;border-radius:50%;flex:none;display:grid;place-items:center;font-weight:700;font-size:12px;color:#fff;position:relative;background:linear-gradient(140deg,#3d6fb6,#22375e)}
+.av.g{background:linear-gradient(140deg,#9a5a2e,#5a2f17)}
+.av.s{width:20px;height:20px;font-size:9.5px}
+.av .dot{position:absolute;right:-1px;bottom:-1px;width:9px;height:9px;border-radius:50%;background:var(--good);border:2px solid var(--ground)}
+.icon{width:16px;height:16px;flex:none}
+
+/* chat */
+.chat{flex:1;display:flex;flex-direction:column;min-width:0;position:relative}
+.hdr{display:flex;align-items:center;gap:10px;padding:11px 16px;border-bottom:1px solid var(--hairline)}
+.hdr .nm{font-weight:700}.hdr .st{color:var(--text-muted);font-size:12px}
+.hdr .sp{flex:1}
+.feed{flex:1;overflow:hidden;padding:12px 16px;display:flex;flex-direction:column;gap:2px;font-size:calc(13.5px*var(--chat-scale))}
+.day{display:flex;align-items:center;gap:10px;color:var(--text-dim);font-size:11px;letter-spacing:.1em;text-transform:uppercase;font-weight:700;margin:6px 0}
+.day::before,.day::after{content:"";flex:1;height:1px;background:var(--hairline)}
+.msg{display:flex;gap:12px;padding:6px 10px;border-radius:10px}
+.msg .av{width:calc(34px*var(--chat-scale));height:calc(34px*var(--chat-scale))}
+.msg .av.s{width:20px;height:20px}
+.msg .b{flex:1;min-width:0}
+.msg .meta{display:flex;gap:8px;align-items:baseline}
+.msg .who{font-weight:700}.msg .t{color:var(--text-dim);font-size:.85em;font-family:var(--mono)}
+.msg p{margin:3px 0 0;line-height:1.5;color:var(--text-secondary)}
+.link{color:var(--accent-text);text-decoration:underline;text-decoration-color:var(--accent-dim)}
+.tsum{display:inline-flex;align-items:center;gap:8px;margin-top:6px;color:var(--accent-text);font-weight:600;font-size:.93em}
+.tsum .l{color:var(--text-dim);font-weight:500}
+.udot{width:8px;height:8px;border-radius:50%;background:var(--accent)}
+.newline{display:flex;align-items:center;gap:10px;color:var(--bad);font-size:11px;font-weight:700;margin:6px 0}
+.newline::after{content:"";flex:1;height:1px;background:var(--bad);opacity:.6}
+
+/* jump pill */
+.jump{position:absolute;left:50%;transform:translateX(-50%);bottom:132px;display:flex;align-items:center;gap:8px;padding:7px 14px 7px 10px;border-radius:18px;background:var(--accent);color:#06101f;font-weight:700;font-size:12.5px;box-shadow:0 8px 24px rgba(0,0,0,.45)}
+.jump .k{opacity:.7;font-weight:600;font-family:var(--mono);font-size:11px;margin-left:4px}
+
+/* composer */
+.comp{margin:0 16px 16px;border-radius:12px;background:var(--surface);box-shadow:inset 0 0 0 1px var(--border)}
+.comp .in{padding:12px 14px;color:var(--text-faint);min-height:46px}
+.comp .bar{display:flex;gap:4px;padding:0 8px 8px;color:var(--text-muted)}
+.comp .bar .sp{flex:1}
+.send{width:32px;height:30px;border-radius:8px;background:var(--accent-dim);display:grid;place-items:center;color:#fff}
+
+/* zoom popover */
+.pop{position:absolute;z-index:5;background:var(--surface-alt);border-radius:12px;box-shadow:0 14px 40px rgba(0,0,0,.55),0 0 0 1px var(--hairline);padding:8px}
+.zoom{top:52px;right:16px;width:250px}
+.zoom h4{margin:4px 8px 8px;font-size:12px;color:var(--text-dim);font-weight:700;letter-spacing:.06em;text-transform:uppercase}
+.seg{display:flex;gap:4px;padding:0 4px 6px}
+.seg button{flex:1;height:30px;border-radius:8px;background:var(--surface);color:var(--text-secondary);font-size:12px;font-weight:600}
+.seg button.on{background:var(--accent-quiet);color:var(--accent-text);box-shadow:inset 0 0 0 1px var(--accent-dim)}
+.row{display:flex;align-items:center;gap:10px;padding:8px;border-radius:8px;color:var(--text-secondary)}
+.row .sp{flex:1}
+.tog{width:30px;height:18px;border-radius:9px;background:var(--accent);position:relative}
+.tog::after{content:"";position:absolute;right:2px;top:2px;width:14px;height:14px;border-radius:50%;background:#fff}
+.tog.off{background:#2b3142}.tog.off::after{right:auto;left:2px}
+.hint{color:var(--text-faint);font-size:11px;padding:2px 8px 4px}
+
+/* threads view */
+.tv{flex:1;display:flex;flex-direction:column;min-width:0}
+.chips{display:flex;gap:6px;padding:10px 16px;border-bottom:1px solid var(--hairline);align-items:center}
+.chip{height:28px;padding:0 12px;border-radius:14px;background:var(--surface);color:var(--text-secondary);font-size:12.5px;font-weight:600;display:inline-flex;align-items:center;gap:6px;box-shadow:inset 0 0 0 1px var(--border)}
+.chip.on{background:var(--accent-quiet);color:var(--accent-text);box-shadow:inset 0 0 0 1px var(--accent-dim)}
+.chip .c{font-family:var(--mono);font-size:11px;opacity:.85}
+.chips .sp{flex:1}
+.tl{flex:1;overflow:hidden;padding:8px 12px}
+.card{display:flex;gap:12px;padding:12px;border-radius:12px;margin-bottom:6px;background:var(--surface-dim);box-shadow:inset 0 0 0 1px var(--hairline)}
+.card.unread{box-shadow:inset 3px 0 0 var(--accent),inset 0 0 0 1px var(--hairline)}
+.card .b{flex:1;min-width:0}
+.card .top{display:flex;gap:8px;align-items:center;font-size:12px;color:var(--text-dim)}
+.card .top b{color:var(--text-secondary)}
+.card .title{margin:4px 0 2px;font-weight:700;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card .last{color:var(--text-muted);font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card .foot{display:flex;gap:10px;align-items:center;margin-top:8px;font-size:12px;color:var(--text-dim)}
+.status{height:22px;padding:0 9px;border-radius:11px;font-size:11.5px;font-weight:700;display:inline-flex;align-items:center;gap:5px}
+.s-wait{background:var(--warn-quiet);color:var(--warn)}
+.s-chg{background:var(--bad-quiet);color:var(--bad)}
+.s-ok{background:var(--good-quiet);color:var(--good)}
+.s-merged{background:var(--violet-quiet);color:var(--violet)}
+.turn{height:22px;padding:0 9px;border-radius:11px;font-size:11.5px;font-weight:700;display:inline-flex;align-items:center;gap:5px}
+.turn.me{background:var(--accent);color:#06101f}
+.turn.them{background:var(--surface-alt);color:var(--text-muted)}
+.round{font-family:var(--mono);font-size:11px;color:var(--text-dim)}
+.prref{font-family:var(--mono);font-size:11.5px;color:var(--text-muted)}
+
+/* thread panel */
+.tp{width:420px;border-left:1px solid var(--hairline);display:flex;flex-direction:column;position:relative;background:var(--ground)}
+.tp .grip{position:absolute;left:-3px;top:0;bottom:0;width:6px;cursor:col-resize}
+.tp .grip::after{content:"";position:absolute;left:2px;top:50%;height:36px;width:2px;margin-top:-18px;border-radius:2px;background:var(--accent-dim)}
+.prh{margin:12px;padding:12px;border-radius:12px;background:var(--surface);box-shadow:inset 0 0 0 1px var(--border)}
+.prh .r1{display:flex;align-items:center;gap:8px}
+.prh .ttl{font-weight:700;margin:6px 0 8px}
+.prh .acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.btn{height:28px;padding:0 11px;border-radius:8px;background:var(--surface-alt);color:var(--text-secondary);font-size:12px;font-weight:600;box-shadow:inset 0 0 0 1px var(--border)}
+.btn.pri{background:var(--accent);color:#06101f;box-shadow:none}
+.timeline{display:flex;flex-direction:column;gap:0;margin-top:10px;border-top:1px solid var(--hairline);padding-top:8px}
+.ev{display:flex;gap:8px;align-items:center;font-size:12px;color:var(--text-muted);padding:3px 0}
+.ev .d{width:8px;height:8px;border-radius:50%}
+.ev .when{margin-left:auto;font-family:var(--mono);font-size:10.5px;color:var(--text-faint)}
+.marker{display:inline-flex;align-items:center;gap:6px;margin-top:5px;padding:4px 9px;border-radius:8px;font-size:12px;font-weight:600}
+.tp .feed{font-size:13px}
+.typing{color:var(--text-dim);font-size:12px;padding:0 16px 6px;display:flex;gap:6px;align-items:center}
+
+/* activity */
+.act{position:absolute;top:50px;left:332px;width:400px;z-index:6;padding:0}
+.act .ah{display:flex;align-items:center;gap:8px;padding:12px 14px 8px}
+.act .ah h4{margin:0;font-size:14px;flex:1}
+.act .chips{border:0;padding:0 12px 10px;flex-wrap:wrap}
+.act .chip{height:26px;padding:0 10px}
+.ai{display:flex;gap:10px;padding:10px 14px;border-top:1px solid var(--hairline)}
+.ai.unread{background:linear-gradient(90deg,rgba(92,163,255,.07),transparent)}
+.ai .b{flex:1;min-width:0}
+.ai .l1{font-size:12.5px;color:var(--text-secondary)}
+.ai .l1 b{color:var(--text)}
+.ai .l2{font-size:12px;color:var(--text-muted);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ai .w{font-family:var(--mono);font-size:10.5px;color:var(--text-faint);white-space:nowrap}
+.kind{width:28px;height:28px;border-radius:8px;display:grid;place-items:center;flex:none}
+
+/* phone */
+.phones{display:flex;gap:28px;justify-content:center}
+.phone{width:340px;height:720px;border-radius:40px;background:var(--ground);border:1px solid #23273a;overflow:hidden;display:flex;flex-direction:column;position:relative}
+.ph-top{padding:46px 18px 8px;display:flex;align-items:center;gap:10px}
+.ph-top h3{margin:0;font-size:20px;flex:1}
+.ph-seg{display:flex;gap:6px;padding:4px 14px 10px;overflow:hidden}
+.ph-list{flex:1;overflow:hidden;padding:0 12px}
+.ph-tab{display:flex;justify-content:space-around;padding:10px 0 26px;border-top:1px solid var(--hairline);color:var(--text-muted);font-size:10.5px}
+.ph-tab div{display:flex;flex-direction:column;align-items:center;gap:4px;position:relative}
+.ph-tab .on{color:var(--text)}
+.ph-tab .badge{top:-12px;right:-14px}
+</style>
+</head>
+<body>
+
+<div class="review">
+  <b style="color:#dde">Screens:</b>
+  <button class="on" data-s="s1">1 · Chat: jump to latest + chat zoom</button>
+  <button data-s="s2">2 · Threads (incl. PR reviews)</button>
+  <button data-s="s3">3 · PR review thread</button>
+  <button data-s="s4">4 · Activity log</button>
+  <button data-s="s5">5 · Phone</button>
+  <span style="flex:1"></span>
+  <span>Zoom preview:</span>
+  <button data-z="0.9">90%</button><button class="on" data-z="1">100%</button><button data-z="1.1">110%</button><button data-z="1.25">125%</button><button data-z="1.5">150%</button>
+</div>
+
+<!-- ============ 1 ============ -->
+<section class="screen on" id="s1">
+<div class="note"><b>Jump to latest:</b> when you scroll up and new messages arrive, a pill shows how many; click it (or press <b>End</b>) to jump down. If you're already at the bottom, new messages just appear. <b>Chat zoom</b> (the <b>Aa</b> button in the chat header, also ⌘+ / ⌘− while the chat has focus) scales only the chat — messages, threads and the composer — not the rest of Jarvis. "Use the full width" lets messages fill wide screens. Unread counts now also show on the People icon and the Dock.</div>
+<div class="win">
+  <div class="rail">
+    <div class="rb"><svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="2" width="12" height="12" rx="2"/></svg></div>
+    <div class="rb"><svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 4h10M3 8h10M3 12h6"/></svg></div>
+    <div class="rb on"><svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="6" cy="6" r="2.5"/><path d="M1.5 13c.6-2.4 2.3-3.5 4.5-3.5s3.9 1.1 4.5 3.5"/><circle cx="11.5" cy="5" r="2"/></svg><span class="badge">7</span></div>
+  </div>
+  <div class="list">
+    <div class="lh"><h3>People</h3>
+      <button class="ib" title="Activity"><svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 11V7a4 4 0 0 1 8 0v4l1 1.5H3L4 11Z"/><path d="M6.5 14h3"/></svg><span class="badge">3</span></button>
+    </div>
+    <div class="li"><svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2.5 4.5h11M2.5 8h7M2.5 11.5h4"/></svg><span class="n">Threads</span><span class="pill">2</span></div>
+    <div class="sect">Direct messages</div>
+    <div class="li on bold"><span class="av g">G<span class="dot"></span></span><span class="n">Gaber</span><span class="pill">5</span></div>
+    <div class="li"><span class="av">S</span><span class="n">Sara</span></div>
+    <div class="li"><span class="av" style="background:linear-gradient(140deg,#4f8a5b,#244a2d)">O</span><span class="n">Omar</span></div>
+  </div>
+  <div class="chat">
+    <div class="hdr"><span class="av g">G<span class="dot"></span></span><div><div class="nm">Gaber</div><div class="st">Online · Busy until 5 PM</div></div><span class="sp"></span>
+      <button class="ib on" title="Chat zoom"><b style="font-size:13px">Aa</b></button>
+    </div>
+    <div class="feed">
+      <div class="day">Today</div>
+      <div class="msg"><span class="av g">G</span><div class="b"><div class="meta"><span class="who">Gaber</span><span class="t">10:42 AM</span></div><p>Morning! Did you get a chance to look at the release notes?</p></div></div>
+      <div class="msg"><span class="av">M</span><div class="b"><div class="meta"><span class="who">Muhammad</span><span class="t">10:44 AM</span></div><p>Yes, two small comments, I'll send them in a bit.</p></div></div>
+      <div class="msg"><span class="av g">G</span><div class="b"><div class="meta"><span class="who">Gaber</span><span class="t">11:05 AM</span></div><p>Sure. Also opened the sync fix: <span class="link">github.com/acme/api/pull/412</span></p><div class="tsum"><span class="av g s">G</span><span class="av s">M</span>4 replies <span class="udot"></span><span class="l">Last reply 2 min ago</span></div></div></div>
+      <div class="newline">New</div>
+      <div class="msg"><span class="av g">G</span><div class="b"><div class="meta"><span class="who">Gaber</span><span class="t">11:31 AM</span></div><p>Can you check the migration part when you're back?</p></div></div>
+    </div>
+    <button class="jump">↓ 3 new messages<span class="k">End</span></button>
+    <div class="comp"><div class="in">Message Gaber</div><div class="bar"><span>＋</span><span>☺</span><span>@</span><span class="sp"></span><span class="send">➤</span></div></div>
+
+    <div class="pop zoom">
+      <h4>Chat zoom</h4>
+      <div class="seg"><button>90%</button><button class="on">100%</button><button>110%</button><button>125%</button><button>150%</button></div>
+      <div class="row">Use the full width<span class="sp"></span><span class="tog off"></span></div>
+      <div class="hint">⌘+ / ⌘− / ⌘0 while the chat has focus. Only the chat changes size.</div>
+    </div>
+  </div>
+</div>
+</section>
+
+<!-- ============ 2 ============ -->
+<section class="screen" id="s2">
+<div class="note"><b>Threads</b> (top of the People list) collects every thread you started, replied to or were mentioned in, across all chats, newest activity first, with unread ones marked. A reply in a thread no longer gets marked read just because you opened the chat — only when you open the thread. <b>PR reviews</b> filters to threads that track a pull request; each shows the PR's status from GitHub, the round, and <b>whose turn</b> it is. <b>Waiting on me / Waiting on them</b> are the two filters Gaber asked for.</div>
+<div class="win">
+  <div class="rail"><div class="rb"></div><div class="rb"></div><div class="rb on"><svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="6" cy="6" r="2.5"/><path d="M1.5 13c.6-2.4 2.3-3.5 4.5-3.5s3.9 1.1 4.5 3.5"/></svg><span class="badge">7</span></div></div>
+  <div class="list">
+    <div class="lh"><h3>People</h3><button class="ib"><svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 11V7a4 4 0 0 1 8 0v4l1 1.5H3L4 11Z"/></svg><span class="badge">3</span></button></div>
+    <div class="li on bold"><svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2.5 4.5h11M2.5 8h7M2.5 11.5h4"/></svg><span class="n">Threads</span><span class="pill">2</span></div>
+    <div class="sect">Direct messages</div>
+    <div class="li bold"><span class="av g">G<span class="dot"></span></span><span class="n">Gaber</span><span class="pill">5</span></div>
+    <div class="li"><span class="av">S</span><span class="n">Sara</span></div>
+  </div>
+  <div class="tv">
+    <div class="hdr"><div class="nm" style="font-size:15px">Threads</div><span class="sp"></span><span class="st">Mark all read</span></div>
+    <div class="chips">
+      <span class="chip">All <span class="c">9</span></span>
+      <span class="chip">Unread <span class="c">2</span></span>
+      <span class="chip on">PR reviews <span class="c">4</span></span>
+      <span class="sp"></span>
+      <span class="chip on" style="background:var(--accent);color:#06101f;box-shadow:none">Waiting on me <span class="c">2</span></span>
+      <span class="chip">Waiting on them <span class="c">1</span></span>
+      <span class="chip">Done</span>
+    </div>
+    <div class="tl">
+      <div class="card unread"><span class="av g">G</span><div class="b">
+        <div class="top"><b>Gaber</b>· in Gaber · <span class="prref">acme/api #412</span></div>
+        <div class="title">Fix sync retry when the token expires</div>
+        <div class="last"><b style="color:var(--text-secondary)">Gaber:</b> Pushed the fixes for both comments, can you take another look?</div>
+        <div class="foot"><span class="status s-chg">● Changes requested</span><span class="turn me">Your turn · re-review</span><span class="round">Round 2</span><span style="margin-left:auto">2 min ago</span><span class="pill">2</span></div>
+      </div></div>
+      <div class="card"><span class="av" style="background:linear-gradient(140deg,#4f8a5b,#244a2d)">O</span><div class="b">
+        <div class="top"><b>Omar</b>· in Backend team · <span class="prref">acme/web #88</span></div>
+        <div class="title">Add rate limit headers to public API</div>
+        <div class="last"><b style="color:var(--text-secondary)">Omar:</b> Ready for review 🙏</div>
+        <div class="foot"><span class="status s-wait">● Waiting for review</span><span class="turn me">Your turn · review</span><span class="round">Round 1</span><span style="margin-left:auto">1 h ago</span></div>
+      </div></div>
+      <div class="card"><span class="av">M</span><div class="b">
+        <div class="top"><b>You</b>· in Gaber · <span class="prref">acme/mobile #1203</span></div>
+        <div class="title">Phone: keep the call alive in the background</div>
+        <div class="last"><b style="color:var(--text-secondary)">You:</b> Addressed everything, re-requested review.</div>
+        <div class="foot"><span class="status s-wait">● Re-review requested</span><span class="turn them">Waiting on Gaber</span><span class="round">Round 3</span><span style="margin-left:auto">Yesterday</span></div>
+      </div></div>
+      <div class="card" style="opacity:.75"><span class="av g">G</span><div class="b">
+        <div class="top"><b>Gaber</b>· in Gaber · <span class="prref">acme/api #405</span></div>
+        <div class="title">Bump node to 24 in CI</div>
+        <div class="last">Merged by Gaber</div>
+        <div class="foot"><span class="status s-merged">● Merged</span><span class="turn them" style="background:transparent">Done</span><span class="round">Round 2</span><span style="margin-left:auto">Mon</span></div>
+      </div></div>
+    </div>
+  </div>
+</div>
+</section>
+
+<!-- ============ 3 ============ -->
+<section class="screen" id="s3">
+<div class="note"><b>A PR review thread.</b> Any message whose main content is a GitHub PR link gets a <b>Track as PR review</b> action (sending a PR link alone suggests it). The thread then shows a header: live status from GitHub (via your <span style="font-family:var(--mono)">gh</span> sign-in), the round, whose turn, and buttons that post a clear marker reply — <b>Request changes</b>, <b>Approve</b>, <b>Fixed · re-review</b>, <b>Mark merged</b>. Those markers keep both sides in sync even without GitHub access; GitHub wins when it knows better. The panel's left edge can be dragged to make it wider. Typing shows here when someone types in this thread.</div>
+<div class="win">
+  <div class="rail"><div class="rb"></div><div class="rb"></div><div class="rb on"><svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="6" cy="6" r="2.5"/><path d="M1.5 13c.6-2.4 2.3-3.5 4.5-3.5s3.9 1.1 4.5 3.5"/></svg><span class="badge">5</span></div></div>
+  <div class="chat">
+    <div class="hdr"><span class="av g">G<span class="dot"></span></span><div><div class="nm">Gaber</div><div class="st">Online</div></div><span class="sp"></span><button class="ib"><b style="font-size:13px">Aa</b></button></div>
+    <div class="feed">
+      <div class="day">Today</div>
+      <div class="msg"><span class="av g">G</span><div class="b"><div class="meta"><span class="who">Gaber</span><span class="t">9:12 AM</span></div><p><span class="link">github.com/acme/api/pull/412</span></p>
+        <div style="margin-top:6px;display:flex;gap:6px;align-items:center"><span class="status s-chg">● Changes requested</span><span class="turn me">Your turn</span><span class="round">Round 2</span></div>
+        <div class="tsum"><span class="av g s">G</span><span class="av s">M</span>6 replies<span class="udot"></span><span class="l">Last reply 2 min ago</span></div></div></div>
+      <div class="msg"><span class="av">M</span><div class="b"><div class="meta"><span class="who">Muhammad</span><span class="t">10:44 AM</span></div><p>Lunch at 1?</p></div></div>
+    </div>
+    <div class="comp"><div class="in">Message Gaber</div><div class="bar"><span>＋</span><span>☺</span><span class="sp"></span><span class="send">➤</span></div></div>
+  </div>
+  <div class="tp">
+    <div class="grip" title="Drag to resize"></div>
+    <div class="hdr"><div class="nm">Thread</div><span class="st">· Gaber</span><span class="sp"></span><span class="st">✕</span></div>
+    <div class="prh">
+      <div class="r1"><svg class="icon" viewBox="0 0 16 16" fill="none" stroke="var(--violet)" stroke-width="1.5"><circle cx="4" cy="3.5" r="1.5"/><circle cx="4" cy="12.5" r="1.5"/><circle cx="12" cy="12.5" r="1.5"/><path d="M4 5v6M12 11V7a2 2 0 0 0-2-2H7"/></svg><span class="prref">acme/api #412</span><span style="flex:1"></span><span class="status s-chg">● Changes requested</span></div>
+      <div class="ttl">Fix sync retry when the token expires</div>
+      <div style="display:flex;gap:8px;align-items:center"><span class="turn me">Your turn · re-review</span><span class="round">Round 2 · checked 1 min ago</span></div>
+      <div class="acts"><button class="btn pri">Approve</button><button class="btn">Request changes</button><button class="btn">Open on GitHub ↗</button><button class="btn">⋯</button></div>
+      <div class="timeline">
+        <div class="ev"><span class="d" style="background:var(--warn)"></span>Gaber asked for review<span class="when">9:12</span></div>
+        <div class="ev"><span class="d" style="background:var(--bad)"></span>You requested changes · 2 comments<span class="when">9:40</span></div>
+        <div class="ev"><span class="d" style="background:var(--accent)"></span>Gaber pushed fixes · re-review<span class="when">11:29</span></div>
+      </div>
+    </div>
+    <div class="feed">
+      <div class="msg"><span class="av">M</span><div class="b"><div class="meta"><span class="who">You</span><span class="t">9:40 AM</span></div><div class="marker" style="background:var(--bad-quiet);color:var(--bad)">● Requested changes</div><p>Two things: the retry should back off, and the token refresh needs a lock.</p></div></div>
+      <div class="msg"><span class="av g">G</span><div class="b"><div class="meta"><span class="who">Gaber</span><span class="t">11:29 AM</span></div><div class="marker" style="background:var(--accent-quiet);color:var(--accent-text)">● Fixed · ready for re-review</div><p>Pushed the fixes for both comments, can you take another look?</p></div></div>
+    </div>
+    <div class="typing">Gaber is typing…</div>
+    <div class="comp"><div class="in">Reply…</div><div class="bar"><span>＋</span><span>☺</span><span class="sp"></span><span class="send">➤</span></div></div>
+  </div>
+</div>
+</section>
+
+<!-- ============ 4 ============ -->
+<section class="screen" id="s4">
+<div class="note"><b>Activity</b> (bell in the People header) is the log of what notified you — mentions, thread replies, PR turns, missed calls, requests — kept for 30 days, even if you missed the popup. Click one to jump straight to the message or thread. Unread items show a count on the bell.</div>
+<div class="win">
+  <div class="rail"><div class="rb"></div><div class="rb"></div><div class="rb on"><svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="6" cy="6" r="2.5"/><path d="M1.5 13c.6-2.4 2.3-3.5 4.5-3.5s3.9 1.1 4.5 3.5"/></svg><span class="badge">7</span></div></div>
+  <div class="list">
+    <div class="lh"><h3>People</h3><button class="ib on"><svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 11V7a4 4 0 0 1 8 0v4l1 1.5H3L4 11Z"/><path d="M6.5 14h3"/></svg><span class="badge">3</span></button></div>
+    <div class="li"><span class="n">Threads</span><span class="pill">2</span></div>
+    <div class="sect">Direct messages</div>
+    <div class="li bold"><span class="av g">G</span><span class="n">Gaber</span><span class="pill">5</span></div>
+  </div>
+  <div class="chat" style="opacity:.35"><div class="hdr"><span class="av g">G</span><div class="nm">Gaber</div></div><div class="feed"></div></div>
+  <div class="pop act">
+    <div class="ah"><h4>Activity</h4><span class="st" style="color:var(--text-dim);font-size:12px">Mark all read</span></div>
+    <div class="chips"><span class="chip on">All</span><span class="chip">Unread <span class="c">3</span></span><span class="chip">Mentions</span><span class="chip">Threads</span><span class="chip">PRs</span><span class="chip">Calls</span></div>
+    <div class="ai unread"><span class="kind" style="background:var(--accent-quiet);color:var(--accent-text)">↻</span><div class="b"><div class="l1"><b>Your turn</b> on acme/api #412</div><div class="l2">Gaber: Pushed the fixes for both comments…</div></div><span class="w">2m</span></div>
+    <div class="ai unread"><span class="kind" style="background:var(--surface-alt);color:var(--text-secondary)">💬</span><div class="b"><div class="l1"><b>Gaber</b> replied in a thread</div><div class="l2">“Fix sync retry…” — can you take another look?</div></div><span class="w">2m</span></div>
+    <div class="ai unread"><span class="kind" style="background:var(--accent-quiet);color:var(--accent-text)">@</span><div class="b"><div class="l1"><b>Omar</b> mentioned you in Backend team</div><div class="l2">@muhammad can you review #88 today?</div></div><span class="w">1h</span></div>
+    <div class="ai"><span class="kind" style="background:var(--bad-quiet);color:var(--bad)">✆</span><div class="b"><div class="l1">Missed call from <b>Sara</b></div><div class="l2">Voice · 0:00</div></div><span class="w">3h</span></div>
+    <div class="ai"><span class="kind" style="background:var(--surface-alt);color:var(--text-secondary)">💬</span><div class="b"><div class="l1"><b>Gaber</b> sent a message</div><div class="l2">Morning! Did you get a chance to look at the release notes?</div></div><span class="w">10:42</span></div>
+  </div>
+</div>
+</section>
+
+<!-- ============ 5 ============ -->
+<section class="screen" id="s5">
+<div class="note"><b>Phone</b> gets the same: a <b>Threads</b> segment next to Chats · Calls · Groups with the same PR filters, the PR header in the thread screen, an <b>Activity</b> list in the Inbox, the jump-to-latest pill (already there), and a <b>Chat text size</b> setting instead of zoom. The People tab badge counts unread messages too.</div>
+<div class="phones">
+  <div class="phone">
+    <div class="ph-top"><h3>People</h3><span class="ib">＋</span></div>
+    <div class="ph-seg"><span class="chip">Chats</span><span class="chip">Calls</span><span class="chip">Groups</span><span class="chip on">Threads <span class="c">2</span></span></div>
+    <div class="ph-seg" style="padding-top:0"><span class="chip">All</span><span class="chip on" style="background:var(--accent);color:#06101f;box-shadow:none">On me <span class="c">2</span></span><span class="chip">On them</span></div>
+    <div class="ph-list">
+      <div class="card unread"><div class="b"><div class="top"><span class="prref">acme/api #412</span></div><div class="title">Fix sync retry when the token…</div><div class="foot"><span class="status s-chg">● Changes</span><span class="turn me">Your turn</span><span class="pill" style="margin-left:auto">2</span></div></div></div>
+      <div class="card"><div class="b"><div class="top"><span class="prref">acme/web #88</span></div><div class="title">Add rate limit headers to pu…</div><div class="foot"><span class="status s-wait">● Review</span><span class="turn me">Your turn</span></div></div></div>
+      <div class="card"><div class="b"><div class="top"><b>Sara</b> · in Design</div><div class="title">New onboarding illustrations</div><div class="foot">3 replies · 1 h</div></div></div>
+    </div>
+    <div class="ph-tab"><div>Home</div><div>Workspace</div><div class="on">People<span class="badge">7</span></div><div>Inbox<span class="badge">3</span></div></div>
+  </div>
+  <div class="phone">
+    <div class="ph-top"><span>‹</span><h3 style="font-size:16px">Thread</h3></div>
+    <div class="prh" style="margin:0 12px 8px">
+      <div class="r1"><span class="prref">acme/api #412</span><span style="flex:1"></span><span class="status s-chg">● Changes</span></div>
+      <div class="ttl" style="font-size:13px">Fix sync retry when the token expires</div>
+      <div style="display:flex;gap:8px;align-items:center"><span class="turn me">Your turn · re-review</span><span class="round">Round 2</span></div>
+      <div class="acts"><button class="btn pri">Approve</button><button class="btn">Changes</button><button class="btn">GitHub ↗</button></div>
+    </div>
+    <div class="ph-list">
+      <div class="msg"><span class="av g">G</span><div class="b"><div class="meta"><span class="who">Gaber</span><span class="t">11:29 AM</span></div><div class="marker" style="background:var(--accent-quiet);color:var(--accent-text)">● Fixed · re-review</div><p>Pushed the fixes for both comments.</p></div></div>
+    </div>
+    <div class="typing">Gaber is typing…</div>
+    <div class="comp"><div class="in">Reply…</div></div>
+  </div>
+  <div class="phone">
+    <div class="ph-top"><h3>Inbox</h3></div>
+    <div class="ph-seg"><span class="chip">Requests</span><span class="chip on">Activity <span class="c">3</span></span></div>
+    <div class="ph-list" style="padding:0">
+      <div class="ai unread"><span class="kind" style="background:var(--accent-quiet);color:var(--accent-text)">↻</span><div class="b"><div class="l1"><b>Your turn</b> on #412</div><div class="l2">Gaber pushed fixes</div></div><span class="w">2m</span></div>
+      <div class="ai unread"><span class="kind" style="background:var(--accent-quiet);color:var(--accent-text)">@</span><div class="b"><div class="l1"><b>Omar</b> mentioned you</div><div class="l2">can you review #88 today?</div></div><span class="w">1h</span></div>
+      <div class="ai"><span class="kind" style="background:var(--bad-quiet);color:var(--bad)">✆</span><div class="b"><div class="l1">Missed call · <b>Sara</b></div></div><span class="w">3h</span></div>
+    </div>
+    <div class="ph-tab"><div>Home</div><div>Workspace</div><div>People<span class="badge">7</span></div><div class="on">Inbox<span class="badge">3</span></div></div>
+  </div>
+</div>
+</section>
+
+<script>
+document.querySelectorAll('[data-s]').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('[data-s]').forEach(x=>x.classList.toggle('on',x===b));
+  document.querySelectorAll('.screen').forEach(s=>s.classList.toggle('on',s.id===b.dataset.s));
+});
+document.querySelectorAll('[data-z]').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('[data-z]').forEach(x=>x.classList.toggle('on',x===b));
+  document.documentElement.style.setProperty('--chat-scale',b.dataset.z);
+});
+const h=location.hash.slice(1);if(h){const b=document.querySelector('[data-s="'+h+'"]');b&&b.click();}
+</script>
+</body>
+</html>
