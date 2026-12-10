@@ -94,7 +94,7 @@ export type FilesDeps = {
   notify(displayLogin: string, info?: { name?: string; preview: string; conv?: string }): void;
   /** A file was offered in `conv`: announce it as a message (chat-ops attachmentLine), so it
    *  takes reactions, threads and pins. Best effort. */
-  announce?(conv: string, attachment: AttachmentRef): void;
+  announce?(conv: string, attachment: AttachmentRef, thread?: string): void;
   log?(line: string): void;
   randomId?(): string;
   /** Bytes free for an unprivileged user on the disk holding `dir` (default: statfs). */
@@ -162,7 +162,7 @@ export type FilesService = ChatFileHandler & {
   /** Registers the `file` label on a contact link. Idempotent; strangers are ignored. */
   attach(link: PeerLink): void;
   /** Offers a local file to every reachable member of `conv` (one transfer each). */
-  offer(input: { conv: string; path: string }): Promise<{ xfers: string[] }>;
+  offer(input: { conv: string; path: string; thread?: string }): Promise<{ xfers: string[] }>;
   accept(input: { xfer: string }): Promise<void>;
   decline(input: { xfer: string }): Promise<void>;
   list(input?: { conv?: string }): TransferView[];
@@ -175,6 +175,8 @@ export type FilesService = ChatFileHandler & {
     name: string;
     bytes: Uint8Array;
     voice?: boolean;
+    /** The thread root the attachment's message belongs to; unset: the conversation's feed. */
+    thread?: string;
   }): Promise<{ xfers: string[] }>;
   /** Deletes recorded clips older than CLIP_KEEP_MS (runs at start and after each recording).
    *  Resolves to how many it removed. */
@@ -650,6 +652,7 @@ export function createFilesService(deps: FilesDeps): FilesService {
     conv: string,
     name: string,
     bytes: Buffer,
+    thread?: string,
   ): Promise<{ xfers: string[] }> {
     const dir = deps.clipsDir?.();
     if (dir === undefined) throw new Error("Clips are not available");
@@ -667,7 +670,7 @@ export function createFilesService(deps: FilesDeps): FilesService {
     const path = join(sub, name);
     await writeFile(path, bytes, { mode: 0o600, flag: "wx" });
     void pruneClips().catch(() => 0);
-    return service.offer({ conv, path });
+    return service.offer({ conv, path, ...(thread === undefined ? {} : { thread }) });
   }
 
   const service: FilesService = {
@@ -720,7 +723,7 @@ export function createFilesService(deps: FilesDeps): FilesService {
       }
     },
 
-    async offer({ conv, path }) {
+    async offer({ conv, path, thread }) {
       const self = deps.self();
       if (!self) throw new Error("Sign in to send files");
       const me = normalizeLogin(self);
@@ -778,7 +781,7 @@ export function createFilesService(deps: FilesDeps): FilesService {
       // One offer reached someone: the conversation gets its message (reactions, threads, pins).
       if (xfers.some((x) => store.transfer(x)?.state !== "failed")) {
         try {
-          deps.announce?.(conv, { name, sha256 });
+          deps.announce?.(conv, { name, sha256 }, thread);
         } catch {
           // The file still went; only its message is missing.
         }
@@ -861,7 +864,7 @@ export function createFilesService(deps: FilesDeps): FilesService {
       return writeAndOffer(conv, clipName(kind, new Date(deps.now())), bytes);
     },
 
-    async offerBytes({ conv, name, bytes, voice }) {
+    async offerBytes({ conv, name, bytes, voice, thread }) {
       const buf = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
       if (buf.byteLength < 1 || buf.byteLength > FILE_MAX_BYTES) {
         throw new Error("Files are limited to 25 MiB");
@@ -871,9 +874,9 @@ export function createFilesService(deps: FilesDeps): FilesService {
         const webm = buf.subarray(0, 4).equals(WEBM_MAGIC);
         if (!webm && !isM4a(buf)) throw new Error("Not a voice message");
         const stamp = clipName("voice", new Date(deps.now())).replace(/\.webm$/, "");
-        return writeAndOffer(conv, `${stamp}.${webm ? "webm" : "m4a"}`, buf);
+        return writeAndOffer(conv, `${stamp}.${webm ? "webm" : "m4a"}`, buf, thread);
       }
-      return writeAndOffer(conv, sanitizeFileName(name), buf);
+      return writeAndOffer(conv, sanitizeFileName(name), buf, thread);
     },
 
     pruneClips: () => pruneClips(),

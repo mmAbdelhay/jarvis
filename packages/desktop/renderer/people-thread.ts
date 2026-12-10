@@ -120,6 +120,19 @@ const WAVE_DECODE_MAX_BYTES = 2 * 1024 * 1024;
 const VOICE_MAX_SEC = 5 * 60 + 5;
 const VIDEO_MAX_SEC = 2 * 60 + 5;
 
+/** The attach button's limit (collab-files FILE_MAX_BYTES). */
+const PASTE_MAX_BYTES = 25 * 1024 * 1024;
+
+/** A clipboard screenshot arrives as "image.png": it gets a name that sorts by time. */
+export function pastedName(file: File, now = new Date()): string {
+  const generic = /^image\.(png|jpe?g|gif|webp)$/i.exec(file.name);
+  if (file.name !== "" && generic === null) return file.name;
+  const p = (n: number): string => String(n).padStart(2, "0");
+  const stamp = `${now.getFullYear()}${p(now.getMonth() + 1)}${p(now.getDate())}-${p(now.getHours())}${p(now.getMinutes())}${p(now.getSeconds())}`;
+  const ext = generic?.[1]?.toLowerCase() ?? (file.type.split("/")[1] || "bin");
+  return `pasted-${stamp}.${ext}`;
+}
+
 function base64Of(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const r = new FileReader();
@@ -404,8 +417,30 @@ export function createThread(ctx: Ctx): PeopleThread {
       .then(okThenLoad, () => ctx.fail(T().clipNeedsOnline));
   };
 
+  /** A pasted or dropped file goes where the composer it came from points (its thread too),
+   *  through the same limit as the attach button; screenshots get a dated name. */
+  const sendPasted = (files: File[], target: ClipTarget): void => {
+    for (const file of files) {
+      if (file.size > PASTE_MAX_BYTES) {
+        ctx.fail(T().fileTooBig);
+        continue;
+      }
+      base64Of(file)
+        .then((data) =>
+          ctx.api.filesOfferData({
+            conv: target.conv,
+            name: pastedName(file),
+            data,
+            ...(target.thread === undefined ? {} : { thread: target.thread }),
+          }),
+        )
+        .then(okThenLoad, () => ctx.fail(T().failed));
+    }
+  };
+
   const baseComposer = {
     api: ctx.api,
+    pasteFiles: sendPasted,
     mentions: mentionCandidates,
     commands,
     attach: () => sendFile(),
@@ -481,6 +516,34 @@ export function createThread(ctx: Ctx): PeopleThread {
     side,
     floating,
   );
+
+  // A file dropped on the chat goes to the thread when it landed on the thread panel (and one is
+  // open), else to the conversation.
+  const droppedFiles = (e: DragEvent): boolean => e.dataTransfer?.types.includes("Files") === true;
+  root.addEventListener("dragover", (e) => {
+    if (!droppedFiles(e)) return;
+    e.preventDefault();
+    root.classList.add("is-drop");
+  });
+  root.addEventListener("dragleave", (e) => {
+    if (e.relatedTarget === null || !root.contains(e.relatedTarget as Node)) {
+      root.classList.remove("is-drop");
+    }
+  });
+  root.addEventListener("drop", (e) => {
+    root.classList.remove("is-drop");
+    if (!droppedFiles(e)) return;
+    e.preventDefault();
+    const files = [...(e.dataTransfer?.files ?? [])];
+    const conv = convId();
+    if (files.length === 0) return;
+    if (conv === undefined) {
+      ctx.fail(T().clipNeedsOnline);
+      return;
+    }
+    const inThread = openThread !== undefined && side.contains(e.target as Node);
+    sendPasted(files, { conv, ...(inThread ? { thread: openThread } : {}) });
+  });
 
   function sendFile(): void {
     const summary = selectedConv(s);

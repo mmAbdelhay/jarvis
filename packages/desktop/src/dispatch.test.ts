@@ -2298,6 +2298,38 @@ describe("dispatch table: collab", () => {
       expect(f.offerBytes).toHaveBeenCalledTimes(1);
     });
 
+    it("files:offerData sends pasted bytes, into a thread when given, within the size limit", async () => {
+      const f = files();
+      const table = createDispatchTable(fakeDeps({ peopleFiles: f }));
+      const data = Buffer.from([1, 2, 3, 4]).toString("base64");
+      await call(table, "files:offerData", { conv: "c", name: "shot.png", data });
+      expect(f.offerBytes).toHaveBeenLastCalledWith({
+        conv: "c",
+        name: "shot.png",
+        bytes: new Uint8Array([1, 2, 3, 4]),
+      });
+      await call(table, "files:offerData", { conv: "c", name: "shot.png", data, thread: "m1" });
+      expect(f.offerBytes).toHaveBeenLastCalledWith({
+        conv: "c",
+        name: "shot.png",
+        bytes: new Uint8Array([1, 2, 3, 4]),
+        thread: "m1",
+      });
+      // Not base64, empty, too long (refused before decoding), a bad name or thread.
+      for (const bad of [
+        { conv: "c", name: "a", data: "not base64!" },
+        { conv: "c", name: "a", data: "" },
+        { conv: "c", name: "a", data: "A".repeat(35 * 1024 * 1024) },
+        { conv: "c", name: "a".repeat(256), data },
+        { conv: "c", name: 7, data },
+        { conv: "c", name: "a", data, thread: "" },
+        { name: "a", data },
+      ]) {
+        await expect(call(table, "files:offerData", bad)).rejects.toThrow();
+      }
+      expect(f.offerBytes).toHaveBeenCalledTimes(2);
+    });
+
     it("files channels need their string ids", async () => {
       const f = files();
       const table = createDispatchTable(fakeDeps({ peopleFiles: f }));

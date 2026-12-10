@@ -214,14 +214,7 @@ describe("createAvatarCache", () => {
   it("accepts JPEG and WebP, dropping content-type parameters", async () => {
     const bodies: Record<string, Uint8Array> = {
       "image/jpeg; charset=binary": new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1]),
-      "image/webp": new Uint8Array([
-        ...Buffer.from("RIFF"),
-        1,
-        2,
-        3,
-        4,
-        ...Buffer.from("WEBP"),
-      ]),
+      "image/webp": new Uint8Array([...Buffer.from("RIFF"), 1, 2, 3, 4, ...Buffer.from("WEBP")]),
     };
     for (const [type, body] of Object.entries(bodies)) {
       const cache = createAvatarCache({

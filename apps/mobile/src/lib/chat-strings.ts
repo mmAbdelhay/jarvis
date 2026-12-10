@@ -110,6 +110,7 @@ export const CHAT_STRINGS = {
   "chat.plus.camera": { en: "Take a photo", ar: "التقاط صورة" },
   "chat.plus.file": { en: "File", ar: "ملف" },
   "chat.plus.video": { en: "Video clip", ar: "مقطع فيديو" },
+  "chat.plus.paste": { en: "Paste image", ar: "لصق صورة" },
   "chat.plus.request": { en: "Request", ar: "طلب" },
   "chat.fmt.bold": { en: "Bold", ar: "غامق" },
   "chat.fmt.italic": { en: "Italic", ar: "مائل" },

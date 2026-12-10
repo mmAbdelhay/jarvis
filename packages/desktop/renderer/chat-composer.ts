@@ -40,6 +40,9 @@ export type ComposerOpts = {
   schedule(text: string, when: { sendAt?: number; whenOnline?: true }): Promise<boolean>;
   runCommand(cmd: SlashCommand, rest: string): void;
   attach(): void;
+  /** Image data pasted, or files pasted or dropped, into this composer: sent like an attached
+   *  file, to the conversation (and thread) of `target`. */
+  pasteFiles?(files: File[], target: ClipTarget): void;
   /** Where a recording started now will go (the conversation, and thread, of this moment);
    *  undefined refuses to record. Taken when recording starts, never when it ends. */
   clipTarget(): ClipTarget | undefined;
@@ -914,6 +917,23 @@ export function createComposer(o: ComposerOpts): Composer {
     }
   });
   input.addEventListener("click", () => mentionPop());
+  // A pasted screenshot or copied file goes as an
+  // attachment (the attach button's flow); pasted text is left to the textarea. Drops are
+  // handled by the thread view, which knows which panel they landed on.
+  const sendFiles = (list: FileList | null | undefined): boolean => {
+    const files = [...(list ?? [])];
+    const target = o.clipTarget();
+    if (files.length === 0 || o.pasteFiles === undefined) return false;
+    if (target === undefined) {
+      o.fail(T_.clipNeedsOnline);
+      return true;
+    }
+    o.pasteFiles(files, target);
+    return true;
+  };
+  input.addEventListener("paste", (e) => {
+    if (sendFiles(e.clipboardData?.files)) e.preventDefault();
+  });
   input.addEventListener("keydown", (e) => {
     if (pop?.keys?.(e)) {
       e.preventDefault();

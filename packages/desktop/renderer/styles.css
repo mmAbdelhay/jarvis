@@ -8247,6 +8247,7 @@ body.page-fullscreen .statusbar { display: none; }
 .chat-comp { position: relative; flex: none; margin: 0 18px 18px; border-radius: 12px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--border); }
 .chat-comp:focus-within { box-shadow: inset 0 0 0 1px var(--accent-dim); }
 .chat-comp[hidden] { display: none; }
+.chat-main.is-drop { box-shadow: inset 0 0 0 2px var(--accent-dim); }
 .chat-tb { display: flex; align-items: center; gap: 2px; padding: 8px 10px 0; flex-wrap: wrap; }
 .chat-tb[hidden] { display: none; }
 .chat-ib { inline-size: 30px; block-size: 30px; border-radius: 7px; border: 0; background: none; display: grid; place-items: center; color: var(--text-muted); font: inherit; cursor: pointer; flex: none; }

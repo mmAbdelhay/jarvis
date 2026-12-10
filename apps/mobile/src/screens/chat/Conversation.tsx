@@ -52,6 +52,7 @@ import {
   threadOf,
   typingLine,
 } from "@/lib/chat-model";
+import { clipboardImagePicker } from "@/lib/chat-paste";
 import { CHAT_PICKERS } from "@/lib/chat-pickers";
 import { createChatUploader, type UploadKind, type UploadState } from "@/lib/chat-upload";
 import {
@@ -349,6 +350,7 @@ export function Conversation(
   }, [conv, store]);
 
   const attach = (kind: UploadKind) => void uploader.start(kind);
+  const pasteImage = () => void uploader.start("photo", clipboardImagePicker);
   const sendVoice = (file: PickedFile) => void uploader.start("voice", file);
   const request = () => {
     if (peer !== undefined) {
@@ -813,6 +815,8 @@ export function Conversation(
                 onSendGif={sendGif}
                 upload={upload}
                 onAttach={attach}
+                clipboardHasImage={() => clipboardImagePicker.available()}
+                onPasteImage={pasteImage}
                 onVoice={sendVoice}
                 onRetryUpload={() => void uploader.retry()}
                 onCancelUpload={() => uploader.cancel()}

@@ -3386,9 +3386,13 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     push: (update) => broadcast.send("chat:update", update),
     // The file's label ("🎤 Voice message", "📎 name") only with message previews on.
     notify: (login, info) => notifyChat(login, info, "file"),
-    announce: (conv, attachment) => {
+    announce: (conv, attachment, thread) => {
       peopleChat
-        ?.send({ conv, text: attachmentLine(attachment) })
+        ?.send({
+          conv,
+          text: attachmentLine(attachment),
+          ...(thread === undefined ? {} : { thread }),
+        })
         .catch((e: unknown) => console.error(`[collab] attachment message: ${errorMessage(e)}`));
     },
     log: (line) => console.error(`[collab] ${line}`),

@@ -48,6 +48,10 @@ export type ComposerProps = {
   onSendGif(g: GifPick): void;
   upload: UploadState;
   onAttach(kind: UploadKind): void;
+  /** Whether the clipboard holds an image now (asked when the ＋ menu opens). */
+  clipboardHasImage?(): Promise<boolean>;
+  /** Sends the clipboard's image like a picked photo. */
+  onPasteImage?(): void;
   onVoice(file: PickedFile): void;
   onRetryUpload(): void;
   onCancelUpload(): void;
@@ -93,6 +97,7 @@ export function Composer(props: ComposerProps) {
   // The selection is only forced after a toolbar edit; while typing the input owns it.
   const [forced, setForced] = useState<{ start: number; end: number } | undefined>();
   const [plus, setPlus] = useState(false);
+  const [clipImage, setClipImage] = useState(false);
   const [sendMenu, setSendMenu] = useState(false);
   const [emoji, setEmoji] = useState(false);
   const [gif, setGif] = useState(false);
@@ -282,6 +287,16 @@ export function Composer(props: ComposerProps) {
       icon: "video",
       onPress: () => props.onAttach("video"),
     },
+    ...(clipImage && props.onPasteImage !== undefined
+      ? [
+          {
+            key: "paste",
+            label: t(language, "chat.plus.paste"),
+            icon: "image" as const,
+            onPress: () => props.onPasteImage?.(),
+          },
+        ]
+      : []),
     {
       key: "request",
       label: t(language, "chat.plus.request"),
@@ -540,7 +555,11 @@ export function Composer(props: ComposerProps) {
             style={styles.tool}
             accessibilityRole="button"
             accessibilityLabel={t(language, "chat.composer.plus")}
-            onPress={() => setPlus(true)}
+            onPress={() => {
+              setClipImage(false);
+              void props.clipboardHasImage?.().then(setClipImage, () => undefined);
+              setPlus(true);
+            }}
           >
             <Icon name="plus" size={20} color={theme.colors.textSecondary} />
           </Pressable>

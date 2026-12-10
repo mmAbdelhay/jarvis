@@ -51,7 +51,7 @@ import { bracketedSubmit } from "./bracketed.js";
 import type { CollabCalls } from "./core/collab-calls.js";
 import type { StatusService } from "./core/collab-status.js";
 import type { ChatService } from "./core/collab-chat.js";
-import type { FilesService } from "./core/collab-files.js";
+import { FILE_MAX_BYTES, type FilesService } from "./core/collab-files.js";
 import type { GifSearchResult } from "./core/giphy.js";
 import type { CollabService } from "./core/collab-service.js";
 import type { CollabNetworkSettings } from "./core/collab-network-settings.js";
@@ -2118,6 +2118,25 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
         conv: collabString(input, "conv"),
         kind,
         data: cappedString(input, "data", 16 * 1024 * 1024),
+      });
+    },
+    // A file pasted into, or dropped on, the desktop composer: its bytes as base64 (never a
+    // path), held to the same 25 MiB as a picked file before they are decoded.
+    "files:offerData": async ([input]) => {
+      const data = cappedString(input, "data", Math.ceil(FILE_MAX_BYTES / 3) * 4 + 4);
+      if (!/^[A-Za-z0-9+/]*={0,2}$/.test(data) || data.length % 4 !== 0) {
+        throw new Error("data must be base64");
+      }
+      const bytes = Buffer.from(data, "base64");
+      if (bytes.byteLength < 1 || bytes.byteLength > FILE_MAX_BYTES) {
+        throw new Error("Files are limited to 25 MiB");
+      }
+      const thread = optionalString(input, "thread");
+      return deps.peopleFiles.offerBytes({
+        conv: collabString(input, "conv"),
+        name: cappedString(input, "name", 255),
+        bytes: new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength),
+        ...(thread === undefined ? {} : { thread }),
       });
     },
     "files:media": async ([input], origin) => {

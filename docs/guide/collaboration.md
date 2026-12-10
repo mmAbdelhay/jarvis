@@ -184,6 +184,10 @@ when you are both online.
   ```` ``` ```` blocks, `[label](https://…)`, `- ` and `1. ` lists, `> `
   quotes), so the Jarvis app on a phone shows it readably as it is.
 - **＋** sends a file (the other person accepts it first).
+  You can also **paste** a screenshot, an image or copied files into the box,
+  or **drag files onto the chat**; they go the same way as **＋** (up to 25 MiB
+  each). In a thread panel, pasting or dropping there posts into that thread.
+  On the phone, **＋ → Paste image** sends the picture on the clipboard.
 - The smiley opens the emoji picker: search, categories and the ones you use
   most. It is built in and never goes online.
 - **GIF** searches GIPHY. It needs your own GIPHY API key: get one at
@@ -233,8 +237,10 @@ the conversation you are looking at. A short sound plays with each new message
 shows a notification with **Accept** and **Decline** (macOS; elsewhere a click
 opens the call), bounces the Dock icon or flashes the window, and rings until
 it is answered or stops. A missed call shows one too. **Send a test
-notification** in that card checks that the system lets Jarvis show them (if
-nothing appears, allow Jarvis in System Settings → Notifications).
+notification** in that card checks that the system lets Jarvis show them: when
+macOS refuses the notification it says so, and you allow Jarvis in System
+Settings → Notifications. See "Notifications do not appear on a Mac" in
+[Troubleshooting](./troubleshooting.md).
 
 Busy: messages notify without sound (and not on your phone); calls still ring.
 Do not disturb: no message notifications or sounds, and calls do not ring
@@ -367,7 +373,11 @@ media is peer-to-peer, the contacts you call learn your IP addresses.
 - **Photos**: contacts show their GitHub photo wherever their avatar appears
   (People, chat, profile, the top bar, calls, the Inbox). Jarvis fetches it
   itself from avatars.githubusercontent.com and keeps a copy under its data
-  folder; without one it shows their initials.
+  folder; without one it shows their initials. On a network whose proxy
+  blocks the page (a block page instead of the picture), Jarvis retries once
+  on a direct connection, never keeps a block page as a photo, and asks again
+  after ten minutes, when you come back to the window and when the network
+  returns. A photo that cannot load is logged once, with the reason.
 - **Phone**: **Collaboration → Calls** lists incoming calls, your active
   contacts and recent history. The phone calls one person at a time, voice
   first; turn the camera on during the call. Leaving the screen or sending the
