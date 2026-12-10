@@ -2160,22 +2160,17 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
     "chat:markRead": async ([input]) => {
       const scope = (input as Record<string, unknown> | undefined)?.["scope"];
       if (scope !== undefined && scope !== "main") throw new Error("scope must be main");
-      const conv = collabString(input, "conv");
-      const done = await deps.peopleChat.markRead({
-        conv,
+      // The chat service reads the conversation's Activity lines with its read mark.
+      return deps.peopleChat.markRead({
+        conv: collabString(input, "conv"),
         ...(scope === "main" ? { scope: "main" as const } : {}),
       });
-      // Reading a conversation reads its lines in the Activity log too.
-      deps.activity?.readConversation({ conv, ...(scope === "main" ? { thread: "" } : {}) });
-      return done;
     },
     "chat:markThreadsRead": async ([input]) => {
       const conv = (input as Record<string, unknown> | undefined)?.["conv"];
-      const done = await deps.peopleChat.markThreadsRead(
+      return deps.peopleChat.markThreadsRead(
         conv === undefined ? {} : { conv: collabString(input, "conv") },
       );
-      deps.activity?.readThreads(conv === undefined ? {} : { conv: collabString(input, "conv") });
-      return done;
     },
     "collab:activity": async ([input]) => {
       const o = (input ?? {}) as Record<string, unknown>;
@@ -2193,18 +2188,30 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
       ) {
         throw new Error("limit must be a positive integer");
       }
+      const before = optionalString(input, "before");
       return (
         deps.activity?.list({
           ...(filter === undefined ? {} : { filter: filter as ActivityFilter }),
           ...(limit === undefined ? {} : { limit }),
-        }) ?? { entries: [], unread: 0 }
+          ...(before === undefined ? {} : { before }),
+        }) ?? { entries: [], unread: 0, extra: 0 }
       );
     },
     "collab:activityRead": async ([input]) => {
       const o = (input ?? {}) as Record<string, unknown>;
       if (o["all"] === true) deps.activity?.markRead({ all: true });
-      else deps.activity?.markRead({ id: collabString(input, "id") });
-      return { unread: deps.activity?.list({ limit: 1 }).unread ?? 0 };
+      else if (o["id"] !== undefined) deps.activity?.markRead({ id: collabString(input, "id") });
+      else {
+        // A thread (or a conversation's main chat, `thread` ""): opening it reads its lines even
+        // when it has no unread message (a PR turn found by polling).
+        const thread = o["thread"];
+        if (thread !== undefined && typeof thread !== "string") throw new Error("bad thread");
+        deps.activity?.readConversation({
+          conv: collabString(input, "conv"),
+          ...(thread === undefined ? {} : { thread }),
+        });
+      }
+      return { unread: deps.activity?.unread() ?? 0 };
     },
     "chat:prThreads": async ([input]) => {
       const filter = (input as Record<string, unknown> | undefined)?.["filter"];
@@ -2250,13 +2257,11 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
         ...(onGithub === true && origin.kind !== "remote" ? { onGithub } : {}),
       });
     },
-    "chat:markThreadRead": async ([input]) => {
-      const conv = collabString(input, "conv");
-      const root = collabString(input, "root");
-      const done = await deps.peopleChat.markThreadRead({ conv, root });
-      deps.activity?.readConversation({ conv, thread: root });
-      return done;
-    },
+    "chat:markThreadRead": async ([input]) =>
+      deps.peopleChat.markThreadRead({
+        conv: collabString(input, "conv"),
+        root: collabString(input, "root"),
+      }),
     "chat:createGroup": async ([input]) => {
       const o = (input ?? {}) as Record<string, unknown>;
       const members = o["members"];

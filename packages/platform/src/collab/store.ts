@@ -357,9 +357,16 @@ export type CollabStore = {
   threadRoots(limit: number, conv?: string): ThreadRootRow[];
   /** v18: adds a log line (an existing id is ignored). */
   putActivity(row: ActivityRow): void;
-  /** v18: newest first. */
-  activity(limit: number): ActivityRow[];
-  unreadActivity(): number;
+  /** v18: newest first. `kinds` narrows to those kinds, `unread` to unread lines, `before` (a
+   *  line id) to lines older than that one. */
+  activity(
+    limit: number,
+    opts?: { kinds?: readonly string[]; unread?: boolean; before?: string },
+  ): ActivityRow[];
+  /** Unread lines, of `kinds` when given. */
+  unreadActivity(kinds?: readonly string[]): number;
+  /** v18: empties the quoted text of lines of these kinds (previews turned off). */
+  clearActivityBodies(kinds: readonly string[]): void;
   /** v18: marks lines read: one by id, those of a conversation (`thread` "" = main chat lines
    *  only, a root id = that thread only, undefined = every line of it), the thread lines
    *  (optionally of one conversation), or everything. Returns how many changed. */
@@ -1366,6 +1373,8 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
       try {
         db.prepare("DELETE FROM conversations WHERE id = ?").run(id);
         db.prepare("DELETE FROM chat_pruned WHERE conv = ?").run(id);
+        // The log keeps its lines (30 days) but not the text quoted from the conversation.
+        db.prepare("UPDATE activity_log SET body = '' WHERE conv = ?").run(id);
         db.exec("COMMIT");
       } catch (error) {
         db.exec("ROLLBACK");
@@ -1463,6 +1472,10 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
           .run(at, conv, id);
         db.prepare("DELETE FROM reactions WHERE conv = ? AND id = ?").run(conv, id);
         db.prepare("DELETE FROM pins WHERE conv = ? AND id = ?").run(conv, id);
+        // A deleted message may be quoted in the Activity log: its conversation's quotes go.
+        if (Number(res.changes) === 1) {
+          db.prepare("UPDATE activity_log SET body = '' WHERE conv = ?").run(conv);
+        }
         db.exec("COMMIT");
         return Number(res.changes) === 1;
       } catch (error) {
@@ -1728,17 +1741,45 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(r.id, r.at, r.kind, r.title, r.body, r.conv, r.thread, r.login, r.read ? 1 : 0);
     },
-    activity(limit) {
+    activity(limit, opts = {}) {
+      const where: string[] = [];
+      const args: (string | number)[] = [];
+      if (opts.kinds !== undefined) {
+        where.push(`kind IN (${opts.kinds.map(() => "?").join(",")})`);
+        args.push(...opts.kinds);
+      }
+      if (opts.unread === true) where.push("read = 0");
+      if (opts.before !== undefined) {
+        where.push("(at, rowid) < (SELECT at, rowid FROM activity_log WHERE id = ?)");
+        args.push(opts.before);
+      }
       const rows = db
-        .prepare("SELECT * FROM activity_log ORDER BY at DESC, rowid DESC LIMIT ?")
-        .all(limit) as (Omit<ActivityRow, "read"> & { read: number })[];
+        .prepare(
+          `SELECT * FROM activity_log ${where.length > 0 ? `WHERE ${where.join(" AND ")}` : ""}
+           ORDER BY at DESC, rowid DESC LIMIT ?`,
+        )
+        .all(...args, limit) as (Omit<ActivityRow, "read"> & { read: number })[];
       return rows.map((r) => ({ ...r, read: r.read === 1 }));
     },
-    unreadActivity() {
-      const r = db.prepare("SELECT COUNT(*) AS n FROM activity_log WHERE read = 0").get() as {
-        n: number;
-      };
+    unreadActivity(kinds) {
+      const r = (
+        kinds === undefined
+          ? db.prepare("SELECT COUNT(*) AS n FROM activity_log WHERE read = 0").get()
+          : db
+              .prepare(
+                `SELECT COUNT(*) AS n FROM activity_log WHERE read = 0 AND kind IN (${kinds
+                  .map(() => "?")
+                  .join(",")})`,
+              )
+              .get(...kinds)
+      ) as { n: number };
       return r.n;
+    },
+    clearActivityBodies(kinds) {
+      if (kinds.length === 0) return;
+      db.prepare(
+        `UPDATE activity_log SET body = '' WHERE kind IN (${kinds.map(() => "?").join(",")})`,
+      ).run(...kinds);
     },
     markActivityRead(target) {
       const run = (where: string, ...args: string[]): number =>

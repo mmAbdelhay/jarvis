@@ -76,6 +76,31 @@ describe("activity_log (schema v18)", () => {
     expect(s.activity(10)).toHaveLength(1);
   });
 
+  it("pages, narrows by kind or unread, and counts unread by kind", () => {
+    const s = createSqliteCollabStore(path);
+    for (let i = 1; i <= 5; i++) {
+      s.putActivity(row(`r${i}`, { at: i, kind: i % 2 === 0 ? "pr" : "message", read: i === 5 }));
+    }
+    expect(s.activity(2).map((r) => r.id)).toEqual(["r5", "r4"]);
+    expect(s.activity(2, { before: "r4" }).map((r) => r.id)).toEqual(["r3", "r2"]);
+    expect(s.activity(10, { kinds: ["pr"] }).map((r) => r.id)).toEqual(["r4", "r2"]);
+    expect(s.activity(10, { unread: true }).map((r) => r.id)).toEqual(["r4", "r3", "r2", "r1"]);
+    expect(s.unreadActivity(["pr"])).toBe(2);
+    expect(s.unreadActivity(["call"])).toBe(0);
+  });
+
+  it("drops quoted text with clearActivityBodies, a deleted conversation or message", () => {
+    const s = createSqliteCollabStore(path);
+    s.putActivity(row("a", { body: "quote", kind: "message" }));
+    s.putActivity(row("b", { body: "pr title", kind: "pr" }));
+    s.putActivity(row("c", { body: "Voice", kind: "call" }));
+    s.clearActivityBodies(["message", "pr"]);
+    expect(s.activity(10).map((r) => r.body)).toEqual(["Voice", "", ""]);
+    s.putActivity(row("d", { body: "x", conv: "gone" }));
+    s.deleteConversation("gone");
+    expect(s.activity(1)[0]?.body).toBe("");
+  });
+
   it("upgrades a v17 database in place and keeps its data", () => {
     const first = createSqliteCollabStore(path);
     first.putActivity(row("a"));

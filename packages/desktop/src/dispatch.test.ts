@@ -2182,7 +2182,8 @@ describe("dispatch table: collab", () => {
     it("Activity log: lists with a filter, marks read, and reading a chat reads its lines", async () => {
       const c = chat();
       const activity = {
-        list: vi.fn(() => ({ entries: [], unread: 2 })),
+        list: vi.fn(() => ({ entries: [], unread: 2, extra: 1 })),
+        unread: vi.fn(() => 2),
         markRead: vi.fn(() => 1),
         readConversation: vi.fn(),
         readThreads: vi.fn(),
@@ -2190,7 +2191,11 @@ describe("dispatch table: collab", () => {
       const table = createDispatchTable(
         fakeDeps({ peopleChat: c as never, activity: activity as never }),
       );
-      expect(await call(table, "collab:activity", {})).toEqual({ entries: [], unread: 2 });
+      expect(await call(table, "collab:activity", {})).toEqual({
+        entries: [],
+        unread: 2,
+        extra: 1,
+      });
       await call(table, "collab:activity", { filter: "pr", limit: 5 });
       expect(activity.list).toHaveBeenLastCalledWith({ filter: "pr", limit: 5 });
       await expect(call(table, "collab:activity", { filter: "x" })).rejects.toThrow();
@@ -2200,19 +2205,22 @@ describe("dispatch table: collab", () => {
       await call(table, "collab:activityRead", { all: true });
       expect(activity.markRead).toHaveBeenLastCalledWith({ all: true });
       await expect(call(table, "collab:activityRead", {})).rejects.toThrow();
-      await call(table, "chat:markRead", { conv: "c" });
-      expect(activity.readConversation).toHaveBeenLastCalledWith({ conv: "c" });
-      await call(table, "chat:markRead", { conv: "c", scope: "main" });
-      expect(activity.readConversation).toHaveBeenLastCalledWith({ conv: "c", thread: "" });
-      await call(table, "chat:markThreadRead", { conv: "c", root: "r" });
+      // Opening a thread reads its lines even with no unread message (a PR turn from polling).
+      await call(table, "collab:activityRead", { conv: "c", thread: "r" });
       expect(activity.readConversation).toHaveBeenLastCalledWith({ conv: "c", thread: "r" });
-      await call(table, "chat:markThreadsRead", { conv: "c" });
-      expect(activity.readThreads).toHaveBeenLastCalledWith({ conv: "c" });
+      await call(table, "collab:activityRead", { conv: "c", thread: "" });
+      expect(activity.readConversation).toHaveBeenLastCalledWith({ conv: "c", thread: "" });
+      await call(table, "collab:activity", { before: "a1" });
+      expect(activity.list).toHaveBeenLastCalledWith({ before: "a1" });
     });
 
     it("Activity log: empty without a service", async () => {
       const table = createDispatchTable(fakeDeps({ peopleChat: chat() as never }));
-      expect(await call(table, "collab:activity", {})).toEqual({ entries: [], unread: 0 });
+      expect(await call(table, "collab:activity", {})).toEqual({
+        entries: [],
+        unread: 0,
+        extra: 0,
+      });
     });
 
     it("PR review threads: lists by filter, checks shapes before the service", async () => {

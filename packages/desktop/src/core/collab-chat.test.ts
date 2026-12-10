@@ -91,6 +91,7 @@ type Person = {
   missed: { from: string; at: number; kind: string }[];
   prs?: PrsService;
   turns: string[];
+  activityReads: unknown[];
 };
 
 const T0 = 1_700_000_000_000;
@@ -118,6 +119,7 @@ async function person(login: string, gh?: PrGhPort): Promise<Person> {
     online: new Set<string>(),
     infos: [] as { name?: string; preview: string }[],
     missed: [] as { from: string; at: number; kind: string }[],
+    activityReads: [] as unknown[],
     turns: [] as string[],
   } as Person;
   p.chat = createChatService({
@@ -136,6 +138,7 @@ async function person(login: string, gh?: PrGhPort): Promise<Person> {
     appearOffline: () => p.hidden === true,
     missedCall: (from, at, kind) => p.missed.push({ from: from.login, at, kind }),
     log: (l) => p.logs.push(l),
+    readActivity: (i) => p.activityReads.push(i),
     prs: {
       forConv: (c) => p.prs?.forConv(c) ?? (() => undefined),
       onMessage: (m) => p.prs?.onMessage(m) ?? false,
@@ -1101,6 +1104,30 @@ describe("collab-chat: per-thread read state and the Threads list", () => {
     b.chat.markThreadsRead({});
     expect(b.chat.list()[0]).toMatchObject({ unread: 0, threadUnread: 0 });
     expect(() => b.chat.markThreadsRead({ conv: "nope" })).toThrow();
+  });
+
+  it("every read mark that moves reads the matching Activity lines, with the canonical root", async () => {
+    const { a, b, conv, id } = await dm();
+    const r = await reply(a, b, conv, id);
+    b.activityReads.length = 0;
+    b.chat.markRead({ conv, scope: "main" });
+    b.chat.markRead({ conv });
+    b.chat.markThreadsRead({ conv });
+    b.chat.markThreadsRead({});
+    // A reply's id stands for its thread; nothing unread still reads the lines.
+    b.chat.markThreadRead({ conv, root: r.id });
+    b.chat.markThreadRead({ conv, root: id });
+    expect(b.activityReads).toEqual([
+      { conv, thread: "" },
+      { conv },
+      { threads: true, conv },
+      { threads: true },
+      { conv, thread: id },
+      { conv, thread: id },
+    ]);
+    b.activityReads.length = 0;
+    await b.chat.send({ conv, text: "mine", thread: id });
+    expect(b.activityReads).toEqual([{ conv, thread: id }]);
   });
 
   it("markThreadRead given a reply's id reads that reply's thread", async () => {

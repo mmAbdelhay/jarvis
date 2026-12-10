@@ -5,6 +5,7 @@ import {
   ACTIVITY_RETENTION_MS,
   type ActivityService,
   activityOfAlert,
+  chatActivity,
   createActivityService,
 } from "./collab-activity.js";
 
@@ -15,18 +16,23 @@ function harness(previews = true) {
   let now = 10 * DAY;
   let n = 0;
   const pushes: number[] = [];
+  const extras: number[] = [];
   const state = { previews };
   const svc: ActivityService = createActivityService({
     store,
     now: () => now,
     id: () => `a${++n}`,
     previews: () => state.previews,
-    push: (unread) => pushes.push(unread),
+    push: (unread, extra) => {
+      pushes.push(unread);
+      extras.push(extra);
+    },
   });
   return {
     store,
     svc,
     pushes,
+    extras,
     state,
     tick: (ms: number) => {
       now += ms;
@@ -129,6 +135,77 @@ describe("activity service", () => {
   it("limits a list", () => {
     for (let i = 0; i < 5; i++) h.svc.record({ kind: "message", title: String(i) });
     expect(h.svc.list({ limit: 2 }).entries).toHaveLength(2);
+  });
+});
+
+describe("more of the service", () => {
+  it("pages with a cursor, narrowing by kind on the server", () => {
+    for (let i = 0; i < 5; i++) {
+      h.tick(1000);
+      h.svc.record({ kind: i % 2 === 0 ? "pr" : "message", title: `t${i}` });
+    }
+    const first = h.svc.list({ filter: "pr", limit: 2 });
+    expect(first.entries.map((e) => e.title)).toEqual(["t4", "t2"]);
+    const next = h.svc.list({ filter: "pr", limit: 2, before: first.entries[1]?.id as string });
+    expect(next.entries.map((e) => e.title)).toEqual(["t0"]);
+  });
+
+  it("counts PR turns and missed calls as the part no other counter shows", () => {
+    h.svc.record({ kind: "message", title: "m" });
+    h.svc.record({ kind: "pr", title: "p" });
+    h.svc.record({ kind: "call", title: "c" });
+    h.svc.record({ kind: "request", title: "r" });
+    expect(h.svc.list({}).extra).toBe(2);
+    expect(h.extras.at(-1)).toBe(2);
+    expect(h.pushes.at(-1)).toBe(4);
+  });
+
+  it("lists no line past retention even when nothing new arrived", () => {
+    h.svc.record({ kind: "message", title: "old" });
+    h.tick(ACTIVITY_RETENTION_MS + 1000);
+    expect(h.svc.list({}).entries).toEqual([]);
+    expect(h.svc.list({}).unread).toBe(0);
+  });
+
+  it("purges stored previews when previews are turned off", () => {
+    h.svc.record({ kind: "message", title: "m", body: "quote" });
+    h.svc.record({ kind: "call", title: "c", body: "Voice" });
+    h.svc.purgePreviews();
+    expect(h.svc.list({}).entries.map((e) => e.body)).toEqual(["Voice", ""]);
+  });
+});
+
+describe("chatActivity (what notifyChat logs)", () => {
+  const info = { name: "Gaber", preview: "📎 salaries-2026.xlsx", conv: "c", thread: "r" };
+  it.each([true, false])("previews %s: no preview text reaches the log when off", (previews) => {
+    for (const kind of ["message", "mention", "file"] as const) {
+      const e = chatActivity("gaber", info, kind, previews);
+      expect(e.body).toBe(previews ? info.preview : "");
+      expect(e.title).not.toContain("salaries");
+    }
+  });
+
+  it("picks the kind and says who and what", () => {
+    expect(chatActivity("g", { name: "Gaber", preview: "x" }, "message", true)).toMatchObject({
+      kind: "message",
+      title: "Gaber sent a message",
+    });
+    expect(chatActivity("g", info, "message", true)).toMatchObject({
+      kind: "thread",
+      title: "Gaber replied in a thread",
+    });
+    expect(chatActivity("g", undefined, "mention", true)).toEqual({
+      kind: "mention",
+      title: "@g mentioned you",
+      body: "",
+    });
+    expect(chatActivity("g", info, "file", true).kind).toBe("request");
+  });
+
+  it("the service also drops a request's body with previews off (second guard)", () => {
+    h.state.previews = false;
+    h.svc.record({ kind: "request", title: "wants a file", body: "📎 x.xlsx" });
+    expect(JSON.stringify(h.store.activity(5))).not.toContain("xlsx");
   });
 });
 

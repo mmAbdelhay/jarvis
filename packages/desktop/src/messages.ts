@@ -3146,6 +3146,7 @@ export const MESSAGES = {
       activityOpen: ar ? "النشاط" : "Activity",
       activityOpenAria: (n: number): string =>
         ar ? `النشاط، ${n} غير مقروء` : `Activity, ${n} unread`,
+      activityMore: ar ? "عرض المزيد" : "Show more",
       activityMarkAll: ar ? "تعليم الكل كمقروء" : "Mark all read",
       activityAll: ar ? "الكل" : "All",
       activityUnread: ar ? "غير مقروءة" : "Unread",

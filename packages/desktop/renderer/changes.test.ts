@@ -396,7 +396,7 @@ function stubJarvis(overrides: Partial<RendererApi>): RendererApi {
     chatThreads: vi.fn(async () => []),
     chatMarkThreadRead: vi.fn(async () => {}),
     chatPrThreads: vi.fn(async () => []),
-    collabActivity: vi.fn(async () => ({ entries: [], unread: 0 })),
+    collabActivity: vi.fn(async () => ({ entries: [], unread: 0, extra: 0 })),
     collabActivityRead: vi.fn(async () => ({ unread: 0 })),
     onCollabActivity: vi.fn(),
     chatPrTrack: vi.fn(async () => {}),

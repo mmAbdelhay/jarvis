@@ -244,6 +244,8 @@ export function createThread(ctx: Ctx): PeopleThread {
   let lastKey = "";
   let lastCount = 0;
   let openThread: string | undefined;
+  /** The thread whose Activity lines were read on opening (once per open). */
+  let markedActivity = "";
   /** `side`: started in the thread panel (the same message may also be a row in the main feed). */
   let editing: { id: string; box: HTMLElement; side: boolean } | undefined;
   let searchQuery = "";
@@ -1679,6 +1681,7 @@ export function createThread(ctx: Ctx): PeopleThread {
       threadComposer.cancelRecording();
       threadComposer.clearPending();
     }
+    markedActivity = "";
     openThread = id;
     renderSide();
     threadComposer.render();
@@ -1690,6 +1693,14 @@ export function createThread(ctx: Ctx): PeopleThread {
     const conv = convId();
     const root = openThread;
     if (conv === undefined || root === undefined || !shown()) return;
+    // A PR turn found by polling has no unread message: opening its thread still reads its lines.
+    const seen = `${conv}\n${root}`;
+    if (seen !== markedActivity) {
+      markedActivity = seen;
+      ctx.api.collabActivityRead({ conv, thread: root }).catch(() => {
+        markedActivity = "";
+      });
+    }
     const m = s.messages.find((x) => x.id === root);
     // The root's count covers threads I am in; a group thread I am not in has none, but its
     // unread replies are still read by opening it (so a later mention starts from here).

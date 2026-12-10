@@ -70,7 +70,7 @@ function build(over: Record<string, unknown> = {}) {
     chatMarkThreadRead: vi.fn(async () => undefined),
     chatMarkThreadsRead: vi.fn(async () => undefined),
     chatPrThreads: vi.fn(async () => []),
-    collabActivity: vi.fn(async () => ({ entries: [], unread: 0 })),
+    collabActivity: vi.fn(async () => ({ entries: [], unread: 0, extra: 0 })),
     collabActivityRead: vi.fn(async () => ({ unread: 0 })),
     onCollabActivity: vi.fn(),
     chatPrTrack: vi.fn(async () => undefined),
@@ -2371,6 +2371,24 @@ describe("people view: per-thread unread and the Threads view", () => {
     sum?.click();
     await flush();
     expect(api.chatMarkThreadRead).toHaveBeenCalledWith({ conv: "d1", root: "m1" });
+  });
+
+  it("opening a thread with nothing unread still reads its Activity lines (a PR turn found by polling)", async () => {
+    const { root, api } = build({
+      chatList: vi.fn(async () => [conv("d1", ["me", "bob"])]),
+      chatMessages: vi.fn(async () => [
+        msg("m1", { replies: 1, lastReplyAt: NOW, repliers: ["bob"] }),
+        msg("r1", { thread: "m1", at: NOW + 1 }),
+      ]),
+    });
+    await flush();
+    rowFor(root, "Bob Test").click();
+    await flush();
+    expect(api.collabActivityRead).not.toHaveBeenCalled();
+    root.querySelector<HTMLElement>(".chat-thread-sum")?.click();
+    await flush();
+    expect(api.chatMarkThreadRead).not.toHaveBeenCalled();
+    expect(api.collabActivityRead).toHaveBeenCalledWith({ conv: "d1", thread: "m1" });
   });
 
   it("lists my threads, filters them, hides the PR reviews chip, and marks all read", async () => {

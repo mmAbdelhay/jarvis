@@ -19,14 +19,15 @@ const entry = (id: string, over: Partial<ActivityEntry> = {}): ActivityEntry => 
 });
 
 function harness(entries: ActivityEntry[]) {
-  let push: (u: { unread: number }) => void = () => undefined;
+  let push: (u: { unread: number; extra: number }) => void = () => undefined;
   const api = {
     collabActivity: vi.fn(async () => ({
       entries,
       unread: entries.filter((e) => !e.read).length,
+      extra: 0,
     })),
     collabActivityRead: vi.fn(async () => ({ unread: 0 })),
-    onCollabActivity: vi.fn((cb: (u: { unread: number }) => void) => {
+    onCollabActivity: vi.fn((cb: (u: { unread: number; extra: number }) => void) => {
       push = cb;
     }),
   };
@@ -34,7 +35,7 @@ function harness(entries: ActivityEntry[]) {
   const ctx = { api, open } as unknown as Ctx;
   const act = createActivity(ctx);
   document.body.append(act.button, act.popover);
-  return { api, open, act, push: (n: number) => push({ unread: n }) };
+  return { api, open, act, push: (n: number) => push({ unread: n, extra: 0 }) };
 }
 
 afterEach(() => {
@@ -54,28 +55,38 @@ describe("Activity bell and popover", () => {
     expect(badge.textContent).toBe("99+");
   });
 
-  it("lists lines newest first, narrowed by chips", async () => {
-    const h = harness([
-      entry("a", { kind: "pr", title: "Your turn on acme/api #412" }),
-      entry("b", { kind: "mention", title: "Omar mentioned you" }),
-      entry("c", { kind: "call", title: "Missed voice call from @sara", read: true }),
-    ]);
+  it("asks the laptop for the chosen filter, so every kind is reachable", async () => {
+    const h = harness([entry("a", { kind: "pr", title: "Your turn on acme/api #412" })]);
     h.act.button.click();
     await flush();
-    const titles = (): string[] =>
-      [...h.act.popover.querySelectorAll(".act-l1")].map((n) => n.textContent ?? "");
-    expect(h.act.popover.hidden).toBe(false);
-    expect(titles()).toHaveLength(3);
-    const chip = (f: string) =>
-      h.act.popover.querySelector(`[data-filter="${f}"]`) as HTMLButtonElement;
-    chip("mention").click();
-    expect(titles()).toEqual(["Omar mentioned you"]);
-    chip("unread").click();
-    expect(titles()).toHaveLength(2);
-    chip("call").click();
-    expect(titles()).toEqual(["Missed voice call from @sara"]);
-    chip("thread").click();
-    expect(h.act.popover.querySelector(".people-note")).not.toBeNull();
+    expect(h.api.collabActivity).toHaveBeenLastCalledWith({ filter: "all", limit: 50 });
+    (h.act.popover.querySelector('[data-filter="mention"]') as HTMLButtonElement).click();
+    await flush();
+    expect(h.api.collabActivity).toHaveBeenLastCalledWith({ filter: "mention", limit: 50 });
+    (h.act.popover.querySelector('[data-filter="unread"]') as HTMLButtonElement).click();
+    await flush();
+    expect(h.api.collabActivity).toHaveBeenLastCalledWith({ filter: "unread", limit: 50 });
+  });
+
+  it("Show more pages with the last line's id until a short page", async () => {
+    const page = (from: number, n: number) =>
+      Array.from({ length: n }, (_, i) => entry(`e${from + i}`));
+    const h = harness([]);
+    h.api.collabActivity
+      .mockResolvedValueOnce({ entries: page(0, 50), unread: 0, extra: 0 })
+      .mockResolvedValueOnce({ entries: page(50, 3), unread: 0, extra: 0 });
+    h.act.button.click();
+    await flush();
+    expect(h.act.popover.querySelectorAll(".act-item")).toHaveLength(50);
+    (h.act.popover.querySelector(".act-more") as HTMLButtonElement).click();
+    await flush();
+    expect(h.api.collabActivity).toHaveBeenLastCalledWith({
+      filter: "all",
+      limit: 50,
+      before: "e49",
+    });
+    expect(h.act.popover.querySelectorAll(".act-item")).toHaveLength(53);
+    expect(h.act.popover.querySelector(".act-more")).toBeNull();
   });
 
   it("clicking a line reads it and opens its conversation and thread", async () => {

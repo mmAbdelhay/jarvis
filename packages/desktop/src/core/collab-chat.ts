@@ -169,6 +169,9 @@ export type ChatDeps = {
   notify(displayLogin: string, info?: NotifyInfo): void;
   /** A new message mentions us. Defaults to notify. */
   notifyMention?(displayLogin: string, info?: NotifyInfo): void;
+  /** A read mark moved or was asked for: the Activity log reads its lines too (a thread by its
+   *  canonical root; `thread: ""` is the main chat only, none is the whole conversation). */
+  readActivity?(input: { conv?: string; thread?: string; threads?: true }): void;
   /** A member is typing (pushed to clients; never stored). */
   typing?(update: ChatTyping): void;
   /** A missed call from a contact arrived (queued while we were offline): it is already in the
@@ -1232,6 +1235,7 @@ export function createChatService(deps: ChatDeps): ChatService {
       // A reply's id stands for its thread.
       root = threadRoot(conv, root) ?? root;
       if (readThread(self, conv, root)) deps.push({ conv });
+      deps.readActivity?.({ conv, thread: root });
     },
 
     threads({ conv, limit }) {
@@ -1311,7 +1315,10 @@ export function createChatService(deps: ChatDeps): ChatService {
       const root = threadRoot(conv.id, thread);
       const sent = await sendNow(self, conv, text, root);
       // Answering in a thread means I have seen it.
-      if (root !== undefined && readThread(self, conv.id, root)) deps.push({ conv: conv.id });
+      if (root !== undefined) {
+        if (readThread(self, conv.id, root)) deps.push({ conv: conv.id });
+        deps.readActivity?.({ conv: conv.id, thread: root });
+      }
       return sent;
     },
 
@@ -1483,6 +1490,7 @@ export function createChatService(deps: ChatDeps): ChatService {
       // An older client has no per-thread call: for it, reading the conversation reads its threads.
       if (scope !== "main") changed = readAllThreads(self, conv) || changed;
       if (changed) deps.push({ conv });
+      deps.readActivity?.(scope === "main" ? { conv, thread: "" } : { conv });
     },
 
     markThreadsRead({ conv }) {
@@ -1497,6 +1505,7 @@ export function createChatService(deps: ChatDeps): ChatService {
         if (readAllThreads(self, id)) any = true;
       }
       if (any) deps.push({ list: true });
+      deps.readActivity?.({ threads: true, ...(conv === undefined ? {} : { conv }) });
     },
 
     async createGroup({ members, title }) {

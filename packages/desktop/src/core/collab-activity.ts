@@ -37,10 +37,13 @@ export type ActivityInput = {
 
 export const ACTIVITY_MAX = 2000;
 export const ACTIVITY_RETENTION_MS = 30 * 86_400_000;
-const LIST_DEFAULT = 200;
+const LIST_DEFAULT = 100;
+/** Kinds that no other counter shows: they alone add to the phone's badges. */
+const ALONE_KINDS = ["pr", "call"] as const;
 
 /** Kinds whose body quotes a message or a PR title: dropped when previews are off. */
-const PREVIEW_KINDS: ReadonlySet<string> = new Set(["message", "mention", "thread", "pr"]);
+const PREVIEW_KINDS_LIST = ["message", "mention", "thread", "pr", "request"] as const;
+const PREVIEW_KINDS: ReadonlySet<string> = new Set(PREVIEW_KINDS_LIST);
 
 /** What an alert adds to the log. Calls ringing, their end and "is online" are live signals, not
  *  history (undefined); a missed call, a request or an approval notice (`other`) is history.
@@ -65,18 +68,43 @@ export function activityOfAlert(
   };
 }
 
+/** What a chat notification adds to the log (the pure part of compose.ts's notifyChat): the
+ *  title says who and what; the body is the preview, and only with previews on (a file offer's
+ *  preview is its file name). */
+export function chatActivity(
+  login: string,
+  info: { name?: string; preview: string; conv?: string; thread?: string } | undefined,
+  kind: "message" | "mention" | "file",
+  previews: boolean,
+): Pick<ActivityInput, "kind" | "title" | "body"> {
+  const name = info?.name?.replace(/[\r\n]+/g, " ").trim();
+  const who = name !== undefined && name !== "" ? name : `@${login}`;
+  const body = previews ? (info?.preview ?? "") : "";
+  if (kind === "file") return { kind: "request", title: `${who} wants to send you a file`, body };
+  if (kind === "mention") return { kind: "mention", title: `${who} mentioned you`, body };
+  return info?.thread !== undefined
+    ? { kind: "thread", title: `${who} replied in a thread`, body }
+    : { kind: "message", title: `${who} sent a message`, body };
+}
+
 export type ActivityService = {
   record(input: ActivityInput): void;
-  list(input: { filter?: ActivityFilter; limit?: number }): {
+  list(input: { filter?: ActivityFilter; limit?: number; before?: string }): {
     entries: ActivityEntry[];
     unread: number;
+    /** Unread lines no other counter shows (PR turns, missed calls). */
+    extra: number;
   };
+  unread(): number;
   /** One line (`id`) or all of them. Returns how many changed. */
   markRead(input: { id: string } | { all: true }): number;
   /** Opening a conversation (`thread` "" = its main chat, a root = that thread, none = both). */
   readConversation(input: { conv: string; thread?: string }): void;
   /** The Threads view "mark all read" (one conversation or all). */
   readThreads(input: { conv?: string }): void;
+  /** "Mark that bubble's lines read" is `readConversation`; this empties the quoted text of
+   *  every line (previews were turned off). */
+  purgePreviews(): void;
   /** Drops what is past retention (startup). */
   prune(): void;
 };
@@ -86,14 +114,15 @@ export function createActivityService(deps: {
   now(): number;
   id?(): string;
   previews(): boolean;
-  /** Told the unread count after every change. */
-  push(unread: number): void;
+  /** Told the unread count (and the part nothing else counts) after every change. */
+  push(unread: number, extra: number): void;
 }): ActivityService {
   const { store } = deps;
   const newId = deps.id ?? (() => randomBytes(12).toString("base64url"));
   const prune = (): void => store.pruneActivity(deps.now() - ACTIVITY_RETENTION_MS, ACTIVITY_MAX);
+  const announce = (): void => deps.push(store.unreadActivity(), store.unreadActivity(ALONE_KINDS));
   const changed = (n: number): number => {
-    if (n > 0) deps.push(store.unreadActivity());
+    if (n > 0) announce();
     return n;
   };
   const toEntry = (r: ActivityRow): ActivityEntry => ({
@@ -122,20 +151,24 @@ export function createActivityService(deps: {
         read: false,
       });
       prune();
-      deps.push(store.unreadActivity());
+      announce();
     },
-    list({ filter = "all", limit }) {
-      const rows = store.activity(ACTIVITY_MAX).map(toEntry);
-      const kept =
-        filter === "all"
-          ? rows
-          : filter === "unread"
-            ? rows.filter((e) => !e.read)
-            : rows.filter((e) => e.kind === filter);
+    list({ filter = "all", limit, before }) {
+      // Lines past retention are gone even when nothing new arrived to prune them.
+      prune();
+      const rows = store.activity(Math.max(1, Math.min(ACTIVITY_MAX, limit ?? LIST_DEFAULT)), {
+        ...(filter === "all" ? {} : filter === "unread" ? { unread: true } : { kinds: [filter] }),
+        ...(before === undefined ? {} : { before }),
+      });
       return {
-        entries: kept.slice(0, Math.max(1, limit ?? LIST_DEFAULT)),
+        entries: rows.map(toEntry),
         unread: store.unreadActivity(),
+        extra: store.unreadActivity(ALONE_KINDS),
       };
+    },
+    unread: () => store.unreadActivity(),
+    purgePreviews() {
+      store.clearActivityBodies(PREVIEW_KINDS_LIST);
     },
     markRead: (input) => changed(store.markActivityRead(input)),
     readConversation(input) {

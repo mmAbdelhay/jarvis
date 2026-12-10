@@ -37,6 +37,7 @@ type Node = {
   calls: CollabCalls;
   events: CallEvent[];
   notes: string[];
+  missedFrom: string[];
   links: Map<string, PeerLink>;
   /** Raw frames this node received, per sender. */
   inbox: { from: string; text: string }[];
@@ -107,6 +108,7 @@ async function node(login: string): Promise<Node> {
     store,
     events: [],
     notes: [],
+    missedFrom: [],
     links: new Map(),
     inbox: [],
   } as unknown as Node;
@@ -122,6 +124,7 @@ async function node(login: string): Promise<Node> {
     iceServers: () => [{ urls: "stun:stun.example" }],
     push: (e) => n.events.push(e),
     notify: (body) => n.notes.push(body),
+    missed: (from, kind) => n.missedFrom.push(`${from}:${kind}`),
     now: () => clock,
     ownerConnected: (origin) => bridgeUp.has(origin),
     randomId: () => String(++ids).padStart(22, "0"),
@@ -414,6 +417,8 @@ describe("collab-calls", () => {
     expect(of(bob, "update")).toEqual([]);
     expect(bob.calls.status().history[0]).toMatchObject({ outcome: "missed" });
     expect(of(alice, "ended")[0]).toMatchObject({ call: r.ok ? r.call : "", reason: "declined" });
+    // It never rang, so the Activity log (through `missed`) is the only place it is noticed.
+    expect(bob.missedFrom).toEqual(["alice:audio"]);
   });
 
   it("answers busy while already in a call", async () => {
@@ -425,6 +430,7 @@ describe("collab-calls", () => {
     await flush();
     expect(of(carol, "ended")[0]).toMatchObject({ call: r.ok ? r.call : "", reason: "busy" });
     expect(bob.notes).toHaveLength(1);
+    expect(bob.missedFrom).toEqual(["carol:audio"]);
     expect(await alice.calls.start("desktop", { logins: ["carol"], kind: "audio" })).toEqual({
       ok: false,
       error: "busy",

@@ -60,7 +60,12 @@ import { createPrsService, type PrsService } from "./collab-prs.js";
 import { createFilesService, type FilesService } from "./collab-files.js";
 import { createGiphy, validGiphyKey } from "./giphy.js";
 import { type ChatNotifyKind, chatNotification } from "./chat-notify.js";
-import { type ActivityInput, activityOfAlert, createActivityService } from "./collab-activity.js";
+import {
+  type ActivityInput,
+  activityOfAlert,
+  chatActivity,
+  createActivityService,
+} from "./collab-activity.js";
 import { alertPolicy, type CollabAlert, createOnlineWatch, pushKindOf } from "./collab-alerts.js";
 import { createCollabService, randomInviteNonce } from "./collab-service.js";
 import { createDiscovery, type Discovery } from "./collab-discovery.js";
@@ -2779,7 +2784,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     store: collabStore,
     now: () => Date.now(),
     previews: () => config.collab?.messagePreviews !== false,
-    push: (unread) => broadcast.send("collab:activityUpdate", { unread }),
+    push: (unread, extra) => broadcast.send("collab:activityUpdate", { unread, extra }),
   });
   activity.prune();
   const notifyAlert = (
@@ -2801,8 +2806,11 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     }
   };
   // `pushBody` defaults to the desktop text; the approval notice passes one without the action.
-  const notifyCollab = (body: string, pushBody: string = body): void =>
-    notifyAlert({ kind: "other", title: "Jarvis", body }, pushBody);
+  const notifyCollab = (body: string, pushBody: string = body, login?: string): void =>
+    notifyAlert(
+      { kind: "other", title: "Jarvis", body, ...(login === undefined ? {} : { login }) },
+      pushBody,
+    );
   /** A chat notification (chat-notify.ts): "Name: preview" with previews on. */
   const notifyChat = (
     login: string,
@@ -2813,16 +2821,6 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       previews: config.collab?.messagePreviews !== false,
       pushDetails: remoteAccess.pushSettings().includeProjectNames,
     });
-    const name = info?.name?.replace(/[\r\n]+/g, " ").trim();
-    const who = name !== undefined && name !== "" ? name : `@${login}`;
-    const logKind: ActivityInput["kind"] =
-      kind === "file"
-        ? "request"
-        : kind === "mention"
-          ? "mention"
-          : info?.thread !== undefined
-            ? "thread"
-            : "message";
     notifyAlert(
       {
         kind: "message",
@@ -2833,18 +2831,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
         ...(info?.thread === undefined ? {} : { thread: info.thread }),
       },
       n.pushBody,
-      {
-        kind: logKind,
-        title:
-          kind === "file"
-            ? `${who} wants to send you a file`
-            : kind === "mention"
-              ? `${who} mentioned you`
-              : info?.thread !== undefined
-                ? `${who} replied in a thread`
-                : `${who} sent a message`,
-        body: info?.preview ?? "",
-      },
+      chatActivity(login, info, kind, config.collab?.messagePreviews !== false),
     );
   };
   const roomsHost = createRoomsHost({
@@ -3161,6 +3148,17 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       if (event.type === "update" || event.type === "ended") statusRef?.refresh();
       callAlerts(event);
     },
+    // A ring that never rang (Do not disturb, busy): still a line in the Activity log.
+    missed: (from, kind) =>
+      notifyAlert(
+        {
+          kind: "missed-call",
+          title: "Jarvis",
+          body: `Missed ${kind === "video" ? "video" : "voice"} call from @${from}`,
+          login: from,
+        },
+        `Missed call from @${from}`,
+      ),
     // The phone's push: "@login is calling" and nothing more (no call id or call kind); the
     // payload's push kind "call" only makes a tap open the phone's call screen. The desktop's
     // own alert (with Accept and Decline) comes from the call events (callAlerts).
@@ -3299,7 +3297,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     // push to paired phones when push is on. The wire PushKind set has no
     // "collab" kind yet, so the payload carries no `kind` (a tap just opens
     // the app) and the text is the only thing that leaves the laptop.
-    notifyRequest: (login) => notifyCollab(`@${login} wants to connect`),
+    notifyRequest: (login) => notifyCollab(`@${login} wants to connect`, undefined, login),
   });
   collabRef = collab;
   const discovery = createDiscovery({
@@ -3420,6 +3418,17 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     // is off; a phone's push carries the preview only when its settings allow content.
     notify: (login, info) => notifyChat(login, info, "message"),
     notifyMention: (login, info) => notifyChat(login, info, "mention"),
+    // Read marks move the Activity lines too (canonical thread roots come from the chat service).
+    readActivity: (input) => {
+      if (input.threads === true)
+        activity.readThreads(input.conv === undefined ? {} : { conv: input.conv });
+      else if (input.conv !== undefined) {
+        activity.readConversation({
+          conv: input.conv,
+          ...(input.thread === undefined ? {} : { thread: input.thread }),
+        });
+      }
+    },
     // Ephemeral: its own push, so chat:update's shape stays what paired phones parse.
     typing: (update) => broadcast.send("chat:typingUpdate", update),
     online: async (login) => (await collab.presence())[login] === "online",
@@ -4014,6 +4023,8 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
               : (next as NonNullable<typeof current.collab>),
         };
       });
+      // Previews off: what the log already quotes goes too.
+      if (written.ok && input.previews === false) activity.purgePreviews();
       return written.ok;
     },
   };

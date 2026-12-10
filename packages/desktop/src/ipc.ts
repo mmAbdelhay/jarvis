@@ -254,7 +254,7 @@ export type IpcChannels = {
   // sounds it). Never forwarded to phones (they get their own push).
   "collab:alert": CollabAlert;
   // C3: the Activity log changed; the unread count. Clients refetch the list when they show it.
-  "collab:activityUpdate": { unread: number };
+  "collab:activityUpdate": { unread: number; extra: number };
   // Main → window: a notification was clicked; open that conversation (or person).
   "chat:openTarget": { conv?: string; login?: string; thread?: string };
   // Main → window: Accept or Decline pressed on an incoming call's notification.
@@ -1559,12 +1559,16 @@ export type RendererApi = {
   inboxDismissedCalls(): Promise<string[]>;
   inboxDismissCall(input: { key: string }): Promise<string[]>;
   /** The Activity log (what notified me), newest first, with the unread count. */
-  collabActivity(input: { filter?: ActivityFilter; limit?: number }): Promise<{
+  collabActivity(input: { filter?: ActivityFilter; limit?: number; before?: string }): Promise<{
     entries: ActivityEntry[];
     unread: number;
+    extra: number;
   }>;
-  /** Marks one line (`id`) or all of them read. */
-  collabActivityRead(input: { id: string } | { all: true }): Promise<{ unread: number }>;
+  /** Marks one line (`id`), all of them, or a conversation's (`thread` "": its main chat only,
+   *  a root: that thread) read. */
+  collabActivityRead(
+    input: { id: string } | { all: true } | { conv: string; thread?: string },
+  ): Promise<{ unread: number }>;
   collabPhoto(input: {
     login: string;
     have?: string;
@@ -1635,7 +1639,7 @@ export type RendererApi = {
   onChat(cb: (update: ChatUpdate) => void): void;
   onChatTyping(cb: (update: ChatTyping) => void): void;
   onCollabAlert(cb: (alert: CollabAlert) => void): void;
-  onCollabActivity(cb: (update: { unread: number }) => void): void;
+  onCollabActivity(cb: (update: { unread: number; extra: number }) => void): void;
   onChatOpen(cb: (target: { conv?: string; login?: string; thread?: string }) => void): void;
   onCallNotificationAction(cb: (a: { call: string; action: "accept" | "decline" }) => void): void;
   onAppFocus(cb: (a: { focused: boolean }) => void): void;

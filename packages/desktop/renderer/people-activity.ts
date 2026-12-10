@@ -60,6 +60,9 @@ export function createActivity(ctx: Ctx): PeopleActivity {
   let filter: ActivityFilter = "all";
   let loaded = false;
   let gen = 0;
+  /** The last page was full: older lines may be waiting. */
+  let hasMore = false;
+  const PAGE = 50;
 
   const paintBell = (): void => {
     const label = unread > 0 ? T().activityOpenAria(unread) : T().activityOpen;
@@ -68,9 +71,6 @@ export function createActivity(ctx: Ctx): PeopleActivity {
     count.textContent = unread > 99 ? "99+" : String(unread);
     count.hidden = unread <= 0;
   };
-
-  const matches = (e: ActivityEntry, f: ActivityFilter): boolean =>
-    f === "all" ? true : f === "unread" ? !e.read : e.kind === f;
 
   const line = (e: ActivityEntry): HTMLElement => {
     const row = el("button", `act-item${e.read ? "" : " is-unread"}`);
@@ -98,7 +98,8 @@ export function createActivity(ctx: Ctx): PeopleActivity {
         e.read = true;
         void ctx.api.collabActivityRead({ id: e.id }).catch(() => undefined);
       }
-      if (e.conv !== undefined || e.login !== undefined) {
+      if (e.conv === undefined && e.kind === "request") ctx.opts.onOpenInbox();
+      else if (e.conv !== undefined || e.login !== undefined) {
         ctx.open({
           ...(e.conv === undefined ? {} : { conv: e.conv }),
           ...(e.thread === undefined ? {} : { thread: e.thread }),
@@ -136,12 +137,19 @@ export function createActivity(ctx: Ctx): PeopleActivity {
         }
         chip.addEventListener("click", () => {
           filter = c.id;
+          entries = [];
+          loaded = false;
+          hasMore = false;
           render();
+          void refresh();
         });
         return chip;
       }),
     );
-    const rows = entries.filter((e) => matches(e, filter));
+    const rows = entries;
+    const moreBtn = el("button", "act-more", T().activityMore);
+    moreBtn.type = "button";
+    moreBtn.addEventListener("click", () => void loadMore());
     list.replaceChildren(
       ...(rows.length > 0
         ? rows.map(line)
@@ -158,16 +166,19 @@ export function createActivity(ctx: Ctx): PeopleActivity {
               ),
             ]
           : []),
+      ...(hasMore ? [moreBtn] : []),
     );
   };
 
+  /** The first page of the chosen filter (the server narrows it, so every kind is reachable). */
   async function refresh(): Promise<void> {
     const mine = ++gen;
     try {
-      const next = await ctx.api.collabActivity({ limit: 200 });
+      const next = await ctx.api.collabActivity({ filter, limit: PAGE });
       if (mine !== gen) return;
       entries = next.entries;
       unread = next.unread;
+      hasMore = next.entries.length >= PAGE;
       loaded = true;
     } catch {
       // Keep what is shown; the next push retries.
@@ -175,10 +186,26 @@ export function createActivity(ctx: Ctx): PeopleActivity {
     if (mine === gen) render();
   }
 
+  async function loadMore(): Promise<void> {
+    const last = entries[entries.length - 1];
+    if (last === undefined) return;
+    const mine = ++gen;
+    try {
+      const next = await ctx.api.collabActivity({ filter, limit: PAGE, before: last.id });
+      if (mine !== gen) return;
+      entries = [...entries, ...next.entries];
+      unread = next.unread;
+      hasMore = next.entries.length >= PAGE;
+    } catch {
+      // The button stays; try again.
+    }
+    if (mine === gen) render();
+  }
+
   function place(): void {
     const r = button.getBoundingClientRect();
     pop.style.top = `${Math.round(r.bottom + 6)}px`;
-    pop.style.insetInlineStart = `${Math.round(r.left)}px`;
+    pop.style.left = `${Math.round(r.left)}px`;
   }
   const onDoc = (e: Event): void => {
     if (e.target instanceof Node && (pop.contains(e.target) || button.contains(e.target))) return;
