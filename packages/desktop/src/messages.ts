@@ -2425,6 +2425,17 @@ export const MESSAGES = {
       soundsDesc: ar
         ? "صوت قصير لكل رسالة جديدة. المكالمات ترن دائمًا، إلا في وضع عدم الإزعاج."
         : "A short sound for each new message. Calls always ring, except in Do not disturb.",
+      volumeTitle: ar ? "مستوى صوت الإشعارات" : "Notification volume",
+      volumeDesc: ar
+        ? "مستوى صوت رسالة جديدة. المكالمات لها رنينها الخاص."
+        : "How loud the new-message sound is. Calls ring on their own.",
+      timeFormatTitle: ar ? "تنسيق الوقت" : "Time format",
+      timeFormatDesc: ar
+        ? "كيف تظهر الأوقات في الدردشة والمكالمات وصندوق الوارد."
+        : "How times show in chat, calls and the Inbox.",
+      timeAuto: ar ? "تلقائي (النظام)" : "Automatic (system)",
+      time12: ar ? "12 ساعة" : "12-hour",
+      time24: ar ? "24 ساعة" : "24-hour",
       testTitle: ar ? "إشعارات سطح المكتب" : "Desktop notifications",
       testNote: ar
         ? "إن لم يظهر شيء، فإشعارات Jarvis متوقفة في إعدادات النظام ← الإشعارات."

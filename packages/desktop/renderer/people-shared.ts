@@ -1,5 +1,6 @@
 // Shared by the People view's modules (list, thread, profile): the one small state object, the
 // DOM helpers and the selectors that read it. Nothing here touches the api or the document.
+import { formatClock } from "./chat-prefs.js";
 import type { Contact, Grant } from "@jarvis/core";
 import type { ChatMessageView, ChatSummary } from "../src/core/collab-chat.js";
 import type { CoeditOwnedStatus } from "../src/core/collab-coedit.js";
@@ -243,8 +244,8 @@ export function pathBdi(text: string, max = 200): HTMLElement {
   return b;
 }
 
-export const clock = (ms: number): string =>
-  new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+/** A chat timestamp's time, in the format chosen in Settings → Collaboration (chat-prefs.ts). */
+export const clock = (ms: number): string => formatClock(ms);
 
 export function dayLabel(ms: number): string {
   const d = new Date(ms);

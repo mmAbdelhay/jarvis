@@ -1,6 +1,7 @@
-// The new-message sound (beta 5): two short soft notes, made with Web Audio (no audio file, so
-// nothing for the CSP to allow). The window is never background-throttled (main.ts), so it plays
-// when the window is hidden or minimised too.
+// The new-message sound: a short two-tone chime made with Web Audio (no audio file, so nothing
+// for the CSP to allow). The window is never background-throttled (main.ts), so it plays when
+// the window is hidden or minimised too. Settings → Collaboration sets the volume (0..100);
+// at the default 80 the peak is about -6 dBFS. Calls ring on their own (call-audio.ts).
 
 export type SoundContext = Pick<
   AudioContext,
@@ -9,7 +10,16 @@ export type SoundContext = Pick<
 
 /** At most one message sound in this window (a burst of messages is one sound). */
 export const MESSAGE_SOUND_GAP_MS = 1_500;
-const GAIN = 0.06;
+/** Peak of the summed chime at volume 100: 0.625 x 0.8 (the default volume) = 0.5, -6 dBFS. */
+const MAX_PEAK = 0.625;
+/** One note's partials as a share of full scale: the fundamental and an octave above it. */
+const PARTIALS: readonly { ratio: number; level: number; type: OscillatorType }[] = [
+  { ratio: 1, level: 0.7, type: "sine" },
+  { ratio: 2, level: 0.25, type: "triangle" },
+];
+/** A short rise, then an exponential fall: the whole chime is about 0.35 s. */
+const ATTACK_S = 0.008;
+const NOTE_S = 0.26;
 const NOTES: readonly [number, number][] = [
   [880, 0],
   [1320, 0.09],
@@ -20,41 +30,64 @@ export type ChatSound = { message(): boolean };
 export function createChatSound(
   context: () => SoundContext | undefined,
   now: () => number = Date.now,
+  /** 0..100; read at each chime. */
+  volume: () => number = () => 80,
 ): ChatSound {
   let last: number | undefined;
   let ctx: SoundContext | undefined;
+  const play = (c: SoundContext, peak: number): void => {
+    const start = c.currentTime;
+    const master = c.createGain();
+    master.gain.value = peak;
+    master.connect(c.destination);
+    for (const [freq, at] of NOTES) {
+      for (const p of PARTIALS) {
+        const osc = c.createOscillator();
+        const gain = c.createGain();
+        osc.type = p.type;
+        osc.frequency.value = freq * p.ratio;
+        gain.gain.setValueAtTime(0, start + at);
+        gain.gain.linearRampToValueAtTime(p.level, start + at + ATTACK_S);
+        gain.gain.exponentialRampToValueAtTime(0.0001, start + at + NOTE_S - 0.01);
+        osc.connect(gain);
+        gain.connect(master);
+        osc.start(start + at);
+        osc.stop(start + at + NOTE_S);
+      }
+    }
+  };
   return {
     message() {
+      const level = Math.max(0, Math.min(100, volume()));
+      if (level === 0) return false;
       const t = now();
       if (last !== undefined && t - last < MESSAGE_SOUND_GAP_MS) return false;
       ctx ??= context();
       if (ctx === undefined) return false;
       last = t;
-      if (ctx.state === "suspended") void ctx.resume().catch(() => undefined);
-      const start = ctx.currentTime;
-      for (const [freq, at] of NOTES) {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = "sine";
-        osc.frequency.value = freq;
-        gain.gain.setValueAtTime(0, start + at);
-        gain.gain.linearRampToValueAtTime(GAIN, start + at + 0.01);
-        gain.gain.exponentialRampToValueAtTime(0.0001, start + at + 0.18);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start(start + at);
-        osc.stop(start + at + 0.2);
-      }
+      const c = ctx;
+      const peak = (level / 100) * MAX_PEAK;
+      // A suspended context (no gesture yet) plays nothing until it is resumed: wait for it.
+      if (c.state === "suspended") {
+        c.resume().then(
+          () => play(c, peak),
+          () => undefined,
+        );
+      } else play(c, peak);
       return true;
     },
   };
 }
 
-export const browserChatSound = (): ChatSound =>
-  createChatSound(() => {
-    try {
-      return typeof AudioContext === "function" ? new AudioContext() : undefined;
-    } catch {
-      return undefined;
-    }
-  });
+export const browserChatSound = (volume?: () => number): ChatSound =>
+  createChatSound(
+    () => {
+      try {
+        return typeof AudioContext === "function" ? new AudioContext() : undefined;
+      } catch {
+        return undefined;
+      }
+    },
+    Date.now,
+    volume,
+  );

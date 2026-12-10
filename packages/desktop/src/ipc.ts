@@ -205,6 +205,14 @@ import {
   validateRemoteImportScalars,
 } from "./remote-import-guard.js";
 
+/** The chat preferences of Settings → Collaboration (`chat:prefs`). */
+export type ChatPrefs = {
+  previews: boolean;
+  sounds: boolean;
+  /** The message sound's volume, 0..100. */
+  volume: number;
+  timeFormat: "auto" | "12h" | "24h";
+};
 export type VoiceNotice = { text: string; language: "ar" | "en" };
 
 export type IpcChannels = {
@@ -1508,12 +1516,15 @@ export type RendererApi = {
   /** A GIF on GIPHY's media hosts as a data: URL (the core fetches it); undefined otherwise. */
   chatGifMedia(input: { url: string }): Promise<string | undefined>;
   /** Settings → Collaboration → Chat: "Show message previews in notifications" and
-   *  "Notification sounds". */
-  chatPrefs(): Promise<{ previews: boolean; sounds: boolean }>;
+   *  "Notification sounds", the sound's volume (0..100, default 80) and the time format
+   *  (automatic, 12-hour or 24-hour). */
+  chatPrefs(): Promise<ChatPrefs>;
   chatSetPrefs(input: {
     previews?: boolean;
     sounds?: boolean;
-  }): Promise<{ ok: boolean; previews: boolean; sounds: boolean }>;
+    volume?: number;
+    timeFormat?: ChatPrefs["timeFormat"];
+  }): Promise<{ ok: boolean } & ChatPrefs>;
   /** The Inbox's missed calls the user dismissed (keys `caller:call`); they stay in the call
    *  history. Shared by the laptop and paired phones. */
   inboxDismissedCalls(): Promise<string[]>;

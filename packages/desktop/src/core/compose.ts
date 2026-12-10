@@ -313,6 +313,7 @@ import {
   DEFAULT_AWAKE,
   DEFAULT_CONFIG_PATH,
   DEFAULT_GITHUB_CLIENT_ID,
+  DEFAULT_SOUND_VOLUME,
   DEFAULT_TERMINAL,
   collabGithubClientId,
   mergeConfigInPlace,
@@ -3864,7 +3865,14 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   const chatPrefs = {
     previews: (): boolean => config.collab?.messagePreviews !== false,
     sounds: (): boolean => config.collab?.notificationSounds !== false,
-    async set(input: { previews?: boolean; sounds?: boolean }): Promise<boolean> {
+    volume: (): number => config.collab?.soundVolume ?? DEFAULT_SOUND_VOLUME,
+    timeFormat: (): "auto" | "12h" | "24h" => config.collab?.timeFormat ?? "auto",
+    async set(input: {
+      previews?: boolean;
+      sounds?: boolean;
+      volume?: number;
+      timeFormat?: "auto" | "12h" | "24h";
+    }): Promise<boolean> {
       const written = await writeConfig((current) => {
         const next: Record<string, unknown> = { ...(current.collab ?? {}) };
         // Only `false` is stored: absent means on.
@@ -3874,6 +3882,15 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
         ] as const) {
           if (on === true) delete next[k];
           else if (on === false) next[k] = false;
+        }
+        // The default volume and the automatic time format are stored as absence.
+        if (input.volume !== undefined) {
+          if (input.volume === DEFAULT_SOUND_VOLUME) delete next["soundVolume"];
+          else next["soundVolume"] = input.volume;
+        }
+        if (input.timeFormat !== undefined) {
+          if (input.timeFormat === "auto") delete next["timeFormat"];
+          else next["timeFormat"] = input.timeFormat;
         }
         return {
           ...current,

@@ -45,6 +45,7 @@ import {
 import { browserCallAudio } from "./call-audio.js";
 import { setAvatarPhotoLoader } from "./collab-ui.js";
 import { type CallWindow, createCallWindow } from "./call-window.js";
+import { loadChatPrefs, soundVolume } from "./chat-prefs.js";
 import { browserChatSound } from "./chat-sound.js";
 import { routeToSpeaker, withPreferredDevices } from "./call-devices.js";
 import { openCollabSettings, renderCollabSettings } from "./collab-settings.js";
@@ -791,7 +792,8 @@ function wireNav(): void {
   // Beta 5: native notifications are main's (desktop-alerts.ts); the window plays the message
   // sound, opens what a click names, and answers a call from its notification's buttons.
   try {
-    const chatSound = browserChatSound();
+    loadChatPrefs(window.jarvis);
+    const chatSound = browserChatSound(soundVolume);
     window.jarvis.onCollabAlert?.((alert) => {
       if (alert.kind !== "message" || !alert.sound) return;
       // Already looking at that conversation in a focused window: no sound.

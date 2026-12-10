@@ -2191,6 +2191,8 @@ describe("dispatch table: collab", () => {
       const prefs = {
         previews: vi.fn(() => true),
         sounds: vi.fn(() => false),
+        volume: vi.fn(() => 55),
+        timeFormat: vi.fn(() => "12h" as const),
         set: vi.fn(async () => true),
       };
       const notifyOnline = vi.fn(() => true);
@@ -2200,10 +2202,21 @@ describe("dispatch table: collab", () => {
       await call(table, "chat:offlineCall", { to: "bob", kind: "video" });
       expect(c.offlineCall).toHaveBeenCalledWith({ to: "bob", kind: "video" });
       await expect(call(table, "chat:offlineCall", { to: "bob", kind: "phone" })).rejects.toThrow();
-      expect(await call(table, "chat:prefs")).toEqual({ previews: true, sounds: false });
+      expect(await call(table, "chat:prefs")).toEqual({
+        previews: true,
+        sounds: false,
+        volume: 55,
+        timeFormat: "12h",
+      });
       await call(table, "chat:setPrefs", { sounds: true });
       expect(prefs.set).toHaveBeenCalledWith({ sounds: true });
+      await call(table, "chat:setPrefs", { volume: 30, timeFormat: "24h" });
+      expect(prefs.set).toHaveBeenCalledWith({ volume: 30, timeFormat: "24h" });
       await expect(call(table, "chat:setPrefs", { sounds: "yes" })).rejects.toThrow();
+      for (const volume of [-1, 101, 40.5, "40"]) {
+        await expect(call(table, "chat:setPrefs", { volume })).rejects.toThrow();
+      }
+      await expect(call(table, "chat:setPrefs", { timeFormat: "13h" })).rejects.toThrow();
       expect(await call(table, "collab:notifyOnline", { login: "bob", on: true })).toEqual({
         on: true,
       });

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { soundVolume, timeFormatPref } from "./chat-prefs.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Contact } from "@jarvis/core";
 import type {
@@ -945,16 +946,30 @@ describe("Settings → Collaboration: Let people find me on GitHub", () => {
 describe("Settings → Collaboration: Chat card (beta 5)", () => {
   it("toggles message previews in notifications", async () => {
     const h = makeApi(signedIn, cfConnected(), [], false);
-    const chatSetPrefs = vi.fn(async (input: { previews?: boolean; sounds?: boolean }) => ({
-      ok: true,
-      previews: input.previews ?? true,
-      sounds: input.sounds ?? true,
-    }));
+    const chatSetPrefs = vi.fn(
+      async (input: {
+        previews?: boolean;
+        sounds?: boolean;
+        volume?: number;
+        timeFormat?: "auto" | "12h" | "24h";
+      }) => ({
+        ok: true,
+        previews: input.previews ?? true,
+        sounds: input.sounds ?? true,
+        volume: input.volume ?? 80,
+        timeFormat: input.timeFormat ?? ("auto" as const),
+      }),
+    );
     const api = {
       ...h.api,
       chatGifStatus: vi.fn(async () => ({ configured: false })),
       collabSetGiphyKey: vi.fn(async () => ({ ok: true, configured: true })),
-      chatPrefs: vi.fn(async () => ({ previews: true, sounds: true })),
+      chatPrefs: vi.fn(async () => ({
+        previews: true,
+        sounds: true,
+        volume: 80,
+        timeFormat: "auto" as const,
+      })),
       chatSetPrefs,
       collabTestNotification: vi.fn(async () => ({ supported: true })),
     };
@@ -979,5 +994,52 @@ describe("Settings → Collaboration: Chat card (beta 5)", () => {
     await flush();
     expect(api.collabTestNotification).toHaveBeenCalled();
     expect(root.textContent).toContain("Sent. If it didn't appear");
+  });
+
+  it("sets the notification volume and the time format, and the window follows at once", async () => {
+    const h = makeApi(signedIn, cfConnected(), [], false);
+    const chatSetPrefs = vi.fn(async (input: Record<string, unknown>) => ({
+      ok: true,
+      previews: true,
+      sounds: true,
+      volume: (input["volume"] as number | undefined) ?? 65,
+      timeFormat: (input["timeFormat"] as "auto" | "12h" | "24h" | undefined) ?? ("12h" as const),
+    }));
+    const api = {
+      ...h.api,
+      chatGifStatus: vi.fn(async () => ({ configured: false })),
+      collabSetGiphyKey: vi.fn(async () => ({ ok: true, configured: true })),
+      chatPrefs: vi.fn(async () => ({
+        previews: true,
+        sounds: true,
+        volume: 65,
+        timeFormat: "12h" as const,
+      })),
+      chatSetPrefs,
+    };
+    renderCollabSettings(root, api, { openView: vi.fn() });
+    await flush();
+    const volume = root.querySelector<HTMLInputElement>("#cs-volume") as HTMLInputElement;
+    expect(root.querySelector("#cs-volume-t")?.textContent).toBe("Notification volume");
+    expect(volume.value).toBe("65");
+    expect(soundVolume()).toBe(65);
+    const time = root.querySelector<HTMLSelectElement>("#cs-time-format") as HTMLSelectElement;
+    expect([...time.options].map((o) => o.textContent)).toEqual([
+      "Automatic (system)",
+      "12-hour",
+      "24-hour",
+    ]);
+    expect(time.value).toBe("12h");
+    volume.value = "30";
+    volume.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(soundVolume()).toBe(30);
+    volume.dispatchEvent(new Event("change", { bubbles: true }));
+    await flush();
+    expect(chatSetPrefs).toHaveBeenLastCalledWith({ volume: 30 });
+    time.value = "24h";
+    time.dispatchEvent(new Event("change", { bubbles: true }));
+    await flush();
+    expect(chatSetPrefs).toHaveBeenLastCalledWith({ timeFormat: "24h" });
+    expect(timeFormatPref()).toBe("24h");
   });
 });

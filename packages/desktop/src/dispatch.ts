@@ -547,7 +547,14 @@ export type DispatchDeps = {
   chatPrefs?: {
     previews(): boolean;
     sounds(): boolean;
-    set(input: { previews?: boolean; sounds?: boolean }): Promise<boolean>;
+    volume?(): number;
+    timeFormat?(): "auto" | "12h" | "24h";
+    set(input: {
+      previews?: boolean;
+      sounds?: boolean;
+      volume?: number;
+      timeFormat?: "auto" | "12h" | "24h";
+    }): Promise<boolean>;
   };
   /** The Inbox's dismissed missed calls (a call preference; history keeps the calls). */
   /** The phone-photo service (phone-photo.ts); absent in a host with no network layer. */
@@ -675,6 +682,21 @@ function isDimension(value: unknown): value is number {
  *  gap gets a bounded catch-up, not the whole session's history. */
 export const TURNS_LIST_MAX = 50;
 const CONFIRM_ID_MAX = 64;
+
+/** What `chat:prefs` returns: the notification and time-format preferences as they stand. */
+function currentChatPrefs(deps: DispatchDeps): {
+  previews: boolean;
+  sounds: boolean;
+  volume: number;
+  timeFormat: "auto" | "12h" | "24h";
+} {
+  return {
+    previews: deps.chatPrefs?.previews() ?? true,
+    sounds: deps.chatPrefs?.sounds() ?? true,
+    volume: deps.chatPrefs?.volume?.() ?? 80,
+    timeFormat: deps.chatPrefs?.timeFormat?.() ?? "auto",
+  };
+}
 
 /** A required string field of a collab:* payload. */
 function collabString(input: unknown, field: string): string {
@@ -2029,24 +2051,36 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
     "chat:cancelScheduled": async ([input]) =>
       deps.peopleChat.cancelScheduled({ sid: collabString(input, "sid") }),
     "chat:gifStatus": async () => ({ configured: deps.chatGifs?.configured() ?? false }),
-    "chat:prefs": async () => ({
-      previews: deps.chatPrefs?.previews() ?? true,
-      sounds: deps.chatPrefs?.sounds() ?? true,
-    }),
+    "chat:prefs": async () => currentChatPrefs(deps),
     "chat:setPrefs": async ([input]) => {
       const o = (input ?? {}) as Record<string, unknown>;
-      const next: { previews?: boolean; sounds?: boolean } = {};
+      const next: {
+        previews?: boolean;
+        sounds?: boolean;
+        volume?: number;
+        timeFormat?: "auto" | "12h" | "24h";
+      } = {};
       for (const k of ["previews", "sounds"] as const) {
         if (o[k] === undefined) continue;
         if (typeof o[k] !== "boolean") throw new Error(`${k} must be true or false`);
         next[k] = o[k];
       }
+      if (o["volume"] !== undefined) {
+        const v = o["volume"];
+        if (typeof v !== "number" || !Number.isInteger(v) || v < 0 || v > 100) {
+          throw new Error("volume must be a whole number from 0 to 100");
+        }
+        next.volume = v;
+      }
+      if (o["timeFormat"] !== undefined) {
+        const f = o["timeFormat"];
+        if (f !== "auto" && f !== "12h" && f !== "24h") {
+          throw new Error("timeFormat must be auto, 12h or 24h");
+        }
+        next.timeFormat = f;
+      }
       const ok = (await deps.chatPrefs?.set(next).catch(() => false)) ?? false;
-      return {
-        ok,
-        previews: deps.chatPrefs?.previews() ?? true,
-        sounds: deps.chatPrefs?.sounds() ?? true,
-      };
+      return { ok, ...currentChatPrefs(deps) };
     },
     "collab:photo": async ([input]) => {
       const login = cappedString(input, "login", 39);

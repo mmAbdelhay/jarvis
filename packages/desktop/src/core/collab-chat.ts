@@ -633,7 +633,11 @@ export function createChatService(deps: ChatDeps): ChatService {
     if (seen !== undefined && now - seen < TYPING_RECEIVE_EVERY_MS) return;
     typingSeen.set(k, now);
     if (typingSeen.size > 200) typingSeen.delete(typingSeen.keys().next().value as string);
-    deps.typing?.({ conv: msg.conv, from: from.login, ...(thread === undefined ? {} : { thread }) });
+    deps.typing?.({
+      conv: msg.conv,
+      from: from.login,
+      ...(thread === undefined ? {} : { thread }),
+    });
   }
 
   function onReceipt(from: Contact, self: string, msg: Record<string, unknown>): void {
@@ -1035,11 +1039,12 @@ export function createChatService(deps: ChatDeps): ChatService {
         if (m === self) continue;
         const contact = activeContact(m);
         const link = contact && liveLinks.get(contact.mbox);
-        if (link) sendLive(link, {
-          t: "typing",
-          conv: c.id,
-          ...(thread === undefined ? {} : { thread }),
-        });
+        if (link)
+          sendLive(link, {
+            t: "typing",
+            conv: c.id,
+            ...(thread === undefined ? {} : { thread }),
+          });
       }
     },
 

@@ -8,9 +8,11 @@ import type {
   TestResult,
 } from "../src/core/collab-network-settings.js";
 import type { CollabStatus, CollabUpdate } from "../src/core/collab-service.js";
-import type { RendererApi } from "../src/ipc.js";
+import type { ChatPrefs, RendererApi } from "../src/ipc.js";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
 import { mountDiscoverySetting } from "./collab-discovery-ui.js";
+import { createChatSound } from "./chat-sound.js";
+import { noteChatPrefs } from "./chat-prefs.js";
 import { avatar } from "./collab-ui.js";
 import { cleanText } from "./collab-text.js";
 import { DND_EVENT, announceDnd } from "./dnd.js";
@@ -800,7 +802,17 @@ export function renderCollabSettings(
   });
   // Notification preferences (collab.messagePreviews, collab.notificationSounds; both on by
   // default) and a test notification.
-  const prefs = { previews: true, sounds: true };
+  const prefs: {
+    previews: boolean;
+    sounds: boolean;
+    volume: number;
+    timeFormat: ChatPrefs["timeFormat"];
+  } = {
+    previews: true,
+    sounds: true,
+    volume: 80,
+    timeFormat: "auto",
+  };
   const prefSwitches: Record<"previews" | "sounds", HTMLButtonElement> = {
     previews: el("button", "cs-switch"),
     sounds: el("button", "cs-switch"),
@@ -827,9 +839,7 @@ export function renderCollabSettings(
       drawPrefs();
       api.chatSetPrefs?.({ [k]: next }).then(
         (r) => {
-          prefs.previews = r.previews;
-          prefs.sounds = r.sounds;
-          drawPrefs();
+          applyPrefs(r);
         },
         () => {
           prefs[k] = !next;
@@ -843,14 +853,86 @@ export function renderCollabSettings(
   const previewRow = prefRow("previews", T.previewsTitle, T.previewsDesc);
   const soundsRow = prefRow("sounds", T.soundsTitle, T.soundsDesc);
   drawPrefs();
-  api.chatPrefs?.().then(
-    (r) => {
-      prefs.previews = r.previews;
-      prefs.sounds = r.sounds;
-      drawPrefs();
+  // Volume (0..100) and the time format of chat timestamps; the window follows at once.
+  const volumeInput = el("input", "cs-range");
+  volumeInput.type = "range";
+  volumeInput.min = "0";
+  volumeInput.max = "100";
+  volumeInput.step = "5";
+  volumeInput.id = "cs-volume";
+  volumeInput.setAttribute("aria-labelledby", "cs-volume-t");
+  const volumeValue = el("span", "cs-td cs-volume-v");
+  let previewClock = 0;
+  const chimePreview = createChatSound(
+    () => {
+      try {
+        return typeof AudioContext === "function" ? new AudioContext() : undefined;
+      } catch {
+        return undefined;
+      }
     },
-    () => undefined,
+    () => (previewClock += 2_000),
+    () => prefs.volume,
   );
+  const volumeRow = el("div", "cs-toggle-row");
+  const volumeText = el("div", "cs-grow");
+  const volumeTitle = el("div", "cs-t", T.volumeTitle);
+  volumeTitle.id = "cs-volume-t";
+  volumeText.append(volumeTitle, el("div", "cs-td", T.volumeDesc));
+  const volumeCtl = el("div", "cs-volume");
+  volumeCtl.append(volumeInput, volumeValue);
+  volumeRow.append(volumeText, volumeCtl);
+  const drawVolume = (): void => {
+    volumeInput.value = String(prefs.volume);
+    volumeValue.textContent = `${prefs.volume}%`;
+  };
+  const timeSelect = el("select", "cs-input cs-select");
+  timeSelect.id = "cs-time-format";
+  timeSelect.setAttribute("aria-labelledby", "cs-time-format-t");
+  for (const [value, label] of [
+    ["auto", T.timeAuto],
+    ["12h", T.time12],
+    ["24h", T.time24],
+  ] as const) {
+    const o = el("option", undefined, label);
+    o.value = value;
+    timeSelect.append(o);
+  }
+  const timeRow = el("div", "cs-toggle-row");
+  const timeText = el("div", "cs-grow");
+  const timeTitle = el("div", "cs-t", T.timeFormatTitle);
+  timeTitle.id = "cs-time-format-t";
+  timeText.append(timeTitle, el("div", "cs-td", T.timeFormatDesc));
+  timeRow.append(timeText, timeSelect);
+  function applyPrefs(r: ChatPrefs): void {
+    prefs.previews = r.previews;
+    prefs.sounds = r.sounds;
+    prefs.volume = r.volume;
+    prefs.timeFormat = r.timeFormat;
+    noteChatPrefs({ volume: r.volume, timeFormat: r.timeFormat });
+    drawPrefs();
+    drawVolume();
+    timeSelect.value = r.timeFormat;
+  }
+  volumeInput.addEventListener("input", () => {
+    prefs.volume = Number(volumeInput.value);
+    drawVolume();
+    noteChatPrefs({ volume: prefs.volume });
+  });
+  volumeInput.addEventListener("change", () => {
+    const before = prefs.volume;
+    api.chatSetPrefs?.({ volume: before }).then(applyPrefs, () => undefined);
+    // A short sample at the new level.
+    chimePreview.message();
+  });
+  timeSelect.addEventListener("change", () => {
+    const next = timeSelect.value as ChatPrefs["timeFormat"];
+    prefs.timeFormat = next;
+    noteChatPrefs({ timeFormat: next });
+    api.chatSetPrefs?.({ timeFormat: next }).then(applyPrefs, () => undefined);
+  });
+  drawVolume();
+  api.chatPrefs?.().then(applyPrefs, () => undefined);
   const testRow = el("div", "cs-toggle-row");
   const testText = el("div", "cs-grow");
   const testNote = el("div", "cs-td", T.testNote);
@@ -875,6 +957,8 @@ export function renderCollabSettings(
   chatCard.body.append(
     previewRow,
     soundsRow,
+    volumeRow,
+    timeRow,
     ...(api.collabTestNotification === undefined ? [] : [testRow]),
     giphyRow,
     giphyMsg,

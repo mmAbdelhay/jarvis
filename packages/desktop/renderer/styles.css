@@ -7711,6 +7711,10 @@ html.call-pip-doc body { margin: 0; background: var(--terminal-ground); color: v
 
 /* toggles */
 .cs-toggle-row { display: flex; align-items: center; gap: 16px; }
+#settings-section-collab .cs-select { flex: none; width: 190px; font-family: inherit; }
+.cs-volume { display: flex; align-items: center; gap: 10px; flex: none; }
+.cs-volume .cs-range { inline-size: 150px; accent-color: var(--accent); }
+.cs-volume .cs-volume-v { margin: 0; min-inline-size: 38px; text-align: end; font-variant-numeric: tabular-nums; }
 .cs-toggle-row--fold { margin-top: 14px; }
 .cs-toggle-row .cs-t { font-weight: 700; font-size: 13.5px; }
 .cs-toggle-row .cs-td { color: var(--text-muted); font-size: 12.5px; margin-top: 3px; line-height: 1.45; }

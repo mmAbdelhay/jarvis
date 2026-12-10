@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { noteChatPrefs } from "./chat-prefs.js";
 import { createModal } from "./collab-modal.js";
 import { type PeopleApi, mountPeopleView } from "./people-view.js";
 import { initStatusStore, resetStatusStore } from "./status-ui.js";
@@ -1350,6 +1351,22 @@ describe("people chat, Slack-style (beta 2)", () => {
     pointer("pointermove", 700);
     pointer("pointerup", 700);
     expect(window.localStorage.getItem("jarvis.chatSideWidth")).toBe("320");
+  });
+
+  it("draws message times in the chosen time format, and redraws when it changes", async () => {
+    const at = new Date(2024, 2, 5, 15, 7).getTime();
+    noteChatPrefs({ timeFormat: "24h" });
+    try {
+      const { root } = await open({
+        chatMessages: vi.fn(async () => [msg("m1", { at })]),
+      });
+      const time = () => rowOf(root, "m1").querySelector(".chat-t")?.textContent;
+      expect(time()).toBe("15:07");
+      noteChatPrefs({ timeFormat: "12h" });
+      expect(time()).toMatch(/^0?3:07\s?PM$/i);
+    } finally {
+      noteChatPrefs({ timeFormat: "auto" });
+    }
   });
 
   it("scrolls a new message into view only for a reader at the bottom", async () => {
