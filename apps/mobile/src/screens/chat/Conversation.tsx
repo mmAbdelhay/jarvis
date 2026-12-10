@@ -432,9 +432,12 @@ export function Conversation(
     else store.back();
   };
 
+  // Typing in a thread shows in that thread's screen only; the main chat shows main typing only.
+  const typers =
+    props.thread === undefined ? view.typing : (view.threadTyping[props.thread] ?? []);
   const status = headerStatus({
     language,
-    typing: view.typing,
+    typing: typers,
     group: peer === undefined,
     memberCount,
     online,
@@ -484,9 +487,9 @@ export function Conversation(
 
   const askedBy = (id: string) => view.messages.find((x) => x.id === id);
   const reactEmoji = (m: ChatMessage) => m.reactions.filter((r) => r.mine).map((r) => r.emoji);
-  const typing = typingLine(view.typing, language);
+  const typing = typingLine(typers, language);
   // The header's line is the one live region; iOS ignores live regions, so say it once at the start.
-  const typingNow = view.typing.length > 0;
+  const typingNow = typers.length > 0;
   useEffect(() => {
     if (typingNow && Platform.OS === "ios")
       AccessibilityInfo.announceForAccessibility(typing ?? "");
@@ -809,7 +812,7 @@ export function Conversation(
                 store={store}
                 onSend={() => sendDraft()}
                 onSchedule={schedule}
-                onTyping={() => store.typing()}
+                onTyping={() => store.typing(props.thread)}
                 onSendGif={sendGif}
                 upload={upload}
                 onAttach={attach}

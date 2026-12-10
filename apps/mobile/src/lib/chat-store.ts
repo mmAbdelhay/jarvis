@@ -105,8 +105,10 @@ export type ChatState = {
   /** xfer ids whose Accept/Decline is in flight. */
   busy: string[];
   error?: MessageKey;
-  /** Who is typing in the open conversation (cleared a few seconds after the last frame). */
+  /** Who is typing in the open conversation's main chat (cleared a few seconds after the last frame). */
   typing: string[];
+  /** Who is typing a reply, by thread root id (frames from older laptops carry none: main chat). */
+  threadTyping: Record<string, string[]>;
   /** Contacts' chosen statuses by lower-case login (empty when the phone may not read them). */
   statuses: Record<string, ContactStatusInfo>;
   scheduled: ScheduledMessage[];
@@ -128,7 +130,7 @@ export type ChatStore = {
   remove(id: string): Promise<boolean>;
   pin(id: string, on: boolean): Promise<boolean>;
   /** Tells the others we are typing (the laptop throttles it). */
-  typing(): void;
+  typing(thread?: string): void;
   /** Send later: at `sendAt`, or when the contact is next online (`whenOnline`, a 1:1). */
   schedule(input: {
     text: string;
@@ -383,6 +385,7 @@ export function createChatStore(deps: { client: RpcClient; appState?: AppStateLi
     sending: false,
     busy: [],
     typing: [],
+    threadTyping: {},
     statuses: {},
     scheduled: [],
   };
@@ -412,18 +415,31 @@ export function createChatStore(deps: { client: RpcClient; appState?: AppStateLi
     }
     const from = payload.from;
     if (from.toLowerCase() === state.self?.toLowerCase()) return;
-    const key = from.toLowerCase();
+    const thread =
+      typeof payload.thread === "string" && payload.thread !== "" ? payload.thread : undefined;
+    const login = from.toLowerCase();
+    const key = `${thread ?? ""}\n${login}`;
+    const current = (): string[] =>
+      thread === undefined ? state.typing : (state.threadTyping[thread] ?? []);
+    const put = (list: string[]): void => {
+      if (thread === undefined) {
+        setState({ typing: list });
+        return;
+      }
+      const next = { ...state.threadTyping };
+      if (list.length === 0) delete next[thread];
+      else next[thread] = list;
+      setState({ threadTyping: next });
+    };
     clearTimeout(typingTimers.get(key));
     typingTimers.set(
       key,
       setTimeout(() => {
         typingTimers.delete(key);
-        setState({ typing: state.typing.filter((l) => l.toLowerCase() !== key) });
+        put(current().filter((l) => l.toLowerCase() !== login));
       }, TYPING_SHOW_MS),
     );
-    if (!state.typing.some((l) => l.toLowerCase() === key)) {
-      setState({ typing: [...state.typing, from] });
-    }
+    if (!current().some((l) => l.toLowerCase() === login)) put([...current(), from]);
   }
 
   /** Contacts' chosen statuses: best effort, only where the paired laptop lets this phone read. */
@@ -588,7 +604,7 @@ export function createChatStore(deps: { client: RpcClient; appState?: AppStateLi
       visible = false;
       appStateSub?.remove();
       appStateSub = undefined;
-      setState({ phase: "idle", busy: [], sending: false, typing: [] });
+      setState({ phase: "idle", busy: [], sending: false, typing: [], threadTyping: {} });
     },
     refresh() {
       if (attached) reload();
@@ -642,9 +658,11 @@ export function createChatStore(deps: { client: RpcClient; appState?: AppStateLi
     edit: (id, text) => act("chat:edit", { id, text }),
     remove: (id) => act("chat:delete", { id }),
     pin: (id, on) => act("chat:pin", { id, on }),
-    typing() {
+    typing(thread) {
       const conv = openConv();
-      if (conv !== undefined) void call("chat:typing", [{ conv }]);
+      if (conv !== undefined) {
+        void call("chat:typing", [thread === undefined ? { conv } : { conv, thread }]);
+      }
     },
     async schedule(input) {
       const target = state.open;

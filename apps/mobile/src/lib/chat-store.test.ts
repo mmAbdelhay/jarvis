@@ -500,6 +500,31 @@ describe("chat store: beta 2 actions", () => {
     store.close();
   });
 
+  it("keeps thread typing apart from the main chat, and tells the laptop which thread", async () => {
+    const { store, socket } = await opened();
+    const typed = async (p: Record<string, unknown>) => {
+      seq += 1;
+      socket.emit({
+        kind: "message",
+        text: encodeMessage({ t: "psh", ch: "chat:typingUpdate", seq, p }),
+      });
+      await flush();
+    };
+    await typed({ conv: CONV, from: "bob", thread: "t".repeat(22) });
+    expect(store.get().typing).toEqual([]);
+    expect(store.get().threadTyping).toEqual({ ["t".repeat(22)]: ["bob"] });
+    await typed({ conv: CONV, from: "carol" });
+    expect(store.get().typing).toEqual(["carol"]);
+    store.typing("t".repeat(22));
+    store.typing();
+    await flush();
+    const sent = reqs(socket, "chat:typing").map((r) => r.a);
+    expect(sent).toContainEqual([{ conv: CONV, thread: "t".repeat(22) }]);
+    expect(sent).toContainEqual([{ conv: CONV }]);
+    store.close();
+    expect(store.get().threadTyping).toEqual({});
+  });
+
   it("reads contacts' chosen statuses when the laptop lets the phone", async () => {
     const { store, socket } = await openLoaded();
     await answer(socket, "status:get", {
