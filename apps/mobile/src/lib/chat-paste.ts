@@ -2,6 +2,7 @@
 // photo) becomes a cache file and goes the way a picked photo does. Expo's clipboard module and
 // the file writer are injected so the logic is tested without a device.
 import { type MediaFiles, nativeMediaFiles } from "./chat-media";
+import type { UploadState } from "./chat-upload";
 import type { FilePicker, PickedFile } from "./document-picker";
 
 export type ClipboardImages = {
@@ -56,3 +57,14 @@ export const clipboardImagePicker = buildClipboardImagePicker({
   },
   files: nativeMediaFiles,
 });
+
+/** Uploads the pasted image through the chat uploader. "busy": another upload is running, nothing
+ *  was started (the caller keeps the image and says so); "failed": the uploader shows its Retry. */
+export async function sendPastedImage(
+  uploader: { get(): UploadState; start(kind: "photo", file: PickedFile): Promise<void> },
+  file: PickedFile,
+): Promise<"busy" | "failed" | "ok"> {
+  if (uploader.get().phase === "uploading") return "busy";
+  await uploader.start("photo", file);
+  return uploader.get().phase === "failed" ? "failed" : "ok";
+}

@@ -949,8 +949,10 @@ export function createComposer(o: ComposerOpts): Composer {
       if (target === undefined) o.fail(T_.openConversationFirst);
       else if (!sameTarget(pendingTarget, target)) {
         // Added for another conversation or thread: never sent to this one.
+        const dropped = pending.length;
         busy = false;
         clearPending();
+        o.fail(T_.attachmentsDropped(dropped));
         render();
         return;
       }
@@ -1018,11 +1020,10 @@ export function createComposer(o: ComposerOpts): Composer {
     // as text): no text. A spreadsheet's html has text of its own.
     const plain = (data?.getData("text/plain") ?? "").trim();
     const html = data?.getData("text/html") ?? "";
-    const htmlText =
-      html === ""
-        ? ""
-        : (new DOMParser().parseFromString(html, "text/html").body.textContent ?? "").trim();
-    const imgSrc = /<img\b[^>]*\bsrc=["']?([^"'\s>]+)/i.exec(html)?.[1];
+    const doc = html === "" ? undefined : new DOMParser().parseFromString(html, "text/html");
+    const htmlText = (doc?.body.textContent ?? "").trim();
+    // The parsed attribute: entities (&amp;) are decoded, as in the plain-text copy of the URL.
+    const imgSrc = doc?.querySelector("img")?.getAttribute("src") ?? undefined;
     const hasText = (htmlText !== "" || plain !== "") && !(htmlText === "" && plain === imgSrc);
     if (hasText && files.every((f) => f.type.startsWith("image/"))) return;
     e.preventDefault();

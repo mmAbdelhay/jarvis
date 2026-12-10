@@ -119,6 +119,18 @@ describe("pasting into the composer", () => {
     }
   });
 
+  it("compares the image URL after decoding entities (&amp; in the html)", () => {
+    const { composer } = make();
+    const e = paste(
+      composer.input,
+      [png()],
+      "https://x.test/a.png?a=1&b=2",
+      '<img src="https://x.test/a.png?a=1&amp;b=2">',
+    );
+    expect(e.defaultPrevented).toBe(true);
+    expect(composer.el.querySelectorAll(".chat-pending-chip")).toHaveLength(1);
+  });
+
   it("pastes a spreadsheet's html text instead of its picture", () => {
     const { composer } = make();
     const e = paste(composer.input, [png()], "", "<table><tr><td>a</td></tr></table>");
@@ -136,6 +148,7 @@ describe("pasting into the composer", () => {
     await tick();
     expect(opts.sendFiles).not.toHaveBeenCalled();
     expect(composer.el.querySelectorAll(".chat-pending-chip")).toHaveLength(0);
+    expect(opts.fail).toHaveBeenCalledWith("1 file was for another chat and wasn't sent.");
     // And clearPending() empties them on a switch.
     paste(composer.input, [png()]);
     composer.clearPending();

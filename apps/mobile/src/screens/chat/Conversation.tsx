@@ -52,7 +52,7 @@ import {
   threadOf,
   typingLine,
 } from "@/lib/chat-model";
-import { clipboardImagePicker } from "@/lib/chat-paste";
+import { clipboardImagePicker, sendPastedImage } from "@/lib/chat-paste";
 import { CHAT_PICKERS } from "@/lib/chat-pickers";
 import { createChatUploader, type UploadKind, type UploadState } from "@/lib/chat-upload";
 import {
@@ -362,10 +362,15 @@ export function Conversation(
   const sendAll = () => {
     const file = pasted;
     if (file === undefined || editing !== undefined) return sendDraft();
-    setPasted(undefined);
-    void uploader.start("photo", file).then(() => {
+    // The image stays as a chip until its upload really starts.
+    void sendPastedImage(uploader, file).then((result) => {
+      if (result === "busy") {
+        setNote(t(language, "chat.plus.pasteBusy"));
+        return;
+      }
+      setPasted(undefined);
       // The text follows only when the picture went; a failed one shows its Retry.
-      if (uploader.get().phase !== "failed" && draft.trim() !== "") sendDraft();
+      if (result === "ok" && draft.trim() !== "") sendDraft();
     });
   };
   const sendVoice = (file: PickedFile) => void uploader.start("voice", file);

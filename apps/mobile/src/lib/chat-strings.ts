@@ -192,6 +192,10 @@ export const CHAT_STRINGS = {
   "chat.later.day": { en: "Select {date}", ar: "اختيار {date}" },
   // Attachments
   "chat.att.removePasted": { en: "Remove the pasted image", ar: "إزالة الصورة الملصقة" },
+  "chat.plus.pasteBusy": {
+    en: "Another upload is still running. Send again when it finishes.",
+    ar: "ما زال رفع آخر جاريًا. أرسل مرة أخرى عند انتهائه.",
+  },
   "chat.plus.pasteNone": {
     en: "There is no image to paste. Copy one first.",
     ar: "لا توجد صورة للصق. انسخ صورة أولًا.",

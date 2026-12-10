@@ -3081,6 +3081,10 @@ export const MESSAGES = {
         ? "تُرسل المقاطع كملفات: يجب أن تكونا متصلين، ويقبلها الطرف الآخر ليشغّلها."
         : "Clips go as files: you both need to be online, and they accept it to play it.",
       clipTooBig: ar ? "المقطع كبير جدًا للإرسال." : "That clip is too large to send.",
+      attachmentsDropped: (n: number): string =>
+        ar
+          ? `${n} من المرفقات كانت لمحادثة أخرى ولم تُرسل.`
+          : `${n} ${n === 1 ? "file was" : "files were"} for another chat and ${n === 1 ? "wasn't" : "weren't"} sent.`,
       fileEmpty: ar ? "الملف فارغ، ولا يمكن إرساله." : "That file is empty and can't be sent.",
       openConversationFirst: ar ? "افتح محادثة أولًا." : "Open a conversation first.",
       removeAttachment: ar ? "إزالة المرفق" : "Remove attachment",
