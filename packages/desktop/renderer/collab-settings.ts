@@ -12,7 +12,7 @@ import type { ChatPrefs, RendererApi } from "../src/ipc.js";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
 import { mountDiscoverySetting } from "./collab-discovery-ui.js";
 import { browserChatSound } from "./chat-sound.js";
-import { noteChatPrefs } from "./chat-prefs.js";
+import { formatClock, noteChatPrefs } from "./chat-prefs.js";
 import { avatar } from "./collab-ui.js";
 import { cleanText } from "./collab-text.js";
 import { DND_EVENT, announceDnd } from "./dnd.js";
@@ -1478,7 +1478,7 @@ export function renderCollabSettings(
     const d = new Date(at);
     const now = new Date();
     const lang: string = PRIMARY_LANGUAGE;
-    const time = d.toLocaleTimeString(lang, { hour: "2-digit", minute: "2-digit" });
+    const time = formatClock(d.getTime());
     return d.toDateString() === now.toDateString()
       ? T.today(time)
       : T.onDay(d.toLocaleDateString(lang, { day: "numeric", month: "short", year: "numeric" }));

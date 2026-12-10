@@ -20,8 +20,8 @@ export type FollowInput = {
   newItems: boolean;
   /** The feed is on screen (route shown, page visible). */
   shown: boolean;
-  /** The window has focus. */
-  focused: boolean;
+  /** The window has focus (informational: it never moves a reader). */
+  focused?: boolean;
   /** The reader was at the bottom before this render (the remembered state while not shown). */
   wasAtBottom: boolean;
 };
@@ -29,6 +29,7 @@ export type FollowInput = {
 /** "bottom": scroll now. "defer": scroll when seen again. "keep": leave the reader where they are. */
 export function followDecision(i: FollowInput): "bottom" | "defer" | "keep" {
   if (i.keyChanged || i.wasAtBottom) return i.shown ? "bottom" : "defer";
-  if (i.newItems && (!i.shown || !i.focused)) return "defer";
+  // An unfocused window that is still on screen scrolls fine: a reader is never moved for that.
+  if (i.newItems && !i.shown) return "defer";
   return "keep";
 }

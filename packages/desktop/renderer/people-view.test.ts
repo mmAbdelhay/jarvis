@@ -1784,7 +1784,7 @@ describe("people chat: bubbles (beta 5)", () => {
     expect(row(root, "t2").querySelector(".people-av-gap")).not.toBeNull();
     // Their time under the last bubble of the run only.
     expect(row(root, "t1").querySelector(".chat-under")).toBeNull();
-    expect(row(root, "t2").querySelector(".chat-under")?.textContent).toMatch(/\d\d:\d\d/);
+    expect(row(root, "t2").querySelector(".chat-under")?.textContent).toMatch(/\d:\d\d/);
     const mine = row(root, "m1");
     expect(mine.classList.contains("people-line--mine")).toBe(true);
     expect(mine.querySelector(".people-msg--mine")?.textContent).toBe("mine");

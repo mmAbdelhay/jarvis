@@ -29,7 +29,17 @@ let timeFormat: TimeFormat = "auto";
 
 /** The chosen clock format for every chat time (Settings; "auto" follows the device). */
 export function setTimeFormat(format: TimeFormat): void {
+  if (format === timeFormat) return;
   timeFormat = format;
+  for (const l of [...formatListeners]) l();
+}
+
+const formatListeners = new Set<() => void>();
+
+/** Runs `fn` after the chosen format changes (mounted screens redraw their times). */
+export function onTimeFormatChange(fn: () => void): () => void {
+  formatListeners.add(fn);
+  return () => formatListeners.delete(fn);
 }
 
 export function timeFormatSetting(): TimeFormat {

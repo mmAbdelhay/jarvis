@@ -49,7 +49,7 @@ export function loadChatPrefs(api: { chatPrefs?: () => Promise<ChatPrefs> }): vo
 
 /** `ms` as a clock time in the chosen format; automatic follows the system's locale. */
 export function formatClock(ms: number, format: TimeFormat = timeFormat): string {
-  return new Date(ms).toLocaleTimeString([], {
+  const text = new Date(ms).toLocaleTimeString([], {
     hour: "2-digit",
     minute: "2-digit",
     ...(format === "auto"
@@ -58,4 +58,6 @@ export function formatClock(ms: number, format: TimeFormat = timeFormat): string
         : { hour12: systemHour12 }
       : { hour12: format === "12h" }),
   });
+  // "09:05 PM" reads as "9:05 PM" (as on the phone); a 24-hour time keeps its zero.
+  return text.replace(/^0(\d:\d\d\s?(?:AM|PM)\b)/i, "$1");
 }

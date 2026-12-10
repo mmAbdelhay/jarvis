@@ -24,7 +24,8 @@ describe("followDecision", () => {
   });
   it("defers while the chat cannot be seen", () => {
     expect(followDecision({ ...base, shown: false })).toBe("defer");
-    expect(followDecision({ ...base, focused: false })).toBe("defer");
+    // An unfocused window that is still on screen never moves a reader who scrolled up.
+    expect(followDecision({ ...base, focused: false })).toBe("keep");
     expect(followDecision({ ...base, shown: false, wasAtBottom: true })).toBe("defer");
     expect(followDecision({ ...base, shown: false, keyChanged: true })).toBe("defer");
   });

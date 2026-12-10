@@ -45,7 +45,7 @@ import {
 import { browserCallAudio } from "./call-audio.js";
 import { setAvatarPhotoLoader } from "./collab-ui.js";
 import { type CallWindow, createCallWindow } from "./call-window.js";
-import { loadChatPrefs, noteSystemClock, soundVolume } from "./chat-prefs.js";
+import { formatClock, loadChatPrefs, noteSystemClock, soundVolume } from "./chat-prefs.js";
 import { browserChatSound } from "./chat-sound.js";
 import { routeToSpeaker, withPreferredDevices } from "./call-devices.js";
 import { openCollabSettings, renderCollabSettings } from "./collab-settings.js";
@@ -1799,11 +1799,7 @@ function startClock(): void {
 
   const tick = (): void => {
     const now = new Date();
-    timeEl.textContent = now.toLocaleTimeString("en-US", {
-      hour: "numeric",
-      minute: "2-digit",
-      hour12: true,
-    });
+    timeEl.textContent = formatClock(now.getTime());
     if (dateEl !== null) dateEl.textContent = topbarDate(now);
     clock.title = now.toLocaleDateString("en-GB", {
       day: "2-digit",

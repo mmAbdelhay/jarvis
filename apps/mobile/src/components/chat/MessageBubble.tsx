@@ -2,6 +2,7 @@
 // group chat, the content by kind (deleted, attachment, agent reply, GIF, formatted text),
 // reactions under it, the "N replies" link, the time, and the gestures: long-press (haptic) for
 // the action sheet, swipe toward the reading end to quote-reply.
+import { useTimeFormat } from "@/lib/use-time-format";
 import { memo, useMemo, useRef } from "react";
 import { Animated, Image, PanResponder, Pressable, StyleSheet, Text, View } from "react-native";
 import { agentChipText, parseAgentReply } from "@/lib/chat-agent";
@@ -49,6 +50,7 @@ export type BubbleProps = {
 const SWIPE_TRIGGER = 56;
 
 function BubbleImpl(props: BubbleProps) {
+  useTimeFormat();
   const { message: m, language } = props;
   const rtl = isRtl(language);
   const x = useRef(new Animated.Value(0)).current;

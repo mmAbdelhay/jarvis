@@ -20,10 +20,12 @@ describe("chat prefs", () => {
   it("formats the clock as 24-hour or 12-hour, and follows the locale when automatic", () => {
     expect(formatClock(AT, "24h")).toBe("15:07");
     expect(formatClock(MORNING, "24h")).toBe("09:07");
-    expect(formatClock(AT, "12h")).toMatch(/^0?3:07\s?PM$/i);
-    expect(formatClock(MORNING, "12h")).toMatch(/^0?9:07\s?AM$/i);
+    expect(formatClock(AT, "12h")).toMatch(/^3:07\s?PM$/i);
+    expect(formatClock(MORNING, "12h")).toMatch(/^9:07\s?AM$/i);
     expect(formatClock(AT, "auto")).toBe(
-      new Date(AT).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+      new Date(AT)
+        .toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+        .replace(/^0(\d:)/, "$1"),
     );
   });
 
@@ -50,7 +52,9 @@ describe("chat prefs", () => {
     expect(formatClock(AT, "24h")).toBe("15:07");
     noteSystemClock({});
     expect(formatClock(AT, "auto")).toBe(
-      new Date(AT).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+      new Date(AT)
+        .toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+        .replace(/^0(\d:)/, "$1"),
     );
   });
 

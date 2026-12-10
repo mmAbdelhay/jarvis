@@ -3,6 +3,7 @@
 // person, conversation or room. Connect requests wait in the Inbox (the footer links there).
 // Everything shown is a contact's or the laptop's text, already cleaned by the stores.
 
+import { useTimeFormat } from "@/lib/use-time-format";
 import { useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useMemo, useState } from "react";
 import {
@@ -63,6 +64,7 @@ function useStore<S>(store: Openable & { get(): S }): S {
 }
 
 export default function PeopleScreen() {
+  useTimeFormat();
   const language = useLanguage();
   const router = useRouter();
   const client = useRpcClient();

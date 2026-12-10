@@ -36,6 +36,7 @@ import { SearchPanel } from "@/components/chat/SearchPanel";
 import { Icon } from "@/components/Icon";
 import { agentAsk, agentMentions, askMyAgentText } from "@/lib/chat-agent";
 import { chatLocal } from "@/lib/chat-local-file";
+import { useTimeFormat } from "@/lib/use-time-format";
 import { gifLine } from "@/lib/chat-markup";
 import { createMediaCache, nativeMediaFiles } from "@/lib/chat-media";
 import {
@@ -182,6 +183,8 @@ export function Conversation(
 
   // ---- the feed ----
   const now = Date.now();
+  const timeFormat = useTimeFormat();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: timeFormat re-draws the row times
   const rows = useMemo(
     () =>
       chatRows(
@@ -191,7 +194,7 @@ export function Conversation(
         language,
         props.thread === undefined ? {} : { thread: props.thread },
       ),
-    [view.messages, memberCount, language, props.thread],
+    [view.messages, memberCount, language, props.thread, timeFormat],
   );
   const attachments = useMemo(
     () => linkAttachments(view.messages, view.transfers),
