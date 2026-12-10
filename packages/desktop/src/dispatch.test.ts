@@ -82,6 +82,7 @@ export function fakeDeps(overrides: Partial<DispatchDeps> = {}): DispatchDeps {
       openRoom: vi.fn(),
       patchTerminal: vi.fn(),
       openApi: vi.fn(),
+      openDebug: vi.fn(),
     },
     terminal: {
       open: vi.fn(() => ({ ok: true, value: "" })),
@@ -966,6 +967,14 @@ describe("dispatch table: workspace and docker", () => {
     expect(deps.workspace.open).toHaveBeenCalledWith("app", "example.com", "web", undefined);
     await call(table, "workspace:open", 1, "x");
     expect(deps.workspace.open).toHaveBeenCalledTimes(1);
+  });
+
+  it('workspace:open with kind "debug" opens a debug tab instead', async () => {
+    const deps = fakeDeps();
+    const table = createDispatchTable(deps);
+    await call(table, "workspace:open", "app", "app.slack.com", "debug");
+    expect(deps.workspace.openDebug).toHaveBeenCalledWith("app", "app.slack.com");
+    expect(deps.workspace.open).not.toHaveBeenCalled();
   });
 
   // Replaces ipc.test.ts's source grep of the workspace:close body.

@@ -401,6 +401,21 @@ export function createElectronViewFactory(
         // main window): put them where this window's rules say.
         placeDevTools();
       },
+      debugSession: () => ({
+        // 1.3 is the stable protocol; Electron attaches to this page's target only.
+        attach: () => contents.debugger.attach("1.3"),
+        detach: () => {
+          if (contents.isDestroyed() || !contents.debugger.isAttached()) return;
+          contents.debugger.detach();
+        },
+        send: (method, params) => contents.debugger.sendCommand(method, params),
+        onEvent: (listener) => {
+          contents.debugger.on("message", (_event, method, params) => listener(method, params));
+        },
+        onDetach: (listener) => {
+          contents.debugger.on("detach", (_event, reason) => listener(reason));
+        },
+      }),
       setDevTools: (open) => {
         if (open === devToolsWanted) return;
         devToolsWanted = open;

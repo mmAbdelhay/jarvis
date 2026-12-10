@@ -1719,3 +1719,66 @@ describe("ViewReconciler capture (office:pageShot)", () => {
     }
   });
 });
+
+describe("ViewReconciler and debug tabs", () => {
+  const session = {
+    attach: () => undefined,
+    detach: () => undefined,
+    send: () => Promise.resolve(undefined),
+    onEvent: () => undefined,
+    onDetach: () => undefined,
+  };
+
+  function setup() {
+    const created: { partition: string; view: FakeView }[] = [];
+    const bridge = { start: vi.fn(() => Promise.resolve()), stop: vi.fn() };
+    const recorded = recordingReports();
+    let now = 0;
+    const reconciler = new ViewReconciler(
+      (partition) => {
+        const view = Object.assign(new FakeView(), { debugSession: () => session });
+        created.push({ partition, view });
+        return view;
+      },
+      recorded.reports,
+      { suspendAfterMs: 1000, now: () => now, debugBridge: bridge },
+    );
+    reconciler.setVisible(true);
+    return { created, bridge, reconciler, calls: recorded.calls, tick: (t: number) => (now = t) };
+  }
+
+  it("gives a debug tab the debug partition and starts its bridge", () => {
+    const { created, bridge, reconciler } = setup();
+    reconciler.apply(snapshot([tab("d", { debug: true }), tab("p")]));
+    expect(created.map((entry) => entry.partition)).toEqual([
+      "persist:jarvis-debug",
+      "persist:project-acme",
+    ]);
+    expect(bridge.start).toHaveBeenCalledTimes(1);
+    expect(bridge.start).toHaveBeenCalledWith("d", session);
+  });
+
+  it("stops the bridge when the tab closes, and on destroy", () => {
+    const { bridge, reconciler } = setup();
+    reconciler.apply(snapshot([tab("d", { debug: true }), tab("e", { debug: true })]));
+    reconciler.apply(snapshot([tab("e", { debug: true })]));
+    expect(bridge.stop).toHaveBeenCalledWith("d");
+    reconciler.destroy();
+    expect(bridge.stop).toHaveBeenCalledWith("e");
+  });
+
+  it("never suspends a debug tab", () => {
+    const { reconciler, calls, tick } = setup();
+    reconciler.apply(snapshot([tab("d", { debug: true }), tab("p")]));
+    tick(5000);
+    reconciler.sweepIdle();
+    expect(calls).toEqual([]);
+  });
+
+  it("refuses DevTools on a debug tab, whose debugger the bridge holds", () => {
+    const { created, reconciler } = setup();
+    reconciler.apply(snapshot([tab("d", { debug: true })]));
+    reconciler.setDevTools("d", true);
+    expect(created[0]?.view.devToolsOpen).toBe(false);
+  });
+});

@@ -61,9 +61,11 @@ let latest: WorkspaceState = { tabs: [], activeTabId: undefined };
 /** Re-draws when the host's set of popped tabs changes, once for the module. */
 let poppedWired = false;
 
-/** The tab's name as the strip shows it. */
+/** The tab's name as the strip shows it. A debug tab is marked, because
+ *  something outside Jarvis may be driving it. */
 function tabName(tab: WorkspaceTab): string {
-  return tab.customTitle ?? (tab.title === "" ? tab.url : tab.title);
+  const name = tab.customTitle ?? (tab.title === "" ? tab.url : tab.title);
+  return tab.debug === true ? `🐞 ${name}` : name;
 }
 
 /**
@@ -1040,6 +1042,9 @@ function toggleDevTools(): void {
   // Nothing to inspect: DevTools attach to a page, and with no tab open
   // there is no page.
   if (tab === undefined) return;
+  // A debug tab's debugger is held by its bridge; main refuses DevTools for
+  // it, and a panel laid out here would stay empty.
+  if (tab.debug === true) return;
 
   const open = !devToolsByTab.has(tab.id);
   if (open) devToolsByTab.add(tab.id);

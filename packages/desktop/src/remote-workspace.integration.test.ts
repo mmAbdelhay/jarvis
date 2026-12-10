@@ -252,6 +252,7 @@ describe("remote-workspace.integration: dispatch + policy + blob + api-executor 
       openRoom: vi.fn(),
       patchTerminal: vi.fn(),
       openApi: vi.fn(),
+      openDebug: vi.fn(),
     };
 
     const shellsPanes = [

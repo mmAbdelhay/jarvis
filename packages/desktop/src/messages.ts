@@ -2004,6 +2004,8 @@ export const MESSAGES = {
     language === "ar" ? "فتح في نافذة جديدة" : "Open in new window",
   tabMenuPopIn: (language: "ar" | "en"): string =>
     language === "ar" ? "العودة إلى النافذة الرئيسية" : "Return to main window",
+  tabMenuDebugCopy: (language: "ar" | "en"): string =>
+    language === "ar" ? "فتح نسخة تصحيح" : "Open debug copy",
   // The topbar screenshot button, its native menu and its result popover.
   screenshotButtonLabel: (language: "ar" | "en"): string =>
     language === "ar" ? "لقطة شاشة" : "Screenshot",

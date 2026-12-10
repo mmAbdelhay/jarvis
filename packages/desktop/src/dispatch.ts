@@ -387,6 +387,7 @@ export type DispatchDeps = {
     | "openRoom"
     | "patchTerminal"
     | "openApi"
+    | "openDebug"
     | "state"
   >;
   terminal: TerminalHandlers;
@@ -1081,6 +1082,12 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
     // still must not reach it as if it were one.
     "workspace:open": ([project, input, kind, detail]) => {
       if (typeof project !== "string" || typeof input !== "string") return;
+      // A debug tab (debug-bridge.ts). workspace:open is desktop-only, so a
+      // phone can never ask for one.
+      if (kind === "debug") {
+        workspace.openDebug(project, input);
+        return;
+      }
       workspace.open(
         project,
         input,

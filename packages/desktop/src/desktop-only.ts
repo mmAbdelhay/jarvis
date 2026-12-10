@@ -155,6 +155,9 @@ export type DesktopOnlyDeps = {
   // (tab-menu.ts's own `showPlans`) rather than offering an action that
   // does nothing.
   isTerminalTab: (tabId: string) => boolean;
+  /** The tab menu's "Open debug copy" (debug-bridge.ts): which tabs offer
+   *  it, and opening one. Absent, the item never shows. */
+  debugCopy?: { canOpen(tabId: string): boolean; open(tabId: string): void };
   // plans:openLink's own way out of this process — Pick, not the whole
   // Electron `shell`, the same discipline `dialog` above follows.
   shell: Pick<Shell, "openExternal">;
@@ -319,6 +322,14 @@ export function registerDesktopOnly(deps: DesktopOnlyDeps): void {
       {
         showPlans: deps.isTerminalTab(tabId),
         ...(deps.popouts.canPopOut(tabId) ? { popout: popoutItem(tabId) } : {}),
+        ...(deps.debugCopy?.canOpen(tabId) === true
+          ? {
+              debugCopy: {
+                label: MESSAGES.tabMenuDebugCopy(deps.language),
+                onClick: () => deps.debugCopy?.open(tabId),
+              },
+            }
+          : {}),
       },
     );
     deps.buildMenu(template).popup({ window: deps.window, x: Math.round(x), y: Math.round(y) });

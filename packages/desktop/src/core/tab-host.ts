@@ -160,6 +160,19 @@ export class TabHost {
   }
 
   /**
+   * An ordinary page opened as a debug tab: the reconciler gives it a
+   * partition of its own and exposes it, alone, over a loopback debugger
+   * bridge. Desktop-only: workspace:open is never a remote channel.
+   */
+  openDebug(project: string, input: string): void {
+    const target = normalizeInput(input);
+    if (target.kind === "rejected") return;
+    this.#evictIfFull();
+    this.#store.open(project, target.url, "web", { debug: true });
+    this.#request({ kind: "reveal" });
+  }
+
+  /**
    * Opens a terminal tab: a tab in the same store as every other, with no
    * hosted page behind it. Its pty lives in the core and its screen is drawn
    * by each client's own xterm.
@@ -453,7 +466,11 @@ export class TabHost {
       // since only the close handler kills a shell. It would also fail to
       // free anything, so the loop would go on to evict every terminal
       // before reaching a page.
-      const oldest = this.#store.leastRecentlyActive().find((id) => paged.has(id));
+      // A debug tab is held open on purpose by whatever is driving it.
+      const debug = new Set(tabs.filter((tab) => tab.debug === true).map((tab) => tab.id));
+      const oldest = this.#store
+        .leastRecentlyActive()
+        .find((id) => paged.has(id) && !debug.has(id));
       if (oldest === undefined) return;
       this.close(oldest);
     }
