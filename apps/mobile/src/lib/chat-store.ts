@@ -18,7 +18,10 @@ export type ChatSummary = {
   kind: "direct" | "group";
   members: string[];
   title?: string;
+  /** Unread in total: the main chat plus replies in threads I am in. */
   unread: number;
+  /** The part of `unread` that is thread replies (the conversation's own pill leaves it out). */
+  threadUnread: number;
   last?: { from: string; at: number; text: string };
   unreachable: string[];
   /** Members' own reports of other members they can't reach (best effort). */
@@ -47,6 +50,21 @@ export type ChatMessage = {
   /** A file announcement ("📎 name [att:<sha256>]"): the file's name and hash, to find its
    *  transfer. `text` then reads "📎 name". */
   att?: { name: string; sha256: string };
+};
+
+/** One thread I am in (started, replied in, or mentioned in), for the Threads list. */
+export type ThreadSummary = {
+  conv: string;
+  root: string;
+  from: string;
+  at: number;
+  text: string;
+  mine: boolean;
+  replies: number;
+  unread: number;
+  lastReplyAt: number;
+  last?: { from: string; at: number; text: string };
+  repliers: string[];
 };
 
 export type ChatReaction = { emoji: string; count: number; mine: boolean; by: string[] };
@@ -97,6 +115,8 @@ export type ChatState = {
   phase: "idle" | "loading" | "ready";
   self?: string;
   conversations: ChatSummary[];
+  /** Threads I am in, newest activity first (the Threads list; empty on older laptops). */
+  threads: ThreadSummary[];
   /** The open conversation, or a 1:1 draft to someone with none yet (`to`). */
   open?: { conv: string } | { to: string };
   messages: ChatMessage[];
@@ -120,10 +140,15 @@ export type ChatStore = {
   open(): void;
   close(): void;
   refresh(): void;
-  select(conv: string): void;
+  /** Opens a conversation; `thread` also pulls in that thread's root and replies when they are older than the loaded window. */
+  select(conv: string, thread?: string): void;
   /** Opens the 1:1 with `login`, or a draft to them when there is none yet. */
   startDirect(login: string): void;
   back(): void;
+  /** Reloads the Threads list. */
+  loadThreads(): Promise<void>;
+  /** Marks one thread read (opening its screen does this). */
+  markThreadRead(conv: string, root: string): Promise<void>;
   send(text: string, opts?: { thread?: string }): Promise<boolean>;
   react(id: string, emoji: string, on: boolean): Promise<boolean>;
   edit(id: string, text: string): Promise<boolean>;
@@ -237,11 +262,48 @@ export function parseConversations(v: unknown): ChatSummary[] | undefined {
       members,
       ...(title === "" ? {} : { title }),
       unread: c.unread,
+      threadUnread: isCount(c.threadUnread) ? Math.min(c.threadUnread, c.unread) : 0,
       ...(isRecord(last) && isLogin(last.from) && isCount(last.at) && typeof last.text === "string"
         ? { last: { from: last.from, at: last.at, text: clean(last.text, 120) } }
         : {}),
       unreachable,
       cantReach,
+    });
+  }
+  return out;
+}
+
+export function parseThreads(v: unknown): ThreadSummary[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const out: ThreadSummary[] = [];
+  for (const x of v.slice(0, LIST_MAX)) {
+    if (
+      !isRecord(x) ||
+      !isId(x.conv) ||
+      !isId(x.root) ||
+      !isLogin(x.from) ||
+      !isCount(x.at) ||
+      typeof x.text !== "string" ||
+      !isCount(x.replies) ||
+      !isCount(x.unread) ||
+      !isCount(x.lastReplyAt)
+    )
+      return undefined;
+    const last = x.last;
+    out.push({
+      conv: x.conv,
+      root: x.root,
+      from: x.from,
+      at: x.at,
+      text: clean(x.text, 120),
+      mine: x.mine === true,
+      replies: x.replies,
+      unread: x.unread,
+      lastReplyAt: x.lastReplyAt,
+      ...(isRecord(last) && isLogin(last.from) && isCount(last.at) && typeof last.text === "string"
+        ? { last: { from: last.from, at: last.at, text: clean(last.text, 120) } }
+        : {}),
+      repliers: Array.isArray(x.repliers) ? x.repliers.filter(isLogin).slice(0, 8) : [],
     });
   }
   return out;
@@ -386,6 +448,7 @@ export function createChatStore(deps: { client: RpcClient; appState?: AppStateLi
     busy: [],
     typing: [],
     threadTyping: {},
+    threads: [],
     statuses: {},
     scheduled: [],
   };
@@ -490,13 +553,43 @@ export function createChatStore(deps: { client: RpcClient; appState?: AppStateLi
     const conversations = result.ok ? parseConversations(result.value) : undefined;
     if (conversations === undefined) setState({ error: "chat.err.list", phase: "ready" });
     else setState({ conversations, phase: "ready" });
+    void loadThreads(gen);
   }
+
+  async function loadThreads(gen = generation): Promise<void> {
+    const result = await call("chat:threads");
+    if (!attached || gen !== generation) return;
+    // An older laptop has no such channel: the list stays empty.
+    const threads = result.ok ? parseThreads(result.value) : undefined;
+    if (threads !== undefined) setState({ threads });
+  }
+
+  async function markThreadRead(conv: string, root: string): Promise<void> {
+    const t = state.threads.find((x) => x.conv === conv && x.root === root);
+    const read = await call("chat:markThreadRead", [{ conv, root }]);
+    if (!read.ok || !attached) return;
+    const gone = t?.unread ?? 0;
+    setState({
+      threads: state.threads.map((x) => (x === t ? { ...x, unread: 0 } : x)),
+      conversations: state.conversations.map((c) =>
+        c.id === conv
+          ? {
+              ...c,
+              unread: Math.max(0, c.unread - gone),
+              threadUnread: Math.max(0, c.threadUnread - gone),
+            }
+          : c,
+      ),
+    });
+  }
+
+  let wantThread: string | undefined;
 
   async function loadOpen(gen = generation): Promise<void> {
     const conv = openConv();
     if (conv === undefined) return;
     const [m, t] = await Promise.all([
-      call("chat:messages", [{ conv }]),
+      call("chat:messages", [wantThread === undefined ? { conv } : { conv, thread: wantThread }]),
       call("files:list", [{ conv }]),
     ]);
     if (!attached || gen !== generation || openConv() !== conv) return;
@@ -507,11 +600,16 @@ export function createChatStore(deps: { client: RpcClient; appState?: AppStateLi
       return;
     }
     setState({ messages, transfers });
-    if (state.conversations.find((c) => c.id === conv)?.unread) {
+    // Opening the conversation reads its main chat only; thread replies stay unread until
+    // that thread is opened. `unread` keeps the thread part.
+    const open = state.conversations.find((c) => c.id === conv);
+    if (open !== undefined && open.unread - open.threadUnread > 0) {
       const read = await call("chat:markRead", [{ conv }]);
       if (read.ok && attached && gen === generation) {
         setState({
-          conversations: state.conversations.map((c) => (c.id === conv ? { ...c, unread: 0 } : c)),
+          conversations: state.conversations.map((c) =>
+            c.id === conv ? { ...c, unread: c.threadUnread } : c,
+          ),
         });
       }
     }
@@ -562,8 +660,9 @@ export function createChatStore(deps: { client: RpcClient; appState?: AppStateLi
     void loadStatuses(gen);
   }
 
-  function select(conv: string): void {
+  function select(conv: string, thread?: string): void {
     if (!isId(conv)) return;
+    wantThread = thread !== undefined && isId(thread) ? thread : undefined;
     setState({ open: { conv }, messages: [], transfers: [], error: undefined });
     if (attached) void loadOpen();
   }
@@ -604,12 +703,21 @@ export function createChatStore(deps: { client: RpcClient; appState?: AppStateLi
       visible = false;
       appStateSub?.remove();
       appStateSub = undefined;
-      setState({ phase: "idle", busy: [], sending: false, typing: [], threadTyping: {} });
+      setState({
+        phase: "idle",
+        busy: [],
+        sending: false,
+        typing: [],
+        threadTyping: {},
+        threads: [],
+      });
     },
     refresh() {
       if (attached) reload();
     },
     select,
+    loadThreads: () => loadThreads(),
+    markThreadRead,
     startDirect(raw) {
       const login = raw.trim().replace(/^@/, "");
       if (!isLogin(login)) {

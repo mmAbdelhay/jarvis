@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { AppSwitch } from "@/components/AppSwitch";
 import { chatLocal } from "@/lib/chat-local-file";
-import { type TimeFormat, messageSoundOn } from "@/lib/chat-local";
+import { TEXT_SIZES, type TimeFormat, messageSoundOn, textSizeOf } from "@/lib/chat-local";
 import { type Language, t } from "@/lib/i18n";
 import { theme } from "@/lib/theme";
 
@@ -39,6 +39,25 @@ export function ChatPrefsSection(props: { language: Language }): React.JSX.Eleme
           ))}
         </View>
         <Text style={styles.sub}>{t(props.language, "settings.timeFormat.hint")}</Text>
+      </View>
+      <View style={styles.block}>
+        <Text style={styles.hint}>{t(props.language, "settings.textSize")}</Text>
+        <View style={styles.row}>
+          {TEXT_SIZES.map((size) => (
+            <TouchableOpacity
+              key={size}
+              style={[styles.button, textSizeOf(local) === size && styles.buttonOn]}
+              accessibilityRole="button"
+              accessibilityState={{ selected: textSizeOf(local) === size }}
+              onPress={() => chatLocal.setTextSize(size)}
+            >
+              <Text style={styles.buttonText} maxFontSizeMultiplier={1.3}>
+                {t(props.language, `settings.textSize.${size}`)}
+              </Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+        <Text style={styles.sub}>{t(props.language, "settings.textSize.hint")}</Text>
       </View>
       <View style={styles.block}>
         <View style={styles.switchRow}>

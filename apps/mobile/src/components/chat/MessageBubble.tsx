@@ -3,6 +3,8 @@
 // reactions under it, the "N replies" link, the time, and the gestures: long-press (haptic) for
 // the action sheet, swipe toward the reading end to quote-reply.
 import { useTimeFormat } from "@/lib/use-time-format";
+import { scaledFont } from "@/lib/chat-text-size";
+import { useChatTextScale } from "@/lib/use-chat-text-scale";
 import { memo, useMemo, useRef } from "react";
 import { Animated, Image, PanResponder, Pressable, StyleSheet, Text, View } from "react-native";
 import { agentChipText, parseAgentReply } from "@/lib/chat-agent";
@@ -50,6 +52,7 @@ export type BubbleProps = {
 const SWIPE_TRIGGER = 56;
 
 function BubbleImpl(props: BubbleProps) {
+  const scale = useChatTextScale();
   useTimeFormat();
   const { message: m, language } = props;
   const rtl = isRtl(language);
@@ -92,7 +95,11 @@ function BubbleImpl(props: BubbleProps) {
 
   let body: React.ReactNode;
   if (m.deleted) {
-    body = <Text style={styles.deleted}>{t(language, "chat.deleted")}</Text>;
+    body = (
+      <Text style={[styles.deleted, scaledFont({ fontSize: 13.5 }, scale)]}>
+        {t(language, "chat.deleted")}
+      </Text>
+    );
   } else if (props.attachment !== undefined) {
     body = (
       <AttachmentCard
@@ -234,7 +241,7 @@ function BubbleImpl(props: BubbleProps) {
               ring={theme.colors.ground}
             />
           ) : null}
-          <Text style={styles.threadText}>{summary}</Text>
+          <Text style={[styles.threadText, scaledFont({ fontSize: 12 }, scale)]}>{summary}</Text>
         </Pressable>
       )}
 
@@ -250,7 +257,9 @@ function BubbleImpl(props: BubbleProps) {
         </Text>
       )}
 
-      {props.last && !m.deleted && <Text style={styles.meta}>{hhmm(m.at)}</Text>}
+      {props.last && !m.deleted && (
+        <Text style={[styles.meta, scaledFont({ fontSize: 10.5 }, scale)]}>{hhmm(m.at)}</Text>
+      )}
     </View>
   );
 }

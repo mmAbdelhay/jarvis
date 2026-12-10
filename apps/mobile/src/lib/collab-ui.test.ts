@@ -1,5 +1,12 @@
-import { afterEach, describe, expect, it } from "vitest";
-import { hhmm, setTimeFormat, systemUses12Hour, timeFormatSetting } from "./collab-ui";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  hhmm,
+  onTimeFormatChange,
+  refreshSystemClock,
+  setTimeFormat,
+  systemUses12Hour,
+  timeFormatSetting,
+} from "./collab-ui";
 
 afterEach(() => setTimeFormat("auto"));
 
@@ -26,5 +33,32 @@ describe("hhmm", () => {
     expect(hhmm(at(15, 7))).toBe("15:07");
     setTimeFormat("auto");
     expect(hhmm(at(15, 7))).toBe(hhmm(at(15, 7), systemUses12Hour() ? "12h" : "24h"));
+  });
+});
+
+describe("the OS clock format is read once and refreshed on demand", () => {
+  it("asks the platform on refresh only, not for every timestamp", () => {
+    const read = vi.fn(() => true);
+    refreshSystemClock(read);
+    for (let i = 0; i < 50; i++) hhmm(at(15, 7));
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(hhmm(at(15, 7))).toBe("3:07 PM");
+    refreshSystemClock(() => false);
+    expect(hhmm(at(15, 7))).toBe("15:07");
+  });
+
+  it("redraws mounted screens only when Automatic is chosen and the setting changed", () => {
+    refreshSystemClock(() => false);
+    const seen = vi.fn();
+    const off = onTimeFormatChange(seen);
+    refreshSystemClock(() => false);
+    expect(seen).not.toHaveBeenCalled();
+    refreshSystemClock(() => true);
+    expect(seen).toHaveBeenCalledTimes(1);
+    setTimeFormat("24h");
+    seen.mockClear();
+    refreshSystemClock(() => false);
+    expect(seen).not.toHaveBeenCalled();
+    off();
   });
 });

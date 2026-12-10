@@ -29,8 +29,9 @@ function ThreadScreen() {
   const stores = useChatStores();
   const { store, view } = stores;
   useEffect(() => {
-    if (conv !== undefined && view.phase === "ready" && view.open === undefined) store.select(conv);
-  }, [store, view.phase, view.open, conv]);
+    if (conv !== undefined && view.phase === "ready" && view.open === undefined)
+      store.select(conv, root);
+  }, [store, view.phase, view.open, conv, root]);
   return (
     <Conversation
       {...stores}

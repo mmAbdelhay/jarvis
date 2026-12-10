@@ -16,6 +16,8 @@ import { Icon } from "@/components/Icon";
 import { MachineSwitcherButton } from "@/components/MachineSwitcher";
 import { t } from "@/lib/i18n";
 import { useLanguage } from "@/lib/language-context";
+import { useChatUnread } from "@/lib/use-chat-unread";
+import { useInbox } from "@/lib/use-inbox";
 import { useRpcClient } from "@/lib/rpc-context";
 import { theme } from "@/lib/theme";
 import type { TopBarView } from "@/lib/top-bar-store";
@@ -70,6 +72,8 @@ function Sidebar(props: {
     return store.subscribe(setView);
   }, [store]);
 
+  // People's number, as on the phone's tab bar: the Inbox plus unread chat (muted ones left out).
+  const peopleCount = useInbox().count + useChatUnread().count;
   const active = activeNavKey(pathname);
   const rail = sidebarMode({ compact: props.compact, section: active }) === "rail";
   const items = wideNavItems(language);
@@ -77,7 +81,7 @@ function Sidebar(props: {
 
   const navItem = (item: WideNavItem) => {
     const on = item.key === active;
-    const badge = navBadge(item.key, view.waitingCount);
+    const badge = navBadge(item.key, view.waitingCount, peopleCount);
     const settings = item.key === "settings";
     const label = badge === undefined ? item.label : `${item.label}, ${badge}`;
     return (

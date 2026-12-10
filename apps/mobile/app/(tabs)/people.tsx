@@ -34,7 +34,13 @@ import {
   peopleSections,
   type RoomRow,
 } from "@/lib/people-model";
-import { type PeopleSegment, callListRows, segmentBadges } from "@/lib/people-segments";
+import {
+  PEOPLE_SEGMENTS,
+  type PeopleSegment,
+  callListRows,
+  segmentBadges,
+} from "@/lib/people-segments";
+import { ThreadsList } from "@/screens/chat/ThreadsList";
 import { createRoomsStore, type RoomsState } from "@/lib/rooms-store";
 import { type ContactStatus, liveContactStatus, STATUS_LABEL } from "@/lib/status-model";
 import { useStatus } from "@/lib/use-status";
@@ -121,6 +127,7 @@ export default function PeopleScreen() {
     history: inbox.history,
     dismissed: inbox.dismissed,
     now,
+    threads: chatView.threads,
   });
   const names = useMemo(() => {
     const out: Record<string, string | undefined> = {};
@@ -208,7 +215,7 @@ export default function PeopleScreen() {
         <SegmentTabs
           tall
           label={t(language, "people.segments")}
-          tabs={(["chats", "calls", "groups"] as const).map((key) => ({
+          tabs={PEOPLE_SEGMENTS.map((key) => ({
             key,
             label: t(language, `people.seg.${key}`),
             ...(badges[key] > 0 ? { badge: String(badges[key]) } : {}),
@@ -268,11 +275,18 @@ export default function PeopleScreen() {
               onPress={() => router.push("/collab")}
             />
           )}
-        {empty === undefined && segment !== "calls" && nothing && query.trim() !== "" && (
-          <Text style={styles.note}>{t(language, "people.noMatch", { query: query.trim() })}</Text>
-        )}
         {empty === undefined &&
           segment !== "calls" &&
+          segment !== "threads" &&
+          nothing &&
+          query.trim() !== "" && (
+            <Text style={styles.note}>
+              {t(language, "people.noMatch", { query: query.trim() })}
+            </Text>
+          )}
+        {empty === undefined &&
+          segment !== "calls" &&
+          segment !== "threads" &&
           signedIn === undefined &&
           nothing &&
           query.trim() === "" && <Text style={styles.note}>{t(language, "people.loading")}</Text>}
@@ -384,6 +398,23 @@ export default function PeopleScreen() {
             </View>
           </TouchableOpacity>
         ))}
+
+        {segment === "threads" && (
+          <ThreadsList
+            language={language}
+            now={now}
+            threads={chatView.threads}
+            conversations={chatView.conversations}
+            {...(self === undefined ? {} : { self })}
+            query={query}
+            onOpen={(conv, root) => router.push({ pathname: "/thread", params: { conv, root } })}
+            onMarkAll={() => {
+              for (const x of chatView.threads) {
+                if (x.unread > 0) void chat.markThreadRead(x.conv, x.root);
+              }
+            }}
+          />
+        )}
 
         {segment === "calls" && (
           <CallsList

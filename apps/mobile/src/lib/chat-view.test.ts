@@ -108,6 +108,7 @@ describe("directPeer", () => {
     kind: "direct" as const,
     members: ["Me", "bob"],
     unread: 0,
+    threadUnread: 0,
     unreachable: [],
     cantReach: [],
   };

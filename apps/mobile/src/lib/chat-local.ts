@@ -5,12 +5,25 @@ import type { PrefsStore } from "./prefs";
 /** "auto" follows the device's locale; it is stored as absence. */
 export type TimeFormat = "auto" | "12h" | "24h";
 
-/** `messageSound` (only `false` is stored) and `timeFormat` are absent while at their defaults. */
+/** Chat text size (Settings): the chat's own fonts only, on top of the OS font scale. */
+export type TextSize = "small" | "default" | "large" | "larger";
+export const TEXT_SIZES: readonly TextSize[] = ["small", "default", "large", "larger"];
+/** What each size multiplies the chat's fonts by. */
+export const TEXT_SCALE: Record<TextSize, number> = {
+  small: 0.9,
+  default: 1,
+  large: 1.15,
+  larger: 1.3,
+};
+
+/** `messageSound` (only `false` is stored), `timeFormat` and `textSize` are absent while at
+ *  their defaults. */
 export type ChatLocal = {
   recent: string[];
   muted: string[];
   messageSound?: false;
   timeFormat?: "12h" | "24h";
+  textSize?: "small" | "large" | "larger";
 };
 export const RECENT_MAX = 24;
 const EMPTY: ChatLocal = { recent: [], muted: [] };
@@ -32,11 +45,16 @@ export function parseChatLocal(text: string | undefined): ChatLocal {
       o.timeFormat === "12h" || o.timeFormat === "24h"
         ? { timeFormat: o.timeFormat as "12h" | "24h" }
         : {};
+    const textSize =
+      o.textSize === "small" || o.textSize === "large" || o.textSize === "larger"
+        ? { textSize: o.textSize as "small" | "large" | "larger" }
+        : {};
     return {
       recent: strings(o.recent, RECENT_MAX),
       muted: strings(o.muted, 500),
       ...messageSound,
       ...timeFormat,
+      ...textSize,
     };
   } catch {
     return EMPTY;
@@ -73,6 +91,13 @@ export function setTimeFormat(local: ChatLocal, format: TimeFormat): ChatLocal {
   return format === "auto" ? rest : { ...rest, timeFormat: format };
 }
 
+export const textSizeOf = (local: ChatLocal): TextSize => local.textSize ?? "default";
+
+export function setTextSize(local: ChatLocal, size: TextSize): ChatLocal {
+  const { textSize: _drop, ...rest } = local;
+  return size === "default" ? rest : { ...rest, textSize: size };
+}
+
 export type ChatLocalStore = {
   get(): ChatLocal;
   subscribe(fn: (v: ChatLocal) => void): () => void;
@@ -81,6 +106,7 @@ export type ChatLocalStore = {
   toggleMuted(conv: string): void;
   setMessageSound(on: boolean): void;
   setTimeFormat(format: TimeFormat): void;
+  setTextSize(size: TextSize): void;
 };
 
 export function createChatLocalStore(file: PrefsStore): ChatLocalStore {
@@ -114,5 +140,6 @@ export function createChatLocalStore(file: PrefsStore): ChatLocalStore {
     toggleMuted: (conv) => set(toggleMuted(state, conv)),
     setMessageSound: (on) => set(setMessageSound(state, on)),
     setTimeFormat: (format) => set(setTimeFormat(state, format)),
+    setTextSize: (size) => set(setTextSize(state, size)),
   };
 }

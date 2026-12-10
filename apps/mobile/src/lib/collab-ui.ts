@@ -46,8 +46,8 @@ export function timeFormatSetting(): TimeFormat {
   return timeFormat;
 }
 
-/** True when the device's own locale writes the time on a 12-hour clock. */
-export function systemUses12Hour(): boolean {
+/** The OS's own 12/24-hour switch (or the locale's), read from the platform. */
+function readSystemUses12Hour(): boolean {
   // The OS's own 12/24-hour switch (iOS "24-Hour Time", Android "Use 24-hour format").
   try {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -67,6 +67,26 @@ export function systemUses12Hour(): boolean {
     // No Intl: the 24-hour clock this app always had.
   }
   return false;
+}
+
+let systemClock12: boolean | undefined;
+
+/** True when the device writes the time on a 12-hour clock. Read from the OS once and kept
+ *  (every timestamp asks); `refreshSystemClock` re-reads it when the app comes back. */
+export function systemUses12Hour(): boolean {
+  systemClock12 ??= readSystemUses12Hour();
+  return systemClock12;
+}
+
+/** Reads the OS clock setting again (it may have been flipped while the app was in the
+ *  background). Mounted screens redraw their times when "Automatic" is chosen and it changed.
+ *  `read` is a seam for tests. */
+export function refreshSystemClock(read: () => boolean = readSystemUses12Hour): void {
+  const next = read();
+  if (next === systemClock12) return;
+  const first = systemClock12 === undefined;
+  systemClock12 = next;
+  if (!first && timeFormat === "auto") for (const l of [...formatListeners]) l();
 }
 
 /** HH:MM (24-hour) or H:MM AM/PM (12-hour), Latin digits in both languages (as the desktop

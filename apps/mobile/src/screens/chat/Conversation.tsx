@@ -37,6 +37,7 @@ import { Icon } from "@/components/Icon";
 import { agentAsk, agentMentions, askMyAgentText } from "@/lib/chat-agent";
 import { chatLocal } from "@/lib/chat-local-file";
 import { useTimeFormat } from "@/lib/use-time-format";
+import { FAR_FROM_BOTTOM, jumpPill } from "@/lib/jump-pill";
 import { gifLine } from "@/lib/chat-markup";
 import { createMediaCache, nativeMediaFiles } from "@/lib/chat-media";
 import {
@@ -114,6 +115,7 @@ export function Conversation(
   const input = useRef<TextInput>(null);
   const scroll = useRef<FlatList<ChatRow>>(null);
   const [away, setAway] = useState(false);
+  const [gap, setGap] = useState({ offset: 0, viewport: 0 });
   const seenAtLeave = useRef(0);
   const [toast, setToast] = useState<string | undefined>();
 
@@ -219,13 +221,34 @@ export function Conversation(
   }, []);
   const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
     const near = e.nativeEvent.contentOffset.y < 120;
+    // Far from the bottom is re-judged only when it flips, to keep scrolling cheap.
+    const far =
+      e.nativeEvent.contentOffset.y >
+      Math.max(e.nativeEvent.layoutMeasurement.height, FAR_FROM_BOTTOM);
+    if (far !== gap.offset > Math.max(gap.viewport, FAR_FROM_BOTTOM)) {
+      setGap({
+        offset: e.nativeEvent.contentOffset.y,
+        viewport: e.nativeEvent.layoutMeasurement.height,
+      });
+    }
     if (near !== nearEnd.current) {
       nearEnd.current = near;
       if (!near) seenAtLeave.current = view.messages.length;
       setAway(!near);
     }
   };
+  // Opening a thread reads it (and only it): its unread dot and count clear here.
+  const threadUnreadHere =
+    conv === undefined || props.thread === undefined
+      ? 0
+      : (view.threads.find((x) => x.conv === conv && x.root === props.thread)?.unread ?? 0);
+  useEffect(() => {
+    if (conv !== undefined && props.thread !== undefined && threadUnreadHere > 0) {
+      void store.markThreadRead(conv, props.thread);
+    }
+  }, [store, conv, props.thread, threadUnreadHere]);
   const unseen = Math.max(0, view.messages.length - seenAtLeave.current);
+  const pill = jumpPill({ offset: gap.offset, viewport: gap.viewport, unseen, nearEnd: !away });
   const onScrollFail = (info: { index: number; averageItemLength: number }) => {
     scroll.current?.scrollToOffset({
       offset: info.averageItemLength * info.index,
@@ -767,7 +790,7 @@ export function Conversation(
                 />
               }
             />
-            {away && unseen > 0 && (
+            {pill !== undefined && (
               <Pressable
                 style={styles.pill}
                 accessibilityRole="button"
@@ -778,7 +801,9 @@ export function Conversation(
               >
                 <Icon name="chevronDown" size={16} color={theme.colors.text} />
                 <Text style={styles.pillText}>
-                  {t(language, "chat.newMessages", { count: String(unseen) })}
+                  {pill.kind === "new"
+                    ? t(language, "chat.newMessages", { count: String(pill.count) })
+                    : t(language, "chat.jumpLatest")}
                 </Text>
               </Pressable>
             )}

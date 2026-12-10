@@ -18,6 +18,8 @@ import {
 import { applyMention, mentionOptions, mentionQuery as agentMentionQuery } from "@/lib/chat-agent";
 import { applyFormat, type Format } from "@/lib/chat-markup";
 import { insertText } from "@/lib/chat-model";
+import { scaledFont } from "@/lib/chat-text-size";
+import { useChatTextScale } from "@/lib/use-chat-text-scale";
 import { MAX_TEXT_BYTES, type ChatStore, type GifPick } from "@/lib/chat-store";
 import type { UploadKind, UploadState } from "@/lib/chat-upload";
 import type { PickedFile } from "@/lib/document-picker";
@@ -93,6 +95,7 @@ const FORMATS: {
 const CANCEL_DX = 90;
 
 export function Composer(props: ComposerProps) {
+  const scale = useChatTextScale();
   const { language } = props;
   const rtl = isRtl(language);
   const reduce = useReduceMotion();
@@ -558,7 +561,7 @@ export function Composer(props: ComposerProps) {
         ) : (
           <TextInput
             ref={props.inputRef}
-            style={styles.input}
+            style={[styles.input, scaledFont({ fontSize: 15 }, scale)]}
             value={props.draft}
             onChangeText={change}
             {...(forced === undefined ? {} : { selection: forced })}

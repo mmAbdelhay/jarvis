@@ -87,6 +87,20 @@ export const PHONE2_STRINGS = {
   "people.seg.chats": { en: "Chats", ar: "المحادثات" },
   "people.seg.calls": { en: "Calls", ar: "المكالمات" },
   "people.seg.groups": { en: "Groups", ar: "المجموعات" },
+  "people.seg.threads": { en: "Threads", ar: "السلاسل" },
+  "threads.all": { en: "All", ar: "الكل" },
+  "threads.unread": { en: "Unread", ar: "غير مقروءة" },
+  "threads.filters": { en: "Thread filters", ar: "تصفية السلاسل" },
+  "threads.markAll": { en: "Mark all read", ar: "تعليم الكل كمقروء" },
+  "threads.empty": {
+    en: "No threads yet. Threads you start, reply in or are mentioned in show up here.",
+    ar: "لا سلاسل بعد. السلاسل التي تبدأها أو ترد فيها أو يُشار إليك فيها تظهر هنا.",
+  },
+  "threads.noUnread": { en: "No unread threads.", ar: "لا سلاسل غير مقروءة." },
+  "threads.in": { en: "in {name}", ar: "في {name}" },
+  "threads.replies": { en: "{count} replies", ar: "{count} ردود" },
+  "threads.replies1": { en: "1 reply", ar: "رد واحد" },
+  "threads.unreadA11y": { en: "{count} unread", ar: "{count} غير مقروءة" },
   "people.callsOpen": {
     en: "Open Calls (do not disturb, contacts)",
     ar: "فتح المكالمات (عدم الإزعاج، جهات الاتصال)",
@@ -168,6 +182,15 @@ export const PHONE2_STRINGS = {
   "settings.timeFormat.hint": {
     en: "How times show in chat, calls and the Inbox.",
     ar: "كيف تظهر الأوقات في الدردشة والمكالمات وصندوق الوارد.",
+  },
+  "settings.textSize": { en: "Chat text size", ar: "حجم نص الدردشة" },
+  "settings.textSize.small": { en: "Small", ar: "صغير" },
+  "settings.textSize.default": { en: "Default", ar: "افتراضي" },
+  "settings.textSize.large": { en: "Large", ar: "كبير" },
+  "settings.textSize.larger": { en: "Larger", ar: "أكبر" },
+  "settings.textSize.hint": {
+    en: "Makes the chat's text bigger or smaller. The rest of the app follows the phone's own font size.",
+    ar: "يكبّر نص الدردشة أو يصغّره. بقية التطبيق تتبع حجم خط الهاتف.",
   },
   "settings.chatSound": { en: "Sound for chat messages", ar: "صوت رسائل الدردشة" },
   "settings.chatSound.hint": {

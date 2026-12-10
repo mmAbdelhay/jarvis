@@ -16,8 +16,8 @@ const row = (over: Partial<CallHistoryRow>): CallHistoryRow => ({
 const NOW = 101 * DAY;
 
 describe("People segments", () => {
-  it("are Chats, Calls, Groups, in that order", () => {
-    expect(PEOPLE_SEGMENTS).toEqual(["chats", "calls", "groups"]);
+  it("are Chats, Calls, Groups, Threads, in that order", () => {
+    expect(PEOPLE_SEGMENTS).toEqual(["chats", "calls", "groups", "threads"]);
   });
 
   it("badges: unread per list, and only missed calls still waiting in the Inbox", () => {
@@ -34,8 +34,9 @@ describe("People segments", () => {
       ],
       dismissed: ["alice:b"],
       now: NOW,
+      threads: [{ unread: 2 }, { unread: 0 }, { unread: 1 }],
     });
-    expect(badges).toEqual({ chats: 3, groups: 4, calls: 1 });
+    expect(badges).toEqual({ chats: 3, groups: 4, calls: 1, threads: 3 });
   });
 });
 

@@ -8,6 +8,8 @@ import {
   setTimeFormat,
   toggleMuted,
   messageSoundOn,
+  setTextSize,
+  textSizeOf,
 } from "./chat-local";
 
 describe("chat-local", () => {
@@ -77,5 +79,26 @@ describe("chat-local", () => {
     store.setTimeFormat("24h");
     expect(store.get()).toEqual({ recent: [], muted: [], messageSound: false, timeFormat: "24h" });
     expect(write).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the chat text size only when it is not the default", () => {
+    const base = { recent: [], muted: [] };
+    expect(textSizeOf(base)).toBe("default");
+    expect(setTextSize(base, "larger")).toEqual({ ...base, textSize: "larger" });
+    expect(textSizeOf(setTextSize(base, "small"))).toBe("small");
+    expect(setTextSize({ ...base, textSize: "large" }, "default")).toEqual(base);
+    expect(parseChatLocal(JSON.stringify({ textSize: "large" }))).toEqual({
+      ...base,
+      textSize: "large",
+    });
+    expect(parseChatLocal(JSON.stringify({ textSize: "huge" }))).toEqual(base);
+  });
+
+  it("writes the text size through the store", async () => {
+    const write = vi.fn(async () => undefined);
+    const store = createChatLocalStore({ read: async () => undefined, write });
+    store.setTextSize("large");
+    expect(store.get()).toEqual({ recent: [], muted: [], textSize: "large" });
+    expect(write).toHaveBeenCalledTimes(1);
   });
 });
