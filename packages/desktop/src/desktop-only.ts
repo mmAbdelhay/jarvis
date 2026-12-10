@@ -190,7 +190,7 @@ export type DesktopOnlyDeps = {
   /** Beta 5: native collaboration alerts (desktop-alerts.ts). */
   alerts?: {
     setViewing(conv: string | undefined): void;
-    test(): Promise<{ supported: boolean; failed?: string }>;
+    test(): Promise<{ supported: boolean; failed?: string; unconfirmed?: true }>;
   };
   /** Beta 2: the microphone/camera arm for a chat voice message or video clip. */
   clipMedia?: { arm(kinds: MediaKinds): Promise<boolean> };

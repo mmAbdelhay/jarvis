@@ -49,7 +49,7 @@ export type DesktopAlertsDeps = {
   flash?(on: boolean): void;
   /** One line in main's log (a notification the system refused). */
   log?(line: string): void;
-  /** How long the test notification waits for the system's answer; default 2500 ms. */
+  /** How long the test notification waits for the system's answer; default 10 s. */
   testWaitMs?: number;
   labels: { accept: string; decline: string; test: string; testBody: string };
 };
@@ -60,7 +60,7 @@ export type DesktopAlerts = {
   setViewing(conv: string | undefined): void;
   /** Settings' "Send a test notification": unsupported where the system has none; `failed` (the
    *  system's reason) when it refused to post; otherwise supported with no failure. */
-  test(): Promise<{ supported: boolean; failed?: string }>;
+  test(): Promise<{ supported: boolean; failed?: string; unconfirmed?: true }>;
 };
 
 export function createDesktopAlerts(deps: DesktopAlertsDeps): DesktopAlerts {
@@ -73,6 +73,8 @@ export function createDesktopAlerts(deps: DesktopAlertsDeps): DesktopAlerts {
   const show = (
     options: NotificationOptions,
     onClick: () => void,
+    /** Listeners to attach before show(), so an answer given at once is not missed. */
+    early?: (note: NativeNotification) => void,
   ): NativeNotification | undefined => {
     if (!deps.supported()) return undefined;
     const note = deps.create(options);
@@ -86,6 +88,7 @@ export function createDesktopAlerts(deps: DesktopAlertsDeps): DesktopAlerts {
       live.delete(note);
       deps.log?.(`notification not delivered: ${error}`);
     });
+    early?.(note);
     note.show();
     return note;
   };
@@ -175,7 +178,11 @@ export function createDesktopAlerts(deps: DesktopAlertsDeps): DesktopAlerts {
     test() {
       if (!deps.supported()) return Promise.resolve({ supported: false });
       return new Promise((resolve) => {
-        const timer = setTimeout(() => resolve({ supported: true }), deps.testWaitMs ?? 2500);
+        // No answer in time is "unknown", never "sent": macOS can drop one without a word.
+        const timer = setTimeout(
+          () => resolve({ supported: true, unconfirmed: true }),
+          deps.testWaitMs ?? 10_000,
+        );
         const done = (result: { supported: boolean; failed?: string }): void => {
           clearTimeout(timer);
           resolve(result);
@@ -183,10 +190,12 @@ export function createDesktopAlerts(deps: DesktopAlertsDeps): DesktopAlerts {
         const note = show(
           { title: deps.labels.test, body: deps.labels.testBody, silent: false },
           () => deps.focus(),
+          (n) => {
+            n.on("show", () => done({ supported: true }));
+            n.on("failed", (_event, error) => done({ supported: true, failed: error }));
+          },
         );
-        if (note === undefined) return done({ supported: false });
-        note.on("show", () => done({ supported: true }));
-        note.on("failed", (_event, error) => done({ supported: true, failed: error }));
+        if (note === undefined) done({ supported: false });
       });
     },
   };

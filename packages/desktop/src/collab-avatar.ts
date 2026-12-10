@@ -21,6 +21,9 @@ export const AVATAR_HOSTS: readonly string[] = ["avatars.githubusercontent.com"]
 export const MAX_AVATAR_BYTES = 256 * 1024;
 export const AVATAR_TIMEOUT_MS = 5000;
 export const AVATAR_SIZE = 64;
+/** After a failed fetch a photo is not asked for again for this long, doubling per failure. */
+export const AVATAR_BACKOFF_MS = 10 * 60_000;
+export const AVATAR_BACKOFF_MAX_MS = 60 * 60_000;
 const MAX_REDIRECTS = 3;
 const ALLOWED_TYPES: ReadonlySet<string> = new Set(["image/png", "image/jpeg", "image/webp"]);
 
@@ -57,6 +60,8 @@ export type AvatarCacheDeps = {
   directFetch?: AvatarFetch;
   /** One line per failed login, once per run: why the photo did not load. */
   log?: (message: string) => void;
+  /** Test seam for the failure backoff clock. */
+  now?: () => number;
 };
 
 export type AvatarCache = {
@@ -194,7 +199,12 @@ async function download(
     return { reason: "too many redirects" };
   } catch (error) {
     // Offline, timed out, refused.
-    return { reason: error instanceof Error ? error.name : "fetch failed" };
+    return {
+      reason:
+        error instanceof Error
+          ? `${error.name}: ${error.message.slice(0, 120)}`.replace(/[\r\n]+/g, " ")
+          : "fetch failed",
+    };
   } finally {
     clearTimeout(timer);
   }
@@ -212,7 +222,10 @@ export function createAvatarCache(deps: AvatarCacheDeps): AvatarCache {
   const readDisk = async (avatarUrl: string): Promise<string | undefined> => {
     try {
       const text = (await deps.files.read(fileFor(avatarUrl))).trim();
-      return isAvatarDataUrl(text) ? text : undefined;
+      if (!isAvatarDataUrl(text)) return undefined;
+      // Written before the bytes were checked? A block page labelled as an image is not a photo.
+      const bytes = Buffer.from(text.slice(text.indexOf(",") + 1), "base64");
+      return sniffImage(bytes) === undefined ? undefined : text;
     } catch {
       return undefined;
     }
@@ -229,16 +242,30 @@ export function createAvatarCache(deps: AvatarCacheDeps): AvatarCache {
 
   /** Logged once per URL per run, so a blocked network is one line per contact, not a stream. */
   const logged = new Set<string>();
+  /** Photos that failed: no new request before `until`; the wait doubles per failure. */
+  const backoff = new Map<string, { until: number; delay: number }>();
+  const clock = deps.now ?? Date.now;
 
   const fetchImage = async (avatarUrl: string, request: string): Promise<string | undefined> => {
     const first = await download(deps, deps.fetch, request);
-    if ("dataUrl" in first) return first.dataUrl;
+    if ("dataUrl" in first) {
+      backoff.delete(avatarUrl);
+      return first.dataUrl;
+    }
     let reason = first.reason;
     if (deps.directFetch !== undefined) {
       const second = await download(deps, deps.directFetch, request);
-      if ("dataUrl" in second) return second.dataUrl;
+      if ("dataUrl" in second) {
+        backoff.delete(avatarUrl);
+        return second.dataUrl;
+      }
       reason = `${reason}; direct retry: ${second.reason}`;
     }
+    const delay = Math.min(
+      (backoff.get(avatarUrl)?.delay ?? AVATAR_BACKOFF_MS / 2) * 2,
+      AVATAR_BACKOFF_MAX_MS,
+    );
+    backoff.set(avatarUrl, { until: clock() + delay, delay });
     if (!logged.has(avatarUrl)) {
       logged.add(avatarUrl);
       deps.log?.(`avatar not loaded (${new URL(avatarUrl).pathname}): ${reason}`);
@@ -280,6 +307,8 @@ export function createAvatarCache(deps: AvatarCacheDeps): AvatarCache {
         if (!refreshed.has(avatarUrl)) void refresh(avatarUrl, request);
         return onDisk;
       }
+      // A photo that just failed is not asked for again until its backoff is over.
+      if ((backoff.get(avatarUrl)?.until ?? 0) > clock()) return undefined;
       return refresh(avatarUrl, request);
     },
   };

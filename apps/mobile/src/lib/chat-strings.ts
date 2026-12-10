@@ -191,6 +191,11 @@ export const CHAT_STRINGS = {
   "chat.later.dateAt": { en: "{date} {time}", ar: "{date} الساعة {time}" },
   "chat.later.day": { en: "Select {date}", ar: "اختيار {date}" },
   // Attachments
+  "chat.att.removePasted": { en: "Remove the pasted image", ar: "إزالة الصورة الملصقة" },
+  "chat.plus.pasteNone": {
+    en: "There is no image to paste. Copy one first.",
+    ar: "لا توجد صورة للصق. انسخ صورة أولًا.",
+  },
   "chat.att.play": { en: "Play", ar: "تشغيل" },
   "chat.att.pause": { en: "Pause", ar: "إيقاف مؤقت" },
   "chat.att.voice": { en: "Voice message", ar: "رسالة صوتية" },

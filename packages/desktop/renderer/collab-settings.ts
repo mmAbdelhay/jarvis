@@ -865,7 +865,9 @@ export function renderCollabSettings(
             ? T.testUnsupported
             : r.failed !== undefined
               ? `${T.testBlocked} (${r.failed})`
-              : T.testSent;
+              : r.unconfirmed
+                ? T.testUnconfirmed
+                : T.testSent;
         },
         () => {
           testNote.textContent = T.testUnsupported;

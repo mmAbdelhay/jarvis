@@ -2436,6 +2436,9 @@ export const MESSAGES = {
       testBlocked: ar
         ? "رفض النظام الإشعار. افتح إعدادات النظام ← الإشعارات ← Jarvis وفعّل السماح بالإشعارات."
         : "The system refused the notification. Open System Settings → Notifications → Jarvis and turn on Allow notifications.",
+      testUnconfirmed: ar
+        ? "لا رد من macOS. إن لم يظهر شيء، فعّل إشعارات Jarvis في إعدادات النظام ← الإشعارات."
+        : "No answer from macOS. If nothing appeared, allow Jarvis in System Settings → Notifications.",
       testUnsupported: ar
         ? "هذا النظام لا يدعم إشعارات سطح المكتب."
         : "This system has no desktop notifications.",
@@ -3077,6 +3080,9 @@ export const MESSAGES = {
         ? "تُرسل المقاطع كملفات: يجب أن تكونا متصلين، ويقبلها الطرف الآخر ليشغّلها."
         : "Clips go as files: you both need to be online, and they accept it to play it.",
       clipTooBig: ar ? "المقطع كبير جدًا للإرسال." : "That clip is too large to send.",
+      fileEmpty: ar ? "الملف فارغ، ولا يمكن إرساله." : "That file is empty and can't be sent.",
+      openConversationFirst: ar ? "افتح محادثة أولًا." : "Open a conversation first.",
+      removeAttachment: ar ? "إزالة المرفق" : "Remove attachment",
       fileTooBig: ar
         ? "الملف أكبر من 25 ميغابايت، الحد الأقصى للإرسال."
         : "That file is over 25 MiB, the limit for sending.",

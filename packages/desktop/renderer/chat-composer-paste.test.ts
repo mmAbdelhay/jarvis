@@ -18,7 +18,7 @@ function make(over: Partial<ComposerOpts> = {}) {
     typing: () => undefined,
     openSettings: () => undefined,
     fail: vi.fn(),
-    pasteFiles: vi.fn(),
+    sendFiles: vi.fn(async () => true),
     ...over,
   };
   const composer = createComposer(opts);
@@ -26,35 +26,104 @@ function make(over: Partial<ComposerOpts> = {}) {
   return { composer, opts };
 }
 
-function paste(input: HTMLElement, files: File[]): Event {
+function paste(input: HTMLElement, files: File[], text = ""): Event {
   const e = new Event("paste", { bubbles: true, cancelable: true });
-  Object.defineProperty(e, "clipboardData", { value: { files } });
+  Object.defineProperty(e, "clipboardData", {
+    value: { files, getData: (t: string) => (t === "text/plain" ? text : "") },
+  });
   input.dispatchEvent(e);
   return e;
 }
 
+const png = () => new File([new Uint8Array([1])], "image.png", { type: "image/png" });
+const key = (input: HTMLElement, k: string) =>
+  input.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
+const tick = async () => {
+  for (let i = 0; i < 8; i++) await Promise.resolve();
+};
+
 describe("pasting into the composer", () => {
-  it("sends pasted files to the composer's target and keeps the text out", () => {
-    const { composer, opts } = make({ clipTarget: () => ({ conv: "c1", thread: "m1" }) });
-    const file = new File([new Uint8Array([1])], "image.png", { type: "image/png" });
-    const e = paste(composer.input, [file]);
+  it("shows a pasted file as a chip and sends nothing yet", () => {
+    const { composer, opts } = make();
+    const e = paste(composer.input, [png()]);
     expect(e.defaultPrevented).toBe(true);
-    expect(opts.pasteFiles).toHaveBeenCalledWith([file], { conv: "c1", thread: "m1" });
+    expect(composer.el.querySelectorAll(".chat-pending-chip")).toHaveLength(1);
+    expect(opts.sendFiles).not.toHaveBeenCalled();
+  });
+
+  it("sends the chips with the text on Enter, to the composer's target (thread too)", async () => {
+    const send = vi.fn(async () => true);
+    const { composer, opts } = make({ send, clipTarget: () => ({ conv: "c1", thread: "m1" }) });
+    const file = png();
+    paste(composer.input, [file]);
+    composer.input.value = "look";
+    key(composer.input, "Enter");
+    await tick();
+    expect(opts.sendFiles).toHaveBeenCalledWith([file], { conv: "c1", thread: "m1" });
+    expect(send).toHaveBeenCalledWith("look");
+    expect(composer.el.querySelectorAll(".chat-pending-chip")).toHaveLength(0);
+  });
+
+  it("sends the files alone when the text is empty", async () => {
+    const send = vi.fn(async () => true);
+    const { composer, opts } = make({ send });
+    paste(composer.input, [png()]);
+    key(composer.input, "Enter");
+    await tick();
+    expect(opts.sendFiles).toHaveBeenCalledTimes(1);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("keeps the chips and the text when the files fail", async () => {
+    const send = vi.fn(async () => true);
+    const { composer } = make({ send, sendFiles: vi.fn(async () => false) });
+    paste(composer.input, [png()]);
+    composer.input.value = "hi";
+    key(composer.input, "Enter");
+    await tick();
+    expect(send).not.toHaveBeenCalled();
+    expect(composer.input.value).toBe("hi");
+    expect(composer.el.querySelectorAll(".chat-pending-chip")).toHaveLength(1);
+  });
+
+  it("removes one chip with its x, and clears all with Esc", () => {
+    const { composer } = make();
+    composer.addFiles([png(), new File(["x"], "a.txt")]);
+    const chips = () => composer.el.querySelectorAll(".chat-pending-chip");
+    expect(chips()).toHaveLength(2);
+    chips()[0]?.querySelector("button")?.click();
+    expect(chips()).toHaveLength(1);
+    key(composer.input, "Escape");
+    expect(chips()).toHaveLength(0);
+  });
+
+  it("pastes text when the clipboard has text and only an image rendering of it", () => {
+    const { composer } = make();
+    const e = paste(composer.input, [png()], "a\tb");
+    expect(e.defaultPrevented).toBe(false);
+    expect(composer.el.querySelectorAll(".chat-pending-chip")).toHaveLength(0);
+  });
+
+  it("still attaches copied files (not images) even when the clipboard has text", () => {
+    const { composer } = make();
+    const e = paste(composer.input, [new File(["x"], "report.pdf")], "report.pdf");
+    expect(e.defaultPrevented).toBe(true);
+    expect(composer.el.querySelectorAll(".chat-pending-chip")).toHaveLength(1);
   });
 
   it("leaves a plain text paste to the textarea", () => {
-    const { composer, opts } = make();
-    const e = paste(composer.input, []);
-    expect(e.defaultPrevented).toBe(false);
-    expect(opts.pasteFiles).not.toHaveBeenCalled();
+    const { composer } = make();
+    expect(paste(composer.input, [], "hello").defaultPrevented).toBe(false);
   });
 
-  it("says so when there is nowhere to send to", () => {
-    const { composer, opts } = make({ clipTarget: () => undefined });
-    const e = paste(composer.input, [new File(["x"], "a.txt")]);
-    expect(e.defaultPrevented).toBe(true);
-    expect(opts.fail).toHaveBeenCalledTimes(1);
-    expect(opts.pasteFiles).not.toHaveBeenCalled();
+  it("refuses empty and oversize files with a message", () => {
+    const { composer, opts } = make();
+    composer.addFiles([new File([], "empty.txt")]);
+    const big = new File(["x"], "big.bin");
+    Object.defineProperty(big, "size", { value: 26 * 1024 * 1024 });
+    composer.addFiles([big]);
+    expect(opts.fail).toHaveBeenCalledTimes(2);
+    expect(composer.el.querySelectorAll(".chat-pending-chip")).toHaveLength(0);
   });
 });
 

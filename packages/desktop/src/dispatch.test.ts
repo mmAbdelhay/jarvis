@@ -2335,6 +2335,23 @@ describe("dispatch table: collab", () => {
       const table = createDispatchTable(fakeDeps({ peopleFiles: f }));
       await call(table, "files:offer", { conv: "c", path: "/tmp/a" });
       expect(f.offer).toHaveBeenCalledWith({ conv: "c", path: "/tmp/a" });
+      await call(table, "files:offer", { conv: "c", path: "/tmp/a", thread: "m1" });
+      expect(f.offer).toHaveBeenLastCalledWith({ conv: "c", path: "/tmp/a", thread: "m1" });
+      await call(table, "files:offerClip", {
+        conv: "c",
+        kind: "voice",
+        data: "AAAA",
+        thread: "m1",
+      });
+      expect(f.offerClip).toHaveBeenLastCalledWith({
+        conv: "c",
+        kind: "voice",
+        data: "AAAA",
+        thread: "m1",
+      });
+      await expect(
+        call(table, "files:offer", { conv: "c", path: "/tmp/a", thread: "" }),
+      ).rejects.toThrow();
       await call(table, "files:accept", { xfer: "x" });
       expect(f.accept).toHaveBeenCalledWith({ xfer: "x" });
       await call(table, "files:decline", { xfer: "x" });

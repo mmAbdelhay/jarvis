@@ -356,4 +356,57 @@ describe("avatar failures", () => {
     expect(log).toHaveBeenCalledTimes(1);
     expect(log.mock.calls[0]?.[0]).toMatch(/407.*direct retry: Error/);
   });
+
+  it("backs off a failing photo: 10 min, then doubling, capped at an hour", async () => {
+    let now = 0;
+    const fetch = vi.fn<AvatarFetch>(async () => response({ type: "text/html", body: HTML }));
+    const cache = createAvatarCache({
+      fetch,
+      files: files(),
+      dir: "/d",
+      now: () => now,
+    });
+    await cache.get(URL_OK);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    now = 9 * 60_000;
+    await cache.get(URL_OK);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    now = 10 * 60_000 + 1;
+    await cache.get(URL_OK);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    // The second failure waits 20 minutes.
+    now = 10 * 60_000 + 1 + 19 * 60_000;
+    await cache.get(URL_OK);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    now += 2 * 60_000;
+    await cache.get(URL_OK);
+    expect(fetch).toHaveBeenCalledTimes(3);
+  });
+
+  it("serves no photo from the disk that is not an image, and asks the network instead", async () => {
+    const f = files();
+    const html = Buffer.from("<html>blocked</html>").toString("base64");
+    const cache = createAvatarCache({
+      fetch: async () => response(),
+      files: f,
+      dir: "/d",
+    });
+    // Seed every possible file with a block page labelled as a png.
+    f.read.mockResolvedValue(`data:image/png;base64,${html}`);
+    expect(await cache.get(URL_OK)).toBe(PNG_DATA);
+  });
+
+  it("logs the error's message, not just its name", async () => {
+    const log = vi.fn();
+    const cache = createAvatarCache({
+      fetch: async () => {
+        throw new TypeError("net::ERR_PROXY_CONNECTION_FAILED");
+      },
+      files: files(),
+      dir: "/d",
+      log,
+    });
+    await cache.get(URL_OK);
+    expect(log.mock.calls[0]?.[0]).toContain("ERR_PROXY_CONNECTION_FAILED");
+  });
 });

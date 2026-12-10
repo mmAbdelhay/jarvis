@@ -167,7 +167,12 @@ export type FilesService = ChatFileHandler & {
   decline(input: { xfer: string }): Promise<void>;
   list(input?: { conv?: string }): TransferView[];
   /** Writes a recorded clip (WebM, base64) to the clips folder and offers it like a file. */
-  offerClip(input: { conv: string; kind: ClipKind; data: string }): Promise<{ xfers: string[] }>;
+  offerClip(input: {
+    conv: string;
+    kind: ClipKind;
+    data: string;
+    thread?: string;
+  }): Promise<{ xfers: string[] }>;
   /** A phone's staged bytes (its photo, file or voice note) offered like a picked file. A voice
    *  note (`voice`) must be WebM or M4A and is named like a recorded clip so the chat plays it. */
   offerBytes(input: {
@@ -852,7 +857,7 @@ export function createFilesService(deps: FilesDeps): FilesService {
       }
     },
 
-    async offerClip({ conv, kind, data }) {
+    async offerClip({ conv, kind, data, thread }) {
       if (kind !== "voice" && kind !== "video") throw new Error("Unknown clip kind");
       if (typeof data !== "string" || data.length > Math.ceil(CLIP_MAX_BYTES / 3) * 4 + 4) {
         throw new Error("The clip is too long");
@@ -861,7 +866,7 @@ export function createFilesService(deps: FilesDeps): FilesService {
       const bytes = Buffer.from(data, "base64");
       if (bytes.byteLength < 4 || bytes.byteLength > CLIP_MAX_BYTES) throw new Error("Not a clip");
       if (!bytes.subarray(0, 4).equals(WEBM_MAGIC)) throw new Error("Not a WebM clip");
-      return writeAndOffer(conv, clipName(kind, new Date(deps.now())), bytes);
+      return writeAndOffer(conv, clipName(kind, new Date(deps.now())), bytes, thread);
     },
 
     async offerBytes({ conv, name, bytes, voice, thread }) {

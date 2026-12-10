@@ -6,6 +6,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AccessibilityInfo,
   Animated,
+  Image,
   PanResponder,
   Pressable,
   ScrollView,
@@ -52,6 +53,9 @@ export type ComposerProps = {
   clipboardHasImage?(): Promise<boolean>;
   /** Sends the clipboard's image like a picked photo. */
   onPasteImage?(): void;
+  /** The image pasted from the clipboard, waiting for Send (with or without text). */
+  pasted?: PickedFile;
+  onClearPasted?(): void;
   onVoice(file: PickedFile): void;
   onRetryUpload(): void;
   onCancelUpload(): void;
@@ -106,7 +110,8 @@ export function Composer(props: ComposerProps) {
 
   const bytes = new TextEncoder().encode(props.draft).length;
   const empty = props.draft.trim() === "";
-  const canSend = !empty && !props.sending && bytes <= MAX_TEXT_BYTES;
+  const canSend =
+    (!empty || props.pasted !== undefined) && !props.sending && bytes <= MAX_TEXT_BYTES;
 
   // ---- voice note: hold to record, slide toward the start to cancel, release to send ----
   const recorder = useNativeVoiceRecorder();
@@ -317,6 +322,25 @@ export function Composer(props: ComposerProps) {
 
   return (
     <View style={styles.root}>
+      {props.pasted !== undefined && (
+        <View style={styles.upload}>
+          <Image source={{ uri: props.pasted.uri }} style={styles.pastedThumb} accessible={false} />
+          <View style={styles.uploadText}>
+            <Text style={styles.uploadName} numberOfLines={1}>
+              {props.pasted.name}
+            </Text>
+            <Text style={styles.uploadMeta}>{formatBytes(props.pasted.bytes, language)}</Text>
+          </View>
+          <Pressable
+            style={styles.uploadBtn}
+            accessibilityRole="button"
+            accessibilityLabel={t(language, "chat.att.removePasted")}
+            onPress={props.onClearPasted}
+          >
+            <Icon name="close" size={18} color={theme.colors.text} />
+          </Pressable>
+        </View>
+      )}
       {up.phase !== "idle" && (
         <View style={styles.upload} accessibilityLiveRegion="polite">
           {up.phase === "uploading" ? (
@@ -710,6 +734,7 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: theme.colors.hairline,
   },
+  pastedThumb: { width: 44, height: 44, borderRadius: 8, backgroundColor: theme.colors.selected },
   uploadText: { flex: 1, minWidth: 0, gap: 3, minHeight: 44, justifyContent: "center" },
   uploadName: { color: theme.colors.text, fontFamily: theme.font.semibold, fontSize: 13 },
   uploadMeta: { color: theme.colors.textMuted, fontFamily: theme.font.body, fontSize: 12 },

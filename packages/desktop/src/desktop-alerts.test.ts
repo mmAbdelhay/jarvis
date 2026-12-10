@@ -171,8 +171,26 @@ describe("desktop alerts: the rest", () => {
     expect(await test).toEqual({ supported: true, failed: "denied" });
   });
 
-  it("the test reports sent when the system answers neither way in time", async () => {
+  it("the test reports unconfirmed, never sent, when the system answers neither way in time", async () => {
     const { alerts } = setup({ testWaitMs: 5 });
-    expect(await alerts.test()).toEqual({ supported: true });
+    expect(await alerts.test()).toEqual({ supported: true, unconfirmed: true });
+  });
+
+  it("listens before show(), so an answer given at once is seen", async () => {
+    const { alerts } = setup({
+      create: () => {
+        const handlers: Record<string, ((...a: unknown[]) => void)[]> = {};
+        return {
+          show: () => {
+            for (const h of handlers["failed"] ?? []) h({}, "denied");
+          },
+          close: () => undefined,
+          on: (event: string, h: (...a: unknown[]) => void) => {
+            handlers[event] = [...(handlers[event] ?? []), h];
+          },
+        } as never;
+      },
+    });
+    expect(await alerts.test()).toEqual({ supported: true, failed: "denied" });
   });
 });

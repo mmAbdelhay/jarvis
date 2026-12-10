@@ -15,6 +15,11 @@ describe("file handles (files:pick → files:offer)", () => {
     expect(rendererArgs("files:offer", [{ conv: "c", handle: picked.handle }], h, 1)).toEqual([
       { conv: "c", path: "/Users/me/Documents/report.pdf" },
     ]);
+    // A thread rides along.
+    const again = h.remember("/Users/me/a.txt", 1);
+    expect(
+      rendererArgs("files:offer", [{ conv: "c", handle: again.handle, thread: "m1" }], h, 1),
+    ).toEqual([{ conv: "c", path: "/Users/me/a.txt", thread: "m1" }]);
     // Spent.
     expect(() =>
       rendererArgs("files:offer", [{ conv: "c", handle: picked.handle }], h, 1),

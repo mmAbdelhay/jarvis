@@ -1530,7 +1530,11 @@ export type RendererApi = {
    *  for it is skipped while the window has focus. */
   chatViewing(input: { conv: string | null }): Promise<void>;
   /** Desktop-only (main): sends a test notification; false when this system has none. */
-  collabTestNotification(): Promise<{ supported: boolean; failed?: string }>;
+  collabTestNotification(): Promise<{
+    supported: boolean;
+    failed?: string;
+    unconfirmed?: boolean;
+  }>;
   /** Settings → Collaboration: saves collab.giphyKey (null clears it). */
   collabSetGiphyKey(input: { key: string | null }): Promise<{ ok: boolean; configured: boolean }>;
   /** A recorded voice message or video clip (WebM, base64): written by the core to its own
@@ -1539,6 +1543,7 @@ export type RendererApi = {
     conv: string;
     kind: ClipKind;
     data: string;
+    thread?: string;
   }): Promise<{ xfers: string[] }>;
   /** Desktop-only: a pasted or dropped file's bytes (base64, up to 25 MiB) offered like a picked
    *  file; with `thread`, its message lands in that thread. */
@@ -1571,7 +1576,11 @@ export type RendererApi = {
    *  and the file's name, or null when cancelled. */
   filesPick(): Promise<{ handle: string; name: string } | null>;
   /** Offers the picked file (its handle from filesPick) to the conversation's members. */
-  filesOffer(input: { conv: string; handle: string }): Promise<{ xfers: string[] }>;
+  filesOffer(input: {
+    conv: string;
+    handle: string;
+    thread?: string;
+  }): Promise<{ xfers: string[] }>;
   filesAccept(input: { xfer: string }): Promise<void>;
   filesDecline(input: { xfer: string }): Promise<void>;
   filesList(input?: { conv?: string }): Promise<TransferView[]>;

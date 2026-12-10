@@ -350,7 +350,23 @@ export function Conversation(
   }, [conv, store]);
 
   const attach = (kind: UploadKind) => void uploader.start(kind);
-  const pasteImage = () => void uploader.start("photo", clipboardImagePicker);
+  // The clipboard's image waits as a chip in the composer; Send uploads it, then sends the text.
+  const [pasted, setPasted] = useState<PickedFile | undefined>(undefined);
+  const pasteImage = () => {
+    void clipboardImagePicker.pick().then(
+      (file) =>
+        file === undefined ? setNote(t(language, "chat.plus.pasteNone")) : setPasted(file),
+      () => setNote(t(language, "chat.plus.pasteNone")),
+    );
+  };
+  const sendAll = () => {
+    const file = pasted;
+    if (file === undefined) return sendDraft();
+    setPasted(undefined);
+    void uploader.start("photo", file).then(() => {
+      if (draft.trim() !== "") sendDraft();
+    });
+  };
   const sendVoice = (file: PickedFile) => void uploader.start("voice", file);
   const request = () => {
     if (peer !== undefined) {
@@ -809,7 +825,9 @@ export function Conversation(
                 members={members}
                 {...(view.self === undefined ? {} : { self: view.self })}
                 store={store}
-                onSend={() => sendDraft()}
+                onSend={sendAll}
+                {...(pasted === undefined ? {} : { pasted })}
+                onClearPasted={() => setPasted(undefined)}
                 onSchedule={schedule}
                 onTyping={() => store.typing()}
                 onSendGif={sendGif}

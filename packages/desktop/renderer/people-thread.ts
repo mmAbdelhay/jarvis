@@ -120,9 +120,6 @@ const WAVE_DECODE_MAX_BYTES = 2 * 1024 * 1024;
 const VOICE_MAX_SEC = 5 * 60 + 5;
 const VIDEO_MAX_SEC = 2 * 60 + 5;
 
-/** The attach button's limit (collab-files FILE_MAX_BYTES). */
-const PASTE_MAX_BYTES = 25 * 1024 * 1024;
-
 /** A clipboard screenshot arrives as "image.png": it gets a name that sorts by time. */
 export function pastedName(file: File, now = new Date()): string {
   const generic = /^image\.(png|jpe?g|gif|webp)$/i.exec(file.name);
@@ -413,34 +410,41 @@ export function createThread(ctx: Ctx): PeopleThread {
   const sendClip = (kind: ClipKind, blob: Blob, target: ClipTarget): void => {
     const conv = target.conv;
     base64Of(blob)
-      .then((data) => ctx.api.filesOfferClip({ conv, kind, data }))
+      .then((data) =>
+        ctx.api.filesOfferClip({
+          conv,
+          kind,
+          data,
+          ...(target.thread === undefined ? {} : { thread: target.thread }),
+        }),
+      )
       .then(okThenLoad, () => ctx.fail(T().clipNeedsOnline));
   };
 
-  /** A pasted or dropped file goes where the composer it came from points (its thread too),
-   *  through the same limit as the attach button; screenshots get a dated name. */
-  const sendPasted = (files: File[], target: ClipTarget): void => {
-    for (const file of files) {
-      if (file.size > PASTE_MAX_BYTES) {
-        ctx.fail(T().fileTooBig);
-        continue;
+  /** The composer's pending attachments go where it points (its thread too), one after the
+   *  other, the way the attach button sends one; screenshots get a dated name. False when one
+   *  failed: the composer keeps them for another try. */
+  const sendPending = async (files: File[], target: ClipTarget): Promise<boolean> => {
+    try {
+      for (const file of files) {
+        await ctx.api.filesOfferData({
+          conv: target.conv,
+          name: pastedName(file),
+          data: await base64Of(file),
+          ...(target.thread === undefined ? {} : { thread: target.thread }),
+        });
       }
-      base64Of(file)
-        .then((data) =>
-          ctx.api.filesOfferData({
-            conv: target.conv,
-            name: pastedName(file),
-            data,
-            ...(target.thread === undefined ? {} : { thread: target.thread }),
-          }),
-        )
-        .then(okThenLoad, () => ctx.fail(T().failed));
+      await okThenLoad();
+      return true;
+    } catch {
+      ctx.fail(T().failed);
+      return false;
     }
   };
 
   const baseComposer = {
     api: ctx.api,
-    pasteFiles: sendPasted,
+    sendFiles: sendPending,
     mentions: mentionCandidates,
     commands,
     attach: () => sendFile(),
@@ -490,6 +494,7 @@ export function createThread(ctx: Ctx): PeopleThread {
   const threadComposer: Composer = createComposer({
     ...baseComposer,
     thread: true,
+    attach: () => sendFile(openThread),
     clipTarget: (): ClipTarget | undefined => {
       const conv = convId();
       return conv === undefined || openThread === undefined
@@ -535,23 +540,27 @@ export function createThread(ctx: Ctx): PeopleThread {
     if (!droppedFiles(e)) return;
     e.preventDefault();
     const files = [...(e.dataTransfer?.files ?? [])];
-    const conv = convId();
     if (files.length === 0) return;
-    if (conv === undefined) {
-      ctx.fail(T().clipNeedsOnline);
+    if (convId() === undefined) {
+      ctx.fail(T().openConversationFirst);
       return;
     }
-    const inThread = openThread !== undefined && side.contains(e.target as Node);
-    sendPasted(files, { conv, ...(inThread ? { thread: openThread } : {}) });
+    if (openThread !== undefined && side.contains(e.target as Node)) threadComposer.addFiles(files);
+    else composer.addFiles(files);
   });
 
-  function sendFile(): void {
+  function sendFile(thread?: string): void {
     const summary = selectedConv(s);
     if (summary === undefined) return;
     ctx.api
       .filesPick()
       .then(async (picked) => {
-        if (picked) await ctx.api.filesOffer({ conv: summary.id, handle: picked.handle });
+        if (picked)
+          await ctx.api.filesOffer({
+            conv: summary.id,
+            handle: picked.handle,
+            ...(thread === undefined ? {} : { thread }),
+          });
         s.error = undefined;
         await ctx.loadThread();
       })

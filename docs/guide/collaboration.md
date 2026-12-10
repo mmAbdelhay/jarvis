@@ -184,10 +184,14 @@ when you are both online.
   ```` ``` ```` blocks, `[label](https://…)`, `- ` and `1. ` lists, `> `
   quotes), so the Jarvis app on a phone shows it readably as it is.
 - **＋** sends a file (the other person accepts it first).
-  You can also **paste** a screenshot, an image or copied files into the box,
-  or **drag files onto the chat**; they go the same way as **＋** (up to 25 MiB
-  each). In a thread panel, pasting or dropping there posts into that thread.
-  On the phone, **＋ → Paste image** sends the picture on the clipboard.
+  You can also **paste** a screenshot or copied files into the box, or **drag
+  files onto the chat**: they appear as chips (a thumbnail for images, the name
+  and size, and ✕ to remove) and go with your message when you press Enter or
+  Send, or alone when the text is empty. Esc clears them. Up to 25 MiB each. In
+  a thread, the thread's ＋, voice and video clips, and pasted or dropped files all
+  post into that thread. Text copied from a spreadsheet or document pastes as
+  text, not as a picture. On the phone, **＋ → Paste image** adds the clipboard
+  image to the message box the same way.
 - The smiley opens the emoji picker: search, categories and the ones you use
   most. It is built in and never goes online.
 - **GIF** searches GIPHY. It needs your own GIPHY API key: get one at
@@ -238,7 +242,8 @@ shows a notification with **Accept** and **Decline** (macOS; elsewhere a click
 opens the call), bounces the Dock icon or flashes the window, and rings until
 it is answered or stops. A missed call shows one too. **Send a test
 notification** in that card checks that the system lets Jarvis show them: when
-macOS refuses the notification it says so, and you allow Jarvis in System
+macOS refuses the notification it says so (and if macOS gives no answer within
+ten seconds, it says that instead of "sent"), and you allow Jarvis in System
 Settings → Notifications. See "Notifications do not appear on a Mac" in
 [Troubleshooting](./troubleshooting.md).
 
@@ -375,9 +380,9 @@ media is peer-to-peer, the contacts you call learn your IP addresses.
   itself from avatars.githubusercontent.com and keeps a copy under its data
   folder; without one it shows their initials. On a network whose proxy
   blocks the page (a block page instead of the picture), Jarvis retries once
-  on a direct connection, never keeps a block page as a photo, and asks again
-  after ten minutes, when you come back to the window and when the network
-  returns. A photo that cannot load is logged once, with the reason.
+  on a direct connection and never keeps a block page as a photo. A photo that
+  failed is asked for again after ten minutes (the wait doubles on each failure,
+  up to an hour), and the window re-checks when you come back to it. A photo that cannot load is logged once, with the reason.
 - **Phone**: **Collaboration → Calls** lists incoming calls, your active
   contacts and recent history. The phone calls one person at a time, voice
   first; turn the camera on during the call. Leaving the screen or sending the

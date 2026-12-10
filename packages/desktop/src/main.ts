@@ -58,6 +58,7 @@ import { coeditExtensionPath, partylineBundlePath, relayWorkerPath } from "./par
 import { createPowerBlocker } from "./keep-awake.js";
 import { createElectronScreenshots } from "./electron-screenshot.js";
 import {
+  AVATAR_HOSTS,
   avatarTestOrigin,
   avatarUrlForLogin,
   createAvatarCache,
@@ -1040,6 +1041,16 @@ app.whenReady().then(async () => {
     // through a session with no proxy at all (collab-avatar.ts allowlists the host).
     const directSession = session.fromPartition("avatars-direct");
     const directReady = directSession.setProxy({ mode: "direct" });
+    // Nothing but the avatar host may be reached on the no-proxy session, whatever redirects.
+    directSession.webRequest.onBeforeRequest((details, callback) => {
+      let host = "";
+      try {
+        host = new URL(details.url).hostname;
+      } catch {
+        // Not a URL: cancelled below.
+      }
+      callback({ cancel: !AVATAR_HOSTS.includes(host) });
+    });
     const avatars = createAvatarCache({
       fetch: (url, init) => session.defaultSession.fetch(url, init),
       directFetch: async (url, init) => {

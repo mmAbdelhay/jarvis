@@ -54,7 +54,7 @@ const missedAt = new Map<string, number>();
 const inFlight = new Set<string>();
 export const PHOTO_RETRY_MS = 10 * 60_000;
 /** Focus events come in bursts; a miss younger than this is not asked again for one. */
-const PHOTO_FOCUS_GAP_MS = 15_000;
+const PHOTO_FOCUS_GAP_MS = 60_000;
 
 /** Only a data: image is ever put in an <img> (the CSP allows nothing else anyway). */
 function isPhoto(url: unknown): url is string {
@@ -101,7 +101,15 @@ export function putPhoto(art: HTMLElement, photo: string): void {
     img.alt = "";
     img.decoding = "async";
     const own = img;
-    img.addEventListener("error", () => own.remove());
+    img.addEventListener("error", () => {
+      // A photo that will not draw is a miss like any other: it expires and is asked for again.
+      own.remove();
+      const key = art.dataset["login"];
+      if (key !== undefined) {
+        photos.set(key, null);
+        missedAt.set(key, Date.now());
+      }
+    });
     art.insertBefore(img, art.querySelector(":scope > .collab-dot"));
   }
   if (img.src !== photo) img.src = photo;

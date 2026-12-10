@@ -65,8 +65,8 @@ export function rendererArgs(
   if (typeof input !== "object" || input === null || "path" in input) {
     throw new Error("Pick the file again");
   }
-  const { conv, handle } = input as { conv?: unknown; handle?: unknown };
+  const { conv, handle, thread } = input as { conv?: unknown; handle?: unknown; thread?: unknown };
   const path = handles.take(handle, owner);
   if (path === undefined) throw new Error("Pick the file again");
-  return [{ conv, path }];
+  return [{ conv, path, ...(thread === undefined ? {} : { thread }) }];
 }
