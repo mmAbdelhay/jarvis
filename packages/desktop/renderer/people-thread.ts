@@ -56,6 +56,13 @@ import {
   selectedConv,
 } from "./people-shared.js";
 import { followDecision, isAtBottom } from "./chat-scroll.js";
+import {
+  SIDE_DEFAULT_PX,
+  clampSideWidth,
+  loadSideWidth,
+  saveSideWidth,
+  widthFromPointer,
+} from "./chat-side-width.js";
 
 const MAX_SNIPPET_LINES = 200;
 /** Consecutive messages from one sender within this run together (no repeated name). */
@@ -174,6 +181,11 @@ export function createThread(ctx: Ctx): PeopleThread {
   const scheduledHost = el("div", "chat-scheduled");
   const side = el("aside", "chat-side");
   side.hidden = true;
+  const sideHandle = el("div", "chat-side-handle");
+  sideHandle.setAttribute("role", "separator");
+  sideHandle.setAttribute("aria-orientation", "vertical");
+  sideHandle.setAttribute("aria-label", T().resizeThread);
+  sideHandle.tabIndex = 0;
   const sideTop = el("div", "chat-side-h");
   const sideList = el("div", "chat-side-list");
   const floating = el("div", "chat-float");
@@ -1491,8 +1503,9 @@ export function createThread(ctx: Ctx): PeopleThread {
     }
     // The composer stays where it is: re-attaching it would take the focus out of it.
     if (threadComposer.el.parentElement !== side) {
-      side.append(sideTop, sideList, sideTypingLine, threadComposer.el);
+      side.append(sideHandle, sideTop, sideList, sideTypingLine, threadComposer.el);
     }
+    applySideWidth();
     const top = sideTop;
     top.replaceChildren();
     top.append(el("b", undefined, T().thread));
@@ -1958,6 +1971,48 @@ export function createThread(ctx: Ctx): PeopleThread {
     deferMain = false;
     deferSide = false;
   };
+
+  // ---- thread panel width --------------------------------------------------------------------
+
+  let sideWidth = loadSideWidth() ?? SIDE_DEFAULT_PX;
+  const applySideWidth = (width: number = sideWidth): number => {
+    const w = clampSideWidth(width, root.clientWidth);
+    root.style.setProperty("--chat-side-w", `${w}px`);
+    sideHandle.setAttribute("aria-valuenow", String(Math.round(w)));
+    return w;
+  };
+  const dragTo = (clientX: number): void => {
+    const rtl = getComputedStyle(root).direction === "rtl";
+    sideWidth = applySideWidth(widthFromPointer(clientX, root.getBoundingClientRect(), rtl));
+  };
+  sideHandle.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    sideHandle.setPointerCapture?.(e.pointerId);
+    root.classList.add("chat-main--resizing");
+    const move = (ev: PointerEvent): void => dragTo(ev.clientX);
+    const end = (): void => {
+      sideHandle.removeEventListener("pointermove", move);
+      sideHandle.removeEventListener("pointerup", end);
+      sideHandle.removeEventListener("pointercancel", end);
+      root.classList.remove("chat-main--resizing");
+      saveSideWidth(sideWidth);
+    };
+    sideHandle.addEventListener("pointermove", move);
+    sideHandle.addEventListener("pointerup", end);
+    sideHandle.addEventListener("pointercancel", end);
+  });
+  sideHandle.addEventListener("keydown", (e) => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    e.preventDefault();
+    const rtl = getComputedStyle(root).direction === "rtl";
+    // The handle sits on the panel's inline-start edge: moving it toward the start widens it.
+    const grow = (e.key === "ArrowLeft") !== rtl;
+    sideWidth = applySideWidth(sideWidth + (grow ? 24 : -24));
+    saveSideWidth(sideWidth);
+  });
+  window.addEventListener("resize", () => {
+    if (!side.hidden) applySideWidth();
+  });
 
   const render = (): void => {
     const sel = s.selection;

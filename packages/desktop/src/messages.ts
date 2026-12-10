@@ -3097,6 +3097,7 @@ export const MESSAGES = {
       lastReply: (time: string): string => (ar ? `آخر رد ${time}` : `Last reply ${time}`),
       thread: ar ? "سلسلة" : "Thread",
       closeThread: ar ? "إغلاق السلسلة" : "Close thread",
+      resizeThread: ar ? "تغيير عرض السلسلة" : "Resize thread panel",
       replyPlaceholder: ar ? "رد…" : "Reply…",
       newMarker: ar ? "جديد" : "New",
       pinnedCount: (n: number): string => (ar ? `${n} مثبّتة` : `${n} pinned`),

@@ -1321,6 +1321,37 @@ describe("people chat, Slack-style (beta 2)", () => {
     }
   });
 
+  it("resizes the thread panel from its handle, within 320px and 60%, and remembers it", async () => {
+    window.localStorage.removeItem("jarvis.chatSideWidth");
+    const { root } = await open({
+      chatMessages: vi.fn(async () => [
+        msg("p1", { text: "parent", replies: 1, lastReplyAt: NOW + 1, repliers: ["bob"] }),
+        msg("r1", { text: "reply", thread: "p1", at: NOW + 1 }),
+      ]),
+    });
+    (root.querySelector(".chat-thread-sum") as HTMLButtonElement).click();
+    const column = root.querySelector(".chat-main") as HTMLElement;
+    const handle = root.querySelector(".chat-side .chat-side-handle") as HTMLElement;
+    expect(handle).not.toBeNull();
+    Object.defineProperty(column, "clientWidth", { configurable: true, value: 1000 });
+    column.getBoundingClientRect = () => ({ left: 0, right: 1000 }) as DOMRect;
+    const pointer = (type: string, clientX: number) => {
+      const ev = new Event(type, { bubbles: true, cancelable: true });
+      Object.assign(ev, { clientX, pointerId: 1 });
+      handle.dispatchEvent(ev);
+    };
+    pointer("pointerdown", 620);
+    pointer("pointermove", 550);
+    expect(column.style.getPropertyValue("--chat-side-w")).toBe("450px");
+    pointer("pointermove", 100);
+    expect(column.style.getPropertyValue("--chat-side-w")).toBe("600px");
+    pointer("pointermove", 990);
+    expect(column.style.getPropertyValue("--chat-side-w")).toBe("320px");
+    pointer("pointermove", 700);
+    pointer("pointerup", 700);
+    expect(window.localStorage.getItem("jarvis.chatSideWidth")).toBe("320");
+  });
+
   it("scrolls a new message into view only for a reader at the bottom", async () => {
     let list = [msg("m1")];
     const { root, handlers } = await open({ chatMessages: vi.fn(async () => list) });
