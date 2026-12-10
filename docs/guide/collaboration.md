@@ -217,6 +217,16 @@ photo (and, in a group, their name) once per run. Times, "Read" and reactions
 sit under the bubble. Typing `:joy:`, `:+1:`, `:fire:` and other Slack-style
 shortcodes turns them into emoji (a list appears after a colon and two letters).
 
+The conversation follows new messages only while you are at the bottom of it
+(within a few lines). If you have scrolled up to read, nothing moves under you.
+When the People tab was hidden or Jarvis was in the background as a message came
+in, the conversation is at the latest message when you come back.
+
+**Time format** in **Settings → Collaboration → Chat** sets how every chat time
+shows (messages, threads, the calls list and the Inbox): **Automatic (system)**
+follows your computer's locale, or choose **12-hour** or **24-hour**. The phone
+has the same choice in **Settings**, kept on the phone.
+
 ### Notifications
 
 A new message shows a notification with the sender's name and the start of
@@ -228,13 +238,23 @@ allow details.
 
 Notifications are the system's own, so they show while Jarvis is hidden or
 minimised; clicking one opens that conversation. No notification appears for
-the conversation you are looking at. A short sound plays with each new message
-(**Notification sounds** in the same card turns it off). An incoming call
+the conversation you are looking at. A short two-tone chime plays with each new
+message (**Notification sounds** in the same card turns it off, and
+**Notification volume** sets how loud it is, 0 to 100, default 80; calls ring
+on their own). On the phone, **Settings → Notification volume** does the same
+for a message that arrives while the app is open (0 keeps it silent; the
+phone's own volume sets how loud). An incoming call
 shows a notification with **Accept** and **Decline** (macOS; elsewhere a click
 opens the call), bounces the Dock icon or flashes the window, and rings until
 it is answered or stops. A missed call shows one too. **Send a test
 notification** in that card checks that the system lets Jarvis show them (if
 nothing appears, allow Jarvis in System Settings → Notifications).
+
+Unread messages, thread replies included, count in a badge on the **People**
+button and on the online-people faces at the top while People is not the
+active tab, and on the Dock icon (macOS) or the launcher icon (Linux). On the
+phone the People tab's badge adds the unread messages (muted conversations
+left out) to what waits in the Inbox.
 
 Busy: messages notify without sound (and not on your phone); calls still ring.
 Do not disturb: no message notifications or sounds, and calls do not ring
@@ -271,16 +291,23 @@ Hover a message (or tab to it) for **React**, **Reply in thread**, **Edit**
 - **Reactions**: any emoji; yours are highlighted, a click on one toggles it,
   and hovering shows who reacted.
 - **Threads**: replies open in a panel at the side. The message shows "N
-  replies · Last reply HH:MM". Threads work in groups.
+  replies · Last reply HH:MM". Threads work in groups. Drag the panel's left
+  edge to make it wider or narrower (at least 320 px, at most 60% of the
+  window); Jarvis remembers the width. Like the conversation, the panel only
+  follows a new reply while you are at its bottom.
 - **Edit** and **Delete** change the message for everyone; an edited message
   says "(edited)", a deleted one "message deleted". Only the author can edit or
-  delete a message.
+  delete a message. **Edit** opens the same message box you write in, in the
+  message's place, with the formatting bar, emoji and @mentions: ⏎ saves, Esc
+  cancels.
 - **Pins** are per conversation; "N pinned" in the header lists them.
 - **Mark unread** brings back the red "New" line above that message; the
   conversation stays unread until you leave it.
 - The magnifier in the header searches the conversation (the last 200
   messages loaded).
-- "X is typing…" shows under the messages while they type. It is never
+- "X is typing…" shows under the messages while they type. Someone typing a
+  reply in a thread shows under that thread's message box, not in the main
+  conversation (an older Jarvis shows it in the main conversation). It is never
   stored, and nobody sees you typing while you Appear offline (read receipts
   still go out).
 
