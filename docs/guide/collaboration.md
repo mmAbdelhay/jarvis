@@ -264,11 +264,22 @@ ten seconds, it says that instead of "sent"), and you allow Jarvis in System
 Settings → Notifications. See "Notifications do not appear on a Mac" in
 [Troubleshooting](./troubleshooting.md).
 
-Unread messages, thread replies included, count in a badge on the **People**
-button and on the online-people faces at the top while People is not the
-active tab, and on the Dock icon (macOS) or the launcher icon (Linux). On the
-phone the People tab's badge adds the unread messages (muted conversations
-left out) to what waits in the Inbox.
+Unread messages, replies in threads you are in included, count in a badge on
+the **People** button and on the online-people faces at the top while People is
+not the active tab, and on the Dock icon (macOS) or the launcher icon (Linux).
+On the phone the People tab's badge adds the unread messages (muted
+conversations left out) to what waits in the Inbox, and a tablet's side rail
+shows the same number on People.
+
+Threads have their own read mark. Opening a conversation reads its main chat
+only; replies in a thread stay unread (a dot and a count on the thread's
+summary, and a count on the conversation in the **Threads** view) until you
+open that thread, and replying in it reads it. A thread counts as yours when
+you started it, replied in it or were mentioned in it; in a 1:1 every thread is
+yours. Replies in a group thread you are not part of never count as unread and
+do not notify. A reply's notification names the thread, and clicking it opens
+the conversation with the thread panel. While the thread panel is open on a
+thread, its replies do not notify.
 
 Busy: messages notify without sound (and not on your phone); calls still ring.
 Do not disturb: no message notifications or sounds, and calls do not ring
@@ -309,6 +320,26 @@ Hover a message (or tab to it) for **React**, **Reply in thread**, **Edit**
   edge to make it wider or narrower (at least 320 px, at most 60% of the
   window); Jarvis remembers the width. Like the conversation, the panel only
   follows a new reply while you are at its bottom.
+- **Jump to latest**: when you have scrolled up, a pill at the bottom of the
+  conversation (and of the thread panel) says "↓ N new messages" if new ones
+  arrived meanwhile, or "↓ Jump to latest" when none did but you are far from
+  the bottom. Click it, or press End, to glide to the newest message. A failed
+  send does not move the view. The phone's pill reads the same.
+- **Threads view**: **Threads** at the top of the People list (with its unread
+  count) lists every thread you started, replied in or were mentioned in,
+  across all conversations, newest activity first. A card shows who started it,
+  "in" the conversation, the first message, the last reply, the number of
+  replies, the unread count and the time. **All** and **Unread** filter the
+  list, **Mark all read** clears it, and a click opens the conversation with
+  the thread panel. On the phone it is the **Threads** segment next to Chats,
+  Calls and Groups, and opening a thread there reads it.
+- **Chat text size**: the **Aa** button in the chat header sets the chat's zoom
+  (90, 100, 110, 125 or 150%) and **Use the full width**, which lifts the
+  line-length limit on messages. ⌘+, ⌘− and ⌘0 do the same while you are in
+  People, without touching Jarvis's own zoom (Ctrl on Windows and Linux). It
+  scales only the chat, and Jarvis remembers it on this computer. On the phone,
+  Settings → **Chat text size** (Small, Default, Large, Larger) scales the
+  chat's text only.
 - **Edit** and **Delete** change the message for everyone; an edited message
   says "(edited)", a deleted one "message deleted". Only the author can edit or
   delete a message. **Edit** opens the same message box you write in, in the
