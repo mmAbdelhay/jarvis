@@ -9735,3 +9735,52 @@ body:not(.platform-darwin) ::-webkit-scrollbar-thumb:hover { background-color: v
 .thr-last { color: var(--text-muted); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .thr-foot { display: flex; gap: 10px; align-items: center; margin-block-start: 6px; font-size: 12px; color: var(--text-dim); }
 .thr-when { margin-inline-start: auto; }
+.thr-sp { flex: 1; }
+.thr-card.is-done { opacity: 0.75; }
+.thr-top .pr-ref { margin-inline-start: auto; }
+
+/* PR review threads (design/collab/beta2/chat-round.html, screens 2 and 3). */
+.pr-line { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-block-start: 6px; }
+.pr-line--card { margin-block-start: 0; }
+.pr-status, .pr-turn { block-size: 22px; padding: 0 9px; border-radius: 11px; font-size: 11.5px; font-weight: 700; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.pr-status--waiting-review, .pr-status--re-review, .pr-status--draft { background: var(--warn-quiet); color: var(--warn); }
+.pr-status--changes-requested { background: var(--bad-quiet); color: var(--bad); }
+.pr-status--approved { background: var(--good-quiet); color: var(--good); }
+.pr-status--merged { background: var(--ooo-quiet); color: var(--ooo); }
+.pr-status--closed { background: var(--surface-alt); color: var(--text-muted); }
+.pr-turn--me { background: var(--accent); color: var(--ground); }
+.pr-turn--them { background: var(--surface-alt); color: var(--text-muted); }
+.pr-turn--none { background: transparent; color: var(--text-muted); }
+.pr-round { font-size: 11px; color: var(--text-dim); }
+.pr-ref { font-size: 11.5px; color: var(--text-muted); }
+.pr-sp { flex: 1; }
+.pr-marker { display: inline-flex; align-items: center; gap: 6px; margin-block-start: 5px; padding: 4px 9px; border-radius: 8px; font-size: 12px; font-weight: 600; background: var(--surface-alt); color: var(--text-secondary); }
+.pr-marker--changes-requested { background: var(--bad-quiet); color: var(--bad); }
+.pr-marker--approved { background: var(--good-quiet); color: var(--good); }
+.pr-marker--fixed, .pr-marker--track { background: var(--accent-quiet); color: var(--accent-text); }
+.pr-marker--merged { background: var(--ooo-quiet); color: var(--ooo); }
+.pr-offer { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-block-start: 6px; font-size: 12.5px; color: var(--text-muted); }
+.pr-btn { block-size: 28px; padding: 0 11px; border: 0; border-radius: 8px; background: var(--surface-alt); color: var(--text-secondary); font: inherit; font-size: 12px; font-weight: 600; box-shadow: inset 0 0 0 1px var(--border); cursor: pointer; }
+.pr-btn:hover, .pr-btn:focus-visible { background: var(--selected); outline: none; }
+.pr-btn.is-primary { background: var(--accent); color: var(--ground); box-shadow: none; }
+.pr-head-host { flex: none; }
+.pr-head { position: relative; margin: 12px; padding: 12px; border-radius: 12px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--border); }
+.pr-head-r1 { display: flex; align-items: center; gap: 8px; }
+.pr-head-title { font-weight: 700; margin-block: 6px 8px; overflow-wrap: anywhere; }
+.pr-head-meta { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.pr-note { margin-block-start: 8px; font-size: 12px; color: var(--warn); }
+.pr-acts { display: flex; gap: 6px; flex-wrap: wrap; margin-block-start: 10px; }
+.pr-also { display: flex; gap: 6px; align-items: center; margin-block-start: 8px; font-size: 12px; color: var(--text-muted); }
+.pr-menu { position: absolute; inset-inline-end: 12px; z-index: 4; display: flex; flex-direction: column; min-inline-size: 160px; padding: 6px; border-radius: 12px; background: var(--surface-alt); box-shadow: var(--shadow-modal), 0 0 0 1px var(--hairline); }
+.pr-menu[hidden] { display: none; }
+.pr-menu-item { text-align: start; padding: 7px 10px; border-radius: 8px; border: 0; background: none; color: var(--text-secondary); font: inherit; font-size: 13px; cursor: pointer; }
+.pr-menu-item:hover, .pr-menu-item:focus-visible { background: var(--selected); outline: none; }
+.pr-timeline { display: flex; flex-direction: column; margin-block-start: 10px; border-top: 1px solid var(--hairline); padding-block-start: 8px; }
+.pr-ev { display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--text-muted); padding-block: 3px; }
+.pr-ev-when { margin-inline-start: auto; font-size: 10.5px; color: var(--text-faint); }
+.pr-dot { inline-size: 8px; block-size: 8px; border-radius: 50%; flex: none; background: var(--text-faint); }
+.pr-dot--warn { background: var(--warn); }
+.pr-dot--bad { background: var(--bad); }
+.pr-dot--good { background: var(--good); }
+.pr-dot--accent { background: var(--accent); }
+.pr-dot--ooo { background: var(--ooo); }

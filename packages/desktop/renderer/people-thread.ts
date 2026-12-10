@@ -31,6 +31,7 @@ import {
   renderMarkup,
 } from "./chat-markup.js";
 import { REASONS, cleanText, formatSize } from "./collab-text.js";
+import { type PrActions, isTracked, prHeader, prMarkerChip, prOffer, prPill } from "./people-pr.js";
 import { icon } from "./collab-icons.js";
 import { avatar, bdi } from "./collab-ui.js";
 import { contactDisplay, contactLine, renderOooBanner } from "./status-ui.js";
@@ -221,6 +222,8 @@ export function createThread(ctx: Ctx): PeopleThread {
   sideHandle.setAttribute("aria-valuemin", "320");
   const sideTop = el("div", "chat-side-h");
   const sideList = el("div", "chat-side-list");
+  const sidePr = el("div", "pr-head-host");
+  sidePr.hidden = true;
   const floating = el("div", "chat-float");
   /** "↓ N new messages" / "↓ Jump to latest": a zero-height row over the end of a feed. */
   const jumpButton = (): { wrap: HTMLElement; button: HTMLButtonElement } => {
@@ -950,6 +953,26 @@ export function createThread(ctx: Ctx): PeopleThread {
     );
   };
 
+  /** What the PR buttons do for the thread whose first message is `m`. */
+  const prActions = (m: ChatMessageView): PrActions => ({
+    track: (on) => {
+      const conv = convId();
+      if (conv !== undefined) act(ctx.api.chatPrTrack({ conv, root: m.id, on }));
+    },
+    setState: (state, onGithub) => {
+      const conv = convId();
+      if (conv === undefined) return;
+      ctx.api.chatPrSetState({ conv, root: m.id, state, ...(onGithub ? { onGithub } : {}) }).then(
+        (res) => {
+          if (res.github === "failed") ctx.fail(T().prGhFailed(res.error ?? ""));
+          refresh();
+        },
+        () => ctx.fail(T().failed),
+      );
+    },
+    open: openLink,
+  });
+
   const react = (m: ChatMessageView, emoji: string, on: boolean): void => {
     const conv = convId();
     if (conv === undefined) return;
@@ -1055,6 +1078,14 @@ export function createThread(ctx: Ctx): PeopleThread {
         ),
       );
     }
+    if (m.pr !== undefined && (m.pr.mode === "none" || m.pr.mode === "stopped") && !m.deleted) {
+      items.push(
+        item(T().prTrack, () => {
+          closeFloat();
+          prActions(m).track(true);
+        }),
+      );
+    }
     // "Copy link" comes back once jarvis://chat links open the message.
     items.push(
       item(T().copyText, () => {
@@ -1101,7 +1132,7 @@ export function createThread(ctx: Ctx): PeopleThread {
     };
     b(T().react, "☺", (me) => reactPicker(m, me));
     if (!inThread) b(T().replyThread, ICONS.thread(), () => openThreadPanel(m.id));
-    if (m.mine) b(T().edit, ICONS.edit(), () => startEdit(m, inThread));
+    if (m.mine && m.prMarker === undefined) b(T().edit, ICONS.edit(), () => startEdit(m, inThread));
     b(m.pinned ? T().unpin : T().pin, ICONS.pin(), () => {
       const conv = convId();
       if (conv !== undefined) act(ctx.api.chatPin({ conv, id: m.id, on: !m.pinned }));
@@ -1376,6 +1407,7 @@ export function createThread(ctx: Ctx): PeopleThread {
   const content = (m: ChatMessageView, inThread = false): HTMLElement => {
     if (m.deleted) return el("div", `${bubbleClass(m)} chat-deleted`, T().deleted);
     if (editing?.id === m.id && editing.side === inThread) return editing.box;
+    if (m.prMarker !== undefined) return prMarkerChip(m.prMarker.kind);
     const att = parseAttachmentLine(m.text.trim());
     if (att !== undefined) {
       const t = attachments.get(m.id);
@@ -1552,6 +1584,14 @@ export function createThread(ctx: Ctx): PeopleThread {
       col.append(el("div", "chat-reply-note", T().inThread));
     }
     col.append(content(m, o.inThread));
+    // A PR review thread: its status under the first message, an offer to track under a link.
+    if (m.pr !== undefined && !m.deleted && !o.inThread) {
+      if (isTracked(m.pr)) col.append(prPill(m.pr));
+      else {
+        const offer = prOffer(m.pr, m.mine, prActions(m));
+        if (offer !== undefined) col.append(offer);
+      }
+    }
     const chip = agentChip(m);
     if (chip) col.append(chip);
     const r = reactions(m);
@@ -1678,6 +1718,8 @@ export function createThread(ctx: Ctx): PeopleThread {
         threadComposer.clearPending();
       }
       sideTop.replaceChildren();
+      sidePr.replaceChildren();
+      sidePr.hidden = true;
       sideList.replaceChildren();
       lastSideKey = "";
       lastSideCount = 0;
@@ -1689,7 +1731,15 @@ export function createThread(ctx: Ctx): PeopleThread {
     }
     // The composer stays where it is: re-attaching it would take the focus out of it.
     if (threadComposer.el.parentElement !== side) {
-      side.append(sideHandle, sideTop, sideList, sideJump.wrap, sideTypingLine, threadComposer.el);
+      side.append(
+        sideHandle,
+        sideTop,
+        sidePr,
+        sideList,
+        sideJump.wrap,
+        sideTypingLine,
+        threadComposer.el,
+      );
     }
     applySideWidth();
     const top = sideTop;
@@ -1704,6 +1754,21 @@ export function createThread(ctx: Ctx): PeopleThread {
         composer.focus();
       }),
     );
+    const prHost = sidePr;
+    const parentPr = parent.pr;
+    if (parentPr !== undefined && (parentPr.mode === "tracking" || parentPr.mode === "offered")) {
+      prHost.hidden = false;
+      prHost.replaceChildren(
+        prHeader(parentPr, {
+          rootText: parent.text,
+          self: selfLogin(),
+          actions: prActions(parent),
+        }),
+      );
+    } else {
+      prHost.hidden = true;
+      prHost.replaceChildren();
+    }
     const list = sideList;
     const sideKeyNow = `${convId() ?? ""}\n${parent.id}`;
     // The flag the scroll listener keeps: content that grows below a reader at the bottom

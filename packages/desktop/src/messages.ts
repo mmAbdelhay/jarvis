@@ -3148,6 +3148,88 @@ export const MESSAGES = {
       threadsUnread: ar ? "غير مقروءة" : "Unread",
       threadsPr: ar ? "مراجعات PR" : "PR reviews",
       threadsMarkAll: ar ? "تعليم الكل كمقروء" : "Mark all read",
+      threadsWaitMe: ar ? "بانتظاري" : "Waiting on me",
+      threadsWaitThem: ar ? "بانتظارهم" : "Waiting on them",
+      threadsDone: ar ? "منتهية" : "Done",
+      threadsNoPr: ar
+        ? "لا مراجعات PR متتبَّعة. افتح رابط PR في محادثة واختر «تتبع كمراجعة PR»."
+        : "No PR reviews tracked. Open a PR link in a chat and choose Track as PR review.",
+      prStatus: (status: string): string =>
+        (
+          ({
+            "waiting-review": ar ? "بانتظار المراجعة" : "Waiting for review",
+            "changes-requested": ar ? "مطلوب تعديلات" : "Changes requested",
+            "re-review": ar ? "مطلوب إعادة مراجعة" : "Re-review requested",
+            approved: ar ? "تمت الموافقة" : "Approved",
+            merged: ar ? "تم الدمج" : "Merged",
+            closed: ar ? "مغلق" : "Closed",
+            draft: ar ? "مسودة" : "Draft",
+          }) as Record<string, string>
+        )[status] ?? status,
+      prTurn: (turn: string, status: string): string => {
+        if (turn === "me") {
+          const why: Record<string, string> = {
+            "waiting-review": ar ? "مراجعة" : "review",
+            "re-review": ar ? "إعادة مراجعة" : "re-review",
+            "changes-requested": ar ? "تعديل" : "fix",
+            approved: ar ? "دمج" : "merge",
+            draft: ar ? "إنهاء" : "finish",
+          };
+          const w = why[status];
+          return ar
+            ? `دورك${w === undefined ? "" : ` · ${w}`}`
+            : `Your turn${w === undefined ? "" : ` · ${w}`}`;
+        }
+        if (turn === "them") return ar ? "بانتظارهم" : "Waiting on them";
+        return ar ? "منتهية" : "Done";
+      },
+      prRound: (n: number): string => (ar ? `الجولة ${n}` : `Round ${n}`),
+      prTrack: ar ? "تتبع كمراجعة PR" : "Track as PR review",
+      prOffer: (who: string): string =>
+        ar ? `${who} يتتبع هذه المراجعة` : `${who} tracks this PR review`,
+      prOfferTrack: ar ? "تتبع" : "Track",
+      prOfferNotNow: ar ? "ليس الآن" : "Not now",
+      prApprove: ar ? "موافقة" : "Approve",
+      prRequestChanges: ar ? "طلب تعديلات" : "Request changes",
+      prFixed: ar ? "تم التعديل · إعادة مراجعة" : "Fixed · re-review",
+      prOpenGh: ar ? "فتح على GitHub" : "Open on GitHub",
+      prMore: ar ? "المزيد" : "More",
+      prMarkMerged: ar ? "تعليم كمدموج" : "Mark merged",
+      prMarkClosed: ar ? "تعليم كمغلق" : "Mark closed",
+      prStop: ar ? "إيقاف التتبع" : "Stop tracking",
+      prAlsoGh: ar ? "وعلى GitHub أيضًا" : "Also on GitHub",
+      prGhUnavailable: ar
+        ? "حالة GitHub غير متاحة (العلامات فقط)"
+        : "GitHub status unavailable (markers only)",
+      prChecked: (time: string): string => (ar ? `آخر فحص ${time}` : `checked ${time}`),
+      prGhFailed: (why: string): string =>
+        ar
+          ? `تعذّر إرسال المراجعة إلى GitHub: ${why}`
+          : `Could not post the review on GitHub: ${why}`,
+      prMarker: (kind: string): string =>
+        (
+          ({
+            track: ar ? "تتبع مراجعة PR" : "Tracking PR review",
+            "changes-requested": ar ? "طلب تعديلات" : "Requested changes",
+            approved: ar ? "وافق" : "Approved",
+            fixed: ar ? "تم التعديل · جاهز لإعادة المراجعة" : "Fixed · ready for re-review",
+            merged: ar ? "تم الدمج" : "Merged",
+            closed: ar ? "أُغلق" : "Closed",
+          }) as Record<string, string>
+        )[kind] ?? kind,
+      prEvent: (kind: string, by: string, comments?: number): string => {
+        const n = comments === undefined ? "" : ` · ${comments}`;
+        const text: Record<string, string> = {
+          asked: ar ? `${by} طلب مراجعة` : `${by} asked for review`,
+          "changes-requested": ar ? `${by} طلب تعديلات${n}` : `${by} requested changes${n}`,
+          approved: ar ? `${by} وافق` : `${by} approved`,
+          fixed: ar ? `${by} عدّل · إعادة مراجعة` : `${by} fixed · re-review`,
+          pushed: ar ? `${by} دفع تعديلات · إعادة مراجعة` : `${by} pushed fixes · re-review`,
+          merged: ar ? "تم الدمج" : "Merged",
+          closed: ar ? "أُغلق" : "Closed",
+        };
+        return text[kind] ?? kind;
+      },
       threadsEmpty: ar
         ? "لا سلاسل بعد. السلاسل التي تبدأها أو ترد فيها أو يُشار إليك فيها تظهر هنا."
         : "No threads yet. Threads you start, reply in or are mentioned in show up here.",

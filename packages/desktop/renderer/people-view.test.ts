@@ -69,6 +69,9 @@ function build(over: Record<string, unknown> = {}) {
     chatThreads: vi.fn(async () => []),
     chatMarkThreadRead: vi.fn(async () => undefined),
     chatMarkThreadsRead: vi.fn(async () => undefined),
+    chatPrThreads: vi.fn(async () => []),
+    chatPrTrack: vi.fn(async () => undefined),
+    chatPrSetState: vi.fn(async () => ({})),
     chatCreateGroup: vi.fn(async () => ({ conv: "g1" })),
     chatReact: vi.fn(async () => undefined),
     chatEdit: vi.fn(async () => undefined),
@@ -2601,5 +2604,268 @@ describe("people view: jump to latest and chat zoom", () => {
       }),
     );
     expect(column.style.getPropertyValue("--chat-scale")).toBe("1");
+  });
+});
+
+describe("people view: PR review threads", () => {
+  const PR = {
+    repo: "acme/api",
+    number: 412,
+    url: "https://github.com/acme/api/pull/412",
+  };
+  const tracked = (over: Record<string, unknown> = {}) => ({
+    ...PR,
+    mode: "tracking" as const,
+    title: "Fix sync retry",
+    status: "changes-requested" as const,
+    turn: "me" as const,
+    round: 2,
+    author: "bob",
+    github: "ok" as const,
+    checkedAt: NOW,
+    events: [
+      { at: NOW - 3000, kind: "asked", by: "bob" },
+      { at: NOW - 2000, kind: "changes-requested", by: "me", comments: 2 },
+    ],
+    ...over,
+  });
+  const open = async (list: unknown[], over: Record<string, unknown> = {}) => {
+    const built = build({
+      chatList: vi.fn(async () => [conv("d1", ["me", "bob"])]),
+      chatMessages: vi.fn(async () => list),
+      ...over,
+    });
+    await flush();
+    rowFor(built.root, "Bob Test").click();
+    await flush();
+    return built;
+  };
+  const link = "https://github.com/acme/api/pull/412";
+
+  it("offers Track as PR review under my own PR link, and tracking posts through the api", async () => {
+    const { root, api } = await open([
+      msg("m1", { mine: true, from: "me", text: link, pr: { ...PR, mode: "none" } }),
+    ]);
+    byLabel(root, "Track as PR review").click();
+    await flush();
+    expect(api.chatPrTrack).toHaveBeenCalledWith({ conv: "d1", root: "m1", on: true });
+  });
+
+  it("puts Track as PR review in the More menu of someone else's PR link", async () => {
+    const { root, api } = await open([msg("m1", { text: link, pr: { ...PR, mode: "none" } })]);
+    expect(root.querySelector(".pr-offer")).toBeNull();
+    byLabel(root, "More").click();
+    byLabel(root, "Track as PR review").click();
+    await flush();
+    expect(api.chatPrTrack).toHaveBeenCalledWith({ conv: "d1", root: "m1", on: true });
+  });
+
+  it("shows status, turn and round on a tracked thread's first message", async () => {
+    const { root } = await open([
+      msg("m1", { text: link, pr: tracked(), replies: 1, lastReplyAt: NOW, repliers: ["bob"] }),
+    ]);
+    const line = root.querySelector(".pr-line") as HTMLElement;
+    expect(line.textContent).toContain("Changes requested");
+    expect(line.textContent).toContain("Your turn · fix");
+    expect(line.textContent).toContain("Round 2");
+  });
+
+  it("shows an announcement as an offer with Track and Not now", async () => {
+    const { root, api } = await open([
+      msg("m1", { text: link, pr: { ...PR, mode: "offered", offeredBy: "bob" } }),
+    ]);
+    expect(root.querySelector(".pr-offer")?.textContent).toContain("@bob");
+    byLabel(root, "Not now").click();
+    await flush();
+    expect(api.chatPrTrack).toHaveBeenCalledWith({ conv: "d1", root: "m1", on: false });
+  });
+
+  it("renders a marker reply as a chip, not as its text", async () => {
+    const { root } = await open([
+      msg("m1", { text: link, pr: tracked(), replies: 1, lastReplyAt: NOW, repliers: ["bob"] }),
+      msg("r1", {
+        thread: "m1",
+        at: NOW + 1,
+        text: "● Requested changes",
+        prMarker: { kind: "changes-requested" },
+      }),
+    ]);
+    root.querySelector<HTMLElement>(".chat-thread-sum")?.click();
+    await flush();
+    const chip = root.querySelector(".chat-side .pr-marker") as HTMLElement;
+    expect(chip.textContent).toContain("Requested changes");
+    expect(chip.className).toContain("pr-marker--changes-requested");
+  });
+
+  it("shows the PR header in the thread panel and its buttons post markers", async () => {
+    const { root, api } = await open([
+      msg("m1", { text: link, pr: tracked(), replies: 1, lastReplyAt: NOW, repliers: ["bob"] }),
+      msg("r1", { thread: "m1", at: NOW + 1, text: "ok" }),
+    ]);
+    root.querySelector<HTMLElement>(".chat-thread-sum")?.click();
+    await flush();
+    const head = root.querySelector(".chat-side .pr-head") as HTMLElement;
+    expect(head.textContent).toContain("acme/api #412");
+    expect(head.textContent).toContain("Fix sync retry");
+    expect(head.textContent).toContain("bob asked for review".replace("bob", "@bob"));
+    byLabel(head, "Approve").click();
+    await flush();
+    expect(api.chatPrSetState).toHaveBeenLastCalledWith({
+      conv: "d1",
+      root: "m1",
+      state: "approved",
+    });
+    const alsoBox = () =>
+      root.querySelector<HTMLInputElement>(".chat-side .pr-also input") as HTMLInputElement;
+    expect(alsoBox().checked).toBe(false);
+    alsoBox().checked = true;
+    alsoBox().dispatchEvent(new Event("change"));
+    byLabel(root.querySelector(".chat-side .pr-head") as HTMLElement, "Request changes").click();
+    await flush();
+    expect(api.chatPrSetState).toHaveBeenLastCalledWith({
+      conv: "d1",
+      root: "m1",
+      state: "changes-requested",
+      onGithub: true,
+    });
+    // The tick survives the header being drawn again.
+    expect(alsoBox().checked).toBe(true);
+    alsoBox().checked = false;
+    alsoBox().dispatchEvent(new Event("change"));
+  });
+
+  it("gives the author Fixed · re-review instead of Approve", async () => {
+    const { root, api } = await open([
+      msg("m1", {
+        mine: true,
+        from: "me",
+        text: link,
+        pr: tracked({ author: "me", turn: "them" }),
+        replies: 1,
+        lastReplyAt: NOW,
+        repliers: ["bob"],
+      }),
+      msg("r1", { thread: "m1", at: NOW + 1, text: "ok" }),
+    ]);
+    root.querySelector<HTMLElement>(".chat-thread-sum")?.click();
+    await flush();
+    const head = root.querySelector(".chat-side .pr-head") as HTMLElement;
+    expect([...head.querySelectorAll("button")].some((b) => b.textContent === "Approve")).toBe(
+      false,
+    );
+    byLabel(head, "Fixed · re-review").click();
+    await flush();
+    expect(api.chatPrSetState).toHaveBeenLastCalledWith({ conv: "d1", root: "m1", state: "fixed" });
+  });
+
+  it("says GitHub status is unavailable and keeps the buttons", async () => {
+    const { root } = await open([
+      msg("m1", {
+        text: link,
+        pr: tracked({ github: "unavailable" }),
+        replies: 1,
+        lastReplyAt: NOW,
+        repliers: ["bob"],
+      }),
+      msg("r1", { thread: "m1", at: NOW + 1, text: "ok" }),
+    ]);
+    root.querySelector<HTMLElement>(".chat-thread-sum")?.click();
+    await flush();
+    const head = root.querySelector(".chat-side .pr-head") as HTMLElement;
+    expect(head.textContent).toContain("GitHub status unavailable");
+    expect(head.querySelector(".pr-acts")?.textContent).toContain("Approve");
+  });
+
+  it("the ⋯ menu marks merged or stops tracking", async () => {
+    const { root, api } = await open([
+      msg("m1", { text: link, pr: tracked(), replies: 1, lastReplyAt: NOW, repliers: ["bob"] }),
+      msg("r1", { thread: "m1", at: NOW + 1, text: "ok" }),
+    ]);
+    root.querySelector<HTMLElement>(".chat-thread-sum")?.click();
+    await flush();
+    const head = () => root.querySelector(".chat-side .pr-head") as HTMLElement;
+    byLabel(head(), "More").click();
+    byLabel(head(), "Mark merged").click();
+    await flush();
+    expect(api.chatPrSetState).toHaveBeenLastCalledWith({
+      conv: "d1",
+      root: "m1",
+      state: "merged",
+    });
+    byLabel(head(), "More").click();
+    byLabel(head(), "Stop tracking").click();
+    await flush();
+    expect(api.chatPrTrack).toHaveBeenLastCalledWith({ conv: "d1", root: "m1", on: false });
+  });
+});
+
+describe("people view: PR reviews in the Threads view", () => {
+  const thr = (root: string, pr: unknown | undefined, over: Record<string, unknown> = {}) => ({
+    conv: "d1",
+    root,
+    from: "bob",
+    at: NOW - 5000,
+    text: `first ${root}`,
+    mine: false,
+    replies: 2,
+    unread: 0,
+    lastReplyAt: NOW - 1000,
+    last: { from: "bob", at: NOW - 1000, text: "last" },
+    repliers: ["bob"],
+    ...(pr === undefined ? {} : { pr }),
+    ...over,
+  });
+  const base = { repo: "acme/api", url: "u", mode: "tracking" as const, round: 1, events: [] };
+  const list = [
+    thr("a", { ...base, number: 1, title: "Mine to review", status: "waiting-review", turn: "me" }),
+    thr("b", { ...base, number: 2, title: "Theirs", status: "changes-requested", turn: "them" }),
+    thr("c", { ...base, number: 3, title: "Shipped", status: "merged", turn: "none" }),
+    thr("d", undefined),
+  ];
+  const go = async (threads: unknown[]) => {
+    const built = build({ chatThreads: vi.fn(async () => threads) });
+    await flush();
+    built.root.querySelector<HTMLElement>("[data-threads]")?.click();
+    await flush();
+    return built;
+  };
+  const cards = (root: HTMLElement) =>
+    [...root.querySelectorAll<HTMLElement>(".thr-card")].map((c) => c.dataset["root"]);
+  const chip = (root: HTMLElement, id: string) =>
+    root.querySelector<HTMLElement>(`.thr-chip[data-filter="${id}"]`) as HTMLElement;
+
+  it("shows the PR reviews chip with a count only when a thread tracks a PR", async () => {
+    const none = await go([thr("d", undefined)]);
+    expect(none.root.querySelector('.thr-chip[data-filter="pr"]')).toBeNull();
+  });
+
+  it("filters to PR reviews, then by whose turn it is", async () => {
+    const { root } = await go(list);
+    expect(chip(root, "pr").textContent).toContain("3");
+    chip(root, "pr").click();
+    expect(cards(root)).toEqual(["a", "b", "c"]);
+    expect(chip(root, "pr-me").textContent).toContain("1");
+    expect(chip(root, "pr-them").textContent).toContain("1");
+    expect(chip(root, "pr-done").textContent).toContain("1");
+    chip(root, "pr-me").click();
+    expect(cards(root)).toEqual(["a"]);
+    chip(root, "pr-them").click();
+    expect(cards(root)).toEqual(["b"]);
+    chip(root, "pr-done").click();
+    expect(cards(root)).toEqual(["c"]);
+    chip(root, "pr-done").click();
+    expect(cards(root)).toEqual(["a", "b", "c"]);
+  });
+
+  it("draws a PR thread's card with its repo, title, status and turn", async () => {
+    const { root } = await go(list);
+    const a = root.querySelector('.thr-card[data-root="a"]') as HTMLElement;
+    expect(a.textContent).toContain("acme/api #1");
+    expect(a.textContent).toContain("Mine to review");
+    expect(a.textContent).toContain("Waiting for review");
+    expect(a.textContent).toContain("Your turn · review");
+    expect((root.querySelector('.thr-card[data-root="c"]') as HTMLElement).textContent).toContain(
+      "Done",
+    );
   });
 });
