@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { followDecision, isAtBottom } from "./chat-scroll.js";
+import { followDecision, isAtBottom, jumpPill, settleStick } from "./chat-scroll.js";
 
 const base = { keyChanged: false, newItems: true, shown: true, focused: true, wasAtBottom: false };
 
@@ -31,5 +31,34 @@ describe("followDecision", () => {
   });
   it("keeps a hidden reader's place when nothing new arrived", () => {
     expect(followDecision({ ...base, shown: false, newItems: false })).toBe("keep");
+  });
+});
+
+describe("jumpPill", () => {
+  const box = (scrollTop: number) => ({ scrollHeight: 3000, scrollTop, clientHeight: 400 });
+  it("is hidden at the bottom, even with new messages counted", () => {
+    expect(jumpPill(box(2560), 0)).toBeUndefined();
+    expect(jumpPill(box(2560), 3)).toBeUndefined();
+  });
+  it("counts the new messages while the reader is away from the bottom", () => {
+    expect(jumpPill(box(1000), 3)).toEqual({ kind: "new", count: 3 });
+    expect(jumpPill(box(2400), 1)).toEqual({ kind: "new", count: 1 });
+  });
+  it("offers Jump to latest only when far from the bottom and nothing is new", () => {
+    expect(jumpPill(box(2400), 0)).toBeUndefined();
+    expect(jumpPill(box(1000), 0)).toEqual({ kind: "latest" });
+  });
+});
+
+describe("settleStick", () => {
+  const mid = { scrollHeight: 3000, scrollTop: 1500, clientHeight: 400 };
+  const end = { scrollHeight: 3000, scrollTop: 2600, clientHeight: 400 };
+  it("follows the position normally", () => {
+    expect(settleStick(mid, false)).toEqual({ stick: false, holding: false });
+    expect(settleStick(end, false)).toEqual({ stick: true, holding: false });
+  });
+  it("holds the flag until a smooth scroll lands", () => {
+    expect(settleStick(mid, true)).toEqual({ stick: true, holding: true });
+    expect(settleStick(end, true)).toEqual({ stick: true, holding: false });
   });
 });

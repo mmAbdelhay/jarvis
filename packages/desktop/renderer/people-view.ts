@@ -35,6 +35,8 @@ import { hasOpenModal, onModalClosed } from "./collab-modal.js";
 import { type PeopleOutgoing, createOutgoing } from "./people-outgoing.js";
 import { type PeopleShares, createShares } from "./people-share.js";
 import { createThread } from "./people-thread.js";
+import { createThreadsView } from "./people-threads.js";
+import { matchChord, hostPlatform } from "./keys.js";
 import { type PeopleCalls, createCalls } from "./people-calls.js";
 
 export type { PeopleApi, PeopleOpts } from "./people-shared.js";
@@ -46,10 +48,12 @@ export function mountPeopleView(
 ): {
   /** `draft`: put in the composer (a request quoted, to answer it in the chat). */
   openDirect(login: string, draft?: string): void;
-  /** A notification was clicked: that conversation, or that person's 1:1. */
-  open(target: { conv?: string; login?: string }): void;
+  /** A notification was clicked: that conversation, or that person's 1:1, and a thread's panel. */
+  open(target: { conv?: string; login?: string; thread?: string }): void;
   /** The conversation shown now, when the view is in sight. */
   viewing(): string | undefined;
+  /** The thread whose panel is open in that conversation, when it is in sight. */
+  viewingThread(): string | undefined;
 } {
   const s = newState();
   /** Runs after every render (set once mounted: tells main which conversation is in sight). */
@@ -57,7 +61,7 @@ export function mountPeopleView(
   const drafts = new Map<string, string>();
   // Messages count as read only while they can be seen: not behind the Inbox, not in a hidden window.
   const visible = (): boolean =>
-    root.closest("[hidden]") === null && !document.hidden && !hasOpenModal();
+    root.closest("[hidden]") === null && !document.hidden && !hasOpenModal() && !s.threadsOpen;
 
   const presenceCache = createPresenceCache(() => api.collabPresence());
   const applyPresence = (v: Record<string, string>): void => {
@@ -76,6 +80,7 @@ export function mountPeopleView(
   let outgoing!: PeopleOutgoing;
   let list!: ReturnType<typeof createList>;
   let thread!: ReturnType<typeof createThread>;
+  let threads!: ReturnType<typeof createThreadsView>;
   let profile!: ReturnType<typeof createProfile>;
   let calls!: PeopleCalls;
   const shell = el("div", "people-shell");
@@ -99,6 +104,7 @@ export function mountPeopleView(
       // A recording belongs to the conversation it started in: switching drops it.
       if (selKey(next) !== selKey(s.selection)) thread.cancelRecording();
       s.selection = next;
+      s.threadsOpen = false;
       s.error = undefined;
       s.profileError = undefined;
       delete s.holdRead;
@@ -110,6 +116,24 @@ export function mountPeopleView(
       render();
       void ctx.loadThread();
     },
+    openThread(conv, root) {
+      const c = s.convs.find((x) => x.id === conv);
+      if (c === undefined) return;
+      s.pendingThread = { conv, root };
+      if (c.kind === "group") ctx.select({ kind: "group", conv });
+      else {
+        const other = c.members.find((m) => !isSelf(s, m));
+        if (other === undefined) return;
+        ctx.select({ kind: "direct", login: lc(other) });
+      }
+    },
+    showThreads() {
+      s.threadsOpen = true;
+      if (s.tab === "calls") s.tab = "chats";
+      render();
+      void threads.refresh();
+    },
+    viewingChanged: () => afterRender(),
     async loadThread() {
       const gen = ++threadGen;
       const summary = selectedConv(s);
@@ -120,21 +144,33 @@ export function mountPeopleView(
         return;
       }
       try {
+        // An open (or just requested) thread is loaded even when it is older than the window.
+        const want =
+          s.pendingThread?.conv === summary.id ? s.pendingThread.root : thread.openThreadId();
         const [m, t] = await Promise.all([
-          api.chatMessages({ conv: summary.id }),
+          api.chatMessages({ conv: summary.id, ...(want === undefined ? {} : { thread: want }) }),
           api.filesList({ conv: summary.id }),
         ]);
         if (gen !== threadGen) return;
         s.messages = m;
         s.transfers = t;
-        if (summary.unread > 0 && visible() && s.holdRead !== summary.id) {
-          summary.unread = 0;
+        // The main feed is read by being seen; thread replies only by opening their thread.
+        const mainUnread = summary.unread - (summary.threadUnread ?? 0);
+        if (mainUnread > 0 && visible() && s.holdRead !== summary.id) {
+          summary.unread = summary.threadUnread ?? 0;
           await api.chatMarkRead({ conv: summary.id });
         }
       } catch {
         // A stale thread beats a blank one.
       }
-      if (gen === threadGen) render();
+      if (gen === threadGen) {
+        render();
+        const pending = s.pendingThread;
+        if (pending?.conv === summary.id) {
+          delete s.pendingThread;
+          thread.openThread(pending.root);
+        }
+      }
     },
     reloadContacts: () =>
       guard(api.collabContacts(), (v) => {
@@ -161,12 +197,13 @@ export function mountPeopleView(
   outgoing = createOutgoing(ctx);
   list = createList(ctx);
   thread = createThread(ctx);
+  threads = createThreadsView(ctx);
   profile = createProfile(ctx);
   calls = createCalls(ctx);
   list.callsHost.append(calls.left);
   calls.mid.hidden = true;
   calls.right.hidden = true;
-  shell.append(list.el, thread.el, profile.el, calls.mid, calls.right);
+  shell.append(list.el, thread.el, profile.el, calls.mid, calls.right, threads.el);
   root.replaceChildren(shell, empty);
 
   const loadMeta = async (): Promise<void> => {
@@ -270,14 +307,23 @@ export function mountPeopleView(
         ? selectedConv(s) !== undefined
         : contactOf(s, sel.login) !== undefined);
     const onCalls = s.tab === "calls";
+    const onThreads = s.threadsOpen && !onCalls;
     const wasOnCalls = thread.el.hidden;
     shell.classList.toggle("people-shell--calls", onCalls);
-    shell.classList.toggle("people-shell--no-profile", !onCalls && (!s.profileOpen || !has));
+    shell.classList.toggle(
+      "people-shell--no-profile",
+      !onCalls && (onThreads || !s.profileOpen || !has),
+    );
     list.render();
-    thread.el.hidden = onCalls;
+    thread.el.hidden = onCalls || onThreads;
+    threads.el.hidden = !onThreads;
     calls.mid.hidden = !onCalls;
     calls.right.hidden = !onCalls;
-    if (onCalls) {
+    if (onThreads) {
+      profile.el.hidden = true;
+      calls.stop();
+      threads.render();
+    } else if (onCalls) {
       profile.el.hidden = true;
       calls.render();
     } else {
@@ -291,6 +337,7 @@ export function mountPeopleView(
   }
 
   api.onChat((update: ChatUpdate) => {
+    if (s.threadsOpen) void threads.refresh();
     void ctx.refreshConvs().then(() => {
       const open = selectedConv(s);
       if ("list" in update || open === undefined || update.conv === open.id)
@@ -384,14 +431,23 @@ export function mountPeopleView(
   void Promise.all([loadMeta(), loadRooms(), loadProjects()]).then(render);
   // Which conversation is in sight, told to main (a message alert for it is skipped while the
   // window has focus); sent only when it changes.
-  let reportedViewing: string | null | undefined;
+  let reportedViewing: string | undefined;
+  // (The Calls page and the Threads view hide the conversation: none is in sight behind them.)
   const viewingNow = (): string | undefined =>
-    root.closest("[hidden]") === null ? selectedConv(s)?.id : undefined;
+    root.closest("[hidden]") === null && !s.threadsOpen && s.tab !== "calls"
+      ? selectedConv(s)?.id
+      : undefined;
+  const viewingThreadNow = (): string | undefined =>
+    viewingNow() === undefined ? undefined : thread.openThreadId();
   const reportViewing = (): void => {
-    const conv = (s.tab === "calls" ? undefined : viewingNow()) ?? null;
-    if (conv === reportedViewing) return;
-    reportedViewing = conv;
-    api.chatViewing?.({ conv }).catch(() => undefined);
+    const conv = viewingNow() ?? null;
+    const openRoot = viewingThreadNow();
+    const key = `${conv ?? ""}\n${openRoot ?? ""}`;
+    if (key === reportedViewing) return;
+    reportedViewing = key;
+    api
+      .chatViewing?.({ conv, ...(openRoot === undefined ? {} : { thread: openRoot }) })
+      .catch(() => undefined);
   };
   // Back in sight (route shown, window focused again): a scroll to the newest message that
   // could not happen while hidden is done now.
@@ -416,6 +472,24 @@ export function mountPeopleView(
   afterRender = reportViewing;
   reportViewing();
 
+  // Chat zoom: ⌘+ ⌘− ⌘0 (Ctrl+Shift+= - 0 elsewhere) while focus is inside People scale the chat
+  // only. Taken here, so nothing else (the terminal's font zoom, the window) also reacts.
+  root.addEventListener("keydown", (e) => {
+    const action = matchChord(e, hostPlatform());
+    const dir =
+      action === "fontBigger"
+        ? 1
+        : action === "fontSmaller"
+          ? -1
+          : action === "fontReset"
+            ? 0
+            : undefined;
+    if (dir === undefined) return;
+    e.preventDefault();
+    e.stopPropagation();
+    thread.zoomBy(dir);
+  });
+
   // Add person → From GitHub → Message: the direct conversation with that contact.
   return {
     openDirect: (login, draft) => {
@@ -425,6 +499,11 @@ export function mountPeopleView(
     open(target) {
       const conv =
         target.conv === undefined ? undefined : s.convs.find((c) => c.id === target.conv);
+      // A reply's notification opens its thread's panel.
+      if (conv !== undefined && target.thread !== undefined) {
+        ctx.openThread(conv.id, target.thread);
+        return;
+      }
       if (conv?.kind === "group") ctx.select({ kind: "group", conv: conv.id });
       else if (conv !== undefined) {
         const other = conv.members.find((m) => !isSelf(s, m));
@@ -433,5 +512,6 @@ export function mountPeopleView(
         ctx.select({ kind: "direct", login: lc(target.login) });
     },
     viewing: viewingNow,
+    viewingThread: viewingThreadNow,
   };
 }

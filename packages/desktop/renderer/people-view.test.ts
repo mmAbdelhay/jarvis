@@ -66,6 +66,8 @@ function build(over: Record<string, unknown> = {}) {
     chatMessages: vi.fn(async () => [msg("m1")]),
     chatSend: vi.fn(async () => ({ conv: "d1", id: "n" })),
     chatMarkRead: vi.fn(async () => undefined),
+    chatThreads: vi.fn(async () => []),
+    chatMarkThreadRead: vi.fn(async () => undefined),
     chatCreateGroup: vi.fn(async () => ({ conv: "g1" })),
     chatReact: vi.fn(async () => undefined),
     chatEdit: vi.fn(async () => undefined),
@@ -2301,5 +2303,278 @@ describe("People @x-agent in a chat message", () => {
     expect(reply.querySelector(".chat-agent-body strong, .chat-agent-body b")?.textContent).toBe(
       "env",
     );
+  });
+});
+
+describe("people view: per-thread unread and the Threads view", () => {
+  const thr = (root: string, over: Record<string, unknown> = {}) => ({
+    conv: "d1",
+    root,
+    from: "bob",
+    at: NOW - 5000,
+    text: `first message ${root}`,
+    mine: false,
+    replies: 3,
+    unread: 0,
+    lastReplyAt: NOW - 1000,
+    last: { from: "bob", at: NOW - 1000, text: "the last reply" },
+    repliers: ["bob"],
+    ...over,
+  });
+  const pills = (row: HTMLElement) => row.querySelector(".people-unread")?.textContent ?? "";
+  const threadsRow = (root: HTMLElement) =>
+    root.querySelector<HTMLElement>("[data-threads]") as HTMLElement;
+  const listed = [thr("t1", { unread: 2 }), thr("t2", { replies: 1 })];
+
+  it("keeps thread replies off the conversation's pill and puts them on Threads", async () => {
+    const { root } = build({
+      chatList: vi.fn(async () => [conv("d1", ["me", "bob"], { unread: 3, threadUnread: 2 })]),
+    });
+    await flush();
+    expect(pills(rowFor(root, "Bob Test"))).toBe("1");
+    expect(pills(threadsRow(root))).toBe("2");
+  });
+
+  it("opening a conversation whose only unread are thread replies does not mark it read", async () => {
+    const { root, api } = build({
+      chatList: vi.fn(async () => [conv("d1", ["me", "bob"], { unread: 2, threadUnread: 2 })]),
+    });
+    await flush();
+    rowFor(root, "Bob Test").click();
+    await flush();
+    expect(api.chatMarkRead).not.toHaveBeenCalled();
+  });
+
+  it("shows an unread dot and count on a thread's summary, and opening it reads the thread", async () => {
+    const { root, api } = build({
+      chatList: vi.fn(async () => [conv("d1", ["me", "bob"], { unread: 2, threadUnread: 2 })]),
+      chatMessages: vi.fn(async () => [
+        msg("m1", { replies: 2, lastReplyAt: NOW, repliers: ["bob"], threadUnread: 2 }),
+        msg("r1", { thread: "m1", at: NOW + 1, unread: true }),
+        msg("r2", { thread: "m1", at: NOW + 2, unread: true }),
+      ]),
+    });
+    await flush();
+    rowFor(root, "Bob Test").click();
+    await flush();
+    const sum = root.querySelector<HTMLElement>(".chat-thread-sum");
+    expect(sum?.querySelector(".chat-thread-udot")).not.toBeNull();
+    expect(sum?.querySelector(".chat-thread-new")?.textContent).toContain("2 new");
+    expect(api.chatMarkThreadRead).not.toHaveBeenCalled();
+    sum?.click();
+    await flush();
+    expect(api.chatMarkThreadRead).toHaveBeenCalledWith({ conv: "d1", root: "m1" });
+  });
+
+  it("lists my threads, filters them, hides the PR reviews chip, and marks all read", async () => {
+    const { root, api } = build({ chatThreads: vi.fn(async () => listed) });
+    await flush();
+    threadsRow(root).click();
+    await flush();
+    const cards = () => [...root.querySelectorAll<HTMLElement>(".thr-card")];
+    expect(cards().map((c) => c.dataset["root"])).toEqual(["t1", "t2"]);
+    expect(cards()[0]?.textContent).toContain("in Bob Test");
+    expect(cards()[0]?.textContent).toContain("first message t1");
+    expect(cards()[0]?.textContent).toContain("the last reply");
+    expect(cards()[0]?.classList.contains("is-unread")).toBe(true);
+    const chips = [...root.querySelectorAll<HTMLElement>(".thr-chip")];
+    expect(chips.map((c) => c.dataset["filter"])).toEqual(["all", "unread"]);
+    chips[1]?.click();
+    expect(cards().map((c) => c.dataset["root"])).toEqual(["t1"]);
+    byLabel(root, "Mark all read").click();
+    await flush();
+    expect(api.chatMarkThreadRead).toHaveBeenCalledTimes(1);
+    expect(api.chatMarkThreadRead).toHaveBeenCalledWith({ conv: "d1", root: "t1" });
+    // The conversation behind the view is not "in sight": nothing is marked read.
+    expect(api.chatMarkRead).not.toHaveBeenCalled();
+  });
+
+  it("a thread card opens its conversation with the thread's panel, loading an old thread", async () => {
+    const { root, api } = build({
+      chatList: vi.fn(async () => [conv("d1", ["me", "bob"], { unread: 2, threadUnread: 2 })]),
+      chatThreads: vi.fn(async () => listed),
+      chatMessages: vi.fn(async () => [
+        msg("t1", { replies: 1, threadUnread: 2 }),
+        msg("rr", { thread: "t1", at: NOW + 1, unread: true }),
+      ]),
+    });
+    await flush();
+    threadsRow(root).click();
+    await flush();
+    root.querySelector<HTMLElement>('.thr-card[data-root="t1"]')?.click();
+    await flush();
+    await flush();
+    expect(api.chatMessages).toHaveBeenLastCalledWith({ conv: "d1", thread: "t1" });
+    expect(root.querySelector(".chat-side")?.hasAttribute("hidden")).toBe(false);
+    expect(root.querySelector(".people-threads")?.hasAttribute("hidden")).toBe(true);
+    expect(api.chatMarkThreadRead).toHaveBeenCalledWith({ conv: "d1", root: "t1" });
+  });
+
+  it("a notification for a reply opens the thread panel and tells main which thread is in sight", async () => {
+    const built = build({
+      chatMessages: vi.fn(async () => [
+        msg("t1", { replies: 1 }),
+        msg("rr", { thread: "t1", at: NOW + 1 }),
+      ]),
+    });
+    await flush();
+    // mountPeopleView's return value: build() discards it, so mount again for this one.
+    document.body.innerHTML = '<div id="view-people"><div id="people-root"></div></div>';
+    const root = document.getElementById("people-root") as HTMLElement;
+    const view = mountPeopleView(root, built.api as unknown as PeopleApi, built.opts);
+    await flush();
+    view.open({ conv: "d1", thread: "t1" });
+    await flush();
+    await flush();
+    expect(root.querySelector(".chat-side")?.hasAttribute("hidden")).toBe(false);
+    expect(built.api.chatViewing).toHaveBeenLastCalledWith({ conv: "d1", thread: "t1" });
+  });
+});
+
+describe("people view: jump to latest and chat zoom", () => {
+  const open = async (over: Record<string, unknown> = {}) => {
+    const built = build(over);
+    await flush();
+    rowFor(built.root, "Bob Test").click();
+    await flush();
+    return built;
+  };
+  const scrollable = (feed: HTMLElement, state: { top: number; height: number }) => {
+    Object.defineProperty(feed, "scrollHeight", { configurable: true, get: () => state.height });
+    Object.defineProperty(feed, "clientHeight", { configurable: true, value: 400 });
+    Object.defineProperty(feed, "scrollTop", {
+      configurable: true,
+      get: () => state.top,
+      set: (v: number) => {
+        state.top = v;
+      },
+    });
+  };
+  const pill = (root: HTMLElement) =>
+    root.querySelector<HTMLButtonElement>(
+      ".people-main > .chat-jump-wrap > .chat-jump",
+    ) as HTMLButtonElement;
+
+  beforeEach(() => window.localStorage.clear());
+
+  it("shows how many new messages arrived while scrolled up, and End jumps to them", async () => {
+    let list = [msg("m1")];
+    const { root, handlers } = await open({ chatMessages: vi.fn(async () => list) });
+    const feed = root.querySelector(".people-thread") as HTMLElement;
+    const st = { top: 300, height: 3000 };
+    scrollable(feed, st);
+    feed.dispatchEvent(new Event("scroll"));
+    expect(pill(root).hidden).toBe(false);
+    expect(pill(root).textContent).toContain("Jump to latest");
+    list = [
+      ...list,
+      msg("m2", { at: NOW + 1 }),
+      msg("m3", { at: NOW + 2 }),
+      msg("mine", { at: NOW + 3, from: "me", mine: true }),
+    ];
+    handlers.chat?.({ conv: "d1" });
+    await flush();
+    expect(pill(root).textContent).toContain("2 new messages");
+    // End inside a text field is the field's own.
+    const box = root.querySelector(
+      ".people-main > .chat-comp .people-input",
+    ) as HTMLTextAreaElement;
+    const inField = new KeyboardEvent("keydown", { key: "End", bubbles: true, cancelable: true });
+    box.dispatchEvent(inField);
+    expect(inField.defaultPrevented).toBe(false);
+    expect(pill(root).hidden).toBe(false);
+    // Anywhere else in the chat it jumps.
+    const end = new KeyboardEvent("keydown", { key: "End", bubbles: true, cancelable: true });
+    feed.dispatchEvent(end);
+    expect(end.defaultPrevented).toBe(true);
+    expect(st.top).toBe(3000);
+    feed.dispatchEvent(new Event("scroll"));
+    expect(pill(root).hidden).toBe(true);
+  });
+
+  it("holds the follow flag while a smooth scroll is under way", async () => {
+    let list = [msg("m1")];
+    const { root, handlers } = await open({ chatMessages: vi.fn(async () => list) });
+    const feed = root.querySelector(".people-thread") as HTMLElement;
+    const st = { top: 300, height: 3000 };
+    scrollable(feed, st);
+    feed.scrollTo = () => undefined; // the animation: nothing moves until it lands
+    feed.dispatchEvent(new Event("scroll"));
+    pill(root).click();
+    st.top = 1500; // halfway
+    feed.dispatchEvent(new Event("scroll"));
+    list = [...list, msg("m2", { at: NOW + 1 })];
+    handlers.chat?.({ conv: "d1" });
+    await flush();
+    // Still following: the new message did not strand the reader mid-way.
+    expect(st.top).toBe(3000);
+  });
+
+  it("a failed send does not make the feed follow", async () => {
+    const { root } = await open({
+      chatSend: vi.fn(async () => {
+        throw new Error("offline");
+      }),
+    });
+    const feed = root.querySelector(".people-thread") as HTMLElement;
+    const st = { top: 300, height: 3000 };
+    scrollable(feed, st);
+    feed.dispatchEvent(new Event("scroll"));
+    const box = root.querySelector(
+      ".people-main > .chat-comp .people-input",
+    ) as HTMLTextAreaElement;
+    box.value = "nope";
+    box.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+    );
+    await flush();
+    await flush();
+    expect(st.top).toBe(300);
+  });
+
+  it("the Aa button scales only the chat, remembers it, and widens messages on request", async () => {
+    const { root } = await open();
+    const column = root.querySelector(".people-main") as HTMLElement;
+    expect(column.style.getPropertyValue("--chat-scale")).toBe("1");
+    byLabel(root, "Chat zoom").click();
+    const steps = [...root.querySelectorAll<HTMLButtonElement>(".chat-zoom-step")];
+    expect(steps.map((b) => b.textContent)).toEqual(["90%", "100%", "110%", "125%", "150%"]);
+    steps[4]?.click();
+    expect(column.style.getPropertyValue("--chat-scale")).toBe("1.5");
+    expect(steps[4]?.classList.contains("is-on")).toBe(true);
+    expect(document.documentElement.style.getPropertyValue("--chat-scale")).toBe("");
+    root.querySelector<HTMLButtonElement>(".chat-zoom-tog")?.click();
+    expect(column.dataset["wide"]).toBe("on");
+    expect(JSON.parse(window.localStorage.getItem("jarvis.chatZoom") ?? "{}")).toEqual({
+      percent: 150,
+      wide: true,
+    });
+  });
+
+  it("the zoom shortcuts act only inside People and step 100 -> 110 -> 100", async () => {
+    const { root } = await open();
+    const column = root.querySelector(".people-main") as HTMLElement;
+    // No bridge in the test window: the shortcuts are the macOS ones (keys.ts hostPlatform).
+    const mac = true;
+    const chord = (init: KeyboardEventInit): KeyboardEvent =>
+      new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+    const bigger = mac
+      ? chord({ key: "+", metaKey: true, shiftKey: true })
+      : chord({ key: "+", ctrlKey: true, shiftKey: true });
+    const reset = mac
+      ? chord({ key: "0", code: "Digit0", metaKey: true })
+      : chord({ key: ")", code: "Digit0", ctrlKey: true, shiftKey: true });
+    (root.querySelector(".people-thread") as HTMLElement).dispatchEvent(bigger);
+    expect(bigger.defaultPrevented).toBe(true);
+    expect(column.style.getPropertyValue("--chat-scale")).toBe("1.1");
+    (root.querySelector(".people-thread") as HTMLElement).dispatchEvent(reset);
+    expect(column.style.getPropertyValue("--chat-scale")).toBe("1");
+    // Outside the People view nothing happens.
+    document.body.dispatchEvent(
+      chord({
+        ...(mac ? { key: "+", metaKey: true } : { key: "+", ctrlKey: true, shiftKey: true }),
+      }),
+    );
+    expect(column.style.getPropertyValue("--chat-scale")).toBe("1");
   });
 });

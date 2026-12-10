@@ -157,6 +157,8 @@
   /* The measure a dense route is read at. Wider than this and the eye has to
      cross the monitor to get from a label to its field. */
   --measure: 1180px;
+  /* Chat zoom (chat-zoom.ts): 0.9 to 1.5, written on the chat column. */
+  --chat-scale: 1;
 
   /* The Office (office-view.ts): room tints, the cast and the furniture.
      Four tints (floor, left wall, right wall, outline) give each project its
@@ -9674,3 +9676,59 @@ body:not(.platform-darwin) ::-webkit-scrollbar-thumb:hover { background-color: v
 .welcome-overlay .wz-btn--primary:focus-visible {
   outline-offset: 3px;
 }
+
+/* Chat round: chat zoom, the jump pill, per-thread unread and the Threads view
+   (design/collab/beta2/chat-round.html). The zoom scales the feed, the thread panel, the
+   composers and the floating menus only; the header stays put. */
+.chat-main > .chat-feed, .chat-main > .chat-comp, .chat-main > .chat-typing, .chat-main > .chat-scheduled, .chat-main > .people-pop-host, .chat-main > .chat-side, .chat-float-box { zoom: var(--chat-scale); }
+.chat-side { inline-size: calc(var(--chat-side-w, 380px) / var(--chat-scale)); }
+.chat-float-box { max-block-size: calc((100% - 16px) / var(--chat-scale)); }
+.chat-main[data-wide="on"] { --measure: none; }
+.chat-main[data-wide="on"] .chat-col { max-inline-size: 100%; }
+.chat-zoom-btn { inline-size: 32px; block-size: 32px; border-radius: var(--r-control); border: 0; background: var(--surface-alt); color: var(--text-secondary); display: inline-flex; align-items: center; justify-content: center; flex: none; cursor: pointer; font: inherit; font-weight: 800; font-size: 12.5px; }
+.chat-zoom-btn:hover, .chat-zoom-btn:focus-visible { color: var(--text); outline: none; }
+.chat-zoom { inline-size: 250px; padding: 8px; background: var(--surface-alt); border-radius: var(--r-panel); box-shadow: var(--chat-pop-shadow); }
+.chat-zoom-h { margin: 4px 8px 8px; font-size: 12px; color: var(--text-dim); font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
+.chat-zoom-seg { display: flex; gap: 4px; padding: 0 4px 6px; }
+.chat-zoom-step { flex: 1; block-size: 30px; border: 0; border-radius: 8px; background: var(--surface); color: var(--text-secondary); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
+.chat-zoom-step.is-on { background: var(--accent-quiet); color: var(--accent-text); box-shadow: inset 0 0 0 1px var(--accent-dim); }
+.chat-zoom-row { display: flex; align-items: center; gap: 10px; padding: 8px; border-radius: 8px; color: var(--text-secondary); }
+.chat-zoom-sp { flex: 1; }
+.chat-zoom-tog { position: relative; inline-size: 30px; block-size: 18px; border: 0; border-radius: 9px; background: var(--selected); cursor: pointer; flex: none; }
+.chat-zoom-tog::after { content: ""; position: absolute; inset-block-start: 2px; inset-inline-start: 2px; inline-size: 14px; block-size: 14px; border-radius: 50%; background: var(--text); }
+.chat-zoom-tog.is-on { background: var(--accent); }
+.chat-zoom-tog.is-on::after { inset-inline-start: 14px; }
+.chat-zoom-hint { color: var(--text-faint); font-size: 11px; padding: 2px 8px 4px; }
+
+.chat-jump-wrap { position: relative; flex: none; block-size: 0; z-index: 4; }
+.chat-jump { position: absolute; inset-inline: 0; margin-inline: auto; inset-block-end: 12px; inline-size: max-content; display: flex; align-items: center; gap: 8px; padding: 7px 14px 7px 10px; border: 0; border-radius: 18px; background: var(--accent); color: var(--on-accent); font: inherit; font-weight: 700; font-size: 12.5px; cursor: pointer; box-shadow: var(--chat-pop-shadow); }
+.chat-jump[hidden] { display: none; }
+.chat-jump-k { opacity: 0.7; font-weight: 600; font-family: var(--font-mono); font-size: 11px; margin-inline-start: 4px; }
+.chat-feed:focus, .chat-side-list:focus { outline: none; }
+
+.chat-thread-new { display: inline-flex; align-items: center; gap: 5px; color: var(--accent-text); font-size: 11.5px; font-weight: 700; }
+.chat-thread-udot { inline-size: 7px; block-size: 7px; border-radius: 50%; background: var(--accent); }
+
+.people-shell--threads { grid-template-columns: 272px minmax(0, 1fr); }
+.people-threads { min-inline-size: 0; }
+.people-threads[hidden] { display: none; }
+.thr-head { block-size: 60px; flex: none; display: flex; align-items: center; gap: 12px; padding: 0 20px; border-bottom: 1px solid var(--hairline-soft); }
+.thr-heading { font-weight: 800; font-size: 15px; }
+.thr-sp { flex: 1; }
+.thr-mark { border: 0; background: none; color: var(--accent-text); font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; padding: 4px 6px; border-radius: 6px; }
+.thr-mark:disabled { color: var(--text-faint); cursor: default; }
+.thr-chips { display: flex; gap: 6px; padding: 10px 16px; border-bottom: 1px solid var(--hairline-soft); align-items: center; flex-wrap: wrap; flex: none; }
+.thr-chip { block-size: 28px; padding: 0 12px; border: 0; border-radius: 14px; background: var(--surface); color: var(--text-secondary); font: inherit; font-size: 12.5px; font-weight: 600; display: inline-flex; align-items: center; gap: 6px; box-shadow: inset 0 0 0 1px var(--border); cursor: pointer; }
+.thr-chip.is-on { background: var(--accent-quiet); color: var(--accent-text); box-shadow: inset 0 0 0 1px var(--accent-dim); }
+.thr-count { font-size: 11px; opacity: 0.85; }
+.thr-list { flex: 1; min-block-size: 0; overflow-y: auto; padding: 8px 12px; display: flex; flex-direction: column; gap: 6px; }
+.thr-card { display: flex; gap: 12px; padding: 12px; border: 0; border-radius: 12px; background: var(--surface-dim); box-shadow: inset 0 0 0 1px var(--hairline); color: var(--text); font: inherit; text-align: start; cursor: pointer; inline-size: 100%; flex: none; }
+.thr-card:hover, .thr-card:focus-visible { background: var(--selected); outline: none; }
+.thr-card.is-unread { box-shadow: inset 3px 0 0 var(--accent), inset 0 0 0 1px var(--hairline); }
+.thr-body { flex: 1; min-inline-size: 0; display: flex; flex-direction: column; gap: 2px; }
+.thr-top { display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--text-dim); }
+.thr-top b { color: var(--text-secondary); }
+.thr-title { margin-block-start: 2px; font-weight: 700; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.thr-last { color: var(--text-muted); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.thr-foot { display: flex; gap: 10px; align-items: center; margin-block-start: 6px; font-size: 12px; color: var(--text-dim); }
+.thr-when { margin-inline-start: auto; }

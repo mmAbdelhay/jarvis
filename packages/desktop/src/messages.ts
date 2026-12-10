@@ -3127,6 +3127,33 @@ export const MESSAGES = {
       closeThread: ar ? "إغلاق السلسلة" : "Close thread",
       resizeThread: ar ? "تغيير عرض السلسلة" : "Resize thread panel",
       replyPlaceholder: ar ? "رد…" : "Reply…",
+      threadUnreadAria: (n: number): string =>
+        ar ? `${n} ردود غير مقروءة` : `${n} unread ${n === 1 ? "reply" : "replies"}`,
+      threadNew: (n: number): string => (ar ? `${n} جديدة` : `${n} new`),
+      newMessages: (n: number): string =>
+        ar ? `↓ ${n} رسائل جديدة` : `↓ ${n} new ${n === 1 ? "message" : "messages"}`,
+      jumpLatest: ar ? "↓ الانتقال إلى الأحدث" : "↓ Jump to latest",
+      jumpLatestAria: ar ? "الانتقال إلى أحدث رسالة" : "Jump to the latest message",
+      chatZoom: ar ? "حجم المحادثة" : "Chat zoom",
+      chatZoomShort: "Aa",
+      chatZoomPercent: (n: number): string => `${n}%`,
+      chatZoomWide: ar ? "استخدام العرض الكامل" : "Use the full width",
+      chatZoomHint: ar
+        ? "⌘+ / ⌘− / ⌘0 أثناء تركيز المحادثة. يتغير حجم المحادثة فقط."
+        : "⌘+ / ⌘− / ⌘0 while the chat has focus. Only the chat changes size.",
+      threadsTitle: ar ? "السلاسل" : "Threads",
+      threadsHint: ar ? "كل السلاسل التي تشارك فيها" : "Every thread you are in",
+      threadsAll: ar ? "الكل" : "All",
+      threadsUnread: ar ? "غير مقروءة" : "Unread",
+      threadsPr: ar ? "مراجعات PR" : "PR reviews",
+      threadsMarkAll: ar ? "تعليم الكل كمقروء" : "Mark all read",
+      threadsEmpty: ar
+        ? "لا سلاسل بعد. السلاسل التي تبدأها أو ترد فيها أو يُشار إليك فيها تظهر هنا."
+        : "No threads yet. Threads you start, reply in or are mentioned in show up here.",
+      threadsNoUnread: ar ? "لا سلاسل غير مقروءة." : "No unread threads.",
+      threadsIn: (name: string): string => (ar ? `في ${name}` : `in ${name}`),
+      threadsOpen: ar ? "فتح السلسلة" : "Open thread",
+      threadsYou: ar ? "أنت" : "You",
       newMarker: ar ? "جديد" : "New",
       pinnedCount: (n: number): string => (ar ? `${n} مثبّتة` : `${n} pinned`),
       pinnedTitle: ar ? "الرسائل المثبّتة" : "Pinned messages",
@@ -5100,6 +5127,8 @@ export const MESSAGES = {
         return language === "ar" ? "ردّ جارفيس على رسالتك." : "Jarvis replied to your message.";
       case "call":
         return language === "ar" ? "مكالمة واردة." : "Incoming call.";
+      case "chat":
+        return language === "ar" ? "رسالة جديدة." : "New message.";
       case "review-comment":
         return language === "ar"
           ? `تعليق مراجعة جديد على ${prLabel}.`

@@ -33,3 +33,46 @@ export function followDecision(i: FollowInput): "bottom" | "defer" | "keep" {
   if (i.newItems && !i.shown) return "defer";
   return "keep";
 }
+
+/** Past this far from the bottom (or one screen, if taller) "Jump to latest" is offered even
+ *  when nothing new arrived. */
+export const FAR_FROM_BOTTOM_PX = 300;
+
+export type JumpPill = { kind: "new"; count: number } | { kind: "latest" };
+
+/** The floating jump control for a feed: "N new messages" when some arrived while the reader was
+ *  away from the bottom, "Jump to latest" when they are far from it, nothing at the bottom. */
+export function jumpPill(box: ScrollBox, pending: number): JumpPill | undefined {
+  if (isAtBottom(box)) return undefined;
+  if (pending > 0) return { kind: "new", count: pending };
+  const gap = box.scrollHeight - box.scrollTop - box.clientHeight;
+  return gap > Math.max(box.clientHeight, FAR_FROM_BOTTOM_PX) ? { kind: "latest" } : undefined;
+}
+
+/** What a scroll event means for the follow flag. While a smooth scroll to the bottom is under
+ *  way (`holding`) the positions it passes through are not "the reader scrolled up". */
+export function settleStick(
+  box: ScrollBox,
+  holding: boolean,
+): { stick: boolean; holding: boolean } {
+  const at = isAtBottom(box);
+  return holding && !at ? { stick: true, holding: true } : { stick: at, holding: false };
+}
+
+/** True for a field the End key belongs to (text input, textarea, select, editable content). */
+export function isTextTarget(target: EventTarget | null): boolean {
+  const el = target as (Element & { isContentEditable?: boolean }) | null;
+  if (el === null || typeof el.tagName !== "string") return false;
+  if (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) return true;
+  return (
+    el.isContentEditable === true ||
+    el.closest?.("[contenteditable]:not([contenteditable=false])") != null
+  );
+}
+
+/** Scrolls `box` to its end, smoothly where the platform can. */
+export function scrollBoxToEnd(box: HTMLElement, smooth: boolean): void {
+  if (smooth && typeof box.scrollTo === "function") {
+    box.scrollTo({ top: box.scrollHeight, behavior: "smooth" });
+  } else box.scrollTop = box.scrollHeight;
+}

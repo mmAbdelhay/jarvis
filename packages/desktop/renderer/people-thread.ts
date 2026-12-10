@@ -55,7 +55,22 @@ import {
   selKey,
   selectedConv,
 } from "./people-shared.js";
-import { followDecision, isAtBottom } from "./chat-scroll.js";
+import {
+  followDecision,
+  isAtBottom,
+  isTextTarget,
+  jumpPill,
+  scrollBoxToEnd,
+  settleStick,
+} from "./chat-scroll.js";
+import {
+  type ChatZoom,
+  ZOOM_STEPS,
+  floatPlacement,
+  loadChatZoom,
+  saveChatZoom,
+  stepZoom,
+} from "./chat-zoom.js";
 import {
   SIDE_DEFAULT_PX,
   clampSideWidth,
@@ -93,6 +108,12 @@ export type PeopleThread = {
   isAtBottom(): boolean;
   /** Scrolls the main feed and the open thread to their newest message. */
   scrollToLatest(): void;
+  /** The thread whose panel is open now (its first message's id). */
+  openThreadId(): string | undefined;
+  /** Opens a thread's panel; its first message must be in the loaded messages. */
+  openThread(root: string): void;
+  /** Chat zoom, a step up (1), down (-1) or back to 100% (0): ⌘+ ⌘− ⌘0 inside People. */
+  zoomBy(dir: -1 | 0 | 1): void;
 };
 
 /** "Sent" / "Delivered" / "Read": the English words are shared with mobile and the tests. */
@@ -200,6 +221,17 @@ export function createThread(ctx: Ctx): PeopleThread {
   const sideTop = el("div", "chat-side-h");
   const sideList = el("div", "chat-side-list");
   const floating = el("div", "chat-float");
+  /** "↓ N new messages" / "↓ Jump to latest": a zero-height row over the end of a feed. */
+  const jumpButton = (): { wrap: HTMLElement; button: HTMLButtonElement } => {
+    const wrap = el("div", "chat-jump-wrap");
+    const button = el("button", "chat-jump");
+    button.type = "button";
+    button.hidden = true;
+    wrap.append(button);
+    return { wrap, button };
+  };
+  const mainJump = jumpButton();
+  const sideJump = jumpButton();
   // Out of office: a banner at the top of the chat with that person (status-ui.ts).
   const oooBanner = el("div", "status-ooo-banner");
   oooBanner.hidden = true;
@@ -222,6 +254,17 @@ export function createThread(ctx: Ctx): PeopleThread {
   // that could not happen while the chat was out of sight.
   let stick = true;
   let sideStick = true;
+  // A smooth scroll to the bottom is under way: its in-between positions are not "scrolled up".
+  let holdMain = false;
+  let holdSide = false;
+  // Messages from others that arrived while the reader was away from the bottom (jump pill).
+  const pendingMain = new Set<string>();
+  const pendingSide = new Set<string>();
+  let seenMain = new Set<string>();
+  let seenSide = new Set<string>();
+  let markedThread = "";
+  // Chat zoom (chat-zoom.ts): remembered per computer, applied as --chat-scale on the column.
+  let zoom: ChatZoom = loadChatZoom();
   let deferMain = false;
   let deferSide = false;
   let lastSideKey = "";
@@ -421,6 +464,12 @@ export function createThread(ctx: Ctx): PeopleThread {
     }
   };
 
+  /** The feed (or the thread panel) follows its newest message from now on. */
+  const follow = (thread?: string): void => {
+    if (thread === undefined) stick = true;
+    else sideStick = true;
+  };
+
   const sendTo = async (text: string, thread?: string): Promise<boolean> => {
     const t = target();
     if (t === undefined) return false;
@@ -433,11 +482,11 @@ export function createThread(ctx: Ctx): PeopleThread {
       if (agents[0] !== undefined) return sendToAgent(text, agents[0]);
     }
     s.error = undefined;
-    // Your own message is always brought into view, wherever you were reading.
-    if (thread === undefined) stick = true;
-    else sideStick = true;
     try {
       await ctx.api.chatSend({ ...t, text, ...(thread === undefined ? {} : { thread }) });
+      // Your own message is always brought into view, wherever you were reading: once it is
+      // sent (a failed send must not leave the feed following).
+      follow(thread);
       await refresh();
       return true;
     } catch {
@@ -449,8 +498,6 @@ export function createThread(ctx: Ctx): PeopleThread {
   /** The clip goes where it was recorded, whatever is open when it ends. */
   const sendClip = (kind: ClipKind, blob: Blob, target: ClipTarget): void => {
     const conv = target.conv;
-    if (target.thread === undefined) stick = true;
-    else sideStick = true;
     base64Of(blob)
       .then((data) =>
         ctx.api.filesOfferClip({
@@ -460,6 +507,10 @@ export function createThread(ctx: Ctx): PeopleThread {
           ...(target.thread === undefined ? {} : { thread: target.thread }),
         }),
       )
+      .then((offered) => {
+        follow(target.thread);
+        return offered;
+      })
       .then(okThenLoad, () => ctx.fail(T().clipNeedsOnline));
   };
 
@@ -561,6 +612,7 @@ export function createThread(ctx: Ctx): PeopleThread {
     oooBanner,
     searchBar,
     thread,
+    mainJump.wrap,
     typingLine,
     popHost,
     errorSlot,
@@ -605,13 +657,12 @@ export function createThread(ctx: Ctx): PeopleThread {
       .filesPick()
       .then(async (picked) => {
         if (picked) {
-          if (thread === undefined) stick = true;
-          else sideStick = true;
           await ctx.api.filesOffer({
             conv: summary.id,
             handle: picked.handle,
             ...(thread === undefined ? {} : { thread }),
           });
+          follow(thread);
         }
         s.error = undefined;
         await ctx.loadThread();
@@ -850,19 +901,18 @@ export function createThread(ctx: Ctx): PeopleThread {
     node.classList.add("chat-float-box");
     floating.replaceChildren(node);
     // Above the anchor when it fits, else below it; always inside the view, on the anchor's
-    // inline-end edge (physical left/right, so RTL lines up too).
-    const r = anchor.getBoundingClientRect();
-    const host = root.getBoundingClientRect();
-    const h = node.offsetHeight;
-    const above = r.top - host.top - 6 - h;
-    const below = r.bottom - host.top + 6;
-    const top = above >= 8 ? above : Math.max(8, Math.min(below, host.height - h - 8));
-    node.style.top = `${Math.round(top)}px`;
-    if (getComputedStyle(root).direction === "rtl") {
-      node.style.left = `${Math.max(8, Math.round(r.left - host.left))}px`;
-    } else {
-      node.style.right = `${Math.max(8, Math.round(host.right - r.right))}px`;
-    }
+    // inline-end edge (physical left/right, so RTL lines up too). The float layer is not zoomed
+    // but the node is (chat zoom), so the offsets are written in the node's own pixels.
+    const place = floatPlacement({
+      anchor: anchor.getBoundingClientRect(),
+      host: root.getBoundingClientRect(),
+      nodeHeight: node.getBoundingClientRect().height,
+      scale: zoom.percent / 100,
+      rtl: getComputedStyle(root).direction === "rtl",
+    });
+    node.style.top = `${place.top}px`;
+    if (place.left !== undefined) node.style.left = `${place.left}px`;
+    if (place.right !== undefined) node.style.right = `${place.right}px`;
     const onDown = (e: MouseEvent): void => {
       if (!node.contains(e.target as Node) && e.target !== anchor) closeFloat();
     };
@@ -1439,11 +1489,15 @@ export function createThread(ctx: Ctx): PeopleThread {
     b.type = "button";
     const minis = el("span", "chat-thread-avs");
     for (const l of (m.repliers ?? []).slice(0, 3)) minis.append(avatar(l, { size: "sm" }));
-    b.append(
-      minis,
-      el("span", undefined, T().replies(m.replies)),
-      el("span", "chat-thread-last", T().lastReply(clock(m.lastReplyAt ?? m.at))),
-    );
+    b.append(minis, el("span", undefined, T().replies(m.replies)));
+    const unread = m.threadUnread ?? 0;
+    if (unread > 0) {
+      const mark = el("span", "chat-thread-new");
+      mark.setAttribute("aria-label", T().threadUnreadAria(unread));
+      mark.append(el("span", "chat-thread-udot"), el("span", "mono", T().threadNew(unread)));
+      b.append(mark);
+    }
+    b.append(el("span", "chat-thread-last", T().lastReply(clock(m.lastReplyAt ?? m.at))));
     b.addEventListener("click", () => openThreadPanel(m.id));
     return b;
   };
@@ -1579,6 +1633,22 @@ export function createThread(ctx: Ctx): PeopleThread {
     threadComposer.focus();
   }
 
+  /** Opening a thread reads it: the conversation's own read mark leaves its replies alone. */
+  function markOpenThreadRead(): void {
+    const conv = convId();
+    const root = openThread;
+    if (conv === undefined || root === undefined || !shown()) return;
+    const m = s.messages.find((x) => x.id === root);
+    const n = m?.threadUnread ?? 0;
+    if (n <= 0) return;
+    const key = `${conv}\n${root}\n${n}`;
+    if (key === markedThread) return;
+    markedThread = key;
+    ctx.api.chatMarkThreadRead({ conv, root }).catch(() => {
+      markedThread = "";
+    });
+  }
+
   function renderSide(): void {
     const parent =
       openThread === undefined ? undefined : s.messages.find((m) => m.id === openThread);
@@ -1594,11 +1664,15 @@ export function createThread(ctx: Ctx): PeopleThread {
       sideList.replaceChildren();
       lastSideKey = "";
       lastSideCount = 0;
+      pendingSide.clear();
+      seenSide = new Set();
+      sideJump.button.hidden = true;
+      ctx.viewingChanged();
       return;
     }
     // The composer stays where it is: re-attaching it would take the focus out of it.
     if (threadComposer.el.parentElement !== side) {
-      side.append(sideHandle, sideTop, sideList, sideTypingLine, threadComposer.el);
+      side.append(sideHandle, sideTop, sideList, sideJump.wrap, sideTypingLine, threadComposer.el);
     }
     applySideWidth();
     const top = sideTop;
@@ -1666,9 +1740,14 @@ export function createThread(ctx: Ctx): PeopleThread {
       list.scrollTop = prevTop;
       if (how === "defer") deferSide = true;
     }
+    trackPending(pendingSide, seenSide, replies, sideKeyNow !== lastSideKey || wasAtBottomSide);
+    seenSide = new Set(replies.map((m) => m.id));
     lastSideKey = sideKeyNow;
     lastSideCount = replyCount;
     renderTyping();
+    paintJump(sideJump.button, sideList, pendingSide, false);
+    markOpenThreadRead();
+    ctx.viewingChanged();
   }
 
   // ---- header --------------------------------------------------------------------------------
@@ -1753,6 +1832,67 @@ export function createThread(ctx: Ctx): PeopleThread {
     return b;
   };
 
+  // ---- chat zoom (Aa) ------------------------------------------------------------------------
+
+  let zoomSync: (() => void) | undefined;
+  const applyZoom = (): void => {
+    root.style.setProperty("--chat-scale", String(zoom.percent / 100));
+    root.dataset["wide"] = zoom.wide ? "on" : "off";
+    if (!side.hidden) applySideWidth();
+    zoomSync?.();
+  };
+  const setZoom = (next: ChatZoom): void => {
+    zoom = next;
+    saveChatZoom(next);
+    applyZoom();
+  };
+  const zoomPopover = (): HTMLElement => {
+    const box = el("div", "chat-zoom");
+    box.append(el("h4", "chat-zoom-h", T().chatZoom));
+    const seg = el("div", "chat-zoom-seg");
+    const steps = ZOOM_STEPS.map((p) => {
+      const b = el("button", "chat-zoom-step", T().chatZoomPercent(p));
+      b.type = "button";
+      b.addEventListener("click", () => setZoom({ ...zoom, percent: p }));
+      return [p, b] as const;
+    });
+    seg.append(...steps.map(([, b]) => b));
+    const row = el("div", "chat-zoom-row");
+    const tog = el("button", "chat-zoom-tog");
+    tog.type = "button";
+    tog.setAttribute("role", "switch");
+    tog.setAttribute("aria-label", T().chatZoomWide);
+    tog.addEventListener("click", () => setZoom({ ...zoom, wide: !zoom.wide }));
+    row.append(el("span", undefined, T().chatZoomWide), el("span", "chat-zoom-sp"), tog);
+    box.append(seg, row, el("div", "chat-zoom-hint", T().chatZoomHint));
+    zoomSync = () => {
+      for (const [p, b] of steps) {
+        b.classList.toggle("is-on", p === zoom.percent);
+        b.setAttribute("aria-pressed", String(p === zoom.percent));
+      }
+      tog.classList.toggle("is-on", zoom.wide);
+      tog.setAttribute("aria-checked", String(zoom.wide));
+    };
+    zoomSync();
+    return box;
+  };
+  const zoomButton = (): HTMLButtonElement => {
+    const b = el("button", "chat-zoom-btn", T().chatZoomShort);
+    b.type = "button";
+    b.setAttribute("aria-label", T().chatZoom);
+    b.setAttribute("aria-haspopup", "dialog");
+    b.title = T().chatZoom;
+    b.addEventListener("click", () => {
+      const node = zoomPopover();
+      openFloat(b, node, () => node.querySelector<HTMLButtonElement>(".is-on")?.focus());
+      floatClose = ((prev) => () => {
+        prev?.();
+        zoomSync = undefined;
+      })(floatClose);
+    });
+    return b;
+  };
+
   const renderHead = (): void => {
     head.replaceChildren();
     oooBanner.hidden = true;
@@ -1829,6 +1969,7 @@ export function createThread(ctx: Ctx): PeopleThread {
         callBtn(T().groupVideoCall, "video", anyOn, T().groupOffline, () => call(others, "video")),
       );
     }
+    head.append(zoomButton());
     const toggle = iconBtn(s.profileOpen ? T().hideProfile : T().showProfile, "panel", () => {
       s.profileOpen = !s.profileOpen;
       ctx.render();
@@ -1932,15 +2073,18 @@ export function createThread(ctx: Ctx): PeopleThread {
     const key = selKey(sel);
     const summary = selectedConv(s);
     const members = summary?.members.length ?? 2;
-    // The unread line: where this conversation's unread messages began when it was opened.
-    if (marker.key !== key && s.messages.length > 0) {
-      marker = { key, id: s.messages.find((m) => m.unread && !m.mine)?.id };
-    }
     const ids = new Set(s.messages.map((m) => m.id));
     const q = searchQuery;
+    // A reply lives in its thread panel (unless its first message is not loaded).
+    const isReplyShown = (m: ChatMessageView): boolean =>
+      m.thread !== undefined && ids.has(m.thread);
+    // The unread line: where this conversation's unread messages began when it was opened.
+    if (marker.key !== key && s.messages.length > 0) {
+      marker = { key, id: s.messages.find((m) => m.unread && !m.mine && !isReplyShown(m))?.id };
+    }
     const visibleMsgs = s.messages.filter((m) => {
       // Replies live in their thread panel, unless their first message is not loaded.
-      if (m.thread !== undefined && ids.has(m.thread) && q === "") return false;
+      if (isReplyShown(m) && q === "") return false;
       if (q !== "") return !m.deleted && plainText(m.text).toLowerCase().includes(q);
       return true;
     });
@@ -2034,6 +2178,14 @@ export function createThread(ctx: Ctx): PeopleThread {
       thread.scrollTop = prevTop;
       if (how === "defer") deferMain = true;
     }
+    trackPending(
+      pendingMain,
+      seenMain,
+      items.flatMap((it) => (it.kind === "msg" ? [it.m] : [])),
+      key !== lastKey || wasAtBottom,
+    );
+    seenMain = new Set(items.flatMap((it) => (it.kind === "msg" ? [it.m.id] : [])));
+    paintJump(mainJump.button, thread, pendingMain, true);
     if (key !== lastKey) {
       openThread = undefined;
       composer.cancelRecording();
@@ -2050,11 +2202,99 @@ export function createThread(ctx: Ctx): PeopleThread {
     lastCount = count;
   };
 
+  /** Messages from others that came in while the reader was away from the bottom. A reader at
+   *  the bottom (or a different conversation) is followed instead: nothing is pending. */
+  const trackPending = (
+    pending: Set<string>,
+    seen: ReadonlySet<string>,
+    msgs: readonly ChatMessageView[],
+    followed: boolean,
+  ): void => {
+    if (followed) {
+      pending.clear();
+      return;
+    }
+    for (const m of msgs) if (!m.mine && !m.deleted && !seen.has(m.id)) pending.add(m.id);
+  };
+
+  /** The pill over a feed: "↓ N new messages" or "↓ Jump to latest", hidden at the bottom. */
+  const paintJump = (
+    button: HTMLButtonElement,
+    box: HTMLElement,
+    pending: Set<string>,
+    withKey: boolean,
+  ): void => {
+    const pill = shown() ? jumpPill(box, pending.size) : undefined;
+    button.hidden = pill === undefined;
+    if (pill === undefined) return;
+    const label = pill.kind === "new" ? T().newMessages(pill.count) : T().jumpLatest;
+    button.setAttribute("aria-label", pill.kind === "new" ? label : T().jumpLatestAria);
+    button.replaceChildren(label, ...(withKey ? [el("span", "chat-jump-k", "End")] : []));
+  };
+
+  const jumpEnd = (side: boolean): void => {
+    const box = side ? sideList : thread;
+    (side ? pendingSide : pendingMain).clear();
+    if (side) {
+      sideStick = true;
+      deferSide = false;
+      holdSide = true;
+    } else {
+      stick = true;
+      deferMain = false;
+      holdMain = true;
+    }
+    scrollBoxToEnd(box, true);
+    paintJump(
+      side ? sideJump.button : mainJump.button,
+      box,
+      side ? pendingSide : pendingMain,
+      !side,
+    );
+    // If the browser never reports the end (no animation), do not hold the flag forever.
+    setTimeout(() => {
+      if (side) holdSide = false;
+      else holdMain = false;
+      const at = isAtBottom(box);
+      if (side) sideStick = at;
+      else stick = at;
+      paintJump(
+        side ? sideJump.button : mainJump.button,
+        box,
+        side ? pendingSide : pendingMain,
+        !side,
+      );
+    }, 900);
+  };
+  mainJump.button.addEventListener("click", () => jumpEnd(false));
+  sideJump.button.addEventListener("click", () => jumpEnd(true));
+  // End jumps to the latest message unless it belongs to a text field.
+  root.addEventListener("keydown", (e) => {
+    if (e.key !== "End" || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+    if (e.defaultPrevented || isTextTarget(e.target)) return;
+    const inSide = side.contains(e.target as Node);
+    e.preventDefault();
+    jumpEnd(inSide);
+  });
+  // A click on the feed gives it the keyboard, so End reaches it.
+  thread.tabIndex = -1;
+  sideList.tabIndex = -1;
+
   thread.addEventListener("scroll", () => {
-    if (shown()) stick = isAtBottom(thread);
+    if (!shown()) return;
+    const r = settleStick(thread, holdMain);
+    stick = r.stick;
+    holdMain = r.holding;
+    if (stick) pendingMain.clear();
+    paintJump(mainJump.button, thread, pendingMain, true);
   });
   sideList.addEventListener("scroll", () => {
-    if (shown()) sideStick = isAtBottom(sideList);
+    if (!shown()) return;
+    const r = settleStick(sideList, holdSide);
+    sideStick = r.stick;
+    holdSide = r.holding;
+    if (sideStick) pendingSide.clear();
+    paintJump(sideJump.button, sideList, pendingSide, false);
   });
 
   // Late growth (media metadata, a file card replacing its placeholder) keeps a reader who is
@@ -2074,13 +2314,25 @@ export function createThread(ctx: Ctx): PeopleThread {
     sideStick = true;
     deferMain = false;
     deferSide = false;
+    pendingMain.clear();
+    pendingSide.clear();
+    paintJump(mainJump.button, thread, pendingMain, true);
+    paintJump(sideJump.button, sideList, pendingSide, false);
   };
   const onShown = (): void => {
     if (!shown()) return;
-    if (deferMain || stick) thread.scrollTop = thread.scrollHeight;
-    if (deferSide || sideStick) sideList.scrollTop = sideList.scrollHeight;
+    if (deferMain || stick) {
+      thread.scrollTop = thread.scrollHeight;
+      pendingMain.clear();
+    }
+    if (deferSide || sideStick) {
+      sideList.scrollTop = sideList.scrollHeight;
+      pendingSide.clear();
+    }
     deferMain = false;
     deferSide = false;
+    paintJump(mainJump.button, thread, pendingMain, true);
+    paintJump(sideJump.button, sideList, pendingSide, false);
   };
 
   // ---- thread panel width --------------------------------------------------------------------
@@ -2128,6 +2380,8 @@ export function createThread(ctx: Ctx): PeopleThread {
   window.addEventListener("resize", () => {
     if (!side.hidden) applySideWidth();
   });
+
+  applyZoom();
 
   const render = (): void => {
     const sel = s.selection;
@@ -2199,5 +2453,10 @@ export function createThread(ctx: Ctx): PeopleThread {
     onShown,
     isAtBottom: () => (shown() ? isAtBottom(thread) : stick),
     scrollToLatest,
+    openThreadId: () => openThread,
+    openThread: (id) => {
+      if (s.messages.some((m) => m.id === id)) openThreadPanel(id);
+    },
+    zoomBy: (dir) => setZoom({ ...zoom, percent: stepZoom(zoom.percent, dir) }),
   };
 }

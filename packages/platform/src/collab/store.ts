@@ -1345,9 +1345,9 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
       }
     },
     markUnreadFrom(conv, id) {
-      const m = db.prepare("SELECT seq, thread FROM messages WHERE conv = ? AND id = ?").get(conv, id) as
-        | { seq: number; thread: string | null }
-        | undefined;
+      const m = db
+        .prepare("SELECT seq, thread FROM messages WHERE conv = ? AND id = ?")
+        .get(conv, id) as { seq: number; thread: string | null } | undefined;
       if (m === undefined) return;
       const rootKept =
         m.thread !== null &&

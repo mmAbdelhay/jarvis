@@ -806,7 +806,13 @@ function wireNav(): void {
     window.jarvis.onCollabAlert?.((alert) => {
       if (alert.kind !== "message" || !alert.sound) return;
       // Already looking at that conversation in a focused window: no sound.
-      if (document.hasFocus() && alert.conv !== undefined && people?.viewing() === alert.conv)
+      // (A reply is only seen with its own thread panel open.)
+      if (
+        document.hasFocus() &&
+        alert.conv !== undefined &&
+        people?.viewing() === alert.conv &&
+        (alert.thread === undefined || people.viewingThread() === alert.thread)
+      )
         return;
       chatSound.message();
     });

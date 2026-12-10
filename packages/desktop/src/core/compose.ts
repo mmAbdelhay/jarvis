@@ -59,12 +59,7 @@ import { type ChatService, createChatService } from "./collab-chat.js";
 import { createFilesService, type FilesService } from "./collab-files.js";
 import { createGiphy, validGiphyKey } from "./giphy.js";
 import { type ChatNotifyKind, chatNotification } from "./chat-notify.js";
-import {
-  alertPolicy,
-  type CollabAlert,
-  createOnlineWatch,
-  pushKindOf,
-} from "./collab-alerts.js";
+import { alertPolicy, type CollabAlert, createOnlineWatch, pushKindOf } from "./collab-alerts.js";
 import { createCollabService, randomInviteNonce } from "./collab-service.js";
 import { createDiscovery, type Discovery } from "./collab-discovery.js";
 import {
