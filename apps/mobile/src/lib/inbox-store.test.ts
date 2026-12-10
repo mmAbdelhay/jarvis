@@ -124,6 +124,37 @@ describe("inboxStoreFor", () => {
     off();
   });
 
+  it("adds unread Activity to the badge, follows its push and reads lines", async () => {
+    const { client, socket } = createEnv();
+    const store = inboxStoreFor(client);
+    const off = store.subscribe(() => {});
+    await answer(socket, "collab:activity", {
+      entries: [
+        { id: "a", at: 5, kind: "mention", title: "Omar mentioned you", body: "hi", read: false },
+        { id: "b", at: 4, kind: "call", title: "Missed call", read: true },
+        { id: "bad" },
+      ],
+      unread: 1,
+    });
+    expect(store.get().activity.map((e) => e.id)).toEqual(["a", "b"]);
+    expect(store.get().activityUnread).toBe(1);
+    expect(store.get().waiting).toBe(0);
+    expect(store.get().count).toBe(1);
+    await push(socket, "collab:activityUpdate", { unread: 4 });
+    expect(store.get().count).toBe(4);
+    expect(reqs(socket, "collab:activity")).toHaveLength(2);
+    const done = store.readActivity("a");
+    await answer(socket, "collab:activityRead", { unread: 3 });
+    expect(await done).toBe(true);
+    expect(store.get().activity[0]?.read).toBe(true);
+    expect(store.get().activityUnread).toBe(0);
+    const all = store.readAllActivity();
+    await answer(socket, "collab:activityRead", { unread: 0 }, 1);
+    expect(await all).toBe(true);
+    expect(store.get().count).toBe(0);
+    off();
+  });
+
   it("an invitation drops out of the count when it expires", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {

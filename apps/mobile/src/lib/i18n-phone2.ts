@@ -130,6 +130,29 @@ export const PHONE2_STRINGS = {
   "people.callBack": { en: "Call {name}", ar: "اتصل بـ {name}" },
   "people.videoBack": { en: "Video call {name}", ar: "مكالمة فيديو مع {name}" },
 
+  // ---- Inbox: the Activity list (what notified you, 30 days) ----
+  "inbox.seg.requests": { en: "Requests", ar: "الطلبات" },
+  "inbox.seg.activity": { en: "Activity", ar: "النشاط" },
+  "activity.filters": { en: "Activity filters", ar: "تصنيفات النشاط" },
+  "activity.all": { en: "All", ar: "الكل" },
+  "activity.unread": { en: "Unread", ar: "غير مقروءة" },
+  "activity.mention": { en: "Mentions", ar: "الإشارات" },
+  "activity.thread": { en: "Threads", ar: "السلاسل" },
+  "activity.pr": { en: "PRs", ar: "PR" },
+  "activity.call": { en: "Calls", ar: "المكالمات" },
+  "activity.markAll": { en: "Mark all read", ar: "تعليم الكل كمقروء" },
+  "activity.empty": {
+    en: "Nothing yet. Everything that notifies you shows up here for 30 days.",
+    ar: "لا نشاط بعد. كل ما يُرسل لك إشعارًا يظهر هنا لمدة 30 يومًا.",
+  },
+  "activity.noUnread": { en: "Nothing unread.", ar: "لا نشاط غير مقروء." },
+  "activity.noMatch": { en: "Nothing in this filter.", ar: "لا شيء في هذا التصنيف." },
+  "activity.unreadA11y": { en: "unread", ar: "غير مقروء" },
+  "activity.loadFailed": {
+    en: "Couldn't load your Activity. Check the connection to your laptop.",
+    ar: "تعذّر تحميل النشاط. تحقق من الاتصال بالكمبيوتر.",
+  },
+
   // ---- Inbox, Changes, Collaboration ----
   "inbox.loading": { en: "Loading your Inbox…", ar: "جارٍ تحميل صندوق الوارد…" },
   "inbox.loadFailed": {

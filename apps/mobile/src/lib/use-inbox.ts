@@ -6,6 +6,8 @@ import { useRpcClient } from "./rpc-context";
 export function useInbox(): InboxView & {
   refresh(): void;
   dismissCall(key: string): Promise<boolean>;
+  readActivity(id: string): Promise<boolean>;
+  readAllActivity(): Promise<boolean>;
 } {
   const client = useRpcClient();
   const store = useMemo(() => inboxStoreFor(client), [client]);
@@ -15,5 +17,11 @@ export function useInbox(): InboxView & {
     setView(store.get());
     return off;
   }, [store]);
-  return { ...view, refresh: store.refresh, dismissCall: store.dismissCall };
+  return {
+    ...view,
+    refresh: store.refresh,
+    dismissCall: store.dismissCall,
+    readActivity: store.readActivity,
+    readAllActivity: store.readAllActivity,
+  };
 }

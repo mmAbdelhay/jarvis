@@ -6,6 +6,7 @@
 import { parseCallStatus, type CallHistoryRow } from "./call-store";
 import { parseCoeditStatus } from "./coedit-store";
 import { parseRequests } from "./collab-store";
+import { type ActivityEntry, parseActivity } from "./activity-model";
 import { inboxCount, type InboxSources } from "./inbox-model";
 import type { RpcClient } from "./rpc-client";
 import { parseSnapshot } from "./work-store";
@@ -14,6 +15,12 @@ export type InboxView = InboxSources & {
   history: CallHistoryRow[];
   /** Missed calls dismissed on any device (`caller:call`). */
   dismissed: string[];
+  /** The Activity list (what notified me, newest first) and its unread count. */
+  activity: ActivityEntry[];
+  activityUnread: number;
+  /** What waits for an answer (requests, cards, invitations): the Inbox header's number. */
+  waiting: number;
+  /** The badge: what waits plus unread activity. */
   count: number;
   /** "loading" until the first read of every source settles; "error" when none could be read. */
   phase: "loading" | "ready" | "error";
@@ -26,12 +33,21 @@ export type InboxStore = {
   refresh(): void;
   /** Dismisses a missed call (off the Inbox on every device; it stays in the call history). */
   dismissCall(key: string): Promise<boolean>;
+  /** Reads one Activity line (on every device); false when the laptop did not take it. */
+  readActivity(id: string): Promise<boolean>;
+  readAllActivity(): Promise<boolean>;
 };
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
-const CHANNELS = ["collab:update", "work:update", "coedit:update", "call:event"] as const;
+const CHANNELS = [
+  "collab:update",
+  "work:update",
+  "coedit:update",
+  "call:event",
+  "collab:activityUpdate",
+] as const;
 
 /** setTimeout's longest delay; a later expiry is re-checked when this one fires. */
 const MAX_DELAY = 2_147_483_647;
@@ -45,6 +61,9 @@ export function createInboxStore(deps: { client: RpcClient; now?: () => number }
     invitations: [],
     history: [],
     dismissed: [],
+    activity: [],
+    activityUnread: 0,
+    waiting: 0,
     count: 0,
     phase: "loading",
   };
@@ -56,13 +75,16 @@ export function createInboxStore(deps: { client: RpcClient; now?: () => number }
       InboxSources & {
         history: CallHistoryRow[];
         dismissed: string[];
+        activity: ActivityEntry[];
+        activityUnread: number;
         phase: InboxView["phase"];
       }
     >,
   ): void {
     const next = { ...view, ...patch };
     const at = now();
-    view = { ...next, count: inboxCount(next, at) };
+    const waiting = inboxCount(next, at);
+    view = { ...next, waiting, count: waiting + next.activityUnread };
     // Recount when the next open invitation expires (it drops out of the count).
     if (expiry !== undefined) clearTimeout(expiry);
     expiry = undefined;
@@ -107,6 +129,12 @@ export function createInboxStore(deps: { client: RpcClient; now?: () => number }
       }
     });
 
+  const readActivityList = () =>
+    read("collab:activity", (v) => {
+      const parsed = parseActivity(v);
+      if (parsed) setView({ activity: parsed.entries, activityUnread: parsed.unread });
+    });
+
   function refresh(): void {
     if (teardown === undefined) return;
     void Promise.all([
@@ -115,6 +143,7 @@ export function createInboxStore(deps: { client: RpcClient; now?: () => number }
       readCoedit(),
       readCalls(),
       readDismissed(),
+      readActivityList(),
     ]).then((answers) => {
       if (teardown === undefined) return;
       // "error" only when nothing answered and nothing was ever loaded: a later failed
@@ -146,6 +175,11 @@ export function createInboxStore(deps: { client: RpcClient; now?: () => number }
           void readDismissed();
         }
       }),
+      deps.client.onPush("collab:activityUpdate", (payload) => {
+        if (!isRecord(payload) || typeof payload["unread"] !== "number") return;
+        setView({ activityUnread: Math.max(0, Math.floor(payload["unread"])) });
+        void readActivityList();
+      }),
       deps.client.onState((state) => {
         if (state === "open") refresh();
       }),
@@ -166,6 +200,23 @@ export function createInboxStore(deps: { client: RpcClient; now?: () => number }
       });
       if (!result.ok || !Array.isArray(result.value)) return false;
       setView({ dismissed: result.value.filter((x): x is string => typeof x === "string") });
+      return true;
+    },
+    async readActivity(id) {
+      const result = await deps.client.call("collab:activityRead", [{ id }], {
+        whenNotOpen: "reject",
+      });
+      if (!result.ok) return false;
+      const activity = view.activity.map((e) => (e.id === id ? { ...e, read: true } : e));
+      setView({ activity, activityUnread: activity.filter((e) => !e.read).length });
+      return true;
+    },
+    async readAllActivity() {
+      const result = await deps.client.call("collab:activityRead", [{ all: true }], {
+        whenNotOpen: "reject",
+      });
+      if (!result.ok) return false;
+      setView({ activity: view.activity.map((e) => ({ ...e, read: true })), activityUnread: 0 });
       return true;
     },
     subscribe(listener) {
