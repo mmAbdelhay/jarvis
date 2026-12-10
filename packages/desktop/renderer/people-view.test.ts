@@ -1246,6 +1246,38 @@ describe("people chat, Slack-style (beta 2)", () => {
     expect(api.chatSend).toHaveBeenCalledWith({ conv: "d1", text: "third", thread: "p1" });
   });
 
+  it("routes a dropped file to the composer it landed on and sends it with that target", async () => {
+    const { root, api } = await open({
+      filesOfferData: vi.fn(async () => ({ xfers: ["x"] })),
+      chatMessages: vi.fn(async () => [
+        msg("p1", { text: "parent", replies: 1, lastReplyAt: NOW + 1, repliers: ["bob"] }),
+        msg("r1", { text: "reply", thread: "p1", at: NOW + 1 }),
+      ]),
+    });
+    (root.querySelector(".chat-thread-sum") as HTMLButtonElement).click();
+    const side = root.querySelector(".chat-side") as HTMLElement;
+    const drop = (target: Element, file: File) => {
+      const e = new Event("drop", { bubbles: true, cancelable: true });
+      Object.defineProperty(e, "dataTransfer", { value: { types: ["Files"], files: [file] } });
+      target.dispatchEvent(e);
+    };
+    const chips = (host: Element) => host.querySelectorAll(".chat-pending-chip").length;
+    drop(side.querySelector(".people-input") as Element, new File(["a"], "t.txt"));
+    expect(chips(side)).toBe(1);
+    drop(root.querySelector(".people-thread") as Element, new File(["b"], "m.txt"));
+    expect(chips(side)).toBe(1);
+    expect(root.querySelectorAll(".chat-pending-chip")).toHaveLength(2);
+    // The thread's chip goes into the thread; the main one goes to the conversation.
+    const reply = side.querySelector(".people-input") as HTMLTextAreaElement;
+    key(reply, "Enter");
+    await flush();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(api.filesOfferData).toHaveBeenCalledTimes(1);
+    expect(api.filesOfferData).toHaveBeenCalledWith(
+      expect.objectContaining({ conv: "d1", name: "t.txt", thread: "p1" }),
+    );
+  });
+
   it("shows who is typing, then forgets it", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "Date"] });
     try {

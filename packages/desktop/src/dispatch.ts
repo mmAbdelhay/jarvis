@@ -2176,6 +2176,7 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
       if (o["voice"] !== undefined && typeof o["voice"] !== "boolean") {
         throw new Error("voice must be true or false");
       }
+      const thread = optionalString(input, "thread");
       const staged = await deps.uploads.resolve(origin.deviceId, uploadId);
       if (staged === undefined) throw new Error("That upload is gone");
       try {
@@ -2184,6 +2185,7 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
           name: staged.name,
           bytes: staged.bytes,
           ...(o["voice"] === true ? { voice: true } : {}),
+          ...(thread === undefined ? {} : { thread }),
         });
       } finally {
         await deps.uploads.release(origin.deviceId, uploadId).catch(() => undefined);

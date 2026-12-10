@@ -169,9 +169,9 @@ export function Conversation(
         client,
         files: nativeRecordingFiles,
         pickers: CHAT_PICKERS,
-        offer: (id, voice) => store.offerUpload(id, voice),
+        offer: (id, voice) => store.offerUpload(id, voice, props.thread),
       }),
-    [client, store],
+    [client, store, props.thread],
   );
   useEffect(() => {
     const off = uploader.subscribe(setUpload);
@@ -361,10 +361,11 @@ export function Conversation(
   };
   const sendAll = () => {
     const file = pasted;
-    if (file === undefined) return sendDraft();
+    if (file === undefined || editing !== undefined) return sendDraft();
     setPasted(undefined);
     void uploader.start("photo", file).then(() => {
-      if (draft.trim() !== "") sendDraft();
+      // The text follows only when the picture went; a failed one shows its Retry.
+      if (uploader.get().phase !== "failed" && draft.trim() !== "") sendDraft();
     });
   };
   const sendVoice = (file: PickedFile) => void uploader.start("voice", file);
@@ -826,8 +827,11 @@ export function Conversation(
                 {...(view.self === undefined ? {} : { self: view.self })}
                 store={store}
                 onSend={sendAll}
-                {...(pasted === undefined ? {} : { pasted })}
-                onClearPasted={() => setPasted(undefined)}
+                {...(pasted === undefined || editing !== undefined ? {} : { pasted })}
+                onClearPasted={() => {
+                  if (pasted !== undefined) nativeMediaFiles.remove(pasted.uri);
+                  setPasted(undefined);
+                }}
                 onSchedule={schedule}
                 onTyping={() => store.typing()}
                 onSendGif={sendGif}

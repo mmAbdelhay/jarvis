@@ -1190,7 +1190,7 @@ app.whenReady().then(async () => {
             }
           },
         }),
-      avatarFor: async (login) => {
+      avatarFor: async (login, force) => {
         const status = (await client.invoke("collab:status", [])) as {
           state?: unknown;
           login?: unknown;
@@ -1203,7 +1203,7 @@ app.whenReady().then(async () => {
         }[];
         if (!photoAllowed(login, self, Array.isArray(contacts) ? contacts : [])) return undefined;
         const url = avatarUrlForLogin(login);
-        return url === undefined ? undefined : avatars.get(url);
+        return url === undefined ? undefined : avatars.get(url, force);
       },
     });
     views.onDevToolsClosed((tabId) => local("workspace:devtoolsClosed", tabId));

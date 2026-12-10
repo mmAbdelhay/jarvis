@@ -23,6 +23,8 @@ export const AVATAR_TIMEOUT_MS = 5000;
 export const AVATAR_SIZE = 64;
 /** After a failed fetch a photo is not asked for again for this long, doubling per failure. */
 export const AVATAR_BACKOFF_MS = 10 * 60_000;
+/** A focus or network-return retry skips the backoff at most this often per photo. */
+const FORCE_GAP_MS = 60_000;
 export const AVATAR_BACKOFF_MAX_MS = 60 * 60_000;
 const MAX_REDIRECTS = 3;
 const ALLOWED_TYPES: ReadonlySet<string> = new Set(["image/png", "image/jpeg", "image/webp"]);
@@ -66,7 +68,9 @@ export type AvatarCacheDeps = {
 
 export type AvatarCache = {
   /** The photo at `avatarUrl` as a data: URL, or undefined. */
-  get(avatarUrl: string): Promise<string | undefined>;
+  /** `force`: the window came back or the network returned; skips the failure backoff, at most
+   *  once a minute per photo. */
+  get(avatarUrl: string, force?: boolean): Promise<string | undefined>;
 };
 
 /** A GitHub login as GitHub allows one: 1–39 letters, digits and single inner hyphens. */
@@ -245,6 +249,7 @@ export function createAvatarCache(deps: AvatarCacheDeps): AvatarCache {
   /** Photos that failed: no new request before `until`; the wait doubles per failure. */
   const backoff = new Map<string, { until: number; delay: number }>();
   const clock = deps.now ?? Date.now;
+  const forcedAt = new Map<string, number>();
 
   const fetchImage = async (avatarUrl: string, request: string): Promise<string | undefined> => {
     const first = await download(deps, deps.fetch, request);
@@ -291,7 +296,7 @@ export function createAvatarCache(deps: AvatarCacheDeps): AvatarCache {
   };
 
   return {
-    async get(avatarUrl) {
+    async get(avatarUrl, force) {
       if (typeof avatarUrl !== "string" || avatarUrl.length > 2048) return undefined;
       const request = avatarRequestUrl(avatarUrl, deps.testOrigin);
       if (request === undefined) return undefined;
@@ -308,6 +313,10 @@ export function createAvatarCache(deps: AvatarCacheDeps): AvatarCache {
         return onDisk;
       }
       // A photo that just failed is not asked for again until its backoff is over.
+      if (force === true && clock() - (forcedAt.get(avatarUrl) ?? -Infinity) >= FORCE_GAP_MS) {
+        forcedAt.set(avatarUrl, clock());
+        backoff.delete(avatarUrl);
+      }
       if ((backoff.get(avatarUrl)?.until ?? 0) > clock()) return undefined;
       return refresh(avatarUrl, request);
     },

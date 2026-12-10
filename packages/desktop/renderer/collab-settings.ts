@@ -859,8 +859,15 @@ export function renderCollabSettings(
   const testBtn = btn(
     T.testButton,
     () => {
+      if (testBtn.disabled) return;
+      testBtn.disabled = true;
+      testNote.textContent = T.testWaiting;
+      const done = (): void => {
+        testBtn.disabled = false;
+      };
       api.collabTestNotification?.().then(
         (r) => {
+          done();
           testNote.textContent = !r.supported
             ? T.testUnsupported
             : r.failed !== undefined
@@ -870,6 +877,7 @@ export function renderCollabSettings(
                 : T.testSent;
         },
         () => {
+          done();
           testNote.textContent = T.testUnsupported;
         },
       );

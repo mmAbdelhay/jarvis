@@ -409,4 +409,23 @@ describe("avatar failures", () => {
     await cache.get(URL_OK);
     expect(log.mock.calls[0]?.[0]).toContain("ERR_PROXY_CONNECTION_FAILED");
   });
+
+  it("a forced ask (focus, network back) skips the backoff, at most once a minute", async () => {
+    let now = 0;
+    const fetch = vi.fn<AvatarFetch>(async () => response({ type: "text/html", body: HTML }));
+    const cache = createAvatarCache({ fetch, files: files(), dir: "/d", now: () => now });
+    await cache.get(URL_OK);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    await cache.get(URL_OK);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    now = 1000;
+    await cache.get(URL_OK, true);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    now = 30_000;
+    await cache.get(URL_OK, true);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    now = 62_000;
+    await cache.get(URL_OK, true);
+    expect(fetch).toHaveBeenCalledTimes(3);
+  });
 });

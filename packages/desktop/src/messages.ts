@@ -2436,9 +2436,10 @@ export const MESSAGES = {
       testBlocked: ar
         ? "رفض النظام الإشعار. افتح إعدادات النظام ← الإشعارات ← Jarvis وفعّل السماح بالإشعارات."
         : "The system refused the notification. Open System Settings → Notifications → Jarvis and turn on Allow notifications.",
+      testWaiting: ar ? "بانتظار النظام…" : "Waiting for the system…",
       testUnconfirmed: ar
-        ? "لا رد من macOS. إن لم يظهر شيء، فعّل إشعارات Jarvis في إعدادات النظام ← الإشعارات."
-        : "No answer from macOS. If nothing appeared, allow Jarvis in System Settings → Notifications.",
+        ? "لا رد من النظام. إن لم يظهر شيء، فعّل إشعارات Jarvis في إعدادات النظام ← الإشعارات."
+        : "No answer from the system. If nothing appeared, allow Jarvis in the system notification settings (macOS: System Settings → Notifications).",
       testUnsupported: ar
         ? "هذا النظام لا يدعم إشعارات سطح المكتب."
         : "This system has no desktop notifications.",

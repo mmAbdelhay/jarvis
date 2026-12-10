@@ -173,6 +173,7 @@ describe("avatar photos by login", () => {
       up = true;
       window.dispatchEvent(new Event("focus"));
       await flush();
+      expect(loader).toHaveBeenLastCalledWith("gaber", true);
       expect(a.querySelector("img")?.getAttribute("src")).toBe(PHOTO);
       // Back online retries at once.
       setAvatarPhotoLoader(loader);

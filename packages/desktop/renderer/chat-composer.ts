@@ -62,6 +62,9 @@ export type Composer = {
   /** Stops a recording (or one still starting) and throws it away: the microphone and camera
    *  are released. Called on a conversation switch, a route change and thread-panel close. */
   cancelRecording(): void;
+  /** Drops the pending attachments (a conversation or thread change: they were meant for the
+   *  one they were added in). */
+  clearPending(): void;
   /** Adds pasted or dropped files as pending attachments (chips above the text box). */
   addFiles(files: File[]): void;
   /** Re-reads the placeholder and the send button's state. */
@@ -69,6 +72,9 @@ export type Composer = {
   /** Inserts text at the caret (a picked emoji, a snippet fence). */
   insert(text: string, caretBack?: number): void;
 };
+
+const sameTarget = (a: ClipTarget | undefined, b: ClipTarget | undefined): boolean =>
+  a?.conv === b?.conv && a?.thread === b?.thread;
 
 const MAX_TEXT_BYTES = 16 * 1024;
 /** The attach button's limit (collab-files FILE_MAX_BYTES). */
@@ -164,6 +170,8 @@ export function createComposer(o: ComposerOpts): Composer {
   pendingStrip.hidden = true;
   root.append(popHost, toolbar, pendingStrip, input, recStrip, bar);
   let pending: File[] = [];
+  /** Where they were added: they are never sent anywhere else. */
+  let pendingTarget: ClipTarget | undefined;
   let thumbs: string[] = [];
   const clearPending = (): void => {
     pending = [];
@@ -201,6 +209,9 @@ export function createComposer(o: ComposerOpts): Composer {
   }
   function addFiles(files: File[]): void {
     if (o.sendFiles === undefined) return;
+    const here = o.clipTarget();
+    if (pending.length > 0 && !sameTarget(pendingTarget, here)) pending = [];
+    pendingTarget = here;
     for (const file of files) {
       if (file.size === 0) o.fail(T_.fileEmpty);
       else if (file.size > ATTACH_MAX_BYTES) o.fail(T_.fileTooBig);
@@ -936,6 +947,13 @@ export function createComposer(o: ComposerOpts): Composer {
     if (pending.length > 0) {
       const target = o.clipTarget();
       if (target === undefined) o.fail(T_.openConversationFirst);
+      else if (!sameTarget(pendingTarget, target)) {
+        // Added for another conversation or thread: never sent to this one.
+        busy = false;
+        clearPending();
+        render();
+        return;
+      }
       const sent =
         target !== undefined && (await o.sendFiles?.([...pending], target).catch(() => false));
       if (sent !== true) {
@@ -996,8 +1014,16 @@ export function createComposer(o: ComposerOpts): Composer {
     const data = e.clipboardData;
     const files = [...(data?.files ?? [])];
     if (files.length === 0 || o.sendFiles === undefined) return;
-    const hasText =
-      (data?.getData("text/plain") ?? "") !== "" || (data?.getData("text/html") ?? "") !== "";
+    // "Copy image" in a browser writes the bitmap plus an <img> as html (and, off macOS, its URL
+    // as text): no text. A spreadsheet's html has text of its own.
+    const plain = (data?.getData("text/plain") ?? "").trim();
+    const html = data?.getData("text/html") ?? "";
+    const htmlText =
+      html === ""
+        ? ""
+        : (new DOMParser().parseFromString(html, "text/html").body.textContent ?? "").trim();
+    const imgSrc = /<img\b[^>]*\bsrc=["']?([^"'\s>]+)/i.exec(html)?.[1];
+    const hasText = (htmlText !== "" || plain !== "") && !(htmlText === "" && plain === imgSrc);
     if (hasText && files.every((f) => f.type.startsWith("image/"))) return;
     e.preventDefault();
     addFiles(files);
@@ -1059,6 +1085,7 @@ export function createComposer(o: ComposerOpts): Composer {
       endRecording(false);
     },
     addFiles,
+    clearPending,
     render,
     insert,
   };

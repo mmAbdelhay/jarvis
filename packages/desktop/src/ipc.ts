@@ -1294,7 +1294,7 @@ export type RendererApi = {
    *  undefined when signed out, offline with nothing cached, or anything about it is off. */
   collabMyAvatar(): Promise<string | undefined>;
   /** A contact's GitHub photo by login, the same way (collab-avatar.ts), or undefined. */
-  collabAvatarFor(input: { login: string }): Promise<string | undefined>;
+  collabAvatarFor(input: { login: string; force?: boolean }): Promise<string | undefined>;
   collabCreateInvite(opts: { ttlDays?: number }): Promise<{ uri: string; exp: number }>;
   collabPreviewInvite(input: { uri: string }): Promise<InvitePreview>;
   collabAcceptInvite(input: { uri: string }): Promise<AcceptResult>;

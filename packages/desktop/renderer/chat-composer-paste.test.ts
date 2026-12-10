@@ -26,10 +26,13 @@ function make(over: Partial<ComposerOpts> = {}) {
   return { composer, opts };
 }
 
-function paste(input: HTMLElement, files: File[], text = ""): Event {
+function paste(input: HTMLElement, files: File[], text = "", html = ""): Event {
   const e = new Event("paste", { bubbles: true, cancelable: true });
   Object.defineProperty(e, "clipboardData", {
-    value: { files, getData: (t: string) => (t === "text/plain" ? text : "") },
+    value: {
+      files,
+      getData: (t: string) => (t === "text/plain" ? text : t === "text/html" ? html : ""),
+    },
   });
   input.dispatchEvent(e);
   return e;
@@ -101,6 +104,41 @@ describe("pasting into the composer", () => {
     const { composer } = make();
     const e = paste(composer.input, [png()], "a\tb");
     expect(e.defaultPrevented).toBe(false);
+    expect(composer.el.querySelectorAll(".chat-pending-chip")).toHaveLength(0);
+  });
+
+  it("attaches a browser's copied image: html is only an <img>, text empty or that URL", () => {
+    for (const [text, html] of [
+      ["", '<meta charset="utf-8"><img src="https://x.test/a.png">'],
+      ["https://x.test/a.png", '<img src="https://x.test/a.png">'],
+    ] as const) {
+      const { composer } = make();
+      const e = paste(composer.input, [png()], text, html);
+      expect(e.defaultPrevented).toBe(true);
+      expect(composer.el.querySelectorAll(".chat-pending-chip")).toHaveLength(1);
+    }
+  });
+
+  it("pastes a spreadsheet's html text instead of its picture", () => {
+    const { composer } = make();
+    const e = paste(composer.input, [png()], "", "<table><tr><td>a</td></tr></table>");
+    expect(e.defaultPrevented).toBe(false);
+  });
+
+  it("never sends pending files to another conversation or thread", async () => {
+    let target: { conv: string; thread?: string } = { conv: "c1" };
+    const send = vi.fn(async () => true);
+    const { composer, opts } = make({ send, clipTarget: () => target });
+    paste(composer.input, [png()]);
+    target = { conv: "c2" };
+    composer.input.value = "hi";
+    key(composer.input, "Enter");
+    await tick();
+    expect(opts.sendFiles).not.toHaveBeenCalled();
+    expect(composer.el.querySelectorAll(".chat-pending-chip")).toHaveLength(0);
+    // And clearPending() empties them on a switch.
+    paste(composer.input, [png()]);
+    composer.clearPending();
     expect(composer.el.querySelectorAll(".chat-pending-chip")).toHaveLength(0);
   });
 

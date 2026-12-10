@@ -2279,6 +2279,17 @@ describe("dispatch table: collab", () => {
         voice: true,
       });
       expect(release).toHaveBeenCalledWith("d1", ID);
+      await callAs(table, REMOTE_ORIGIN, "files:offerUpload", {
+        conv: "c",
+        uploadId: ID,
+        thread: "m1",
+      });
+      expect(f.offerBytes).toHaveBeenLastCalledWith({
+        conv: "c",
+        name: "cat.jpg",
+        bytes: new Uint8Array([1, 2, 3]),
+        thread: "m1",
+      });
       // A desktop origin has files:offer; a bad id, a gone upload, a bad flag are refused.
       await expect(call(table, "files:offerUpload", { conv: "c", uploadId: ID })).rejects.toThrow();
       await expect(
@@ -2295,7 +2306,7 @@ describe("dispatch table: collab", () => {
       await expect(
         callAs(table, REMOTE_ORIGIN, "files:offerUpload", { conv: "c", uploadId: ID }),
       ).rejects.toThrow();
-      expect(f.offerBytes).toHaveBeenCalledTimes(1);
+      expect(f.offerBytes).toHaveBeenCalledTimes(2);
     });
 
     it("files:offerData sends pasted bytes, into a thread when given, within the size limit", async () => {

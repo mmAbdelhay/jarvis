@@ -42,7 +42,7 @@ export function presenceDot(state: Presence): HTMLElement {
 }
 
 /** Asks main for a login's photo (window.jarvis.collabAvatarFor); set once by the app. */
-export type PhotoLoader = (login: string) => Promise<string | undefined>;
+export type PhotoLoader = (login: string, force?: boolean) => Promise<string | undefined>;
 
 let photoLoader: PhotoLoader | undefined;
 /** Per login (lowercased, no "@"): the photo, or null while asked or missing. A miss is
@@ -82,7 +82,7 @@ export function retryMissingPhotos(minAge = 0): void {
   }
   for (const art of document.querySelectorAll<HTMLElement>(".collab-av[data-login]")) {
     const key = art.dataset["login"];
-    if (key !== undefined && art.querySelector("img.collab-av-img") === null) askPhoto(key);
+    if (key !== undefined && art.querySelector("img.collab-av-img") === null) askPhoto(key, true);
   }
 }
 
@@ -115,7 +115,7 @@ export function putPhoto(art: HTMLElement, photo: string): void {
   if (img.src !== photo) img.src = photo;
 }
 
-function askPhoto(key: string): void {
+function askPhoto(key: string, force = false): void {
   if (photoLoader === undefined || inFlight.has(key)) return;
   if (photos.has(key)) {
     const at = missedAt.get(key);
@@ -128,7 +128,7 @@ function askPhoto(key: string): void {
     inFlight.delete(key);
     missedAt.set(key, Date.now());
   };
-  photoLoader(key)
+  (force ? photoLoader(key, true) : photoLoader(key))
     .then((url) => {
       inFlight.delete(key);
       if (!isPhoto(url)) return miss();

@@ -225,7 +225,7 @@ export type DesktopOnlyDeps = {
   /** My GitHub photo as a data: URL (collab-avatar.ts, bound to the signed-in status in main). */
   myAvatar: () => Promise<string | undefined>;
   /** A contact's photo by GitHub login (collab-avatar.ts avatarUrlForLogin); undefined if not a login. */
-  avatarFor: (login: string) => Promise<string | undefined>;
+  avatarFor: (login: string, force?: boolean) => Promise<string | undefined>;
   /** The welcome screen's repository finder (projects-scan.ts, bound to the real filesystem in main). */
   scanProjects: () => Promise<ProjectScan>;
 };
@@ -424,9 +424,9 @@ export function registerDesktopOnly(deps: DesktopOnlyDeps): void {
   // No arguments: whose photo is main's to know (the signed-in status), never the caller's.
   deps.handle("collab:myAvatar", () => deps.myAvatar().catch(() => undefined));
   deps.handle("collab:avatarFor", async (_event, input) => {
-    const login = (input as { login?: unknown } | null | undefined)?.login;
+    const { login, force } = (input ?? {}) as { login?: unknown; force?: unknown };
     if (typeof login !== "string" || login.length > 40) return undefined;
-    return deps.avatarFor(login).catch(() => undefined);
+    return deps.avatarFor(login, force === true).catch(() => undefined);
   });
   deps.handle("background:setEnabled", async (_event, enabled): Promise<ChangeResult> => {
     if (typeof enabled !== "boolean") {

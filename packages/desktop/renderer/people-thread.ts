@@ -1502,7 +1502,10 @@ export function createThread(ctx: Ctx): PeopleThread {
 
   function openThreadPanel(id: string): void {
     // A recording in another thread's panel was meant for that thread.
-    if (openThread !== id) threadComposer.cancelRecording();
+    if (openThread !== id) {
+      threadComposer.cancelRecording();
+      threadComposer.clearPending();
+    }
     openThread = id;
     renderSide();
     threadComposer.render();
@@ -1518,6 +1521,7 @@ export function createThread(ctx: Ctx): PeopleThread {
       if (openThread !== undefined && s.messages.length > 0) {
         openThread = undefined;
         threadComposer.cancelRecording();
+        threadComposer.clearPending();
       }
       sideTop.replaceChildren();
       sideList.replaceChildren();
@@ -1532,6 +1536,7 @@ export function createThread(ctx: Ctx): PeopleThread {
       iconBtn(T().closeThread, "close", () => {
         openThread = undefined;
         threadComposer.cancelRecording();
+        threadComposer.clearPending();
         renderSide();
         composer.focus();
       }),
@@ -1563,6 +1568,7 @@ export function createThread(ctx: Ctx): PeopleThread {
       if (e.key === "Escape" && !e.defaultPrevented) {
         openThread = undefined;
         threadComposer.cancelRecording();
+        threadComposer.clearPending();
         renderSide();
         composer.focus();
       }
@@ -1921,7 +1927,9 @@ export function createThread(ctx: Ctx): PeopleThread {
     if (key !== lastKey) {
       openThread = undefined;
       composer.cancelRecording();
+      composer.clearPending();
       threadComposer.cancelRecording();
+      threadComposer.clearPending();
       editing = undefined;
       searchQuery = "";
       searchInput.value = "";
@@ -1983,7 +1991,9 @@ export function createThread(ctx: Ctx): PeopleThread {
     getDraft: () => composer.getDraft(),
     cancelRecording() {
       composer.cancelRecording();
+      composer.clearPending();
       threadComposer.cancelRecording();
+      threadComposer.clearPending();
     },
     setDraft(text) {
       composer.setDraft(text);
