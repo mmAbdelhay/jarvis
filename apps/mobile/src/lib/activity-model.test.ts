@@ -40,6 +40,8 @@ describe("parseActivity", () => {
       unread: 2,
     });
     expect(v?.unread).toBe(2);
+    expect(v?.extra).toBe(0);
+    expect(parseActivity({ entries: [], unread: 3, extra: 9 })?.extra).toBe(3);
     expect(v?.entries).toEqual([
       {
         id: "a",

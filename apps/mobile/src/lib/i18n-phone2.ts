@@ -140,6 +140,11 @@ export const PHONE2_STRINGS = {
   "activity.thread": { en: "Threads", ar: "السلاسل" },
   "activity.pr": { en: "PRs", ar: "PR" },
   "activity.call": { en: "Calls", ar: "المكالمات" },
+  "activity.more": { en: "Show more", ar: "عرض المزيد" },
+  "activity.unsupported": {
+    en: "Update Jarvis on your laptop to see Activity here.",
+    ar: "حدّث Jarvis على الكمبيوتر لعرض النشاط هنا.",
+  },
   "activity.markAll": { en: "Mark all read", ar: "تعليم الكل كمقروء" },
   "activity.empty": {
     en: "Nothing yet. Everything that notifies you shows up here for 30 days.",

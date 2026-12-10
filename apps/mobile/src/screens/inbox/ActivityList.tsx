@@ -1,15 +1,9 @@
 // The Inbox's Activity list (design/collab/beta2/chat-round.html, screen 5): what notified you in
 // the last 30 days, with the laptop's filters as chips. A tap opens the chat or thread and reads
 // the line. Names and previews are contacts' text, shown in <Text> only.
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
-import {
-  ACTIVITY_FILTERS,
-  type ActivityEntry,
-  type ActivityFilter,
-  filterActivity,
-  unreadCount,
-} from "@/lib/activity-model";
+import { ACTIVITY_FILTERS, type ActivityEntry, type ActivityFilter } from "@/lib/activity-model";
 import { compactWhen } from "@/lib/collab-ui";
 import { type Language, t } from "@/lib/i18n";
 import { theme } from "@/lib/theme";
@@ -23,18 +17,62 @@ const GLYPH: Record<ActivityEntry["kind"], { glyph: string; tone: "accent" | "pl
   request: { glyph: "＋", tone: "plain" },
 };
 
+const PAGE = 50;
+
 export function ActivityList(props: {
   language: Language;
   now: number;
-  entries: readonly ActivityEntry[];
-  phase: "loading" | "ready" | "error";
+  /** The laptop's unread count (the Unread chip shows it, not a local recount). */
+  unread: number;
+  /** Bumped when the log changed: the open page is read again. */
+  tick: number;
+  /** False for a laptop without the Activity log (an older Jarvis). */
+  supported: boolean;
+  load(input: {
+    filter: ActivityFilter;
+    limit: number;
+    before?: string;
+  }): Promise<{ entries: ActivityEntry[] } | undefined>;
   onOpen(entry: ActivityEntry): void;
   onMarkAll(): void;
 }): React.JSX.Element {
   const { language } = props;
   const [filter, setFilter] = useState<ActivityFilter>("all");
-  const rows = filterActivity(props.entries, filter);
-  const unread = unreadCount(props.entries);
+  const [rows, setRows] = useState<ActivityEntry[]>([]);
+  const [state, setState] = useState<"loading" | "ready" | "error">("loading");
+  const [more, setMore] = useState(false);
+  const { load, tick } = props;
+  // The chosen filter is asked of the laptop (it keeps 2000 lines), so every kind is reachable.
+  useEffect(() => {
+    let live = true;
+    void tick;
+    void load({ filter, limit: PAGE }).then((page) => {
+      if (!live) return;
+      if (page === undefined) {
+        setState("error");
+        return;
+      }
+      setRows(page.entries);
+      setMore(page.entries.length >= PAGE);
+      setState("ready");
+    });
+    return () => {
+      live = false;
+    };
+  }, [load, filter, tick]);
+  const showMore = () => {
+    const last = rows[rows.length - 1];
+    if (last === undefined) return;
+    void load({ filter, limit: PAGE, before: last.id }).then((page) => {
+      if (page === undefined) return;
+      setRows((cur) => [...cur, ...page.entries]);
+      setMore(page.entries.length >= PAGE);
+    });
+  };
+  if (!props.supported) {
+    return <Text style={styles.note}>{t(language, "activity.unsupported")}</Text>;
+  }
+  const unread = props.unread;
   return (
     <View>
       <View style={styles.bar} accessibilityLabel={t(language, "activity.filters")}>
@@ -44,7 +82,10 @@ export function ActivityList(props: {
             style={[styles.chip, filter === f && styles.chipOn]}
             accessibilityRole="button"
             accessibilityState={{ selected: filter === f }}
-            onPress={() => setFilter(f)}
+            onPress={() => {
+              setState("loading");
+              setFilter(f);
+            }}
           >
             <Text style={styles.chipText}>
               {t(language, `activity.${f}`)}
@@ -62,14 +103,14 @@ export function ActivityList(props: {
           <Text style={styles.markAllText}>{t(language, "activity.markAll")}</Text>
         </TouchableOpacity>
       )}
-      {rows.length === 0 && props.phase === "error" && (
+      {rows.length === 0 && state === "error" && (
         <Text style={styles.note}>{t(language, "activity.loadFailed")}</Text>
       )}
-      {rows.length === 0 && props.phase !== "error" && props.phase !== "loading" && (
+      {rows.length === 0 && state === "ready" && (
         <Text style={styles.note}>
           {t(
             language,
-            props.entries.length === 0
+            filter === "all"
               ? "activity.empty"
               : filter === "unread"
                 ? "activity.noUnread"
@@ -85,7 +126,10 @@ export function ActivityList(props: {
             style={[styles.row, !e.read && styles.rowUnread]}
             accessibilityRole="button"
             accessibilityLabel={`${e.title}${e.read ? "" : `, ${t(language, "activity.unreadA11y")}`}`}
-            onPress={() => props.onOpen(e)}
+            onPress={() => {
+              setRows((cur) => cur.map((x) => (x.id === e.id ? { ...x, read: true } : x)));
+              props.onOpen(e);
+            }}
           >
             <View
               style={[
@@ -110,6 +154,11 @@ export function ActivityList(props: {
           </TouchableOpacity>
         );
       })}
+      {more && (
+        <TouchableOpacity style={styles.markAll} accessibilityRole="button" onPress={showMore}>
+          <Text style={styles.markAllText}>{t(language, "activity.more")}</Text>
+        </TouchableOpacity>
+      )}
     </View>
   );
 }

@@ -68,14 +68,17 @@ export function parseActivityEntry(v: unknown): ActivityEntry | undefined {
 /** The `collab:activity` answer. */
 export function parseActivity(
   v: unknown,
-): { entries: ActivityEntry[]; unread: number } | undefined {
+): { entries: ActivityEntry[]; unread: number; extra: number } | undefined {
   if (!isRecord(v) || !Array.isArray(v["entries"])) return undefined;
   const entries = v["entries"].flatMap((e) => {
     const parsed = parseActivityEntry(e);
     return parsed === undefined ? [] : [parsed];
   });
   const unread = typeof v["unread"] === "number" && v["unread"] >= 0 ? Math.floor(v["unread"]) : 0;
-  return { entries, unread };
+  const raw = v["extra"];
+  // `extra` (PR turns and missed calls: what no other counter shows); an older answer has none.
+  const extra = typeof raw === "number" && raw >= 0 ? Math.min(Math.floor(raw), unread) : 0;
+  return { entries, unread, extra };
 }
 
 export function matchesFilter(e: ActivityEntry, f: ActivityFilter): boolean {

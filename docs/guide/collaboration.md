@@ -298,14 +298,25 @@ count. Click a line to open the message or thread it came from; that reads it.
 Opening a conversation (or a thread) reads that conversation's lines too, and
 **Mark all read** in the Threads view reads the thread lines.
 
+A filter asks your laptop for that kind, so older mentions, PR turns and calls
+are reachable; **Show more** loads older lines. Opening a conversation or a
+thread reads its lines, including a PR turn that arrived with no new message.
+A call refused under Do not disturb, or while you were in another call, is
+logged as missed too.
+
 On the phone the Inbox has **Requests** and **Activity** segments. Activity has
-the same filters and **Mark all read**; tap a line to open the chat or thread.
-Unread activity counts in the Inbox and People badges. Reading a line on one
-device reads it on the other.
+the same filters, **Show more** and **Mark all read**; tap a line to open the
+chat or thread. Reading a line on one device reads it on the other. The badges
+add only what nothing else counts, so a message is never counted twice: the
+Inbox badge is what waits plus unread PR turns and missed calls, and People
+adds the unread chat messages.
 
 With **Show message previews in notifications** off, the log keeps no preview
 text: a line says only "@login sent you a message", "Your turn on acme/api
-#412" and the like, because the log is written to your disk. The lines are
+#412" and the like, because the log is written to your disk (a file offer's
+file name counts as a preview). Turning the setting off also clears the
+previews already stored, and deleting a conversation or a message clears the
+quoted text of that conversation's lines. The lines are
 stored in `collab.db` on your laptop; the phone only reads them. An older
 laptop has no Activity list, so the phone's segment stays empty.
 

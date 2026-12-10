@@ -124,34 +124,80 @@ describe("inboxStoreFor", () => {
     off();
   });
 
-  it("adds unread Activity to the badge, follows its push and reads lines", async () => {
+  it("counts only the Activity nothing else counts: no double count with chat unread or requests", async () => {
     const { client, socket } = createEnv();
     const store = inboxStoreFor(client);
     const off = store.subscribe(() => {});
+    await answer(socket, "collab:requests", [
+      { login: "sara", displayLogin: "sara", fp: "f", receivedAt: 1 },
+    ]);
+    // Four unread lines: a message, a mention and the request's line are already counted
+    // elsewhere (chat unread, `waiting`); only the PR turn and the missed call add.
     await answer(socket, "collab:activity", {
-      entries: [
-        { id: "a", at: 5, kind: "mention", title: "Omar mentioned you", body: "hi", read: false },
-        { id: "b", at: 4, kind: "call", title: "Missed call", read: true },
-        { id: "bad" },
-      ],
-      unread: 1,
+      entries: [{ id: "a", at: 5, kind: "pr", title: "Your turn", read: false }],
+      unread: 4,
+      extra: 2,
     });
-    expect(store.get().activity.map((e) => e.id)).toEqual(["a", "b"]);
-    expect(store.get().activityUnread).toBe(1);
-    expect(store.get().waiting).toBe(0);
+    expect(store.get().activityUnread).toBe(4);
+    expect(store.get().waiting).toBe(1);
+    // The Inbox badge: one pending request plus its line gives 1, plus the 2 that only Activity has.
+    expect(store.get().count).toBe(3);
+    // The list itself is not read for the badge: one `limit: 1` call.
+    expect(reqs(socket, "collab:activity")).toHaveLength(1);
+    expect(
+      (frames(socket).find((f) => f.ch === "collab:activity") as unknown as { a: unknown }).a,
+    ).toEqual([{ limit: 1 }]);
+    off();
+  });
+
+  it("follows the Activity push, pages, and reads a thread's lines", async () => {
+    const { client, socket } = createEnv();
+    const store = inboxStoreFor(client);
+    const off = store.subscribe(() => {});
+    await answer(socket, "collab:activity", { entries: [], unread: 0, extra: 0 });
+    await push(socket, "collab:activityUpdate", { unread: 4, extra: 1 });
+    expect(store.get()).toMatchObject({ activityUnread: 4, activityExtra: 1, activityTick: 1 });
     expect(store.get().count).toBe(1);
-    await push(socket, "collab:activityUpdate", { unread: 4 });
-    expect(store.get().count).toBe(4);
-    expect(reqs(socket, "collab:activity")).toHaveLength(2);
-    const done = store.readActivity("a");
-    await answer(socket, "collab:activityRead", { unread: 3 });
+    expect(reqs(socket, "collab:activity")).toHaveLength(1);
+    const page = store.fetchActivity({ filter: "pr", limit: 50, before: "x" });
+    await answer(
+      socket,
+      "collab:activity",
+      {
+        entries: [{ id: "a", at: 5, kind: "pr", title: "t", read: false }],
+        unread: 3,
+        extra: 1,
+      },
+      1,
+    );
+    expect((await page)?.entries.map((e) => e.id)).toEqual(["a"]);
+    const done = store.readActivityThread("c1", "r1");
+    await answer(socket, "collab:activityRead", { unread: 2 });
     expect(await done).toBe(true);
-    expect(store.get().activity[0]?.read).toBe(true);
-    expect(store.get().activityUnread).toBe(0);
     const all = store.readAllActivity();
     await answer(socket, "collab:activityRead", { unread: 0 }, 1);
     expect(await all).toBe(true);
-    expect(store.get().count).toBe(0);
+    expect(store.get()).toMatchObject({ activityUnread: 0, count: 0 });
+    off();
+  });
+
+  it("an older laptop without the Activity log is marked unsupported", async () => {
+    const { client, socket } = createEnv();
+    const store = inboxStoreFor(client);
+    const off = store.subscribe(() => {});
+    const req = reqs(socket, "collab:activity")[0];
+    socket.emit({
+      kind: "message",
+      text: encodeMessage({
+        t: "err",
+        id: req?.id as number,
+        code: "internal",
+        text: "unknown channel",
+        language: "en",
+      }),
+    });
+    await flush();
+    expect(store.get().activitySupported).toBe(false);
     off();
   });
 

@@ -37,6 +37,7 @@ import { SearchPanel } from "@/components/chat/SearchPanel";
 import { Icon } from "@/components/Icon";
 import { agentAsk, agentMentions, askMyAgentText } from "@/lib/chat-agent";
 import { chatLocal } from "@/lib/chat-local-file";
+import { useInbox } from "@/lib/use-inbox";
 import { useTimeFormat } from "@/lib/use-time-format";
 import { FAR_FROM_BOTTOM, jumpPill, newSince } from "@/lib/jump-pill";
 import { gifLine } from "@/lib/chat-markup";
@@ -255,6 +256,12 @@ export function Conversation(
       void store.markThreadRead(conv, props.thread);
     }
   }, [store, conv, props.thread, threadUnreadHere]);
+  // A PR turn found by polling has no unread message: opening its thread still reads its
+  // Activity lines (once per open).
+  const readLines = useInbox().readActivityThread;
+  useEffect(() => {
+    if (conv !== undefined && props.thread !== undefined) void readLines(conv, props.thread);
+  }, [readLines, conv, props.thread]);
   const unseen = newSince(view.messages, seenAtLeave.current, props.thread);
   const pill = jumpPill({ offset: gap.offset, viewport: gap.viewport, unseen, nearEnd: !away });
   const onScrollFail = (info: { index: number; averageItemLength: number }) => {

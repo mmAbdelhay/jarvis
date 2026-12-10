@@ -168,13 +168,17 @@ function InboxScreen() {
         <ActivityList
           language={language}
           now={now}
-          entries={inbox.activity}
-          phase={inbox.phase}
+          unread={inbox.activityUnread}
+          tick={inbox.activityTick}
+          supported={inbox.activitySupported}
+          load={inbox.fetchActivity}
           onMarkAll={() => void inbox.readAllActivity()}
           onOpen={(entry) => {
             if (!entry.read) void inbox.readActivity(entry.id);
             const route = activityRoute(entry);
             if (route !== undefined) router.push(route);
+            // A connect request is answered under Requests.
+            else if (entry.kind === "request") setSegment("requests");
           }}
         />
       )}
