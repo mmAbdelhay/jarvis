@@ -67,13 +67,26 @@ export function prThreadMatches(t: ThreadSummary, filter: PrFilter): boolean {
 export const hasPrThreads = (threads: readonly ThreadSummary[]): boolean =>
   threads.some((x) => isTrackedPr(x.pr));
 
-/** The button rows of a thread's PR header for me: which manual states I may post. */
+/** The buttons of a thread's PR header: while the PR is open every one may post any of the
+ *  three (without GitHub the author is only a guess), and the one most likely theirs is the
+ *  primary. */
 export function prHeaderActions(
   pr: PrInfo,
   self: string | undefined,
-): { approve: boolean; changes: boolean; fixed: boolean; mark: boolean } {
-  if (!isTrackedPr(pr)) return { approve: false, changes: false, fixed: false, mark: false };
-  if (isDonePr(pr)) return { approve: false, changes: false, fixed: false, mark: false };
+): {
+  approve: boolean;
+  changes: boolean;
+  fixed: boolean;
+  mark: boolean;
+  primary: "approve" | "fixed";
+} {
+  const open = isTrackedPr(pr) && !isDonePr(pr);
   const author = self !== undefined && (pr.author ?? "").toLowerCase() === self.toLowerCase();
-  return { approve: !author, changes: !author, fixed: author, mark: true };
+  return {
+    approve: open,
+    changes: open,
+    fixed: open,
+    mark: open,
+    primary: author ? "fixed" : "approve",
+  };
 }

@@ -383,13 +383,15 @@ changes, pushed fixes, approved, merged). Each person sees their own turn: the
 author's turn when changes are requested, the reviewer's when a review or a
 re-review waits.
 
-**The buttons.** **Approve**, **Request changes**, **Fixed · re-review** (shown
-to the PR's author instead of the first two), **Open on GitHub**, and **⋯** with
-**Mark merged**, **Mark closed** and **Stop tracking**. Each of the first
-four, and Mark merged or closed, posts a marker reply in the thread ("●
-Requested changes"), shown as a coloured chip. On the laptop, a **Also on
-GitHub** box (off by default) next to Approve and Request changes also submits
-that review through `gh`. Stop tracking is local: nobody is told.
+**The buttons.** **Approve**, **Request changes**, **Fixed · re-review**,
+**Open on GitHub**, and **⋯** with **Mark merged**, **Mark closed** and **Stop
+tracking**. All three review buttons are always there (without `gh` the PR's
+author is only a guess: whoever shared the link); the one most likely yours is
+the bright one (Fixed for the author, Approve for everyone else). Those three,
+and Mark merged or closed, post a marker reply in the thread ("● Requested
+changes"), shown as a coloured chip. On the laptop, an **Also on GitHub** box
+(off by default) also submits an approval or a change request through `gh`.
+Stop tracking is local: nobody is told. A phone only posts the markers.
 
 **Where the status comes from.** Both. The markers keep everyone in step, even
 for someone without `gh` or access to the repository. For a PR you tracked,

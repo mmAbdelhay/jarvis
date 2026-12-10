@@ -2192,7 +2192,7 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
         on,
       });
     },
-    "chat:prSetState": async ([input]) => {
+    "chat:prSetState": async ([input], origin) => {
       const o = (input ?? {}) as Record<string, unknown>;
       const state = o["state"];
       if (typeof state !== "string" || !(PR_MANUAL_STATES as readonly string[]).includes(state)) {
@@ -2208,7 +2208,8 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
         conv: collabString(input, "conv"),
         root: collabString(input, "root"),
         state: state as PrManualState,
-        ...(onGithub === true ? { onGithub } : {}),
+        // `gh` is the laptop's own sign-in: a phone only posts markers.
+        ...(onGithub === true && origin.kind !== "remote" ? { onGithub } : {}),
       });
     },
     "chat:markThreadRead": async ([input]) =>

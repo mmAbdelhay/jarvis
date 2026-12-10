@@ -123,15 +123,14 @@ export function prHeader(
   const acts = el("div", "pr-acts");
   const author = (pr.author ?? "").toLowerCase();
   const iAmAuthor = o.self !== undefined && author === o.self.toLowerCase();
+  // Everyone may post any of the three (without gh the "author" is only a guess: whoever
+  // shared the link); the one most likely theirs is the primary button.
   if (!isDone(pr)) {
-    if (!iAmAuthor) {
-      acts.append(
-        btn(T().prApprove, () => o.actions.setState("approved", alsoGh.checked), true),
-        btn(T().prRequestChanges, () => o.actions.setState("changes-requested", alsoGh.checked)),
-      );
-    } else {
-      acts.append(btn(T().prFixed, () => o.actions.setState("fixed", false), true));
-    }
+    acts.append(
+      btn(T().prApprove, () => o.actions.setState("approved", alsoGh.checked), !iAmAuthor),
+      btn(T().prRequestChanges, () => o.actions.setState("changes-requested", alsoGh.checked)),
+      btn(T().prFixed, () => o.actions.setState("fixed", false), iAmAuthor),
+    );
   }
   acts.append(btn(`${T().prOpenGh} ↗`, () => o.actions.open(pr.url)));
   const more = btn("⋯", () => {
@@ -159,7 +158,7 @@ export function prHeader(
   item(T().prStop, () => o.actions.track(false));
   acts.append(more);
   box.append(acts);
-  if (!isDone(pr) && !iAmAuthor) box.append(alsoLabel);
+  if (!isDone(pr)) box.append(alsoLabel);
   box.append(menu);
   const events = pr.events ?? [];
   if (events.length > 0) {

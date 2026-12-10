@@ -2208,6 +2208,14 @@ describe("dispatch table: collab", () => {
         state: "approved",
         onGithub: true,
       });
+      // A phone's request never submits on GitHub.
+      await callAs(table, REMOTE_ORIGIN, "chat:prSetState", {
+        conv: "c",
+        root: "r",
+        state: "approved",
+        onGithub: true,
+      });
+      expect(prs.setState).toHaveBeenLastCalledWith({ conv: "c", root: "r", state: "approved" });
       await call(table, "chat:prSetState", { conv: "c", root: "r", state: "fixed" });
       expect(prs.setState).toHaveBeenLastCalledWith({ conv: "c", root: "r", state: "fixed" });
       await expect(

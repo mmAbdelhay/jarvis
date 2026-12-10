@@ -253,7 +253,7 @@ export function derivePr(input: {
       markers.filter((m) => m.state === "fixed").length,
       gh === undefined ? 0 : ghCycles(gh),
     );
-  const author = gh?.author ?? input.rootFrom;
+  const author = gh?.author || input.rootFrom;
   const isAuthor = author.toLowerCase() === input.self.toLowerCase();
 
   const events: PrEvent[] = [{ at: input.rootAt, kind: "asked", by: input.rootFrom }];

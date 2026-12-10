@@ -190,18 +190,20 @@ describe("Threads filters", () => {
 });
 
 describe("header actions", () => {
-  it("gives a reviewer approve and request changes, the author fixed", () => {
+  it("offers all three to anyone while open, with the likely one primary", () => {
     expect(prHeaderActions(pr({ author: "gaber" }), "me")).toEqual({
       approve: true,
       changes: true,
-      fixed: false,
+      fixed: true,
       mark: true,
+      primary: "approve",
     });
     expect(prHeaderActions(pr({ author: "me" }), "Me")).toMatchObject({
-      approve: false,
+      approve: true,
       fixed: true,
+      primary: "fixed",
     });
-    expect(prHeaderActions(pr({ status: "merged", turn: "none" }), "me")).toEqual({
+    expect(prHeaderActions(pr({ status: "merged", turn: "none" }), "me")).toMatchObject({
       approve: false,
       changes: false,
       fixed: false,

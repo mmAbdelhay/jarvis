@@ -2734,7 +2734,7 @@ describe("people view: PR review threads", () => {
     alsoBox().dispatchEvent(new Event("change"));
   });
 
-  it("gives the author Fixed · re-review instead of Approve", async () => {
+  it("offers all three buttons to anyone, the likely one bright", async () => {
     const { root, api } = await open([
       msg("m1", {
         mine: true,
@@ -2750,9 +2750,10 @@ describe("people view: PR review threads", () => {
     root.querySelector<HTMLElement>(".chat-thread-sum")?.click();
     await flush();
     const head = root.querySelector(".chat-side .pr-head") as HTMLElement;
-    expect([...head.querySelectorAll("button")].some((b) => b.textContent === "Approve")).toBe(
-      false,
-    );
+    const labels = [...head.querySelectorAll(".pr-acts button")].map((b) => b.textContent);
+    expect(labels.slice(0, 3)).toEqual(["Approve", "Request changes", "Fixed · re-review"]);
+    expect(byLabel(head, "Fixed · re-review").classList.contains("is-primary")).toBe(true);
+    expect(byLabel(head, "Approve").classList.contains("is-primary")).toBe(false);
     byLabel(head, "Fixed · re-review").click();
     await flush();
     expect(api.chatPrSetState).toHaveBeenLastCalledWith({ conv: "d1", root: "m1", state: "fixed" });

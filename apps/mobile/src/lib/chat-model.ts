@@ -114,6 +114,7 @@ export function isEditable(m: ChatMessage): boolean {
     m.mine &&
     !m.deleted &&
     m.att === undefined &&
+    m.prMarker === undefined &&
     !/^\[GIF \d/.test(m.text) &&
     !m.text.startsWith("[Agent reply ")
   );

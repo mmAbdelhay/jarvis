@@ -154,7 +154,7 @@ export function PrHeader(props: {
         {actions.approve && (
           <Btn
             label={t(language, "pr.approve")}
-            primary
+            primary={actions.primary === "approve"}
             onPress={() => props.onSetState("approved")}
           />
         )}
@@ -165,7 +165,11 @@ export function PrHeader(props: {
           />
         )}
         {actions.fixed && (
-          <Btn label={t(language, "pr.fixed")} primary onPress={() => props.onSetState("fixed")} />
+          <Btn
+            label={t(language, "pr.fixed")}
+            primary={actions.primary === "fixed"}
+            onPress={() => props.onSetState("fixed")}
+          />
         )}
         <Btn
           label={t(language, "pr.github")}

@@ -3390,7 +3390,8 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     // PR review threads (collab-prs.ts), created below with the chat service.
     prs: {
       forConv: (conv) => peoplePrs?.forConv(conv) ?? (() => undefined),
-      onMessage: (m) => peoplePrs?.onMessage(m),
+      onMessage: (m) => peoplePrs?.onMessage(m) ?? false,
+      changed: (conv, id) => peoplePrs?.changed(conv, id),
     },
     log: (line) => console.error(`[collab] ${line}`),
   });

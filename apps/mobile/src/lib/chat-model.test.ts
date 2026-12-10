@@ -117,6 +117,10 @@ describe("linking an announcement to its transfer", () => {
 
 describe("long-press actions", () => {
   const opts = { inThread: false, editable: true, canAskAgent: true };
+  it("never lets a PR marker be edited", () => {
+    expect(isEditable(msg("a", { mine: true, prMarker: "fixed" }))).toBe(false);
+    expect(isEditable(msg("a", { mine: true }))).toBe(true);
+  });
   it("offers Track as PR review on an untracked PR link, not in a thread or once tracked", () => {
     const pr = (mode: "none" | "stopped" | "tracking" | "offered") => ({
       pr: { repo: "a/b", number: 1, url: "https://github.com/a/b/pull/1", mode },

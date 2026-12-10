@@ -185,6 +185,7 @@ export type ChatDeps = {
    *  sees every stored message (ours and members'). Late-bound by compose. */
   prs?: {
     forConv(conv: string): (root: string, text: string) => PrView | undefined;
+    /** True when it raised a "your turn" alert, so the ordinary message alert is skipped. */
     onMessage(m: {
       conv: string;
       id: string;
@@ -192,7 +193,9 @@ export type ChatDeps = {
       at: number;
       text: string;
       thread?: string;
-    }): void;
+    }): boolean;
+    /** A message was edited or deleted: a marker may have gone, so the state is derived again. */
+    changed(conv: string, id: string): void;
   };
   /** The contact's verified device key (collab-peer: stored, re-checked on GitHub when stale).
    *  Defaults to the stored key. */
@@ -540,7 +543,7 @@ export function createChatService(deps: ChatDeps): ChatService {
     sendLive(link, { t: "rcpt", conv: m.conv, id: m.id, kind: "delivered", at: deps.now() });
     if (!fresh) return;
     deps.push({ conv: m.conv });
-    deps.prs?.onMessage({
+    const turnAlert = deps.prs?.onMessage({
       conv: m.conv,
       id: m.id,
       sender: m.from,
@@ -548,6 +551,8 @@ export function createChatService(deps: ChatDeps): ChatService {
       text: m.text,
       ...(thread === undefined ? {} : { thread }),
     });
+    // The "your turn" alert already told me about this one.
+    if (turnAlert === true) return;
     const now = deps.now();
     const last = lastNotify.get(from.login);
     // A mention notifies as one, up to MENTION_NOTIFY_MAX a minute per contact; anything else
@@ -651,7 +656,10 @@ export function createChatService(deps: ChatDeps): ChatService {
     // Past the cap it is acked (so it is not sent again) and not applied.
     const changed = overReactionCap(o) ? false : applyOp(o);
     ack();
-    if (changed) deps.push({ conv: o.conv });
+    if (changed) {
+      deps.push({ conv: o.conv });
+      if (o.op === "edit" || o.op === "delete") deps.prs?.changed(o.conv, o.target);
+    }
   }
 
   function onMissed(
@@ -909,6 +917,7 @@ export function createChatService(deps: ChatDeps): ChatService {
     applyOp(o);
     fanOut(conv, self, "chat:op", JSON.stringify({ t: "op", ...o, sig }));
     deps.push({ conv: conv.id });
+    if (op === "edit" || op === "delete") deps.prs?.changed(conv.id, target);
   }
 
   /** The conversation a send names: `to` (a contact, 1:1 created on first use) or `conv`. */
@@ -1235,10 +1244,18 @@ export function createChatService(deps: ChatDeps): ChatService {
       const out: ThreadView[] = [];
       for (const r of store.threadRoots(1000, conv)) {
         const c = convs.get(r.conv);
-        if (c === undefined || !involvedIn(c, r.root, self)) continue;
+        if (c === undefined) continue;
         const rows = store.chatThread(r.conv, r.root);
         const first = rows.find((m) => m.id === r.root);
         if (first === undefined) continue;
+        let prOf = prFor.get(r.conv);
+        if (prOf === undefined && deps.prs !== undefined) {
+          prOf = deps.prs.forConv(r.conv);
+          prFor.set(r.conv, prOf);
+        }
+        const pr = first.deleted ? undefined : prOf?.(r.root, first.text);
+        // A thread I track as a PR review is mine, even in a group thread I never wrote in.
+        if (pr?.mode !== "tracking" && !involvedIn(c, r.root, self)) continue;
         const replies = rows.filter((m) => m.thread === r.root && m.deleted !== true);
         const lastRow = replies.at(-1);
         let perConv = unread.get(r.conv);
@@ -1246,12 +1263,6 @@ export function createChatService(deps: ChatDeps): ChatService {
           perConv = threadUnreadOf(c, self);
           unread.set(r.conv, perConv);
         }
-        let prOf = prFor.get(r.conv);
-        if (prOf === undefined && deps.prs !== undefined) {
-          prOf = deps.prs.forConv(r.conv);
-          prFor.set(r.conv, prOf);
-        }
-        const pr = first.deleted ? undefined : prOf?.(r.root, first.text);
         out.push({
           conv: r.conv,
           root: r.root,

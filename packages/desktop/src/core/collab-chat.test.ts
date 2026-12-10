@@ -90,6 +90,7 @@ type Person = {
   infos: { name?: string; preview: string; conv?: string; thread?: string }[];
   missed: { from: string; at: number; kind: string }[];
   prs?: PrsService;
+  turns: string[];
 };
 
 const T0 = 1_700_000_000_000;
@@ -117,6 +118,7 @@ async function person(login: string, gh?: PrGhPort): Promise<Person> {
     online: new Set<string>(),
     infos: [] as { name?: string; preview: string }[],
     missed: [] as { from: string; at: number; kind: string }[],
+    turns: [] as string[],
   } as Person;
   p.chat = createChatService({
     store,
@@ -136,7 +138,8 @@ async function person(login: string, gh?: PrGhPort): Promise<Person> {
     log: (l) => p.logs.push(l),
     prs: {
       forConv: (c) => p.prs?.forConv(c) ?? (() => undefined),
-      onMessage: (m) => p.prs?.onMessage(m),
+      onMessage: (m) => p.prs?.onMessage(m) ?? false,
+      changed: (conv, id) => p.prs?.changed(conv, id),
     },
     outbox: {
       enqueue: (toMbox, kind, payload) => p.outbox.push({ id: ++seq, toMbox, kind, payload }),
@@ -157,6 +160,7 @@ async function person(login: string, gh?: PrGhPort): Promise<Person> {
       push: (u) => p.pushes.push(u),
       send: (i) => p.chat.send(i),
       active: () => true,
+      turnToMe: (i) => p.turns.push(`${i.repo}#${i.number}`),
     });
   }
   return p;
@@ -1233,6 +1237,74 @@ describe("collab-chat: PR review threads", () => {
     expect(b.chat.prThreads({ filter: "me" }).map((t) => t.root)).toEqual([root.id]);
     expect(b.chat.prThreads({ filter: "them" })).toEqual([]);
     expect(b.chat.threads({})[0]?.last?.text).toBe("● Fixed · ready for re-review");
+  });
+
+  it("one alert for a marker that makes it my turn, not two", async () => {
+    const a = await person("alice", noGh);
+    const b = await person("bob", noGh);
+    befriend(a, b);
+    linkPair(a, b);
+    const root = await b.chat.send({ to: "alice", text: URL });
+    await flush(b, [a]);
+    await b.prs?.track({ conv: root.conv, root: root.id, on: true });
+    await flush(b, [a]);
+    await a.prs?.track({ conv: root.conv, root: root.id, on: true });
+    a.notified.length = 0;
+    // Alice reviews: changes requested. Bob (the author) now has the turn.
+    await a.prs?.setState({ conv: root.conv, root: root.id, state: "changes-requested" });
+    b.notified.length = 0;
+    await flush(a, [b]);
+    expect(b.turns).toEqual(["acme/api#412"]);
+    expect(b.notified).toEqual([]);
+    // A marker that does not change my turn is an ordinary message notification.
+    await a.prs?.setState({ conv: root.conv, root: root.id, state: "approved" });
+    await flush(a, [b]);
+    expect(b.turns).toEqual(["acme/api#412"]);
+    expect(b.notified).toEqual(["ALICE"]);
+  });
+
+  it("deleting a marker takes its state back", async () => {
+    const a = await person("alice", noGh);
+    const b = await person("bob", noGh);
+    befriend(a, b);
+    linkPair(a, b);
+    const root = await a.chat.send({ to: "bob", text: URL });
+    await a.prs?.track({ conv: root.conv, root: root.id, on: true });
+    await b.prs?.settle();
+    await flush(a, [b]);
+    await b.prs?.track({ conv: root.conv, root: root.id, on: true });
+    await b.prs?.setState({ conv: root.conv, root: root.id, state: "merged" });
+    await flush(b, [a]);
+    expect(a.chat.threads({})[0]?.pr?.status).toBe("merged");
+    const marker = b.chat
+      .messages({ conv: root.conv })
+      .find((m) => m.prMarker?.kind === "merged") as { id: string };
+    await b.chat.remove({ conv: root.conv, id: marker.id });
+    expect(b.chat.threads({})[0]?.pr?.status).toBe("waiting-review");
+    await flush(b, [a]);
+    expect(a.chat.threads({})[0]?.pr?.status).toBe("waiting-review");
+  });
+
+  it("a tracked PR thread in a group is mine even if I never wrote in it", async () => {
+    const a = await person("alice", noGh);
+    const b = await person("bob", noGh);
+    const c = await person("carol", noGh);
+    befriend(a, b, c);
+    linkPair(a, b);
+    linkPair(a, c);
+    linkPair(b, c);
+    const { conv } = await a.chat.createGroup({ members: ["bob", "carol"], title: "Team" });
+    await flush(a, [b, c]);
+    const root = await a.chat.send({ conv, text: URL });
+    await a.prs?.track({ conv, root: root.id, on: true });
+    await flush(a, [b, c]);
+    // Bob accepts the offer without ever writing in the thread.
+    expect(b.chat.threads({})).toEqual([]);
+    await b.prs?.track({ conv, root: root.id, on: true });
+    expect(b.chat.prThreads({ filter: "me" }).map((t) => t.root)).toEqual([root.id]);
+    expect(b.chat.threads({}).map((t) => t.root)).toEqual([root.id]);
+    // Carol did not track it: it is not hers.
+    expect(c.chat.prThreads({})).toEqual([]);
   });
 
   it("previews a marker as its readable line", () => {

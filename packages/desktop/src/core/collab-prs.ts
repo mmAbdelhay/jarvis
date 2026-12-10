@@ -88,7 +88,8 @@ export type PrsService = {
     state: PrManualState;
     onGithub?: boolean;
   }): Promise<{ github?: "ok" | "failed"; error?: string }>;
-  /** A message was stored (ours or a member's). */
+  /** A message was stored (ours or a member's). True when it made the turn mine and raised the
+   *  "your turn" alert (so the ordinary message alert is not raised as well). */
   onMessage(m: {
     conv: string;
     id: string;
@@ -96,7 +97,9 @@ export type PrsService = {
     at: number;
     text: string;
     thread?: string;
-  }): void;
+  }): boolean;
+  /** A message was edited or deleted: a marker may be gone, so its thread is derived again. */
+  changed(conv: string, id: string): void;
   /** Polls the tracked PRs that are due. Called on a timer. */
   tick(): Promise<void>;
   /** Resolves when the background checks started so far are done (tests, shutdown). */
@@ -167,11 +170,11 @@ export function createPrsService(deps: PrsDeps): PrsService {
   /** Derives status, turn, round and timeline from the thread's markers and the cached GitHub
    *  state, stores them and pushes. `by` is who caused it (a marker's sender), to keep us from
    *  being told about our own action. */
-  function recompute(conv: string, root: string, by?: string): void {
+  function recompute(conv: string, root: string, by?: string): boolean {
     const row = store.prThread(conv, root);
     const first = store.chatMessage(conv, root);
     const self = deps.self();
-    if (row === undefined || first === undefined || self === undefined) return;
+    if (row === undefined || first === undefined || self === undefined) return false;
     const markers = store
       .chatThread(conv, root)
       .filter((m) => m.thread === root && m.deleted !== true)
@@ -197,23 +200,20 @@ export function createPrsService(deps: PrsDeps): PrsService {
       events: JSON.stringify(d.events),
     };
     const changed = JSON.stringify(next) !== JSON.stringify(row);
-    if (!changed) return;
+    if (!changed) return false;
     store.putPrThread(next);
     deps.push({ conv });
     if (
       next.mode === "tracking" &&
       row.turn !== "me" &&
       next.turn === "me" &&
-      (by === undefined || by.toLowerCase() !== self.toLowerCase())
+      (by === undefined || by.toLowerCase() !== self.toLowerCase()) &&
+      deps.turnToMe !== undefined
     ) {
-      deps.turnToMe?.({
-        conv,
-        root,
-        repo: next.repo,
-        number: next.number,
-        title: next.title,
-      });
+      deps.turnToMe({ conv, root, repo: next.repo, number: next.number, title: next.title });
+      return true;
     }
+    return false;
   }
 
   const blankRow = (
@@ -386,28 +386,32 @@ export function createPrsService(deps: PrsDeps): PrsService {
     },
 
     onMessage(m) {
-      if (m.thread === undefined) return;
+      if (m.thread === undefined) return false;
       const marker = parsePrMarker(m.text);
-      if (marker === undefined) return;
+      if (marker === undefined) return false;
       const first = store.chatMessage(m.conv, m.thread);
-      if (first === undefined || first.deleted === true || first.thread !== undefined) return;
+      if (first === undefined || first.deleted === true || first.thread !== undefined) return false;
       const self = deps.self();
-      if (marker.kind === "state") {
-        recompute(m.conv, m.thread, m.sender);
-        return;
-      }
+      if (marker.kind === "state") return recompute(m.conv, m.thread, m.sender);
       // An announcement counts only when the root really links that PR.
       const link = prLinkOf(first.text);
-      if (link === undefined || !sameRef(link, marker.ref)) return;
+      if (link === undefined || !sameRef(link, marker.ref)) return false;
       if (store.prThread(m.conv, m.thread) !== undefined) {
-        recompute(m.conv, m.thread, m.sender);
-        return;
+        return recompute(m.conv, m.thread, m.sender);
       }
       const mine = self !== undefined && m.sender.toLowerCase() === self.toLowerCase();
       store.putPrThread(blankRow(m.conv, m.thread, link, mine ? "tracking" : "offered", m.sender));
       recompute(m.conv, m.thread, m.sender);
       deps.push({ conv: m.conv });
       if (!mine) background(considerOffer(m.conv, m.thread, link));
+      return false;
+    },
+
+    changed(conv, id) {
+      const msg = store.chatMessage(conv, id);
+      if (msg === undefined) return;
+      const root = msg.thread ?? msg.id;
+      if (store.prThread(conv, root) !== undefined) recompute(conv, root);
     },
 
     async tick() {

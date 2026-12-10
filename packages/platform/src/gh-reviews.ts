@@ -345,7 +345,7 @@ export function createGhPrState({ gh }: { gh: GhRunner }): PrGhPort {
           state,
           isDraft: view.isDraft === true,
           title: typeof view.title === "string" ? view.title.slice(0, 300) : "",
-          author: view.author?.login ?? "",
+          author: view.author?.login || "",
           ...(view.reviewDecision ? { reviewDecision: view.reviewDecision } : {}),
           reviews: (view.reviews ?? []).flatMap((r) => {
             const at = ms(r.submittedAt);
