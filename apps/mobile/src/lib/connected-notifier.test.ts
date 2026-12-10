@@ -181,6 +181,39 @@ describe("connected notifier: messages", () => {
     });
   });
 
+  it("a reply in a thread I read earlier is not missed behind its stale unread count", async () => {
+    const OTHER = "o".repeat(22);
+    const mk = (root: string, unread: number, lastAt: number, text: string) => ({
+      ...thread(unread),
+      root,
+      lastReplyAt: lastAt,
+      last: { from: "alice", at: lastAt, text },
+    });
+    const t = setup();
+    t.notifier.start();
+    await flush();
+    // One reply each in two threads.
+    t.setConversations([conv(C1, 2, "alice", "x", 2)]);
+    t.setThreads([mk(ROOT, 1, 5, "first A"), mk(OTHER, 1, 6, "first B")]);
+    t.rpc.pushTo("chat:update", {});
+    await flush();
+    expect(t.shown).toHaveLength(1);
+    // I read thread A: the conversation's thread part goes down, the list is not read again.
+    t.setConversations([conv(C1, 1, "alice", "x", 1)]);
+    t.rpc.pushTo("chat:update", {});
+    await flush();
+    // A new reply in A brings its unread count back to what it was.
+    t.setConversations([conv(C1, 2, "alice", "again A", 2)]);
+    t.setThreads([mk(ROOT, 1, 9, "again A"), mk(OTHER, 1, 6, "first B")]);
+    t.rpc.pushTo("chat:update", {});
+    await flush();
+    expect(t.shown).toHaveLength(2);
+    expect(t.shown[1]).toMatchObject({
+      id: `chat:${C1}:${ROOT}`,
+      data: { kind: "chat", conv: C1, thread: ROOT },
+    });
+  });
+
   it("reads the thread list only when thread replies grew, not for a main-chat message", async () => {
     const t = setup();
     t.notifier.start();

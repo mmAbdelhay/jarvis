@@ -1,15 +1,28 @@
 // The phone's Threads list (People → Threads): every thread I am in, newest activity first,
-// with the same All / Unread filters as the laptop. A "PR reviews" chip is a hook for a later
-// step and stays hidden until something provides it.
+// with the same All / Unread filters as the laptop. "PR reviews" shows once a thread tracks a
+// pull request, and then "On me" / "On them" narrow it by whose turn it is.
 import type { ChatSummary, ThreadSummary } from "./chat-store";
+import { hasPrThreads, type PrFilter, prThreadMatches } from "./pr-model";
 
-export type ThreadFilter = "all" | "unread";
+export type ThreadFilter = "all" | "unread" | PrFilter;
 export const THREAD_FILTERS: readonly ThreadFilter[] = ["all", "unread"];
 
-/** Chips a later step may add (PR review threads). Hidden until `available` says otherwise. */
-export const HIDDEN_THREAD_FILTERS: readonly { id: "pr"; available: () => boolean }[] = [
-  { id: "pr", available: () => false },
-];
+/** The chips to draw: All, Unread, then PR reviews when a thread tracks one. */
+export function visibleFilters(threads: readonly ThreadSummary[]): ("all" | "unread" | "pr")[] {
+  return hasPrThreads(threads) ? ["all", "unread", "pr"] : ["all", "unread"];
+}
+
+/** The "On me" / "On them" chips under the PR chip, while a PR filter is chosen. */
+export const PR_NARROW: readonly PrFilter[] = ["me", "them"];
+export const isPrFilter = (f: ThreadFilter): f is PrFilter =>
+  f === "pr" || f === "me" || f === "them";
+
+/** How many threads a filter matches (the chip's count). */
+export function filterCount(threads: readonly ThreadSummary[], f: ThreadFilter): number {
+  if (f === "all") return threads.length;
+  if (f === "unread") return threads.filter((x) => x.unread > 0).length;
+  return threads.filter((x) => prThreadMatches(x, f)).length;
+}
 
 export type ThreadRow = ThreadSummary & {
   /** "in @bob" / "in Pairing": where the thread lives. */
@@ -37,7 +50,13 @@ export function threadRows(input: {
       .join(", ");
   };
   return input.threads
-    .filter((t) => input.filter === "all" || t.unread > 0)
+    .filter((t) =>
+      input.filter === "all"
+        ? true
+        : input.filter === "unread"
+          ? t.unread > 0
+          : prThreadMatches(t, input.filter),
+    )
     .map((t) => ({
       ...t,
       convName: name(t.conv),

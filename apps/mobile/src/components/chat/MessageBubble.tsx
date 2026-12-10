@@ -22,6 +22,8 @@ import { Avatar } from "../Avatar";
 import { Icon } from "../Icon";
 import { AttachmentCard } from "./AttachmentCard";
 import { MarkupText } from "./MarkupText";
+import { PrLine, PrMarkerChip, PrOffer } from "./PrBadges";
+import { isTrackedPr } from "@/lib/pr-model";
 
 export type BubbleProps = {
   message: ChatMessage;
@@ -47,6 +49,8 @@ export type BubbleProps = {
   onReply(m: ChatMessage): void;
   onAccept(xfer: string): void;
   onDecline(xfer: string): void;
+  /** Tracks (or stops tracking) the PR thread whose first message this is. */
+  onTrackPr(root: string, on: boolean): void;
 };
 
 const SWIPE_TRIGGER = 56;
@@ -100,6 +104,8 @@ function BubbleImpl(props: BubbleProps) {
         {t(language, "chat.deleted")}
       </Text>
     );
+  } else if (m.prMarker !== undefined) {
+    body = <PrMarkerChip kind={m.prMarker} language={language} />;
   } else if (props.attachment !== undefined) {
     body = (
       <AttachmentCard
@@ -227,6 +233,27 @@ function BubbleImpl(props: BubbleProps) {
         </View>
       )}
 
+      {m.pr !== undefined && !m.deleted && !props.inThread && isTrackedPr(m.pr) && (
+        <PrLine pr={m.pr} language={language} />
+      )}
+      {m.pr !== undefined &&
+        !m.deleted &&
+        !props.inThread &&
+        (m.pr.mode === "offered" ||
+          (m.mine && (m.pr.mode === "none" || m.pr.mode === "stopped"))) &&
+        (m.pr.mode === "offered" ? (
+          <PrOffer pr={m.pr} language={language} onTrack={(on) => props.onTrackPr(m.id, on)} />
+        ) : (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t(language, "chat.sheet.trackPr")}
+            style={styles.trackBtn}
+            onPress={() => props.onTrackPr(m.id, true)}
+          >
+            <Text style={styles.trackText}>{t(language, "chat.sheet.trackPr")}</Text>
+          </Pressable>
+        ))}
+
       {summary !== undefined && (
         <Pressable
           style={styles.thread}
@@ -278,6 +305,15 @@ export const MessageBubble = memo(BubbleImpl);
 
 const styles = StyleSheet.create({
   wrap: { maxWidth: "100%" },
+  trackBtn: {
+    minHeight: 36,
+    marginTop: 6,
+    paddingHorizontal: 12,
+    borderRadius: 8,
+    justifyContent: "center",
+    backgroundColor: theme.colors.accent,
+  },
+  trackText: { color: theme.colors.primaryText, fontFamily: theme.font.semibold, fontSize: 12.5 },
   wrapMine: { alignItems: "flex-end" },
   wrapTheirs: { alignItems: "flex-start" },
   gapFirst: { marginTop: 8 },

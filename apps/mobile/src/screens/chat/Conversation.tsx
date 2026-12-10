@@ -29,6 +29,7 @@ import { EmojiSheet } from "@/components/chat/EmojiSheet";
 import { type MenuRow, MenuPopover } from "@/components/chat/MenuSheet";
 import type { Anchor } from "@/components/chat/ChatHeader";
 import { MessageBubble } from "@/components/chat/MessageBubble";
+import { PrHeader } from "@/components/chat/PrBadges";
 import { MessageSheet } from "@/components/chat/MessageSheet";
 import { PinnedBar, PinnedSheet } from "@/components/chat/PinnedBar";
 import { ProfileSheet } from "@/components/chat/ProfileSheet";
@@ -437,6 +438,9 @@ export function Conversation(
             else setNote(t(language, "chat.err.action"));
           });
         return;
+      case "trackPr":
+        void store.prTrack(m.id, true);
+        return;
       case "pin":
       case "unpin":
         void store.pin(m.id, a === "pin");
@@ -608,6 +612,7 @@ export function Conversation(
           onReply={quoteReply}
           onAccept={(x) => void store.accept(x)}
           onDecline={(x) => void store.decline(x)}
+          onTrackPr={(root, on) => void store.prTrack(root, on)}
         />
       </View>
     );
@@ -670,6 +675,22 @@ export function Conversation(
         />
       ) : (
         <>
+          {inThread &&
+            thread?.root?.pr !== undefined &&
+            (thread.root.pr.mode === "tracking" || thread.root.pr.mode === "offered") && (
+              <PrHeader
+                pr={thread.root.pr}
+                rootText={thread.root.text}
+                language={language}
+                {...(view.self === undefined ? {} : { self: view.self })}
+                onSetState={(state) => {
+                  if (thread.root !== undefined) void store.prSetState(thread.root.id, state);
+                }}
+                onTrack={(on) => {
+                  if (thread.root !== undefined) void store.prTrack(thread.root.id, on);
+                }}
+              />
+            )}
           {!inThread && pinned.length > 0 && (
             <PinnedBar language={language} pinned={pinned} onOpen={() => setPinnedOpen(true)} />
           )}

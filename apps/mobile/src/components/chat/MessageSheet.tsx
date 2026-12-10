@@ -14,6 +14,7 @@ const ROW: Record<
 > = {
   thread: { icon: "reply", key: "chat.sheet.thread" },
   askAgent: { icon: "robot", key: "chat.sheet.askAgent" },
+  trackPr: { icon: "reply", key: "chat.sheet.trackPr" },
   pin: { icon: "pin", key: "chat.sheet.pin" },
   unpin: { icon: "pin", key: "chat.sheet.unpin" },
   copy: { icon: "copy", key: "chat.sheet.copy" },

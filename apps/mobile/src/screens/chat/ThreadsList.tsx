@@ -1,5 +1,6 @@
 // People → Threads: every thread I am in, newest activity first, with All / Unread filters and
-// "Mark all read". A tap opens the thread screen. (A "PR reviews" chip is a later step's hook.)
+// "Mark all read". A tap opens the thread screen. Once a thread tracks a pull request a "PR
+// reviews" chip appears, with "On me" / "On them" under it (design screen 5).
 import { useState } from "react";
 import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { Avatar } from "@/components/Avatar";
@@ -7,7 +8,16 @@ import type { ChatSummary, ThreadSummary } from "@/lib/chat-store";
 import { compactWhen } from "@/lib/collab-ui";
 import { type Language, t } from "@/lib/i18n";
 import { theme } from "@/lib/theme";
-import { THREAD_FILTERS, type ThreadFilter, threadRows } from "@/lib/threads-model";
+import {
+  filterCount,
+  isPrFilter,
+  PR_NARROW,
+  type ThreadFilter,
+  threadRows,
+  visibleFilters,
+} from "@/lib/threads-model";
+import { PrLine } from "@/components/chat/PrBadges";
+import { isTrackedPr } from "@/lib/pr-model";
 
 export function ThreadsList(props: {
   language: Language;
@@ -32,15 +42,21 @@ export function ThreadsList(props: {
   return (
     <View>
       <View style={styles.bar} accessibilityLabel={t(language, "threads.filters")}>
-        {THREAD_FILTERS.map((f) => (
+        {visibleFilters(props.threads).map((f) => (
           <TouchableOpacity
             key={f}
-            style={[styles.chip, filter === f && styles.chipOn]}
+            style={[
+              styles.chip,
+              (filter === f || (f === "pr" && isPrFilter(filter))) && styles.chipOn,
+            ]}
             accessibilityRole="button"
             accessibilityState={{ selected: filter === f }}
             onPress={() => setFilter(f)}
           >
-            <Text style={styles.chipText}>{t(language, `threads.${f}`)}</Text>
+            <Text style={styles.chipText}>
+              {t(language, `threads.${f}`)}
+              {f === "pr" ? ` ${filterCount(props.threads, "pr")}` : ""}
+            </Text>
           </TouchableOpacity>
         ))}
         <View style={styles.spacer} />
@@ -50,9 +66,34 @@ export function ThreadsList(props: {
           </TouchableOpacity>
         )}
       </View>
+      {isPrFilter(filter) && (
+        <View style={styles.bar}>
+          {PR_NARROW.map((f) => (
+            <TouchableOpacity
+              key={f}
+              style={[styles.chip, filter === f && styles.chipOn]}
+              accessibilityRole="button"
+              accessibilityState={{ selected: filter === f }}
+              // The chosen narrowing again goes back to every PR review.
+              onPress={() => setFilter(filter === f ? "pr" : f)}
+            >
+              <Text style={styles.chipText}>
+                {`${t(language, f === "me" ? "threads.onMe" : "threads.onThem")} ${filterCount(props.threads, f)}`}
+              </Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+      )}
       {rows.length === 0 && (
         <Text style={styles.note}>
-          {t(language, filter === "unread" ? "threads.noUnread" : "threads.empty")}
+          {t(
+            language,
+            isPrFilter(filter)
+              ? "threads.noPr"
+              : filter === "unread"
+                ? "threads.noUnread"
+                : "threads.empty",
+          )}
         </Text>
       )}
       {rows.map((r) => {
@@ -80,15 +121,22 @@ export function ThreadsList(props: {
                 </Text>
                 <Text style={styles.when}>{compactWhen(r.activityAt, props.now, language)}</Text>
               </View>
+              {isTrackedPr(r.pr) && r.pr !== undefined && (
+                <Text style={styles.prRef}>{`${r.pr.repo} #${r.pr.number}`}</Text>
+              )}
               <Text style={styles.root} numberOfLines={1}>
-                {r.text}
+                {r.pr?.title ?? r.text}
               </Text>
               {r.last !== undefined && (
                 <Text style={styles.last} numberOfLines={1}>
                   {`@${r.last.from}: ${r.last.text}`}
                 </Text>
               )}
-              <Text style={styles.replies}>{replies}</Text>
+              {isTrackedPr(r.pr) && r.pr !== undefined ? (
+                <PrLine pr={r.pr} language={language} compact />
+              ) : (
+                <Text style={styles.replies}>{replies}</Text>
+              )}
             </View>
             {r.unread > 0 && (
               <Text style={styles.unread}>{r.unread > 99 ? "99+" : String(r.unread)}</Text>
@@ -126,6 +174,7 @@ const styles = StyleSheet.create({
   top: { flexDirection: "row", alignItems: "center", gap: 8 },
   where: { flex: 1, color: theme.colors.textMuted, fontFamily: theme.font.semibold, fontSize: 12 },
   when: { color: theme.colors.textDim, fontFamily: theme.font.mono, fontSize: 11 },
+  prRef: { color: theme.colors.textMuted, fontFamily: theme.font.mono, fontSize: 11.5 },
   root: { color: theme.colors.text, fontFamily: theme.font.semibold, fontSize: 14.5 },
   last: { color: theme.colors.textSecondary, fontFamily: theme.font.body, fontSize: 13 },
   replies: { color: theme.colors.accentText, fontFamily: theme.font.bold, fontSize: 12 },

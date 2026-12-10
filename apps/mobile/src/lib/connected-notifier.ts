@@ -171,8 +171,10 @@ export function createConnectedNotifier(deps: NotifierDeps): Notifier {
     const nextPart = new Map<string, number>();
     for (const c of list) {
       nextPart.set(c.id, c.threadUnread);
-      // A conversation with no unread thread replies has no thread baseline to keep.
-      if (c.threadUnread === 0 && !threadGrew) {
+      // A conversation whose unread thread replies went down (a thread was read) keeps no
+      // per-thread baseline: the counts it holds are stale, and a new reply in a thread read
+      // before would otherwise look like no growth.
+      if (!threadGrew && c.threadUnread < (beforeThreadPart.get(c.id) ?? 0)) {
         for (const k of [...nextThreads.keys()])
           if (k.startsWith(`${c.id}/`)) nextThreads.delete(k);
       }

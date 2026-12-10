@@ -48,6 +48,10 @@ export type ChatMessage = {
   replies?: number;
   lastReplyAt?: number;
   repliers?: string[];
+  /** A first message that links or tracks a pull request. */
+  pr?: PrInfo;
+  /** A reply that is a PR marker (the chip it shows; `text` is its readable line). */
+  prMarker?: PrManualState | "track";
   reactions: ChatReaction[];
   /** A file announcement ("📎 name [att:<sha256>]"): the file's name and hash, to find its
    *  transfer. `text` then reads "📎 name". */
@@ -55,6 +59,37 @@ export type ChatMessage = {
 };
 
 /** One thread I am in (started, replied in, or mentioned in), for the Threads list. */
+export type PrStatus =
+  | "waiting-review"
+  | "changes-requested"
+  | "re-review"
+  | "approved"
+  | "merged"
+  | "closed"
+  | "draft";
+export type PrTurn = "me" | "them" | "none";
+export type PrManualState = "changes-requested" | "approved" | "fixed" | "merged" | "closed";
+export type PrEventInfo = { at: number; kind: string; by?: string; comments?: number };
+
+/** A thread that links (or tracks) a pull request. The laptop derives everything: the phone has
+ *  no `gh` and only shows it and posts markers. */
+export type PrInfo = {
+  repo: string;
+  number: number;
+  /** Always rebuilt from repo and number, never taken from the laptop's text. */
+  url: string;
+  mode: "none" | "offered" | "tracking" | "stopped";
+  offeredBy?: string;
+  title?: string;
+  status?: PrStatus;
+  turn?: PrTurn;
+  round?: number;
+  author?: string;
+  github?: "ok" | "unavailable" | "unknown";
+  checkedAt?: number;
+  events?: PrEventInfo[];
+};
+
 export type ThreadSummary = {
   conv: string;
   root: string;
@@ -67,6 +102,7 @@ export type ThreadSummary = {
   lastReplyAt: number;
   last?: { from: string; at: number; text: string };
   repliers: string[];
+  pr?: PrInfo;
 };
 
 export type ChatReaction = { emoji: string; count: number; mine: boolean; by: string[] };
@@ -156,6 +192,10 @@ export type ChatStore = {
   edit(id: string, text: string): Promise<boolean>;
   remove(id: string): Promise<boolean>;
   pin(id: string, on: boolean): Promise<boolean>;
+  /** Tracks (or stops tracking) a PR thread; the laptop announces it to the thread's members. */
+  prTrack(root: string, on: boolean): Promise<boolean>;
+  /** Posts a PR thread's manual state as a marker reply (the phone never calls GitHub). */
+  prSetState(root: string, state: PrManualState): Promise<boolean>;
   /** Tells the others we are typing (the laptop throttles it). */
   typing(thread?: string): void;
   /** Send later: at `sendAt`, or when the contact is next online (`whenOnline`, a 1:1). */
@@ -275,6 +315,75 @@ export function parseConversations(v: unknown): ChatSummary[] | undefined {
   return out;
 }
 
+const PR_REPO_RE = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
+const PR_STATUSES = new Set<string>([
+  "waiting-review",
+  "changes-requested",
+  "re-review",
+  "approved",
+  "merged",
+  "closed",
+  "draft",
+]);
+const PR_STATES = new Set<string>(["changes-requested", "approved", "fixed", "merged", "closed"]);
+const PR_EVENTS = new Set<string>([
+  "asked",
+  "changes-requested",
+  "approved",
+  "fixed",
+  "pushed",
+  "merged",
+  "closed",
+]);
+
+/** The PR view a laptop sends; undefined when it is not one (an older laptop sends none). */
+export function parsePr(v: unknown): PrInfo | undefined {
+  if (
+    !isRecord(v) ||
+    typeof v.repo !== "string" ||
+    !PR_REPO_RE.test(v.repo) ||
+    v.repo.startsWith("-") ||
+    typeof v.number !== "number" ||
+    !Number.isSafeInteger(v.number) ||
+    v.number < 1 ||
+    (v.mode !== "none" && v.mode !== "offered" && v.mode !== "tracking" && v.mode !== "stopped")
+  )
+    return undefined;
+  const events = Array.isArray(v.events)
+    ? v.events.slice(-40).flatMap((e): PrEventInfo[] =>
+        isRecord(e) && isCount(e.at) && typeof e.kind === "string" && PR_EVENTS.has(e.kind)
+          ? [
+              {
+                at: e.at,
+                kind: e.kind,
+                ...(isLogin(e.by) ? { by: e.by } : {}),
+                ...(isCount(e.comments) ? { comments: e.comments } : {}),
+              },
+            ]
+          : [],
+      )
+    : undefined;
+  return {
+    repo: v.repo,
+    number: v.number,
+    url: `https://github.com/${v.repo}/pull/${v.number}`,
+    mode: v.mode,
+    ...(isLogin(v.offeredBy) ? { offeredBy: v.offeredBy } : {}),
+    ...(typeof v.title === "string" && v.title !== "" ? { title: clean(v.title, 200) } : {}),
+    ...(typeof v.status === "string" && PR_STATUSES.has(v.status)
+      ? { status: v.status as PrStatus }
+      : {}),
+    ...(v.turn === "me" || v.turn === "them" || v.turn === "none" ? { turn: v.turn } : {}),
+    ...(isCount(v.round) && v.round >= 1 ? { round: v.round } : {}),
+    ...(isLogin(v.author) ? { author: v.author } : {}),
+    ...(v.github === "ok" || v.github === "unavailable" || v.github === "unknown"
+      ? { github: v.github }
+      : {}),
+    ...(isCount(v.checkedAt) ? { checkedAt: v.checkedAt } : {}),
+    ...(events === undefined ? {} : { events }),
+  };
+}
+
 export function parseThreads(v: unknown): ThreadSummary[] | undefined {
   if (!Array.isArray(v)) return undefined;
   const out: ThreadSummary[] = [];
@@ -306,6 +415,7 @@ export function parseThreads(v: unknown): ThreadSummary[] | undefined {
         ? { last: { from: last.from, at: last.at, text: clean(last.text, 120) } }
         : {}),
       repliers: Array.isArray(x.repliers) ? x.repliers.filter(isLogin).slice(0, 8) : [],
+      ...(parsePr(x.pr) === undefined ? {} : { pr: parsePr(x.pr) as PrInfo }),
     });
   }
   return out;
@@ -344,6 +454,12 @@ export function parseMessages(v: unknown): ChatMessage[] | undefined {
       ...(isCount(m.threadUnread) && m.threadUnread > 0 ? { threadUnread: m.threadUnread } : {}),
       ...(isCount(m.lastReplyAt) ? { lastReplyAt: m.lastReplyAt } : {}),
       ...(Array.isArray(m.repliers) ? { repliers: m.repliers.filter(isLogin).slice(0, 8) } : {}),
+      ...(parsePr(m.pr) === undefined || m.deleted === true ? {} : { pr: parsePr(m.pr) as PrInfo }),
+      ...(isRecord(m.prMarker) &&
+      (m.prMarker.kind === "track" ||
+        (typeof m.prMarker.kind === "string" && PR_STATES.has(m.prMarker.kind)))
+        ? { prMarker: m.prMarker.kind as PrManualState | "track" }
+        : {}),
       ...(att !== null && m.deleted !== true
         ? { att: { name: clean(att[1] as string, 200), sha256: att[2] as string } }
         : {}),
@@ -781,6 +897,8 @@ export function createChatStore(deps: { client: RpcClient; appState?: AppStateLi
     edit: (id, text) => act("chat:edit", { id, text }),
     remove: (id) => act("chat:delete", { id }),
     pin: (id, on) => act("chat:pin", { id, on }),
+    prTrack: (root, on) => act("chat:prTrack", { root, on }),
+    prSetState: (root, state) => act("chat:prSetState", { root, state }),
     typing(thread) {
       const conv = openConv();
       if (conv !== undefined) {

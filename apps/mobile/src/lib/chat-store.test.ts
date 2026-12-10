@@ -355,6 +355,19 @@ describe("chat store: beta 2 actions", () => {
     expect(reqs(socket, "chat:pin")[0]?.a).toEqual([{ conv: CONV, id: ID, on: false }]);
   });
 
+  it("track and PR states go to the laptop as markers for the open conversation", async () => {
+    const { store, socket } = await opened();
+    void store.prTrack(ID, true);
+    await flush();
+    expect(reqs(socket, "chat:prTrack")[0]?.a).toEqual([{ conv: CONV, root: ID, on: true }]);
+    await answer(socket, "chat:prTrack", null);
+    void store.prSetState(ID, "approved");
+    await flush();
+    expect(reqs(socket, "chat:prSetState")[0]?.a).toEqual([
+      { conv: CONV, root: ID, state: "approved" },
+    ]);
+  });
+
   it("an action the laptop refuses says so and changes nothing", async () => {
     const { store, socket } = await opened();
     const done = store.edit(ID, "x");
