@@ -4,6 +4,7 @@ import { WideShell } from "@/components/WideShell";
 import { t } from "@/lib/i18n";
 import { useLanguage } from "@/lib/language-context";
 import { TAB_NAMES, tabBadge } from "@/lib/tab-model";
+import { useChatUnread } from "@/lib/use-chat-unread";
 import { useInbox } from "@/lib/use-inbox";
 import { useLayoutClass } from "@/lib/use-layout-class";
 
@@ -24,7 +25,8 @@ export default function TabLayout() {
 
 function TabsNavigator(props: { wide: boolean }) {
   const language = useLanguage();
-  const badge = tabBadge(useInbox().count);
+  // People's badge: what waits in the Inbox plus unread chat messages (muted chats left out).
+  const badge = tabBadge(useInbox().count + useChatUnread().count);
   const phoneBar = (input: TabBarInput) => (
     <PhoneTabBar {...input} language={language} peopleBadge={badge} />
   );

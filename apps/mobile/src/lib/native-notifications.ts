@@ -10,6 +10,7 @@
 // function, never at module top level, so a static `import` of this file
 // (e.g. from push-registration.ts's type-only usage) never reaches a
 // native module during a Vitest run.
+import { chimeOn } from "./chime";
 import type { NotificationResponse, NotificationsAdapter, PushPermission } from "./notifications";
 import { ANDROID_CHANNEL_ID } from "./push-registration";
 
@@ -198,7 +199,7 @@ export function buildNotificationsAdapter(getModules: () => NativeModules): Noti
           shouldShowList: true,
           // Connected-mode notifications (local-notifications.ts) carry the channel's own
           // sound; a quiet one sits on a low-importance channel that has none.
-          shouldPlaySound: true,
+          shouldPlaySound: chimeOn(),
           shouldSetBadge: false,
         }),
       });

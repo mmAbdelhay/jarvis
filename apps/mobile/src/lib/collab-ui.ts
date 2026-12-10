@@ -23,10 +23,40 @@ export function initials(login: string, name?: string): string {
   return first.toLocaleUpperCase();
 }
 
-/** 24-hour HH:MM, Latin digits in both languages (as the desktop clock). */
-export function hhmm(at: number): string {
+export type TimeFormat = "auto" | "12h" | "24h";
+
+let timeFormat: TimeFormat = "auto";
+
+/** The chosen clock format for every chat time (Settings; "auto" follows the device). */
+export function setTimeFormat(format: TimeFormat): void {
+  timeFormat = format;
+}
+
+export function timeFormatSetting(): TimeFormat {
+  return timeFormat;
+}
+
+/** True when the device's own locale writes the time on a 12-hour clock. */
+export function systemUses12Hour(): boolean {
+  try {
+    const o = new Intl.DateTimeFormat(undefined, { hour: "numeric" }).resolvedOptions();
+    if (o.hourCycle !== undefined) return o.hourCycle === "h11" || o.hourCycle === "h12";
+    if (typeof o.hour12 === "boolean") return o.hour12;
+  } catch {
+    // No Intl: the 24-hour clock this app always had.
+  }
+  return false;
+}
+
+/** HH:MM (24-hour) or H:MM AM/PM (12-hour), Latin digits in both languages (as the desktop
+ *  clock). `format` defaults to the setting; "auto" asks the device's locale. */
+export function hhmm(at: number, format: TimeFormat = timeFormat): string {
   const d = new Date(at);
-  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  const mm = String(d.getMinutes()).padStart(2, "0");
+  const twelve = format === "12h" || (format === "auto" && systemUses12Hour());
+  if (!twelve) return `${String(d.getHours()).padStart(2, "0")}:${mm}`;
+  const h = d.getHours();
+  return `${h % 12 === 0 ? 12 : h % 12}:${mm} ${h < 12 ? "AM" : "PM"}`;
 }
 
 /** A running timer, MM:SS (H:MM:SS past an hour). */

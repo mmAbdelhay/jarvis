@@ -4,7 +4,10 @@ import {
   noteRecent,
   parseChatLocal,
   RECENT_MAX,
+  setSoundVolume,
+  setTimeFormat,
   toggleMuted,
+  volumeOf,
 } from "./chat-local";
 
 describe("chat-local", () => {
@@ -48,5 +51,31 @@ describe("chat-local", () => {
     store.toggleMuted("c9");
     expect(write).toHaveBeenLastCalledWith(JSON.stringify({ recent: ["🎉", "❤️"], muted: [] }));
     expect(seen).toHaveBeenCalledTimes(3);
+  });
+
+  it("keeps the chime volume and the time format only when they are not the defaults", () => {
+    const base = { recent: [], muted: [] };
+    expect(volumeOf(base)).toBe(80);
+    const quiet = setSoundVolume(base, 30);
+    expect(quiet).toEqual({ ...base, soundVolume: 30 });
+    expect(volumeOf(quiet)).toBe(30);
+    expect(setSoundVolume(quiet, 80)).toEqual(base);
+    expect(setSoundVolume(base, 400).soundVolume).toBe(100);
+    expect(setTimeFormat(base, "12h")).toEqual({ ...base, timeFormat: "12h" });
+    expect(setTimeFormat({ ...base, timeFormat: "24h" }, "auto")).toEqual(base);
+    expect(
+      parseChatLocal(JSON.stringify({ soundVolume: 30, timeFormat: "12h", recent: [], muted: [] })),
+    ).toEqual({ recent: [], muted: [], soundVolume: 30, timeFormat: "12h" });
+    expect(parseChatLocal(JSON.stringify({ soundVolume: 80, timeFormat: "13h" }))).toEqual(base);
+    expect(parseChatLocal(JSON.stringify({ soundVolume: 999 }))).toEqual(base);
+  });
+
+  it("writes the new choices through the store", async () => {
+    const write = vi.fn(async () => undefined);
+    const store = createChatLocalStore({ read: async () => undefined, write });
+    store.setSoundVolume(10);
+    store.setTimeFormat("24h");
+    expect(store.get()).toEqual({ recent: [], muted: [], soundVolume: 10, timeFormat: "24h" });
+    expect(write).toHaveBeenCalledTimes(2);
   });
 });

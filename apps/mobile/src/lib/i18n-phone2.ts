@@ -161,6 +161,21 @@ export const PHONE2_STRINGS = {
     en: 'Stay connected in the background (shows a quiet "Jarvis is connected" notification)',
     ar: "البقاء متصلًا في الخلفية (يعرض إشعارًا هادئًا «Jarvis متصل»)",
   },
+  "settings.timeFormat": { en: "Time format", ar: "تنسيق الوقت" },
+  "settings.timeFormat.auto": { en: "Automatic (system)", ar: "تلقائي (النظام)" },
+  "settings.timeFormat.12h": { en: "12-hour", ar: "12 ساعة" },
+  "settings.timeFormat.24h": { en: "24-hour", ar: "24 ساعة" },
+  "settings.timeFormat.hint": {
+    en: "How times show in chat, calls and the Inbox.",
+    ar: "كيف تظهر الأوقات في الدردشة والمكالمات وصندوق الوارد.",
+  },
+  "settings.notificationVolume": { en: "Notification volume", ar: "مستوى صوت الإشعارات" },
+  "settings.notificationVolume.hint": {
+    en: "The sound of a new message while the app is open. 0 keeps it silent; the phone's own volume sets how loud.",
+    ar: "صوت الرسالة الجديدة أثناء فتح التطبيق. 0 يعني بلا صوت، ومستوى صوت الهاتف يحدد شدته.",
+  },
+  "settings.notificationVolume.down": { en: "Lower the volume", ar: "خفض الصوت" },
+  "settings.notificationVolume.up": { en: "Raise the volume", ar: "رفع الصوت" },
   "settings.notificationPreviews": {
     en: "Show message previews in notifications",
     ar: "إظهار معاينة الرسائل في الإشعارات",

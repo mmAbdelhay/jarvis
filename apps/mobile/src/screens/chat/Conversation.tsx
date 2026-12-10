@@ -433,8 +433,7 @@ export function Conversation(
   };
 
   // Typing in a thread shows in that thread's screen only; the main chat shows main typing only.
-  const typers =
-    props.thread === undefined ? view.typing : (view.threadTyping[props.thread] ?? []);
+  const typers = props.thread === undefined ? view.typing : (view.threadTyping[props.thread] ?? []);
   const status = headerStatus({
     language,
     typing: typers,
