@@ -52,6 +52,7 @@ describe("the channel table", () => {
       "chat:typingUpdate",
       "chat:update",
       "coedit:update",
+      "collab:activityUpdate",
       "collab:alert",
       "collab:github",
       "collab:relay",

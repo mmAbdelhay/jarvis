@@ -285,6 +285,30 @@ Busy: messages notify without sound (and not on your phone); calls still ring.
 Do not disturb: no message notifications or sounds, and calls do not ring
 (callers hear you are unavailable). Appear offline changes nothing here.
 
+### Activity
+
+The bell next to **+** at the top of the People list is the **Activity** log:
+everything that notified you, kept for 30 days (and at most 2000 lines), even
+if you missed the popup or Do not disturb hid it. A line is a message, a
+mention, a reply in a thread you are in, a PR turn ("Your turn on acme/api
+#412"), a missed call or a request. A count on the bell shows how many are
+unread. Click the bell for the list: **All**, **Unread**, **Mentions**,
+**Threads**, **PRs** and **Calls** narrow it, and **Mark all read** clears the
+count. Click a line to open the message or thread it came from; that reads it.
+Opening a conversation (or a thread) reads that conversation's lines too, and
+**Mark all read** in the Threads view reads the thread lines.
+
+On the phone the Inbox has **Requests** and **Activity** segments. Activity has
+the same filters and **Mark all read**; tap a line to open the chat or thread.
+Unread activity counts in the Inbox and People badges. Reading a line on one
+device reads it on the other.
+
+With **Show message previews in notifications** off, the log keeps no preview
+text: a line says only "@login sent you a message", "Your turn on acme/api
+#412" and the like, because the log is written to your disk. The lines are
+stored in `collab.db` on your laptop; the phone only reads them. An older
+laptop has no Activity list, so the phone's segment stays empty.
+
 ### The Calls page
 
 **People → Calls** (the left column has **Chats · Calls · Groups**) is where
@@ -645,6 +669,7 @@ out deletes it.
 | Your followers/following lists and their cards (kept 24 hours), your card gist's id | `~/.config/jarvis/collab.db` (`github_data`) |
 | Audit of your contact actions (who, which channel, outcome; never content) | `~/.config/jarvis/collab/audit.log`, mode 0600 |
 | Chat messages, reactions, pins, scheduled messages | `~/.config/jarvis/collab.db` |
+| Activity log (what notified you; 30 days, previews only when the setting is on) | `~/.config/jarvis/collab.db` (`activity_log`) |
 | Voice messages and video clips you recorded (before and after sending) | `~/.config/jarvis/chat-clips/`, mode 0700 |
 | Your GIPHY API key | `~/.config/jarvis/jarvis.yaml` (`collab.giphyKey`) |
 
