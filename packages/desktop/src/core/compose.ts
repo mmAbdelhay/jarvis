@@ -56,6 +56,7 @@ import { createCaptionTranslator } from "../call-translate.js";
 import { type CallEvent, createCollabCalls } from "./collab-calls.js";
 import { createStatusService, type StatusService } from "./collab-status.js";
 import { type ChatService, createChatService } from "./collab-chat.js";
+import { createPrsService, type PrsService } from "./collab-prs.js";
 import { createFilesService, type FilesService } from "./collab-files.js";
 import { createGiphy, validGiphyKey } from "./giphy.js";
 import { type ChatNotifyKind, chatNotification } from "./chat-notify.js";
@@ -213,6 +214,7 @@ import {
   createSessionImporter,
   listAgentProcesses,
   parseLsofCwd,
+  createGhPrState,
   createGhReviews,
   createReviewStore,
   resolveProject,
@@ -3125,6 +3127,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   // People chat (B1): created right after collab (it uses collab's key and outbox); links
   // announced before that have no chat yet, and none are announced before collab.start().
   let peopleChat: ChatService | undefined;
+  let peoplePrs: PrsService | undefined;
   let peopleFiles: FilesService | undefined;
   // The embedded relay on the Tailscale address. It runs only while collab.network is
   // "tailscale"; it is bound before collab.refreshNetwork() is called (once per start,
@@ -3384,8 +3387,51 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
         `Missed call from @${from.displayLogin}`,
       );
     },
+    // PR review threads (collab-prs.ts), created below with the chat service.
+    prs: {
+      forConv: (conv) => peoplePrs?.forConv(conv) ?? (() => undefined),
+      onMessage: (m) => peoplePrs?.onMessage(m),
+    },
     log: (line) => console.error(`[collab] ${line}`),
   });
+  // PR review threads: tracked PRs are polled through the local `gh` (never the real GitHub in
+  // tests); a turn that becomes mine is a notification that opens the thread.
+  const prsChat = peopleChat;
+  peoplePrs = createPrsService({
+    store: collabStore,
+    self: () => collab.selfLogin(),
+    now: () => Date.now(),
+    gh: createGhPrState({ gh: (args, cwd) => runGh(args, cwd) }),
+    push: (update) => broadcast.send("chat:update", update),
+    send: ({ conv, text, thread }) => prsChat.send({ conv, text, thread }),
+    // 2-minute polls while I am around, 10 minutes when away or appearing offline.
+    active: () => {
+      const s = statusRef?.wire().status;
+      return s !== "away" && s !== "offline";
+    },
+    turnToMe: ({ conv, root, repo, number, title }) => {
+      const previews = config.collab?.messagePreviews !== false;
+      const what = `${repo} #${number}`;
+      notifyAlert(
+        {
+          kind: "message",
+          title: "Jarvis",
+          body:
+            previews && title !== "" ? `Your turn on ${what}: ${title}` : `Your turn on ${what}`,
+          conv,
+          thread: root,
+        },
+        remoteAccess.pushSettings().includeProjectNames
+          ? `Your turn on ${what}`
+          : "Your turn on a PR review",
+      );
+    },
+    log: (line) => console.error(`[collab] ${line}`),
+  });
+  const prsTimer = setInterval(() => {
+    void peoplePrs?.tick().catch(() => undefined);
+  }, 30_000);
+  prsTimer.unref?.();
   // Scheduled messages ("Send later"): due ones go out on this tick.
   const scheduledTimer = setInterval(() => {
     void peopleChat?.tick().catch(() => undefined);
@@ -3983,6 +4029,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     }).translate,
     status,
     peopleChat,
+    peoplePrs,
     peopleFiles,
     setup,
     orchestrator,
@@ -4600,6 +4647,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       await tailscaleRelay.close();
       clearInterval(discoveryTimer);
       clearInterval(scheduledTimer);
+      clearInterval(prsTimer);
       await collab.stop();
       roomsAgents?.close();
       roomsRemoteRef.close();

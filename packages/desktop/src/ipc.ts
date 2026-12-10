@@ -107,6 +107,8 @@ import type {
   ScheduledView,
 } from "./core/collab-chat.js";
 import type { ClipKind, TransferView } from "./core/collab-files.js";
+import type { PrListFilter } from "./core/collab-prs.js";
+import type { PrManualState } from "@jarvis/core";
 import type { GifSearchResult } from "./core/giphy.js";
 import type { CollabAlert } from "./core/collab-alerts.js";
 import type { BindChoice, OwnerStatus, RemoteStatus, SetOwnerPasswordResult } from "@jarvis/remote";
@@ -1484,6 +1486,18 @@ export type RendererApi = {
   chatThreads(input: { conv?: string; limit?: number }): Promise<ThreadView[]>;
   /** Opening a thread reads it (the conversation's own read mark leaves thread replies alone). */
   chatMarkThreadRead(input: { conv: string; root: string }): Promise<void>;
+  /** The threads that track a pull request (PR review threads), by whose turn it is. */
+  chatPrThreads(input: { filter?: PrListFilter }): Promise<ThreadView[]>;
+  /** Tracks (or stops tracking) a PR thread; tracking tells the thread's members too. */
+  chatPrTrack(input: { conv: string; root: string; on: boolean }): Promise<void>;
+  /** Posts a PR thread's manual state as a marker reply; `onGithub` also submits an approval or
+   *  a change request through `gh`. */
+  chatPrSetState(input: {
+    conv: string;
+    root: string;
+    state: PrManualState;
+    onGithub?: boolean;
+  }): Promise<{ github?: "ok" | "failed"; error?: string }>;
   /** Beta 6: a chat message mentioning @x-agent, also sent to x's agent as a Request. */
   chatSendToAgent(input: {
     conv?: string;

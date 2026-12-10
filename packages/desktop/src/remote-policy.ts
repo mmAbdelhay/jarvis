@@ -413,6 +413,10 @@ export const CHANNEL_POLICY = {
   // The Threads list and reading one thread: the phone has the same segment.
   "chat:threads": "remote",
   "chat:markThreadRead": "remote",
+  // PR review threads: the phone lists them and posts markers (gh stays on the laptop).
+  "chat:prThreads": "remote",
+  "chat:prTrack": "remote",
+  "chat:prSetState": "remote",
   "chat:createGroup": "desktop-only",
   "files:pick": "desktop-only",
   "files:offer": "desktop-only",
@@ -777,6 +781,9 @@ export const REMOTE_EFFECT = {
   "chat:markThreadsRead": "mutate",
   "chat:threads": "read",
   "chat:markThreadRead": "mutate",
+  "chat:prThreads": "read",
+  "chat:prTrack": "mutate",
+  "chat:prSetState": "mutate",
   "files:accept": "mutate",
   "files:decline": "mutate",
   "files:list": "read",

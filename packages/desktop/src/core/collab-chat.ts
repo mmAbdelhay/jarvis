@@ -23,6 +23,8 @@ import {
   MAX_TEXT_BYTES,
   mentionsOf,
   normalizeLogin,
+  type PrManualState,
+  parsePrMarker,
   UNSAFE_NAME_CHARS,
   validateGroup,
   validateIncomingMessage,
@@ -39,6 +41,7 @@ import {
   type PeerLink,
   verifySsh,
 } from "@jarvis/platform";
+import type { PrListFilter, PrView } from "./collab-prs.js";
 import type { ChatOutboxKind } from "./collab-peer.js";
 
 export type { ChatOutboxKind };
@@ -104,6 +107,11 @@ export type ChatMessageView = {
   pinned: boolean;
   /** From someone else, after this side's read mark. */
   unread: boolean;
+  /** A thread's first message that links a pull request: tracked as a PR review, or offered
+   *  ("Track as PR review"). */
+  pr?: PrView;
+  /** A reply that is a PR marker (shown as a chip; `text` is its readable line). */
+  prMarker?: { kind: "track" | PrManualState };
 };
 
 /** One thread I am in (I started it, replied in it, or was mentioned in it), for the Threads
@@ -122,6 +130,8 @@ export type ThreadView = {
   lastReplyAt: number;
   last?: { from: string; at: number; text: string };
   repliers: string[];
+  /** The thread tracks a pull request (status, turn, round). */
+  pr?: PrView;
 };
 
 /** A message waiting to be sent later (local only). */
@@ -171,6 +181,19 @@ export type ChatDeps = {
   log?(line: string): void;
   randomId?(): string;
   files?: ChatFileHandler;
+  /** PR review threads (collab-prs.ts): the view of a thread's first message, and a hook that
+   *  sees every stored message (ours and members'). Late-bound by compose. */
+  prs?: {
+    forConv(conv: string): (root: string, text: string) => PrView | undefined;
+    onMessage(m: {
+      conv: string;
+      id: string;
+      sender: string;
+      at: number;
+      text: string;
+      thread?: string;
+    }): void;
+  };
   /** The contact's verified device key (collab-peer: stored, re-checked on GitHub when stale).
    *  Defaults to the stored key. */
   contactKey?(contact: Contact): Promise<string | undefined>;
@@ -199,6 +222,8 @@ export type ChatService = {
   markThreadRead(input: { conv: string; root: string }): void;
   /** The threads I am in, newest activity first, across every conversation (or one). */
   threads(input: { conv?: string; limit?: number }): ThreadView[];
+  /** The threads that track a PR (`filter`: whose turn it is, or done), newest activity first. */
+  prThreads(input: { filter?: PrListFilter; limit?: number }): ThreadView[];
   /** Adds (`on`) or removes our reaction `emoji` to a message. */
   react(input: { conv: string; id: string; emoji: string; on: boolean }): Promise<void>;
   /** Replaces the text of one of our own messages. */
@@ -515,6 +540,14 @@ export function createChatService(deps: ChatDeps): ChatService {
     sendLive(link, { t: "rcpt", conv: m.conv, id: m.id, kind: "delivered", at: deps.now() });
     if (!fresh) return;
     deps.push({ conv: m.conv });
+    deps.prs?.onMessage({
+      conv: m.conv,
+      id: m.id,
+      sender: m.from,
+      at: m.at,
+      text: m.text,
+      ...(thread === undefined ? {} : { thread }),
+    });
     const now = deps.now();
     const last = lastNotify.get(from.login);
     // A mention notifies as one, up to MENTION_NOTIFY_MAX a minute per contact; anything else
@@ -1011,6 +1044,14 @@ export function createChatService(deps: ChatDeps): ChatService {
     };
     fanOut(conv, self, "chat:msg", JSON.stringify(frame));
     deps.push({ conv: conv.id });
+    deps.prs?.onMessage({
+      conv: conv.id,
+      id,
+      sender: self,
+      at,
+      text,
+      ...(thread === undefined ? {} : { thread }),
+    });
     return { conv: conv.id, id };
   }
 
@@ -1115,6 +1156,7 @@ export function createChatService(deps: ChatDeps): ChatService {
         reactions.set(r.id, byEmoji);
       }
       const pinned = new Set(store.pins(conv).map((p) => p.id));
+      const prOf = deps.prs?.forConv(conv);
       const threads = new Map<string, { n: number; last: number; who: string[] }>();
       for (const r of rows) {
         if (r.thread === undefined) continue;
@@ -1132,12 +1174,22 @@ export function createChatService(deps: ChatDeps): ChatService {
         // A reply is read by its thread's mark; one whose first message is gone, by the feed's.
         const mark =
           r.thread !== undefined && held(r.thread) ? (threadReads[r.thread] ?? 0) : readSeq;
+        const pr = r.thread !== undefined || r.deleted ? undefined : prOf?.(r.id, r.text);
+        const marker = r.thread === undefined || r.deleted ? undefined : parsePrMarker(r.text);
         return {
           id: r.id,
           from: r.sender,
           at: r.at,
-          text: r.deleted ? "" : r.text,
+          text: r.deleted
+            ? ""
+            : marker === undefined
+              ? r.text
+              : (r.text.trim().split("\n")[0] as string),
           mine,
+          ...(pr === undefined ? {} : { pr }),
+          ...(marker === undefined
+            ? {}
+            : { prMarker: { kind: marker.kind === "track" ? ("track" as const) : marker.state } }),
           ...(mine ? view(r) : { delivered: [], read: [] }),
           ...(r.thread === undefined ? {} : { thread: r.thread }),
           ...(t === undefined && st === undefined
@@ -1179,6 +1231,7 @@ export function createChatService(deps: ChatDeps): ChatService {
       const max = Math.max(1, Math.min(200, Math.floor(limit ?? 100)));
       const convs = new Map(store.conversations().map((c) => [c.id, c]));
       const unread = new Map<string, Map<string, number>>();
+      const prFor = new Map<string, ReturnType<NonNullable<ChatDeps["prs"]>["forConv"]>>();
       const out: ThreadView[] = [];
       for (const r of store.threadRoots(1000, conv)) {
         const c = convs.get(r.conv);
@@ -1193,9 +1246,16 @@ export function createChatService(deps: ChatDeps): ChatService {
           perConv = threadUnreadOf(c, self);
           unread.set(r.conv, perConv);
         }
+        let prOf = prFor.get(r.conv);
+        if (prOf === undefined && deps.prs !== undefined) {
+          prOf = deps.prs.forConv(r.conv);
+          prFor.set(r.conv, prOf);
+        }
+        const pr = first.deleted ? undefined : prOf?.(r.root, first.text);
         out.push({
           conv: r.conv,
           root: r.root,
+          ...(pr === undefined ? {} : { pr }),
           from: first.sender,
           at: first.at,
           text: first.deleted ? "" : chatPreview(first.text).slice(0, PREVIEW_MAX),
@@ -1217,6 +1277,20 @@ export function createChatService(deps: ChatDeps): ChatService {
         if (out.length >= max) break;
       }
       return out;
+    },
+
+    prThreads({ filter, limit }) {
+      const f = filter ?? "all";
+      return this.threads({ limit: 200 })
+        .filter((t) => {
+          const pr = t.pr;
+          if (pr === undefined || pr.mode !== "tracking") return false;
+          const done = pr.status === "merged" || pr.status === "closed";
+          if (f === "all") return true;
+          if (f === "done") return done;
+          return !done && pr.turn === f;
+        })
+        .slice(0, Math.max(1, Math.min(200, Math.floor(limit ?? 200))));
     },
 
     async send({ conv: convId, to, text, thread }) {

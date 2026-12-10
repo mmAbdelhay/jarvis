@@ -2048,6 +2048,7 @@ describe("dispatch table: collab", () => {
       markThreadsRead: vi.fn(),
       markThreadRead: vi.fn(),
       threads: vi.fn(() => []),
+      prThreads: vi.fn(() => []),
       createGroup: vi.fn(async () => ({ conv: "g" })),
       setFiles: vi.fn(),
       react: vi.fn(async () => undefined),
@@ -2176,6 +2177,50 @@ describe("dispatch table: collab", () => {
       await call(table, "chat:markThreadRead", { conv: "c", root: "r" });
       expect(c.markThreadRead).toHaveBeenCalledWith({ conv: "c", root: "r" });
       await expect(call(table, "chat:markThreadRead", { conv: "c" })).rejects.toThrow();
+    });
+
+    it("PR review threads: lists by filter, checks shapes before the service", async () => {
+      const c = chat();
+      const prs = {
+        track: vi.fn(async () => undefined),
+        setState: vi.fn(async () => ({ github: "ok" as const })),
+      };
+      const table = createDispatchTable(
+        fakeDeps({ peopleChat: c as never, peoplePrs: prs as never }),
+      );
+      await call(table, "chat:prThreads", {});
+      expect(c.prThreads).toHaveBeenLastCalledWith({});
+      await call(table, "chat:prThreads", { filter: "me" });
+      expect(c.prThreads).toHaveBeenLastCalledWith({ filter: "me" });
+      await expect(call(table, "chat:prThreads", { filter: "x" })).rejects.toThrow();
+      await call(table, "chat:prTrack", { conv: "c", root: "r", on: true });
+      expect(prs.track).toHaveBeenCalledWith({ conv: "c", root: "r", on: true });
+      await expect(call(table, "chat:prTrack", { conv: "c", root: "r" })).rejects.toThrow();
+      await call(table, "chat:prSetState", {
+        conv: "c",
+        root: "r",
+        state: "approved",
+        onGithub: true,
+      });
+      expect(prs.setState).toHaveBeenLastCalledWith({
+        conv: "c",
+        root: "r",
+        state: "approved",
+        onGithub: true,
+      });
+      await call(table, "chat:prSetState", { conv: "c", root: "r", state: "fixed" });
+      expect(prs.setState).toHaveBeenLastCalledWith({ conv: "c", root: "r", state: "fixed" });
+      await expect(
+        call(table, "chat:prSetState", { conv: "c", root: "r", state: "nope" }),
+      ).rejects.toThrow();
+      await expect(
+        call(table, "chat:prSetState", {
+          conv: "c",
+          root: "r",
+          state: "approved",
+          onGithub: "yes",
+        }),
+      ).rejects.toThrow();
     });
 
     it("beta 2 chat ops check their shapes before the service", async () => {

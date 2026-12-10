@@ -25,11 +25,13 @@ import {
   parseMediaState,
   parseRepairList,
   parseStartRequest,
+  PR_MANUAL_STATES,
   ROLES,
   readPrompt,
   type HandleOptions,
   type Role,
   type PlanComment,
+  type PrManualState,
   type Session,
   type CollabProject,
   type SessionEditPatch,
@@ -51,6 +53,7 @@ import { bracketedSubmit } from "./bracketed.js";
 import type { CollabCalls } from "./core/collab-calls.js";
 import type { StatusService } from "./core/collab-status.js";
 import type { ChatService } from "./core/collab-chat.js";
+import type { PrsService } from "./core/collab-prs.js";
 import { FILE_MAX_BYTES, type FilesService } from "./core/collab-files.js";
 import type { GifSearchResult } from "./core/giphy.js";
 import type { CollabService } from "./core/collab-service.js";
@@ -534,6 +537,8 @@ export type DispatchDeps = {
   status?: StatusService;
   // collab-chat.ts / collab-files.ts: people chat and file transfer (B1).
   peopleChat: ChatService;
+  /** PR review threads (collab-prs.ts). Absent: the prTrack / prSetState channels refuse. */
+  peoplePrs?: PrsService;
   peopleFiles: FilesService;
   /** GIFs in chat (giphy.ts): search with the user's key, GIF images as data: URLs. The key
    *  itself never leaves the core: clients only learn whether one is set. */
@@ -2162,6 +2167,49 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
       return deps.peopleChat.markThreadsRead(
         conv === undefined ? {} : { conv: collabString(input, "conv") },
       );
+    },
+    "chat:prThreads": async ([input]) => {
+      const filter = (input as Record<string, unknown> | undefined)?.["filter"];
+      if (
+        filter !== undefined &&
+        filter !== "all" &&
+        filter !== "me" &&
+        filter !== "them" &&
+        filter !== "done"
+      ) {
+        throw new Error("filter must be all, me, them or done");
+      }
+      return deps.peopleChat.prThreads(filter === undefined ? {} : { filter });
+    },
+    "chat:prTrack": async ([input]) => {
+      const on = (input as Record<string, unknown> | undefined)?.["on"];
+      if (typeof on !== "boolean") throw new Error("on must be true or false");
+      const prs = deps.peoplePrs;
+      if (prs === undefined) throw new Error("PR review threads are not available");
+      return prs.track({
+        conv: collabString(input, "conv"),
+        root: collabString(input, "root"),
+        on,
+      });
+    },
+    "chat:prSetState": async ([input]) => {
+      const o = (input ?? {}) as Record<string, unknown>;
+      const state = o["state"];
+      if (typeof state !== "string" || !(PR_MANUAL_STATES as readonly string[]).includes(state)) {
+        throw new Error("state must be one of the PR states");
+      }
+      const onGithub = o["onGithub"];
+      if (onGithub !== undefined && typeof onGithub !== "boolean") {
+        throw new Error("onGithub must be true or false");
+      }
+      const prs = deps.peoplePrs;
+      if (prs === undefined) throw new Error("PR review threads are not available");
+      return prs.setState({
+        conv: collabString(input, "conv"),
+        root: collabString(input, "root"),
+        state: state as PrManualState,
+        ...(onGithub === true ? { onGithub } : {}),
+      });
     },
     "chat:markThreadRead": async ([input]) =>
       deps.peopleChat.markThreadRead({

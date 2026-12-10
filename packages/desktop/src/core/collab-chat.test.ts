@@ -9,7 +9,14 @@ import {
   loadOrCreateDeviceKey,
   type PeerLink,
 } from "@jarvis/platform";
-import { chatOpSigData, chatThreadSigData } from "@jarvis/core";
+import {
+  chatOpSigData,
+  chatPreview,
+  chatThreadSigData,
+  type PrGhPort,
+  prStateLine,
+  prTrackLine,
+} from "@jarvis/core";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   CHAT_RATE_MAX,
@@ -21,6 +28,7 @@ import {
   createChatService,
   directConvId,
 } from "./collab-chat.js";
+import { createPrsService, type PrsService } from "./collab-prs.js";
 
 // ---- in-memory links: a pair of PeerLink ends per two people -----------------
 
@@ -81,6 +89,7 @@ type Person = {
   hidden?: boolean;
   infos: { name?: string; preview: string; conv?: string; thread?: string }[];
   missed: { from: string; at: number; kind: string }[];
+  prs?: PrsService;
 };
 
 const T0 = 1_700_000_000_000;
@@ -88,7 +97,7 @@ const clock = { t: T0 };
 const dirs: string[] = [];
 let seq = 0;
 
-async function person(login: string): Promise<Person> {
+async function person(login: string, gh?: PrGhPort): Promise<Person> {
   const dir = await mkdtemp(join(tmpdir(), `chat-${login}-`));
   dirs.push(dir);
   const key = await loadOrCreateDeviceKey(dir);
@@ -125,6 +134,10 @@ async function person(login: string): Promise<Person> {
     appearOffline: () => p.hidden === true,
     missedCall: (from, at, kind) => p.missed.push({ from: from.login, at, kind }),
     log: (l) => p.logs.push(l),
+    prs: {
+      forConv: (c) => p.prs?.forConv(c) ?? (() => undefined),
+      onMessage: (m) => p.prs?.onMessage(m),
+    },
     outbox: {
       enqueue: (toMbox, kind, payload) => p.outbox.push({ id: ++seq, toMbox, kind, payload }),
       drop: (toMbox, kind, match) => {
@@ -135,6 +148,17 @@ async function person(login: string): Promise<Person> {
       release: (toMbox) => p.released.push(toMbox),
     },
   });
+  if (gh !== undefined) {
+    p.prs = createPrsService({
+      store,
+      self: () => login,
+      now: () => clock.t,
+      gh,
+      push: (u) => p.pushes.push(u),
+      send: (i) => p.chat.send(i),
+      active: () => true,
+    });
+  }
   return p;
 }
 
@@ -1169,5 +1193,64 @@ describe("collab-chat: per-thread read state and the Threads list", () => {
     const view = b.chat.messages({ conv, limit: 3, thread: id });
     expect(view.some((m) => m.id === id)).toBe(true);
     expect(view.find((m) => m.id === id)).toMatchObject({ replies: 1, threadUnread: 1 });
+  });
+});
+
+describe("collab-chat: PR review threads", () => {
+  const URL = "https://github.com/acme/api/pull/412";
+  const noGh: PrGhPort = {
+    prState: async () => ({ kind: "unavailable" }),
+    submitReview: async () => ({ ok: true }),
+  };
+
+  it("tracks a PR link on one side and offers it on the other, in plain signed messages", async () => {
+    const a = await person("alice", noGh);
+    const b = await person("bob", noGh);
+    befriend(a, b);
+    linkPair(a, b);
+    const root = await a.chat.send({ to: "bob", text: URL });
+    await flush(a, [b]);
+    expect(b.chat.messages({ conv: root.conv })[0]?.pr).toMatchObject({
+      mode: "none",
+      number: 412,
+    });
+    await a.prs?.track({ conv: root.conv, root: root.id, on: true });
+    // The announcement is a normal thread reply: no new frame or op kind.
+    expect(a.outbox.map((e) => e.kind)).toEqual(["chat:msg"]);
+    await flush(a, [b]);
+    await b.prs?.settle();
+    const seen = b.chat.messages({ conv: root.conv });
+    expect(seen[0]?.pr).toMatchObject({ mode: "offered", offeredBy: "alice" });
+    expect(seen[1]).toMatchObject({ thread: root.id, prMarker: { kind: "track" } });
+    expect(seen[1]?.text).toBe(prTrackLine({ repo: "acme/api", number: 412 }).split("\n")[0]);
+    // Accepting tracks without announcing again.
+    await b.prs?.track({ conv: root.conv, root: root.id, on: true });
+    expect(b.outbox).toEqual([]);
+    await a.prs?.setState({ conv: root.conv, root: root.id, state: "fixed" });
+    await flush(a, [b]);
+    const view = b.chat.threads({})[0];
+    expect(view?.pr).toMatchObject({ mode: "tracking", status: "re-review", turn: "me" });
+    expect(b.chat.prThreads({ filter: "me" }).map((t) => t.root)).toEqual([root.id]);
+    expect(b.chat.prThreads({ filter: "them" })).toEqual([]);
+    expect(b.chat.threads({})[0]?.last?.text).toBe("● Fixed · ready for re-review");
+  });
+
+  it("previews a marker as its readable line", () => {
+    expect(chatPreview(prStateLine("approved"))).toBe("● Approved");
+  });
+
+  it("an older peer shows the marker message as readable text and acks it", async () => {
+    // A peer without PR support stores the text unchanged: two lines, the marker last.
+    const a = await person("alice", noGh);
+    const b = await person("bob"); // no PR service
+    befriend(a, b);
+    linkPair(a, b);
+    const root = await a.chat.send({ to: "bob", text: URL });
+    await a.prs?.track({ conv: root.conv, root: root.id, on: true });
+    await flush(a, [b]);
+    const texts = b.chat.messages({ conv: root.conv }).map((m) => m.text);
+    expect(texts[1]).toContain("Tracking PR review: acme/api#412");
+    // It was delivered and acked: nothing stays queued for a retry.
+    expect(a.outbox).toEqual([]);
   });
 });
