@@ -466,10 +466,56 @@ describe("review fixes", () => {
   });
 
   it("a member who was not asked to review gets no turn and no alert", async () => {
+    const G = "grp".padEnd(22, "x");
+    const GR = "grproot".padEnd(22, "x");
+    h.store.putConversation({
+      id: G,
+      kind: "group",
+      members: ["me", "gaber", "someone"],
+      creator: "gaber",
+      createdAt: 1,
+      readSeq: 0,
+    });
+    h.store.putChatMessage({
+      conv: G,
+      id: GR,
+      sender: "gaber",
+      at: 5,
+      text: URL,
+      sig: "s",
+      receivedAt: 5,
+    });
+    const base = h.store.prThread(CONV, ROOT);
+    if (base === undefined) throw new Error("no row");
+    h.store.putPrThread({ ...base, conv: G, root: GR });
     h.gh.result = { kind: "ok", snapshot: snap({ reviewRequests: ["someone"] }) };
+    h.advance(121_000);
     await h.svc.tick();
-    expect(h.svc.viewOf(CONV, ROOT, "")?.turn).toBe("none");
+    expect(h.store.prThread(G, GR)?.turn).toBe("none");
     expect(h.turns).toEqual([]);
+  });
+
+  it("Gaber's flow: link in a 1:1 chat, no GitHub reviewer, markers only, turn and alert", async () => {
+    h.gh.result = { kind: "ok", snapshot: snap() };
+    h.advance(121_000);
+    await h.svc.tick();
+    expect(h.svc.viewOf(CONV, ROOT, "")?.turn).toBe("me");
+    h.deliver("me", prStateLine("changes-requested"), ROOT);
+    expect(h.svc.viewOf(CONV, ROOT, "")?.turn).toBe("them");
+    h.turns.length = 0;
+    h.deliver("gaber", prStateLine("fixed"), ROOT);
+    expect(h.svc.viewOf(CONV, ROOT, "")?.turn).toBe("me");
+    expect(h.turns).toEqual(["acme/api#412"]);
+  });
+
+  it("stops tracking a root that was pruned", async () => {
+    const row = h.store.prThread(CONV, ROOT);
+    if (row === undefined) throw new Error("no row");
+    const gone = "gone".padEnd(22, "x");
+    h.store.putPrThread({ ...row, root: gone, checkedAt: 0 });
+    await h.svc.tick();
+    expect(h.store.prThread(CONV, gone)).toBeUndefined();
+    expect(h.store.prThread(CONV, ROOT)).toBeDefined();
   });
 
   it("a requested reviewer gets the turn", async () => {

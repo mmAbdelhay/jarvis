@@ -194,6 +194,25 @@ describe("review poller", () => {
     await p.pollNow();
     expect(gate.block).toHaveBeenCalledWith(500);
     const calls = vi.mocked(t.gh.listPrs).mock.calls.length;
+    const seen: ReviewEvent[] = [];
+    const q = createReviewPoller({
+      gh: t.gh,
+      store: t.store,
+      config: () => t.cfg,
+      repos: () => [pr.repo],
+      now: () => 100,
+      onEvent: (e) => seen.push(e),
+      schedule: () => () => {},
+      gate,
+    });
+    await q.pollNow();
+    expect(seen).toEqual([
+      {
+        kind: "repo-error",
+        repo: "GitHub",
+        message: expect.stringContaining("GitHub rate limit, retrying at"),
+      },
+    ]);
     await p.pollNow();
     expect(vi.mocked(t.gh.listPrs).mock.calls.length).toBe(calls);
   });

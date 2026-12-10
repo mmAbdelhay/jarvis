@@ -308,3 +308,41 @@ describe("derivePr (review fixes)", () => {
     expect(parsePrMarker(prStateLine("approved"))).toBeDefined();
   });
 });
+
+describe("derivePr (reviewer through markers, R1)", () => {
+  const mk = (state: "changes-requested" | "fixed", from: string, at: number) => ({
+    from,
+    at,
+    state,
+  });
+  const noReviewer = gh();
+
+  it("a link shared in chat with no reviewer on GitHub is the reviewer's turn, and again after fixed", () => {
+    expect(derivePr({ ...base, self: "me", markers: [], gh: noReviewer }).turn).toBe("me");
+    const d = derivePr({
+      ...base,
+      self: "me",
+      markers: [mk("changes-requested", "me", 2000), mk("fixed", "gaber", 3000)],
+      gh: noReviewer,
+    });
+    expect(d.status).toBe("re-review");
+    expect(d.turn).toBe("me");
+  });
+
+  it("my own review marker counts as being asked even when others were requested", () => {
+    const g = gh({ reviewRequests: ["alice"] });
+    const d = derivePr({
+      ...base,
+      self: "me",
+      markers: [mk("changes-requested", "me", 2000), mk("fixed", "gaber", 3000)],
+      gh: g,
+    });
+    expect(d.turn).toBe("me");
+  });
+
+  it("in a 1:1 chat the other member reviews", () => {
+    const g = gh({ reviewRequests: ["alice"] });
+    expect(derivePr({ ...base, self: "me", markers: [], gh: g, direct: true }).turn).toBe("me");
+    expect(derivePr({ ...base, self: "me", markers: [], gh: g }).turn).toBe("none");
+  });
+});

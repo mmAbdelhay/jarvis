@@ -49,7 +49,18 @@ export function createReviewPoller({
   async function tick() {
     const cfg = config();
     if (!cfg.enabled) return;
-    if (gate !== undefined && now() < gate.blockedUntil()) return;
+    if (gate !== undefined && now() < gate.blockedUntil()) {
+      const at = new Date(gate.blockedUntil()).toLocaleTimeString([], {
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+      onEvent({
+        kind: "repo-error",
+        repo: "GitHub",
+        message: `GitHub rate limit, retrying at ${at}`,
+      });
+      return;
+    }
     const status = await gh.status();
     onEvent({ kind: "status", status });
     if (status.kind !== "ok") return;

@@ -196,11 +196,27 @@ function ghStatus(gh: PrGhSnapshot): { status: PrStatus; at: number } {
   return { status: "approved", at: decisive.at };
 }
 
-/** Whether a reviewer is the one the PR waits on: GitHub asked them, or they reviewed before the
- *  latest push. Without GitHub data it is a guess, so everyone who is not the author counts. */
-function waitsOnMe(self: string, gh: PrGhSnapshot | undefined): boolean {
-  if (gh === undefined) return true;
+/** Whether a reviewer is the one the PR waits on: GitHub asked them, they reviewed before the
+ *  latest push, they review through markers here, the chat is 1:1, or GitHub has no reviewer
+ *  set at all (the link was only shared in chat). Without GitHub data it is a guess, so everyone
+ *  who is not the author counts. */
+function waitsOnMe(
+  self: string,
+  gh: PrGhSnapshot | undefined,
+  markers: readonly PrMarkerEvent[],
+  direct: boolean,
+): boolean {
+  if (gh === undefined || direct) return true;
   const me = self.toLowerCase();
+  if (
+    markers.some(
+      (m) =>
+        m.from.toLowerCase() === me && (m.state === "approved" || m.state === "changes-requested"),
+    )
+  ) {
+    return true;
+  }
+  if (gh.reviewRequests.length === 0 && gh.reviews.length === 0) return true;
   if (gh.reviewRequests.some((r) => r.toLowerCase() === me)) return true;
   const lastCommit = Math.max(0, ...gh.commits.map((c) => c.at));
   return gh.reviews.some(
@@ -274,6 +290,8 @@ export function derivePr(input: {
   rootAt: number;
   markers: readonly PrMarkerEvent[];
   gh?: PrGhSnapshot;
+  /** The conversation is 1:1: the other member is the reviewer. */
+  direct?: boolean;
 }): PrDerived {
   const { gh } = input;
   const markers = [...input.markers].sort((a, b) => a.at - b.at);
@@ -344,7 +362,7 @@ export function derivePr(input: {
   events.sort((a, b) => a.at - b.at);
   return {
     status,
-    turn: turnOf(status, isAuthor, waitsOnMe(input.self, gh)),
+    turn: turnOf(status, isAuthor, waitsOnMe(input.self, gh, markers, input.direct === true)),
     round,
     author,
     events: events.slice(-EVENTS_MAX),

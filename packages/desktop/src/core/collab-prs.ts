@@ -111,6 +111,8 @@ export type PrsService = {
 const OFFER_CHECKS_PER_HOUR = 10;
 const HOUR_MS = 3_600_000;
 const POLLS_PER_TICK = 5;
+/** How long a PR-side rate limit pauses polling (also Reviews, through the shared gate). */
+const RATE_PAUSE_MS = 3 * 60_000;
 /** One contact cannot use more than this many of the hourly offer lookups. */
 const OFFER_CHECKS_PER_SENDER = 3;
 /** Offers kept per conversation; a contact cannot grow the table without bound. */
@@ -198,6 +200,7 @@ export function createPrsService(deps: PrsDeps): PrsService {
       rootFrom: first.sender,
       rootAt: first.at,
       markers,
+      direct: store.conversation(conv)?.kind === "direct",
       ...(snapshot === undefined ? {} : { gh: snapshot }),
     });
     const next: PrThreadRow = {
@@ -274,9 +277,8 @@ export function createPrsService(deps: PrsDeps): PrsService {
     } else {
       failures.set(k, (failures.get(k) ?? 0) + 1);
       if (result.kind === "rate-limited") {
-        deps.gate?.block(
-          deps.now() + prPollDelay({ active: false, failures: failures.get(k) ?? 1 }),
-        );
+        // The real reset time is unknown here, so a short pause; the row backs off by itself.
+        deps.gate?.block(deps.now() + RATE_PAUSE_MS);
       }
       store.putPrThread({
         ...row,
@@ -464,6 +466,11 @@ export function createPrsService(deps: PrsDeps): PrsService {
         for (const row of store.prThreads()) {
           if (polled >= POLLS_PER_TICK) break;
           if (row.mode !== "tracking") continue;
+          if (store.chatMessage(row.conv, row.root) === undefined) {
+            // The root was pruned: nothing left to track.
+            store.deletePrThread(row.conv, row.root);
+            continue;
+          }
           // Only GitHub's own word ends polling; a manual "merged" marker is checked now and then.
           const ghState = parseSnapshot(row.gh)?.state;
           if (ghState === "MERGED" || ghState === "CLOSED") continue;

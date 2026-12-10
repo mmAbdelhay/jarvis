@@ -418,6 +418,12 @@ narrowing it.
 your PR, asked for a re-review, or GitHub says so) you get a notification that
 opens the thread. It does not tell you about your own actions.
 
+**Good to know.** GitHub is polled every 2 minutes while your status is
+available and every 10 when you are away or appear offline; that follows your
+presence, not whether the window is in use. Jarvis compares your collaboration
+GitHub login with the account `gh` is signed in to, so if `gh` uses a different
+account, "you are the author" and "you were asked to review" will not match.
+
 **With an older Jarvis.** An older Jarvis shows the announcement and the
 markers as ordinary two-line messages ("● Requested changes" with a line
 `jarvis-pr-state:changes-requested` under it) and acknowledges them like any

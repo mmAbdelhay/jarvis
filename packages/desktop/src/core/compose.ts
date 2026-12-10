@@ -1477,7 +1477,8 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   const ghGate = {
     blockedUntil: () => ghBlockedUntil,
     block: (until: number) => {
-      ghBlockedUntil = Math.max(ghBlockedUntil, until);
+      // Never longer than an hour, whatever a Retry-After says.
+      ghBlockedUntil = Math.max(ghBlockedUntil, Math.min(until, Date.now() + 3_600_000));
     },
   };
   const reviewStore = createReviewStore(join(homedir(), ".config/jarvis/reviews.json"));
