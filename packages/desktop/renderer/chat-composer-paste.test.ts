@@ -62,7 +62,11 @@ describe("pasting into the composer", () => {
     composer.input.value = "look";
     key(composer.input, "Enter");
     await tick();
-    expect(opts.sendFiles).toHaveBeenCalledWith([file], { conv: "c1", thread: "m1" });
+    expect(opts.sendFiles).toHaveBeenCalledWith(
+      [file],
+      { conv: "c1", thread: "m1" },
+      expect.any(Function),
+    );
     expect(send).toHaveBeenCalledWith("look");
     expect(composer.el.querySelectorAll(".chat-pending-chip")).toHaveLength(0);
   });
