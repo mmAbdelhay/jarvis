@@ -114,6 +114,8 @@ export type PeopleThread = {
   openThreadId(): string | undefined;
   /** Opens a thread's panel; its first message must be in the loaded messages. */
   openThread(root: string): void;
+  /** The Activity log changed (a PR turn found by polling): an open thread reads its lines again. */
+  activityChanged(): void;
   /** Chat zoom, a step up (1), down (-1) or back to 100% (0): ⌘+ ⌘− ⌘0 inside People. */
   zoomBy(dir: -1 | 0 | 1): void;
 };
@@ -1956,6 +1958,8 @@ export function createThread(ctx: Ctx): PeopleThread {
   // ---- chat zoom (Aa) ------------------------------------------------------------------------
 
   let zoomSync: (() => void) | undefined;
+  /** Keeps a reader at the bottom after a reflow (zoom, width): set once the feeds exist. */
+  let afterReflow: (() => void) | undefined;
   const applyZoom = (): void => {
     root.style.setProperty("--chat-scale", String(zoom.percent / 100));
     root.dataset["wide"] = zoom.wide ? "on" : "off";
@@ -1963,6 +1967,7 @@ export function createThread(ctx: Ctx): PeopleThread {
     // A menu or picker anchored inside the chat would drift off its anchor at the new scale.
     if (floatClose !== undefined && !floatUnzoomed) closeFloat();
     zoomSync?.();
+    afterReflow?.();
   };
   const setZoom = (next: ChatZoom): void => {
     zoom = next;
@@ -2446,6 +2451,13 @@ export function createThread(ctx: Ctx): PeopleThread {
     sideList.addEventListener(ev, () => regrow(sideList, () => sideStick), true);
   }
 
+  afterReflow = (): void => {
+    regrow(thread, () => stick);
+    regrow(sideList, () => sideStick);
+    paintJump(mainJump.button, thread, pendingMain, true);
+    paintJump(sideJump.button, sideList, pendingSide, false);
+  };
+
   const scrollToLatest = (): void => {
     thread.scrollTop = thread.scrollHeight;
     sideList.scrollTop = sideList.scrollHeight;
@@ -2484,6 +2496,7 @@ export function createThread(ctx: Ctx): PeopleThread {
     if (root.clientWidth > 0) {
       sideHandle.setAttribute("aria-valuemax", String(Math.round(root.clientWidth * 0.6)));
     }
+    afterReflow?.();
     return w;
   };
   const dragTo = (clientX: number): void => {
@@ -2593,6 +2606,10 @@ export function createThread(ctx: Ctx): PeopleThread {
     isAtBottom: () => (shown() ? isAtBottom(thread) : stick),
     scrollToLatest,
     openThreadId: () => openThread,
+    activityChanged() {
+      markedActivity = "";
+      markOpenThreadRead();
+    },
     openThread: (id) => {
       if (s.messages.some((m) => m.id === id)) openThreadPanel(id);
     },

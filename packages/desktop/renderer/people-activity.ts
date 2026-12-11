@@ -171,14 +171,17 @@ export function createActivity(ctx: Ctx): PeopleActivity {
   };
 
   /** The first page of the chosen filter (the server narrows it, so every kind is reachable). */
-  async function refresh(): Promise<void> {
+  async function refresh(keep = PAGE): Promise<void> {
     const mine = ++gen;
     try {
-      const next = await ctx.api.collabActivity({ filter, limit: PAGE });
+      const next = await ctx.api.collabActivity({
+        filter,
+        limit: Math.max(PAGE, Math.min(keep, 500)),
+      });
       if (mine !== gen) return;
       entries = next.entries;
       unread = next.unread;
-      hasMore = next.entries.length >= PAGE;
+      hasMore = next.entries.length >= Math.max(PAGE, Math.min(keep, 500));
       loaded = true;
     } catch {
       // Keep what is shown; the next push retries.
@@ -239,7 +242,7 @@ export function createActivity(ctx: Ctx): PeopleActivity {
   ctx.api.onCollabActivity((update) => {
     unread = update.unread;
     paintBell();
-    if (!pop.hidden) void refresh();
+    if (!pop.hidden) void refresh(entries.length);
   });
   paintBell();
   void ctx.api

@@ -11,7 +11,7 @@ import type { CollabStatus, CollabUpdate } from "../src/core/collab-service.js";
 import type { ChatPrefs, RendererApi } from "../src/ipc.js";
 import { MESSAGES, PRIMARY_LANGUAGE } from "../src/messages.js";
 import { mountDiscoverySetting } from "./collab-discovery-ui.js";
-import { browserChatSound } from "./chat-sound.js";
+import { PREVIEW_SOUND_GAP_MS, browserChatSound } from "./chat-sound.js";
 import { formatClock, noteChatPrefs } from "./chat-prefs.js";
 import { avatar } from "./collab-ui.js";
 import { cleanText } from "./collab-text.js";
@@ -919,7 +919,7 @@ export function renderCollabSettings(
     const before = prefs.volume;
     api.chatSetPrefs?.({ volume: before }).then(applyPrefs, () => undefined);
     // A short sample at the new level.
-    chimePreview.message();
+    chimePreview.message(PREVIEW_SOUND_GAP_MS);
   });
   timeSelect.addEventListener("change", () => {
     const next = timeSelect.value as ChatPrefs["timeFormat"];

@@ -113,9 +113,14 @@ describe("thread read state (schema v16)", () => {
     first.putChatMessage(msg({ id: R2, at: 12, thread: ROOT })); // seq 3, unread
     first.close();
     const raw = new DatabaseSync(path);
-    raw.exec("DROP TABLE thread_reads; PRAGMA user_version = 15;");
+    // A real v15 file has none of the three tables this branch added.
+    raw.exec(
+      "DROP TABLE thread_reads; DROP TABLE pr_threads; DROP TABLE activity_log; PRAGMA user_version = 15;",
+    );
     raw.close();
     const s = createSqliteCollabStore(path);
+    expect(s.prThreads()).toEqual([]);
+    expect(s.activity(5)).toEqual([]);
     expect(s.unreadThreadMessages(CONV, "alice").map((m) => m.id)).toEqual([R2]);
     expect(s.unreadCount(CONV, "alice")).toBe(0);
     s.close();

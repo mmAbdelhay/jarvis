@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { MESSAGE_SOUND_GAP_MS, type SoundContext, createChatSound } from "./chat-sound.js";
+import {
+  MESSAGE_SOUND_GAP_MS,
+  PREVIEW_SOUND_GAP_MS,
+  type SoundContext,
+  createChatSound,
+} from "./chat-sound.js";
 
 function fakeContext(state = "suspended") {
   const started: number[] = [];
@@ -58,6 +63,20 @@ describe("chat message sound", () => {
     expect(sound.message()).toBe(true);
     await tick();
     expect(f.started).toHaveLength(8);
+  });
+
+  it("the settings preview uses a short gap, so dragging the slider is heard", async () => {
+    const f = fakeContext("running");
+    let t = 1_000;
+    const sound = createChatSound(
+      () => f.ctx,
+      () => t,
+    );
+    expect(sound.message(PREVIEW_SOUND_GAP_MS)).toBe(true);
+    t += 100;
+    expect(sound.message(PREVIEW_SOUND_GAP_MS)).toBe(false);
+    t += PREVIEW_SOUND_GAP_MS;
+    expect(sound.message(PREVIEW_SOUND_GAP_MS)).toBe(true);
   });
 
   it("scales the chime with the volume, and is silent at 0", () => {

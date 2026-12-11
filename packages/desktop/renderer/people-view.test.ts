@@ -1321,7 +1321,7 @@ describe("people chat, Slack-style (beta 2)", () => {
     let failAt: number | undefined = 2;
     let calls = 0;
     const { root, api } = await open({
-      filesOfferData: vi.fn(async (i: { part?: { index: number } }) => {
+      filesOfferData: vi.fn(async () => {
         calls += 1;
         if (failAt !== undefined && calls === failAt) throw new Error("boom");
         return { xfers: [] };
@@ -2437,6 +2437,30 @@ describe("people view: per-thread unread and the Threads view", () => {
     expect(api.collabActivityRead).toHaveBeenCalledWith({ conv: "d1", thread: "m1" });
   });
 
+  it("a PR turn that arrives while its thread is open reads its Activity line too", async () => {
+    const cbs: Array<(u: { unread: number; extra: number }) => void> = [];
+    const { root, api } = build({
+      onCollabActivity: vi.fn((cb: (u: { unread: number; extra: number }) => void) => {
+        cbs.push(cb);
+      }),
+      chatList: vi.fn(async () => [conv("d1", ["me", "bob"])]),
+      chatMessages: vi.fn(async () => [
+        msg("m1", { replies: 1, lastReplyAt: NOW, repliers: ["bob"] }),
+        msg("r1", { thread: "m1", at: NOW + 1 }),
+      ]),
+    });
+    await flush();
+    rowFor(root, "Bob Test").click();
+    await flush();
+    root.querySelector<HTMLElement>(".chat-thread-sum")?.click();
+    await flush();
+    expect(api.collabActivityRead).toHaveBeenCalledTimes(1);
+    for (const cb of cbs) cb({ unread: 1, extra: 1 });
+    await flush();
+    expect(api.collabActivityRead).toHaveBeenCalledTimes(2);
+    expect(api.collabActivityRead).toHaveBeenLastCalledWith({ conv: "d1", thread: "m1" });
+  });
+
   it("lists my threads, filters them, hides the PR reviews chip, and marks all read", async () => {
     const { root, api } = build({ chatThreads: vi.fn(async () => listed) });
     await flush();
@@ -2620,6 +2644,28 @@ describe("people view: jump to latest and chat zoom", () => {
       percent: 150,
       wide: true,
     });
+  });
+
+  it("zooming keeps a reader who is at the bottom at the bottom", async () => {
+    const { root } = await open();
+    const feed = root.querySelector(".people-thread") as HTMLElement;
+    let top = 1600;
+    let height = 2000;
+    Object.defineProperty(feed, "scrollHeight", { configurable: true, get: () => height });
+    Object.defineProperty(feed, "clientHeight", { configurable: true, value: 400 });
+    Object.defineProperty(feed, "scrollTop", {
+      configurable: true,
+      get: () => top,
+      set: (v: number) => {
+        top = v;
+      },
+    });
+    feed.dispatchEvent(new Event("scroll"));
+    byLabel(root, "Chat zoom").click();
+    // The 150% step reflows the feed (it is taller now); the reader stays at its end.
+    height = 3000;
+    root.querySelectorAll<HTMLButtonElement>(".chat-zoom-step")[4]?.click();
+    expect(top).toBe(3000);
   });
 
   it("the Aa popover is not zoomed and stays put; a menu anchored in the chat closes instead", async () => {

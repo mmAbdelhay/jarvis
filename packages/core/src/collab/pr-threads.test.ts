@@ -329,6 +329,11 @@ describe("derivePr (reviewer through markers, R1)", () => {
     expect(d.turn).toBe("me");
   });
 
+  it("a comment-only GitHub review does not make anyone the reviewer: still no reviewer set", () => {
+    const commented = gh({ reviews: [{ author: "x", state: "COMMENTED", at: 500 }] });
+    expect(derivePr({ ...base, self: "me", markers: [], gh: commented }).turn).toBe("me");
+  });
+
   it("my own review marker counts as being asked even when others were requested", () => {
     const g = gh({ reviewRequests: ["alice"] });
     const d = derivePr({

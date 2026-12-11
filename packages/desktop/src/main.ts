@@ -699,7 +699,7 @@ function createDesktopHost(client: CoreClient) {
   unreadBadge.refresh();
   const stopAlerts = client.onPush((channel, payload) => {
     if (channel === "collab:alert") alerts.handle(payload as CollabAlert);
-    unreadBadge.handle(channel);
+    unreadBadge.handle(channel, payload);
   });
   window.on("closed", stopAlerts);
 

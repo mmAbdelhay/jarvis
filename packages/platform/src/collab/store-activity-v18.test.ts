@@ -115,6 +115,36 @@ describe("activity_log (schema v18)", () => {
     expect(s.unreadActivityAlone()).toBe(1);
   });
 
+  it("an edited or deleted message clears its conversation's quoted bodies", () => {
+    const s = createSqliteCollabStore(path);
+    const conv = {
+      id: "conv".padEnd(22, "x"),
+      kind: "direct" as const,
+      members: ["alice", "bob"],
+      creator: "alice",
+      createdAt: 1,
+      readSeq: 0,
+    };
+    s.putConversation(conv);
+    const msg = (id: string) => ({
+      conv: conv.id,
+      id: id.padEnd(22, "x"),
+      sender: "bob",
+      at: 5,
+      text: "old secret",
+      sig: "s",
+      receivedAt: 5,
+    });
+    s.putChatMessage(msg("m1"));
+    s.putChatMessage(msg("m2"));
+    s.putActivity(row("a", { conv: conv.id, body: "old secret" }));
+    expect(s.editChatMessage(conv.id, "m1".padEnd(22, "x"), "new", 6)).toBe(true);
+    expect(s.activity(5)[0]?.body).toBe("");
+    s.putActivity(row("b", { conv: conv.id, body: "again" }));
+    expect(s.deleteChatMessage(conv.id, "m2".padEnd(22, "x"), 7)).toBe(true);
+    expect(s.activity(5).every((r) => r.body === "")).toBe(true);
+  });
+
   it("upgrades a v17 database in place and keeps its data", () => {
     const first = createSqliteCollabStore(path);
     first.putActivity(row("a"));

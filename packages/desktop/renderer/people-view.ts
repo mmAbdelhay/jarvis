@@ -347,6 +347,7 @@ export function mountPeopleView(
       return undefined;
     });
   });
+  api.onCollabActivity(() => thread.activityChanged());
   api.onRooms(() => {
     void loadRooms().then(render);
   });

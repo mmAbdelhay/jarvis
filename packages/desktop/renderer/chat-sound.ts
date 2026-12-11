@@ -25,7 +25,10 @@ const NOTES: readonly [number, number][] = [
   [1320, 0.09],
 ];
 
-export type ChatSound = { message(): boolean };
+/** `gapMs` is the quiet time after the last chime (a message chime uses 1.5 s; the settings
+ *  preview, which is played on purpose while dragging the slider, a short one). */
+export type ChatSound = { message(gapMs?: number): boolean };
+export const PREVIEW_SOUND_GAP_MS = 300;
 
 export function createChatSound(
   context: () => SoundContext | undefined,
@@ -59,11 +62,11 @@ export function createChatSound(
     }
   };
   return {
-    message() {
+    message(gapMs = MESSAGE_SOUND_GAP_MS) {
       const level = Math.max(0, Math.min(100, volume()));
       if (level === 0) return false;
       const t = now();
-      if (last !== undefined && t - last < MESSAGE_SOUND_GAP_MS) return false;
+      if (last !== undefined && t - last < gapMs) return false;
       ctx ??= context();
       if (ctx === undefined) return false;
       last = t;

@@ -216,7 +216,11 @@ function waitsOnMe(
   ) {
     return true;
   }
-  if (gh.reviewRequests.length === 0 && gh.reviews.length === 0) return true;
+  // A comment-only review does not make anyone "the reviewer".
+  const decisive = gh.reviews.filter(
+    (r) => r.state === "APPROVED" || r.state === "CHANGES_REQUESTED",
+  );
+  if (gh.reviewRequests.length === 0 && decisive.length === 0) return true;
   if (gh.reviewRequests.some((r) => r.toLowerCase() === me)) return true;
   const lastCommit = Math.max(0, ...gh.commits.map((c) => c.at));
   return gh.reviews.some(

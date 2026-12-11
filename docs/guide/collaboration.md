@@ -315,10 +315,10 @@ With **Show message previews in notifications** off, the log keeps no preview
 text: a line says only "@login sent you a message", "Your turn on acme/api
 #412" and the like, because the log is written to your disk (a file offer's
 file name counts as a preview). Turning the setting off also clears the
-previews already stored, and deleting a conversation or a message clears the
+previews already stored, and deleting a conversation, or editing or deleting a message, clears the
 quoted text of that conversation's lines. The lines are
 stored in `collab.db` on your laptop; the phone only reads them. An older
-laptop has no Activity list, so the phone's segment stays empty.
+laptop has no Activity log, so the phone's segment says "Update Jarvis on your laptop to see Activity here."
 
 ### The Calls page
 
@@ -463,6 +463,15 @@ account, "you are the author" and "you were asked to review" will not match.
 markers as ordinary two-line messages ("● Requested changes" with a line
 `jarvis-pr-state:changes-requested` under it) and acknowledges them like any
 message; it just does not draw the pill, header or chips.
+
+### Going back to an older Jarvis
+
+Opening your `collab.db` with an older Jarvis (for example v0.2.0) works: the
+older build leaves the newer tables alone. Two things differ when you return:
+replies you read in the older build show as unread again (it never records
+per-thread read marks), and messages it deletes or edits do not clear the
+quoted text in the Activity log. Back up `collab.db` before trying a new build
+on your real profile.
 
 ### With an older Jarvis
 

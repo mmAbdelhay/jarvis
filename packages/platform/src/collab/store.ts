@@ -1463,6 +1463,10 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
            WHERE conv = ? AND id = ? AND deleted = 0 AND ? >= at AND ? > COALESCE(editedAt, -1)`,
         )
         .run(text, at, conv, id, at, at);
+      // The edited message may be quoted in the Activity log: its old text goes (as on delete).
+      if (Number(res.changes) === 1) {
+        db.prepare("UPDATE activity_log SET body = '' WHERE conv = ?").run(conv);
+      }
       return Number(res.changes) === 1;
     },
     deleteChatMessage(conv, id, at) {

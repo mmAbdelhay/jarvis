@@ -2793,7 +2793,14 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     log?: Pick<ActivityInput, "kind" | "title" | "body">,
   ): void => {
     const entry = activityOfAlert(alert, log);
-    if (entry !== undefined) activity.record(entry);
+    if (entry !== undefined) {
+      // The log must never cost a notification: a failed write (busy, disk full) is logged.
+      try {
+        activity.record(entry);
+      } catch (error) {
+        console.error(`[collab] activity log: ${errorMessage(error)}`);
+      }
+    }
     const policy = alertPolicy(alert.kind, statusRef?.get().mine.chosen, soundsOn());
     if (!policy.show) return;
     broadcast.local("collab:alert", { ...alert, sound: policy.sound });

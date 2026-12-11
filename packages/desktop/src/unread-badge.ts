@@ -10,7 +10,7 @@ export type UnreadBadge = {
   /** Reads the list now (startup, sign-in). */
   refresh(): void;
   /** Feed every core push here; only `chat:update` matters. */
-  handle(channel: string): void;
+  handle(channel: string, payload?: unknown): void;
 };
 
 export function createUnreadBadge(deps: {
@@ -42,8 +42,14 @@ export function createUnreadBadge(deps: {
   };
   return {
     refresh: read,
-    handle(channel) {
-      if (channel !== "chat:update") return;
+    handle(channel, payload) {
+      // Signing in after launch: the count is read again (the list was empty while signed out).
+      const signIn =
+        channel === "collab:update" &&
+        typeof payload === "object" &&
+        payload !== null &&
+        "state" in payload;
+      if (channel !== "chat:update" && !signIn) return;
       clearTimeout(timer);
       timer = setTimeout(read, deps.delayMs ?? 150);
     },

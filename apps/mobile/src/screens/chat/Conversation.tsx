@@ -258,10 +258,12 @@ export function Conversation(
   }, [store, conv, props.thread, threadUnreadHere]);
   // A PR turn found by polling has no unread message: opening its thread still reads its
   // Activity lines (once per open).
-  const readLines = useInbox().readActivityThread;
+  const { readActivityThread: readLines, activityTick } = useInbox();
   useEffect(() => {
+    // Again whenever the log changed (a PR turn found by polling while the thread is open).
+    void activityTick;
     if (conv !== undefined && props.thread !== undefined) void readLines(conv, props.thread);
-  }, [readLines, conv, props.thread]);
+  }, [readLines, conv, props.thread, activityTick]);
   const unseen = newSince(view.messages, seenAtLeave.current, props.thread);
   const pill = jumpPill({ offset: gap.offset, viewport: gap.viewport, unseen, nearEnd: !away });
   const onScrollFail = (info: { index: number; averageItemLength: number }) => {

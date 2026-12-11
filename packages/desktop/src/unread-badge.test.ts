@@ -29,6 +29,19 @@ describe("unread badge", () => {
     expect(setCount).toHaveBeenCalledTimes(2);
   });
 
+  it("reads again when the collaboration state changes (signing in after launch), not on presence", async () => {
+    const list = vi.fn(async () => [{ unread: 4 }]);
+    const setCount = vi.fn();
+    const b = createUnreadBadge({ list, setCount });
+    b.handle("collab:update", { presence: {} });
+    vi.advanceTimersByTime(500);
+    expect(list).not.toHaveBeenCalled();
+    b.handle("collab:update", { state: "signed-in", login: "me" });
+    vi.advanceTimersByTime(500);
+    await settle();
+    expect(setCount).toHaveBeenLastCalledWith(4);
+  });
+
   it("ignores other channels and a failing read", async () => {
     const list = vi.fn(async () => {
       throw new Error("no");
