@@ -3105,6 +3105,10 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
   const callAlerts = (event: CallEvent): void => {
     if (event.type === "update") {
       const v = event.call;
+      // A call that connects settles any missed-call line from those people.
+      if (v.phase === "connected") {
+        for (const m of v.members) if (m !== v.self) activity.readCalls({ login: m });
+      }
       const rings = v.direction === "in" && v.phase !== "ended" && v.status[v.self] === "ringing";
       if (rings && !ringing.has(v.call)) {
         ringing.set(v.call, { caller: v.caller, kind: v.kind });
@@ -3420,6 +3424,13 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
     notifyMention: (login, info) => notifyChat(login, info, "mention"),
     // Read marks move the Activity lines too (canonical thread roots come from the chat service).
     readActivity: (input) => {
+      // Opening the chat with someone settles their missed-call line.
+      if (input.conv !== undefined && input.threads !== true && !input.thread) {
+        const self = collab.selfLogin();
+        for (const m of collabStore.conversation(input.conv)?.members ?? []) {
+          if (m !== self) activity.readCalls({ login: m });
+        }
+      }
       if (input.threads === true)
         activity.readThreads(input.conv === undefined ? {} : { conv: input.conv });
       else if (input.conv !== undefined) {
@@ -3467,7 +3478,7 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
       const s = statusRef?.wire().status;
       return s !== "away" && s !== "offline";
     },
-    turnToMe: ({ conv, root, repo, number, title }) => {
+    turnToMe: ({ conv, root, repo, number, title, by }) => {
       const previews = config.collab?.messagePreviews !== false;
       const what = `${repo} #${number}`;
       notifyAlert(
@@ -3478,6 +3489,8 @@ export async function createCore(deps: CoreDeps): Promise<Core> {
             previews && title !== "" ? `Your turn on ${what}: ${title}` : `Your turn on ${what}`,
           conv,
           thread: root,
+          // The marker's sender: such a line is already in the chat unread (see the store).
+          ...(by === undefined ? {} : { login: by }),
         },
         remoteAccess.pushSettings().includeProjectNames
           ? `Your turn on ${what}`

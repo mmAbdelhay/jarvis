@@ -45,6 +45,7 @@ function harness(self = "me") {
   const pushed: string[] = [];
   const sent: Sent[] = [];
   const turns: string[] = [];
+  const bys: (string | undefined)[] = [];
   let blocked = 0;
   const gate = {
     blockedUntil: () => blocked,
@@ -100,7 +101,10 @@ function harness(self = "me") {
     },
     active: () => active,
     gate,
-    turnToMe: (i) => turns.push(`${i.repo}#${i.number}`),
+    turnToMe: (i) => {
+      turns.push(`${i.repo}#${i.number}`);
+      bys.push(i.by);
+    },
   });
   const deliver = (sender: string, text: string, thread?: string): string => {
     const mid = put(sender, text, thread);
@@ -121,6 +125,7 @@ function harness(self = "me") {
     pushed,
     sent,
     turns,
+    bys,
     gate,
     put,
     deliver,
@@ -292,6 +297,8 @@ describe("manual states", () => {
     expect(h.turns).toEqual([]);
     h.deliver("gaber", prStateLine("fixed"), ROOT);
     expect(h.turns).toEqual(["acme/api#412"]);
+    // A marker reply raised it: the sender is told, so Activity knows the reply counts once.
+    expect(h.bys).toEqual(["gaber"]);
     h.deliver("gaber", "just a comment", ROOT);
     expect(h.turns).toHaveLength(1);
   });
@@ -411,6 +418,7 @@ describe("GitHub polling", () => {
     h.advance(121_000);
     await h.svc.tick();
     expect(h.turns).toEqual(["acme/api#412"]);
+    expect(h.bys).toEqual([undefined]);
   });
 });
 

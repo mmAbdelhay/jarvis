@@ -854,7 +854,12 @@ async function resolvePlansCwd(
   return startDir;
 }
 
+/** The most base64 one `files:offerData` call may carry: well under the 16 MiB control frame. */
+export const OFFER_DATA_CHUNK_BASE64 = 12 * 1024 * 1024;
+
 export function createDispatchTable(deps: DispatchDeps): DispatchTable {
+  /** Chunks of files being pasted or dropped, by conversation and upload id. */
+  const offerParts = new Map<string, { chunks: Buffer[]; size: number; at: number }>();
   // Reviews: every argument a reviews:* channel takes, proven here before
   // the service sees it. A refusal throws (plans:addComment's style) —
   // these channels' own return types have no failure shape to carry one.
@@ -2126,6 +2131,8 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
       const key = cappedString(input, "key", 100);
       if (!/^[a-z0-9-]{1,39}:[A-Za-z0-9_-]{1,64}$/.test(key))
         throw new Error("key must be a call key");
+      // Dismissing a missed call also reads its Activity line, so the badges clear.
+      deps.activity?.readCalls({ login: key.slice(0, key.indexOf(":")) });
       return deps.inboxDismissed?.add(key) ?? [];
     },
     "chat:offlineCall": async ([input]) => {
@@ -2301,15 +2308,49 @@ export function createDispatchTable(deps: DispatchDeps): DispatchTable {
     },
     // A file pasted into, or dropped on, the desktop composer: its bytes as base64 (never a
     // path), held to the same 25 MiB as a picked file before they are decoded.
+    // One request is one control frame (16 MiB with jarvisd on), so a call carries at most
+    // OFFER_DATA_CHUNK_BASE64 of base64; a bigger file arrives as `part` chunks in order (the
+    // caller's `id`, its `index`, and `last`) and is offered when the last one lands.
     "files:offerData": async ([input]) => {
       const conv = collabString(input, "conv");
       const name = cappedString(input, "name", 255);
       const thread = optionalString(input, "thread");
-      const data = cappedString(input, "data", Math.ceil(FILE_MAX_BYTES / 3) * 4 + 4);
+      const data = cappedString(input, "data", OFFER_DATA_CHUNK_BASE64);
       if (!/^[A-Za-z0-9+/]*={0,2}$/.test(data) || data.length % 4 !== 0) {
         throw new Error("data must be base64");
       }
-      const bytes = Buffer.from(data, "base64");
+      let bytes = Buffer.from(data, "base64");
+      const part = (input as Record<string, unknown>)["part"];
+      if (part !== undefined) {
+        const p = (part ?? {}) as Record<string, unknown>;
+        const id =
+          typeof p["id"] === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(p["id"]) ? p["id"] : "";
+        const index = p["index"];
+        if (id === "" || typeof index !== "number" || !Number.isSafeInteger(index) || index < 0) {
+          throw new Error("part must have an id and an index");
+        }
+        const now = Date.now();
+        for (const [k, v] of offerParts) if (now - v.at > 120_000) offerParts.delete(k);
+        const key = `${conv}\n${id}`;
+        const held = offerParts.get(key) ?? { chunks: [], size: 0, at: now };
+        if (index !== held.chunks.length || offerParts.size > 8) {
+          offerParts.delete(key);
+          throw new Error("chunks must arrive in order");
+        }
+        if (held.size + bytes.byteLength > FILE_MAX_BYTES) {
+          offerParts.delete(key);
+          throw new Error("Files are limited to 25 MiB");
+        }
+        held.chunks.push(bytes);
+        held.size += bytes.byteLength;
+        held.at = now;
+        if (p["last"] !== true) {
+          offerParts.set(key, held);
+          return { xfers: [] as string[] };
+        }
+        offerParts.delete(key);
+        bytes = Buffer.concat(held.chunks);
+      }
       if (bytes.byteLength < 1 || bytes.byteLength > FILE_MAX_BYTES) {
         throw new Error("Files are limited to 25 MiB");
       }

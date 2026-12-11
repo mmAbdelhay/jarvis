@@ -1603,6 +1603,9 @@ export type RendererApi = {
     name: string;
     data: string;
     thread?: string;
+    /** A file bigger than one control frame (the daemon's 16 MiB) goes in order, in chunks of
+     *  at most 9 MiB; it is offered when `last` lands. */
+    part?: { id: string; index: number; last: boolean };
   }): Promise<{ xfers: string[] }>;
   /** Desktop-only, from the record button's click: arms the microphone (and camera for a
    *  video clip) for one getUserMedia, like a call's arm. False when the OS refused. */

@@ -1317,6 +1317,52 @@ describe("people chat, Slack-style (beta 2)", () => {
     );
   });
 
+  it("sends a 20 MiB drop in ordered chunks, and a retry never re-sends what went", async () => {
+    let failAt: number | undefined = 2;
+    let calls = 0;
+    const { root, api } = await open({
+      filesOfferData: vi.fn(async (i: { part?: { index: number } }) => {
+        calls += 1;
+        if (failAt !== undefined && calls === failAt) throw new Error("boom");
+        return { xfers: [] };
+      }),
+    });
+    const drop = (file: File) => {
+      const e = new Event("drop", { bubbles: true, cancelable: true });
+      Object.defineProperty(e, "dataTransfer", { value: { types: ["Files"], files: [file] } });
+      (root.querySelector(".people-thread") as Element).dispatchEvent(e);
+    };
+    drop(new File(["a"], "a.txt"));
+    drop(new File([new Uint8Array(20 * 1024 * 1024)], "big.bin"));
+    drop(new File(["c"], "c.txt"));
+    expect(root.querySelectorAll(".chat-pending-chip")).toHaveLength(3);
+    const input = [...root.querySelectorAll<HTMLTextAreaElement>(".people-input")].find(
+      (n) => n.closest(".chat-side") === null,
+    ) as HTMLTextAreaElement;
+    key(input, "Enter");
+    await new Promise((r) => setTimeout(r, 400));
+    // a went; big failed on its second chunk: a is gone from the chips, big and c stay.
+    expect(root.querySelectorAll(".chat-pending-chip")).toHaveLength(2);
+    failAt = undefined;
+    calls = 0;
+    api.filesOfferData.mockClear();
+    key(input, "Enter");
+    await new Promise((r) => setTimeout(r, 800));
+    const sent = (api.filesOfferData.mock.calls as unknown as unknown[][]).map((c) => c[0]) as {
+      name: string;
+      data: string;
+      part?: { id: string; index: number; last: boolean };
+    }[];
+    expect(sent.map((c) => c.name)).toEqual(["big.bin", "big.bin", "big.bin", "c.txt"]);
+    expect(sent.slice(0, 3).map((c) => c.part?.index)).toEqual([0, 1, 2]);
+    expect(sent.slice(0, 3).map((c) => c.part?.last)).toEqual([false, false, true]);
+    expect(new Set(sent.slice(0, 3).map((c) => c.part?.id)).size).toBe(1);
+    expect(sent[3]?.part).toBeUndefined();
+    // Every request stays under one 16 MiB control frame.
+    for (const c of sent) expect(c.data.length).toBeLessThan(12 * 1024 * 1024);
+    expect(root.querySelectorAll(".chat-pending-chip")).toHaveLength(0);
+  });
+
   it("shows who is typing, then forgets it", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "Date"] });
     try {

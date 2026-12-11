@@ -365,6 +365,9 @@ export type CollabStore = {
   ): ActivityRow[];
   /** Unread lines, of `kinds` when given. */
   unreadActivity(kinds?: readonly string[]): number;
+  /** Unread lines no other counter shows: missed calls, and PR turns found by polling (a turn a
+   *  marker reply raised has a `login` and is already an unread thread reply). */
+  unreadActivityAlone(): number;
   /** v18: empties the quoted text of lines of these kinds (previews turned off). */
   clearActivityBodies(kinds: readonly string[]): void;
   /** v18: marks lines read: one by id, those of a conversation (`thread` "" = main chat lines
@@ -375,6 +378,7 @@ export type CollabStore = {
       | { id: string }
       | { conv: string; thread?: string }
       | { threads: true; conv?: string }
+      | { calls: true; login?: string }
       | { all: true },
   ): number;
   /** v18: drops lines older than `before`, then the oldest beyond `max`. */
@@ -1775,6 +1779,15 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
       ) as { n: number };
       return r.n;
     },
+    unreadActivityAlone() {
+      const r = db
+        .prepare(
+          `SELECT COUNT(*) AS n FROM activity_log
+           WHERE read = 0 AND (kind = 'call' OR (kind = 'pr' AND login = ''))`,
+        )
+        .get() as { n: number };
+      return r.n;
+    },
     clearActivityBodies(kinds) {
       if (kinds.length === 0) return;
       db.prepare(
@@ -1789,6 +1802,11 @@ export function createSqliteCollabStore(dbPath: string): CollabStore {
         );
       if ("id" in target) return run("id = ?", target.id);
       if ("all" in target) return run("1 = 1");
+      if ("calls" in target) {
+        return target.login === undefined
+          ? run("kind = 'call'")
+          : run("kind = 'call' AND login = ?", target.login);
+      }
       if ("threads" in target) {
         return target.conv === undefined
           ? run("thread != ''")

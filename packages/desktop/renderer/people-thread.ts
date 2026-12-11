@@ -168,6 +168,9 @@ export function pastedName(file: File, now = new Date()): string {
   return `pasted-${stamp}.${ext}`;
 }
 
+/** One chunk of a big file: a multiple of 3 so every chunk is whole base64, about 8 MiB. */
+const OFFER_CHUNK_BYTES = 8 * 1024 * 1024 - 2;
+
 function base64Of(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const r = new FileReader();
@@ -523,15 +526,40 @@ export function createThread(ctx: Ctx): PeopleThread {
   /** The composer's pending attachments go where it points (its thread too), one after the
    *  other, the way the attach button sends one; screenshots get a dated name. False when one
    *  failed: the composer keeps them for another try. */
-  const sendPending = async (files: File[], target: ClipTarget): Promise<boolean> => {
+  const sendPending = async (
+    files: File[],
+    target: ClipTarget,
+    sent?: (file: File) => void,
+  ): Promise<boolean> => {
     try {
       for (const file of files) {
-        await ctx.api.filesOfferData({
-          conv: target.conv,
-          name: pastedName(file),
-          data: await base64Of(file),
-          ...(target.thread === undefined ? {} : { thread: target.thread }),
-        });
+        const name = pastedName(file);
+        const thread = target.thread === undefined ? {} : { thread: target.thread };
+        if (file.size <= OFFER_CHUNK_BYTES) {
+          await ctx.api.filesOfferData({
+            conv: target.conv,
+            name,
+            data: await base64Of(file),
+            ...thread,
+          });
+        } else {
+          // Over one control frame (jarvisd's 16 MiB): in order, in chunks.
+          const id = `u${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+          const count = Math.ceil(file.size / OFFER_CHUNK_BYTES);
+          for (let index = 0; index < count; index++) {
+            await ctx.api.filesOfferData({
+              conv: target.conv,
+              name,
+              data: await base64Of(
+                file.slice(index * OFFER_CHUNK_BYTES, (index + 1) * OFFER_CHUNK_BYTES),
+              ),
+              part: { id, index, last: index === count - 1 },
+              ...thread,
+            });
+          }
+        }
+        // It went: a retry after a later failure never sends it again.
+        sent?.(file);
       }
       await okThenLoad();
       return true;

@@ -160,6 +160,26 @@ describe("more of the service", () => {
     expect(h.pushes.at(-1)).toBe(4);
   });
 
+  it("a PR turn raised by a marker reply is already an unread thread reply: not extra", () => {
+    h.svc.record({ kind: "pr", title: "polled" });
+    h.svc.record({ kind: "pr", title: "marker", login: "gaber", conv: "c", thread: "r" });
+    const l = h.svc.list({});
+    expect(l.unread).toBe(2);
+    expect(l.extra).toBe(1);
+  });
+
+  it("readCalls reads missed-call lines of one caller, or all", () => {
+    h.svc.record({ kind: "call", title: "a", login: "sara" });
+    h.svc.record({ kind: "call", title: "b", login: "omar" });
+    h.svc.record({ kind: "message", title: "m", login: "sara" });
+    h.svc.readCalls({ login: "sara" });
+    expect(h.svc.list({}).unread).toBe(2);
+    expect(h.svc.list({}).extra).toBe(1);
+    h.svc.readCalls({});
+    expect(h.svc.list({}).extra).toBe(0);
+    expect(h.svc.list({}).unread).toBe(1);
+  });
+
   it("lists no line past retention even when nothing new arrived", () => {
     h.svc.record({ kind: "message", title: "old" });
     h.tick(ACTIVITY_RETENTION_MS + 1000);

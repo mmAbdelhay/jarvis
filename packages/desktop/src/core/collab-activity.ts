@@ -38,8 +38,6 @@ export type ActivityInput = {
 export const ACTIVITY_MAX = 2000;
 export const ACTIVITY_RETENTION_MS = 30 * 86_400_000;
 const LIST_DEFAULT = 100;
-/** Kinds that no other counter shows: they alone add to the phone's badges. */
-const ALONE_KINDS = ["pr", "call"] as const;
 
 /** Kinds whose body quotes a message or a PR title: dropped when previews are off. */
 const PREVIEW_KINDS_LIST = ["message", "mention", "thread", "pr", "request"] as const;
@@ -102,6 +100,8 @@ export type ActivityService = {
   readConversation(input: { conv: string; thread?: string }): void;
   /** The Threads view "mark all read" (one conversation or all). */
   readThreads(input: { conv?: string }): void;
+  /** Missed-call lines (of one caller, or all): the call was answered, returned or dismissed. */
+  readCalls(input: { login?: string }): void;
   /** "Mark that bubble's lines read" is `readConversation`; this empties the quoted text of
    *  every line (previews were turned off). */
   purgePreviews(): void;
@@ -120,7 +120,7 @@ export function createActivityService(deps: {
   const { store } = deps;
   const newId = deps.id ?? (() => randomBytes(12).toString("base64url"));
   const prune = (): void => store.pruneActivity(deps.now() - ACTIVITY_RETENTION_MS, ACTIVITY_MAX);
-  const announce = (): void => deps.push(store.unreadActivity(), store.unreadActivity(ALONE_KINDS));
+  const announce = (): void => deps.push(store.unreadActivity(), store.unreadActivityAlone());
   const changed = (n: number): number => {
     if (n > 0) announce();
     return n;
@@ -163,7 +163,7 @@ export function createActivityService(deps: {
       return {
         entries: rows.map(toEntry),
         unread: store.unreadActivity(),
-        extra: store.unreadActivity(ALONE_KINDS),
+        extra: store.unreadActivityAlone(),
       };
     },
     unread: () => store.unreadActivity(),
@@ -173,6 +173,9 @@ export function createActivityService(deps: {
     markRead: (input) => changed(store.markActivityRead(input)),
     readConversation(input) {
       changed(store.markActivityRead(input));
+    },
+    readCalls(input) {
+      changed(store.markActivityRead({ calls: true, ...input }));
     },
     readThreads(input) {
       changed(store.markActivityRead({ threads: true, ...input }));

@@ -47,7 +47,7 @@ export type ComposerOpts = {
   attach(): void;
   /** Sends the pending attachments (pasted or dropped files) to the conversation (and thread)
    *  of `target`, one after another; resolves false when one failed (they are then kept). */
-  sendFiles?(files: File[], target: ClipTarget): Promise<boolean>;
+  sendFiles?(files: File[], target: ClipTarget, sent?: (file: File) => void): Promise<boolean>;
   /** Where a recording started now will go (the conversation, and thread, of this moment);
    *  undefined refuses to record. Taken when recording starts, never when it ends. */
   clipTarget(): ClipTarget | undefined;
@@ -980,7 +980,14 @@ export function createComposer(o: ComposerOpts): Composer {
         return;
       }
       const sent =
-        target !== undefined && (await o.sendFiles?.([...pending], target).catch(() => false));
+        target !== undefined &&
+        (await o
+          .sendFiles?.([...pending], target, (file) => {
+            // A chip that went never goes again, whatever happens to the next ones.
+            pending = pending.filter((f) => f !== file);
+            drawPending();
+          })
+          .catch(() => false));
       if (sent !== true) {
         busy = false;
         render();

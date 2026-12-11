@@ -70,6 +70,9 @@ export type PrsDeps = {
     repo: string;
     number: number;
     title: string;
+    /** Who's marker reply raised it; undefined for a turn found by polling. A marker is also
+     *  an unread thread reply, so the phone already counts it once. */
+    by?: string;
   }): void;
   log?(line: string): void;
 };
@@ -225,7 +228,14 @@ export function createPrsService(deps: PrsDeps): PrsService {
       deps.now() - (lastAlert.get(key(conv, root)) ?? -Infinity) >= TURN_ALERT_GAP_MS
     ) {
       lastAlert.set(key(conv, root), deps.now());
-      deps.turnToMe({ conv, root, repo: next.repo, number: next.number, title: next.title });
+      deps.turnToMe({
+        conv,
+        root,
+        repo: next.repo,
+        number: next.number,
+        title: next.title,
+        ...(by === undefined ? {} : { by }),
+      });
       return true;
     }
     return false;

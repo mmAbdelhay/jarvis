@@ -3,6 +3,7 @@ import type { GitProvider, Session, WorkspaceState, WorkspaceTab } from "@jarvis
 import type { RemoteStatus } from "@jarvis/remote";
 import { describe, expect, it, vi } from "vitest";
 import { INVOKE_CHANNELS } from "./channels.js";
+import { MAX_CONTROL_FRAME_BYTES } from "./daemon/control/frames.js";
 import { ELECTRON_BOUND_CHANNELS } from "./desktop-only.js";
 import {
   DEFAULT_REMOTE,
@@ -13,6 +14,7 @@ import {
 } from "./config.js";
 import {
   createDispatchTable,
+  OFFER_DATA_CHUNK_BASE64,
   DESKTOP_ORIGIN,
   invalidArgument,
   TURNS_LIST_MAX,
@@ -2187,6 +2189,7 @@ describe("dispatch table: collab", () => {
         markRead: vi.fn(() => 1),
         readConversation: vi.fn(),
         readThreads: vi.fn(),
+        readCalls: vi.fn(),
       };
       const table = createDispatchTable(
         fakeDeps({ peopleChat: c as never, activity: activity as never }),
@@ -2210,6 +2213,8 @@ describe("dispatch table: collab", () => {
       expect(activity.readConversation).toHaveBeenLastCalledWith({ conv: "c", thread: "r" });
       await call(table, "collab:activityRead", { conv: "c", thread: "" });
       expect(activity.readConversation).toHaveBeenLastCalledWith({ conv: "c", thread: "" });
+      await call(table, "inbox:dismissCall", { key: "sara:call1" });
+      expect(activity.readCalls).toHaveBeenCalledWith({ login: "sara" });
       await call(table, "collab:activity", { before: "a1" });
       expect(activity.list).toHaveBeenLastCalledWith({ before: "a1" });
     });
@@ -2470,6 +2475,70 @@ describe("dispatch table: collab", () => {
         await expect(call(table, "files:offerData", bad)).rejects.toThrow();
       }
       expect(f.offerBytes).toHaveBeenCalledTimes(2);
+    });
+
+    it("files:offerData takes a 20 MiB file as ordered chunks, each under the daemon's frame", async () => {
+      const f = files();
+      const table = createDispatchTable(fakeDeps({ peopleFiles: f }));
+      expect(OFFER_DATA_CHUNK_BASE64).toBeLessThan(MAX_CONTROL_FRAME_BYTES - 1024);
+      const chunk = (n: number): string => Buffer.alloc(n, 7).toString("base64");
+      const size = 8 * 1024 * 1024 - 2;
+      const rest = 20 * 1024 * 1024 - 2 * size;
+      const part = (index: number, last: boolean) => ({ id: "u1", index, last });
+      await call(table, "files:offerData", {
+        conv: "c",
+        name: "big.bin",
+        data: chunk(size),
+        part: part(0, false),
+      });
+      await call(table, "files:offerData", {
+        conv: "c",
+        name: "big.bin",
+        data: chunk(size),
+        part: part(1, false),
+      });
+      expect(f.offerBytes).not.toHaveBeenCalled();
+      await call(table, "files:offerData", {
+        conv: "c",
+        name: "big.bin",
+        data: chunk(rest),
+        part: part(2, true),
+        thread: "m1",
+      });
+      expect(f.offerBytes).toHaveBeenCalledTimes(1);
+      const sent = (f.offerBytes.mock.calls as unknown as unknown[][])[0]?.[0] as {
+        bytes: Uint8Array;
+        thread?: string;
+      };
+      expect(sent.bytes.byteLength).toBe(20 * 1024 * 1024);
+      expect(sent.thread).toBe("m1");
+      // A single call over the cap, a chunk out of order, and a total over 25 MiB are refused.
+      await expect(
+        call(table, "files:offerData", {
+          conv: "c",
+          name: "x",
+          data: "A".repeat(OFFER_DATA_CHUNK_BASE64 + 4),
+        }),
+      ).rejects.toThrow();
+      await expect(
+        call(table, "files:offerData", {
+          conv: "c",
+          name: "x",
+          data: chunk(3),
+          part: part(1, true),
+        }),
+      ).rejects.toThrow();
+      for (let i = 0; i < 4; i++) {
+        const r = call(table, "files:offerData", {
+          conv: "c",
+          name: "x",
+          data: chunk(size),
+          part: { id: "u2", index: i, last: false },
+        });
+        if (i < 3) await r;
+        else await expect(r).rejects.toThrow();
+      }
+      expect(f.offerBytes).toHaveBeenCalledTimes(1);
     });
 
     it("files channels need their string ids", async () => {

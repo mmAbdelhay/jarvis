@@ -101,6 +101,20 @@ describe("activity_log (schema v18)", () => {
     expect(s.activity(1)[0]?.body).toBe("");
   });
 
+  it("counts alone: calls and polled PR turns, not a PR turn a marker reply raised", () => {
+    const s = createSqliteCollabStore(path);
+    s.putActivity(row("call1", { kind: "call", login: "sara" }));
+    s.putActivity(row("call2", { kind: "call", login: "omar" }));
+    s.putActivity(row("poll", { kind: "pr", login: "" }));
+    s.putActivity(row("marker", { kind: "pr", login: "gaber" }));
+    s.putActivity(row("msg", { kind: "message" }));
+    expect(s.unreadActivityAlone()).toBe(3);
+    expect(s.markActivityRead({ calls: true, login: "sara" })).toBe(1);
+    expect(s.unreadActivityAlone()).toBe(2);
+    expect(s.markActivityRead({ calls: true })).toBe(1);
+    expect(s.unreadActivityAlone()).toBe(1);
+  });
+
   it("upgrades a v17 database in place and keeps its data", () => {
     const first = createSqliteCollabStore(path);
     first.putActivity(row("a"));
